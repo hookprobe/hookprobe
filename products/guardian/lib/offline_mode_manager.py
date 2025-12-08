@@ -19,7 +19,7 @@ Boot Sequence (Offline-First):
 
 Author: HookProbe Team
 Version: 1.0.0
-License: MIT
+License: HRL-1.0 - see LICENSE in this directory
 """
 
 import os
