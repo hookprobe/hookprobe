@@ -2,7 +2,7 @@
 #
 # uninstall.sh - HookProbe Uninstallation Menu
 # Version: 5.0
-# License: MIT
+# License: HRL-1.0 - see LICENSE file
 #
 
 set -e
