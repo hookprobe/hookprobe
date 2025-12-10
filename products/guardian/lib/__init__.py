@@ -18,7 +18,7 @@ Modules:
 - config: Unified configuration management with sensible defaults
 
 Author: HookProbe Team
-Version: 5.0.0 Liberty
+Version: 5.0.0 Cortex
 License: HRL-1.0 - see LICENSE in this directory
 """
 
