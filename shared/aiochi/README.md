@@ -226,4 +226,4 @@ Contact: contact@example.com
 
 ---
 
-*AIOCHI - Less is more for noobs, but powerful monitoring underneath.*
+*AIOCHI - Less is more for everyone, but powerful monitoring underneath.*
