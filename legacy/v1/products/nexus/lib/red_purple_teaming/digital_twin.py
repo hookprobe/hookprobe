@@ -2,7 +2,7 @@
 """
 Digital Twin Simulator - Virtual SDN Environment
 
-PROPRIETARY AND CONFIDENTIAL
+License: HRL-1.0 - see LICENSE file
 Copyright (c) 2024-2025 HookProbe Technologies
 Licensed under Commercial License - See LICENSING.md
 

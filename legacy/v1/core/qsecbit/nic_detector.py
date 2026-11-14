@@ -2,7 +2,7 @@
 NIC Detection and XDP Capability Management
 
 Author: Andrei Toma
-License: Proprietary - see LICENSE in this directory
+License: HRL-1.0 - see LICENSE file
 Version: 5.0.0
 """
 

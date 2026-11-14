@@ -8,7 +8,7 @@ Detects Layer 5 attacks:
 - Authentication Bypass (brute force, credential stuffing)
 
 Author: HookProbe Team
-License: Proprietary
+License: HRL-1.0 - see LICENSE file
 Version: 5.0.0
 """
 

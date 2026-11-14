@@ -9,7 +9,7 @@ Detects Layer 4 attacks:
 - UDP Flood (datagram rate monitoring)
 
 Author: HookProbe Team
-License: Proprietary
+License: HRL-1.0 - see LICENSE file
 Version: 5.0.0
 """
 
