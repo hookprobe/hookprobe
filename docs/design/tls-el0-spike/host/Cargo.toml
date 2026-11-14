@@ -1,6 +1,6 @@
 [package]
 name = "tlshost"
-version = "0.1.0"
+version = "0.0.26"
 license = "LicenseRef-HookProbe-HRL-1.0"
 edition = "2021"
 [workspace]
