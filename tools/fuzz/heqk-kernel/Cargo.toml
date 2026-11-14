@@ -1,6 +1,6 @@
 [package]
 name = "heqk-kernel-fuzz"
-version = "0.0.0"
+version = "0.0.26"
 license = "LicenseRef-HookProbe-HRL-1.0"
 publish = false
 edition = "2021"
