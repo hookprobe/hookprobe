@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Behavioral Clustering Engine - Proprietary HookProbe Technology
+Behavioral Clustering Engine - HookProbe Technology
 
-PROPRIETARY AND CONFIDENTIAL
+License: HRL-1.0 - see LICENSE file
 Copyright (c) 2024-2025 HookProbe Technologies
 Licensed under Commercial License - See LICENSING.md
 
