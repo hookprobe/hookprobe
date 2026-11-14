@@ -24,7 +24,7 @@ Architecture:
          v
     Effective Policy -> OpenFlow Rules
 
-License: Proprietary - See LICENSING.md
+License: HRL-1.0 - see LICENSE file
 """
 
 __version__ = "1.0.0"

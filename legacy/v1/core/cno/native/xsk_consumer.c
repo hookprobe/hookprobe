@@ -22,7 +22,7 @@
  *       -lxdp -lbpf -lelf -lz
  *
  * Author: HookProbe Team
- * License: Proprietary
+ * License: HRL-1.0 - see LICENSE file
  * Version: 27.0.0
  */
 
