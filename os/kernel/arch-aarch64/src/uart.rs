@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 use core::fmt;
 
 /// PL011 UART console.

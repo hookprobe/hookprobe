@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
 #![no_main]
 //! HEQK Core — Hardened Edge Quantum-safe Kernel (the HookProbe microkernel).
