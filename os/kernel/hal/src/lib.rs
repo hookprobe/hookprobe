@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
 //! HookProbe HAL — the strict hardware-abstraction boundary.
 //!
