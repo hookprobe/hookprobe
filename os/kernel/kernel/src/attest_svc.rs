@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Runtime attestation service — verifier-supplied per-request freshness (B-2).
 //!
 //! Measured boot proves WHAT booted, once, at boot time. Audit B-2's gap was

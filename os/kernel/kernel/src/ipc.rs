@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P4 — synchronous IPC over an Endpoint (register-passed message word).
 //!
 //! The rendezvous: whichever side arrives first blocks (via the scheduler); the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Remote-attestation quote generation.
 //!
 //! After measured boot, HBoot signs a quote — `nonce || svn || PCR0..3` — with

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The ONE hybrid secure-boot verifier + the ONE embedded trust root.
 //!
 //! This is the single code path that decides whether a HEQK payload is
