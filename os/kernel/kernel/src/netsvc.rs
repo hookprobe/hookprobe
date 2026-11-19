@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! PH6 — smoltcp net service (stack-integration core).
 //!
 //! smoltcp runs ABOVE the P17 rule plane, never beside it: an ingress frame is admitted to

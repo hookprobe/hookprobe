@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Base-parameterized SD Host Controller v3 (`brcm,bcm2712-sdhci`) helper layer.
 //!
 //! This is a faithful TRANSCRIPTION of the metal-proven SDHCI knowledge in
