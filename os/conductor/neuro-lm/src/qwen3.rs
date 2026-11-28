@@ -390,7 +390,8 @@ impl Model<'_> {
                     let g = h / group;
                     let kvec = li * per_layer + g * 2 * ctx;
                     let vvec = kvec + ctx;
-                    let ok = hp::attend(
+                    let ok = hp::attend_with(
+                        simd,
                         q.get(j * qd + h * hd..j * qd + (h + 1) * hd).ok_or(LmError::Shape)?,
                         kv.vals.get(kvec * hd..(kvec + p + 1) * hd).ok_or(LmError::Shape)?,
                         kv.shifts.get(kvec..=kvec + p).ok_or(LmError::Shape)?,
