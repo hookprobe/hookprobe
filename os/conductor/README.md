@@ -284,6 +284,20 @@ three**. From an empty cache 63.3 s, 68.2 s and 51.5 s, against 85.4 s, 92.6 s a
 less. With the cache kept between jobs: 63.8 s, 59.5 s and 43.5 s. The kernel is plain Rust with no `unsafe`
 and no new kernel set, so core 0's soft-float build gets the better order too. Host numbers, not device numbers.
 
+**Attention with widening multiplies on a worker core (2026-11-28, later).** A profile of a real job showed
+attention still at about half of every pass, and the compiled kernel had no vector multiply in it: the compiler
+does not vectorise an `i32 × i16 → i64` sum. `hp::attend_with(simd, …)` takes the kernel set, and its NEON form
+does the two long loops by hand: the query against every cached K, and the weighted sum of V four cached
+positions per pass over the output. It needs NEON only, not the dot-product extension. `hp::attend` is the same
+function with the scalar set, so the soft-float build is unchanged. The reference test now runs both kernel sets
+over 45 cases, odd head sizes included: bit for bit the first form. One head over 1,200 positions: 58 µs scalar,
+31 µs NEON (167 µs this morning).
+
+ftFg, the same three windows, same host and bundle: 41.8 s, 44.4 s and 35.8 s from an empty cache, and 42.1 s,
+37.2 s and 28.9 s with the cache kept between jobs. This morning the same jobs took 85.4 s, 92.6 s and 68.8 s.
+The third window's answer is the same bytes from this morning's binary, from the NEON path and from the scalar
+path. Stack of the entry: unchanged (8.8 KiB). Host numbers, not device numbers.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.

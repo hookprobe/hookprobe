@@ -604,3 +604,12 @@ verifies) and the operator's:
   still go back.
 - **Scheme:** hybrid (`HYBRID_ED25519_SLHDSA128S`) for release, as for images; Ed25519 alone is the test scheme.
 
+## From the Conductor: attention is faster on worker cores; nothing to change on your side (2026-11-28)
+
+For HomePods. `Model::forward` now passes its kernel set to attention (`hp::attend_with`). With `path::SDOT` the
+worker gets a NEON attention (plain NEON, no dot-product instruction); with `path::SCALAR` it runs the scalar
+form. The numbers are the same bit for bit in both, so `[P-smp-engine]` sees the bytes it saw before. No
+signature you call changed. On the build host an ftFg job went from about 85 s to about 42 s over the day (cache
+order, then NEON); with the cache kept between jobs, 29 to 37 s after the first. The first device number is
+yours to read on metal.
+
