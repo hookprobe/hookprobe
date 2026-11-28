@@ -18,9 +18,17 @@ Qwen3-1.7B Q8_0).
 | ID_AA64PFR0 | `0x1100000010111112` | FP = 1, AdvSIMD = 1 (both with FP16), **SVE = 0** |
 | ID_AA64ISAR0 | `0x0000100010211120` | **DotProd = 1** (SDOT/UDOT), RDM = 1, Atomics = 2 |
 
-Still unread: what the firmware leaves in `CPTR_EL2` (TFP), `CPACR_EL1` (FPEN) and `SCTLR_EL1` (A). The `t0inv`
-build reads them read-only from this change on (`r0.*` lines). HBoot writes none of them today. One metal boot of a
-`t0inv` HBoot answers this; it has to be a USB flash because HBoot is not updated by OTA.
+Read on metal on 2026-11-28 (`t0inv` HBoot `r0t0inv-917f74359`, clean USB flash, secure boot PASS;
+`metal-evidence/20261128-postsoak-r0-setup-w04-j5.md` §2):
+
+| Register | Value | Meaning |
+|---|---|---|
+| CPTR_EL2 | `0x33ff`, **TFP = 0** | EL2 does not trap FP/SIMD: item 8 below is not needed on this board |
+| CPACR_EL1 | `0x0`, **FPEN = 0** | FP/SIMD traps at EL1 and EL0, so the softfloat contract holds today |
+| SCTLR_EL1 | `0x30d00800`, **A = 0** | alignment checking off |
+| HCR_EL2.E2H | **0** | no VHE |
+
+So a grant only has to set CPACR_EL1.FPEN for the grantee and clear it again. Nothing at EL2 changes.
 
 ## Decision (proposed)
 
@@ -77,7 +85,7 @@ Metal (CM5):
 ## Order
 
 After the 72 h soak, never in the soak candidate:
-1. R0 metal readout (one `t0inv` boot).
+1. R0 metal readout (one `t0inv` boot). **Done 2026-11-28**, see R0 above.
 2. This ADR accepted.
 3. Implementation behind a bench feature, with the QEMU gates.
 4. Metal gates.
