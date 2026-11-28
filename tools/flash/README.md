@@ -46,6 +46,8 @@ the stub image, an HBoot payload built with `cargo build --release --features fl
 
 **What is missing** before a CM5 can be flashed from the page:
 
-1. The stub on metal: packing it into `boot.img` (HBoot + the signed stub payload) and the metal test plan
-   M1–M6 in ADR 0070. Step M1 (rpiboot only) can run before the stub is packed.
+1. The stub on metal: the metal test plan M1–M6 in ADR 0070. Packing is done:
+   `HEQK_KEYDIR=<keydir> os/kernel/flashstub/mkbootdir.sh OUT` builds HBoot + the hybrid-signed stub into a FAT
+   ramdisk `boot.img` next to `bootfiles.bin` and a `boot_ramdisk=1` `config.txt` (the three files the page
+   serves; `rpiboot -d OUT` serves them from a host too). Nothing on metal yet.
 2. A USB ID for the stub (Q2; both sides use a pid.codes test ID as a placeholder).
