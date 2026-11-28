@@ -550,6 +550,17 @@ if [ "$FAILS" -gt 0 ]; then
   echo ""
   echo " ┌─ HEAL: first failing gate = $ff_ph ($ff_what)"
   echo " │  missing marker: '$ff_marker'"
+  # What the kernel DID say for that gate (e.g. "[P-x] SKIP <reason>" / "[P-x] FAIL <reason>"): the CI log has only
+  # this report, so without these lines a missing marker cannot be diagnosed from CI.
+  ff_tag="${ff_marker%%]*}]"
+  if grep -qF "$ff_tag" "$LOG"; then
+    echo " │  the kernel's own lines for ${ff_tag}:"
+    grep -F "$ff_tag" "$LOG" | cut -c1-300 | head -5 | sed 's/^/ │    /'
+  else
+    echo " │  the kernel printed nothing for ${ff_tag}"
+  fi
+  # The script's own device-tree step (ADR 0061 M2): whether a firmware tree was loaded for the main boot.
+  echo " │  device tree for the main boot: ${VDTB_ARG:-NONE (dumpdtb or dtc failed, or dtc missing)}"
   # GitHub Actions annotation: names every failing gate without needing the (auth-only) log.
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
     echo "::error title=validate.sh: ${FAILS} failing gate(s)::first = ${ff_ph}, missing '${ff_marker}'. Failing: $(printf '%s ' "${FAILED_LIST[@]:-}")"
