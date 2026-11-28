@@ -264,6 +264,14 @@ fn q_quant(x: &[i64], q: &mut [i32]) -> Option<u8> {
 /// of length ≥ t. Output: head_dim values (Q16).
 #[allow(clippy::too_many_arguments)]
 pub fn attend(q: &[i64], k: &[i16], ks: &[u8], v: &[i16], vs: &[u8], t: usize, scale: u32, qq: &mut [i32], w: &mut [i64], out: &mut [i64]) -> bool {
+    attend_with(crate::Simd::SCALAR, q, k, ks, v, vs, t, scale, qq, w, out)
+}
+
+/// [`attend`] with the kernel set `simd`. The NEON form does the two long loops (a query against every cached
+/// K, the weighted sum of every cached V) with widening multiplies, four cached positions of V per pass over
+/// the output. Integer arithmetic in another order: the numbers are [`attend`]'s, bit for bit.
+#[allow(clippy::too_many_arguments)]
+pub fn attend_with(simd: crate::Simd, q: &[i64], k: &[i16], ks: &[u8], v: &[i16], vs: &[u8], t: usize, scale: u32, qq: &mut [i32], w: &mut [i64], out: &mut [i64]) -> bool {
     let d = q.len();
     let Some(cells) = t.checked_mul(d) else { return false };
     if d == 0 || d > 4096 || t == 0 || k.len() < cells || v.len() < cells || ks.len() < t || vs.len() < t || qq.len() != d || w.len() < t || out.len() != d {
@@ -275,7 +283,7 @@ pub fn attend(q: &[i64], k: &[i16], ks: &[u8], v: &[i16], vs: &[u8], t: usize, s
     // Scores in Q16: Σ qq·kq · 2^(qs + ks_j) is the dot product in Q32.
     let mut max = i64::MIN;
     for ((s, kj), &kshift) in w.iter_mut().zip(k.chunks_exact(d)).zip(ks) {
-        let dot: i64 = qq.iter().zip(kj).map(|(&a, &b)| i64::from(a) * i64::from(i32::from(b))).sum();
+        let dot = dot_wide(simd, qq, kj);
         let sh = i32::from(qs) + i32::from(kshift) - FRAC as i32;
         let dq16 = if sh >= 0 { shl_sat(i128::from(dot), sh as u32) } else { rsr(i128::from(dot), (-sh) as u32) };
         *s = mul_parts(sat(dq16), sc);
@@ -295,20 +303,32 @@ pub fn attend(q: &[i64], k: &[i16], ks: &[u8], v: &[i16], vs: &[u8], t: usize, s
     // order it lies in memory, and a position of weight 0 is not read at all. Integer sums do not depend on
     // the order, so the numbers are those of a column-by-column pass.
     out.fill(0);
-    for (&wj, vj) in w.iter().zip(v.chunks_exact(d)) {
-        if wj == 0 {
-            continue;
-        }
-        // A weight is at most 2^30: as an `i32`, the product is one widening multiply per element.
-        match i32::try_from(wj) {
-            Ok(w32) => {
-                for (o, &x) in out.iter_mut().zip(vj) {
-                    *o += i64::from(w32) * i64::from(x);
-                }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    let done = simd.is_neon() && {
+        // SAFETY: `simd` is the caller's promise of NEON with FP/SIMD enabled; `v` holds `t` rows of `d`
+        // (checked above) and `out` is `d` long.
+        unsafe { neon::weighted_sum(w, v, d, out) }
+    };
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    let done = false;
+    if !done {
+        // The NEON form declines when a weight does not fit an `i32` (it never does: a weight is at most
+        // 2^30) and has then changed nothing but `out`, which is cleared again here.
+        out.fill(0);
+        for (&wj, vj) in w.iter().zip(v.chunks_exact(d)) {
+            if wj == 0 {
+                continue;
             }
-            Err(_) => {
-                for (o, &x) in out.iter_mut().zip(vj) {
-                    *o += wj * i64::from(x);
+            match i32::try_from(wj) {
+                Ok(w32) => {
+                    for (o, &x) in out.iter_mut().zip(vj) {
+                        *o += i64::from(w32) * i64::from(x);
+                    }
+                }
+                Err(_) => {
+                    for (o, &x) in out.iter_mut().zip(vj) {
+                        *o += wj * i64::from(x);
+                    }
                 }
             }
         }
@@ -320,6 +340,127 @@ pub fn attend(q: &[i64], k: &[i16], ks: &[u8], v: &[i16], vs: &[u8], t: usize, s
         *o = sat(if num >= 0 { (num + den / 2) / den } else { -((-num + den / 2) / den) });
     }
     true
+}
+
+/// `Σ a_i · b_i` in `i64` (the caller's bound keeps it inside: `attend`).
+#[inline]
+fn dot_wide(simd: crate::Simd, a: &[i32], b: &[i16]) -> i64 {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if simd.is_neon() && a.len() == b.len() {
+        // SAFETY: `simd` is the caller's promise of NEON with FP/SIMD enabled; the lengths are equal.
+        return unsafe { neon::dot(a, b) };
+    }
+    let _ = simd;
+    a.iter().zip(b).map(|(&x, &y)| i64::from(x) * i64::from(i32::from(y))).sum()
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod neon {
+    use core::arch::aarch64::*;
+
+    /// `Σ a_i · b_i`, wrapping in `i64` (equal to the exact sum whenever that fits).
+    ///
+    /// # Safety
+    /// `a.len() == b.len()`, and the CPU has NEON with FP/SIMD enabled.
+    #[target_feature(enable = "neon")]
+    pub unsafe fn dot(a: &[i32], b: &[i16]) -> i64 {
+        let n = a.len();
+        let (ap, bp) = (a.as_ptr(), b.as_ptr());
+        let (mut s0, mut s1) = (vdupq_n_s64(0), vdupq_n_s64(0));
+        let mut i = 0;
+        // SAFETY (for the block): every read is at an index below `n`, inside both slices.
+        unsafe {
+            while i + 4 <= n {
+                let x = vld1q_s32(ap.add(i));
+                let y = vmovl_s16(vld1_s16(bp.add(i)));
+                s0 = vmlal_s32(s0, vget_low_s32(x), vget_low_s32(y));
+                s1 = vmlal_high_s32(s1, x, y);
+                i += 4;
+            }
+            let mut sum = vaddvq_s64(vaddq_s64(s0, s1));
+            while i < n {
+                sum = sum.wrapping_add(i64::from(*ap.add(i)) * i64::from(*bp.add(i)));
+                i += 1;
+            }
+            sum
+        }
+    }
+
+    /// `out_c += Σ_j w_j · v_jc` over the rows of `v` (each `d` long), skipping rows of weight 0. Returns false
+    /// if a weight does not fit an `i32`; `out` is then partly updated and the caller starts again.
+    ///
+    /// # Safety
+    /// `v.len() >= w.len() * d`, `out.len() == d`, and the CPU has NEON with FP/SIMD enabled.
+    #[target_feature(enable = "neon")]
+    pub unsafe fn weighted_sum(w: &[i64], v: &[i16], d: usize, out: &mut [i64]) -> bool {
+        // Up to four rows of non-zero weight are gathered, then added in one pass over `out`.
+        let mut ws = [0i32; 4];
+        let mut rows = [v.as_ptr(); 4];
+        let mut n = 0usize;
+        for (j, &wj) in w.iter().enumerate() {
+            if wj == 0 {
+                continue;
+            }
+            let Ok(w32) = i32::try_from(wj) else { return false };
+            // SAFETY: `n < 4` here, and row `j` lies inside `v`.
+            unsafe {
+                *ws.get_unchecked_mut(n) = w32;
+                *rows.get_unchecked_mut(n) = v.as_ptr().add(j * d);
+            }
+            n += 1;
+            if n == 4 {
+                // SAFETY: four rows of `d` inside `v`; `out` is `d` long.
+                unsafe { add4(&ws, &rows, d, out) };
+                n = 0;
+            }
+        }
+        if n > 0 {
+            // Unused slots keep weight 0 and a valid row: they add nothing.
+            for slot in n..4 {
+                // SAFETY: `slot < 4`.
+                unsafe {
+                    *ws.get_unchecked_mut(slot) = 0;
+                    *rows.get_unchecked_mut(slot) = *rows.get_unchecked(0);
+                }
+            }
+            // SAFETY: as above; slot 0 holds a row of this call because `n > 0`.
+            unsafe { add4(&ws, &rows, d, out) };
+        }
+        true
+    }
+
+    /// # Safety
+    /// Each of `rows` is readable for `d` values; `out.len() == d`; NEON is available.
+    #[target_feature(enable = "neon")]
+    unsafe fn add4(ws: &[i32; 4], rows: &[*const i16; 4], d: usize, out: &mut [i64]) {
+        let op = out.as_mut_ptr();
+        let [w0, w1, w2, w3] = *ws;
+        let [r0, r1, r2, r3] = *rows;
+        let (k0, k1, k2, k3) = (vdup_n_s32(w0), vdup_n_s32(w1), vdup_n_s32(w2), vdup_n_s32(w3));
+        let mut c = 0;
+        // SAFETY (for the block): every index is below `d`.
+        unsafe {
+            while c + 4 <= d {
+                let (mut lo, mut hi) = (vld1q_s64(op.add(c)), vld1q_s64(op.add(c + 2)));
+                for (r, k) in [(r0, k0), (r1, k1), (r2, k2), (r3, k3)] {
+                    let x = vmovl_s16(vld1_s16(r.add(c)));
+                    lo = vmlal_s32(lo, vget_low_s32(x), k);
+                    hi = vmlal_s32(hi, vget_high_s32(x), k);
+                }
+                vst1q_s64(op.add(c), lo);
+                vst1q_s64(op.add(c + 2), hi);
+                c += 4;
+            }
+            while c < d {
+                let mut acc = *op.add(c);
+                for (r, k) in [(r0, w0), (r1, w1), (r2, w2), (r3, w3)] {
+                    acc = acc.wrapping_add(i64::from(k) * i64::from(*r.add(c)));
+                }
+                *op.add(c) = acc;
+                c += 1;
+            }
+        }
+    }
 }
 
 /// Index of the first maximum.
