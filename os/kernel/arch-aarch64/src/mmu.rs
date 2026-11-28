@@ -145,6 +145,35 @@ impl Mmu {
 }
 
 impl Mmu {
+    /// ADR 0061 R5: map `[va, va+len)` -> `[pa, ...)` in the KERNEL's tables with 2 MiB L2 block descriptors, EL1
+    /// read-write, never executable (a GiB-scale model region in 4 KiB pages would need ~one L3 table per 2 MiB).
+    /// `va` and `pa` 2 MiB-aligned. Refuses to overwrite an L2 entry that is already valid.
+    pub fn map_blocks_2m(&self, va: usize, pa: usize, len: usize) -> bool {
+        const M2: usize = 2 * 1024 * 1024;
+        if !va.is_multiple_of(M2) || !pa.is_multiple_of(M2) || len == 0 {
+            return false;
+        }
+        let mut off = 0;
+        while off < len {
+            let (v, p) = (va + off, pa + off);
+            let Some(l2) = self.table_for_write(l1_ptr(), (v >> 30) & 0x1FF, None) else { return false };
+            let i2 = (v >> 21) & 0x1FF;
+            unsafe {
+                if read_volatile(l2.add(i2)) & 1 != 0 {
+                    return false;
+                }
+                let desc = (p as u64 & ADDR_MASK) | (ATTR_NORMAL << 2) | AF | SH_IS | AP_RW_EL1 | UXN | PXN | BLOCK;
+                write_volatile(l2.add(i2), desc);
+                core::arch::asm!("dsb ish");
+                core::arch::asm!("tlbi vaae1is, {}", in(reg) (v >> 12) as u64);
+                core::arch::asm!("dsb ish");
+                core::arch::asm!("isb");
+            }
+            off += M2;
+        }
+        true
+    }
+
     /// The table an entry points to (None: not a table).
     fn table_at(table: *mut u64, idx: usize) -> Option<*mut u64> {
         if table.is_null() {

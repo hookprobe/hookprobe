@@ -18143,6 +18143,33 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
     let (p_off, p_len, b_off, b_len, total) = (word(0), word(1), word(2), word(3), word(4));
     let inside = |o: u64, l: u64| o.checked_add(l).is_some_and(|e| e <= total);
     let ok = p_off >= 64 && inside(p_off, p_len) && inside(b_off, b_len) && p_len > 0 && b_len > 0 && MODEL_PA.checked_add(total).is_some_and(|e| e <= ram_end);
+    // ADR 0061 R5: the KERNEL verifies the model (HNX signature over its header + every Merkle segment) before any
+    // worker may map it: whole region mapped into core 0's tables with 2 MiB blocks, then neuro-hnx's loader with
+    // the kernel's own Ed25519. A tampered model is proven refused first, then the intact one verified.
+    let verified = ok && {
+        const VERIFY_VA: usize = 0x7_0000_0000;
+        let span = ((total as usize) + 0x1F_FFFF) & !0x1F_FFFF;
+        if !mmu.map_blocks_2m(VERIFY_VA, MODEL_PA as usize, span) {
+            kprint!(" [P-mem-model] FAIL could not map the region for verification\n");
+            arch_aarch64::semihosting::exit(1);
+        }
+        let region = unsafe { core::slice::from_raw_parts_mut(VERIFY_VA as *mut u8, total as usize) };
+        let (p_off, p_len, b_off, b_len) = (p_off as usize, p_len as usize, b_off as usize, b_len as usize);
+        // Tamper test: one flipped bundle byte must fail verification.
+        let at = b_off + b_len / 2;
+        region[at] ^= 0x40;
+        let tampered_ok = verify_model(&region[p_off..p_off + p_len], &region[b_off..b_off + b_len]);
+        region[at] ^= 0x40;
+        if tampered_ok {
+            kprint!(" [P-mem-model] FAIL a model with one flipped byte VERIFIED\n");
+            arch_aarch64::semihosting::exit(1);
+        }
+        verify_model(&region[p_off..p_off + p_len], &region[b_off..b_off + b_len])
+    };
+    if ok && !verified {
+        kprint!(" [P-mem-model] FAIL the model's signature or a segment did not verify: NOT registered for workers\n");
+        arch_aarch64::semihosting::exit(1);
+    }
     if !ok || !arch_aarch64::smp::set_model_region(MODEL_PA, total) {
         kprint!(" [P-mem-model] FAIL a malformed container header (prefix {}+{}, bundle {}+{}, total {})\n", p_off, p_len, b_off, b_len, total);
         arch_aarch64::semihosting::exit(1);
@@ -18151,9 +18178,50 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         slot.store(v, Ordering::Relaxed);
     }
     kprint!(
-        " [P-mem-model] PASS model container at {:#x} (above 4 GiB, outside the kernel's map and frame pool) from {}{}: header checked through a core-0 window at {:#x}, prefix {} B + bundle {} B, {} B registered as the read-only worker model region (2 MiB blocks); {} MiB of RAM above 4 GiB discovered\n",
+        " [P-mem-model] PASS model container at {:#x} (above 4 GiB, outside the kernel's map and frame pool) from {}{}: KERNEL-VERIFIED (HNX signature + every Merkle segment, kernel Ed25519; one flipped byte refused) before any worker maps it; header checked through a core-0 window at {:#x}, prefix {} B + bundle {} B, {} B registered as the read-only worker model region (2 MiB blocks); {} MiB of RAM above 4 GiB discovered\n",
         MODEL_PA, source,
         if stream_note.0 > 0 { alloc::format!(" ({} DMA requests of up to {} KiB straight into the region in {} ms, emulated; a DMA target in kernel memory refused)", stream_note.0, arch_aarch64::virtio_blk::MAX_DMA / 1024, stream_note.1) } else { alloc::string::String::new() },
         WINDOW_VA, p_len, b_len, total, (ram_end - MODEL_PA) >> 20
     );
+}
+
+/// ADR 0061 R5: the kernel's trust policy for a worker model (QEMU gate: the build host's test key and tag).
+#[cfg(feature = "smpboot")]
+struct KernelModelTrust;
+#[cfg(feature = "smpboot")]
+impl neuro_hnx::Platform for KernelModelTrust {
+    fn target(&self) -> u8 {
+        neuro_hnx::target::QEMU_VIRT
+    }
+    fn features(&self) -> u32 {
+        0
+    }
+    fn engine_abi(&self) -> u16 {
+        1
+    }
+    fn verify(&self, scheme: u8, digest: &[u8; 32], sig: &[u8]) -> bool {
+        if scheme != neuro_hnx::scheme::ED25519 || sig.len() != 64 {
+            return false;
+        }
+        // Ed25519 over tag || digest, as the Conductor's signer produces (crypto::sign(seed, TAG, digest)).
+        let mut m = [0u8; 8 + 32];
+        m[..8].copy_from_slice(b"test/hnx");
+        m[8..].copy_from_slice(digest);
+        let Ok(s) = ed25519_compact::Signature::from_slice(sig) else { return false };
+        ed25519_compact::PublicKey::new(*engine_gate::PK).verify(m, &s).is_ok()
+    }
+    fn licence_allowed(&self, spdx: &[u8]) -> bool {
+        spdx == b"AGPL-3.0-only"
+    }
+    fn min_svn(&self, _: &[u8; 16]) -> u32 {
+        1
+    }
+}
+
+/// Signature over the header, then every segment against its Merkle leaf (neuro_hnx::Loader, unchanged).
+#[cfg(feature = "smpboot")]
+fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
+    let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust) else { return false };
+    let seg = 1usize << 16;
+    (0..bundle.len().div_ceil(seg)).all(|i| l.accept_in_place(i as u32, bundle).is_ok())
 }
