@@ -49,9 +49,16 @@ LOG="${VALIDATE_KEEP_LOG:-$(mktemp)}"
 VDTB_DIR=$(mktemp -d)
 VDTB="$VDTB_DIR/virt.dtb"
 VDTB_ARG=""
-if command -v dtc >/dev/null 2>&1 \
-   && qemu-system-aarch64 -M virt,dumpdtb="$VDTB_DIR/raw.dtb" -cpu cortex-a72 -smp 4 -m 6G -nographic >/dev/null 2>&1 \
-   && dtc -q -I dtb -O dtb -o "$VDTB" "$VDTB_DIR/raw.dtb"; then
+# -nic none: dumpdtb otherwise creates virt's default PCI NIC, whose option ROM (efi-virtio.rom, package ipxe-qemu)
+# a --no-install-recommends runner does not have, and QEMU then exits without dumping. The tree is the same: the
+# kernel reads only /memory, /cpus and /psci, and the boot's NIC is a virtio-mmio device that needs no ROM.
+if ! command -v dtc >/dev/null 2>&1; then
+  echo "[dtb] dtc not found (package device-tree-compiler): no firmware tree, [P-mem-discover] will SKIP"
+elif ! VDTB_ERR=$(qemu-system-aarch64 -M virt,dumpdtb="$VDTB_DIR/raw.dtb" -cpu cortex-a72 -smp 4 -m 6G -nographic -nic none 2>&1 >/dev/null); then
+  echo "[dtb] qemu dumpdtb FAILED: ${VDTB_ERR}"
+elif ! VDTB_ERR=$(dtc -q -I dtb -O dtb -o "$VDTB" "$VDTB_DIR/raw.dtb" 2>&1); then
+  echo "[dtb] dtc FAILED: ${VDTB_ERR}"
+else
   VDTB_ARG="-device loader,file=$VDTB,addr=0x40000000,force-raw=on"
 fi
 # -m 6G (ADR 0061 M1): RAM above 4 GiB exists, so [P-mem-model] can place the worker model region there. The kernel's
