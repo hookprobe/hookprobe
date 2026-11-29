@@ -323,6 +323,11 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
 
     let entry = __smp_secondary_entry as *const () as usize as u64;
     let ctx = b as *const BootBlock as u64;
+    // On CM5 a core is started only through HBoot: without its gate, refuse rather than issue `hvc #0`.
+    if cfg!(feature = "cm5") && !hboot_gate() {
+        b.status.store(ST_OFF, Ordering::Relaxed);
+        return (StartResult::Refused(-120), None);
+    }
     let rc = if hboot_gate() { hboot_cpu_on(mpidr, entry, ctx) } else { psci_cpu_on(mpidr, entry, ctx) };
     if rc != 0 {
         b.status.store(ST_OFF, Ordering::Relaxed);
@@ -638,8 +643,14 @@ use heqk_worker::ring::{Consumer, Producer, Ring};
 /// The SGI used as the worker doorbell.
 pub const SGI_DOORBELL: u32 = 1;
 /// QEMU `virt` GICv2 bases (`smpboot` is refused with `cm5`; CM5 gets its own in S0b/S1 metal).
-const GICD: usize = 0x0800_0000;
+#[cfg(not(feature = "cm5"))]
+const GICD: usize = 0x0800_0000; // QEMU virt
+#[cfg(not(feature = "cm5"))]
 const GICC: usize = 0x0801_0000;
+#[cfg(feature = "cm5")]
+const GICD: usize = 0x10_7FFF_9000; // BCM2712 GIC-400 (GICv2, same layout; see gic.rs)
+#[cfg(feature = "cm5")]
+const GICC: usize = 0x10_7FFF_A000;
 /// S1c: worker timer rate = counter frequency / this (1 kHz heartbeat).
 const TICK_PERIOD_DIV: Option<u64> = Some(1000);
 /// Words in the shared read-only data window.
@@ -715,7 +726,7 @@ impl Port {
         if m == 0 {
             return false;
         }
-        // SAFETY: QEMU virt GICD, device-mapped by core 0's tables.
+        // SAFETY: the GICv2 distributor (QEMU virt or CM5 GIC-400), device-mapped by core 0's tables.
         unsafe { heqk_worker::gic::send_sgi(GICD, m, SGI_DOORBELL) };
         true
     }
