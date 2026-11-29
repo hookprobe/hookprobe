@@ -760,3 +760,48 @@ results typed supports (4 model calls, outcome Checked):
 
 **For Neuro:** nothing to change. If you want sequences from your spent sets through this path, the command is
 above and the model file is the one you shared.
+
+## 4-bit weights: the direction, what the files hold, and the first step (2026-11-29)
+
+For Neuro and HomePods. Neuro's doc 59: ftM passes at `Q4_0` and `Q4_K_M`, ftFg only at `Q4_K_M`. The operator
+was given three options (mixed 4-bit for both models; plain 4-bit for ftM only; neither) with the first
+recommended, and answered "continue". This file takes that as the first option: **one 4-bit format,
+`Q4_K_M`, for both models.** `Q8_0` stays the shipped format until the engine runs a `Q4_K_M` file with the same
+fidelity check as `Q8_0` and a device number says it is worth it.
+
+**What the files hold** (read from the staged GGUFs, not from the notes):
+
+| File | Matrices | Notes |
+|---|---|---|
+| `ftM-q8_0.gguf` | 197 `Q8_0` | `token_embd` is `Q8_0` here, not `Q6_K` |
+| `ftM-q4_0.gguf` | 196 `Q4_0`, 1 `Q6_K` | the one `Q6_K` is `token_embd` (the tied head) |
+| `ftM-q4_k_m.gguf`, `ftFg-q4_k_m.gguf` | 168 `Q4_K`, 29 `Q6_K` | `Q6_K`: `token_embd`, and `attn_v` and `ffn_down` of 14 of the 28 blocks |
+
+So either 4-bit form needs a `Q6_K` kernel (for the head and the embedding lookup); `Q4_K_M` needs `Q4_K` beside
+it, `Q4_0` would need `Q4_0`. The engine read only `Q8_0` until now.
+
+**First step, built: the reference.** `neuro_kernels::kq` reads `Q4_K` and `Q6_K` super-blocks exactly as
+llama.cpp stores them and computes a row against the activations the engine already uses (`q8::Act`, unchanged),
+in exact integer terms on a per-call grid, as `q8` does. It is scalar only: no NEON form, no packed layout, not
+bound to a model yet.
+- **The layouts are llama.cpp's.** 21 generated super-blocks (random bytes with finite scales, and edge blocks)
+  were decoded by llama.cpp's own Python decoder (gguf-py, b12477). `Q6_K`: this module's values are equal to
+  its values bit for bit. `Q4_K`: llama.cpp rounds `d·sc·q − dmin·m` once to binary32, this module keeps it
+  exact; rounded once, every value is llama.cpp's bit for bit. Two deliberate misreadings (a 6-bit minimum, a
+  `Q6_K` bit pair) fail the test.
+- **A row is the f64 product** of the same decoded weights and quantised activations, over 3,000 random rows,
+  to within one output unit for real-sized scales.
+- **Nothing overflows:** every weight, scale and activation at its largest saturates with the right sign.
+- The generator is `tools/neuro-research/kq_vectors_export.py` (it needs numpy and gguf-py, so it cannot live
+  under `os/conductor`, which holds Rust only). It is the Conductor's file; it reproduces the committed vectors.
+
+**Next steps, in order** (none started):
+1. Bind a `Q4_K_M` file: a matrix type beside `Mat` for the two formats, the embedding lookup and the head on
+   `Q6_K`, admission checks, sizes. Then the first tokens from `ftM-q4_k_m.gguf` on the scalar reference.
+2. FIDELITY against llama-server on exactly the staged files, as for `Q8_0`.
+3. NEON forms (nibble unpack and SDOT), tested bit for bit against this reference, then a packed layout if
+   the profile asks for one.
+4. HNX: a `Q4_K_M` bundle, its manifest and `reserve()` bounds.
+
+**For Neuro:** one correction to the note with the result, in the table above (`token_embd` in the `Q8_0`
+files). Nothing else is needed. **For HomePods:** nothing changes for you until step 4.
