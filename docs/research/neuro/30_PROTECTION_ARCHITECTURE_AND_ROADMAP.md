@@ -78,7 +78,7 @@ fixed-point tree port possible later.
 | **M5** | **Kernel requests R-P1…R-P4** (doc 29 §7). | HomePods decision recorded. | HomePods |
 | **M6** | **Field study (P7).** One lived-in home, 2+ weeks, observe-only. | Alerts per device-week and owner-rated precision. | operator |
 | **M7** | **Explainer:** doc 26 result → blind v6 or ship guard + base. | Gate result recorded. **Status 2026-11-23:** ftFg is the candidate; doc 36's mixH fixed thin evidence but over-used `insufficient_evidence` (8.3% on mal, 32.4% on sus), so it was not eligible; blind v7 not built; ftFg stays, thin evidence its recorded limitation. | Neuro (running) |
-| **Research (after M3)** | DNA v2 (DNS features), 10-min windows, drift detection (ADWIN), fixed-point trees in EL0 | — | — |
+| **Research (after M3)** | DNA v2 (DNS features), 10-min windows, drift detection (ADWIN), fixed-point trees in EL0. **L1-0 (doc 58, 2026-11-29): NO-GO.** Integer trees (1.9 KB table, exact parity) trained on the same dev data as S1 were worse on real homes (3.8 vs 0.101 false alerts per device-day) and reached 7/18 on Kitsune Mirai. L1 is closed on the current training data; the next attempt needs a second lab's malware and home-like benign data for training. | — | — |
 
 ## 5. Dataset and licence register
 

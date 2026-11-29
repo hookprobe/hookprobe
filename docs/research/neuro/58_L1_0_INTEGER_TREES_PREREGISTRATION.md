@@ -1,6 +1,6 @@
 # 58: L1-0, integer decision trees as the next L1 candidate (pre-registration, 2026-11-29)
 
-**Status: PRE-REGISTERED.** This doc and the run script were committed and pushed before the run, and before any
+**Status: RUN 2026-11-29, NO-GO** (§9). Pre-registered first: This doc and the run script were committed and pushed before the run, and before any
 real window was scored by the candidate. The result is appended as §9, unedited, after the one run.
 
 ## 1. Why this study, and what it can show
@@ -124,6 +124,103 @@ python -I tools/neuro-research/bench/l1_0_run.py --dev iot23_dev.jsonl,ctu13_dev
   --malware ../m4/intake/malware.jsonl --homes ../m4/intake/homes.jsonl --out t1
 ```
 
-## 9. Result
+## 9. Result (one run, 2026-11-29, after the pre-registration push `62c9f3d7`)
 
-(appended after the run)
+**Verdict: NO-GO.** G1, G2 and G3 fail; G4 passes; the harness check holds (the frozen S1 reproduced M4 exactly).
+Under §5, **L1 is closed on the current training data.** No acquisition is requested on L1-0's account. T1 is not an
+L1-1 candidate.
+
+Output, unedited (`run1.log`):
+
+```
+inputs: all 4 files match the doc 58 pins
+dev: 544 windows, 242 malicious, 13 captures
+
+PART A: leave-one-capture-out (dev)
+  fold CTU-13.Dataset-42                        windows  47 malicious   5
+  fold CTU-13.Dataset-46                        windows  15 malicious   2
+  fold CTU-13.Dataset-49                        windows 109 malicious  20
+  fold CTU-IoT-Malware-Capture-1-1              windows 226 malicious 113
+  fold CTU-IoT-Malware-Capture-3-1              windows  38 malicious  38
+  fold CTU-IoT-Malware-Capture-42-1             windows   9 malicious   0
+  fold CTU-IoT-Malware-Capture-44-1             windows   3 malicious   0
+  fold CTU-IoT-Malware-Capture-48-1             windows  13 malicious  11
+  fold CTU-IoT-Malware-Capture-49-1             windows   9 malicious   9
+  fold CTU-IoT-Malware-Capture-52-1             windows  18 malicious  16
+  fold CTU-IoT-Malware-Capture-60-1             windows  25 malicious   3
+  fold CTU-IoT-Malware-Capture-7-1              windows  26 malicious  25
+  fold Somfy-01                                 windows   6 malicious   0
+
+| method | recall | held-out benign FPR | false alerts / device-day | AUC |
+|---|---|---|---|---|
+| T1 integer trees (candidate) | 239/242 = 0.988 | 0.0927 | 2.225 | 0.980 |
+| S1 recipe (logreg, refit per fold) | 236/242 = 0.975 | 0.0530 | 1.272 | 0.990 |
+| T2 = T1 + per-device deviation (reported) | 241/242 = 0.996 | 0.0927 | 2.225 | 0.980 |
+| L0 rules AND T1 (reported) | 231/242 = 0.955 | 0.0232 | 0.556 | — |
+
+per held-out capture (malicious windows): recall T1 / S1
+  CTU-13.Dataset-42                        3/5 = 0.600 / 2/5 = 0.400
+  CTU-13.Dataset-46                        2/2 = 1.000 / 0/2 = 0.000
+  CTU-13.Dataset-49                        20/20 = 1.000 / 20/20 = 1.000
+  CTU-IoT-Malware-Capture-1-1              113/113 = 1.000 / 113/113 = 1.000
+  CTU-IoT-Malware-Capture-3-1              38/38 = 1.000 / 38/38 = 1.000
+  CTU-IoT-Malware-Capture-48-1             11/11 = 1.000 / 11/11 = 1.000
+  CTU-IoT-Malware-Capture-49-1             9/9 = 1.000 / 9/9 = 1.000
+  CTU-IoT-Malware-Capture-52-1             16/16 = 1.000 / 16/16 = 1.000
+  CTU-IoT-Malware-Capture-60-1             2/3 = 0.667 / 2/3 = 0.667
+  CTU-IoT-Malware-Capture-7-1              25/25 = 1.000 / 25/25 = 1.000
+McNemar malicious (T1 only caught 3, S1 only 0): p = 0.2500
+McNemar benign (T1 only quiet 1, S1 only quiet 13): p = 0.0018
+
+T1 frozen on all dev: digest dd7adf8560f46b608ed9019585c61e112949ad0ac19b3ac2a1306a1fae62bfc2, file sha256 dd7adf8560f46b608ed9019585c61e112949ad0ac19b3ac2a1306a1fae62bfc2, thr_q -518649
+
+PART B: spent cross-lab check (one look)
+
+| capture | malicious | T1 detected | S1 detected | benign (bystanders) | T1 alerts | S1 alerts |
+|---|---|---|---|---|---|---|
+| ARP MitM_pcap | 5 | 0 | 0 | 0 | 0 | 0 |
+| Active Wiretap_pcap | 4 | 0 | 0 | 3 | 0 | 0 |
+| Fuzzing_pcap | 2 | 0 | 0 | 1 | 0 | 0 |
+| Mirai_pcap | 18 | 7 | 4 | 30 | 9 | 3 |
+| OS Scan_pcap | 2 | 1 | 1 | 3 | 1 | 0 |
+| SSDP Flood_pcap | 2 | 0 | 0 | 10 | 4 | 7 |
+| SSL Renegotiation_pcap | 2 | 1 | 0 | 6 | 1 | 4 |
+| SYN DoS_pcap | 1 | 1 | 1 | 10 | 2 | 8 |
+| Video Injection_pcap | 2 | 0 | 0 | 5 | 0 | 0 |
+
+Kitsune Mirai recall: T1 7/18 = 0.389 (Wilson 0.203-0.614), S1 4/18 = 0.222 [harness: M4 had 4/18]
+12 homes false alerts per device-day: T1 27838/175145 = 3.815, S1 735/175145 = 0.101 [harness: M4 had 735/175145] over 474 devices
+worst T1 home devices: fc:a1:83:e9:a3:c0 24.00 (57/57), fc:49:2d:06:1e:7b 24.00 (55/55), fc:3f:db:84:b9:72 24.00 (89/89), fa:6d:b7:7d:9e:15 24.00 (16/16), f8:ff:c2:6a:73:e7 24.00 (1/1)
+
+PART C: integer path
+
+integer path: 0 windows differ (scalar vs vector); table 1924 bytes; refit digest identical
+
+GATES
+  G1 dev: FAIL  recall 0.988 (>= 0.90), FPR 0.0927 vs S1 0.0530 (<=)
+  G2 Kitsune: FAIL  Kitsune Mirai 7/18 (>= 9/18)
+  G3 homes: FAIL  homes 3.815 (<= 0.14)
+  G4 integer: PASS  differ 0, 1924 B, refit True
+  harness (frozen S1 reproduces M4): yes
+VERDICT: NO-GO
+```
+
+### Reading (descriptive; nothing here changes the verdict)
+
+1. **T1 is worse than S1 on the axis that matters most.** Development recall is a tie (0.988 vs 0.975, McNemar
+   p = 0.25). Held-out benign false alarms are worse (9.3% vs 5.3%, p = 0.002). On the 12 real homes T1 raises
+   3.8 false alerts per device-day, 38 times S1's 0.101.
+2. **The likely cause is extrapolation, not tuning.** Home windows often fall outside the lab training range.
+   The quantiser clips them to 0 or 255, and trees put every clipped value into the outermost leaf, which in lab
+   data was mostly malicious. Several home devices alert in every hour (57/57, 89/89). S1's linear score degrades
+   more gently outside the range. This is a hypothesis; it was not tested here, and testing it on these spent homes
+   would be tuning on them.
+3. **Cross-lab recall improved a little but not enough:** 7/18 vs S1's 4/18 on Kitsune Mirai, below the 9/18 stop bar.
+4. **What the result says about L1 in general:** two model families trained on one lab's captures now fail the same
+   way off that lab. The next attempt needs training data from more than one lab, and benign data that covers real
+   homes, before the model family is worth changing again. This is §5's NO-GO rule.
+5. **Reported variants:** T2 (per-device deviation) changes nothing on held-out FPR. "L0 rules AND T1" gives
+   0.556 false alerts per device-day on dev at 0.955 recall, the same shape as doc 28's best row. It was not run on
+   the homes, so nothing more can be said about it.
+6. **What carries forward:** `gbt_fixed.py`, an integer-by-construction tree trainer with a 1.9 KB table and exact
+   scalar/vector parity, usable for a later candidate on better data.
