@@ -34,7 +34,8 @@ fuzz_one heqk-boot-abi payload_header 8192
 # the firmware DTB reader HBoot uses for platform discovery (boot_abi::fdt — ADR 0061 D1, ADR 0062 T0)
 fuzz_one heqk-boot-abi fdt_parse 131072
 # the kernel crate's network-facing parsers (same source files, #[path]) — SEC-02; owner_journal = A9 (journal replay)
-for t in http_req dns_wire tls_hello frame_meta cfg_bundle owner_journal; do
+# p0_node = the Conductor's P0 node on untrusted capability/request bytes (ADR 0071, kernel/src/p0node.rs)
+for t in http_req dns_wire tls_hello frame_meta cfg_bundle owner_journal p0_node; do
   fuzz_one heqk-kernel "$t" 4096
 done
 # the control channel's record layer (securechannel.rs: rekey epochs, replay windows, key retirement) — W4
