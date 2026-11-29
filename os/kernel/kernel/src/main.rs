@@ -3957,6 +3957,11 @@ fn cm5_p10_probe() {
                             ($cs:expr, $now:ident, $freq:ident) => {{
                                 let t0 = $now();
                                 chosen_cs = $cs;
+                                // The DFS watch follows the target: armed for a DFS chanspec (the firmware runs the CAC),
+                                // cleared for any other. CM5 metal 2026-11-29: a move from DFS ch52 to 36/80 left the watch
+                                // armed; it read dfs_status 0 on the non-DFS channel as "left the channel" (radar) and fell
+                                // back to the old channel. Every caller (DFS fallback, wifi-diag, ARI) gets it right here.
+                                dfs_watch = if hal::chanspec_is_dfs(chosen_cs) { Some(hal::DfsWatch::new()) } else { None };
                                 let _ = cyw43::ap_stop();
                                 #[cfg(feature = "wpa3")]
                                 cyw43::ap_sae_forget_all();
