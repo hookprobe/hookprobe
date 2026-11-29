@@ -377,6 +377,13 @@ static mut PROBE_STATS: (u64, u64) = (0, 0);
 pub fn probe_stats() -> (u64, u64) {
     unsafe { PROBE_STATS }
 }
+/// (probes run, probes failed) per probe slot, in `probe_tick` order: el0-lansvc, el0-tlshost, el0-hsh, el0-wpa
+/// (AH-D1: proves each server's probe actually runs on the device, not only the total).
+static mut PROBE_BY: [(u64, u64); 4] = [(0, 0); 4];
+pub const PROBE_NAMES: [&str; 4] = ["el0-lansvc", "el0-tlshost", "el0-hsh", "el0-wpa"];
+pub fn probe_by_server() -> [(u64, u64); 4] {
+    unsafe { PROBE_BY }
+}
 
 /// H4a: one functional probe when due (the main loop calls this every iteration; it costs one comparison until then,
 /// and at most one bounded EL0 excursion per `PROBE_PERIOD_MS`).
@@ -398,8 +405,12 @@ pub fn probe_tick(now_ms: u64) {
     if let Some(ok) = r {
         unsafe {
             PROBE_STATS.0 += 1;
+            let by = &mut *core::ptr::addr_of_mut!(PROBE_BY);
+            let i = (slot as usize).min(3);
+            by[i].0 += 1;
             if !ok {
                 PROBE_STATS.1 += 1;
+                by[i].1 += 1;
             }
         }
         if !ok {
@@ -543,7 +554,11 @@ pub fn render(w: &mut crate::mcstate::JsonBuf<'_>, limit: usize) {
     }
     w.raw("}");
     let (pr, pf) = probe_stats();
-    let _ = write!(w, ",\"probes\":{{\"period_ms\":{},\"run\":{},\"failed\":{}}},\"now_ms\":{},\"recoveries\":[", hal::superv::PROBE_PERIOD_MS, pr, pf, now_ms());
+    let _ = write!(w, ",\"probes\":{{\"period_ms\":{},\"run\":{},\"failed\":{},\"by_server\":{{", hal::superv::PROBE_PERIOD_MS, pr, pf);
+    for (i, (r, f)) in probe_by_server().iter().enumerate() {
+        let _ = write!(w, "{}\"{}\":{{\"run\":{},\"failed\":{}}}", if i > 0 { "," } else { "" }, PROBE_NAMES[i], r, f);
+    }
+    let _ = write!(w, "}}}},\"now_ms\":{},\"recoveries\":[", now_ms());
     for (i, r) in jj.newest_first().take(limit).enumerate() {
         let _ = write!(w, "{}{{\"seq\":{},\"component\":\"{}\",\"kind\":\"{}\",\"rung\":\"{}\",\"outcome\":\"{}\",\"repeats\":{},\"t_detect_ms\":{},",
             if i > 0 { "," } else { "" }, r.seq, component_name(r.component), r.kind.name(), r.rung.name(), r.outcome.name(), r.repeats, r.t_detect_ms);
