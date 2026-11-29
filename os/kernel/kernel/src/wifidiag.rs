@@ -250,35 +250,23 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
             let _ = writeln!(w, "csa readback chanspec={:?} reached_target_after_ms={:?}", cyw43::current_chanspec(), seen);
         }
         Req::Country(i) => {
+            // the product primitive (ARI G50): set while down, read back, refresh the allowed list; then RO again
             let iso = COUNTRIES[i as usize];
             let t0 = diag::now_ms();
-            let d = diag::down();
-            let s = diag::country_set(&iso, 0);
-            let mut rb = [0u8; 12];
-            let g = diag::get_iovar(b"country", &[], &mut rb);
-            let mut cl = [0u8; 1536];
-            let n = diag::get_iovar(b"chanspecs", &[0; 4], &mut cl);
-            let cnt = u32::from_le_bytes([cl[0], cl[1], cl[2], cl[3]]);
-            let _ = writeln!(w, "country probe {}: down ok={} set ok={} st={} ({}) | readback ok={} abbrev={} rev={} ccode={} | chanspecs ok={} count={}",
-                core::str::from_utf8(&iso).unwrap_or("?"), d.0, s.0, s.1, s.1 as i32, g.0,
-                core::str::from_utf8(&rb[0..2]).unwrap_or("?"), i32::from_le_bytes([rb[4], rb[5], rb[6], rb[7]]),
-                core::str::from_utf8(&rb[8..10]).unwrap_or("?"), n.0, cnt);
-            if n.0 {
-                let k = (cnt as usize).min(380);
-                let _ = write!(w, "chanspecs:");
-                for j in 0..k {
-                    let o = 4 + 4 * j;
-                    let _ = write!(w, " {:04x}", u16::from_le_bytes([cl[o], cl[o + 1]]));
-                }
-                let _ = writeln!(w);
+            let r = cyw43::set_country_down(&iso);
+            let allowed = cyw43::allowed_chanspecs();
+            let _ = writeln!(w, "country probe {} via set_country_down: {:?} | in force {} | allowed list {} entries (first {:04x?})",
+                core::str::from_utf8(&iso).unwrap_or("?"), r, core::str::from_utf8(&cyw43::country_in_force()).unwrap_or("?"),
+                allowed.len(), &allowed[..allowed.len().min(4)]);
+            let k = allowed.len().min(100);
+            let _ = write!(w, "chanspecs:");
+            for c in &allowed[..k] {
+                let _ = write!(w, " {:04x}", c);
             }
-            // restore the bench country (RO rev 0) before the AP restarts
-            let s2 = diag::country_set(b"RO", 0);
-            let g2 = diag::get_iovar(b"country", &[], &mut rb);
-            let n2 = diag::get_iovar(b"chanspecs", &[0; 4], &mut cl);
-            let _ = writeln!(w, "country restore RO: set ok={} st={} | readback ok={} ccode={} rev={} | chanspecs ok={} count={} | probe {} ms; AP restart follows",
-                s2.0, s2.1 as i32, g2.0, core::str::from_utf8(&rb[8..10]).unwrap_or("?"), i32::from_le_bytes([rb[4], rb[5], rb[6], rb[7]]),
-                n2.0, u32::from_le_bytes([cl[0], cl[1], cl[2], cl[3]]), diag::now_ms().saturating_sub(t0));
+            let _ = writeln!(w);
+            let r2 = cyw43::set_country_down(b"RO");
+            let _ = writeln!(w, "country restore RO via set_country_down: {:?} | in force {} | allowed {} | probe {} ms; AP restart follows",
+                r2, core::str::from_utf8(&cyw43::country_in_force()).unwrap_or("?"), cyw43::allowed_chanspecs().len(), diag::now_ms().saturating_sub(t0));
             after = After::Restart(cur_cs);
         }
         Req::Bounce(cs) => {
