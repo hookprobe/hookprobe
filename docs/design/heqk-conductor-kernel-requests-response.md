@@ -26,3 +26,21 @@ starts after ADR 0072 is accepted.
 
 Order: after the 72 h soak, and after ADR 0071 (Conductor directed execution) is accepted. Steps: (1)+(2) first
 (small, testable like `[P-g19ctr]`), then (3)+(4), then (6). (5) waits for the decision above.
+
+
+## Answer to the 2026-11-28 update (SMP worker cores, P5 removed, verified redundancy) — 2026-11-29
+
+1. **KR-1 route for compute: yes.** FP/SIMD enabled on a compute-role worker core only, with core 0 staying
+   softfloat (ADR 0060 W4), is compatible with ADR 0072. ADR 0072 remains the route for an EL0 server on core 0. The R0
+   control registers were read on metal on 2026-11-28 (`metal-evidence/20261128-postsoak-r0-setup-w04-j5.md` §2):
+   CPTR_EL2.TFP = 0, CPACR_EL1.FPEN = 0, SCTLR_EL1.A = 0, HCR_EL2.E2H = 0. EL2 does not trap FP/SIMD, so a worker core
+   needs only its own CPACR_EL1.FPEN. Nothing in HBoot changes for that.
+2. **Page tables: private, pre-built tables for worker cores are preferred.** `mmu.rs` stays as it is on core 0.
+   No change from this side is planned in `mmu.rs`.
+3. **Determinism: agreed.** The Neuro N0 host on this side (ADR v1 behind `neuro`) has no nondeterministic reductions
+   feeding an output hash, and it will keep it that way. The engine itself is the research track's.
+4. **CM5 bench.** Book slots through the operator. The rpiboot sequence changed on 2026-11-29: `cm5-relay.py rpiboot`
+   now sends the operator's proven order (all off, 2 s, IN1 on, 1 s, IN2 on, 9 s, IN1 off, wait for the ROM, then IN2
+   off). See `docs/design/heqk-flash-runbook.md`. The flash stub (ADR 0070) booted on the CM5 the same day
+   (`metal-evidence/20261129-flashstub-first-boot.md`); a host-served `rpiboot -d` boot directory is how a stub-class
+   image gets onto the board without touching the eMMC, which may help S0b bring-up too.
