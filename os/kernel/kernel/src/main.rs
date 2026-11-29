@@ -17484,6 +17484,7 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     let (Some(a), Some(b)) = (it.next(), it.next()) else { fail("lost a port") };
     p_smp_simd(a, b, freq, core0_cpacr, engine_bytes);
     p_smp_timer(a, b, freq);
+    p_smp_litmus(a, freq);
     p_smp_engine(a, b, freq);
     // Refusal: a job that points at a kernel word outside the granted window.
     let kernel_addr = core::ptr::addr_of!(KERNEL_PROBE_WORD) as u64;
@@ -18298,4 +18299,113 @@ fn admit_reserve(declared: conductor_engine_entry::Declared, avail_model: u64, a
         return Err("the arena does not fit a worker arena");
     }
     Ok(r)
+}
+
+/// ADR 0060 P1(a) gate `[P-smp-litmus]`: the memory-ordering suite between core 0 and a worker core (store buffering
+/// SB, message passing MP), each with and without barriers, over the worker's shared lines (one per cache line, plain
+/// accesses). With barriers the forbidden outcome must NEVER occur (the gate); without, its count is reported, which
+/// shows the test can see a reordering where the platform makes one (QEMU's TCG follows the host's model; the A76's
+/// weak model is the metal run, P3).
+#[cfg(feature = "smpboot")]
+fn p_smp_litmus(a: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::smp::worker::job::{self, litmus};
+    use core::ptr::{read_volatile, write_volatile};
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-smp-litmus] FAIL {}\n", why);
+        arch_aarch64::semihosting::exit(1);
+    }
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const ROUNDS: u64 = 20_000;
+    let area = a.litmus_area();
+    let mut counts = [0u64; 4];
+    let mut t_total = 0u64;
+    for (slot, (test, bar)) in [(litmus::SB, true), (litmus::SB, false), (litmus::MP, true), (litmus::MP, false)].into_iter().enumerate() {
+        unsafe {
+            write_volatile(area.go.ptr(), 0);
+            write_volatile(area.done.ptr(), 0);
+            core::arch::asm!("dmb ish", options(nostack));
+        }
+        let code = test | if bar { litmus::WITH_BARRIERS } else { 0 };
+        if !a.submit(job::Job { id: 900 + slot as u32, op: job::op::LITMUS, a: u64::from(code) | (ROUNDS << 16), b: area as *const _ as u64 }) {
+            fail("job ring full");
+        }
+        a.doorbell();
+        let t0 = now();
+        let mut forbidden = 0u64;
+        for k in 1..=ROUNDS {
+            unsafe {
+                // Reset this round's lines, then release the worker.
+                write_volatile(area.x.ptr(), 0);
+                write_volatile(area.y.ptr(), 0);
+                write_volatile(area.data.ptr(), 0);
+                write_volatile(area.flag.ptr(), 0);
+                core::arch::asm!("dmb ish", options(nostack));
+                write_volatile(area.go.ptr(), k);
+                // Jitter: sweep how far core 0's half lags the worker's, so the two halves overlap in some rounds
+                // (without it core 0 finishes before the worker even sees `go`, and no reordering can show).
+                let lag = (k.wrapping_mul(0x9E37_79B9) >> 7) % 64;
+                for _ in 0..lag {
+                    core::hint::spin_loop();
+                }
+                let r0 = if test == litmus::SB {
+                    write_volatile(area.x.ptr(), 1);
+                    if bar {
+                        core::arch::asm!("dmb ish", options(nostack));
+                    }
+                    read_volatile(area.y.ptr())
+                } else {
+                    let mut spins = 0u64;
+                    while read_volatile(area.flag.ptr()) != k {
+                        spins += 1;
+                        if spins > 200_000_000 {
+                            fail("the worker never set the flag");
+                        }
+                    }
+                    if bar {
+                        core::arch::asm!("dmb ishld", options(nostack));
+                    }
+                    read_volatile(area.data.ptr())
+                };
+                let mut spins = 0u64;
+                while read_volatile(area.done.ptr()) != k {
+                    spins += 1;
+                    if spins > 200_000_000 {
+                        fail("a litmus round never completed");
+                    }
+                }
+                core::arch::asm!("dmb ish", options(nostack));
+                let r1 = read_volatile(area.r.ptr());
+                let bad = if test == litmus::SB { r0 == 0 && r1 == 0 } else { r0 != k };
+                if bad {
+                    forbidden += 1;
+                }
+            }
+        }
+        t_total += now().wrapping_sub(t0);
+        let d = loop {
+            if let Some(d) = a.poll() {
+                break d;
+            }
+            if now().wrapping_sub(t0) > freq * 60 {
+                fail("the worker's litmus job never returned");
+            }
+        };
+        if d.status != job::status::OK || d.value != ROUNDS {
+            kprint!(" smp-litmus: job status {} rounds {}\n", d.status, d.value);
+            fail("the worker did not complete its rounds");
+        }
+        counts[slot] = forbidden;
+    }
+    if counts[0] != 0 || counts[2] != 0 {
+        kprint!(" smp-litmus: forbidden outcomes WITH barriers: SB {} MP {}\n", counts[0], counts[2]);
+        fail("a forbidden outcome occurred with barriers");
+    }
+    kprint!(
+        " [P-smp-litmus] PASS memory-ordering suite core 0 <-> worker, {} rounds each: SB with dmb ish 0 forbidden (both loads 0), MP with dmb ishst/ishld 0 forbidden (flag seen, data stale); without barriers SB {} and MP {} forbidden outcomes observed (with a 0-63 spin jitter on core 0's half; under QEMU TCG the two halves essentially never overlap, so these counts are 0 here and mean something only on the A76, P3); {} ms emulated\n",
+        ROUNDS, counts[1], counts[3], t_total * 1000 / freq.max(1)
+    );
 }
