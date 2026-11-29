@@ -68,7 +68,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | GF-E4 | local mc-e2e uses a stale UI dist | eng | done | #1427 |
 | GF-E5 | ~980 ms post-upload reload round trips | eng | not reproduced on current main: 6/6 instrumented reloads 834–838 ms, slowest control request 21–22 ms; the one 988 ms reload was on a pre-#1432 image | #1440 (comments) |
 | GF-H1 (W3) | bench certificate SAN (192.168.200.146, unit name) | bench | done+metal | served cert checked 2026-11-21 (`openssl s_client` against 192.168.200.146:443): SAN heqk.local, r3q1.heqk.local, 10.99.0.1, 192.168.200.146, 10.200.0.6, written by the rpiboot flash of 20261120-l01-fwfiles-b1.md |
-| GF-H2 (W3) | browser flasher (ADR 0037) | op / bench | open | remaining-gaps #7 |
+| GF-H2 (W3) | browser flasher (ADR 0070) | op / bench | in progress: stub boots on metal, DWC2 confirmed, HQFL enumerates at high speed; host HELLO/VERIFY (Chrome/Edge) and M1, M3–M6 open | metal-evidence/20261129-flashstub-first-boot.md |
 | GF-H3 (W3) | G19 PoP tunnel on metal | op | done+metal | metal-evidence/20261124-g19-cm5-live-pop.md (10/10) |
 | GF-H4 (W3) | /setup as HQCFG1 bundle metal batch | bench | done+metal (safety path: bad WAN reverts live, MC on the AP) | metal-evidence/20261128-postsoak-r0-setup-w04-j5.md §4 (20/20) |
 
