@@ -838,6 +838,260 @@ pub fn scan_plan(allowed: &[u16], current: u16, ranked: &[u16], out: &mut [u16])
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// calibration evidence (D9, G56): a bounded log the AP loop fills and Mission Control reads
+// ---------------------------------------------------------------------------------------------------------------
+
+/// How an executed change ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Still executing (or a Keep / Halt, which executes nothing).
+    None,
+    /// Verified and kept; `recover_s` = seconds from apply to client recovery.
+    Committed { recover_s: u32 },
+    RolledBack(Fail),
+    Escalated(Fail),
+    Yielded(Fail),
+}
+
+/// One calibration record. Carries no station address or other client identifier (D9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalRecord {
+    pub at_s: u64,
+    pub trigger: Trigger,
+    pub from: u16,
+    pub verdict: Verdict,
+    /// Quality of the weakest input behind the decision (modelled while A2 is false on this firmware).
+    pub quality: Quality,
+    pub candidates: u8,
+    pub active_clients: u16,
+    pub outcome: Outcome,
+}
+
+/// Per-month counters (the long tail beyond the record ring).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MonthSummary {
+    /// `year * 12 + (month - 1)`; 0 = unused.
+    pub month: u32,
+    pub observations: u32,
+    pub evaluations: u32,
+    pub changes: u16,
+    pub committed: u16,
+    pub rolled_back: u16,
+    pub escalated: u16,
+    pub yielded: u16,
+    pub halts: u16,
+}
+
+/// Records kept in full.
+pub const CAL_RECORDS: usize = 64;
+/// Months of summaries kept.
+pub const CAL_MONTHS: usize = 12;
+
+/// Civil date from days since 1970-01-01 (H. Hinnant's algorithm): (year, month 1..=12).
+pub fn year_month(days: u64) -> (u32, u32) {
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    (y as u32, m as u32)
+}
+
+/// The bounded calibration log: the last [`CAL_RECORDS`] non-observation evaluations in full + [`CAL_MONTHS`] monthly
+/// summaries. Continuous observation (1 Hz) is only counted, never recorded, so the ring holds decisions, not noise.
+#[derive(Clone, Copy, Debug)]
+pub struct CalLog {
+    recs: [Option<CalRecord>; CAL_RECORDS],
+    next: usize,
+    months: [MonthSummary; CAL_MONTHS],
+    /// Records ever written (survives the ring's wrap; lets a reader page by sequence).
+    pub seq: u64,
+}
+
+impl Default for CalLog {
+    fn default() -> Self {
+        CalLog { recs: [None; CAL_RECORDS], next: 0, months: [MonthSummary::default(); CAL_MONTHS], seq: 0 }
+    }
+}
+
+impl CalLog {
+    pub fn new() -> CalLog {
+        CalLog::default()
+    }
+
+    fn month_mut(&mut self, at_s: u64) -> &mut MonthSummary {
+        let (y, m) = year_month(at_s / DAY);
+        let key = y * 12 + (m - 1);
+        let i = match self.months.iter().position(|s| s.month == key) {
+            Some(i) => i,
+            None => {
+                let mut o = 0;
+                for (j, s) in self.months.iter().enumerate() {
+                    if s.month < self.months[o].month {
+                        o = j;
+                    }
+                }
+                self.months[o] = MonthSummary { month: key, ..MonthSummary::default() };
+                o
+            }
+        };
+        &mut self.months[i]
+    }
+
+    /// Record one evaluation.
+    pub fn record(&mut self, r: CalRecord) {
+        let s = self.month_mut(r.at_s);
+        if r.trigger == Trigger::Observe {
+            s.observations = s.observations.saturating_add(1);
+            return;
+        }
+        s.evaluations = s.evaluations.saturating_add(1);
+        match r.verdict.decision {
+            Decision::Change { .. } => s.changes = s.changes.saturating_add(1),
+            Decision::Halt(_) => s.halts = s.halts.saturating_add(1),
+            Decision::Keep(_) => {}
+        }
+        self.recs[self.next] = Some(r);
+        self.next = (self.next + 1) % CAL_RECORDS;
+        self.seq += 1;
+    }
+
+    /// Attach the outcome of the most recent Change still without one (the Exec result).
+    pub fn outcome(&mut self, at_s: u64, o: Outcome) -> bool {
+        let mut i = self.next;
+        for _ in 0..CAL_RECORDS {
+            i = (i + CAL_RECORDS - 1) % CAL_RECORDS;
+            if let Some(r) = self.recs[i].as_mut() {
+                if matches!(r.verdict.decision, Decision::Change { .. }) && r.outcome == Outcome::None {
+                    r.outcome = o;
+                    let s = self.month_mut(at_s);
+                    match o {
+                        Outcome::Committed { .. } => s.committed = s.committed.saturating_add(1),
+                        Outcome::RolledBack(_) => s.rolled_back = s.rolled_back.saturating_add(1),
+                        Outcome::Escalated(_) => s.escalated = s.escalated.saturating_add(1),
+                        Outcome::Yielded(_) => s.yielded = s.yielded.saturating_add(1),
+                        Outcome::None => {}
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Records, newest first.
+    pub fn newest(&self) -> impl Iterator<Item = &CalRecord> {
+        (1..=CAL_RECORDS).filter_map(move |k| self.recs[(self.next + CAL_RECORDS - k) % CAL_RECORDS].as_ref())
+    }
+
+    /// Monthly summaries in use, newest first.
+    pub fn months(&self) -> impl Iterator<Item = &MonthSummary> {
+        let mut idx = [0usize; CAL_MONTHS];
+        for (i, v) in idx.iter_mut().enumerate() {
+            *v = i;
+        }
+        // newest first (selection by key; CAL_MONTHS is small)
+        for a in 0..CAL_MONTHS {
+            for b in a + 1..CAL_MONTHS {
+                if self.months[idx[b]].month > self.months[idx[a]].month {
+                    idx.swap(a, b);
+                }
+            }
+        }
+        idx.into_iter().map(move |i| &self.months[i]).filter(|s| s.month != 0)
+    }
+
+    /// The `/api/wifi/calibration` body: `{"seq":N,"records":[…newest first, at most `max`…],"months":[…]}`.
+    pub fn write_json<W: core::fmt::Write>(&self, w: &mut W, max: usize) -> core::fmt::Result {
+        write!(w, "{{\"seq\":{},\"records\":[", self.seq)?;
+        for (n, r) in self.newest().take(max).enumerate() {
+            if n > 0 {
+                w.write_char(',')?;
+            }
+            write_record(w, r)?;
+        }
+        w.write_str("],\"months\":[")?;
+        for (n, s) in self.months().enumerate() {
+            if n > 0 {
+                w.write_char(',')?;
+            }
+            write!(w, "{{\"month\":\"{:04}-{:02}\",\"observations\":{},\"evaluations\":{},\"changes\":{},\"committed\":{},\"rolled_back\":{},\"escalated\":{},\"yielded\":{},\"halts\":{}}}",
+                s.month / 12, s.month % 12 + 1, s.observations, s.evaluations, s.changes, s.committed, s.rolled_back, s.escalated, s.yielded, s.halts)?;
+        }
+        w.write_str("]}")
+    }
+}
+
+pub fn trigger_name(t: Trigger) -> &'static str {
+    match t {
+        Trigger::Observe => "observe",
+        Trigger::Opportunistic => "opportunistic",
+        Trigger::Scheduled => "scheduled",
+        Trigger::Regulatory => "regulatory",
+        Trigger::Operator => "operator",
+    }
+}
+
+pub fn keep_name(k: KeepWhy) -> &'static str {
+    match k {
+        KeepWhy::Observing => "observing",
+        KeepWhy::NoCandidate => "no_candidate",
+        KeepWhy::BelowMinImprovement => "below_min_improvement",
+        KeepWhy::NotDegraded => "not_degraded",
+        KeepWhy::NotPersistent => "not_persistent",
+        KeepWhy::MinDwell => "min_dwell",
+        KeepWhy::ClientsActive => "clients_active",
+        KeepWhy::RateLimited => "rate_limited",
+        KeepWhy::NeedsCsa => "needs_csa",
+    }
+}
+
+pub fn reject_name(r: Reject) -> &'static str {
+    match r {
+        Reject::NoRegdomainList => "no_regdomain_list",
+        Reject::NotInRegdomain => "not_in_regdomain",
+        Reject::WidthNotVerified => "width_not_verified",
+        Reject::DfsNotAllowed => "dfs_not_allowed",
+        Reject::RadarNotConfirmed => "radar_not_confirmed",
+        Reject::Weather => "weather",
+    }
+}
+
+pub fn fail_name(f: Fail) -> &'static str {
+    match f {
+        Fail::ChanspecStorm => "chanspec_storm",
+        Fail::Readback => "readback",
+        Fail::NotServing => "not_serving",
+        Fail::ClientsNotRecovered => "clients_not_recovered",
+        Fail::SelfHeal => "self_heal",
+    }
+}
+
+fn write_record<W: core::fmt::Write>(w: &mut W, r: &CalRecord) -> core::fmt::Result {
+    let v = &r.verdict;
+    write!(w, "{{\"at\":{},\"trigger\":\"{}\",\"from\":{},\"quality\":\"{}\",\"candidates\":{},\"active_clients\":{},",
+        r.at_s, trigger_name(r.trigger), r.from, if r.quality == Quality::Measured { "measured" } else { "modelled" },
+        r.candidates, r.active_clients)?;
+    write!(w, "\"current\":{{\"lo\":{},\"hi\":{}}},\"best\":{{\"chanspec\":{},\"lo\":{},\"hi\":{}}},", v.cur_lo, v.cur_hi, v.best_cs, v.best_lo, v.best_hi)?;
+    match v.decision {
+        Decision::Keep(k) => write!(w, "\"decision\":\"keep\",\"reason\":\"{}\"", keep_name(k))?,
+        Decision::Change { to, method, forced } => write!(w, "\"decision\":\"change\",\"to\":{},\"method\":\"{}\",\"forced\":{}",
+            to, if method == Method::Csa { "csa" } else { "restart" }, forced)?,
+        Decision::Halt(rj) => write!(w, "\"decision\":\"halt\",\"reason\":\"{}\"", reject_name(rj))?,
+    }
+    match r.outcome {
+        Outcome::None => w.write_str(",\"outcome\":null}"),
+        Outcome::Committed { recover_s } => write!(w, ",\"outcome\":{{\"result\":\"committed\",\"recover_s\":{}}}}}", recover_s),
+        Outcome::RolledBack(f) => write!(w, ",\"outcome\":{{\"result\":\"rolled_back\",\"why\":\"{}\"}}}}", fail_name(f)),
+        Outcome::Escalated(f) => write!(w, ",\"outcome\":{{\"result\":\"escalated\",\"why\":\"{}\"}}}}", fail_name(f)),
+        Outcome::Yielded(f) => write!(w, ",\"outcome\":{{\"result\":\"yielded\",\"why\":\"{}\"}}}}", fail_name(f)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // the scheduled window (D7 c)
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -907,7 +1161,7 @@ pub fn window_due(s: &Schedule, now_utc_s: u64, tz_offset_s: i32, jitter_s: u32,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// self-test (the plan's QEMU rows Q1–Q17; Q18 belongs to the evidence store, G56)
+// self-test (the plan's QEMU rows Q1–Q23; Q18 = the evidence store, G56)
 // ---------------------------------------------------------------------------------------------------------------
 
 /// UNII-1 80 MHz (primary 36), the bench's boot choice.
@@ -1134,6 +1388,62 @@ pub fn selftest() -> u32 {
         row(17, guard(CS_52_80, &k).is_err()
             && forced == Decision::Change { to: CS_44_20, method: Method::Restart, forced: true }
             && halt == Decision::Halt(Reject::NotInRegdomain));
+    }
+    // Q18 (D9 / G56): the evidence log is bounded, counts observations without recording them, attaches an outcome
+    // only to the latest open change, keeps 12 months, and serialises to the /api/wifi/calibration JSON.
+    {
+        struct Buf {
+            b: [u8; 768],
+            n: usize,
+        }
+        impl core::fmt::Write for Buf {
+            fn write_str(&mut self, t: &str) -> core::fmt::Result {
+                let e = self.n + t.len();
+                if e > self.b.len() {
+                    return Err(core::fmt::Error);
+                }
+                self.b[self.n..e].copy_from_slice(t.as_bytes());
+                self.n = e;
+                Ok(())
+            }
+        }
+        let jan = 19_358 * DAY; // 2023-01-01
+        let keep = Verdict { decision: Decision::Keep(KeepWhy::MinDwell), cur_lo: 1, cur_hi: 2, best_cs: CS_44_20, best_lo: 3, best_hi: 4 };
+        let rec = |at, trigger, verdict| CalRecord { at_s: at, trigger, from: CS_36_80, verdict, quality: Quality::Modelled, candidates: 5, active_clients: 0, outcome: Outcome::None };
+        let mut log = CalLog::new();
+        for i in 0..70u64 {
+            log.record(rec(jan + i, Trigger::Scheduled, keep));
+        }
+        for i in 0..5u64 {
+            log.record(rec(jan + 100 + i, Trigger::Observe, keep));
+        }
+        let bounded = log.newest().count() == CAL_RECORDS && log.seq == 70
+            && log.months().next().is_some_and(|m| m.observations == 5 && m.evaluations == 70 && m.changes == 0);
+        let chg = Verdict { decision: Decision::Change { to: CS_44_20, method: Method::Restart, forced: false }, ..keep };
+        log.record(rec(jan + 200, Trigger::Operator, chg));
+        log.record(rec(jan + 201, Trigger::Scheduled, keep));
+        let attached = log.outcome(jan + 230, Outcome::Committed { recover_s: 6 })
+            && !log.outcome(jan + 240, Outcome::RolledBack(Fail::Readback))
+            && log.newest().nth(1).is_some_and(|r| r.outcome == Outcome::Committed { recover_s: 6 })
+            && log.months().next().is_some_and(|m| m.changes == 1 && m.committed == 1 && m.rolled_back == 0);
+        let mut b = Buf { b: [0; 768], n: 0 };
+        let ok_json = log.write_json(&mut b, 2).is_ok();
+        let j = core::str::from_utf8(&b.b[..b.n]).unwrap_or("");
+        let has = |t: &str| j.contains(t);
+        let json = ok_json && j.starts_with("{\"seq\":72,\"records\":[{\"at\":")
+            && has("\"decision\":\"keep\",\"reason\":\"min_dwell\"")
+            && has("\"decision\":\"change\",\"to\":53292,\"method\":\"restart\",\"forced\":false,\"outcome\":{\"result\":\"committed\",\"recover_s\":6}}")
+            && has("\"quality\":\"modelled\"") && has("\"months\":[{\"month\":\"2023-01\"") && j.ends_with("]}");
+        let mut many = CalLog::new();
+        for mo in 0..13u64 {
+            many.record(rec(jan + mo * 31 * DAY, Trigger::Scheduled, keep));
+        }
+        let months = many.months().count() == CAL_MONTHS
+            && many.months().next().is_some_and(|m| m.month == 2024 * 12)
+            && many.months().all(|m| m.month != 2023 * 12);
+        let cal = year_month(0) == (1970, 1) && year_month(19_358) == (2023, 1) && year_month(19_782) == (2024, 2)
+            && year_month(19_783) == (2024, 3);
+        row(18, bounded && attached && json && months && cal);
     }
     // Q19 (check C): CSA only for a same-block primary move, never across width / centre, never into DFS.
     row(19, csa_safe(CS_36_80, CS_40_80) && csa_safe(CS_36_40L, CS_40_40U)
