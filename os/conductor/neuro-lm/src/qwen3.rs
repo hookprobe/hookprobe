@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Qwen3 decoder (the architecture of Neuro's explainer ftFg = Qwen3-1.7B fine-tune), integer only.
 //!
-//! Weights are borrowed in their GGUF form: matrices as `Q8_0` blocks ([`neuro_kernels::q8`]), norm gains
+//! Weights are borrowed in their GGUF form: matrices as `Q8_0` blocks ([`neuro_kernels::q8`]) or, for a
+//! `Q4_K_M` file, as `Q4_K` and `Q6_K` super-blocks ([`neuro_kernels::kq`], scalar reference only); norm gains
 //! as binary32 bits. Hidden values are Q16 `i64` ([`neuro_kernels::hp`]). Per layer:
 //!
 //! ```text
@@ -16,39 +17,50 @@
 
 use crate::{Dims, LmError};
 use neuro_kernels::hp;
+use neuro_kernels::kq::{self, Kq};
 use neuro_kernels::q8::{self, Act};
 use neuro_kernels::Simd;
 
-/// A `Q8_0` matrix, `rows × cols`: row-major blocks exactly as in GGUF, or the packed layout
-/// (`neuro_kernels::q8::pack`, lossless, aligned, faster). Both compute the same numbers bit for bit.
+/// A weight matrix, `rows × cols`. `Q8_0`: row-major blocks exactly as in GGUF, or the packed layout
+/// (`neuro_kernels::q8::pack`, lossless, aligned, faster); both compute the same numbers bit for bit.
+/// `Q4_K` / `Q6_K` (`kq` is set): row-major super-blocks exactly as in GGUF, `cols` a multiple of 256.
 #[derive(Clone, Copy, Debug)]
 pub struct Mat<'a> {
     pub rows: usize,
     pub cols: usize,
     pub w: &'a [u8],
     pub packed: bool,
-    /// Largest weight exponent (`q8::wexp_gguf` / `q8::wexp_packed`); `check()` verifies it.
+    /// Largest weight exponent (`q8::wexp_gguf` / `q8::wexp_packed` / `kq::wexp`); `check()` verifies it.
     pub wexp: i32,
+    /// `None`: `Q8_0`. Otherwise the K-quant type of `w` (never packed).
+    pub kq: Option<Kq>,
 }
 
 impl<'a> Mat<'a> {
     /// No matrix: a placeholder for memory that is filled before use. `check()` refuses it.
-    pub const EMPTY: Mat<'static> = Mat { rows: 0, cols: 0, w: &[], packed: false, wexp: 0 };
+    pub const EMPTY: Mat<'static> = Mat { rows: 0, cols: 0, w: &[], packed: false, wexp: 0, kq: None };
 
     /// A GGUF-layout matrix (computes `wexp` with one pass over the scales).
     pub fn gguf(rows: usize, cols: usize, w: &'a [u8]) -> Self {
-        Mat { rows, cols, w, packed: false, wexp: q8::wexp_gguf(w) }
+        Mat { rows, cols, w, packed: false, wexp: q8::wexp_gguf(w), kq: None }
     }
 
     /// A matrix already in the packed layout (computes `wexp` with one pass over the records). `check()`
     /// validates the layout.
     pub fn packed(rows: usize, cols: usize, w: &'a [u8]) -> Self {
-        Mat { rows, cols, w, packed: true, wexp: q8::wexp_packed(w) }
+        Mat { rows, cols, w, packed: true, wexp: q8::wexp_packed(w), kq: None }
+    }
+
+    /// A `Q4_K` or `Q6_K` matrix in its GGUF layout (computes `wexp` with one pass over the scales).
+    pub fn kquant(kind: Kq, rows: usize, cols: usize, w: &'a [u8]) -> Self {
+        Mat { rows, cols, w, packed: false, wexp: kq::wexp(kind, w), kq: Some(kind) }
     }
 
     fn ok(&self, rows: usize, cols: usize) -> bool {
         let shape = self.rows == rows && self.cols == cols && cols % q8::QK == 0 && cols <= q8::MAX_COLS;
-        if self.packed {
+        if let Some(kind) = self.kq {
+            !self.packed && shape && cols % kq::KB == 0 && rows.checked_mul(kind.row_bytes(cols)) == Some(self.w.len()) && kq::scales_finite(kind, self.w) && self.wexp == kq::wexp(kind, self.w)
+        } else if self.packed {
             shape && q8::packed_valid(self.w, rows, cols) && self.wexp == q8::wexp_packed(self.w)
         } else {
             shape && rows.checked_mul(q8::row_bytes(cols)) == Some(self.w.len()) && q8::scales_finite(self.w) && self.wexp == q8::wexp_gguf(self.w)
@@ -57,10 +69,41 @@ impl<'a> Mat<'a> {
 
     /// Pack this GGUF-layout matrix into `out` (`q8::packed_bytes(rows, cols)` bytes): the load-time step.
     pub fn pack_into<'b>(&self, out: &'b mut [u8]) -> Option<Mat<'b>> {
-        if self.packed || !q8::pack(self.w, self.rows, self.cols, out) {
+        if self.packed || self.kq.is_some() || !q8::pack(self.w, self.rows, self.cols, out) {
             return None;
         }
-        Some(Mat { rows: self.rows, cols: self.cols, w: out, packed: true, wexp: self.wexp })
+        Some(Mat { rows: self.rows, cols: self.cols, w: out, packed: true, wexp: self.wexp, kq: None })
+    }
+
+    /// Row `r` as Q16 values (the embedding lookup). False if the row or the lengths do not fit.
+    fn lookup(&self, r: usize, out: &mut [i64]) -> bool {
+        if let Some(kind) = self.kq {
+            let rb = kind.row_bytes(self.cols);
+            self.w.get(r * rb..(r + 1) * rb).is_some_and(|row| kq::dequant_row(kind, row, hp::FRAC, out))
+        } else if self.packed {
+            q8::packed_dequant_row(self.w, self.rows, r, hp::FRAC, out)
+        } else {
+            let rb = q8::row_bytes(self.cols);
+            self.w.get(r * rb..(r + 1) * rb).is_some_and(|row| q8::dequant_row(row, hp::FRAC, out))
+        }
+    }
+
+    /// This matrix against each of `xs`: `sink(column, row, value)`.
+    fn apply(&self, simd: Simd, xs: &[Act], mut sink: impl FnMut(usize, usize, i64)) -> bool {
+        match self.kq {
+            Some(kind) => xs.iter().enumerate().all(|(j, x)| kq::matvec_scalar(kind, self.w, self.rows, x, self.wexp, |r, v| sink(j, r, v))),
+            None if self.packed => q8::matvec_packed_multi(simd, self.w, self.rows, xs, self.wexp, sink),
+            None => q8::matvec_multi(simd, self.w, self.rows, xs, self.wexp, sink),
+        }
+    }
+
+    /// Only the rows in `list` (ascending) against `x`: `sink(row, value)`.
+    fn apply_rows(&self, simd: Simd, x: &Act, list: &[u32], sink: impl FnMut(usize, i64)) -> bool {
+        match self.kq {
+            Some(kind) => kq::matvec_rows_scalar(kind, self.w, self.rows, x, self.wexp, list, sink),
+            None if self.packed => q8::matvec_packed_rows(simd, self.w, self.rows, x, self.wexp, list, sink),
+            None => q8::matvec_rows(simd, self.w, self.rows, x, self.wexp, list, sink),
+        }
     }
 }
 
@@ -242,8 +285,7 @@ fn gemm(simd: Simd, m: &Mat, x: &[i64], n: usize, xq: &mut [i8], xs: &mut [(i32,
         *d = a.ok_or(LmError::Work)?;
     }
     let xs_ref = list.get(..n).ok_or(LmError::Work)?;
-    let ran = if m.packed { q8::matvec_packed_multi(simd, m.w, m.rows, xs_ref, m.wexp, sink) } else { q8::matvec_multi(simd, m.w, m.rows, xs_ref, m.wexp, sink) };
-    if ran {
+    if m.apply(simd, xs_ref, sink) {
         Ok(())
     } else {
         Err(LmError::Shape)
@@ -340,14 +382,7 @@ impl Model<'_> {
         let Work { res, xn, q, k, v, att, gate, up, w, logits, xq, xs, qq, .. } = work;
         for (j, &t) in tokens.iter().enumerate() {
             let col = res.get_mut(j * d..(j + 1) * d).ok_or(LmError::Work)?;
-            let looked_up = if self.embed.packed {
-                q8::packed_dequant_row(self.embed.w, self.embed.rows, t, hp::FRAC, col)
-            } else {
-                let rb = q8::row_bytes(d);
-                let erow = self.embed.w.get(t * rb..(t + 1) * rb).ok_or(LmError::Shape)?;
-                q8::dequant_row(erow, hp::FRAC, col)
-            };
-            if !looked_up {
+            if !self.embed.lookup(t, col) {
                 return Err(LmError::Shape);
             }
         }
@@ -447,8 +482,7 @@ impl Model<'_> {
                         *o = val;
                     }
                 };
-                let ran = if hm.packed { q8::matvec_packed_rows(simd, hm.w, hm.rows, &a, hm.wexp, list, sink) } else { q8::matvec_rows(simd, hm.w, hm.rows, &a, hm.wexp, list, sink) };
-                if !ran {
+                if !hm.apply_rows(simd, &a, list, sink) {
                     return Err(LmError::Shape);
                 }
             }

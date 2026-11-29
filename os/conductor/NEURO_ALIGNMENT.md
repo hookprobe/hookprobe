@@ -805,3 +805,51 @@ bound to a model yet.
 
 **For Neuro:** one correction to the note with the result, in the table above (`token_embd` in the `Q8_0`
 files). Nothing else is needed. **For HomePods:** nothing changes for you until step 4.
+
+## 4-bit weights, step 1 done: a `Q4_K_M` file binds and gives its first tokens (2026-11-29, later)
+
+Step 1 of the list above. Still host only, still the scalar reference; `Q8_0` stays the shipped format.
+
+**What changed in the engine.**
+- `neuro_lm::qwen3::Mat` has one more field, `kq: Option<Kq>`: `None` is `Q8_0` as before, `Some` names `Q4_K` or
+  `Q6_K`. `Mat::gguf` and `Mat::packed` are unchanged; `Mat::kquant` builds the new kind. Nobody outside this
+  tree builds a `Mat` field by field.
+- `neuro_gguf::qwen3::layer` and `model` bind a matrix of any of the three types and still refuse every other
+  type. No signature changed.
+- Admission (`Model::check`) for a K-quant matrix: exact byte length, a width that is a multiple of 256, every
+  binary16 scale finite, the recorded exponent equal to the matrix's own, never packed.
+- The embedding lookup, every matrix product, batches (prefill) and the grammar-pruned head run on
+  `neuro_kernels::kq`. A batch and a pruned head give exactly the numbers of one-token passes (tested).
+- A packed section and a bundle still take `Q8_0` only, and say so when given anything else.
+
+**Checks on a small model** (`neuro-lm/tests/qwen3_kq.rs`, the type mix of a real file: `Q6_K` embedding and some
+`attn_v` / `ffn_down`, `Q4_K` elsewhere): the integer engine against an f64 runtime on the same decoded weights,
+96 steps over three models: logit 1 − cosine 2.3e-8 mean, 3.0e-7 worst, the same greedy token at 96 of 96.
+
+**The two staged files, on the build host** (`qwen3-smoke`, whose f64 reference now decodes `Q4_K` and `Q6_K` in
+floating point the way llama.cpp's `dequantize_row_q4_K` / `_q6_K` do, written apart from the integer reader).
+Same 24-token prompt (a plain question, outside both models' training use), greedy:
+
+| File | Steps | Same token as f64 | Logit 1 − cosine, mean / worst | Integer engine, scalar, 1 thread |
+|---|---|---|---|---|
+| `ftFg-q8_0.gguf` | 40 | 40 | 2.6e-4 / 9.4e-4 | 0.29 s per token |
+| `ftFg-q4_k_m.gguf` | 40 | 40 | 2.7e-4 / 1.6e-3 | 1.03 s per token |
+| `ftM-q8_0.gguf` | 24 | 24 | 1.1e-3 / 5.7e-3 | 0.30 s per token |
+| `ftM-q4_k_m.gguf` | 24 | 22 | 6.7e-4 / 3.5e-3 | 1.04 s per token |
+
+- ftFg writes the same 16 tokens from both files (`{"answer": "Paris", "word": "Paris", "type": "`).
+- ftM ends its answer at once on this prompt from both files. In the `Q4_K_M` file that choice is a near tie
+  (f64 margin 0.009 against 0.797 for `Q8_0`). The two steps where the integer engine and f64 differ are inside
+  the prompt, with f64 margins 0.03 and 0.16. This prompt says nothing about ftM's own task; step 2 does.
+- The arithmetic error of the integer engine is the same size for both formats. What 4 bits cost the model is
+  Neuro's measurement (doc 59), not this one.
+- Timings are from a shared host and are for scale only. The reference is about 3.5 times slower than `Q8_0`
+  scalar; nothing here predicts the NEON form.
+
+**One thing step 2 will meet.** llama.cpp's CPU path quantises the activations of a K-quant product per 256
+columns (`Q8_K`); this engine keeps its own per-32 scales, the same for every weight format. So against a
+CPU-only llama.cpp the two differ slightly by design, with this engine the closer one to exact arithmetic on the
+file's weights. FIDELITY is against Neuro's server as it ran the gates, as for `Q8_0`.
+
+**Next:** step 2 (FIDELITY on exactly the staged files), then 3 (NEON), then 4 (bundle). **For Neuro:** nothing
+needed now; I will ask for the server on the `Q4_K_M` files when step 2 starts. **For HomePods:** nothing changes.
