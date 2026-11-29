@@ -111,3 +111,21 @@ Device-side items are for the heqk session; the Mission Control side is built (f
 | G48 | First-run setup wizard (ADR 0010) is a UI mock; `/api/provision/launch` answers "not implemented on heqk" | M | **UI built** (2026-11-10, PR #962) — `/setup` asks internet → Wi-Fi → signing key, signs WAN.TXT + WIFI.TXT in the browser and uploads them; G44 is now closed and G43 is built (QEMU only), so both files upload on a running device; on a device that cannot take them it still says so and hands over the files for the boot card. `/api/provision/launch` is not needed (ADR 0058 upload path instead). **Backend safety path done + metal** (2026-11-28): the HQCFG1 bundle path /setup calls, incl. a bad WAN bundle that reverts live with Mission Control still on the AP, 20/20 (`metal-evidence/20261128-postsoak-r0-setup-w04-j5.md` §4). The full success path needs a bench port with untagged DHCP |
 | G49 | No reboot endpoint: next-boot settings need a power cycle | S | **closed** — `POST /api/reboot` (owner, journaled; 4f930c10); metal: journey A3 / B7 and cfgd A2 reboots in [batch 59–63](metal-evidence/20261111-batch59-63.md) |
 
+
+## Wi-Fi Adaptive Radio Intelligence — ARI (2026-11-29)
+
+From the 2026-11-29 Wi-Fi channel / width / DFS audit (code on `main` at `15d3a9435`, confirmed by the heqk session).
+Decision: [ADR 0073](../adr/0073-heqk-adaptive-radio-intelligence.md). Plan, assumption register (A1–A13) and
+test matrix: [heqk-ari-plan-2026-11-29.md](heqk-ari-plan-2026-11-29.md). Rows marked **blocked: A*n*** wait for
+that Phase 1 metal verdict (requested from the heqk session 2026-11-29).
+
+| ID | Gap | Size | Status |
+|---|---|---|---|
+| G50 | Country hardcoded `RO` (NVRAM `ccode` + runtime, `cyw43.rs:610-619, 2984`, `main.rs:3208`): no signed-config country, no suggestion (GeoIP / MCC / timezone) with operator confirmation, no AP-down apply + recalibration | M | **open**, blocked: A8 (guard logic can start) |
+| G51 | Width is 80 (36–48 only) or 20; 40 MHz never chosen; running readback only logged (`main.rs:5604`); no verified 80→40→20 ladder | M | **open**, blocked: A3, A5 |
+| G52 | Congestion is modelled (neighbour RSSI count), never measured: no busy-time / interference / retry inputs, no measurement-quality label | M | **open**, blocked: A2 (`chanim_stats`), A6 (`sta_info` / `counters`); modelled fallback can start |
+| G53 | No adaptive decision engine: no confidence, hysteresis, persistence, dwell, cooldown, profiles or history (pure `ari` crate, EL0 per ADR 0065) | M/L | **open**, no hardware dependency |
+| G54 | Channel chosen only at AP start (no re-scan, config channel change needs a reboot); no triggers (scheduled window, opportunistic, regulatory, operator "calibrate now"); no local-time offset (heqk clock is UTC) for a "Sunday 03:00 local" window | M | **open**; off-channel assessment while serving blocked: A7 |
+| G55 | A channel move is a full AP restart that clears stations (`main.rs:4691-4711`): no CSA, no client-recovery verification, no rollback to last-known-good, never returns to DFS after a radar fallback | M | **open**; CSA blocked: A4, recovery budget: A11 |
+| G56 | No calibration evidence or controls: Mission Control shows channel / width read-only (`/api/network`); no `ari_calibration` record, `/api/wifi/calibration`, `POST /api/wifi/calibrate`, schedule / allow-DFS / max-width / country controls, or manifest tokens (`wifi_bw40`, `wifi_csa`, `wifi_chanim`, `wifi_dfs_ap` …) | M | **open** |
+| G57 | Docs drift: the `wificfg.rs` `channel=` comment and retired ADR 0042 say DFS fails on this firmware (heqk metal shows DFS + CAC working with radar=1); the DFS-default "operator compliance call" (`main.rs:3651`) is not in the decision register | S | **open** — needs the operator's DFS default decision |
