@@ -801,6 +801,40 @@ pub fn config_action(c: &Ctx, body: &[u8], confirm: bool) -> Result<u64, &'stati
     }
 }
 
+/// ADR 0073 D7 e: `POST /api/wifi/calibrate` — "calibrate now". A reason + the owner-write guards (origin, CSRF, rate,
+/// replay). It only queues an operator trigger on the ARI driver: the regulatory guard, the rate limit, cooldowns, the
+/// running-scan guard and verify-or-roll-back all still apply, so no re-authentication (unlike a reboot). The run and its
+/// outcome are recorded in the calibration log (`GET /api/wifi/calibration`).
+pub fn wifi_calibrate(c: &Ctx, body: &[u8]) -> Result<(), &'static str> {
+    let (mut b0, mut b1) = ([0u8; 192], [0u8; 192]);
+    let reason = form_get(body, "reason", &mut b0).unwrap_or("");
+    let seq: u64 = form_get(body, "seq", &mut b1).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let tag = crate::mcauth::session_tag(c.session);
+    if !origin_ok(c.origin, c.host) {
+        return refuse(c, "origin").map(|_| ());
+    }
+    if !crate::mcauth::csrf_ok(c.session, c.csrf) {
+        return refuse(c, "csrf").map(|_| ());
+    }
+    if !crate::actions::rate_ok(tag, c.now_ms) {
+        return refuse(c, "rate limited: at most 20 writes a minute per session").map(|_| ());
+    }
+    if !crate::actions::accept_seq(tag, seq) {
+        return refuse(c, "replay").map(|_| ());
+    }
+    if reason.trim().len() < 3 {
+        return refuse(c, "reason required").map(|_| ());
+    }
+    match crate::aridrv::drv() {
+        Some(d) => {
+            d.request();
+            arch_aarch64::_print(format_args!(" [OWNER] Wi-Fi calibration requested by the owner ({})\n", reason.trim()));
+            Ok(())
+        }
+        None => refuse(c, "adaptive radio is not running on this device").map(|_| ()),
+    }
+}
+
 /// G49: `POST /api/reboot` — reason + `permanent=true` + re-authentication, behind the owner-write guards (origin,
 /// CSRF, rate, replay). A plain restart: nothing is erased; staged configuration (A/B store) applies on the way up.
 pub fn reboot(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(), &'static str> {

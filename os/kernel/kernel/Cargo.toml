@@ -169,6 +169,9 @@ artstore-bench = []
 # WIFI_DIAG = 42, arg = op + operands): CSA, country probe (restores RO rev 0), AP restart, monitor, passive scan. The AP
 # loop runs it. Never in a product image (tools/ci/shipping_guard.py forbids it).
 wifi-diag = ["arch-aarch64/wifi-diag"]
+# ADR 0073: Adaptive Radio Intelligence on the AP (the weekly window, passive scan, verified move / rollback). Off by
+# default until its metal gate (plan §3 M-rows); the driver's QEMU self-test [P-aridrv] runs in every build.
+ari = ["apmode"]
 # BENCH ONLY (never shipped): firmware console read every beat (5 s, 64 lines) and drained on a crash before the
 # reload, plus every trap register and 32 stack words — the full trap dump of a vendor test firmware (REL-08, 7.45.314)
 fwcon-fast = ["arch-aarch64/fwcon-fast"]
