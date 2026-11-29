@@ -3948,6 +3948,34 @@ fn cm5_p10_probe() {
                                 }
                             }};
                         }
+                        // Move the BSS to chanspec `$cs` by a controlled restart: one path for the DFS fallback, the bench
+                        // ARI audit (wifi-diag) and ARI's restart / rollback. The stations re-join, so whatever was queued
+                        // for them is stale. Called as `ap_move!(cs, now, freq)` (the loop's clock is declared after this macro). Evaluates to (serve-ready, AP-loop stall in ms). CM5 metal 2026-11-29: about 580 ms
+                        // to another chanspec and 775 ms on the same one (ap_start's fixed waits); the client outage is about 5.5 s.
+                        #[allow(unused_macros)]
+                        macro_rules! ap_move {
+                            ($cs:expr, $now:ident, $freq:ident) => {{
+                                let t0 = $now();
+                                chosen_cs = $cs;
+                                let _ = cyw43::ap_stop();
+                                #[cfg(feature = "wpa3")]
+                                cyw43::ap_sae_forget_all();
+                                let mut hp = MetalHeal { ssid: ap_ssid, cs: chosen_cs, gtk: &gtk, ap: &mut ap, head: None, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
+                                let ok = hp.start();
+                                clear_station_v6_state();
+                                wifi_tx_dropped += (wq_n + pq_n) as u32;
+                                wq_n = 0;
+                                pq_n = 0;
+                                stas.clear();
+                                #[cfg(feature = "mcserve")]
+                                unsafe {
+                                    let (p, w) = cyw43::chanspec_primary(chosen_cs);
+                                    (*core::ptr::addr_of_mut!(NET)).channel = p as u16;
+                                    (*core::ptr::addr_of_mut!(NET)).width_mhz = w;
+                                }
+                                (ok, $now().wrapping_sub(t0) / ($freq / 1000).max(1))
+                            }};
+                        }
                         // DNS-01 (metal 2026-11-14): a reply the AP BUILDS ITSELF for a client (Shield's sinkhole answer, a reject)
                         // that enters the CYW43455 firmware within a few ms of the station's own uplink frame is often held by the
                         // firmware for seconds (60 % of sinkholed lookups >= 2 s, 30 % > 10 s; forwarded answers, which come back
@@ -4714,23 +4742,7 @@ fn cm5_p10_probe() {
                                     hal::DfsAct::Fallback(why) => {
                                         kprint!("   [P11-DFS] leaving DFS chanspec {:#06x}: {} (dfs_status {:?}, on channel {:?}) -> non-DFS {:#06x}\n", chosen_cs, why, st, on, dfs_fallback_cs);
                                         dfs_watch = None;
-                                        chosen_cs = dfs_fallback_cs;
-                                        let _ = cyw43::ap_stop();
-                                        #[cfg(feature = "wpa3")]
-                                        cyw43::ap_sae_forget_all();
-                                        let mut hp = MetalHeal { ssid: ap_ssid, cs: chosen_cs, gtk: &gtk, ap: &mut ap, head: None, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
-                                        let ok = hp.start();
-                                        clear_station_v6_state();
-                                        wifi_tx_dropped += (wq_n + pq_n) as u32;
-                                        wq_n = 0;
-                                        pq_n = 0;
-                                        stas.clear();
-                                        #[cfg(feature = "mcserve")]
-                                        unsafe {
-                                            let (p, w) = cyw43::chanspec_primary(chosen_cs);
-                                            (*core::ptr::addr_of_mut!(NET)).channel = p as u16;
-                                            (*core::ptr::addr_of_mut!(NET)).width_mhz = w;
-                                        }
+                                        let (ok, _) = ap_move!(dfs_fallback_cs, now, freq);
                                         kprint!("   [P11-DFS] AP restarted on {:#06x}: serve-ready={}\n", chosen_cs, ok);
                                     }
                                     hal::DfsAct::Wait => {}
@@ -4740,25 +4752,8 @@ fn cm5_p10_probe() {
                             #[cfg(feature = "wifi-diag")]
                             if !wifi_off {
                                 if let wifidiag::After::Restart(cs) = wifidiag::run(chosen_cs, now() / (freq / 1000).max(1)) {
-                                    let t0 = now();
-                                    chosen_cs = cs;
-                                    let _ = cyw43::ap_stop();
-                                    #[cfg(feature = "wpa3")]
-                                    cyw43::ap_sae_forget_all();
-                                    let mut hp = MetalHeal { ssid: ap_ssid, cs: chosen_cs, gtk: &gtk, ap: &mut ap, head: None, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
-                                    let ok = hp.start();
-                                    clear_station_v6_state();
-                                    wifi_tx_dropped += (wq_n + pq_n) as u32;
-                                    wq_n = 0;
-                                    pq_n = 0;
-                                    stas.clear();
-                                    #[cfg(feature = "mcserve")]
-                                    unsafe {
-                                        let (p, w) = cyw43::chanspec_primary(chosen_cs);
-                                        (*core::ptr::addr_of_mut!(NET)).channel = p as u16;
-                                        (*core::ptr::addr_of_mut!(NET)).width_mhz = w;
-                                    }
-                                    wifidiag::restarted(chosen_cs, ok, now().wrapping_sub(t0) / (freq / 1000).max(1), cyw43::current_chanspec());
+                                    let (ok, ms) = ap_move!(cs, now, freq);
+                                    wifidiag::restarted(chosen_cs, ok, ms, cyw43::current_chanspec());
                                 }
                             }
                             // TX-credit stall snapshot (once per episode): credit 0 for > 2 s with deliveries queued.
