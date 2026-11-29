@@ -441,7 +441,7 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>) -> (u32, u64) {
     let simd = match g.path {
         path::SCALAR => Simd::SCALAR,
         // SAFETY: the caller's last promise.
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))] // as neuro_kernels gates Simd::neon_dot: a softfloat aarch64 build has no SIMD path
         path::SDOT => unsafe { Simd::neon_dot() },
         _ => return (refused(code::KERNELS), 0),
     };

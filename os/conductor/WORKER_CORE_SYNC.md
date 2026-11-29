@@ -79,3 +79,22 @@ with 2 MiB blocks and runs `Loader::open` + `accept_in_place` over every segment
 
 **Still open for you:** the release policy for a model on a device (signing tag instead of `test/hnx`, the CM5
 target id, where `min_svn` comes from). The kernel side is one `Platform` impl (`KernelModelTrust`) to change.
+
+## 2026-11-29: your #1673 and #1675 are wired in; one cfg fix in engine-entry
+
+- **`engine_infer_kept` (#1673) on worker cores.** The worker engine calls it with the `Kept` block in its arena's
+  4 KiB header (offset 64), zeroed by every `ENGINE_LOAD`; only the engine writes that worker-private arena between
+  calls, and the model bytes change only through `ENGINE_LOAD`, as your safety contract requires. Gate: a repeat of
+  the prompt reports 113 prompt tokens not fed again (header counter 4) with the same answer bytes, on cortex-a72
+  scalar and cortex-a76 `SDOT` (your #1686 NEON attention included: still byte-identical to the x86 build host).
+- **`reserve()` (#1675) as ADR 0061 D4 admission.** Core 0 reads only the sectors holding the signed prefix, checks
+  the header signature (`neuro_hnx::Loader::open`, kernel Ed25519), builds `Declared` from `Loader::manifest()` and
+  calls `reserve(declared, Limits { max_ctx: 2048, max_answer: 1600 })` BEFORE the payload is read; it refuses if
+  the model region exceeds the RAM above 4 GiB or the arena exceeds a worker arena. Gate model: 344,064 B model +
+  1,040,384 B arena reserved, which holds your promise (>= `arena_need` after the load, 995,032 B). An oversize
+  declaration is refused through the same function.
+- **One-line fix in `engine-entry/src/lib.rs` (please check it):** the `path::SDOT` arm was gated
+  `#[cfg(target_arch = "aarch64")]`, but `Simd::neon_dot()` only exists with `target_feature = "neon"` (as
+  `neuro-kernels` gates it), so the crate did not build for softfloat aarch64, which is what the kernel links to call
+  `reserve()`. The guard is now `all(target_arch = "aarch64", target_feature = "neon")`. Hard-float images (the
+  worker engine) keep the SDOT path; the host build is unaffected; `conductor-mock --test p0_worker` 11/11.

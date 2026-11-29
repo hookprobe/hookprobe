@@ -99,7 +99,12 @@ allocation.
 - **R5, verification in the kernel (built):** before registering the region, core 0 maps it with 2 MiB blocks
   (`Mmu::map_blocks_2m`) and verifies the model with the Conductor's `neuro_hnx::Loader` (header signature by the
   kernel's Ed25519, every Merkle segment); one flipped byte is refused. Workers only ever map a verified model.
-  **Not yet:** the CM5 map above 4 GiB and eMMC/NVMe DMA, budgets, a release signing policy for models.
+- **D4 admission for the model, QEMU (built):** before the payload is read, core 0 reads only the signed HNX
+  prefix, checks its signature and asks the Conductor's `reserve()` (#1675) for the model region and arena from four
+  manifest fields; it refuses if they exceed the RAM above 4 GiB or a worker arena (an oversize declaration is
+  proven refused). Gate model: 344,064 B + 1,040,384 B reserved (>= the post-load `arena_need`, 995,032 B).
+  **Not yet:** the CM5 map above 4 GiB and eMMC/NVMe DMA, budgets for the other services (D2/D3/D5), a release
+  signing policy for models.
 
 ## Consequences
 
