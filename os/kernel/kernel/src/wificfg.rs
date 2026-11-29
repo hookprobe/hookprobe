@@ -6,13 +6,18 @@
 //! files) so a stolen or swapped card cannot repoint the network. Format, one `key=value` per line:
 //!   ssid=Home Network          1..32 bytes, printable (spaces allowed, no control characters)
 //!   psk=correct horse battery  WPA2: 8..63 printable ASCII, or exactly 64 hex digits (a raw PMK)
-//!   channel=40                 2.4 GHz 1..13, 5 GHz 36/40/44/48 (UNII-1 — DFS channels fail on this
-//!                              firmware's stock CLM, see the Wi-Fi capability notes); default: auto
+//!   channel=40                 2.4 GHz 1..13, 5 GHz 36/40/44/48 (UNII-1); default: auto. DFS channels are reached only
+//!                              by auto (radar detection confirmed by the firmware, then its CAC — ADR 0073 D4), never pinned
 //!   security=wpa3-transition   wpa2 | wpa3 (SAE only, PMF required) | wpa3-transition (WPA2-PSK + SAE, PMF
 //!                              capable); default: wpa3-transition (operator 2026-11-10). Transition serves WPA3 (SAE + PMF) and WPA2-only (PSK) stations
 //!                              on the same BSS (metal 2026-11-10).
 //!                              SAE needs the passphrase: with a 64-hex PMK only `wpa2` is accepted.
 //!   max_clients=16              1..64 associated stations at once (the firmware's `maxassoc`); default: firmware's
+//!   country=DE                  ISO 3166-1 alpha-2 regulatory country (ADR 0073 D4 / G50): the operator's authority
+//!                              (a GeoIP / MCC / timezone guess only ever suggests). Applied at boot with the radio down;
+//!                              a change takes effect on the next boot. Default: the image's country (RO)
+//!   utc_offset=+02:00           local time for the Wi-Fi calibration window (ADR 0073 D7 c / G54), -12:00..+14:00 in
+//!                              15-minute steps; default: UTC
 //! Anything invalid → the file is refused whole and the build-time defaults stay (never half-applied).
 //! Honest limitation: the PSK sits on the boot partition in the clear, like any WPA2 appliance config;
 //! physical possession of the card is the same exposure as the build-time PSK in the image.
@@ -29,6 +34,30 @@ pub struct WifiCfg {
     pub security: u8,
     /// Associated-station cap (0 = the firmware's default).
     pub max_clients: u8,
+    /// Regulatory country, ISO alpha-2 (`[0, 0]` = not set: the image's).
+    pub country: [u8; 2],
+    /// Local-time offset for the calibration window, minutes ([`UTC_OFFSET_UNSET`] = not set: UTC).
+    pub utc_offset_min: i16,
+}
+
+pub const UTC_OFFSET_UNSET: i16 = i16::MIN;
+
+/// `±HH:MM`, -12:00..+14:00, minutes a multiple of 15 → minutes.
+fn parse_utc_offset(v: &[u8]) -> Option<i16> {
+    if v.len() != 6 || v[3] != b':' || !(v[0] == b'+' || v[0] == b'-') {
+        return None;
+    }
+    let d = |b: u8| if b.is_ascii_digit() { Some((b - b'0') as i16) } else { None };
+    let (h, m) = (d(v[1])? * 10 + d(v[2])?, d(v[4])? * 10 + d(v[5])?);
+    if m >= 60 || m % 15 != 0 {
+        return None;
+    }
+    let t = h * 60 + m;
+    let t = if v[0] == b'-' { -t } else { t };
+    if !(-12 * 60..=14 * 60).contains(&t) {
+        return None;
+    }
+    Some(t)
 }
 
 pub const SEC_WPA2: u8 = 0;
@@ -44,13 +73,17 @@ pub enum CfgErr {
     BadChannel,
     BadSecurity,
     BadMaxClients,
+    BadCountry,
+    BadUtcOffset,
     UnknownKey,
     Duplicate,
 }
 
 pub fn parse(text: &[u8]) -> Result<WifiCfg, CfgErr> {
-    let mut c = WifiCfg { ssid: [0; 32], ssid_len: 0, psk: [0; 64], psk_len: 0, channel: 0, security: SEC_DEFAULT, max_clients: 0 };
+    let mut c = WifiCfg { ssid: [0; 32], ssid_len: 0, psk: [0; 64], psk_len: 0, channel: 0, security: SEC_DEFAULT, max_clients: 0,
+        country: [0; 2], utc_offset_min: UTC_OFFSET_UNSET };
     let (mut have_ssid, mut have_psk, mut have_ch, mut have_sec, mut have_max) = (false, false, false, false, false);
+    let (mut have_cc, mut have_utc) = (false, false);
     for raw in text.split(|&b| b == b'\n') {
         let line = raw.strip_suffix(b"\r").unwrap_or(raw);
         let line = line.split(|&b| b == 0).next().unwrap_or(&[]);
@@ -121,6 +154,23 @@ pub fn parse(text: &[u8]) -> Result<WifiCfg, CfgErr> {
                 }
                 c.max_clients = n;
                 have_max = true;
+            }
+            b"country" => {
+                if have_cc {
+                    return Err(CfgErr::Duplicate);
+                }
+                if v.len() != 2 || !hal::ari::country_valid([v[0], v[1]]) {
+                    return Err(CfgErr::BadCountry);
+                }
+                c.country = [v[0], v[1]];
+                have_cc = true;
+            }
+            b"utc_offset" => {
+                if have_utc {
+                    return Err(CfgErr::Duplicate);
+                }
+                c.utc_offset_min = parse_utc_offset(v).ok_or(CfgErr::BadUtcOffset)?;
+                have_utc = true;
             }
             _ => return Err(CfgErr::UnknownKey),
         }
@@ -236,6 +286,19 @@ pub fn selftest() -> bool {
         && parse(b"ssid=x\npsk=12345678\nmode=open\n") == Err(CfgErr::UnknownKey)
         && parse(b"psk=12345678\n") == Err(CfgErr::Missing("ssid"))
         && parse(b"ssid=x\n") == Err(CfgErr::Missing("psk"));
+    // ADR 0073 G50 / G54: the regulatory country and the calibration window's local time
+    let geo = parse(b"ssid=x\npsk=12345678\ncountry=DE\nutc_offset=+02:00\n").is_ok_and(|c| c.country == *b"DE" && c.utc_offset_min == 120)
+        && parse(b"ssid=x\npsk=12345678\n").is_ok_and(|c| c.country == [0, 0] && c.utc_offset_min == UTC_OFFSET_UNSET)
+        && parse(b"ssid=x\npsk=12345678\nutc_offset=-03:30\n").is_ok_and(|c| c.utc_offset_min == -210)
+        && parse(b"ssid=x\npsk=12345678\nutc_offset=+14:00\n").is_ok_and(|c| c.utc_offset_min == 840)
+        && parse(b"ssid=x\npsk=12345678\ncountry=de\n") == Err(CfgErr::BadCountry)
+        && parse(b"ssid=x\npsk=12345678\ncountry=XZ\n") == Err(CfgErr::BadCountry)
+        && parse(b"ssid=x\npsk=12345678\ncountry=DEU\n") == Err(CfgErr::BadCountry)
+        && parse(b"ssid=x\npsk=12345678\ncountry=DE\ncountry=GB\n") == Err(CfgErr::Duplicate)
+        && parse(b"ssid=x\npsk=12345678\nutc_offset=+02:10\n") == Err(CfgErr::BadUtcOffset)
+        && parse(b"ssid=x\npsk=12345678\nutc_offset=+15:00\n") == Err(CfgErr::BadUtcOffset)
+        && parse(b"ssid=x\npsk=12345678\nutc_offset=2:00\n") == Err(CfgErr::BadUtcOffset);
+    let refused = refused && geo;
     let kp = KeyPair::from_seed(Seed::new([0x91; 32]));
     let pk: [u8; 32] = *kp.pk;
     let body: &[u8] = b"ssid=Home\npsk=correct horse battery\n";
@@ -269,7 +332,7 @@ pub fn selftest() -> bool {
         && parse(b"ssid=x\npsk=12345678\nmax_clients=many\n") == Err(CfgErr::BadMaxClients);
     let pass = good_ok && auto && hex && refused && sig_ok && sig_t && sig_x && sec && maxc;
     arch_aarch64::_print(format_args!(
-        " [P-wificfg] {} — WIFI.TXT (parity G20: SSID/PSK/channel without a rebuild): valid file={} auto channel={} raw 64-hex PMK={} | refused whole: short/long/non-hex PSK, empty/33-byte/control-char SSID, DFS ch 52 + ch 14, duplicates, unknown keys, missing keys ={} | WIFI.SIG ok={} tampered refused={} other-file signature refused={} | security= wpa2/wpa3/wpa3-transition, unknown refused, a 64-hex PMK refused for SAE ={} | max_clients 1..64 (0 / 65 / text refused)={}\n",
+        " [P-wificfg] {} — WIFI.TXT (parity G20: SSID/PSK/channel without a rebuild): valid file={} auto channel={} raw 64-hex PMK={} | refused whole: short/long/non-hex PSK, empty/33-byte/control-char SSID, DFS ch 52 + ch 14, duplicates, unknown keys, missing keys, country= (ISO alpha-2, no world code) + utc_offset= (±HH:MM, 15-min steps, -12..+14) ={} | WIFI.SIG ok={} tampered refused={} other-file signature refused={} | security= wpa2/wpa3/wpa3-transition, unknown refused, a 64-hex PMK refused for SAE ={} | max_clients 1..64 (0 / 65 / text refused)={}\n",
         if pass { "PASS" } else { "FAIL" }, good_ok, auto, hex, refused, sig_ok, sig_t, sig_x, sec, maxc
     ));
     pass
