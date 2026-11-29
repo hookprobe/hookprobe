@@ -36,7 +36,7 @@ pub const LOAD_REFUSED: u32 = 0x0002_0000;
 /// HNX signing tag of the gate's test model (QEMU only; a release model carries its own policy).
 const TAG: &[u8] = b"test/hnx";
 /// The context the gate's model is admitted at (`tools/build/worker-engine-model`).
-const MAX_CTX: u32 = 2048;
+const MAX_CTX: u32 = 4096; // the investigation prompt (system prompt + five tools) needs > 2048
 const MODEL_MAGIC: u64 = 0x4845_514B_4D44_4C32; // "HEQKMDL2"
 /// Header at the arena's start: magic, model length, kernel set, answer bound. The model follows, page-aligned;
 /// the engine's own memory follows the model.
@@ -56,7 +56,8 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
     let (st, v) = match opc {
         op::GEMV_I8 => (unsafe { gemv(a, env) }, 0),
         op::ENGINE_LOAD => unsafe { load(a, env) },
-        op::ENGINE_INFER => unsafe { infer(a, b, env) },
+        op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env) },
+        op::ENGINE_INVESTIGATE => unsafe { infer(op::ENGINE_INVESTIGATE, a, b, env) },
         _ => (status::UNKNOWN_OP, 0),
     };
     unsafe { *value = v };
@@ -141,8 +142,9 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     (status::OK, need)
 }
 
-/// ENGINE_INFER: the Conductor's C entry over the admitted model and the rest of the arena.
-unsafe fn infer(a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
+/// ENGINE_INFER / ENGINE_INVESTIGATE: the Conductor's C entry over the admitted model and the rest of the arena; the
+/// op names the turn (`InferArgs::op`).
+unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
     let arena = env.arena as usize as *mut u8;
     if (env.arena_len as usize) < HDR {
         return (status::UNSUPPORTED, 0);
@@ -172,7 +174,7 @@ unsafe fn infer(a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
         a,
         b,
         limits: Limits { max_ctx: MAX_CTX, max_answer },
-        op: op::ENGINE_INFER,
+        op: job_op,
         path: kernels,
     };
     // SAFETY: model, arena (after the model), window and result are distinct regions mapped for this worker;

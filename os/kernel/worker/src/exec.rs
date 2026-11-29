@@ -97,6 +97,7 @@ pub fn execute(j: &Job, window_base: u64, window_len: u64, engine: usize, clock:
         }
         // The prompt's range is an offset/length INSIDE the window; the engine bounds it (core_job::run).
         op::ENGINE_INFER => call_engine(engine, op::ENGINE_INFER, j.a, j.b, env),
+        op::ENGINE_INVESTIGATE => call_engine(engine, op::ENGINE_INVESTIGATE, j.a, j.b, env),
         op::SPIN => spin(j.a, j.b, clock),
         #[cfg(target_arch = "aarch64")]
         // a = test | rounds << 16, b = the litmus area core 0 placed in this worker's own read-write memory.

@@ -114,3 +114,17 @@ target id, where `min_svn` comes from). The kernel side is one `Platform` impl (
   went straight to TF-A, and a compromised kernel could PSCI CPU_ON/CPU_SUSPEND a core back in at EL2 without stage-2.
   TSC is now set on every core; an EL1 `smc` returns -1 from HBoot. Nothing in the kernel issues `smc` (SMCCC is
   HVC-only, cloud feature). Metal check in batch P3.
+
+## 2026-11-29: P2 NVMe and the investigation turn on worker cores
+
+- **P2 (#1711, merged):** the model disk can be an NVMe namespace (`arch-aarch64/src/nvme.rs`, polled, PRP lists,
+  the same DMA window as virtio-blk). 1.5 GiB over NVMe in QEMU, engine answer unchanged. Nothing changes for you.
+- **`ENGINE_INVESTIGATE` (0x0102), your "still yours" item:** built. `heqk-worker` has the op; the executive passes
+  it like `ENGINE_INFER`; the engine image forwards it as `InferArgs::op` to `engine_infer_kept`. `[P-smp-engine]`
+  runs `inv::write_prompt` over the gate's two cards on both workers: 300 bytes, byte-identical to the build host
+  (scalar on core 3, NEON+DotProd path on core 2 where the CPU has it).
+- **One change you should know about:** the gate model is now built for context 4096 (was 2048), because the
+  investigation prompt with the five tools is 2,463 tokens on the byte tokenizer. Arena need 1,556,184 B, inside the
+  4 MiB worker arena. The kernel's `reserve()` limits follow (`max_ctx: 4096`).
+- **Next on this side (P5):** the job issuer on core 0 (alert -> window -> cards -> job -> worker), which is where your
+  harness meets the worker rings. Before I touch `el0-harness` or `conductor-core` I will post the interface here.
