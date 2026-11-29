@@ -328,6 +328,14 @@ one beaconing card: with the result typed `clears`, one model call and `stop: cl
 typed `supports`, four calls ending at the step budget, the last two repeating a check. Both sequences are in
 `NEURO_ALIGNMENT.md`.
 
+**4-bit weights, first step: the reference kernels (2026-11-29).** Neuro's doc 59 found that both models pass
+their gates at llama.cpp's `Q4_K_M` (about 60% of the `Q8_0` bytes), and that is the one 4-bit format taken
+forward. Such a file holds `Q4_K` and `Q6_K` tensors; the engine read only `Q8_0`. `neuro_kernels::kq` is the
+scalar reference for both: llama.cpp's layouts, the activations `q8` already uses, exact integer terms on a grid.
+Its decoding is llama.cpp's bit for bit (checked against gguf-py on generated blocks), and a row is the f64
+product of the same operands. Not bound to a model yet; no NEON form. `Q8_0` stays the shipped format. The
+steps that follow are listed in `NEURO_ALIGNMENT.md`, last section.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.
