@@ -1969,6 +1969,76 @@ fn wifi_regulatory(iso: &[u8; 2], rev: i32) {
     }
 }
 
+/// GET `chanspecs` (all) into ALLOWED_CS — what `allowed_chanspecs()` returns and every channel choice is gated by.
+/// brcmf_fil_iovar_data_get sends the name FOLLOWED BY the (zeroed) buffer: the firmware reads an input chanspec from
+/// it (0 = all); the bare name is refused (count 0). 1536-B reply = brcmfmac BRCMF_DCMD_MEDLEN (256 B made the firmware
+/// refuse the full list, metal 2026-11-05). Returns the count the firmware reported (0 = refused; the list is then empty).
+fn refresh_allowed_chanspecs() -> u32 {
+    let mut chbuf = [0u8; 1536];
+    let mut chreq = [0u8; 32];
+    let ncr = iovar_buf(b"chanspecs", &[0u8; 4], &mut chreq);
+    let (cs_ok, cs_st) = bcdc_dcmd(WLC_GET_VAR, 0, &chreq[..ncr], &mut chbuf);
+    unsafe { CHANSPECS_STATUS = (cs_ok, cs_st) };
+    let chan_count = if cs_ok { u32::from_le_bytes([chbuf[0], chbuf[1], chbuf[2], chbuf[3]]) } else { 0 };
+    unsafe {
+        let a = &mut *core::ptr::addr_of_mut!(ALLOWED_CS);
+        let n = (chan_count as usize).min(a.0.len()).min((chbuf.len() - 4) / 4);
+        for k in 0..n {
+            let o = 4 + 4 * k;
+            a.0[k] = u16::from_le_bytes([chbuf[o], chbuf[o + 1]]);
+        }
+        a.1 = n;
+    }
+    chan_count
+}
+
+/// The country the radio runs with: the image default until `set_country_down` succeeds; re-applied by every
+/// bring-up (a self-heal firmware reload included).
+static mut COUNTRY_IN_FORCE: [u8; 2] = *b"RO";
+pub fn country_in_force() -> [u8; 2] {
+    unsafe { COUNTRY_IN_FORCE }
+}
+
+/// ADR 0073 G50: apply the country from the operator-signed configuration (resolved by `hal::ari::resolve_country`) in
+/// place of the boot default. Sequence (CM5 metal 2026-11-29, ARI audit check H: DE/GB/US set + read back exact, the
+/// chanspecs list follows the CLM — US 84, DE/GB 66): WLC_DOWN; SET `country` {iso, rev 0, iso} (not the boot-only
+/// REG_DONE path); GET `country` and compare the ccode; GET `chanspecs` to refresh ALLOWED_CS. The radio is LEFT DOWN:
+/// the AP bring-up that follows does its own UP. Some((ccode read back, chanspecs count)); None = the SET was refused or
+/// the read-back ccode is not `iso` — the caller keeps the country in force and logs it. Call before the AP channel
+/// choice, at most once per boot.
+pub fn set_country_down(iso: &[u8; 2]) -> Option<([u8; 2], usize)> {
+    let _ = wlc_set_int(WLC_DOWN, 0);
+    let mut cp = [0u8; 12];
+    country_payload(iso, 0, &mut cp);
+    let mut req = [0u8; 48];
+    let n = iovar_buf(b"country", &cp, &mut req);
+    let (ok, st) = bcdc_dcmd(WLC_SET_VAR, BCDC_SET, &req[..n], &mut []);
+    let mut rb = [0u8; 12];
+    let got = bcdc_iovar_get(b"country", &mut rb);
+    let ccode = [rb[8], rb[9]];
+    let count = refresh_allowed_chanspecs();
+    crate::_print(format_args!(" [COUNTRY] set {} while down: SET ok={} status {} | read back ok={} ccode {} rev {} | chanspecs {}\n",
+        core::str::from_utf8(iso).unwrap_or("??"), ok, st as i32, got, core::str::from_utf8(&ccode).unwrap_or("??"),
+        i32::from_le_bytes([rb[4], rb[5], rb[6], rb[7]]), count));
+    if !ok || !got || ccode != *iso {
+        // fail closed: put the country in force back (the firmware may hold a half-applied state) and its list
+        let keep = country_in_force();
+        country_payload(&keep, 0, &mut cp);
+        let n = iovar_buf(b"country", &cp, &mut req);
+        let (rok, _) = bcdc_dcmd(WLC_SET_VAR, BCDC_SET, &req[..n], &mut []);
+        let c = refresh_allowed_chanspecs();
+        crate::_print(format_args!(" [COUNTRY] refused — kept {} (restore SET ok={}, chanspecs {})\n",
+            core::str::from_utf8(&keep).unwrap_or("??"), rok, c));
+        return None;
+    }
+    unsafe {
+        REGDOM_DIAG.ccode = ccode;
+        REGDOM_DIAG.abbrev = [rb[0], rb[1]];
+        COUNTRY_IN_FORCE = ccode;
+    }
+    Some((ccode, count as usize))
+}
+
 pub fn set_regdomain(iso: &[u8; 2], rev: i32) -> Option<bool> {
     // Establish the regulatory domain (clmload + country), then read it back to confirm.
     wifi_regulatory(iso, rev);
@@ -2991,8 +3061,9 @@ fn preinit_up() -> (bool, bool, bool, bool) {
         let _ = bcdc_iovar_set(&iobmac[..nmac]);
     }
     unsafe { MAC_DIAG = (otp_mac, mac, mac_valid) };
-    // P1.5. REGULATORY — THE escan-NOTUP gate (clmload + country=RO), done once while DOWN.
-    wifi_regulatory(b"RO", 0);
+    // P1.5. REGULATORY — THE escan-NOTUP gate (clmload + country), done once while DOWN. The country in force: RO at
+    // first boot, the signed one after `set_country_down` (so a firmware reload re-applies it, never the default).
+    wifi_regulatory(&country_in_force(), 0);
     // P2. event_msgs: GET the firmware's current mask, OR IN the escan-result + set-ssid
     //     bits (preserving BRCMF_E_IF etc. the fw already enabled), then SET it back.
     let mut mask = [0u8; 16];
@@ -3044,23 +3115,7 @@ fn preinit_up() -> (bool, bool, bool, bool) {
     // firmware can return the list; we only read the count at offset 0.
     // 1536-B reply buffer = brcmfmac BRCMF_DCMD_MEDLEN (brcmf_construct_chaninfo): with 256 B the
     // firmware refused the full regdomain list and heqk read count 0 (metal 2026-11-05).
-    let mut chbuf = [0u8; 1536];
-    let mut chreq = [0u8; 32];
-    // brcmf_fil_iovar_data_get sends the name FOLLOWED BY the (zeroed) buffer: the firmware reads
-    // an input chanspec from it (0 = all). heqk sent the bare name -> refused, count 0.
-    let ncr = iovar_buf(b"chanspecs", &[0u8; 4], &mut chreq);
-    let (cs_ok, cs_st) = bcdc_dcmd(WLC_GET_VAR, 0, &chreq[..ncr], &mut chbuf);
-    unsafe { CHANSPECS_STATUS = (cs_ok, cs_st) };
-    let chan_count = if cs_ok { u32::from_le_bytes([chbuf[0], chbuf[1], chbuf[2], chbuf[3]]) } else { 0 };
-    unsafe {
-        let a = &mut *core::ptr::addr_of_mut!(ALLOWED_CS);
-        let n = (chan_count as usize).min(a.0.len()).min((chbuf.len() - 4) / 4);
-        for k in 0..n {
-            let o = 4 + 4 * k;
-            a.0[k] = u16::from_le_bytes([chbuf[o], chbuf[o + 1]]);
-        }
-        a.1 = n;
-    }
+    let chan_count = refresh_allowed_chanspecs();
     unsafe {
         UP_CHECK_DIAG = (up_ok, bssid_ok, up_status);
         PHY_NOISE_DIAG = pn_status;
