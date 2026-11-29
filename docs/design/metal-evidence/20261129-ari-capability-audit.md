@@ -33,7 +33,7 @@ This covers ADR 0073 Phase 1, the metal checks requested on draft PR #1705. The 
 | **D** 40 MHz | A3 | **supported (AP side)**; client 40 MHz rate not verified | See "D: 40 MHz" below |
 | **E** `bw_cap` / `chanspecs` | A5 | **supported-and-behaves** | See "E: bw_cap and chanspecs" below |
 | **F** `counters` / `sta_info` | A6 | **supported-and-behaves** (`sta_info` decoded); `counters` v10 decode pending | See "F: counters and sta_info" below |
-| **G** passive scan while serving | A7 | **supported on a valid channel**; invalid channel = unbounded | See "G: passive scan" below |
+| **G** passive scan while serving | A7 | **supported on a valid channel**; invalid channel = unbounded → now refused by the non-blocking escan | See "G: passive scan" below |
 | **H** country set, radio down | A8 | **supported-and-behaves** | See "H: country" below |
 | **I** `WLC_GET_MONITOR` | A9 | **supported (reads 0)** | See "I: monitor" below |
 | **I2** monitor = 1 with the AP up | A9 | **supported-but-wrong: firmware trap** | See "I2: monitor = 1" below |
@@ -94,6 +94,12 @@ The client's negotiated rate was not read during D, because nmcli shows a stale 
   - The escan was accepted, but returned 28 results with no completion inside the 4 s budget.
   - The audit loop held the AP loop for those 4 s; client gap 4.71 s.
   - **Rule for ARI:** scan only chanspecs from the `chanspecs` list, and run the result read asynchronously.
+
+**Follow-up, same day:** a non-blocking escan was added (`cyw43::escan_start` / `escan_poll`, image `ari-escan-diag`). Results are collected by `ap_poll`'s event path, so the AP loop never waits.
+- **ch52** (0xd034, 110 ms dwell): done in **115 ms**, 0 BSS. Client longest gap **0.51 s**.
+- **ch149** (unlisted under RO): **refused before any SET** (`NotListed`). The same request previously ran for 4 s.
+- **ch6** (0x1006, 120 ms dwell): done in 128 ms, 2 BSS stored with chanspec and RSSI (−37, −70 dBm).
+- **ch1** (0x1001, 120 ms dwell): done in 127 ms, 1 BSS stored (−62 dBm).
 
 ### H: country
 With the radio down:

@@ -4751,6 +4751,7 @@ fn cm5_p10_probe() {
                             // BENCH ONLY (wifi-diag): one queued ARI audit request per iteration; a restart reuses the DFS-fallback path.
                             #[cfg(feature = "wifi-diag")]
                             if !wifi_off {
+                                wifidiag::tick(now() / (freq / 1000).max(1));
                                 if let wifidiag::After::Restart(cs) = wifidiag::run(chosen_cs, now() / (freq / 1000).max(1)) {
                                     let (ok, ms) = ap_move!(cs, now, freq);
                                     wifidiag::restarted(chosen_cs, ok, ms, cyw43::current_chanspec());

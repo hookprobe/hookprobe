@@ -96,7 +96,11 @@ case "$STEPS" in *I*)
   ping_start 40; diag I2-mon1 monitor 1; sleep 10; log "    client during monitor=1: $(nm)"; diag I2-mon0 monitor 0; sleep 3; ping_stop I2
 ;; esac
 case "$STEPS" in *G*)
-  for cs in d034 d095; do ping_start 20; diag "G-scan-$cs" scan "$cs" 110; sleep 3; ping_stop "G-$cs"; log "    client: $(nm)"; done
+  # non-blocking: the start answers at once; the result is appended to the same id by the AP loop (read it back);
+  # d095 (ch149) is not in RO's chanspecs list -> refused before any SET
+  for cs in d034 d095; do ping_start 20; diag "G-scan-$cs" scan "$cs" 110; sleep 3
+    $UP --hsh "wifi diag last" >> "$OUT/G-scan-$cs.txt" 2>&1; log "    $(grep -h 'scan result\|refused' "$OUT/G-scan-$cs.txt" | tail -1 | cut -c1-200)"
+    ping_stop "G-$cs"; log "    client: $(nm)"; done
 ;; esac
 case "$STEPS" in *C*)
   for cs in e12a d02c e02a; do

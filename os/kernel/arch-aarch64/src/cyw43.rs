@@ -5676,6 +5676,17 @@ pub fn ap_poll(rx: &mut [u8], force: bool) -> ApEvent {
             let ev = doff + 4 + (*rx.get(doff + 3).unwrap_or(&0) as usize) * 4;
             unsafe { RX_IF = *rx.get(ev + 70).unwrap_or(&0) & 0x0f };
         }
+        {
+            // ARI: escan results while a non-blocking scan runs (counted and kept; never a station event)
+            let ev = doff + 4 + (*rx.get(doff + 3).unwrap_or(&0) as usize) * 4;
+            if ev + 36 <= (hw_len as usize).min(rx.len()) {
+                let rd = |o: usize| u32::from_be_bytes([rx[ev + o], rx[ev + o + 1], rx[ev + o + 2], rx[ev + o + 3]]);
+                if rd(28) == WLC_E_ESCAN_RESULT {
+                    escan_event(rx, ev, rd(32), hw_len as usize);
+                    return ApEvent::Other;
+                }
+            }
+        }
         if let Some((et, st, sta)) = parse_ap_event(rx, doff) {
             note_auth_event(et, &sta);
             #[cfg(feature = "wpa3")]
@@ -7623,6 +7634,161 @@ pub fn bcdc_ver_probe(out: &mut [u8]) -> bool {
     bcdc_iovar_get(b"ver", out)
 }
 
+// ---- ARI: non-blocking passive escan while the AP serves (ADR 0073 G54, assumption A7) ----
+// `escan_start` issues the scan and returns; `ap_poll` records the WLC_E_ESCAN_RESULT events it meets in its normal
+// event path (data frames keep flowing); `escan_poll` reports progress and aborts at the deadline. CM5 metal
+// 2026-11-29: a listed chanspec (ch52/20, 110 ms dwell) completed in 114 ms; an UNLISTED one (ch149 under RO) never
+// completed within 4 s — so the start refuses any chanspec missing from the firmware's `chanspecs` list.
+
+/// One BSS heard by the scan.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ScanBss {
+    pub bssid: [u8; 6],
+    pub chanspec: u16,
+    pub rssi: i16,
+}
+/// Most BSS kept per scan (later ones are counted, not stored).
+pub const SCAN_BSS_MAX: usize = 32;
+
+/// The scan's state as `escan_poll` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EscanState {
+    Idle,
+    Running,
+    /// Finished: the firmware's final event status (0 = success), BSS heard, ms from start.
+    Done { status: u32, heard: u32, ms: u64 },
+    /// Not finished by the deadline: an abort was sent; BSS heard so far, ms from start.
+    TimedOut { heard: u32, ms: u64 },
+}
+
+/// Why `escan_start` refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EscanRefused {
+    Busy,
+    NoChannels,
+    NotListed(u16),
+    Firmware(u32),
+}
+
+struct Escan {
+    active: bool,
+    start_ms: u64,
+    deadline_ms: u64,
+    heard: u32,
+    final_status: Option<u32>,
+    bss: [ScanBss; SCAN_BSS_MAX],
+    n: usize,
+    sync_id: u16,
+}
+static mut ESCAN: Escan = Escan { active: false, start_ms: 0, deadline_ms: 0, heard: 0, final_status: None,
+    bss: [ScanBss { bssid: [0; 6], chanspec: 0, rssi: 0 }; SCAN_BSS_MAX], n: 0, sync_id: 0x5100 };
+
+fn escan_params(chans: &[u16], dwell_ms: u32, action: u16, sync_id: u16, out: &mut [u8; 112]) -> usize {
+    let v2 = scan_ver_diag().0;
+    let base = build_escan_params(out, v2);
+    out[4..6].copy_from_slice(&action.to_le_bytes());
+    out[6..8].copy_from_slice(&sync_id.to_le_bytes());
+    let nch = chans.len().min(8);
+    let list_at = if !v2 {
+        out[8 + 43] = 0x01; // WL_SCANFLAGS_PASSIVE (wl_scan_params.scan_type)
+        out[8 + 52..8 + 56].copy_from_slice(&dwell_ms.to_le_bytes()); // passive_time
+        out[8 + 60..8 + 64].copy_from_slice(&(nch as u32).to_le_bytes()); // channel_num: low half = channels
+        8 + 64
+    } else {
+        out[8 + 48..8 + 52].copy_from_slice(&1u32.to_le_bytes());
+        out[8 + 60..8 + 64].copy_from_slice(&dwell_ms.to_le_bytes());
+        out[8 + 68..8 + 72].copy_from_slice(&(nch as u32).to_le_bytes());
+        8 + 72
+    };
+    for (i, &c) in chans[..nch].iter().enumerate() {
+        out[list_at + 2 * i..list_at + 2 * i + 2].copy_from_slice(&c.to_le_bytes());
+    }
+    base.max(list_at + 2 * nch)
+}
+
+/// Start a passive escan of `chans` (≤ 8; each must be in `allowed`, the firmware's `chanspecs` list) with
+/// `dwell_ms` per channel. Returns at once. The deadline is 2 × dwell × channels + 200 ms.
+pub fn escan_start(chans: &[u16], dwell_ms: u32, allowed: &[u16], now_ms: u64) -> Result<(), EscanRefused> {
+    let e = unsafe { &mut *core::ptr::addr_of_mut!(ESCAN) };
+    if e.active {
+        return Err(EscanRefused::Busy);
+    }
+    if chans.is_empty() || chans.len() > 8 {
+        return Err(EscanRefused::NoChannels);
+    }
+    if let Some(&c) = chans.iter().find(|c| !allowed.contains(c)) {
+        return Err(EscanRefused::NotListed(c));
+    }
+    e.sync_id = e.sync_id.wrapping_add(1);
+    let mut p = [0u8; 112];
+    let n = escan_params(chans, dwell_ms, 1, e.sync_id, &mut p); // WL_SCAN_ACTION_START
+    let mut req = [0u8; 136];
+    let k = iovar_buf(b"escan", &p[..n], &mut req);
+    let (ok, st) = bcdc_dcmd(WLC_SET_VAR, BCDC_SET, &req[..k], &mut []);
+    if !ok {
+        return Err(EscanRefused::Firmware(st));
+    }
+    e.active = true;
+    e.start_ms = now_ms;
+    e.deadline_ms = now_ms + 2 * dwell_ms as u64 * chans.len() as u64 + 200;
+    e.heard = 0;
+    e.n = 0;
+    e.final_status = None;
+    Ok(())
+}
+
+/// `ap_poll`'s hook: a WLC_E_ESCAN_RESULT event at `ev` (the brcmf_event offset) while a scan runs. Bounded by the
+/// received length; status 8 = one BSS follows, any other status ends the scan.
+fn escan_event(rx: &[u8], ev: usize, status: u32, hw_len: usize) {
+    let e = unsafe { &mut *core::ptr::addr_of_mut!(ESCAN) };
+    if !e.active {
+        return;
+    }
+    if status != 8 {
+        e.final_status = Some(status);
+        return;
+    }
+    e.heard = e.heard.saturating_add(1);
+    let bi = ev + 72 + 12; // escan_result, then bss_info (as the boot scan reads it)
+    let lim = hw_len.min(rx.len());
+    if e.n < SCAN_BSS_MAX && bi + 80 <= lim {
+        let mut bssid = [0u8; 6];
+        bssid.copy_from_slice(&rx[bi + 8..bi + 14]);
+        e.bss[e.n] = ScanBss { bssid, chanspec: u16::from_le_bytes([rx[bi + 72], rx[bi + 73]]), rssi: i16::from_le_bytes([rx[bi + 78], rx[bi + 79]]) };
+        e.n += 1;
+    }
+}
+
+/// Progress, once per AP-loop iteration. A finished scan is reported once and the state returns to Idle; at the
+/// deadline an abort (WL_SCAN_ACTION_ABORT 3) is sent and TimedOut reported.
+pub fn escan_poll(now_ms: u64) -> EscanState {
+    let e = unsafe { &mut *core::ptr::addr_of_mut!(ESCAN) };
+    if !e.active {
+        return EscanState::Idle;
+    }
+    let ms = now_ms.saturating_sub(e.start_ms);
+    if let Some(status) = e.final_status {
+        e.active = false;
+        return EscanState::Done { status, heard: e.heard, ms };
+    }
+    if now_ms >= e.deadline_ms {
+        let mut p = [0u8; 112];
+        let n = escan_params(&[], 0, 3, e.sync_id, &mut p);
+        let mut req = [0u8; 136];
+        let k = iovar_buf(b"escan", &p[..n], &mut req);
+        let _ = bcdc_dcmd(WLC_SET_VAR, BCDC_SET, &req[..k], &mut []);
+        e.active = false;
+        return EscanState::TimedOut { heard: e.heard, ms };
+    }
+    EscanState::Running
+}
+
+/// The BSS stored by the last scan (at most SCAN_BSS_MAX).
+pub fn escan_results() -> &'static [ScanBss] {
+    let e = unsafe { &*core::ptr::addr_of!(ESCAN) };
+    &e.bss[..e.n]
+}
+
 /// Channel switch announcement on the running AP (ARI `ap_csa`, ADR 0073 D7b): the `csa` iovar with
 /// `wl_chan_switch_t {uint8 mode; uint8 count; chanspec_t chspec; uint8 reg; uint8 frame_type}` (bcmdhd wlioctl.h;
 /// mode 0 = stations may keep transmitting, frame_type 0 = CSA_BROADCAST_ACTION_FRAME). Returns at once; the switch
@@ -7691,82 +7857,4 @@ pub mod diag {
         set_iovar(b"country", &cp)
     }
 
-    /// The outcome of one passive escan run while the AP serves.
-    #[derive(Clone, Copy, Default)]
-    pub struct Scan {
-        pub accepted: bool,
-        pub status: u32,
-        pub v2: bool,
-        pub complete: bool,
-        pub bss: u32,
-        pub events: u32,
-        pub other_frames: u32,
-        pub elapsed_ms: u64,
-    }
-
-    /// A passive escan of `chans` (chanspecs, ≤ 8) with `dwell_ms` per channel. Reads the SDPCM frames itself until
-    /// the ESCAN SUCCESS event or `budget_ms`: every non-event frame in that window is dropped and counted (the
-    /// audit measures the cost; nothing else runs meanwhile).
-    pub fn passive_scan(chans: &[u16], dwell_ms: u32, budget_ms: u64) -> Scan {
-        let mut r = Scan { v2: scan_ver_diag().0, ..Scan::default() };
-        let mut p = [0u8; 112];
-        let base = build_escan_params(&mut p, r.v2);
-        let nch = chans.len().min(8);
-        let (list_at, len) = if !r.v2 {
-            // v1: escan header 8 + scan_params: scan_type @43, passive_time @52, home @56, channel_num @60, list @64
-            p[8 + 43] = 0x01; // WL_SCANFLAGS_PASSIVE
-            p[8 + 52..8 + 56].copy_from_slice(&dwell_ms.to_le_bytes());
-            p[8 + 60..8 + 64].copy_from_slice(&(nch as u32).to_le_bytes());
-            (8 + 64, base)
-        } else {
-            // v2 (build_escan_params' layout): scan_type le32 @s+48, passive @s+60, channel_num @s+68, list @s+72
-            let s = 8;
-            p[s + 48..s + 52].copy_from_slice(&1u32.to_le_bytes());
-            p[s + 60..s + 64].copy_from_slice(&dwell_ms.to_le_bytes());
-            p[s + 68..s + 72].copy_from_slice(&(nch as u32).to_le_bytes());
-            (s + 72, base)
-        };
-        for (i, &c) in chans[..nch].iter().enumerate() {
-            p[list_at + 2 * i..list_at + 2 * i + 2].copy_from_slice(&c.to_le_bytes());
-        }
-        let total = len.max(list_at + 2 * nch);
-        let t0 = ms_now();
-        let (ok, st) = set_iovar(b"escan", &p[..total]);
-        r.accepted = ok;
-        r.status = st;
-        if !ok {
-            return r;
-        }
-        let mut rx = [0u8; DL_CHUNK + 64];
-        while ms_now().saturating_sub(t0) < budget_ms {
-            let Some((channel, hw_len, doffset)) = read_sdpcm_frame_dry(&mut rx, 5) else { continue };
-            if channel != 1 {
-                r.other_frames += 1;
-                continue;
-            }
-            let bdc = doffset;
-            if bdc + 4 > rx.len() {
-                continue;
-            }
-            let ev = bdc + 4 + rx[bdc + 3] as usize * 4;
-            if ev + 72 > hw_len as usize || ev + 72 > rx.len() {
-                continue;
-            }
-            let et = u32::from_be_bytes([rx[ev + 28], rx[ev + 29], rx[ev + 30], rx[ev + 31]]);
-            let es = u32::from_be_bytes([rx[ev + 32], rx[ev + 33], rx[ev + 34], rx[ev + 35]]);
-            r.events += 1;
-            if et != WLC_E_ESCAN_RESULT {
-                continue;
-            }
-            if es == 0 {
-                r.complete = true;
-                break;
-            }
-            if es == 8 {
-                r.bss += 1;
-            }
-        }
-        r.elapsed_ms = ms_now().saturating_sub(t0);
-        r
-    }
 }
