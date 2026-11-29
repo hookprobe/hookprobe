@@ -1,0 +1,995 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! ADR 0073 — Adaptive Radio Intelligence (ARI): the pure decision core.
+//!
+//! Radio-free and deterministic: every result is a function of (constraints, observations, history, profile, now).
+//! The radio port (cyw43 today, `el0-wifi` after ADR 0065) measures and executes; this module only decides. It holds
+//! no hardware assumption: inputs whose source is unverified on the firmware (busy time without `chanim_stats`, A2)
+//! arrive as [`Quality::Modelled`] and widen the confidence interval instead of being trusted.
+//!
+//! Pieces (the ADR's plan, `heqk-ari-plan-2026-11-29.md` in the repository-root design docs):
+//! - [`resolve_country`] — country authority (G50): signed config > operator-confirmed > image default. A GeoIP / MCC /
+//!   timezone suggestion is reported, never applied.
+//! - [`guard`] — the regulatory + capability guard (D4). Fail closed: no regdomain list = no candidate.
+//! - [`Ari::evaluate`] — scoring with confidence bounds (D5) and anti-oscillation (D6): min improvement, persistence,
+//!   dwell, rate limit, per-candidate cooldown, client-activity gate.
+//! - [`Exec`] — apply → settle → verify readback → client recovery → commit, or roll back to last-known-good; a failed
+//!   rollback escalates to the Wi-Fi self-heal ladder (D8).
+//! - [`window_due`] — the scheduled window (D7 c): runs inside the window only, never late.
+
+use super::{chanspec_is_dfs, occ5};
+
+// ---------------------------------------------------------------------------------------------------------------
+// chanspec helpers (d11ac: channel 0x00ff, sideband 0x0700, bandwidth 0x3800, band 0xc000)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Channel width of a d11ac chanspec, MHz (0 = unknown encoding).
+pub fn chanspec_mhz(cs: u16) -> u16 {
+    match cs & 0x3800 {
+        0x1000 => 20,
+        0x1800 => 40,
+        0x2000 => 80,
+        0x2800 => 160,
+        _ => 0,
+    }
+}
+
+/// A 5 GHz chanspec touching the 5600–5650 MHz weather channels (120 / 124 / 128: 10-minute CAC).
+pub fn chanspec_is_weather(cs: u16) -> bool {
+    if cs & 0xc000 != 0xc000 {
+        return false;
+    }
+    let (o, n) = occ5(cs);
+    o[..n].iter().any(|&c| (120..=128).contains(&c))
+}
+
+/// The firmware's operating readback equals the request: at 80 MHz by BLOCK (same centre, any primary — the firmware
+/// may report another primary of the same block, ADR 0034 D47); at 20 / 40 MHz exactly.
+pub fn readback_matches(req: u16, rb: u16) -> bool {
+    if chanspec_mhz(req) == 80 {
+        rb & !0x0700 == req & !0x0700
+    } else {
+        rb == req
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// country authority (G50)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Where the country in force came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountrySource {
+    /// Operator-signed configuration.
+    Signed,
+    /// A suggestion the operator confirmed in Mission Control.
+    Confirmed,
+    /// Nothing authoritative: the image default (today `RO`).
+    ImageDefault,
+}
+
+/// The country decision. `suggestion` is set only when a suggestion differs from the country in force — it is shown
+/// to the operator and never applied by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CountryDecision {
+    pub cc: [u8; 2],
+    pub source: CountrySource,
+    pub suggestion: Option<[u8; 2]>,
+}
+
+/// An ISO 3166-1 alpha-2 code usable as an authority: two ASCII capitals, not a world / unset placeholder.
+pub fn country_valid(cc: [u8; 2]) -> bool {
+    cc.iter().all(|c| c.is_ascii_uppercase()) && cc != *b"XX" && cc != *b"XZ"
+}
+
+/// Country authority, highest first: signed config → operator-confirmed suggestion → image default. `suggestion`
+/// (offline GeoIP of the WAN exit, cellular MCC, timezone) NEVER changes the result.
+pub fn resolve_country(
+    signed: Option<[u8; 2]>,
+    confirmed: Option<[u8; 2]>,
+    image_default: [u8; 2],
+    suggestion: Option<[u8; 2]>,
+) -> CountryDecision {
+    let (cc, source) = match (signed.filter(|c| country_valid(*c)), confirmed.filter(|c| country_valid(*c))) {
+        (Some(c), _) => (c, CountrySource::Signed),
+        (None, Some(c)) => (c, CountrySource::Confirmed),
+        (None, None) => (image_default, CountrySource::ImageDefault),
+    };
+    let suggestion = suggestion.filter(|s| country_valid(*s) && *s != cc);
+    CountryDecision { cc, source, suggestion }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// regulatory + capability guard (D4)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// What the guard knows. Built from firmware readbacks (the capability registry), never from the `cap` string.
+#[derive(Clone, Copy, Debug)]
+pub struct Constraints<'a> {
+    /// The firmware's `chanspecs` list for the CONFIRMED country. Empty = no list = nothing may be chosen.
+    pub allowed: &'a [u16],
+    /// The widest width the registry verified on this firmware (A3 / A5); 20 until proven.
+    pub max_mhz: u16,
+    /// Operator intent: DFS channels permitted.
+    pub allow_dfs: bool,
+    /// radar=1 read back from the firmware this AP start (PR #1625).
+    pub radar_on: bool,
+    /// Operator intent: weather channels (10-minute CAC) permitted.
+    pub allow_weather: bool,
+}
+
+/// Why a chanspec is not permitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reject {
+    NoRegdomainList,
+    NotInRegdomain,
+    WidthNotVerified,
+    DfsNotAllowed,
+    RadarNotConfirmed,
+    Weather,
+}
+
+/// The guard every candidate — and every proposal, including an AI planner's or an operator pin — passes first.
+pub fn guard(cs: u16, k: &Constraints) -> Result<(), Reject> {
+    if k.allowed.is_empty() {
+        return Err(Reject::NoRegdomainList);
+    }
+    if !k.allowed.contains(&cs) {
+        return Err(Reject::NotInRegdomain);
+    }
+    let w = chanspec_mhz(cs);
+    if w == 0 || w > k.max_mhz {
+        return Err(Reject::WidthNotVerified);
+    }
+    if chanspec_is_weather(cs) && !k.allow_weather {
+        return Err(Reject::Weather);
+    }
+    if chanspec_is_dfs(cs) {
+        if !k.allow_dfs {
+            return Err(Reject::DfsNotAllowed);
+        }
+        if !k.radar_on {
+            return Err(Reject::RadarNotConfirmed);
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// observations, profile, history
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Where an input came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quality {
+    /// Read from the radio (busy time, per-station counters) — only for sources a metal check verified.
+    Measured,
+    /// Estimated (the neighbour-RSSI airtime model).
+    Modelled,
+}
+
+/// One candidate (or the current configuration) as observed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cand {
+    pub cs: u16,
+    /// Verified peak PHY for this width on this radio, Mbps.
+    pub phy_mbps: u32,
+    /// Airtime available to us, percent (100 − busy).
+    pub free_pct: u8,
+    pub quality: Quality,
+    /// Observations behind `free_pct`.
+    pub samples: u16,
+}
+
+/// Tunables (ADR 0073 D10). Profiles are starting points; every field can be overridden by intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Profile {
+    /// The candidate's LOWER bound must beat the current UPPER bound by this much, percent.
+    pub min_improvement_pct: u32,
+    /// Consecutive evaluations the same candidate must win (opportunistic trigger).
+    pub persistence: u8,
+    /// ... spanning at least this long, s.
+    pub persist_span_s: u64,
+    /// Hold a configuration at least this long, s (waived on degradation, by the operator, or when forced).
+    pub min_dwell_s: u64,
+    /// Client-visible changes allowed in any 24 h.
+    pub max_changes_per_day: u8,
+    /// A candidate that rolled back is excluded this long, s.
+    pub cooldown_s: u64,
+    /// "Idle" = at most this many active clients.
+    pub idle_max_clients: u16,
+    /// Clients that must re-associate after a move, percent of those before.
+    pub min_recover_pct: u8,
+    /// Recovery budget after the AP serves again, s.
+    pub recover_budget_s: u64,
+}
+
+const H: u64 = 3600;
+const DAY: u64 = 86_400;
+
+impl Profile {
+    pub const RESIDENTIAL: Profile = Profile {
+        min_improvement_pct: 25, persistence: 3, persist_span_s: 1800, min_dwell_s: DAY, max_changes_per_day: 1,
+        cooldown_s: 3 * DAY, idle_max_clients: 1, min_recover_pct: 80, recover_budget_s: 120,
+    };
+    pub const ENTERPRISE: Profile = Profile {
+        min_improvement_pct: 35, persistence: 3, persist_span_s: 1800, min_dwell_s: 3 * DAY, max_changes_per_day: 1,
+        cooldown_s: 3 * DAY, idle_max_clients: 0, min_recover_pct: 80, recover_budget_s: 120,
+    };
+    pub const MOBILE: Profile = Profile {
+        min_improvement_pct: 20, persistence: 3, persist_span_s: 900, min_dwell_s: H, max_changes_per_day: 2,
+        cooldown_s: DAY, idle_max_clients: 1, min_recover_pct: 80, recover_budget_s: 120,
+    };
+    pub const POP: Profile = Profile {
+        min_improvement_pct: 40, persistence: 3, persist_span_s: 1800, min_dwell_s: 7 * DAY, max_changes_per_day: 1,
+        cooldown_s: 7 * DAY, idle_max_clients: 0, min_recover_pct: 90, recover_budget_s: 120,
+    };
+}
+
+/// DFS non-occupancy period after radar (ETSI EN 301 893 / FCC: 30 min).
+pub const DFS_NOP_S: u64 = 1800;
+/// History halves every 30 days.
+pub const HISTORY_HALF_LIFE_S: u64 = 30 * DAY;
+
+const HIST_N: usize = 16;
+const COOL_N: usize = 8;
+const CHG_N: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Hist {
+    cs: u16,
+    held: u16,
+    failed: u16,
+}
+
+/// Why ARI went for a trigger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    /// Continuous observation: updates persistence, never acts.
+    Observe,
+    /// The current channel degraded; idle; CSA only.
+    Opportunistic,
+    /// The scheduled window (deeper assessment; waives persistence).
+    Scheduled,
+    /// The confirmed country changed (the AP is already down).
+    Regulatory,
+    /// "Calibrate now" from the owner (waives persistence and dwell; not the rate limit or cooldowns).
+    Operator,
+}
+
+/// How a change is executed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// Channel Switch Announcement — only when a metal check verified the firmware (A4) and the target needs no CAC.
+    Csa,
+    /// Controlled AP restart (clients re-associate).
+    Restart,
+}
+
+/// Why nothing changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepWhy {
+    Observing,
+    NoCandidate,
+    BelowMinImprovement,
+    NotDegraded,
+    NotPersistent,
+    MinDwell,
+    ClientsActive,
+    RateLimited,
+    NeedsCsa,
+}
+
+/// The decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Keep(KeepWhy),
+    /// `forced` = the current configuration is no longer permitted (regulatory): improvement / dwell / persistence /
+    /// rate / clients do not apply.
+    Change { to: u16, method: Method, forced: bool },
+    /// The current configuration is not permitted and nothing is: the AP must not transmit.
+    Halt(Reject),
+}
+
+/// The evaluation, with the numbers behind it (the evidence record, D9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub decision: Decision,
+    pub cur_lo: u64,
+    pub cur_hi: u64,
+    pub best_cs: u16,
+    pub best_lo: u64,
+    pub best_hi: u64,
+}
+
+/// One evaluation's inputs.
+#[derive(Clone, Copy, Debug)]
+pub struct Eval<'a> {
+    pub now_s: u64,
+    pub trigger: Trigger,
+    pub current: Cand,
+    pub cands: &'a [Cand],
+    pub k: Constraints<'a>,
+    pub active_clients: u16,
+    /// The current channel is degraded (busy or retry rate over the profile threshold, sustained).
+    pub degraded: bool,
+    /// A metal check verified CSA on this firmware (A4).
+    pub csa_ok: bool,
+}
+
+/// Confidence half-width, percent: measured inputs with enough samples are trusted most.
+pub fn margin_pct(q: Quality, samples: u16) -> u64 {
+    match (q, samples >= 3) {
+        (Quality::Measured, true) => 10,
+        (Quality::Measured, false) | (Quality::Modelled, true) => 25,
+        (Quality::Modelled, false) => 35,
+    }
+}
+
+/// ARI state: what is held, since when, the persistence streak, history, cooldowns and recent changes.
+#[derive(Clone, Copy, Debug)]
+pub struct Ari {
+    pub profile: Profile,
+    pub current: u16,
+    pub held_since_s: u64,
+    streak_cs: u16,
+    streak_n: u8,
+    streak_first_s: u64,
+    hist: [Hist; HIST_N],
+    hist_decayed_s: u64,
+    cool: [(u16, u64); COOL_N],
+    changes: [u64; CHG_N],
+}
+
+impl Ari {
+    pub fn new(profile: Profile, current: u16, now_s: u64) -> Ari {
+        Ari {
+            profile,
+            current,
+            held_since_s: now_s,
+            streak_cs: 0,
+            streak_n: 0,
+            streak_first_s: 0,
+            hist: [Hist::default(); HIST_N],
+            hist_decayed_s: now_s,
+            cool: [(0, 0); COOL_N],
+            changes: [0; CHG_N],
+        }
+    }
+
+    /// Stability prior, percent: (held + 1) / (held + failed + 1). Unknown = 100.
+    pub fn stability_pct(&self, cs: u16) -> u64 {
+        match self.hist.iter().find(|h| h.cs == cs && cs != 0) {
+            Some(h) => (h.held as u64 + 1) * 100 / (h.held as u64 + h.failed as u64 + 1),
+            None => 100,
+        }
+    }
+
+    fn hist_mut(&mut self, cs: u16) -> &mut Hist {
+        let i = match self.hist.iter().position(|h| h.cs == cs) {
+            Some(i) => i,
+            None => {
+                // Free slot, else evict the entry with the least evidence.
+                let i = self.hist.iter().position(|h| h.cs == 0).unwrap_or_else(|| {
+                    let mut m = 0;
+                    for (j, h) in self.hist.iter().enumerate() {
+                        if h.held + h.failed < self.hist[m].held + self.hist[m].failed {
+                            m = j;
+                        }
+                    }
+                    m
+                });
+                self.hist[i] = Hist { cs, held: 0, failed: 0 };
+                i
+            }
+        };
+        &mut self.hist[i]
+    }
+
+    fn decay(&mut self, now_s: u64) {
+        while now_s.saturating_sub(self.hist_decayed_s) >= HISTORY_HALF_LIFE_S {
+            for h in self.hist.iter_mut() {
+                h.held /= 2;
+                h.failed /= 2;
+            }
+            self.hist_decayed_s += HISTORY_HALF_LIFE_S;
+        }
+    }
+
+    /// `cs` is cooling down (rolled back, or radar non-occupancy).
+    pub fn cooling(&self, cs: u16, now_s: u64) -> bool {
+        self.cool.iter().any(|&(c, until)| c == cs && cs != 0 && now_s < until)
+    }
+
+    fn cool_for(&mut self, cs: u16, until: u64) {
+        let i = self.cool.iter().position(|&(c, _)| c == cs).unwrap_or_else(|| {
+            let mut m = 0;
+            for (j, &(_, u)) in self.cool.iter().enumerate() {
+                if u < self.cool[m].1 {
+                    m = j;
+                }
+            }
+            m
+        });
+        let until = until.max(if self.cool[i].0 == cs { self.cool[i].1 } else { 0 });
+        self.cool[i] = (cs, until);
+    }
+
+    fn note_change(&mut self, now_s: u64) {
+        let mut m = 0;
+        for (j, &t) in self.changes.iter().enumerate() {
+            if t < self.changes[m] {
+                m = j;
+            }
+        }
+        self.changes[m] = now_s;
+    }
+
+    /// Client-visible changes in the last 24 h.
+    pub fn changes_last_day(&self, now_s: u64) -> u8 {
+        self.changes.iter().filter(|&&t| t != 0 && t <= now_s && now_s - t < DAY).count() as u8
+    }
+
+    fn score(&self, c: &Cand) -> (u64, u64) {
+        let s = c.phy_mbps as u64 * c.free_pct.min(100) as u64 * self.stability_pct(c.cs) / 100;
+        let m = margin_pct(c.quality, c.samples);
+        (s * (100 - m) / 100, s * (100 + m) / 100)
+    }
+
+    /// One evaluation (D5 + D6 + D7). Never touches the radio.
+    pub fn evaluate(&mut self, e: &Eval) -> Verdict {
+        self.decay(e.now_s);
+        let p = self.profile;
+        let (cur_lo, cur_hi) = self.score(&e.current);
+        // Best permitted candidate by LOWER bound (pessimistic), excluding the current block and cooling candidates.
+        let mut best: Option<(Cand, u64, u64)> = None;
+        for c in e.cands {
+            if readback_matches(e.current.cs, c.cs) || guard(c.cs, &e.k).is_err() || self.cooling(c.cs, e.now_s) {
+                continue;
+            }
+            let (lo, hi) = self.score(c);
+            if best.is_none_or(|(_, blo, _)| lo > blo) {
+                best = Some((*c, lo, hi));
+            }
+        }
+        let (best_cs, best_lo, best_hi) = best.map_or((0, 0, 0), |(c, lo, hi)| (c.cs, lo, hi));
+        let v = |decision| Verdict { decision, cur_lo, cur_hi, best_cs, best_lo, best_hi };
+
+        // Forced: the current configuration is no longer permitted.
+        if let Err(why) = guard(e.current.cs, &e.k) {
+            return match best {
+                Some((c, _, _)) => v(Decision::Change { to: c.cs, method: Method::Restart, forced: true }),
+                None => v(Decision::Halt(why)),
+            };
+        }
+        let Some((c, lo, _)) = best else {
+            self.streak_n = 0;
+            return v(Decision::Keep(KeepWhy::NoCandidate));
+        };
+        if lo * 100 < cur_hi * (100 + p.min_improvement_pct as u64) {
+            self.streak_n = 0;
+            return v(Decision::Keep(KeepWhy::BelowMinImprovement));
+        }
+        if self.streak_n > 0 && self.streak_cs == c.cs {
+            self.streak_n = self.streak_n.saturating_add(1);
+        } else {
+            self.streak_cs = c.cs;
+            self.streak_n = 1;
+            self.streak_first_s = e.now_s;
+        }
+        let keep = |w| v(Decision::Keep(w));
+        match e.trigger {
+            Trigger::Observe => return keep(KeepWhy::Observing),
+            Trigger::Opportunistic => {
+                if !e.degraded {
+                    return keep(KeepWhy::NotDegraded);
+                }
+                if self.streak_n < p.persistence || e.now_s - self.streak_first_s < p.persist_span_s {
+                    return keep(KeepWhy::NotPersistent);
+                }
+            }
+            Trigger::Scheduled | Trigger::Regulatory | Trigger::Operator => {}
+        }
+        if e.trigger != Trigger::Operator && e.active_clients > p.idle_max_clients {
+            return keep(KeepWhy::ClientsActive);
+        }
+        let dwell_waived = e.trigger == Trigger::Operator || (e.trigger == Trigger::Opportunistic && e.degraded);
+        if !dwell_waived && e.now_s.saturating_sub(self.held_since_s) < p.min_dwell_s {
+            return keep(KeepWhy::MinDwell);
+        }
+        if self.changes_last_day(e.now_s) >= p.max_changes_per_day {
+            return keep(KeepWhy::RateLimited);
+        }
+        // A DFS target needs a CAC: never CSA into it.
+        let method = if e.csa_ok && !chanspec_is_dfs(c.cs) { Method::Csa } else { Method::Restart };
+        if e.trigger == Trigger::Opportunistic && method != Method::Csa {
+            return keep(KeepWhy::NeedsCsa);
+        }
+        v(Decision::Change { to: c.cs, method, forced: false })
+    }
+
+    /// The change to `cs` verified and committed.
+    pub fn committed(&mut self, cs: u16, now_s: u64) {
+        self.note_change(now_s);
+        self.current = cs;
+        self.held_since_s = now_s;
+        self.streak_n = 0;
+        let h = self.hist_mut(cs);
+        h.held = h.held.saturating_add(1);
+    }
+
+    /// The change to `cs` failed and was rolled back (still a client-visible event).
+    pub fn rolled_back(&mut self, cs: u16, now_s: u64) {
+        self.note_change(now_s);
+        self.streak_n = 0;
+        let h = self.hist_mut(cs);
+        h.failed = h.failed.saturating_add(1);
+        self.cool_for(cs, now_s + self.profile.cooldown_s);
+    }
+
+    /// Radar on `dfs_cs`; the AP fell back to `to` (hal::DfsWatch). `dfs_cs` is barred for the non-occupancy period.
+    pub fn radar(&mut self, dfs_cs: u16, to: u16, now_s: u64) {
+        let h = self.hist_mut(dfs_cs);
+        h.failed = h.failed.saturating_add(1);
+        self.cool_for(dfs_cs, now_s + DFS_NOP_S);
+        self.current = to;
+        self.held_since_s = now_s;
+        self.streak_n = 0;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// execution: apply → settle → verify → recover → commit | rollback (D8)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Why a change failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fail {
+    ChanspecStorm,
+    Readback,
+    NotServing,
+    ClientsNotRecovered,
+}
+
+/// What the radio port does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecAct {
+    Wait,
+    /// Keep the target; call [`Ari::committed`].
+    Commit,
+    /// Re-apply the last-known-good now; keep stepping.
+    Rollback(Fail),
+    /// Last-known-good is serving again; call [`Ari::rolled_back`].
+    RolledBack(Fail),
+    /// The rollback itself failed: hand over to the Wi-Fi self-heal ladder (bounce → reload → reboot-once → degrade).
+    Escalate(Fail),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Settle,
+    Recover,
+    RollingBack(Fail),
+    Done,
+}
+
+/// One change in flight.
+#[derive(Clone, Copy, Debug)]
+pub struct Exec {
+    pub lkg: u16,
+    pub target: u16,
+    pub method: Method,
+    phase: Phase,
+    start_s: u64,
+    settle_s: u64,
+    stations_before: u16,
+    min_recover_pct: u8,
+    recover_budget_s: u64,
+}
+
+/// Settle time after an apply before the readback counts, s.
+pub const SETTLE_S: u64 = 10;
+
+impl Exec {
+    /// `cac_s` = the CAC the target needs (0 for non-DFS; DfsWatch::CAC_MAX_S for DFS).
+    pub fn new(lkg: u16, target: u16, method: Method, now_s: u64, stations_before: u16, cac_s: u64, p: &Profile) -> Exec {
+        Exec {
+            lkg,
+            target,
+            method,
+            phase: Phase::Settle,
+            start_s: now_s,
+            settle_s: SETTLE_S + cac_s,
+            stations_before,
+            min_recover_pct: p.min_recover_pct,
+            recover_budget_s: p.recover_budget_s,
+        }
+    }
+
+    fn rollback(&mut self, f: Fail, now_s: u64) -> ExecAct {
+        self.phase = Phase::RollingBack(f);
+        self.start_s = now_s;
+        self.settle_s = SETTLE_S;
+        ExecAct::Rollback(f)
+    }
+
+    /// Feed once per second with the radio's readback, serve-ready, chanspec-fail storm flag and station count.
+    pub fn step(&mut self, now_s: u64, readback: Option<u16>, serving: bool, storm: bool, stations: u16) -> ExecAct {
+        let t = now_s.saturating_sub(self.start_s);
+        match self.phase {
+            Phase::Done => ExecAct::Wait,
+            Phase::Settle => {
+                if storm {
+                    return self.rollback(Fail::ChanspecStorm, now_s);
+                }
+                if t < self.settle_s {
+                    return ExecAct::Wait;
+                }
+                if !readback.is_some_and(|rb| readback_matches(self.target, rb)) {
+                    return self.rollback(Fail::Readback, now_s);
+                }
+                if !serving {
+                    return self.rollback(Fail::NotServing, now_s);
+                }
+                self.phase = Phase::Recover;
+                self.start_s = now_s;
+                self.step(now_s, readback, serving, storm, stations)
+            }
+            Phase::Recover => {
+                if storm || !readback.is_some_and(|rb| readback_matches(self.target, rb)) {
+                    return self.rollback(if storm { Fail::ChanspecStorm } else { Fail::Readback }, now_s);
+                }
+                let need = (self.stations_before as u64 * self.min_recover_pct as u64).div_ceil(100);
+                if stations as u64 >= need {
+                    self.phase = Phase::Done;
+                    return ExecAct::Commit;
+                }
+                if t >= self.recover_budget_s {
+                    return self.rollback(Fail::ClientsNotRecovered, now_s);
+                }
+                ExecAct::Wait
+            }
+            Phase::RollingBack(f) => {
+                if readback.is_some_and(|rb| readback_matches(self.lkg, rb)) && serving && !storm {
+                    self.phase = Phase::Done;
+                    return ExecAct::RolledBack(f);
+                }
+                if t < self.settle_s {
+                    return ExecAct::Wait;
+                }
+                self.phase = Phase::Done;
+                ExecAct::Escalate(f)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the scheduled window (D7 c)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// A recurring calibration window in LOCAL time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Schedule {
+    /// 1 = daily, 7 = weekly.
+    pub period_days: u8,
+    /// Weekly: day of week, 0 = Sunday.
+    pub dow: u8,
+    /// Window start, minutes after local midnight (180 = 03:00).
+    pub start_min: u16,
+    /// Window length, minutes.
+    pub window_min: u16,
+}
+
+impl Schedule {
+    /// Sunday 03:00–04:00 local.
+    pub const WEEKLY_SUN_0300: Schedule = Schedule { period_days: 7, dow: 0, start_min: 180, window_min: 60 };
+    /// Every day 03:00–04:00 local.
+    pub const DAILY_0300: Schedule = Schedule { period_days: 1, dow: 0, start_min: 180, window_min: 60 };
+
+    /// The default window from what the radio PROVED (operator decision 2026-11-29): daily when AP and monitor run
+    /// concurrently on this radio (assessment costs the AP nothing), weekly when they cannot (every deep assessment
+    /// takes the AP off-channel). `ap_monitor_concurrent` comes from the capability registry (a metal probe), never
+    /// from the `cap` string; unknown = false.
+    pub const fn for_radio(ap_monitor_concurrent: bool) -> Schedule {
+        if ap_monitor_concurrent { Schedule::DAILY_0300 } else { Schedule::WEEKLY_SUN_0300 }
+    }
+}
+
+/// The DFS default (operator decision 2026-11-29): follow the working firmware. An explicit operator setting wins;
+/// otherwise DFS is permitted exactly when this firmware verified radar detection (radar=1 read back at AP start,
+/// PR #1625). The guard still checks `radar_on` per AP start, so a firmware that stops confirming radar loses DFS.
+pub const fn dfs_default(radar_verified: bool, operator: Option<bool>) -> bool {
+    match operator {
+        Some(v) => v,
+        None => radar_verified,
+    }
+}
+
+/// Run the scheduled calibration now? Only inside [start + jitter, start + window) local, at most once per window,
+/// never late: a device that was off (or busy) through the window waits for the next one. `jitter_s` is drawn by the
+/// caller (DRBG) per window and is clamped inside the window.
+pub fn window_due(s: &Schedule, now_utc_s: u64, tz_offset_s: i32, jitter_s: u32, last_run_utc_s: u64) -> bool {
+    let local = now_utc_s as i64 + tz_offset_s as i64;
+    if local < 0 || s.window_min == 0 {
+        return false;
+    }
+    let local = local as u64;
+    let day = local / DAY;
+    let dow = ((day + 4) % 7) as u8; // 1970-01-01 was a Thursday
+    if s.period_days == 7 && dow != s.dow % 7 {
+        return false;
+    }
+    let sod = local % DAY;
+    let win = s.window_min as u64 * 60;
+    let start = s.start_min as u64 * 60 + (jitter_s as u64).min(win.saturating_sub(60));
+    let end = s.start_min as u64 * 60 + win;
+    if sod < start || sod >= end {
+        return false;
+    }
+    let start_utc = now_utc_s - (sod - start);
+    last_run_utc_s < start_utc
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// self-test (the plan's QEMU rows Q1–Q17; Q18 belongs to the evidence store, G56)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// UNII-1 80 MHz (primary 36), the bench's boot choice.
+pub const CS_36_80: u16 = 42 | 0x2000 | 0xc000;
+/// UNII-1 80 MHz, primary 40 (same block as [`CS_36_80`]).
+pub const CS_40_80: u16 = 42 | 0x0100 | 0x2000 | 0xc000;
+/// UNII-2A 80 MHz (DFS).
+pub const CS_52_80: u16 = 58 | 0x2000 | 0xc000;
+/// 20 MHz 44 / 48, 2.4 GHz ch 6, weather ch 120 / 20.
+pub const CS_44_20: u16 = 44 | 0x1000 | 0xc000;
+pub const CS_48_20: u16 = 48 | 0x1000 | 0xc000;
+pub const CS_6_20: u16 = 6 | 0x1000;
+pub const CS_120_20: u16 = 120 | 0x1000 | 0xc000;
+
+/// Bitmask of failing rows (bit n = Qn); 0 = PASS.
+pub fn selftest() -> u32 {
+    let mut fail = 0u32;
+    let mut row = |n: u32, ok: bool| {
+        if !ok {
+            fail |= 1 << n;
+        }
+    };
+    let allowed = [CS_36_80, CS_40_80, CS_52_80, CS_44_20, CS_48_20, CS_6_20, CS_120_20];
+    let k = Constraints { allowed: &allowed, max_mhz: 80, allow_dfs: false, radar_on: false, allow_weather: false };
+    let cand = |cs, free, q, n| Cand { cs, phy_mbps: if chanspec_mhz(cs) == 80 { 433 } else { 87 }, free_pct: free, quality: q, samples: n };
+    let m = Quality::Measured;
+    let p = Profile::RESIDENTIAL;
+    let t0 = 10 * DAY;
+
+    // Q1: outside the regdomain list → rejected; no list at all → nothing permitted (fail closed).
+    let empty = Constraints { allowed: &[], ..k };
+    row(1, guard(149 | 0x1000 | 0xc000, &k) == Err(Reject::NotInRegdomain)
+        && guard(CS_36_80, &empty) == Err(Reject::NoRegdomainList)
+        && guard(CS_36_80, &Constraints { max_mhz: 40, ..k }) == Err(Reject::WidthNotVerified)
+        && guard(CS_120_20, &k) == Err(Reject::Weather));
+    // Q2: a GeoIP suggestion never changes the country; a signed country beats a confirmed one.
+    let d = resolve_country(None, None, *b"RO", Some(*b"DE"));
+    let d2 = resolve_country(Some(*b"GB"), Some(*b"DE"), *b"RO", Some(*b"GB"));
+    row(2, d.cc == *b"RO" && d.source == CountrySource::ImageDefault && d.suggestion == Some(*b"DE")
+        && d2.cc == *b"GB" && d2.source == CountrySource::Signed && d2.suggestion.is_none()
+        && resolve_country(Some(*b"r0"), Some(*b"DE"), *b"RO", None).source == CountrySource::Confirmed);
+    // Q3: DFS needs the opt-in AND radar=1.
+    row(3, guard(CS_52_80, &k) == Err(Reject::DfsNotAllowed)
+        && guard(CS_52_80, &Constraints { allow_dfs: true, ..k }) == Err(Reject::RadarNotConfirmed)
+        && guard(CS_52_80, &Constraints { allow_dfs: true, radar_on: true, ..k }).is_ok()
+        // the default follows the firmware; an operator setting wins either way
+        && dfs_default(true, None) && !dfs_default(false, None) && !dfs_default(true, Some(false)) && dfs_default(false, Some(true)));
+
+    let ev = |trigger, current, cands: &'static [Cand], now, clients, degraded| Eval {
+        now_s: now, trigger, current, cands, k, active_clients: clients, degraded, csa_ok: false,
+    };
+    // Q4: a 10 % better 20 MHz candidate does not clear min_improvement.
+    {
+        static C: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        let mut a = Ari::new(p, CS_36_80, 0);
+        let r = a.evaluate(&ev(Trigger::Scheduled, cand(CS_36_80, 18, m, 10), &C, t0, 0, false));
+        row(4, r.decision == Decision::Keep(KeepWhy::BelowMinImprovement));
+    }
+    // A clearly better candidate: DFS excluded here, so a 2.4 GHz/20 on clean air vs a crushed 36/80 (5 % free).
+    static BETTER: [Cand; 2] = [
+        Cand { cs: CS_6_20, phy_mbps: 72, free_pct: 95, quality: Quality::Measured, samples: 10 },
+        Cand { cs: CS_40_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 },
+    ];
+    let crushed = cand(CS_36_80, 5, m, 10);
+    // Q5: one winning evaluation is not persistence (opportunistic).
+    {
+        let mut a = Ari::new(p, CS_36_80, 0);
+        let r = a.evaluate(&Eval { csa_ok: true, ..ev(Trigger::Opportunistic, crushed, &BETTER, t0, 0, true) });
+        row(5, r.decision == Decision::Keep(KeepWhy::NotPersistent) && r.best_cs == CS_6_20);
+    }
+    // Q6: persistent but within min_dwell, not degraded (scheduled) → keep.
+    {
+        let mut a = Ari::new(p, CS_36_80, t0 - 3600);
+        let r = a.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER, t0, 0, false));
+        row(6, r.decision == Decision::Keep(KeepWhy::MinDwell));
+    }
+    // Q7: dwell satisfied, idle, scheduled → change by restart (no CSA verified); same-block 40/80 is not a "move".
+    let q7 = {
+        let mut a = Ari::new(p, CS_36_80, 0);
+        a.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER, t0, 1, false))
+    };
+    row(7, q7.decision == Decision::Change { to: CS_6_20, method: Method::Restart, forced: false });
+    // Q7b: opportunistic, persistent over 30 min, degraded, CSA verified → CSA; without CSA → NeedsCsa.
+    {
+        let mut a = Ari::new(p, CS_36_80, 0);
+        let mut last = Decision::Keep(KeepWhy::NoCandidate);
+        let mut last_nocsa = last;
+        for i in 0..4u64 {
+            let e = ev(Trigger::Opportunistic, crushed, &BETTER, t0 + i * 900, 0, true);
+            let mut b = a;
+            last_nocsa = b.evaluate(&e).decision;
+            last = a.evaluate(&Eval { csa_ok: true, ..e }).decision;
+        }
+        row(7, last == Decision::Change { to: CS_6_20, method: Method::Csa, forced: false }
+            && last_nocsa == Decision::Keep(KeepWhy::NeedsCsa));
+    }
+    // Q8: modelled inputs widen the bounds: a 40 % raw advantage that clears with measured data does not with modelled.
+    {
+        static MC: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Modelled, samples: 1 }];
+        static MM: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        let cur = cand(CS_36_80, 10, m, 10); // 43 vs 87 Mbps raw: clears the bar measured (lo 78 > hi 48 × 1.25), not modelled (lo 57)
+        let mut a = Ari::new(p, CS_36_80, 0);
+        let mo = a.evaluate(&ev(Trigger::Scheduled, cur, &MC, t0, 0, false)).decision;
+        let mut b = Ari::new(p, CS_36_80, 0);
+        let me = b.evaluate(&ev(Trigger::Scheduled, cur, &MM, t0, 0, false)).decision;
+        row(8, mo == Decision::Keep(KeepWhy::BelowMinImprovement) && matches!(me, Decision::Change { to: CS_44_20, .. }));
+    }
+    // Q9: two candidates alternating as best never build persistence; and never more than the daily rate.
+    {
+        static A1: [Cand; 2] = [
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_48_20, phy_mbps: 87, free_pct: 90, quality: Quality::Measured, samples: 10 },
+        ];
+        static A2: [Cand; 2] = [
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 90, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_48_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
+        ];
+        let mut a = Ari::new(p, CS_36_80, 0);
+        let cur = cand(CS_36_80, 5, m, 10);
+        let mut changed = false;
+        for i in 0..12u64 {
+            let cs: &'static [Cand] = if i % 2 == 0 { &A1 } else { &A2 };
+            let r = a.evaluate(&Eval { csa_ok: true, ..ev(Trigger::Opportunistic, cur, cs, t0 + i * 900, 0, true) });
+            changed |= matches!(r.decision, Decision::Change { .. });
+        }
+        // Rate limit: after one committed change, a second within 24 h is refused.
+        let mut b = Ari::new(p, CS_36_80, 0);
+        b.committed(CS_6_20, t0);
+        let r = b.evaluate(&Eval { now_s: t0 + 600, ..ev(Trigger::Operator, cand(CS_6_20, 5, m, 10), &BETTER, t0, 0, false) });
+        row(9, !changed && r.decision == Decision::Keep(KeepWhy::RateLimited));
+    }
+    // Q10: a candidate rolled back is excluded until its cooldown ends.
+    {
+        let mut a = Ari::new(p, CS_36_80, 0);
+        a.rolled_back(CS_6_20, t0);
+        let during = a.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER[..1], t0 + 2 * DAY, 0, false)).decision;
+        let after = a.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER[..1], t0 + 4 * DAY, 0, false)).decision;
+        row(10, during == Decision::Keep(KeepWhy::NoCandidate) && matches!(after, Decision::Change { to: CS_6_20, .. })
+            && a.stability_pct(CS_6_20) == 50);
+    }
+    // Q11: scheduled with active clients → skipped.
+    {
+        let mut a = Ari::new(p, CS_36_80, 0);
+        row(11, a.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER, t0, 3, false)).decision == Decision::Keep(KeepWhy::ClientsActive));
+    }
+    // Q12: the window runs inside Sunday 03:00–04:00 local only, once, never late.
+    {
+        let s = Schedule::WEEKLY_SUN_0300;
+        let sun = 3 * DAY; // 1970-01-04 was a Sunday (UTC)
+        let tz = 2 * 3600; // UTC+2
+        let at = |h: u64, mi: u64| sun + h * 3600 + mi * 60 - tz as u64; // local h:mi → UTC
+        row(12, window_due(&s, at(3, 5), tz, 0, 0) && !window_due(&s, at(3, 5), tz, 0, at(3, 1))
+            && !window_due(&s, at(5, 0), tz, 0, 0) && !window_due(&s, at(2, 59), tz, 0, 0)
+            && !window_due(&s, at(3, 5), tz, 20 * 60, 0) && window_due(&s, at(3, 25), tz, 20 * 60, 0)
+            && !window_due(&s, at(3, 5) + DAY, tz, 0, 0)
+            && window_due(&Schedule { period_days: 1, ..s }, at(3, 5) + DAY, tz, 0, at(3, 5))
+            // the window follows the radio: weekly without AP+monitor concurrency, daily with it
+            && Schedule::for_radio(false) == s && Schedule::for_radio(true).period_days == 1
+            && window_due(&Schedule::for_radio(true), at(3, 5) + DAY, tz, 0, at(3, 5))
+            && !window_due(&Schedule::for_radio(false), at(3, 5) + DAY, tz, 0, at(3, 5)));
+    }
+    // Q13: readback mismatch after settle → rollback → LKG serving → RolledBack.
+    {
+        let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let w = x.step(5, Some(CS_6_20), true, false, 0);
+        let rb = x.step(10, Some(CS_44_20), true, false, 0);
+        let back = x.step(15, Some(CS_40_80), true, false, 4); // the LKG block (primary 40) counts
+        row(13, w == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback) && back == ExecAct::RolledBack(Fail::Readback));
+    }
+    // Q14: < 80 % of stations back inside the budget → rollback; ≥ 80 % → commit.
+    {
+        let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 5, 0, &p);
+        let _ = x.step(10, Some(CS_6_20), true, false, 0);
+        let late = x.step(10 + p.recover_budget_s, Some(CS_6_20), true, false, 3);
+        let mut y = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 5, 0, &p);
+        let _ = y.step(10, Some(CS_6_20), true, false, 1);
+        let ok = y.step(40, Some(CS_6_20), true, false, 4);
+        let mut z = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 0, 0, &p); // nobody was connected
+        row(14, late == ExecAct::Rollback(Fail::ClientsNotRecovered) && ok == ExecAct::Commit
+            && z.step(10, Some(CS_6_20), true, false, 0) == ExecAct::Commit);
+    }
+    // Q15: the rollback itself fails → escalate to the self-heal ladder; a storm rolls back at once.
+    {
+        let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 2, 0, &p);
+        let s = x.step(2, None, false, true, 0);
+        let w = x.step(5, Some(CS_6_20), false, false, 0);
+        let e = x.step(2 + SETTLE_S, Some(CS_6_20), false, false, 0);
+        row(15, s == ExecAct::Rollback(Fail::ChanspecStorm) && w == ExecAct::Wait && e == ExecAct::Escalate(Fail::ChanspecStorm));
+    }
+    // Q16: radar fallback, scheduled run 10 min later → the DFS channel stays barred; a DFS target is never CSA.
+    {
+        static D: [Cand; 1] = [Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
+        let mut a = Ari::new(p, CS_52_80, 0);
+        a.radar(CS_52_80, CS_36_80, t0);
+        let e = |now| Eval { now_s: now, trigger: Trigger::Operator, current: crushed, cands: &D, k: kd, active_clients: 0, degraded: false, csa_ok: true };
+        let barred = a.evaluate(&e(t0 + 600)).decision;
+        let later = a.evaluate(&e(t0 + DFS_NOP_S + 1)).decision;
+        row(16, barred == Decision::Keep(KeepWhy::NoCandidate)
+            && later == Decision::Change { to: CS_52_80, method: Method::Restart, forced: false });
+    }
+    // Q17: a proposal outside the guard (an AI planner's or a pin) is refused; an illegal current is forced off,
+    // and with nothing legal the AP halts.
+    {
+        let only = [CS_44_20];
+        let kk = Constraints { allowed: &only, ..k };
+        let mut a = Ari::new(p, CS_36_80, 0);
+        static C1: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 10, quality: Quality::Modelled, samples: 1 }];
+        let forced = a.evaluate(&Eval { k: kk, ..ev(Trigger::Regulatory, cand(CS_36_80, 100, m, 10), &C1, t0, 5, false) }).decision;
+        let halt = a.evaluate(&Eval { k: Constraints { allowed: &[CS_48_20], ..k }, ..ev(Trigger::Regulatory, cand(CS_36_80, 100, m, 10), &C1, t0, 5, false) }).decision;
+        row(17, guard(CS_52_80, &k).is_err()
+            && forced == Decision::Change { to: CS_44_20, method: Method::Restart, forced: true }
+            && halt == Decision::Halt(Reject::NotInRegdomain));
+    }
+    fail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selftest_passes() {
+        assert_eq!(selftest(), 0, "failing rows (bit n = Qn): {:#b}", selftest());
+    }
+
+    #[test]
+    fn readback_80_by_block() {
+        assert!(readback_matches(CS_36_80, CS_40_80));
+        assert!(!readback_matches(CS_44_20, CS_48_20));
+        assert!(!readback_matches(CS_36_80, CS_52_80));
+    }
+
+    #[test]
+    fn weather_and_width() {
+        assert!(chanspec_is_weather(CS_120_20));
+        assert!(!chanspec_is_weather(CS_52_80));
+        assert_eq!(chanspec_mhz(CS_36_80), 80);
+        assert_eq!(chanspec_mhz(CS_6_20), 20);
+    }
+
+    #[test]
+    fn history_decays() {
+        let mut a = Ari::new(Profile::RESIDENTIAL, CS_36_80, 0);
+        for _ in 0..4 {
+            a.rolled_back(CS_44_20, 0);
+        }
+        assert_eq!(a.stability_pct(CS_44_20), 20);
+        a.decay(2 * HISTORY_HALF_LIFE_S);
+        assert_eq!(a.stability_pct(CS_44_20), 50);
+    }
+
+    #[test]
+    fn invalid_countries_ignored() {
+        assert!(!country_valid(*b"00"));
+        assert!(!country_valid(*b"XZ"));
+        assert!(country_valid(*b"RO"));
+        let d = resolve_country(Some(*b"00"), None, *b"RO", Some(*b"99"));
+        assert_eq!((d.cc, d.source, d.suggestion), (*b"RO", CountrySource::ImageDefault, None));
+    }
+}
