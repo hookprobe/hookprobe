@@ -16,6 +16,7 @@
 //! | (reserved) | 16 | 2032 | bench self-tests (offset 1024, p15-bench) — never a product writer |
 //! | `Header` | 2048 | 8 | layout magic + version (format-on-first-use) |
 //! | `G19Ctr` | 2056 | 2 | ADR 0069 G19 msg1 counter (two records written alternately) |
+//! | `P0Replay` | 2064 | 4 | ADR 0071 P0 node replay state: capability high-water + revocation epoch (ADR 0069 records, 2 sectors each) |
 //! | `Journal` | 4096 | 512 | ADR 0055 owner policy journal (append area + A/B checkpoints), 256 KiB |
 //! | `Store` | 8192 | 2 x 56 MiB | ADR 0056 artifact store: A/B slot per artifact type + manifest |
 //! | `Staging` | after Store | 20 MiB | ADR 0056 upload staging |
@@ -25,6 +26,8 @@
 pub const REACH_FLOOR: (u64, u64) = (0, 16);
 pub const HEADER: (u64, u64) = (2048, 8);
 pub const G19_CTR: (u64, u64) = (2056, 2);
+/// The P0 node's replay record (kernel/src/p0node.rs): `conductor_worker::Layout { high_water_lo: 0, epoch_lo: 2 }` inside.
+pub const P0_REPLAY: (u64, u64) = (2064, 4);
 pub const JOURNAL: (u64, u64) = (4096, 512);
 pub const STORE_SLOT_SECT: u64 = 56 * 2048; // 56 MiB per A/B half: every ADR 0056 type at its cap, with room
 pub const STORE: (u64, u64) = (8192, 2 * STORE_SLOT_SECT);
@@ -39,6 +42,7 @@ pub enum Region {
     ReachFloor,
     Header,
     G19Ctr,
+    P0Replay,
     Journal,
     Store,
     Staging,
@@ -66,6 +70,7 @@ impl DataVol {
             Region::ReachFloor => REACH_FLOOR,
             Region::Header => HEADER,
             Region::G19Ctr => G19_CTR,
+            Region::P0Replay => P0_REPLAY,
             Region::Journal => JOURNAL,
             Region::Store => STORE,
             Region::Staging => STAGING,
@@ -119,7 +124,7 @@ pub fn selftest() -> bool {
     part(&mut mbr, 1, 0xDA, p2, 15_000_000);
     let dv = DataVol::from_mbr(&mbr);
     let found = dv.map(|d| d.bounds()) == Some((p2 as u64, p2 as u64 + 15_000_000));
-    let regions = [Region::ReachFloor, Region::Header, Region::G19Ctr, Region::Journal, Region::Store, Region::Staging, Region::Evidence];
+    let regions = [Region::ReachFloor, Region::Header, Region::G19Ctr, Region::P0Replay, Region::Journal, Region::Store, Region::Staging, Region::Evidence];
     let (mut inside, mut disjoint) = (true, true);
     if let Some(d) = dv {
         let (blo, bhi) = d.bounds();

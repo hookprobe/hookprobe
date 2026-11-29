@@ -118,11 +118,11 @@ impl Executor for RingExecutor<'_> {
 
 /// The replay record's device for the gate: RAM sectors. On a device this is the sealed store's partition or a
 /// dedicated region (HomePods' decision, see the sync file).
-pub struct RamDev(Box<[[u8; 512]; 128]>);
+pub struct RamDev(Box<[[u8; 512]; 4]>);
 
 impl RamDev {
     pub fn new() -> Self {
-        RamDev(Box::new([[0u8; 512]; 128]))
+        RamDev(Box::new([[0u8; 512]; 4]))
     }
 }
 
@@ -150,7 +150,84 @@ impl ResultKey for SeedKey {
     }
 }
 
-const LAYOUT: Layout = Layout { high_water_lo: 64, epoch_lo: 66 };
+/// The node's two durable records inside its own region (both relative to the region's first sector).
+const LAYOUT: Layout = Layout { high_water_lo: 0, epoch_lo: 2 };
+
+/// The node's replay record on a `hal::BlockDev`, confined to ONE region `[lo, lo + len)` (on a device: the DataVolume
+/// `P0Replay` region, one eMMC consumer per region). The Worker addresses it from 0; an LBA outside the region is an
+/// error, so the node can never read or write another region even if its layout were wrong.
+pub struct RegionDev<'a, D: hal::BlockDev> {
+    pub dev: &'a mut D,
+    pub lo: u64,
+    pub len: u64,
+}
+
+impl<D: hal::BlockDev> BlockDev for RegionDev<'_, D> {
+    fn read_block(&self, lba: u64, out: &mut [u8; 512]) -> Result<(), IoError> {
+        if lba >= self.len {
+            return Err(IoError);
+        }
+        self.dev.read_block(self.lo + lba, out).map_err(|_| IoError)
+    }
+    fn write_block(&mut self, lba: u64, data: &[u8; 512]) -> Result<(), IoError> {
+        if lba >= self.len {
+            return Err(IoError);
+        }
+        self.dev.write_block(self.lo + lba, data).map_err(|_| IoError)
+    }
+}
+
+/// A RAM `hal::BlockDev` standing in for the DataVolume in the gate (QEMU has no 0xDA partition in this run). It
+/// holds only the sectors `[base, base + n)` at their absolute LBAs (the kernel heap is a bump allocator: a whole
+/// volume would never be given back).
+pub struct RamVol {
+    base: u64,
+    s: Box<[[u8; 512]]>,
+}
+
+impl hal::BlockDev for RamVol {
+    fn block_count(&self) -> u64 {
+        self.base + self.s.len() as u64
+    }
+    fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
+        let i = lba.checked_sub(self.base).ok_or(hal::BlockErr::OutOfRange)?;
+        *buf = *self.s.get(i as usize).ok_or(hal::BlockErr::OutOfRange)?;
+        Ok(())
+    }
+    fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
+        let i = lba.checked_sub(self.base).ok_or(hal::BlockErr::OutOfRange)?;
+        *self.s.get_mut(i as usize).ok_or(hal::BlockErr::OutOfRange)? = *buf;
+        Ok(())
+    }
+}
+
+/// `[P-smp-node]` part 5: the replay record survives a reboot in its own region. A node boots over the P0Replay
+/// region of a DataVolume, accepts the genuine call, and is dropped ("reboot"); a fresh node over the same region
+/// refuses the same capability before anything runs; every other sector of the volume is untouched; the adapter
+/// refuses an LBA outside the region.
+fn replay_survives(port: &mut Port, r: &Recorded<'_>, seed: &[u8; 32]) -> bool {
+    let (lo, len) = crate::datavol::P0_REPLAY;
+    // The region with 4 guard sectors on each side, at their absolute LBAs.
+    let mut vol = RamVol { base: lo - 4, s: alloc::vec![[0u8; 512]; (len + 8) as usize].into_boxed_slice() };
+    let mut boot = |vol: &mut RamVol, port: &mut Port| -> (Outcome, u64) {
+        let dev = RegionDev { dev: vol, lo, len };
+        let exec = RingExecutor { port, serves: r.model, jobs: 0, corrupt: false };
+        let Some(mut w) = Worker::boot(dev, LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P1) else {
+            return (Outcome::NotDurable, 0);
+        };
+        let o = w.handle(r.tx, &r.session, r.now_ms, &mut |_| {});
+        (o, w.executor().jobs as u64)
+    };
+    let (o1, j1) = boot(&mut vol, &mut *port);
+    let (o2, j2) = boot(&mut vol, &mut *port); // after the "reboot"
+    let outside_clean = vol.s.iter().enumerate().all(|(i, s)| {
+        let lba = vol.base + i as u64;
+        (lba >= lo && lba < lo + len) || s.iter().all(|b| *b == 0)
+    });
+    let mut probe = RegionDev { dev: &mut vol, lo, len };
+    let fenced = probe.write_block(len, &[1; 512]).is_err() && probe.read_block(len, &mut [0; 512]).is_err();
+    matches!(o1, Outcome::Done { .. }) && j1 == 1 && matches!(o2, Outcome::Refused(_)) && j2 == 0 && outside_clean && fenced
+}
 
 /// A recorded call: u64 now_ms | 32 session | 32 device pk | 32 model digest | 1 op | tx (signed capability ‖ request).
 struct Recorded<'a> {
@@ -264,10 +341,15 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
         kprint!("\n [P-smp-node] FAIL another model: {:?} err {:?} worker untouched {}\n", o, err, untouched);
         return false;
     }
+    // 5) The replay record survives a reboot, in its own DataVolume region.
+    if !replay_survives(&mut *port, &ri, seed) {
+        kprint!("\n [P-smp-node] FAIL the replay record did not survive a reboot in its own region (P0Replay)\n");
+        return false;
+    }
     let ms = now().wrapping_sub(t0) * 1000 / freq();
     kprint!(
-        "a node serving another model answered an ERROR frame without asking the worker core; {} worker jobs, {} ms (TCG, not a metal figure)\n",
-        port.served() - served_before, ms
+        "a node serving another model answered an ERROR frame without asking the worker core; the replay record survives a reboot in its own DataVolume region (P0Replay, {} sectors; the same capability refused by the next boot, nothing else written, an LBA outside refused); {} worker jobs, {} ms (TCG, not a metal figure)\n",
+        crate::datavol::P0_REPLAY.1, port.served() - served_before, ms
     );
     true
 }
