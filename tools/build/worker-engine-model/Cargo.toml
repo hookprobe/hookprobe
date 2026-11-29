@@ -18,6 +18,8 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 
 [dependencies]
 conductor-core = { path = "../../../os/conductor/conductor-core", features = ["signer"] }
+conductor-mock = { path = "../../../os/conductor/conductor-mock" }
+conductor-worker = { path = "../../../os/conductor/conductor-worker" }
 conductor-p0 = { path = "../../../os/conductor/conductor-p0" }
 conductor-engine-entry = { path = "../../../os/conductor/engine-entry" }
 neuro-contract = { path = "../../../os/conductor/neuro-contract" }
