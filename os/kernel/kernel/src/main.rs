@@ -18087,6 +18087,10 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
     let h = unsafe { core::slice::from_raw_parts(WINDOW_VA as *const u8, 64) };
     let mut source = "a loader";
     let mut stream_note = (0u64, 0u64); // (sectors, ms)
+    // The whole region is mapped into core 0's tables once (2 MiB blocks) by whichever step needs it first.
+    const VERIFY_VA: usize = 0x7_0000_0000;
+    let mut mapped = false;
+    let mut admitted: Option<(conductor_engine_entry::Reserve, &'static str)> = None;
     if &h[..8] != b"HQMODEL1" {
         // Nothing placed at 4 GiB: stream the container from a model disk (virtio-blk here; eMMC/NVMe on metal).
         let Some(disk) = arch_aarch64::virtio_blk::VirtioBlk::open_model() else {
@@ -18109,6 +18113,49 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         // refuses any target outside the window allowed here, i.e. the region itself.
         let region_end = MODEL_PA + sectors * 512;
         arch_aarch64::virtio_blk::allow_dma_window(MODEL_PA, region_end);
+        // ADR 0061 D4: admission from the SIGNED HEADER alone, before the payload is read. Only the sectors holding
+        // the HNX prefix are read first; its signature is checked (kernel Ed25519) and the Conductor's reserve()
+        // turns four manifest fields into the model region and arena to set aside. A device that cannot hold them
+        // refuses here and reserves nothing.
+        let span = ((total as usize) + 0x1F_FFFF) & !0x1F_FFFF;
+        if !mmu.map_blocks_2m(VERIFY_VA, MODEL_PA as usize, span) {
+            kprint!(" [P-mem-model] FAIL could not map the region\n");
+            arch_aarch64::semihosting::exit(1);
+        }
+        mapped = true;
+        let hw = |i: usize| u64::from_le_bytes([sec[8 + i * 8], sec[9 + i * 8], sec[10 + i * 8], sec[11 + i * 8], sec[12 + i * 8], sec[13 + i * 8], sec[14 + i * 8], sec[15 + i * 8]]);
+        let (hp_off, hp_len) = (hw(0), hw(1));
+        let pre_sectors = hp_off.checked_add(hp_len).map(|e| e.div_ceil(512)).filter(|&n| n > 0 && n <= sectors && n * 512 <= u64::from(arch_aarch64::virtio_blk::MAX_DMA));
+        let Some(pre_sectors) = pre_sectors else {
+            kprint!(" [P-mem-model] FAIL the container's prefix range is out of bounds\n");
+            arch_aarch64::semihosting::exit(1);
+        };
+        if disk.read_into_pa(0, MODEL_PA, (pre_sectors * 512) as u32).is_err() {
+            kprint!(" [P-mem-model] FAIL could not read the signed prefix\n");
+            arch_aarch64::semihosting::exit(1);
+        }
+        let prefix = unsafe { core::slice::from_raw_parts((VERIFY_VA + hp_off as usize) as *const u8, hp_len as usize) };
+        let Ok(l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust) else {
+            kprint!(" [P-mem-model] FAIL the model header's signature did not verify: payload NOT read\n");
+            arch_aarch64::semihosting::exit(1);
+        };
+        let m = l.manifest();
+        let declared = conductor_engine_entry::Declared { payload_bytes: m.payload_bytes, arena_bytes: m.arena_bytes, state_bytes_per_session: m.state_bytes_per_session, max_context: m.max_context };
+        let avail = ram_end - MODEL_PA;
+        let arena_cap = arch_aarch64::smp::ARENA_BYTES as u64;
+        // The refusal path is exercised too: the same decision on a declaration larger than the RAM above 4 GiB.
+        let oversize = conductor_engine_entry::Declared { payload_bytes: avail + 1, ..declared };
+        if admit_reserve(oversize, avail, arena_cap).is_ok() {
+            kprint!(" [P-mem-model] FAIL admission accepted a model larger than the RAM above 4 GiB\n");
+            arch_aarch64::semihosting::exit(1);
+        }
+        match admit_reserve(declared, avail, arena_cap) {
+            Ok(r) => admitted = Some((r, "admitted from the signed header before the payload was read")),
+            Err(why) => {
+                kprint!(" [P-mem-model] FAIL admission refused the model from its signed header: {}\n", why);
+                arch_aarch64::semihosting::exit(1);
+            }
+        }
         let freq: u64 = {
             let f: u64;
             unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack)) };
@@ -18121,7 +18168,7 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         };
         let t0 = now();
         let chunk = u64::from(arch_aarch64::virtio_blk::MAX_DMA / 512);
-        let mut lba = 0u64;
+        let mut lba = pre_sectors; // the prefix sectors are already in
         let mut requests = 0u64;
         while lba < sectors {
             let n = chunk.min(sectors - lba);
@@ -18156,9 +18203,8 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
     // worker may map it: whole region mapped into core 0's tables with 2 MiB blocks, then neuro-hnx's loader with
     // the kernel's own Ed25519. A tampered model is proven refused first, then the intact one verified.
     let verified = ok && {
-        const VERIFY_VA: usize = 0x7_0000_0000;
         let span = ((total as usize) + 0x1F_FFFF) & !0x1F_FFFF;
-        if !mmu.map_blocks_2m(VERIFY_VA, MODEL_PA as usize, span) {
+        if !mapped && !mmu.map_blocks_2m(VERIFY_VA, MODEL_PA as usize, span) {
             kprint!(" [P-mem-model] FAIL could not map the region for verification\n");
             arch_aarch64::semihosting::exit(1);
         }
@@ -18187,9 +18233,13 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         slot.store(v, Ordering::Relaxed);
     }
     kprint!(
-        " [P-mem-model] PASS model container at {:#x} (above 4 GiB, outside the kernel's map and frame pool) from {}{}: KERNEL-VERIFIED (HNX signature + every Merkle segment, kernel Ed25519; one flipped byte refused) before any worker maps it; header checked through a core-0 window at {:#x}, prefix {} B + bundle {} B, {} B registered as the read-only worker model region (2 MiB blocks); {} MiB of RAM above 4 GiB discovered\n",
+        " [P-mem-model] PASS model container at {:#x} (above 4 GiB, outside the kernel's map and frame pool) from {}{}: {}KERNEL-VERIFIED (HNX signature + every Merkle segment, kernel Ed25519; one flipped byte refused) before any worker maps it; header checked through a core-0 window at {:#x}, prefix {} B + bundle {} B, {} B registered as the read-only worker model region (2 MiB blocks); {} MiB of RAM above 4 GiB discovered\n",
         MODEL_PA, source,
         if stream_note.0 > 0 { alloc::format!(" ({} DMA requests of up to {} KiB straight into the region in {} ms, emulated; a DMA target in kernel memory refused)", stream_note.0, arch_aarch64::virtio_blk::MAX_DMA / 1024, stream_note.1) } else { alloc::string::String::new() },
+        match admitted {
+            Some((r, how)) => alloc::format!("ADMITTED (ADR 0061 D4, Conductor reserve(): model {} B + arena {} B reserved, {}; an oversize declaration refused); ", r.model, r.arena, how),
+            None => alloc::string::String::new(),
+        },
         WINDOW_VA, p_len, b_len, total, (ram_end - MODEL_PA) >> 20
     );
 }
@@ -18233,4 +18283,19 @@ fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
     let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust) else { return false };
     let seg = 1usize << 16;
     (0..bundle.len().div_ceil(seg)).all(|i| l.accept_in_place(i as u32, bundle).is_ok())
+}
+
+/// ADR 0061 D4: what a worker model needs (the Conductor's `reserve()`, from the signed header's manifest) against
+/// what this device can give: the RAM above 4 GiB for the model region, one worker arena for the arena.
+#[cfg(feature = "smpboot")]
+fn admit_reserve(declared: conductor_engine_entry::Declared, avail_model: u64, arena_cap: u64) -> Result<conductor_engine_entry::Reserve, &'static str> {
+    let limits = conductor_engine_entry::Limits { max_ctx: 2048, max_answer: 1600 };
+    let r = conductor_engine_entry::reserve(declared, limits).map_err(|_| "the limits are not the context the header declares")?;
+    if r.model > avail_model {
+        return Err("the model region does not fit the RAM above 4 GiB");
+    }
+    if r.arena > arena_cap {
+        return Err("the arena does not fit a worker arena");
+    }
+    Ok(r)
 }

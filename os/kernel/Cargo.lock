@@ -125,6 +125,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "conductor-core"
+version = "0.0.26"
+dependencies = [
+ "ed25519-compact",
+ "neuro-contract",
+ "sha2",
+]
+
+[[package]]
+name = "conductor-engine-entry"
+version = "0.0.26"
+dependencies = [
+ "conductor-p0",
+ "neuro-gguf",
+ "neuro-kernels",
+ "neuro-lm",
+]
+
+[[package]]
+name = "conductor-p0"
+version = "0.0.26"
+dependencies = [
+ "conductor-core",
+ "conductor-worker",
+ "neuro-contract",
+ "neuro-gguf",
+ "neuro-lm",
+]
+
+[[package]]
+name = "conductor-worker"
+version = "0.0.26"
+dependencies = [
+ "conductor-core",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -424,6 +461,7 @@ dependencies = [
  "arch-aarch64",
  "boot-abi",
  "chacha20poly1305",
+ "conductor-engine-entry",
  "ed25519-compact",
  "hal",
  "ml-kem",
@@ -479,6 +517,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "neuro-contract"
+version = "0.0.26"
+
+[[package]]
 name = "neuro-core"
 version = "0.0.26"
 
@@ -498,6 +540,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "neuro-gguf"
+version = "0.0.26"
+dependencies = [
+ "neuro-contract",
+ "neuro-hnx",
+ "neuro-kernels",
+ "neuro-lm",
+]
+
+[[package]]
 name = "neuro-hnx"
 version = "0.0.26"
 dependencies = [
@@ -508,6 +560,14 @@ dependencies = [
 [[package]]
 name = "neuro-kernels"
 version = "0.0.26"
+
+[[package]]
+name = "neuro-lm"
+version = "0.0.26"
+dependencies = [
+ "neuro-contract",
+ "neuro-kernels",
+]
 
 [[package]]
 name = "num-traits"
