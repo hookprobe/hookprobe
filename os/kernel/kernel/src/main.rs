@@ -7822,6 +7822,12 @@ pub extern "C" fn kmain() -> ! {
         let _ = http::cfgview_selftest(); // UI 2026-11-12: /api/config shows the bundle in force, never a secret
         let _ = mcauth::mcauth_selftest();
         acs_selftest();
+        {
+            // ADR 0073 ARI: the pure decision core (no radio). Rows = the plan's QEMU matrix Q1-Q17.
+            let f = hal::ari::selftest();
+            kprint!(" [P-ari] {} — ADR 0073 adaptive radio core: fail-closed regulatory guard (no list / not listed / unverified width / weather / DFS needs opt-in + radar=1), country = signed > confirmed > image default (GeoIP only suggests), DFS default follows the firmware's radar readback, min-improvement on confidence bounds (modelled inputs widen them), persistence, dwell, 1 change/24 h, rollback cooldown, idle gate, CSA only if verified and never into DFS, 30-min non-occupancy after radar, forced move / halt when the country forbids the current channel, exec settle -> readback (80 MHz by block) -> client recovery -> commit or rollback -> escalate, window weekly (daily only with AP+monitor concurrency) never run late; failing rows {:#x}\n",
+                if f == 0 { "PASS" } else { "FAIL" }, f);
+        }
         glom_selftest();
         dnsfwd_selftest();
         {
