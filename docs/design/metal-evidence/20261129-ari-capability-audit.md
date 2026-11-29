@@ -32,8 +32,8 @@ This covers ADR 0073 Phase 1, the metal checks requested on draft PR #1705. The 
 | **C** CSA on the running AP | A4 | **supported, but clients drop on a width/centre change** | See "C: CSA" below |
 | **D** 40 MHz | A3 | **supported (AP side)**; client 40 MHz rate not verified | See "D: 40 MHz" below |
 | **E** `bw_cap` / `chanspecs` | A5 | **supported-and-behaves** | See "E: bw_cap and chanspecs" below |
-| **F** `counters` / `sta_info` | A6 | **supported (raw)**; field decode pending | See "F: counters and sta_info" below |
-| **G** passive scan while serving | A7 | **supported on a valid channel**; invalid channel = unbounded | See "G: passive scan" below |
+| **F** `counters` / `sta_info` | A6 | **supported-and-behaves** (`sta_info` decoded); `counters` v10 decode pending | See "F: counters and sta_info" below |
+| **G** passive scan while serving | A7 | **supported on a valid channel**; invalid channel = unbounded → now refused by the non-blocking escan | See "G: passive scan" below |
 | **H** country set, radio down | A8 | **supported-and-behaves** | See "H: country" below |
 | **I** `WLC_GET_MONITOR` | A9 | **supported (reads 0)** | See "I: monitor" below |
 | **I2** monitor = 1 with the AP up | A9 | **supported-but-wrong: firmware trap** | See "I2: monitor = 1" below |
@@ -59,6 +59,7 @@ This covers ADR 0073 Phase 1, the metal checks requested on draft PR #1705. The 
 | 0xe02a → **0xe12a** (36/80 → 40/80, same block) | 0xe12a | 34 replies, longest gap **0.71 s**: stayed connected |
 | 0xe12a → **0xd02c** (44/20) | 0xd02c | replies stopped ~1 s after the CSA; 2× "left" on the AP; back after ~11 s |
 | 0xd02c → **0xe02a** (36/80) | 0xe02a | replies stopped ~1 s after the CSA; 2× "left"; back after ~11 s |
+| (re-run via `cyw43::ap_csa`, image `ari-csa-diag`) 0xe02a → **0xe12a** → **0xe02a** (both same block) | 0xe12a in 506 ms, 0xe02a in 558 ms | client stayed: 3/3 pings after, 0 % loss |
 
 ### D: 40 MHz
 The AP was restarted on each 40 MHz chanspec:
@@ -78,9 +79,14 @@ The client's negotiated rate was not read during D, because nmcli shows a stale 
 - Each width filter returns exactly the subset that `bw_cap` allows. UNII-3 (149+) is absent under RO.
 
 ### F: counters and sta_info
-- `counters`: ver **10**, len 848.
-- `sta_info <Pi>`: ver **4**, len 200, flags 0x0012e13b.
-- Hex is saved. The per-field decode needs the v10 / v4 struct taken verbatim from the header before ARI reads retries or rates.
+- `counters`: ver **10**, len 848. Hex is saved; the v10 field decode is still pending.
+- `sta_info <Pi>`: ver **4**, len 200, decoded with `sta_info_t` taken verbatim from bcmdhd `wlioctl.h`. Natural alignment; `wl_rateset_t` is 20 B; `WL_STA_ANT_MAX` 4. The length matches the header exactly.
+  - Station: flags 0x0012e13b, AID 0xc001, associated 84 s, idle 7 s.
+  - Rates: **tx_rate 325 000 kbps** (VHT80, 1 stream, MCS9 short-GI, consistent with 36/80); rx_rate 24 000 kbps; fallback 97 500 kbps.
+  - Signal: **RSSI −53 dBm** (antenna 0).
+  - Traffic: tx 2 892 packets / 0 failures; **tx retries 102 of 2 889**; retry_exhausted 0; rx unicast 4 467.
+  - HT caps 0x63; VHT flags 0x43.
+- ARI's D5 `link_quality` can use per-station rate, retries and RSSI on this firmware (A6 holds).
 
 ### G: passive scan
 - **0xd034** (ch52/20, a valid DFS channel, dwell 110 ms): complete in **114 ms** with 0 BSS. Client longest gap 0.60 s.
@@ -88,6 +94,12 @@ The client's negotiated rate was not read during D, because nmcli shows a stale 
   - The escan was accepted, but returned 28 results with no completion inside the 4 s budget.
   - The audit loop held the AP loop for those 4 s; client gap 4.71 s.
   - **Rule for ARI:** scan only chanspecs from the `chanspecs` list, and run the result read asynchronously.
+
+**Follow-up, same day:** a non-blocking escan was added (`cyw43::escan_start` / `escan_poll`, image `ari-escan-diag`). Results are collected by `ap_poll`'s event path, so the AP loop never waits.
+- **ch52** (0xd034, 110 ms dwell): done in **115 ms**, 0 BSS. Client longest gap **0.51 s**.
+- **ch149** (unlisted under RO): **refused before any SET** (`NotListed`). The same request previously ran for 4 s.
+- **ch6** (0x1006, 120 ms dwell): done in 128 ms, 2 BSS stored with chanspec and RSSI (−37, −70 dBm).
+- **ch1** (0x1001, 120 ms dwell): done in 127 ms, 1 BSS stored (−62 dBm).
 
 ### H: country
 With the radio down:
@@ -128,7 +140,7 @@ RO rev 0 was restored after each probe (verified by readback). Each AP restart: 
    - A CSA that changes width or centre drops this client: a Pi 4 with brcmfmac and wpa_supplicant. It is about as costly as a restart, roughly 11 s against 5.5 s.
    - D7b: use CSA only for same-block primary moves. Otherwise use the controlled restart, with rollback.
    - Re-test with an iPhone and Android client (M7) before generalising.
-3. **A3 holds on the AP side.** Client 40 MHz rates need a `sta_info` read once its struct is decoded verbatim.
+3. **A3 holds on the AP side.** The `sta_info` decode now works (F), so the client's 40 MHz rate can be read in the next bench round.
 4. **A7 holds for a valid channel.**
    - The off-channel cost was 114 ms per 110 ms dwell, and the client saw ≤ 0.6 s.
    - The guard must take the scan list from `chanspecs`.
