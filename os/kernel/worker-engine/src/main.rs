@@ -14,7 +14,7 @@
 #![no_std]
 #![no_main]
 
-use conductor_engine_entry::{arena_need, engine_infer, InferArgs, Limits};
+use conductor_engine_entry::{arena_need, engine_infer_kept, InferArgs, Kept, Limits};
 use core::arch::aarch64::*;
 use core::sync::atomic::{AtomicBool, AtomicU32};
 use heqk_worker::job::{op, path, status, EngineEntry, EngineEnv, EngineLoad, GemvParams, GEMV_MAX_COLS, GEMV_MAX_ROWS};
@@ -41,6 +41,10 @@ const MODEL_MAGIC: u64 = 0x4845_514B_4D44_4C32; // "HEQKMDL2"
 /// Header at the arena's start: magic, model length, kernel set, answer bound. The model follows, page-aligned;
 /// the engine's own memory follows the model.
 const HDR: usize = 4096;
+/// Where the Conductor's `Kept` block lives in the header (#1673): the cache a job leaves in the arena serves the
+/// next job as far as the prompts share leading tokens. Only the engine writes this worker's arena, and the model
+/// bytes change only through ENGINE_LOAD (which zeroes the block), as `engine_infer_kept` requires.
+const KEPT_AT: usize = 64;
 
 /// # Safety
 /// Called only by the worker executive on a core with FP/SIMD enabled; every address in `env` lies in a region
@@ -96,7 +100,9 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     if arena.len() < HDR {
         return (LOAD_REFUSED | 1, 0);
     }
+    // Magic 0 (no model) and an all-zero Kept block (nothing cached) until this load succeeds.
     arena[..8].fill(0);
+    arena[KEPT_AT..KEPT_AT + core::mem::size_of::<Kept>()].fill(0);
     if p.simd > 1 || (p.simd == 1 && !has_dotprod()) {
         return (status::UNSUPPORTED, 0);
     }
@@ -170,8 +176,11 @@ unsafe fn infer(a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
         path: kernels,
     };
     // SAFETY: model, arena (after the model), window and result are distinct regions mapped for this worker;
-    // progress/cancel are the worker's words; with SDOT this core has DotProd and FP/SIMD on (checked at load).
-    let st = unsafe { engine_infer(&args) };
+    // progress/cancel are the worker's words; with SDOT this core has DotProd and FP/SIMD on (checked at load). The
+    // Kept block is in the header page (not in the arena the engine carves), zeroed by every ENGINE_LOAD, and nothing
+    // but this entry writes the arena between calls.
+    let kept = unsafe { arena.add(KEPT_AT) } as *mut Kept;
+    let st = unsafe { engine_infer_kept(&args, kept) };
     (st, value)
 }
 
