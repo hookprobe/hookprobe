@@ -245,6 +245,9 @@ pub struct Profile {
     pub min_recover_pct: u8,
     /// Recovery budget after the AP serves again, s.
     pub recover_budget_s: u64,
+    /// A DFS candidate's lower bound is divided by (100 + this) / 100 before ranking and the improvement test: a DFS
+    /// move costs a ~60 s CAC with the AP silent, then a full re-association (metal M8, 2026-11-29: recover 100 s).
+    pub dfs_extra_pct: u32,
 }
 
 const H: u64 = 3600;
@@ -253,19 +256,19 @@ const DAY: u64 = 86_400;
 impl Profile {
     pub const RESIDENTIAL: Profile = Profile {
         min_improvement_pct: 25, persistence: 3, persist_span_s: 1800, min_dwell_s: DAY, max_changes_per_day: 1,
-        cooldown_s: 3 * DAY, idle_max_clients: 1, min_recover_pct: 80, recover_budget_s: 120,
+        cooldown_s: 3 * DAY, idle_max_clients: 1, min_recover_pct: 80, recover_budget_s: 120, dfs_extra_pct: 50,
     };
     pub const ENTERPRISE: Profile = Profile {
         min_improvement_pct: 35, persistence: 3, persist_span_s: 1800, min_dwell_s: 3 * DAY, max_changes_per_day: 1,
-        cooldown_s: 3 * DAY, idle_max_clients: 0, min_recover_pct: 80, recover_budget_s: 120,
+        cooldown_s: 3 * DAY, idle_max_clients: 0, min_recover_pct: 80, recover_budget_s: 120, dfs_extra_pct: 50,
     };
     pub const MOBILE: Profile = Profile {
         min_improvement_pct: 20, persistence: 3, persist_span_s: 900, min_dwell_s: H, max_changes_per_day: 2,
-        cooldown_s: DAY, idle_max_clients: 1, min_recover_pct: 80, recover_budget_s: 120,
+        cooldown_s: DAY, idle_max_clients: 1, min_recover_pct: 80, recover_budget_s: 120, dfs_extra_pct: 50,
     };
     pub const POP: Profile = Profile {
         min_improvement_pct: 40, persistence: 3, persist_span_s: 1800, min_dwell_s: 7 * DAY, max_changes_per_day: 1,
-        cooldown_s: 7 * DAY, idle_max_clients: 0, min_recover_pct: 90, recover_budget_s: 120,
+        cooldown_s: 7 * DAY, idle_max_clients: 0, min_recover_pct: 90, recover_budget_s: 120, dfs_extra_pct: 100,
     };
 }
 
@@ -512,6 +515,11 @@ impl Ari {
         self.changes.iter().filter(|&&t| t != 0 && t <= now_s && now_s - t < DAY).count() as u8
     }
 
+    /// The (lower, upper) confidence bounds ARI scores `c` with (D5): what the decision and the evidence report.
+    pub fn bounds(&self, c: &Cand) -> (u64, u64) {
+        self.score(c)
+    }
+
     fn score(&self, c: &Cand) -> (u64, u64) {
         let s = c.phy_mbps as u64 * c.free_pct.min(100) as u64 * self.stability_pct(c.cs) / 100;
         let m = margin_pct(c.quality, c.samples);
@@ -524,27 +532,29 @@ impl Ari {
         let p = self.profile;
         let (cur_lo, cur_hi) = self.score(&e.current);
         // Best permitted candidate by LOWER bound (pessimistic), excluding the current block and cooling candidates.
-        let mut best: Option<(Cand, u64, u64)> = None;
+        // A DFS candidate ranks on its lower bound discounted by the profile's DFS margin (the CAC outage).
+        let mut best: Option<(Cand, u64, u64, u64)> = None;
         for c in e.cands {
             if readback_matches(e.current.cs, c.cs) || guard(c.cs, &e.k).is_err() || self.cooling(c.cs, e.now_s) {
                 continue;
             }
             let (lo, hi) = self.score(c);
-            if best.is_none_or(|(_, blo, _)| lo > blo) {
-                best = Some((*c, lo, hi));
+            let rank = if chanspec_is_dfs(c.cs) { lo * 100 / (100 + p.dfs_extra_pct as u64) } else { lo };
+            if best.is_none_or(|(_, _, _, br)| rank > br) {
+                best = Some((*c, lo, hi, rank));
             }
         }
-        let (best_cs, best_lo, best_hi) = best.map_or((0, 0, 0), |(c, lo, hi)| (c.cs, lo, hi));
+        let (best_cs, best_lo, best_hi) = best.map_or((0, 0, 0), |(c, lo, hi, _)| (c.cs, lo, hi));
         let v = |decision| Verdict { decision, cur_lo, cur_hi, best_cs, best_lo, best_hi };
 
         // Forced: the current configuration is no longer permitted.
         if let Err(why) = guard(e.current.cs, &e.k) {
             return match best {
-                Some((c, _, _)) => v(Decision::Change { to: c.cs, method: Method::Restart, forced: true }),
+                Some((c, _, _, _)) => v(Decision::Change { to: c.cs, method: Method::Restart, forced: true }),
                 None => v(Decision::Halt(why)),
             };
         }
-        let Some((c, lo, _)) = best else {
+        let Some((c, _, _, lo)) = best else {
             self.streak_n = 0;
             return v(Decision::Keep(KeepWhy::NoCandidate));
         };
@@ -1506,6 +1516,25 @@ pub fn selftest() -> u32 {
         && fw_version(b"version 7.45.314") == Some((7, 45, 314))
         && fw_version(b"wl0: version 7.45") .is_none() && fw_version(b"") .is_none()
         && fw_version(b"version 7.45.99999999").is_none() && fw_version(b"wl0: v 7.45.265").is_none());
+    // Q25 (metal M8 2026-11-29): a DFS candidate must clear the profile's extra margin — with a clean 20 MHz non-DFS
+    // channel and a raw-better DFS 80 MHz block, the non-DFS one wins; a DFS block far better than everything still wins.
+    {
+        static MIX: [Cand; 2] = [
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 30, quality: Quality::Measured, samples: 10 },
+        ];
+        let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
+        let mut a = Ari::new(p, CS_36_80, 0);
+        let mix = a.evaluate(&Eval { k: kd, ..ev(Trigger::Scheduled, cand(CS_36_80, 10, m, 10), &MIX, t0, 0, false) });
+        static FAR: [Cand; 2] = [
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 },
+        ];
+        let mut b = Ari::new(p, CS_36_80, 0);
+        let far = b.evaluate(&Eval { k: kd, ..ev(Trigger::Scheduled, cand(CS_36_80, 10, m, 10), &FAR, t0, 0, false) });
+        row(25, matches!(mix.decision, Decision::Change { to: CS_44_20, .. }) && mix.best_cs == CS_44_20
+            && matches!(far.decision, Decision::Change { to: CS_52_80, .. }));
+    }
     // Q19 (check C): CSA only for a same-block primary move, never across width / centre, never into DFS.
     row(19, csa_safe(CS_36_80, CS_40_80) && csa_safe(CS_36_40L, CS_40_40U)
         && !csa_safe(CS_40_80, CS_44_20) && !csa_safe(CS_44_20, CS_36_80) && !csa_safe(CS_44_20, CS_48_20)

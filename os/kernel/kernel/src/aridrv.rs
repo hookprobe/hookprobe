@@ -136,6 +136,10 @@ pub struct Driver {
     nn: usize,
     scans: u16,
     fps: [u32; ACT_WINDOW_S],
+    /// The top candidates of the last evaluation (chanspec, lo, hi), for the bench console line.
+    pub last_top: [(u16, u64, u64); 3],
+    printed_seq: u64,
+    pending_outcome: Option<Outcome>,
     fps_i: usize,
     last_rx: Option<u64>,
 }
@@ -162,6 +166,9 @@ impl Driver {
             nn: 0,
             scans: 0,
             fps: [0; ACT_WINDOW_S],
+            last_top: [(0, 0, 0); 3],
+            printed_seq: 0,
+            pending_outcome: None,
             fps_i: 0,
             last_rx: None,
         }
@@ -186,9 +193,14 @@ impl Driver {
     /// Radar on `dfs_cs`; the DFS watch moved the AP to `to`. A move ARI had in flight to that channel ends here (the
     /// watch already moved the AP: no rollback on top of it).
     pub fn radar(&mut self, dfs_cs: u16, to: u16, now_s: u64) {
+        // defence in depth (metal 2026-11-29: a stale DFS watch reported "radar" on 36/80): radar only exists on DFS
+        if !hal::chanspec_is_dfs(dfs_cs) {
+            self.ari.current = to;
+            return;
+        }
         if let Phase::Executing { target, .. } = self.phase {
             if target == dfs_cs {
-                self.log.outcome(now_s, Outcome::RolledBack(Fail::Radar));
+                self.outcome(now_s, Outcome::RolledBack(Fail::Radar));
                 self.phase = Phase::Idle;
             }
         }
@@ -259,6 +271,16 @@ impl Driver {
     fn evaluate(&mut self, o: &Obs, trigger: Trigger) -> Act {
         let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
         let n = self.candidates(o, &mut cands);
+        self.last_top = [(0, 0, 0); 3];
+        for c in &cands[..n] {
+            let (lo, hi) = self.ari.bounds(c);
+            if let Some(i) = (0..3).find(|&i| lo > self.last_top[i].1) {
+                for j in (i + 1..3).rev() {
+                    self.last_top[j] = self.last_top[j - 1];
+                }
+                self.last_top[i] = (c.cs, lo, hi);
+            }
+        }
         let current = modelled_cand(o.chosen, &self.neigh[..self.nn], self.scans);
         let active = self.active_clients(o.stations);
         let e = Eval {
@@ -301,6 +323,22 @@ impl Driver {
         }
     }
 
+    /// For the bench console: the newest evaluation record not yet printed, and an outcome logged since the last call.
+    pub fn take_events(&mut self) -> (Option<CalRecord>, Option<Outcome>) {
+        let rec = if self.log.seq != self.printed_seq {
+            self.printed_seq = self.log.seq;
+            self.log.newest().next().copied()
+        } else {
+            None
+        };
+        (rec, self.pending_outcome.take())
+    }
+
+    fn outcome(&mut self, at: u64, o: Outcome) {
+        self.log.outcome(at, o);
+        self.pending_outcome = Some(o);
+    }
+
     /// One second.
     pub fn tick(&mut self, o: &Obs) -> Act {
         self.note_rx(o.rx_frames);
@@ -313,7 +351,7 @@ impl Driver {
         // rollback on top, and follow the AP's actual channel.
         if let Phase::Executing { exec, target, .. } = self.phase {
             if o.chosen != target && o.chosen != exec.lkg {
-                self.log.outcome(o.utc_s.unwrap_or(o.now_s), Outcome::Yielded(Fail::External));
+                self.outcome(o.utc_s.unwrap_or(o.now_s), Outcome::Yielded(Fail::External));
                 self.phase = Phase::Idle;
             }
         }
@@ -329,26 +367,26 @@ impl Driver {
                     ExecAct::Wait => Act::None,
                     ExecAct::Commit => {
                         self.ari.committed(target, o.now_s);
-                        self.log.outcome(at, Outcome::Committed { recover_s: o.now_s.saturating_sub(started_s) as u32 });
+                        self.outcome(at, Outcome::Committed { recover_s: o.now_s.saturating_sub(started_s) as u32 });
                         self.phase = Phase::Idle;
                         Act::None
                     }
                     ExecAct::Rollback(_) => Act::Move { cs: exec.lkg, dfs: hal::chanspec_is_dfs(exec.lkg) },
                     ExecAct::RolledBack(f) => {
                         self.ari.rolled_back(target, o.now_s);
-                        self.log.outcome(at, Outcome::RolledBack(f));
+                        self.outcome(at, Outcome::RolledBack(f));
                         self.phase = Phase::Idle;
                         Act::None
                     }
                     ExecAct::Escalate(f) => {
                         self.ari.rolled_back(target, o.now_s);
-                        self.log.outcome(at, Outcome::Escalated(f));
+                        self.outcome(at, Outcome::Escalated(f));
                         self.phase = Phase::Idle;
                         Act::None
                     }
                     ExecAct::Yield(f) => {
                         // the heal owns the radio; not the candidate's fault, so no history penalty
-                        self.log.outcome(at, Outcome::Yielded(f));
+                        self.outcome(at, Outcome::Yielded(f));
                         self.phase = Phase::Idle;
                         Act::None
                     }
@@ -389,7 +427,15 @@ impl Driver {
                     *v = i;
                 }
                 let score = |c: &Cand| c.phy_mbps as u64 * c.free_pct as u64;
-                order[..n].sort_unstable_by(|&a, &b| score(&cands[b]).cmp(&score(&cands[a])));
+                // insertion sort, best first (≤ 32 entries; the generic sort_unstable_by cost ~6 KB of image, metal
+                // 2026-11-29: the ari flavour was over HBoot's load window)
+                for i in 1..n {
+                    let mut j = i;
+                    while j > 0 && score(&cands[order[j]]) > score(&cands[order[j - 1]]) {
+                        order.swap(j, j - 1);
+                        j -= 1;
+                    }
+                }
                 for i in 0..n {
                     ranked[i] = cands[order[i]].cs;
                 }
@@ -534,7 +580,14 @@ pub fn selftest() -> bool {
     let _ = d.tick(&base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
     let _ = d.tick(&base(1002, Some(sun_0305), Some(cs36), cs36, ScanObs::Done(&heard)));
     let ext = d.tick(&base(1003, Some(sun_0305), Some(6 | 0x1000), 6 | 0x1000, ScanObs::Idle));
+    let left_free = !d.ari.cooling(cs36, 1004) && d.ari.stability_pct(cs36) == 100;
+    d.radar(cs36, 6 | 0x1000, 1005); // a stale watch "radar" on a non-DFS channel: ignored (the AP stays where it is)
+    let no_false_radar = !d.ari.cooling(cs36, 1006) && d.ari.stability_pct(cs36) == 100;
+    let (ev_rec, ev_out) = d.take_events();
+    let events = ev_rec.is_some_and(|r| matches!(r.verdict.decision, Decision::Change { .. })) && ev_out == Some(Outcome::Yielded(Fail::External))
+        && d.take_events() == (None, None) && d.last_top[0].0 != 0;
     let ok6 = held && rb_after && ext == Act::None && !d.busy() && d.ari.current == 6 | 0x1000 && !d.ari.cooling(cs52, 1004)
+        && left_free && no_false_radar && events
         && d.log.newest().next().is_some_and(|r| r.outcome == Outcome::Yielded(Fail::External))
         && caps_for(b"wl0: Aug 29 2023 01:47:08 version 7.45.265 (28bca26 CY) FWID 01-b677b91b") == CAPS_7_45_265
         && caps_for(b"wl0: version 7.45.314") == CAPS_UNKNOWN && caps_for(b"garbage") == CAPS_UNKNOWN;

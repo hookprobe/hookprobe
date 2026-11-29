@@ -4812,10 +4812,13 @@ fn cm5_p10_probe() {
                                         ari_scan_done = false;
                                         let r = cyw43::escan_results();
                                         let n = r.len().min(heard.len());
-                                        for (k, b) in r[..n].iter().enumerate() {
+                                        // our own BSS is not a neighbour (metal M8: it made the block we were in look busy)
+                                        let mut k = 0;
+                                        for b in r[..n].iter().filter(|b| b.bssid != ap.bssid) {
                                             heard[k] = (b.chanspec, b.rssi);
+                                            k += 1;
                                         }
-                                        aridrv::ScanObs::Done(&heard[..n])
+                                        aridrv::ScanObs::Done(&heard[..k])
                                     } else if es == cyw43::EscanState::Running {
                                         aridrv::ScanObs::Running
                                     } else {
@@ -4840,10 +4843,38 @@ fn cm5_p10_probe() {
                                         heal: healing,
                                         scan,
                                     };
+                                    // bench record: every decision (with the top candidates) and every outcome on the console
+                                    let print_events = || {
+                                        if let Some(d) = aridrv::drv() {
+                                            let (rec, out) = d.take_events();
+                                            if let Some(r) = rec {
+                                                match r.verdict.decision {
+                                                    hal::ari::Decision::Keep(why) => kprint!("   [ARI] decision keep ({}) on {:#06x}", hal::ari::keep_name(why), r.from),
+                                                    hal::ari::Decision::Change { to, method, forced } => kprint!("   [ARI] decision change {:#06x} -> {:#06x} by {}{}", r.from, to,
+                                                        if method == hal::ari::Method::Csa { "csa" } else { "restart" }, if forced { " (forced)" } else { "" }),
+                                                    hal::ari::Decision::Halt(why) => kprint!("   [ARI] decision HALT ({}) on {:#06x}", hal::ari::reject_name(why), r.from),
+                                                }
+                                                kprint!(" | trigger {} | current lo/hi {}/{} | best {:#06x} {}/{} | top", hal::ari::trigger_name(r.trigger),
+                                                    r.verdict.cur_lo, r.verdict.cur_hi, r.verdict.best_cs, r.verdict.best_lo, r.verdict.best_hi);
+                                                for (cs, lo, hi) in d.last_top.iter().filter(|t| t.0 != 0) {
+                                                    kprint!(" {:#06x} {}/{}", cs, lo, hi);
+                                                }
+                                                kprint!("\n");
+                                            }
+                                            match out {
+                                                Some(hal::ari::Outcome::Committed { recover_s }) => kprint!("   [ARI] outcome committed (clients back after {} s)\n", recover_s),
+                                                Some(hal::ari::Outcome::RolledBack(f)) => kprint!("   [ARI] outcome rolled_back ({})\n", hal::ari::fail_name(f)),
+                                                Some(hal::ari::Outcome::Escalated(f)) => kprint!("   [ARI] outcome escalated ({}) -> Wi-Fi self-heal\n", hal::ari::fail_name(f)),
+                                                Some(hal::ari::Outcome::Yielded(f)) => kprint!("   [ARI] outcome yielded ({})\n", hal::ari::fail_name(f)),
+                                                _ => {}
+                                            }
+                                        }
+                                    };
                                     let act = match ari_pending.take() {
                                         Some(p) => p,
                                         None => aridrv::drv().map_or(aridrv::Act::None, |d| d.tick(&obs)),
                                     };
+                                    print_events();
                                     // belt and braces with the driver's own guard: never stop the BSS mid-scan
                                     let act = if es == cyw43::EscanState::Running && matches!(act, aridrv::Act::Move { .. } | aridrv::Act::Csa(_)) {
                                         ari_pending = Some(act);
