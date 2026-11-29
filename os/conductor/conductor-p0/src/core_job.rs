@@ -8,7 +8,8 @@
 //! `unsafe`: the executive checks the job's range against its window (as it does for its own ops) and hands the
 //! window over as a slice.
 //!
-//! One op, [`op::ENGINE_INFER`]:
+//! Two ops with the same shape, [`op::ENGINE_INFER`] (the explainer's answer) and [`op::ENGINE_INVESTIGATE`]
+//! (the investigation turn's answer: free text or one tool call):
 //! - `a`, `b`: offset and length of the prompt inside the read window. The prompt is the one the device's
 //!   harness built; the answer is closed over the context in it (see the crate documentation).
 //! - the answer goes to the worker's result window: a [`HEADER`]-byte header of counters, then the answer bytes.
@@ -26,6 +27,10 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 pub mod op {
     /// Answer the prompt at `[a, a + b)` of the read window under the explainer's contract.
     pub const ENGINE_INFER: u32 = 0x0100;
+    /// Answer the investigation prompt at `[a, a + b)` of the read window (`neuro_contract::inv`): free text,
+    /// or one tool call under the tool-call grammar. Same windows, header, progress and cancel as
+    /// [`ENGINE_INFER`]. (0x0101 is the kernel's own `ENGINE_LOAD`.)
+    pub const ENGINE_INVESTIGATE: u32 = 0x0102;
 }
 
 pub mod status {
@@ -56,7 +61,7 @@ pub struct Link<'a> {
 /// Run one job. Returns `(status, value)` for the executive's `Done`.
 pub fn run<C: FnMut() -> u64>(engine: &mut P0Executor<'_, C>, job_op: u32, a: u64, b: u64, link: Link<'_>, result: &mut [u8]) -> (u32, u64) {
     let Link { window, progress, cancel } = link;
-    if job_op != op::ENGINE_INFER {
+    if !matches!(job_op, op::ENGINE_INFER | op::ENGINE_INVESTIGATE) {
         return (status::UNKNOWN_OP, 0);
     }
     let prompt = usize::try_from(a).ok().zip(usize::try_from(b).ok()).and_then(|(at, len)| window.get(at..at.checked_add(len)?));
@@ -64,10 +69,11 @@ pub fn run<C: FnMut() -> u64>(engine: &mut P0Executor<'_, C>, job_op: u32, a: u6
         return (status::OUT_OF_WINDOW, 0);
     };
     progress.store(0, Ordering::Release);
-    let out = engine.infer(prompt, answer, &mut |tokens| {
+    let mut keep_going = |tokens: usize| {
         progress.store(u32::try_from(tokens).unwrap_or(u32::MAX), Ordering::Release);
         !cancel.load(Ordering::Acquire)
-    });
+    };
+    let out = if job_op == op::ENGINE_INVESTIGATE { engine.investigate(prompt, answer, &mut keep_going) } else { engine.infer(prompt, answer, &mut keep_going) };
     let st = engine.last_stats();
     let counters = [st.tokens, st.prefill_passes, st.passes, u32::try_from(engine.last_reused()).unwrap_or(u32::MAX)];
     for (slot, v) in head.as_chunks_mut::<4>().0.iter_mut().zip(counters) {

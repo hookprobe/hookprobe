@@ -391,8 +391,9 @@ The item left open above is built on the host side (`conductor-core`, tested aga
    2026-11-28: a job can hold a window's context, see the last update.
 2. **The tools themselves.** The kernel answers a `RunTool`: reputation, flows, DNS and exposure lookups are
    kernel-side work (KR-3 and Neuro's exposure table). Here the mock answers.
-3. **The worker's side.** A worker must decode an investigation request under the lazy tool-call grammar
-   (`inv::ToolMachine`). The request frame does not yet say which of the two turns it is.
+3. **The worker's side.** Built for a worker core on 2026-11-29: the job op says which turn it is
+   (`core_job::op::ENGINE_INVESTIGATE`), see the last section. The capability protocol's request frame
+   (`conductor-worker`, LAN nodes) still has one op.
 4. **The bare-metal build** of `el0-harness` with this change was not run on this host (no
    `aarch64-unknown-none-softfloat` toolchain here), so its size table in `README.md` is unchanged and unchecked.
 
@@ -677,3 +678,42 @@ numbers bit for bit (tested against the 128-bit forms, which stay as `quantize_r
 `rmsnorm_reference`). No signature changed and no dependency was added, so `[P-smp-engine]` should see the bytes
 it saw before. This applies to the scalar and the NEON kernel sets alike, and it removes a call into the
 compiler's 128-bit division routine from every pass. On the build host an ftFg job is 3 to 6% shorter.
+
+## From the Conductor: the investigation turn is a job on a worker core (2026-11-29)
+
+For HomePods and the worker-core session. Until now a worker core could answer only the explainer's turn. R13
+(typed results, the stop rule) is about the other turn, so it had no way onto a device.
+
+**What there is now.** A second job op with the shape of the first:
+
+| | `ENGINE_INFER` (0x0100) | `ENGINE_INVESTIGATE` (0x0102) |
+|---|---|---|
+| Prompt at `[a, a+b)` of the window | the explainer's (`write_system` + framing) | the investigation's (`inv::write_prompt`) |
+| Answer | JSON under the answer contract | free text, or one tool call under llama-server's lazy tool-call grammar (`inv::ToolMachine`) |
+| Most answer tokens | `Limits::max_answer` | 300 (`inv::MAX_TOKENS`, Neuro's setting) |
+| Result header, progress, cancel, refusals | as before | the same |
+
+Both go through the entries you already call: `engine_infer` and `engine_infer_kept` take the op in
+`InferArgs::op`. No signature, struct or dependency changed, and 0x0101 stays yours (`ENGINE_LOAD`); it is still
+`UNKNOWN_OP` here. The worker returns the text as generated. Reading it (`inv::parse_answer`), authorising the call,
+running the tool and typing its result stay with the harness on core 0, as for any worker.
+
+**Proof.** `conductor-mock/tests/p0_worker.rs::the_investigation_turn_on_a_worker_core`, on the seeded tiny model:
+the bytes of `neuro_lm::decode::generate_tool` (the decoder the fidelity run compares with llama-server), on both
+kernel sets; with the cache kept, the second call of an investigation does not feed its head again (2,359 of
+2,512 prompt tokens there) and answers the same bytes; a cancelled job returns nothing and the next one is
+unchanged; a context with no fact card is refused before any pass; an answer that does not fit is not cut. The
+job uses 5.9 KiB of stack (the explainer's 6.3 KiB; budget 12 KiB).
+
+**On the real model** (ftM, packed, context 2048, build host, `hnx-lm entry --investigate`): the first call
+answers `<tool_call>` `lookup_reputation` on `R1` in 22 tokens, which the device's parser accepts as one valid
+call. The second call, with a result line that clears the signal, answers in plain text that nothing more needs
+looking up (18 tokens). With the cache kept, the second call fed 3 batches instead of 69 (1,054 prompt tokens not
+fed again) and gave the same bytes. Another job was using the host during this run, so the times are not quoted
+as speeds; under the same load the second call took 4.3 s with the cache kept and 69.6 s without.
+
+**What this means for the stop rule.** When a tool's result is typed `clears`, the harness stops without a
+second call at all. The kept cache is for the other results, where a second call is made.
+
+**Still yours:** an `ENGINE_INVESTIGATE` arm beside `ENGINE_INFER` in `os/kernel/worker` when P5 needs it (same
+call, another op number), and the tools' typing.

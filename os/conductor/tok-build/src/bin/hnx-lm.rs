@@ -18,7 +18,7 @@
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--context WINDOW2.txt]...
 //!         one job per file; the file is the window context Neuro's builder (or `conductor_core::window`) wrote.
 //!
-//!   hnx-lm entry --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--scalar]
+//!   hnx-lm entry --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--scalar] [--investigate [--result LINE]]
 //!         the engine job as a worker core runs it: model region, one arena, a window; compared with the node's bytes.
 //!         With --reserve-only: print what the signed header alone says to set aside, check it covers the
 //!         loaded model's need, and stop.
@@ -298,6 +298,72 @@ fn entry(args: &[String]) {
         mib(two.total())
     );
     if args.iter().any(|a| a == "--reserve-only") {
+        return;
+    }
+    if args.iter().any(|a| a == "--investigate") {
+        // The two calls of one investigation, as a worker core serves them: the first check, then the same
+        // context with a tool's result line. Each from an empty cache, then the pair with the cache kept.
+        use neuro_contract::inv;
+        let context = String::from_utf8(std::fs::read(&path).unwrap_or_else(|e| die(&format!("read {path}: {e}")))).unwrap_or_else(|_| die("the context is not UTF-8"));
+        let line = arg(args, "--result").unwrap_or_else(|| "RESULT lookup_reputation R1: the device maker's own cloud service, not on any feed".into());
+        let inv_prompt = |context: &str| {
+            let mut shown = vec![0u8; context.len() * 4 + 256];
+            let mut o = Out::new(&mut shown);
+            guard::guard_a(context.as_bytes(), &mut o).unwrap_or_else(|e| die(&format!("guard A: {e:?}")));
+            let n_shown = o.n;
+            let (mut facts, mut ents) = (IdList::new(), IdList::new());
+            context_ids(&shown[..n_shown], &mut facts, &mut ents).unwrap_or_else(|e| die(&format!("context ids: {e:?}")));
+            let mut pbuf = vec![0u8; 1 << 16];
+            let mut p = Out::new(&mut pbuf);
+            inv::write_prompt(Lang::En, &shown[..n_shown], b"What should be checked next?", &mut p).unwrap_or_else(|e| die(&format!("prompt: {e:?}")));
+            let n = p.n;
+            pbuf.truncate(n);
+            (pbuf, ents)
+        };
+        let context = context.trim_end_matches('\n');
+        let calls = [inv_prompt(context), inv_prompt(&format!("{context}\n{line}"))];
+        let (progress, cancel) = (AtomicU32::new(0), AtomicBool::new(false));
+        let mut arena = vec![0xEEu8; need_bytes as usize];
+        let mut kept_arena = vec![0xEEu8; need_bytes as usize];
+        let mut kept = ee::Kept::EMPTY;
+        let (mut result, mut kept_result) = (vec![0u8; HEADER + 8192], vec![0u8; HEADER + 8192]);
+        println!("\ninvestigation turn through the worker entry ({}); result line for the second call: {line}", sd.name());
+        for (i, (prompt, ents)) in calls.iter().enumerate() {
+            let once = |arena: &mut [u8], result: &mut [u8], kept: Option<&mut ee::Kept>| {
+                let job = ee::Job { model: payload, arena, limits, simd: sd, op: op::ENGINE_INVESTIGATE, a: 0, b: prompt.len() as u64, link: Link { window: prompt, progress: &progress, cancel: &cancel }, result };
+                let t = Instant::now();
+                let (st, value) = match kept {
+                    Some(k) => ee::run_kept(job, k),
+                    None => ee::run(job),
+                };
+                if st != status::OK {
+                    die(&format!("call {}: status {st:#x}", i + 1));
+                }
+                (t.elapsed().as_secs_f64(), value as usize)
+            };
+            let (a_s, a_len) = once(&mut arena, &mut result, None);
+            let (k_s, k_len) = once(&mut kept_arena, &mut kept_result, Some(&mut kept));
+            let at = |r: &[u8], i: usize| u32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap_or([0; 4]));
+            let answer = &result[HEADER..HEADER + a_len];
+            if answer != &kept_result[HEADER..HEADER + k_len] {
+                die(&format!("call {}: the kept cache changed the answer", i + 1));
+            }
+            let read = match inv::parse_answer(answer, ents) {
+                Ok(inv::Answer::NoTool) => "no tool call (free text)".to_string(),
+                Ok(inv::Answer::Call(c)) => format!("one valid call: {} on entity {}", c.name(), c.entity),
+                Err(e) => format!("not a valid call: {e:?}"),
+            };
+            println!(
+                "call {}: prompt {} bytes; empty cache {a_s:.1} s ({} prefill passes); kept {k_s:.1} s ({} prefill passes, {} prompt tokens not fed again); {} answer tokens, the same {a_len} bytes from both\n  the device reads it as: {read}\n  answer: {}",
+                i + 1,
+                prompt.len(),
+                at(&result, 1),
+                at(&kept_result, 1),
+                at(&kept_result, 3),
+                at(&result, 0),
+                String::from_utf8_lossy(answer).replace('\n', "\\n")
+            );
+        }
         return;
     }
     let mut arena = vec![0xEEu8; need_bytes as usize];
