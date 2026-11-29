@@ -48,6 +48,60 @@ pub mod op {
     /// S2b: verify, admit and open the model described by the [`EngineLoad`](super::EngineLoad) block at `a`
     /// (in the window). Kept in the worker's arena for the following ENGINE_INFER jobs.
     pub const ENGINE_LOAD: u32 = 0x0101;
+    /// P1(a) memory-ordering suite: run the worker's side of `a >> 16` rounds of litmus test `a & 0xff`
+    /// ([`super::litmus`]), with barriers when `a & 0x100`, on the area at `b` (in this worker's own read-write
+    /// memory: a worker has no writable statics). value = rounds completed.
+    pub const LITMUS: u32 = 0x20;
+}
+
+/// P1(a): litmus tests between core 0 and a worker core (ARM ARM, "Litmus tests"). The shared words live in the
+/// worker's own read-write area, one per cache line; plain (volatile) accesses so the hardware may reorder them,
+/// with `dmb` only in the barriered variants.
+pub mod litmus {
+    /// Store buffering: each side stores its own word then loads the other's. Forbidden with `dmb ish` between:
+    /// both loads see 0.
+    pub const SB: u32 = 1;
+    /// Message passing: the worker stores data then a flag; core 0 sees the flag then loads the data. Forbidden with
+    /// `dmb ishst` (worker) and `dmb ishld` (core 0): the flag seen with stale data.
+    pub const MP: u32 = 2;
+    pub const WITH_BARRIERS: u32 = 0x100;
+
+    /// The shared lines (64 bytes each).
+    #[repr(C, align(64))]
+    pub struct Line(pub core::cell::UnsafeCell<u64>, [u8; 56]);
+    impl Line {
+        pub const fn new() -> Self {
+            Line(core::cell::UnsafeCell::new(0), [0; 56])
+        }
+        pub fn ptr(&self) -> *mut u64 {
+            self.0.get()
+        }
+    }
+    impl Default for Line {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    /// Round protocol: core 0 publishes `go = k`; the worker waits for it, runs its side, writes `r` and `done = k`.
+    #[repr(C, align(64))]
+    #[derive(Default)]
+    pub struct Area {
+        pub x: Line,
+        pub y: Line,
+        pub data: Line,
+        pub flag: Line,
+        pub go: Line,
+        pub done: Line,
+        pub r: Line,
+    }
+    unsafe impl Sync for Area {}
+
+    impl Area {
+        pub const fn new() -> Self {
+            Area { x: Line::new(), y: Line::new(), data: Line::new(), flag: Line::new(), go: Line::new(), done: Line::new(), r: Line::new() }
+        }
+    }
 }
 
 /// How a GEMV_I8 job is computed. Every path must give byte-identical y (integer arithmetic, wrapping).
