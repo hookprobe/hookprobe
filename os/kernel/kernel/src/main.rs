@@ -3357,6 +3357,18 @@ fn cm5_p10_probe() {
                             }
                             None => None,
                         };
+                        // ADR 0073 G50 / G54: the signed regulatory country + the calibration window's local time
+                        {
+                            let (cc, utc) = match &wifi {
+                                Some(c) => ((c.country != [0, 0]).then_some(c.country), (c.utc_offset_min != wificfg::UTC_OFFSET_UNSET).then_some(c.utc_offset_min)),
+                                None => (None, None),
+                            };
+                            let r = aridrv::set_regulatory(cc, utc);
+                            if !r.applied() {
+                                kprint!(" [WIFI] country {} configured (signed WIFI.TXT) but NOT applied: the radio stays on {} this boot\n",
+                                    core::str::from_utf8(&r.decision.cc).unwrap_or("?"), core::str::from_utf8(&r.in_force).unwrap_or("?"));
+                            }
+                        }
                         let build_psk: &[u8] = match option_env!("HEQK_AP_PSK") { Some(s) => s.as_bytes(), None => b"" };
                         // Parity G12 (ADR 0054): with no signed WIFI.TXT and no bench PSK, the per-device SETUP
                         // AP credential derived from the SRK (none without an OTP-backed SRK: the AP stays off).
@@ -4808,6 +4820,7 @@ fn cm5_p10_probe() {
                                         }
                                         if let Some(d) = aridrv::drv() {
                                             d.seed(&seed[..n]);
+                                            d.tz_offset_s = aridrv::regulatory().utc_offset_min.map_or(0, |m| m as i32 * 60);
                                         }
                                         kprint!("   [ARI] driver up on {:#06x}: window {:?}, jitter {} s, {} neighbours from the boot scan\n",
                                             chosen_cs, aridrv::drv().map(|d| d.sched), jit, n);
@@ -4898,9 +4911,8 @@ fn cm5_p10_probe() {
                                         aridrv::Act::Move { cs, dfs } => {
                                             let from = chosen_cs;
                                             let (ok, ms) = ap_move!(cs, now, freq);
-                                            // the watch follows the target: armed into DFS, cleared when leaving it (a rollback);
-                                            // radar then returns the AP to where ARI came from, not to the boot choice
-                                            dfs_watch = if dfs { Some(hal::DfsWatch::new()) } else { None };
+                                            // ap_move! arms / clears the DFS watch from the target (#1726); radar then returns the
+                                            // AP to where ARI came from, not to the boot choice
                                             if dfs && !hal::chanspec_is_dfs(from) {
                                                 dfs_fallback_cs = from;
                                             }
