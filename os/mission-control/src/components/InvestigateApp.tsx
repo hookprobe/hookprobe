@@ -24,6 +24,7 @@
 
 import { type Component, For, Show, createSignal, createEffect, onMount } from 'solid-js';
 import LiveState from './LiveState';
+import ProposalPanel from './ProposalPanel';
 import { promptAndRun } from '../store/actions';
 import { setCopilotOpen, substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
@@ -349,19 +350,24 @@ const InvestigateApp: Component = () => {
                       </Panel>
                     </div>
 
-                    {/* Proposed plan — no BYO-LLM planner has run (see Model above); honest, not fabricated */}
-                    <section class="hp-terminal inv-plan">
-                      <div class="hp-terminal-bar">
-                        <span class="l0-label">Proposed plan</span>
-                      </div>
-                      <div class="hp-terminal-body inv-plan-body">
-                        <LiveState
-                          kind="empty"
-                          label="No automated plan proposed yet"
-                          reason="AEGIS's deterministic reconciler correlated this incident from evidence alone. The BYO-LLM planner — which would propose a remediation plan as a diff to approve — is a separate, opt-in leg and hasn't run (Model: none, above)."
-                        />
-                      </div>
-                    </section>
+                    {/* Proposed plan — on a heqk device: the deterministic rule table's proposal (Neuro M8, doc 57),
+                        approved by the owner, applied as a time-limited ADR 0053 action. Elsewhere: no planner has run. */}
+                    <Show when={d.id.startsWith('inc:heqk:')} fallback={
+                      <section class="hp-terminal inv-plan">
+                        <div class="hp-terminal-bar">
+                          <span class="l0-label">Proposed plan</span>
+                        </div>
+                        <div class="hp-terminal-body inv-plan-body">
+                          <LiveState
+                            kind="empty"
+                            label="No automated plan proposed yet"
+                            reason="AEGIS's deterministic reconciler correlated this incident from evidence alone. The BYO-LLM planner — which would propose a remediation plan as a diff to approve — is a separate, opt-in leg and hasn't run (Model: none, above)."
+                          />
+                        </div>
+                      </section>
+                    }>
+                      <ProposalPanel ip={d.device_ip} incidentId={d.id} />
+                    </Show>
 
                     {/* Executive Report — the evidence-chain terminus: real GET /api/reports/:id
                         for whichever report was generated FOR this incident (if any). */}
