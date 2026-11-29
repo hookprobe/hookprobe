@@ -457,3 +457,24 @@ fn the_host_abi_carries_the_finding() {
     assert!(abi::decode_event(&ev).is_none());
 }
 
+/// The capability and the request name the turn: an investigation job asks a worker for `INVESTIGATE` and for
+/// nothing else, on every call; an explainer job asks for `INFER` as before. A worker therefore cannot be made
+/// to answer one turn's prompt under the other turn's rules.
+#[test]
+fn the_capability_names_the_turn() {
+    use conductor_core::cap::op;
+    let mut k = kernel();
+    k.inv_results.push_back((DataClass::Public as u8, "listed on two feeds".into()));
+    k.inv_findings.push_back(Finding::Supports as u8);
+    let (r, w) = run(&job(grant(&["lookup_reputation", "query_dns"]), &[CARD]), &mut k, vec![call("lookup_reputation", r#"{"entity": "R1"}"#), "No further check is needed.".into()]);
+    assert_eq!(w.calls, 2);
+    assert_eq!(r.sign_requests.iter().map(|q| q.operations).collect::<Vec<_>>(), vec![op::INVESTIGATE, op::INVESTIGATE]);
+    assert_eq!(w.ops, vec![op::INVESTIGATE, op::INVESTIGATE], "what the worker was asked to run");
+
+    let (r, w) = run_simple(&JobBuilder { tools: 0, ..Default::default() }, &["{}"], Tamper::None);
+    assert!(r.sign_requests.iter().all(|q| q.operations == op::INFER) && !r.sign_requests.is_empty());
+    assert!(w.ops.iter().all(|o| *o == op::INFER) && !w.ops.is_empty());
+    // The bit is one of the closed set a capability may carry, and only one bit goes into a request.
+    assert_eq!(op::ALLOWED, op::INFER | op::EMBED | op::CLASSIFY | op::INVESTIGATE);
+    assert_eq!(op::INVESTIGATE.count_ones(), 1);
+}
