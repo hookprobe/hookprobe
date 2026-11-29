@@ -613,3 +613,38 @@ signature you call changed. On the build host an ftFg job went from about 85 s t
 order, then NEON); with the cache kept between jobs, 29 to 37 s after the first. The first device number is
 yours to read on metal.
 
+## R13 is decided: typed tool results and the stop rule are in the harness (2026-11-29)
+
+The operator said yes to R13 on 2026-11-29, with two conditions: it stays aligned with the model that runs
+today, and every investigation leaves a clear sequence, so that whoever reads it later can see what happened and
+improve or fix it. This is built to that.
+
+**What is built (Conductor, `conductor-core`):**
+- `tools::Finding { None, Supports, Clears }`, said by the tool beside its sentence. Unknown bytes and results
+  sent without a finding are `None` (fail closed), as agreed with Neuro.
+- The stop rule: a result typed `clears` ends the investigation (`Investigation::Cleared`). No further model
+  call; no model sees that result; no model text is shown; the earlier verdict stands. Any `clears` stops, also
+  after a `supports` (flagged in the ledger: `StoppedCleared` code 1, the case doc 56 did not test).
+- One model, today's, prompt unchanged. The finding is **not** in the `RESULT` line. Doc 56's router to ftT is
+  **not** built: it needs the second model loaded (3,961 MiB for both) and RAM above 4 GiB on the device.
+- `Harness::sequence` / `write_sequence`: the ordered steps of every investigation, in fixed words.
+
+**For HomePods (the tools' owner):**
+- Send investigation results as host event **11** `ToolOutcome`: `class u8, finding u8, len u16, data`
+  (finding 0 none, 1 supports, 2 clears). Event 7 still works and means no finding, so nothing breaks before
+  the tools are typed.
+- A tool says `clears` only for a **specific benign explanation** it can name: the device vendor's own cloud, a
+  known update host, the owner's own backup, scanner or scheduled job. "Not on any list", "no other flows",
+  shared hosting, a CDN range or a sinkhole are `none`. The rule is Neuro's
+  (`docs/research/neuro/data/inv-outcome-brief-v1.md`). A wrong `clears` hides an alert from a second look, so
+  when a tool is not sure, it says `none`.
+- On `Investigation::Cleared`, show the earlier verdict unchanged and the clearing tool's sentence;
+  `Harness::cleared_by()` gives the tool and the alias.
+- Please keep the sequence with the job's record (8 bytes per step, at most 8 steps, or the text form).
+
+**For Neuro:**
+- The numbers in doc 56 were measured with a labeller reading each sentence alone. Real tools typing their own
+  results will differ; the `ToolRun` records carry every finding, and `StoppedCleared` every stop, so the
+  device's own rate of stops and of mixed cases can be read from the ledger.
+- `after-result` in the sequence marks exactly the calls the router would send to ftT, if it is built later.
+

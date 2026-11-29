@@ -366,6 +366,9 @@ pub struct Kernel {
     pub tool_data: Vec<(u16, DataClass, String)>,
     /// Results for investigation tools, handed out in order. None left = tool failure.
     pub inv_results: std::collections::VecDeque<(u8, String)>,
+    /// What each investigation tool says its result means (`tools::Finding` as a byte), in the same order.
+    /// None left = the tool sends its result untyped, as before R13.
+    pub inv_findings: std::collections::VecDeque<u8>,
     /// Stop answering after this many ticks without progress (simulated silence).
     pub max_ticks: usize,
     /// Cancel after this many Send actions (kill switch test); None = never.
@@ -395,6 +398,9 @@ pub struct Report {
     pub proposals: Vec<ToolCall>,
     /// The entity alias of each investigation call, as the host ABI would carry it.
     pub aliases: Vec<String>,
+    /// The investigation's steps (`Harness::sequence`) and the same as text (`Harness::write_sequence`).
+    pub sequence: Vec<conductor_core::harness::Step>,
+    pub sequence_text: String,
     pub sessions_opened: Vec<Tier>,
     pub sessions_closed: Vec<Tier>,
 }
@@ -404,7 +410,7 @@ impl Kernel {
         let mut signer = Signer::new(DEVICE_SEED, SALT_KEY, public_key(&OWNER_SEED), policy, MemCounter::new());
         let (rec, sig) = owner_pairing(tier, public_key(&WORKER_SEED), u64::MAX, 1);
         signer.install_pairing(&rec, &sig).expect("owner-signed pairing");
-        Self { signer, rng: Rng(0x9e3779b97f4a7c15), now: 1_000, tool_data: vec![], inv_results: Default::default(), max_ticks: 3, cancel_after_sends: None, corrupt_signature: false, frame_mutator: None, mutated: false, latency_ms: 0 }
+        Self { signer, rng: Rng(0x9e3779b97f4a7c15), now: 1_000, tool_data: vec![], inv_results: Default::default(), inv_findings: Default::default(), max_ticks: 3, cancel_after_sends: None, corrupt_signature: false, frame_mutator: None, mutated: false, latency_ms: 0 }
     }
 
     pub fn run<W: Remote>(&mut self, h: &mut Harness, job: &[u8], env: Env, worker: &mut W) -> Report {
@@ -453,6 +459,7 @@ impl Kernel {
                 Owned::SignRefused => h.handle(now, Event::SignRefused(1), &mut out),
                 Owned::Frame(b) => h.handle(now, Event::Frame(b), &mut out),
                 Owned::Tool(c, d) => h.handle(now, Event::ToolResult { class: *c, data: d.as_bytes() }, &mut out),
+                Owned::ToolTyped(c, f, d) => h.handle(now, Event::ToolOutcome { class: *c, finding: *f, data: d.as_bytes() }, &mut out),
                 Owned::ToolFailed => h.handle(now, Event::ToolFailed, &mut out),
                 Owned::Cancel => h.handle(now, Event::Cancel, &mut out),
             }
@@ -510,9 +517,10 @@ impl Kernel {
                         rep.tool_calls.push(call);
                         if let ToolCall::Investigate { entity, .. } = call {
                             rep.aliases.push(String::from_utf8_lossy(h.entity(entity).expect("the alias of the call")).into_owned());
-                            match self.inv_results.pop_front() {
-                                Some((c, t)) => queue.push_back(Owned::Tool(c, t)),
-                                None => queue.push_back(Owned::ToolFailed),
+                            match (self.inv_results.pop_front(), self.inv_findings.pop_front()) {
+                                (Some((c, t)), Some(f)) => queue.push_back(Owned::ToolTyped(c, f, t)),
+                                (Some((c, t)), None) => queue.push_back(Owned::Tool(c, t)),
+                                (None, _) => queue.push_back(Owned::ToolFailed),
                             }
                             continue;
                         }
@@ -527,6 +535,10 @@ impl Kernel {
                 }
             }
         }
+        rep.sequence = h.sequence().to_vec();
+        let mut text = vec![0u8; 2048];
+        let n = h.write_sequence(&mut text).expect("the sequence fits");
+        rep.sequence_text = String::from_utf8(text[..n].to_vec()).expect("the sequence is text");
         rep
     }
 }
@@ -543,6 +555,7 @@ enum Owned {
     SignRefused,
     Frame(Vec<u8>),
     Tool(u8, String),
+    ToolTyped(u8, u8, String),
     ToolFailed,
     Cancel,
 }

@@ -12,6 +12,8 @@ pub enum Kind {
     Refused = 2,
     Signed = 3,
     ResultAccepted = 4,
+    /// A tool ran. `code` = the tool's grant bit in the low byte and, for an investigation tool, its
+    /// [`crate::tools::Finding`] in the high byte; `digest` = SHA-256 of an investigation result.
     ToolRun = 5,
     ToolRefused = 6,
     Violation = 7,
@@ -30,6 +32,10 @@ pub enum Kind {
     /// The model asked for a policy change. Nothing was applied: the call is staged for the owner.
     /// `code` = the tool's grant bit; `digest` = SHA-256 of the model's output.
     Proposed = 17,
+    /// A read tool's result was typed `clears`, and the investigation stopped there with no further model call.
+    /// `code` bit 0: an earlier result of this job was typed `supports` (the mixed case, counted because it was
+    /// not in Neuro's test). `digest` = SHA-256 of the clearing result.
+    StoppedCleared = 18,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
