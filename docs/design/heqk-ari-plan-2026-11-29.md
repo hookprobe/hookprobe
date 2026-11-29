@@ -10,31 +10,31 @@ greyed in Mission Control with the reason.
 
 ## 1. Assumption register
 
-Phase 1 metal checks were requested from the heqk session on 2026-11-29. The letters are the check IDs in that
+Phase 1 metal checks were requested from the heqk session on 2026-11-29 and run the same day on CM5 metal (stock 7.45.265): [20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md). The letters are the check IDs in that
 request. Verdicts go into a `docs/design/metal-evidence/` file and are copied here.
 
 | ID | Assumption | Check | Depends on it | Verdict |
 |---|---|---|---|---|
-| A1 | Firmware identity is known (`ver`, `clmver`, hash, `cap`) for both the stock 7.45.265 and the Infineon 7.45.314 test blob | A | everything (registry is keyed per firmware) | ⏳ pending |
-| A2 | `chanim_stats` GET works with the AP up and its busy/obss/noise values track real load | B | G52 measured airtime; D5 | ⏳ pending (only hint: `cqa` in `cap`) |
-| A3 | A 40 MHz chanspec on 36–40 / 44–48 is accepted, reads back exactly, and clients get 40 MHz rates | D | G51 width ladder | ⏳ pending |
-| A4 | The `csa` iovar works on a running AP: the chanspec reads back after the switch and an associated client stays associated | C | G55 CSA path; D7 b (opportunistic) | ⏳ pending |
-| A5 | `bw_cap` and `chanspecs` per width describe what the firmware will actually accept | E | G51, regulatory guard | ⏳ pending |
-| A6 | `counters` / `sta_info` give per-station retries, failures, rate, RSSI with the AP up | F | G52, D5 `link_quality` | ⏳ pending |
-| A7 | A passive escan with the AP up returns, the AP keeps serving, and the beacon gap is bounded and measurable | G | G54 off-channel assessment while serving | ⏳ pending |
-| A8 | Setting the country with the radio down changes `country` and the `chanspecs` list as the CLM says | H | G50 regulatory guard | ⏳ pending |
-| A9 | Monitor mode — **informational only**; ARI does not depend on it (no AP+monitor assumption, no Nexmon) | I | nothing | ⏳ pending |
+| A1 | Firmware identity is known (`ver`, `clmver`, hash, `cap`) for both the stock 7.45.265 and the Infineon 7.45.314 test blob | A | everything (registry is keyed per firmware) | ✅ metal 7.45.265 (clmver API 12.2, RPi.4 2021-11-15) — [20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md); 7.45.314 not in the image |
+| A2 | `chanim_stats` GET works with the AP up and its busy/obss/noise values track real load | B | G52 measured airtime; D5 | ❌ **unsupported** (−23 idle and loaded; `cqa` in `cap` ≠ chanim) — all airtime is MODELLED on this firmware ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A3 | A 40 MHz chanspec on 36–40 / 44–48 is accepted, reads back exactly, and clients get 40 MHz rates | D | G51 width ladder | ✅ AP side (0xd826 / 0xd82e read back exact); client 40 MHz rate unverified until `sta_info` v4 is decoded ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A4 | The `csa` iovar works on a running AP: the chanspec reads back after the switch and an associated client stays associated | C | G55 CSA path; D7 b (opportunistic) | ⚠️ **only within a block**: readback in 506 ms; a same-centre primary move kept the client (≤ 0.71 s), a width/centre move dropped it ~11 s → `csa_safe`; `cyw43::ap_csa` (non-blocking) re-proven both ways in a block: 36/80 → 40/80 506 ms, back 558 ms, 0 % client loss (heqk session, 2026-11-29) ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A5 | `bw_cap` and `chanspecs` per width describe what the firmware will actually accept | E | G51, regulatory guard | ✅ 5 GHz `bw_cap` 0x7, 2.4 GHz 0x1; width filters match; RO = 66 chanspecs ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A6 | `counters` / `sta_info` give per-station retries, failures, rate, RSSI with the AP up | F | G52, D5 `link_quality` | ✅ `sta_info` v4 decoded verbatim from wlioctl.h (tx_rate 325 Mbps, RSSI −53, retries 102/2889, 0 failures; offsets in the evidence); kernel `cyw43::sta_link` next (heqk session); `counters` v10 decode pending ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A7 | A passive escan with the AP up returns, the AP keeps serving, and the beacon gap is bounded and measurable | G | G54 off-channel assessment while serving | ✅ on a LISTED chanspec (114 ms per 110 ms dwell, client ≤ 0.6 s); an unlisted chanspec never completed and held the loop 4 s → `scan_plan` uses the list only; read results asynchronously ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A8 | Setting the country with the radio down changes `country` and the `chanspecs` list as the CLM says | H | G50 regulatory guard | ✅ radio down: DE / GB = RO set (66), US = 84 (adds 144, 149–165; drops 12–13); restart ≈ 5.7 s client outage ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A9 | Monitor mode — **informational only**; ARI does not depend on it (no AP+monitor assumption, no Nexmon) | I | nothing | ❌ GET → 0; SET 1 with the AP up **traps 7.45.265** (type 0x4) — never probe on a serving AP; record per firmware from bench evidence ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
 | A10 | 36/80 operating readback equals the requested chanspec | — | D8 verify | ✅ metal (`[P11-ACS] ON THE CHOSEN CHANNEL`, 2026-11-28) |
-| A11 | After an AP restart, WPA2 and WPA3/SAE clients re-associate and lease within a bounded time | J | D8 recovery budget | ⚠️ one DFS sample (≈ 56 s incl. CAC, 2026-11-14); non-DFS + WPA3 pending |
-| A12 | radar=1 readback + firmware CAC + `DfsWatch` fallback | — | DFS candidates **and the DFS default** (operator 2026-11-29: follow the working firmware) | ✅ metal on 7.45.265 (PR #1625; 20261114-night, 20261128-postsoak §3); 7.45.314 asked |
+| A11 | After an AP restart, WPA2 and WPA3/SAE clients re-associate and lease within a bounded time | J | D8 recovery budget | ⚠️ non-DFS WPA3 ✅ restart 775 ms, client back 5.51 / 5.53 / 5.60 s (3/3, 2026-11-29); DFS ≈ 56 s incl. CAC (2026-11-14); WPA2-only and iPhone/Android pending (M7/M8) ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
+| A12 | radar=1 readback + firmware CAC + `DfsWatch` fallback | — | DFS candidates **and the DFS default** (operator 2026-11-29: follow the working firmware) | ✅ metal on 7.45.265 (PR #1625; re-read in [20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md): ioctl 242 → 1) → **DFS default ON on 7.45.265**; 7.45.314 untested |
 | A13 | Wall clock synced (RTC + SNTP) | — | D7 c schedule | ✅ realized (`wanntp.rs`); **local-time offset missing** (G54) |
-| A14 | AP and monitor run concurrently: with the AP up and a client associated, WLC_SET_MONITOR (108) = 1 keeps the AP beaconing and serving, and frames arrive on the monitor path | I2 | the window period (operator 2026-11-29: daily if concurrent, else weekly) | ⏳ pending — unknown = weekly |
+| A14 | AP and monitor run concurrently: with the AP up and a client associated, WLC_SET_MONITOR (108) = 1 keeps the AP beaconing and serving, and frames arrive on the monitor path | I2 | the window period (operator 2026-11-29: daily if concurrent, else weekly) | ❌ **not concurrent**: monitor=1 on a serving AP trapped the firmware (FWTRAP type 0x4), self-heal reloaded it, client out 6.3 s → **window = weekly**; never set monitor on a serving AP ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md)) |
 
 ## 2. Phases
 
 | Phase | Content | Gaps | Gate | Can start |
 |---|---|---|---|---|
-| **1 Audit** | Metal checks A–J. Record verdicts. Update this register and ADR 0073 *Proven vs pending*. | — | metal-evidence file reviewed by the operator | ✅ requested |
+| **1 Audit** ✅ *done 2026-11-29* ([20261129-ari-capability-audit](metal-evidence/20261129-ari-capability-audit.md), PR #1712) | Metal checks A–J + I2 on 7.45.265 | — | metal-evidence file | re-run A2 / A4 / A12 on 7.45.314 and any production blob |
 | **2 Capabilities + guard + width** | Radio-port probes → capability registry → manifest tokens. Regulatory guard (pure). Country from signed config / confirmed suggestion, applied AP-down. Verified 80 → 40 → 20 ladder (40 only if A3). | G50, G51 | QEMU `[P-ari-cap]`, `[P-ari-guard]`; metal: country set/readback, ladder readback | guard + registry types now; probes after A1/A5/A8 |
 | **3 Telemetry** | Continuous counters, client activity, readback, measurement quality. `chanim` only if A2, `sta_info` only if A6, otherwise modelled inputs labelled `modelled`. | G52 | QEMU `[P-ari-telem]` with recorded counter traces; metal: idle vs load | aggregation now; sources after A2/A6 |
 | **4 Decision engine** ✅ *built 2026-11-29* (`os/kernel/hal/src/ari.rs`; host tests in g1, QEMU `[P-ari]`) | Pure `hal::ari` module: scoring (D5), confidence, hysteresis, persistence, dwell, cooldown (D6), profiles (D10), history decay. | G53 | QEMU `[P-ari-decide]`: the decision rows in §3 | ✅ no hardware dependency |
@@ -69,7 +69,7 @@ in EL0, never compiled into the EL1 AP loop. Radio operations stay in the radio 
 | Q15 | Rollback itself fails | `wifiheal` ladder engaged; evidence record written first |
 | Q16 | Radar fallback, then a scheduled run 10 min later | DFS still excluded (non-occupancy) |
 | Q17 | AI planner proposes a channel outside the guard | refused by the guard, logged |
-| Q18 | Evidence record bounds | ≤ 64 records + monthly summaries; no MAC beyond attribution rules |
+| Q18 | Evidence record bounds | ≤ 64 records + 12 monthly summaries; observations counted, not recorded; outcome on the latest open change; JSON shape; no client identifiers — ✅ `hal::ari::CalLog` |
 
 **Metal (CM5, phase 7; receive-only rules apply)**
 
@@ -107,3 +107,35 @@ in EL0, never compiled into the EL1 AP loop. Radio operations stay in the radio 
   replaced by the runtime rule when ARI is wired to the radio port (G57 code half).
 - ~~Daily (legacy ADR 0034) vs weekly~~ — decided 2026-11-29: from the radio (daily with AP+monitor concurrency,
   else weekly; A14).
+
+## 6. Phase 1 fold-in (2026-11-29, after PR #1712)
+
+What the verdicts changed in `hal::ari` (QEMU rows Q19–Q22 in `[P-ari]`):
+
+- `CsaScope {None, SameBlock, CrossBlock}` (from the heqk session's #1713) records what metal proved per firmware and
+  client population; 7.45.265 = `SameBlock`. `move_method` → CSA only for a `csa_safe` move under `SameBlock`, any
+  non-DFS move under `CrossBlock`, else restart.
+- `csa_safe(from, to)`: CSA only for a same-band, same-width, same-centre primary move, never into DFS (A4). A
+  cross-block move is a controlled restart, so the opportunistic trigger (CSA only) cannot move across blocks on this
+  firmware; degradation waits for the weekly window or an operator "calibrate now".
+- `enumerate_candidates(list, bw_cap_5g, bw_cap_2g)`: candidates come from the firmware's `chanspecs` list for the
+  confirmed country, filtered by the reported `bw_cap`, one per 40/80 block (A3 / A5). 40 MHz is now a candidate.
+- `modelled_cand` / `strong_overlap` / `phy_mbps`: the boot-ACS airtime model as `Quality::Modelled` (A2 false).
+- `scan_plan(list, current, ranked)`: passive dwells only on LISTED 20 MHz chanspecs, never the current block, at most
+  `SCAN_BUDGET` = 8 (≈ 0.9 s off-channel per window) (A7).
+- The window is weekly (A14 false) and DFS defaults on while radar=1 reads back (A12), per the operator's rules.
+
+Integration agreed with the heqk session (2026-11-29), each its own PR on their side:
+1. `ap_move(cs) -> (serve_ready, ms)` in the AP loop — one helper for DFS fallback, wifi-diag and ARI (refactor, no
+   behaviour change); rollback = `ap_move(lkg)`. CSA = a cyw43 `ap_csa(cs, count)`, readback polled by `Exec::step`.
+2. `cyw43::sta_link(mac)` from the `sta_info` v4 decode (refuses ver ≠ 4 or len < 200) → `link_quality`.
+3. Non-blocking escan: `escan_start` returns at once, partials collected on the event path, deadline 2 × dwell × n +
+   200 ms then abort; unlisted chanspecs refused before the SET.
+4. `Exec::step` inputs: readback = `current_chanspec()`, serving = `serve_ready() && !wifi_off`, stations =
+   `stas.len()`, heal = wifiheal not Healthy or fw halts advanced → `ExecAct::Yield` (Q23, no rollback on a heal).
+5. `Ari::radar(dfs_cs, dfs_fallback_cs, now)` in the `DfsAct::Fallback` arm after the fallback restart.
+6. `hal::ari` runs in the AP loop at 1 Hz behind a feature flag until ADR 0065's control split moves it to `el0-wifi`.
+
+Still open before radio wiring: the heqk session's review of the integration points (ADR 0073 D2), the
+`sta_info` v4 / `counters` v10 decode (A6, for `link_quality` and the client 40 MHz rate), non-blocking escan result
+reads in the AP loop, and the M7 / M8 client matrix (iPhone, Android, WPA2-only).

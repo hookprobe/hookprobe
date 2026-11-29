@@ -66,7 +66,10 @@ The `ari` crate is pure and host-testable (the `hal::DfsWatch` / `wifiheal` patt
 function of `(capabilities, constraints, observations, history, intent, now)`. Until ADR 0065's split lands, the
 ARI server runs as an EL0 excursion and calls the radio port through a narrow capability-checked interface; it
 is **not** compiled into the AP loop in EL1. *(Open question for the operator: block ARI phases 4–6 on ADR 0065
-step completion, or use the interim EL0 excursion.)*
+step completion, or use the interim EL0 excursion.)* **Interim agreed with the heqk session (2026-11-29):** the
+pure, allocation-free, O(candidates) `hal::ari` runs in the AP loop at 1 Hz **behind a feature flag** until ADR 0065's
+control split lands, then moves to the `el0-wifi` control server; the radio operations (`ap_move`, `ap_csa`, escan)
+stay in the port either way. The operator may still require the EL0 excursion first.
 
 ### D3 — Capability registry from metal readbacks **[vision]**
 
@@ -148,8 +151,11 @@ e. **Operator-triggered**: "Calibrate now" in Mission Control, owner-authenticat
    re-associate and get a lease within the recovery budget (A11, default 120 s non-DFS, CAC + 120 s DFS).
 5. On any failure, **roll back** to the snapshot. Mark the candidate failed (history, cooldown), and record it. A
    failed rollback falls to the existing `wifiheal` ladder (bounce → firmware reload → reboot-once → degrade).
-6. After a radar fallback, DFS may be retried by (c) or (e) no sooner than the 30-minute non-occupancy period.
-7. No rapid churn: at most one change per execution, and never more than one candidate tried per run (the
+6. If the Wi-Fi self-heal ladder acts during a move (classifier not Healthy, or the firmware halt counter moved),
+   the move **yields**: the failure is recorded and the ladder owns the radio — no rollback on top of a heal
+   (`ExecAct::Yield`).
+7. After a radar fallback, DFS may be retried by (c) or (e) no sooner than the 30-minute non-occupancy period.
+8. No rapid churn: at most one change per execution, and never more than one candidate tried per run (the
    legacy wedge lesson).
 
 ### D9 — Persistent evidence **[vision]**
@@ -198,10 +204,12 @@ Every parameter can be overridden by intent. Overrides pass through the D4 guard
 | Boot-time ACS (model-based), 36/80 on metal | ✅ realized |
 | DFS AP with radar=1 readback + CAC + fallback | ✅ realized (build opt-in) |
 | Country from config / confirmation | 🔴 not started (G50) |
-| 40 MHz, verified width ladder | 🔴 not started; A3 / A10 pending (G51) |
-| Measured airtime (`chanim_stats`) | 🔴 A2 pending (G52) |
-| CSA on this firmware | 🔴 A4 pending (G55) |
+| 40 MHz, verified width ladder | 🟡 A3 / A5 ✅ on metal (40 MHz reads back exact, `bw_cap` 5 GHz 0x7); candidates from the list × `bw_cap` built (`enumerate_candidates`); radio wiring open (G51) |
+| Measured airtime (`chanim_stats`) | ❌ **unsupported on 7.45.265** (−23): airtime stays modelled (`modelled_cand`); re-test on 7.45.314 (G52) |
+| CSA on this firmware | ⚠️ **same-block primary moves only** (client kept, ≤ 0.71 s); a width/centre change drops clients ~11 s → `csa_safe`; everything else is a controlled restart (WPA3 back in 5.5 s) (G55) |
 | Pure core: guard, country authority, scoring, anti-oscillation, exec state machine, window | ✅ built — `hal::ari`, host tests + QEMU `[P-ari]` (G53; G50 / G54 / G55 pure parts) |
 | DFS default + window period follow the firmware / radio | ✅ decided (operator 2026-11-29), encoded in `hal::ari` |
-| AP + monitor concurrency (decides daily vs weekly) | 🔴 A14 / I2 pending |
-| Radio-port integration, triggers wiring, evidence, Mission Control | 🔴 not started — waits on the heqk session's review of the integration points + Phase 1 verdicts (G54, G55, G56) |
+| AP + monitor concurrency (decides daily vs weekly) | ❌ **not concurrent**: monitor=1 on a serving AP traps 7.45.265 → **weekly window**; never set monitor on a serving AP |
+| Phase 1 capability audit A–J + I2 | ✅ done on metal, stock 7.45.265 — `docs/design/metal-evidence/20261129-ari-capability-audit.md` (PR #1712) |
+| Passive off-channel scan while serving | ✅ on LISTED chanspecs (114 ms / 110 ms dwell, client ≤ 0.6 s); `scan_plan` restricts to the list, budget 8 |
+| Radio-port integration, triggers wiring, evidence, Mission Control | 🔴 not started — waits on the heqk session's review of the integration points, the `sta_info` v4 decode and non-blocking escan reads (G54, G55, G56) |
