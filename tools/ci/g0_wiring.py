@@ -7,7 +7,9 @@ GitHub never reads. Nothing failed — protection just quietly stopped. This gat
 that class of regression loud. It checks:
 
   W1  no live .github/ outside the repo root (GitHub ignores nested ones) unless allow-listed
-  W2  every root workflow parses, declares top-level `permissions`, pins every action
+  W2  every root workflow parses, declares top-level `permissions`, pins every action; a job that runs g2
+      (validate.sh) installs device-tree-compiler (W2d: without dtc the firmware tree is missing and the ADR 0061
+      memory rows fail, #1678)
       (@vN / @<sha>, never @main/@master/@latest), never uses `pull_request_target`, and
       never lets a `pull_request` reach a self-hosted (metal) runner
   W3  every script a workflow runs from tools/ci or os/ exists
@@ -195,6 +197,12 @@ def check_workflow(name, text):
                   and str(st.get("uses", "")).startswith("actions/checkout@")]
             if not co or str((co[0].get("with") or {}).get("fetch-depth")) != "0":
                 errs.append(f"{name}:{jid}: runs g1 but checkout lacks `fetch-depth: 0` (W2c — the clippy ratchet needs the base commit)")
+        # W2d: g2 (validate.sh) loads the firmware device tree it builds with dtc ([P-mem-discover], [P-mem-model]).
+        # 2026-11-29: the nightly g2 job installed QEMU without device-tree-compiler and failed those rows (#1678).
+        steps_txt = [str(st.get("run", "")) for st in job.get("steps") or [] if isinstance(st, dict)]
+        runs_g2 = any(re.search(r"gates\.sh\b[^\n]*\b(g2|full|nightly)\b", t) or "validate.sh" in t for t in steps_txt)
+        if runs_g2 and not any("device-tree-compiler" in t for t in steps_txt):
+            errs.append(f"{name}:{jid}: runs g2 (validate.sh) but installs no device-tree-compiler (W2d — no firmware tree, the memory rows fail)")
         privileged = job_is_privileged(doc, job)
         for u in refs:
             if u.startswith("./") or u.startswith("docker://"):
