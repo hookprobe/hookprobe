@@ -17872,6 +17872,8 @@ mod engine_gate {
     pub static PK: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/model.pk"));
     pub static PROMPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/prompt.bin"));
     pub static GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/golden.bin"));
+    pub static INV_PROMPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv_prompt.bin"));
+    pub static INV_GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv_golden.bin"));
     pub static CANCELLED: &[u8; 4] = include_bytes!(concat!(env!("OUT_DIR"), "/status_cancelled.bin"));
 }
 
@@ -17996,6 +17998,26 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         kprint!(" smp-engine: repeat on core {} -> status {:#x} reused {}\n", b.idx, d.status, reused);
         fail("a repeated prompt did not reuse the kept cache with the same answer");
     }
+    // 3c) The investigation turn (ENGINE_INVESTIGATE, the Conductor's 0x0102): Neuro's request over the same cards,
+    //     same engine entry with the op naming the turn; both workers answer the build host's bytes (free text or one
+    //     tool call). Its prompt sits in the window below the explainer's.
+    let inv_off = 32_768usize;
+    let inv = engine_gate::INV_PROMPT;
+    if inv.len() > prompt_off - inv_off {
+        fail("the investigation prompt does not fit its window slot");
+    }
+    bytes[inv_off..inv_off + inv.len()].copy_from_slice(inv);
+    let mut inv_toks = [0u32; 2];
+    for (k, p) in [&mut *a, &mut *b].into_iter().enumerate() {
+        let (d, _, _) = call(p, 16 + k as u32, job::op::ENGINE_INVESTIGATE, inv_off as u64, inv.len() as u64, freq);
+        let r = p.result().unwrap_or_else(|| fail("no result region"));
+        let n = d.value as usize;
+        if d.status != job::status::OK || n != engine_gate::INV_GOLDEN.len() || &r[HEADER..HEADER + n] != engine_gate::INV_GOLDEN {
+            kprint!(" smp-engine: investigate on core {} status {:#x} len {} (host {})\n", p.idx, d.status, n, engine_gate::INV_GOLDEN.len());
+            fail("a worker's investigation answer differs from the build host's");
+        }
+        inv_toks[k] = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+    }
     // 4) Cancel: core 0 stops a job in flight; nothing of an answer comes back; the next job is whole again.
     //    A fast core can finish the job before core 0's cancel lands (the answer is then simply OK): retry with an
     //    earlier cancel point, and finally with cancel set before the job starts (deterministic).
@@ -18061,8 +18083,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         fail("the job after a cancel was not the same answer");
     }
     kprint!(
-        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; {} ms and {} ms per answer (TCG, not a metal figure)\n",
-        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, ms[0], ms[1]
+        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; the investigation turn (ENGINE_INVESTIGATE, {}-byte prompt with the five tools) answered the build host's {} bytes on both cores ({} tokens); {} ms and {} ms per answer (TCG, not a metal figure)\n",
+        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], ms[1]
     );
 }
 
@@ -18508,7 +18530,7 @@ fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
 /// what this device can give: the RAM above 4 GiB for the model region, one worker arena for the arena.
 #[cfg(feature = "smpboot")]
 fn admit_reserve(declared: conductor_engine_entry::Declared, avail_model: u64, arena_cap: u64) -> Result<conductor_engine_entry::Reserve, &'static str> {
-    let limits = conductor_engine_entry::Limits { max_ctx: 2048, max_answer: 1600 };
+    let limits = conductor_engine_entry::Limits { max_ctx: 4096, max_answer: 1600 }; // = worker-engine MAX_CTX
     let r = conductor_engine_entry::reserve(declared, limits).map_err(|_| "the limits are not the context the header declares")?;
     if r.model > avail_model {
         return Err("the model region does not fit the RAM above 4 GiB");

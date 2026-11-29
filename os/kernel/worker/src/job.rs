@@ -48,6 +48,10 @@ pub mod op {
     /// S2b: verify, admit and open the model described by the [`EngineLoad`](super::EngineLoad) block at `a`
     /// (in the window). Kept in the worker's arena for the following ENGINE_INFER jobs.
     pub const ENGINE_LOAD: u32 = 0x0101;
+    /// The investigation turn (`conductor_p0::core_job` ENGINE_INVESTIGATE, same number): the same engine call as
+    /// ENGINE_INFER with the investigation's prompt in the window; the answer is free text or one tool call (at most
+    /// 300 tokens). Reading, authorising and running a tool call stay with the harness on core 0.
+    pub const ENGINE_INVESTIGATE: u32 = 0x0102;
     /// P1(a) memory-ordering suite: run the worker's side of `a >> 16` rounds of litmus test `a & 0xff`
     /// ([`super::litmus`]), with barriers when `a & 0x100`, on the area at `b` (in this worker's own read-write
     /// memory: a worker has no writable statics). value = rounds completed.
