@@ -97,6 +97,40 @@ pub enum ToolRefusal {
     ToolFailed = 5,
 }
 
+/// What a read tool's result means for the alert it was called about, said by the tool beside its sentence
+/// (Neuro doc 53 R13, doc 56). The tool says it; never a model, never a worker.
+///
+/// - `Supports`: the result adds evidence that the activity is malicious or unwanted.
+/// - `Clears`: the result gives a **specific benign explanation** (the device vendor's own cloud, a known update
+///   host, the owner's own job or scanner). "Not listed" and "nothing found" are not that: they are `None`.
+/// - `None`: anything else, and every value this build does not know (fail closed).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Finding {
+    #[default]
+    None = 0,
+    Supports = 1,
+    Clears = 2,
+}
+
+impl Finding {
+    /// An unknown byte is `None`: a tool that says something this build does not understand has cleared nothing.
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Supports,
+            2 => Self::Clears,
+            _ => Self::None,
+        }
+    }
+    pub fn name(self) -> &'static [u8] {
+        match self {
+            Self::None => b"none",
+            Self::Supports => b"supports",
+            Self::Clears => b"clears",
+        }
+    }
+}
+
 /// Authorize one call. `included[i]` says whether evidence `i` was shown to the current provider.
 pub fn authorize(call: &ToolCall, job: &JobSpec, included: &[bool; MAX_EVIDENCE]) -> Result<(), ToolRefusal> {
     if job.tools_granted & call.bit() == 0 {
