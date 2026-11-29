@@ -46,7 +46,7 @@ smoltcp = { version = "0.13", default-features = false, features = [
 # independently by os/build/kem-diff/ctgrind); 0.3.4 hardens equality, reduction and zeroization. Re-exports the
 # `kem` traits, so no separate `kem` pin.
 ml-kem           = { version = "=0.3.4", default-features = false, optional = true }
-x25519-dalek     = { version = "2", default-features = false, features = ["static_secrets"], optional = true }
+x25519-dalek     = { version = "=3.0.0", default-features = false, features = ["static_secrets"], optional = true }
 chacha20poly1305 = { version = "0.10", default-features = false, optional = true }
 # M5.2 (Track C) — the Wasm-host BEACHHEAD ships a BESPOKE MINIMAL no_std interpreter
 # (kernel/src/wasmhost.rs) with ZERO external dependencies. FEASIBILITY was assessed
