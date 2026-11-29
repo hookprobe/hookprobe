@@ -52,6 +52,18 @@ pub fn readback_matches(req: u16, rb: u16) -> bool {
     }
 }
 
+/// A CSA move clients survive on this radio (metal, Phase 1 check C, 2026-11-29, 7.45.265): the readback reached the
+/// target in 506 ms every time, but only a PRIMARY change inside the same 40/80 MHz block (same band, width and
+/// centre) kept the associated client (longest gap 0.71 s). A width or centre change dropped it for ~11 s — worse than
+/// a controlled restart (5.5 s). A DFS target needs a CAC, so it is never a CSA target either.
+pub fn csa_safe(from: u16, to: u16) -> bool {
+    let w = chanspec_mhz(from);
+    from != to
+        && (w == 40 || w == 80)
+        && from & 0xf8ff == to & 0xf8ff // band + bandwidth + centre equal; only the sideband (primary) differs
+        && !chanspec_is_dfs(to)
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // country authority (G50)
 // ---------------------------------------------------------------------------------------------------------------
@@ -312,8 +324,36 @@ pub struct Eval<'a> {
     pub active_clients: u16,
     /// The current channel is degraded (busy or retry rate over the profile threshold, sustained).
     pub degraded: bool,
-    /// A metal check verified CSA on this firmware (A4).
-    pub csa_ok: bool,
+    /// What a metal check verified about CSA on this firmware and client population (A4).
+    pub csa: CsaScope,
+}
+
+/// How far a channel switch announcement keeps the associated clients, as a metal check proved (A4). Built from
+/// evidence, never from the `cap` string; unknown = [`CsaScope::None`].
+///
+/// CM5 / CYW43455 7.45.265 with a Pi 4 (brcmfmac + wpa_supplicant) station, 2026-11-29: [`CsaScope::SameBlock`]. The
+/// firmware completes every CSA in 506 ms (5 beacons, readback exact). The client stayed associated for a primary
+/// change inside the same block (36/80 -> 40/80, longest gap 0.71 s); it dropped and re-associated in about 11 s for
+/// a width or centre change (-> 44/20, -> 36/80), slower than a controlled restart (5.5 s).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CsaScope {
+    /// Not verified: every move is a controlled restart.
+    None,
+    /// Clients survive only a [`csa_safe`] move: a primary change inside the current 40/80 MHz block.
+    SameBlock,
+    /// Clients survive a CSA to another block or width (verified with the clients this AP serves). Never into DFS.
+    CrossBlock,
+}
+
+/// The method for a move from `from` to `to` under the verified CSA scope: a CSA only where clients provably follow
+/// it, never into a DFS channel (it needs a CAC); everything else is a controlled restart.
+pub fn move_method(scope: CsaScope, from: u16, to: u16) -> Method {
+    let csa = match scope {
+        CsaScope::None => false,
+        CsaScope::SameBlock => csa_safe(from, to),
+        CsaScope::CrossBlock => from != to && !chanspec_is_dfs(to),
+    };
+    if csa { Method::Csa } else { Method::Restart }
 }
 
 /// Confidence half-width, percent: measured inputs with enough samples are trusted most.
@@ -499,8 +539,8 @@ impl Ari {
         if self.changes_last_day(e.now_s) >= p.max_changes_per_day {
             return keep(KeepWhy::RateLimited);
         }
-        // A DFS target needs a CAC: never CSA into it.
-        let method = if e.csa_ok && !chanspec_is_dfs(c.cs) { Method::Csa } else { Method::Restart };
+        // CSA only where clients provably follow it (A4, CsaScope); otherwise a controlled restart.
+        let method = move_method(e.csa, e.current.cs, c.cs);
         if e.trigger == Trigger::Opportunistic && method != Method::Csa {
             return keep(KeepWhy::NeedsCsa);
         }
@@ -548,6 +588,8 @@ pub enum Fail {
     Readback,
     NotServing,
     ClientsNotRecovered,
+    /// The Wi-Fi self-heal ladder acted during the move (classifier not Healthy, or the firmware halt counter moved).
+    SelfHeal,
 }
 
 /// What the radio port does next.
@@ -562,6 +604,8 @@ pub enum ExecAct {
     RolledBack(Fail),
     /// The rollback itself failed: hand over to the Wi-Fi self-heal ladder (bounce → reload → reboot-once → degrade).
     Escalate(Fail),
+    /// Self-heal acted mid-move: stop, record the failure, NO rollback on top of a heal (the ladder owns the radio).
+    Yield(Fail),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -612,9 +656,15 @@ impl Exec {
         ExecAct::Rollback(f)
     }
 
-    /// Feed once per second with the radio's readback, serve-ready, chanspec-fail storm flag and station count.
-    pub fn step(&mut self, now_s: u64, readback: Option<u16>, serving: bool, storm: bool, stations: u16) -> ExecAct {
+    /// Feed once per second with the radio's readback (`current_chanspec()`), serve-ready (`ap.serve_ready() &&
+    /// !wifi_off`), the chanspec-fail storm flag, the station count (`stas.len()`) and `heal` = the Wi-Fi self-heal
+    /// acted since the move began (wifiheal class not Healthy, or the firmware halt counter advanced).
+    pub fn step(&mut self, now_s: u64, readback: Option<u16>, serving: bool, storm: bool, stations: u16, heal: bool) -> ExecAct {
         let t = now_s.saturating_sub(self.start_s);
+        if heal && self.phase != Phase::Done {
+            self.phase = Phase::Done;
+            return ExecAct::Yield(Fail::SelfHeal);
+        }
         match self.phase {
             Phase::Done => ExecAct::Wait,
             Phase::Settle => {
@@ -632,7 +682,7 @@ impl Exec {
                 }
                 self.phase = Phase::Recover;
                 self.start_s = now_s;
-                self.step(now_s, readback, serving, storm, stations)
+                self.step(now_s, readback, serving, storm, stations, false)
             }
             Phase::Recover => {
                 if storm || !readback.is_some_and(|rb| readback_matches(self.target, rb)) {
@@ -664,6 +714,130 @@ impl Exec {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// candidates, modelled airtime and the off-channel scan plan (Phase 1 verdicts A2 / A3 / A5 / A7)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `bw_cap` bits (wlioctl `WLC_BW_CAP_*`): 20 / 40 / 80 MHz. Metal: 5 GHz = 0x7, 2.4 GHz = 0x1 (check E).
+pub const BW_CAP_20: u8 = 0x1;
+pub const BW_CAP_40: u8 = 0x2;
+pub const BW_CAP_80: u8 = 0x4;
+
+fn bw_bit(cs: u16) -> u8 {
+    match chanspec_mhz(cs) {
+        20 => BW_CAP_20,
+        40 => BW_CAP_40,
+        80 => BW_CAP_80,
+        _ => 0,
+    }
+}
+
+/// The candidate set, from the firmware's `chanspecs` list for the confirmed country, filtered by the per-band
+/// `bw_cap` the radio reported (never by a capability string). One entry per 40/80 MHz block (the first primary the
+/// list names; [`readback_matches`] treats the block as one channel). Returns how many were written to `out`.
+pub fn enumerate_candidates(allowed: &[u16], bw_cap_5g: u8, bw_cap_2g: u8, out: &mut [u16]) -> usize {
+    let mut n = 0;
+    for &cs in allowed {
+        if n == out.len() {
+            break;
+        }
+        let cap = if cs & 0xc000 == 0xc000 { bw_cap_5g } else { bw_cap_2g };
+        if cap & bw_bit(cs) == 0 {
+            continue;
+        }
+        let w = chanspec_mhz(cs);
+        let dup = out[..n].iter().any(|&o| o == cs || ((w == 40 || w == 80) && o & 0xf8ff == cs & 0xf8ff));
+        if !dup {
+            out[n] = cs;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Peak 1x1 PHY rate for a width on this radio (CYW43455, Wi-Fi 5 1x1, short GI): VHT80 433, VHT40 200, VHT20 87;
+/// 2.4 GHz HT20 72 — the figures boot ACS uses.
+pub fn phy_mbps(cs: u16) -> u32 {
+    match (cs & 0xc000 == 0xc000, chanspec_mhz(cs)) {
+        (true, 80) => 433,
+        (true, 40) => 200,
+        (true, 20) => 87,
+        (false, 20) => 72,
+        _ => 0,
+    }
+}
+
+/// Strong (≥ [`super::ACS_STRONG_DBM`]) neighbours overlapping `cs`: 5 GHz by occupied 20 MHz sub-channels, 2.4 GHz
+/// by channel distance (±4, ±6 for a 40 MHz neighbour) — the same model as `acs_choose_dfs`.
+pub fn strong_overlap(cs: u16, neigh: &[(u16, i16)]) -> u32 {
+    let five = cs & 0xc000 == 0xc000;
+    neigh
+        .iter()
+        .filter(|&&(ncs, rssi)| {
+            rssi >= super::ACS_STRONG_DBM
+                && if five {
+                    ncs & 0xc000 == 0xc000 && {
+                        let (a, an) = occ5(cs);
+                        let (b, bn) = occ5(ncs);
+                        a[..an].iter().any(|x| b[..bn].contains(x))
+                    }
+                } else {
+                    ncs & 0xc000 != 0xc000 && {
+                        let reach = if ncs & 0x3800 == 0x1800 { 6 } else { 4 };
+                        ((ncs & 0xff) as i16 - (cs & 0xff) as i16).abs() <= reach
+                    }
+                }
+        })
+        .count() as u32
+}
+
+/// A candidate from a scan, MODELLED (Phase 1 check B: `chanim_stats` is unsupported on 7.45.265, so measured busy
+/// time does not exist): available airtime = 100 / (1 + strong overlapping networks). `scans` = how many scans saw
+/// this candidate's channels (feeds the confidence margin).
+pub fn modelled_cand(cs: u16, neigh: &[(u16, i16)], scans: u16) -> Cand {
+    Cand {
+        cs,
+        phy_mbps: phy_mbps(cs),
+        free_pct: (100 / (1 + strong_overlap(cs, neigh))) as u8,
+        quality: Quality::Modelled,
+        samples: scans,
+    }
+}
+
+/// Max passive dwells per assessment: each costs ~114 ms off-channel at a 110 ms dwell, the client saw ≤ 0.6 s
+/// (Phase 1 check G). Eight = under a second off-channel per window.
+pub const SCAN_BUDGET: usize = 8;
+
+/// The off-channel passive-scan plan for the ranked candidates: the 20 MHz chanspecs each candidate occupies, ONLY if
+/// that 20 MHz chanspec is itself in the firmware's list (check G: a chanspec outside the list was accepted but never
+/// completed and held the AP loop 4 s), never the current channel's sub-channels, de-duplicated, at most
+/// `min(out.len(), SCAN_BUDGET)`. The caller reads the results asynchronously — never blocking the AP loop.
+pub fn scan_plan(allowed: &[u16], current: u16, ranked: &[u16], out: &mut [u16]) -> usize {
+    let cap = out.len().min(SCAN_BUDGET);
+    let mut n = 0;
+    let five_sub = |cs: u16| -> ([u8; 4], usize) {
+        if cs & 0xc000 == 0xc000 { occ5(cs) } else { ([(cs & 0xff) as u8, 0, 0, 0], 1) }
+    };
+    let (cur, cn) = five_sub(current);
+    let cur_band = current & 0xc000;
+    for &cs in ranked {
+        let (subs, sn) = five_sub(cs);
+        for &ch in &subs[..sn] {
+            if n == cap {
+                return n;
+            }
+            let c20 = ch as u16 | 0x1000 | (cs & 0xc000);
+            let on_current = cs & 0xc000 == cur_band && cur[..cn].contains(&ch);
+            if on_current || !allowed.contains(&c20) || out[..n].contains(&c20) {
+                continue;
+            }
+            out[n] = c20;
+            n += 1;
+        }
+    }
+    n
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // the scheduled window (D7 c)
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -689,7 +863,9 @@ impl Schedule {
     /// The default window from what the radio PROVED (operator decision 2026-11-29): daily when AP and monitor run
     /// concurrently on this radio (assessment costs the AP nothing), weekly when they cannot (every deep assessment
     /// takes the AP off-channel). `ap_monitor_concurrent` comes from the capability registry (a metal probe), never
-    /// from the `cap` string; unknown = false.
+    /// from the `cap` string; unknown = false. CYW43455 7.45.265 (CM5 metal, 2026-11-29): FALSE. `WLC_SET_MONITOR` = 1
+    /// with the AP serving trapped the firmware (type 0x4; self-heal reloaded it), so that probe must never run on a
+    /// serving AP in the field: record it per firmware from bench evidence.
     pub const fn for_radio(ap_monitor_concurrent: bool) -> Schedule {
         if ap_monitor_concurrent { Schedule::DAILY_0300 } else { Schedule::WEEKLY_SUN_0300 }
     }
@@ -745,6 +921,9 @@ pub const CS_44_20: u16 = 44 | 0x1000 | 0xc000;
 pub const CS_48_20: u16 = 48 | 0x1000 | 0xc000;
 pub const CS_6_20: u16 = 6 | 0x1000;
 pub const CS_120_20: u16 = 120 | 0x1000 | 0xc000;
+/// 40 MHz on 36–40 (centre 38): primary 36 (lower) and primary 40 (upper) — metal 0xd826 / 0xd926.
+pub const CS_36_40L: u16 = 38 | 0x1800 | 0xc000;
+pub const CS_40_40U: u16 = 38 | 0x0100 | 0x1800 | 0xc000;
 
 /// Bitmask of failing rows (bit n = Qn); 0 = PASS.
 pub fn selftest() -> u32 {
@@ -781,7 +960,7 @@ pub fn selftest() -> u32 {
         && dfs_default(true, None) && !dfs_default(false, None) && !dfs_default(true, Some(false)) && dfs_default(false, Some(true)));
 
     let ev = |trigger, current, cands: &'static [Cand], now, clients, degraded| Eval {
-        now_s: now, trigger, current, cands, k, active_clients: clients, degraded, csa_ok: false,
+        now_s: now, trigger, current, cands, k, active_clients: clients, degraded, csa: CsaScope::None,
     };
     // Q4: a 10 % better 20 MHz candidate does not clear min_improvement.
     {
@@ -799,7 +978,7 @@ pub fn selftest() -> u32 {
     // Q5: one winning evaluation is not persistence (opportunistic).
     {
         let mut a = Ari::new(p, CS_36_80, 0);
-        let r = a.evaluate(&Eval { csa_ok: true, ..ev(Trigger::Opportunistic, crushed, &BETTER, t0, 0, true) });
+        let r = a.evaluate(&Eval { csa: CsaScope::CrossBlock, ..ev(Trigger::Opportunistic, crushed, &BETTER, t0, 0, true) });
         row(5, r.decision == Decision::Keep(KeepWhy::NotPersistent) && r.best_cs == CS_6_20);
     }
     // Q6: persistent but within min_dwell, not degraded (scheduled) → keep.
@@ -814,19 +993,29 @@ pub fn selftest() -> u32 {
         a.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER, t0, 1, false))
     };
     row(7, q7.decision == Decision::Change { to: CS_6_20, method: Method::Restart, forced: false });
-    // Q7b: opportunistic, persistent over 30 min, degraded, CSA verified → CSA; without CSA → NeedsCsa.
+    // Q7b (metal check C): opportunistic, persistent over 30 min, degraded. A cross-block move is never a CSA even when
+    // CSA is verified (clients drop ~11 s) → NeedsCsa; a same-centre 40 MHz primary flip with CSA verified → CSA.
     {
         let mut a = Ari::new(p, CS_36_80, 0);
         let mut last = Decision::Keep(KeepWhy::NoCandidate);
-        let mut last_nocsa = last;
+        let mut cross = last;
         for i in 0..4u64 {
             let e = ev(Trigger::Opportunistic, crushed, &BETTER, t0 + i * 900, 0, true);
             let mut b = a;
-            last_nocsa = b.evaluate(&e).decision;
-            last = a.evaluate(&Eval { csa_ok: true, ..e }).decision;
+            cross = b.evaluate(&Eval { csa: CsaScope::CrossBlock, ..e }).decision;
+            last = a.evaluate(&Eval { csa: CsaScope::SameBlock, ..e }).decision;
         }
-        row(7, last == Decision::Change { to: CS_6_20, method: Method::Csa, forced: false }
-            && last_nocsa == Decision::Keep(KeepWhy::NeedsCsa));
+        static FLIP: [Cand; 1] = [Cand { cs: CS_40_40U, phy_mbps: 200, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        let cur40 = cand(CS_36_40L, 20, m, 10);
+        let k40 = Constraints { allowed: &[CS_36_40L, CS_40_40U], ..k };
+        let mut b = Ari::new(p, CS_36_40L, 0);
+        let mut flip = Decision::Keep(KeepWhy::NoCandidate);
+        for i in 0..4u64 {
+            flip = b.evaluate(&Eval { k: k40, csa: CsaScope::SameBlock, ..ev(Trigger::Opportunistic, cur40, &FLIP, t0 + i * 900, 0, true) }).decision;
+        }
+        row(7, last == Decision::Keep(KeepWhy::NeedsCsa)
+            && cross == Decision::Change { to: CS_6_20, method: Method::Csa, forced: false }
+            && flip == Decision::Change { to: CS_40_40U, method: Method::Csa, forced: false });
     }
     // Q8: modelled inputs widen the bounds: a 40 % raw advantage that clears with measured data does not with modelled.
     {
@@ -854,7 +1043,7 @@ pub fn selftest() -> u32 {
         let mut changed = false;
         for i in 0..12u64 {
             let cs: &'static [Cand] = if i % 2 == 0 { &A1 } else { &A2 };
-            let r = a.evaluate(&Eval { csa_ok: true, ..ev(Trigger::Opportunistic, cur, cs, t0 + i * 900, 0, true) });
+            let r = a.evaluate(&Eval { csa: CsaScope::CrossBlock, ..ev(Trigger::Opportunistic, cur, cs, t0 + i * 900, 0, true) });
             changed |= matches!(r.decision, Decision::Change { .. });
         }
         // Rate limit: after one committed change, a second within 24 h is refused.
@@ -896,29 +1085,29 @@ pub fn selftest() -> u32 {
     // Q13: readback mismatch after settle → rollback → LKG serving → RolledBack.
     {
         let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
-        let w = x.step(5, Some(CS_6_20), true, false, 0);
-        let rb = x.step(10, Some(CS_44_20), true, false, 0);
-        let back = x.step(15, Some(CS_40_80), true, false, 4); // the LKG block (primary 40) counts
+        let w = x.step(5, Some(CS_6_20), true, false, 0, false);
+        let rb = x.step(10, Some(CS_44_20), true, false, 0, false);
+        let back = x.step(15, Some(CS_40_80), true, false, 4, false); // the LKG block (primary 40) counts
         row(13, w == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback) && back == ExecAct::RolledBack(Fail::Readback));
     }
     // Q14: < 80 % of stations back inside the budget → rollback; ≥ 80 % → commit.
     {
         let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 5, 0, &p);
-        let _ = x.step(10, Some(CS_6_20), true, false, 0);
-        let late = x.step(10 + p.recover_budget_s, Some(CS_6_20), true, false, 3);
+        let _ = x.step(10, Some(CS_6_20), true, false, 0, false);
+        let late = x.step(10 + p.recover_budget_s, Some(CS_6_20), true, false, 3, false);
         let mut y = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 5, 0, &p);
-        let _ = y.step(10, Some(CS_6_20), true, false, 1);
-        let ok = y.step(40, Some(CS_6_20), true, false, 4);
+        let _ = y.step(10, Some(CS_6_20), true, false, 1, false);
+        let ok = y.step(40, Some(CS_6_20), true, false, 4, false);
         let mut z = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 0, 0, &p); // nobody was connected
         row(14, late == ExecAct::Rollback(Fail::ClientsNotRecovered) && ok == ExecAct::Commit
-            && z.step(10, Some(CS_6_20), true, false, 0) == ExecAct::Commit);
+            && z.step(10, Some(CS_6_20), true, false, 0, false) == ExecAct::Commit);
     }
     // Q15: the rollback itself fails → escalate to the self-heal ladder; a storm rolls back at once.
     {
         let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 2, 0, &p);
-        let s = x.step(2, None, false, true, 0);
-        let w = x.step(5, Some(CS_6_20), false, false, 0);
-        let e = x.step(2 + SETTLE_S, Some(CS_6_20), false, false, 0);
+        let s = x.step(2, None, false, true, 0, false);
+        let w = x.step(5, Some(CS_6_20), false, false, 0, false);
+        let e = x.step(2 + SETTLE_S, Some(CS_6_20), false, false, 0, false);
         row(15, s == ExecAct::Rollback(Fail::ChanspecStorm) && w == ExecAct::Wait && e == ExecAct::Escalate(Fail::ChanspecStorm));
     }
     // Q16: radar fallback, scheduled run 10 min later → the DFS channel stays barred; a DFS target is never CSA.
@@ -927,7 +1116,7 @@ pub fn selftest() -> u32 {
         let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
         let mut a = Ari::new(p, CS_52_80, 0);
         a.radar(CS_52_80, CS_36_80, t0);
-        let e = |now| Eval { now_s: now, trigger: Trigger::Operator, current: crushed, cands: &D, k: kd, active_clients: 0, degraded: false, csa_ok: true };
+        let e = |now| Eval { now_s: now, trigger: Trigger::Operator, current: crushed, cands: &D, k: kd, active_clients: 0, degraded: false, csa: CsaScope::CrossBlock };
         let barred = a.evaluate(&e(t0 + 600)).decision;
         let later = a.evaluate(&e(t0 + DFS_NOP_S + 1)).decision;
         row(16, barred == Decision::Keep(KeepWhy::NoCandidate)
@@ -945,6 +1134,58 @@ pub fn selftest() -> u32 {
         row(17, guard(CS_52_80, &k).is_err()
             && forced == Decision::Change { to: CS_44_20, method: Method::Restart, forced: true }
             && halt == Decision::Halt(Reject::NotInRegdomain));
+    }
+    // Q19 (check C): CSA only for a same-block primary move, never across width / centre, never into DFS.
+    row(19, csa_safe(CS_36_80, CS_40_80) && csa_safe(CS_36_40L, CS_40_40U)
+        && !csa_safe(CS_40_80, CS_44_20) && !csa_safe(CS_44_20, CS_36_80) && !csa_safe(CS_44_20, CS_48_20)
+        && !csa_safe(CS_36_80, CS_36_80) && !csa_safe(CS_36_80, CS_52_80)
+        && move_method(CsaScope::None, CS_36_80, CS_40_80) == Method::Restart
+        && move_method(CsaScope::SameBlock, CS_36_80, CS_40_80) == Method::Csa
+        && move_method(CsaScope::SameBlock, CS_36_80, CS_44_20) == Method::Restart
+        && move_method(CsaScope::CrossBlock, CS_36_80, CS_44_20) == Method::Csa
+        && move_method(CsaScope::CrossBlock, CS_36_80, CS_52_80) == Method::Restart);
+    // Q20 (checks D / E): candidates from the firmware list filtered by bw_cap, one per block; 2.4 GHz is 20 only.
+    {
+        let list = [CS_6_20, 6 | 0x1800, CS_36_80, CS_40_80, CS_36_40L, CS_40_40U, CS_44_20, CS_52_80];
+        let mut out = [0u16; 16];
+        let n = enumerate_candidates(&list, BW_CAP_20 | BW_CAP_40 | BW_CAP_80, BW_CAP_20, &mut out);
+        let mut o2 = [0u16; 16];
+        let n2 = enumerate_candidates(&list, BW_CAP_20, BW_CAP_20, &mut o2);
+        row(20, out[..n] == [CS_6_20, CS_36_80, CS_36_40L, CS_44_20, CS_52_80] && o2[..n2] == [CS_6_20, CS_44_20]);
+    }
+    // Q21 (check G): the scan plan only names 20 MHz chanspecs in the list, never the current block, within budget.
+    {
+        let list = [CS_36_80, CS_44_20, CS_48_20, 52 | 0x1000 | 0xc000, 56 | 0x1000 | 0xc000, CS_6_20];
+        let mut out = [0u16; 16];
+        let n = scan_plan(&list, CS_36_80, &[CS_52_80, CS_44_20, CS_6_20, 149 | 0x1000 | 0xc000], &mut out);
+        let mut small = [0u16; 2];
+        let n2 = scan_plan(&list, CS_44_20, &[CS_52_80, CS_48_20, CS_6_20], &mut small);
+        row(21, out[..n] == [52 | 0x1000 | 0xc000, 56 | 0x1000 | 0xc000, CS_6_20] && n2 == 2
+            && small == [52 | 0x1000 | 0xc000, 56 | 0x1000 | 0xc000]);
+    }
+    // Q22 (check B): modelled airtime agrees with boot ACS (433 / (1 + strong)), weak neighbours ignored.
+    {
+        let neigh = [(CS_36_80, -51i16), (CS_44_20, -60), (CS_52_80, -90), (CS_6_20, -40)];
+        let c80 = modelled_cand(CS_36_80, &neigh, 1);
+        let c52 = modelled_cand(CS_52_80, &neigh, 1);
+        let c3 = modelled_cand(3 | 0x1000, &neigh, 1); // ch6 neighbour within ±4
+        let c1 = modelled_cand(1 | 0x1000, &neigh, 1); // ch6 is 5 away: out of reach
+        let acs = super::acs_choose_allowed(&neigh, &[]);
+        row(22, c80.free_pct == 33 && c80.quality == Quality::Modelled && c52.free_pct == 100 && c3.free_pct == 50
+            && c1.free_pct == 100 && phy_mbps(CS_36_40L) == 200
+            && acs.chanspec == CS_36_80 && acs.est_mbps == 433 / (1 + strong_overlap(CS_36_80, &neigh)));
+    }
+    // Q23 (heqk session review): self-heal acting mid-move → Yield, no rollback on top of a heal, then inert.
+    {
+        let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 3, 0, &p);
+        let w = x.step(2, Some(CS_6_20), true, false, 0, false);
+        let y = x.step(3, None, false, false, 0, true);
+        let after = x.step(20, Some(CS_6_20), true, false, 3, false);
+        let mut r = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 3, 0, &p);
+        let _ = r.step(10, Some(CS_44_20), true, false, 0, false); // → Rollback(Readback)
+        let yr = r.step(12, None, false, false, 0, true); // heal during the rollback: yield too
+        row(23, w == ExecAct::Wait && y == ExecAct::Yield(Fail::SelfHeal) && after == ExecAct::Wait
+            && yr == ExecAct::Yield(Fail::SelfHeal));
     }
     fail
 }
