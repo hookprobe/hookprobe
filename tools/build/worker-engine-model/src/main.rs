@@ -13,7 +13,7 @@ use neuro_kernels::Simd;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
 /// Context of the gate's model: prompt (bytes are tokens) plus answer must fit.
-pub const CTX: usize = 2048;
+pub const CTX: usize = 4096;
 pub const MAX_ANSWER: usize = 1600;
 pub const SEED: u64 = 7;
 /// Test signing seed: QEMU gate only, never a release key.
@@ -121,8 +121,34 @@ fn main() {
         result: &mut result,
     });
     assert_eq!(st, status::OK, "the host could not answer: {st:#x}");
-    let golden = &result[HEADER..HEADER + value as usize];
+    let golden = result[HEADER..HEADER + value as usize].to_vec();
+    let golden = &golden[..];
     let tokens = u32::from_le_bytes(result[0..4].try_into().unwrap());
+
+    // The investigation turn (ENGINE_INVESTIGATE): Neuro's request over the same cards, answered by the same engine
+    // entry with the op naming the turn.
+    let mut ibuf = vec![0u8; 16384];
+    let mut out_w = neuro_contract::Out::new(&mut ibuf);
+    neuro_contract::inv::write_prompt(neuro_contract::Lang::En, b"F1 H1->R1:443 n=3 bytes=1200\nF2 H2->R1:22 n=1 bytes=90", b"What should be checked next?", &mut out_w).unwrap();
+    let n = out_w.n;
+    ibuf.truncate(n);
+    let inv_prompt = ibuf;
+    let (iprogress, icancel) = (AtomicU32::new(0), AtomicBool::new(false));
+    let mut iresult = vec![0u8; HEADER + MAX_ANSWER * 4];
+    let (st, ivalue) = run(Job {
+        model: &region,
+        arena: &mut arena,
+        limits,
+        simd: Simd::SCALAR,
+        op: op::ENGINE_INVESTIGATE,
+        a: 0,
+        b: inv_prompt.len() as u64,
+        link: Link { window: &inv_prompt, progress: &iprogress, cancel: &icancel },
+        result: &mut iresult,
+    });
+    assert_eq!(st, status::OK, "the host could not answer the investigation: {st:#x}");
+    std::fs::write(out.join("inv_prompt.bin"), &inv_prompt).unwrap();
+    std::fs::write(out.join("inv_golden.bin"), &iresult[HEADER..HEADER + ivalue as usize]).unwrap();
 
     std::fs::write(out.join("model.prefix"), &prefix).unwrap();
     std::fs::write(out.join("model.bundle"), &bundle).unwrap();
