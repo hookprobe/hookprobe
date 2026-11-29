@@ -17910,6 +17910,15 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         }
         ms[k] = dt * 1000 / freq;
     }
+    // 3b) The cache a job leaves serves the next (the Conductor's engine_infer_kept, #1673): a repeat of the same
+    //     prompt on core b feeds fewer prompt tokens (header counter 4 = tokens not fed again) and gives the same bytes.
+    let (d, _, _) = call(b, 15, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq);
+    let rb = b.result().unwrap_or_else(|| fail("no result region"));
+    let reused = u32::from_le_bytes([rb[12], rb[13], rb[14], rb[15]]);
+    if d.status != job::status::OK || &rb[HEADER..HEADER + d.value as usize] != golden || reused == 0 {
+        kprint!(" smp-engine: repeat on core {} -> status {:#x} reused {}\n", b.idx, d.status, reused);
+        fail("a repeated prompt did not reuse the kept cache with the same answer");
+    }
     // 4) Cancel: core 0 stops a job in flight; nothing of an answer comes back; the next job is whole again.
     //    A fast core can finish the job before core 0's cancel lands (the answer is then simply OK): retry with an
     //    earlier cancel point, and finally with cancel set before the job starts (deterministic).
@@ -17975,8 +17984,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         fail("the job after a cancel was not the same answer");
     }
     kprint!(
-        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; cancel ({} at token {}) returned no answer and the next job was identical again; {} ms and {} ms per answer (TCG, not a metal figure)\n",
-        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, mode, at_cancel, ms[0], ms[1]
+        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; {} ms and {} ms per answer (TCG, not a metal figure)\n",
+        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, ms[0], ms[1]
     );
 }
 
