@@ -4808,10 +4808,7 @@ fn cm5_p10_probe() {
                                         // the capability set follows the firmware this boot loaded (its `ver` banner)
                                         let (vok, vbuf, vlen) = cyw43::ver_result();
                                         let caps = if vok { aridrv::caps_for(&vbuf[..vlen.min(vbuf.len())]) } else { aridrv::CAPS_UNKNOWN };
-                                        unsafe {
-                                            *core::ptr::addr_of_mut!(aridrv::DRV) = Some(aridrv::Driver::new(chosen_cs, ari_last_s,
-                                                caps, hal::ari::Profile::RESIDENTIAL, jit));
-                                        }
+                                        aridrv::install(aridrv::Driver::new(chosen_cs, ari_last_s, caps, hal::ari::Profile::RESIDENTIAL, jit));
                                         kprint!("   [ARI] firmware capabilities: {}\n", if caps == aridrv::CAPS_7_45_265 { "7.45.265 (metal-audited)" } else { "unknown -> conservative (restart only)" });
                                         let mut seed = [(0u16, 0i16); 32];
                                         let n = naps.min(seed.len());
@@ -4876,6 +4873,9 @@ fn cm5_p10_probe() {
                                                     r.verdict.cur_lo, r.verdict.cur_hi, r.verdict.best_cs, r.verdict.best_lo, r.verdict.best_hi);
                                                 for (cs, lo, hi) in d.last_top.iter().filter(|t| t.0 != 0) {
                                                     kprint!(" {:#06x} {}/{}", cs, lo, hi);
+                                                }
+                                                if let Some((rank, cs, lo, hi)) = d.last_home {
+                                                    kprint!(" | current 80 MHz block {:#06x} ranked #{} {}/{}", cs, rank, lo, hi);
                                                 }
                                                 kprint!("\n");
                                             }
