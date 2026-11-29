@@ -49,5 +49,7 @@ the stub image, an HBoot payload built with `cargo build --release --features fl
 1. The stub on metal: the metal test plan M1–M6 in ADR 0070. Packing is done:
    `HEQK_KEYDIR=<keydir> os/kernel/flashstub/mkbootdir.sh OUT` builds HBoot + the hybrid-signed stub into a FAT
    ramdisk `boot.img` next to `bootfiles.bin` and a `boot_ramdisk=1` `config.txt` (the three files the page
-   serves; `rpiboot -d OUT` serves them from a host too). Nothing on metal yet.
+   serves; `rpiboot -d OUT` serves them from a host too). **First metal boot 2026-11-29:** the stub boots, the
+   DWC2 core is confirmed (GSNPSID 0x4F54280A), and HQFL enumerates at high speed
+   (`docs/design/metal-evidence/20261129-flashstub-first-boot.md`). The host half (HELLO/VERIFY from the page) is next.
 2. A USB ID for the stub (Q2; both sides use a pid.codes test ID as a placeholder).
