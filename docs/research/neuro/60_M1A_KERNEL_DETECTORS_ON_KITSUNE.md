@@ -74,15 +74,33 @@ Each prediction is scored right or wrong in §7. A wrong prediction is a finding
 
 | Script | SHA-256 |
 |---|---|
-| `tools/neuro-research/bench/kitsune_hqdb.py` | `f08b273be665ac8e9a955ab8f894f4f9005dd5e4bed0d74ba312366ef1c4134c` |
-| `tools/neuro-research/bench/m1a_run.sh` | `b48c96a599c7372af315a98f149c03b1f87a1d30516ce0f3f21a860be9a4fd32` |
-| `tools/neuro-research/bench/m1a_report.py` | `2c64547dc6f416fa1768fe7caf40b42f1cabc8d161fe8503a6b24ac553aab700` |
+| `tools/neuro-research/bench/kitsune_hqdb.py` | `9b29e65df63ec89962560c43622352efc2991d7fa9dc93b47f49202bcc36842e` |
+| `tools/neuro-research/bench/m1a_run.sh` | `9acc80bb2c820a94c367d30c9f969a18dff7c142141994eda04064bdfc4349ed` |
+| `tools/neuro-research/bench/m1a_report.py` | `cb895b5e28e1de81f0aa5012625f23891b53ac462615b4acd6ce5648c9375dff` |
 
 **Checks before this doc (mechanics only, synthetic data):**
 - **Speed:** the converter and runner replay `gen-attacks.py`'s corpus at about 4,500 frames/s in QEMU.
 - **Alignment:** a label file one row short is refused.
 - **Padding:** a 60-byte-captured 300-byte frame is padded with zeros; a 2,000-byte frame is skipped.
 - **Report:** one synthetic capture goes through the whole runner and report.
+
+### 4a. Fix before any frame reached the kernel (2026-11-29 16:30–16:45)
+
+The first start (`825e4119`) stopped in conversion on all 9 captures, before QEMU was started for any of them. No
+frame was replayed and no result was produced or seen. Two causes, both in Neuro's converter:
+
+1. **pcapng inside `.pcap.gz` files.** Some Kitsune files named `*.pcap.gz` are pcapng inside, and macOS
+   `tcpdump -w` writes pcapng back out. The converter now reads pcapng itself (section, interface and
+   enhanced/simple packet blocks; Ethernet only), and the runner no longer calls `tcpdump`.
+2. **Timestamps out of order.** Mirai has 173 frames stamped earlier than the frame before them. Frames must stay in
+   capture order, because the labels are by frame index. So such a frame now takes the previous frame's time, and
+   the detectors' clock never runs backwards. The count is reported per capture (`ts clamped`).
+
+**Checks:**
+- Real Mirai pcapng: 764,137 frames for 764,137 label rows; 7,137 s long; 1,550 frames truncated.
+- The classic-pcap path is byte-identical to before on the synthetic corpus.
+
+The hashes in §4 are the fixed scripts. Nothing in §2, §3 or §5 changed.
 
 ## 5. Limits, stated now
 

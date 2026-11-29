@@ -23,9 +23,9 @@ one() {   # one <capture dir name>
   d=$1; cap=$(ls "$KIT/$d"/*_pcap.pcap* | head -1); lab=$(ls "$KIT/$d"/*_labels.csv* | head -1)
   w="$OUT/work/$d"; mkdir -p "$w"
   case "$cap" in *.gz) gunzip -c "$cap" > "$w/in" ;; *) cp "$cap" "$w/in" ;; esac
-  case "$cap" in *pcapng*) tcpdump -r "$w/in" -w "$w/cap.pcap" 2>/dev/null; rm -f "$w/in" ;; *) mv "$w/in" "$w/cap.pcap" ;; esac
+  mv "$w/in" "$w/cap.pcap"   # kitsune_hqdb.py reads classic pcap and pcapng (some "*.pcap.gz" are pcapng inside)
   case "$lab" in *.gz) gunzip -c "$lab" > "$w/labels.csv" ;; *) cp "$lab" "$w/labels.csv" ;; esac
-  python3 -I "$HERE/kitsune_hqdb.py" "$w/corpus.img" "$d" "$w/cap.pcap" "$w/labels.csv" > "$w/convert.json" || { echo "convert failed: $d"; return 1; }
+  python3 -I "$HERE/kitsune_hqdb.py" "$w/corpus.img" "$d" "$w/cap.pcap" "$w/labels.csv" > "$w/convert.json" 2> "$w/convert.err" || { echo "convert failed: $d: $(tail -1 "$w/convert.err")"; return 1; }
   rm -f "$w/cap.pcap" "$w/labels.csv"
   start=$(date +%s)
   timeout 7200 qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \

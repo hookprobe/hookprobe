@@ -24,12 +24,12 @@ for c in caps:
     summary.append((c, done, conv, secs, b, a, sum(r[2] for r in rules), sum(r[3] for r in rules), rules))
 
 print("# M1a: Kitsune through the real heqk detection pipeline (detbench, QEMU)\n")
-print("| capture | replayed | benign frames | attack frames | alerts on attack frames | alerts on benign frames | attack frames dropped | benign frames dropped | skipped (>1518 B) | s |")
-print("|---|---|---|---|---|---|---|---|---|---|")
+print("| capture | replayed | benign frames | attack frames | alerts on attack frames | alerts on benign frames | attack frames dropped | benign frames dropped | skipped (>1518 B) | ts clamped | s |")
+print("|---|---|---|---|---|---|---|---|---|---|---|")
 for c, done, conv, secs, b, a, fb, fa, _ in summary:
-    print("| %s | %s | %d | %d | %d | %d | %d (%.2f%%) | %d (%.3f%%) | %d | %s |" % (
+    print("| %s | %s | %d | %d | %d | %d | %d (%.2f%%) | %d (%.3f%%) | %d | %d | %s |" % (
         c, "yes" if done else "**NO**", b[0], a[0], fa, fb, a[1], 100 * a[1] / max(1, a[0]), b[1], 100 * b[1] / max(1, b[0]),
-        conv["skipped_len"], secs))
+        conv["skipped_len"], conv.get("ts_clamped", 0), secs))
 print("\n## Alerts per rule (benign / attack-labelled frames that fired them)\n")
 print("| rule | " + " | ".join(c for c, *_ in summary) + " |")
 print("|---" * (len(summary) + 1) + "|")
