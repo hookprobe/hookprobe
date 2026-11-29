@@ -286,6 +286,7 @@ fi
 # IOC.TXT (threat intel, detect-only) and DEVICES.TXT (per-device policy) — operator-signed the same way.
 stage_signed() { # src dst-name sign-subcommand max-bytes
   [ -n "$1" ] || return 0
+  [ -f "$1" ] || { echo "FATAL: $1 not found (for $2.TXT; generate it first, e.g. os/build/fpgen/gen_oui.py for OUI)"; exit 1; }
   [ "$(stat -c %s "$1")" -le "$4" ] || { echo "FATAL: $1 larger than $4 bytes"; exit 1; }
   cp "$1" "$STAGE/$2.TXT"
   if [ -n "$POLICY_KEY" ]; then
