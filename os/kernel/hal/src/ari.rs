@@ -42,6 +42,38 @@ pub fn chanspec_is_weather(cs: u16) -> bool {
     o[..n].iter().any(|&c| (120..=128).contains(&c))
 }
 
+/// The firmware version from its `ver` banner (`cyw43::ver_result()`, e.g. `wl0: Aug 29 2023 01:47:08 version 7.45.265
+/// (28bca26 CY) FWID 01-b677b91b`): the `a.b.c` after `version `. `None` when it does not parse — the caller then uses
+/// the conservative capability set, never an assumed version.
+pub fn fw_version(ver: &[u8]) -> Option<(u16, u16, u16)> {
+    let key = b"version ";
+    let at = ver.windows(key.len()).position(|w| w == key)? + key.len();
+    let mut out = [0u16; 3];
+    let mut i = at;
+    for (k, o) in out.iter_mut().enumerate() {
+        let start = i;
+        let mut v: u32 = 0;
+        while i < ver.len() && ver[i].is_ascii_digit() {
+            v = v * 10 + (ver[i] - b'0') as u32;
+            if v > u16::MAX as u32 {
+                return None;
+            }
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        *o = v as u16;
+        if k < 2 {
+            if i >= ver.len() || ver[i] != b'.' {
+                return None;
+            }
+            i += 1;
+        }
+    }
+    Some((out[0], out[1], out[2]))
+}
+
 /// The firmware's operating readback equals the request: at 80 MHz by BLOCK (same centre, any primary — the firmware
 /// may report another primary of the same block, ADR 0034 D47); at 20 / 40 MHz exactly.
 pub fn readback_matches(req: u16, rb: u16) -> bool {
@@ -378,6 +410,8 @@ pub struct Ari {
     hist_decayed_s: u64,
     cool: [(u16, u64); COOL_N],
     changes: [u64; CHG_N],
+    /// The current configuration is the boot ACS choice, not an ARI change: no dwell period applies to it.
+    boot_choice: bool,
 }
 
 impl Ari {
@@ -393,7 +427,16 @@ impl Ari {
             hist_decayed_s: now_s,
             cool: [(0, 0); COOL_N],
             changes: [0; CHG_N],
+            boot_choice: false,
         }
+    }
+
+    /// ARI taking over the AP's boot ACS choice: the dwell protects against ARI's own churn, so it starts only with
+    /// ARI's first change (a monotonic boot clock would otherwise hold the first window for `min_dwell_s` of uptime).
+    pub fn from_boot(profile: Profile, current: u16, now_s: u64) -> Ari {
+        let mut a = Ari::new(profile, current, now_s);
+        a.boot_choice = true;
+        a
     }
 
     /// Stability prior, percent: (held + 1) / (held + failed + 1). Unknown = 100.
@@ -533,7 +576,7 @@ impl Ari {
             return keep(KeepWhy::ClientsActive);
         }
         let dwell_waived = e.trigger == Trigger::Operator || (e.trigger == Trigger::Opportunistic && e.degraded);
-        if !dwell_waived && e.now_s.saturating_sub(self.held_since_s) < p.min_dwell_s {
+        if !dwell_waived && !self.boot_choice && e.now_s.saturating_sub(self.held_since_s) < p.min_dwell_s {
             return keep(KeepWhy::MinDwell);
         }
         if self.changes_last_day(e.now_s) >= p.max_changes_per_day {
@@ -552,6 +595,7 @@ impl Ari {
         self.note_change(now_s);
         self.current = cs;
         self.held_since_s = now_s;
+        self.boot_choice = false;
         self.streak_n = 0;
         let h = self.hist_mut(cs);
         h.held = h.held.saturating_add(1);
@@ -573,6 +617,7 @@ impl Ari {
         self.cool_for(dfs_cs, now_s + DFS_NOP_S);
         self.current = to;
         self.held_since_s = now_s;
+        self.boot_choice = false;
         self.streak_n = 0;
     }
 }
@@ -590,6 +635,10 @@ pub enum Fail {
     ClientsNotRecovered,
     /// The Wi-Fi self-heal ladder acted during the move (classifier not Healthy, or the firmware halt counter moved).
     SelfHeal,
+    /// Radar (or a failed CAC) on the DFS target: the DFS watch already moved the AP to its non-DFS fallback.
+    Radar,
+    /// Something else moved the AP mid-move (a bench wifi-diag move, a heal restart): no rollback on top of it.
+    External,
 }
 
 /// What the radio port does next.
@@ -1067,6 +1116,8 @@ pub fn fail_name(f: Fail) -> &'static str {
         Fail::NotServing => "not_serving",
         Fail::ClientsNotRecovered => "clients_not_recovered",
         Fail::SelfHeal => "self_heal",
+        Fail::Radar => "radar",
+        Fail::External => "external",
     }
 }
 
@@ -1239,7 +1290,12 @@ pub fn selftest() -> u32 {
     {
         let mut a = Ari::new(p, CS_36_80, t0 - 3600);
         let r = a.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER, t0, 0, false));
-        row(6, r.decision == Decision::Keep(KeepWhy::MinDwell));
+        let mut b = Ari::from_boot(p, CS_36_80, t0 - 3600); // the boot ACS choice: no dwell for ARI's first move
+        let boot = b.evaluate(&ev(Trigger::Scheduled, crushed, &BETTER, t0, 0, false)).decision;
+        b.committed(CS_6_20, t0);
+        let after = b.evaluate(&ev(Trigger::Scheduled, cand(CS_6_20, 5, m, 10), &BETTER[1..], t0 + 3600, 0, false)).decision;
+        row(6, r.decision == Decision::Keep(KeepWhy::MinDwell) && matches!(boot, Decision::Change { .. })
+            && after == Decision::Keep(KeepWhy::MinDwell));
     }
     // Q7: dwell satisfied, idle, scheduled → change by restart (no CSA verified); same-block 40/80 is not a "move".
     let q7 = {
@@ -1445,6 +1501,11 @@ pub fn selftest() -> u32 {
             && year_month(19_783) == (2024, 3);
         row(18, bounded && attached && json && months && cal);
     }
+    // Q24 (heqk review): the firmware version parses from the real CM5 banner; anything else is None, never assumed.
+    row(24, fw_version(b"wl0: Aug 29 2023 01:47:08 version 7.45.265 (28bca26 CY) FWID 01-b677b91b") == Some((7, 45, 265))
+        && fw_version(b"version 7.45.314") == Some((7, 45, 314))
+        && fw_version(b"wl0: version 7.45") .is_none() && fw_version(b"") .is_none()
+        && fw_version(b"version 7.45.99999999").is_none() && fw_version(b"wl0: v 7.45.265").is_none());
     // Q19 (check C): CSA only for a same-block primary move, never across width / centre, never into DFS.
     row(19, csa_safe(CS_36_80, CS_40_80) && csa_safe(CS_36_40L, CS_40_40U)
         && !csa_safe(CS_40_80, CS_44_20) && !csa_safe(CS_44_20, CS_36_80) && !csa_safe(CS_44_20, CS_48_20)

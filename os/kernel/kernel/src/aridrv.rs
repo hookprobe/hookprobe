@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! ADR 0073 — the ARI driver: the orchestration between the pure decision core (`hal::ari`) and the CYW43455 radio
+//! port, as a pure state machine. The AP loop feeds it one [`Obs`] per second and executes the one [`Act`] it returns
+//! (`escan_start`, `ap_move!`, `cyw43::ap_csa`); it never touches the radio itself, so `[P-aridrv]` drives it end to end
+//! under QEMU with a mock radio.
+//!
+//! Flow: the scheduled window (or an operator request) → idle gate (active clients: skip this window, never run
+//! late) → a passive scan of LISTED 20 MHz chanspecs (`hal::ari::scan_plan`) → `Ari::evaluate` on modelled airtime
+//! (A2: no `chanim_stats` on 7.45.265) → CSA (only a verified-scope move) or a controlled restart → `Exec` once a
+//! second: commit, or roll back (`ap_move!(lkg)`), or yield to the Wi-Fi self-heal. Every evaluation and outcome goes
+//! to the bounded [`CalLog`] (`/api/wifi/calibration`).
+//!
+//! Interim placement (ADR 0073 D2, agreed with the heqk session 2026-11-29): the AP loop at 1 Hz behind the `ari`
+//! feature, until ADR 0065's control split moves it to `el0-wifi`.
+
+use hal::ari::*;
+
+/// What metal proved about the radio (ADR 0073 D3). Never read from the `cap` string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RadioCaps {
+    pub bw_cap_5g: u8,
+    pub bw_cap_2g: u8,
+    pub max_mhz: u16,
+    pub csa: CsaScope,
+    pub ap_monitor_concurrent: bool,
+}
+
+/// CYW43455 stock 7.45.265 on the CM5 — the Phase 1 audit (docs/design/metal-evidence/20261129-ari-capability-audit.md,
+/// repository root): `bw_cap` 5 GHz 0x7 / 2.4 GHz 0x1; 40 and 80 MHz read back exact; CSA keeps clients only within a
+/// block; monitor on a serving AP traps the firmware. The image stages this firmware (stage-wifi-firmware.sh); a
+/// per-boot `ver` read selecting the set is open (plan §6).
+pub const CAPS_7_45_265: RadioCaps = RadioCaps {
+    bw_cap_5g: BW_CAP_20 | BW_CAP_40 | BW_CAP_80,
+    bw_cap_2g: BW_CAP_20,
+    max_mhz: 80,
+    csa: CsaScope::SameBlock,
+    ap_monitor_concurrent: false,
+};
+
+/// Firmware without a metal audit (or a `ver` banner that does not parse): controlled restarts only (no CSA), scans
+/// allowed, the weekly window; DFS still follows the radar rule; widths are bounded by the live `chanspecs` list and every
+/// move's readback.
+pub const CAPS_UNKNOWN: RadioCaps = RadioCaps {
+    bw_cap_5g: BW_CAP_20 | BW_CAP_40 | BW_CAP_80,
+    bw_cap_2g: BW_CAP_20,
+    max_mhz: 80,
+    csa: CsaScope::None,
+    ap_monitor_concurrent: false,
+};
+
+/// The capability set for the firmware this boot loaded (`cyw43::ver_result()` banner), keyed on its parsed version.
+pub fn caps_for(ver: &[u8]) -> RadioCaps {
+    match fw_version(ver) {
+        Some((7, 45, 265)) => CAPS_7_45_265,
+        _ => CAPS_UNKNOWN,
+    }
+}
+
+/// Passive dwell per scanned chanspec, ms (Phase 1 check G: 114 ms off-channel, client gap ≤ 0.6 s).
+pub const DWELL_MS: u32 = 110;
+/// Wi-Fi RX frames per second, averaged over [`ACT_WINDOW_S`], above which the associated stations count as active.
+pub const ACTIVE_FPS: u32 = 10;
+pub const ACT_WINDOW_S: usize = 60;
+const NEIGH_N: usize = 64;
+const CAND_N: usize = 32;
+
+/// The scan as the radio port reports it.
+#[derive(Clone, Copy, Debug)]
+pub enum ScanObs<'a> {
+    Idle,
+    Running,
+    /// Finished or timed out (abort sent): what was heard, (chanspec, RSSI dBm).
+    Done(&'a [(u16, i16)]),
+}
+
+/// One second of observation.
+#[derive(Clone, Copy, Debug)]
+pub struct Obs<'a> {
+    /// Monotonic seconds since boot.
+    pub now_s: u64,
+    /// Wall clock (UTC seconds) — `None` until SNTP synced: no scheduled window without a real clock.
+    pub utc_s: Option<u64>,
+    /// The firmware's `chanspecs` list for the country in force.
+    pub allowed: &'a [u16],
+    /// radar=1 read back at the last AP start.
+    pub radar_on: bool,
+    /// Operating chanspec readback.
+    pub current: Option<u16>,
+    /// The chanspec the AP loop believes it is on (`chosen_cs`).
+    pub chosen: u16,
+    pub serving: bool,
+    pub stations: u16,
+    /// Cumulative Wi-Fi RX frames (the activity proxy until per-station `sta_link` counters feed it).
+    pub rx_frames: u64,
+    /// The Wi-Fi self-heal acted this second (classifier not Healthy, or the firmware halt counter moved).
+    pub heal: bool,
+    pub scan: ScanObs<'a>,
+}
+
+/// What the AP loop does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    None,
+    /// `cyw43::escan_start(&drv.scan_chans[..n], DWELL_MS, allowed, now_ms)`.
+    Scan(usize),
+    /// `ap_move!(cs, now, freq)` (a controlled restart; also the rollback). `dfs` = arm `hal::DfsWatch` after it.
+    Move { cs: u16, dfs: bool },
+    /// `cyw43::ap_csa(cs, 5)`.
+    Csa(u16),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Idle,
+    Scanning { trigger: Trigger, started_s: u64 },
+    Executing { exec: Exec, target: u16, started_s: u64 },
+}
+
+/// The driver. One per AP; lives in [`DRV`] so the device server can read the log.
+#[derive(Clone, Copy, Debug)]
+pub struct Driver {
+    pub ari: Ari,
+    pub caps: RadioCaps,
+    pub sched: Schedule,
+    /// Local-time offset for the window, seconds (0 = UTC until the G54 config key exists).
+    pub tz_offset_s: i32,
+    pub jitter_s: u32,
+    /// Explicit operator DFS setting (None = follow the firmware, operator 2026-11-29).
+    pub operator_dfs: Option<bool>,
+    pub log: CalLog,
+    pub scan_chans: [u16; SCAN_BUDGET],
+    phase: Phase,
+    last_window_utc: u64,
+    operator_req: bool,
+    neigh: [(u16, i16); NEIGH_N],
+    nn: usize,
+    scans: u16,
+    fps: [u32; ACT_WINDOW_S],
+    fps_i: usize,
+    last_rx: Option<u64>,
+}
+
+/// Scan budget for the deep assessment = the `hal::ari` budget.
+pub use hal::ari::SCAN_BUDGET;
+
+impl Driver {
+    /// `boot_cs` = the boot ACS choice; it is not an ARI change, so it does not start a dwell period.
+    pub fn new(boot_cs: u16, now_s: u64, caps: RadioCaps, profile: Profile, jitter_s: u32) -> Driver {
+        Driver {
+            ari: Ari::from_boot(profile, boot_cs, now_s),
+            caps,
+            sched: Schedule::for_radio(caps.ap_monitor_concurrent),
+            tz_offset_s: 0,
+            jitter_s,
+            operator_dfs: None,
+            log: CalLog::new(),
+            scan_chans: [0; SCAN_BUDGET],
+            phase: Phase::Idle,
+            last_window_utc: 0,
+            operator_req: false,
+            neigh: [(0, 0); NEIGH_N],
+            nn: 0,
+            scans: 0,
+            fps: [0; ACT_WINDOW_S],
+            fps_i: 0,
+            last_rx: None,
+        }
+    }
+
+    /// Seed the neighbour table from the boot ACS scan.
+    pub fn seed(&mut self, heard: &[(u16, i16)]) {
+        for &h in heard.iter().take(NEIGH_N) {
+            self.neigh[self.nn] = h;
+            self.nn += 1;
+        }
+        if !heard.is_empty() {
+            self.scans = 1;
+        }
+    }
+
+    /// "Calibrate now" (owner-authenticated, journaled by the caller).
+    pub fn request(&mut self) {
+        self.operator_req = true;
+    }
+
+    /// Radar on `dfs_cs`; the DFS watch moved the AP to `to`. A move ARI had in flight to that channel ends here (the
+    /// watch already moved the AP: no rollback on top of it).
+    pub fn radar(&mut self, dfs_cs: u16, to: u16, now_s: u64) {
+        if let Phase::Executing { target, .. } = self.phase {
+            if target == dfs_cs {
+                self.log.outcome(now_s, Outcome::RolledBack(Fail::Radar));
+                self.phase = Phase::Idle;
+            }
+        }
+        self.ari.radar(dfs_cs, to, now_s);
+    }
+
+    pub fn busy(&self) -> bool {
+        !matches!(self.phase, Phase::Idle)
+    }
+
+    fn active_clients(&self, stations: u16) -> u16 {
+        let sum: u64 = self.fps.iter().map(|&v| v as u64).sum();
+        if sum / ACT_WINDOW_S as u64 > ACTIVE_FPS as u64 { stations } else { 0 }
+    }
+
+    fn note_rx(&mut self, rx: u64) {
+        if let Some(prev) = self.last_rx {
+            self.fps[self.fps_i] = rx.saturating_sub(prev).min(u32::MAX as u64) as u32;
+            self.fps_i = (self.fps_i + 1) % ACT_WINDOW_S;
+        }
+        self.last_rx = Some(rx);
+    }
+
+    fn constraints<'a>(&self, o: &Obs<'a>) -> Constraints<'a> {
+        Constraints {
+            allowed: o.allowed,
+            max_mhz: self.caps.max_mhz,
+            allow_dfs: dfs_default(o.radar_on, self.operator_dfs),
+            radar_on: o.radar_on,
+            allow_weather: false,
+        }
+    }
+
+    fn candidates(&self, o: &Obs, out: &mut [Cand; CAND_N]) -> usize {
+        let mut cs = [0u16; CAND_N];
+        let n = enumerate_candidates(o.allowed, self.caps.bw_cap_5g, self.caps.bw_cap_2g, &mut cs);
+        for i in 0..n {
+            out[i] = modelled_cand(cs[i], &self.neigh[..self.nn], self.scans);
+        }
+        n
+    }
+
+    /// Replace what is known about the scanned 20 MHz channels with what the scan heard.
+    fn merge(&mut self, scanned: &[u16], heard: &[(u16, i16)]) {
+        let covers = |ncs: u16| {
+            let prim = (ncs & 0xff) as i16;
+            let w = match ncs & 0x3800 { 0x1800 => 2, 0x2000 => 6, _ => 0 };
+            scanned.iter().any(|&s| ((s & 0xff) as i16 - prim).abs() <= w && (s & 0xc000) == (ncs & 0xc000))
+        };
+        let mut k = 0;
+        for i in 0..self.nn {
+            if !covers(self.neigh[i].0) {
+                self.neigh[k] = self.neigh[i];
+                k += 1;
+            }
+        }
+        self.nn = k;
+        for &h in heard {
+            if self.nn == NEIGH_N {
+                break;
+            }
+            self.neigh[self.nn] = h;
+            self.nn += 1;
+        }
+        self.scans = self.scans.saturating_add(1);
+    }
+
+    fn evaluate(&mut self, o: &Obs, trigger: Trigger) -> Act {
+        let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
+        let n = self.candidates(o, &mut cands);
+        let current = modelled_cand(o.chosen, &self.neigh[..self.nn], self.scans);
+        let active = self.active_clients(o.stations);
+        let e = Eval {
+            now_s: o.now_s,
+            trigger,
+            current,
+            cands: &cands[..n],
+            k: self.constraints(o),
+            active_clients: active,
+            degraded: false, // no measured busy time / retry signal wired yet (A2 false; sta_link next)
+            csa: self.caps.csa,
+        };
+        let v = self.ari.evaluate(&e);
+        self.log.record(CalRecord {
+            at_s: o.utc_s.unwrap_or(o.now_s),
+            trigger,
+            from: o.chosen,
+            verdict: v,
+            quality: Quality::Modelled,
+            candidates: n as u8,
+            active_clients: active,
+            outcome: Outcome::None,
+        });
+        match v.decision {
+            Decision::Change { to, method, .. } => {
+                let cac = if hal::chanspec_is_dfs(to) { hal::DfsWatch::CAC_MAX_S } else { 0 };
+                let exec = Exec::new(o.chosen, to, method, o.now_s, o.stations, cac, &self.ari.profile);
+                self.phase = Phase::Executing { exec, target: to, started_s: o.now_s };
+                match method {
+                    Method::Csa => Act::Csa(to),
+                    Method::Restart => Act::Move { cs: to, dfs: hal::chanspec_is_dfs(to) },
+                }
+            }
+            // Halt (the country forbids the current channel and anything else) is recorded; stopping the AP is the
+            // regulatory apply path's job (G50), which restarts the AP on a confirmed country.
+            Decision::Keep(_) | Decision::Halt(_) => {
+                self.phase = Phase::Idle;
+                Act::None
+            }
+        }
+    }
+
+    /// One second.
+    pub fn tick(&mut self, o: &Obs) -> Act {
+        self.note_rx(o.rx_frames);
+        // Never start or advance anything while a scan is on the air (heqk review): a restart would stop the BSS
+        // mid-scan. The Scanning phase simply waits for the scan's end (done, or the port's deadline abort).
+        if matches!(o.scan, ScanObs::Running) {
+            return Act::None;
+        }
+        // Someone else moved the AP (a bench wifi-diag move, a heal restart): end any move in flight without a
+        // rollback on top, and follow the AP's actual channel.
+        if let Phase::Executing { exec, target, .. } = self.phase {
+            if o.chosen != target && o.chosen != exec.lkg {
+                self.log.outcome(o.utc_s.unwrap_or(o.now_s), Outcome::Yielded(Fail::External));
+                self.phase = Phase::Idle;
+            }
+        }
+        if matches!(self.phase, Phase::Idle) && self.ari.current != o.chosen {
+            self.ari.current = o.chosen;
+        }
+        match self.phase {
+            Phase::Executing { mut exec, target, started_s } => {
+                let a = exec.step(o.now_s, o.current, o.serving, false, o.stations, o.heal);
+                self.phase = Phase::Executing { exec, target, started_s };
+                let at = o.utc_s.unwrap_or(o.now_s);
+                match a {
+                    ExecAct::Wait => Act::None,
+                    ExecAct::Commit => {
+                        self.ari.committed(target, o.now_s);
+                        self.log.outcome(at, Outcome::Committed { recover_s: o.now_s.saturating_sub(started_s) as u32 });
+                        self.phase = Phase::Idle;
+                        Act::None
+                    }
+                    ExecAct::Rollback(_) => Act::Move { cs: exec.lkg, dfs: hal::chanspec_is_dfs(exec.lkg) },
+                    ExecAct::RolledBack(f) => {
+                        self.ari.rolled_back(target, o.now_s);
+                        self.log.outcome(at, Outcome::RolledBack(f));
+                        self.phase = Phase::Idle;
+                        Act::None
+                    }
+                    ExecAct::Escalate(f) => {
+                        self.ari.rolled_back(target, o.now_s);
+                        self.log.outcome(at, Outcome::Escalated(f));
+                        self.phase = Phase::Idle;
+                        Act::None
+                    }
+                    ExecAct::Yield(f) => {
+                        // the heal owns the radio; not the candidate's fault, so no history penalty
+                        self.log.outcome(at, Outcome::Yielded(f));
+                        self.phase = Phase::Idle;
+                        Act::None
+                    }
+                }
+            }
+            Phase::Scanning { trigger, .. } => match o.scan {
+                ScanObs::Done(heard) => {
+                    let n = self.scan_chans.iter().take_while(|&&c| c != 0).count();
+                    let scanned = self.scan_chans;
+                    self.merge(&scanned[..n], heard);
+                    self.evaluate(o, trigger)
+                }
+                // refused, or idle without a result: decide on what is known (Running returned above)
+                _ => self.evaluate(o, trigger),
+            },
+            Phase::Idle => {
+                if o.heal {
+                    return Act::None;
+                }
+                let trigger = if self.operator_req {
+                    self.operator_req = false;
+                    Trigger::Operator
+                } else if let Some(utc) = o.utc_s.filter(|&u| window_due(&self.sched, u, self.tz_offset_s, self.jitter_s, self.last_window_utc)) {
+                    self.last_window_utc = utc; // one run per window, whatever it decides
+                    Trigger::Scheduled
+                } else {
+                    return Act::None;
+                };
+                // Idle gate BEFORE going off-channel: an active client skips this window (recorded, not run late).
+                if trigger == Trigger::Scheduled && self.active_clients(o.stations) > self.ari.profile.idle_max_clients {
+                    return self.evaluate(o, trigger);
+                }
+                let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
+                let n = self.candidates(o, &mut cands);
+                let mut ranked = [0u16; CAND_N];
+                let mut order = [0usize; CAND_N];
+                for (i, v) in order.iter_mut().enumerate().take(n) {
+                    *v = i;
+                }
+                let score = |c: &Cand| c.phy_mbps as u64 * c.free_pct as u64;
+                order[..n].sort_unstable_by(|&a, &b| score(&cands[b]).cmp(&score(&cands[a])));
+                for i in 0..n {
+                    ranked[i] = cands[order[i]].cs;
+                }
+                self.scan_chans = [0; SCAN_BUDGET];
+                let k = scan_plan(o.allowed, o.chosen, &ranked[..n], &mut self.scan_chans);
+                if k == 0 {
+                    return self.evaluate(o, trigger);
+                }
+                self.phase = Phase::Scanning { trigger, started_s: o.now_s };
+                Act::Scan(k)
+            }
+        }
+    }
+}
+
+/// The AP loop's driver (single-threaded: the AP loop writes, the device server reads the log between iterations).
+pub static mut DRV: Option<Driver> = None;
+
+pub fn drv() -> Option<&'static mut Driver> {
+    unsafe { (*core::ptr::addr_of_mut!(DRV)).as_mut() }
+}
+
+/// `[P-aridrv]` — the driver end to end against a mock radio (QEMU): window → scan → DFS move → CAC settle → commit;
+/// a bad readback → rollback via `ap_move(lkg)` → cooldown; active clients skip the window; self-heal mid-move yields;
+/// no wall clock → no window; an operator request runs at once.
+pub fn selftest() -> bool {
+    const DAY: u64 = 86_400;
+    let cs36: u16 = 42 | 0x2000 | 0xc000;
+    let cs52: u16 = 58 | 0x2000 | 0xc000;
+    let list = [cs36, cs52, 36 | 0x1000 | 0xc000, 40 | 0x1000 | 0xc000, 44 | 0x1000 | 0xc000, 48 | 0x1000 | 0xc000,
+        52 | 0x1000 | 0xc000, 56 | 0x1000 | 0xc000, 60 | 0x1000 | 0xc000, 64 | 0x1000 | 0xc000, 1 | 0x1000, 6 | 0x1000, 11 | 0x1000];
+    // three strong 80 MHz neighbours on the UNII-1 block, and 2.4 GHz busy too
+    let boot = [(cs36, -50i16), (cs36, -55), (cs36, -60), (1 | 0x1000, -40), (6 | 0x1000, -40), (11 | 0x1000, -40)];
+    let sun_0305 = 3 * DAY + 3 * 3600 + 300; // 1970-01-04 (a Sunday) 03:05 UTC
+    let base = |now_s, utc, cur, chosen, scan| Obs {
+        now_s, utc_s: utc, allowed: &list, radar_on: true, current: cur, chosen, serving: true, stations: 2,
+        rx_frames: 0, heal: false, scan,
+    };
+    // One driver at a time, in the static (a Driver carries its 64-record log: keep it off the 16 KiB stacks).
+    fn fresh(boot: u16) -> &'static mut Driver {
+        unsafe { *core::ptr::addr_of_mut!(DRV) = Some(Driver::new(boot, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0)) };
+        drv().unwrap()
+    }
+    // (1) window → scan → move to 52/80 (DFS, clean) → CAC settle → clients back → commit
+    let d = fresh(cs36);
+    d.seed(&boot);
+    let no_clock = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle)) == Act::None;
+    let a1 = d.tick(&base(1002, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+    let planned = matches!(a1, Act::Scan(n) if n > 0) && d.scan_chans.iter().all(|&c| c == 0 || list.contains(&c))
+        && !d.scan_chans.contains(&(36 | 0x1000 | 0xc000));
+    let heard: [(u16, i16); 0] = [];
+    let a2 = d.tick(&base(1003, Some(sun_0305 + 1), Some(cs36), cs36, ScanObs::Done(&heard)));
+    let moved = a2 == Act::Move { cs: cs52, dfs: true };
+    let mut t = 1004;
+    let mut commit = false;
+    while t < 1004 + 200 {
+        let _ = d.tick(&base(t, Some(sun_0305 + t), Some(cs52), cs52, ScanObs::Idle));
+        if !d.busy() {
+            commit = true;
+            break;
+        }
+        t += 1;
+    }
+    let settled_after_cac = t >= 1003 + 10 + hal::DfsWatch::CAC_MAX_S;
+    let logged = d.log.newest().next().is_some_and(|r| matches!(r.outcome, Outcome::Committed { .. })
+        && matches!(r.verdict.decision, Decision::Change { to, .. } if to == cs52));
+    let again = d.tick(&base(t + 1, Some(sun_0305 + 600), Some(cs52), cs52, ScanObs::Idle)) == Act::None; // same window: once
+    let ok1 = no_clock && planned && moved && commit && settled_after_cac && logged && again;
+
+    // (2) bad readback after the move → rollback = Move(lkg) → LKG serving → rolled back, target cooling down
+    let d = fresh(cs36);
+    d.seed(&boot);
+    let _ = d.tick(&base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+    let _ = d.tick(&base(1002, Some(sun_0305), Some(cs36), cs36, ScanObs::Done(&heard)));
+    let mut rb = Act::None;
+    for s in 1003..1200 {
+        rb = d.tick(&base(s, Some(sun_0305), Some(44 | 0x1000 | 0xc000), cs52, ScanObs::Idle)); // the firmware landed elsewhere
+        if rb != Act::None {
+            break;
+        }
+    }
+    let rolled = rb == Act::Move { cs: cs36, dfs: false };
+    let mut back = false;
+    for s in 1200..1300 {
+        let _ = d.tick(&base(s, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+        if !d.busy() {
+            back = true;
+            break;
+        }
+    }
+    let ok2 = rolled && back && d.ari.cooling(cs52, 1300)
+        && d.log.newest().next().is_some_and(|r| matches!(r.outcome, Outcome::RolledBack(Fail::Readback)));
+
+    // (3) active clients at the window → skipped without going off-channel, recorded, not run late
+    let d = fresh(cs36);
+    d.seed(&boot);
+    let mut rx = 0u64;
+    for s in 0..61u64 {
+        rx += 500;
+        let _ = d.tick(&Obs { rx_frames: rx, ..base(900 + s, None, Some(cs36), cs36, ScanObs::Idle) });
+    }
+    rx += 500;
+    let skip = d.tick(&Obs { rx_frames: rx, ..base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle) });
+    let ok3 = skip == Act::None && !d.busy()
+        && d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Keep(KeepWhy::ClientsActive))
+        && d.tick(&Obs { rx_frames: rx, ..base(1002, Some(sun_0305 + 60), Some(cs36), cs36, ScanObs::Idle) }) == Act::None;
+
+    // (4) self-heal mid-move → yield, no rollback; (5) operator request runs outside the window
+    let d = fresh(cs36);
+    d.seed(&boot);
+    d.request();
+    let op = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle));
+    let _ = d.tick(&base(1002, None, Some(cs36), cs36, ScanObs::Done(&heard)));
+    let y = d.tick(&Obs { heal: true, ..base(1003, None, None, cs52, ScanObs::Idle) });
+    let ok4 = matches!(op, Act::Scan(_)) && y == Act::None && !d.busy()
+        && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Operator && r.outcome == Outcome::Yielded(Fail::SelfHeal))
+        && !d.ari.cooling(cs52, 1004);
+
+    // (5) radar during the CAC of an ARI move into DFS → the move ends (no rollback on top), 52/80 barred 30 min
+    let d = fresh(cs36);
+    d.seed(&boot);
+    let _ = d.tick(&base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+    let mv = d.tick(&base(1002, Some(sun_0305), Some(cs36), cs36, ScanObs::Done(&heard)));
+    let _ = d.tick(&base(1003, Some(sun_0305), None, cs52, ScanObs::Idle));
+    d.radar(cs52, cs36, 1040);
+    let after = d.tick(&base(1041, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+    let ok5 = mv == Act::Move { cs: cs52, dfs: true } && !d.busy() && after == Act::None && d.ari.cooling(cs52, 1041)
+        && !d.ari.cooling(cs52, 1040 + 1801)
+        && d.log.newest().next().is_some_and(|r| r.outcome == Outcome::RolledBack(Fail::Radar));
+
+    // (6) heqk review: nothing moves while a scan is on the air (a due rollback waits for the scan's end), and a move
+    // someone else made ends ARI's move without a rollback or a penalty
+    let d = fresh(cs36);
+    d.seed(&boot);
+    let _ = d.tick(&base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+    let _ = d.tick(&base(1002, Some(sun_0305), Some(cs36), cs36, ScanObs::Done(&heard)));
+    let wrong = 44 | 0x1000 | 0xc000;
+    let held = (1003..1200).all(|s| d.tick(&base(s, Some(sun_0305), Some(wrong), cs52, ScanObs::Running)) == Act::None);
+    let rb_after = d.tick(&base(1200, Some(sun_0305), Some(wrong), cs52, ScanObs::Idle)) == Act::Move { cs: cs36, dfs: false };
+    let d = fresh(cs36);
+    d.seed(&boot);
+    let _ = d.tick(&base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+    let _ = d.tick(&base(1002, Some(sun_0305), Some(cs36), cs36, ScanObs::Done(&heard)));
+    let ext = d.tick(&base(1003, Some(sun_0305), Some(6 | 0x1000), 6 | 0x1000, ScanObs::Idle));
+    let ok6 = held && rb_after && ext == Act::None && !d.busy() && d.ari.current == 6 | 0x1000 && !d.ari.cooling(cs52, 1004)
+        && d.log.newest().next().is_some_and(|r| r.outcome == Outcome::Yielded(Fail::External))
+        && caps_for(b"wl0: Aug 29 2023 01:47:08 version 7.45.265 (28bca26 CY) FWID 01-b677b91b") == CAPS_7_45_265
+        && caps_for(b"wl0: version 7.45.314") == CAPS_UNKNOWN && caps_for(b"garbage") == CAPS_UNKNOWN;
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6;
+    unsafe { *core::ptr::addr_of_mut!(DRV) = None }; // the AP loop installs the real one
+    macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
+    kprint!(" [P-aridrv] {} — ADR 0073 ARI driver vs a mock radio: no clock -> no window={} window -> passive scan of listed chanspecs only={} -> DFS move 52/80={} -> settle past the CAC -> commit={} logged={} once per window={} | bad readback -> ap_move(lkg) -> rolled back + cooldown={} | active clients -> window skipped, recorded, not run late={} | operator request + self-heal mid-move -> yield, no penalty={} | radar during the CAC -> move ends, no rollback, 30-min bar={} | no move while a scan is on the air + an external move ends ARI's without rollback + capabilities keyed on the parsed firmware version (else conservative)={}\n",
+        if ok { "PASS" } else { "FAIL" }, no_clock, planned, moved, commit && settled_after_cac, logged, again, ok2, ok3, ok4, ok5, ok6);
+    ok
+}
