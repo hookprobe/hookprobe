@@ -18437,6 +18437,14 @@ impl ModelDisk {
             ModelDisk::Virtio(_) => arch_aarch64::virtio_blk::allow_dma_window(lo, hi),
         }
     }
+    /// As `allow_dma_window`, with core 0's VA for `lo` (NVMe keeps the cache coherent through it; virtio-blk is QEMU
+    /// only, where DMA is coherent).
+    fn allow_dma_window_mapped(&self, lo: u64, hi: u64, va: u64) {
+        match self {
+            ModelDisk::Nvme(_) => arch_aarch64::nvme::allow_dma_window_mapped(lo, hi, va),
+            ModelDisk::Virtio(_) => arch_aarch64::virtio_blk::allow_dma_window(lo, hi),
+        }
+    }
     fn read_into_pa(&self, lba: u64, pa: u64, len: u32) -> bool {
         match self {
             ModelDisk::Nvme(n) => n.read_into_pa(lba, pa, len).is_ok(),
@@ -18519,6 +18527,8 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
             arch_aarch64::semihosting::exit(1);
         }
         mapped = true;
+        // The region is mapped now: let the driver keep the cache coherent with its DMA there (non-coherent on metal).
+        disk.allow_dma_window_mapped(MODEL_PA, region_end, VERIFY_VA as u64);
         let hw = |i: usize| u64::from_le_bytes([sec[8 + i * 8], sec[9 + i * 8], sec[10 + i * 8], sec[11 + i * 8], sec[12 + i * 8], sec[13 + i * 8], sec[14 + i * 8], sec[15 + i * 8]]);
         let (hp_off, hp_len) = (hw(0), hw(1));
         let pre_sectors = hp_off.checked_add(hp_len).map(|e| e.div_ceil(512)).filter(|&n| n > 0 && n <= sectors && n * 512 <= u64::from(disk.max_dma()));
