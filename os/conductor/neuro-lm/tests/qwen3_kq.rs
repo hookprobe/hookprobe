@@ -414,3 +414,36 @@ fn admission_refuses_a_k_quant_matrix_that_is_not_what_it_says() {
     // A K-quant matrix has no packed form.
     assert!(e.pack_into(&mut vec![0u8; 1 << 20]).is_none());
 }
+
+#[test]
+fn neon_gives_the_scalar_logits_and_cache_exactly() {
+    #[allow(unused_mut, unused_assignments)]
+    let mut neon: Option<Simd> = None;
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if std::arch::is_aarch64_feature_detected!("dotprod") {
+        // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
+        neon = Some(unsafe { Simd::neon_dot() });
+    }
+    let Some(neon) = neon else {
+        println!("no NEON + DotProd on this host: nothing to compare");
+        return;
+    };
+    let rope = build::rope_neox_table(D.max_ctx, D.head_dim, THETA);
+    let b = build_model(23);
+    let ls = layers(&b);
+    let m = model(&b, &ls, &rope);
+    let toks: Vec<usize> = (0..10).map(|i| (i * 97 + 3) % D.vocab).collect();
+    let (mut ms, mut mn) = (Mem::new(4), Mem::new(4));
+    let ((mut kvs, mut ws), (mut kvn, mut wn)) = (ms.split(4), mn.split(4));
+    for (c, chunk) in toks.chunks(4).enumerate() {
+        m.forward(Simd::SCALAR, chunk, 4 * c, &mut kvs, &mut ws, Head::All).unwrap();
+        m.forward(neon, chunk, 4 * c, &mut kvn, &mut wn, Head::All).unwrap();
+        assert!(ws.logits == wn.logits, "logits differ in chunk {c}");
+    }
+    assert!(kvs.vals == kvn.vals && kvs.shifts == kvn.shifts, "the caches differ");
+    let list: Vec<u32> = vec![1, 2, 150, 318];
+    let pos = toks.len();
+    m.forward(Simd::SCALAR, &[5], pos, &mut kvs, &mut ws, Head::Rows(&list)).unwrap();
+    m.forward(neon, &[5], pos, &mut kvn, &mut wn, Head::Rows(&list)).unwrap();
+    assert!(ws.logits_of(0, D.vocab) == wn.logits_of(0, D.vocab), "pruned-head logits differ");
+}

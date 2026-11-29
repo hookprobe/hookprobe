@@ -24,10 +24,17 @@
 //! (half up) and summed in an `i64`. The grid leaves room for every term of the row, so the sum cannot
 //! overflow for any input whose `wexp` is the matrix's own ([`wexp`]).
 //!
-//! This module is the reference: no SIMD form and no packed layout yet. Its reading of the two layouts is
-//! tested against llama.cpp's own decoder (`gguf-py`) on generated blocks.
+//! The `*_scalar` functions are the reference. Their reading of the two layouts is tested against llama.cpp's
+//! own decoder (`gguf-py`) on generated blocks.
+//!
+//! **NEON** ([`row`], [`matvec`], [`matvec_multi`], [`matvec_rows`] with a NEON [`Simd`](crate::Simd)): the
+//! dot products and the activation sums come from SDOT on the GGUF bytes as they are (nibbles split, bit pairs
+//! joined in registers); the scales and the grid terms are the reference's own code. A dot product is an exact
+//! integer either way, so every value is the reference's bit for bit. Rows go four at a time so that one read
+//! of the activations serves four rows. No packed layout.
 
-use crate::q8::{act_ok, eb, finish, half_parts, rshift_round_128, Act, MAX_COLS, QK};
+use crate::q8::{act_ok, eb, finish, half_parts, rshift_round_128, Act, MAX_BATCH, MAX_COLS, QK};
+use crate::Simd;
 
 /// Weights per super-block.
 pub const KB: usize = 256;
@@ -183,6 +190,24 @@ fn term(p: i64, cm: i32, s: i32) -> i64 {
     }
 }
 
+/// The two grid terms of one `Q4_K` sub-block: the weights' part less the minimum's part.
+#[inline(always)]
+fn q4_terms(q: &Q4, j: usize, dot: i32, sum: i32, cm: i32, ek: i32) -> i64 {
+    let (sc, m) = q.scale_min(j);
+    // |dot| ≤ 60,960, sc ≤ 63, |md| ≤ 2,047: below 2^33. |sum| ≤ 4,064: below 2^29.
+    let a = term(i64::from(dot) * i64::from(sc) * i64::from(q.d.0), cm, ek - q.d.1);
+    let c = term(i64::from(sum) * i64::from(m) * i64::from(q.dmin.0), cm, ek - q.dmin.1);
+    a.wrapping_sub(c)
+}
+
+/// The grid term of one `Q6_K` group of 32: its two halves' dot products under their own scales.
+#[inline(always)]
+fn q6_term(q: &Q6, g: usize, d0: i32, d1: i32, cm: i32, ek: i32) -> i64 {
+    let (s0, s1) = q.scales(g);
+    // |d0|, |d1| ≤ 65,024, |sc| ≤ 128: the sum is below 2^24; with |md| ≤ 2,047 below 2^35.
+    term(i64::from(s0 * d0 + s1 * d1) * i64::from(q.d.0), cm, ek - q.d.1)
+}
+
 fn fits(kind: Kq, w: &[u8], x: &Act) -> bool {
     let n = x.q.len();
     act_ok(x) && n % KB == 0 && n <= MAX_COLS && w.len() == kind.row_bytes(n)
@@ -196,20 +221,14 @@ fn row_k(kind: Kq, w: &[u8], x: &Act, k: i32) -> i64 {
             Kq::Q4K => {
                 let Some(q) = Q4::new(b) else { continue };
                 for (j, (xb, &(cm, e))) in xq.chunks_exact(QK).zip(xs).enumerate() {
-                    let (sc, m) = q.scale_min(j);
                     let dot: i32 = q.values(j).zip(xb).map(|(v, &a)| v * i32::from(a)).sum();
                     let sum: i32 = xb.iter().map(|&a| i32::from(a)).sum();
-                    let ek = eb(e, k);
-                    // |dot| ≤ 60,960, sc ≤ 63, |md| ≤ 2,047: below 2^33. |sum| ≤ 4,064: below 2^29.
-                    let a = term(i64::from(dot) * i64::from(sc) * i64::from(q.d.0), cm, ek - q.d.1);
-                    let c = term(i64::from(sum) * i64::from(m) * i64::from(q.dmin.0), cm, ek - q.dmin.1);
-                    acc = acc.wrapping_add(a).wrapping_sub(c);
+                    acc = acc.wrapping_add(q4_terms(&q, j, dot, sum, cm, eb(e, k)));
                 }
             }
             Kq::Q6K => {
                 let Some(q) = Q6::new(b) else { continue };
                 for (g, (xb, &(cm, e))) in xq.chunks_exact(QK).zip(xs).enumerate() {
-                    let (s0, s1) = q.scales(g);
                     let (mut d0, mut d1) = (0i32, 0i32);
                     for (i, (v, &a)) in q.values(g).zip(xb).enumerate() {
                         if i < 16 {
@@ -218,9 +237,7 @@ fn row_k(kind: Kq, w: &[u8], x: &Act, k: i32) -> i64 {
                             d1 += v * i32::from(a);
                         }
                     }
-                    // |d0|, |d1| ≤ 65,024, |sc| ≤ 128: the sum is below 2^24; with |md| ≤ 2,047 below 2^35.
-                    let p = i64::from(s0 * d0 + s1 * d1) * i64::from(q.d.0);
-                    acc = acc.wrapping_add(term(p, cm, eb(e, k) - q.d.1));
+                    acc = acc.wrapping_add(q6_term(&q, g, d0, d1, cm, eb(e, k)));
                 }
             }
         }
@@ -266,6 +283,97 @@ pub fn matvec_rows_scalar(kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i32, l
     true
 }
 
+/// Up to four consecutive rows (`w` holds `out.len()` rows of `rb` bytes) on grid `k`.
+fn rows_k(simd: Simd, kind: Kq, w: &[u8], rb: usize, x: &Act, k: i32, out: &mut [i64]) {
+    if simd.is_neon() {
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        {
+            // SAFETY: every caller checked `fits` for one row and that `w` holds `out.len()` rows of `rb`
+            // bytes (asserted again below); the token carries the CPU promise.
+            if w.len() == out.len() * rb {
+                unsafe {
+                    match kind {
+                        Kq::Q4K => neon::rows_q4k(w.as_ptr(), rb, x, k, out),
+                        Kq::Q6K => neon::rows_q6k(w.as_ptr(), rb, x, k, out),
+                    }
+                };
+                return;
+            }
+        }
+    }
+    for (o, wr) in out.iter_mut().zip(w.chunks_exact(rb)) {
+        *o = row_k(kind, wr, x, k);
+    }
+}
+
+/// One row with the selected implementation. Same contract and bit-identical result as [`row_scalar`].
+pub fn row(simd: Simd, kind: Kq, w: &[u8], x: &Act, wexp: i32) -> Option<i64> {
+    if !fits(kind, w, x) {
+        return None;
+    }
+    let mut o = [0i64; 1];
+    rows_k(simd, kind, w, w.len(), x, grid(kind, x, wexp), &mut o);
+    let [v] = o;
+    Some(v)
+}
+
+/// A whole matrix with the selected implementation; bit-identical to [`matvec_scalar`].
+pub fn matvec(simd: Simd, kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i32, mut sink: impl FnMut(usize, i64)) -> bool {
+    matvec_multi(simd, kind, w, rows, core::slice::from_ref(x), wexp, |_, r, v| sink(r, v))
+}
+
+/// Several activation vectors against one matrix: `sink(column, row, value)`. Each column is bit-identical to
+/// [`matvec_scalar`] on it. Rows go in groups of four and each group serves every column while it is in cache,
+/// so the matrix is read once per call. Returns false (calling nothing) if the lengths do not fit.
+pub fn matvec_multi(simd: Simd, kind: Kq, w: &[u8], rows: usize, xs: &[Act], wexp: i32, mut sink: impl FnMut(usize, usize, i64)) -> bool {
+    let Some(x0) = xs.first() else { return false };
+    let rb = kind.row_bytes(x0.q.len());
+    if rb == 0 || xs.len() > MAX_BATCH || rows.checked_mul(rb) != Some(w.len()) || xs.iter().any(|x| x.q.len() != x0.q.len() || !fits(kind, w.get(..rb).unwrap_or(&[]), x)) {
+        return false;
+    }
+    let mut ks = [0i32; MAX_BATCH];
+    for (k, x) in ks.iter_mut().zip(xs) {
+        *k = grid(kind, x, wexp);
+    }
+    let mut r = 0usize;
+    for g in w.chunks(4 * rb) {
+        let n = g.len() / rb;
+        for (j, (x, &k)) in xs.iter().zip(&ks).enumerate() {
+            let mut o = [0i64; 4];
+            if let Some(o) = o.get_mut(..n) {
+                rows_k(simd, kind, g, rb, x, k, o);
+                for (l, v) in o.iter().enumerate() {
+                    sink(j, r + l, *v);
+                }
+            }
+        }
+        r += n;
+    }
+    true
+}
+
+/// Only the rows in `list` (ascending) with the selected implementation; bit-identical to
+/// [`matvec_rows_scalar`].
+#[allow(clippy::too_many_arguments)]
+pub fn matvec_rows(simd: Simd, kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i32, list: &[u32], mut sink: impl FnMut(usize, i64)) -> bool {
+    let rb = kind.row_bytes(x.q.len());
+    let ordered = list.windows(2).all(|p| matches!(p, [a, b] if a < b)) && list.last().is_none_or(|&r| (r as usize) < rows);
+    if rb == 0 || rows.checked_mul(rb) != Some(w.len()) || !fits(kind, w.get(..rb).unwrap_or(&[]), x) || !ordered {
+        return false;
+    }
+    let k = grid(kind, x, wexp);
+    for &r in list {
+        let r = r as usize;
+        if let Some(wr) = w.get(r * rb..(r + 1) * rb) {
+            let mut o = [0i64; 1];
+            rows_k(simd, kind, wr, rb, x, k, &mut o);
+            let [v] = o;
+            sink(r, v);
+        }
+    }
+    true
+}
+
 /// Dequantise one row into fixed point with `frac` fraction bits (the embedding lookup), each value rounded
 /// once, half away from zero. Returns false (changing nothing) if the lengths do not fit or `frac > 40`.
 pub fn dequant_row(kind: Kq, w: &[u8], frac: u32, out: &mut [i64]) -> bool {
@@ -301,4 +409,112 @@ pub fn dequant_row(kind: Kq, w: &[u8], frac: u32, out: &mut [i64]) -> bool {
         }
     }
     true
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod neon {
+    use super::*;
+    use core::arch::aarch64::*;
+
+    /// Sum of the four lanes of `sdot(a, x) + sdot(b, y)`.
+    #[inline(always)]
+    unsafe fn dot2(a: int8x16_t, x: int8x16_t, b: int8x16_t, y: int8x16_t) -> i32 {
+        vaddvq_s32(vdotq_s32(vdotq_s32(vdupq_n_s32(0), a, x), b, y))
+    }
+
+    /// `out.len()` (1..=4) `Q4_K` rows at `w`, `w + rb`, ...
+    ///
+    /// # Safety
+    /// `w` points at `out.len() * rb` readable bytes, `rb == Q4K.row_bytes(x.q.len())`, `act_ok(x)` holds with
+    /// `x.q.len()` a multiple of 256, and the CPU has NEON + DotProd with FP/SIMD enabled.
+    #[target_feature(enable = "neon,dotprod")]
+    pub unsafe fn rows_q4k(w: *const u8, rb: usize, x: &Act, k: i32, out: &mut [i64]) {
+        let n = out.len().min(4);
+        let m4 = vdupq_n_u8(0x0f);
+        let ones = vdupq_n_s8(1);
+        let mut acc = [0i64; 4];
+        let mut xp = x.q.as_ptr();
+        for s in 0..x.q.len() / KB {
+            // The rows' headers for this super-block, decoded once.
+            let mut heads: [Option<Q4>; 4] = [None, None, None, None];
+            for (r, h) in heads.iter_mut().enumerate().take(n) {
+                *h = Q4::new(core::slice::from_raw_parts(w.add(r * rb + s * Q4K_BYTES), Q4K_BYTES));
+            }
+            // Each 32-byte run of values holds two sub-blocks: its low nibbles and its high nibbles.
+            for run in 0..4 {
+                let (x0, x1, x2, x3) = (vld1q_s8(xp), vld1q_s8(xp.add(16)), vld1q_s8(xp.add(32)), vld1q_s8(xp.add(48)));
+                let (sum_lo, sum_hi) = (dot2(ones, x0, ones, x1), dot2(ones, x2, ones, x3));
+                let (j, b) = (2 * run, SUBS * s + 2 * run);
+                let ((cm0, e0), (cm1, e1)) = (*x.scale.get_unchecked(b), *x.scale.get_unchecked(b + 1));
+                for (r, (a, q)) in acc.iter_mut().zip(&heads).enumerate().take(n) {
+                    let p = w.add(r * rb + s * Q4K_BYTES);
+                    let Some(q) = q else { continue };
+                    let (v0, v1) = (vld1q_u8(p.add(16 + 32 * run)), vld1q_u8(p.add(32 + 32 * run)));
+                    let lo = dot2(vreinterpretq_s8_u8(vandq_u8(v0, m4)), x0, vreinterpretq_s8_u8(vandq_u8(v1, m4)), x1);
+                    let hi = dot2(vreinterpretq_s8_u8(vshrq_n_u8::<4>(v0)), x2, vreinterpretq_s8_u8(vshrq_n_u8::<4>(v1)), x3);
+                    *a = a.wrapping_add(q4_terms(q, j, lo, sum_lo, cm0, eb(e0, k))).wrapping_add(q4_terms(q, j + 1, hi, sum_hi, cm1, eb(e1, k)));
+                }
+                xp = xp.add(2 * QK);
+            }
+        }
+        for (o, a) in out.iter_mut().zip(acc) {
+            *o = finish(a, k);
+        }
+    }
+
+    /// `out.len()` (1..=4) `Q6_K` rows at `w`, `w + rb`, ...
+    ///
+    /// # Safety
+    /// As [`rows_q4k`], with `rb == Q6K.row_bytes(x.q.len())`.
+    #[target_feature(enable = "neon,dotprod")]
+    pub unsafe fn rows_q6k(w: *const u8, rb: usize, x: &Act, k: i32, out: &mut [i64]) {
+        let n = out.len().min(4);
+        let m4 = vdupq_n_u8(0x0f);
+        let m2 = vdupq_n_u8(3);
+        let off = vdupq_n_u8(32);
+        let mut acc = [0i64; 4];
+        let mut xp = x.q.as_ptr();
+        // A 6-bit value less 32, as a signed byte: low nibble, and two bits of `h` (already at bits 0..2).
+        let join = |nib: uint8x16_t, h: uint8x16_t| vreinterpretq_s8_u8(vsubq_u8(vorrq_u8(nib, vshlq_n_u8::<4>(vandq_u8(h, m2))), off));
+        for s in 0..x.q.len() / KB {
+            // Each half of a super-block: 64 bytes of nibbles and 32 bytes of bit pairs give four groups of 32.
+            let mut heads: [Option<Q6>; 4] = [None, None, None, None];
+            for (r, h) in heads.iter_mut().enumerate().take(n) {
+                *h = Q6::new(core::slice::from_raw_parts(w.add(r * rb + s * Q6K_BYTES), Q6K_BYTES));
+            }
+            for half in 0..2 {
+                let mut xv = [vdupq_n_s8(0); 8];
+                for (i, v) in xv.iter_mut().enumerate() {
+                    *v = vld1q_s8(xp.add(16 * i));
+                }
+                for (r, (a, q)) in acc.iter_mut().zip(&heads).enumerate().take(n) {
+                    let p = w.add(r * rb + s * Q6K_BYTES);
+                    let Some(q) = q else { continue };
+                    let ql = p.add(64 * half);
+                    let qh = p.add(128 + 32 * half);
+                    // Columns 0..16 and 16..32 of every group come from the first and second 16 bytes of a run.
+                    let (a0, a1, b0, b1) = (vld1q_u8(ql), vld1q_u8(ql.add(16)), vld1q_u8(ql.add(32)), vld1q_u8(ql.add(48)));
+                    let (h0, h1) = (vld1q_u8(qh), vld1q_u8(qh.add(16)));
+                    let groups = [
+                        (join(vandq_u8(a0, m4), h0), join(vandq_u8(a1, m4), h1)),
+                        (join(vandq_u8(b0, m4), vshrq_n_u8::<2>(h0)), join(vandq_u8(b1, m4), vshrq_n_u8::<2>(h1))),
+                        (join(vshrq_n_u8::<4>(a0), vshrq_n_u8::<4>(h0)), join(vshrq_n_u8::<4>(a1), vshrq_n_u8::<4>(h1))),
+                        (join(vshrq_n_u8::<4>(b0), vshrq_n_u8::<6>(h0)), join(vshrq_n_u8::<4>(b1), vshrq_n_u8::<6>(h1))),
+                    ];
+                    for (part, (g0, g1)) in groups.into_iter().enumerate() {
+                        let g = 4 * half + part;
+                        let (cm, e) = *x.scale.get_unchecked(SUBS * s + g);
+                        let zero = vdupq_n_s32(0);
+                        let d0 = vaddvq_s32(vdotq_s32(zero, g0, *xv.get_unchecked(2 * part)));
+                        let d1 = vaddvq_s32(vdotq_s32(zero, g1, *xv.get_unchecked(2 * part + 1)));
+                        *a = a.wrapping_add(q6_term(q, g, d0, d1, cm, eb(e, k)));
+                    }
+                }
+                xp = xp.add(4 * QK);
+            }
+        }
+        for (o, a) in out.iter_mut().zip(acc) {
+            *o = finish(a, k);
+        }
+    }
 }
