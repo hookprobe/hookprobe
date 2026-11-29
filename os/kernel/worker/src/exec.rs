@@ -42,6 +42,8 @@ pub struct Ctx {
     /// S2b: written by the engine after every pass / set by core 0 to stop the job in flight.
     pub progress: core::sync::atomic::AtomicU32,
     pub cancel: core::sync::atomic::AtomicBool,
+    /// P1(a): this worker's litmus area (`job::litmus::Area`, in its own read-write memory), 0 = none.
+    pub litmus: u64,
 }
 
 /// Execute one job. Pure except for the deliberate fault and the reads inside the granted window.
@@ -96,6 +98,9 @@ pub fn execute(j: &Job, window_base: u64, window_len: u64, engine: usize, clock:
         // The prompt's range is an offset/length INSIDE the window; the engine bounds it (core_job::run).
         op::ENGINE_INFER => call_engine(engine, op::ENGINE_INFER, j.a, j.b, env),
         op::SPIN => spin(j.a, j.b, clock),
+        #[cfg(target_arch = "aarch64")]
+        // a = test | rounds << 16, b = the litmus area core 0 placed in this worker's own read-write memory.
+        op::LITMUS => litmus_worker(j.b as usize, (j.a & 0xffff) as u32, j.a >> 16),
         _ => (status::UNKNOWN_OP, 0),
     };
     done(j, st, value)
@@ -150,6 +155,56 @@ fn call_engine(engine: usize, opc: u32, a: u64, b: u64, env: &job::EngineEnv) ->
     let mut value = 0u64;
     let st = unsafe { f(opc, a, b, env, &mut value) };
     (st, value)
+}
+
+/// P1(a): the worker's side of `rounds` litmus rounds. Waits for core 0's `go = k`, runs its half, then writes the
+/// observed value and `done = k`. A round that never starts within the budget ends the job (core 0 died or gave up).
+#[cfg(target_arch = "aarch64")]
+fn litmus_worker(area: usize, test: u32, rounds: u64) -> (u32, u64) {
+    use crate::job::litmus::{Area, MP, SB, WITH_BARRIERS};
+    use core::ptr::{read_volatile, write_volatile};
+    if area == 0 {
+        return (status::UNSUPPORTED, 0);
+    }
+    // SAFETY: core 0 placed the Area in this worker's own read-write memory and only touches it by the protocol.
+    let a = unsafe { &*(area as *const Area) };
+    let bar = test & WITH_BARRIERS != 0;
+    for k in 1..=rounds {
+        let mut spins = 0u64;
+        // SAFETY: plain volatile accesses to the shared lines (the point of the test).
+        unsafe {
+            while read_volatile(a.go.ptr()) != k {
+                spins += 1;
+                if spins > 200_000_000 {
+                    return (status::DEADLINE, k - 1);
+                }
+                core::hint::spin_loop();
+            }
+            core::arch::asm!("dmb ish", options(nostack)); // round start: see core 0's reset of x/y/flag
+            let r = match test & 0xff {
+                SB => {
+                    write_volatile(a.y.ptr(), 1);
+                    if bar {
+                        core::arch::asm!("dmb ish", options(nostack));
+                    }
+                    read_volatile(a.x.ptr())
+                }
+                MP => {
+                    write_volatile(a.data.ptr(), k);
+                    if bar {
+                        core::arch::asm!("dmb ishst", options(nostack));
+                    }
+                    write_volatile(a.flag.ptr(), k);
+                    0
+                }
+                _ => return (status::UNKNOWN_OP, k - 1),
+            };
+            write_volatile(a.r.ptr(), r);
+            core::arch::asm!("dmb ish", options(nostack)); // r before done
+            write_volatile(a.done.ptr(), k);
+        }
+    }
+    (status::OK, rounds)
 }
 
 /// SPIN: `iters` rounds of an integer mix, checking the clock every 1024 rounds against `budget` ticks.

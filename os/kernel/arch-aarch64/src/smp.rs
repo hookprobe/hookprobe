@@ -87,6 +87,8 @@ struct CoreShared {
     jobs: Ring<Job>,
     done: Ring<Done>,
     ctx: core::mem::MaybeUninit<Ctx>,
+    /// P1(a): the litmus lines core 0 and this worker share (inside the worker's own read-write area).
+    litmus: heqk_worker::job::litmus::Area,
     stack: [u8; STACK_SIZE],
 }
 
@@ -96,6 +98,7 @@ static mut CORES: [CoreShared; MAX_CORES] = [const {
         jobs: Ring::new(),
         done: Ring::new(),
         ctx: core::mem::MaybeUninit::uninit(),
+        litmus: heqk_worker::job::litmus::Area::new(),
         stack: [0; STACK_SIZE],
     }
 }; MAX_CORES];
@@ -649,6 +652,7 @@ impl Port {
                 result_len: if idx < ARENA_CORES { RESULT_BYTES as u64 } else { 0 },
                 progress: core::sync::atomic::AtomicU32::new(0),
                 cancel: core::sync::atomic::AtomicBool::new(false),
+                litmus: unsafe { core::ptr::addr_of!(CORES[idx].litmus) } as u64,
             }) as *mut Ctx
         };
         Some(Port { idx, jobs: jp, done: dc, ctx })
@@ -721,6 +725,12 @@ impl Port {
         }
         // SAFETY: core 0 reads/clears it only between jobs.
         Some(unsafe { core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(ARENAS[self.idx].result) as *mut u8, RESULT_BYTES) })
+    }
+
+    /// P1(a): the litmus lines this worker shares with core 0.
+    pub fn litmus_area(&self) -> &'static heqk_worker::job::litmus::Area {
+        // SAFETY: a static per-core area; accessed only by the litmus protocol.
+        unsafe { &*core::ptr::addr_of!(CORES[self.idx].litmus) }
     }
 
     pub fn served(&self) -> u64 {
