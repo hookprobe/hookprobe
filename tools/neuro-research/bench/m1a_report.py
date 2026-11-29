@@ -18,9 +18,9 @@ for c in caps:
     rules = []
     for m in re.finditer(r'\[DETBENCH\] rule=(\d+) msg="([^"]*)"([^\n]*)', txt):
         cnt = dict((k, int(v)) for k, v in re.findall(r"(\S+)=(\d+)", m.group(3)))
-        rules.append((int(m.group(1)), m.group(2), cnt.get("benign", 0), cnt.get(c, 0)))
-        rules_all.setdefault((int(m.group(1)), m.group(2)), {})[c] = (cnt.get("benign", 0), cnt.get(c, 0))
-    b, a = fr.get("benign", (0, 0)), fr.get(c, (0, 0))
+        rules.append((int(m.group(1)), m.group(2), cnt.get("benign", 0), cnt.get(c[:15], 0)))
+        rules_all.setdefault((int(m.group(1)), m.group(2)), {})[c] = (cnt.get("benign", 0), cnt.get(c[:15], 0))
+    b, a = fr.get("benign", (0, 0)), fr.get(c[:15], (0, 0))   # HQDB1 label names are at most 15 bytes
     summary.append((c, done, conv, secs, b, a, sum(r[2] for r in rules), sum(r[3] for r in rules), rules))
 
 print("# M1a: Kitsune through the real heqk detection pipeline (detbench, QEMU)\n")
