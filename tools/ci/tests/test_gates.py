@@ -51,6 +51,12 @@ class Wiring(unittest.TestCase):
                         "      - uses: actions/checkout@v4\n        with: { fetch-depth: 0 }\n")
         self.assertEqual(g0_wiring.check_workflow("x.yml", ok), [])
 
+    def test_g2_job_needs_dtc(self):
+        g2 = GOOD_WF.replace("tools/ci/gates.sh g0", "tools/ci/gates.sh g2")
+        self.assertTrue(any("W2d" in e for e in g0_wiring.check_workflow("x.yml", g2)))
+        ok = g2.replace("tools/ci/gates.sh g2", "tools/ci/apt-install.sh qemu-system-arm device-tree-compiler && tools/ci/gates.sh g2")
+        self.assertEqual(g0_wiring.check_workflow("x.yml", ok), [])
+
     def test_bare_on_key_parsed(self):  # YAML 1.1 turns `on:` into True
         self.assertEqual(g0_wiring.check_workflow("x.yml", GOOD_WF.replace("on: [push]", "on:\n  push: {}")), [])
 
