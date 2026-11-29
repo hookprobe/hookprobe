@@ -33,7 +33,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | REL-02 | crash record survives the EL2-gate reset | eng | done+metal | 20261110-batch33.md |
 | REL-03 | RTC across a warm reset | eng | done+metal | 20261110-batch30.md |
 | REL-04 | power-loss torture | eng | done+metal | 20261110-batch30.md |
-| REL-05 | 72 h soak | op / bench | deferred (op 2026-11-12) | soak-72h.md not yet written |
+| REL-05 | 72 h soak | op / bench | done+metal (847 samples, 0 faults; probe defect fixed in #1635, 12 h re-check 0 probe resets) | metal-evidence/20261127-rel05-soak72-cand-23c611eb8.md |
 | REL-06 | thermal in the enclosure | bench | blocked | not run |
 | REL-07 | client scale | bench | blocked | 2 bench clients only |
 | REL-08a | Wi-Fi TX-stall root cause | vendor | blocked (mitigated: heal ladder 51/51 on metal) | 20261113-mb15-selfheal.md |
@@ -45,7 +45,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | SEC-01 | ADR 0050 D4 parsers in EL0 | eng → op | **gate text stale** (see C1); work done+metal | 20261111-batch59-63.md, 20261114-evening.md; ADR 0065 D6 |
 | SEC-02 | coverage-guided parser fuzzing | eng | done (host) | fuzz-evidence.md |
 | SEC-03 | Mission Control e2e (HTTPS PQ, browser, actions) | eng | done-QEMU (gate = mc-e2e) | mc-e2e |
-| SEC-04 | replay guard, write rate limit, login throttle | eng | done-QEMU | Pseqfloor, Pwriterate |
+| SEC-04 | replay guard, write rate limit, login throttle | eng | done+metal | metal-evidence/20261129-sec04-metal.md (14/14) |
 | SEC-05 | owner-signed config + G46 enrol/rotate | op | blocked (G46 security review, never waived) | journey 20/20 metal 20261111-batch59-63.md |
 | DET-01 | benign-corpus false-positive rate | op | blocked (tuning proposals await op) | det01-home-24h-2026-11-13.md |
 | DET-02 | rule 112 per source; reload without heap leak | eng | done-QEMU | Pverifyheap, P8l2struct |
