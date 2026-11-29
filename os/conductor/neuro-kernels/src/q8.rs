@@ -67,7 +67,7 @@ pub fn scales_finite(w: &[u8]) -> bool {
 
 /// Round-half-away-from-zero division of an i128 by 2^s (s ≤ 126).
 #[inline]
-fn rshift_round_128(v: i128, s: u32) -> i128 {
+pub(crate) fn rshift_round_128(v: i128, s: u32) -> i128 {
     if s == 0 {
         return v;
     }
@@ -191,7 +191,7 @@ pub fn grid(x: &Act, wexp: i32) -> i32 {
 
 /// Exponent of block `b` on the grid, floored so every shift fits a signed byte (NEON shift operand).
 #[inline(always)]
-fn eb(e: i32, k: i32) -> i32 {
+pub(crate) fn eb(e: i32, k: i32) -> i32 {
     (e + k).max(-100)
 }
 
@@ -214,7 +214,7 @@ fn term(dot: i32, mw: i32, cm: i32, s: i32) -> i64 {
 
 /// Grid sum → output unit, rounding half up, saturating.
 #[inline(always)]
-fn finish(acc: i64, k: i32) -> i64 {
+pub(crate) fn finish(acc: i64, k: i32) -> i64 {
     let v = i128::from(acc);
     let r = if k > 0 { (v + (1i128 << (k - 1))) >> k } else { v << (-k).min(60) };
     r.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
@@ -225,7 +225,7 @@ fn ok(w: &[u8], x: &Act) -> bool {
     n % QK == 0 && n <= MAX_COLS && x.scale.len() == n / QK && w.len() == row_bytes(n)
 }
 
-fn act_ok(x: &Act) -> bool {
+pub(crate) fn act_ok(x: &Act) -> bool {
     let n = x.q.len();
     n > 0 && n % QK == 0 && n <= MAX_COLS && x.scale.len() == n / QK
 }
