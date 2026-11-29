@@ -33,6 +33,8 @@ pub const OP_COUNTRY: u64 = 2;
 pub const OP_BOUNCE: u64 = 3;
 pub const OP_MONITOR: u64 = 4;
 pub const OP_SCAN: u64 = 5;
+/// ADR 0073 ARI (builds with `ari` too): queue an operator request for the next driver tick (aridrv `request`).
+pub const OP_ARI: u64 = 6;
 
 /// One queued request.
 #[derive(Clone, Copy)]
@@ -47,6 +49,9 @@ pub enum Req {
     Monitor(u32),
     /// chanspec, dwell ms
     Scan(u16, u16),
+    /// ARI: an operator request (change), or the calibration log (read)
+    AriRequest,
+    AriLog,
 }
 
 /// What the AP loop must do after a request ran.
@@ -73,7 +78,8 @@ pub fn arg_for(r: &Req) -> Option<u64> {
         Req::Bounce(cs) => OP_BOUNCE << 28 | cs as u64,
         Req::Monitor(v) => OP_MONITOR << 28 | (v as u64 & 1),
         Req::Scan(cs, dwell) => OP_SCAN << 28 | (dwell as u64 & 0xfff) << 16 | cs as u64,
-        Req::Get { .. } | Req::Ioctl(_) => return None,
+        Req::AriRequest => OP_ARI << 28,
+        Req::Get { .. } | Req::Ioctl(_) | Req::AriLog => return None,
     })
 }
 
@@ -128,6 +134,8 @@ pub fn parse(words: &[&[u8]]) -> Result<Req, ()> {
         b"country" => Req::Country(COUNTRIES.iter().position(|c| c[..] == *a(1)).ok_or(())? as u8),
         b"bounce" => Req::Bounce(hexval(a(1)).filter(|&c| c <= 0xffff).ok_or(())? as u16),
         b"monitor" => Req::Monitor(decval(a(1)).filter(|&v| v <= 1).ok_or(())?),
+        b"ari" if words.len() == 1 => Req::AriRequest,
+        b"arilog" if words.len() == 1 => Req::AriLog,
         b"scan" => {
             let cs = hexval(a(1)).filter(|&c| c <= 0xffff && c != 0).ok_or(())? as u16;
             let dwell = decval(a(2)).filter(|&d| (20..=1000).contains(&d)).ok_or(())? as u16;
@@ -138,7 +146,7 @@ pub fn parse(words: &[&[u8]]) -> Result<Req, ()> {
 }
 
 pub const USAGE: &str = "usage (BENCH build): wifi diag get <iovar> [hexparam] | ioctl <107|141|242|245> | last [page] | status\n  \
-    changes (owner envelope, msg wifi-diag): csa <chanspec-hex> <count> [mode 0|1] | country DE|GB|US | bounce <chanspec-hex|0> | monitor 0|1 | scan <chanspec-hex> <dwell-ms 20..1000>\n";
+    changes (owner envelope, msg wifi-diag): csa <chanspec-hex> <count> [mode 0|1] | country DE|GB|US | bounce <chanspec-hex|0> | monitor 0|1 | scan <chanspec-hex> <dwell-ms 20..1000> | ari (operator request; builds with `ari`)\n  reads also: arilog (the ARI calibration log as JSON; builds with `ari`)\n";
 
 /// Queue a request. false = one is already waiting.
 pub fn queue(r: Req) -> Option<u32> {
@@ -285,6 +293,31 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
             let _ = writeln!(w, "monitor set {}: before ok={} value={} | set ok={} bcdc_status={:#x} ({}) | after ok={} value={} | chanspec={:?}",
                 v, b.0, b.2, s.0, s.1, s.1 as i32, a.0, a.2, cyw43::current_chanspec());
         }
+        Req::AriRequest => {
+            #[cfg(feature = "ari")]
+            {
+                let up = crate::aridrv::drv().map(|d| d.request()).is_some();
+                let _ = writeln!(w, "ari request: {} (the driver acts on its next 1 Hz tick; [ARI] lines on the console)",
+                    if up { "queued" } else { "refused, the ARI driver is not running yet" });
+            }
+            #[cfg(not(feature = "ari"))]
+            let _ = writeln!(w, "ari request: refused, this image is built without the `ari` feature");
+        }
+        Req::AriLog => {
+            #[cfg(feature = "ari")]
+            match crate::aridrv::drv() {
+                Some(d) => {
+                    let _ = write!(w, "arilog: ");
+                    let _ = d.log.write_json(&mut w, 12);
+                    let _ = writeln!(w);
+                }
+                None => {
+                    let _ = writeln!(w, "arilog: the ARI driver is not running yet");
+                }
+            }
+            #[cfg(not(feature = "ari"))]
+            let _ = writeln!(w, "arilog: this image is built without the `ari` feature");
+        }
         Req::Scan(cs, dwell) => {
             // non-blocking (ARI G54): started here, finished by `tick` on later iterations; refused when unlisted
             match cyw43::escan_start(&[cs], dwell as u32, cyw43::allowed_chanspecs(), diag::now_ms()) {
@@ -359,10 +392,13 @@ pub fn selftest() -> bool {
     let mon = parse(w(b"monitor 1").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x4000_0001);
     let scan = parse(w(b"scan 0xd034 110").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x506e_d034);
     let bad_scan = parse(w(b"scan 0xd034 5000").as_slice()).is_err();
-    let pass = get && bad_name && bad_ioctl && csa && ctry && bounce && mon && scan && bad_scan;
+    let ari = parse(w(b"ari").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x6000_0000)
+        && parse(w(b"arilog").as_slice()).ok().is_some_and(|r| arg_for(&r).is_none())
+        && parse(w(b"ari now").as_slice()).is_err();
+    let pass = get && bad_name && bad_ioctl && csa && ctry && bounce && mon && scan && bad_scan && ari;
     arch_aarch64::_print(format_args!(
-        " [P-wifi-diag] {} — BENCH ARI audit parser: allow-listed get={} unknown iovar refused={} ioctl 108 refused as a read={} csa arg={} country arg={} bounce arg={} monitor arg={} scan arg={} over-long dwell refused={}\n",
-        if pass { "PASS" } else { "FAIL" }, get, bad_name, bad_ioctl, csa, ctry, bounce, mon, scan, bad_scan
+        " [P-wifi-diag] {} — BENCH ARI audit parser: allow-listed get={} unknown iovar refused={} ioctl 108 refused as a read={} csa arg={} country arg={} bounce arg={} monitor arg={} scan arg={} over-long dwell refused={} ari request arg / arilog read={}\n",
+        if pass { "PASS" } else { "FAIL" }, get, bad_name, bad_ioctl, csa, ctry, bounce, mon, scan, bad_scan, ari
     ));
     pass
 }
