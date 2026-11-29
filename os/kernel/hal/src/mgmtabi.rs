@@ -47,6 +47,10 @@ pub const WIFI_HEAL_TEST: u16 = 40;
 // half so the next boot proves the fallback to the OTHER half. Envelope-only (role_for: unknown); arg = the artifact
 // type code (artstore::Ty as u8); generation = 0, digest = zeros.
 pub const ARTSTORE_TAMPER_TEST: u16 = 41;
+// BENCH ONLY (kernel feature `wifi-diag`, never in the shipping flavour): the ARI capability audit changes `wifi diag
+// csa|country|bounce|monitor|scan …` on the web console. Envelope-only (role_for: unknown); arg = op << 28 | operands
+// (kernel wifidiag::arg_for, policy-sign.py wifi_diag_arg); generation = 0, digest = zeros.
+pub const WIFI_DIAG: u16 = 42;
 
 // ---- result codes ----
 pub const R_OK: u8 = 0;

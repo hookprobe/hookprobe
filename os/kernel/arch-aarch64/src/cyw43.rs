@@ -7611,3 +7611,138 @@ pub fn bcdc_ver_probe(out: &mut [u8]) -> bool {
     ensure_ht_avail();
     bcdc_iovar_get(b"ver", out)
 }
+
+/// BENCH ONLY (feature `wifi-diag`, never shipped; tools/ci/shipping_guard.py forbids it): the ARI capability audit
+/// primitives. The kernel's `wifidiag` calls these from the AP loop only (never concurrently with the serve path); the
+/// iovar names and ioctl numbers are allow-listed there. Struct layouts are from bcmdhd `wlioctl.h` ($Id 609280) /
+/// `wlioctl_defs.h` ($Id 677667): `wl_scan_params` (channel_num low half = channels, high half = SSIDs),
+/// WL_SCANFLAGS_PASSIVE 0x01, WL_SCAN_ACTION_START 1.
+#[cfg(feature = "wifi-diag")]
+pub mod diag {
+    use super::*;
+
+    /// Milliseconds since boot (the audit's timings).
+    pub fn now_ms() -> u64 {
+        ms_now()
+    }
+
+    /// GET iovar `name` with `param` appended; the reply into `out`. (ok, BCDC status).
+    pub fn get_iovar(name: &[u8], param: &[u8], out: &mut [u8]) -> (bool, u32) {
+        let mut req = [0u8; 96];
+        let n = iovar_buf(name, param, &mut req);
+        bcdc_dcmd(WLC_GET_VAR, 0, &req[..n], out)
+    }
+
+    /// SET iovar `name` = `data`. (ok, BCDC status).
+    pub fn set_iovar(name: &[u8], data: &[u8]) -> (bool, u32) {
+        let mut req = [0u8; 96];
+        let n = iovar_buf(name, data, &mut req);
+        bcdc_dcmd(WLC_SET_VAR, BCDC_SET, &req[..n], &mut [])
+    }
+
+    /// GET ioctl `cmd` (a 4-byte zero parameter, a u32 reply). (ok, status, value).
+    pub fn ioctl_get_u32(cmd: u32) -> (bool, u32, u32) {
+        let mut o = [0u8; 4];
+        let (ok, st) = bcdc_dcmd(cmd, 0, &[0u8; 4], &mut o);
+        (ok, st, u32::from_le_bytes(o))
+    }
+
+    /// SET ioctl `cmd` = `v` (le32). (ok, status).
+    pub fn ioctl_set_u32(cmd: u32, v: u32) -> (bool, u32) {
+        bcdc_dcmd(cmd, BCDC_SET, &v.to_le_bytes(), &mut [])
+    }
+
+    /// WLC_DOWN / WLC_UP.
+    pub fn down() -> (bool, u32) {
+        bcdc_dcmd(WLC_DOWN, BCDC_SET, &0u32.to_le_bytes(), &mut [])
+    }
+    pub fn up() -> (bool, u32) {
+        bcdc_dcmd(WLC_UP, BCDC_SET, &0u32.to_le_bytes(), &mut [])
+    }
+
+    /// SET `country` {abbrev, rev, ccode} directly (the boot path's once-only guard is not touched). (ok, status).
+    pub fn country_set(iso: &[u8; 2], rev: i32) -> (bool, u32) {
+        let mut cp = [0u8; 12];
+        country_payload(iso, rev, &mut cp);
+        set_iovar(b"country", &cp)
+    }
+
+    /// The outcome of one passive escan run while the AP serves.
+    #[derive(Clone, Copy, Default)]
+    pub struct Scan {
+        pub accepted: bool,
+        pub status: u32,
+        pub v2: bool,
+        pub complete: bool,
+        pub bss: u32,
+        pub events: u32,
+        pub other_frames: u32,
+        pub elapsed_ms: u64,
+    }
+
+    /// A passive escan of `chans` (chanspecs, ≤ 8) with `dwell_ms` per channel. Reads the SDPCM frames itself until
+    /// the ESCAN SUCCESS event or `budget_ms`: every non-event frame in that window is dropped and counted (the
+    /// audit measures the cost; nothing else runs meanwhile).
+    pub fn passive_scan(chans: &[u16], dwell_ms: u32, budget_ms: u64) -> Scan {
+        let mut r = Scan { v2: scan_ver_diag().0, ..Scan::default() };
+        let mut p = [0u8; 112];
+        let base = build_escan_params(&mut p, r.v2);
+        let nch = chans.len().min(8);
+        let (list_at, len) = if !r.v2 {
+            // v1: escan header 8 + scan_params: scan_type @43, passive_time @52, home @56, channel_num @60, list @64
+            p[8 + 43] = 0x01; // WL_SCANFLAGS_PASSIVE
+            p[8 + 52..8 + 56].copy_from_slice(&dwell_ms.to_le_bytes());
+            p[8 + 60..8 + 64].copy_from_slice(&(nch as u32).to_le_bytes());
+            (8 + 64, base)
+        } else {
+            // v2 (build_escan_params' layout): scan_type le32 @s+48, passive @s+60, channel_num @s+68, list @s+72
+            let s = 8;
+            p[s + 48..s + 52].copy_from_slice(&1u32.to_le_bytes());
+            p[s + 60..s + 64].copy_from_slice(&dwell_ms.to_le_bytes());
+            p[s + 68..s + 72].copy_from_slice(&(nch as u32).to_le_bytes());
+            (s + 72, base)
+        };
+        for (i, &c) in chans[..nch].iter().enumerate() {
+            p[list_at + 2 * i..list_at + 2 * i + 2].copy_from_slice(&c.to_le_bytes());
+        }
+        let total = len.max(list_at + 2 * nch);
+        let t0 = ms_now();
+        let (ok, st) = set_iovar(b"escan", &p[..total]);
+        r.accepted = ok;
+        r.status = st;
+        if !ok {
+            return r;
+        }
+        let mut rx = [0u8; DL_CHUNK + 64];
+        while ms_now().saturating_sub(t0) < budget_ms {
+            let Some((channel, hw_len, doffset)) = read_sdpcm_frame_dry(&mut rx, 5) else { continue };
+            if channel != 1 {
+                r.other_frames += 1;
+                continue;
+            }
+            let bdc = doffset;
+            if bdc + 4 > rx.len() {
+                continue;
+            }
+            let ev = bdc + 4 + rx[bdc + 3] as usize * 4;
+            if ev + 72 > hw_len as usize || ev + 72 > rx.len() {
+                continue;
+            }
+            let et = u32::from_be_bytes([rx[ev + 28], rx[ev + 29], rx[ev + 30], rx[ev + 31]]);
+            let es = u32::from_be_bytes([rx[ev + 32], rx[ev + 33], rx[ev + 34], rx[ev + 35]]);
+            r.events += 1;
+            if et != WLC_E_ESCAN_RESULT {
+                continue;
+            }
+            if es == 0 {
+                r.complete = true;
+                break;
+            }
+            if es == 8 {
+                r.bss += 1;
+            }
+        }
+        r.elapsed_ms = ms_now().saturating_sub(t0);
+        r
+    }
+}

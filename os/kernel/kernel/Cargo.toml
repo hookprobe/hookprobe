@@ -161,6 +161,11 @@ wifiheal-bench = []
 # first data sector of that type's ACTIVE artifact-store half on the eMMC; the next boot's unchanged loader refuses it
 # and the real fallback loads the OTHER half. Never in a product image (tools/ci/shipping_guard.py forbids it).
 artstore-bench = []
+# BENCH ONLY (ADR 0073 Phase 1, the ARI capability audit A–J): `wifi diag …` on the web console (POST /api/hsh, owner
+# session) queues one allow-listed firmware GET, or a change carried by an owner-signed HQMGMT1 envelope (msg
+# WIFI_DIAG = 42, arg = op + operands): CSA, country probe (restores RO rev 0), AP restart, monitor, passive scan. The AP
+# loop runs it. Never in a product image (tools/ci/shipping_guard.py forbids it).
+wifi-diag = ["arch-aarch64/wifi-diag"]
 # BENCH ONLY (never shipped): firmware console read every beat (5 s, 64 lines) and drained on a crash before the
 # reload, plus every trap register and 32 stack words — the full trap dump of a vendor test firmware (REL-08, 7.45.314)
 fwcon-fast = ["arch-aarch64/fwcon-fast"]

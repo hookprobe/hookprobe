@@ -466,7 +466,73 @@ pub fn web(line: &[u8], env: &[u8], tag: [u8; 4], now_ms: u64, out: &mut [u8]) -
     if let Some(n) = artstore_test(line, env, tag, now_ms, out) {
         return n;
     }
+    #[cfg(feature = "wifi-diag")]
+    if let Some(n) = wifi_diag(line, env, tag, now_ms, out) {
+        return n;
+    }
     run_line(line, hal::mgmtabi::ROLE_VIEW, tag, now_ms, env, out)
+}
+
+/// BENCH ONLY (feature `wifi-diag`, never shipped): `wifi diag …`, the ARI capability audit (wifidiag). Reads queue an
+/// allow-listed GET; a change needs an owner-signed HQMGMT1 envelope (WIFI_DIAG, arg = wifidiag::arg_for) verified by
+/// the same mgmtenv as every privileged operation, and is journaled. The AP loop runs the request; `wifi diag last`
+/// returns its result. None = not this command.
+#[cfg(feature = "wifi-diag")]
+fn wifi_diag(line: &[u8], env: &[u8], tag: [u8; 4], now_ms: u64, out: &mut [u8]) -> Option<usize> {
+    use crate::wifidiag as d;
+    use core::fmt::Write;
+    let rest = line.strip_prefix(b"wifi diag")?;
+    if !rest.is_empty() && rest[0] != b' ' {
+        return None;
+    }
+    let mut words: [&[u8]; 6] = [b""; 6];
+    let mut n = 0;
+    for x in rest.split(|&c| c == b' ').filter(|x| !x.is_empty()) {
+        if n == words.len() {
+            n += 1;
+            break;
+        }
+        words[n] = x;
+        n += 1;
+    }
+    let mut w = crate::mcstate::JsonBuf::new(out);
+    let (q, done) = d::ids();
+    match words[0] {
+        b"" | b"status" => {
+            let _ = write!(w, "wifi diag (BENCH build): queued id {} done id {}\n{}", q, done, d::USAGE);
+            return Some(w.len);
+        }
+        b"last" => {
+            let page = core::str::from_utf8(words[1]).ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+            let _ = write!(w, "wifi diag last: done id {} page {}\n", done, page);
+            let k = w.len;
+            return Some(k + d::last(page, &mut out[k..]));
+        }
+        _ => {}
+    }
+    let Ok(r) = (if n > words.len() { Err(()) } else { d::parse(&words[..n]) }) else {
+        let _ = write!(w, "{}", d::USAGE);
+        return Some(w.len);
+    };
+    if let Some(arg) = d::arg_for(&r) {
+        let m = hal::mgmtabi::WIFI_DIAG;
+        if let Err(why) = crate::mgmtenv::authorise(m, arg, 0, &[0; 32], env, tag, now_ms) {
+            let _ = write!(w, "wifi diag {}: {}\n", core::str::from_utf8(words[0]).unwrap_or("?"), why);
+            return Some(w.len);
+        }
+        let queued = d::queue(r);
+        crate::mgmtenv::journal(m, queued.is_some(), 0, if queued.is_some() { "accepted" } else { "busy" }, tag, now_ms);
+        match queued {
+            Some(id) => { let _ = write!(w, "wifi diag {}: accepted, queued id {} (BENCH build) — `wifi diag last` once done id reaches it\n", core::str::from_utf8(words[0]).unwrap_or("?"), id); }
+            None => { let _ = write!(w, "wifi diag: busy — request id {} is still waiting for the AP loop\n", q); }
+        }
+        return Some(w.len);
+    }
+    match d::queue(r) {
+        Some(id) => { let _ = write!(w, "wifi diag {}: queued id {}\n", core::str::from_utf8(words[0]).unwrap_or("?"), id); }
+        None => { let _ = write!(w, "wifi diag: busy — request id {} is still waiting for the AP loop\n", q); }
+    }
+    Some(w.len)
 }
 
 /// BENCH ONLY (feature `artstore-bench`, never shipped): `artstore tamper-test <type>`, the ADR 0059 Phase 0.4 metal

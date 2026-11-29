@@ -28,6 +28,9 @@ el0-keys = []
 # BENCH ONLY (with the kernel's `wifi-inject`): driver-side fault points for the metal proofs (gap-fix R7: a dropped
 # authorize ioctl must fall back to the authorize iovar). Never in a shipping image.
 wifi-inject = []
+# BENCH ONLY (never shipped): raw allow-listed firmware GETs + CSA / country / monitor / passive-scan probes for the
+# ARI capability audit (kernel feature `wifi-diag`; tools/ci/shipping_guard.py forbids it).
+wifi-diag = []
 # REL-08 (soak 2026-11-11): work around the CYW43455 7.45.265 PMKID-cache expiry use-after-free (raspberrypi/linux
 # #7528) by patching ONE instruction of the downloaded firmware in chip RAM (the cache lifetime 3600 -> 0x7f000000
 # ticks, i.e. never expires). The shipped firmware file stays byte-exact. OFF until the operator rules on the
