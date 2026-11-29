@@ -84,7 +84,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | AH-H5 | CPU budget per server per window | eng | done+metal | #1356 (8/8) |
 | AH-H6 | software fault-injection campaign | eng / bench | done+metal (CM5: 1000 injections into lansvc / tlshost / hsh, 0 unrecovered; el0-wpa QEMU only, live on metal) | #1365–#1378, #1446 |
 | AH-H7 | state classes + el0-wpa saved-state integrity | eng | done+metal | #1418, #1420 (8/8) |
-| AH-D1 | abandoned endpoint: probes for el0-hsh and el0-wpa | eng | done-QEMU | #1430 ([P-probe-hsh], [P-probe-wpa]) |
+| AH-D1 | abandoned endpoint: probes for el0-hsh and el0-wpa | eng | done+metal (probes run once a minute per server, 0 failed; wrong-answer reset QEMU) | #1430; metal-evidence/20261129-det02-health-counters.md |
 
 ## ADR 0065 (Wi-Fi out of the kernel)
 
