@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bind a Qwen3 GGUF (as llama.cpp writes it) to `neuro_lm::qwen3`.
 //!
-//! Every matrix must be `Q8_0`, every norm binary32, with exactly the shapes the hyperparameters imply;
-//! anything else is refused (this engine runs what Neuro validated, never a silent conversion). The output
+//! Every matrix must be `Q8_0`, `Q4_K` or `Q6_K` (the types of the `Q8_0` and `Q4_K_M` files Neuro validated),
+//! every norm binary32, with exactly the shapes the hyperparameters imply; anything else is refused (this
+//! engine runs the bytes Neuro validated, never a conversion). K-quant matrices run on the scalar reference
+//! kernels only, and have no packed section yet. The output
 //! head is `output.weight` when present, else the token embedding (tied, as in Qwen3-1.7B).
 //!
 //! Not in the GGUF and supplied by the caller: the RoPE table (built on the build host from
 //! `qwen3.rope.freq_base`, shipped in the signed package) and the context length to admit.
 
 use crate::{tt, Gguf, Tensor};
+use neuro_kernels::kq::Kq;
 use neuro_lm::qwen3::{Layer, Mat, Model};
 use neuro_lm::Dims;
 
@@ -142,10 +145,15 @@ pub fn inv_sqrt_bits(n: u64) -> u32 {
 
 fn mat<'a>(t: Option<Tensor<'a>>, rows: usize, cols: usize) -> Result<Mat<'a>, BindError> {
     let t = t.ok_or(BindError::Missing)?;
-    if t.ty != tt::Q8_0 || t.matrix() != Some((rows, cols)) {
+    if t.matrix() != Some((rows, cols)) {
         return Err(BindError::Tensor);
     }
-    Ok(Mat::gguf(rows, cols, t.data))
+    match t.ty {
+        tt::Q8_0 => Ok(Mat::gguf(rows, cols, t.data)),
+        tt::Q4_K => Ok(Mat::kquant(Kq::Q4K, rows, cols, t.data)),
+        tt::Q6_K => Ok(Mat::kquant(Kq::Q6K, rows, cols, t.data)),
+        _ => Err(BindError::Tensor),
+    }
 }
 
 fn norm<'a>(t: Option<Tensor<'a>>, n: usize) -> Result<&'a [u8], BindError> {

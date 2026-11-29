@@ -336,6 +336,16 @@ Its decoding is llama.cpp's bit for bit (checked against gguf-py on generated bl
 product of the same operands. Not bound to a model yet; no NEON form. `Q8_0` stays the shipped format. The
 steps that follow are listed in `NEURO_ALIGNMENT.md`, last section.
 
+**4-bit weights, second step: a `Q4_K_M` file binds and runs (2026-11-29).** `neuro_lm::qwen3::Mat` carries the
+matrix type (`kq`: none for `Q8_0`, else `Q4_K` or `Q6_K`), and `neuro_gguf::qwen3` binds a file whose matrices
+are any of the three; admission checks the bytes, the shape (a multiple of 256 columns), the scales and the
+exponent of each. The embedding lookup, the matrix products, batches and the grammar-pruned head all run on the
+reference kernels. Both staged files run on the build host: on `ftFg-q4_k_m.gguf` the integer engine picks the
+token of an f64 runtime reading the same bytes at 40 of 40 steps (logit 1 − cosine 2.7e-4 mean, the `Q8_0` file
+gives 2.6e-4) and writes the answer the `Q8_0` file writes. It is slow, as a scalar reference is: 1.03 s per
+token on one host thread against 0.29 s for `Q8_0` scalar. No packed section, no bundle, no NEON form; `Q8_0`
+stays the shipped format.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.
