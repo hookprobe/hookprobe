@@ -341,6 +341,9 @@ pub fn packed_parts(g: &neuro_gguf::Gguf, h: &neuro_gguf::qwen3::Hparams) -> Res
         m.pack_into(&mut out[at..]).map(|_| ()).ok_or_else(|| "a matrix does not pack".to_string())
     };
     let embed = g.tensor(b"token_embd.weight").ok_or("no embedding")?;
+    if embed.ty != neuro_gguf::tt::Q8_0 {
+        return Err("only Q8_0 matrices have a packed layout".into());
+    }
     put(&neuro_lm::qwen3::Mat::gguf(d.vocab, d.d_model, embed.data))?;
     for i in 0..d.n_layers {
         let l = layer(g, h, i).map_err(|e| format!("layer {i}: {e:?}"))?;

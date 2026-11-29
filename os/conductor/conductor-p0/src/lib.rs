@@ -23,7 +23,9 @@ use neuro_contract::{context_ids, Allowed, IdList, Machine, USER_HEAD, USER_MID}
 use neuro_gguf::p0::{P0Error, Session};
 use neuro_lm::decode::{Options, Stats};
 
-/// Error codes this executor reports to the device (an ERROR frame).
+/// Error codes this executor reports to the device (an ERROR frame). The one table for every node's executor:
+/// `0x01xx` are `conductor_worker::code`'s, `0x02xx` are these, and `0x03xx` is the device kernel's worker-core
+/// status (`os/kernel`, `p0node.rs`).
 pub mod code {
     /// Not `infer`, or not the model this node serves.
     pub const UNSUPPORTED: u16 = 0x0201;
