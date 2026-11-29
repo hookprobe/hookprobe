@@ -59,6 +59,8 @@ pub enum After {
 static mut REQ: Option<Req> = None;
 static mut LAST: [u8; 3600] = [0; 3600];
 static mut LAST_N: usize = 0;
+/// A non-blocking scan started by `Req::Scan` is still running (its result is appended by `tick`).
+static mut SCANNING: bool = false;
 /// requests queued / requests finished (the id `wifi diag last` reports)
 static QUEUED: AtomicU32 = AtomicU32::new(0);
 static DONE: AtomicU32 = AtomicU32::new(0);
@@ -218,8 +220,12 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
         Req::Csa(mode, count, cs) => {
             // wl_chan_switch_t {uint8 mode; uint8 count; chanspec_t chspec; uint8 reg; uint8 frame_type} (wlioctl.h)
             let before = cyw43::current_chanspec();
-            let c = cs.to_le_bytes();
-            let (ok, st) = diag::set_iovar(b"csa", &[mode, count, c[0], c[1], 0, 0]);
+            let (ok, st) = if mode == 0 {
+                cyw43::ap_csa(cs, count)
+            } else {
+                let c = cs.to_le_bytes();
+                diag::set_iovar(b"csa", &[mode, count, c[0], c[1], 0, 0])
+            };
             let _ = writeln!(w, "csa mode={} count={} to={:#06x} from={:?} set ok={} bcdc_status={:#x} ({})", mode, count, cs, before, ok, st, st as i32);
             // read back after the beacons counted down (~102 ms each) plus margin, polling each 100 ms for 5 s
             let mut seen = None;
@@ -280,9 +286,16 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
                 v, b.0, b.2, s.0, s.1, s.1 as i32, a.0, a.2, cyw43::current_chanspec());
         }
         Req::Scan(cs, dwell) => {
-            let s = diag::passive_scan(&[cs], dwell as u32, 4000);
-            let _ = writeln!(w, "passive scan {:#06x} dwell {} ms: accepted={} bcdc_status={:#x} ({}) v2={} complete={} bss={} events={} other_frames_dropped={} elapsed_ms={} | chanspec after={:?}",
-                cs, dwell, s.accepted, s.status, s.status as i32, s.v2, s.complete, s.bss, s.events, s.other_frames, s.elapsed_ms, cyw43::current_chanspec());
+            // non-blocking (ARI G54): started here, finished by `tick` on later iterations; refused when unlisted
+            match cyw43::escan_start(&[cs], dwell as u32, cyw43::allowed_chanspecs(), diag::now_ms()) {
+                Ok(()) => {
+                    let _ = writeln!(w, "passive scan {:#06x} dwell {} ms: started (non-blocking; the result follows on this id)", cs, dwell);
+                    unsafe { SCANNING = true };
+                }
+                Err(why) => {
+                    let _ = writeln!(w, "passive scan {:#06x} dwell {} ms: refused {:?}", cs, dwell, why);
+                }
+            }
         }
     }
     unsafe { LAST_N = w.n };
@@ -294,6 +307,33 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
     }
     DONE.store(id, Release);
     after
+}
+
+/// Once per AP-loop iteration: finish a non-blocking scan started by `Req::Scan` (append its outcome to the result).
+#[cfg(feature = "cm5")]
+pub fn tick(now_ms: u64) {
+    use arch_aarch64::cyw43::{self, EscanState};
+    use core::fmt::Write;
+    if !unsafe { SCANNING } {
+        return;
+    }
+    let st = cyw43::escan_poll(now_ms);
+    if st == EscanState::Running {
+        return;
+    }
+    unsafe { SCANNING = false };
+    let mut w = Res { n: unsafe { LAST_N } };
+    let _ = writeln!(w, "scan result: {:?} | chanspec after={:?}", st, cyw43::current_chanspec());
+    for b in cyw43::escan_results().iter().take(16) {
+        let _ = writeln!(w, "bss {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} chanspec {:#06x} rssi {}",
+            b.bssid[0], b.bssid[1], b.bssid[2], b.bssid[3], b.bssid[4], b.bssid[5], b.chanspec, b.rssi);
+    }
+    let from = unsafe { LAST_N };
+    unsafe { LAST_N = w.n };
+    let all: &[u8; 3600] = unsafe { &*core::ptr::addr_of!(LAST) };
+    for line in all[from..w.n].split(|&c| c == b'\n').filter(|l| !l.is_empty()) {
+        arch_aarch64::_print(format_args!(" [WIFI-DIAG] {}\n", core::str::from_utf8(line).unwrap_or("?")));
+    }
 }
 
 /// Append the restart outcome to the last result (the AP loop, after its MetalHeal restart).
