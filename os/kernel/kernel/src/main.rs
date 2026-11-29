@@ -95,6 +95,9 @@ mod wifilive;
 // audit A7: Wi-Fi self-heal (the metal port is cm5-only, the mock self-test runs in QEMU)
 #[allow(dead_code)]
 mod wifiheal;
+// ADR 0073 ARI driver: pure orchestration (QEMU self-test always; the AP-loop arm is cm5 + feature `ari`)
+#[allow(dead_code)]
+mod aridrv;
 // BENCH ONLY: the ARI capability audit on the web console (never shipped)
 #[cfg(feature = "wifi-diag")]
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
@@ -3677,6 +3680,11 @@ fn cm5_p10_probe() {
                         let mut dfs_fallback_cs: u16 = if cyw43::allowed_chanspecs().contains(&0xe02a) { 0xe02a } else { cyw43::ap_chanspec(6) };
                         let mut dfs_watch: Option<hal::DfsWatch> = None;
                         let mut dfs_last_s = 0u64;
+                        // ADR 0073 ARI (feature `ari`): the driver's 1 Hz tick and the latched end of its passive scan
+                        #[cfg(feature = "ari")]
+                        let (mut ari_last_s, mut ari_scan_done) = (0u64, false);
+                        #[cfg(feature = "ari")]
+                        let mut ari_pending: Option<aridrv::Act> = None; // a move held back while a scan is on the air
                         loop {
                             if wifi_boot_off {
                                 break;
@@ -4742,8 +4750,15 @@ fn cm5_p10_probe() {
                                     hal::DfsAct::Fallback(why) => {
                                         kprint!("   [P11-DFS] leaving DFS chanspec {:#06x}: {} (dfs_status {:?}, on channel {:?}) -> non-DFS {:#06x}\n", chosen_cs, why, st, on, dfs_fallback_cs);
                                         dfs_watch = None;
+                                        #[cfg(feature = "ari")]
+                                        let radar_cs = chosen_cs;
                                         let (ok, _) = ap_move!(dfs_fallback_cs, now, freq);
                                         kprint!("   [P11-DFS] AP restarted on {:#06x}: serve-ready={}\n", chosen_cs, ok);
+                                        // ARI: the DFS chanspec is barred for the non-occupancy period
+                                        #[cfg(feature = "ari")]
+                                        if let Some(d) = aridrv::drv() {
+                                            d.radar(radar_cs, chosen_cs, now() / freq);
+                                        }
                                     }
                                     hal::DfsAct::Wait => {}
                                 }
@@ -4755,6 +4770,152 @@ fn cm5_p10_probe() {
                                 if let wifidiag::After::Restart(cs) = wifidiag::run(chosen_cs, now() / (freq / 1000).max(1)) {
                                     let (ok, ms) = ap_move!(cs, now, freq);
                                     wifidiag::restarted(chosen_cs, ok, ms, cyw43::current_chanspec());
+                                }
+                            }
+                            // ADR 0073 ARI (feature `ari`; agreed with the heqk session 2026-11-29: this one arm, `ap_move!` for
+                            // every restart and rollback). The escan is polled every iteration (its deadline abort lives in the
+                            // poll; `Done` is reported once, so it is latched); the driver ticks once a second and returns one
+                            // action. A move into DFS arms the DFS watch, so radar and CAC are handled as at boot.
+                            #[cfg(feature = "ari")]
+                            if !wifi_off {
+                                let now_ms = now() / (freq / 1000).max(1);
+                                let es = cyw43::escan_poll(now_ms); // once per iteration: `Done` is reported only once
+                                if matches!(es, cyw43::EscanState::Done { .. } | cyw43::EscanState::TimedOut { .. }) {
+                                    ari_scan_done = true;
+                                }
+                                if now() / freq != ari_last_s {
+                                    ari_last_s = now() / freq;
+                                    if aridrv::drv().is_none() {
+                                        // jitter inside the window, fixed per device (from the BSSID), < 20 min
+                                        let jit = (ap.bssid[4] as u32 * 256 + ap.bssid[5] as u32) % 1200;
+                                        // the capability set follows the firmware this boot loaded (its `ver` banner)
+                                        let (vok, vbuf, vlen) = cyw43::ver_result();
+                                        let caps = if vok { aridrv::caps_for(&vbuf[..vlen.min(vbuf.len())]) } else { aridrv::CAPS_UNKNOWN };
+                                        unsafe {
+                                            *core::ptr::addr_of_mut!(aridrv::DRV) = Some(aridrv::Driver::new(chosen_cs, ari_last_s,
+                                                caps, hal::ari::Profile::RESIDENTIAL, jit));
+                                        }
+                                        kprint!("   [ARI] firmware capabilities: {}\n", if caps == aridrv::CAPS_7_45_265 { "7.45.265 (metal-audited)" } else { "unknown -> conservative (restart only)" });
+                                        let mut seed = [(0u16, 0i16); 32];
+                                        let n = naps.min(seed.len());
+                                        for (k, a) in aps[..n].iter().enumerate() {
+                                            seed[k] = (a.chanspec, a.rssi);
+                                        }
+                                        if let Some(d) = aridrv::drv() {
+                                            d.seed(&seed[..n]);
+                                        }
+                                        kprint!("   [ARI] driver up on {:#06x}: window {:?}, jitter {} s, {} neighbours from the boot scan\n",
+                                            chosen_cs, aridrv::drv().map(|d| d.sched), jit, n);
+                                    }
+                                    let mut heard = [(0u16, 0i16); 32];
+                                    let scan = if ari_scan_done {
+                                        ari_scan_done = false;
+                                        let r = cyw43::escan_results();
+                                        let n = r.len().min(heard.len());
+                                        // our own BSS is not a neighbour (metal M8: it made the block we were in look busy)
+                                        let mut k = 0;
+                                        for b in r[..n].iter().filter(|b| b.bssid != ap.bssid) {
+                                            heard[k] = (b.chanspec, b.rssi);
+                                            k += 1;
+                                        }
+                                        aridrv::ScanObs::Done(&heard[..k])
+                                    } else if es == cyw43::EscanState::Running {
+                                        aridrv::ScanObs::Running
+                                    } else {
+                                        aridrv::ScanObs::Idle
+                                    };
+                                    #[cfg(feature = "mcserve")]
+                                    let utc_s = { let st = mcserve::state(); if st.clock_synced { Some(st.epoch_ms(now()) / 1000) } else { None } };
+                                    #[cfg(not(feature = "mcserve"))]
+                                    let utc_s: Option<u64> = None;
+                                    let healing = heal_act != wifiheal::Action::None
+                                        || matches!(heal.class, wifiheal::Class::Crash | wifiheal::Class::Freeze | wifiheal::Class::BusFaults);
+                                    let obs = aridrv::Obs {
+                                        now_s: ari_last_s,
+                                        utc_s,
+                                        allowed: cyw43::allowed_chanspecs(),
+                                        radar_on: cyw43::radar_on(),
+                                        current: cyw43::current_chanspec(),
+                                        chosen: chosen_cs,
+                                        serving: ap.serve_ready(),
+                                        stations: stas.len() as u16,
+                                        rx_frames: wifi_frames,
+                                        heal: healing,
+                                        scan,
+                                    };
+                                    // bench record: every decision (with the top candidates) and every outcome on the console
+                                    let print_events = || {
+                                        if let Some(d) = aridrv::drv() {
+                                            let (rec, out) = d.take_events();
+                                            if let Some(r) = rec {
+                                                match r.verdict.decision {
+                                                    hal::ari::Decision::Keep(why) => kprint!("   [ARI] decision keep ({}) on {:#06x}", hal::ari::keep_name(why), r.from),
+                                                    hal::ari::Decision::Change { to, method, forced } => kprint!("   [ARI] decision change {:#06x} -> {:#06x} by {}{}", r.from, to,
+                                                        if method == hal::ari::Method::Csa { "csa" } else { "restart" }, if forced { " (forced)" } else { "" }),
+                                                    hal::ari::Decision::Halt(why) => kprint!("   [ARI] decision HALT ({}) on {:#06x}", hal::ari::reject_name(why), r.from),
+                                                }
+                                                kprint!(" | trigger {} | current lo/hi {}/{} | best {:#06x} {}/{} | top", hal::ari::trigger_name(r.trigger),
+                                                    r.verdict.cur_lo, r.verdict.cur_hi, r.verdict.best_cs, r.verdict.best_lo, r.verdict.best_hi);
+                                                for (cs, lo, hi) in d.last_top.iter().filter(|t| t.0 != 0) {
+                                                    kprint!(" {:#06x} {}/{}", cs, lo, hi);
+                                                }
+                                                kprint!("\n");
+                                            }
+                                            match out {
+                                                Some(hal::ari::Outcome::Committed { recover_s }) => kprint!("   [ARI] outcome committed (clients back after {} s)\n", recover_s),
+                                                Some(hal::ari::Outcome::RolledBack(f)) => kprint!("   [ARI] outcome rolled_back ({})\n", hal::ari::fail_name(f)),
+                                                Some(hal::ari::Outcome::Escalated(f)) => kprint!("   [ARI] outcome escalated ({}) -> Wi-Fi self-heal\n", hal::ari::fail_name(f)),
+                                                Some(hal::ari::Outcome::Yielded(f)) => kprint!("   [ARI] outcome yielded ({})\n", hal::ari::fail_name(f)),
+                                                _ => {}
+                                            }
+                                        }
+                                    };
+                                    let act = match ari_pending.take() {
+                                        Some(p) => p,
+                                        None => aridrv::drv().map_or(aridrv::Act::None, |d| d.tick(&obs)),
+                                    };
+                                    print_events();
+                                    // belt and braces with the driver's own guard: never stop the BSS mid-scan
+                                    let act = if es == cyw43::EscanState::Running && matches!(act, aridrv::Act::Move { .. } | aridrv::Act::Csa(_)) {
+                                        ari_pending = Some(act);
+                                        aridrv::Act::None
+                                    } else {
+                                        act
+                                    };
+                                    match act {
+                                        aridrv::Act::None => {}
+                                        aridrv::Act::Scan(n) => {
+                                            let chans = aridrv::drv().map(|d| d.scan_chans).unwrap_or([0; aridrv::SCAN_BUDGET]);
+                                            if let Err(e) = cyw43::escan_start(&chans[..n], aridrv::DWELL_MS, cyw43::allowed_chanspecs(), now_ms) {
+                                                kprint!("   [ARI] passive scan refused: {:?} (deciding on what is known)\n", e);
+                                            }
+                                        }
+                                        aridrv::Act::Move { cs, dfs } => {
+                                            let from = chosen_cs;
+                                            let (ok, ms) = ap_move!(cs, now, freq);
+                                            // the watch follows the target: armed into DFS, cleared when leaving it (a rollback);
+                                            // radar then returns the AP to where ARI came from, not to the boot choice
+                                            dfs_watch = if dfs { Some(hal::DfsWatch::new()) } else { None };
+                                            if dfs && !hal::chanspec_is_dfs(from) {
+                                                dfs_fallback_cs = from;
+                                            }
+                                            kprint!("   [ARI] move {:#06x} -> {:#06x}: serve-ready={} stall {} ms{}\n", from, cs, ok, ms,
+                                                if dfs { " (DFS: the firmware runs the CAC, watching)" } else { "" });
+                                        }
+                                        aridrv::Act::Csa(cs) => {
+                                            let (accepted, st) = cyw43::ap_csa(cs, 5);
+                                            if accepted {
+                                                chosen_cs = cs;
+                                                #[cfg(feature = "mcserve")]
+                                                unsafe {
+                                                    let (p, w) = cyw43::chanspec_primary(cs);
+                                                    (*core::ptr::addr_of_mut!(NET)).channel = p as u16;
+                                                    (*core::ptr::addr_of_mut!(NET)).width_mhz = w;
+                                                }
+                                            }
+                                            kprint!("   [ARI] CSA -> {:#06x}: accepted={} status {}\n", cs, accepted, st);
+                                        }
+                                    }
                                 }
                             }
                             // TX-credit stall snapshot (once per episode): credit 0 for > 2 s with deliveries queued.
@@ -7890,6 +8051,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = superv::persist_selftest(); // the recovery journal across a warm reset
         let _ = wifiheal::selftest(); // audit A7: Wi-Fi self-heal (classify, kick -> bounce -> reload -> one reboot -> degrade)
+        let _ = aridrv::selftest(); // [P-aridrv] ADR 0073: the ARI driver end to end against a mock radio
         #[cfg(not(feature = "cm5"))]
         let _ = wifilive::after_selftest(); // follow-up: Mission Control serving re-evaluated + IPv6 state at an AP restart
         let _ = apcore::selftest();

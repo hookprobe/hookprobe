@@ -212,4 +212,6 @@ Every parameter can be overridden by intent. Overrides pass through the D4 guard
 | AP + monitor concurrency (decides daily vs weekly) | ❌ **not concurrent**: monitor=1 on a serving AP traps 7.45.265 → **weekly window**; never set monitor on a serving AP |
 | Phase 1 capability audit A–J + I2 | ✅ done on metal, stock 7.45.265 — `docs/design/metal-evidence/20261129-ari-capability-audit.md` (PR #1712) |
 | Passive off-channel scan while serving | ✅ on LISTED chanspecs (114 ms / 110 ms dwell, client ≤ 0.6 s); `scan_plan` restricts to the list, budget 8 |
-| Radio-port integration, triggers wiring, evidence, Mission Control | 🔴 not started — waits on the heqk session's review of the integration points, the `sta_info` v4 decode and non-blocking escan reads (G54, G55, G56) |
+| Radio port: `ap_move!`, `ap_csa`, non-blocking escan, `sta_link` | ✅ built + metal-checked by the heqk session (#1715, #1722) |
+| ARI driver + AP-loop arm (window → scan → evaluate → move / CSA → verify → commit / rollback / yield) | 🟡 built, QEMU `[P-aridrv]`; feature `ari` off by default; metal M-rows pending (G54, G55) |
+| Evidence store + JSON | ✅ `CalLog` (G56); endpoint, Mission Control UI, local-time offset key open |

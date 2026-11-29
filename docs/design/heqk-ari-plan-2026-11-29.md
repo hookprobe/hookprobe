@@ -38,8 +38,8 @@ request. Verdicts go into a `docs/design/metal-evidence/` file and are copied he
 | **2 Capabilities + guard + width** | Radio-port probes → capability registry → manifest tokens. Regulatory guard (pure). Country from signed config / confirmed suggestion, applied AP-down. Verified 80 → 40 → 20 ladder (40 only if A3). | G50, G51 | QEMU `[P-ari-cap]`, `[P-ari-guard]`; metal: country set/readback, ladder readback | guard + registry types now; probes after A1/A5/A8 |
 | **3 Telemetry** | Continuous counters, client activity, readback, measurement quality. `chanim` only if A2, `sta_info` only if A6, otherwise modelled inputs labelled `modelled`. | G52 | QEMU `[P-ari-telem]` with recorded counter traces; metal: idle vs load | aggregation now; sources after A2/A6 |
 | **4 Decision engine** ✅ *built 2026-11-29* (`os/kernel/hal/src/ari.rs`; host tests in g1, QEMU `[P-ari]`) | Pure `hal::ari` module: scoring (D5), confidence, hysteresis, persistence, dwell, cooldown (D6), profiles (D10), history decay. | G53 | QEMU `[P-ari-decide]`: the decision rows in §3 | ✅ no hardware dependency |
-| **5 Execution** | CSA path (if A4) or controlled restart. Verify readback, client recovery, rollback. DFS return after the 30-min non-occupancy period. Hands off to `wifiheal` on a failed rollback. | G55 | QEMU `[P-ari-exec]` with a mock port; metal rows E1–E8 | state machine now; CSA after A4 |
-| **6 Scheduling, evidence, Mission Control** | Triggers (D7). Local-time offset config key. `ari_calibration` evidence records. `GET /api/wifi/calibration`, `POST /api/wifi/calibrate`. `/network/wifi` controls + history. | G54, G56 | QEMU + `mc-e2e.sh` + UI suite (g3) | ✅ after phase 4 |
+| **5 Execution** ✅ *built 2026-11-29, metal pending* (`kernel/src/aridrv.rs`, `[P-aridrv]`; arm behind feature `ari`) | CSA path (if A4) or controlled restart. Verify readback, client recovery, rollback. DFS return after the 30-min non-occupancy period. Hands off to `wifiheal` on a failed rollback. | G55 | QEMU `[P-ari-exec]` with a mock port; metal rows E1–E8 | state machine now; CSA after A4 |
+| **6 Scheduling, evidence, Mission Control** 🟡 *window + evidence store built; offset key, endpoints, UI open* | Triggers (D7). Local-time offset config key. `ari_calibration` evidence records. `GET /api/wifi/calibration`, `POST /api/wifi/calibrate`. `/network/wifi` controls + history. | G54, G56 | QEMU + `mc-e2e.sh` + UI suite (g3) | ✅ after phase 4 |
 | **7 Validation** | Metal matrix §3 rows M1–M12 plus a ≥ 7-day soak with a weekly window inside it | all | operator sign-off: production-ready only here | after 2–6 |
 
 Placement (ADR 0073 D2): the `ari` crate is `no_std`, pure and host-testable, in the `os/kernel` workspace. It runs
@@ -139,3 +139,22 @@ Integration agreed with the heqk session (2026-11-29), each its own PR on their 
 Still open before radio wiring: the heqk session's review of the integration points (ADR 0073 D2), the
 `sta_info` v4 / `counters` v10 decode (A6, for `link_quality` and the client 40 MHz rate), non-blocking escan result
 reads in the AP loop, and the M7 / M8 client matrix (iPhone, Android, WPA2-only).
+
+## 7. The driver (2026-11-29)
+
+`kernel/src/aridrv.rs` — pure orchestration, one `Obs` per second in, one `Act` out; the AP-loop arm (cm5 + feature
+`ari`, off by default) executes it with the heqk session's port (`ap_move!`, `ap_csa`, `escan_*`, #1722):
+
+- window (`Schedule::for_radio(false)` = weekly) or operator request → idle gate (Wi-Fi RX > 10 frames/s over 60 s =
+  the associated stations are active: skip, recorded, never late) → `scan_plan` → passive escan (110 ms dwell) →
+  `Ari::evaluate` (modelled) → `Act::Csa` / `Act::Move` → `Exec` → `CalLog` outcome.
+- `Ari::from_boot`: the boot ACS choice starts no dwell period (the monotonic boot clock would otherwise hold the first
+  window for 24 h of uptime).
+- A move into DFS arms `hal::DfsWatch`; a move out (rollback) clears it. Radar during an ARI DFS move ends the move
+  (`Fail::Radar`) and bars the channel for the non-occupancy period; the DFS watch's own fallback stays the mover.
+- Capabilities: the 7.45.265 audited set (`CAPS_7_45_265`) until a per-boot firmware `ver` read selects it (asked of the
+  heqk session).
+
+Before `ari` can be default-on: metal M1 (repeatability), M6 (ladder), M8 (restart recovery), M9 (forced rollback), M10
+(DFS + radar), M12 (7-day soak with a window); the local-time offset key; `/api/wifi/calibration` +
+`POST /api/wifi/calibrate`; the activity proxy replaced by per-station `sta_link` counters.
