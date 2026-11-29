@@ -57,9 +57,31 @@ def pubhex(k):
 
 
 MGMT_MSG = {"confirm": 20, "rollback": 21, "stage": 22, "activate": 23, "pack-rollback": 24, "factory-reset": 32, "rotate": 33,
-            "wifi-heal-test": 40, "artstore-tamper-test": 41}
+            "wifi-heal-test": 40, "artstore-tamper-test": 41, "wifi-diag": 42}
 # BENCH ONLY (kernel feature wifiheal-bench): the `arg` of a wifi-heal-test envelope = the hsh word's op code
 HEAL_TEST_OP = {"freeze": 1, "freeze-once": 2, "fwhalt": 3, "clear": 4}
+# BENCH ONLY (kernel feature wifi-diag): the `arg` of a wifi-diag envelope = op << 28 | operands (kernel wifidiag::arg_for)
+WIFI_DIAG_COUNTRIES = ["DE", "GB", "US"]
+
+
+def wifi_diag_arg(words):
+    """The envelope arg for `wifi diag <op> …` (the words after `wifi diag`); None = a read (no envelope)."""
+    h = lambda w: int(w, 16)
+    op = words[0] if words else ""
+    if op == "csa":
+        mode = int(words[3]) if len(words) > 3 else 0
+        return 1 << 28 | (mode & 0xF) << 24 | int(words[2]) << 16 | h(words[1])
+    if op == "country":
+        return 2 << 28 | WIFI_DIAG_COUNTRIES.index(words[1])
+    if op == "bounce":
+        return 3 << 28 | h(words[1])
+    if op == "monitor":
+        return 4 << 28 | (int(words[1]) & 1)
+    if op == "scan":
+        return 5 << 28 | (int(words[2]) & 0xFFF) << 16 | h(words[1])
+    return None
+
+
 # artifact type codes (kernel artstore::Ty; os_image 0xfe) — the `arg` of activate / pack-rollback envelopes
 TYPE_CODE = {"shield_block": 0, "shield_allow": 1, "ioc": 2, "rules": 3, "oui": 4, "devices": 5, "wan": 6, "wifi": 7,
              "policy": 8, "config": 9, "os_image": 0xFE}

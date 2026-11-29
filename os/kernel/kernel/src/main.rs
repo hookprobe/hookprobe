@@ -95,6 +95,10 @@ mod wifilive;
 // audit A7: Wi-Fi self-heal (the metal port is cm5-only, the mock self-test runs in QEMU)
 #[allow(dead_code)]
 mod wifiheal;
+// BENCH ONLY: the ARI capability audit on the web console (never shipped)
+#[cfg(feature = "wifi-diag")]
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))]
+mod wifidiag;
 // autoheal harness H1: the recovery journal (every EL0 server restart, every Wi-Fi heal rung) -> /api/recoveries
 #[allow(dead_code)]
 mod superv;
@@ -4729,6 +4733,31 @@ fn cm5_p10_probe() {
                                     hal::DfsAct::Wait => {}
                                 }
                             }
+                            // BENCH ONLY (wifi-diag): one queued ARI audit request per iteration; a restart reuses the DFS-fallback path.
+                            #[cfg(feature = "wifi-diag")]
+                            if !wifi_off {
+                                if let wifidiag::After::Restart(cs) = wifidiag::run(chosen_cs, now() / (freq / 1000).max(1)) {
+                                    let t0 = now();
+                                    chosen_cs = cs;
+                                    let _ = cyw43::ap_stop();
+                                    #[cfg(feature = "wpa3")]
+                                    cyw43::ap_sae_forget_all();
+                                    let mut hp = MetalHeal { ssid: ap_ssid, cs: chosen_cs, gtk: &gtk, ap: &mut ap, head: None, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
+                                    let ok = hp.start();
+                                    clear_station_v6_state();
+                                    wifi_tx_dropped += (wq_n + pq_n) as u32;
+                                    wq_n = 0;
+                                    pq_n = 0;
+                                    stas.clear();
+                                    #[cfg(feature = "mcserve")]
+                                    unsafe {
+                                        let (p, w) = cyw43::chanspec_primary(chosen_cs);
+                                        (*core::ptr::addr_of_mut!(NET)).channel = p as u16;
+                                        (*core::ptr::addr_of_mut!(NET)).width_mhz = w;
+                                    }
+                                    wifidiag::restarted(chosen_cs, ok, now().wrapping_sub(t0) / (freq / 1000).max(1), cyw43::current_chanspec());
+                                }
+                            }
                             // TX-credit stall snapshot (once per episode): credit 0 for > 2 s with deliveries queued.
                             if !wifi_off {
                                 let (seq, max, _) = cyw43::ap_diag();
@@ -7888,6 +7917,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = ownerapi::rotate_selftest();
         #[cfg(feature = "netsvc")]
         let _ = upload::selftest();
+        #[cfg(feature = "wifi-diag")]
+        let _ = wifidiag::selftest(); // [P-wifi-diag] (BENCH feature wifi-diag)
         #[cfg(feature = "netsvc")]
         let _ = upload::bench_selftest(); // [P-artstore-bench] (feature artstore-bench) / [P-artstore-bench-off] (default)
         #[cfg(all(feature = "securechannel", feature = "p15-write"))]
