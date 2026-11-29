@@ -71,9 +71,19 @@ for _ in range(3):
         pass
 
 # E1: a confirmed scan from a second host that never establishes
-out = subprocess.run([sys.executable, "-I", os.path.join(HERE, "m8_frames.py"), "scan", BIND, QPORT, "150", SCANNER],
-                     capture_output=True, text=True, timeout=60)
-print("  (injector: %s)" % (out.stdout.strip() or out.stderr.strip()))
+# two bursts a minute apart, timed so the second window is confirmed when the kernel's alert dedup re-arms
+# (doc 57 §4a, run 3)
+inj = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "m8_frames.py"), "scan2", BIND, QPORT, "0", SCANNER],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+meter, t0 = [], time.time()
+while inj.poll() is None:                            # the kernel's own scan-meter view (read-only), for the record
+    try:
+        meter.append({"t": round(time.time() - t0, 1), "enforcement": get("/api/enforcement")})
+    except Exception as e:
+        meter.append({"t": round(time.time() - t0, 1), "error": str(e)})
+    time.sleep(1)
+save("enforcement-during-scan.json", meter)
+print("  (injector: %s)" % inj.stdout.read().strip())
 conf = []
 for _ in range(20):
     d, v = rows()
@@ -95,10 +105,24 @@ ok(p is not None and (p["action"], p["target"], p["ttl_s"], p["reason_code"], p[
 ok(set(props) == {SCANNER}, "E2 no other proposal", json.dumps(sorted(props)))
 sig = [x for x in d if x.get("src_ip") == "10.0.2.2" and x.get("category") == "signature"]
 ok(bool(sig) and "10.0.2.2" not in props, "E3 the C2-4444 signature from 10.0.2.2 gives no proposal", "signature rows: %d" % len(sig))
+PRE = list(fails)                                     # the pre-registered verdict is decided by E1-E3 + E4-E7 below
+SUPP = False
 if p is None:
-    print("VERDICT: FAIL (no proposal; E4-E7 not run: %s)" % ", ".join(fails))
-    save("checks.json", log)
-    sys.exit(1)
+    # Supplementary leg (doc 57 §4b, NOT the pre-registered test): today's kernel records no confirmed-scan
+    # detection for this traffic (§4a), so add ONE synthetic confirmed row to the live rows and run the device half
+    # (approval -> kernel checks -> TTL -> expiry -> audit) against the real device. Reported separately.
+    SUPP = True
+    synth = {"id": "det:synthetic:1", "ts": "%d.000" % int(time.time()), "category": "port_scan",
+             "rule_msg": "Port scan (DROP, quarantine)", "src_ip": SCANNER}
+    props = hq.proposals_from_device(d + [synth], v, gw, R2)
+    save("proposals-supplementary.json", props)
+    p = props.get(SCANNER)
+    print("  --- supplementary leg (one synthetic confirmed detection; the device half is real) ---")
+    ok(p is not None and p["action"] == "hold_ip" and p["reason_code"] == "scan.confirmed.ip", "S2 the compiler proposes hold_ip for the synthetic confirmed row", json.dumps(p))
+    if p is None:
+        save("checks.json", log)
+        print("VERDICT: FAIL (pre-registered: %s; supplementary: no proposal)" % ", ".join(PRE))
+        sys.exit(1)
 
 # E7 guards (before approving)
 for bad, name in ((lambda: hq.approval(p, 60, p["expires_at"] + 1), "E7 an approval after expires_at is refused"),
@@ -137,5 +161,10 @@ ok(not any(x["target"] == SCANNER for x in a3["active"]), "E6 no active action f
 ok(any(x.get("target") == SCANNER and str(x.get("reason", "")).startswith("hqprop1") for x in a3["audit"]), "E6 the audit row remains")
 
 save("checks.json", log)
+if SUPP:
+    rest = [f for f in fails if f not in PRE]
+    print("VERDICT: FAIL (pre-registered: %s)" % ", ".join(PRE))
+    print("SUPPLEMENTARY (device half, synthetic evidence): %s" % ("PASS" if not rest else "FAIL (" + ", ".join(rest) + ")"))
+    sys.exit(1)
 print("VERDICT: %s" % ("PASS" if not fails else "FAIL (" + ", ".join(fails) + ")"))
 sys.exit(0 if not fails else 1)
