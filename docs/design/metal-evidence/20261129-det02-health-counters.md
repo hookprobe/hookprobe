@@ -28,3 +28,13 @@ uploaded as `type rules` (operator-signed pack + owner HQMGMT1 activate envelope
 
 (Run 1 also showed a check bug — every upload opens a session and evicts the oldest, the check's own; fixed by a
 fresh login per read. The device answered throughout.)
+
+## AH-D1: every functional probe runs on the device (image `probes-d58513ad4`, OTA committed)
+`GET /api/recoveries` → `probes.by_server` (new): after ~4.5 min of uptime the supervisor had probed each server
+4 times (one slot per 15 s, so once a minute per server), none failed:
+
+    {"period_ms": 15000, "run": 16, "failed": 0, "by_server": {"el0-lansvc": {"run": 4, "failed": 0},
+     "el0-tlshost": {"run": 4, "failed": 0}, "el0-hsh": {"run": 4, "failed": 0}, "el0-wpa": {"run": 4, "failed": 0}}}
+
+So the D1 "abandoned endpoint" probes of el0-hsh and el0-wpa are live on metal; a wrong answer is caught and reset
+as proven in QEMU (`[P-probe-hsh]`, `[P-probe-wpa]`).
