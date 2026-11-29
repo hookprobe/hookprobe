@@ -44,7 +44,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | NET-03 | WPA3-SAE + PMF, transition default | eng | done+metal | 20261110-batch38-47.md, 20261111-batch59-63.md |
 | SEC-01 | ADR 0050 D4 parsers in EL0 | eng → op | **gate text stale** (see C1); work done+metal | 20261111-batch59-63.md, 20261114-evening.md; ADR 0065 D6 |
 | SEC-02 | coverage-guided parser fuzzing | eng | done (host) | fuzz-evidence.md |
-| SEC-03 | Mission Control e2e (HTTPS PQ, browser, actions) | eng | done-QEMU (gate = mc-e2e) | mc-e2e |
+| SEC-03 | Mission Control e2e (HTTPS PQ, browser, actions) | eng | done+metal (PQ hybrid verified; browser 17/17 on both paths; actions guards) | metal-evidence/20261129-sec03-mc-e2e.md |
 | SEC-04 | replay guard, write rate limit, login throttle | eng | done+metal | metal-evidence/20261129-sec04-metal.md (14/14) |
 | SEC-05 | owner-signed config + G46 enrol/rotate | op | blocked (G46 security review, never waived) | journey 20/20 metal 20261111-batch59-63.md |
 | DET-01 | benign-corpus false-positive rate | op | blocked (tuning proposals await op) | det01-home-24h-2026-11-13.md |
