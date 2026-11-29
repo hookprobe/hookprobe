@@ -27,7 +27,7 @@ use neuro_contract::{context_ids, grounding, guard, write_system, IdList, Lang, 
 use crate::ledger::{Kind, Record};
 use crate::limits::*;
 use crate::place::{place_excluding, Env, PlaceRefusal};
-use crate::tools::{authorize, authorize_inv, ToolCall, ToolRefusal};
+use crate::tools::{authorize, authorize_inv, Finding, ToolCall, ToolRefusal};
 use neuro_contract::inv;
 use crate::verify::{verify_context, verify_grounded, Grounding, Verification};
 
@@ -40,6 +40,9 @@ pub enum Event<'a> {
     SignRefused(u16),
     Frame(&'a [u8]),
     ToolResult { class: u8, data: &'a [u8] },
+    /// A tool's result with what the tool says it means ([`Finding`] as a byte; unknown values count as
+    /// none). [`Event::ToolResult`] is this with no finding.
+    ToolOutcome { class: u8, finding: u8, data: &'a [u8] },
     ToolFailed,
     Tick,
     /// The owner's kill switch or job cancellation.
@@ -102,6 +105,117 @@ pub enum Investigation {
     Proposed = 3,
     /// The call was well formed but not permitted for this job (see the `ToolRefused` record).
     Refused = 4,
+    /// A read tool's result was typed `clears`: the investigation stopped there. No model saw the result and
+    /// no model text is shown. The earlier verdict stands; the owner is shown the clearing tool's sentence
+    /// ([`Harness::cleared_by`]).
+    Cleared = 5,
+}
+
+/// What one model call of an investigation led to. [`Harness::sequence`] gives them in order, so that anyone
+/// reading a job later sees what was asked, what came back and why the job went on or stopped, without the
+/// prompt, the answer or the result text (those are not kept).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// The model call, counted from 1.
+    pub call: u8,
+    /// The prompt of this call already held a `RESULT` line (the calls Neuro's doc 56 would route to ftT).
+    pub after_result: bool,
+    /// Index into `neuro_contract::inv::TOOLS`, or [`Step::NO_TOOL`].
+    pub tool: u8,
+    /// Index of the alias ([`Harness::entity`]); meaningful when `tool` is.
+    pub entity: u8,
+    pub did: Did,
+    /// What the tool said its result means; `None` unless `did` is [`Did::Ran`] and a result came back.
+    pub finding: Finding,
+    pub then: Then,
+    /// With [`Did::Refused`]: the [`ToolRefusal`].
+    pub code: u8,
+}
+
+/// What the model's answer was taken as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Did {
+    #[default]
+    Nothing = 0,
+    /// Free text: no check asked for.
+    NoCheck = 1,
+    /// A read tool was run by the device.
+    Ran = 2,
+    /// A policy change was staged for the owner.
+    Proposed = 3,
+    /// A well-formed call that this job may not make.
+    Refused = 4,
+    /// Not an answer the contract allows.
+    Malformed = 5,
+}
+
+/// What happened next, and why.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Then {
+    /// Not concluded: the job ended elsewhere (cancelled, timed out) or is still running.
+    #[default]
+    Open = 0,
+    /// The result went into the next call's context.
+    Next = 1,
+    /// The stop rule: the result was typed `clears`.
+    StopCleared = 2,
+    /// The model asked for nothing more.
+    StopNoCheck = 3,
+    StopProposed = 4,
+    StopRefused = 5,
+    /// The job's step budget is used up.
+    StopSteps = 6,
+    /// The result's data class may not reach this provider: it stays on the device.
+    StopClass = 7,
+    StopMalformed = 8,
+    /// The device gave no result, or one that is not one line of inert text.
+    StopToolFailed = 9,
+}
+
+impl Step {
+    pub const NO_TOOL: u8 = 0xff;
+    pub const LEN: usize = 8;
+    pub const EMPTY: Step = Step { call: 0, after_result: false, tool: 0, entity: 0, did: Did::Nothing, finding: Finding::None, then: Then::Open, code: 0 };
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        [self.call, u8::from(self.after_result), self.tool, self.entity, self.did as u8, self.finding as u8, self.then as u8, self.code]
+    }
+
+    fn tool_name(&self) -> &'static [u8] {
+        inv::TOOLS.get(usize::from(self.tool)).map_or(b"-", |t| t.name.as_bytes())
+    }
+}
+
+impl Did {
+    pub fn name(self) -> &'static [u8] {
+        match self {
+            Self::Nothing => b"nothing",
+            Self::NoCheck => b"no check asked",
+            Self::Ran => b"ran",
+            Self::Proposed => b"staged for the owner",
+            Self::Refused => b"refused",
+            Self::Malformed => b"not a valid answer",
+        }
+    }
+}
+
+impl Then {
+    pub fn name(self) -> &'static [u8] {
+        match self {
+            Self::Open => b"open",
+            Self::Next => b"next call",
+            Self::StopCleared => b"stop: cleared by the tool",
+            Self::StopNoCheck => b"stop: nothing more asked",
+            Self::StopProposed => b"stop: proposal staged",
+            Self::StopRefused => b"stop: call not permitted",
+            Self::StopSteps => b"stop: step budget used",
+            Self::StopClass => b"stop: result stays on the device",
+            Self::StopMalformed => b"stop: rejected",
+            Self::StopToolFailed => b"stop: tool failed",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +302,9 @@ pub struct Harness {
     tier_raw: u8,
     now_ms: u64,
     step: u8,
+    /// The investigation's steps so far ([`Harness::sequence`]).
+    seq: [Step; crate::limits::MAX_STEPS as usize],
+    n_seq: u8,
     refusals: u8,
     out_units_total: u32,
     compute_ms_total: u32,
@@ -257,6 +374,8 @@ impl Harness {
             tier_raw: 0,
             now_ms: 0,
             step: 0,
+            seq: [Step::EMPTY; crate::limits::MAX_STEPS as usize],
+            n_seq: 0,
             refusals: 0,
             out_units_total: 0,
             compute_ms_total: 0,
@@ -311,6 +430,8 @@ impl Harness {
         self.tier_raw = 0;
         self.now_ms = 0;
         self.step = 0;
+        self.seq = [Step::EMPTY; crate::limits::MAX_STEPS as usize];
+        self.n_seq = 0;
         self.refusals = 0;
         self.out_units_total = 0;
         self.compute_ms_total = 0;
@@ -378,6 +499,79 @@ impl Harness {
     }
     pub fn prompt(&self) -> &[u8] {
         self.prompt.as_slice()
+    }
+
+    /// The investigation so far, one entry per model call, in order.
+    pub fn sequence(&self) -> &[Step] {
+        self.seq.get(..usize::from(self.n_seq)).unwrap_or(&[])
+    }
+
+    /// The tool and the alias whose result ended the investigation under the stop rule. The owner is shown
+    /// that tool's sentence, which the host has; the harness kept only its hash.
+    pub fn cleared_by(&self) -> Option<(u8, u8)> {
+        self.sequence().last().filter(|s| s.then == Then::StopCleared).map(|s| (s.tool, s.entity))
+    }
+
+    /// [`Harness::sequence`] as text, one line per model call, in fixed words (see `Did::name`, `Then::name`,
+    /// `Finding::name`):
+    ///
+    /// ```text
+    /// call 1: lookup_reputation R1 -> ran -> finding none -> next call
+    /// call 2 after-result: query_dns H1 -> ran -> finding clears -> stop: cleared by the tool
+    /// ```
+    ///
+    /// It names tools and aliases only: no address, no prompt, no answer, no result text. Returns the bytes
+    /// written, or `None` if `out` is too small.
+    pub fn write_sequence(&self, out: &mut [u8]) -> Option<usize> {
+        let mut w = Cursor { out, n: 0 };
+        for s in self.sequence() {
+            w.put(b"call ")?;
+            w.dec(s.call)?;
+            if s.after_result {
+                w.put(b" after-result")?;
+            }
+            w.put(b": ")?;
+            if s.tool != Step::NO_TOOL {
+                w.put(s.tool_name())?;
+                w.put(b" ")?;
+                w.put(self.entity(s.entity).unwrap_or(b"?"))?;
+                w.put(b" -> ")?;
+            }
+            w.put(s.did.name())?;
+            if s.did == Did::Refused {
+                w.put(b" (reason ")?;
+                w.dec(s.code)?;
+                w.put(b")")?;
+            }
+            if s.did == Did::Ran && !matches!(s.then, Then::Open | Then::StopToolFailed) {
+                w.put(b" -> finding ")?;
+                w.put(s.finding.name())?;
+            }
+            w.put(b" -> ")?;
+            w.put(s.then.name())?;
+            w.put(b"\n")?;
+        }
+        Some(w.n)
+    }
+
+    fn note(&mut self, tool: u8, entity: u8, did: Did, then: Then, code: u8) {
+        // A call's prompt held a RESULT line if an earlier step's result went on to the next call.
+        let after_result = self.sequence().iter().any(|s| s.then == Then::Next);
+        let step = Step { call: self.step, after_result, tool, entity, did, finding: Finding::None, then, code };
+        if let Some(slot) = self.seq.get_mut(usize::from(self.n_seq)) {
+            *slot = step;
+            self.n_seq = self.n_seq.saturating_add(1);
+        }
+    }
+
+    /// Conclude the step whose tool is running.
+    fn conclude(&mut self, finding: Finding, then: Then) {
+        if let Some(s) = usize::from(self.n_seq).checked_sub(1).and_then(|i| self.seq.get_mut(i)) {
+            if s.did == Did::Ran && s.then == Then::Open {
+                s.finding = finding;
+                s.then = then;
+            }
+        }
     }
     pub fn capability(&self) -> Option<&HpExec> {
         self.has_cap.then_some(&self.cap)
@@ -465,8 +659,12 @@ impl Harness {
             }
             // A worker frame outside a call (late, duplicate FINAL, replayed): the worker misbehaves.
             (_, Event::Frame(_)) => self.finish(out, Outcome::Rejected(Violation::AfterFinal)),
-            (State::AwaitTool, Event::ToolResult { class, data }) => self.tool_result(class, data, out),
-            (State::AwaitTool, Event::ToolFailed) => self.finish(out, Outcome::Aborted(Abort::ToolFailed)),
+            (State::AwaitTool, Event::ToolResult { class, data }) => self.tool_result(class, Finding::None, data, out),
+            (State::AwaitTool, Event::ToolOutcome { class, finding, data }) => self.tool_result(class, Finding::from_u8(finding), data, out),
+            (State::AwaitTool, Event::ToolFailed) => {
+                self.conclude(Finding::None, Then::StopToolFailed);
+                self.finish(out, Outcome::Aborted(Abort::ToolFailed))
+            }
             (_, Event::Tick) => {}
             _ => self.finish(out, Outcome::Aborted(Abort::HostProtocol)),
         }
@@ -860,18 +1058,26 @@ impl Harness {
     /// does for the explainer; a well-formed call is authorized on its own, whatever the model was offered.
     fn inv_answer(&mut self, output_hash: [u8; 32], out: &mut Actions) {
         let call = match inv::parse_answer(self.output.as_slice(), &self.ents) {
-            Err(_) => return self.finish(out, Outcome::Rejected(Violation::Schema)),
-            Ok(inv::Answer::NoTool) => return self.finish(out, Outcome::Investigated(Investigation::NoCheck)),
+            Err(_) => {
+                self.note(Step::NO_TOOL, 0, Did::Malformed, Then::StopMalformed, 0);
+                return self.finish(out, Outcome::Rejected(Violation::Schema));
+            }
+            Ok(inv::Answer::NoTool) => {
+                self.note(Step::NO_TOOL, 0, Did::NoCheck, Then::StopNoCheck, 0);
+                return self.finish(out, Outcome::Investigated(Investigation::NoCheck));
+            }
             Ok(inv::Answer::Call(c)) => c,
         };
         let typed = match authorize_inv(&call, &self.job, self.ents.len()) {
             Ok(t) => t,
             Err(why) => {
+                self.note(call.tool, call.entity, Did::Refused, Then::StopRefused, why as u8);
                 out.push(Action::Ledger(self.record(Kind::ToolRefused, why as u16, output_hash)));
                 return self.finish(out, Outcome::Investigated(Investigation::Refused));
             }
         };
         if typed.is_proposal() {
+            self.note(call.tool, call.entity, Did::Proposed, Then::StopProposed, 0);
             out.push(Action::Ledger(self.record(Kind::Proposed, typed.bit().into(), output_hash)));
             out.push(Action::Propose(typed));
             return self.finish(out, Outcome::Investigated(Investigation::Proposed));
@@ -882,6 +1088,7 @@ impl Harness {
         self.pending_kind = 3;
         self.pending_inv = [tool, entity, policy];
         self.pending_minutes = minutes;
+        self.note(tool, entity, Did::Ran, Then::Open, 0);
         out.push(Action::RunTool(typed));
         self.state = State::AwaitTool;
     }
@@ -890,17 +1097,35 @@ impl Harness {
     /// newline would let a result forge a card or another result, so it is refused. The ledger gets the
     /// result's hash, not its content. The result goes into the next call's context only if its class may
     /// reach this provider and a step is left; otherwise the job ends with the check done.
-    fn inv_result(&mut self, call: ToolCall, class: u8, data: &[u8], out: &mut Actions) {
+    ///
+    /// The stop rule (Neuro doc 56, the operator's decision of 2026-11-29 on R13): a result the tool typed
+    /// `clears` ends the investigation here. It is checked before anything else is decided about the result,
+    /// so no model sees a clearing result and none can argue with it. The earlier verdict stands.
+    fn inv_result(&mut self, call: ToolCall, class: u8, finding: Finding, data: &[u8], out: &mut Actions) {
         let (Some(class), Some(tier)) = (DataClass::from_u8(class), self.tier()) else {
             return self.finish(out, Outcome::Aborted(Abort::HostProtocol));
         };
         if data.is_empty() || data.len() > MAX_TOOL_RESULT || !inert_text(data) || data.contains(&b'\n') {
+            self.conclude(Finding::None, Then::StopToolFailed);
             return self.finish(out, Outcome::Aborted(Abort::ToolFailed));
         }
-        out.push(Action::Ledger(self.record(Kind::ToolRun, call.bit().into(), sha256(&[data]))));
-        if !allowed(class, tier, &self.env.policy) || self.step >= self.job.budget.max_steps {
+        let digest = sha256(&[data]);
+        out.push(Action::Ledger(self.record(Kind::ToolRun, u16::from(call.bit()) | (finding as u16) << 8, digest)));
+        if finding == Finding::Clears {
+            let mixed = self.sequence().iter().any(|s| s.finding == Finding::Supports);
+            self.conclude(finding, Then::StopCleared);
+            out.push(Action::Ledger(self.record(Kind::StoppedCleared, u16::from(mixed), digest)));
+            return self.finish(out, Outcome::Investigated(Investigation::Cleared));
+        }
+        if !allowed(class, tier, &self.env.policy) {
+            self.conclude(finding, Then::StopClass);
             return self.finish(out, Outcome::Investigated(Investigation::Checked));
         }
+        if self.step >= self.job.budget.max_steps {
+            self.conclude(finding, Then::StopSteps);
+            return self.finish(out, Outcome::Investigated(Investigation::Checked));
+        }
+        self.conclude(finding, Then::Next);
         let ToolCall::Investigate { entity, .. } = call else { return self.finish(out, Outcome::Aborted(Abort::HostProtocol)) };
         // "RESULT <tool> <alias>: <text>", after the cards. `results_raw` is the context's tail as the device
         // wrote it; the provider sees it after guard A.
@@ -946,10 +1171,10 @@ impl Harness {
         self.begin_call(out);
     }
 
-    fn tool_result(&mut self, class: u8, data: &[u8], out: &mut Actions) {
+    fn tool_result(&mut self, class: u8, finding: Finding, data: &[u8], out: &mut Actions) {
         let Some(call) = self.take_pending() else { return self.finish(out, Outcome::Aborted(Abort::HostProtocol)) };
         if matches!(call, ToolCall::Investigate { .. }) {
-            return self.inv_result(call, class, data, out);
+            return self.inv_result(call, class, finding, data, out);
         }
         let Some(tier) = self.tier() else { return self.finish(out, Outcome::Aborted(Abort::HostProtocol)) };
         // Data flow: a result goes to the provider only if its class may go there.
@@ -1013,6 +1238,27 @@ fn card_line(id: u16, card: &[u8], out: &mut [u8]) -> Option<usize> {
     let s = b.as_slice();
     out.get_mut(..s.len())?.copy_from_slice(s);
     Some(s.len())
+}
+
+/// Writes text into a caller's slice.
+struct Cursor<'b> {
+    out: &'b mut [u8],
+    n: usize,
+}
+
+impl Cursor<'_> {
+    fn put(&mut self, s: &[u8]) -> Option<()> {
+        let end = self.n.checked_add(s.len())?;
+        self.out.get_mut(self.n..end)?.copy_from_slice(s);
+        self.n = end;
+        Some(())
+    }
+    fn dec(&mut self, v: u8) -> Option<()> {
+        let digit = |x: Option<u8>| b'0'.saturating_add(x.unwrap_or(0));
+        let digits = [digit(v.checked_div(100)), digit(v.checked_div(10).and_then(|t| t.checked_rem(10))), digit(v.checked_rem(10))];
+        let skip = if v >= 100 { 0 } else if v >= 10 { 1 } else { 2 };
+        self.put(digits.get(skip..)?)
+    }
 }
 
 /// The language of the device's prompt and of guard E's template sentence.

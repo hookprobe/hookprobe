@@ -73,6 +73,7 @@ use crate::wire::Writer;
 /// IN of CMD_EVENT: tag u8, now_ms u64, then per tag:
 /// 1 Start · 2 SessionOpened tier u8 binding[32] · 3 SessionFailed · 4 Signed len u16 blob · 5 SignRefused u16
 /// · 6 Frame len u16 bytes · 7 ToolResult class u8 len u16 data · 8 ToolFailed · 9 Tick · 10 Cancel
+/// · 11 ToolOutcome class u8 finding u8 len u16 data (`tools::Finding`; 7 is this with finding none)
 pub fn decode_event(b: &[u8]) -> Option<(u64, Event<'_>)> {
     let r = &mut Reader::new(b);
     let tag = r.u8()?;
@@ -98,6 +99,11 @@ pub fn decode_event(b: &[u8]) -> Option<(u64, Event<'_>)> {
         8 => Event::ToolFailed,
         9 => Event::Tick,
         10 => Event::Cancel,
+        11 => {
+            let (class, finding) = (r.u8()?, r.u8()?);
+            let n = usize::from(r.u16()?);
+            Event::ToolOutcome { class, finding, data: r.take(n)? }
+        }
         _ => return None,
     };
     r.done().then_some((now, ev))
