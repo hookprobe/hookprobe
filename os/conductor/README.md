@@ -361,6 +361,14 @@ on the CPU path (a diagnostic). No disagreement beyond a near-tie in 866 explain
 steps; all 5 investigation turns equal the server's tokens. The sample is small; a whole-set run comes with the
 packed layout. Table in `NEURO_ALIGNMENT.md`, last section.
 
+**4-bit weights, packed layout (2026-11-29).** `neuro_kernels::kqp` packs `Q4_K` and `Q6_K` matrices four rows
+to a record with the scales decoded, as `q8::pack` does for `Q8_0`: lossless (every row unpacks to its exact
+GGUF bytes), +3.8% bytes on a real file, and the scale arithmetic in vector code. Every value, scalar or NEON,
+is the GGUF reference's bit for bit. `ftFg-q4_k_m.gguf` on the build host, one thread: 0.047 s per token packed
+against 0.135 s on the GGUF layout; the packed `Q8_0` file runs at 0.033 s. So a 4-bit token now costs about 1.4
+times an 8-bit one here, for 1.14 GB of weights instead of 1.94 GB. No bundle carries a packed `Q4_K_M` model
+yet; `Q8_0` stays shipped.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.

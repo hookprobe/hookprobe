@@ -39,7 +39,7 @@ use crate::Simd;
 /// Weights per super-block.
 pub const KB: usize = 256;
 /// Activation blocks (of [`QK`] columns) per super-block.
-const SUBS: usize = KB / QK;
+pub(crate) const SUBS: usize = KB / QK;
 /// Bytes per super-block.
 pub const Q4K_BYTES: usize = 144;
 pub const Q6K_BYTES: usize = 210;
@@ -213,36 +213,39 @@ fn fits(kind: Kq, w: &[u8], x: &Act) -> bool {
     act_ok(x) && n % KB == 0 && n <= MAX_COLS && w.len() == kind.row_bytes(n)
 }
 
-fn row_k(kind: Kq, w: &[u8], x: &Act, k: i32) -> i64 {
+/// The grid terms of one super-block (`b`: its bytes; `xq`, `xs`: its 256 activations and 8 scales), summed.
+pub(crate) fn block_k(kind: Kq, b: &[u8], xq: &[i8], xs: &[(i32, i32)], k: i32) -> i64 {
     let mut acc: i64 = 0;
-    let supers = w.chunks_exact(kind.block_bytes()).zip(x.q.chunks_exact(KB).zip(x.scale.chunks_exact(SUBS)));
-    for (b, (xq, xs)) in supers {
-        match kind {
-            Kq::Q4K => {
-                let Some(q) = Q4::new(b) else { continue };
-                for (j, (xb, &(cm, e))) in xq.chunks_exact(QK).zip(xs).enumerate() {
-                    let dot: i32 = q.values(j).zip(xb).map(|(v, &a)| v * i32::from(a)).sum();
-                    let sum: i32 = xb.iter().map(|&a| i32::from(a)).sum();
-                    acc = acc.wrapping_add(q4_terms(&q, j, dot, sum, cm, eb(e, k)));
-                }
+    match kind {
+        Kq::Q4K => {
+            let Some(q) = Q4::new(b) else { return 0 };
+            for (j, (xb, &(cm, e))) in xq.chunks_exact(QK).zip(xs).enumerate() {
+                let dot: i32 = q.values(j).zip(xb).map(|(v, &a)| v * i32::from(a)).sum();
+                let sum: i32 = xb.iter().map(|&a| i32::from(a)).sum();
+                acc = acc.wrapping_add(q4_terms(&q, j, dot, sum, cm, eb(e, k)));
             }
-            Kq::Q6K => {
-                let Some(q) = Q6::new(b) else { continue };
-                for (g, (xb, &(cm, e))) in xq.chunks_exact(QK).zip(xs).enumerate() {
-                    let (mut d0, mut d1) = (0i32, 0i32);
-                    for (i, (v, &a)) in q.values(g).zip(xb).enumerate() {
-                        if i < 16 {
-                            d0 += v * i32::from(a);
-                        } else {
-                            d1 += v * i32::from(a);
-                        }
+        }
+        Kq::Q6K => {
+            let Some(q) = Q6::new(b) else { return 0 };
+            for (g, (xb, &(cm, e))) in xq.chunks_exact(QK).zip(xs).enumerate() {
+                let (mut d0, mut d1) = (0i32, 0i32);
+                for (i, (v, &a)) in q.values(g).zip(xb).enumerate() {
+                    if i < 16 {
+                        d0 += v * i32::from(a);
+                    } else {
+                        d1 += v * i32::from(a);
                     }
-                    acc = acc.wrapping_add(q6_term(&q, g, d0, d1, cm, eb(e, k)));
                 }
+                acc = acc.wrapping_add(q6_term(&q, g, d0, d1, cm, eb(e, k)));
             }
         }
     }
-    finish(acc, k)
+    acc
+}
+
+fn row_k(kind: Kq, w: &[u8], x: &Act, k: i32) -> i64 {
+    let supers = w.chunks_exact(kind.block_bytes()).zip(x.q.chunks_exact(KB).zip(x.scale.chunks_exact(SUBS)));
+    finish(supers.fold(0i64, |acc, (b, (xq, xs))| acc.wrapping_add(block_k(kind, b, xq, xs, k))), k)
 }
 
 /// Reference: one row of type `kind` times quantised activations, in the activations' unit. `wexp` is the

@@ -411,6 +411,26 @@ fn canonical(mw: i16, nsw: i16) -> bool {
     }
 }
 
+/// A binary16 scale as the packed layouts store it: `(mantissa, exponent)`, value = mantissa · 2^exponent,
+/// with −0 kept apart so that [`half_unpack`] returns the same bits. Infinity and NaN are the caller's to refuse.
+pub(crate) fn half_pack(bits: u16) -> (i16, i16) {
+    let (m, s) = half_parts(bits);
+    (m as i16, if m == 0 && bits & 0x8000 != 0 { NEG_ZERO } else { -s as i16 })
+}
+
+/// The binary16 bits a canonical packed scale came from; None if it is not canonical.
+pub(crate) fn half_unpack(mw: i16, nsw: i16) -> Option<u16> {
+    if !canonical(mw, nsw) {
+        return None;
+    }
+    let m = mw.unsigned_abs();
+    let sign: u16 = if mw < 0 || nsw == NEG_ZERO { 0x8000 } else { 0 };
+    Some(match m {
+        0..=1023 => sign | m,
+        _ => sign | (((25 + nsw) as u16) << 10) | (m - 1024),
+    })
+}
+
 /// Pack a GGUF-layout matrix (`rows × cols`) into `out` (`packed_bytes(rows, cols)` long). Refuses (false,
 /// `out` unspecified) wrong lengths and infinite or NaN scales.
 pub fn pack(gguf: &[u8], rows: usize, cols: usize, out: &mut [u8]) -> bool {

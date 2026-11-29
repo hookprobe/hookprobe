@@ -411,8 +411,19 @@ fn admission_refuses_a_k_quant_matrix_that_is_not_what_it_says() {
     // A width that is a multiple of 32 but not of 256 has no K-quant rows.
     let narrow = Mat::kquant(Kq::Q4K, 2, 32, &[0u8; 36]);
     assert!(Model { embed: narrow, ..good }.check().is_err());
-    // A K-quant matrix has no packed form.
-    assert!(e.pack_into(&mut vec![0u8; 1 << 20]).is_none());
+    // Packing needs exactly the packed size, and a packed matrix does not pack again.
+    assert!(e.pack_into(&mut vec![0u8; e.packed_bytes() + 16]).is_none());
+    let mut buf = vec![0u8; e.packed_bytes()];
+    let p = e.pack_into(&mut buf).unwrap();
+    assert!(p.pack_into(&mut vec![0u8; p.packed_bytes()]).is_none());
+    assert!(Model { embed: p, ..good }.check().is_ok());
+    // A packed matrix read as the other type, with the wrong exponent, or with a record pack cannot write.
+    assert!(Model { embed: Mat { kq: Some(Kq::Q4K), ..p }, ..good }.check().is_err());
+    assert!(Model { embed: Mat { wexp: p.wexp + 1, ..p }, ..good }.check().is_err());
+    assert!(Model { embed: Mat { packed: false, ..p }, ..good }.check().is_err());
+    let mut bad = p.w.to_vec();
+    bad[0..2].copy_from_slice(&4000i16.to_le_bytes());
+    assert!(Model { embed: Mat::kquant_packed(Kq::Q6K, D.vocab, D.d_model, &bad), ..good }.check().is_err());
 }
 
 #[test]
@@ -446,4 +457,50 @@ fn neon_gives_the_scalar_logits_and_cache_exactly() {
     m.forward(Simd::SCALAR, &[5], pos, &mut kvs, &mut ws, Head::Rows(&list)).unwrap();
     m.forward(neon, &[5], pos, &mut kvn, &mut wn, Head::Rows(&list)).unwrap();
     assert!(ws.logits_of(0, D.vocab) == wn.logits_of(0, D.vocab), "pruned-head logits differ");
+}
+
+#[test]
+fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
+    #[allow(unused_mut)]
+    let mut sets = vec![Simd::SCALAR];
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if std::arch::is_aarch64_feature_detected!("dotprod") {
+        // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
+        sets.push(unsafe { Simd::neon_dot() });
+    }
+    let rope = build::rope_neox_table(D.max_ctx, D.head_dim, THETA);
+    let b = build_model(29);
+    let ls = layers(&b);
+    let m = model(&b, &ls, &rope);
+    // Pack every matrix (the load-time step); each row unpacks to its exact bytes.
+    let pk = |x: &Mat| -> Mat<'static> {
+        let buf: &'static mut [u8] = vec![0u8; x.packed_bytes()].leak();
+        let p = x.pack_into(buf).unwrap();
+        let kind = x.kq.unwrap();
+        let mut row = vec![0u8; kind.row_bytes(x.cols)];
+        for r in 0..x.rows {
+            assert!(neuro_kernels::kqp::unpack_row(kind, p.w, x.rows, x.cols, r, &mut row));
+            assert_eq!(&row[..], &x.w[r * row.len()..(r + 1) * row.len()]);
+        }
+        p
+    };
+    let pls: Vec<Layer> = ls.iter().map(|l| Layer { wq: pk(&l.wq), wk: pk(&l.wk), wv: pk(&l.wv), wo: pk(&l.wo), w_gate: pk(&l.w_gate), w_up: pk(&l.w_up), w_down: pk(&l.w_down), ..*l }).collect();
+    let pm = Model { embed: pk(&m.embed), layers: &pls, ..m };
+    pm.check().unwrap();
+    let toks: Vec<usize> = (0..10).map(|i| (i * 61 + 11) % D.vocab).collect();
+    let list: Vec<u32> = vec![0, 1, 2, 3, 4, 77, 78, 316, 319];
+    // The GGUF-layout model on the scalar reference is what every other combination must equal.
+    for simd in sets {
+        let (mut mem, mut refmem) = (Mem::new(4), Mem::new(4));
+        let ((mut kv, mut w), (mut kvr, mut wr)) = (mem.split(4), refmem.split(4));
+        for (c, chunk) in toks.chunks(4).enumerate() {
+            m.forward(Simd::SCALAR, chunk, 4 * c, &mut kvr, &mut wr, Head::All).unwrap();
+            pm.forward(simd, chunk, 4 * c, &mut kv, &mut w, Head::All).unwrap();
+            assert!(wr.logits == w.logits, "{}: logits differ in chunk {c}", simd.name());
+        }
+        assert!(kvr.vals == kv.vals && kvr.shifts == kv.shifts, "{}: the caches differ", simd.name());
+        m.forward(Simd::SCALAR, &[9], toks.len(), &mut kvr, &mut wr, Head::Rows(&list)).unwrap();
+        pm.forward(simd, &[9], toks.len(), &mut kv, &mut w, Head::Rows(&list)).unwrap();
+        assert!(wr.logits_of(0, D.vocab) == w.logits_of(0, D.vocab), "{}: pruned-head logits differ", simd.name());
+    }
 }
