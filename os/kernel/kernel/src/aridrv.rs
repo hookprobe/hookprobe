@@ -62,7 +62,8 @@ pub const DWELL_MS: u32 = 110;
 pub const ACTIVE_FPS: u32 = 10;
 pub const ACT_WINDOW_S: usize = 60;
 const NEIGH_N: usize = 64;
-const CAND_N: usize = 32;
+/// Candidate buffer: the RO list dedups to 45 (4 × 80, 9 × 40, 19 × 20 at 5 GHz, 13 at 2.4); the US list a few more.
+const CAND_N: usize = 64;
 
 /// The scan as the radio port reports it.
 #[derive(Clone, Copy, Debug)]
@@ -449,6 +450,52 @@ impl Driver {
             }
         }
     }
+}
+
+/// ADR 0073 G50 / G54: the regulatory country and the calibration window's local time, from the operator-signed
+/// WIFI.TXT (`country=`, `utc_offset=`) resolved at boot. `in_force` is what the radio runs; `applied` is false while
+/// the configured country could not be put into the radio (reported as such, never as in force).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Regulatory {
+    pub decision: CountryDecision,
+    pub in_force: [u8; 2],
+    pub utc_offset_min: Option<i16>,
+}
+
+impl Regulatory {
+    pub fn applied(&self) -> bool {
+        self.in_force == self.decision.cc
+    }
+}
+
+/// The image's country (the NVRAM `ccode` + the boot `country` set).
+pub const IMAGE_COUNTRY: [u8; 2] = *b"RO";
+
+static mut REG: Regulatory = Regulatory {
+    decision: CountryDecision { cc: IMAGE_COUNTRY, source: CountrySource::ImageDefault, suggestion: None },
+    in_force: IMAGE_COUNTRY,
+    utc_offset_min: None,
+};
+
+/// Boot: the signed config's country / offset (None = not set). Returns the decision; the caller applies a country that
+/// differs from the one in force with the radio down, then calls [`set_in_force`].
+pub fn set_regulatory(configured: Option<[u8; 2]>, utc_offset_min: Option<i16>) -> Regulatory {
+    let decision = resolve_country(configured, None, IMAGE_COUNTRY, None);
+    unsafe {
+        let r = &mut *core::ptr::addr_of_mut!(REG);
+        r.decision = decision;
+        r.utc_offset_min = utc_offset_min;
+        *r
+    }
+}
+
+/// The country the radio confirmed (readback) after a change.
+pub fn set_in_force(cc: [u8; 2]) {
+    unsafe { (*core::ptr::addr_of_mut!(REG)).in_force = cc };
+}
+
+pub fn regulatory() -> Regulatory {
+    unsafe { *core::ptr::addr_of!(REG) }
 }
 
 /// The AP loop's driver (single-threaded: the AP loop writes, the device server reads the log between iterations).

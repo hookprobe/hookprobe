@@ -16,7 +16,9 @@ export interface WanForm {
   /** mgmt_floor: the management-access floor (admins' network that can always reach the device), e.g. 10.0.99.0/24. */
   mgmtFloor: string;
 }
-export interface WifiForm { ssid: string; psk: string; security: 'wpa2' | 'wpa3' | 'wpa3-transition'; channel: string; maxClients: string }
+export interface WifiForm { ssid: string; psk: string; security: 'wpa2' | 'wpa3' | 'wpa3-transition'; channel: string; maxClients: string;
+  /** ISO 3166-1 alpha-2 regulatory country (ADR 0073 G50); '' = the device's default. */ country?: string;
+  /** Local time for the Wi-Fi calibration window, ±HH:MM (ADR 0073 G54); '' = UTC. */ utcOffset?: string }
 
 export interface AclRow { name: string; seq: string; action: 'allow' | 'block' | 'drop'; proto: string; src: string; dst: string; port: string }
 export interface PrefixRow { name: string; seq: string; action: 'permit' | 'deny'; prefix: string; ge: string; le: string }
@@ -108,13 +110,13 @@ export function wanFormFrom(w: Keys): WanForm {
 }
 /** The Wi-Fi form from the keys in force; `psk` starts empty (never served). */
 export function wifiFormFrom(f: Keys): WifiForm {
-  return { ssid: kv(f, 'ssid'), psk: '', security: (kv(f, 'security') || 'wpa2') as WifiForm['security'], channel: kv(f, 'channel') || 'auto', maxClients: kv(f, 'max_clients') };
+  return { ssid: kv(f, 'ssid'), psk: '', security: (kv(f, 'security') || 'wpa2') as WifiForm['security'], channel: kv(f, 'channel') || 'auto', maxClients: kv(f, 'max_clients'), country: kv(f, 'country'), utcOffset: kv(f, 'utc_offset') };
 }
 
 /** Keys the editors carry. A key the device reports outside these would be dropped by a bundle (it is the whole
  *  configuration), so bundles are refused until the editor learns it (mgmt_floor was dropped this way, 13 Nov). */
 export const WAN_KEYS = new Set(['mode', 'ip', 'gw', 'dns', 'pppoe_user', 'pppoe_pass_set', 'vlan', 'vlan_outer', 'pcp', 'mgmt_vlan', 'mgmt', 'mgmt_ip', 'mgmt_gw', 'mgmt_floor']);
-export const WIFI_KEYS = new Set(['ssid', 'security', 'channel', 'max_clients', 'psk_set']);
+export const WIFI_KEYS = new Set(['ssid', 'security', 'channel', 'max_clients', 'psk_set', 'country', 'utc_offset']);
 export function unknownKeys(keys: Keys, known: Set<string>): string[] { return Object.keys(keys ?? {}).filter((k) => !known.has(k)); }
 
 export function checkWifi(f: WifiForm): string[] {
@@ -127,6 +129,14 @@ export function checkWifi(f: WifiForm): string[] {
   if (hex64 && f.security !== 'wpa2') e.push('A 64-digit hex key works with WPA2 only (WPA3 needs the passphrase).');
   if (f.channel !== 'auto' && !(/^\d+$/.test(f.channel) && ((+f.channel >= 1 && +f.channel <= 13) || [36, 40, 44, 48].includes(+f.channel)))) e.push('Channel: auto, 1–13 or 36/40/44/48.');
   if (f.maxClients.trim() && !(/^\d+$/.test(f.maxClients.trim()) && +f.maxClients >= 1 && +f.maxClients <= 64)) e.push('Maximum devices: 1–64.');
+  const cc = (f.country ?? '').trim();
+  if (cc && (!/^[A-Z]{2}$/.test(cc) || cc === 'XX' || cc === 'XZ')) e.push('Country: two capital letters (ISO code, e.g. DE, GB, US).');
+  const tz = (f.utcOffset ?? '').trim();
+  if (tz) {
+    const m = /^([+-])(\d{2}):(\d{2})$/.exec(tz);
+    const mins = m ? (+m[2] * 60 + +m[3]) * (m[1] === '-' ? -1 : 1) : NaN;
+    if (!m || +m[3] % 15 !== 0 || +m[3] >= 60 || mins < -720 || mins > 840) e.push('Local time: an offset such as +02:00 or -05:00 (−12:00 to +14:00, quarter hours).');
+  }
   return e;
 }
 
@@ -135,6 +145,8 @@ export function buildWifi(f: WifiForm): string {
   if (f.channel !== 'auto') l.push(`channel=${f.channel}`);
   if (f.security !== 'wpa2') l.push(`security=${f.security}`);
   if (f.maxClients.trim()) l.push(`max_clients=${f.maxClients.trim()}`);
+  if ((f.country ?? '').trim()) l.push(`country=${(f.country ?? '').trim()}`);
+  if ((f.utcOffset ?? '').trim()) l.push(`utc_offset=${(f.utcOffset ?? '').trim()}`);
   return assertCanonical(l.join('\n') + '\n');
 }
 
