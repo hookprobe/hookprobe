@@ -312,8 +312,27 @@ pub struct Eval<'a> {
     pub active_clients: u16,
     /// The current channel is degraded (busy or retry rate over the profile threshold, sustained).
     pub degraded: bool,
-    /// A metal check verified CSA on this firmware (A4).
-    pub csa_ok: bool,
+    /// What a metal check verified about CSA on this firmware and client population (A4).
+    pub csa: CsaScope,
+}
+
+/// How far a channel switch announcement keeps the associated clients, as a metal check proved (A4). Built from
+/// evidence, never from the `cap` string; unknown = [`CsaScope::None`].
+///
+/// CM5 / CYW43455 7.45.265 with a Pi 4 (brcmfmac + wpa_supplicant) station, 2026-11-29: [`CsaScope::SameBlock`]. The
+/// firmware completes every CSA in 506 ms (5 beacons, readback exact). The client stayed associated for a primary
+/// change inside the same 80 MHz block (36/80 -> 40/80, longest gap 0.71 s). It dropped and re-associated in about
+/// 11 s for a width or centre change (-> 44/20, -> 36/80), which is slower than a controlled restart (5.5 s).
+/// Evidence: docs/design/metal-evidence/20261129-ari-capability-audit.md.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CsaScope {
+    /// Not verified: every move is a controlled restart.
+    None,
+    /// Clients survive only a primary change inside the current 80 MHz block. [`Ari::evaluate`] never proposes such
+    /// a move (the current block is excluded), so this behaves like `None` for the decision.
+    SameBlock,
+    /// Clients survive a CSA to another block or width (verified with the clients this AP serves).
+    CrossBlock,
 }
 
 /// Confidence half-width, percent: measured inputs with enough samples are trusted most.
@@ -499,8 +518,9 @@ impl Ari {
         if self.changes_last_day(e.now_s) >= p.max_changes_per_day {
             return keep(KeepWhy::RateLimited);
         }
-        // A DFS target needs a CAC: never CSA into it.
-        let method = if e.csa_ok && !chanspec_is_dfs(c.cs) { Method::Csa } else { Method::Restart };
+        // A DFS target needs a CAC: never CSA into it. Every candidate here is outside the current block (excluded
+        // above), so only a cross-block CSA verified on metal keeps the clients (A4, CsaScope).
+        let method = if e.csa == CsaScope::CrossBlock && !chanspec_is_dfs(c.cs) { Method::Csa } else { Method::Restart };
         if e.trigger == Trigger::Opportunistic && method != Method::Csa {
             return keep(KeepWhy::NeedsCsa);
         }
@@ -689,7 +709,9 @@ impl Schedule {
     /// The default window from what the radio PROVED (operator decision 2026-11-29): daily when AP and monitor run
     /// concurrently on this radio (assessment costs the AP nothing), weekly when they cannot (every deep assessment
     /// takes the AP off-channel). `ap_monitor_concurrent` comes from the capability registry (a metal probe), never
-    /// from the `cap` string; unknown = false.
+    /// from the `cap` string; unknown = false. CYW43455 7.45.265 (CM5 metal, 2026-11-29): FALSE. `WLC_SET_MONITOR` = 1
+    /// with the AP serving trapped the firmware (type 0x4; self-heal reloaded it), so that probe must never run on a
+    /// serving AP in the field: record it per firmware from bench evidence.
     pub const fn for_radio(ap_monitor_concurrent: bool) -> Schedule {
         if ap_monitor_concurrent { Schedule::DAILY_0300 } else { Schedule::WEEKLY_SUN_0300 }
     }
@@ -781,7 +803,7 @@ pub fn selftest() -> u32 {
         && dfs_default(true, None) && !dfs_default(false, None) && !dfs_default(true, Some(false)) && dfs_default(false, Some(true)));
 
     let ev = |trigger, current, cands: &'static [Cand], now, clients, degraded| Eval {
-        now_s: now, trigger, current, cands, k, active_clients: clients, degraded, csa_ok: false,
+        now_s: now, trigger, current, cands, k, active_clients: clients, degraded, csa: CsaScope::None,
     };
     // Q4: a 10 % better 20 MHz candidate does not clear min_improvement.
     {
@@ -799,7 +821,7 @@ pub fn selftest() -> u32 {
     // Q5: one winning evaluation is not persistence (opportunistic).
     {
         let mut a = Ari::new(p, CS_36_80, 0);
-        let r = a.evaluate(&Eval { csa_ok: true, ..ev(Trigger::Opportunistic, crushed, &BETTER, t0, 0, true) });
+        let r = a.evaluate(&Eval { csa: CsaScope::CrossBlock, ..ev(Trigger::Opportunistic, crushed, &BETTER, t0, 0, true) });
         row(5, r.decision == Decision::Keep(KeepWhy::NotPersistent) && r.best_cs == CS_6_20);
     }
     // Q6: persistent but within min_dwell, not degraded (scheduled) → keep.
@@ -819,14 +841,19 @@ pub fn selftest() -> u32 {
         let mut a = Ari::new(p, CS_36_80, 0);
         let mut last = Decision::Keep(KeepWhy::NoCandidate);
         let mut last_nocsa = last;
+        let mut last_same = last;
         for i in 0..4u64 {
             let e = ev(Trigger::Opportunistic, crushed, &BETTER, t0 + i * 900, 0, true);
             let mut b = a;
             last_nocsa = b.evaluate(&e).decision;
-            last = a.evaluate(&Eval { csa_ok: true, ..e }).decision;
+            // CYW43455 7.45.265 metal (2026-11-29): CSA keeps clients only inside the block -> still NeedsCsa
+            let mut c = a;
+            last_same = c.evaluate(&Eval { csa: CsaScope::SameBlock, ..e }).decision;
+            last = a.evaluate(&Eval { csa: CsaScope::CrossBlock, ..e }).decision;
         }
         row(7, last == Decision::Change { to: CS_6_20, method: Method::Csa, forced: false }
-            && last_nocsa == Decision::Keep(KeepWhy::NeedsCsa));
+            && last_nocsa == Decision::Keep(KeepWhy::NeedsCsa)
+            && last_same == Decision::Keep(KeepWhy::NeedsCsa));
     }
     // Q8: modelled inputs widen the bounds: a 40 % raw advantage that clears with measured data does not with modelled.
     {
@@ -854,7 +881,7 @@ pub fn selftest() -> u32 {
         let mut changed = false;
         for i in 0..12u64 {
             let cs: &'static [Cand] = if i % 2 == 0 { &A1 } else { &A2 };
-            let r = a.evaluate(&Eval { csa_ok: true, ..ev(Trigger::Opportunistic, cur, cs, t0 + i * 900, 0, true) });
+            let r = a.evaluate(&Eval { csa: CsaScope::CrossBlock, ..ev(Trigger::Opportunistic, cur, cs, t0 + i * 900, 0, true) });
             changed |= matches!(r.decision, Decision::Change { .. });
         }
         // Rate limit: after one committed change, a second within 24 h is refused.
@@ -927,7 +954,7 @@ pub fn selftest() -> u32 {
         let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
         let mut a = Ari::new(p, CS_52_80, 0);
         a.radar(CS_52_80, CS_36_80, t0);
-        let e = |now| Eval { now_s: now, trigger: Trigger::Operator, current: crushed, cands: &D, k: kd, active_clients: 0, degraded: false, csa_ok: true };
+        let e = |now| Eval { now_s: now, trigger: Trigger::Operator, current: crushed, cands: &D, k: kd, active_clients: 0, degraded: false, csa: CsaScope::CrossBlock };
         let barred = a.evaluate(&e(t0 + 600)).decision;
         let later = a.evaluate(&e(t0 + DFS_NOP_S + 1)).decision;
         row(16, barred == Decision::Keep(KeepWhy::NoCandidate)

@@ -10,22 +10,22 @@ greyed in Mission Control with the reason.
 
 ## 1. Assumption register
 
-Phase 1 metal checks were requested from the heqk session on 2026-11-29. The letters are the check IDs in that
+Phase 1 metal checks were requested from the heqk session on 2026-11-29 and run the same day on CM5 metal (7.45.265): docs/design/metal-evidence/20261129-ari-capability-audit.md. The letters are the check IDs in that
 request. Verdicts go into a `docs/design/metal-evidence/` file and are copied here.
 
 | ID | Assumption | Check | Depends on it | Verdict |
 |---|---|---|---|---|
-| A1 | Firmware identity is known (`ver`, `clmver`, hash, `cap`) for both the stock 7.45.265 and the Infineon 7.45.314 test blob | A | everything (registry is keyed per firmware) | ⏳ pending |
-| A2 | `chanim_stats` GET works with the AP up and its busy/obss/noise values track real load | B | G52 measured airtime; D5 | ⏳ pending (only hint: `cqa` in `cap`) |
-| A3 | A 40 MHz chanspec on 36–40 / 44–48 is accepted, reads back exactly, and clients get 40 MHz rates | D | G51 width ladder | ⏳ pending |
-| A4 | The `csa` iovar works on a running AP: the chanspec reads back after the switch and an associated client stays associated | C | G55 CSA path; D7 b (opportunistic) | ⏳ pending |
-| A5 | `bw_cap` and `chanspecs` per width describe what the firmware will actually accept | E | G51, regulatory guard | ⏳ pending |
-| A6 | `counters` / `sta_info` give per-station retries, failures, rate, RSSI with the AP up | F | G52, D5 `link_quality` | ⏳ pending |
-| A7 | A passive escan with the AP up returns, the AP keeps serving, and the beacon gap is bounded and measurable | G | G54 off-channel assessment while serving | ⏳ pending |
-| A8 | Setting the country with the radio down changes `country` and the `chanspecs` list as the CLM says | H | G50 regulatory guard | ⏳ pending |
-| A9 | Monitor mode — **informational only**; ARI does not depend on it (no AP+monitor assumption, no Nexmon) | I | nothing | ⏳ pending |
+| A1 | Firmware identity is known (`ver`, `clmver`, hash, `cap`) for both the stock 7.45.265 and the Infineon 7.45.314 test blob | A | everything (registry is keyed per firmware) | ✅ metal 2026-11-29 for 7.45.265 (`01-b677b91b`, CLM RPi.4 2021-11-15); ⏳ 7.45.314 |
+| A2 | `chanim_stats` GET works with the AP up and its busy/obss/noise values track real load | B | G52 measured airtime; D5 | ❌ metal 2026-11-29: `chanim_stats` → −23 UNSUPPORTED on 7.45.265 (`chanim_enab` 0); modelled inputs (Q8) |
+| A3 | A 40 MHz chanspec on 36–40 / 44–48 is accepted, reads back exactly, and clients get 40 MHz rates | D | G51 width ladder | ⚠️ AP side ✅ (0xd826 / 0xd82e read back exact, 2026-11-29); client 40 MHz rate not yet read |
+| A4 | The `csa` iovar works on a running AP: the chanspec reads back after the switch and an associated client stays associated | C | G55 CSA path; D7 b (opportunistic) | ⚠️ partial (2026-11-29): readback in 506 ms always; Pi 4 client kept only within the 80 MHz block, dropped ~11 s on width/centre change → `CsaScope::SameBlock` |
+| A5 | `bw_cap` and `chanspecs` per width describe what the firmware will actually accept | E | G51, regulatory guard | ✅ metal 2026-11-29: `bw_cap` 5 GHz 0x7 / 2.4 GHz 0x1; RO lists 19/18/16 per width match |
+| A6 | `counters` / `sta_info` give per-station retries, failures, rate, RSSI with the AP up | F | G52, D5 `link_quality` | ⚠️ data returned (`counters` v10, `sta_info` v4); verbatim struct decode pending |
+| A7 | A passive escan with the AP up returns, the AP keeps serving, and the beacon gap is bounded and measurable | G | G54 off-channel assessment while serving | ✅ for a listed chanspec (ch52: 114 ms / 110 ms dwell, client ≤ 0.6 s); a chanspec outside `chanspecs` ran unbounded |
+| A8 | Setting the country with the radio down changes `country` and the `chanspecs` list as the CLM says | H | G50 regulatory guard | ✅ metal 2026-11-29: DE/GB/US set + readback exact, lists per CLM (US 84, DE/GB = RO 66); AP restart needed |
+| A9 | Monitor mode — **informational only**; ARI does not depend on it (no AP+monitor assumption, no Nexmon) | I | nothing | ❌ GET → 0; SET 1 with the AP up **traps 7.45.265** (type 0x4) — never probe on a serving AP |
 | A10 | 36/80 operating readback equals the requested chanspec | — | D8 verify | ✅ metal (`[P11-ACS] ON THE CHOSEN CHANNEL`, 2026-11-28) |
-| A11 | After an AP restart, WPA2 and WPA3/SAE clients re-associate and lease within a bounded time | J | D8 recovery budget | ⚠️ one DFS sample (≈ 56 s incl. CAC, 2026-11-14); non-DFS + WPA3 pending |
+| A11 | After an AP restart, WPA2 and WPA3/SAE clients re-associate and lease within a bounded time | J | D8 recovery budget | ⚠️ non-DFS WPA3 ✅ 5.5 s ×3 (2026-11-29); DFS ≈ 56 s incl. CAC (2026-11-14); WPA2 pending |
 | A12 | radar=1 readback + firmware CAC + `DfsWatch` fallback | — | DFS candidates **and the DFS default** (operator 2026-11-29: follow the working firmware) | ✅ metal on 7.45.265 (PR #1625; 20261114-night, 20261128-postsoak §3); 7.45.314 asked |
 | A13 | Wall clock synced (RTC + SNTP) | — | D7 c schedule | ✅ realized (`wanntp.rs`); **local-time offset missing** (G54) |
 | A14 | AP and monitor run concurrently: with the AP up and a client associated, WLC_SET_MONITOR (108) = 1 keeps the AP beaconing and serving, and frames arrive on the monitor path | I2 | the window period (operator 2026-11-29: daily if concurrent, else weekly) | ⏳ pending — unknown = weekly |
