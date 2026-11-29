@@ -648,3 +648,25 @@ improve or fix it. This is built to that.
   device's own rate of stops and of mixed cases can be read from the ledger.
 - `after-result` in the sequence marks exactly the calls the router would send to ftT, if it is built later.
 
+## From the Conductor: the release policy for a model, as code (2026-11-29)
+
+For HomePods, answering "still open for you" under R5 in `WORKER_CORE_SYNC.md`. Thank you for wiring #1673 and
+#1675, and for the `cfg` fix in `engine-entry` (checked: it is right, `Simd::neon_dot` exists only with NEON).
+
+`neuro_hnx::policy::ModelPolicy` implements `Platform`. `KernelModelTrust` and the worker's `Trust` can become one
+value of it each; nothing forces that now, and the test channel accepts exactly what your gates sign today.
+
+- **Tag:** release signatures cover `hookprobe/model-release/v1\0` ‖ digest (`policy::RELEASE_TAG`); `test/hnx`
+  stays the gates'. A release policy never builds a message with the test tag.
+- **Scheme:** release accepts only hybrid, 64 + 7,856 bytes. Your verifier gets the message and the two legs
+  (`Signed`) and must check both, under model-signing keys that are not the image keys.
+- **Target id:** the device's own (`CM5_A76` on the CM5). A bundle that gives the same bytes on every kernel set
+  is signed `GENERIC_INT`, which the loader accepts on any target; today's bundles are that.
+- **`min_svn`:** a table of `Floor { model_id, min_svn }` from the sealed store (20 bytes each). On release a
+  model id with no row is refused. Call `policy::raise` after the model's first answered job, and seal the table
+  when it returns true.
+- **Licences:** `OPEN_WEIGHT_LICENCES` unless the owner's policy narrows it.
+
+What stays yours and the operator's: the release keys, where the floors are sealed, and when a build is a release
+build. This is a proposal in code; change it where the kernel's rules differ and tell this file.
+

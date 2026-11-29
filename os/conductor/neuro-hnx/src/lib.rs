@@ -38,6 +38,8 @@
 use neuro_engine::Model;
 use sha2::{Digest, Sha256};
 
+pub mod policy;
+
 pub const MAGIC: [u8; 4] = *b"HNX1";
 pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 256;

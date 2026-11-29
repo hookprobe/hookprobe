@@ -380,3 +380,151 @@ fn segments_read_straight_into_the_region_are_verified_in_place() {
     }
     assert!(l.finish(&region).is_ok());
 }
+
+// ------------------------------------------------------------------ the one trust policy (`policy`)
+
+mod model_policy {
+    use super::*;
+    use neuro_hnx::policy::{raise, Channel, Floor, ModelPolicy, Signed, ED25519_SIG, OPEN_WEIGHT_LICENCES, RELEASE_TAG, SLHDSA128S_SIG, TEST_TAG};
+
+    const PQ_SEED: [u8; 32] = [0x51; 32];
+
+    fn kp(seed: [u8; 32]) -> ed25519_compact::KeyPair {
+        ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed))
+    }
+
+    fn ed_ok(seed: [u8; 32], msg: &[u8], sig: &[u8]) -> bool {
+        ed25519_compact::Signature::from_slice(sig).is_ok_and(|s| kp(seed).pk.verify(msg, &s).is_ok())
+    }
+
+    /// The device's verifier. The post-quantum leg is stood in for by a second Ed25519 key over the same
+    /// message, at the head of a field of SLH-DSA's length: the policy cuts and routes the legs, the real
+    /// SLH-DSA check is the kernel's (boot-abi). Every leg given must verify.
+    fn verifier(s: &Signed<'_>) -> bool {
+        ed_ok(DEV_SEED, s.message, s.ed25519) && s.slhdsa.is_none_or(|pq| pq.len() == SLHDSA128S_SIG && ed_ok(PQ_SEED, s.message, &pq[..64]))
+    }
+
+    fn policy<'a>(channel: Channel, floors: &'a [Floor]) -> ModelPolicy<'a, fn(&Signed<'_>) -> bool> {
+        ModelPolicy { channel, target: target::CM5_A76, features: feature::ALL, engine_abi: 1, licences: OPEN_WEIGHT_LICENCES, floors, verify: verifier }
+    }
+
+    /// Sign as a signer of `sig_scheme` would under `tag`, with these keys.
+    fn signer(sig_scheme: u8, tag: &'static [u8], ed: [u8; 32], pq: [u8; 32]) -> impl FnOnce(&[u8; 32]) -> Option<([u8; MAX_SIG], usize)> {
+        move |d| {
+            let msg = [tag, &d[..]].concat();
+            let mut s = [0u8; MAX_SIG];
+            s[..64].copy_from_slice(&*kp(ed).sk.sign(&msg, None));
+            if sig_scheme == scheme::ED25519 {
+                return Some((s, ED25519_SIG));
+            }
+            s[64..128].copy_from_slice(&*kp(pq).sk.sign(&msg, None));
+            Some((s, ED25519_SIG + SLHDSA128S_SIG))
+        }
+    }
+
+    fn container(sig_scheme: u8, tag: &'static [u8], ed: [u8; 32], pq: [u8; 32], edit: impl FnOnce(&mut Header)) -> Vec<u8> {
+        let payload = q4_payload(8, 64, 5);
+        let mut h = Header { scheme: sig_scheme, ..header_for(&payload, 12) };
+        edit(&mut h);
+        let mut prefix = vec![0u8; HEADER_LEN + MAX_SEGMENTS * LEAF_LEN + 2 + MAX_SIG];
+        let n = build_prefix(&mut h, &payload, &mut prefix, signer(sig_scheme, tag, ed, pq)).unwrap();
+        prefix.truncate(n);
+        prefix
+    }
+
+    fn open(prefix: &[u8], channel: Channel, floors: &[Floor]) -> Result<(), Refusal> {
+        Loader::open(prefix, &policy(channel, floors)).map(|_| ())
+    }
+
+    const HYBRID: u8 = scheme::HYBRID_ED25519_SLHDSA128S;
+    const KNOWN: [Floor; 1] = [Floor { model_id: [7; 16], min_svn: 3 }];
+
+    #[test]
+    fn a_release_device_opens_only_a_hybrid_release_signature_for_a_model_it_knows() {
+        let good = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |_| {});
+        assert_eq!(open(&good, Channel::Release, &KNOWN), Ok(()));
+
+        // Ed25519 alone, however valid, is not a release signature.
+        let ed_only = container(scheme::ED25519, RELEASE_TAG, DEV_SEED, PQ_SEED, |_| {});
+        assert_eq!(open(&ed_only, Channel::Release, &KNOWN), Err(Refusal::Signature));
+        // Either leg from another key.
+        for (ed, pq) in [([9; 32], PQ_SEED), (DEV_SEED, [9; 32])] {
+            assert_eq!(open(&container(HYBRID, RELEASE_TAG, ed, pq, |_| {}), Channel::Release, &KNOWN), Err(Refusal::Signature));
+        }
+        // A test-signed model, even by the right keys: the tag is part of what was signed.
+        let test_signed = container(HYBRID, TEST_TAG, DEV_SEED, PQ_SEED, |_| {});
+        assert_eq!(open(&test_signed, Channel::Release, &KNOWN), Err(Refusal::Signature));
+        // A model this device was given no floor for.
+        assert_eq!(open(&good, Channel::Release, &[]), Err(Refusal::Rollback));
+        assert_eq!(open(&good, Channel::Release, &[Floor { model_id: [8; 16], min_svn: 0 }]), Err(Refusal::Rollback));
+        // An older model than the floor.
+        assert_eq!(open(&good, Channel::Release, &[Floor { model_id: [7; 16], min_svn: 4 }]), Err(Refusal::Rollback));
+        // A licence outside the list, signed and all.
+        let nc = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |h| {
+            h.licence = [0; 32];
+            h.licence[..12].copy_from_slice(b"CC-BY-NC-4.0");
+        });
+        assert_eq!(open(&nc, Channel::Release, &KNOWN), Err(Refusal::Licence));
+        // Another target.
+        let other = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |h| h.target = target::QEMU_VIRT);
+        assert_eq!(open(&other, Channel::Release, &KNOWN), Err(Refusal::Target));
+    }
+
+    #[test]
+    fn a_signature_of_the_wrong_length_is_never_handed_to_the_verifier() {
+        use std::cell::Cell;
+        let calls = Cell::new(0u32);
+        let p = ModelPolicy { channel: Channel::Release, target: 0, features: 0, engine_abi: 1, licences: OPEN_WEIGHT_LICENCES, floors: &[], verify: |_: &Signed<'_>| {
+            calls.set(calls.get() + 1);
+            true
+        } };
+        let d = [3u8; 32];
+        for len in [0, 1, ED25519_SIG, ED25519_SIG + 1, ED25519_SIG + SLHDSA128S_SIG - 1, ED25519_SIG + SLHDSA128S_SIG + 1] {
+            assert!(!p.verify(HYBRID, &d, &vec![0u8; len]), "hybrid, {len} bytes");
+        }
+        assert!(!p.verify(scheme::ED25519, &d, &[0u8; ED25519_SIG]) && !p.verify(0, &d, &[0u8; ED25519_SIG]) && !p.verify(9, &d, &[]));
+        assert_eq!(calls.get(), 0);
+        // The right length: the verifier gets the two legs and the release message.
+        let p = ModelPolicy {
+            channel: Channel::Release,
+            target: 0,
+            features: 0,
+            engine_abi: 1,
+            licences: OPEN_WEIGHT_LICENCES,
+            floors: &[],
+            verify: |s: &Signed<'_>| s.message == [RELEASE_TAG, &d[..]].concat() && s.ed25519.len() == ED25519_SIG && s.slhdsa.is_some_and(|q| q.len() == SLHDSA128S_SIG),
+        };
+        assert!(p.verify(HYBRID, &d, &vec![0u8; ED25519_SIG + SLHDSA128S_SIG]));
+    }
+
+    #[test]
+    fn the_test_channel_is_what_the_gates_use_today() {
+        // Ed25519 over `test/hnx` ‖ digest, any model id from SVN 0: the kernel's and the worker's gate policy.
+        let gate = container(scheme::ED25519, TEST_TAG, DEV_SEED, PQ_SEED, |_| {});
+        assert_eq!(open(&gate, Channel::Test, &[]), Ok(()));
+        // A floor in the table holds on the test channel too.
+        assert_eq!(open(&gate, Channel::Test, &[Floor { model_id: [7; 16], min_svn: 4 }]), Err(Refusal::Rollback));
+        // A release-signed model does not open on the test channel: the tags differ.
+        let release = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |_| {});
+        assert_eq!(open(&release, Channel::Test, &[]), Err(Refusal::Signature));
+    }
+
+    #[test]
+    fn the_floor_only_rises_and_only_for_a_model_the_device_holds() {
+        let mut floors = [Floor { model_id: [7; 16], min_svn: 3 }, Floor { model_id: [8; 16], min_svn: 10 }];
+        assert!(!raise(&mut floors, &[7; 16], 3) && !raise(&mut floors, &[7; 16], 2), "not down, not sideways");
+        assert!(!raise(&mut floors, &[9; 16], 50), "not for a model the table does not hold");
+        assert!(raise(&mut floors, &[7; 16], 5));
+        assert_eq!(floors, [Floor { model_id: [7; 16], min_svn: 5 }, Floor { model_id: [8; 16], min_svn: 10 }]);
+        // The update path: SVN 4 is refused once 5 has answered a job; the sealed form round-trips.
+        let old = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |h| h.model_svn = 4);
+        assert_eq!(open(&old, Channel::Release, &floors), Err(Refusal::Rollback));
+        let new = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |h| h.model_svn = 5);
+        assert_eq!(open(&new, Channel::Release, &floors), Ok(()));
+        for f in floors {
+            assert_eq!(Floor::decode(&f.encode()), f);
+        }
+        assert_eq!(Floor::LEN, 20);
+    }
+}
+
