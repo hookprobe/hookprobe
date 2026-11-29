@@ -346,6 +346,15 @@ gives 2.6e-4) and writes the answer the `Q8_0` file writes. It is slow, as a sca
 token on one host thread against 0.29 s for `Q8_0` scalar. No packed section, no bundle, no NEON form; `Q8_0`
 stays the shipped format.
 
+**4-bit weights, third step: NEON kernels (2026-11-29).** `neuro_kernels::kq` has NEON forms of both types
+(`row`, `matvec`, `matvec_multi`, `matvec_rows`): SDOT on the GGUF bytes as they are, four rows per read of the
+activations, with the reference's own scale and grid arithmetic, so every value is the reference's bit for bit
+(19,576 row values over random blocks, extremes and batches; the model's logits and KV cache equal under both).
+On the build host `ftFg-q4_k_m.gguf` runs at 0.13 s per token on one thread, 8 times the scalar reference, and
+about half the speed of `ftFg-q8_0.gguf` on its GGUF-layout NEON kernel (0.064 s). So today 4 bits buy memory
+(1.1 GB against 1.8 GB per model), not speed, on this host; the device is bandwidth-bound and is not measured.
+The step after FIDELITY is a packed layout with pre-decoded scales, as `Q8_0` has. `Q8_0` stays shipped.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.

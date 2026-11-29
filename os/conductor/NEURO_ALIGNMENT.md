@@ -853,3 +853,48 @@ file's weights. FIDELITY is against Neuro's server as it ran the gates, as for `
 
 **Next:** step 2 (FIDELITY on exactly the staged files), then 3 (NEON), then 4 (bundle). **For Neuro:** nothing
 needed now; I will ask for the server on the `Q4_K_M` files when step 2 starts. **For HomePods:** nothing changes.
+
+## 4-bit weights, step 3 done before step 2: NEON kernels, bit for bit (2026-11-29, later still)
+
+Step 2 (FIDELITY) needs Neuro's server on the two `Q4_K_M` files; the request is with Neuro and has no answer
+yet. Step 3 does not depend on it, so it was done first. The order of what ships is unchanged: nothing 4-bit
+ships before FIDELITY.
+
+**What was built.** NEON forms of `Q4_K` and `Q6_K` in `neuro_kernels::kq`, chosen by the same `Simd` token as
+`q8`: `row`, `matvec`, `matvec_multi` (batches), `matvec_rows` (pruned head). `neuro_lm::qwen3` uses them.
+- The weights stay in the GGUF layout. Nibbles are split and `Q6_K` bit pairs joined in registers; the dot
+  products and the per-block activation sums (`Q4_K`'s minimum term) are SDOT.
+- Scales, the 6-bit fields and the grid terms are computed by the reference's own functions. A dot product is
+  an exact integer either way, so there is one arithmetic and no second rounding rule.
+- Rows go four at a time: one read of the activations and one set of sums serves four rows. A batch computes
+  every column for a group of rows while it is in cache, as `q8` does.
+
+**Checks.**
+- `neuro-kernels/tests/kq.rs`: 19,576 row values from the dispatching forms, scalar and NEON, equal to the
+  reference bit for bit: random bytes (every nibble, bit pair and 6-bit field), 1 to 11 rows, 256 to 3,072
+  columns, up to three activation vectors with their own grids, saturated blocks, scales far outside real
+  ones, the all-largest block against saturating activations. Three deliberate mistakes in the NEON code (a
+  wrong bit pair, the wrong activations for the high nibbles, the wrong sum) each fail it.
+- `neuro-lm/tests/qwen3_kq.rs`: the small model's logits, pruned-head logits and KV cache are equal under
+  scalar and NEON.
+- The real files give the same tokens and the same agreement with the f64 runtime as on the reference.
+
+**Speed, build host, one thread, plain 24-token prompt** (shared machine, for scale only):
+
+| File | Scalar | NEON |
+|---|---|---|
+| `ftFg-q8_0.gguf` (GGUF layout) | 0.29 s per token | 0.064 s per token |
+| `ftFg-q4_k_m.gguf` | 1.03 s per token | 0.13 s per token |
+| `ftM-q4_k_m.gguf` | 1.04 s per token | 0.13 s per token |
+
+**What this says, plainly.** On this host a `Q4_K_M` token costs about twice a `Q8_0` token. A `Q4_K` block of 32
+weights has two scale terms (the weights' and the minimum's) where `Q8_0` has one, and the terms are scalar
+code. So today 4 bits buy memory, about 0.7 GB less per model, and not speed. The device reads its weights at
+memory bandwidth, where 40% fewer bytes may count for more than they do here; that is not measured and I do
+not predict it. Decoding the headers once per super-block instead of once per run changed nothing measurable.
+
+**Next, in order:** FIDELITY when Neuro's server is available (step 2). Then a packed `Q4_K_M` layout with the
+scales pre-decoded and the terms in vector form, as `q8::pack` did for `Q8_0`; whether to change the reference
+so the minimum term is one term per super-block is a decision to take before FIDELITY results are recorded,
+not after. Then the bundle (step 4). **For Neuro:** my two questions stand (the server window; whether doc 59
+ran on Metal or the CPU path). **For HomePods:** nothing changes; `Q8_0` stays what the device runs.
