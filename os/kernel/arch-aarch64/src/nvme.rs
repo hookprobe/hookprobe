@@ -10,7 +10,14 @@
 //!
 //! PCI: the function is found by class code 01:08:02. When no firmware assigned BAR0 (QEMU `virt` direct kernel
 //! boot), the driver sizes it and places it in QEMU virt's 32-bit PCIe MMIO window; on metal the root-complex driver
-//! (P4) does that. QEMU's DMA is cache-coherent; the metal path adds cache maintenance (P4).
+//! (P4) does that.
+//!
+//! Cache maintenance (P4 preparation): the A76's DMA from PCIe is not coherent with its data cache, so the driver
+//! cleans each submission entry and PRP list to the point of coherency before the doorbell, invalidates a completion
+//! entry before each read of it, cleans+invalidates a DMA target before the transfer (no dirty line may later be
+//! evicted over the device's data) and invalidates it after. The model region is reached through the VA alias the
+//! caller gives with the window (`allow_dma_window_mapped`); without one, the target is not maintained (QEMU's DMA
+//! is coherent). The same instructions run under QEMU, so the gates exercise them.
 
 use crate::mmu::Mmu;
 use crate::pci::{Bdf, Ecam};
@@ -61,11 +68,53 @@ static mut BOUNCE: Page = Page([0; 4096]);
 
 static DMA_LO: AtomicU64 = AtomicU64::new(0);
 static DMA_HI: AtomicU64 = AtomicU64::new(0);
+/// The VA at which core 0 maps `DMA_LO` (0 = not mapped: no maintenance of the target).
+static DMA_VA: AtomicU64 = AtomicU64::new(0);
 
 /// Allow `read_into_pa` to write `[lo, hi)` (physical). Core 0, for the model region only; `(0, 0)` closes it.
 pub fn allow_dma_window(lo: u64, hi: u64) {
+    allow_dma_window_mapped(lo, hi, 0);
+}
+
+/// As [`allow_dma_window`], with the VA where core 0 maps `lo` (contiguously up to `hi`), so the driver keeps the
+/// data cache coherent with the device's writes there.
+pub fn allow_dma_window_mapped(lo: u64, hi: u64, va: u64) {
     DMA_LO.store(lo, Ordering::Release);
     DMA_HI.store(hi, Ordering::Release);
+    DMA_VA.store(va, Ordering::Release);
+}
+
+const LINE: u64 = 64; // A76 (and the minimum CTR_EL0.DminLine QEMU reports for cortex-a72)
+
+/// Clean+invalidate `[va, va+len)` to the point of coherency.
+fn civac(va: u64, len: u64) {
+    let mut a = va & !(LINE - 1);
+    while a < va + len {
+        unsafe { core::arch::asm!("dc civac, {}", in(reg) a, options(nostack)) };
+        a += LINE;
+    }
+    unsafe { core::arch::asm!("dsb sy", options(nostack)) };
+}
+
+/// Invalidate `[va, va+len)` (whole lines only: callers pass sector- or entry-aligned ranges).
+fn ivac(va: u64, len: u64) {
+    let mut a = va & !(LINE - 1);
+    while a < va + len {
+        unsafe { core::arch::asm!("dc ivac, {}", in(reg) a, options(nostack)) };
+        a += LINE;
+    }
+    unsafe { core::arch::asm!("dsb sy", options(nostack)) };
+}
+
+/// The VA of a DMA target for cache maintenance: the driver's own pages are identity-mapped; the model window
+/// through its alias; `None` when it is not mapped.
+fn target_va(at: u64, len: u64) -> Option<u64> {
+    let (lo, hi, va) = (DMA_LO.load(Ordering::Acquire), DMA_HI.load(Ordering::Acquire), DMA_VA.load(Ordering::Acquire));
+    let own = pa(core::ptr::addr_of!(BOUNCE));
+    if at == own && len <= PAGE {
+        return Some(at);
+    }
+    (va != 0 && at >= lo && at + len <= hi).then(|| va + (at - lo))
 }
 
 fn pa<T>(p: *const T) -> u64 {
@@ -172,6 +221,7 @@ impl Nvme {
         // Queues start zeroed (phase 0 entries) so a stale entry never looks new.
         for p in [core::ptr::addr_of_mut!(ADMIN_CQ), core::ptr::addr_of_mut!(IO_CQ)] {
             unsafe { core::ptr::write_bytes(p as *mut u8, 0, 4096) };
+            civac(p as u64, PAGE);
         }
         // Reset, program the admin queues, enable.
         n.w32(CC, 0);
@@ -186,14 +236,18 @@ impl Nvme {
             return None;
         }
         let bounce = pa(core::ptr::addr_of!(BOUNCE));
+        civac(bounce, PAGE);
         // Identify controller (CNS 1): MDTS at byte 77 (in units of 2^(12 + MPSMIN), 0 = no limit).
         n.admin_cmd([0x06, 0, 0, 0, 0, 0, bounce as u32, (bounce >> 32) as u32, 0, 0, 1, 0, 0, 0, 0, 0]).ok()?;
+        ivac(bounce, PAGE);
         let mdts = unsafe { &*core::ptr::addr_of!(BOUNCE) }.0[77];
         if mdts != 0 && mdts < 20 {
             n.max_xfer = MAX_DMA.min(4096u32 << mdts);
         }
         // Identify namespace 1 (CNS 0): NSZE (bytes 0..8), FLBAS (26), LBAF[i] (128 + 4i, LBADS in byte 2).
+        civac(bounce, PAGE);
         n.admin_cmd([0x06, NSID, 0, 0, 0, 0, bounce as u32, (bounce >> 32) as u32, 0, 0, 0, 0, 0, 0, 0, 0]).ok()?;
+        ivac(bounce, PAGE);
         let id = &unsafe { &*core::ptr::addr_of!(BOUNCE) }.0;
         let nsze = u64::from_le_bytes(id[0..8].try_into().ok()?);
         let lbaf = (id[26] & 0xf) as usize;
@@ -236,6 +290,7 @@ impl Nvme {
         for (i, w) in c.iter().enumerate() {
             unsafe { write_volatile(slot.add(i), *w) };
         }
+        civac(slot as u64, 64); // the device reads the entry from memory
         let tail = (tail + 1) % q.depth;
         q.tail.set(tail);
         unsafe { core::arch::asm!("dsb sy", options(nostack)) };
@@ -244,6 +299,7 @@ impl Nvme {
         let entry = (q.cq + u64::from(head) * 16) as *const u32;
         let t0 = now();
         let dw3 = loop {
+            ivac(entry as u64, 16); // the device wrote it to memory
             let dw3 = unsafe { read_volatile(entry.add(3)) };
             if (dw3 >> 16) & 1 == u32::from(q.phase.get()) {
                 break dw3;
@@ -287,15 +343,24 @@ impl Nvme {
                     let e = (base + (k as u64 + 1) * PAGE).to_le_bytes();
                     list.0[k * 8..(k + 1) * 8].copy_from_slice(&e);
                 }
+                civac(pa(core::ptr::addr_of!(PRP_LIST)), more * 8);
                 pa(core::ptr::addr_of!(PRP_LIST))
             }
         };
+        let tva = target_va(dst, u64::from(len));
+        if let Some(v) = tva {
+            civac(v, u64::from(len)); // no dirty line of ours may be evicted over the device's data
+        }
         let nlb = len / 512 - 1;
-        self.submit(
+        let done = self.submit(
             &self.io,
             [0x02, NSID, 0, 0, 0, 0, dst as u32, (dst >> 32) as u32, prp2 as u32, (prp2 >> 32) as u32, lba as u32, (lba >> 32) as u32, nlb, 0, 0, 0],
         )
-        .map(|_| ())
+        .map(|_| ());
+        if let Some(v) = tva {
+            ivac(v, u64::from(len)); // drop anything fetched speculatively during the transfer
+        }
+        done
     }
 
     /// DMA `len` bytes (whole sectors, at most `max_xfer`) from sector `lba` straight to physical `pa` (sector-aligned),
