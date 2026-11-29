@@ -5,6 +5,7 @@
 //! - A row product is checked against `f64` arithmetic on the same decoded weights and quantised activations.
 use neuro_kernels::kq::{self, Kq, KB, Q4K_BYTES, Q6K_BYTES};
 use neuro_kernels::q8::{self, Act};
+use neuro_kernels::Simd;
 
 #[path = "data/kq_vectors.rs"]
 mod vectors;
@@ -216,4 +217,99 @@ fn lengths_admission_and_the_matrix_form() {
         assert!(!kq::scales_finite(kind, &bad) && !kq::scales_finite(kind, &m[1..]));
         assert_eq!(kq::wexp(kind, &vec![0u8; kind.block_bytes()]), -25, "all scales zero");
     }
+}
+
+/// NEON where this host has it.
+fn neon() -> Option<Simd> {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if std::arch::is_aarch64_feature_detected!("dotprod") {
+        // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
+        return Some(unsafe { Simd::neon_dot() });
+    }
+    None
+}
+
+#[test]
+fn the_selected_kernels_give_the_reference_bit_for_bit() {
+    // With Simd::SCALAR this checks the dispatching forms against the reference; on a host with NEON + DotProd
+    // it also checks the NEON kernels. Random bytes: every nibble, bit pair, 6-bit scale and minimum occurs.
+    let sets: Vec<Simd> = [Some(Simd::SCALAR), neon()].into_iter().flatten().collect();
+    println!("kernels: {:?}", sets.iter().map(|s| s.name()).collect::<Vec<_>>());
+    let mut r = Rng(0x6e656f6e);
+    let mut checked = 0usize;
+    for kind in [Kq::Q4K, Kq::Q6K] {
+        for case in 0..400 {
+            let cols = KB * (1 + (r.next() % 12) as usize);
+            let rows = 1 + (r.next() % 11) as usize;
+            let mag = [1e-3, 3e-2, 2000.0, 1e-7][case % 4];
+            let m: Vec<u8> = (0..rows).flat_map(|_| random_row(kind, &mut r, cols, mag)).collect();
+            let wexp = kq::wexp(kind, &m);
+            let rb = kind.row_bytes(cols);
+            // Up to three activation vectors of different sizes, so every column has its own grid.
+            let n = 1 + case % 3;
+            let quantised: Vec<_> = (0..n).map(|j| {
+                let amag = [1e-2, 1.0, 40.0, 3000.0][(case / 4 + j) % 4];
+                let mut x: Vec<i64> = (0..cols).map(|_| (r.normal() * amag * 65536.0).round() as i64).collect();
+                if case % 3 == 0 {
+                    x[(r.next() as usize) % cols] = (amag * 200.0 * 65536.0) as i64;
+                }
+                if case % 7 == 0 {
+                    // Saturated blocks: every activation at ±127.
+                    x[..32].fill(i64::from(i32::MAX));
+                    x[32..64].fill(-i64::from(i32::MAX));
+                }
+                let (mut xq, mut xs) = (vec![0i8; cols], vec![(0, 0); cols / 32]);
+                assert!(q8::quantize(&x, &mut xq, &mut xs));
+                (xq, xs)
+            }).collect();
+            let acts: Vec<Act> = quantised.iter().map(|(q, s)| Act { q, scale: s }).collect();
+            let want: Vec<Vec<i64>> = acts.iter().map(|a| (0..rows).map(|i| kq::row_scalar(kind, &m[i * rb..(i + 1) * rb], a, wexp).unwrap()).collect()).collect();
+            let list: Vec<u32> = (0..rows as u32).filter(|i| (i + case as u32) % 3 != 1).collect();
+            for &simd in &sets {
+                let mut got = vec![vec![i64::MIN; rows]; n];
+                assert!(kq::matvec_multi(simd, kind, &m, rows, &acts, wexp, |j, i, v| got[j][i] = v));
+                assert_eq!(got, want, "{kind:?} case {case} {}: matvec_multi", simd.name());
+                let mut one = vec![i64::MIN; rows];
+                assert!(kq::matvec(simd, kind, &m, rows, &acts[0], wexp, |i, v| one[i] = v));
+                assert_eq!(one, want[0], "{kind:?} case {case} {}: matvec", simd.name());
+                assert_eq!(kq::row(simd, kind, &m[..rb], &acts[0], wexp), Some(want[0][0]));
+                let mut some = vec![];
+                assert!(kq::matvec_rows(simd, kind, &m, rows, &acts[0], wexp, &list, |i, v| some.push((i as u32, v))));
+                assert_eq!(some, list.iter().map(|&i| (i, want[0][i as usize])).collect::<Vec<_>>(), "{kind:?} case {case} {}: matvec_rows", simd.name());
+                checked += rows * n;
+            }
+        }
+        // The extremes of the reference test: every weight, scale and activation at its largest.
+        let mut block = vec![0xFFu8; kind.block_bytes()];
+        match kind {
+            Kq::Q4K => block[..4].copy_from_slice(&[0xFF, 0x7B, 0xFF, 0xFB]),
+            Kq::Q6K => {
+                block[192..208].fill(0x7F);
+                block[208..].copy_from_slice(&[0xFF, 0x7B]);
+            }
+        }
+        let cols = 32 * 1024;
+        let row = block.repeat(cols / KB);
+        for v in [i64::MAX >> 2, -(i64::MAX >> 2), 1 << 20, -(1 << 20)] {
+            let (mut xq, mut xs) = (vec![0i8; cols], vec![(0, 0); cols / 32]);
+            assert!(q8::quantize(&vec![v; cols], &mut xq, &mut xs));
+            let act = Act { q: &xq, scale: &xs };
+            for &simd in &sets {
+                assert_eq!(kq::row(simd, kind, &row, &act, 5), kq::row_scalar(kind, &row, &act, 5), "{kind:?} extremes {}", simd.name());
+            }
+        }
+        // Refusals call nothing, whatever the kernel.
+        let (xq, xs) = (vec![1i8; 256], vec![(1 << 14, 0); 8]);
+        let act = Act { q: &xq, scale: &xs };
+        let m = vec![0u8; 3 * kind.block_bytes()];
+        for &simd in &sets {
+            assert!(!kq::matvec(simd, kind, &m, 4, &act, 0, |_, _| panic!("called")));
+            assert!(!kq::matvec(simd, kind, &m[1..], 3, &act, 0, |_, _| panic!("called")));
+            assert!(!kq::matvec_multi(simd, kind, &m, 3, &[], 0, |_, _, _| panic!("called")));
+            assert!(!kq::matvec_rows(simd, kind, &m, 3, &act, 0, &[2, 1], |_, _| panic!("called")));
+            assert!(!kq::matvec_rows(simd, kind, &m, 3, &act, 0, &[3], |_, _| panic!("called")));
+            assert_eq!(kq::row(simd, kind, &m[..kind.block_bytes() - 1], &act, 0), None);
+        }
+    }
+    println!("{checked} row values equal to the reference, bit for bit");
 }

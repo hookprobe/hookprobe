@@ -2,7 +2,7 @@
 //! Qwen3 decoder (the architecture of Neuro's explainer ftFg = Qwen3-1.7B fine-tune), integer only.
 //!
 //! Weights are borrowed in their GGUF form: matrices as `Q8_0` blocks ([`neuro_kernels::q8`]) or, for a
-//! `Q4_K_M` file, as `Q4_K` and `Q6_K` super-blocks ([`neuro_kernels::kq`], scalar reference only); norm gains
+//! `Q4_K_M` file, as `Q4_K` and `Q6_K` super-blocks ([`neuro_kernels::kq`]); norm gains
 //! as binary32 bits. Hidden values are Q16 `i64` ([`neuro_kernels::hp`]). Per layer:
 //!
 //! ```text
@@ -89,9 +89,9 @@ impl<'a> Mat<'a> {
     }
 
     /// This matrix against each of `xs`: `sink(column, row, value)`.
-    fn apply(&self, simd: Simd, xs: &[Act], mut sink: impl FnMut(usize, usize, i64)) -> bool {
+    fn apply(&self, simd: Simd, xs: &[Act], sink: impl FnMut(usize, usize, i64)) -> bool {
         match self.kq {
-            Some(kind) => xs.iter().enumerate().all(|(j, x)| kq::matvec_scalar(kind, self.w, self.rows, x, self.wexp, |r, v| sink(j, r, v))),
+            Some(kind) => kq::matvec_multi(simd, kind, self.w, self.rows, xs, self.wexp, sink),
             None if self.packed => q8::matvec_packed_multi(simd, self.w, self.rows, xs, self.wexp, sink),
             None => q8::matvec_multi(simd, self.w, self.rows, xs, self.wexp, sink),
         }
@@ -100,7 +100,7 @@ impl<'a> Mat<'a> {
     /// Only the rows in `list` (ascending) against `x`: `sink(row, value)`.
     fn apply_rows(&self, simd: Simd, x: &Act, list: &[u32], sink: impl FnMut(usize, i64)) -> bool {
         match self.kq {
-            Some(kind) => kq::matvec_rows_scalar(kind, self.w, self.rows, x, self.wexp, list, sink),
+            Some(kind) => kq::matvec_rows(simd, kind, self.w, self.rows, x, self.wexp, list, sink),
             None if self.packed => q8::matvec_packed_rows(simd, self.w, self.rows, x, self.wexp, list, sink),
             None => q8::matvec_rows(simd, self.w, self.rows, x, self.wexp, list, sink),
         }

@@ -7,6 +7,7 @@
 //! integer reader) and keeps every activation in f64.
 //!
 //! usage: qwen3-smoke FILE.gguf [max_new_tokens] [prompt]
+//! `NEON=1` runs the integer engine on the NEON kernels (where this host has NEON + DotProd) instead of scalar.
 use neuro_gguf::{qwen3 as bind, Gguf};
 use neuro_kernels::{hp, Simd};
 use neuro_lm::qwen3::{Kv, Work};
@@ -288,6 +289,13 @@ fn main() {
     let mut work2 = Work::new(&d, 1, &mut ba2, &mut bb2, &mut bc2, &mut bd2).expect("work");
     let mut kv2 = Kv { vals: &mut vals2, shifts: &mut shifts2 };
     let mut packed_equal = 0usize;
+    #[allow(unused_mut)]
+    let mut simd = Simd::SCALAR;
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if std::env::var("NEON").is_ok_and(|v| v == "1") && std::arch::is_aarch64_feature_detected!("dotprod") {
+        // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
+        simd = unsafe { Simd::neon_dot() };
+    }
     let mut reference = Ref { g: &g, h, mode: Mode::Float, k: vec![vec![]; d.n_layers], v: vec![vec![]; d.n_layers] };
     // Diagnostics (REF_DIAG=1): the same f64 runtime with llama.cpp-CPU and with engine activation quantisation.
     let diag = std::env::var("REF_DIAG").is_ok_and(|v| v == "1");
@@ -308,9 +316,9 @@ fn main() {
             }
         }
         let s = Instant::now();
-        let got = model.step(Simd::SCALAR, tokid, pos, &mut kv, &mut work).expect("step");
+        let got = model.step(simd, tokid, pos, &mut kv, &mut work).expect("step");
         if let Some(pm) = &pmodel {
-            let got2 = pm.step(Simd::SCALAR, tokid, pos, &mut kv2, &mut work2).expect("packed step");
+            let got2 = pm.step(simd, tokid, pos, &mut kv2, &mut work2).expect("packed step");
             assert!(got2 == got && work2.logits == work.logits, "packed and GGUF logits differ at {pos}");
             packed_equal += 1;
         }
@@ -354,10 +362,11 @@ fn main() {
         println!("worst 1-cos: llama.cpp-CPU activation quantisation vs float {d_llama:.1e}; integer engine vs float with the engine's own activation quantisation {d_engine:.1e}");
     }
     println!(
-        "{steps} steps: logit 1-cosine mean {:.1e} worst {:.1e}; greedy token equal to the f64 runtime in {agree}/{steps}; integer engine {:.2} s/token (scalar, 1 thread, build host), f64 reference {:.2} s/token ({} threads)",
+        "{steps} steps: logit 1-cosine mean {:.1e} worst {:.1e}; greedy token equal to the f64 runtime in {agree}/{steps}; integer engine {:.3} s/token ({}, 1 thread, build host), f64 reference {:.2} s/token ({} threads)",
         1.0 - cos_sum / steps as f64,
         1.0 - cos_min,
         t_int / steps as f64,
+        simd.name(),
         t_ref / steps as f64,
         std::thread::available_parallelism().map_or(4, |n| n.get())
     );
