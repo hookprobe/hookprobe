@@ -67,8 +67,7 @@ API=$?
 BR=skipped
 if [ -n "${M8_PW:-}" ]; then
   echo "[5] browser leg (Mission Control, tests/ui/specs/m8)"
-  (cd "$ROOT/os/mission-control/tests/ui" && UI_SPEC_DIR=specs/m8 UI_LIVE_TOKEN="$TOKEN" UI_SHOTS="$RUN" \
-     M8_INJECT="$UI_:$UQ" node run.mjs "$M8_PW" "$B") && BR=PASS || BR=FAIL
+  (cd "$ROOT/os/mission-control/tests/ui" && UI_SPEC_DIR=specs/m8 UI_LIVE_TOKEN="$TOKEN" UI_SHOTS="$RUN" M8_SYNTH="$( [ $API = 0 ] && echo 0 || echo 1 )" node run.mjs "$M8_PW" "$B") && BR=PASS || BR=FAIL
 else
   echo "[5] browser leg: skipped (set M8_PW to a Playwright node_modules)"
 fi
