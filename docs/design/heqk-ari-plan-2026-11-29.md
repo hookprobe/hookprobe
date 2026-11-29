@@ -69,7 +69,7 @@ in EL0, never compiled into the EL1 AP loop. Radio operations stay in the radio 
 | Q15 | Rollback itself fails | `wifiheal` ladder engaged; evidence record written first |
 | Q16 | Radar fallback, then a scheduled run 10 min later | DFS still excluded (non-occupancy) |
 | Q17 | AI planner proposes a channel outside the guard | refused by the guard, logged |
-| Q18 | Evidence record bounds | ≤ 64 records + monthly summaries; no MAC beyond attribution rules |
+| Q18 | Evidence record bounds | ≤ 64 records + 12 monthly summaries; observations counted, not recorded; outcome on the latest open change; JSON shape; no client identifiers — ✅ `hal::ari::CalLog` |
 
 **Metal (CM5, phase 7; receive-only rules apply)**
 
