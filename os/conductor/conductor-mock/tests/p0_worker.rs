@@ -440,8 +440,8 @@ fn burn(depth: usize) -> usize {
 }
 
 /// The engine job on a thread of its own. Returns the status, the answer and the stack the job used.
-fn job_with_stack_measured(simd: Simd) -> (u32, Vec<u8>, usize) {
-    use conductor_p0::core_job::{self, op, Link, HEADER};
+fn job_with_stack_measured(simd: Simd, job_op: u32) -> (u32, Vec<u8>, usize) {
+    use conductor_p0::core_job::{self, Link, HEADER};
     use std::sync::atomic::{AtomicBool, AtomicU32};
     let prompt = format!("{}F1 H1->R1:443 n=3 bytes=1200\nF2 H2->R1:22 n=1 bytes=90{}Assess this window.", neuro_contract::USER_HEAD, neuro_contract::USER_MID);
     let handed = Handed((executor_on(MODEL, simd, Some(7)), vec![0u8; 8192], prompt.into_bytes()));
@@ -451,7 +451,7 @@ fn job_with_stack_measured(simd: Simd) -> (u32, Vec<u8>, usize) {
             let (mut core, mut result, window) = handed.take();
             let (progress, cancel) = (AtomicU32::new(0), AtomicBool::new(false));
             let link = Link { window: &window, progress: &progress, cancel: &cancel };
-            let ((st, value), used) = stack_used(256 * 1024, || core_job::run(&mut core, op::ENGINE_INFER, 0, window.len() as u64, link, &mut result));
+            let ((st, value), used) = stack_used(256 * 1024, || core_job::run(&mut core, job_op, 0, window.len() as u64, link, &mut result));
             (st, result[HEADER..HEADER + value as usize].to_vec(), used)
         })
         .unwrap()
@@ -469,11 +469,19 @@ fn the_engine_job_fits_a_worker_core_stack() {
     // The measurement measures: nine frames of a little over 1 KiB each.
     let (_, cal) = std::thread::Builder::new().stack_size(1 << 20).spawn(|| stack_used(256 * 1024, || burn(8))).unwrap().join().unwrap();
     assert!(cal >= 9 * 1024, "the stack measurement saw only {cal} bytes of a 9 KiB recursion");
-    let (st, fast, used_fast) = job_with_stack_measured(fastest());
-    let (st2, scalar, used_scalar) = job_with_stack_measured(Simd::SCALAR);
+    use conductor_p0::core_job::op;
+    let (st, fast, used_fast) = job_with_stack_measured(fastest(), op::ENGINE_INFER);
+    let (st2, scalar, used_scalar) = job_with_stack_measured(Simd::SCALAR, op::ENGINE_INFER);
     assert_eq!((st, st2), (0, 0));
     assert_eq!(fast, scalar, "the same answer on both kernel sets");
     println!("engine job stack: {used_fast} bytes (fastest kernels), {used_scalar} bytes (scalar); worker stack {WORKER_STACK}");
+    // The investigation turn's job, held to the same budget.
+    let (st, inv_fast, inv_used_fast) = job_with_stack_measured(fastest(), op::ENGINE_INVESTIGATE);
+    let (st2, inv_scalar, inv_used_scalar) = job_with_stack_measured(Simd::SCALAR, op::ENGINE_INVESTIGATE);
+    assert_eq!((st, st2), (0, 0));
+    assert_eq!(inv_fast, inv_scalar, "the same investigation answer on both kernel sets");
+    println!("investigation job stack: {inv_used_fast} bytes (fastest kernels), {inv_used_scalar} bytes (scalar)");
+    let (used_fast, used_scalar) = (used_fast.max(inv_used_fast), used_scalar.max(inv_used_scalar));
     // The bound is checked where it means something: an optimised build for the device's architecture. An
     // unoptimised build uses several times more and is not what a device runs.
     if cfg!(all(target_arch = "aarch64", not(debug_assertions))) {
@@ -558,6 +566,125 @@ mod entry {
             .iter()
             .map(|ctx| format!("{}{ctx}{}Assess this window.", neuro_contract::USER_HEAD, neuro_contract::USER_MID).into_bytes())
             .collect()
+    }
+
+    /// An investigation request as the device writes it (`neuro_contract::inv::write_prompt`): Neuro's system
+    /// prompt with the five tools, then the context and the question.
+    fn inv_prompt(context: &str) -> Vec<u8> {
+        let mut buf = vec![0u8; 16384];
+        let mut out = neuro_contract::Out::new(&mut buf);
+        neuro_contract::inv::write_prompt(neuro_contract::Lang::En, context.as_bytes(), b"What should be checked next?", &mut out).unwrap();
+        let n = out.n;
+        buf.truncate(n);
+        buf
+    }
+
+    /// The investigation answer of the reference decoder (`neuro_lm::decode::generate_tool`, the function the
+    /// fidelity run compares with llama-server) on the same model: its tokens and its text.
+    fn inv_reference(prompt: &[u8]) -> (usize, Vec<u8>) {
+        use neuro_lm::qwen3::{Kv, Work};
+        let ad = admitted(Some(7));
+        let tables = ad.bundle.unwrap();
+        let z = p0::sizes(&ad.hparams, 16);
+        let layers: Vec<Layer> = (0..z.layers).map(|i| neuro_gguf::qwen3::layer(&ad.gguf, &ad.hparams, i).unwrap()).collect();
+        let mut rope = vec![(0, 0); z.rope];
+        tables.rope_into(&mut rope).unwrap();
+        let model = neuro_gguf::qwen3::model(&ad.gguf, &ad.hparams, &layers, &rope).unwrap();
+        let tok = neuro_lm::tok::Tokenizer::new(tables.tokenizer).unwrap();
+        let (mut vals, mut shifts) = (vec![0; z.kv_vals], vec![0; z.kv_shifts]);
+        let mut kv = Kv { vals: &mut vals, shifts: &mut shifts };
+        let (mut a, mut b, mut c, mut e) = (vec![0; z.work_i64], vec![0; z.work_i8], vec![(0, 0); z.work_pairs], vec![0; z.work_i32]);
+        let mut work = Work::new(&ad.hparams.dims, 16, &mut a, &mut b, &mut c, &mut e).unwrap();
+        let mut ids = vec![0u32; CTX];
+        let n = tok.encode_nfc(prompt, &mut ids, &mut vec![0u32; 1 << 15], &mut vec![0u8; 1 << 15]).unwrap();
+        let eog = [tok.added_id(b"<|im_end|>").unwrap()];
+        let max = neuro_contract::inv::MAX_TOKENS as usize;
+        let mut out = vec![0u32; max];
+        let got = neuro_lm::decode::generate_tool(&model, Simd::SCALAR, &tok, &ids[..n], &eog, &[], &mut kv, &mut work, max, &mut out).unwrap();
+        let text_ids = if out[..got].last() == Some(&eog[0]) { &out[..got - 1] } else { &out[..got] };
+        let mut text = vec![0u8; 4 * max];
+        let len = tok.decode(text_ids, &mut text).unwrap();
+        text.truncate(len);
+        (got, text)
+    }
+
+    /// ADR 0060 S2 for the second turn: the investigation answer (free text or one tool call) as a job on a
+    /// worker core, through the same C entry and the same windows as the explainer's.
+    #[test]
+    fn the_investigation_turn_on_a_worker_core() {
+        let model = bundle_bytes(Some(7));
+        let need = arena_need(model, LIMITS).unwrap() as usize;
+        let cards = "F1 H1->R1:443 n=3 bytes=1200\nF2 H2->R1:22 n=1 bytes=90";
+        // The two calls of one investigation: the first check, then the same context with the tool's result.
+        let first = inv_prompt(cards);
+        let second = inv_prompt(&format!("{cards}\nRESULT lookup_reputation R1: listed on two feeds"));
+        let (want_tokens, want_first) = inv_reference(&first);
+        let (_, want_second) = inv_reference(&second);
+        assert!(want_tokens > 1 && !want_first.is_empty());
+        println!("investigation: reference answer {want_tokens} tokens, {} bytes", want_first.len());
+
+        let mut arena = vec![0u8; need];
+        let mut result = vec![0u8; 8192];
+        let paths = if sdot() { [ee::path::SCALAR, ee::path::SDOT] } else { [ee::path::SCALAR; 2] };
+        let word = |r: &[u8], i: usize| u32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap());
+
+        // Stateless, on each kernel set: the reference decoder's bytes, and the header says what was done.
+        for path in paths {
+            result.fill(0);
+            let (st, value, progress) = call(Call { model, arena: &mut arena, window: &first, result: &mut result, cancel: false, limits: LIMITS, op: op::ENGINE_INVESTIGATE, path });
+            assert_eq!(st, status::OK, "path {path}");
+            assert_eq!(&result[HEADER..HEADER + value as usize], &want_first[..], "path {path}: the reference decoder's answer");
+            assert_eq!(word(&result, 0) as usize, want_tokens, "answer tokens");
+            assert!(word(&result, 1) > 0 && word(&result, 2) as usize == want_tokens - 1, "prompt passes, then one pass per further token");
+            assert_eq!(word(&result, 3), 0, "nothing kept by the stateless entry");
+            assert!((want_tokens - 1..=want_tokens).contains(&(progress as usize)), "core 0 followed the job: {progress} of {want_tokens}");
+        }
+        // The op is honoured: the explainer's answer to the same bytes is another answer (it is held to the
+        // answer contract; this one is free text).
+        let (st, value, _) = call(Call { model, arena: &mut arena, window: &first, result: &mut result, cancel: false, limits: LIMITS, op: op::ENGINE_INFER, path: paths[0] });
+        assert_eq!(st, status::OK);
+        let explained = result[HEADER..HEADER + value as usize].to_vec();
+        assert_ne!(explained, want_first);
+
+        // With the cache kept, the second call of an investigation does not feed the system prompt, the tools
+        // or the cards again, and answers the same bytes as from an empty cache.
+        let mut kept = ee::Kept::EMPTY;
+        let mut job = |kept: &mut ee::Kept, window: &[u8], op: u32, path: u32, cancel: bool| {
+            result.fill(0);
+            let (st, value, _) = call_on(Call { model, arena: &mut arena, window, result: &mut result, cancel, limits: LIMITS, op, path }, Some(kept));
+            (st, result[HEADER..HEADER + value as usize].to_vec(), u32::from_le_bytes(result[12..16].try_into().unwrap()) as usize)
+        };
+        let (st, got, reused) = job(&mut kept, &first, op::ENGINE_INVESTIGATE, paths[0], false);
+        assert_eq!((st, &got, reused), (status::OK, &want_first, 0));
+        let (st, got, reused) = job(&mut kept, &second, op::ENGINE_INVESTIGATE, paths[1], false);
+        assert_eq!((st, &got), (status::OK, &want_second), "the second call, from the kept cache");
+        let head = first.len() - "What should be checked next?".len() - neuro_contract::USER_MID.len() - neuro_contract::CHAT_ASSISTANT.len();
+        assert!(reused >= head - 8, "the second call fed its head again: reused {reused} of a shared {head}");
+        println!("investigation: prompt {} bytes; second call reused {reused} tokens", second.len());
+
+        // The explainer's job after it, over the same kept cache: its own bytes (the two turns share the chat
+        // head only, and the cache says so).
+        let (st, got, _) = job(&mut kept, &first, op::ENGINE_INFER, paths[0], false);
+        assert_eq!((st, &got), (status::OK, &explained));
+
+        // Core 0 stops an investigation job: nothing of an answer, and the next job is as before.
+        let (st, got, _) = job(&mut kept, &second, op::ENGINE_INVESTIGATE, paths[0], true);
+        assert_eq!((st, got.len()), (CANCELLED, 0));
+        let (st, got, _) = job(&mut kept, &second, op::ENGINE_INVESTIGATE, paths[0], false);
+        assert_eq!((st, &got), (status::OK, &want_second), "after a cancelled job");
+
+        // A context with no fact card is not sent to the model in this turn either; bytes that are not a
+        // prompt are refused; an answer that does not fit is not cut.
+        let (st, _, _) = job(&mut kept, &inv_prompt("REST 3 more flows"), op::ENGINE_INVESTIGATE, paths[0], false);
+        assert!(refused_with(st, conductor_p0::code::PROMPT), "{st:#x}");
+        let (st, _, _) = job(&mut kept, &[0xA5; 64], op::ENGINE_INVESTIGATE, paths[0], false);
+        assert!(refused_with(st, conductor_p0::code::PROMPT), "{st:#x}");
+        let mut small = vec![0u8; HEADER + 2];
+        let (st, value, _) = call(Call { model, arena: &mut arena, window: &first, result: &mut small, cancel: false, limits: LIMITS, op: op::ENGINE_INVESTIGATE, path: paths[0] });
+        assert!(refused_with(st, conductor_p0::code::OUTPUT) && value == 0, "{st:#x}");
+        // A number that is neither turn (the kernel's own ENGINE_LOAD is 0x0101) is still unknown here.
+        let (st, _, _) = call(Call { model, arena: &mut arena, window: &first, result: &mut result, cancel: false, limits: LIMITS, op: 0x0101, path: paths[0] });
+        assert_eq!(st, status::UNKNOWN_OP);
     }
 
     #[test]

@@ -305,7 +305,7 @@ pub fn run_kept(job: Job<'_, '_>, kept: &mut Kept) -> (u32, u64) {
 
 fn run_on(job: Job<'_, '_>, kept: Option<&mut Kept>) -> (u32, u64) {
     let Job { model, arena, limits, simd, op: job_op, a, b, link, result } = job;
-    if job_op != op::ENGINE_INFER {
+    if !matches!(job_op, op::ENGINE_INFER | op::ENGINE_INVESTIGATE) {
         return (status::UNKNOWN_OP, 0);
     }
     let (Some(answer), Ok(ctx)) = (limits.answer(), usize::try_from(limits.max_ctx)) else {

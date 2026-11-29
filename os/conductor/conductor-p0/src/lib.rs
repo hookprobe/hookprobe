@@ -162,4 +162,45 @@ impl<C: FnMut() -> u64> P0Executor<'_, C> {
         let ms = |a: u64, b: u64| u32::try_from(b.saturating_sub(a)).unwrap_or(u32::MAX);
         Ok(Run { len, compute_ms: ms(t0, t1), ttft_ms: ms(t0, first.unwrap_or(t1)) })
     }
+
+    /// One answer to an investigation `prompt` (`neuro_contract::inv::write_prompt`): free text, or one tool
+    /// call under the tool-call grammar, at most [`neuro_contract::inv::MAX_TOKENS`] tokens (Neuro's setting).
+    /// The text is returned as generated; reading it (`inv::parse_answer`) and authorising the call are the
+    /// device harness's work, as for any worker. As with [`P0Executor::infer`], a prompt whose context has no
+    /// fact card is refused before any pass, `keep_going` is asked after every pass, and `false` stops the job
+    /// with nothing of the answer returned.
+    pub fn investigate(&mut self, prompt: &[u8], out: &mut [u8], keep_going: &mut dyn FnMut(usize) -> bool) -> Result<Run, u16> {
+        let shown = shown_context(prompt).ok_or(code::PROMPT)?;
+        let (mut facts, mut ents) = (IdList::new(), IdList::new());
+        context_ids(shown, &mut facts, &mut ents).map_err(|_| code::PROMPT)?;
+        if facts.is_empty() {
+            return Err(code::PROMPT);
+        }
+        let max_new = usize::try_from(neuro_contract::inv::MAX_TOKENS).unwrap_or(usize::MAX);
+        let t0 = (self.clock)();
+        let mut first: Option<u64> = None;
+        let mut stopped = false;
+        let clock = &mut self.clock;
+        let (_, stats) = self
+            .session
+            .run_tool(prompt, self.cps, self.buf, max_new, |tokens| {
+                if tokens > 0 && first.is_none() {
+                    first = Some(clock());
+                }
+                stopped = !keep_going(tokens);
+                !stopped
+            })
+            .map_err(|e| match e {
+                P0Error::Prompt => code::CONTEXT,
+                _ => code::ENGINE,
+            })?;
+        let t1 = (self.clock)();
+        self.last = stats;
+        if stopped {
+            return Err(code::CANCELLED);
+        }
+        let len = self.session.answer_text(out).map_err(|_| code::OUTPUT)?;
+        let ms = |a: u64, b: u64| u32::try_from(b.saturating_sub(a)).unwrap_or(u32::MAX);
+        Ok(Run { len, compute_ms: ms(t0, t1), ttft_ms: ms(t0, first.unwrap_or(t1)) })
+    }
 }
