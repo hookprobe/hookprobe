@@ -44,10 +44,16 @@ def collect(lines, featureset="") -> tuple:
         msg = m.get("message") or {}
         level = msg.get("level")
         code = (msg.get("code") or {}).get("code") or ""
-        if level not in ("warning", "error") or not code:
-            continue  # summaries ("N warnings emitted") carry no code
         spans = msg.get("spans") or []
         prim = next((s for s in spans if s.get("is_primary")), spans[0] if spans else {})
+        if level == "error" and not code and spans:
+            # A compile error with no code (borrowck's "lifetime may not live long enough") still means this feature
+            # set did not build: record it, so a base that does not compile is recognised as such.
+            key = f"{crate}@{featureset}" if featureset else crate
+            errors.append(f"{key}: error at {prim.get('file_name')}:{prim.get('line_start')}")
+            continue
+        if level not in ("warning", "error") or not code:
+            continue  # summaries ("N warnings emitted") carry no code
         if "/out/" in (prim.get("file_name") or ""):
             continue  # build-script generated code
         key = f"{crate}@{featureset}" if featureset else crate
@@ -77,6 +83,10 @@ def to_baseline(counts) -> dict:
     for (crate, lint), n in sorted(counts.items()):
         out[crate][lint] = n
     return dict(out)
+
+
+# How far back the base's first-parent chain is searched for a commit that compiles (see main).
+ANCESTOR_SEARCH = 5
 
 
 def run_clippy(src_root, featuresets, target_root):
@@ -171,11 +181,38 @@ def main() -> int:
             # path-crates relative to the workspace root, so base and head `hal` are the SAME unit, and
             # git-archive mtimes (commit time) look "fresh": cargo then REPLAYS the head's cached
             # diagnostics for the base and every comparison reads equal (caught by a negative test).
-            bcounts, _ = run_clippy(bdir, fsets, os.path.join(tr, "base"))
+            bcounts, berrors = run_clippy(bdir, fsets, os.path.join(tr, "base"))
         except RuntimeError as e:
             print(f"FAIL: could not lint the base {base[:12]}: {e} — fail-closed")
             return 1
         base_doc = to_baseline(bcounts)
+        # A feature set in which the BASE does not compile has no lint counts there (clippy stops at the error), so
+        # every finding of the head would read as new - e.g. the PR that fixes a broken main (#1739, 2026-11-29).
+        # For those feature sets the base is the nearest first-parent ancestor that compiles: lints main gained since
+        # then still count against the head. None within ANCESTOR_SEARCH commits -> fail-closed.
+        broken = sorted({e.split(":", 1)[0].split("@", 1)[1] for e in berrors if "@" in e.split(":", 1)[0]})
+        if broken:
+            found = None
+            for n in range(1, ANCESTOR_SEARCH + 1):
+                anc = git(root, "rev-parse", "-q", "--verify", f"{base}~{n}").stdout.strip()
+                if not anc:
+                    break
+                try:
+                    acounts, aerrors = run_clippy(export_tree(root, anc), broken, os.path.join(tr, f"base-{n}"))
+                except RuntimeError:
+                    continue
+                if not aerrors:
+                    found = (anc, acounts)
+                    break
+            if not found:
+                print(f"FAIL: the base {base[:12]} does not compile with {broken} and neither do its {ANCESTOR_SEARCH} first-parent ancestors - fail-closed")
+                return 1
+            anc, acounts = found
+            for k in [k for k in base_doc if "@" in k and k.split("@", 1)[1] in broken]:
+                del base_doc[k]
+            base_doc.update(to_baseline(acounts))
+            bcounts = collections.Counter({k: v for k, v in bcounts.items() if k[0].split("@", 1)[-1] not in broken}) + acounts
+            print(f"  note: the base {base[:12]} does not compile with {broken}; those feature sets are compared with its ancestor {anc[:12]}, the nearest that does")
         viol, impr = compare(counts, base_doc)
         print(f"clippy findings: head {total} vs base {base[:12]} {sum(bcounts.values())} (same toolchain)")
         for v in viol:
