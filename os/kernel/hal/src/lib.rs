@@ -1061,3 +1061,5 @@ pub mod wifisrvabi;
 pub mod wpasrvabi;
 pub mod wpakeyer;
 pub mod ip6;
+/// ADR 0073 — Adaptive Radio Intelligence: the pure Wi-Fi channel / width decision core.
+pub mod ari;

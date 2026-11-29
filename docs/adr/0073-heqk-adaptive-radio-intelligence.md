@@ -2,8 +2,12 @@
 # ADR 0073 — Adaptive Radio Intelligence (ARI): the heqk Wi-Fi AP adapts to its RF environment within verified limits
 
 **Status:** 🟡 **Proposed (2026-11-29).** Direction set by the operator on 2026-11-29 (the ARI brief). Phase 1
-(firmware capability audit on the CM5) was requested from the heqk session the same day. No ARI code is written
-until each dependency in the *assumption register* below has a metal verdict. Clauses are tagged **[realized]**,
+(firmware capability audit on the CM5) was requested from the heqk session the same day and **approved by the
+operator** (A–J + I2). No firmware-dependent ARI code is written until its assumption has a metal verdict; the
+radio-free core (`hal::ari`: guard, country authority, scoring, anti-oscillation, execution state machine, window)
+needs none and is built. **Operator decisions 2026-11-29** (decision register): the DFS default follows the working
+firmware (D4); the window follows the radio — daily with AP+monitor concurrency, else weekly (D7 c); every phase
+aligns with how the kernel AP loop and the firmware actually behave (D2). Clauses are tagged **[realized]**,
 **[partial]** or **[vision]** (the ADR 0043/0044/0047 discipline).
 **Deciders:** operator (ratification, D4 regulatory authority, DFS default, the schedule default, each phase's
 metal gate); os-architect (D1, D2, D6); security-auditor (D4, D8); verification-engineer (the test matrix).
@@ -83,6 +87,10 @@ the plan's assumption register (A1–A12).
   produce a suggestion**; a suggestion never changes the country. With no confirmed country, the device keeps
   the image default (today `RO`) and Mission Control says so.
 - A country change is applied only with the AP down and is followed by a full recalibration (D7).
+- **DFS default (operator, 2026-11-29): follow the working firmware.** With no explicit operator setting, DFS is
+  permitted exactly when this firmware verified radar detection (radar=1 read back at AP start, PR #1625); an
+  operator setting wins either way (`hal::ari::dfs_default`). The guard re-checks `radar_on` every AP start, so a
+  firmware that stops confirming radar (e.g. a new blob) loses DFS without a code change.
 - No AI model, profile, history or schedule can widen these constraints. The AI planner (CLAUDE.md, AEGIS) may
   explain or propose; the guard is deterministic and sits in front of the executor.
 
@@ -119,9 +127,12 @@ a. **Continuous observation**: always-on, zero-disruption telemetry (counters, r
 b. **Opportunistic adaptation**: on sustained degradation of the current channel (e.g. busy-time or retry rate
    above the profile threshold for ≥ 15 min) and only when client activity is below the profile's idle
    threshold. Uses CSA only.
-c. **Scheduled calibration** (deeper: passive off-channel assessment of the top candidates): default **weekly,
-   Sunday 03:00 local, ±20 min random, skipped (not run late) if missed or if any client is active**. Needs a
-   local-time offset in config (heqk keeps UTC; G54).
+c. **Scheduled calibration** (deeper assessment of the top candidates). **The default period follows the radio
+   (operator, 2026-11-29):** **daily** 03:00 local when AP and monitor provably run concurrently on this radio
+   (probe A14: assessment costs the AP nothing), **weekly** Sunday 03:00 local when they cannot or it is unproven
+   (every deep assessment takes the AP off-channel). Jittered inside the window, **skipped (not run late) if
+   missed or if clients are active** (`hal::ari::Schedule::for_radio`, `window_due`). Needs a local-time offset in
+   config (heqk keeps UTC; G54).
 d. **Regulatory change**: after a confirmed country change (AP already down).
 e. **Operator-triggered**: "Calibrate now" in Mission Control, owner-authenticated and journaled. Shows the
    expected outage first.
@@ -162,10 +173,10 @@ shows the current choice, its reason and the history. `GET /api/wifi/calibration
 
 | Profile | min_improvement | min_dwell | schedule | allow_dfs default | idle threshold |
 |---|---|---|---|---|---|
-| residential | 25 % | 24 h | weekly Sun 03:00 | operator call | ≤ 1 active client |
-| enterprise | 35 % | 72 h | weekly, operator-set window | off | 0 active clients |
-| mobile / SASE edge | 20 % | 1 h | on regulatory change + opportunistic | off | ≤ 1 active client |
-| SASE PoP | 40 % | 7 d | operator-triggered only | off | 0 active clients |
+| residential | 25 % | 24 h | from the radio (D7 c) | firmware (D4) | ≤ 1 active client |
+| enterprise | 35 % | 72 h | from the radio, operator-set time | firmware (D4) | 0 active clients |
+| mobile / SASE edge | 20 % | 1 h | on regulatory change + opportunistic | firmware (D4) | ≤ 1 active client |
+| SASE PoP | 40 % | 7 d | operator-triggered only | firmware (D4) | 0 active clients |
 
 Every parameter can be overridden by intent. Overrides pass through the D4 guard like everything else.
 
@@ -190,4 +201,7 @@ Every parameter can be overridden by intent. Overrides pass through the D4 guard
 | 40 MHz, verified width ladder | 🔴 not started; A3 / A10 pending (G51) |
 | Measured airtime (`chanim_stats`) | 🔴 A2 pending (G52) |
 | CSA on this firmware | 🔴 A4 pending (G55) |
-| Policy engine, triggers, evidence, Mission Control | 🔴 not started (G53, G54, G56) |
+| Pure core: guard, country authority, scoring, anti-oscillation, exec state machine, window | ✅ built — `hal::ari`, host tests + QEMU `[P-ari]` (G53; G50 / G54 / G55 pure parts) |
+| DFS default + window period follow the firmware / radio | ✅ decided (operator 2026-11-29), encoded in `hal::ari` |
+| AP + monitor concurrency (decides daily vs weekly) | 🔴 A14 / I2 pending |
+| Radio-port integration, triggers wiring, evidence, Mission Control | 🔴 not started — waits on the heqk session's review of the integration points + Phase 1 verdicts (G54, G55, G56) |
