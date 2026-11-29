@@ -48,7 +48,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | SEC-04 | replay guard, write rate limit, login throttle | eng | done+metal | metal-evidence/20261129-sec04-metal.md (14/14) |
 | SEC-05 | owner-signed config + G46 enrol/rotate | op | blocked (G46 security review, never waived) | journey 20/20 metal 20261111-batch59-63.md |
 | DET-01 | benign-corpus false-positive rate | op | blocked (tuning proposals await op) | det01-home-24h-2026-11-13.md |
-| DET-02 | rule 112 per source; reload without heap leak | eng | done-QEMU | Pverifyheap, P8l2struct |
+| DET-02 | rule 112 per source; reload without heap leak | eng | done+metal (reload: 42 signed reloads, heap 0 → 0, rules unchanged); rule 112 per source QEMU | metal-evidence/20261129-det02-health-counters.md |
 | DET-03 | signed owner alert webhook | eng | done+metal | 20261110-batch34-35.md |
 | CMP-01..05 | RED 3.3/EN 18031, firmware licence, RED 3.1/3.2, CRA, FCC | op / vendor | blocked | signoffs missing |
 
