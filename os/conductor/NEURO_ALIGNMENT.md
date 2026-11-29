@@ -392,8 +392,8 @@ The item left open above is built on the host side (`conductor-core`, tested aga
 2. **The tools themselves.** The kernel answers a `RunTool`: reputation, flows, DNS and exposure lookups are
    kernel-side work (KR-3 and Neuro's exposure table). Here the mock answers.
 3. **The worker's side.** Built for a worker core on 2026-11-29: the job op says which turn it is
-   (`core_job::op::ENGINE_INVESTIGATE`), see the last section. The capability protocol's request frame
-   (`conductor-worker`, LAN nodes) still has one op.
+   (`core_job::op::ENGINE_INVESTIGATE`), and the capability protocol names it too (`cap::op::INVESTIGATE`): see
+   the last two sections.
 4. **The bare-metal build** of `el0-harness` with this change was not run on this host (no
    `aarch64-unknown-none-softfloat` toolchain here), so its size table in `README.md` is unchanged and unchecked.
 
@@ -717,3 +717,46 @@ second call at all. The kept cache is for the other results, where a second call
 
 **Still yours:** an `ENGINE_INVESTIGATE` arm beside `ENGINE_INFER` in `os/kernel/worker` when P5 needs it (same
 call, another op number), and the tools' typing.
+
+## From the Conductor: an investigation runs end to end; the capability names the turn (2026-11-29, later)
+
+For Neuro and HomePods. The harness sent every model call as `cap::op::INFER`, and a node's engine answered
+every call under the explainer's answer contract. An investigation job therefore could not run on a real engine
+through the protocol; only the mock worker's canned replies did.
+
+**What changed.** `cap::op::INVESTIGATE` (bit 3) is a fourth operation a capability may carry. The harness asks
+for it, and only it, on every call of an investigation job; an explainer job asks for `INFER` as before. A
+node's `P0Executor` answers `INVESTIGATE` with `investigate` (free text or one tool call, 300 tokens) and
+`INFER` with `infer`. A capability for one does not cover the other (`WorkerGate`, unchanged). Nothing on the
+worker core's side changed: `ENGINE_INVESTIGATE` from the section above is the same engine path.
+
+**Tests.** `investigate.rs::the_capability_names_the_turn` (what is signed and what the worker is asked, per
+turn) and `p0_worker.rs::an_investigation_job_runs_on_the_native_engine_through_the_whole_protocol` (harness,
+signer, capability, node, engine, and back; then an explainer job on the same node; then a second
+investigation that finds its head in the cache).
+
+**ftM end to end on the build host** (`hnx-lm job --investigate`; this host stands in for the device's tools and
+types their results; one beaconing card; the host was shared, so times are not speeds). The sequence each
+investigation left:
+
+```text
+result typed clears (1 model call, outcome Cleared):
+  call 1: lookup_reputation R1 -> ran -> finding clears -> stop: cleared by the tool
+
+results typed supports (4 model calls, outcome Checked):
+  call 1: lookup_reputation R1 -> ran -> finding supports -> next call
+  call 2 after-result: query_flows R1 -> ran -> finding supports -> next call
+  call 3 after-result: lookup_reputation R1 -> ran -> finding supports -> next call
+  call 4 after-result: lookup_reputation R1 -> ran -> finding supports -> stop: step budget used
+```
+
+**What the two runs show.**
+- The stop rule works on a real model's own call: one model call, no second.
+- After supporting results ftM keeps asking, and repeats a check it already has the answer to, until the job's
+  step budget ends it. This is one case, not a measurement; it is the behaviour Neuro's doc 56 reports as
+  multi 0.114 for ftM. The sequence shows it as it happened, and the budget bounds it. No policy change was
+  proposed and nothing was applied.
+- From the second call on, about 680 prompt tokens were not fed again.
+
+**For Neuro:** nothing to change. If you want sequences from your spent sets through this path, the command is
+above and the model file is the one you shared.

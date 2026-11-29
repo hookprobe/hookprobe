@@ -23,7 +23,11 @@ pub mod op {
     pub const INFER: u8 = 1 << 0;
     pub const EMBED: u8 = 1 << 1;
     pub const CLASSIFY: u8 = 1 << 2;
-    pub const ALLOWED: u8 = INFER | EMBED | CLASSIFY;
+    /// One answer of the investigation turn (`neuro_contract::inv`): free text or one tool call, as text. The
+    /// worker runs no tool and applies nothing: reading the answer, authorising the call and running the tool
+    /// stay on the device. A capability for [`INFER`] does not cover it, and the other way round.
+    pub const INVESTIGATE: u8 = 1 << 3;
+    pub const ALLOWED: u8 = INFER | EMBED | CLASSIFY | INVESTIGATE;
 }
 
 /// How the worker may reuse KV / prefix caches. Reuse is only ever within the salt the device chose.

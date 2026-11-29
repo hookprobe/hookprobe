@@ -212,6 +212,8 @@ pub struct MockWorker {
     pub calls: usize,
     pub refusals: Vec<Refuse>,
     pub prompts: Vec<String>,
+    /// The operation of each request it accepted (`cap::op`).
+    pub ops: Vec<u8>,
     last_frames: Vec<Vec<u8>>,
     /// What this worker quotes: (can_meet, predicted ttft ms, predicted tpot ms, offload profile).
     pub quote: (bool, u32, u32, u8),
@@ -233,6 +235,7 @@ impl MockWorker {
             calls: 0,
             refusals: vec![],
             prompts: vec![],
+            ops: vec![],
             last_frames: vec![],
             quote: (true, 300, 40, fr::profile::ALL_IN_VRAM),
             quote_tamper: 0,
@@ -284,6 +287,7 @@ impl MockWorker {
         };
         let req = Request::decode(request).expect("gate accepted it");
         self.prompts.push(String::from_utf8_lossy(req.prompt).into_owned());
+        self.ops.push(req.op);
         let idx = self.calls;
         self.calls += 1;
         let tamper = if idx >= self.tamper_from { self.tamper } else { Tamper::None };
