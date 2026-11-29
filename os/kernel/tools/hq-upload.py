@@ -175,6 +175,9 @@ def main():
             if op is None:
                 sys.exit(f"wifi heal-test: one of status, {', '.join(PS().HEAL_TEST_OP)}")
             body += "\n" + envelope("wifi-heal-test", op)
+        elif tuple(words[:2]) == ("wifi", "diag") and len(words) > 2 and PS().wifi_diag_arg(words[2:]) is not None:
+            # BENCH builds only (kernel feature wifi-diag): each change is bound to its op + operands
+            body += "\n" + envelope("wifi-diag", PS().wifi_diag_arg(words[2:]))
         elif tuple(words[:2]) == ("artstore", "tamper-test") and len(words) > 2:
             # BENCH builds only (kernel feature artstore-bench): the envelope is bound to the artifact type code
             tc = PS().TYPE_CODE.get(words[2])
