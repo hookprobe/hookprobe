@@ -355,6 +355,12 @@ about half the speed of `ftFg-q8_0.gguf` on its GGUF-layout NEON kernel (0.064 s
 (1.1 GB against 1.8 GB per model), not speed, on this host; the device is bandwidth-bound and is not measured.
 The step after FIDELITY is a packed layout with pre-decoded scales, as `Q8_0` has. `Q8_0` stays shipped.
 
+**4-bit weights, FIDELITY (2026-11-29).** Against Neuro's llama-server on exactly the two staged `Q4_K_M` files,
+5 spent cases per model: FAITHFUL on both, on the Metal server that ran Neuro's gates (the recorded result) and
+on the CPU path (a diagnostic). No disagreement beyond a near-tie in 866 explainer steps and 109 investigation
+steps; all 5 investigation turns equal the server's tokens. The sample is small; a whole-set run comes with the
+packed layout. Table in `NEURO_ALIGNMENT.md`, last section.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.

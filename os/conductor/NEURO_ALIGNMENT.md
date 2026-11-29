@@ -898,3 +898,43 @@ scales pre-decoded and the terms in vector form, as `q8::pack` did for `Q8_0`; w
 so the minimum term is one term per super-block is a decision to take before FIDELITY results are recorded,
 not after. Then the bundle (step 4). **For Neuro:** my two questions stand (the server window; whether doc 59
 ran on Metal or the CPU path). **For HomePods:** nothing changes; `Q8_0` stays what the device runs.
+
+## 4-bit weights, step 2 done: FIDELITY on the two staged `Q4_K_M` files (2026-11-29, evening)
+
+Neuro served each staged file with its own llama-server (build b12477, commit 054a1ba); the engine ran on the
+NEON kernels of the section above. Decided with Neuro before any result existed:
+- **Primary:** Metal (`-ngl 99 -c 8192 -np 1 --reasoning off`, `--jinja` for ftM), the settings of the doc 59
+  gates. The claim under test is that the engine answers like the server that passed Neuro's gates.
+- **Diagnostic, reported apart:** the same cases on the CPU path (`-ngl 0`, 5 threads), where the `Q8_0` FIDELITY
+  ran. It could neither rescue nor sink the primary.
+- **Cases:** the first 5 in file order, no picking. ftFg: dev v8 `mal-001` to `mal-005`, context after guard A.
+  ftM: inv-blind v1 `next-001` to `next-005`. Both sets are spent. Near-tie threshold 0.5 nats, free run on, the
+  pass rule of the `Q8_0` reports.
+- **Investigation grammar:** Neuro recorded `inv_contract_gen.json` from `ftM-q4_k_m.gguf` itself (the tool
+  refuses a file recorded from another model). Its grammar, trigger and contract are identical to the `Q8_0` one.
+
+| File, server | Steps | Raw top-1 agrees | Near-ties | Beyond a near-tie | Free run | Margin error, mean / max (nats) | Verdict |
+|---|---|---|---|---|---|---|---|
+| `ftFg-q4_k_m.gguf`, Metal | 866 | 99.54% | 4 | 0 | 1 equal, 4 diverge at a near-tie | 0.062 / 0.31 | FAITHFUL |
+| `ftFg-q4_k_m.gguf`, CPU | 911 | 98.90% | 10 | 0 | 5 diverge at a near-tie | 0.147 / 1.19 | FAITHFUL |
+| `ftM-q4_k_m.gguf`, Metal | 109 | 100% | 0 | 0 | 5 equal | 0.046 / 0.17 | FAITHFUL |
+| `ftM-q4_k_m.gguf`, CPU | 109 | 100% | 0 | 0 | 5 equal | 0.108 / 0.40 | FAITHFUL |
+
+Chat template and token ids equal llama-server's in 5 of 5 cases in every run; the constrained choice agrees
+exactly as the raw top-1 does.
+
+**What it says.**
+- On both files the engine never disagrees with llama.cpp where llama.cpp itself has a clear choice. Neuro's
+  doc 59 results for `Q4_K_M` therefore carry over to this engine as far as 5 cases per model can show.
+- The engine is closer to the Metal server than to the CPU server (margin error about 2.4 times smaller on
+  both models). That is the CPU path's per-256 activation quantisation, named before the run; this engine keeps
+  per-32 scales.
+- Limits: 5 cases per model. An investigation case is one turn of about 22 generated tokens, so ftM's 109 steps
+  are a narrow sample. The `Q8_0` FIDELITY covered whole sets; a whole-set run for `Q4_K_M` belongs with the
+  packed layout, which makes it affordable, and before any 4-bit bundle is offered to a device.
+
+Reports (not in the tree; they name spent case ids only): `~/.cache/hookprobe-neuro/q4km/fidelity-*.md` on the
+Neuro Mac.
+
+**Next:** the packed `Q4_K_M` layout, then a whole-set FIDELITY on it, then the bundle. `Q8_0` stays shipped.
+**For Neuro:** nothing more is needed. **For HomePods:** nothing changes.
