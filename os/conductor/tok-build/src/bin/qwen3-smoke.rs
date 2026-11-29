@@ -2,7 +2,9 @@
 //! Converter smoke test on the build host (NOT a model track; Neuro owns models and evaluation):
 //! a real Qwen3 GGUF is opened with `neuro_gguf`, bound to the integer decoder, tokenised with the device
 //! tokenizer built from the same file, and run greedily. Every step is compared with an independent f64
-//! runtime that dequantises the same `Q8_0` bytes and keeps every activation in f64.
+//! runtime that dequantises the same bytes (`Q8_0`, or the `Q4_K` and `Q6_K` of a `Q4_K_M` file, decoded here
+//! in floating point the way llama.cpp's `dequantize_row_q4_K` / `_q6_K` do, independently of the engine's
+//! integer reader) and keeps every activation in f64.
 //!
 //! usage: qwen3-smoke FILE.gguf [max_new_tokens] [prompt]
 use neuro_gguf::{qwen3 as bind, Gguf};
@@ -35,10 +37,61 @@ fn half(b: u16) -> f64 {
     neuro_build::from_half(b)
 }
 
-/// y = W x for a Q8_0 matrix, rows split across threads. With `REF_ACTQ=1` the input is first quantised
+/// One row of a matrix tensor as f64 weights, by tensor type.
+fn row_f64(ty: u32, row: &[u8], out: &mut Vec<f64>) {
+    use neuro_gguf::tt;
+    out.clear();
+    match ty {
+        tt::Q8_0 => {
+            for blk in row.chunks_exact(34) {
+                let d = half(u16::from_le_bytes([blk[0], blk[1]]));
+                out.extend(blk[2..].iter().map(|&q| d * (q as i8) as f64));
+            }
+        }
+        tt::Q4_K => {
+            for b in row.chunks_exact(144) {
+                let (d, dmin) = (half(u16::from_le_bytes([b[0], b[1]])), half(u16::from_le_bytes([b[2], b[3]])));
+                let (sc, qs) = (&b[4..16], &b[16..]);
+                for j in 0..8 {
+                    let (s, m) = if j < 4 { (sc[j] & 63, sc[j + 4] & 63) } else { ((sc[j + 4] & 0xf) | ((sc[j - 4] >> 6) << 4), (sc[j + 4] >> 4) | ((sc[j] >> 6) << 4)) };
+                    let (d1, m1) = (d * s as f64, dmin * m as f64);
+                    let run = &qs[32 * (j / 2)..32 * (j / 2) + 32];
+                    out.extend(run.iter().map(|&q| d1 * (if j % 2 == 0 { q & 0xf } else { q >> 4 }) as f64 - m1));
+                }
+            }
+        }
+        tt::Q6_K => {
+            for b in row.chunks_exact(210) {
+                let (ql, qh, sc) = (&b[..128], &b[128..192], &b[192..208]);
+                let d = half(u16::from_le_bytes([b[208], b[209]]));
+                let at = out.len();
+                out.resize(at + 256, 0.0);
+                let y = &mut out[at..];
+                for hf in 0..2 {
+                    let (ql, qh, sc, y) = (&ql[64 * hf..], &qh[32 * hf..], &sc[8 * hf..], &mut y[128 * hf..]);
+                    for l in 0..32 {
+                        let is = l / 16;
+                        let q1 = ((ql[l] & 0xf) | ((qh[l] & 3) << 4)) as i32 - 32;
+                        let q2 = ((ql[l + 32] & 0xf) | (((qh[l] >> 2) & 3) << 4)) as i32 - 32;
+                        let q3 = ((ql[l] >> 4) | (((qh[l] >> 4) & 3) << 4)) as i32 - 32;
+                        let q4 = ((ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4)) as i32 - 32;
+                        y[l] = d * (sc[is] as i8) as f64 * q1 as f64;
+                        y[l + 32] = d * (sc[is + 2] as i8) as f64 * q2 as f64;
+                        y[l + 64] = d * (sc[is + 4] as i8) as f64 * q3 as f64;
+                        y[l + 96] = d * (sc[is + 6] as i8) as f64 * q4 as f64;
+                    }
+                }
+            }
+        }
+        other => panic!("tensor type {other} is not one this engine binds"),
+    }
+}
+
+/// y = W x for a matrix tensor, rows split across threads. With `REF_ACTQ=1` the input is first quantised
 /// per block of 32 exactly as llama.cpp's CPU path does for Q8_0 (`d = amax/127`, `q = round(x/d)`, the
 /// scale stored as binary16), to separate that effect from the integer engine's own arithmetic.
-fn mv(w: &[u8], rows: usize, x: &[f64], mode: Mode) -> Vec<f64> {
+fn mv(t: neuro_gguf::Tensor, rows: usize, x: &[f64], mode: Mode) -> Vec<f64> {
+    let (w, ty) = (t.data, t.ty);
     let quantised: Vec<f64>;
     let x = if mode == Mode::Engine {
         let xi: Vec<i64> = x.iter().map(|v| (v * hp::ONE as f64).round() as i64).collect();
@@ -58,27 +111,19 @@ fn mv(w: &[u8], rows: usize, x: &[f64], mode: Mode) -> Vec<f64> {
     } else {
         x
     };
-    let cols = x.len();
-    let rb = cols / 32 * 34;
+    let rb = w.len() / rows;
     let mut y = vec![0.0; rows];
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let per = rows.div_ceil(threads);
     std::thread::scope(|s| {
         for (ci, chunk) in y.chunks_mut(per).enumerate() {
             s.spawn(move || {
+                let mut wr = Vec::with_capacity(x.len());
                 for (j, o) in chunk.iter_mut().enumerate() {
                     let r = ci * per + j;
-                    let row = &w[r * rb..(r + 1) * rb];
-                    let mut acc = 0.0;
-                    for (b, blk) in row.chunks_exact(34).enumerate() {
-                        let d = half(u16::from_le_bytes([blk[0], blk[1]]));
-                        let mut s = 0.0;
-                        for (q, xv) in blk[2..].iter().zip(&x[b * 32..b * 32 + 32]) {
-                            s += (*q as i8) as f64 * xv;
-                        }
-                        acc += d * s;
-                    }
-                    *o = acc;
+                    row_f64(ty, &w[r * rb..(r + 1) * rb], &mut wr);
+                    assert_eq!(wr.len(), x.len());
+                    *o = wr.iter().zip(x).map(|(a, b)| a * b).sum();
                 }
             });
         }
@@ -113,18 +158,16 @@ impl<'a> Ref<'a> {
             }
         };
         let emb = self.t("token_embd.weight");
-        let rb = dm / 32 * 34;
-        let mut h: Vec<f64> = emb.data[tok * rb..(tok + 1) * rb].chunks_exact(34).flat_map(|blk| {
-            let s = half(u16::from_le_bytes([blk[0], blk[1]]));
-            blk[2..].iter().map(move |&q| s * (q as i8) as f64)
-        }).collect();
+        let rb = emb.data.len() / d.vocab;
+        let mut h: Vec<f64> = Vec::with_capacity(dm);
+        row_f64(emb.ty, &emb.data[tok * rb..(tok + 1) * rb], &mut h);
         for l in 0..d.n_layers {
             let gg = self.g;
             let w = |n: &str| gg.tensor(format!("blk.{l}.{n}").as_bytes()).unwrap_or_else(|| panic!("blk.{l}.{n}"));
             let x = norm(&h, &singles(w("attn_norm.weight").data));
-            let mut q = mv(w("attn_q.weight").data, d.n_heads * hd, &x, self.mode);
-            let mut k = mv(w("attn_k.weight").data, d.n_kv_heads * hd, &x, self.mode);
-            let v = mv(w("attn_v.weight").data, d.n_kv_heads * hd, &x, self.mode);
+            let mut q = mv(w("attn_q.weight"), d.n_heads * hd, &x, self.mode);
+            let mut k = mv(w("attn_k.weight"), d.n_kv_heads * hd, &x, self.mode);
+            let v = mv(w("attn_v.weight"), d.n_kv_heads * hd, &x, self.mode);
             let (qn, kn) = (singles(w("attn_q_norm.weight").data), singles(w("attn_k_norm.weight").data));
             for qh in q.chunks_mut(hd) {
                 let n = norm(qh, &qn);
@@ -150,20 +193,20 @@ impl<'a> Ref<'a> {
                     att[hh * hd + c] = (0..=pos).map(|j| (s[j] - m).exp() / z * self.v[l][j][g * hd + c]).sum();
                 }
             }
-            for (a, b) in h.iter_mut().zip(mv(w("attn_output.weight").data, dm, &att, self.mode)) {
+            for (a, b) in h.iter_mut().zip(mv(w("attn_output.weight"), dm, &att, self.mode)) {
                 *a += b;
             }
             let x = norm(&h, &singles(w("ffn_norm.weight").data));
-            let gt = mv(w("ffn_gate.weight").data, d.ffn, &x, self.mode);
-            let up = mv(w("ffn_up.weight").data, d.ffn, &x, self.mode);
+            let gt = mv(w("ffn_gate.weight"), d.ffn, &x, self.mode);
+            let up = mv(w("ffn_up.weight"), d.ffn, &x, self.mode);
             let act: Vec<f64> = gt.iter().zip(&up).map(|(a, b)| a / (1.0 + (-a).exp()) * b).collect();
-            for (a, b) in h.iter_mut().zip(mv(w("ffn_down.weight").data, dm, &act, self.mode)) {
+            for (a, b) in h.iter_mut().zip(mv(w("ffn_down.weight"), dm, &act, self.mode)) {
                 *a += b;
             }
         }
         let x = norm(&h, &singles(self.t("output_norm.weight").data));
         let head = self.g.tensor(b"output.weight").unwrap_or(emb);
-        mv(head.data, d.vocab, &x, self.mode)
+        mv(head, d.vocab, &x, self.mode)
     }
 }
 

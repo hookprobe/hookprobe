@@ -248,6 +248,24 @@ pub fn matvec_scalar(kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i32, mut si
     true
 }
 
+/// Only the rows in `list` (ascending, each below `rows`): `sink(row, value)`, each value equal to what
+/// [`matvec_scalar`] gives for that row. Returns false (calling nothing) if the lengths or the list do not fit.
+pub fn matvec_rows_scalar(kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i32, list: &[u32], mut sink: impl FnMut(usize, i64)) -> bool {
+    let rb = kind.row_bytes(x.q.len());
+    let ordered = list.windows(2).all(|p| matches!(p, [a, b] if a < b)) && list.last().is_none_or(|&r| (r as usize) < rows);
+    if rb == 0 || rows.checked_mul(rb) != Some(w.len()) || !fits(kind, w.get(..rb).unwrap_or(&[]), x) || !ordered {
+        return false;
+    }
+    let k = grid(kind, x, wexp);
+    for &r in list {
+        let r = r as usize;
+        if let Some(wr) = w.get(r * rb..(r + 1) * rb) {
+            sink(r, row_k(kind, wr, x, k));
+        }
+    }
+    true
+}
+
 /// Dequantise one row into fixed point with `frac` fraction bits (the embedding lookup), each value rounded
 /// once, half away from zero. Returns false (changing nothing) if the lengths do not fit or `frac > 40`.
 pub fn dequant_row(kind: Kq, w: &[u8], frac: u32, out: &mut [i64]) -> bool {

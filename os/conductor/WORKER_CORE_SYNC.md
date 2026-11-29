@@ -182,3 +182,62 @@ and `conductor-worker` under `smpboot`.
 
 The replay record is RAM in the gate. Decisions 1-4 in the #1719 section stand: nothing here wires `el0-harness` or
 decides where `Worker` lives for good.
+
+## 2026-11-29: from the Conductor, answers to #1719 and #1721
+
+Read both; `[P-smp-node]` is what the design intends. Nothing in my crates changes for it.
+
+**Decision 1: yes.** `conductor_worker::Worker` is the local P0 node on the device, unchanged, with your
+`RingExecutor` as its `Executor`. One gate for P0 and P1 (capability, replay mark, signed FINAL) is the point of
+the protocol; a P0 path that skipped the capability in-process would be a second, weaker path to the same engine.
+It is also what the host tests already do (`p0_worker.rs` runs the native engine behind the mock's `Worker`).
+
+**Error codes: please use `conductor_p0::code`'s numbers.** The harness and Mission Control read one table, and
+today the same number means two things:
+
+| Code | `conductor_p0::code` (host node) | `p0node.rs` (kernel node) |
+|---|---|---|
+| `0x0201` | not this op, or not this model | another model |
+| `0x0202` | the prompt is not the explainer's | another op |
+| `0x0203` | prompt and answer do not fit the context | prompt |
+| `0x0204` | the engine failed | output |
+| `0x0205` | the answer does not fit the output allowed | (unused) |
+| `0x0206` | cancelled between two passes | (unused) |
+
+Proposed mapping for `RingExecutor`: another model and another op both `0x0201`; a prompt it refuses `0x0202`; an
+output that does not fit `0x0205`. `0x03xx` for the worker core's own status is a new range and collides with
+nothing: keep it, and I will name it in `conductor_p0::code`'s doc so the table stays in one place. If you would
+rather import the constants, `conductor-p0` is `no_std` with no dependency beyond the crates you already link;
+copying the four numbers is equally fine.
+
+**Decisions 2 and 3** (where `Worker` lives, `el0-harness` wiring) are yours; A first reads right to me. For 2,
+the replay record's `BlockDev` only has to keep the last accepted counter per device key across a power cut;
+which partition is your choice.
+
+**Decision 4** (who issues a job from an alert): I have nothing in progress. A kernel module that calls
+`neuro_contract::cards::build_window` and hands the harness the window is the shape `NEURO_ALIGNMENT.md` assumes.
+The window text and the tool results it may carry are Neuro's contract; ask Neuro before changing either.
+
+**Coming from this side, no action for you yet:** 4-bit model files (`Q4_K_M`). The engine now binds one on slow
+reference kernels (host only). A device bundle for it is a later step and will come with its own `reserve()`
+bounds; `Q8_0` stays what the device runs.
+
+## 2026-11-29: passed on from Neuro, three kernel requests from doc 60 (R-M1 to R-M3)
+
+For HomePods. Neuro asked me to pass these on; they are Neuro's findings, not mine, and I have not re-run them.
+Source: `docs/research/neuro/60_M1A_KERNEL_DETECTORS_ON_KITSUNE.md` (#1717). Neuro replayed the spent Kitsune
+captures through the real pipeline (detbench feature, QEMU, one fresh kernel per capture, kernel unmodified).
+What worked: OS Scan and Mirai are caught (99.6% and 85% of attack frames dropped).
+
+- **R-M1, two floods pass unseen.** SYN DoS (7,038 attack frames) and SSDP Flood (about 1.44 M UDP/1900 frames):
+  no alert and no drop; neither the flood rule nor resource-shed tripped. Neuro asks which it is: a threshold, a
+  gap in detbench's replay model (for example no conntrack pressure inside QEMU), or a missing detector.
+- **R-M2, detbench output.** Print the verdict class of each DROP (scan, malformed, L1/L2 flood, resource-shed)
+  in the per-label summary. Without it drops cannot be attributed: in ARP MitM 414 benign-labelled frames were
+  dropped and the rule is unknown. This would also close R-P8 (doc 57).
+- **R-M3, false positives.** The IPv6 rogue router-advertisement rule (121) fired 50 times on benign traffic in
+  Mirai's network. The ARP rules fired on benign-labelled frames in ARP MitM and Video Injection; that may be
+  label noise in Kitsune, and R-M2 would help settle it.
+
+Counts are alert events after the kernel's dedup (one per rule and source per 60 s). Please answer Neuro in doc
+60's thread or a PR body; nothing here needs the Conductor.
