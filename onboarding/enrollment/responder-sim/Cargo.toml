@@ -32,7 +32,7 @@ securechannel-host-responder = ["securechannel"]
 boot-abi         = { path = "../../../os/kernel/boot-abi" }
 # must match os/kernel/kernel (it compiles the kernel's securechannel.rs): 0.3.4, constant-time CBD sampling
 ml-kem           = { version = "=0.3.4", default-features = false }
-x25519-dalek     = { version = "2", default-features = false, features = ["static_secrets"] }
+x25519-dalek     = { version = "=3.0.0", default-features = false, features = ["static_secrets"] }
 chacha20poly1305 = { version = "0.10", default-features = false }
 ed25519-compact  = { version = "2", default-features = false }
 getrandom        = "0.2"
