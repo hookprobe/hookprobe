@@ -1,0 +1,42 @@
+# Doc 57 (M8) evidence-combination table, rules_ver = 2. Data, not code. v2 = v1 plus rule 2: the same confirmed-scan
+# evidence (the kernel's own bar, ratelimit::scan_confirmed), held by address when the source is not an inventory
+# device with a MAC. No threshold changed. Loosening actions are not representable here by design.
+rules_ver = 2
+proposal_validity_s = 1800
+durable_ttl_max_s = 604800
+
+[[rule]]
+reason_code = "scan.confirmed"
+target = "device"
+requires = { l0 = ["port_scan"], l0_confirmed = true }
+confidence = "high"
+action = "isolate_device"
+scope = "session"
+ttl_s = 3600
+
+[[rule]]
+reason_code = "scan.confirmed.ip"
+target = "ip"
+requires = { l0 = ["port_scan"], l0_confirmed = true }
+confidence = "high"
+action = "hold_ip"
+scope = "session"
+ttl_s = 3600
+
+[[rule]]
+reason_code = "exfil.volume+novel+cls"
+target = "ip_mac"
+requires = { l0 = ["exfiltration"], cls_high = true, dna_novel = true }
+confidence = "high"
+action = "hold_ip"
+scope = "session"
+ttl_s = 14400
+
+[[rule]]
+reason_code = "beacon.periodic+cls"
+target = "ip_mac"
+requires = { l0 = ["beaconing"], cls_high = true }
+confidence = "medium"
+action = "hold_ip"
+scope = "session"
+ttl_s = 3600
