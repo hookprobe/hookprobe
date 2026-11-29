@@ -938,3 +938,52 @@ Neuro Mac.
 
 **Next:** the packed `Q4_K_M` layout, then a whole-set FIDELITY on it, then the bundle. `Q8_0` stays shipped.
 **For Neuro:** nothing more is needed. **For HomePods:** nothing changes.
+
+## 4-bit weights: the packed layout (2026-11-29, night)
+
+**What was built.** `neuro_kernels::kqp`, the packed layout of `Q4_K` and `Q6_K` matrices, and its use by
+`neuro_lm::qwen3::Mat` (`pack_into`, `kquant_packed`, `packed_bytes`). Host only; no bundle carries it yet.
+- Rows go in groups of four; one record per group and super-block of 256 columns: `Q4_K` 608 bytes (the four
+  rows' `d` and `dmin` decoded to mantissa and exponent, then per pair of sub-blocks the 6-bit scales and
+  minimums as bytes and the values as in GGUF), `Q6_K` 848 bytes (decoded `d`, the signed scales regrouped per
+  row lane, nibbles and bit pairs as in GGUF). The file's values are never re-encoded.
+- **Lossless:** `kqp::unpack_row` returns the exact GGUF bytes of any row (binary16 −0 and subnormal scales
+  included), so a packed model can be checked against the GGUF file's hash, as for `Q8_0`.
+- **One arithmetic.** The scalar form unpacks a super-block and calls `kq`'s own code. The NEON form computes
+  the same integer product grouped as `(dot · sc) · (md · cm)` (both factors fit 32 bits, the 64-bit product is
+  exact) and rounds with `SRSHL`, the reference's rounding. No value differs from `kq::row_scalar`.
+- **Admission** (`kqp::packed_valid`, called by `Model::check`): exact length, every scale canonical, every
+  6-bit field in range; then the recorded exponent must be the matrix's own.
+
+**Checks.**
+- `neuro-kernels/tests/kqp.rs`: 4,214 rows unpack to their exact bytes; 16,896 packed row values, scalar and
+  NEON, equal the GGUF reference bit for bit (random bytes, scales of every kind, padding rows, batches with
+  separate grids, listed rows, the all-largest block); records `pack` cannot write are refused. Five deliberate
+  mistakes (four in the NEON code, one in the packer) each fail it.
+- `neuro-lm/tests/qwen3_kq.rs`: the packed model's logits, pruned-head logits and KV cache equal the GGUF-layout
+  model's on the scalar reference, under scalar and NEON.
+- Real files (`PACKED=1 NEON=1 qwen3-smoke`): every row of every matrix unpacks to the file's bytes, and every
+  logit of the packed model equals the GGUF-layout model's at all 40 steps.
+- `cargo test --workspace --release --locked`: 218 passed.
+
+**Size and speed, build host, one thread, plain 24-token prompt** (shared machine, for scale only):
+
+| File | Weights, GGUF | Weights, packed | GGUF layout, NEON | Packed, NEON |
+|---|---|---|---|---|
+| `ftFg-q8_0.gguf` | 1,828 MB | 1,936 MB (+5.9%) | 0.065 s per token | 0.033 s per token |
+| `ftFg-q4_k_m.gguf` | 1,101 MB | 1,143 MB (+3.8%) | 0.135 s per token | 0.047 s per token |
+
+- Packing made the 4-bit model 2.9 times faster. A 4-bit token now costs about 1.4 times an 8-bit one on this
+  host, for 0.8 GB less weight memory per model. Packing either file takes under a second.
+- This host is not bandwidth-bound. The device reads all its weights once per token at memory bandwidth, where
+  41% fewer bytes may narrow or close the gap. That is for metal to show; I do not predict it.
+
+**FIDELITY.** The packed model computes the GGUF-layout model's numbers exactly, and that model is FAITHFUL on
+5 cases per model (section above). The whole-set run is still owed before a 4-bit bundle is offered to a
+device; at 0.047 s per token it is now affordable.
+
+**Next:** the bundle (HNX): a packed `Q4_K_M` section needs each matrix's type recorded, since the bundle's
+GGUF part drops the matrices; then `reserve()` bounds; then the whole-set FIDELITY on the bundle as built.
+**For Neuro:** nothing needed now; I will ask for the server again for the whole-set run. **For HomePods:**
+nothing changes yet; the bundle step will come with a proposal in `WORKER_CORE_SYNC.md` before any format
+change, because you read the bundle on the device.

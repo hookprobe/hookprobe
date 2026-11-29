@@ -18,21 +18,24 @@
 use crate::{Dims, LmError};
 use neuro_kernels::hp;
 use neuro_kernels::kq::{self, Kq};
+use neuro_kernels::kqp;
 use neuro_kernels::q8::{self, Act};
 use neuro_kernels::Simd;
 
 /// A weight matrix, `rows × cols`. `Q8_0`: row-major blocks exactly as in GGUF, or the packed layout
 /// (`neuro_kernels::q8::pack`, lossless, aligned, faster); both compute the same numbers bit for bit.
-/// `Q4_K` / `Q6_K` (`kq` is set): row-major super-blocks exactly as in GGUF, `cols` a multiple of 256.
+/// `Q4_K` / `Q6_K` (`kq` is set): row-major super-blocks exactly as in GGUF, or their packed layout
+/// (`neuro_kernels::kqp`, lossless, faster), `cols` a multiple of 256; again the same numbers bit for bit.
 #[derive(Clone, Copy, Debug)]
 pub struct Mat<'a> {
     pub rows: usize,
     pub cols: usize,
     pub w: &'a [u8],
     pub packed: bool,
-    /// Largest weight exponent (`q8::wexp_gguf` / `q8::wexp_packed` / `kq::wexp`); `check()` verifies it.
+    /// Largest weight exponent (`q8::wexp_gguf` / `q8::wexp_packed` / `kq::wexp` / `kqp::wexp_packed`);
+    /// `check()` verifies it.
     pub wexp: i32,
-    /// `None`: `Q8_0`. Otherwise the K-quant type of `w` (never packed).
+    /// `None`: `Q8_0`. Otherwise the K-quant type of `w`.
     pub kq: Option<Kq>,
 }
 
@@ -56,10 +59,27 @@ impl<'a> Mat<'a> {
         Mat { rows, cols, w, packed: false, wexp: kq::wexp(kind, w), kq: Some(kind) }
     }
 
+    /// A `Q4_K` or `Q6_K` matrix already in the packed layout of `neuro_kernels::kqp`. `check()` validates it.
+    pub fn kquant_packed(kind: Kq, rows: usize, cols: usize, w: &'a [u8]) -> Self {
+        Mat { rows, cols, w, packed: true, wexp: kqp::wexp_packed(kind, w), kq: Some(kind) }
+    }
+
+    /// Bytes [`Mat::pack_into`] needs for this matrix.
+    pub fn packed_bytes(&self) -> usize {
+        match self.kq {
+            Some(kind) => kqp::packed_bytes(kind, self.rows, self.cols),
+            None => q8::packed_bytes(self.rows, self.cols),
+        }
+    }
+
     fn ok(&self, rows: usize, cols: usize) -> bool {
         let shape = self.rows == rows && self.cols == cols && cols % q8::QK == 0 && cols <= q8::MAX_COLS;
         if let Some(kind) = self.kq {
-            !self.packed && shape && cols % kq::KB == 0 && rows.checked_mul(kind.row_bytes(cols)) == Some(self.w.len()) && kq::scales_finite(kind, self.w) && self.wexp == kq::wexp(kind, self.w)
+            if self.packed {
+                shape && kqp::packed_valid(kind, self.w, rows, cols) && self.wexp == kqp::wexp_packed(kind, self.w)
+            } else {
+                shape && cols % kq::KB == 0 && rows.checked_mul(kind.row_bytes(cols)) == Some(self.w.len()) && kq::scales_finite(kind, self.w) && self.wexp == kq::wexp(kind, self.w)
+            }
         } else if self.packed {
             shape && q8::packed_valid(self.w, rows, cols) && self.wexp == q8::wexp_packed(self.w)
         } else {
@@ -67,17 +87,21 @@ impl<'a> Mat<'a> {
         }
     }
 
-    /// Pack this GGUF-layout matrix into `out` (`q8::packed_bytes(rows, cols)` bytes): the load-time step.
+    /// Pack this GGUF-layout matrix into `out` ([`Mat::packed_bytes`] bytes): the load-time step.
     pub fn pack_into<'b>(&self, out: &'b mut [u8]) -> Option<Mat<'b>> {
-        if self.packed || self.kq.is_some() || !q8::pack(self.w, self.rows, self.cols, out) {
-            return None;
-        }
-        Some(Mat { rows: self.rows, cols: self.cols, w: out, packed: true, wexp: self.wexp, kq: None })
+        let packed = !self.packed
+            && match self.kq {
+                Some(kind) => kqp::pack(kind, self.w, self.rows, self.cols, out),
+                None => q8::pack(self.w, self.rows, self.cols, out),
+            };
+        packed.then_some(Mat { rows: self.rows, cols: self.cols, w: out, packed: true, wexp: self.wexp, kq: self.kq })
     }
 
     /// Row `r` as Q16 values (the embedding lookup). False if the row or the lengths do not fit.
     fn lookup(&self, r: usize, out: &mut [i64]) -> bool {
-        if let Some(kind) = self.kq {
+        if let (Some(kind), true) = (self.kq, self.packed) {
+            kqp::dequant_row(kind, self.w, self.rows, r, hp::FRAC, out)
+        } else if let Some(kind) = self.kq {
             let rb = kind.row_bytes(self.cols);
             self.w.get(r * rb..(r + 1) * rb).is_some_and(|row| kq::dequant_row(kind, row, hp::FRAC, out))
         } else if self.packed {
@@ -91,6 +115,7 @@ impl<'a> Mat<'a> {
     /// This matrix against each of `xs`: `sink(column, row, value)`.
     fn apply(&self, simd: Simd, xs: &[Act], sink: impl FnMut(usize, usize, i64)) -> bool {
         match self.kq {
+            Some(kind) if self.packed => kqp::matvec_multi(simd, kind, self.w, self.rows, xs, self.wexp, sink),
             Some(kind) => kq::matvec_multi(simd, kind, self.w, self.rows, xs, self.wexp, sink),
             None if self.packed => q8::matvec_packed_multi(simd, self.w, self.rows, xs, self.wexp, sink),
             None => q8::matvec_multi(simd, self.w, self.rows, xs, self.wexp, sink),
@@ -100,6 +125,7 @@ impl<'a> Mat<'a> {
     /// Only the rows in `list` (ascending) against `x`: `sink(row, value)`.
     fn apply_rows(&self, simd: Simd, x: &Act, list: &[u32], sink: impl FnMut(usize, i64)) -> bool {
         match self.kq {
+            Some(kind) if self.packed => kqp::matvec_rows(simd, kind, self.w, self.rows, x, self.wexp, list, sink),
             Some(kind) => kq::matvec_rows(simd, kind, self.w, self.rows, x, self.wexp, list, sink),
             None if self.packed => q8::matvec_packed_rows(simd, self.w, self.rows, x, self.wexp, list, sink),
             None => q8::matvec_rows(simd, self.w, self.rows, x, self.wexp, list, sink),

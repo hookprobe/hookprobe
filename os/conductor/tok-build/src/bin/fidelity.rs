@@ -379,7 +379,7 @@ fn main() {
     let rope: &'static [(i32, i32)] = neuro_build::rope_neox_table(CTX, h.dims.head_dim, f32::from_bits(h.rope_base) as f64).leak();
     let gm = bind::model(&g, &h, layers, rope).unwrap_or_else(|e| die(&format!("bind: {e:?}")));
     let model: Model<'static> = if a.packed {
-        let pk = |m: &neuro_lm::qwen3::Mat<'static>| m.pack_into(vec![0u8; neuro_kernels::q8::packed_bytes(m.rows, m.cols)].leak()).expect("pack");
+        let pk = |m: &neuro_lm::qwen3::Mat<'static>| m.pack_into(vec![0u8; m.packed_bytes()].leak()).expect("pack");
         let pl: Vec<_> = layers.iter().map(|l| neuro_lm::qwen3::Layer { wq: pk(&l.wq), wk: pk(&l.wk), wv: pk(&l.wv), wo: pk(&l.wo), w_gate: pk(&l.w_gate), w_up: pk(&l.w_up), w_down: pk(&l.w_down), ..*l }).collect();
         Model { embed: pk(&gm.embed), layers: pl.leak(), ..gm }
     } else {
