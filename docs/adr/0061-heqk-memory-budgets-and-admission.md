@@ -96,7 +96,10 @@ allocation.
   is refused); core 0 keeps only a one-page header window. Measured by hand: 1.5 GiB in 6,144 requests, 3.3 s
   emulated, 768 block mappings per worker, engine answer unchanged. A metal driver must invalidate the range after
   DMA (QEMU is coherent).
-  **Not yet:** the CM5 map above 4 GiB and eMMC/NVMe DMA, budgets, verification in the kernel (R5).
+- **R5, verification in the kernel (built):** before registering the region, core 0 maps it with 2 MiB blocks
+  (`Mmu::map_blocks_2m`) and verifies the model with the Conductor's `neuro_hnx::Loader` (header signature by the
+  kernel's Ed25519, every Merkle segment); one flipped byte is refused. Workers only ever map a verified model.
+  **Not yet:** the CM5 map above 4 GiB and eMMC/NVMe DMA, budgets, a release signing policy for models.
 
 ## Consequences
 
