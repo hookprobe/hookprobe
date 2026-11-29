@@ -25,7 +25,7 @@ pub fn set_hardware(ram_bytes: u64, cores_found: u32, truncated: bool) {
 }
 /// Cores actually running heqk code (core 0 plus started worker cores). Only builds that start worker cores call
 /// it (`smpboot` today); every other build runs on core 0 alone, which is the default.
-#[cfg_attr(not(feature = "smpboot"), allow(dead_code))]
+#[cfg_attr(not(feature = "smp-gates"), allow(dead_code))]
 pub fn set_cores_running(n: u32) {
     HW_CORES_RUNNING.store(n, Relaxed);
 }

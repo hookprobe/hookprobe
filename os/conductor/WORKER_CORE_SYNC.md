@@ -98,3 +98,19 @@ target id, where `min_svn` comes from). The kernel side is one `Platform` impl (
   `neuro-kernels` gates it), so the crate did not build for softfloat aarch64, which is what the kernel links to call
   `reserve()`. The guard is now `all(target_arch = "aarch64", target_feature = "neon")`. Hard-float images (the
   worker engine) keep the SDOT path; the host build is unaffected; `conductor-mock --test p0_worker` 11/11.
+
+## 2026-11-29: P1(a) ordering suite; S0b (HBoot starts the CM5 cores) built, metal pending
+
+- **Plan:** `docs/roadmap/heqk-worker-cores-and-model-plan.md` (P1 metal-ready SMP → P2 NVMe → P3/P4 CM5 metal
+  batches → P5 the product job path with you and HomePods → P6 fleet).
+- **`[P-smp-litmus]` (#1696):** store buffering and message passing between core 0 and a worker, 20,000 rounds each;
+  with barriers the forbidden outcome never occurs. Without barriers TCG shows 0, so that half counts only on the A76.
+- **S0b, the new HBoot ABI entry `hvc #4`:** x0 target MPIDR, x1 EL1 entry PA, x2 context PA → x0 = 0, a PSCI
+  error, or `-(100 + refusal)`. The kernel uses it whenever `BootInfo.el2_gate != 0`; behind HBoot, `hvc #0` is the
+  reboot request, so nobody may issue PSCI over HVC from EL1 on CM5. HBoot runs secondaries through its own EL2
+  trampoline with the boot core's stage-2. `hvc #2/#3/#4` are refused from any core but the boot core. Nothing in
+  this touches your crates, or HomePods' files from the kernel session's list.
+- **Security fix in HBoot (affects the shipping single-core image too):** HCR_EL2.TSC was clear, so an EL1 `smc`
+  went straight to TF-A, and a compromised kernel could PSCI CPU_ON/CPU_SUSPEND a core back in at EL2 without stage-2.
+  TSC is now set on every core; an EL1 `smc` returns -1 from HBoot. Nothing in the kernel issues `smc` (SMCCC is
+  HVC-only, cloud feature). Metal check in batch P3.

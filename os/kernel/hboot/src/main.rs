@@ -25,6 +25,7 @@ mod measure;
 mod mmu;
 mod rng;
 mod rollback;
+mod smp;
 mod stage2;
 #[cfg(feature = "t0inv")]
 mod t0inv;
@@ -168,6 +169,11 @@ pub extern "C" fn hboot_main(dtb_pa: u64) -> ! {
     // here resets to the known-good slot instead of parking.
     #[cfg(feature = "t0inv")]
     t0inv::run(dtb_pa);
+    // ADR 0060 S0b: the CPU list + RAM `hvc #4` checks a start request against (parsed once; no tree = SMP off).
+    let ncpus = smp::init(dtb_pa);
+    puts(" smp    : ");
+    puthex(ncpus as u64);
+    puts(" PSCI CPU(s) in the firmware tree; secondaries start only through hvc #4 (same stage-2)\n");
 
     // Locate and validate the payload header.
     let hdr = (IMAGE_BASE + HBOOT_PAYLOAD_OFFSET) as *const PayloadHeader;

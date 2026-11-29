@@ -64,8 +64,12 @@ fn main() {
     gen_pop_key(&std::env::var("OUT_DIR").unwrap());
     // ADR 0060 S2: the hard-float engine image a worker core runs (QEMU gate feature `smpboot`). Detached crate,
     // nested build, target aarch64-unknown-none (NEON), mapped only in worker cores' private tables.
-    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() {
+    // The engine image serves every SMP gate (`smp-gates`: QEMU `smpboot` and CM5 `smpmetal`); the signed gate model
+    // only the QEMU engine gate.
+    if std::env::var("CARGO_FEATURE_SMP_GATES").is_ok() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", None, "worker_engine.elf");
+    }
+    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() {
         build_worker_engine_model(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     if std::env::var("CARGO_FEATURE_MCTLS").is_ok() {
