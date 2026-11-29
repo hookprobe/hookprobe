@@ -1055,6 +1055,8 @@ pub mod stainfo;
 pub mod mgmtabi;
 pub mod hshabi;
 pub mod neuroabi;
+/// ADR 0071: the kernel <-> el0-harness IO-page ABI (the Conductor's values, drift-checked against conductor-core).
+pub mod conductorabi;
 pub mod el0ring;
 pub mod flowevt;
 pub mod bcdc;
