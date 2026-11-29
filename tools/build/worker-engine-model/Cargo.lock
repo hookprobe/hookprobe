@@ -451,7 +451,9 @@ version = "0.0.26"
 dependencies = [
  "conductor-core",
  "conductor-engine-entry",
+ "conductor-mock",
  "conductor-p0",
+ "conductor-worker",
  "neuro-contract",
  "neuro-gguf",
  "neuro-hnx",

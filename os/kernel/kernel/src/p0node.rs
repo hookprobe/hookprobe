@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! ADR 0071 P0 on the device, P5 step 2 (`docs/roadmap/heqk-worker-cores-and-model-plan.md`): the device's local node
+//! is the Conductor's unchanged `conductor_worker::Worker` on core 0 (capability gate, durable replay record, signed
+//! results), and its compute is a [`RingExecutor`] that runs each call on a worker core: `cap::op::INFER` as
+//! `ENGINE_INFER`, `cap::op::INVESTIGATE` as `ENGINE_INVESTIGATE`. Proposal and open decisions (where the Worker
+//! lives for good, which block device holds its record, the harness wiring): `os/conductor/WORKER_CORE_SYNC.md`.
+//!
+//! Gate `[P-smp-node]` (QEMU, `smpboot`): the bytes the Conductor's own harness + signer sent a node on the build host
+//! (tools/build/worker-engine-model, `node_*_tx.bin`) go to this Worker. It must stream the answer the build host's
+//! engine gives for that request, end with a FINAL whose output hash and signature check, refuse the same
+//! capability a second time, and refuse a model it does not serve without running anything.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use arch_aarch64::smp::{worker::job, Port, WINDOW, WINDOW_WORDS};
+use conductor_core::cap;
+use conductor_core::class::Tier;
+use conductor_core::crypto::{public_key, sign, verify, TAG_RESULT};
+use conductor_core::durable::{BlockDev, IoError};
+use conductor_core::frame::{self, Body, Response};
+use conductor_worker::{Executor, Layout, Outcome, ResultKey, Run, Worker};
+
+/// The window slot the node's prompts use (below the engine gate's slots at 32 KiB and 56 KiB).
+const SLOT: (usize, usize) = (8_192, 32_768);
+const RESULT_HEADER: usize = 16;
+/// Executor error codes (reported to the device as an ERROR frame).
+pub mod code {
+    /// Not a model this node serves.
+    pub const MODEL: u16 = 0x0201;
+    /// Not an operation this node runs (`embed`, `classify`).
+    pub const UNSUPPORTED: u16 = 0x0202;
+    /// The prompt does not fit the window slot.
+    pub const PROMPT: u16 = 0x0203;
+    /// The worker core refused or failed the job (its status in the low byte).
+    pub const WORKER: u16 = 0x0300;
+    /// The answer does not fit the output the capability allows.
+    pub const OUTPUT: u16 = 0x0204;
+}
+
+fn now() -> u64 {
+    let c: u64;
+    unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+    c
+}
+
+fn freq() -> u64 {
+    let f: u64;
+    unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack)) };
+    f.max(1)
+}
+
+/// The node's compute: one worker core with the model loaded (`ENGINE_LOAD` done), serving one model digest.
+pub struct RingExecutor<'a> {
+    pub port: &'a mut Port,
+    pub serves: [u8; 32],
+    pub jobs: u32,
+}
+
+impl Executor for RingExecutor<'_> {
+    fn run(&mut self, op: u8, model: &[u8; 32], prompt: &[u8], out: &mut [u8]) -> Result<Run, u16> {
+        if *model != self.serves {
+            return Err(code::MODEL);
+        }
+        let jop = match op {
+            cap::op::INFER => job::op::ENGINE_INFER,
+            cap::op::INVESTIGATE => job::op::ENGINE_INVESTIGATE,
+            _ => return Err(code::UNSUPPORTED),
+        };
+        if prompt.is_empty() || prompt.len() > SLOT.1 - SLOT.0 {
+            return Err(code::PROMPT);
+        }
+        // The window is read-only for workers and written only by core 0, here, between jobs.
+        let win = unsafe { &mut *core::ptr::addr_of_mut!(WINDOW) };
+        let bytes = unsafe { core::slice::from_raw_parts_mut(win.0.as_mut_ptr() as *mut u8, WINDOW_WORDS * 8) };
+        bytes[SLOT.0..SLOT.0 + prompt.len()].copy_from_slice(prompt);
+        self.jobs = self.jobs.wrapping_add(1);
+        let id = 0x5000 | (self.jobs & 0xfff);
+        if !self.port.submit(job::Job { id, op: jop, a: SLOT.0 as u64, b: prompt.len() as u64 }) {
+            return Err(code::WORKER);
+        }
+        self.port.doorbell();
+        let (t0, f) = (now(), freq());
+        let mut first = 0u64;
+        let d = loop {
+            if first == 0 && self.port.progress() >= 1 {
+                first = now();
+            }
+            if let Some(d) = self.port.poll() {
+                break d;
+            }
+            if now().wrapping_sub(t0) > f * 240 {
+                return Err(code::WORKER);
+            }
+        };
+        if d.status != job::status::OK {
+            return Err(code::WORKER | (d.status as u16 & 0xff));
+        }
+        let r = self.port.result().ok_or(code::WORKER)?;
+        let n = d.value as usize;
+        let ans = r.get(RESULT_HEADER..RESULT_HEADER + n).ok_or(code::WORKER)?;
+        let dst = out.get_mut(..n).ok_or(code::OUTPUT)?;
+        dst.copy_from_slice(ans);
+        let ms = |t: u64| (t.wrapping_sub(t0).saturating_mul(1000) / f) as u32;
+        Ok(Run { len: n, compute_ms: ms(now()), ttft_ms: if first == 0 { 0 } else { ms(first) } })
+    }
+
+    fn quote(&self, _q: &frame::QuoteRequest) -> (bool, u32, u32, u8) {
+        (true, 0, 0, 0)
+    }
+}
+
+/// The replay record's device for the gate: RAM sectors. On a device this is the sealed store's partition or a
+/// dedicated region (HomePods' decision, see the sync file).
+pub struct RamDev(Box<[[u8; 512]; 128]>);
+
+impl RamDev {
+    pub fn new() -> Self {
+        RamDev(Box::new([[0u8; 512]; 128]))
+    }
+}
+
+impl BlockDev for RamDev {
+    fn read_block(&self, lba: u64, out: &mut [u8; 512]) -> Result<(), IoError> {
+        *out = *self.0.get(lba as usize).ok_or(IoError)?;
+        Ok(())
+    }
+    fn write_block(&mut self, lba: u64, data: &[u8; 512]) -> Result<(), IoError> {
+        *self.0.get_mut(lba as usize).ok_or(IoError)? = *data;
+        Ok(())
+    }
+}
+
+/// The node's result key. The gate's is a test seed from the build host; a device's is held by the kernel (never in a
+/// library), as `conductor_worker::ResultKey` requires.
+pub struct SeedKey(pub [u8; 32]);
+
+impl ResultKey for SeedKey {
+    fn public_key(&self) -> [u8; 32] {
+        public_key(&self.0)
+    }
+    fn sign(&self, tag: &[u8], msg: &[u8]) -> Option<[u8; 64]> {
+        sign(&self.0, tag, msg)
+    }
+}
+
+const LAYOUT: Layout = Layout { high_water_lo: 64, epoch_lo: 66 };
+
+/// A recorded call: u64 now_ms | 32 session | 32 device pk | 32 model digest | 1 op | tx (signed capability ‖ request).
+struct Recorded<'a> {
+    now_ms: u64,
+    session: [u8; 32],
+    device_pk: [u8; 32],
+    model: [u8; 32],
+    tx: &'a [u8],
+}
+
+fn parse(b: &[u8]) -> Option<Recorded<'_>> {
+    let arr = |o: usize| -> Option<[u8; 32]> { b.get(o..o + 32)?.try_into().ok() };
+    Some(Recorded {
+        now_ms: u64::from_le_bytes(b.get(0..8)?.try_into().ok()?),
+        session: arr(8)?,
+        device_pk: arr(40)?,
+        model: arr(72)?,
+        tx: b.get(105..)?,
+    })
+}
+
+/// What a node's frames said: the streamed answer, and whether the FINAL checked.
+fn read_frames(frames: &[Vec<u8>], tx: &[u8], result_pk: &[u8; 32]) -> (Vec<u8>, bool, Option<u16>) {
+    let mut text = Vec::new();
+    let mut final_ok = false;
+    let mut error = None;
+    let request_hash = cap::HpExec::decode(tx.get(..cap::BODY_LEN).unwrap_or(&[])).map(|c| c.req.request_hash).ok();
+    for f in frames {
+        let Some(r) = Response::decode(f) else { continue };
+        match r.body {
+            Body::Chunk(c) => text.extend_from_slice(c),
+            Body::Final { usage, output_hash, sig } => {
+                let hash_ok = conductor_core::crypto::sha256(&[&text]) == output_hash;
+                let sig_ok = request_hash.is_some_and(|h| {
+                    let msg = frame::result_message(&r.capability_id, &h, &output_hash, r.seq, &usage);
+                    verify(result_pk, TAG_RESULT, &msg, &sig)
+                });
+                final_ok = hash_ok && sig_ok;
+            }
+            Body::Error(c) => error = Some(c),
+        }
+    }
+    (text, final_ok, error)
+}
+
+/// `[P-smp-node]`. `port`: a worker with the gate model loaded (after `[P-smp-engine]`). Returns false on failure
+/// (the caller prints the row's FAIL and stops).
+pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8], inv_answer: &[u8], seed: &[u8; 32]) -> bool {
+    let (Some(ri), Some(rv)) = (parse(infer_tx), parse(inv_tx)) else {
+        kprint!(" [P-smp-node] FAIL the recorded calls could not be read\n");
+        return false;
+    };
+    let pk = public_key(seed);
+    let served_before = port.served();
+    let t0 = now();
+    let ok = {
+        let exec = RingExecutor { port: &mut *port, serves: ri.model, jobs: 0 };
+        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
+            kprint!(" [P-smp-node] FAIL the node's replay record could not be read\n");
+            return false;
+        };
+        let mut call = |w: &mut Worker<RamDev, SeedKey, RingExecutor<'_>>, r: &Recorded<'_>| {
+            let mut frames: Vec<Vec<u8>> = Vec::new();
+            let o = w.handle(r.tx, &r.session, r.now_ms, &mut |f| frames.push(f.to_vec()));
+            (o, frames)
+        };
+        // 1) The explainer's call: the build host's answer, streamed, with a FINAL that checks.
+        let (o1, f1) = call(&mut w, &ri);
+        let (t1, final1, e1) = read_frames(&f1, ri.tx, &pk);
+        // 2) The same capability again: refused, nothing emitted, nothing run.
+        let jobs_after_1 = w.executor().jobs;
+        let (o2, f2) = call(&mut w, &ri);
+        // 3) The investigation's call on the same node.
+        let (o3, f3) = call(&mut w, &rv);
+        let (t3, final3, e3) = read_frames(&f3, rv.tx, &pk);
+        let jobs = w.executor().jobs;
+        let hw = w.high_water();
+        let good1 = matches!(o1, Outcome::Done { .. }) && final1 && t1 == infer_answer && e1.is_none();
+        let good2 = matches!(o2, Outcome::Refused(_)) && f2.is_empty() && jobs_after_1 == 1;
+        let good3 = matches!(o3, Outcome::Done { .. }) && final3 && t3 == inv_answer && e3.is_none() && jobs == 2;
+        if !(good1 && good2 && good3) {
+            kprint!(
+                " [P-smp-node] FAIL explainer {:?} final {} answer {}/{} B err {:?}; replay {:?} frames {}; investigation {:?} final {} answer {}/{} B err {:?}; jobs {}\n",
+                o1, final1, t1.len(), infer_answer.len(), e1, o2, f2.len(), o3, final3, t3.len(), inv_answer.len(), e3, jobs
+            );
+            false
+        } else {
+            kprint!(
+                " [P-smp-node] PASS the Conductor's unchanged Worker on core 0 with a RingExecutor (calls run on worker core {}): the harness's own signed capability + request (recorded on the build host) -> {} B explainer answer (ENGINE_INFER) and {} B investigation answer (ENGINE_INVESTIGATE), byte-identical to the build host's engine, each ending in a FINAL whose output hash and node signature check; the same capability again refused before anything ran (high water {}); ",
+                port_idx(&w), t1.len(), t3.len(), hw
+            );
+            true
+        }
+    };
+    if !ok {
+        return false;
+    }
+    // 4) A node that serves another model: an ERROR frame, and the worker core is not asked anything.
+    let served_mid = port.served();
+    let exec = RingExecutor { port: &mut *port, serves: [0x99; 32], jobs: 0 };
+    let Some(mut w2) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
+        kprint!("\n [P-smp-node] FAIL second node\n");
+        return false;
+    };
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let o = w2.handle(ri.tx, &ri.session, ri.now_ms, &mut |f| frames.push(f.to_vec()));
+    let (_, _, err) = read_frames(&frames, ri.tx, &pk);
+    drop(w2);
+    let untouched = port.served() == served_mid;
+    if !(matches!(o, Outcome::Failed { code: code::MODEL, .. }) && err == Some(code::MODEL) && untouched) {
+        kprint!("\n [P-smp-node] FAIL another model: {:?} err {:?} worker untouched {}\n", o, err, untouched);
+        return false;
+    }
+    let ms = now().wrapping_sub(t0) * 1000 / freq();
+    kprint!(
+        "a node serving another model answered an ERROR frame without asking the worker core; {} worker jobs, {} ms (TCG, not a metal figure)\n",
+        port.served() - served_before, ms
+    );
+    true
+}
+
+fn port_idx(w: &Worker<RamDev, SeedKey, RingExecutor<'_>>) -> usize {
+    w.executor().port.idx
+}

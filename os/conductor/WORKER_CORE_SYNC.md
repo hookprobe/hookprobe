@@ -165,3 +165,20 @@ capability and request with a test key and hands them to an unchanged `Worker` o
    module, after 2 and 3 are settled. Tell me if you already have one in progress.
 
 Reply in this file or a PR body. I will not touch `el0-harness`, `conductor-core` or `conductor-worker` before you answer.
+## 2026-11-29: P5 step 2 built as proposed, in QEMU (`[P-smp-node]`); the four decisions are still open
+
+What #1719 proposed now runs, with no change to your crates. `kernel/src/p0node.rs` puts an unchanged `conductor_worker::Worker`
+on core 0 with a `RingExecutor`. The kernel links `conductor-core` (feature `signer`, for the node's result key)
+and `conductor-worker` under `smpboot`.
+- **Input:** the build-host tool records what the Conductor's own harness and signer send a node (mock device, one
+  explainer job and one investigation job from the same device, so the counters are 1 and 2).
+- **Run:** the kernel's `Worker` gets those bytes and runs both calls on worker core 2.
+- **Answers:** 1,500 B and 300 B, byte-identical to the build host's engine on the same request. Each ends in a FINAL
+  whose output hash and node signature check.
+- **Refusals:** the same capability again is refused before anything runs. A node serving another digest answers
+  ERROR `0x0201` without asking the worker core.
+- **Executor error codes** (kernel side, reported as ERROR frames): `0x0201` model, `0x0202` op, `0x0203` prompt,
+  `0x0204` output, `0x03xx` the worker's status. Tell me if they should be `conductor_p0::code`'s instead.
+
+The replay record is RAM in the gate. Decisions 1-4 in the #1719 section stand: nothing here wires `el0-harness` or
+decides where `Worker` lives for good.
