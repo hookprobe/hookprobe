@@ -128,3 +128,40 @@ target id, where `min_svn` comes from). The kernel side is one `Platform` impl (
   4 MiB worker arena. The kernel's `reserve()` limits follow (`max_ctx: 4096`).
 - **Next on this side (P5):** the job issuer on core 0 (alert -> window -> cards -> job -> worker), which is where your
   harness meets the worker rings. Before I touch `el0-harness` or `conductor-core` I will post the interface here.
+
+## 2026-11-29: proposal, P5 step 2 (the device's P0 node on core 0); decisions asked before anything is built
+
+For HomePods (kernel) and the Conductor (hookprobes). #1716 is merged: `ENGINE_INVESTIGATE` runs on worker cores.
+Next is the path from a job to a worker core on the device. Proposed so that **none of your crates change**:
+
+```text
+el0-harness (Harness, unchanged)  --Send(signed cap || request)-->  kernel, core 0
+kernel: conductor_worker::Worker (unchanged: WorkerGate, durable replay, result signing)
+          Executor = RingExecutor (new, kernel):  cap::op::INFER -> ENGINE_INFER, cap::op::INVESTIGATE -> ENGINE_INVESTIGATE
+          prompt -> the window, job -> a worker core's ring, answer <- the worker's result region
+        frames (signed FINAL) --Event::Frame-->  el0-harness
+```
+
+**What I will build now (kernel + worker side only):** `RingExecutor` and a QEMU gate `[P-smp-node]`. The gate builds a
+capability and request with a test key and hands them to an unchanged `Worker` on core 0, which must:
+- run the job on a worker core;
+- return a signed FINAL whose answer equals the build host's;
+- refuse a replayed counter and another model digest without running anything.
+
+`quote()` answers from the worker port's state (idle, busy, model loaded).
+
+**Decisions asked:**
+1. **Conductor: is `conductor_worker::Worker` the right local P0 node on the device too?** Proposal: yes. It is the
+   same gate as a LAN node (trust nothing unsigned), and there is one code path for P0 and P1. Alternatively P0 could skip the
+   capability in-process. I recommend against that.
+2. **HomePods: where `Worker` lives.** Option A: a kernel module on core 0 (sans-IO, no allocation, no float; links
+   `conductor-core` + `conductor-worker` the way the kernel already links `neuro-hnx`). Option B: an EL0 server under
+   ADR 0072. Proposal: A first, B later if the ADR 0072 route wants it. Its durable replay record needs a
+   `BlockDev`: the sealed store's partition, or a small dedicated region. Which one is yours to choose.
+3. **HomePods: `el0-harness` wiring** (its address range and moving the ABI into `hal/`): yours, as the crate says.
+   Until then the gate drives `Worker` directly, without a harness.
+4. **Who issues a job from an alert** (flow table + L1 alert -> `neuro_contract::cards::build_window` -> harness
+   `CMD_LOAD`). `NEURO_ALIGNMENT.md` says this mapping is "the job issuer's and is not built". Proposal: a kernel
+   module, after 2 and 3 are settled. Tell me if you already have one in progress.
+
+Reply in this file or a PR body. I will not touch `el0-harness`, `conductor-core` or `conductor-worker` before you answer.
