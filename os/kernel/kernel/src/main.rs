@@ -279,6 +279,9 @@ use hal::{Console, IrqController, Mmu, Timer};
 macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
 }
+// ADR 0071 P0 on the device (P5 step 2): the Conductor's node on core 0, its compute on worker cores.
+#[cfg(feature = "smpboot")]
+mod p0node;
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
@@ -17562,6 +17565,10 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     p_smp_litmus(a, freq);
     #[cfg(feature = "smpboot")]
     p_smp_engine(a, b, freq);
+    #[cfg(feature = "smpboot")]
+    if !p0node::gate(a, engine_gate::NODE_INFER_TX, engine_gate::NODE_INFER_ANSWER, engine_gate::NODE_INV_TX, engine_gate::NODE_INV_ANSWER, engine_gate::NODE_WORKER_SEED) {
+        smp_gate_fail();
+    }
     // Refusal: a job that points at a kernel word outside the granted window.
     let kernel_addr = core::ptr::addr_of!(KERNEL_PROBE_WORD) as u64;
     match probe(a, job::Job { id: 1, op: job::op::SUM64, a: kernel_addr, b: 1 }, freq) {
@@ -17874,6 +17881,11 @@ mod engine_gate {
     pub static GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/golden.bin"));
     pub static INV_PROMPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv_prompt.bin"));
     pub static INV_GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv_golden.bin"));
+    pub static NODE_INFER_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_infer_tx.bin"));
+    pub static NODE_INFER_ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_infer_answer.bin"));
+    pub static NODE_INV_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_inv_tx.bin"));
+    pub static NODE_INV_ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_inv_answer.bin"));
+    pub static NODE_WORKER_SEED: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/node_worker_seed.bin"));
     pub static CANCELLED: &[u8; 4] = include_bytes!(concat!(env!("OUT_DIR"), "/status_cancelled.bin"));
 }
 
