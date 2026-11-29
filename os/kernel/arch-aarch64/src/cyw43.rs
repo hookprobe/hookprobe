@@ -2517,7 +2517,7 @@ pub fn fw_pktcnts() -> Option<[u32; 5]> {
 }
 
 /// "sta_info" for one station, RAW (decoded later against brcmf_sta_info_le — not guessed here).
-pub fn fw_sta_info_raw(sta: &[u8; 6], out: &mut [u8; 192]) -> bool {
+pub fn fw_sta_info_raw(sta: &[u8; 6], out: &mut [u8; 256]) -> bool {
     let mut req = [0u8; 48];
     let n = iovar_buf(b"sta_info", sta, &mut req);
     bcdc_dcmd(WLC_GET_VAR, 0, &req[..n], out).0
@@ -2543,7 +2543,7 @@ pub struct StaInfo {
     pub retry_exhausted: u32,
 }
 pub fn fw_sta_info(sta: &[u8; 6]) -> Option<StaInfo> {
-    let mut b = [0u8; 192];
+    let mut b = [0u8; 256];
     if !fw_sta_info_raw(sta, &mut b) {
         return None;
     }
@@ -2563,6 +2563,17 @@ pub fn fw_sta_info(sta: &[u8; 6]) -> Option<StaInfo> {
         rx_rate: if ver >= 3 { u32at(72) } else { 0 },
         retry_exhausted: if ver >= 4 && len as usize >= 168 { u32at(164) } else { 0 },
     })
+}
+
+/// ARI D5 `link_quality` for one station: the version-4 `sta_info` reply decoded by `hal::stainfo` (rate, fallback
+/// rate, RSSI, retries, failures; offsets verbatim from bcmdhd `wlioctl.h`, checked on CM5 metal 2026-11-29). None = no
+/// reply, or a reply that is not version 4 / shorter than 200 bytes (never a guess).
+pub fn sta_link(sta: &[u8; 6]) -> Option<hal::stainfo::StaLink> {
+    let mut b = [0u8; 256];
+    if !fw_sta_info_raw(sta, &mut b) {
+        return None;
+    }
+    hal::stainfo::decode(&b)
 }
 
 /// Raise a pure host->dongle interrupt (tosbmailbox SMB_DEV_INT, sdio.c: "Miscellaneous

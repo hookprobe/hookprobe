@@ -119,6 +119,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "sta_info"
+path = "fuzz_targets/sta_info.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "bcdc_reply"
 path = "fuzz_targets/bcdc_reply.rs"
 test = false
