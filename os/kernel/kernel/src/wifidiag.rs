@@ -218,8 +218,12 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
         Req::Csa(mode, count, cs) => {
             // wl_chan_switch_t {uint8 mode; uint8 count; chanspec_t chspec; uint8 reg; uint8 frame_type} (wlioctl.h)
             let before = cyw43::current_chanspec();
-            let c = cs.to_le_bytes();
-            let (ok, st) = diag::set_iovar(b"csa", &[mode, count, c[0], c[1], 0, 0]);
+            let (ok, st) = if mode == 0 {
+                cyw43::ap_csa(cs, count)
+            } else {
+                let c = cs.to_le_bytes();
+                diag::set_iovar(b"csa", &[mode, count, c[0], c[1], 0, 0])
+            };
             let _ = writeln!(w, "csa mode={} count={} to={:#06x} from={:?} set ok={} bcdc_status={:#x} ({})", mode, count, cs, before, ok, st, st as i32);
             // read back after the beacons counted down (~102 ms each) plus margin, polling each 100 ms for 5 s
             let mut seen = None;

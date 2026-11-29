@@ -59,6 +59,7 @@ This covers ADR 0073 Phase 1, the metal checks requested on draft PR #1705. The 
 | 0xe02a → **0xe12a** (36/80 → 40/80, same block) | 0xe12a | 34 replies, longest gap **0.71 s**: stayed connected |
 | 0xe12a → **0xd02c** (44/20) | 0xd02c | replies stopped ~1 s after the CSA; 2× "left" on the AP; back after ~11 s |
 | 0xd02c → **0xe02a** (36/80) | 0xe02a | replies stopped ~1 s after the CSA; 2× "left"; back after ~11 s |
+| (re-run via `cyw43::ap_csa`, image `ari-csa-diag`) 0xe02a → **0xe12a** → **0xe02a** (both same block) | 0xe12a in 506 ms, 0xe02a in 558 ms | client stayed: 3/3 pings after, 0 % loss |
 
 ### D: 40 MHz
 The AP was restarted on each 40 MHz chanspec:

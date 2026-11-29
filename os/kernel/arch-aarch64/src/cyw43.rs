@@ -7623,6 +7623,19 @@ pub fn bcdc_ver_probe(out: &mut [u8]) -> bool {
     bcdc_iovar_get(b"ver", out)
 }
 
+/// Channel switch announcement on the running AP (ARI `ap_csa`, ADR 0073 D7b): the `csa` iovar with
+/// `wl_chan_switch_t {uint8 mode; uint8 count; chanspec_t chspec; uint8 reg; uint8 frame_type}` (bcmdhd wlioctl.h;
+/// mode 0 = stations may keep transmitting, frame_type 0 = CSA_BROADCAST_ACTION_FRAME). Returns at once; the switch
+/// happens after `count` beacons (CM5 metal 2026-11-29: readback reached the target in 506 ms for count 5). The caller
+/// polls `current_chanspec()` from the loop (Exec::step), never busy-waits. Use only for a move the metal capability
+/// allows (CYW43455 7.45.265 + Pi 4: same band/width/centre primary flip; never into DFS). (accepted, BCDC status).
+pub fn ap_csa(cs: u16, count: u8) -> (bool, u32) {
+    let c = cs.to_le_bytes();
+    let mut req = [0u8; 32];
+    let n = iovar_buf(b"csa", &[0, count, c[0], c[1], 0, 0], &mut req);
+    bcdc_dcmd(WLC_SET_VAR, BCDC_SET, &req[..n], &mut [])
+}
+
 /// BENCH ONLY (feature `wifi-diag`, never shipped; tools/ci/shipping_guard.py forbids it): the ARI capability audit
 /// primitives. The kernel's `wifidiag` calls these from the AP loop only (never concurrently with the serve path); the
 /// iovar names and ioctl numbers are allow-listed there. Struct layouts are from bcmdhd `wlioctl.h` ($Id 609280) /
