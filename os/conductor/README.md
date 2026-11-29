@@ -311,6 +311,15 @@ ftFg, same host and bundle, one run each: 33.7 s (was 36.0 s) and 40.2 s (was 41
 same answer bytes. So 3 to 6%, and the profile is now: weight multiply 58%, attention 25%, SwiGLU 7%, quantize
 5%, RMSNorm 3%. What is left is mostly the weight multiply, which reads all 1.86 GB of weights for every token.
 
+**The investigation turn as a worker-core job (2026-11-29).** A worker core could answer only the explainer's
+turn. `core_job::op::ENGINE_INVESTIGATE` (0x0102) is the investigation turn with the same windows, header,
+progress and cancel: `Session::run_tool` gives the tokens of `decode::generate_tool` (free text, or one tool call
+under the tool-call grammar), with the cache reuse and the per-pass cancel of the explainer's job, and
+`P0Executor::investigate` holds it to Neuro's 300 tokens and refuses a context with no fact card. It goes through
+`engine_infer` and `engine_infer_kept` unchanged (the op is a field of `InferArgs`). ftM through the entry: a
+valid `lookup_reputation` call first; after a clearing result, plain text and no call; the second call reuses
+1,054 prompt tokens from the kept cache and gives the same bytes. Details in `NEURO_ALIGNMENT.md`, last section.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.

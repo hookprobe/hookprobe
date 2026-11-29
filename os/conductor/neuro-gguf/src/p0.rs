@@ -13,13 +13,15 @@
 //!
 //! Decoding is greedy (temperature 0, as Neuro measured). A job is plain ([`Session::start`]: the tokens
 //! `Model::generate` gives) or under the answer contract ([`Session::start_closed`]: the tokens
-//! `neuro_lm::decode::generate_closed` gives, with its pruned head and verified drafts).
+//! `neuro_lm::decode::generate_closed` gives, with its pruned head and verified drafts), or an investigation
+//! answer ([`Session::run_tool`]: the tokens `neuro_lm::decode::generate_tool` gives).
 
 use crate::hnx::Admitted;
 use crate::qwen3::{layer, layer_packed, model, model_packed, BindError, Hparams, Packed};
 use neuro_kernels::{hp, Simd};
+use neuro_contract::inv::{ToolMachine, PRESERVED_TOKENS};
 use neuro_contract::Machine;
-use neuro_lm::decode::{ClosedRun, Options, Pass, Stats};
+use neuro_lm::decode::{pick_tool, ClosedRun, Options, Pass, Stats};
 use neuro_lm::qwen3::{Head, Kv, Layer, Model, Work, MAX_BATCH};
 use neuro_lm::tok::Tokenizer;
 use neuro_lm::LmError;
@@ -333,6 +335,120 @@ impl<'a> Session<'a> {
         }
         self.done = true;
         Ok((run.tokens(), run.stats()))
+    }
+
+    /// A whole investigation answer in one call (Neuro's `inv_contract.json`): free text, or one tool call under
+    /// llama-server's lazy tool-call grammar, which starts when the generated text holds the trigger. The tokens
+    /// are the ones `neuro_lm::decode::generate_tool` gives for this prompt, whatever the cache held before:
+    /// the same choice per step ([`pick_tool`]), one pass per token. As with [`Session::run_closed`], the
+    /// leading tokens an earlier job left in the cache are not fed again, `between` runs after every pass with
+    /// the answer tokens so far (`false` cancels), and a prompt that leaves less room than `max_new` is
+    /// refused, never cut short. Returns the answer's tokens and counters.
+    pub fn run_tool(&mut self, prompt: &[u8], cps: &mut [u32], buf: &mut [u8], max_new: usize, mut between: impl FnMut(usize) -> bool) -> Result<(usize, Stats), P0Error> {
+        let n = self.start(prompt, cps, buf)?;
+        if max_new == 0 {
+            self.done = true;
+            return Err(P0Error::Mem);
+        }
+        if max_new > self.ids.len().saturating_sub(n) {
+            self.done = true;
+            return Err(P0Error::Prompt);
+        }
+        let mut eog = [0u32; 2];
+        let mut k = 0usize;
+        for id in self.stop.iter().flatten() {
+            if let Some(slot) = eog.get_mut(k) {
+                *slot = *id;
+                k = k.saturating_add(1);
+            }
+        }
+        let eog = eog.get(..k).unwrap_or(&[]);
+        // The added tokens the server renders as text for this request. One this tokenizer does not have
+        // cannot be generated, so it needs no entry.
+        let mut preserved = [0u32; PRESERVED_TOKENS.len()];
+        let mut k = 0usize;
+        for t in PRESERVED_TOKENS {
+            if let (Some(id), Some(slot)) = (self.tok.added_id(t.as_bytes()), preserved.get_mut(k)) {
+                *slot = id;
+                k = k.saturating_add(1);
+            }
+        }
+        let preserved = preserved.get(..k).unwrap_or(&[]);
+        let width = self.model.dims.vocab;
+        let vocab = width.min(self.tok.vocab());
+        let mut stats = Stats::default();
+        let fail = |done: &mut bool, e: LmError| {
+            *done = true;
+            P0Error::Engine(e)
+        };
+        // The prompt, in batches; the last batch leaves the logits that choose the first token.
+        let mut col = 0usize;
+        while self.fed < self.n_prompt {
+            let end = self.fed.saturating_add(self.batch).min(self.n_prompt);
+            let chunk = self.ids.get(self.fed..end).ok_or(P0Error::Mem)?;
+            let mut toks = [0usize; MAX_BATCH];
+            for (d, t) in toks.iter_mut().zip(chunk) {
+                *d = usize::try_from(*t).map_err(|_| P0Error::Prompt)?;
+            }
+            let m = chunk.len();
+            let last = end == self.n_prompt;
+            self.model
+                .forward(self.simd, toks.get(..m).ok_or(P0Error::Mem)?, self.fed, &mut self.kv, &mut self.work, if last { Head::Last } else { Head::Skip })
+                .map_err(|e| fail(&mut self.done, e))?;
+            self.fed = end;
+            stats.prefill_passes = stats.prefill_passes.saturating_add(1);
+            col = m.saturating_sub(1);
+            if !between(0) {
+                self.done = true;
+                return Ok((0, stats));
+            }
+        }
+        let mut machine = ToolMachine::new();
+        let mut count = 0usize;
+        loop {
+            let logits = self.work.logits_of(col, width).get(..vocab).ok_or(P0Error::Engine(LmError::Work));
+            let logits = match logits {
+                Ok(l) => l,
+                Err(e) => {
+                    self.done = true;
+                    return Err(e);
+                }
+            };
+            let Some(next) = pick_tool(logits, &machine, &self.tok, eog, preserved) else {
+                return Err(fail(&mut self.done, LmError::Token));
+            };
+            let Some(slot) = self.ids.get_mut(self.n) else {
+                self.done = true;
+                return Err(P0Error::Mem);
+            };
+            *slot = next;
+            self.n = self.n.saturating_add(1);
+            count = count.saturating_add(1);
+            stats.tokens = stats.tokens.saturating_add(1);
+            if eog.contains(&next) {
+                break;
+            }
+            // A token that completes the trigger and then runs past it must fit the grammar from there.
+            let fits = usize::try_from(next).ok().and_then(|i| self.tok.bytes(i)).is_some_and(|b| machine.feed(b));
+            if !fits {
+                return Err(fail(&mut self.done, LmError::Token));
+            }
+            if count >= max_new || self.n >= self.ids.len() || self.fed.saturating_add(1) >= self.model.dims.max_ctx {
+                break;
+            }
+            let Ok(t) = usize::try_from(next) else {
+                return Err(fail(&mut self.done, LmError::Token));
+            };
+            self.model.forward(self.simd, &[t], self.fed, &mut self.kv, &mut self.work, Head::All).map_err(|e| fail(&mut self.done, e))?;
+            self.fed = self.fed.saturating_add(1);
+            stats.passes = stats.passes.saturating_add(1);
+            col = 0;
+            if !between(count) {
+                break;
+            }
+        }
+        self.done = true;
+        Ok((count, stats))
     }
 
     /// Passes and tokens of the current job under the contract.
