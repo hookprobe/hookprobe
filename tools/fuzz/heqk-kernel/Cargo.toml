@@ -17,6 +17,10 @@ boot-abi = { path = "../../../os/kernel/boot-abi" }
 ed25519-compact = { version = "2", default-features = false }
 arch_aarch64 = { path = "arch-shim", package = "heqk-arch-shim" }
 hal = { path = "../../../os/kernel/hal" }
+# p0_node: the Conductor's node (ADR 0071 P0, kernel/src/p0node.rs) on untrusted input; the mock builds a genuine call.
+conductor-core = { path = "../../../os/conductor/conductor-core", features = ["signer"] }
+conductor-worker = { path = "../../../os/conductor/conductor-worker" }
+conductor-mock = { path = "../../../os/conductor/conductor-mock" }
 
 [workspace]
 
@@ -58,6 +62,13 @@ bench = false
 [[bin]]
 name = "owner_journal"
 path = "fuzz_targets/owner_journal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "p0_node"
+path = "fuzz_targets/p0_node.rs"
 test = false
 doc = false
 bench = false
