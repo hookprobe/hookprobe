@@ -12,6 +12,12 @@ Rule: **a flash is one deliberate, operator-approved action with a stop rule —
 
 ## 1. Enter rpiboot (one attempt)
 
+**Current procedure (operator, 2026-11-29; `cm5-relay.py rpiboot` sends exactly this):** all off → 2 s → IN1 on
+(board off) → 1 s → IN2 on → 9 s with both held (10 s in total) → IN1 off (power on, IN2 still held) → the boot ROM
+`0a5c:2712` appears on USB within ~1 s → **only then** IN2 off. Proven 5/5 on 2026-11-28 and again on 2026-11-29.
+Releasing IN2 2 s after power-on (the 2026-11-20 order below) and adding extra rests both failed on this bench. Keep it
+simple: no extra rests, loops or retries; one failed entry → stop. The history below is kept for the record.
+
 Use `tools/diagnostics/cm5-rpiboot-check.sh` (add `--msd` to also expose the eMMC as USB mass storage, read-only)
 to prove the path without flashing. **Root cause of the 2026-11-12 failures:** the operator heard a single relay click —
 the board was not power-cycled while nRPIBOOT was held, so the ROM never saw the boot mode. **Operator procedure (2026-11-20; IN1 = power, IN2 = rpiboot).** Phase 1, enter rpiboot: power off (IN1) → wait 3 s →
