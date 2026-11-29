@@ -87,6 +87,8 @@ pub mod thread;
 pub mod timer;
 #[cfg(feature = "pci")]
 pub mod pci;
+#[cfg(feature = "nvme")]
+pub mod nvme;
 #[cfg(feature = "smccc")]
 pub mod smccc;
 /// ADR 0060 S0a: secondary-core start over PSCI HVC on tiers without HBoot (QEMU, OCI A1).

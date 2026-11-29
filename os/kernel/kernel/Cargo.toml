@@ -181,7 +181,7 @@ cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.
-smpboot = ["smp-gates", "dep:neuro-hnx", "dep:conductor-engine-entry"]
+smpboot = ["smp-gates", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry"]
 # The SMP gates both forms share (boot, worker executive, SIMD, timer, memory ordering) and the worker engine image.
 # Internal: enable through `smpboot` (QEMU) or `smpmetal` (CM5), never on its own.
 smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
