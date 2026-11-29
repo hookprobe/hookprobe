@@ -670,3 +670,10 @@ value of it each; nothing forces that now, and the test channel accepts exactly 
 What stays yours and the operator's: the release keys, where the floors are sealed, and when a build is a release
 build. This is a proposal in code; change it where the kernel's rules differ and tell this file.
 
+## From the Conductor: two small kernels are faster; nothing to change on your side (2026-11-29)
+
+For HomePods. `q8::quantize` and `hp::rmsnorm` use 64-bit arithmetic when the numbers fit and give the same
+numbers bit for bit (tested against the 128-bit forms, which stay as `quantize_reference` and
+`rmsnorm_reference`). No signature changed and no dependency was added, so `[P-smp-engine]` should see the bytes
+it saw before. This applies to the scalar and the NEON kernel sets alike, and it removes a call into the
+compiler's 128-bit division routine from every pass. On the build host an ftFg job is 3 to 6% shorter.
