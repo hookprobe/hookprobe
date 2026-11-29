@@ -16,6 +16,10 @@
 //!
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex [--l0 benign|suspicious|malicious] [--fact "TEXT"]... [--jobs 2]
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--context WINDOW2.txt]...
+//!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt --investigate [--result "TEXT" --finding supports|clears|none]...
+//!         The investigation turn through the device harness, the capability protocol and the worker: the
+//!         model's tool calls are read and authorised by the harness, this host answers each read tool with
+//!         the next `--result` typed by the next `--finding`, and the investigation's sequence is printed.
 //!         one job per file; the file is the window context Neuro's builder (or `conductor_core::window`) wrote.
 //!
 //!   hnx-lm entry --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--scalar] [--investigate [--result LINE]]
@@ -766,9 +770,37 @@ fn job(args: &[String]) {
             b.context = Some((DataClass::Public, c.trim_end_matches('\n').to_string()));
             println!("\ncontext: {path}");
         }
+        let investigate = args.iter().any(|a| a == "--investigate");
+        if investigate {
+            // The investigation turn: Neuro's five tools granted, and this host standing in for the device's
+            // tools. `--result TEXT` is what a read tool returns, `--finding` what the tool says it means
+            // (R13); they are handed out in order. None left: the tool fails.
+            b.tools = conductor_core::tools::bit::INV_ALL;
+            b.l0 = 0;
+            b.intent = "What should be checked next?".into();
+            let each = |flag: &str| -> Vec<String> { args.iter().enumerate().filter(|(_, a)| *a == flag).filter_map(|(i, _)| args.get(i + 1).cloned()).collect() };
+            k.inv_results = each("--result").into_iter().map(|t| (DataClass::Public as u8, t)).collect();
+            k.inv_findings = each("--finding")
+                .iter()
+                .map(|f| match f.as_str() {
+                    "supports" => conductor_core::tools::Finding::Supports as u8,
+                    "clears" => conductor_core::tools::Finding::Clears as u8,
+                    "none" => conductor_core::tools::Finding::None as u8,
+                    _ => die("--finding supports|clears|none"),
+                })
+                .collect();
+        }
         let mut h = Box::new(Harness::new());
         let t = Instant::now();
         let r = k.run(&mut h, &b.encode(), env_with(policy_p1(), public_key(&WORKER_SEED), Tier::P1), &mut node);
+        if investigate {
+            println!("\ninvestigation {}: {:.1} s; {} model calls; outcome {:?}", j + 1, t.elapsed().as_secs_f64(), r.sends, r.outcome);
+            println!("  tools the device ran: {}; proposals staged for the owner: {}", r.tool_calls.len(), r.proposals.len());
+            println!("  last call: prompt {} bytes, {} prompt tokens not fed again, {} answer tokens", h.prompt().len(), node.0.executor().last_reused(), node.0.executor().last_stats().tokens);
+            println!("  sequence:\n    {}", r.sequence_text.trim_end().replace('\n', "\n    "));
+            println!("  ledger records: {}; leases started/ended: {}/{}", r.ledger.len(), r.leases_started, r.leases_ended);
+            continue;
+        }
         let st = node.0.executor().last_stats();
         println!("\njob {}: {:.1} s; prompt {} bytes; {} prompt tokens not fed again; {} prefill passes, {} answer passes, {} answer tokens", j + 1, t.elapsed().as_secs_f64(), h.prompt().len(), node.0.executor().last_reused(), st.prefill_passes, st.passes, st.tokens);
         match r.outcome {

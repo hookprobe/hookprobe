@@ -318,7 +318,15 @@ under the tool-call grammar), with the cache reuse and the per-pass cancel of th
 `P0Executor::investigate` holds it to Neuro's 300 tokens and refuses a context with no fact card. It goes through
 `engine_infer` and `engine_infer_kept` unchanged (the op is a field of `InferArgs`). ftM through the entry: a
 valid `lookup_reputation` call first; after a clearing result, plain text and no call; the second call reuses
-1,054 prompt tokens from the kept cache and gives the same bytes. Details in `NEURO_ALIGNMENT.md`, last section.
+1,054 prompt tokens from the kept cache and gives the same bytes. Details in `NEURO_ALIGNMENT.md`, last two sections.
+
+**An investigation end to end (2026-11-29, later).** The capability now names the turn: `cap::op::INVESTIGATE`
+for every call of an investigation job, `INFER` for the explainer's, and a node's engine answers each under its
+own rules. So an investigation runs through harness, signer, capability, node and engine, not only against
+canned replies. `hnx-lm job --investigate` runs one on a real model, with this host answering the tools. ftM on
+one beaconing card: with the result typed `clears`, one model call and `stop: cleared by the tool`; with results
+typed `supports`, four calls ending at the step budget, the last two repeating a check. Both sequences are in
+`NEURO_ALIGNMENT.md`.
 
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are

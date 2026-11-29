@@ -112,10 +112,14 @@ pub fn shown_context(prompt: &[u8]) -> Option<&[u8]> {
 
 impl<C: FnMut() -> u64> Executor for P0Executor<'_, C> {
     fn run(&mut self, op: u8, model: &[u8; 32], prompt: &[u8], out: &mut [u8]) -> Result<Run, u16> {
-        if op != cap::op::INFER || *model != self.model {
+        if *model != self.model {
             return Err(code::UNSUPPORTED);
         }
-        self.infer(prompt, out, &mut |_| true)
+        match op {
+            cap::op::INFER => self.infer(prompt, out, &mut |_| true),
+            cap::op::INVESTIGATE => self.investigate(prompt, out, &mut |_| true),
+            _ => Err(code::UNSUPPORTED),
+        }
     }
 
     fn quote(&self, q: &QuoteRequest) -> (bool, u32, u32, u8) {

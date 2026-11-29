@@ -869,7 +869,9 @@ impl Harness {
         if self.build_prompt().is_none() {
             return self.finish(out, Outcome::Aborted(Abort::PromptTooLarge));
         }
-        let req = Request { op: cap::op::INFER, model_digest: self.job.model_digest, prompt: self.prompt.as_slice() };
+        // The capability names the turn: a worker cannot be made to answer one turn's prompt under the other's rules.
+        let turn = if self.job.is_investigation() { cap::op::INVESTIGATE } else { cap::op::INFER };
+        let req = Request { op: turn, model_digest: self.job.model_digest, prompt: self.prompt.as_slice() };
         if self.req_frame.fill_with(|b| req.encode(b)).is_none() {
             return self.finish(out, Outcome::Aborted(Abort::PromptTooLarge));
         }
@@ -885,7 +887,7 @@ impl Harness {
             job_id: self.job.job_id,
             request_hash: self.request_hash,
             model_digest: self.job.model_digest,
-            operations: cap::op::INFER,
+            operations: turn,
             data_classes: self.prompt_classes,
             egress_policy_id: w.egress_policy_id,
             max_input_units: units(self.prompt.len()).max(1),

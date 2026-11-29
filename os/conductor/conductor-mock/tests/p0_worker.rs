@@ -238,6 +238,39 @@ fn a_job_runs_on_the_native_engine_through_the_whole_protocol() {
     assert_eq!(w.0.high_water(), 2);
 }
 
+/// The investigation turn through the whole protocol on the native engine: the device's harness asks the node
+/// for `INVESTIGATE`, the node's engine answers under the tool-call rules (not the answer contract), and the
+/// device reads the answer itself. The tiny model writes free text, so the device concludes that no
+/// check was asked; what a real model answers is shown by `hnx-lm job --investigate`.
+#[test]
+fn an_investigation_job_runs_on_the_native_engine_through_the_whole_protocol() {
+    use conductor_core::cap::op;
+    use conductor_core::harness::{Did, Investigation, Then};
+    use conductor_core::tools::bit;
+    let (mut k, mut w) = (device(), node(MODEL));
+    let evidence = vec![Ev { id: 1, class: DataClass::Public, required: true, text: "H1=192.168.50.220->R1=198.51.100.17:443 n=1925 periodic=300s cv=0.03 novel det=beaconing[T1071,sev3,PASS, observe]".into() }];
+    let job = JobBuilder { tools: bit::INV_ALL, intent: "What should be checked next?".into(), out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, ..Default::default() };
+    let (r, _) = run(&mut k, &mut w, &job);
+    assert_eq!(r.outcome, Some(HOutcome::Investigated(Investigation::NoCheck)), "{:?}", r.outcome);
+    assert_eq!(r.sign_requests.iter().map(|q| q.operations).collect::<Vec<_>>(), vec![op::INVESTIGATE]);
+    assert_eq!(r.sequence.len(), 1);
+    assert_eq!((r.sequence[0].did, r.sequence[0].then), (Did::NoCheck, Then::StopNoCheck), "{}", r.sequence_text);
+    assert_eq!(r.leases_started, r.leases_ended);
+    // The engine ran the investigation path: one pass per token up to Neuro's bound, no closed answer.
+    let st = w.0.executor().last_stats();
+    assert!(st.prefill_passes > 50 && st.tokens as usize == neuro_contract::inv::MAX_TOKENS as usize && st.pruned_passes == 0, "{st:?}");
+
+    // The same node still answers the explainer's turn, under the answer contract, and a second investigation
+    // job finds the head of its prompt in the cache.
+    let explain = JobBuilder { job_id: [8; 16], tools: 0, l0: Verdict::Benign as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence: vec![Ev { id: 1, class: DataClass::Public, required: false, text: "42 connections to 203.0.113.9:443 in 10 min".into() }], ..Default::default() };
+    let (r2, _) = run(&mut k, &mut w, &explain);
+    assert!(matches!(r2.outcome, Some(HOutcome::Verified(v)) if v.status == Status::Valid), "{:?}", r2.outcome);
+    assert!(r2.sign_requests.iter().all(|q| q.operations == op::INFER));
+    let (r3, _) = run(&mut k, &mut w, &JobBuilder { job_id: [9; 16], ..job.clone() });
+    assert_eq!(r3.outcome, Some(HOutcome::Investigated(Investigation::NoCheck)));
+    assert!(w.0.executor().last_reused() > 20, "reused {}", w.0.executor().last_reused());
+}
+
 #[test]
 fn the_verifier_holds_back_an_engine_answer_that_cites_nothing_required() {
     // The default job marks a fact as required. The tiny model cites nothing, and no engine output is trusted for
