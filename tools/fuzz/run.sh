@@ -25,7 +25,7 @@ fuzz_one() {
   fi
 }
 
-for t in policy wan_cfg frame_facts glom sdpcm_hdr el0_ring wpa_keyer abslot dhcp_wire pppoe_disc ppp_ctl eapol_wire mgmt_records wpa_auth sae_wire rsn_assoc; do
+for t in policy wan_cfg frame_facts glom sdpcm_hdr el0_ring wpa_keyer abslot dhcp_wire pppoe_disc ppp_ctl eapol_wire mgmt_records wpa_auth sae_wire rsn_assoc sta_info; do
   ml=4096; [ "$t" = abslot ] && ml=32768   # abslot spans 64 sectors
   fuzz_one heqk-hal "$t" "$ml"
 done

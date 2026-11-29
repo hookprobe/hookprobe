@@ -1050,6 +1050,8 @@ pub mod drbg;
 pub mod saewire;
 // the station's (Re)Association Request RSNE (AKM, PMKIDs) and the AP's keying decision (PMKSA caching)
 pub mod rsnassoc;
+// ARI D5 link_quality: the firmware's per-station `sta_info` v4 reply, decoded (pure, bounded, metal-checked)
+pub mod stainfo;
 pub mod mgmtabi;
 pub mod hshabi;
 pub mod neuroabi;
