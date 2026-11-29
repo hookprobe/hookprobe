@@ -1219,6 +1219,119 @@ pub fn client6<N: ApNic>(
     }
 }
 
+// ---- step 2b: the WAN IPv6 branch ---------------------------------------------------------------------------
+
+/// The fate of one IPv6 frame from the ISP (step 2b of the plan: the WAN drain's IPv6 branch out of the loop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub enum Wan6 {
+    /// Admitted and allowed by `lan out` + the IDS: send `v6buf[..len]` to the LAN client.
+    Deliver(usize),
+    /// Admitted, but the neighbour is unknown: send the Neighbor Solicitation in `v6buf[..len]` on the LAN.
+    Solicit(usize),
+    /// Genuinely NEW inbound traffic (no flow): the operator's stateful `wan in` decides (the loop calls it).
+    NewInbound,
+    /// `lan out` refused the delivery (a block is applied as a drop on the way in).
+    PolicyDrop,
+    /// The IDS dropped the delivery.
+    IdsDrop,
+    /// Dropped by the router itself (neighbour table, hop limit, malformed): not a policy event.
+    Ignored,
+}
+
+/// The WAN IPv6 branch: the observe-only detectors keyed on the internet source's /64 and on the LAN device (ADR 0049
+/// D2, G36 brute-force answers, G24a IOC), the stateful router (`V6Lan::on_wan`), then `lan out` and the IDS on what it
+/// would deliver. `wan in` judges only NEW traffic (no flow): a neighbour-table miss / hop-limit / malformed drop is
+/// never turned into a reject of a legitimate reply (peer review SEC-M5, ADR 0023). `lease_of` maps a LAN MAC to its
+/// IPv4 lease (0 = none) for attribution. Sends stay in the caller (the Wi-Fi queue).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol: &mut Policy, c: &mut FwdCounters, v6buf: &mut [u8],
+    lease_of: &dyn Fn(&[u8; 6]) -> u32) -> Wan6 {
+    use arch_aarch64::ip6lan::WanAction;
+    if frame.len() < 54 || frame[12] != 0x86 || frame[13] != 0xdd {
+        return Wan6::Ignored;
+    }
+    let no_flow0 = v6.stats.drop_no_flow;
+    {
+        let mut s6 = [0u8; 16];
+        s6.copy_from_slice(&frame[22..38]);
+        let mut d6 = [0u8; 16];
+        d6.copy_from_slice(&frame[38..54]);
+        let dmac = v6.mac_of(&d6);
+        let dk = dmac.map(|m| crate::srckey::dev(&m)).unwrap_or(0);
+        let _ = crate::rules::flow_scan_observe6(frame, crate::srckey::v6net(&s6), dk);
+        let attrib = dmac.map_or(0, |m| crate::srckey::v6_attrib(lease_of(&m), &m));
+        if frame[20] == 6 {
+            crate::rules::brute_answer6(frame, attrib); // G36: the answer that makes IPv6 brute force count
+        }
+        let _ = crate::rules::ioc_v6_hit(attrib, &s6); // G24a: an IOC-listed IPv6 source reaching a LAN device
+    }
+    match v6.on_wan(&frame[14..], now_ms, v6buf) {
+        WanAction::Drop if v6.stats.drop_no_flow != no_flow0 => Wan6::NewInbound,
+        WanAction::Drop => Wan6::Ignored,
+        WanAction::Solicit(k) => Wan6::Solicit(k),
+        WanAction::Deliver(k) => {
+            let lan_out = hal::policy::facts(&v6buf[..k]).map(|p| pol.check(If::Lan, Dir::Out, &p).0).unwrap_or(Act::Allow);
+            if lan_out != Act::Allow {
+                c.pol_drop[0] += 1;
+                if lan_out == Act::Block {
+                    c.block_as_drop += 1;
+                }
+                Wan6::PolicyDrop
+            } else if crate::packet::verdict(&v6buf[..k]).1 == crate::packet::DROP {
+                Wan6::IdsDrop
+            } else {
+                Wan6::Deliver(k)
+            }
+        }
+    }
+}
+
+/// `[P-apcore-wan6]` — step 2b: a frame that is not IPv6 or too short is ignored; an unsolicited inbound IPv6 packet to
+/// a LAN address is NEW traffic (`wan in` decides); a router-level drop of a packet with no flow is not double-counted.
+pub fn wan6_selftest() -> bool {
+    let mut v6 = arch_aarch64::ip6lan::V6Lan::new();
+    let pd = [0x20, 0x01, 0x0d, 0xb8, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let me = [0x02, 0x00, 0x00, 0x00, 0x00, 0xaa];
+    v6.configure(&pd, 56, u32::MAX, &me, None);
+    let mut pol = Policy::new();
+    let mut c = FwdCounters::default();
+    let mut buf = [0u8; 256];
+    let none = |_: &[u8; 6]| 0u32;
+    // not IPv6 / too short
+    let mut v4 = [0u8; 60];
+    v4[12] = 0x08;
+    let ignored_v4 = wan6(&v4, &mut v6, 1, &mut pol, &mut c, &mut buf, &none) == Wan6::Ignored;
+    let runt = wan6(&[0u8; 40], &mut v6, 1, &mut pol, &mut c, &mut buf, &none) == Wan6::Ignored;
+    // an unsolicited TCP SYN from the internet to a LAN address: no flow -> NEW inbound
+    let mut f = [0u8; 74];
+    f[0..6].copy_from_slice(&me);
+    f[6..12].copy_from_slice(&[0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
+    f[12] = 0x86;
+    f[13] = 0xdd;
+    f[14] = 0x60;
+    f[18..20].copy_from_slice(&20u16.to_be_bytes());
+    f[20] = 6;
+    f[21] = 64;
+    f[22..38].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0xee, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let mut dst = pd;
+    dst[15] = 0x10;
+    f[38..54].copy_from_slice(&dst);
+    f[54..56].copy_from_slice(&40000u16.to_be_bytes());
+    f[56..58].copy_from_slice(&22u16.to_be_bytes());
+    f[67] = 0x02; // SYN
+    let nf0 = v6.stats.drop_no_flow;
+    let new_in = wan6(&f, &mut v6, 2, &mut pol, &mut c, &mut buf, &none) == Wan6::NewInbound && v6.stats.drop_no_flow == nf0 + 1;
+    let no_policy_counted = c.pol_drop == [0; 4] && c.block_as_drop == 0;
+    let pass = ignored_v4 && runt && new_in && no_policy_counted;
+    arch_aarch64::_print(format_args!(
+        " [P-apcore-wan6] {} — G0 step 2b: the WAN IPv6 branch in apcore::wan6: not IPv6 ignored={} runt ignored={} | unsolicited inbound = NEW traffic for `wan in`={} | no policy counter touched={}\n",
+        if pass { "PASS" } else { "FAIL" }, ignored_v4, runt, new_in, no_policy_counted
+    ));
+    pass
+}
+
 // ---- step 3c: station-to-station (G10) ------------------------------------------------------------------
 
 /// The station-to-station branches a client frame can take before routing (G10): discovery multicast
