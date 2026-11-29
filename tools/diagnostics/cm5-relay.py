@@ -203,10 +203,10 @@ def main():
     ap.add_argument("--backend", choices=["lcus", "hid", "nano"], required=True)
     ap.add_argument("--dev", required=True, help="device path, or auto (nano only)")
     ap.add_argument("--off-secs", type=float, default=5.0, help="power-off dwell (CM5 caps drain; operator: 5 s, 10 s if too fast)")
-    ap.add_argument("--hold-secs", type=float, default=2.0, help="rpiboot: IN2 held after the power is back (operator 2026-11-20: 2 s)")
+    ap.add_argument("--hold-secs", type=float, default=2.0, help="unused since 2026-11-29: IN2 is released only once the boot ROM is on USB")
     ap.add_argument("--rpiboot-off-secs", type=float, default=3.0, help="rpiboot: board off before IN2 goes on (operator 2026-11-20: 3 s)")
     ap.add_argument("--rom-timeout", type=float, default=15.0)
-    ap.add_argument("--in2-gap", type=float, default=10.0, help="rpiboot: IN2 held this long with the board still off before the power comes back (operator 2026-11-20: 10 s; 1-2 s failed three times)")
+    ap.add_argument("--in2-gap", type=float, default=9.0, help="rpiboot: IN2 and IN1 both held this long before IN1 is released (operator: 1 s + 9 s = 10 s in total)")
     ap.add_argument("--power-sense", default="", help="rpiboot: a host network interface cabled to the CM5 (e.g. enp4s0); its carrier must drop after IN1 on, else stop before anything else is switched")
     ap.add_argument("--dry-run", action="store_true", help="paper test: print the relay commands in order, touch nothing")
     ap.add_argument("cmd", choices=["status", "off", "on", "cycle", "rpiboot", "boot", "in2-on", "in2-off"])
@@ -250,56 +250,46 @@ def main():
         cycle()
         print("IN1 reset — power-cycled for a normal eMMC boot")
     elif a.cmd == "rpiboot":
-        # Operator procedure, phase 1 (2026-11-20, verbatim: "IN1 power off wait 3s, in2+in1 on for rpiboot release in2
-        # after 2s"): power OFF (IN1), wait 3 s, IN2 on, power ON, release IN2 2 s later. Phase 2, after the flash:
-        # reset IN1 only (`boot`).
-        # RULE (operator): the two relays are NEVER switched in the same instant — "you might not have enough power to
-        # charge the electromagnet and it will not coil up". Sent back to back, one of them did not take while the
-        # read-back claimed both (2026-11-20: five failed entries). So IN2 goes on --in2-gap (1 s) before the power
-        # comes back. Operator, 2026-11-20 19:24: "in2 needs more seconds — like 10s before powering": with IN2 held
-        # 10 s the boot ROM enumerated 0.6 s after power-on; with 1-2 s it failed three times.
-        r.set(POWER, True)
+        # THE OPERATOR'S SEQUENCE (proven 2026-11-28/29: 17:29, 17:30, 17:33, 17:35, 5/5 at 17:36-17:38, 08:18),
+        # in the operator's words: "all off, after IN1 on wait for IN2 - power IN2 on while keeping IN1 on to total
+        # 10 s - release IN1 and you should get into rpiboot", then "release IN2 after rpiboot is valid":
+        #   all off -> 2 s -> IN1 on (board off) -> 1 s -> IN2 on -> 9 s (both held) -> IN1 off (power on, IN2 held)
+        #   -> wait for the boot ROM 0a5c:2712 -> THEN IN2 off.
+        # RULES: the two relays are never switched in the same instant; IN2 is released only after the ROM is on USB
+        # (releasing it 2 s after power-on, the old default, failed on 2026-11-28 23:32 and the stub run); keep it
+        # simple: no extra rests, loops or retries (operator 2026-11-29). One failed entry -> stop.
+        r.set(POWER, False)
+        r.set(RPIBOOT, False)
         if isinstance(r, Paper):
-            print(f"  (wait {a.rpiboot_off_secs:.0f} s — board off{'; power really off, checked on ' + a.power_sense if a.power_sense else ''})")
+            print("  (wait 2 s — all off)")
         else:
-            time.sleep(a.rpiboot_off_secs)
-            if a.power_sense:
-                try:
-                    up = open(f"/sys/class/net/{a.power_sense}/carrier").read().strip() == "1"
-                except OSError:
-                    up = False
-                if up:
-                    r.set(POWER, False)
-                    sys.exit(f"IN1 is on but {a.power_sense} still has carrier: the board did not lose power — IN1 released, stop")
-        r.set(RPIBOOT, True)
+            time.sleep(2)
+        r.set(POWER, True)   # IN1 on: board off
+        if isinstance(r, Paper):
+            print("  (wait 1 s)")
+        else:
+            time.sleep(1)
+        r.set(RPIBOOT, True)  # IN2 on, IN1 kept on
         if isinstance(r, Nano):
             st = r.status()
             if "power=0" not in st or "rpiboot=1" not in st:
                 sys.exit(f"want power=0 rpiboot=1 (board off, nRPIBOOT held), read {st or 'no reply'} — stop")
         if isinstance(r, Paper):
-            print(f"  (wait {a.in2_gap:.0f} s — IN2 held with the board off)")
+            print(f"  (wait {a.in2_gap:.0f} s — both held, {a.in2_gap + 1:.0f} s in total)")
         else:
             time.sleep(a.in2_gap)
-        r.set(POWER, False)  # power on with nRPIBOOT held
+        r.set(POWER, False)  # IN1 off: power on with nRPIBOOT held
         if isinstance(r, Paper):
-            print(f"  (wait {a.hold_secs:.0f} s)")
-        else:
-            time.sleep(a.hold_secs)
-        r.set(RPIBOOT, False)  # release IN2 2 s after power-on (operator procedure)
-        if isinstance(r, Paper):
-            print("  (wait up to --rom-timeout for the boot ROM 0a5c:2712 on USB, then: rpiboot -d mass-storage-gadget64, flash)")
+            print("  (wait up to --rom-timeout for the boot ROM 0a5c:2712 on USB, THEN release IN2)")
+            r.set(RPIBOOT, False)
             return
-        if isinstance(r, Nano):
-            st = r.status()
-            if "power=1" not in st or "rpiboot=0" not in st:
-                sys.exit(f"want power=1 rpiboot=0 (both released), read {st or 'no reply'} — stop")
-            print(f"power off -> IN2 on -> power on -> IN2 released ({st})")
         t0 = time.time()
         while time.time() - t0 < a.rom_timeout and not bootrom_present():
             time.sleep(0.2)
         ok = bootrom_present()
+        r.set(RPIBOOT, False)  # IN2 off only now: after the ROM is valid (or after the timeout)
         if not ok:
-            sys.exit(f"boot ROM (0a5c:2712) did not enumerate within {a.rom_timeout}s — check the RPIBOOT wiring")
+            sys.exit(f"boot ROM (0a5c:2712) did not enumerate within {a.rom_timeout}s — IN2 released, stop (one failed entry: do not retry)")
         print("CM5 boot ROM enumerated — run rpiboot -d mass-storage-gadget64 next")
 
 

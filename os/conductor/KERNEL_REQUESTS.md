@@ -71,8 +71,9 @@ their context. **Please answer in your response doc, as for KR-1/KR-2.**
 3. **Determinism.** `[P-fleet-exact]` and `conductor_core::quorum` rely on the engine being bit-exact across core
    counts and timings: no nondeterministic reductions in anything that feeds an output hash.
 4. **CM5 bench.** S0b (HBoot `CPU_ON` over SMC, stage-2 on every core, `[P-smp-stage2]`) and S1's memory-ordering
-   tests need metal. Slots are booked through the operator, following the bench rules (stock `cm5-relay.py`
-   sequence, one runner at a time).
+   tests need metal. Slots are booked through the operator, following the bench rules (`cm5-relay.py rpiboot`,
+   which since 2026-11-29 sends the operator's proven sequence: IN2 is released only after the boot ROM is on USB;
+   one runner at a time; one failed entry → stop).
 
 ## KR-1 — FP/SIMD for one EL0 server (= Neuro R2)
 
