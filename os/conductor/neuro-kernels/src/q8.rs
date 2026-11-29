@@ -86,6 +86,45 @@ pub struct Act<'a> {
     pub scale: &'a [(i32, i32)],
 }
 
+/// One block of [`quantize`] in 128-bit arithmetic, for magnitudes of 2^56 and above (and the reference the
+/// 64-bit form is tested against). Returns the scale's mantissa.
+fn quantize_wide(xb: &[i64], qb: &mut [i8], amax: u64, t: i32) -> i32 {
+    let a = i128::from(amax);
+    for (o, &v) in qb.iter_mut().zip(xb) {
+        // round(v · 127 / amax), |result| ≤ 127
+        let num = i128::from(v) * 127;
+        let r = if num >= 0 { (num + a / 2) / a } else { -((-num + a / 2) / a) };
+        *o = r.clamp(-127, 127) as i8;
+    }
+    // scale = amax / 127 = m · 2^e with 2^14 ≤ m < 2^16 (amax · 2^t < 2^22, so m < 33,026).
+    let m = if t >= 0 {
+        let num = a << t;
+        (num + 63) / 127
+    } else {
+        let den = 127i128 << (-t);
+        (a + den / 2) / den
+    };
+    m as i32
+}
+
+/// [`quantize`] with every block in 128-bit arithmetic: the reference for differential tests.
+pub fn quantize_reference(x: &[i64], q: &mut [i8], scale: &mut [(i32, i32)]) -> bool {
+    if x.len() % QK != 0 || x.len() > MAX_COLS || q.len() != x.len() || scale.len() != x.len() / QK {
+        return false;
+    }
+    for ((xb, qb), sc) in x.chunks_exact(QK).zip(q.chunks_exact_mut(QK)).zip(scale.iter_mut()) {
+        let amax = xb.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+        if amax == 0 {
+            qb.fill(0);
+            *sc = (0, 0);
+            continue;
+        }
+        let t = 22 - (64 - amax.leading_zeros() as i32);
+        *sc = (quantize_wide(xb, qb, amax, t), -t);
+    }
+    true
+}
+
 /// Quantise `x` (any fixed-point unit, here 2^-16) per block of 32. `q.len() == x.len()`,
 /// `scale.len() == x.len() / 32`. Returns false (changing nothing) on a length mismatch.
 pub fn quantize(x: &[i64], q: &mut [i8], scale: &mut [(i32, i32)]) -> bool {
@@ -99,24 +138,26 @@ pub fn quantize(x: &[i64], q: &mut [i8], scale: &mut [(i32, i32)]) -> bool {
             *sc = (0, 0);
             continue;
         }
-        let a = i128::from(amax);
-        for (o, &v) in qb.iter_mut().zip(xb) {
-            // round(v · 127 / amax), |result| ≤ 127
-            let num = i128::from(v) * 127;
-            let r = if num >= 0 { (num + a / 2) / a } else { -((-num + a / 2) / a) };
-            *o = r.clamp(-127, 127) as i8;
-        }
-        // scale = amax / 127 = m · 2^e with 2^14 ≤ m < 2^16 (amax · 2^t < 2^22, so m < 33,026).
         let b = 64 - amax.leading_zeros() as i32; // bit length, 1..=64
         let t = 22 - b;
-        let m = if t >= 0 {
-            let num = a << t;
-            (num + 63) / 127
+        let m = if amax < 1 << 56 {
+            // Every value of this block times 127, plus half the divisor, stays below 2^63: the same
+            // quotients as the wide form below, from one 64-bit division each.
+            let half = amax / 2;
+            for (o, &v) in qb.iter_mut().zip(xb) {
+                let r = ((v.unsigned_abs() * 127 + half) / amax) as i8; // ≤ 127, since |v| ≤ amax
+                *o = if v < 0 { -r } else { r };
+            }
+            if t >= 0 {
+                (((amax << t) + 63) / 127) as i32
+            } else {
+                let den = 127u64 << (-t);
+                ((amax + den / 2) / den) as i32
+            }
         } else {
-            let den = 127i128 << (-t);
-            (a + den / 2) / den
+            quantize_wide(xb, qb, amax, t)
         };
-        *sc = (m as i32, -t);
+        *sc = (m, -t);
     }
     true
 }

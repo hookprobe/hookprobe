@@ -298,6 +298,19 @@ ftFg, the same three windows, same host and bundle: 41.8 s, 44.4 s and 35.8 s fr
 The third window's answer is the same bytes from this morning's binary, from the NEON path and from the scalar
 path. Stack of the entry: unchanged (8.8 KiB). Host numbers, not device numbers.
 
+**The small per-token steps in 64-bit arithmetic (2026-11-29).** A profile after the attention work: the weight
+multiply 57% of a job, attention 23%, and 12% in two small steps that did 128-bit arithmetic for every value:
+`q8::quantize` (a 128-bit division per activation, 8%) and `hp::rmsnorm` (4%). Both now use one 64-bit operation
+per value whenever the numbers fit, which is every real vector, and keep the 128-bit form for the rest
+(`quantize`: a block whose largest value is 2^56 or more; `rmsnorm`: a product that does not fit 64 bits).
+`quantize_reference` and `rmsnorm_reference` are the 128-bit forms; a test compares them with the new ones over
+6,000 cases: every bit length up to 63, the 2^56 boundary on both sides, exact ties, `i64::MIN`, and gains of every
+size. The numbers are the same bit for bit, and the test fails if either new form is off by one.
+
+ftFg, same host and bundle, one run each: 33.7 s (was 36.0 s) and 40.2 s (was 41.4 s) from an empty cache; the
+same answer bytes. So 3 to 6%, and the profile is now: weight multiply 58%, attention 25%, SwiGLU 7%, quantize
+5%, RMSNorm 3%. What is left is mostly the weight multiply, which reads all 1.86 GB of weights for every token.
+
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are
 covered by the signature and are not re-derived: the device cannot compute a cosine.
