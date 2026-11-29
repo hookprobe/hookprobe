@@ -13,6 +13,10 @@ neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }
 arch-aarch64 = { path = "../arch-aarch64" }
 abi          = { path = "../abi" }
 boot-abi     = { path = "../boot-abi" }
+# ADR 0061 R5 (smpboot gate today): the kernel verifies a model's signed HNX container (signature + Merkle segments)
+# BEFORE any worker core maps it. The Conductor's container reader, used unchanged; signature checking is the kernel's
+# own Ed25519 through neuro_hnx::Platform. Path dependency into os/conductor (sha2 =0.10.9 as the kernel's).
+neuro-hnx    = { path = "../../conductor/neuro-hnx", optional = true }
 # Runtime attestation service (B-2): the kernel signs verifier-supplied
 # challenge nonces with a per-boot EPHEMERAL ed25519 key (fast/small — no
 # SLH-DSA in the kernel; the device AK stays in HBoot). Bare-metal, no std/RNG.
@@ -174,7 +178,7 @@ cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (HBoot owns secondary start there, stage S0b).
-smpboot = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
+smpboot = ["arch-aarch64/smp", "arch-aarch64/smp-probe", "dep:neuro-hnx"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]

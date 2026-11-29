@@ -68,3 +68,14 @@ until the kernel does it (R5); your `model` region is then exactly "the bundle p
 **Observed:** with the stateless entry the first answer token comes late (re-open + prefill each call), so in the
 gate core 0's cancel usually lands after the final pass; the cancel is still honoured (no answer). When prefix reuse
 returns (state that outlives the call), the worker side can keep that state in the same arena.
+
+## 2026-11-29: R5 — the kernel verifies the model before workers map it
+
+`neuro-engine`'s note "SIGNATURE verification is the kernel's job before the engine ever sees the bytes (R5)" is now
+true in QEMU: the kernel links `neuro-hnx` unchanged (under `smpboot`), maps the model region into core 0's tables
+with 2 MiB blocks and runs `Loader::open` + `accept_in_place` over every segment with its own Ed25519 behind
+`Platform::verify`, before `smp::set_model_region`. A copy with one flipped bundle byte is refused. The worker's own
+`ENGINE_LOAD` still verifies too (defence in depth) and can drop that once you are happy with the split.
+
+**Still open for you:** the release policy for a model on a device (signing tag instead of `test/hnx`, the CM5
+target id, where `min_svn` comes from). The kernel side is one `Platform` impl (`KernelModelTrust`) to change.
