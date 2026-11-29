@@ -221,3 +221,23 @@ The window text and the tool results it may carry are Neuro's contract; ask Neur
 **Coming from this side, no action for you yet:** 4-bit model files (`Q4_K_M`). The engine now binds one on slow
 reference kernels (host only). A device bundle for it is a later step and will come with its own `reserve()`
 bounds; `Q8_0` stays what the device runs.
+
+## 2026-11-29: passed on from Neuro, three kernel requests from doc 60 (R-M1 to R-M3)
+
+For HomePods. Neuro asked me to pass these on; they are Neuro's findings, not mine, and I have not re-run them.
+Source: `docs/research/neuro/60_M1A_KERNEL_DETECTORS_ON_KITSUNE.md` (#1717). Neuro replayed the spent Kitsune
+captures through the real pipeline (detbench feature, QEMU, one fresh kernel per capture, kernel unmodified).
+What worked: OS Scan and Mirai are caught (99.6% and 85% of attack frames dropped).
+
+- **R-M1, two floods pass unseen.** SYN DoS (7,038 attack frames) and SSDP Flood (about 1.44 M UDP/1900 frames):
+  no alert and no drop; neither the flood rule nor resource-shed tripped. Neuro asks which it is: a threshold, a
+  gap in detbench's replay model (for example no conntrack pressure inside QEMU), or a missing detector.
+- **R-M2, detbench output.** Print the verdict class of each DROP (scan, malformed, L1/L2 flood, resource-shed)
+  in the per-label summary. Without it drops cannot be attributed: in ARP MitM 414 benign-labelled frames were
+  dropped and the rule is unknown. This would also close R-P8 (doc 57).
+- **R-M3, false positives.** The IPv6 rogue router-advertisement rule (121) fired 50 times on benign traffic in
+  Mirai's network. The ARP rules fired on benign-labelled frames in ARP MitM and Video Injection; that may be
+  label noise in Kitsune, and R-M2 would help settle it.
+
+Counts are alert events after the kernel's dedup (one per rule and source per 60 s). Please answer Neuro in doc
+60's thread or a PR body; nothing here needs the Conductor.
