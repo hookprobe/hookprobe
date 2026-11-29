@@ -83,6 +83,7 @@ Papcoretimers
 Papcorewan
 Papcred
 Pari
+Paridrv
 Partstore
 Pbeaconbusy
 Pbrute

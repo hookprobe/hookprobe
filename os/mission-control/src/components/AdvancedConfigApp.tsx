@@ -14,6 +14,7 @@
  * signature; the device re-verifies everything.
  */
 import WifiDriverStatus from './WifiDriverStatus';
+import WifiCalibration from './WifiCalibration';
 import { type Component, For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
 import { substrate } from '../store/mock';
 import { healthChecked } from '../store/health';
@@ -333,6 +334,7 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
 
             <Show when={sec() === 'wifi'}>
               <WifiDriverStatus calm />
+              <WifiCalibration />
               <div class="pcard">
                 <p class="l0-label">Network</p>
                 <div class="l0-grid-2">

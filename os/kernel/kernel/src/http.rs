@@ -429,6 +429,19 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
     if req.post && (req.path == "/api/planner/propose" || req.path == "/api/planner/approve") {
         return json(scratch, |w| w.raw("{\"error\":\"not_configured\",\"message\":\"No AI planner is configured on this device\"}")).with_status(503);
     }
+    // ADR 0073 D7 e: "calibrate now" — queues an operator trigger on the ARI driver (its own guards still apply)
+    if req.post && req.path == "/api/wifi/calibrate" {
+        let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
+        return match crate::ownerapi::wifi_calibrate(&c, req.body) {
+            Ok(()) => json(scratch, |w| w.raw("{\"ok\":true,\"note\":\"queued: runs on the next second unless clients are active, a scan is on the air or the daily change limit is reached; see /api/wifi/calibration\"}")),
+            Err(why) => json(scratch, |w| {
+                w.raw("{\"ok\":false,\"refused\":");
+                w.string(why);
+                w.raw("}");
+            })
+            .with_status(403),
+        };
+    }
     // G49 (ADR 0058 "Apply now"): owner reboot — guards + re-auth; the response goes out, then the device restarts
     if req.post && req.path == "/api/reboot" {
         let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
@@ -1023,6 +1036,23 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                 crate::anchor::owner().is_some(), crate::anchor::owner_gen(),
                 if crate::anchor::owner().is_some() { "owner" } else if crate::policysig::key().is_some() { "vendor" } else { "none (standalone)" },
                 if crate::anchor::owner().is_some() { "rotate" } else { "enroll" });
+        }),
+        // ADR 0073 D9 / G56: the ARI calibration log (newest first, `?n=` records, at most 64) — honest when ARI is off
+        "/api/wifi/calibration" => json(scratch, |w| {
+            use core::fmt::Write;
+            match crate::aridrv::drv() {
+                Some(d) => {
+                    let n = query_u32(req.query, "n").unwrap_or(16).min(hal::ari::CAL_RECORDS as u32) as usize;
+                    let s = d.sched;
+                    let _ = write!(w, "{{\"enabled\":true,\"window\":{{\"period_days\":{},\"dow\":{},\"start_min\":{},\"window_min\":{},\"tz_offset_s\":{}}},\"csa\":\"{}\",\"busy\":{},\"calibration\":",
+                        s.period_days, s.dow, s.start_min, s.window_min, d.tz_offset_s,
+                        match d.caps.csa { hal::ari::CsaScope::None => "none", hal::ari::CsaScope::SameBlock => "same_block", hal::ari::CsaScope::CrossBlock => "cross_block" },
+                        d.busy());
+                    let _ = d.log.write_json(w, n);
+                    w.raw("}");
+                }
+                None => w.raw("{\"enabled\":false,\"reason\":\"adaptive radio (feature ari) is not running on this device\"}"),
+            }
         }),
         "/api/network" => json(scratch, |w| {
             use core::fmt::Write;
@@ -1664,7 +1694,29 @@ pub fn mc_selftest() -> bool {
             if hdrs && fits { "PASS" } else { "FAIL" }, hdrs, w, HEAD_MAX, fits);
         red && v6 && bad && sec && plain && ka && kept && closed && wan_ok && hdrs && fits
     };
-    let pass = auth_ok && det_ok && inc_ok && qs_ok && eng_ok && errs_ok && sse_ok && ovf_ok && time_ok && tls_ok;
+    // ADR 0073 G56: /api/wifi/calibration — honest when ARI is not running, the bounded CalLog JSON when it is
+    let ari_ok = {
+        let (sa, na) = get(b"GET /api/wifi/calibration HTTP/1.1\r\n\r\n", &st, &mut auth, &mut scratch, &mut authed);
+        let off = sa == 200 && has(&scratch[..na], "{\"enabled\":false,");
+        unsafe {
+            *core::ptr::addr_of_mut!(crate::aridrv::DRV) =
+                Some(crate::aridrv::Driver::new(0xe02a, 0, crate::aridrv::CAPS_7_45_265, hal::ari::Profile::RESIDENTIAL, 0));
+        }
+        if let Some(d) = crate::aridrv::drv() {
+            let v = hal::ari::Verdict { decision: hal::ari::Decision::Keep(hal::ari::KeepWhy::ClientsActive), cur_lo: 1, cur_hi: 2, best_cs: 0xd02c, best_lo: 3, best_hi: 4 };
+            d.log.record(hal::ari::CalRecord { at_s: 1_790_000_000, trigger: hal::ari::Trigger::Scheduled, from: 0xe02a, verdict: v,
+                quality: hal::ari::Quality::Modelled, candidates: 9, active_clients: 2, outcome: hal::ari::Outcome::None });
+        }
+        let (sb, nb) = get(b"GET /api/wifi/calibration?n=4 HTTP/1.1\r\n\r\n", &st, &mut auth, &mut scratch, &mut authed);
+        let b = &scratch[..nb];
+        let on = sb == 200 && has(b, "{\"enabled\":true,\"window\":{\"period_days\":7,\"dow\":0,\"start_min\":180,\"window_min\":60,\"tz_offset_s\":0},\"csa\":\"same_block\",\"busy\":false,\"calibration\":{\"seq\":1,\"records\":[{\"at\":1790000000,\"trigger\":\"scheduled\"")
+            && has(b, "\"decision\":\"keep\",\"reason\":\"clients_active\"") && b.ends_with(b"]}}");
+        unsafe { *core::ptr::addr_of_mut!(crate::aridrv::DRV) = None };
+        kprint!(" [P-mc-ari] {} — ADR 0073 G56 /api/wifi/calibration: ARI off -> enabled:false={} ARI on -> window + CSA scope + the bounded CalLog JSON={}\n",
+            if off && on { "PASS" } else { "FAIL" }, off, on);
+        off && on
+    };
+    let pass = auth_ok && det_ok && inc_ok && qs_ok && eng_ok && errs_ok && sse_ok && ovf_ok && time_ok && tls_ok && ari_ok;
     kprint!(" [P-mc] {} — on-device Mission Control server (ADR 0047): owner-auth(401/302/public-health/bad-login/login→HttpOnly cookie/no-CORS/unclaimed-refuses)={} detections(rule band+catalogue+class+epoch ts, MAC-hash never an IP)={} incidents(per-source, worst-sev priority)={} qsecbit(windowed risk+band)={} engines(real tiers, no mock)={} 404/405/400/..-refused={} SSE update framing={} overflow→valid-500={} sntp(strict nonce/mode/stratum/floor + rows moved + >1h re-step refused)={} https(308 keeps path/query, drops port, hostile Host refused, Secure only over TLS) + keep-alive(1.1 default, close/1.0 end it, pipelined bytes kept, limits advertised)={} (ui assets embedded: {})\n",
         if pass { "PASS" } else { "FAIL" }, auth_ok, det_ok, inc_ok, qs_ok, eng_ok, errs_ok, sse_ok, ovf_ok, time_ok, tls_ok, UI_ASSETS.len());
     pass
