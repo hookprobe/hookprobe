@@ -26,8 +26,9 @@ request. Verdicts go into a `docs/design/metal-evidence/` file and are copied he
 | A9 | Monitor mode — **informational only**; ARI does not depend on it (no AP+monitor assumption, no Nexmon) | I | nothing | ⏳ pending |
 | A10 | 36/80 operating readback equals the requested chanspec | — | D8 verify | ✅ metal (`[P11-ACS] ON THE CHOSEN CHANNEL`, 2026-11-28) |
 | A11 | After an AP restart, WPA2 and WPA3/SAE clients re-associate and lease within a bounded time | J | D8 recovery budget | ⚠️ one DFS sample (≈ 56 s incl. CAC, 2026-11-14); non-DFS + WPA3 pending |
-| A12 | radar=1 readback + firmware CAC + `DfsWatch` fallback | — | DFS candidates | ✅ metal (PR #1625; 20261114-night, 20261128-postsoak §3) |
+| A12 | radar=1 readback + firmware CAC + `DfsWatch` fallback | — | DFS candidates **and the DFS default** (operator 2026-11-29: follow the working firmware) | ✅ metal on 7.45.265 (PR #1625; 20261114-night, 20261128-postsoak §3); 7.45.314 asked |
 | A13 | Wall clock synced (RTC + SNTP) | — | D7 c schedule | ✅ realized (`wanntp.rs`); **local-time offset missing** (G54) |
+| A14 | AP and monitor run concurrently: with the AP up and a client associated, WLC_SET_MONITOR (108) = 1 keeps the AP beaconing and serving, and frames arrive on the monitor path | I2 | the window period (operator 2026-11-29: daily if concurrent, else weekly) | ⏳ pending — unknown = weekly |
 
 ## 2. Phases
 
@@ -36,7 +37,7 @@ request. Verdicts go into a `docs/design/metal-evidence/` file and are copied he
 | **1 Audit** | Metal checks A–J. Record verdicts. Update this register and ADR 0073 *Proven vs pending*. | — | metal-evidence file reviewed by the operator | ✅ requested |
 | **2 Capabilities + guard + width** | Radio-port probes → capability registry → manifest tokens. Regulatory guard (pure). Country from signed config / confirmed suggestion, applied AP-down. Verified 80 → 40 → 20 ladder (40 only if A3). | G50, G51 | QEMU `[P-ari-cap]`, `[P-ari-guard]`; metal: country set/readback, ladder readback | guard + registry types now; probes after A1/A5/A8 |
 | **3 Telemetry** | Continuous counters, client activity, readback, measurement quality. `chanim` only if A2, `sta_info` only if A6, otherwise modelled inputs labelled `modelled`. | G52 | QEMU `[P-ari-telem]` with recorded counter traces; metal: idle vs load | aggregation now; sources after A2/A6 |
-| **4 Decision engine** | Pure `ari` crate: scoring (D5), confidence, hysteresis, persistence, dwell, cooldown (D6), profiles (D10), history decay. | G53 | QEMU `[P-ari-decide]`: the decision rows in §3 | ✅ no hardware dependency |
+| **4 Decision engine** ✅ *built 2026-11-29* (`os/kernel/hal/src/ari.rs`; host tests in g1, QEMU `[P-ari]`) | Pure `hal::ari` module: scoring (D5), confidence, hysteresis, persistence, dwell, cooldown (D6), profiles (D10), history decay. | G53 | QEMU `[P-ari-decide]`: the decision rows in §3 | ✅ no hardware dependency |
 | **5 Execution** | CSA path (if A4) or controlled restart. Verify readback, client recovery, rollback. DFS return after the 30-min non-occupancy period. Hands off to `wifiheal` on a failed rollback. | G55 | QEMU `[P-ari-exec]` with a mock port; metal rows E1–E8 | state machine now; CSA after A4 |
 | **6 Scheduling, evidence, Mission Control** | Triggers (D7). Local-time offset config key. `ari_calibration` evidence records. `GET /api/wifi/calibration`, `POST /api/wifi/calibrate`. `/network/wifi` controls + history. | G54, G56 | QEMU + `mc-e2e.sh` + UI suite (g3) | ✅ after phase 4 |
 | **7 Validation** | Metal matrix §3 rows M1–M12 plus a ≥ 7-day soak with a weekly window inside it | all | operator sign-off: production-ready only here | after 2–6 |
@@ -101,6 +102,8 @@ in EL0, never compiled into the EL1 AP loop. Radio operations stay in the radio 
 
 - `os/kernel/kernel/src/wificfg.rs` `channel=` comment and retired ADR 0042 say DFS fails on this firmware.
   heqk metal (2026-11-14, 2026-11-28) shows a DFS AP with CAC working when radar=1 is set. → G57.
-- The "DFS default off until the operator's compliance call" (`main.rs:3651`) is not in the decision register. → G57.
-- The legacy ADR 0034 says "daily 03:00"; the operator's 2026-11-29 example is weekly. ADR 0073 D10 defaults to
-  weekly. Confirm when ratifying.
+- ~~The "DFS default off until the operator's compliance call" is not in the decision register~~ — decided 2026-11-29:
+  follow the working firmware (decision register). The build opt-in `HEQK_AP_DFS` in `main.rs:3651` still has to be
+  replaced by the runtime rule when ARI is wired to the radio port (G57 code half).
+- ~~Daily (legacy ADR 0034) vs weekly~~ — decided 2026-11-29: from the radio (daily with AP+monitor concurrency,
+  else weekly; A14).

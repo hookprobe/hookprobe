@@ -13,6 +13,10 @@ recoverable, secure CM5 appliance over feature count.
 | PQC (libcrux) | **CONDITIONAL ACCEPT** — integrate in parallel behind the existing ML-KEM interface; switch only after FIPS 203 vectors, no_std/CM5 build, bounded memory, CM5 benchmarks, Chromium hybrid interop, differential + fuzz + secret-handling review pass. Keep X25519MLKEM768 hybrid; never ML-KEM alone | this file §B |
 | G17 IPv6 WAN | **APPROVE** — staged: G17.1 static + link-local + ND, G17.2 SLAAC/RA, G17.3 DHCPv6 + PD, G17.4 forwarding/firewall/failover; routed prefixes + stateful firewall (no default NAT66); IPv6 must pass the same adversarial tests as IPv4 | after Phase 1 |
 | G24a/G18 IPv6 identity + detection | **APPROVE DESIGN** — joint architecture; implement after G17. Identity from device/link-layer/ND/DHCPv6 bindings with validity + confidence, never the IPv6 address alone; detection consumes identity | after G17 |
+| ARI Phase 1 metal checks (2026-11-29) | **APPROVE** — CYW43455 capability audit A–J (+ I2 AP+monitor concurrency) on the CM5, bench-only diagnostic flag, receive-only rules | ADR 0073; plan `heqk-ari-plan-2026-11-29.md` §1 |
+| Wi-Fi DFS default (2026-11-29) | **FOLLOW THE WORKING FIRMWARE** — with no explicit operator setting, DFS is permitted exactly when this firmware verifies radar (radar=1 read back at AP start, PR #1625); an operator setting wins | ADR 0073 D4; `hal::ari::dfs_default`; closes the decision half of G57 |
+| ARI calibration window (2026-11-29) | **FROM THE RADIO** — daily 03:00 local when AP and monitor provably run concurrently on the radio; weekly (Sunday 03:00) when they cannot or it is unproven | ADR 0073 D7 c; `hal::ari::Schedule::for_radio`; probe A14 / I2 |
+| ARI alignment (2026-11-29) | **ALIGN WITH THE KERNEL + FIRMWARE** — every ARI phase is gated on how the AP loop and the firmware actually behave (heqk session review of the integration points), not on the design alone | ADR 0073 D2 |
 
 Roadmap: Phase 1 security foundations (G14, AP provisioning, SVN advancement procedure validated, SEC-3
 plan) → Phase 2 crypto assurance (libcrux parallel) → Phase 3 IPv6 (G17) → Phase 4 identity +
