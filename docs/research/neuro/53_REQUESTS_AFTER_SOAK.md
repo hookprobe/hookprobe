@@ -12,7 +12,7 @@ investigation turn (#1615).
 | **R10** | S1's alert carries its top-3 feature deviations (`dev=`) | HomePods (ABI), operator | the generic-alert triage gap (docs 45–48) |
 | **R11** | A window with no evidence card never becomes an explainer job | HomePods (job issuer) | nothing; removes a failure by construction |
 | **R12** | Where the evidence cards are built on the device | operator | every on-device explanation |
-| **R13** | Read tools return a typed outcome next to their text | HomePods / the tools' owner | doc 56's design (router + stop rule; PASS) |
+| **R13** | Read tools return a typed outcome next to their text | **decided 2026-11-29 (operator): yes, with today's model** | the stop rule (Conductor #1690); the device tools' typing (HomePods) |
 
 ---
 
@@ -118,6 +118,25 @@ card kinds the fixture vectors do not cover (DNS, behaviour records, verbatim de
   Conductor will count such cases as telemetry if R13 goes ahead.
 - **Needed:** only if the operator adopts doc 56's design. The decision is HomePods' (the tool result format) and the
   operator's.
+
+**Decided (operator, 2026-11-29): yes, aligned with the model that runs today.** Every investigation must leave a
+clear sequence so it can be improved and fixed later. So the device runs **ftM plus Rule P's stop rule**, without
+doc 56's router to ftT. The Conductor's side is #1690 (typed results, the stop rule, a sequence per investigation);
+the device tools' typing is HomePods'.
+
+**That configuration on the spent inv-blind v8** (doc 56's set, already looked at once, so this is a report, not a
+gate; the outcomes are the labeller's, so an upper bound):
+
+| | next+multi (80) | next (45) | multi (35) | clears (30) | alert (25) | decoy (25) | invisible (15) |
+|---|---|---|---|---|---|---|---|
+| ftM | 0.487 | 0.778 | 0.114 | 0.833 | 0.760 | 0.880 | 1.000 |
+| ftM + stop rule | 0.487 | 0.778 | 0.114 | **1.000** | 0.760 | 0.880 | 1.000 |
+
+- The stop rule fired on 29 cases, all `clears`. Every other row is ftM's exactly. Grounding is clean (0 unreturned
+  CVE ids, 0 invented technique ids, no policy on a decoy).
+- The second step after a supporting result stays ftM's (multi 0.114). Doc 56's router would lift it to 0.457;
+  it is not built.
+- Script: [`r13_ftm_stop.py`](../../../tools/neuro-research/r13_ftm_stop.py) (prints aggregates only).
 
 ---
 
