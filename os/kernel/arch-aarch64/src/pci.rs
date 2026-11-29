@@ -72,8 +72,26 @@ impl Ecam {
         self.r32(b, 4) as u16
     }
 
+    /// Write a 32-bit configuration register (used for a BAR nobody assigned: no firmware in front of the kernel).
+    pub fn w32(&self, b: Bdf, off: usize, v: u32) {
+        unsafe { write_volatile(self.addr(b, off) as *mut u32, v) };
+    }
+
+    /// First function whose class code (base class, subclass, programming interface) is `class`, scanning every
+    /// bus/device/function (e.g. 0x01_08_02 = NVMe).
+    pub fn find_class(&self, class: u32) -> Option<Bdf> {
+        self.scan(|b| self.r32(b, 8) >> 8 == class)
+    }
+
     /// First function matching (vendor, device), scanning every bus/device/function.
     pub fn find(&self, vendor: u16, device: u16) -> Option<Bdf> {
+        self.scan(|b| {
+            let id = self.r32(b, 0);
+            id as u16 == vendor && (id >> 16) as u16 == device
+        })
+    }
+
+    fn scan(&self, hit: impl Fn(Bdf) -> bool) -> Option<Bdf> {
         for bus in 0..=BUS_LAST {
             for dev in 0..32u8 {
                 for func in 0..8u8 {
@@ -85,7 +103,7 @@ impl Ecam {
                         }
                         continue;
                     }
-                    if id as u16 == vendor && (id >> 16) as u16 == device {
+                    if hit(b) {
                         return Some(b);
                     }
                     if func == 0 && self.r8(b, 0x0e) & 0x80 == 0 {
