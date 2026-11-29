@@ -62,7 +62,8 @@ pub const DWELL_MS: u32 = 110;
 pub const ACTIVE_FPS: u32 = 10;
 pub const ACT_WINDOW_S: usize = 60;
 const NEIGH_N: usize = 64;
-const CAND_N: usize = 32;
+/// Candidate buffer: the RO list dedups to 45 (4 × 80, 9 × 40, 19 × 20 at 5 GHz, 13 at 2.4); the US list a few more.
+const CAND_N: usize = 64;
 
 /// The scan as the radio port reports it.
 #[derive(Clone, Copy, Debug)]
