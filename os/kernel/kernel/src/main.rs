@@ -16,9 +16,11 @@
 #[cfg(all(feature = "prod", any(feature = "apmode", feature = "stajoin")))]
 compile_error!("`apmode`/`stajoin` cannot be combined with `prod`: `prod` is the GEM sensor loop, the AP product is `apmc` + `appersist`");
 // ADR 0060 amendment W2: on CM5 HBoot starts secondary cores at EL2 with stage-2 first (S0b); the kernel must never
-// start them itself there, or the SEC-2 carve-out would be missing on those cores.
+// start them itself there, or the SEC-2 carve-out would be missing on those cores. S0b is in place (`hvc #4`, chosen
+// from BootInfo.el2_gate in `smp::start_core`); what still blocks a CM5 `smpboot` build is P1(c): the CM5 GIC bases,
+// the CM5 worker table layout and a CM5 gate (the QEMU gates assume Aff0 = index and exit by semihosting).
 #[cfg(all(feature = "smpboot", feature = "cm5"))]
-compile_error!("`smpboot` (kernel-started cores over PSCI HVC) cannot be combined with `cm5`: HBoot starts CM5 cores (ADR 0060 S0b)");
+compile_error!("`smpboot` is not yet wired for `cm5` (P1(c): GIC bases, worker tables, CM5 gate); HBoot's hvc #4 path (S0b) is ready");
 #[allow(dead_code)]
 const fn wpa_psk_ok(p: Option<&str>) -> bool {
     match p {
@@ -644,6 +646,9 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
             kprint!(" hboot: BootInfo v{} @ {:#x} — verified handoff\n", bi.version, bootinfo_pa);
             kprint!(" hboot: kernel {:#x} ({} bytes), dtb {:#x}, el2_gate={}\n",
                 bi.kernel_pa, bi.kernel_size, bi.dtb_pa, bi.el2_gate);
+            // ADR 0060 S0b: behind HBoot's gate a core is started only through `hvc #4` (there `hvc #0` = reboot).
+            #[cfg(feature = "smpboot")]
+            arch_aarch64::smp::set_hboot_gate(bi.el2_gate != 0);
             kprint!(" hboot: svn={} (anti-rollback floor {}), verify_flags={:#x}\n",
                 bi.svn, bi.svn_floor, bi.verify_flags);
             kprint!(" hboot: measured sha256=");
@@ -17293,6 +17298,7 @@ fn p_smp_boot() {
     let mut alive = 0u32;
     let mut contained = false;
     let mut ok = true;
+    let mut s2_seen: Option<u64> = None;
     // S2: load the hard-float engine image before any worker starts (its tables are built at start).
     let core0_cpacr = cpacr_el1();
     let engine_bytes = match load_worker_engine() {
@@ -17327,6 +17333,22 @@ fn p_smp_boot() {
                 let m = b.mpidr.load(core::sync::atomic::Ordering::Relaxed);
                 let resp_ok = b.response.load(core::sync::atomic::Ordering::Relaxed) == smp::expected_response(challenge, m);
                 let el = b.el.load(core::sync::atomic::Ordering::Relaxed);
+                // S0b: behind HBoot every worker must report stage-2 on (HCR.VM) and EL1 `smc` trapped (HCR.TSC)
+                // under the ONE table core 0 has (the same VTTBR on every worker); without HBoot (QEMU) there is no
+                // readback and both must be 0. A functional regression check reported by EL1 itself, not a proof
+                // against a compromised EL1.
+                let vttbr = b.s2_vttbr.load(core::sync::atomic::Ordering::Relaxed);
+                let hcr = b.s2_hcr.load(core::sync::atomic::Ordering::Relaxed);
+                let s2_ok = if smp::hboot_gate() {
+                    let first = *s2_seen.get_or_insert(vttbr);
+                    vttbr != 0 && hcr & 1 == 1 && hcr & (1 << 19) != 0 && vttbr == first
+                } else {
+                    vttbr == 0 && hcr == 0
+                };
+                if !s2_ok {
+                    kprint!(" smp: core {} stage-2 evidence wrong (hboot {} vttbr {:#x} hcr {:#x})\n", idx, smp::hboot_gate(), vttbr, hcr);
+                    ok = false;
+                }
                 if !resp_ok || el != 1 || m != mpidr {
                     kprint!(" smp: core {} bad report (mpidr {:#x} el {} response_ok {})\n", idx, m, el, resp_ok);
                     ok = false;
@@ -17354,7 +17376,8 @@ fn p_smp_boot() {
     // ADR 0061 M8: cores now executing heqk code (core 0 + every started worker, the fault probe included).
     capabilities::set_cores_running(cores);
     if ok && contained && alive >= 1 {
-        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} workers at EL1 on private stage-1 tables, challenge answered; 1 worker fault contained)\n", cores, alive);
+        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} workers at EL1 on private stage-1 tables, challenge answered; 1 worker fault contained; stage-2 {})\n",
+            cores, alive, if smp::hboot_gate() { "via HBoot hvc #4: VM+TSC and one VTTBR reported on every worker (regression check)" } else { "n/a (no HBoot)" });
         p_smp_worker(&mut ports, core0_cpacr, engine_bytes);
     } else {
         kprint!(" [P-smp-boot] FAIL cores={} alive={} contained={} (needs QEMU -smp >= 3)\n", cores, alive, contained);

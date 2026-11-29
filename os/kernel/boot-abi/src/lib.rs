@@ -8,6 +8,8 @@
 /// Bounded DTB reader for HBoot platform discovery (ADR 0061 D1, ADR 0062 T0). Pure; LTO drops it from
 /// any image that does not call it.
 pub mod fdt;
+/// ADR 0060 S0b: the pure checks HBoot applies to a kernel request to start a secondary core (hvc #4).
+pub mod smp;
 /// ADR 0062 T0: pure ID-register decoding + the SMCCC probe gate/order (detected state only, never a PASS).
 pub mod t0;
 pub mod kdf;

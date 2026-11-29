@@ -58,6 +58,10 @@ pub struct BootBlock {
     pub worker: u64, // 104
     /// Written by the fault stub: FAR_EL1 of the faulting access.
     pub far: AtomicU64, // 112
+    /// S0b: the VTTBR_EL2 HBoot's trampoline read back on this core and passed in x1 (0 = no HBoot, e.g. QEMU).
+    pub s2_vttbr: AtomicU64, // 120
+    /// S0b: the HCR_EL2 it read back, passed in x2 (bit 0 VM = stage-2 on).
+    pub s2_hcr: AtomicU64, // 128
 }
 
 const ZERO_BLOCK: BootBlock = BootBlock {
@@ -76,6 +80,8 @@ const ZERO_BLOCK: BootBlock = BootBlock {
     el: AtomicU64::new(0),
     worker: 0,
     far: AtomicU64::new(0),
+    s2_vttbr: AtomicU64::new(0),
+    s2_hcr: AtomicU64::new(0),
 };
 
 /// Everything one worker core may write, in one page-aligned, page-multiple area (S1b): its boot
@@ -141,6 +147,8 @@ __smp_worker_fault:
 .global __smp_secondary_entry
 __smp_secondary_entry:
     msr     daifset, #0xf
+    mov     x19, x1                 // S0b: HBoot's stage-2 readbacks; stored by Rust once the MMU is on
+    mov     x20, x2
     msr     tpidr_el1, x0
     ldr     x1, [x0, #0]
     mov     sp, x1
@@ -160,6 +168,8 @@ __smp_secondary_entry:
     ldr     x1, [x0, #32]
     msr     sctlr_el1, x1
     isb
+    mov     x1, x19
+    mov     x2, x20
     bl      __smp_secondary_rust
 3:  wfe
     b       3b
@@ -174,8 +184,10 @@ extern "C" {
 /// First Rust on a worker core. MMU and caches are on; the block is reached through
 /// TPIDR_EL1. Only this core's own block is written.
 #[no_mangle]
-extern "C" fn __smp_secondary_rust(block: *mut BootBlock) -> ! {
+extern "C" fn __smp_secondary_rust(block: *mut BootBlock, s2_vttbr: u64, s2_hcr: u64) -> ! {
     let b = unsafe { &*block };
+    b.s2_vttbr.store(s2_vttbr, Ordering::Relaxed);
+    b.s2_hcr.store(s2_hcr, Ordering::Relaxed);
     let mpidr: u64;
     let el: u64;
     unsafe {
@@ -201,6 +213,37 @@ extern "C" fn __smp_secondary_rust(block: *mut BootBlock) -> ! {
     loop {
         unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
     }
+}
+
+/// S0b: set once by the kernel from the BootInfo when HBoot's EL2 gate is present (`el2_gate`). Then a core is
+/// started through HBoot (`hvc #4`), never by PSCI from EL1: there `hvc #0` is HBoot's REBOOT request, and a core
+/// started behind HBoot's back would run without stage-2.
+static HBOOT_GATE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Record whether HBoot's EL2 gate is present (core 0, before the first `start_core`).
+pub fn set_hboot_gate(on: bool) {
+    HBOOT_GATE.store(on, Ordering::Relaxed);
+}
+
+/// Whether cores are started through HBoot.
+pub fn hboot_gate() -> bool {
+    HBOOT_GATE.load(Ordering::Relaxed)
+}
+
+/// `hvc #4`: ask HBoot to start the core `mpidr` at physical `entry` with `ctx` in x0 (hboot/src/smp.rs). Returns 0,
+/// a PSCI error from EL3, or `-(100 + refusal)` (boot_abi::smp::CpuOnRefusal, HBoot's own codes 10..13).
+fn hboot_cpu_on(mpidr: u64, entry: u64, ctx: u64) -> i64 {
+    let mut x0 = mpidr;
+    unsafe {
+        core::arch::asm!(
+            "hvc #4",
+            inout("x0") x0,
+            in("x1") entry,
+            in("x2") ctx,
+            clobber_abi("C"),
+        );
+    }
+    x0 as i64
 }
 
 /// PSCI CPU_ON (SMC64 id 0xC400_0003) over HVC: start the core with affinity `mpidr` at physical
@@ -274,9 +317,13 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
     b.response.store(0, Ordering::Relaxed);
     b.esr.store(0, Ordering::Relaxed);
     b.far.store(0, Ordering::Relaxed);
+    b.s2_vttbr.store(0, Ordering::Relaxed);
+    b.s2_hcr.store(0, Ordering::Relaxed);
     clean_to_poc(b as *const BootBlock as usize, core::mem::size_of::<BootBlock>());
 
-    let rc = psci_cpu_on(mpidr, __smp_secondary_entry as *const () as usize as u64, b as *const BootBlock as u64);
+    let entry = __smp_secondary_entry as *const () as usize as u64;
+    let ctx = b as *const BootBlock as u64;
+    let rc = if hboot_gate() { hboot_cpu_on(mpidr, entry, ctx) } else { psci_cpu_on(mpidr, entry, ctx) };
     if rc != 0 {
         b.status.store(ST_OFF, Ordering::Relaxed);
         return (StartResult::Refused(rc), None);
@@ -652,7 +699,7 @@ impl Port {
                 result_len: if idx < ARENA_CORES { RESULT_BYTES as u64 } else { 0 },
                 progress: core::sync::atomic::AtomicU32::new(0),
                 cancel: core::sync::atomic::AtomicBool::new(false),
-                litmus: unsafe { core::ptr::addr_of!(CORES[idx].litmus) } as u64,
+                litmus: core::ptr::addr_of!(CORES[idx].litmus) as u64,
             }) as *mut Ctx
         };
         Some(Port { idx, jobs: jp, done: dc, ctx })
