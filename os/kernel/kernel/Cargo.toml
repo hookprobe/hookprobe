@@ -180,8 +180,15 @@ fwfiles = ["arch-aarch64/fwfiles"]
 cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
-# Refused with cm5 (HBoot owns secondary start there, stage S0b).
-smpboot = ["arch-aarch64/smp", "arch-aarch64/smp-probe", "dep:neuro-hnx", "dep:conductor-engine-entry"]
+# Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.
+smpboot = ["smp-gates", "dep:neuro-hnx", "dep:conductor-engine-entry"]
+# The SMP gates both forms share (boot, worker executive, SIMD, timer, memory ordering) and the worker engine image.
+# Internal: enable through `smpboot` (QEMU) or `smpmetal` (CM5), never on its own.
+smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
+# ADR 0060 P1(c)/P3 — CM5 metal batch 1 (bench only, never shipped): HBoot starts cores 1..3 (S0b, hvc #4); the
+# shared SMP gates run on the A76 and print [P-smp-*] rows on the serial console. CPUs and RAM come from the firmware
+# device tree HBoot passes in BootInfo.   FEATURES=smpmetal os/build/make-cm5-heqk-image.sh
+smpmetal = ["hboot", "smp-gates"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]

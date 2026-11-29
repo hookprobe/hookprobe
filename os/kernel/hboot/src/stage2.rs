@@ -19,8 +19,8 @@
 /// HBoot's protected physical footprint: code+rodata+data+bss+page-tables
 /// (0x200000..~0x400000) and the EL2 stack (grows down from 0x800000). The
 /// resident HVC gate keeps the EL2 stack live, so the whole span is excluded.
-const HOLE_LO: u64 = 0x0020_0000;
-const HOLE_HI: u64 = 0x0080_0000;
+pub const HOLE_LO: u64 = 0x0020_0000;
+pub const HOLE_HI: u64 = 0x0080_0000;
 
 const GB: u64 = 1 << 30;
 const M2: u64 = 2 << 20; // 2 MiB
@@ -116,5 +116,7 @@ pub fn enable() {
             vttbr = in(reg) vttbr,
             options(nostack),
         );
+        // ADR 0060 S0b: every secondary HBoot starts runs under exactly these tables.
+        crate::smp::record_stage2(vtcr, vttbr);
     }
 }

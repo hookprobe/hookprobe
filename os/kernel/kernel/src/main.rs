@@ -16,9 +16,10 @@
 #[cfg(all(feature = "prod", any(feature = "apmode", feature = "stajoin")))]
 compile_error!("`apmode`/`stajoin` cannot be combined with `prod`: `prod` is the GEM sensor loop, the AP product is `apmc` + `appersist`");
 // ADR 0060 amendment W2: on CM5 HBoot starts secondary cores at EL2 with stage-2 first (S0b); the kernel must never
-// start them itself there, or the SEC-2 carve-out would be missing on those cores.
+// start them itself there, or the SEC-2 carve-out would be missing on those cores. S0b is in place (`hvc #4`, chosen
+// from BootInfo.el2_gate in `smp::start_core`); the CM5 form of the SMP gates is the bench feature `smpmetal`.
 #[cfg(all(feature = "smpboot", feature = "cm5"))]
-compile_error!("`smpboot` (kernel-started cores over PSCI HVC) cannot be combined with `cm5`: HBoot starts CM5 cores (ADR 0060 S0b)");
+compile_error!("`smpboot` is the QEMU form (semihosting exits, the QEMU model disk); on CM5 use `smpmetal`");
 #[allow(dead_code)]
 const fn wpa_psk_ok(p: Option<&str>) -> bool {
     match p {
@@ -644,6 +645,9 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
             kprint!(" hboot: BootInfo v{} @ {:#x} — verified handoff\n", bi.version, bootinfo_pa);
             kprint!(" hboot: kernel {:#x} ({} bytes), dtb {:#x}, el2_gate={}\n",
                 bi.kernel_pa, bi.kernel_size, bi.dtb_pa, bi.el2_gate);
+            // ADR 0060 S0b: behind HBoot's gate a core is started only through `hvc #4` (there `hvc #0` = reboot).
+            #[cfg(feature = "smp-gates")]
+            arch_aarch64::smp::set_hboot_gate(bi.el2_gate != 0);
             kprint!(" hboot: svn={} (anti-rollback floor {}), verify_flags={:#x}\n",
                 bi.svn, bi.svn_floor, bi.verify_flags);
             kprint!(" hboot: measured sha256=");
@@ -730,6 +734,18 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
         if ap(td) == 0b10 && pxn(td) == 0 && ap(dd) == 0 && pxn(dd) == 1 { "PASS" } else { "FAIL" });
 
     kprint!(" [CM5-BOOT] PASS — HEQK boots, MMU on, prints on real hardware\n");
+
+    // --- ADR 0060 P3 metal batch 1 (bench feature `smpmetal`, never shipped): cores 1..3 started by HBoot (S0b,
+    // hvc #4) as worker cores, then the shared SMP gates on the A76. Here, on the kernel's own tables and before any
+    // EL0 task swaps TTBR0 (start_core's precondition) and before IRQs are on.
+    #[cfg(feature = "smpmetal")]
+    {
+        let bi = unsafe { &*(bootinfo_pa as *const boot_abi::BootInfo) };
+        let dtb = if bi.magic == boot_abi::BOOTINFO_MAGIC { bi.dtb_pa } else { 0 };
+        let inv = p_mem_discover_metal(dtb);
+        p_smp_tsc();
+        p_smp_boot(inv.as_ref());
+    }
 
     // --- P7b: GIC-400 + generic timer + preemptive scheduler on metal ------
     cm5_scheduler_demo();
@@ -7543,7 +7559,7 @@ pub extern "C" fn kmain() -> ! {
     // --- ADR 0060 amendment S0a: secondary cores as parked worker cores (QEMU -smp) ---
     // Runs here, on the kernel's own translation table and before any EL0 task swaps TTBR0.
     #[cfg(feature = "smpboot")]
-    p_smp_boot();
+    p_smp_boot(mem_inv.as_ref());
 
     // --- P2: capability system (untyped -> retype -> CDT -> recursive revoke) ---
     if !p2_caps_test() {
@@ -17260,25 +17276,56 @@ fn pppoe_selftest() {
 /// challenge from Rust and parks; core 1 then executes `brk` and must be contained by the
 /// worker vectors (status FAULT, ESR EC 0x3c) while core 0 carries on. Workers run no kernel
 /// code, so the single-core contract (ARCHITECTURE.md) still holds for the kernel.
-#[cfg(feature = "smpboot")]
-fn p_smp_boot() {
+#[cfg(feature = "smp-gates")]
+fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
     use arch_aarch64::smp::{self, Port, StartResult, ST_ALIVE, ST_FAULT};
     let mut alive = 0u32;
     let mut contained = false;
     let mut ok = true;
+    let mut s2_seen: Option<u64> = None;
     // S2: load the hard-float engine image before any worker starts (its tables are built at start).
     let core0_cpacr = cpacr_el1();
     let engine_bytes = match load_worker_engine() {
         Ok(n) => n,
         Err(e) => {
             kprint!(" [P-smp-boot] FAIL worker engine image refused: {}\n", e);
-            arch_aarch64::semihosting::exit(1);
+            smp_gate_fail();
         }
     };
     // Cores 2.. get the S1 worker executive; core 1 stays the S0a fault-containment probe.
     let mut ports: [Option<Port>; smp::MAX_CORES] = core::array::from_fn(|_| None);
-    for idx in 1..smp::MAX_CORES {
-        let mpidr = idx as u64; // QEMU virt: Aff0 = cpu index (<= 8 cores per cluster)
+    // The cores to start: the firmware tree's enabled PSCI CPUs other than this one (ADR 0061 M2, discovered once;
+    // CM5's A76 cores differ in Aff1, not Aff0). Without a tree only QEMU virt may fall back to Aff0 = index.
+    let me = {
+        let m: u64;
+        unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) m, options(nomem, nostack)) };
+        m & 0xff_00ff_ffff
+    };
+    let mut cpus = [0u64; smp::MAX_CORES];
+    let mut ncpus = 0usize;
+    match inv {
+        Some(i) => {
+            for c in i.cpus[..i.ncpus].iter().filter(|c| c.enabled && c.method == boot_abi::fdt::EnableMethod::Psci) {
+                let a = c.mpidr & 0xff_00ff_ffff;
+                if a != me && ncpus + 1 < smp::MAX_CORES {
+                    ncpus += 1;
+                    cpus[ncpus] = a;
+                }
+            }
+        }
+        None if cfg!(feature = "cm5") => {
+            kprint!(" [P-smp-boot] FAIL no device tree: the CPUs to start are unknown (never guessed on metal)\n");
+            smp_gate_fail();
+        }
+        None => {
+            for (idx, c) in cpus.iter_mut().enumerate().skip(1) {
+                *c = idx as u64; // QEMU virt: Aff0 = cpu index (<= 8 cores per cluster)
+            }
+            ncpus = smp::MAX_CORES - 1;
+        }
+    }
+    for idx in 1..=ncpus {
+        let mpidr = cpus[idx];
         let challenge = 0x5EED_0000_0000_0000 | (idx as u64) << 16 | 0x1234;
         let fault_test = idx == 1;
         let port = if fault_test { None } else { Port::prepare(idx) };
@@ -17300,6 +17347,22 @@ fn p_smp_boot() {
                 let m = b.mpidr.load(core::sync::atomic::Ordering::Relaxed);
                 let resp_ok = b.response.load(core::sync::atomic::Ordering::Relaxed) == smp::expected_response(challenge, m);
                 let el = b.el.load(core::sync::atomic::Ordering::Relaxed);
+                // S0b: behind HBoot every worker must report stage-2 on (HCR.VM) and EL1 `smc` trapped (HCR.TSC)
+                // under the ONE table core 0 has (the same VTTBR on every worker); without HBoot (QEMU) there is no
+                // readback and both must be 0. A functional regression check reported by EL1 itself, not a proof
+                // against a compromised EL1.
+                let vttbr = b.s2_vttbr.load(core::sync::atomic::Ordering::Relaxed);
+                let hcr = b.s2_hcr.load(core::sync::atomic::Ordering::Relaxed);
+                let s2_ok = if smp::hboot_gate() {
+                    let first = *s2_seen.get_or_insert(vttbr);
+                    vttbr != 0 && hcr & 1 == 1 && hcr & (1 << 19) != 0 && vttbr == first
+                } else {
+                    vttbr == 0 && hcr == 0
+                };
+                if !s2_ok {
+                    kprint!(" smp: core {} stage-2 evidence wrong (hboot {} vttbr {:#x} hcr {:#x})\n", idx, smp::hboot_gate(), vttbr, hcr);
+                    ok = false;
+                }
                 if !resp_ok || el != 1 || m != mpidr {
                     kprint!(" smp: core {} bad report (mpidr {:#x} el {} response_ok {})\n", idx, m, el, resp_ok);
                     ok = false;
@@ -17325,13 +17388,15 @@ fn p_smp_boot() {
     }
     let cores = 1 + alive + contained as u32;
     // ADR 0061 M8: cores now executing heqk code (core 0 + every started worker, the fault probe included).
+    #[cfg(feature = "netsvc")]
     capabilities::set_cores_running(cores);
     if ok && contained && alive >= 1 {
-        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} workers at EL1 on private stage-1 tables, challenge answered; 1 worker fault contained)\n", cores, alive);
+        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} workers at EL1 on private stage-1 tables, challenge answered; 1 worker fault contained; stage-2 {})\n",
+            cores, alive, if smp::hboot_gate() { "via HBoot hvc #4: VM+TSC and one VTTBR reported on every worker (regression check)" } else { "n/a (no HBoot)" });
         p_smp_worker(&mut ports, core0_cpacr, engine_bytes);
     } else {
-        kprint!(" [P-smp-boot] FAIL cores={} alive={} contained={} (needs QEMU -smp >= 3)\n", cores, alive, contained);
-        arch_aarch64::semihosting::exit(1);
+        kprint!(" [P-smp-boot] FAIL cores={} alive={} contained={} (needs >= 3 cores: QEMU -smp >= 3, CM5 4)\n", cores, alive, contained);
+        smp_gate_fail();
     }
 }
 
@@ -17339,13 +17404,13 @@ fn p_smp_boot() {
 /// code reachable) serves jobs from core 0 over SPSC rings with a GICv2 SGI doorbell, on every
 /// worker at once. Results are checked against core 0's own computation; a job pointing outside the
 /// granted window is refused; then one worker is made to fault and the others keep serving.
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64, engine_bytes: usize) {
     use arch_aarch64::smp::{self, worker::job, ST_FAULT, WINDOW, WINDOW_WORDS};
     use core::sync::atomic::Ordering;
     fn fail(why: &str) -> ! {
         kprint!(" [P-smp-worker] FAIL {}\n", why);
-        arch_aarch64::semihosting::exit(1);
+        smp_gate_fail();
     }
     fn now() -> u64 {
         let c: u64;
@@ -17458,6 +17523,7 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     p_smp_simd(a, b, freq, core0_cpacr, engine_bytes);
     p_smp_timer(a, b, freq);
     p_smp_litmus(a, freq);
+    #[cfg(feature = "smpboot")]
     p_smp_engine(a, b, freq);
     // Refusal: a job that points at a kernel word outside the granted window.
     let kernel_addr = core::ptr::addr_of!(KERNEL_PROBE_WORD) as u64;
@@ -17535,14 +17601,14 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
 
 /// A kernel word in writable .data (never mapped for workers; .rodata is mapped read-only, so the word
 /// must not live there): `[P-smp-worker]` expects a software refusal, then an MMU fault.
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 static KERNEL_PROBE_WORD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0x5EC_2E7);
 
 /// The hard-float worker engine image (ADR 0060 S2), built by build.rs from `os/kernel/worker-engine`.
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 static WORKER_ENGINE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/worker_engine.elf"));
 
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 fn cpacr_el1() -> u64 {
     let v: u64;
     unsafe { core::arch::asm!("mrs {}, cpacr_el1", out(reg) v, options(nomem, nostack)) };
@@ -17550,7 +17616,7 @@ fn cpacr_el1() -> u64 {
 }
 
 /// Parse the engine ELF with the kernel's fail-closed loader parser and hand its read-only segments to smp.
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 fn load_worker_engine() -> Result<usize, &'static str> {
     use arch_aarch64::smp::{engine_load, EngineSeg};
     let parsed = elf::parse(WORKER_ENGINE_ELF).map_err(|_| "ELF refused by elf::parse")?;
@@ -17570,12 +17636,12 @@ fn load_worker_engine() -> Result<usize, &'static str> {
 /// stays softfloat) and runs int8 GEMV through the hard-float engine image mapped only in its private tables. Every
 /// path (worker scalar, engine NEON, engine SDOT where the CPU has DotProd) on both workers returns the same
 /// output hash as core 0's own scalar reference: bit-exact across cores and code paths, as `quorum` requires.
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 fn p_smp_simd(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, freq: u64, core0_cpacr: u64, engine_bytes: usize) {
     use arch_aarch64::smp::{worker::job, WINDOW, WINDOW_WORDS};
     fn fail(why: &str) -> ! {
         kprint!(" [P-smp-simd] FAIL {}\n", why);
-        arch_aarch64::semihosting::exit(1);
+        smp_gate_fail();
     }
     fn now() -> u64 {
         let c: u64;
@@ -17672,12 +17738,12 @@ fn p_smp_simd(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, 
 /// own rate; core 0's own timer registers are untouched; a deadline job (SPIN with a budget) stops on its budget
 /// while the other worker keeps ticking, and the busy worker publishes `busy_since` so a long job is not mistaken
 /// for a dead core (the dead-core case is checked after the fault test in `[P-smp-worker]`).
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 fn p_smp_timer(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, freq: u64) {
     use arch_aarch64::smp::worker::job;
     fn fail(why: &str) -> ! {
         kprint!(" [P-smp-timer] FAIL {}\n", why);
-        arch_aarch64::semihosting::exit(1);
+        smp_gate_fail();
     }
     fn now() -> u64 {
         let c: u64;
@@ -18018,9 +18084,76 @@ fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
     Some(inv)
 }
 
-#[cfg(feature = "cm5")]
-fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
-    None
+/// The SMP gates' failure exit. QEMU: end the run (validate.sh reads the exit code). CM5 metal (`smpmetal`): there is
+/// no semihosting (the call would trap), so say so and park core 0; HBoot's trial watchdog then falls back to the
+/// known-good slot, and the serial log keeps the failing row.
+#[cfg(feature = "smp-gates")]
+fn smp_gate_fail() -> ! {
+    #[cfg(not(feature = "cm5"))]
+    arch_aarch64::semihosting::exit(1);
+    #[cfg(feature = "cm5")]
+    {
+        kprint!(" [P-smp-metal] STOP at the first failing row above: core 0 parks, HBoot's watchdog falls back\n");
+        loop {
+            unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
+        }
+    }
+}
+
+/// ADR 0060 S0b security review, `[P-smp-tsc]` on CM5 metal: EL1 must not reach EL3. Core 0 issues `smc` with the
+/// harmless PSCI_VERSION query; with HCR_EL2.TSC set HBoot traps it and answers -1 (refused), without it TF-A answers
+/// with its PSCI version (an old HBoot: EL1 could CPU_ON its way to EL2 without stage-2). Workers report TSC in their
+/// own HCR readback (`[P-smp-boot]`).
+#[cfg(feature = "smpmetal")]
+fn p_smp_tsc() {
+    let mut x0: u64 = 0x8400_0000; // PSCI_VERSION
+    unsafe {
+        core::arch::asm!("smc #0", inout("x0") x0, clobber_abi("C"));
+    }
+    if x0 == u64::MAX {
+        kprint!(" [P-smp-tsc] PASS an EL1 smc was trapped and refused by HBoot (HCR_EL2.TSC): EL3 is unreachable from EL1\n");
+    } else {
+        kprint!(" [P-smp-tsc] FAIL an EL1 smc reached EL3 (PSCI_VERSION answered {:#x}): HBoot without the TSC fix\n", x0);
+        smp_gate_fail();
+    }
+}
+
+/// ADR 0061 M2 + M8 `[P-mem-discover]` on CM5 metal (bench feature `smpmetal`): RAM and cores from the firmware device
+/// tree HBoot hands over in BootInfo (`dtb_pa`), with the same bounded, fail-closed parser HBoot and the QEMU gate
+/// use; published in `/api/capabilities` as measured facts. No usable tree = not measured (None), never a guess.
+#[cfg(all(feature = "cm5", feature = "smp-gates"))]
+fn p_mem_discover_metal(dtb_pa: u64) -> Option<boot_abi::fdt::Inventory> {
+    use boot_abi::fdt;
+    const MAPPED_END: u64 = 4 << 30; // GB0..3: the kernel's Normal identity map (mmu_cm5)
+    if dtb_pa == 0 || !dtb_pa.is_multiple_of(8) || dtb_pa.saturating_add(40) > MAPPED_END {
+        kprint!(" [P-mem-discover] FAIL no usable device tree in BootInfo (dtb {:#x})\n", dtb_pa);
+        return None;
+    }
+    let hdr = unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, 8) };
+    let total = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as u64;
+    let len = total.min(fdt::MAX_BLOB as u64).min(MAPPED_END - dtb_pa) as usize;
+    let blob = unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, len.max(40)) };
+    let inv = match fdt::parse(blob) {
+        Ok(i) => i,
+        Err(e) => {
+            kprint!(" [P-mem-discover] FAIL the device tree was refused by boot-abi::fdt ({:?})\n", e);
+            return None;
+        }
+    };
+    let ram = inv.mem_total();
+    #[cfg(feature = "netsvc")]
+    capabilities::set_hardware(ram, inv.ncpus as u32, inv.truncated);
+    let above_4g: u64 = inv.mem[..inv.nmem]
+        .iter()
+        .map(|r| r.base.saturating_add(r.size).saturating_sub(r.base.max(1 << 32)))
+        .sum();
+    kprint!(
+        " [P-mem-discover] PASS device tree ({} B at {:#x}): {} RAM range(s), total {} MiB ({} MiB above 4 GiB); {} CPU(s), PSCI {}{}; published as measured hardware facts\n",
+        total, dtb_pa, inv.nmem, ram >> 20, above_4g >> 20, inv.ncpus,
+        if inv.psci.present { "described" } else { "absent" },
+        if inv.truncated { " (TRUNCATED: lower bound)" } else { "" }
+    );
+    Some(inv)
 }
 
 /// A kernel word `[P-mem-model]` points a DMA request at, expecting the driver to refuse.
@@ -18279,13 +18412,13 @@ fn admit_reserve(declared: conductor_engine_entry::Declared, avail_model: u64, a
 /// accesses). With barriers the forbidden outcome must NEVER occur (the gate); without, its count is reported, which
 /// shows the test can see a reordering where the platform makes one (QEMU's TCG follows the host's model; the A76's
 /// weak model is the metal run, P3).
-#[cfg(feature = "smpboot")]
+#[cfg(feature = "smp-gates")]
 fn p_smp_litmus(a: &mut arch_aarch64::smp::Port, freq: u64) {
     use arch_aarch64::smp::worker::job::{self, litmus};
     use core::ptr::{read_volatile, write_volatile};
     fn fail(why: &str) -> ! {
         kprint!(" [P-smp-litmus] FAIL {}\n", why);
-        arch_aarch64::semihosting::exit(1);
+        smp_gate_fail();
     }
     fn now() -> u64 {
         let c: u64;

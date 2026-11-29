@@ -123,6 +123,8 @@ hboot_launch_el1:
     mov     x5, x1                  // bootinfo
     mov     x0, #(1 << 31)          // HCR_EL2.RW = EL1 is AArch64
     orr     x0, x0, #(1 << 0)       // HCR_EL2.VM = enable stage-2 for EL1&0 (P7e)
+    orr     x0, x0, #(1 << 19)      // HCR_EL2.TSC: EL1 `smc` traps HERE, never reaches EL3. Without it a compromised
+                                    // EL1 could PSCI CPU_ON/CPU_SUSPEND itself back in at EL2 with no stage-2.
     msr     hcr_el2, x0
     isb                             // stage-2 now active for lower ELs
     // Let EL1 use the physical counter + timer without trapping to EL2:
@@ -201,6 +203,8 @@ lower64_sync_gate:
     lsr     x11, x10, #26
     cmp     x11, #0x16              // HVC64 -> reboot (#0) or A/B confirm (#1)
     b.eq    hvc_dispatch
+    cmp     x11, #0x17              // SMC64 from EL1 (trapped by HCR_EL2.TSC) -> refused, contained
+    b.eq    el1_smc_refuse
     cmp     x11, #0x24              // Data Abort from EL1 -> maybe isolation trap
     b.eq    el1_blocked
     movz    x9, #0x0000
@@ -296,12 +300,24 @@ el1_fault_reset:
 //   anything else (#0) = reboot request -> full SoC reset (unchanged).
 hvc_dispatch:
     and     x12, x10, #0xffff       // ISS = hvc immediate
-    cmp     x12, #1
+    // ADR 0060 S0b: the hvcs that call Rust (#2 mailbox, #3 watchdog, #4 CPU_ON) are the BOOT core's only. A
+    // secondary runs at EL2 with the MMU off and no Rust state of its own; refuse with x0 = -1 and return.
+    cmp     x12, #2
+    b.lo    1f
+    mrs     x11, mpidr_el1
+    movz    x13, #0xffff
+    movk    x13, #0x00ff, lsl #16
+    movk    x13, #0x00ff, lsl #32   // 0xff_00ff_ffff = Aff3..Aff0
+    tst     x11, x13
+    b.ne    hvc_refuse_secondary
+1:  cmp     x12, #1
     b.eq    hvc_confirm             // hvc #1 -> A/B boot confirm (below)
     cmp     x12, #2
     b.eq    hvc_mbox                // hvc #2 -> SEC-2 mailbox proxy (below)
     cmp     x12, #3
     b.eq    hvc_wdog                // hvc #3 -> runtime watchdog pet (below)
+    cmp     x12, #4
+    b.eq    hvc_cpu_on              // hvc #4 -> start a secondary core through HBoot (ADR 0060 S0b)
     b       reset_platform          // hvc #0 (or other) -> reboot
 hvc_confirm:
     // hvc #1 — disarm the PM watchdog: RSTC &= ~WRCFG, keep password.
@@ -346,6 +362,101 @@ hvc_wdog:
     ldr     x13,      [sp, #32]
     ldp     x11, x12, [sp, #16]
     ldp     x9,  x10, [sp], #48
+    eret
+
+// hvc #4: start a secondary (smp.rs `hboot_hvc_cpu_on`). x0 = target MPIDR, x1 = EL1 entry PA, x2 = context PA ->
+// x0 = 0 / PSCI error / -(100 + refusal). Same save/restore discipline as hvc #2.
+hvc_cpu_on:
+    bl      hboot_hvc_cpu_on
+    ldr     x13,      [sp, #32]
+    ldp     x11, x12, [sp, #16]
+    ldp     x9,  x10, [sp], #48
+    eret
+
+// An EL1 `smc` (HCR_EL2.TSC). The kernel never issues one; refuse it as SMCCC NOT_SUPPORTED (x0 = -1) and return
+// PAST it (the preferred return address of a trapped SMC is the SMC itself).
+el1_smc_refuse:
+    mrs     x10, elr_el2
+    add     x10, x10, #4
+    msr     elr_el2, x10
+    movn    x0, #0
+    ldr     x13,      [sp, #32]
+    ldp     x11, x12, [sp, #16]
+    ldp     x9,  x10, [sp], #48
+    eret
+
+hvc_refuse_secondary:
+    movn    x0, #0                  // x0 = -1
+    ldr     x13,      [sp, #32]
+    ldp     x11, x12, [sp, #16]
+    ldp     x9,  x10, [sp], #48
+    eret
+
+// ADR 0060 S0b — a secondary's first instructions (PSCI CPU_ON entry from EL3: EL2h, MMU + caches off, x0 = the slot
+// index HBoot passed as the context id). Gives the core the boot core's EL2 world, then erets to the kernel at EL1:
+// HBoot's vectors, its own EL2 stack (inside HBoot's hidden region), the SAME VTCR/VTTBR (one stage-2), the boot
+// core's CPTR_EL2, HCR = RW | VM, EL1 physical timer access, CNTVOFF = 0, and VPIDR/VMPIDR = the real MIDR/MPIDR.
+// Layout of HBOOT_SMP (smp.rs): vtcr 0, vttbr 8, cptr 16, slots at 32, 32 B each: entry 0, ctx 8, sp 16, used 24.
+.global hboot_secondary_entry
+hboot_secondary_entry:
+    msr     daifset, #0xf
+    movz    x9, #0x0830
+    movk    x9, #0x30c5, lsl #16    // SCTLR_EL2 RES1 only: MMU, caches, alignment checks off; little-endian
+    msr     sctlr_el2, x9
+    isb
+    cmp     x0, #7                  // SLOTS (smp.rs asserts this and the layout at compile time)
+    b.hs    park
+    adrp    x9, HBOOT_SMP
+    add     x9, x9, #:lo12:HBOOT_SMP
+    add     x10, x9, x0, lsl #5     // slot = HBOOT_SMP + 32 + index * 32
+    add     x10, x10, #32
+    ldr     x11, [x10, #24]         // used
+    cbz     x11, park               // a slot HBoot did not fill: never run from it
+    ldr     x11, [x10, #0]          // EL1 entry
+    ldr     x12, [x10, #8]          // context
+    ldr     x13, [x10, #16]         // EL2 stack top
+    mov     sp, x13
+    adr     x14, __hboot_vectors
+    msr     vbar_el2, x14
+    ldr     x14, [x9, #16]
+    msr     cptr_el2, x14
+    mrs     x14, midr_el1
+    msr     vpidr_el2, x14
+    mrs     x14, mpidr_el1
+    msr     vmpidr_el2, x14
+    ldr     x14, [x9, #0]
+    msr     vtcr_el2, x14
+    ldr     x14, [x9, #8]
+    cbz     x14, park               // no stage-2 recorded: never enter EL1 without it
+    msr     vttbr_el2, x14
+    isb
+    tlbi    vmalls12e1              // nothing stale for this VMID on this core
+    dsb     nsh
+    mov     x14, #(1 << 31)         // HCR_EL2.RW
+    orr     x14, x14, #(1 << 0)     // HCR_EL2.VM: stage-2 on, as on the boot core
+    orr     x14, x14, #(1 << 19)    // HCR_EL2.TSC: EL1 `smc` traps to HBoot, as on the boot core
+    msr     hcr_el2, x14
+    mrs     x14, cnthctl_el2
+    orr     x14, x14, #0b11         // EL1PCTEN | EL1PCEN
+    msr     cnthctl_el2, x14
+    msr     cntvoff_el2, xzr
+    isb
+    mrs     x1, vttbr_el2           // evidence for the kernel: the stage-2 this core runs under
+    mrs     x2, hcr_el2
+    mov     x14, #0x3c5             // EL1h, DAIF masked
+    msr     spsr_el2, x14
+    msr     elr_el2, x11
+    mov     x0, x12
+    mov     x3, xzr                 // leave EL1 nothing of HBoot's but x0 (context) and x1/x2 (evidence)
+    mov     x9, xzr
+    mov     x10, xzr
+    mov     x11, xzr
+    mov     x12, xzr
+    mov     x13, xzr
+    mov     x14, xzr
+    ic      iallu
+    dsb     sy
+    isb
     eret
 
     .balign 0x800
