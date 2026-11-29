@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! BENCH ONLY (feature `wifi-diag`, never shipped; tools/ci/shipping_guard.py forbids it): the ARI capability audit
+//! (ADR 0073 Phase 1, checks A–J) on the web console.
+//!
+//! `wifi diag …` (POST /api/hsh, owner session) queues ONE request; the AP loop runs it on its next iteration (never
+//! concurrently with the serve path), prints `[WIFI-DIAG]` lines on the console and keeps the result for
+//! `wifi diag last [page]`.
+//!
+//! - Reads need no envelope, and only allow-listed names run: GET iovars from `GETS` (an optional hex parameter
+//!   that the host builds) and the GET ioctls in `IOCTLS`.
+//! - Every change needs an owner-signed HQMGMT1 envelope. It carries msg WIFI_DIAG = 42 and an `arg` that packs
+//!   the op and its operands (`arg_for`; policy-sign.py `wifi_diag_arg` computes the same value). The same
+//!   mgmtenv verifies it as for every privileged operation, and the change is journaled. The changes are
+//!   csa, country (probe, then restore RO rev 0), bounce (AP restart), monitor and a passive scan.
+//!
+//! Nothing here is reachable in a product image.
+
+use core::sync::atomic::{AtomicU32, Ordering::{Acquire, Relaxed, Release}};
+
+/// Allow-listed GET iovars: (name, the reply length read).
+pub const GETS: &[(&str, usize)] = &[
+    ("ver", 256), ("clmver", 512), ("cap", 512), ("chanim_stats", 1024), ("chanim_enab", 4), ("chanim_mode", 4),
+    ("bw_cap", 4), ("chanspecs", 1536), ("counters", 1536), ("sta_info", 512), ("country", 12), ("chanspec", 4),
+    ("dfs_status", 16), ("mimo_bw_cap", 4), ("obss_coex", 4), ("cur_etheraddr", 6),
+];
+/// Allow-listed GET ioctls (wlioctl_defs.h $Id 677667): 107 GET_MONITOR, 141 GET_BAND, 242 GET_RADAR, 245 GET_SPECT.
+pub const IOCTLS: &[u32] = &[107, 141, 242, 245];
+/// Country probe codes (index = the arg operand); the bench country RO rev 0 is restored after every probe.
+pub const COUNTRIES: &[[u8; 2]] = &[*b"DE", *b"GB", *b"US"];
+
+pub const OP_CSA: u64 = 1;
+pub const OP_COUNTRY: u64 = 2;
+pub const OP_BOUNCE: u64 = 3;
+pub const OP_MONITOR: u64 = 4;
+pub const OP_SCAN: u64 = 5;
+
+/// One queued request.
+#[derive(Clone, Copy)]
+pub enum Req {
+    Get { idx: u8, param: [u8; 16], plen: u8 },
+    Ioctl(u32),
+    /// mode, count, chanspec
+    Csa(u8, u8, u16),
+    Country(u8),
+    /// chanspec (0 = the current one)
+    Bounce(u16),
+    Monitor(u32),
+    /// chanspec, dwell ms
+    Scan(u16, u16),
+}
+
+/// What the AP loop must do after a request ran.
+pub enum After {
+    Nothing,
+    /// Restart the BSS on this chanspec (the AP loop's MetalHeal path), timing the restart.
+    Restart(u16),
+}
+
+static mut REQ: Option<Req> = None;
+static mut LAST: [u8; 3600] = [0; 3600];
+static mut LAST_N: usize = 0;
+/// requests queued / requests finished (the id `wifi diag last` reports)
+static QUEUED: AtomicU32 = AtomicU32::new(0);
+static DONE: AtomicU32 = AtomicU32::new(0);
+
+/// The envelope `arg` for a change (policy-sign.py `wifi_diag_arg` mirrors it).
+pub fn arg_for(r: &Req) -> Option<u64> {
+    Some(match *r {
+        Req::Csa(mode, count, cs) => OP_CSA << 28 | (mode as u64 & 0xf) << 24 | (count as u64) << 16 | cs as u64,
+        Req::Country(i) => OP_COUNTRY << 28 | i as u64,
+        Req::Bounce(cs) => OP_BOUNCE << 28 | cs as u64,
+        Req::Monitor(v) => OP_MONITOR << 28 | (v as u64 & 1),
+        Req::Scan(cs, dwell) => OP_SCAN << 28 | (dwell as u64 & 0xfff) << 16 | cs as u64,
+        Req::Get { .. } | Req::Ioctl(_) => return None,
+    })
+}
+
+fn hexval(w: &[u8]) -> Option<u32> {
+    let w = w.strip_prefix(b"0x").unwrap_or(w);
+    if w.is_empty() || w.len() > 8 {
+        return None;
+    }
+    let mut v = 0u32;
+    for &c in w {
+        v = v << 4 | (c as char).to_digit(16)?;
+    }
+    Some(v)
+}
+fn decval(w: &[u8]) -> Option<u32> {
+    if w.is_empty() || w.len() > 6 {
+        return None;
+    }
+    let mut v = 0u32;
+    for &c in w {
+        v = v * 10 + (c as char).to_digit(10)?;
+    }
+    Some(v)
+}
+
+/// Parse the words after `wifi diag`. Err = the usage text.
+pub fn parse(words: &[&[u8]]) -> Result<Req, ()> {
+    let a = |i: usize| words.get(i).copied().unwrap_or(b"");
+    Ok(match a(0) {
+        b"get" => {
+            let idx = GETS.iter().position(|(n, _)| n.as_bytes() == a(1)).ok_or(())?;
+            let h = a(2);
+            if h.len() % 2 != 0 || h.len() > 32 || words.len() > 3 {
+                return Err(());
+            }
+            let mut param = [0u8; 16];
+            for (i, pair) in h.chunks(2).enumerate() {
+                param[i] = hexval(pair).ok_or(())? as u8;
+            }
+            Req::Get { idx: idx as u8, param, plen: (h.len() / 2) as u8 }
+        }
+        b"ioctl" => {
+            let c = decval(a(1)).filter(|c| IOCTLS.contains(c)).ok_or(())?;
+            Req::Ioctl(c)
+        }
+        b"csa" => {
+            let cs = hexval(a(1)).filter(|&c| c <= 0xffff && c != 0).ok_or(())? as u16;
+            let count = decval(a(2)).filter(|&c| c <= 255).ok_or(())? as u8;
+            let mode = if a(3).is_empty() { 0 } else { decval(a(3)).filter(|&m| m <= 1).ok_or(())? as u8 };
+            Req::Csa(mode, count, cs)
+        }
+        b"country" => Req::Country(COUNTRIES.iter().position(|c| c[..] == *a(1)).ok_or(())? as u8),
+        b"bounce" => Req::Bounce(hexval(a(1)).filter(|&c| c <= 0xffff).ok_or(())? as u16),
+        b"monitor" => Req::Monitor(decval(a(1)).filter(|&v| v <= 1).ok_or(())?),
+        b"scan" => {
+            let cs = hexval(a(1)).filter(|&c| c <= 0xffff && c != 0).ok_or(())? as u16;
+            let dwell = decval(a(2)).filter(|&d| (20..=1000).contains(&d)).ok_or(())? as u16;
+            Req::Scan(cs, dwell)
+        }
+        _ => return Err(()),
+    })
+}
+
+pub const USAGE: &str = "usage (BENCH build): wifi diag get <iovar> [hexparam] | ioctl <107|141|242|245> | last [page] | status\n  \
+    changes (owner envelope, msg wifi-diag): csa <chanspec-hex> <count> [mode 0|1] | country DE|GB|US | bounce <chanspec-hex|0> | monitor 0|1 | scan <chanspec-hex> <dwell-ms 20..1000>\n";
+
+/// Queue a request. false = one is already waiting.
+pub fn queue(r: Req) -> Option<u32> {
+    unsafe {
+        let slot = &mut *core::ptr::addr_of_mut!(REQ);
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(r);
+    }
+    Some(QUEUED.fetch_add(1, Release) + 1)
+}
+
+/// (queued, done) ids.
+pub fn ids() -> (u32, u32) {
+    (QUEUED.load(Relaxed), DONE.load(Acquire))
+}
+
+/// One page (1700 bytes) of the last result.
+pub fn last(page: usize, out: &mut [u8]) -> usize {
+    let n = unsafe { LAST_N };
+    let from = (page * 1700).min(n);
+    let k = (n - from).min(1700).min(out.len());
+    let src: &[u8; 3600] = unsafe { &*core::ptr::addr_of!(LAST) };
+    out[..k].copy_from_slice(&src[from..from + k]);
+    k
+}
+
+/// A writer into LAST (and the console line by line).
+struct Res {
+    n: usize,
+}
+impl core::fmt::Write for Res {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let b = unsafe { &mut *core::ptr::addr_of_mut!(LAST) };
+        let k = s.len().min(b.len() - self.n);
+        b[self.n..self.n + k].copy_from_slice(&s.as_bytes()[..k]);
+        self.n += k;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "cm5")]
+fn hexdump(w: &mut Res, b: &[u8]) {
+    use core::fmt::Write;
+    for (i, c) in b.chunks(32).enumerate() {
+        let _ = write!(w, "hex {:04x}:", i * 32);
+        for x in c {
+            let _ = write!(w, "{:02x}", x);
+        }
+        let _ = writeln!(w);
+    }
+}
+
+/// Run the queued request, if any (the AP loop, once per iteration). `cur_cs` = the AP's chosen chanspec.
+#[cfg(feature = "cm5")]
+pub fn run(cur_cs: u16, now_ms: u64) -> After {
+    use arch_aarch64::cyw43::{self, diag};
+    use core::fmt::Write;
+    let Some(r) = (unsafe { (*core::ptr::addr_of_mut!(REQ)).take() }) else { return After::Nothing };
+    let id = DONE.load(Relaxed) + 1;
+    let mut w = Res { n: 0 };
+    let mut after = After::Nothing;
+    let _ = write!(w, "id={} t_ms={} ", id, now_ms);
+    match r {
+        Req::Get { idx, param, plen } => {
+            let (name, len) = GETS[idx as usize];
+            let mut out = [0u8; 1536];
+            let (ok, st) = diag::get_iovar(name.as_bytes(), &param[..plen as usize], &mut out[..len]);
+            let _ = writeln!(w, "get {} param_len={} ok={} bcdc_status={:#x} ({}) len={}", name, plen, ok, st, st as i32, len);
+            if ok {
+                hexdump(&mut w, &out[..len]);
+            }
+        }
+        Req::Ioctl(c) => {
+            let (ok, st, v) = diag::ioctl_get_u32(c);
+            let _ = writeln!(w, "ioctl {} ok={} bcdc_status={:#x} ({}) value={}", c, ok, st, st as i32, v);
+        }
+        Req::Csa(mode, count, cs) => {
+            // wl_chan_switch_t {uint8 mode; uint8 count; chanspec_t chspec; uint8 reg; uint8 frame_type} (wlioctl.h)
+            let before = cyw43::current_chanspec();
+            let c = cs.to_le_bytes();
+            let (ok, st) = diag::set_iovar(b"csa", &[mode, count, c[0], c[1], 0, 0]);
+            let _ = writeln!(w, "csa mode={} count={} to={:#06x} from={:?} set ok={} bcdc_status={:#x} ({})", mode, count, cs, before, ok, st, st as i32);
+            // read back after the beacons counted down (~102 ms each) plus margin, polling each 100 ms for 5 s
+            let mut seen = None;
+            let start = diag::now_ms();
+            while diag::now_ms().saturating_sub(start) < 5000 {
+                let c = cyw43::current_chanspec();
+                if c == Some(cs) {
+                    seen = Some(diag::now_ms().saturating_sub(start));
+                    break;
+                }
+                let s = diag::now_ms();
+                while diag::now_ms().saturating_sub(s) < 100 {}
+            }
+            let _ = writeln!(w, "csa readback chanspec={:?} reached_target_after_ms={:?}", cyw43::current_chanspec(), seen);
+        }
+        Req::Country(i) => {
+            let iso = COUNTRIES[i as usize];
+            let t0 = diag::now_ms();
+            let d = diag::down();
+            let s = diag::country_set(&iso, 0);
+            let mut rb = [0u8; 12];
+            let g = diag::get_iovar(b"country", &[], &mut rb);
+            let mut cl = [0u8; 1536];
+            let n = diag::get_iovar(b"chanspecs", &[0; 4], &mut cl);
+            let cnt = u32::from_le_bytes([cl[0], cl[1], cl[2], cl[3]]);
+            let _ = writeln!(w, "country probe {}: down ok={} set ok={} st={} ({}) | readback ok={} abbrev={} rev={} ccode={} | chanspecs ok={} count={}",
+                core::str::from_utf8(&iso).unwrap_or("?"), d.0, s.0, s.1, s.1 as i32, g.0,
+                core::str::from_utf8(&rb[0..2]).unwrap_or("?"), i32::from_le_bytes([rb[4], rb[5], rb[6], rb[7]]),
+                core::str::from_utf8(&rb[8..10]).unwrap_or("?"), n.0, cnt);
+            if n.0 {
+                let k = (cnt as usize).min(380);
+                let _ = write!(w, "chanspecs:");
+                for j in 0..k {
+                    let o = 4 + 4 * j;
+                    let _ = write!(w, " {:04x}", u16::from_le_bytes([cl[o], cl[o + 1]]));
+                }
+                let _ = writeln!(w);
+            }
+            // restore the bench country (RO rev 0) before the AP restarts
+            let s2 = diag::country_set(b"RO", 0);
+            let g2 = diag::get_iovar(b"country", &[], &mut rb);
+            let n2 = diag::get_iovar(b"chanspecs", &[0; 4], &mut cl);
+            let _ = writeln!(w, "country restore RO: set ok={} st={} | readback ok={} ccode={} rev={} | chanspecs ok={} count={} | probe {} ms; AP restart follows",
+                s2.0, s2.1 as i32, g2.0, core::str::from_utf8(&rb[8..10]).unwrap_or("?"), i32::from_le_bytes([rb[4], rb[5], rb[6], rb[7]]),
+                n2.0, u32::from_le_bytes([cl[0], cl[1], cl[2], cl[3]]), diag::now_ms().saturating_sub(t0));
+            after = After::Restart(cur_cs);
+        }
+        Req::Bounce(cs) => {
+            let cs = if cs == 0 { cur_cs } else { cs };
+            let _ = writeln!(w, "bounce to {:#06x} (from {:#06x}); AP restart follows", cs, cur_cs);
+            after = After::Restart(cs);
+        }
+        Req::Monitor(v) => {
+            let b = diag::ioctl_get_u32(107);
+            let s = diag::ioctl_set_u32(108, v);
+            let a = diag::ioctl_get_u32(107);
+            let _ = writeln!(w, "monitor set {}: before ok={} value={} | set ok={} bcdc_status={:#x} ({}) | after ok={} value={} | chanspec={:?}",
+                v, b.0, b.2, s.0, s.1, s.1 as i32, a.0, a.2, cyw43::current_chanspec());
+        }
+        Req::Scan(cs, dwell) => {
+            let s = diag::passive_scan(&[cs], dwell as u32, 4000);
+            let _ = writeln!(w, "passive scan {:#06x} dwell {} ms: accepted={} bcdc_status={:#x} ({}) v2={} complete={} bss={} events={} other_frames_dropped={} elapsed_ms={} | chanspec after={:?}",
+                cs, dwell, s.accepted, s.status, s.status as i32, s.v2, s.complete, s.bss, s.events, s.other_frames, s.elapsed_ms, cyw43::current_chanspec());
+        }
+    }
+    unsafe { LAST_N = w.n };
+    // the console copy, line by line
+    let all: &[u8; 3600] = unsafe { &*core::ptr::addr_of!(LAST) };
+    let b = &all[..w.n];
+    for line in b.split(|&c| c == b'\n').filter(|l| !l.is_empty()) {
+        arch_aarch64::_print(format_args!(" [WIFI-DIAG] {}\n", core::str::from_utf8(line).unwrap_or("?")));
+    }
+    DONE.store(id, Release);
+    after
+}
+
+/// Append the restart outcome to the last result (the AP loop, after its MetalHeal restart).
+#[cfg(feature = "cm5")]
+pub fn restarted(cs: u16, ok: bool, ms: u64, readback: Option<u16>) {
+    use core::fmt::Write;
+    let mut w = Res { n: unsafe { LAST_N } };
+    let _ = writeln!(w, "restart on {:#06x}: serve-ready={} restart_ms={} readback={:?}", cs, ok, ms, readback);
+    unsafe { LAST_N = w.n };
+    arch_aarch64::_print(format_args!(" [WIFI-DIAG] restart on {:#06x}: serve-ready={} restart_ms={} readback={:?}\n", cs, ok, ms, readback));
+}
+
+/// [P-wifi-diag] (QEMU): the parser takes only allow-listed words, the change args match policy-sign.py's.
+#[cfg(not(feature = "cm5"))]
+pub fn selftest() -> bool {
+    let w = |s: &'static [u8]| -> heapless_words::Words { heapless_words::split(s) };
+    let get = parse(w(b"get chanim_stats 0004000002000000ff000000").as_slice()).is_ok();
+    let bad_name = parse(w(b"get nvram").as_slice()).is_err();
+    let bad_ioctl = parse(w(b"ioctl 108").as_slice()).is_err();
+    let csa = parse(w(b"csa 0xd02c 5").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x1005_d02c);
+    let ctry = parse(w(b"country US").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x2000_0002);
+    let bounce = parse(w(b"bounce d826").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x3000_d826);
+    let mon = parse(w(b"monitor 1").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x4000_0001);
+    let scan = parse(w(b"scan 0xd034 110").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x506e_d034);
+    let bad_scan = parse(w(b"scan 0xd034 5000").as_slice()).is_err();
+    let pass = get && bad_name && bad_ioctl && csa && ctry && bounce && mon && scan && bad_scan;
+    arch_aarch64::_print(format_args!(
+        " [P-wifi-diag] {} — BENCH ARI audit parser: allow-listed get={} unknown iovar refused={} ioctl 108 refused as a read={} csa arg={} country arg={} bounce arg={} monitor arg={} scan arg={} over-long dwell refused={}\n",
+        if pass { "PASS" } else { "FAIL" }, get, bad_name, bad_ioctl, csa, ctry, bounce, mon, scan, bad_scan
+    ));
+    pass
+}
+
+#[cfg(not(feature = "cm5"))]
+mod heapless_words {
+    pub struct Words {
+        w: [&'static [u8]; 6],
+        n: usize,
+    }
+    impl Words {
+        pub fn as_slice(&self) -> &[&'static [u8]] {
+            &self.w[..self.n]
+        }
+    }
+    pub fn split(s: &'static [u8]) -> Words {
+        let mut r = Words { w: [b""; 6], n: 0 };
+        for x in s.split(|&c| c == b' ').filter(|x| !x.is_empty()) {
+            if r.n < 6 {
+                r.w[r.n] = x;
+                r.n += 1;
+            }
+        }
+        r
+    }
+}
