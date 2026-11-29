@@ -94,6 +94,11 @@ allocation.
 - **DMA into the region (built):** `virtio_blk::read_into_pa` reads multi-sector requests (up to 256 KiB) straight
   into the region's physical pages, bounded by a DMA window core 0 allows (the region only; a probe at kernel memory
   is refused); core 0 keeps only a one-page header window. Measured by hand: 1.5 GiB in 6,144 requests, 3.3 s
+  **P2 (2026-11-29, QEMU):** the model disk can be an NVMe namespace over PCIe: a polled NVMe driver
+  (`arch-aarch64/src/nvme.rs`, one admin and one I/O queue pair, PRP lists, the same DMA window as virtio-blk) streams the
+  container straight into the region; `[P-mem-model]` prefers NVMe and cross-checks sampled sectors through virtio-blk.
+  By hand: 1.5 GiB over NVMe in 6,144 requests (36 s emulated, debug build), engine answer unchanged. Metal (the CM5
+  M.2 slot behind the BCM2712 PCIe root complex, cache maintenance for non-coherent DMA) is P4.
   emulated, 768 block mappings per worker, engine answer unchanged. A metal driver must invalidate the range after
   DMA (QEMU is coherent).
 - **R5, verification in the kernel (built):** before registering the region, core 0 maps it with 2 MiB blocks
