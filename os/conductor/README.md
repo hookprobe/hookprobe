@@ -398,6 +398,36 @@ window): model region 1,947 MB read-only; arena 247.7 MiB; reading the model's s
 job 34.3 s against 34.0 s on a node's open session; **the same 818 bytes from both**. Host numbers, not device
 numbers.
 
+**One trust policy for a model (`neuro_hnx::policy`, 2026-11-29).** The kernel, the worker engine, the build host
+and the tests each wrote their own answers to the loader's questions, all with the test key and the tag
+`test/hnx`. `ModelPolicy` is those answers in one place; a release build and a gate differ by one value
+(`Channel`) and by the keys behind the caller's verifier.
+
+| | Release | Test |
+|---|---|---|
+| Signature | hybrid Ed25519 + SLH-DSA-SHA2-128s only | Ed25519 alone, or hybrid |
+| What is signed | `hookprobe/model-release/v1` ‖ digest | `test/hnx` ‖ digest |
+| A model id the device has no floor for | refused | accepted from SVN 0 |
+| Rollback floor | per model id, from the sealed store | the table's, if the id is in it |
+| Licence of the weights | AGPL-3.0-only, Apache-2.0, MIT unless the owner's list says otherwise | the same |
+
+The policy holds no key and does no cryptography: it decides which scheme is acceptable, cuts the signature into
+its legs, builds the message and hands both to the device's verifier. The model-signing keys are not the boot or
+image keys. `policy::raise` moves a floor up only after the newer model has answered one job on the device, so a
+bad update can still be replaced by the model before it; a floor is 20 bytes in the sealed store.
+
+| Gate (`neuro-hnx/tests/hnx.rs`, `model_policy`) | Result |
+|---|---|
+| Release opens a hybrid release-signed model it has a floor for | pass |
+| Release refuses: Ed25519 alone, either leg from another key, a test-signed model by the right keys, an unknown model id, an SVN under the floor, a licence outside the list, another target | pass |
+| A signature of a wrong length never reaches the verifier (six lengths, three schemes) | pass |
+| The test channel opens what the gates sign today (also checked on the worker test's own container) and refuses a release-signed model | pass |
+| The floor only rises, only for a model in the table; SVN 4 is refused once 5 has answered | pass |
+
+In these tests the post-quantum leg is stood in for by a second Ed25519 key in a field of SLH-DSA's length: what
+is tested is the policy's cutting and routing. The SLH-DSA check itself is the kernel's (`boot-abi`), and the
+release keys and where the floors are sealed are the platform's to decide.
+
 **Memory from the header alone (`reserve`).** Core 0 has the model's 256-byte signed header before it has the
 model. `reserve` turns four fields of that header into the two regions to set aside, in whole pages: the
 read-only model region and the arena. A device without the memory refuses at once and reads nothing from storage
