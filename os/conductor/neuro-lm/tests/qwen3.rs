@@ -735,3 +735,78 @@ fn gguf_one_row(bits: u16) -> Vec<u8> {
     v.extend_from_slice(&[3u8; 32]);
     v
 }
+
+// ------------------------------------------------------------------ 64-bit forms against the wide reference
+
+/// `quantize` and `rmsnorm` do their per-value work in 64-bit arithmetic when the numbers fit. They must give the
+/// 128-bit reference's numbers exactly, across every magnitude an `i64` can hold, the 2^56 boundary where
+/// `quantize` changes form, ties, and the extremes.
+#[test]
+fn the_64_bit_forms_give_the_wide_reference_exactly() {
+    let mut r = Rng(0x5ca1a7);
+    let mut fast_blocks = 0u32;
+    let mut wide_blocks = 0u32;
+    for case in 0..6000u32 {
+        let cols = 32 * (1 + (r.next() % 8) as usize);
+        // Bit length of the block's largest value: all of 1..=63, dense around the boundary at 56.
+        let bits = match case % 4 {
+            0 => 1 + (r.next() % 63) as u32,
+            1 => 54 + (r.next() % 5) as u32,
+            2 => 10 + (r.next() % 30) as u32,
+            _ => 63,
+        };
+        let mut x: Vec<i64> = (0..cols)
+            .map(|_| {
+                let v = (r.next() >> (64 - bits)) as i64;
+                if r.next() & 1 == 0 { v } else { -v }
+            })
+            .collect();
+        match case % 7 {
+            0 => x[0] = i64::MIN,
+            1 => x[cols - 1] = i64::MAX,
+            2 => x[1] = (1i64 << 56) - 1,
+            3 => x[1] = 1i64 << 56,
+            4 => {
+                // Exact ties: values at odd multiples of amax/254.
+                let a = 254i64 << (r.next() % 40);
+                x[..32].iter_mut().enumerate().for_each(|(i, v)| *v = (a / 254) * (2 * i as i64 - 31));
+                x[0] = a;
+            }
+            5 => x[..32].fill(0),
+            _ => {}
+        }
+        let (mut q, mut s) = (vec![0i8; cols], vec![(0, 0); cols / 32]);
+        let (mut qr, mut sr) = (vec![1i8; cols], vec![(1, 1); cols / 32]);
+        assert!(q8::quantize(&x, &mut q, &mut s));
+        assert!(q8::quantize_reference(&x, &mut qr, &mut sr));
+        assert_eq!((&q, &s), (&qr, &sr), "quantize, case {case}");
+        for blk in x.chunks(32) {
+            match blk.iter().map(|v| v.unsigned_abs()).max().unwrap() {
+                0 => {}
+                a if a < 1 << 56 => fast_blocks += 1,
+                _ => wide_blocks += 1,
+            }
+        }
+
+        // RMSNorm on the same values, with gains of every size a binary32 holds (subnormal and huge included).
+        let gb: Vec<u8> = (0..cols)
+            .flat_map(|i| {
+                let g = match (case as usize + i) % 5 {
+                    0 => (1.0 + 0.3 * r.normal()) as f32,
+                    1 => f32::from_bits((r.next() as u32) & 0x7f7f_ffff),
+                    2 => -(r.unit() as f32) * 1e-30,
+                    3 => f32::from_bits(r.next() as u32 & 0x007f_ffff),
+                    _ => (r.normal() * 1e20) as f32,
+                };
+                g.to_bits().to_le_bytes()
+            })
+            .collect();
+        let eps = [1e-6f32, 0.0, 1e-30, 1.0][case as usize % 4].to_bits();
+        let (mut y, mut yr) = (x.clone(), x.clone());
+        assert!(hp::rmsnorm(&mut y, &gb, eps));
+        assert!(hp::rmsnorm_reference(&mut yr, &gb, eps));
+        assert_eq!(y, yr, "rmsnorm, case {case}");
+    }
+    // Both forms of `quantize` were really compared.
+    assert!(fast_blocks > 5000 && wide_blocks > 5000, "{fast_blocks} / {wide_blocks}");
+}

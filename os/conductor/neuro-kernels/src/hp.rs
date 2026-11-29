@@ -101,6 +101,16 @@ pub fn isqrt128(v: u128) -> u128 {
 /// RMSNorm in place: `x ← x / sqrt(mean(x²) + eps) · g`. `gains` holds `x.len()` binary32 values
 /// (little-endian bytes); `eps` is binary32 bits. Returns false (changing nothing) on a length mismatch.
 pub fn rmsnorm(x: &mut [i64], gains: &[u8], eps: u32) -> bool {
+    rmsnorm_as(x, gains, eps, false)
+}
+
+/// [`rmsnorm`] with every product in 128-bit arithmetic: the reference for differential tests.
+pub fn rmsnorm_reference(x: &mut [i64], gains: &[u8], eps: u32) -> bool {
+    rmsnorm_as(x, gains, eps, true)
+}
+
+#[inline]
+fn rmsnorm_as(x: &mut [i64], gains: &[u8], eps: u32, wide: bool) -> bool {
     let n = x.len();
     if n == 0 || gains.len() != 4 * n {
         return false;
@@ -121,11 +131,21 @@ pub fn rmsnorm(x: &mut [i64], gains: &[u8], eps: u32) -> bool {
     let rms = isqrt128(ms).max(1 << h);
     // inv = 2^(62+h) / rms ≤ 2^62; y = x · inv / 2^46 in Q16.
     let inv = (1u128 << (62 + h)) / rms;
+    // `inv` is at most 2^62, so it is one 64-bit factor; the wide form is kept for a value that is not.
+    let inv64 = if wide { None } else { i64::try_from(inv).ok() };
     for (i, v) in x.iter_mut().enumerate() {
         // x / rms in Q32 (16 guard bits), then one rounding after the gain.
-        let y = rsr(i128::from(*v) * inv as i128, 30);
+        let y = match inv64 {
+            Some(f) => rsr(i128::from(*v) * i128::from(f), 30),
+            None => rsr(i128::from(*v) * inv as i128, 30),
+        };
         let (gm, gs) = single_parts(single_at(gains, i));
-        let p = y.saturating_mul(i128::from(gm));
+        // The gain is a 24-bit mantissa: when the product fits 64 bits (it does for every real vector) it is
+        // one multiply; the saturating 128-bit product gives the same number when it does not.
+        let p = match if wide { None } else { i64::try_from(y).ok().and_then(|y| y.checked_mul(gm)) } {
+            Some(p) => i128::from(p),
+            None => y.saturating_mul(i128::from(gm)),
+        };
         *v = sat(if gs + 16 >= 0 { rsr(p, (gs + 16) as u32) } else { shl_sat(p, (-(gs + 16)) as u32) });
     }
     true
