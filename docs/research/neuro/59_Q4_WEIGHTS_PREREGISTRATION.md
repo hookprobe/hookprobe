@@ -161,8 +161,9 @@ mention 0.584 against Q8's 0.552 (p = 0.23, not significant), and every other ga
 
 ### Tensor layout (for the Conductor's kernel)
 
-- **Q4_0, both models:** 196 weight matrices `q4_0`. `token_embd` (the tied output head) is `q6_K`, the same type
-  as in the Q8 files. Norms stay f32.
+- **Q4_0, both models:** 196 weight matrices `q4_0`. `token_embd` (the tied output head) is `q6_K`. Norms stay
+  f32. (Corrected 2026-11-29, found by the Conductor: in the Q8 files `token_embd` is `q8_0`, not `q6_K`; the 4-bit
+  forms change it to `q6_K`. Checked from the GGUF headers of all five files in share-conductor.)
 - **Q4_K_M, both models:** 168 matrices `q4_K` and 29 `q6_K`, with `token_embd` at `q6_K`.
 
 ### Re-quantizing from Q8 costs nothing measurable (ftM)
