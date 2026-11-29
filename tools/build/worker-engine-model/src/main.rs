@@ -205,6 +205,25 @@ fn main() {
         std::fs::write(out.join(format!("{name}_answer.bin")), &ans[HEADER..HEADER + v as usize]).unwrap();
     }
     std::fs::write(out.join("node_worker_seed.bin"), conductor_mock::WORKER_SEED).unwrap();
+    // [P-fleet-exact] (local form): the device issues a second capability for the SAME request to a second worker key
+    // (only worker_public_key and the capability id differ; re-signed with the device key, as its signer would).
+    {
+        use conductor_core::cap::{HpExec, BODY_LEN, SIGNED_LEN};
+        let f = std::fs::read(out.join("node_infer_tx.bin")).unwrap();
+        let (head, tx) = f.split_at(105);
+        let mut c = HpExec::decode(&tx[..BODY_LEN]).expect("the genuine capability decodes");
+        c.req.worker_public_key = conductor_core::crypto::public_key(&conductor_mock::OTHER_SEED);
+        c.capability_id[15] ^= 1;
+        let mut body = [0u8; BODY_LEN];
+        c.encode(&mut body).unwrap();
+        let sig = conductor_core::crypto::sign(&conductor_mock::DEVICE_SEED, conductor_core::crypto::TAG_HP_EXEC, &body).unwrap();
+        let mut g = head.to_vec();
+        g.extend_from_slice(&body);
+        g.extend_from_slice(&sig);
+        g.extend_from_slice(&tx[SIGNED_LEN..]);
+        std::fs::write(out.join("node_quorum_tx.bin"), &g).unwrap();
+        std::fs::write(out.join("node_other_seed.bin"), conductor_mock::OTHER_SEED).unwrap();
+    }
     std::fs::write(out.join("sizes.txt"), format!("bundle {} prefix {} arena_need {} answer {} tokens {}\n", bundle.len(), prefix.len(), need, value, tokens)).unwrap();
 }
 
