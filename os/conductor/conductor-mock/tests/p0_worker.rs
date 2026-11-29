@@ -122,6 +122,15 @@ fn admitted_bundle(bundle: &'static [u8]) -> Admitted<'static> {
     .unwrap();
     prefix.truncate(n);
     let prefix: &'static [u8] = prefix.leak();
+    // The shared policy on its test channel opens what the gates sign today (Ed25519 over `test/hnx` ‖ digest);
+    // on its release channel the same container is refused.
+    {
+        use neuro_hnx::policy::{Channel, ModelPolicy, Signed, OPEN_WEIGHT_LICENCES};
+        let check = |s: &Signed<'_>| s.slhdsa.is_none() && s.ed25519.try_into().is_ok_and(|sig: &[u8; 64]| verify(&public_key(&SIGN_SEED), b"", s.message, sig));
+        let policy = |channel| ModelPolicy { channel, target: target::QEMU_VIRT, features: 0, engine_abi: 1, licences: OPEN_WEIGHT_LICENCES, floors: &[], verify: check };
+        assert!(Loader::open(prefix, &policy(Channel::Test)).is_ok());
+        assert!(Loader::open(prefix, &policy(Channel::Release)).is_err());
+    }
     let mut l = Loader::open(prefix, &Node).unwrap();
     let region: &'static mut [u8] = vec![0u8; bundle.len()].leak();
     for i in 0..l.header().n_segments {

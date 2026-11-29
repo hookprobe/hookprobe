@@ -44,11 +44,11 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | NET-03 | WPA3-SAE + PMF, transition default | eng | done+metal | 20261110-batch38-47.md, 20261111-batch59-63.md |
 | SEC-01 | ADR 0050 D4 parsers in EL0 | eng → op | **gate text stale** (see C1); work done+metal | 20261111-batch59-63.md, 20261114-evening.md; ADR 0065 D6 |
 | SEC-02 | coverage-guided parser fuzzing | eng | done (host) | fuzz-evidence.md |
-| SEC-03 | Mission Control e2e (HTTPS PQ, browser, actions) | eng | done-QEMU (gate = mc-e2e) | mc-e2e |
+| SEC-03 | Mission Control e2e (HTTPS PQ, browser, actions) | eng | done+metal (PQ hybrid verified; browser 17/17 on both paths; actions guards) | metal-evidence/20261129-sec03-mc-e2e.md |
 | SEC-04 | replay guard, write rate limit, login throttle | eng | done+metal | metal-evidence/20261129-sec04-metal.md (14/14) |
 | SEC-05 | owner-signed config + G46 enrol/rotate | op | blocked (G46 security review, never waived) | journey 20/20 metal 20261111-batch59-63.md |
 | DET-01 | benign-corpus false-positive rate | op | blocked (tuning proposals await op) | det01-home-24h-2026-11-13.md |
-| DET-02 | rule 112 per source; reload without heap leak | eng | done-QEMU | Pverifyheap, P8l2struct |
+| DET-02 | rule 112 per source; reload without heap leak | eng | done+metal (reload: 42 signed reloads, heap 0 → 0, rules unchanged); rule 112 per source QEMU | metal-evidence/20261129-det02-health-counters.md |
 | DET-03 | signed owner alert webhook | eng | done+metal | 20261110-batch34-35.md |
 | CMP-01..05 | RED 3.3/EN 18031, firmware licence, RED 3.1/3.2, CRA, FCC | op / vendor | blocked | signoffs missing |
 
@@ -57,7 +57,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | ID | What | Owner | State | Evidence |
 |---|---|---|---|---|
 | GF-R1 | bus recovery never re-enters the faulted el0-wifi | eng | done+metal | #1308; metal: bus fault injected inside a reload, recovered in EL1 (#1454) |
-| GF-R2..R5 | A-01 review fixes (selftest state, grants, table full, own prefix) | eng | done-QEMU | #1310 |
+| GF-R2..R5 | A-01 review fixes (selftest state, grants, table full, own prefix) | eng | R3 + R5 done+metal (guardrails 9/9); R2, R4 done-QEMU | #1310; metal-evidence/20261129-a01-guardrails.md |
 | GF-R6 | v6 A-01 signed-route exemption | eng → bench | done-QEMU; metal needs an IPv6 upstream on the bench WAN (the bench VLAN has none; fortress001's live PPPoE is not touched) | #1310 |
 | GF-R7 | authorize retry when the ioctl was never sent | eng | fix corrected on metal (#1454): the iovar fallback did not authorize; re-sending the ioctl does (6/6) | #1309, #1454 |
 | GF-R8 | bus-fault episode cap | eng | done+metal | #1309; metal 2026-11-22: 1 Hz bus faults escalated to a firmware reload in 24 s (comment on #1309) |
@@ -84,7 +84,7 @@ validate / e2e log), 15 blocked, of 35**. `docs/release/signoffs/` holds no sign
 | AH-H5 | CPU budget per server per window | eng | done+metal | #1356 (8/8) |
 | AH-H6 | software fault-injection campaign | eng / bench | done+metal (CM5: 1000 injections into lansvc / tlshost / hsh, 0 unrecovered; el0-wpa QEMU only, live on metal) | #1365–#1378, #1446 |
 | AH-H7 | state classes + el0-wpa saved-state integrity | eng | done+metal | #1418, #1420 (8/8) |
-| AH-D1 | abandoned endpoint: probes for el0-hsh and el0-wpa | eng | done-QEMU | #1430 ([P-probe-hsh], [P-probe-wpa]) |
+| AH-D1 | abandoned endpoint: probes for el0-hsh and el0-wpa | eng | done+metal (probes run once a minute per server, 0 failed; wrong-answer reset QEMU) | #1430; metal-evidence/20261129-det02-health-counters.md |
 
 ## ADR 0065 (Wi-Fi out of the kernel)
 

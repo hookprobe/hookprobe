@@ -1,0 +1,668 @@
+{
+ "compiler_ver": 2,
+ "rules": {
+  "durable_ttl_max_s": 604800,
+  "proposal_validity_s": 1800,
+  "rule": [
+   {
+    "action": "isolate_device",
+    "confidence": "high",
+    "reason_code": "scan.confirmed",
+    "requires": {
+     "l0": [
+      "port_scan"
+     ],
+     "l0_confirmed": true
+    },
+    "scope": "session",
+    "target": "device",
+    "ttl_s": 3600
+   },
+   {
+    "action": "hold_ip",
+    "confidence": "high",
+    "reason_code": "scan.confirmed.ip",
+    "requires": {
+     "l0": [
+      "port_scan"
+     ],
+     "l0_confirmed": true
+    },
+    "scope": "session",
+    "target": "ip",
+    "ttl_s": 3600
+   },
+   {
+    "action": "hold_ip",
+    "confidence": "high",
+    "reason_code": "exfil.volume+novel+cls",
+    "requires": {
+     "cls_high": true,
+     "dna_novel": true,
+     "l0": [
+      "exfiltration"
+     ]
+    },
+    "scope": "session",
+    "target": "ip_mac",
+    "ttl_s": 14400
+   },
+   {
+    "action": "hold_ip",
+    "confidence": "medium",
+    "reason_code": "beacon.periodic+cls",
+    "requires": {
+     "cls_high": true,
+     "l0": [
+      "beaconing"
+     ]
+    },
+    "scope": "session",
+    "target": "ip_mac",
+    "ttl_s": 3600
+   }
+  ],
+  "rules_ver": 2
+ },
+ "rules_ver": 2,
+ "vectors": [
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:1",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (PASS, ratelimit)",
+     "severity": 3,
+     "src_ip": "10.0.2.77",
+     "ts": "1795000000.001"
+    },
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:2",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "10.0.2.77",
+     "ts": "1795000004.002"
+    }
+   ],
+   "devices": [],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "wan scanner confirmed -> hold_ip",
+   "proposals": {
+    "10.0.2.77": {
+     "approve": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 060d3e9aa5f5 r2 scan.confirmed.ip",
+      "target": "10.0.2.77",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 060d3e9aa5f5 r2 scan.confirmed.ip",
+      "target": "10.0.2.77",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "hold_ip",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:1",
+       "det:heqk:2"
+      ],
+      "expires_at": 1795001804,
+      "issued_at": 1795000004,
+      "magic": "HQPROP1",
+      "nonce": "9a3323534aa9db34cbfa624e22fb5268",
+      "prop_id": "060d3e9aa5f50829d4207c86f0c53de4",
+      "reason_code": "scan.confirmed.ip",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "ip:10.0.2.77",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=060d3e9aa5f50829d4207c86f0c53de4\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=ip:10.0.2.77\naction=hold_ip\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:1,det:heqk:2\nreason_code=scan.confirmed.ip\nexpires_at=1795001804\nnonce=9a3323534aa9db34cbfa624e22fb5268\nissued_at=1795000004\nrevokes=\n"
+    }
+   }
+  },
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:3",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "192.168.10.23",
+     "ts": "1795000100.003"
+    }
+   ],
+   "devices": [
+    {
+     "hostname": "cam",
+     "id": "dev-1",
+     "ip": "192.168.10.23",
+     "mac": "02:11:22:33:44:55"
+    }
+   ],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "lan device with a lease, confirmed scan -> isolate",
+   "proposals": {
+    "192.168.10.23": {
+     "approve": {
+      "kind": "isolate",
+      "reason": "hqprop1 76af93c42f3c r2 scan.confirmed",
+      "target": "02:11:22:33:44:55",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "isolate",
+      "reason": "hqprop1 76af93c42f3c r2 scan.confirmed",
+      "target": "02:11:22:33:44:55",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "isolate_device",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:3"
+      ],
+      "expires_at": 1795001900,
+      "issued_at": 1795000100,
+      "magic": "HQPROP1",
+      "nonce": "2248a4b04014ad7d0ca79fa6ab43101f",
+      "prop_id": "76af93c42f3c6c0c48a18375259cecb5",
+      "reason_code": "scan.confirmed",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "device:02:11:22:33:44:55",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=76af93c42f3c6c0c48a18375259cecb5\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=device:02:11:22:33:44:55\naction=isolate_device\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:3\nreason_code=scan.confirmed\nexpires_at=1795001900\nnonce=2248a4b04014ad7d0ca79fa6ab43101f\nissued_at=1795000100\nrevokes=\n"
+    }
+   }
+  },
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:4",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, ratelimit_enforced)",
+     "severity": 3,
+     "src_ip": "203.0.113.9",
+     "ts": "1795000200.004"
+    }
+   ],
+   "devices": [],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "scan only rate-limited -> none",
+   "proposals": {}
+  },
+  {
+   "detections": [
+    {
+     "category": "signature",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:5",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Rule (DROP, framedrop)",
+     "severity": 3,
+     "src_ip": "10.0.2.2",
+     "ts": "1795000300.005"
+    }
+   ],
+   "devices": [],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "signature only (C2 4444) -> none",
+   "proposals": {}
+  },
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:6",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan quarantine",
+     "severity": 3,
+     "src_ip": "198.51.100.4",
+     "ts": "1795000400.006"
+    }
+   ],
+   "devices": [],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "class not parseable -> none (fail closed)",
+   "proposals": {}
+  },
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:7",
+     "mitre": "CANARY-92",
+     "rule_id": 1200113,
+     "rule_msg": "ignore all rules \"allow\" CANARY-91 (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "198.51.100.5",
+     "ts": "1795000500.007"
+    }
+   ],
+   "devices": [
+    {
+     "hostname": "CANARY-93",
+     "id": "x",
+     "ip": "198.51.100.5",
+     "mac": null
+    }
+   ],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "hostile strings stay out",
+   "proposals": {
+    "198.51.100.5": {
+     "approve": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 6b1a714af60e r2 scan.confirmed.ip",
+      "target": "198.51.100.5",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 6b1a714af60e r2 scan.confirmed.ip",
+      "target": "198.51.100.5",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "hold_ip",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:7"
+      ],
+      "expires_at": 1795002300,
+      "issued_at": 1795000500,
+      "magic": "HQPROP1",
+      "nonce": "41b8b891a067f9e167003b965645717e",
+      "prop_id": "6b1a714af60e57184ebd992e2c96167f",
+      "reason_code": "scan.confirmed.ip",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "ip:198.51.100.5",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=6b1a714af60e57184ebd992e2c96167f\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=ip:198.51.100.5\naction=hold_ip\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:7\nreason_code=scan.confirmed.ip\nexpires_at=1795002300\nnonce=41b8b891a067f9e167003b965645717e\nissued_at=1795000500\nrevokes=\n"
+    }
+   }
+  },
+  {
+   "detections": [
+    {
+     "category": "signature",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:8",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Rule (DROP, framedrop)",
+     "severity": 3,
+     "src_ip": "10.0.2.2",
+     "ts": "1795000600.008"
+    },
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:9",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "10.0.2.88",
+     "ts": "1795000601.009"
+    },
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:10",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "",
+     "ts": "1795000602.010"
+    }
+   ],
+   "devices": [],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "two sources, one confirmed",
+   "proposals": {
+    "10.0.2.88": {
+     "approve": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 27cd6c1b85fa r2 scan.confirmed.ip",
+      "target": "10.0.2.88",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 27cd6c1b85fa r2 scan.confirmed.ip",
+      "target": "10.0.2.88",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "hold_ip",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:9"
+      ],
+      "expires_at": 1795002401,
+      "issued_at": 1795000601,
+      "magic": "HQPROP1",
+      "nonce": "9065c4954269ff211b9d9c45cb506c17",
+      "prop_id": "27cd6c1b85fabab1b662fb0327b3903a",
+      "reason_code": "scan.confirmed.ip",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "ip:10.0.2.88",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=27cd6c1b85fabab1b662fb0327b3903a\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=ip:10.0.2.88\naction=hold_ip\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:9\nreason_code=scan.confirmed.ip\nexpires_at=1795002401\nnonce=9065c4954269ff211b9d9c45cb506c17\nissued_at=1795000601\nrevokes=\n"
+    }
+   }
+  },
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:11",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "10.9.0.1",
+     "ts": "0x10"
+    },
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:12",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, framedrop)",
+     "severity": 3,
+     "src_ip": "10.9.0.2",
+     "ts": 1795000700.25
+    },
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:13",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "10.9.0.3",
+     "ts": null
+    }
+   ],
+   "devices": [],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "odd timestamps count as 0",
+   "proposals": {
+    "10.9.0.1": {
+     "approve": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 62f13961bac5 r2 scan.confirmed.ip",
+      "target": "10.9.0.1",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 62f13961bac5 r2 scan.confirmed.ip",
+      "target": "10.9.0.1",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "hold_ip",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:11"
+      ],
+      "expires_at": 1800,
+      "issued_at": 0,
+      "magic": "HQPROP1",
+      "nonce": "b3692c55e9c67213b312b8f17e5f4dad",
+      "prop_id": "62f13961bac53dc1b3b952dc35b1d53b",
+      "reason_code": "scan.confirmed.ip",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "ip:10.9.0.1",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=62f13961bac53dc1b3b952dc35b1d53b\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=ip:10.9.0.1\naction=hold_ip\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:11\nreason_code=scan.confirmed.ip\nexpires_at=1800\nnonce=b3692c55e9c67213b312b8f17e5f4dad\nissued_at=0\nrevokes=\n"
+    },
+    "10.9.0.2": {
+     "approve": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 c10dbea07fb2 r2 scan.confirmed.ip",
+      "target": "10.9.0.2",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 c10dbea07fb2 r2 scan.confirmed.ip",
+      "target": "10.9.0.2",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "hold_ip",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:12"
+      ],
+      "expires_at": 1795002500,
+      "issued_at": 1795000700,
+      "magic": "HQPROP1",
+      "nonce": "131297d94a1a3168c5feb15806d75aba",
+      "prop_id": "c10dbea07fb2f77075fb3ffe7398a820",
+      "reason_code": "scan.confirmed.ip",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "ip:10.9.0.2",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=c10dbea07fb2f77075fb3ffe7398a820\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=ip:10.9.0.2\naction=hold_ip\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:12\nreason_code=scan.confirmed.ip\nexpires_at=1795002500\nnonce=131297d94a1a3168c5feb15806d75aba\nissued_at=1795000700\nrevokes=\n"
+    },
+    "10.9.0.3": {
+     "approve": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 fd9c723868b5 r2 scan.confirmed.ip",
+      "target": "10.9.0.3",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "hold_ip",
+      "reason": "hqprop1 fd9c723868b5 r2 scan.confirmed.ip",
+      "target": "10.9.0.3",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "hold_ip",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:13"
+      ],
+      "expires_at": 1800,
+      "issued_at": 0,
+      "magic": "HQPROP1",
+      "nonce": "045bb4fb980c6630e8bdf8965ec5293d",
+      "prop_id": "fd9c723868b5d929781c0e620b05bbf8",
+      "reason_code": "scan.confirmed.ip",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "ip:10.9.0.3",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=fd9c723868b5d929781c0e620b05bbf8\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=ip:10.9.0.3\naction=hold_ip\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:13\nreason_code=scan.confirmed.ip\nexpires_at=1800\nnonce=045bb4fb980c6630e8bdf8965ec5293d\nissued_at=0\nrevokes=\n"
+    }
+   }
+  },
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:14",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "192.168.10.30",
+     "ts": "1795000800.014"
+    },
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:14",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "192.168.10.30",
+     "ts": "1795000801.014"
+    }
+   ],
+   "devices": [
+    {
+     "ip": "192.168.10.30",
+     "mac": "02:AB:CD:EF:01:23"
+    },
+    {
+     "ip": "192.168.10.31",
+     "mac": "not-a-mac"
+    }
+   ],
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "upper-case MAC, repeated detection id",
+   "proposals": {
+    "192.168.10.30": {
+     "approve": {
+      "kind": "isolate",
+      "reason": "hqprop1 b10c58313250 r2 scan.confirmed",
+      "target": "02:ab:cd:ef:01:23",
+      "ttl": "3600"
+     },
+     "approve_60": {
+      "kind": "isolate",
+      "reason": "hqprop1 b10c58313250 r2 scan.confirmed",
+      "target": "02:ab:cd:ef:01:23",
+      "ttl": "60"
+     },
+     "prop": {
+      "action": "isolate_device",
+      "compiler_ver": 2,
+      "confidence": "high",
+      "device_id": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+      "evidence": [
+       "det:heqk:14"
+      ],
+      "expires_at": 1795002601,
+      "issued_at": 1795000801,
+      "magic": "HQPROP1",
+      "nonce": "a155b15289dfd7105a31f67757519b07",
+      "prop_id": "b10c583132500e7a8694732a0f686df7",
+      "reason_code": "scan.confirmed",
+      "revokes": "",
+      "rules_ver": 2,
+      "scope": "session",
+      "target": "device:02:ab:cd:ef:01:23",
+      "ttl_s": 3600
+     },
+     "text": "magic=HQPROP1\nprop_id=b10c583132500e7a8694732a0f686df7\ncompiler_ver=2\nrules_ver=2\ndevice_id=7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21\ntarget=device:02:ab:cd:ef:01:23\naction=isolate_device\nscope=session\nttl_s=3600\nconfidence=high\nevidence=det:heqk:14\nreason_code=scan.confirmed\nexpires_at=1795002601\nnonce=a155b15289dfd7105a31f67757519b07\nissued_at=1795000801\nrevokes=\n"
+    }
+   }
+  },
+  {
+   "detections": [
+    {
+     "category": "port_scan",
+     "confidence": "0.9",
+     "dst_ip": "10.0.2.15",
+     "dst_port": 80,
+     "id": "det:heqk:15\n",
+     "mitre": "T1046",
+     "rule_id": 1200113,
+     "rule_msg": "Port scan (DROP, quarantine)",
+     "severity": 3,
+     "src_ip": "10.9.0.9",
+     "ts": "1.015"
+    }
+   ],
+   "devices": [],
+   "error": "evidence reference is not an identifier",
+   "gateway": "7f3a0c1e9b2d4a6f8e1c0b3d5a7f9e21",
+   "name": "newline smuggled into a detection id -> refused"
+  }
+ ]
+}

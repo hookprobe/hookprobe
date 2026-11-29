@@ -460,6 +460,16 @@ pub fn sae_el0() -> u64 {
 }
 
 /// (where, messages parsed in EL0, EL0 faults, EL0 restarts, messages parsed in-kernel)
+/// Faults and restarts the boot self-test caused on purpose (its deliberate fault, its simulated wrong probe answer).
+static mut SELFTEST_BASE: (u64, u64) = (0, 0);
+
+/// Faults and restarts since the boot self-test: what a running device actually suffered (0 on a healthy boot).
+pub fn runtime_counts() -> (u64, u64) {
+    let (_, _, f, r, _) = stats();
+    let (bf, br) = unsafe { SELFTEST_BASE };
+    (f.saturating_sub(bf), r.saturating_sub(br))
+}
+
 pub fn stats() -> (&'static str, u64, u64, u64, u64) {
     #[cfg(feature = "mctls")]
     if let Some(s) = unsafe { (*core::ptr::addr_of!(el0::SRV)).as_ref() } {
@@ -1133,11 +1143,15 @@ pub fn selftest() -> bool {
     };
     let wan_ok_extra = sta_ok && lcp_peer_ok && sta_crypto_ok;
     let wan_ok = same_offer && other_xid && same_ra && junk && pppoe && wan_ok_extra;
-    let (_, c_after, _, _, _) = stats();
-    let pass = where_ == "el0" && same_q && same_w && bad && recovered && probed && same_d && bad_d && wan_ok && c_after > 0;
+    let (_, c_after, f_after, r_after, _) = stats();
+    // what the self-test itself cost (its deliberate fault + its simulated wrong probe answer, each a counted reset):
+    // /api/health reports runtime counts above this baseline, so a healthy boot shows 0, not 2
+    unsafe { SELFTEST_BASE = (f_after, r_after) };
+    let runtime_zero = runtime_counts() == (0, 0) && r_after >= 2;
+    let pass = runtime_zero && where_ == "el0" && same_q && same_w && bad && recovered && probed && same_d && bad_d && wan_ok && c_after > 0;
     arch_aarch64::_print(format_args!(
-        " [P-lansvc] {} — ADR 0050 D4 step 2: Shield DNS parsing in the EL0 LAN-services server (placement={}): a query gives the same facts as the in-kernel parser={} | an answer's CNAME chain is walked identically={} | malformed messages are unparseable in EL0 too={} | a deliberate EL0 fault resets the server (counted) and the next query parses={} | D4 step 2b: a DHCP REQUEST parses to the same facts in EL0 (type, chaddr, xid, option 50, hostname, vendor, PRL)={} a truncated frame is not DHCP={} | D4 step 3 WAN control in EL0: a DHCP OFFER merges identically={} another xid ignored={} an RA parses identically={} a bad-checksum RA / non-DHCPv6 refused={} | 3b PPPoE PADO tags + LCP Configure-Request + IPCP Request / Nak + CHAP Challenge + IPv6CP Request classification identical, 3b-v the AC's LCP Nak/Reject identical, 5a EAPOL-Key M2 + RSNE MFP identical, 5b M2/M4 PTK + MIC (AKM 2 and 8) identical, tampering refused, PMK/PTK wiped from the IO page={} | H4a functional probe: answers; a wrong answer (no fault) is journaled kind probe, the server reset, the next probe and query answer={}\n",
-        if pass { "PASS" } else { "FAIL" }, where_, same_q, same_w, bad, recovered, same_d, bad_d, same_offer, other_xid, same_ra, junk, pppoe, probed
+        " [P-lansvc] {} — ADR 0050 D4 step 2: Shield DNS parsing in the EL0 LAN-services server (placement={}): a query gives the same facts as the in-kernel parser={} | an answer's CNAME chain is walked identically={} | malformed messages are unparseable in EL0 too={} | a deliberate EL0 fault resets the server (counted) and the next query parses={} | D4 step 2b: a DHCP REQUEST parses to the same facts in EL0 (type, chaddr, xid, option 50, hostname, vendor, PRL)={} a truncated frame is not DHCP={} | D4 step 3 WAN control in EL0: a DHCP OFFER merges identically={} another xid ignored={} an RA parses identically={} a bad-checksum RA / non-DHCPv6 refused={} | 3b PPPoE PADO tags + LCP Configure-Request + IPCP Request / Nak + CHAP Challenge + IPv6CP Request classification identical, 3b-v the AC's LCP Nak/Reject identical, 5a EAPOL-Key M2 + RSNE MFP identical, 5b M2/M4 PTK + MIC (AKM 2 and 8) identical, tampering refused, PMK/PTK wiped from the IO page={} | H4a functional probe: answers; a wrong answer (no fault) is journaled kind probe, the server reset, the next probe and query answer={} | /api/health runtime fault/restart counters start at 0 after the self-test={}\n",
+        if pass { "PASS" } else { "FAIL" }, where_, same_q, same_w, bad, recovered, same_d, bad_d, same_offer, other_xid, same_ra, junk, pppoe, probed, runtime_zero
     ));
     pass
 }
