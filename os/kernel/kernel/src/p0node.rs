@@ -54,6 +54,8 @@ pub struct RingExecutor<'a> {
     pub port: &'a mut Port,
     pub serves: [u8; 32],
     pub jobs: u32,
+    /// Gate only ([P-fleet-exact]): flip one answer byte, standing in for a faulty worker. Never set on a device.
+    pub corrupt: bool,
 }
 
 impl Executor for RingExecutor<'_> {
@@ -100,6 +102,11 @@ impl Executor for RingExecutor<'_> {
         let ans = r.get(RESULT_HEADER..RESULT_HEADER + n).ok_or(code::WORKER)?;
         let dst = out.get_mut(..n).ok_or(code::OUTPUT)?;
         dst.copy_from_slice(ans);
+        if self.corrupt {
+            if let Some(b) = dst.first_mut() {
+                *b ^= 1;
+            }
+        }
         let ms = |t: u64| (t.wrapping_sub(t0).saturating_mul(1000) / f) as u32;
         Ok(Run { len: n, compute_ms: ms(now()), ttft_ms: if first == 0 { 0 } else { ms(first) } })
     }
@@ -200,7 +207,7 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
     let served_before = port.served();
     let t0 = now();
     let ok = {
-        let exec = RingExecutor { port: &mut *port, serves: ri.model, jobs: 0 };
+        let exec = RingExecutor { port: &mut *port, serves: ri.model, jobs: 0, corrupt: false };
         let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
             kprint!(" [P-smp-node] FAIL the node's replay record could not be read\n");
             return false;
@@ -243,7 +250,7 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
     }
     // 4) A node that serves another model: an ERROR frame, and the worker core is not asked anything.
     let served_mid = port.served();
-    let exec = RingExecutor { port: &mut *port, serves: [0x99; 32], jobs: 0 };
+    let exec = RingExecutor { port: &mut *port, serves: [0x99; 32], jobs: 0, corrupt: false };
     let Some(mut w2) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
         kprint!("\n [P-smp-node] FAIL second node\n");
         return false;
@@ -267,4 +274,77 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
 
 fn port_idx(w: &Worker<RamDev, SeedKey, RingExecutor<'_>>) -> usize {
     w.executor().port.idx
+}
+
+/// The FINAL of a node's frames as a quorum vote (its worker key and signature, unverified here: `Quorum` checks it).
+fn vote_of(frames: &[Vec<u8>], worker_pk: [u8; 32]) -> Option<conductor_core::quorum::Vote> {
+    frames.iter().filter_map(|f| Response::decode(f)).find_map(|r| match r.body {
+        Body::Final { usage, output_hash, sig } => {
+            Some(conductor_core::quorum::Vote { worker_pk, cap_id: r.capability_id, output_hash, seq: r.seq, usage, sig })
+        }
+        _ => None,
+    })
+}
+
+/// `[P-fleet-exact]`, local form (ADR 0071 A3, P5): two P0 nodes, one per worker core, each with its own result key,
+/// answer the SAME request under two capabilities the device issued (one per worker key). The Conductor's
+/// `conductor_core::quorum` must find their signed output hashes identical (k = 2: Agreed). Then a faulty node (its
+/// executor flips one answer byte) signs a different hash: the quorum reports a Conflict whose evidence re-verifies,
+/// and checking against the honest node's result names the faulty one.
+pub fn quorum_gate(a: &mut Port, b: &mut Port, tx_a: &[u8], tx_b: &[u8], seed_a: &[u8; 32], seed_b: &[u8; 32]) -> bool {
+    use conductor_core::quorum::{Outcome as Q, Quorum};
+    let (Some(ra), Some(rb)) = (parse(tx_a), parse(tx_b)) else {
+        kprint!(" [P-fleet-exact] FAIL the recorded calls could not be read\n");
+        return false;
+    };
+    let Ok(cap) = cap::HpExec::decode(ra.tx.get(..cap::BODY_LEN).unwrap_or(&[])) else {
+        kprint!(" [P-fleet-exact] FAIL the capability does not decode\n");
+        return false;
+    };
+    let request_hash = cap.req.request_hash;
+    let (pk_a, pk_b) = (public_key(seed_a), public_key(seed_b));
+    let ask = |port: &mut Port, r: &Recorded<'_>, seed: &[u8; 32], corrupt: bool| -> (Outcome, Vec<Vec<u8>>) {
+        let exec = RingExecutor { port, serves: r.model, jobs: 0, corrupt };
+        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P1) else {
+            return (Outcome::NotDurable, Vec::new());
+        };
+        let mut frames: Vec<Vec<u8>> = Vec::new();
+        let o = w.handle(r.tx, &r.session, r.now_ms, &mut |f| frames.push(f.to_vec()));
+        (o, frames)
+    };
+    // 1) Two honest nodes on two worker cores.
+    let (oa, fa) = ask(&mut *a, &ra, seed_a, false);
+    let (ob, fb) = ask(&mut *b, &rb, seed_b, false);
+    let (Some(va), Some(vb)) = (vote_of(&fa, pk_a), vote_of(&fb, pk_b)) else {
+        kprint!(" [P-fleet-exact] FAIL no FINAL from a node ({:?}, {:?})\n", oa, ob);
+        return false;
+    };
+    let Ok(mut q) = Quorum::new(request_hash, 2) else { return false };
+    let first = q.offer(va);
+    let agreed = q.offer(vb);
+    let dup = q.offer(va);
+    let ok_agree = matches!(first, Ok(Q::Pending { votes: 1 })) && matches!(agreed, Ok(Q::Agreed { output_hash }) if output_hash == va.output_hash)
+        && dup.is_err() && a.idx != b.idx;
+    // 2) A faulty node (core b, its executor flips one answer byte) against the honest node on core a.
+    let (oc, fc) = ask(&mut *b, &rb, seed_b, true);
+    let Some(vc) = vote_of(&fc, pk_b) else {
+        kprint!(" [P-fleet-exact] FAIL no FINAL from the faulty node ({:?})\n", oc);
+        return false;
+    };
+    let Ok(mut q2) = Quorum::new(request_hash, 2) else { return false };
+    let _ = q2.offer(va);
+    let out = q2.offer(vc);
+    let evidence = matches!(out, Ok(Q::Conflict(c)) if c.is_valid_evidence());
+    let named: Vec<[u8; 32]> = q2.disagrees_with(&va.output_hash).map(|v| v.worker_pk).collect();
+    let ok_conflict = evidence && named == [pk_b];
+    if ok_agree && ok_conflict {
+        kprint!(
+            " [P-fleet-exact] PASS two P0 nodes on worker cores {} and {} (own result keys, one device capability each for the SAME request): signed output hashes identical -> Quorum k=2 Agreed (a repeated vote refused); a faulty node (one answer byte flipped) -> Conflict with self-verifying evidence, and the check against the honest result names the faulty node\n",
+            a.idx, b.idx
+        );
+        true
+    } else {
+        kprint!(" [P-fleet-exact] FAIL agree {:?} {:?} dup {:?}; conflict {:?} named {}\n", first, agreed, dup.is_err(), out.is_ok(), named.len());
+        false
+    }
 }
