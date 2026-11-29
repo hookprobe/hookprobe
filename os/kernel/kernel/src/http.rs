@@ -909,11 +909,13 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             }
             {
                 let (wh, c, f, r, k) = crate::lansvc::stats();
-                let _ = write!(w, ",\"dns_parser\":{{\"where\":\"{}\",\"el0_messages\":{},\"el0_faults\":{},\"el0_restarts\":{},\"in_kernel_messages\":{},\"sae_frames_el0\":{}}}", wh, c, f, r, k, crate::lansvc::sae_el0());
+                let _ = write!(w, ",\"dns_parser\":{{\"where\":\"{}\",\"el0_messages\":{},\"el0_faults\":{},\"el0_restarts\":{},\"in_kernel_messages\":{},\"sae_frames_el0\":{},\"el0_faults_runtime\":{},\"el0_restarts_runtime\":{}}}", wh, c, f, r, k, crate::lansvc::sae_el0(), crate::lansvc::runtime_counts().0, crate::lansvc::runtime_counts().1);
             }
             // the capability manifest's granted ids, echoed for the UI (last: existing field order unchanged)
             w.raw(",\"capabilities\":");
             crate::capabilities::render_granted(w);
+            // the kernel heap in use (bytes): flat across rule-pack reloads and long runs (DET-02 / soak on metal)
+            let _ = write!(w, ",\"heap_used\":{}", crate::heap::used());
             w.raw("}");
         }),
         // Audit A8: the "Get Online" pillar's read side — what the device applied, and from which source.
