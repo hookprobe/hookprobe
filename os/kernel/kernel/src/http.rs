@@ -1064,6 +1064,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                     let _ = write!(w, ",\"source\":\"{}\",\"channel\":{},\"width_mhz\":{},\"security\":\"WPA2-PSK\"}}", if n.setup_ap { "setup (per-device credential)" } else { "signed WIFI.TXT" }, n.channel, n.width_mhz);
                     // ADR 0073 G50: the country the radio runs, and the operator's configured one when it differs
                     let r = crate::aridrv::regulatory();
+                    // A fn, not a closure: a closure returning a borrow of its argument cannot elide the lifetime.
                     fn cs(c: &[u8; 2]) -> &str {
                         core::str::from_utf8(c).unwrap_or("??")
                     }

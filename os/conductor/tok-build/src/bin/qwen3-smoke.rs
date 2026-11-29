@@ -245,11 +245,14 @@ fn main() {
         let mut bytes_in = 0usize;
         let mut bytes_out = 0usize;
         let mut pk = |m: &neuro_lm::qwen3::Mat| -> neuro_lm::qwen3::Mat<'static> {
-            let buf: &'static mut [u8] = vec![0u8; neuro_kernels::q8::packed_bytes(m.rows, m.cols)].leak();
+            let buf: &'static mut [u8] = vec![0u8; m.packed_bytes()].leak();
             let p = m.pack_into(buf).expect("pack");
-            let mut row = vec![0u8; neuro_kernels::q8::row_bytes(m.cols)];
+            let mut row = vec![0u8; m.kq.map_or(neuro_kernels::q8::row_bytes(m.cols), |k| k.row_bytes(m.cols))];
             for r in 0..m.rows {
-                assert!(neuro_kernels::q8::unpack_row(p.w, m.rows, m.cols, r, &mut row));
+                assert!(match m.kq {
+                    Some(kind) => neuro_kernels::kqp::unpack_row(kind, p.w, m.rows, m.cols, r, &mut row),
+                    None => neuro_kernels::q8::unpack_row(p.w, m.rows, m.cols, r, &mut row),
+                });
                 assert_eq!(&row[..], &m.w[r * row.len()..(r + 1) * row.len()], "unpacked row differs from the GGUF bytes");
             }
             bytes_in += m.w.len();
@@ -303,7 +306,7 @@ fn main() {
     let mut ref_engine = Ref { g: &g, h, mode: Mode::Engine, k: vec![vec![]; d.n_layers], v: vec![vec![]; d.n_layers] };
     let (mut d_llama, mut d_engine) = (0.0f64, 0.0f64);
 
-    let (mut t_int, mut t_ref) = (0.0f64, 0.0f64);
+    let (mut t_int, mut t_ref, mut t_packed) = (0.0f64, 0.0f64, 0.0f64);
     let (mut cos_min, mut cos_sum, mut agree, mut steps) = (1.0f64, 0.0f64, 0usize, 0usize);
     let mut generated: Vec<u32> = vec![];
     let mut next = 0usize;
@@ -317,12 +320,14 @@ fn main() {
         }
         let s = Instant::now();
         let got = model.step(simd, tokid, pos, &mut kv, &mut work).expect("step");
+        t_int += s.elapsed().as_secs_f64();
+        let s = Instant::now();
         if let Some(pm) = &pmodel {
             let got2 = pm.step(simd, tokid, pos, &mut kv2, &mut work2).expect("packed step");
             assert!(got2 == got && work2.logits == work.logits, "packed and GGUF logits differ at {pos}");
             packed_equal += 1;
         }
-        t_int += s.elapsed().as_secs_f64();
+        t_packed += s.elapsed().as_secs_f64();
         let s = Instant::now();
         let want = reference.step(tokid, pos);
         t_ref += s.elapsed().as_secs_f64();
@@ -356,7 +361,7 @@ fn main() {
     let m = tok.decode(&generated, &mut out).expect("decode");
     println!("\nanswer (integer engine, greedy): {:?}", String::from_utf8_lossy(&out[..m]));
     if packed_mode {
-        println!("packed model: every logit equal to the GGUF-layout model at all {packed_equal} steps");
+        println!("packed model: every logit equal to the GGUF-layout model at all {packed_equal} steps; {:.3} s/token ({}, 1 thread)", t_packed / steps as f64, simd.name());
     }
     if diag {
         println!("worst 1-cos: llama.cpp-CPU activation quantisation vs float {d_llama:.1e}; integer engine vs float with the engine's own activation quantisation {d_engine:.1e}");

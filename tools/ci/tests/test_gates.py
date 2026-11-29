@@ -117,6 +117,17 @@ class ClippyRatchet(unittest.TestCase):
         _, errs = clippy_ratchet.collect([msg("kernel", "clippy::x", level="error")])
         self.assertTrue(errs)
 
+    def test_codeless_compile_error_marks_the_feature_set_broken(self):
+        # borrowck's "lifetime may not live long enough" carries no code; it must still count as "did not build"
+        # (#1739: a broken base otherwise reads as 0 findings and every head finding as new).
+        e = json.dumps({"reason": "compiler-message", "target": {"name": "kernel"},
+                        "message": {"level": "error", "code": None,
+                                    "spans": [{"is_primary": True, "file_name": "kernel/src/http.rs", "line_start": 1067}]}})
+        counts, errs = clippy_ratchet.collect([e], "netsvc")
+        self.assertEqual(dict(counts), {})
+        self.assertEqual(len(errs), 1)
+        self.assertTrue(errs[0].startswith("kernel@netsvc:"))
+
 
 class Cortex(unittest.TestCase):
     def test_events(self):

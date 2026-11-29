@@ -17744,6 +17744,10 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     if !p0node::gate(a, engine_gate::NODE_INFER_TX, engine_gate::NODE_INFER_ANSWER, engine_gate::NODE_INV_TX, engine_gate::NODE_INV_ANSWER, engine_gate::NODE_WORKER_SEED) {
         smp_gate_fail();
     }
+    #[cfg(feature = "smpboot")]
+    if !p0node::quorum_gate(a, b, engine_gate::NODE_INFER_TX, engine_gate::NODE_QUORUM_TX, engine_gate::NODE_WORKER_SEED, engine_gate::NODE_OTHER_SEED) {
+        smp_gate_fail();
+    }
     // Refusal: a job that points at a kernel word outside the granted window.
     let kernel_addr = core::ptr::addr_of!(KERNEL_PROBE_WORD) as u64;
     match probe(a, job::Job { id: 1, op: job::op::SUM64, a: kernel_addr, b: 1 }, freq) {
@@ -18061,6 +18065,8 @@ mod engine_gate {
     pub static NODE_INV_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_inv_tx.bin"));
     pub static NODE_INV_ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_inv_answer.bin"));
     pub static NODE_WORKER_SEED: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/node_worker_seed.bin"));
+    pub static NODE_QUORUM_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_quorum_tx.bin"));
+    pub static NODE_OTHER_SEED: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/node_other_seed.bin"));
     pub static CANCELLED: &[u8; 4] = include_bytes!(concat!(env!("OUT_DIR"), "/status_cancelled.bin"));
 }
 

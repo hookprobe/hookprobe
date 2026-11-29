@@ -21,6 +21,7 @@
 
 pub mod hp;
 pub mod kq;
+pub mod kqp;
 pub mod lm;
 pub mod q8;
 
