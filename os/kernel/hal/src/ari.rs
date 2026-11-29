@@ -793,24 +793,58 @@ fn bw_bit(cs: u16) -> u8 {
 /// The candidate set, from the firmware's `chanspecs` list for the confirmed country, filtered by the per-band
 /// `bw_cap` the radio reported (never by a capability string). One entry per 40/80 MHz block (the first primary the
 /// list names; [`readback_matches`] treats the block as one channel). Returns how many were written to `out`.
+///
+/// WIDEST FIRST (metal 2026-11-29, heqk session): the firmware lists 2.4 GHz, then 5 GHz 20, 40, 80 MHz — walking it
+/// in that order filled a 32-entry buffer with 20 MHz entries, so no 40/80 MHz block was ever a candidate. 80 MHz
+/// blocks come first, then 40, then 20, so a short `out` drops narrow channels, never the wide ones.
 pub fn enumerate_candidates(allowed: &[u16], bw_cap_5g: u8, bw_cap_2g: u8, out: &mut [u16]) -> usize {
     let mut n = 0;
-    for &cs in allowed {
-        if n == out.len() {
-            break;
-        }
-        let cap = if cs & 0xc000 == 0xc000 { bw_cap_5g } else { bw_cap_2g };
-        if cap & bw_bit(cs) == 0 {
-            continue;
-        }
-        let w = chanspec_mhz(cs);
-        let dup = out[..n].iter().any(|&o| o == cs || ((w == 40 || w == 80) && o & 0xf8ff == cs & 0xf8ff));
-        if !dup {
-            out[n] = cs;
-            n += 1;
+    for want in [80u16, 40, 20] {
+        for &cs in allowed {
+            if n == out.len() {
+                return n;
+            }
+            let w = chanspec_mhz(cs);
+            if w != want {
+                continue;
+            }
+            let cap = if cs & 0xc000 == 0xc000 { bw_cap_5g } else { bw_cap_2g };
+            if cap & bw_bit(cs) == 0 {
+                continue;
+            }
+            let dup = out[..n].iter().any(|&o| o == cs || ((w == 40 || w == 80) && o & 0xf8ff == cs & 0xf8ff));
+            if !dup {
+                out[n] = cs;
+                n += 1;
+            }
         }
     }
     n
+}
+
+/// The Romanian (`RO` rev 0) `chanspecs` list exactly as the CM5's CYW43455 7.45.265 returned it in the Phase 1 audit
+/// (check E, 66 entries, firmware order): 2.4 GHz 1–13, 5 GHz 20 MHz 36–64 / 100–140, 40 MHz pairs, 80 MHz blocks.
+pub fn ro_chanspecs_7_45_265(out: &mut [u16; 66]) {
+    let mut n = 0;
+    let mut push = |cs: u16| {
+        out[n] = cs;
+        n += 1;
+    };
+    for ch in 1..=13u16 {
+        push(ch | 0x1000);
+    }
+    for ch in [36u16, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140] {
+        push(ch | 0x1000 | 0xc000);
+    }
+    for centre in [38u16, 46, 54, 62, 102, 110, 118, 126, 134] {
+        push(centre | 0x1800 | 0xc000);
+        push(centre | 0x0100 | 0x1800 | 0xc000);
+    }
+    for centre in [42u16, 58, 106, 122] {
+        for sb in 0..4u16 {
+            push(centre | (sb << 8) | 0x2000 | 0xc000);
+        }
+    }
 }
 
 /// Peak 1x1 PHY rate for a width on this radio (CYW43455, Wi-Fi 5 1x1, short GI): VHT80 433, VHT40 200, VHT20 87;
@@ -1535,6 +1569,29 @@ pub fn selftest() -> u32 {
         row(25, matches!(mix.decision, Decision::Change { to: CS_44_20, .. }) && mix.best_cs == CS_44_20
             && matches!(far.decision, Decision::Change { to: CS_52_80, .. }));
     }
+    // Q26 (metal 2026-11-29, heqk session): on the real RO list the wide blocks are candidates even with a short buffer,
+    // and from 44/20 on clean air the 36–48 / 80 MHz block wins (the M8 case that never considered it).
+    {
+        let mut ro = [0u16; 66];
+        ro_chanspecs_7_45_265(&mut ro);
+        let mut short = [0u16; 32];
+        let ns = enumerate_candidates(&ro, BW_CAP_20 | BW_CAP_40 | BW_CAP_80, BW_CAP_20, &mut short);
+        let mut full = [0u16; 64];
+        let nf = enumerate_candidates(&ro, BW_CAP_20 | BW_CAP_40 | BW_CAP_80, BW_CAP_20, &mut full);
+        let wide_first = short[..ns].contains(&CS_36_80) && short[..4].iter().all(|&c| chanspec_mhz(c) == 80)
+            && short[4..13].iter().all(|&c| chanspec_mhz(c) == 40);
+        let all = nf == 4 + 9 + 19 + 13 && full[..nf].contains(&CS_36_80) && full[..nf].contains(&CS_44_20);
+        let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; 64];
+        for i in 0..nf {
+            cands[i] = modelled_cand(full[i], &[], 3);
+        }
+        let kro = Constraints { allowed: &ro, max_mhz: 80, allow_dfs: true, radar_on: true, allow_weather: false };
+        let mut a = Ari::from_boot(p, CS_44_20, t0);
+        let m8 = a.evaluate(&Eval { now_s: t0, trigger: Trigger::Operator, current: modelled_cand(CS_44_20, &[], 3), cands: &cands[..nf],
+            k: kro, active_clients: 0, degraded: false, csa: CsaScope::SameBlock });
+        row(26, ro.len() == 66 && wide_first && all
+            && m8.decision == Decision::Change { to: CS_36_80, method: Method::Restart, forced: false });
+    }
     // Q19 (check C): CSA only for a same-block primary move, never across width / centre, never into DFS.
     row(19, csa_safe(CS_36_80, CS_40_80) && csa_safe(CS_36_40L, CS_40_40U)
         && !csa_safe(CS_40_80, CS_44_20) && !csa_safe(CS_44_20, CS_36_80) && !csa_safe(CS_44_20, CS_48_20)
@@ -1551,7 +1608,8 @@ pub fn selftest() -> u32 {
         let n = enumerate_candidates(&list, BW_CAP_20 | BW_CAP_40 | BW_CAP_80, BW_CAP_20, &mut out);
         let mut o2 = [0u16; 16];
         let n2 = enumerate_candidates(&list, BW_CAP_20, BW_CAP_20, &mut o2);
-        row(20, out[..n] == [CS_6_20, CS_36_80, CS_36_40L, CS_44_20, CS_52_80] && o2[..n2] == [CS_6_20, CS_44_20]);
+        // widest first (Q26): the 80 MHz blocks, then 40, then 20
+        row(20, out[..n] == [CS_36_80, CS_52_80, CS_36_40L, CS_6_20, CS_44_20] && o2[..n2] == [CS_6_20, CS_44_20]);
     }
     // Q21 (check G): the scan plan only names 20 MHz chanspecs in the list, never the current block, within budget.
     {

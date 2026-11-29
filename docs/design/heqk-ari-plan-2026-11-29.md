@@ -158,3 +158,17 @@ reads in the AP loop, and the M7 / M8 client matrix (iPhone, Android, WPA2-only)
 Before `ari` can be default-on: metal M1 (repeatability), M6 (ladder), M8 (restart recovery), M9 (forced rollback), M10
 (DFS + radar), M12 (7-day soak with a window); the local-time offset key; `/api/wifi/calibration` +
 `POST /api/wifi/calibrate`; the activity proxy replaced by per-station `sta_link` counters.
+
+## 8. Region keys (2026-11-29)
+
+The signed WIFI.TXT (and the HQCFG1 wifi section) gains two keys, validated identically by the device
+(`wificfg.rs`) and the editor (`configBuild.ts`):
+
+- `country=XX` — ISO 3166-1 alpha-2, the operator's regulatory authority (ADR 0073 D4). Resolved at boot by
+  `hal::ari::resolve_country` (signed > confirmed > image default RO; a GeoIP / MCC / timezone guess only ever suggests).
+  Applied with the radio down at boot, before the AP channel choice (the primitive `cyw43::set_country_down` is with the
+  heqk session); until then `/api/network` says `applied:false` and the radio stays on RO. A change takes effect on reboot.
+- `utc_offset=±HH:MM` — -12:00..+14:00 in quarter hours; the ARI window's local time (03:00 local).
+
+`/api/config` reports both so a re-signed file never drops them; Mission Control shows them in a Region card.
+

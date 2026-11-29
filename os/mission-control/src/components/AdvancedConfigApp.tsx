@@ -360,6 +360,14 @@ const AdvancedConfigApp: Component<{ path?: string }> = (props) => {
                 </div>
                 <p class="pcard-note">You can pick 5 GHz channels 36–48. Radar-checked (DFS) channels such as 52 can't be chosen here; Auto uses them only on builds that enable it, and then the Wi-Fi is silent for about a minute while it checks for radar.</p>
               </div>
+              <div class="pcard">
+                <p class="l0-label">Region</p>
+                <div class="l0-grid-2">
+                  <label class="l0-card-sub">Country (ISO code, e.g. DE)<input style={field} value={wifi().country ?? ''} maxlength={2} onInput={(e) => editWifi({ ...wifi(), country: e.currentTarget.value.toUpperCase() })} placeholder="device default" /></label>
+                  <label class="l0-card-sub">Local time (UTC offset)<input style={field} value={wifi().utcOffset ?? ''} onInput={(e) => editWifi({ ...wifi(), utcOffset: e.currentTarget.value })} placeholder="+02:00" /></label>
+                </div>
+                <p class="pcard-note">The country sets which Wi-Fi channels and power are legal here; it takes effect after a restart, and only you can change it (a location guess never does). Local time sets when the weekly channel check runs (03:00).</p>
+              </div>
               <div class="pcard l0-card--dashed">
                 <p class="l0-label">Guest network</p>
                 <p class="l0-card-sub">Not available: this device runs one Wi-Fi network (the radio firmware cannot run a second). Put guests in an internet-only zone in My Network instead.</p>
