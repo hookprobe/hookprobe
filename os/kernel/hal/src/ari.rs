@@ -569,6 +569,12 @@ impl Ari {
                 None => v(Decision::Halt(why)),
             };
         }
+        // A window with an active client does nothing — and says so, whatever the candidates looked like (with DFS
+        // excluded for an active client, the record would otherwise read "below_min_improvement").
+        if e.trigger == Trigger::Scheduled && e.active_clients > p.idle_max_clients {
+            self.streak_n = 0;
+            return v(Decision::Keep(KeepWhy::ClientsActive));
+        }
         let Some((c, _, _, lo)) = best else {
             self.streak_n = 0;
             return v(Decision::Keep(KeepWhy::NoCandidate));

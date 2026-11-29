@@ -682,6 +682,19 @@ pub fn selftest() -> bool {
     let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
+    // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
+    if !ok {
+        let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
+            "radar during CAC", "scan guard/external move/caps"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6];
+        kprint!(" [P-aridrv] FAILING:");
+        for (n, f) in names.iter().zip(flags) {
+            if !f {
+                kprint!(" ({})", n);
+            }
+        }
+        kprint!("\n");
+    }
     kprint!(" [P-aridrv] {} — ADR 0073 ARI driver vs a mock radio: no clock -> no window={} window -> passive scan of listed chanspecs only={} -> DFS move 52/80={} -> settle past the CAC -> commit={} logged={} once per window={} | bad readback -> ap_move(lkg) -> rolled back + cooldown={} | active clients -> window skipped, recorded, not run late={} | operator request (never DFS) + self-heal mid-move -> yield, no penalty={} | radar during the CAC -> move ends, no rollback, 30-min bar={} | no move while a scan is on the air + an external move ends ARI's without rollback + capabilities keyed on the parsed firmware version (else conservative)={}\n",
         if ok { "PASS" } else { "FAIL" }, no_clock, planned, moved, commit && settled_after_cac, logged, again, ok2, ok3, ok4, ok5, ok6);
     ok
