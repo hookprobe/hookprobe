@@ -526,23 +526,38 @@ impl Ari {
         (s * (100 - m) / 100, s * (100 + m) / 100)
     }
 
+    /// The best permitted candidate by its LOWER bound (pessimistic), excluding the current block and cooling candidates;
+    /// a DFS candidate ranks on its lower bound discounted by the profile's DFS margin, and only when `allow_dfs`.
+    /// (candidate, lo, hi, rank)
+    fn pick_best(&self, e: &Eval, allow_dfs: bool) -> Option<(Cand, u64, u64, u64)> {
+        let mut best: Option<(Cand, u64, u64, u64)> = None;
+        for c in e.cands {
+            let dfs = chanspec_is_dfs(c.cs);
+            if (dfs && !allow_dfs) || readback_matches(e.current.cs, c.cs) || guard(c.cs, &e.k).is_err() || self.cooling(c.cs, e.now_s) {
+                continue;
+            }
+            let (lo, hi) = self.score(c);
+            let rank = if dfs { lo * 100 / (100 + self.profile.dfs_extra_pct as u64) } else { lo };
+            if best.is_none_or(|(_, _, _, br)| rank > br) {
+                best = Some((*c, lo, hi, rank));
+            }
+        }
+        best
+    }
+
     /// One evaluation (D5 + D6 + D7). Never touches the radio.
     pub fn evaluate(&mut self, e: &Eval) -> Verdict {
         self.decay(e.now_s);
         let p = self.profile;
         let (cur_lo, cur_hi) = self.score(&e.current);
         // Best permitted candidate by LOWER bound (pessimistic), excluding the current block and cooling candidates.
-        // A DFS candidate ranks on its lower bound discounted by the profile's DFS margin (the CAC outage).
-        let mut best: Option<(Cand, u64, u64, u64)> = None;
-        for c in e.cands {
-            if readback_matches(e.current.cs, c.cs) || guard(c.cs, &e.k).is_err() || self.cooling(c.cs, e.now_s) {
-                continue;
-            }
-            let (lo, hi) = self.score(c);
-            let rank = if chanspec_is_dfs(c.cs) { lo * 100 / (100 + p.dfs_extra_pct as u64) } else { lo };
-            if best.is_none_or(|(_, _, _, br)| rank > br) {
-                best = Some((*c, lo, hi, rank));
-            }
+        // A DFS target silences the AP for its CAC (~60 s, metal M8 2026-11-29): only in a quiet window — the scheduled
+        // trigger with no active client. Opportunistic / operator moves stay off DFS; a forced (regulatory) move may use
+        // DFS only when nothing else is legal.
+        let quiet = e.trigger == Trigger::Scheduled && e.active_clients == 0;
+        let mut best = self.pick_best(e, quiet);
+        if best.is_none() && guard(e.current.cs, &e.k).is_err() {
+            best = self.pick_best(e, true);
         }
         let (best_cs, best_lo, best_hi) = best.map_or((0, 0, 0), |(c, lo, hi, _)| (c.cs, lo, hi));
         let v = |decision| Verdict { decision, cur_lo, cur_hi, best_cs, best_lo, best_hi };
@@ -1470,10 +1485,17 @@ pub fn selftest() -> u32 {
         let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
         let mut a = Ari::new(p, CS_52_80, 0);
         a.radar(CS_52_80, CS_36_80, t0);
-        let e = |now| Eval { now_s: now, trigger: Trigger::Operator, current: crushed, cands: &D, k: kd, active_clients: 0, degraded: false, csa: CsaScope::CrossBlock };
-        let barred = a.evaluate(&e(t0 + 600)).decision;
-        let later = a.evaluate(&e(t0 + DFS_NOP_S + 1)).decision;
+        let e = |now, trigger, clients| Eval { now_s: now, trigger, current: crushed, cands: &D, k: kd, active_clients: clients, degraded: false, csa: CsaScope::CrossBlock };
+        let barred = a.evaluate(&e(t0 + 600, Trigger::Scheduled, 0)).decision;
+        let mut b = a;
+        let operator = b.evaluate(&e(t0 + DFS_NOP_S + 1, Trigger::Operator, 0)).decision;
+        let mut c = a;
+        let busy = c.evaluate(&e(t0 + DFS_NOP_S + 1, Trigger::Scheduled, 1)).decision;
+        // the radar fallback started a dwell period: the DFS return is the next quiet window a day later
+        let later = a.evaluate(&e(t0 + DAY + 1, Trigger::Scheduled, 0)).decision;
         row(16, barred == Decision::Keep(KeepWhy::NoCandidate)
+            && operator == Decision::Keep(KeepWhy::NoCandidate) // a "check now" never takes the AP into a CAC
+            && busy == Decision::Keep(KeepWhy::NoCandidate) // nor a window with an active client
             && later == Decision::Change { to: CS_52_80, method: Method::Restart, forced: false });
     }
     // Q17: a proposal outside the guard (an AI planner's or a pin) is refused; an illegal current is forced off,

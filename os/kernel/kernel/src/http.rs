@@ -1064,7 +1064,9 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                     let _ = write!(w, ",\"source\":\"{}\",\"channel\":{},\"width_mhz\":{},\"security\":\"WPA2-PSK\"}}", if n.setup_ap { "setup (per-device credential)" } else { "signed WIFI.TXT" }, n.channel, n.width_mhz);
                     // ADR 0073 G50: the country the radio runs, and the operator's configured one when it differs
                     let r = crate::aridrv::regulatory();
-                    let cs = |c: &[u8; 2]| core::str::from_utf8(c).unwrap_or("??");
+                    fn cs(c: &[u8; 2]) -> &str {
+                        core::str::from_utf8(c).unwrap_or("??")
+                    }
                     let _ = write!(w, ",\"regulatory\":{{\"country\":\"{}\",\"configured\":\"{}\",\"source\":\"{}\",\"applied\":{}",
                         cs(&r.in_force), cs(&r.decision.cc),
                         match r.decision.source { hal::ari::CountrySource::Signed => "signed", hal::ari::CountrySource::Confirmed => "confirmed", hal::ari::CountrySource::ImageDefault => "image_default" },
@@ -1710,10 +1712,7 @@ pub fn mc_selftest() -> bool {
     let ari_ok = {
         let (sa, na) = get(b"GET /api/wifi/calibration HTTP/1.1\r\n\r\n", &st, &mut auth, &mut scratch, &mut authed);
         let off = sa == 200 && has(&scratch[..na], "{\"enabled\":false,");
-        unsafe {
-            *core::ptr::addr_of_mut!(crate::aridrv::DRV) =
-                Some(crate::aridrv::Driver::new(0xe02a, 0, crate::aridrv::CAPS_7_45_265, hal::ari::Profile::RESIDENTIAL, 0));
-        }
+        crate::aridrv::install(crate::aridrv::Driver::new(0xe02a, 0, crate::aridrv::CAPS_7_45_265, hal::ari::Profile::RESIDENTIAL, 0));
         if let Some(d) = crate::aridrv::drv() {
             let v = hal::ari::Verdict { decision: hal::ari::Decision::Keep(hal::ari::KeepWhy::ClientsActive), cur_lo: 1, cur_hi: 2, best_cs: 0xd02c, best_lo: 3, best_hi: 4 };
             d.log.record(hal::ari::CalRecord { at_s: 1_790_000_000, trigger: hal::ari::Trigger::Scheduled, from: 0xe02a, verdict: v,
@@ -1723,7 +1722,7 @@ pub fn mc_selftest() -> bool {
         let b = &scratch[..nb];
         let on = sb == 200 && has(b, "{\"enabled\":true,\"window\":{\"period_days\":7,\"dow\":0,\"start_min\":180,\"window_min\":60,\"tz_offset_s\":0},\"csa\":\"same_block\",\"busy\":false,\"calibration\":{\"seq\":1,\"records\":[{\"at\":1790000000,\"trigger\":\"scheduled\"")
             && has(b, "\"decision\":\"keep\",\"reason\":\"clients_active\"") && b.ends_with(b"]}}");
-        unsafe { *core::ptr::addr_of_mut!(crate::aridrv::DRV) = None };
+        crate::aridrv::uninstall();
         kprint!(" [P-mc-ari] {} — ADR 0073 G56 /api/wifi/calibration: ARI off -> enabled:false={} ARI on -> window + CSA scope + the bounded CalLog JSON={}\n",
             if off && on { "PASS" } else { "FAIL" }, off, on);
         off && on

@@ -139,6 +139,8 @@ pub struct Driver {
     fps: [u32; ACT_WINDOW_S],
     /// The top candidates of the last evaluation (chanspec, lo, hi), for the bench console line.
     pub last_top: [(u16, u64, u64); 3],
+    /// The 80 MHz block holding the current channel: (rank 1-based among the candidates by lo, chanspec, lo, hi).
+    pub last_home: Option<(u8, u16, u64, u64)>,
     printed_seq: u64,
     pending_outcome: Option<Outcome>,
     fps_i: usize,
@@ -168,6 +170,7 @@ impl Driver {
             scans: 0,
             fps: [0; ACT_WINDOW_S],
             last_top: [(0, 0, 0); 3],
+            last_home: None,
             printed_seq: 0,
             pending_outcome: None,
             fps_i: 0,
@@ -273,8 +276,18 @@ impl Driver {
         let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
         let n = self.candidates(o, &mut cands);
         self.last_top = [(0, 0, 0); 3];
+        self.last_home = None;
+        let prim = {
+            let (cc, sb) = (o.chosen & 0xff, (o.chosen >> 8) & 7);
+            match o.chosen & 0x3800 { 0x2000 => cc + 4 * (sb & 3) - 6, 0x1800 => if sb & 1 == 1 { cc + 2 } else { cc - 2 }, _ => cc }
+        };
         for c in &cands[..n] {
             let (lo, hi) = self.ari.bounds(c);
+            let centre = c.cs & 0xff;
+            if c.cs & 0x3800 == 0x2000 && c.cs & 0xc000 == o.chosen & 0xc000 && prim + 6 >= centre && prim <= centre + 6 {
+                let rank = 1 + cands[..n].iter().filter(|x| self.ari.bounds(x).0 > lo).count();
+                self.last_home = Some((rank.min(255) as u8, c.cs, lo, hi));
+            }
             if let Some(i) = (0..3).find(|&i| lo > self.last_top[i].1) {
                 for j in (i + 1..3).rev() {
                     self.last_top[j] = self.last_top[j - 1];
@@ -499,10 +512,32 @@ pub fn regulatory() -> Regulatory {
 }
 
 /// The AP loop's driver (single-threaded: the AP loop writes, the device server reads the log between iterations).
-pub static mut DRV: Option<Driver> = None;
+/// Zero-initialised storage + a flag, so the ~5 KB driver lives in .bss: an `Option<Driver> = None` static was placed in
+/// .data and cost 5,488 B of the flat image (HBoot's load window is tight, metal 2026-11-29).
+static mut DRV_MEM: core::mem::MaybeUninit<Driver> = core::mem::MaybeUninit::zeroed();
+static mut DRV_ON: bool = false;
+
+/// Install the driver (the AP loop at its first tick; the self-tests).
+pub fn install(d: Driver) {
+    unsafe {
+        (*core::ptr::addr_of_mut!(DRV_MEM)).write(d);
+        *core::ptr::addr_of_mut!(DRV_ON) = true;
+    }
+}
+
+/// Remove it (the self-tests leave none behind).
+pub fn uninstall() {
+    unsafe { *core::ptr::addr_of_mut!(DRV_ON) = false };
+}
 
 pub fn drv() -> Option<&'static mut Driver> {
-    unsafe { (*core::ptr::addr_of_mut!(DRV)).as_mut() }
+    unsafe {
+        if *core::ptr::addr_of!(DRV_ON) {
+            Some((*core::ptr::addr_of_mut!(DRV_MEM)).assume_init_mut())
+        } else {
+            None
+        }
+    }
 }
 
 /// `[P-aridrv]` — the driver end to end against a mock radio (QEMU): window → scan → DFS move → CAC settle → commit;
@@ -523,7 +558,7 @@ pub fn selftest() -> bool {
     };
     // One driver at a time, in the static (a Driver carries its 64-record log: keep it off the 16 KiB stacks).
     fn fresh(boot: u16) -> &'static mut Driver {
-        unsafe { *core::ptr::addr_of_mut!(DRV) = Some(Driver::new(boot, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0)) };
+        install(Driver::new(boot, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0));
         drv().unwrap()
     }
     // (1) window → scan → move to 52/80 (DFS, clean) → CAC settle → clients back → commit
@@ -590,16 +625,21 @@ pub fn selftest() -> bool {
         && d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Keep(KeepWhy::ClientsActive))
         && d.tick(&Obs { rx_frames: rx, ..base(1002, Some(sun_0305 + 60), Some(cs36), cs36, ScanObs::Idle) }) == Act::None;
 
-    // (4) self-heal mid-move → yield, no rollback; (5) operator request runs outside the window
+    // (4) an operator request runs outside the window, never into DFS (a clean UNII-3 80 MHz block on a US list wins over
+    // the cleaner-looking DFS 52/80); self-heal mid-move → yield, no rollback, no penalty
+    let cs155: u16 = 155 | 0x2000 | 0xc000;
+    let mut us = [0u16; 18];
+    us[..13].copy_from_slice(&list);
+    us[13..].copy_from_slice(&[cs155, 149 | 0x1000 | 0xc000, 153 | 0x1000 | 0xc000, 157 | 0x1000 | 0xc000, 161 | 0x1000 | 0xc000]);
     let d = fresh(cs36);
     d.seed(&boot);
     d.request();
-    let op = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle));
-    let _ = d.tick(&base(1002, None, Some(cs36), cs36, ScanObs::Done(&heard)));
-    let y = d.tick(&Obs { heal: true, ..base(1003, None, None, cs52, ScanObs::Idle) });
-    let ok4 = matches!(op, Act::Scan(_)) && y == Act::None && !d.busy()
+    let op = d.tick(&Obs { allowed: &us, ..base(1001, None, Some(cs36), cs36, ScanObs::Idle) });
+    let mv4 = d.tick(&Obs { allowed: &us, ..base(1002, None, Some(cs36), cs36, ScanObs::Done(&heard)) });
+    let y = d.tick(&Obs { allowed: &us, heal: true, ..base(1003, None, None, cs155, ScanObs::Idle) });
+    let ok4 = matches!(op, Act::Scan(_)) && mv4 == Act::Move { cs: cs155, dfs: false } && y == Act::None && !d.busy()
         && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Operator && r.outcome == Outcome::Yielded(Fail::SelfHeal))
-        && !d.ari.cooling(cs52, 1004);
+        && !d.ari.cooling(cs155, 1004);
 
     // (5) radar during the CAC of an ARI move into DFS → the move ends (no rollback on top), 52/80 barred 30 min
     let d = fresh(cs36);
@@ -640,9 +680,9 @@ pub fn selftest() -> bool {
         && caps_for(b"wl0: version 7.45.314") == CAPS_UNKNOWN && caps_for(b"garbage") == CAPS_UNKNOWN;
 
     let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6;
-    unsafe { *core::ptr::addr_of_mut!(DRV) = None }; // the AP loop installs the real one
+    uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
-    kprint!(" [P-aridrv] {} — ADR 0073 ARI driver vs a mock radio: no clock -> no window={} window -> passive scan of listed chanspecs only={} -> DFS move 52/80={} -> settle past the CAC -> commit={} logged={} once per window={} | bad readback -> ap_move(lkg) -> rolled back + cooldown={} | active clients -> window skipped, recorded, not run late={} | operator request + self-heal mid-move -> yield, no penalty={} | radar during the CAC -> move ends, no rollback, 30-min bar={} | no move while a scan is on the air + an external move ends ARI's without rollback + capabilities keyed on the parsed firmware version (else conservative)={}\n",
+    kprint!(" [P-aridrv] {} — ADR 0073 ARI driver vs a mock radio: no clock -> no window={} window -> passive scan of listed chanspecs only={} -> DFS move 52/80={} -> settle past the CAC -> commit={} logged={} once per window={} | bad readback -> ap_move(lkg) -> rolled back + cooldown={} | active clients -> window skipped, recorded, not run late={} | operator request (never DFS) + self-heal mid-move -> yield, no penalty={} | radar during the CAC -> move ends, no rollback, 30-min bar={} | no move while a scan is on the air + an external move ends ARI's without rollback + capabilities keyed on the parsed firmware version (else conservative)={}\n",
         if ok { "PASS" } else { "FAIL" }, no_clock, planned, moved, commit && settled_after_cac, logged, again, ok2, ok3, ok4, ok5, ok6);
     ok
 }
