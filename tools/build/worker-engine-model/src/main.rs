@@ -169,5 +169,129 @@ fn main() {
     std::fs::write(out.join("prompt.bin"), prompt.as_bytes()).unwrap();
     std::fs::write(out.join("golden.bin"), golden).unwrap();
     std::fs::write(out.join("status_cancelled.bin"), CANCELLED.to_le_bytes()).unwrap();
+
+    // P5 step 2 ([P-smp-node]): what the device's harness sends a P0 node, recorded on the build host through the
+    // Conductor's own path (mock device = harness + signer; node = an unchanged `Worker` around a recording executor),
+    // for one explainer job and one investigation job. The kernel feeds the same bytes to its own `Worker` (with a
+    // RingExecutor that runs the call on a worker core) and must stream the answer the engine gives here.
+    // One device issues both (its capability counter goes 1, 2), as a device would.
+    let mut device = node::device();
+    for (name, investigate) in [("node_infer", false), ("node_inv", true)] {
+        let rec = node::record(&mut device, investigate);
+        let mut ans = vec![0u8; HEADER + MAX_ANSWER * 4];
+        let (p2, c2) = (AtomicU32::new(0), AtomicBool::new(false));
+        let eop = if rec.op == conductor_core::cap::op::INVESTIGATE { op::ENGINE_INVESTIGATE } else { op::ENGINE_INFER };
+        let (st, v) = run(Job {
+            model: &region,
+            arena: &mut arena,
+            limits,
+            simd: Simd::SCALAR,
+            op: eop,
+            a: 0,
+            b: rec.prompt.len() as u64,
+            link: Link { window: &rec.prompt, progress: &p2, cancel: &c2 },
+            result: &mut ans,
+        });
+        assert_eq!(st, status::OK, "{name}: the host could not answer the recorded request: {st:#x}");
+        // tx file: u64 now_ms | 32 session | 32 device pk | 32 model digest | 1 op | tx bytes
+        let mut f = Vec::new();
+        f.extend_from_slice(&rec.now_ms.to_le_bytes());
+        f.extend_from_slice(&rec.session);
+        f.extend_from_slice(&rec.device_pk);
+        f.extend_from_slice(&rec.model);
+        f.push(rec.op);
+        f.extend_from_slice(&rec.tx);
+        std::fs::write(out.join(format!("{name}_tx.bin")), &f).unwrap();
+        std::fs::write(out.join(format!("{name}_answer.bin")), &ans[HEADER..HEADER + v as usize]).unwrap();
+    }
+    std::fs::write(out.join("node_worker_seed.bin"), conductor_mock::WORKER_SEED).unwrap();
     std::fs::write(out.join("sizes.txt"), format!("bundle {} prefix {} arena_need {} answer {} tokens {}\n", bundle.len(), prefix.len(), need, value, tokens)).unwrap();
+}
+
+/// The recording P0 node for [P-smp-node].
+mod node {
+    use conductor_core::class::{DataClass, Tier};
+    use conductor_core::crypto::{public_key, sign};
+    use conductor_core::harness::Harness;
+    use conductor_core::job::Verdict;
+    use conductor_mock::disk::{Disk, Platter};
+    use conductor_mock::*;
+    use conductor_worker::{Executor, Layout, ResultKey, Run, Worker};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    pub struct Recorded {
+        pub tx: Vec<u8>,
+        pub session: [u8; 32],
+        pub now_ms: u64,
+        pub device_pk: [u8; 32],
+        pub model: [u8; 32],
+        pub op: u8,
+        pub prompt: Vec<u8>,
+    }
+
+    struct Key([u8; 32]);
+    impl ResultKey for Key {
+        fn public_key(&self) -> [u8; 32] {
+            public_key(&self.0)
+        }
+        fn sign(&self, tag: &[u8], msg: &[u8]) -> Option<[u8; 64]> {
+            sign(&self.0, tag, msg)
+        }
+    }
+
+    type Seen = Rc<RefCell<Option<(u8, [u8; 32], Vec<u8>)>>>;
+    struct RecExec(Seen);
+    impl Executor for RecExec {
+        fn run(&mut self, op: u8, model: &[u8; 32], prompt: &[u8], out: &mut [u8]) -> Result<Run, u16> {
+            self.0.borrow_mut().get_or_insert((op, *model, prompt.to_vec()));
+            let t = b"recorded";
+            let n = t.len().min(out.len());
+            out[..n].copy_from_slice(&t[..n]);
+            Ok(Run { len: n, compute_ms: 1, ttft_ms: 1 })
+        }
+        fn quote(&self, _q: &conductor_core::frame::QuoteRequest) -> (bool, u32, u32, u8) {
+            (true, 1, 1, 0)
+        }
+    }
+
+    struct Node {
+        w: Worker<Disk, Key, RecExec>,
+        first: Option<(Vec<u8>, [u8; 32], u64)>,
+    }
+    impl Remote for Node {
+        fn tier(&self) -> Tier {
+            Tier::P1
+        }
+        fn receive(&mut self, tx: &[u8], session: &[u8; 32], now_ms: u64) -> Vec<Vec<u8>> {
+            if !tx.starts_with(&conductor_core::frame::QREQ_MAGIC) && self.first.is_none() {
+                self.first = Some((tx.to_vec(), *session, now_ms));
+            }
+            let mut v = vec![];
+            self.w.handle(tx, session, now_ms, &mut |f| v.push(f.to_vec()));
+            v
+        }
+    }
+
+    pub fn device() -> Kernel {
+        Kernel::new(policy_p1(), Tier::P1)
+    }
+
+    pub fn record(k: &mut Kernel, investigate: bool) -> Recorded {
+        let seen: Seen = Rc::new(RefCell::new(None));
+        let w = Worker::boot(Disk::new(&Platter::default()), Layout { high_water_lo: 64, epoch_lo: 66 }, Key(WORKER_SEED), RecExec(seen.clone()), public_key(&DEVICE_SEED), Tier::P1).expect("store");
+        let mut node = Node { w, first: None };
+        let mut h = Box::new(Harness::new());
+        let job = if investigate {
+            let evidence = vec![Ev { id: 1, class: DataClass::Public, required: true, text: "H1=192.168.50.220->R1=198.51.100.17:443 n=1925 periodic=300s cv=0.03 novel det=beaconing[T1071,sev3,PASS, observe]".into() }];
+            JobBuilder { tools: conductor_core::tools::bit::INV_ALL, intent: "What should be checked next?".into(), out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, ..Default::default() }
+        } else {
+            let evidence = vec![Ev { id: 1, class: DataClass::Public, required: false, text: "42 connections to 203.0.113.9:443 in 10 min".into() }];
+            JobBuilder { tools: 0, l0: Verdict::Benign as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, ..Default::default() }
+        };
+        let _ = k.run(&mut h, &job.encode(), env_with(policy_p1(), public_key(&WORKER_SEED), Tier::P1), &mut node);
+        let (tx, session, now_ms) = node.first.expect("the harness sent no capability");
+        let (op, model, prompt) = seen.borrow_mut().take().expect("the node never ran the call");
+        Recorded { tx, session, now_ms, device_pk: public_key(&DEVICE_SEED), model, op, prompt }
+    }
 }
