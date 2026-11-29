@@ -3,7 +3,12 @@
 """Doc 57 E2E: raw Ethernet frames into the QEMU hub (netdev socket, UDP), from a second host that never
 establishes a connection. Answers ARP for its own address so the device's RSTs can leave; never answers a SYN-ACK.
 
-  m8_frames.py scan <bind port> <qemu port> <ports> [src ip] [src mac]   SYN to <ports> distinct ports in < 10 s
+  m8_frames.py scan <bind port> <qemu port> <ports> [src ip] [src mac] [gap s]   SYN to <ports> distinct ports,
+                                                                              one every <gap> seconds (default 0.01)
+A burst under a minute shows only `ratelimit_enforced` in /api/detections: the kernel's alert dedup (one event per
+rule and source per minute, ranked by wire verdict and severity, not class) folds the later `quarantine` verdict
+into the earlier event. A sustained scan (doc 57 run 2: 1,500 ports, 0.05 s apart, 75 s) is still confirmed when
+the window re-arms, so its next event carries `quarantine`.
 """
 import socket, struct, sys, time
 
@@ -41,24 +46,37 @@ def main():
     _, mode, bind, qemu, n = sys.argv[:5]
     src_ip = socket.inet_aton(sys.argv[5] if len(sys.argv) > 5 else "10.0.2.77")
     src_mac = bytes.fromhex((sys.argv[6] if len(sys.argv) > 6 else "02:00:00:00:00:77").replace(":", ""))
-    assert mode == "scan"
+    gap = float(sys.argv[7]) if len(sys.argv) > 7 else 0.01
+    assert mode in ("scan", "scan2")
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(("127.0.0.1", int(bind)))
     s.setblocking(False)
     dst = ("127.0.0.1", int(qemu))
-    ports = list(range(20001, 20001 + int(n)))
     t0 = time.time()
-    for i, p in enumerate(ports):
-        s.sendto(syn(src_mac, src_ip, 40000 + i, p, 0x1000 + i), dst)
-        try:
-            while True:
-                r = arp_reply(src_mac, src_ip, s.recv(2048))
-                if r:
-                    s.sendto(r, dst)
-        except BlockingIOError:
-            pass
-        time.sleep(0.01)
-    print("sent %d SYN frames to %d ports in %.1f s" % (len(ports), len(ports), time.time() - t0))
+
+    def burst(first, count, g):
+        for i in range(count):
+            s.sendto(syn(src_mac, src_ip, 30000 + first + i, 20001 + first + i, 0x1000 + first + i), dst)
+            try:
+                while True:
+                    r = arp_reply(src_mac, src_ip, s.recv(2048))
+                    if r:
+                        s.sendto(r, dst)
+            except BlockingIOError:
+                pass
+            time.sleep(g)
+
+    if mode == "scan":
+        burst(0, int(n), gap)
+        print("sent %d SYN frames to %d ports in %.1f s" % (int(n), int(n), time.time() - t0))
+        return
+    # scan2 (doc 57 run 3): burst A (60 ports, 0.6 s) crosses the 50-port wall and arms the kernel's 60 s alert
+    # dedup with a ratelimit_enforced event. Burst B opens a new 10 s window at +54 s (250 ports, 0.04 s apart):
+    # it is past 100 ports (confirmed) at +58 s, so the first event after the dedup expires (~+60 s) is quarantine.
+    burst(0, 60, 0.01)
+    time.sleep(max(0.0, 54 - (time.time() - t0)))
+    burst(1000, 250, 0.04)
+    print("scan2: 60 ports at +0 s, 250 ports from +54 s, done at +%.1f s" % (time.time() - t0))
 
 
 if __name__ == "__main__":

@@ -89,7 +89,9 @@ items:
     state: proposed
   - id: policy-compiler
     what: deterministic compiler -> HQPROP1 -> owner authorisation -> ADR 0053 action (doc 29)
-    state: proposed
+    state: built_e2e_blocked
+    evidence: [docs/research/neuro/57_M8_POLICY_PROPOSALS_END_TO_END.md]
+    note: "M8 (doc 57): compiler in Mission Control, approval through POST /api/actions, no kernel change. Device half passes on QEMU (API + browser) with one synthetic confirmed row; the pre-registered test fails at E1 because the kernel records no confirmed-scan detection (request R-P8)."
   - id: m3
     what: sealed M3 confirmation (doc 31)
     state: measured_failed
