@@ -15,7 +15,8 @@ ok=0; n=0
 chk() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok  $2"; ok=$((ok + 1)); else echo "BAD $2"; fi; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 J="$T/jar"; curl -sk -o /dev/null -m 10 --data-urlencode "token=$(cat "$KEY")" "$MC/api/login" -c "$J"
-health() { curl -sk -m 10 -b "$J" "$MC/api/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("heap_used","NA"), d.get("rules_active","NA"))'; }
+# a fresh session per read: every upload opens its own session and the oldest ones are evicted
+health() { curl -sk -o /dev/null -m 10 --data-urlencode "token=$(cat "$KEY")" "$MC/api/login" -c "$J"; curl -sk -m 10 -b "$J" "$MC/api/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("heap_used","NA"), d.get("rules_active","NA"))'; }
 gen() { $UP --mc "$MC" --owner-key-file "$KEY" --insecure --status 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print([t["generation"] for t in d["types"] if t["type"]=="rules"][0])'; }
 python3 -I "$ROOT/os/kernel/tools/rulepack.py" compile "$RULES" "$T/RULES.BIN" >/dev/null || { echo "rulepack compile failed — stop"; exit 1; }
 read H0 R0 < <(health); G0=$(gen)
