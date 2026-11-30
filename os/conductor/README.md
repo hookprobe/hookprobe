@@ -366,8 +366,17 @@ to a record with the scales decoded, as `q8::pack` does for `Q8_0`: lossless (ev
 GGUF bytes), +3.8% bytes on a real file, and the scale arithmetic in vector code. Every value, scalar or NEON,
 is the GGUF reference's bit for bit. `ftFg-q4_k_m.gguf` on the build host, one thread: 0.047 s per token packed
 against 0.135 s on the GGUF layout; the packed `Q8_0` file runs at 0.033 s. So a 4-bit token now costs about 1.4
-times an 8-bit one here, for 1.14 GB of weights instead of 1.94 GB. No bundle carries a packed `Q4_K_M` model
-yet; `Q8_0` stays shipped.
+times an 8-bit one here, for 1.14 GB of weights instead of 1.94 GB. `Q8_0` stays shipped.
+
+**4-bit weights, the bundle (2026-11-30).** A bundle can now carry a packed `Q4_K_M` model. Its fourth section
+is of a second kind, `bundle::PACKED_K`: a table with one type per matrix (`Q8_0`, `Q4_K` or `Q6_K`), then the
+matrices in the same order and alignment as before. The table is needed because the GGUF section no longer
+lists the matrices. A model whose matrices are all `Q8_0` keeps the one form it had, and its bundle is the same
+bytes as before. `hnx-lm pack --packed` picks the form from the file; the device's calls (`admit`,
+`reopen_bundle`, `Session::open`, `engine_infer`) are unchanged. A signed `ftFg-q4_k_m` bundle sets aside
+1,348 MiB (model 1,101, arena 248) where the `Q8_0` one sets aside 2,105; one explainer job through the worker
+entry took 54.8 s against 35.7 s for `Q8_0` on the build host. Still owed before a 4-bit bundle goes to a
+device: the whole-set FIDELITY run.
 
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are

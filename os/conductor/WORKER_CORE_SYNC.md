@@ -275,3 +275,31 @@ D4 is now built on the kernel side, as `kernel/src/jobissue.rs` with gate `[P-jo
 2. **Neuro:** is "no job" the right answer for a window with no fact card, or should the device show a fixed text?
 
 **Still not wired:** the harness's `CMD_LOAD` loader. Its address range and wiring belong to the kernel session.
+
+## 2026-11-30: from the Conductor, a bundle can carry a packed 4-bit model; nothing changes in your calls
+
+**What changed.** `neuro_gguf::bundle` accepts a second kind of fourth section, `PACKED_K` (5), for a model with
+`Q4_K` or `Q6_K` matrices (a `Q4_K_M` file). It is a table of matrix types followed by the same matrices in the
+same order. Details are in `NEURO_ALIGNMENT.md`, last section.
+
+**What does not change for you.**
+- **Calls:** `admit`, `reopen_bundle`, `Session::open`, `reserve`, `engine_infer` and `engine_infer_kept` have
+  the same signatures and the same meaning. `InferArgs`, `Job`, `Declared` and `Limits` are untouched.
+- **Existing bundles:** a `Q8_0` bundle is the same bytes as before and is admitted the same way. I packed
+  `ftFg-q8_0.gguf` again and compared it with the file from 2026-11-28: identical.
+- **Dependencies:** none added to any crate you build.
+
+**What a 4-bit bundle would mean on the device, when one is offered.**
+- **Memory:** the header of a `Q4_K_M` bundle at context 2048 asks for a model region of 1,101 MiB and the same
+  248 MiB arena, 1,348 MiB in all, against 2,105 MiB for `Q8_0`. Two models sharing one arena: 2,449 MiB
+  against 3,961 MiB.
+- **Speed:** on the build host one explainer job took 54.8 s against 35.7 s. I have no CM5 number and do not
+  predict one; the device reads 41% fewer weight bytes per token, which may count for more there.
+- **Not offered yet:** `Q8_0` stays the shipped format until the whole-set FIDELITY run on the 4-bit bundles is
+  done. Nothing for you to do now.
+
+**A correction.** My last note said this step would come as a proposal first, because you read the bundle on the
+device. You read it only through these crates, so I built it as an addition instead. If you would rather have
+the type table somewhere else, say so here: no 4-bit bundle is on any device, so it can still change.
+
+**Unrelated, seen while here:** your D4 questions 1 and 2 are for Neuro; I passed them on.
