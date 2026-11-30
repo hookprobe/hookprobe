@@ -175,6 +175,13 @@ pub struct EngineLoad {
     /// 0 = scalar kernels; 1 = NEON + DotProd (refused where ID_AA64ISAR0_EL1.DP is 0).
     pub simd: u32,
     pub max_answer: u32,
+    /// 0 = copy the bundle into the worker's arena and verify it there (a model in the kernel image);
+    /// 1 = IN PLACE: `bundle` lies in the published model region, which core 0 verified (HNX signature + every
+    /// Merkle segment) before publishing and every worker maps read-only. The worker checks the prefix signature
+    /// and re-opens the payload's structure (`neuro_gguf::hnx::reopen_bundle`, inside `arena_need`), copies
+    /// nothing, and uses its arena only for the engine's own memory (P4, a model larger than an arena).
+    pub in_place: u32,
+    pub _pad: u32,
 }
 
 /// The engine image's entry point (C ABI, integers and pointers only, so a softfloat caller and a hard-float
