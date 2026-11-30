@@ -67,10 +67,14 @@ fn main() {
     // The engine image serves every SMP gate (`smp-gates`: QEMU `smpboot` and CM5 `smpmetal`); the signed gate model
     // only the QEMU engine gate.
     if std::env::var("CARGO_FEATURE_SMP_GATES").is_ok() {
-        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", None, "worker_engine.elf");
+        let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", feat, "worker_engine.elf");
+    }
+    // The engine gate's signed model: QEMU `smpboot`, and the CM5 bench `smpengine` (P4, built for the A76 target).
+    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() || std::env::var("CARGO_FEATURE_SMPENGINE").is_ok() {
+        build_worker_engine_model(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() {
-        build_worker_engine_model(&dir, &std::env::var("OUT_DIR").unwrap());
         // #161: the Conductor harness (os/conductor/el0-harness) as an EL0 excursion server, fed by the job issuer
         let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "../conductor/el0-harness", "el0harness-target", feat, "el0_harness.elf");
@@ -351,7 +355,14 @@ fn build_worker_engine_model(kernel_manifest_dir: &str, out_dir: &str) {
     }
     let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
     assert!(ok, "worker-engine-model build FAILED: the smpboot kernel cannot embed its gate model");
-    let ok = Command::new(target.join("release/worker-engine-model")).arg(out_dir).status().map(|s| s.success()).unwrap_or(false);
+    let mut run = Command::new(target.join("release/worker-engine-model"));
+    run.arg(out_dir);
+    if std::env::var("CARGO_FEATURE_CM5").is_ok() {
+        run.env("WEM_TARGET", "cm5");
+    } else {
+        run.env_remove("WEM_TARGET");
+    }
+    let ok = run.status().map(|s| s.success()).unwrap_or(false);
     assert!(ok, "worker-engine-model run FAILED");
 }
 

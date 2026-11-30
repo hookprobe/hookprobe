@@ -62,6 +62,7 @@ FORBIDDEN = {
     "mmu-probe": "ADR 0060 S1b QEMU gate: heqk-worker unchecked raw read/write ops (MMU-boundary proof)",
     "smp-gates": "ADR 0060 SMP gates shared by the QEMU (smpboot) and CM5 (smpmetal) forms",
     "smpmetal": "ADR 0060 P3 CM5 metal batch 1: worker cores + SMP gates on the A76 (bench only)",
+    "smpengine": "ADR 0060 P4: smpmetal + the engine gate on the A76 with its embedded signed test model (bench only)",
 }
 
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
