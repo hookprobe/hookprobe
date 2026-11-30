@@ -17933,7 +17933,9 @@ fn cpacr_el1() -> u64 {
 #[cfg(feature = "smp-gates")]
 fn load_worker_engine() -> Result<usize, &'static str> {
     use arch_aarch64::smp::{engine_load, EngineSeg};
-    let parsed = elf::parse(WORKER_ENGINE_ELF).map_err(|_| "ELF refused by elf::parse")?;
+    // The engine is not an EL0 image: its window is the worker tables' engine window, not the EL0 user window.
+    let parsed = elf::parse_in(WORKER_ENGINE_ELF, arch_aarch64::smp::ENGINE_VA, arch_aarch64::smp::ENGINE_VA + arch_aarch64::smp::ENGINE_MAX)
+        .map_err(|_| "ELF refused by elf::parse_in (engine window)")?;
     let mut segs: [Option<EngineSeg<'_>>; elf::MAX_SEGMENTS] = core::array::from_fn(|_| None);
     for (k, s) in parsed.segs.iter().take(parsed.nsegs).enumerate() {
         let bytes = WORKER_ENGINE_ELF.get(s.offset..s.offset + s.filesz).ok_or("segment past the file")?;
