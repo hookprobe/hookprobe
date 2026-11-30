@@ -21,7 +21,7 @@
                                                                 # R6 = D: an HQMGMT1 command envelope (312 hex)
 
 HQMGMT1 envelope (156 B, R6 = D): "HQMGMT1\\0" | version u16 = 1 | msg u16 (20 confirm, 21 rollback, 22 stage,
-23 activate, 24 pack-rollback, 32 factory-reset, 33 rotate; 40 wifi-heal-test, 41 artstore-tamper-test = BENCH builds
+23 activate, 24 pack-rollback, 25 pack-revert, 32 factory-reset, 33 rotate; 40 wifi-heal-test, 41 artstore-tamper-test = BENCH builds
 only) |
 device_id[16] | epoch[8] | seq u64 | arg u64 | generation u64 | digest[32] | Ed25519(K_own, "HQMGMT1-SIG" || bytes 0..92),
 all little-endian. device_id / epoch / next sequence / generation / digest come from GET /api/config ("envelope")
@@ -57,7 +57,7 @@ def pubhex(k):
 
 
 MGMT_MSG = {"confirm": 20, "rollback": 21, "stage": 22, "activate": 23, "pack-rollback": 24, "factory-reset": 32, "rotate": 33,
-            "wifi-heal-test": 40, "artstore-tamper-test": 41, "wifi-diag": 42}
+            "pack-revert": 25, "wifi-heal-test": 40, "artstore-tamper-test": 41, "wifi-diag": 42}
 # BENCH ONLY (kernel feature wifiheal-bench): the `arg` of a wifi-heal-test envelope = the hsh word's op code
 HEAL_TEST_OP = {"freeze": 1, "freeze-once": 2, "fwhalt": 3, "clear": 4}
 # BENCH ONLY (kernel feature wifi-diag): the `arg` of a wifi-diag envelope = op << 28 | operands (kernel wifidiag::arg_for)
@@ -100,6 +100,7 @@ def mgmt_args(rest):
        stage                --arg UPLOAD_ID
        activate             --type NAME --generation N --digest HEX | --file PACK   (as /api/upload/finish reports)
        pack-rollback        --type NAME --generation N                       (the generation it rolls back TO)
+       pack-revert          --type wifi --generation N                       (G58: the ACTIVE generation it drops)
        factory-reset        (nothing else)
        rotate               --current-key HEX --new-key HEX --generation N   (public keys; N = rotation generation)
        wifi-heal-test       --arg freeze|freeze-once|fwhalt|clear            (BENCH builds only: wifi heal-test …)
@@ -114,13 +115,13 @@ def mgmt_args(rest):
         kv["digest"] = hashlib.sha256(open(kv.pop("bundle"), "rb").read()).hexdigest()
     msg = kv.get("msg")
     need = {"confirm": ("generation", "digest"), "rollback": ("generation", "digest"), "activate": ("type", "generation"),
-            "pack-rollback": ("type", "generation"), "rotate": ("current_key", "new_key", "generation")}.get(msg, ())
+            "pack-rollback": ("type", "generation"), "pack-revert": ("type", "generation"), "rotate": ("current_key", "new_key", "generation")}.get(msg, ())
     missing = [n for n in need if kv.get(n) is None]
     if missing:
         sys.exit(f"mgmt-sign --msg {msg}: missing --{' --'.join(m.replace('_', '-') for m in missing)} (see policy-sign.py mgmt-sign)")
     if msg == "artstore-tamper-test" and kv.get("type") is None:
         sys.exit("artstore-tamper-test: --type NAME (the artifact type whose ACTIVE store half is tampered)")
-    if msg in ("activate", "pack-rollback", "artstore-tamper-test"):
+    if msg in ("activate", "pack-rollback", "pack-revert", "artstore-tamper-test"):
         if kv["type"] not in TYPE_CODE:
             sys.exit(f"--type must be one of {', '.join(TYPE_CODE)}")
         kv["arg"] = str(TYPE_CODE[kv["type"]])
