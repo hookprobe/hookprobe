@@ -197,8 +197,7 @@ pub fn observe6(frame: &[u8], attrib: u32) -> bool {
 
 /// LAN-side source (RFC 1918 / CGNAT): rule 126 enforcement only ever judges the protected network's own devices.
 fn lan_src(ip: u32) -> bool {
-    let b = ip.to_be_bytes();
-    b[0] == 10 || (b[0] == 172 && (16..32).contains(&b[1])) || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && (64..128).contains(&b[1]))
+    crate::net::is_lan_v4(ip)
 }
 
 static mut SNI_BLOCKS: u64 = 0;

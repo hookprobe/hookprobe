@@ -973,3 +973,148 @@ pub fn reflect_at(src: u32, dst: u32, now: u64) -> bool {
     let (n, _) = REFLECT.bump_at(key, 0, now, REFLECT_WINDOW_SECS);
     n > REFLECT_LIMIT
 }
+
+// ---- Neuro doc 62 (operator go 2026-11-30): rule 132 (UDP flood from one LAN source) and rule 133 (one-port sweep) ----
+
+/// Rule 132: sustained UDP from one LAN source with (almost) nothing coming back.
+pub const UDP_FLOOD_PPS: u64 = 2_000;
+pub const UDP_FLOOD_SECS: u32 = 3;
+/// At most 1 reply per this many frames sent counts as "no conversation".
+pub const UDP_FLOOD_REPLY_RATIO: u64 = 20;
+const UF_N: usize = 64;
+#[derive(Clone, Copy)]
+struct UdpFlow {
+    src: u32,
+    sec: u64,
+    sent: u64,
+    recv: u64,
+    streak: u32,
+    /// the last second that was a flood second (the streak counts only consecutive ones)
+    last_flood: u64,
+}
+const UF_EMPTY: UdpFlow = UdpFlow { src: 0, sec: 0, sent: 0, recv: 0, streak: 0, last_flood: 0 };
+static mut UF: [UdpFlow; UF_N] = [UF_EMPTY; UF_N];
+
+fn uf_slot(src: u32) -> usize {
+    slot(src as u64 | 3 << 48, UF_N)
+}
+
+/// One outbound UDP frame from LAN source `src` at second `now`. True when the source has just completed its
+/// `UDP_FLOOD_SECS`-th consecutive flood second (more than `UDP_FLOOD_PPS` sent, fewer than 1 in
+/// `UDP_FLOOD_REPLY_RATIO` answered). Single writer (the classify path).
+pub fn udp_flood_sent_at(src: u32, now: u64) -> bool {
+    if src == 0 {
+        return false;
+    }
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(UF))[uf_slot(src)] };
+    if e.src != src {
+        // a colliding source takes the slot only once the metered one has been idle for 2 s: a chatty neighbour
+        // must not keep wiping a flood that is being counted (code review 2026-11-30)
+        if e.src != 0 && now <= e.sec + 1 {
+            return false;
+        }
+        *e = UdpFlow { src, sec: now, ..UF_EMPTY };
+    }
+    let mut tripped = false;
+    if now != e.sec {
+        // the second that just ended (e.sec): a flood second continues the streak only if the previous flood
+        // second was the one right before it (sustained means consecutive; a quiet gap restarts at 1)
+        if e.sent > UDP_FLOOD_PPS && e.recv * UDP_FLOOD_REPLY_RATIO < e.sent {
+            e.streak = if e.streak > 0 && e.last_flood + 1 == e.sec { e.streak + 1 } else { 1 };
+            e.last_flood = e.sec;
+        } else {
+            e.streak = 0;
+        }
+        tripped = e.streak == UDP_FLOOD_SECS;
+        e.sec = now;
+        e.sent = 0;
+        e.recv = 0;
+    }
+    e.sent += 1;
+    tripped
+}
+
+/// A UDP frame TO LAN address `dst` (a reply): credits that source's current second, if it is being metered.
+pub fn udp_flood_reply_at(dst: u32, now: u64) {
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(UF))[uf_slot(dst)] };
+    if e.src == dst && e.sec == now {
+        e.recv += 1;
+    }
+}
+
+/// Self-test helper: do two sources share a rule-132 slot?
+#[allow(dead_code)]
+pub fn uf_collides(a: u32, b: u32) -> bool {
+    a != b && uf_slot(a) == uf_slot(b)
+}
+
+pub fn udp_flood_reset() {
+    unsafe { *core::ptr::addr_of_mut!(UF) = [UF_EMPTY; UF_N] };
+}
+
+/// Rule 133: one source probing ONE destination port across many addresses (a horizontal sweep; rule 113 counts
+/// distinct PORTS, so it never sees this). Distinct destinations are estimated with a 256-bit bitmap per
+/// (source, port); a destination that answered SYN-ACK is cleared from the count (ADR 0049 D3: only unanswered
+/// probes are evidence of a sweep, so a client connecting to many real servers on 443 does not count).
+pub const SWEEP_DISTINCT: u32 = 64;
+pub const SWEEP_WINDOW_SECS: u64 = 60;
+const SW_N: usize = 64;
+#[derive(Clone, Copy)]
+struct Sweep {
+    key: u64,
+    start: u64,
+    probed: [u64; 4],
+    answered: [u64; 4],
+    fired: bool,
+}
+static mut SW: [Sweep; SW_N] = [Sweep { key: 0, start: 0, probed: [0; 4], answered: [0; 4], fired: false }; SW_N];
+
+fn sweep_key(src: u32, dport: u16) -> u64 {
+    src as u64 | (dport as u64) << 32 | 4 << 48
+}
+fn dst_bit(dst: u32) -> (usize, u64) {
+    let h = (dst.wrapping_mul(0x9E37_79B1) >> 24) as usize;
+    (h >> 6, 1u64 << (h & 63))
+}
+fn sweep_count(e: &Sweep) -> u32 {
+    (0..4).map(|i| (e.probed[i] & !e.answered[i]).count_ones()).sum()
+}
+
+/// A pure SYN from `src` to (`dst`, `dport`) at second `now`. True once per window, when the unanswered distinct
+/// destinations reach `SWEEP_DISTINCT`.
+pub fn sweep_syn_at(src: u32, dst: u32, dport: u16, now: u64) -> bool {
+    if src == 0 || dst == 0 {
+        return false;
+    }
+    let k = sweep_key(src, dport);
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(SW))[slot(k, SW_N)] };
+    let expired = now.saturating_sub(e.start) >= SWEEP_WINDOW_SECS;
+    if e.key != k && e.key != 0 && !expired {
+        // a colliding (source, port) waits for the window to end: it must not wipe a sweep being counted
+        return false;
+    }
+    if e.key != k || expired {
+        *e = Sweep { key: k, start: now, probed: [0; 4], answered: [0; 4], fired: false };
+    }
+    let (w, b) = dst_bit(dst);
+    e.probed[w] |= b;
+    if !e.fired && sweep_count(e) >= SWEEP_DISTINCT {
+        e.fired = true;
+        return true;
+    }
+    false
+}
+
+/// A SYN-ACK from `server`:`sport` to `client`: the probe of that destination was answered.
+pub fn sweep_answer(server: u32, sport: u16, client: u32) {
+    let k = sweep_key(client, sport);
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(SW))[slot(k, SW_N)] };
+    if e.key == k {
+        let (w, b) = dst_bit(server);
+        e.answered[w] |= b;
+    }
+}
+
+pub fn sweep_reset() {
+    unsafe { *core::ptr::addr_of_mut!(SW) = [Sweep { key: 0, start: 0, probed: [0; 4], answered: [0; 4], fired: false }; SW_N] };
+}

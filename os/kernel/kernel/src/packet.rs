@@ -208,6 +208,27 @@ pub fn seg_reach_drops() -> u64 {
 /// *client* of the signed rule plane, never a bypass of it. Returns
 /// (dst_port, verdict) where verdict is PASS or DROP. Malformed/truncated frames
 /// fail closed to DROP. Same code path as the inline datapath verdict.
+/// The frame being classified arrived from the protected LAN side (a client / station port), not from the WAN.
+/// Set only around one `verdict_lan` call on core 0's packet path (single writer, ADR 0060); every other entry point
+/// leaves it false, so an unknown ingress is treated as the internet (fail-closed for rules 1/2/3).
+static INGRESS_LAN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// `verdict` for a frame received on a LAN-side port (operator 2026-11-30, Neuro doc 62 R-M5: the classic port blocks
+/// drop inbound traffic only; a LAN device's own use of those ports is observed). The scope comes from the ingress
+/// port, never from the source address: a WAN-side RFC 1918 / CGNAT neighbour or a spoofed private source is still
+/// the internet.
+pub fn verdict_lan(frame: &[u8]) -> (u16, u16) {
+    INGRESS_LAN.store(true, Ordering::Relaxed);
+    let r = verdict(frame);
+    INGRESS_LAN.store(false, Ordering::Relaxed);
+    r
+}
+
+/// True only inside `verdict_lan` (see `INGRESS_LAN`).
+pub fn ingress_is_lan() -> bool {
+    INGRESS_LAN.load(Ordering::Relaxed)
+}
+
 pub fn verdict(frame: &[u8]) -> (u16, u16) {
     let (port, v) = classify(frame);
     // M-segmentation reach gate (C6): a POLICY drop applied AFTER the threat pipeline has
@@ -401,10 +422,17 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             if !crate::inspshed::skip_observers() {
                 if syn {
                     let _ = crate::rules::victim_syn_verdict(src, dst, m.dst_port);
+                    // Neuro doc 62 R-M4: one source probing one port across many addresses (rule 133)
+                    let _ = crate::rules::sweep_observe(src, dst, m.dst_port);
+                } else if synack {
+                    // the probed destination answered: not evidence of a sweep (ADR 0049 D3)
+                    crate::ratelimit::sweep_answer(src, m.src_port, dst);
                 } else if tcp && frame.get(m.l4_off + 13).is_some_and(|&f| f & 0x16 == 0x10) {
                     crate::rules::victim_ack(dst, m.dst_port); // ACK, no SYN / RST: a live connection credits the service
                 } else if m.ip_proto == crate::net::IPPROTO_UDP {
                     let _ = crate::rules::udp_reflect_verdict(src, dst, m.src_port);
+                    // Neuro doc 62 R-M1: a LAN device flooding UDP with no conversation (rule 132)
+                    let _ = crate::rules::udp_flood_observe(src, dst);
                 }
             }
             if observe {
