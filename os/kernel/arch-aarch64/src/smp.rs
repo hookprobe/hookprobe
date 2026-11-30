@@ -312,6 +312,7 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
     b.challenge = challenge;
     b.fault_test = fault_test as u64;
     b.worker = worker.as_ref().map_or(0, |p| p.ctx as u64);
+    WORKERS_STARTED.store(true, Ordering::Release);
     b.status.store(ST_STARTED, Ordering::Relaxed);
     b.mpidr.store(0, Ordering::Relaxed);
     b.response.store(0, Ordering::Relaxed);
@@ -564,17 +565,56 @@ unsafe fn map_blocks(l1: *mut u64, pa: usize, len: usize, attrs: u64) -> bool {
 
 static MODEL_PA: AtomicU64 = AtomicU64::new(0);
 static MODEL_LEN: AtomicU64 = AtomicU64::new(0);
+/// P4 (design note C3): a model WINDOW reserved before any worker starts, mapped read-only in every worker's tables
+/// from the start, so a model loaded AFTER the boot commits can still be published to running workers.
+static WINDOW_PA: AtomicU64 = AtomicU64::new(0);
+static WINDOW_LEN: AtomicU64 = AtomicU64::new(0);
+/// Set once the first worker has been started (its tables are fixed from then on).
+static WORKERS_STARTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// ADR 0061 M1: register the model region (physical, 2 MiB-aligned) that worker cores map read-only. Core 0, before
-/// any worker starts (tables are built at start). The length is rounded up to whole 2 MiB blocks.
+/// P4: reserve the model window `[pa, pa+len)` (2 MiB-aligned) that every worker maps READ-ONLY (Normal,
+/// inner-shareable, write-back: the same attributes as core 0's mapping of that RAM) from its start. Core 0 only,
+/// before the first `start_core`; refused afterwards. Workers touch it only through an ENGINE_LOAD core 0 issues
+/// after `set_model_region` published a verified model inside it.
+pub fn reserve_model_window(pa: u64, len: u64) -> bool {
+    if WORKERS_STARTED.load(Ordering::Acquire) || pa == 0 || len == 0 || pa % BLOCK_2M as u64 != 0 {
+        return false;
+    }
+    let len = (len + BLOCK_2M as u64 - 1) & !(BLOCK_2M as u64 - 1);
+    WINDOW_PA.store(pa, Ordering::Relaxed);
+    WINDOW_LEN.store(len, Ordering::Release);
+    true
+}
+
+/// The reserved model window (pa, len), if any.
+pub fn model_window() -> Option<(u64, u64)> {
+    let len = WINDOW_LEN.load(Ordering::Acquire);
+    (len != 0).then(|| (WINDOW_PA.load(Ordering::Relaxed), len))
+}
+
+/// ADR 0061 M1: register (publish) the model region (physical, 2 MiB-aligned) that worker cores map read-only. The
+/// length is rounded up to whole 2 MiB blocks. Before any worker starts, any region; after (P4), only a region
+/// inside the reserved window, which every worker already maps.
 pub fn set_model_region(pa: u64, len: u64) -> bool {
     if pa == 0 || len == 0 || pa % BLOCK_2M as u64 != 0 {
         return false;
     }
     let len = (len + BLOCK_2M as u64 - 1) & !(BLOCK_2M as u64 - 1);
+    if WORKERS_STARTED.load(Ordering::Acquire) {
+        let Some((wpa, wlen)) = model_window() else { return false };
+        if pa < wpa || pa.checked_add(len).is_none_or(|e| e > wpa + wlen) {
+            return false;
+        }
+    }
     MODEL_PA.store(pa, Ordering::Relaxed);
     MODEL_LEN.store(len, Ordering::Release);
     true
+}
+
+/// Unpublish the model region (the next admission's first step): workers get no new ENGINE_LOAD from it until a
+/// verified model is published again.
+pub fn clear_model_region() {
+    MODEL_LEN.store(0, Ordering::Release);
 }
 
 /// The registered model region (pa, len), if any.
@@ -601,7 +641,11 @@ fn build_worker_tables(idx: usize) -> Option<u64> {
         }
         // ADR 0061 M1: the model region in RAM above the kernel's map, read-only, 2 MiB blocks (a 1.8 GB model in
         // 4 KiB pages would need ~900 L3 tables), identity like the rest of a worker's map.
-        let (mpa, mlen) = (MODEL_PA.load(Ordering::Acquire) as usize, MODEL_LEN.load(Ordering::Acquire) as usize);
+        // P4: a reserved window takes the place of the region (the model is published into it later).
+        let (mpa, mlen) = match model_window() {
+            Some((p, l)) => (p as usize, l as usize),
+            None => (MODEL_PA.load(Ordering::Acquire) as usize, MODEL_LEN.load(Ordering::Acquire) as usize),
+        };
         if mlen != 0 && !map_blocks(l1, mpa, mlen, RODATA_BLOCK) {
             return None;
         }

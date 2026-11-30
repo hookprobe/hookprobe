@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! P4 / design note C1: the model volume (p3, MBR type 0xDB) and its HQMVOL1 manifest, parsed (pure).
+//!
+//! The kernel never writes the MBR (`tools/flash/add-model-volume.py` adds p3 once, attended). Here it only decides
+//! whether a p3 entry may be READ: it must not overlap any other entry or the keystore window, must start at or
+//! after the end of every other entry (so it can never alias p1/p2/DataVolume), and must lie inside the device.
+//! The manifest only says which half to try; nothing in it is trusted for integrity (the model verifies on its own).
+
+/// MBR partition type of the model volume.
+pub const PTYPE_MODEL: u8 = 0xDB;
+/// The keystore window ends here (LBA 2016..2047, outside every partition).
+pub const KEYSTORE_END: u64 = 2048;
+/// Manifest sectors at the start of p3 (two copies of the manifest, the rest reserved).
+pub const MAN_SECT: u64 = 64;
+pub const MAGIC: &[u8; 8] = b"HQMVOL1\0";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    NoSignature,
+    /// No 0xDB entry.
+    NoVolume,
+    /// More than one 0xDB entry.
+    Ambiguous,
+    /// p3 overlaps another entry or the keystore window, or starts before another entry ends.
+    Overlap,
+    /// p3 runs past the device.
+    OutOfCapacity,
+    /// The manifest copies are missing, differ, or are malformed.
+    BadManifest,
+    /// The manifest names no active half.
+    Empty,
+}
+
+/// p3's absolute `[lo, hi)` LBA range, if the MBR has exactly one model volume that may be read.
+pub fn find(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
+    if mbr[510] != 0x55 || mbr[511] != 0xAA {
+        return Err(Refusal::NoSignature);
+    }
+    let mut ents = [(0u8, 0u64, 0u64); 4];
+    for (i, e) in ents.iter_mut().enumerate() {
+        let o = 446 + 16 * i;
+        let start = u32::from_le_bytes([mbr[o + 8], mbr[o + 9], mbr[o + 10], mbr[o + 11]]) as u64;
+        let count = u32::from_le_bytes([mbr[o + 12], mbr[o + 13], mbr[o + 14], mbr[o + 15]]) as u64;
+        *e = (mbr[o + 4], start, count);
+    }
+    let mut vol = None;
+    for &(t, s, n) in &ents {
+        if t == PTYPE_MODEL && n != 0 {
+            if vol.is_some() {
+                return Err(Refusal::Ambiguous);
+            }
+            vol = Some((s, s + n));
+        }
+    }
+    let (lo, hi) = vol.ok_or(Refusal::NoVolume)?;
+    let others_end = ents
+        .iter()
+        .filter(|e| e.0 != 0 && e.0 != PTYPE_MODEL && e.2 != 0)
+        .map(|e| e.1 + e.2)
+        .fold(KEYSTORE_END, u64::max);
+    if lo < others_end {
+        return Err(Refusal::Overlap);
+    }
+    if hi > sec_count {
+        return Err(Refusal::OutOfCapacity);
+    }
+    Ok((lo, hi))
+}
+
+/// The active half named by the manifest: `(first sector of the container, its length in bytes, generation)`,
+/// absolute LBA. Both copies (p3 sectors 0 and 1) must be identical and well-formed, and the half must lie inside
+/// p3 after the manifest area.
+pub fn active(vol: (u64, u64), copy0: &[u8; 512], copy1: &[u8; 512]) -> Result<(u64, u64, u64), Refusal> {
+    if copy0 != copy1 || &copy0[..8] != MAGIC {
+        return Err(Refusal::BadManifest);
+    }
+    let w32 = |o: usize| u32::from_le_bytes([copy0[o], copy0[o + 1], copy0[o + 2], copy0[o + 3]]);
+    let w64 = |o: usize| u64::from_le_bytes(copy0[o..o + 8].try_into().unwrap_or([0; 8]));
+    let (version, half, gen, half_sect, first, len) = (w32(8), w32(12), w64(16), w64(24), w64(32), w64(40));
+    if version != 1 || first < MAN_SECT || half_sect == 0 {
+        return Err(Refusal::BadManifest);
+    }
+    if half == 0 {
+        return Err(Refusal::Empty);
+    }
+    if half > 2 || len == 0 || len > half_sect.saturating_mul(512) {
+        return Err(Refusal::BadManifest);
+    }
+    let start = first
+        .checked_add((half as u64 - 1).checked_mul(half_sect).ok_or(Refusal::BadManifest)?)
+        .and_then(|o| vol.0.checked_add(o))
+        .ok_or(Refusal::BadManifest)?;
+    let end = start.checked_add(half_sect).ok_or(Refusal::BadManifest)?;
+    if end > vol.1 {
+        return Err(Refusal::BadManifest);
+    }
+    Ok((start, len, gen))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mbr(ents: &[(u8, u32, u32)]) -> [u8; 512] {
+        let mut m = [0u8; 512];
+        for (i, &(t, s, n)) in ents.iter().enumerate() {
+            let o = 446 + 16 * i;
+            m[o + 4] = t;
+            m[o + 8..o + 12].copy_from_slice(&s.to_le_bytes());
+            m[o + 12..o + 16].copy_from_slice(&n.to_le_bytes());
+        }
+        m[510] = 0x55;
+        m[511] = 0xAA;
+        m
+    }
+    const BENCH: u64 = 122_142_720;
+    const P3: (u8, u32, u32) = (0xDB, 2_097_152, 8_388_672);
+    const FACTORY: [(u8, u32, u32); 3] = [(0x0C, 8192, 131_072), (0xDA, 139_264, 909_312), P3];
+
+    fn man(half: u32, gen: u64, len: u64) -> [u8; 512] {
+        let mut s = [0u8; 512];
+        s[..8].copy_from_slice(MAGIC);
+        s[8..12].copy_from_slice(&1u32.to_le_bytes());
+        s[12..16].copy_from_slice(&half.to_le_bytes());
+        s[16..24].copy_from_slice(&gen.to_le_bytes());
+        s[24..32].copy_from_slice(&4_194_304u64.to_le_bytes());
+        s[32..40].copy_from_slice(&64u64.to_le_bytes());
+        s[40..48].copy_from_slice(&len.to_le_bytes());
+        s
+    }
+
+    #[test]
+    fn the_tools_layout_is_found() {
+        assert_eq!(find(&mbr(&FACTORY), BENCH), Ok((2_097_152, 2_097_152 + 8_388_672)));
+    }
+
+    #[test]
+    fn overlap_or_before_p2_end_is_refused() {
+        // p3 starting inside p2 (Evidence) must never be read.
+        assert_eq!(find(&mbr(&[(0x0C, 8192, 131_072), (0xDA, 139_264, 3_000_000), P3]), BENCH), Err(Refusal::Overlap));
+        // p3 inside the keystore window.
+        assert_eq!(find(&mbr(&[(0xDB, 2016, 100)]), BENCH), Err(Refusal::Overlap));
+    }
+
+    #[test]
+    fn capacity_signature_absence_and_duplicates() {
+        assert_eq!(find(&mbr(&FACTORY), 8_388_608), Err(Refusal::OutOfCapacity));
+        let mut m = mbr(&FACTORY);
+        m[510] = 0;
+        assert_eq!(find(&m, BENCH), Err(Refusal::NoSignature));
+        assert_eq!(find(&mbr(&FACTORY[..2]), BENCH), Err(Refusal::NoVolume));
+        assert_eq!(find(&mbr(&[FACTORY[0], FACTORY[1], P3, (0xDB, 20_000_000, 10)]), BENCH), Err(Refusal::Ambiguous));
+    }
+
+    #[test]
+    fn the_active_half_is_located_inside_p3() {
+        let vol = (2_097_152, 2_097_152 + 8_388_672);
+        let m = man(1, 1, 614_336);
+        assert_eq!(active(vol, &m, &m), Ok((2_097_152 + 64, 614_336, 1)));
+        let m = man(2, 7, 1000);
+        assert_eq!(active(vol, &m, &m), Ok((2_097_152 + 64 + 4_194_304, 1000, 7)));
+    }
+
+    #[test]
+    fn bad_manifests_refuse() {
+        let vol = (2_097_152, 2_097_152 + 8_388_672);
+        let e = man(0, 0, 0);
+        assert_eq!(active(vol, &e, &e), Err(Refusal::Empty));
+        let (a, mut b) = (man(1, 1, 10), man(1, 1, 10));
+        b[16] = 2; // the copies differ
+        assert_eq!(active(vol, &a, &b), Err(Refusal::BadManifest));
+        let m = man(3, 1, 10);
+        assert_eq!(active(vol, &m, &m), Err(Refusal::BadManifest));
+        let m = man(1, 1, 4_194_304 * 512 + 1); // longer than a half
+        assert_eq!(active(vol, &m, &m), Err(Refusal::BadManifest));
+        let small = (2_097_152, 2_097_152 + 100); // a half would run past p3
+        let m = man(1, 1, 10);
+        assert_eq!(active(small, &m, &m), Err(Refusal::BadManifest));
+        let mut m = man(1, 1, 10);
+        m[0] = b'X';
+        assert_eq!(active(vol, &m, &m), Err(Refusal::BadManifest));
+    }
+}
