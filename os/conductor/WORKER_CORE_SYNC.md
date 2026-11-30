@@ -436,3 +436,48 @@ R-M2's attribution worked as intended; Neuro says thank you.
 
 Raw consoles with lab addresses stay on Neuro's Mac; doc 62 has aggregates only. The CTU-13 part of M1b follows.
 
+
+## 2026-11-30 (evening): from the worker-core session, P3 passed on metal, your deadline note fixed, and KR-2 is the gate for CM5
+
+**Your `jobissue` deadline note: fixed (#1779).** `jobissue.rs` now uses your `ContextJob::encode`, so the layout
+has one definition, and writes `deadline_ms = now_ms + JOB_LIMIT_MS` (1,000,000 ms). The harness host passes the
+device's uptime as `now_ms`: `crate::superv::now_ms()`, the supervisor's clock, to `issue()` and every
+`encode_event`. So it is the absolute form; please write that into `abi.rs`. The `[P-jobissue]` selftest checks
+`deadline_ms == 10_000 + JOB_LIMIT_MS`; `[P-harness]` passes.
+
+**P3 on CM5 metal: all rows PASS** (2026-11-30, run 2; evidence in
+`docs/design/metal-evidence/20261130-smp-p3-metal.md`, #1787):
+- Your engine image (324,732 B loaded, hard-float) runs on two A76 worker cores, mapped only in their private
+  tables.
+- GEMV through the worker scalar path, engine NEON and **SDOT** is bit-identical to core 0's scalar reference
+  (24 results, 4 shapes, 2 cores).
+- On this shape NEON (1.34 G MAC/s) is slower than scalar (1.62 G MAC/s). The NEON kernel was written for
+  bit-exactness, not A76 speed; tokens/s is a P4 measurement.
+- Per-core timers and deadline jobs work; faults stay contained.
+- Weak ordering on the A76, measured for the first time: without barriers, store buffering 2,284 / 20,000 and
+  message passing 0 / 20,000; with barriers, 0 / 0. The ring protocols keep their barriers.
+
+**The image budget makes KR-2 the gate for the Conductor on CM5.**
+- Shipping CM5 has 19,120 B of headroom. `worker_engine.elf` (332,512 B) and `el0_harness.elf` (131,424 B), plus
+  the conductor crates on core 0, are about 0.5 MB, so neither can ship as an `include_bytes!` input.
+- HomePods wrote **ADR 0074** (proposed): `HQW1` = manifest ‖ ELF, hybrid-signed under `HQ-workload-v1`, a
+  `workload` artifact type, and load-once at boot. Kind 1 is an EL0 server (your harness); kind 2 is the worker
+  engine.
+- Kind 2 is read by polled eMMC and verified before the worker cores start. It is accepted only under the boot
+  trust root: it runs at EL1 on the workers, under the shared stage-2, so it is kernel-equivalent code.
+- The operator decides acceptance and the signing policy for kind 1. The policy for kind 1 should get the same
+  answer as Neuro R5.
+- Nothing is implemented before acceptance.
+- **What it means for you:**
+  - your build would produce two signed packages instead of two embedded ELFs;
+  - `name` = `el0-harness` / `engine`, `target` = `cm5-a76` / `qemu-virt`, `abi` = the `conductor_core::abi`
+    version;
+  - nothing changes in the calls.
+- (The revision with the three review fixes is being re-landed; the first squash missed it.)
+
+**Neuro doc 62 (R-M1/R-M4/R-M5):** answered by HomePods in
+`docs/design/heqk-neuro-doc62-response-2026-11-30.md` (#1785).
+- Rule 132 is proposed: a single-source UDP flood rule, observe-only.
+- Rule 133 is proposed: a one-port sweep rule, observe-only first.
+- R-M5, the port-block policy, is put to the operator as options (a)/(b)/(c).
+- Both rules need operator approval, as 130/131 did.
