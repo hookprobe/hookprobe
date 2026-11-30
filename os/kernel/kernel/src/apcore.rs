@@ -588,7 +588,7 @@ pub fn client4<N: ApNic>(
     if crate::net::parse(frame).is_none() {
         return Client4::Trunc;
     }
-    if crate::packet::verdict(frame).1 == crate::packet::DROP {
+    if crate::packet::verdict_lan(frame).1 == crate::packet::DROP {
         return Client4::IdsDrop;
     }
     if port.mc && mc_bound(frame, &cfg.our_ip) {
@@ -1194,7 +1194,7 @@ pub fn client6<N: ApNic>(
             }
             match pa {
                 (Act::Allow, _) => {
-                    if crate::packet::verdict(frame).1 == crate::packet::DROP {
+                    if crate::packet::verdict_lan(frame).1 == crate::packet::DROP {
                         Client6::IdsDrop
                     } else if wan_usable && nic.wan_tx6(&v6buf[..k]) {
                         v6.commit(now_ms);
@@ -1342,7 +1342,7 @@ pub fn wan6_selftest() -> bool {
 /// first. Returns true when the frame belonged to one of these branches (whatever was sent).
 pub fn station_relay(frame: &[u8], dh: &arch_aarch64::dhcpd::ApDhcp, now_s: u64, send: &mut dyn FnMut(&[u8]) -> bool) -> bool {
     use crate::lanrelay;
-    let ids_ok = || crate::packet::verdict(frame).1 != crate::packet::DROP;
+    let ids_ok = || crate::packet::verdict_lan(frame).1 != crate::packet::DROP;
     if lanrelay::is_discovery_mcast(frame) {
         if ids_ok() {
             let _ = lanrelay::relay_discovery(frame, dh, now_s, send);

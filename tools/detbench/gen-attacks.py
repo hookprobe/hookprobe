@@ -152,6 +152,22 @@ def main():
                          udp(bytes([10, 99, 0, d]), VIC, 1900, 50000, b"HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\n" + b"u" * 200))))
         t += 0.025
     C["ssdp_reflect"] = f
+    # Neuro doc 62 R-M1 (rule 132): one LAN device floods UDP to an internet host, 5,000 frames/s for 5 s, 60-byte
+    # frames, nothing comes back (IoT-23 60-1 shape, synthetic)
+    f, t = [], T0
+    tgt = bytes([198, 51, 100, 80])
+    for i in range(25000):
+        f.append((t, eth(GW_MAC, ATT_MAC, 0x0800, udp(ATT, tgt, 40000 + i % 2000, 80, b"x" * 18))))
+        t += 0.0002
+    C["udp_flood"] = f
+    # Neuro doc 62 R-M4 (rule 133): one LAN device sweeps TCP/37215 across 200 internet addresses at 100/s, none
+    # answers (IoT-23 7-1 Okiru shape, synthetic)
+    f, t = [], T0
+    for i in range(200):
+        dst = bytes([45, (i * 37) % 256, (i * 11) % 256, 1 + i % 250])
+        f.append((t, eth(GW_MAC, ATT_MAC, 0x0800, tcp(ATT, dst, 30000 + i, 37215, 0x02, i))))
+        t += 0.01
+    C["port_sweep"] = f
     # ---- evasive variants (gen-attacks.py --evasive) ----
     if "--evasive" in sys.argv:
         E = {}

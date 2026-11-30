@@ -65,8 +65,8 @@ def main():
         for ts, fr in frames:
             if 14 <= len(fr) <= 2048:
                 recs.append((ts - base + 1_000_000 + shift, li, fr))
-    if len(labels) > 15:
-        sys.exit("at most 15 labels")
+    if len(labels) > 24:  # the kernel reads at most 24 names (64 + 24 * 16 = 448 <= 512)
+        sys.exit("at most 24 labels")
     recs.sort(key=lambda r: r[0])
     body = bytearray()
     for ts, li, fr in recs:
