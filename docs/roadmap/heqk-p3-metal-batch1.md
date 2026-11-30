@@ -77,3 +77,10 @@ with the operator's go. Serial, verbatim:
 | `[P-smp-boot]` | FAIL: engine ELF refused | `elf::parse` enforces the EL0 user window. The engine links at `ENGINE_VA` 0xB000_0000, which is inside QEMU's window only by coincidence and outside CM5's. Fixed: `elf::parse_in` with the engine's own window. |
 
 Not reached in this run: worker, SIMD, timer, litmus. Run 2 follows the two fixes.
+
+## Run 2 (2026-11-30): ALL PASS
+
+Image 18603f43… (main d1ef6c94, #1779), OTA. The operator placed the DTB on p1 first. Every row passed:
+`[P-mem-discover]`, `[P-smp-tsc]`, `[P-smp-boot]` (cores=4), `[P-smp-simd]` (SDOT on the A76),
+`[P-smp-timer]`, `[P-smp-litmus]` (without barriers: SB 2,284 / 20,000, MP 0) and `[P-smp-worker]`. The trial
+boot committed. The evidence and its reading are in `docs/design/metal-evidence/20261130-smp-p3-metal.md`.
