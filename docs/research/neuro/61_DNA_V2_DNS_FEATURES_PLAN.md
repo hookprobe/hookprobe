@@ -1,0 +1,241 @@
+# 61: DNA v2, DNS features (plan, and the pre-registered dev step D0)
+
+**Status: PLAN; D0 run 2026-11-30: NO-GO (§6).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
+candidates), doc 28 (benchmark protocol), doc 30 (Research row), doc 58 (L1-0, the harness this reuses).
+Nothing here touches the kernel, ships, or opens a sealed set.
+
+## 1. Question
+
+Doc 27 §3 planned four DNS features for v2: NXDOMAIN rate, distinct new registered domains, label entropy (DGA)
+and DNS-to-flow consistency. Do DNS features let a device-hour classifier catch more malicious windows **without**
+raising false alarms in real homes (DET-01's problem)?
+
+## 2. What data exists (checked 2026-11-30, before any design choice)
+
+| Source | Status | DNS content |
+|---|---|---|
+| IoT-23 dev windows (`windows-00af0005d9b1`, intel-data) | open, dev | Zeek `conn.log` flows only. No query names, answers or rcodes. Only **6%** of malicious and **5%** of benign dev windows with ≥ 3 flows have any DNS flow. |
+| CTU-13 dev windows (`windows-8ada671b2e1e`) | open, dev | NetFlow only. DNS flows in **84%** of benign and **96%** of malicious windows; **no reply is ever recorded** for them (a reply-less export, not behaviour). |
+| UNSW-IoTraffic pcaps (CC0, benign lab homes) | **not on disk any more** | Full packets, so real queries. Re-downloading needs approval. |
+| UMUDGA (MIT, training allowed) | in intel-data | Domain-name lists for 50 DGA families plus a legit list. No traffic, no devices. |
+| IoT-23 dev pcaps / Zeek `dns.log` | **not exported** | Real queries. Same intel-data export M1b waits for. The raw archives also hold the sealed test captures, so Neuro never picks through them. |
+| 12 homes IPFIX (`unsw-iot-homes-ipfix`) | **spent** (M4), evaluation only | Flow records with ports and both byte directions. No names. |
+| Kitsune | **spent**, evaluation only | Packets truncated to 200 B: most DNS queries fit. |
+| CICIoT2023 | not acquired (after the SSD) | Full pcaps. The only unopened test candidate with DNS. |
+| Deakin IoT v2, MCFP | sealed, never opened | — |
+
+Two consequences:
+1. **The name features (doc 27's four) cannot be built or tested today.** There is no malicious-side DNS event data
+   that Neuro may read.
+2. **Flow-level DNS features can be computed today, but the two dev sources disagree structurally.** That makes a
+   source shortcut (doc 28 v1.2) the first risk, not an afterthought.
+
+## 3. The plan, in stages; each stage gates the next
+
+| Stage | What | Needs | Spends a holdout? |
+|---|---|---|---|
+| **D0** | Flow-level DNS features ("v2a", §4) on dev. Leave-one-capture-out, a confound check, home false alarms on the spent 12 homes. Go / no-go. | Nothing new | **No** (dev only, plus one spent set re-used for evaluation) |
+| **D1** | Name features ("v2b"): NXDOMAIN rate, new registered domains, label entropy, DNS-to-flow consistency. Dev only. | (a) the intel-data export of IoT-23 dev `dns.log` or pcaps (shared with M1b); (b) approval to re-download UNSW-IoTraffic (benign home DNS); (c) UMUDGA for the entropy scorer's calibration | No |
+| **D2** | One pre-registered confirmation of whatever survived D0/D1. | A fresh test set with DNS: CICIoT2023 after the SSD, and a fresh home set (M6) | **Yes, once** |
+
+**Until D2 passes, nothing ships, and DNA v1 stays as it is.** The on-device record keeps `dna_version = 1`. Any v2
+record would bump the version (doc 27 §2) and add bytes to the 96-byte record, so a D2 pass also needs a CM5 cost
+row before a HomePods request.
+
+## 4. D0, pre-registered (fixed before any D0 number is computed)
+
+### 4.1 Features (v2a, 7 new, computed from fields **both** sources carry)
+
+The fields are `dst_port`, `proto`, `bytes_out`, `bytes_in`, `ts` and direction. A DNS flow is an outbound flow
+to port 53, 853 or 5353. `resp_pkts` and `service` are **not** used, because CTU-13 lacks the first and the second
+is Zeek's guess.
+
+| # | Feature | Cue |
+|---|---|---|
+| 32 | `log_dns_flows` | log1p DNS flow count |
+| 33 | `dns_noresp_frac` | share of DNS flows with `bytes_in == 0` (failed lookups, DGA, dead C2) |
+| 34 | `log_resolvers` | log1p distinct DNS peers |
+| 35 | `ext_resolver_frac` | share of DNS flows to a non-LAN peer (resolver bypass) |
+| 36 | `dns_tcp_frac` | share of DNS flows over TCP (zone transfers, large answers, tunnels) |
+| 37 | `log_dns_bytes` | log1p mean `bytes_out + bytes_in` per DNS flow (tunnel volume) |
+| 38 | `log_nondns_per_dns` | log1p(outbound non-DNS flows / (DNS flows + 1)): contacting addresses without looking anything up (scanners) |
+
+v1's 32 features are unchanged and keep their order. v1 #20 `dns_frac` stays. S1 still excludes the four context
+features (#26–29). The v2a vector therefore has 28 + 7 = **35** inputs for S1.
+
+Code: a new `bench/dna_v2a.py` subclasses `dna_features.Agg` and **appends** the 7 features. A test checks that the
+first 32 entries equal `dna_features` exactly on the pinned builds.
+
+### 4.2 Data (hash-pinned in the runner)
+
+- **Dev:** `windows-00af0005d9b1` (IoT-23) and `windows-8ada671b2e1e` (CTU-13), `split == "dev"` only, windows with
+  ≥ 3 flows, labels as in doc 28. These are the same builds as doc 28 / doc 58.
+- **Homes (evaluation only, spent):** the 12 homes IPFIX through `bench/ipfix_to_dna.py`, with the same v2a
+  extension and the same flags as M4 (doc 37). It is never used for fitting or threshold choice.
+
+### 4.3 Measurements
+
+- **A (dev, leave-one-capture-out, the doc 28/58 protocol).**
+  - S1 (class-balanced logistic regression, threshold at training-benign FPR 1%, `m3_run.thr_at`) on v1-28 versus
+    v2a-35.
+  - Report pooled recall, FPR, false alerts per device-day, AUC, and caught test families. Paired McNemar on the
+    malicious windows.
+- **B (confound, `bench/confound.py` protocol).**
+  - Leave-one-capture-out AUC for telling IoT-23 benign from CTU-13 benign windows, using **only** the 7 new
+    features.
+  - Also v1-28 against v2a-35, to see what the new features add to source identity.
+- **C (homes, spent, evaluation only).**
+  - False alerts per device-day of the S1 model fitted on all dev windows, v1-28 versus v2a-35.
+  - Harness check: the v1 number must reproduce doc 58 part B's S1 home figure (0.101). If not, stop and report
+    before reading anything else.
+
+### 4.4 Go / no-go for D1 (all must hold)
+
+| # | Condition |
+|---|---|
+| G1 | A: v2a-35 pooled recall ≥ v1-28 recall + 0.03, **or** ≥ 2 more test captures with any malicious window caught. In both cases the McNemar test on malicious windows must favour v2a (more discordant wins than losses). |
+| G2 | A: v2a-35 pooled false alerts per device-day ≤ v1-28 + 0.05. |
+| G3 | B: the 7-feature source-confound AUC ≤ 0.80. |
+| G4 | C: v2a-35 home false alerts per device-day ≤ v1-28 + 0.03, and ≤ 0.14 (doc 30's M2 bar). |
+
+- **Go:** D1 is planned. Its data requests (§3) go to intel-data and to the operator. v2a stays a candidate for D2.
+- **No-go:** v2a is dropped and written up. D1 is still worth planning on its own (names carry what flows cannot).
+  The decision on D1 goes to the operator, with this result attached.
+
+### 4.5 Predictions (stated before running)
+
+- **P1.** G3 is the most likely failure: CTU-13's reply-less DNS makes `dns_noresp_frac` near 1 for every CTU-13
+  window. My estimate is that the 7-feature confound AUC exceeds 0.80 (about 60%).
+- **P2.** G1 fails: DNS is rare in IoT-23 windows (6%), and v1 already has `dns_frac`. Recall gain under 0.03
+  (about 65%).
+- **P3.** G4 holds: home IoT devices resolve through the gateway, so the new features stay near their benign
+  values (about 70%).
+- **P4.** Overall D0 is **no-go** (about 65%). If so, the D1 data requests are the real next step.
+
+### 4.6 Rules
+
+- One D0 run on the pinned inputs. Any fix after the run is disclosed, as in docs 58 and 60.
+- No fitting, threshold choice or feature change may use the homes set.
+- No sealed set is opened. The IoT-23 / CTU-13 test splits and Kitsune are not used.
+- Aggregates only in the repo. No per-host lines, no addresses.
+
+### 4.7 Code, pinned before the run
+
+| File | sha256 |
+|---|---|
+| `bench/dna_v2a.py` (v2a aggregator; `--ipfix` runs the frozen converter with it) | `91d866226a0d6b3589d6a02283eaa5467be531d2e76d7c6201fe889fc1922182` |
+| `bench/d0_run.py` (harness, parts A–C, gates) | `49b85467e45fb3f0a3bd766d4fd79502e9b06722e408e6957ee963117215bc40` |
+| `bench/d0_prep.sh` (builds the vectors, runs `d0_run.py` once) | `5e5b6ef027e592f9d052016d5136a3c78d2faf796d6591320d3116a38585de3c` |
+| `bench/test_dna_v2a.py` (4 synthetic tests, pass) | `bcf3b204bc5cc7064987ed938514096eeebe49e8814536cc6102a51920928df3` |
+| `bench/dna_features.py` (DNA v1, unchanged) | `c01486bd574f0813df8e8116466e454c8d493efe3d30f2e9b114e36847b330c0` |
+| `bench/ipfix_to_dna.py`, `bench/homes_ml_to_yaf.py` (doc 37 pins, unchanged) | `941a32b2…`, `012c8c1c…` |
+
+**Harness checks; any mismatch voids the run before a result is printed:**
+- **H1.** The first 32 features of every dev window equal doc 58's `iot23_dev.jsonl` / `ctu13_dev.jsonl`, with the
+  same 544-window set.
+- **H2.** The same holds for the homes against M4's `homes.jsonl`.
+- **H3.** The frozen S1 model gives M4's 735 / 175,145 on those homes.
+
+**One disclosed change from the doc 28 confound protocol.** `bench/confound.py` uses LightGBM, which is not
+installed on this Mac, and installing it would be a download. Part B therefore uses the repo's integer boosted trees
+(`gbt_fixed.fit`, 64 trees of depth 3) with the same leave-one-capture-out scheme. The 0.80 bar is unchanged.
+
+**Run.**
+`DNA_FEATURES_SHA=… DNA_V2A_SHA=… D0_RUN_SHA=… bench/d0_prep.sh ~/.cache/hookprobe-neuro/dna-v2/d0`, with the
+values from the table.
+
+## 5. Out of scope
+
+DNS-over-HTTPS detection, payload inspection of any kind (DNA stays metadata-only, doc 27 §3), and any kernel
+change. If a DNS feature ever earns a place, the kernel side is a HomePods request after D2.
+
+## 6. D0 result (2026-11-30, one run): NO-GO
+
+**Run.**
+- `d0_prep.sh` with the §4.7 pins, 07:49–08:02, output in `~/.cache/hookprobe-neuro/dna-v2/d0/`.
+- Output hashes: IoT-23 v2a `6ebec0d7…`, CTU-13 v2a `b71e1c26…`, homes v2a `7abee355…`.
+- No fix was needed before or after the run.
+
+**Harness: all pass, so the run is valid.**
+- H1: the first 32 features are identical to doc 58's files (373 + 171 windows).
+- H2: the homes are identical to M4's file (175,145 device-hours).
+- H3: the frozen S1 gives 735 / 175,145, as in M4.
+
+**A. Dev, leave-one-capture-out (544 windows, 242 malicious, 13 captures).**
+
+| Features | Recall | Held-out benign FPR | False alerts / device-day | AUC | Captures with a malicious window caught |
+|---|---|---|---|---|---|
+| v1-28 | 236/242 = 0.975 | 0.0530 | 1.272 | 0.990 | 9/10 |
+| v2a-35 | 239/242 = 0.988 | 0.0728 | 1.748 | 0.995 | 10/10 |
+
+- The three extra catches come from CTU-13 scenarios 42 (+1) and 46 (+2).
+- McNemar on malicious windows: v2a alone caught 3, v1 alone caught 0, p = 0.25.
+
+**B. Source confound (benign: IoT-23 158, CTU-13 144).**
+- The 7 new features: AUC 0.787.
+- v1-28: AUC 0.951. v2a-35: AUC 0.951.
+- The new features add no source identity beyond what v1 already carries. v1's own 0.951 is the known doc 28 v1.2
+  finding.
+
+**C. Homes (spent, evaluation only).** S1 refitted on all dev:
+- v1-28: 735 / 175,145 = **0.101** false alerts per device-day.
+- v2a-35: 10,203 / 175,145 = **1.398** false alerts per device-day.
+- That is 474 devices; 14 times as many false alarms.
+
+**Gates.**
+
+| Gate | Result | Value |
+|---|---|---|
+| G1 recall | FAIL | +0.013 recall (bar +0.03); +1 capture (bar +2); McNemar 3 > 0 |
+| G2 dev false alerts | FAIL | 1.748 vs 1.272 (bar ≤ +0.05) |
+| G3 confound | PASS | 0.787 (bar ≤ 0.80) |
+| G4 homes | FAIL | 1.398 vs 0.101 (bar ≤ +0.03 and ≤ 0.14) |
+
+**Verdict: NO-GO.** v2a is dropped, and DNA v1 is unchanged.
+
+**Predictions.**
+- P1 (G3 fails): **wrong**. 0.787, just under the bar.
+- P2 (G1 fails): **right**.
+- P3 (G4 holds): **wrong**, and by the widest margin of the run.
+- P4 (overall no-go): **right**.
+
+### 6.1 Why the homes fail (diagnostic after the verdict; spent homes, aggregates only; changes nothing above)
+
+Mean of each new feature, and home false alerts when that single feature is added to v1-28 (S1 refitted on all
+dev):
+
+| Feature | Dev benign | Dev malicious | Homes | Homes false alerts / day, v1 + this feature |
+|---|---|---|---|---|
+| `log_dns_flows` | 1.900 | 0.344 | 2.051 | 0.098 |
+| `dns_noresp_frac` | 0.019 | 0.070 | 0.011 | 0.105 |
+| `log_resolvers` | 0.275 | 0.221 | 0.599 | **0.534** |
+| `ext_resolver_frac` | 0.017 | 0.078 | 0.212 | **0.868** |
+| `dns_tcp_frac` | 0.000 | 0.000 | 0.014 | 0.101 |
+| `log_dns_bytes` | 2.190 | 0.893 | 4.569 | 0.115 |
+| `log_nondns_per_dns` | 1.777 | 9.265 | 1.360 | 0.103 |
+
+**The cause is resolver behaviour.**
+- Real home devices send about 21% of their DNS to resolvers outside the LAN (hard-coded public resolvers), and use
+  more resolvers. The lab benign devices almost never do (1.7%).
+- The dev malware does slightly more external DNS than the dev benign devices. So "external resolver" learned as a
+  malware cue, and it is ordinary in homes.
+- This is the generalisation gap of doc 28 finding 1, and again the reason dev-only benign data cannot set a home
+  false-alarm rate.
+
+**What this does *not* license.**
+- `log_nondns_per_dns` (contacting addresses without looking them up) separates dev malicious from benign strongly
+  (9.3 vs 1.8). Alone it leaves home false alarms unchanged (0.103).
+- But that observation comes from the spent homes. Choosing it now would be feature selection on an evaluation set.
+- It may be proposed only as a new pre-registered candidate whose home test is a **fresh** home set (M6), not the
+  12 homes.
+
+### 6.2 What follows
+
+- **D1 is unchanged by this result.** The name features carry information that flows cannot. It still needs:
+  - the intel-data IoT-23 dev export (shared with M1b);
+  - approval to re-download UNSW-IoTraffic;
+  - UMUDGA.
+- Whether to start D1 is the operator's decision.
+- **Any DNS feature that reaches D2 needs real home DNS behaviour in training or calibration.** D0 shows that lab
+  benign DNS is not representative: public resolvers are common in homes. UNSW-IoTraffic's home DNS (D1's (b)) is
+  therefore not optional.
