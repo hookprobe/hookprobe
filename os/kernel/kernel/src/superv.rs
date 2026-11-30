@@ -21,7 +21,7 @@ pub fn journal() -> &'static Journal {
 
 /// Swap the journal out (self-tests run against an empty one and put the real one back).
 pub fn swap(with: Journal) -> Journal {
-    unsafe { MAYBE_OPEN = 0xff }; // re-derived lazily: a stale bit only costs one ring scan
+    unsafe { MAYBE_OPEN = u16::MAX }; // re-derived lazily: a stale bit only costs one ring scan
     core::mem::replace(j(), with)
 }
 
@@ -30,10 +30,10 @@ pub fn now_ms() -> u64 {
 }
 
 /// Components with a possibly-open entry (a fast path: `server_ok` runs on every good call of the hot servers).
-static mut MAYBE_OPEN: u8 = 0;
+static mut MAYBE_OPEN: u16 = 0;
 
 fn mark(c: u8) {
-    unsafe { MAYBE_OPEN |= 1 << c };
+    unsafe { MAYBE_OPEN |= 1 << (c & 15) };
 }
 
 /// Set while a self-test faults a server ON PURPOSE (some run at every boot, on metal too): those faults are
@@ -78,12 +78,15 @@ pub fn server_fault(name: &str, budget: bool) -> u32 {
 }
 
 // --- H5: the per-component CPU budget per window ---
-static mut CPU: [hal::superv::CpuWindow; 8] = [hal::superv::CpuWindow::new(); 8];
+static mut CPU: [hal::superv::CpuWindow; NC] = [hal::superv::CpuWindow::new(); NC];
+/// One slot per supervised component (`hal::superv::COMPONENTS`; ids are persisted, the table only grows).
+const NC: usize = hal::superv::COMPONENTS.len();
+const _: () = assert!(NC <= 16, "the component bitmasks are u16");
 /// Components whose throttle entry is open in the journal.
-static mut THROTTLED: u8 = 0;
+static mut THROTTLED: u16 = 0;
 
 fn cpu(c: u8) -> &'static mut hal::superv::CpuWindow {
-    unsafe { &mut (*core::ptr::addr_of_mut!(CPU))[(c & 7) as usize] }
+    unsafe { &mut (*core::ptr::addr_of_mut!(CPU))[(c as usize).min(NC - 1)] }
 }
 
 /// May component `c` (a `hal::superv::C_*` id) run a call now? False = its CPU budget for this window is used up:
@@ -111,7 +114,7 @@ pub fn cpu_admit_at(c: u8, now: u64) -> bool {
 
 fn cpu_admit_with(c: u8, now: u64, budget: u32) -> bool {
     let (ok, first) = cpu(c).admit(now, budget);
-    let bit = 1u8 << (c & 7);
+    let bit = 1u16 << (c & 15);
     if ok {
         if unsafe { THROTTLED } & bit != 0 {
             unsafe { THROTTLED &= !bit };
@@ -152,7 +155,7 @@ pub const WHY_NAMES: [&str; 2] = ["bad-length", "bad-status"];
 pub const WHY_BAD_LENGTH: u8 = 0;
 /// The reply carried a status the protocol does not define for that command.
 pub const WHY_BAD_STATUS: u8 = 1;
-static mut COMPLAINTS: [[u32; 2]; 8] = [[0; 2]; 8];
+static mut COMPLAINTS: [[u32; 2]; NC] = [[0; 2]; NC];
 
 /// H4c: a server answered without faulting, but its reply broke the call protocol (a length past its output region,
 /// a status the ABI does not define). Until now the kernel clamped such a reply and used it; now the reply is refused
@@ -161,7 +164,7 @@ static mut COMPLAINTS: [[u32; 2]; 8] = [[0; 2]; 8];
 pub fn server_complaint(name: &str, why: u8) -> u32 {
     let c = component_id(name);
     mark(c);
-    unsafe { (*core::ptr::addr_of_mut!(COMPLAINTS))[(c & 7) as usize][(why as usize).min(1)] += 1 };
+    unsafe { (*core::ptr::addr_of_mut!(COMPLAINTS))[(c as usize).min(NC - 1)][(why as usize).min(1)] += 1 };
     let kind = if unsafe { DELIBERATE } != 0 { Kind::Planned } else { Kind::Complaint };
     arch_aarch64::_print(format_args!(" [SUPERV] {} broke the call protocol ({}): reply refused, server reset (journaled, kind {})\n",
         name, WHY_NAMES[(why as usize).min(1)], kind.name()));
@@ -170,17 +173,17 @@ pub fn server_complaint(name: &str, why: u8) -> u32 {
 
 /// Complaints since boot, per component and reason.
 pub fn complaints(c: u8) -> [u32; 2] {
-    unsafe { (*core::ptr::addr_of!(COMPLAINTS))[(c & 7) as usize] }
+    unsafe { (*core::ptr::addr_of!(COMPLAINTS))[(c as usize).min(NC - 1)] }
 }
 
 /// H4c test hook (QEMU images only): the next reply of component `c` is read as if the server had reported a broken
 /// length, so the self-test drives the real refusal path. A metal image has no way to set it.
 #[cfg(not(feature = "cm5"))]
-static mut INJECT: u8 = 0;
+static mut INJECT: u16 = 0;
 
 #[cfg(not(feature = "cm5"))]
 pub fn inject_bad_reply(c: u8) {
-    unsafe { INJECT |= 1 << (c & 7) };
+    unsafe { INJECT |= 1 << (c & 15) };
 }
 
 /// Consume a pending test injection for component `c` (always false on metal).
@@ -188,7 +191,7 @@ pub fn inject_bad_reply(c: u8) {
 pub fn take_injected(c: u8) -> bool {
     #[cfg(not(feature = "cm5"))]
     unsafe {
-        let bit = 1u8 << (c & 7);
+        let bit = 1u16 << (c & 15);
         let hit = INJECT & bit != 0;
         INJECT &= !bit;
         hit
@@ -429,10 +432,10 @@ pub fn server_init_refused(name: &str) -> u32 {
 /// An EL0 server answered a call: closes its open entry, if any (one bit test when none is open).
 pub fn server_ok(name: &str) {
     let c = component_id(name);
-    if unsafe { MAYBE_OPEN } & (1 << c) == 0 {
+    if unsafe { MAYBE_OPEN } & (1 << (c & 15)) == 0 {
         return;
     }
-    unsafe { MAYBE_OPEN &= !(1 << c) };
+    unsafe { MAYBE_OPEN &= !(1 << (c & 15)) };
     let _ = j().close(c, Outcome::Recovered, now_ms());
 }
 
