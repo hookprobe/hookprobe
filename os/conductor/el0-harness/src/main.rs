@@ -15,8 +15,16 @@ use conductor_core::abi::*;
 use conductor_core::harness::{Actions, Harness};
 use core::ptr::{read_volatile, write_volatile};
 
-/// PROPOSED layout (unassigned): image, then stack, then the IO region.
-const BASE: usize = 0xBE80_0000;
+/// Layout: image, then stack, then the IO region, in the window the kernel assigns (`hal::conductorabi`, whose
+/// drift test reads these two lines).
+#[cfg(not(feature = "cm5"))]
+const BASE_QEMU: usize = 0xBE80_0000;
+#[cfg(feature = "cm5")]
+const BASE_CM5: usize = 0x1_4029_0000;
+#[cfg(not(feature = "cm5"))]
+const BASE: usize = BASE_QEMU;
+#[cfg(feature = "cm5")]
+const BASE: usize = BASE_CM5;
 pub const IMAGE_MAX: usize = 0x2_0000;
 pub const STACK_OFF: usize = IMAGE_MAX;
 pub const STACK_SIZE: usize = 0x8000;
