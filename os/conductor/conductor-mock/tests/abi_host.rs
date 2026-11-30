@@ -165,3 +165,15 @@ fn tool_calls_and_finished_read_back_field_by_field() {
     assert!(decode_output(&[1, 6, 3, 4, 0x3C, 0, 1, 2, b'R', 0, 0]).is_none());
     assert!(decode_output(&[1, 6, 9, 0, 0, 0, 0, 0]).is_none());
 }
+
+/// The mock kernel hands every event to the harness through the IO page's bytes and reads every step's actions
+/// back as the device's host would (`conductor_mock::Kernel::run_multi`). A whole verified job goes that way:
+/// no event is too large for the page, and the job ends as it did before.
+#[test]
+fn a_whole_job_runs_through_the_bytes() {
+    let (r, _) = run_simple(&JobBuilder::default(), &[r#"{"verdict":"insufficient_evidence","severity":"medium","summary":"ok","evidence":["F1"],"entities":[],"next_step":"investigate","confidence":50}"#], Tamper::None);
+    assert!(matches!(r.outcome, Some(conductor_core::harness::Outcome::Verified(_))), "{:?}", r.outcome);
+    assert!(r.sends >= 1 && r.sign_requests.len() == 1);
+    assert!(r.events_through_bytes >= 4, "{}", r.events_through_bytes);
+    assert_eq!(r.events_too_large, 0);
+}
