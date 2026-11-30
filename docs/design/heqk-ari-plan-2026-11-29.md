@@ -172,3 +172,19 @@ The signed WIFI.TXT (and the HQCFG1 wifi section) gains two keys, validated iden
 
 `/api/config` reports both so a re-signed file never drops them; Mission Control shows them in a Region card.
 
+## 9. Status (2026-11-30)
+
+On main: the pure core (#1710 / #1718 / #1720), the driver and AP-loop arm behind `ari` (#1724), the calibration API and
+Mission Control card (#1725), the region keys `country=` / `utc_offset=` (#1737) and the signed country applied at boot
+(#1745, metal: DE), the quiet-window DFS rule and the clients_active record (#1740), radio facts in `/api/capabilities`
+(#1747 / #1755), per-station client activity (#1749), and the calibration history in the AriLog region (#1763 / #1764).
+
+Metal so far (heqk session, CM5, stock 7.45.265): Phase 1 audit A–J + I2; driver M1 keep and M8 move (44/20 → 36/80 by
+restart, clients back in 12 s); signed `country=DE` applied at boot; G58 revert-to-setup.
+
+Open: metal M6 (width step-down), M9 (forced rollback), M10 (DFS + radar in a scheduled window), M12 (7-day soak with a
+weekly window), the clients_active check with per-station counters, the G56 reboot check; operator decisions — `ari` in
+the shipping flavour (with `neuro` the CM5 image is ~18 KB over HBoot's load window; the `wpa3,ari,wifi-diag` bench
+flavour has ~2.7 KB left) and a CI guard that compiles the CM5 `ari` / bench flavours (the gap that let two breaks reach
+main).
+
