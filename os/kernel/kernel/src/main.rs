@@ -17834,7 +17834,7 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     p_smp_simd(a, b, freq, core0_cpacr, engine_bytes);
     p_smp_timer(a, b, freq);
     p_smp_litmus(a, freq);
-    #[cfg(feature = "smpboot")]
+    #[cfg(any(feature = "smpboot", feature = "smpengine"))]
     p_smp_engine(a, b, freq);
     #[cfg(feature = "smpboot")]
     if !p0node::gate(a, engine_gate::NODE_INFER_TX, engine_gate::NODE_INFER_ANSWER, engine_gate::NODE_INV_TX, engine_gate::NODE_INV_ANSWER, engine_gate::NODE_WORKER_SEED) {
@@ -18149,7 +18149,7 @@ fn p_smp_timer(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port,
 }
 
 /// ADR 0060 S2b gate model (built by tools/build/worker-engine-model on the build host; see build.rs).
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 mod engine_gate {
     pub static PREFIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model.prefix"));
     pub static BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model.bundle"));
@@ -18176,12 +18176,12 @@ mod engine_gate {
 /// another CPU architecture (the property `conductor_core::quorum` relies on). Core 0 follows the job through the
 /// progress word and stops one through the cancel word: a cancelled job returns nothing of an answer, and the next
 /// job gives the same bytes again. A model signed by another key is refused.
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, freq: u64) {
     use arch_aarch64::smp::{worker::job, Port, WINDOW, WINDOW_WORDS};
     fn fail(why: &str) -> ! {
         kprint!(" [P-smp-engine] FAIL {}\n", why);
-        arch_aarch64::semihosting::exit(1);
+        smp_gate_fail();
     }
     fn now() -> u64 {
         let c: u64;
@@ -18374,8 +18374,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         fail("the job after a cancel was not the same answer");
     }
     kprint!(
-        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; the investigation turn (ENGINE_INVESTIGATE, {}-byte prompt with the five tools) answered the build host's {} bytes on both cores ({} tokens); {} ms and {} ms per answer (TCG, not a metal figure)\n",
-        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], ms[1]
+        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; the investigation turn (ENGINE_INVESTIGATE, {}-byte prompt with the five tools) answered the build host's {} bytes on both cores ({} tokens); {} ms and {} ms per answer ({})\n",
+        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], ms[1], RATE_LABEL
     );
 }
 
@@ -18575,7 +18575,7 @@ impl ModelDisk {
 static KERNEL_DMA_PROBE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// The model region's container, as `[P-mem-model]` found it: (prefix pa, prefix len, bundle pa, bundle len).
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 static HIGH_MODEL: [core::sync::atomic::AtomicU64; 4] = [const { core::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// ADR 0061 M1 gate `[P-mem-model]`: a model region in RAM ABOVE 4 GiB, outside everything the kernel maps or

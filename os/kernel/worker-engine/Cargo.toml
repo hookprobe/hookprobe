@@ -16,6 +16,10 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 
 [workspace]
 
+[features]
+# The A76 HNX target for the gate model's admission (the kernel's CM5 builds pass it).
+cm5 = []
+
 [[bin]]
 name = "worker-engine"
 path = "src/main.rs"
