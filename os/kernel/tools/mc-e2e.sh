@@ -349,6 +349,17 @@ rm -f "$JAR3"
 sleep 2
 Q=$(curl -s -m 10 $C "$B/api/qsecbit")
 echo "$Q" | jget "d['latest'] is not None and d['latest']['score']>0" | grep -q True && ok "QSecBit-lite risk rose under attack ($(echo "$Q" | jget "d['latest']"))" || bad "qsecbit: $Q"
+# ADR 0073 (ARI): honest on a device whose adaptive radio is not running (QEMU has no Wi-Fi AP): the calibration log
+# says so, "check now" is refused (never a fake success), the manifest claims no radio facts while the AP is down,
+# and /api/network reports the regulatory country in force (the image default, applied)
+CAL=$(curl -s -m 10 $C "$B/api/wifi/calibration")
+echo "$CAL" | jget "d['enabled'] is False and 'not running' in d['reason']" | grep -q True && ok "ADR 0073: /api/wifi/calibration says the adaptive radio is not running" || bad "calibration: $CAL"
+ACS=$(curl -s -m 10 $C "$B/api/session" | jget "d['csrf']"); ASQ=$(curl -s -m 10 $C "$B/api/session" | jget "d['next_seq']")
+CR=$(curl -s -m 10 $C -H "Origin: $B" -H "X-HQ-CSRF: $ACS" --data "reason=e2e+check&seq=$ASQ" "$B/api/wifi/calibrate")
+grep -q '"refused":"adaptive radio is not running on this device"' <<<"$CR" && ok "ADR 0073: POST /api/wifi/calibrate refused honestly (no driver)" || bad "calibrate: $CR"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 $C -H 'Origin: https://evil.example' -H "X-HQ-CSRF: $ACS" --data "reason=e2e+check&seq=$((ASQ+1))" "$B/api/wifi/calibrate")" = 403 ] && ok "ADR 0073: /api/wifi/calibrate refuses a foreign Origin" || bad "calibrate origin guard"
+echo "$CAP" | jget "not any(k.startswith('wifi_') and k!='wifi_ap' for k in list(d['granted'])+list(d['denied']))" | grep -q True && ok "ADR 0073: no radio facts in the manifest while the AP is down" || bad "radio facts with no AP: $CAP"
+curl -s -m 10 $C "$B/api/network" | jget "d.get('regulatory') is None or (d['regulatory']['country']=='RO' and d['regulatory']['applied'] is True)" | grep -q True && ok "ADR 0073 G50: /api/network regulatory = the image default, applied" || bad "regulatory"
 
 echo "[6] the unchanged Mission Control UI, loaded FROM the device, shows the live attack"
 BROWSER=skipped
