@@ -66,6 +66,11 @@ pub fn remaining() -> usize {
     HEAP_SIZE.saturating_sub(used())
 }
 
+/// The heap's size in bytes (ADR 0061 M9).
+pub const fn capacity() -> usize {
+    HEAP_SIZE
+}
+
 /// Bytes handed out so far (for diagnostics).
 pub fn used() -> usize {
     ALLOCATOR.off.load(Ordering::Relaxed)
