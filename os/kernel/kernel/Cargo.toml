@@ -202,6 +202,10 @@ smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
 # shared SMP gates run on the A76 and print [P-smp-*] rows on the serial console. CPUs and RAM come from the firmware
 # device tree HBoot passes in BootInfo.   FEATURES=smpmetal os/build/make-cm5-heqk-image.sh
 smpmetal = ["hboot", "smp-gates"]
+# ADR 0060 P4 (bench only, never shipped): `smpmetal` + the engine gate [P-smp-engine] on the A76: the Conductor's
+# engine answers the gate's signed seeded model on two worker cores, byte-identical to the build host, with the first
+# metal ms-per-answer. The model is embedded (no NVMe, no RAM above 4 GiB needed).   FEATURES=smpengine
+smpengine = ["smpmetal"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]

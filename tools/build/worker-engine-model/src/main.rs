@@ -20,10 +20,20 @@ pub const SEED: u64 = 7;
 const SIGN_SEED: [u8; 32] = [0x77; 32];
 pub const TAG: &[u8] = b"test/hnx";
 
+/// The HNX target the gate model is built for: `WEM_TARGET=cm5` (the kernel's build.rs, CM5 bench `smpengine`) gives
+/// the A76 target, anything else the QEMU one. The answer bytes do not depend on it; the worker's admission does.
+fn model_target() -> u8 {
+    if std::env::var("WEM_TARGET").as_deref() == Ok("cm5") {
+        target::CM5_A76
+    } else {
+        target::QEMU_VIRT
+    }
+}
+
 struct Node;
 impl Platform for Node {
     fn target(&self) -> u8 {
-        target::QEMU_VIRT
+        model_target()
     }
     fn features(&self) -> u32 {
         0
@@ -68,7 +78,7 @@ fn main() {
     let mut licence = [0u8; 32];
     licence[..13].copy_from_slice(b"AGPL-3.0-only");
     let mut h = Header {
-        target: target::QEMU_VIRT,
+        target: model_target(),
         scheme: scheme::ED25519,
         engine_abi: 1,
         segment_log2: 16,

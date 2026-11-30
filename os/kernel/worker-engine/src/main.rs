@@ -66,11 +66,16 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
 
 // ------------------------------------------------------------------------------------------------ S2b/S2c: engine
 
-/// The trust policy for the gate's model: the key core 0 handed over, the QEMU target, AGPL weights.
+/// The trust policy for the gate's model: the key core 0 handed over, this build's target (QEMU, or the A76 with the
+/// `cm5` feature), AGPL weights.
 struct Trust([u8; 32]);
 impl Platform for Trust {
     fn target(&self) -> u8 {
-        target::QEMU_VIRT
+        if cfg!(feature = "cm5") {
+            target::CM5_A76
+        } else {
+            target::QEMU_VIRT
+        }
     }
     fn features(&self) -> u32 {
         0
