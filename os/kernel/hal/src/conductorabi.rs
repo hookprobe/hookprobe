@@ -19,7 +19,7 @@
 /// el0-hsh (0x1_4030_0000). Layout: image, then stack, then the IO region (`IO_SIZE` rounded up to whole pages).
 pub const BASE_QEMU: usize = 0xBE80_0000;
 pub const BASE_CM5: usize = 0x1_4029_0000;
-pub const IMAGE_MAX: usize = 0x2_0000;
+pub const IMAGE_MAX: usize = 0x4_0000; // the server's text + rodata + .bss (~194 KiB today; 0x2_0000 overlapped the stack)
 pub const STACK_OFF: usize = IMAGE_MAX;
 pub const STACK_SIZE: usize = 0x8000;
 pub const IO_OFF_WIN: usize = STACK_OFF + STACK_SIZE;
