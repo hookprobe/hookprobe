@@ -32,23 +32,11 @@ pub fn set_cores_running(n: u32) {
 
 /// ADR 0073 D3: what metal proved about the radio, set at the AP bring-up (`R_*` bits). 0 = nothing known.
 static RADIO: AtomicU32 = AtomicU32::new(0);
-/// The firmware is one a metal audit covered (its `ver` banner parsed to an audited version).
-pub const R_KNOWN: u32 = 1;
-pub const R_BW40: u32 = 2;
-pub const R_BW80: u32 = 4;
-/// CSA keeps clients for a same-block primary move.
-pub const R_CSA_SAME: u32 = 8;
-/// CSA keeps clients across blocks / widths.
-pub const R_CSA_CROSS: u32 = 16;
-/// radar = 1 read back at this AP start: DFS channels usable (with the firmware's CAC).
-pub const R_DFS_AP: u32 = 32;
-/// AP and monitor run at once on this radio.
-pub const R_MON_CONC: u32 = 64;
-/// The firmware measures channel busy time (`chanim_stats`).
-pub const R_AIRTIME: u32 = 128;
-/// The adaptive radio (ARI, feature `ari`) runs.
-pub const R_CALIB: u32 = 256;
+// The `R_*` radio-fact bits live in `aridrv` (compiled in every build; this module only with `netsvc`).
+pub use crate::aridrv::{R_AIRTIME, R_BW40, R_BW80, R_CALIB, R_CSA_CROSS, R_CSA_SAME, R_DFS_AP, R_KNOWN, R_MON_CONC};
 
+/// Set by the CM5 AP bring-up (and the self-test): unused in a QEMU-only flavour without the self-test.
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))]
 pub fn set_radio(bits: u32) {
     RADIO.store(bits, Relaxed);
 }
