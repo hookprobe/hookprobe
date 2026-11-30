@@ -306,7 +306,7 @@ fn run_set_verdict(
         if v == bpf::DROP {
             // The rule MATCHED — an alert, not a wire action. decide() graduates it.
             let ctx = *ctx_cache.get_or_insert_with(|| DecideCtx::for_src(src));
-            let verdict = decide_fn(rules[i].class, ctx);
+            let verdict = port_block_scope(rules[i].id, crate::packet::ingress_is_lan(), decide_fn(rules[i].class, ctx));
             // A11 corroboration (SEVERITY only, never the wire): record this axis for the
             // source and, if it is now corroborated across >= K axes, stamp the alert
             // CRITICAL. `verdict` is UNCHANGED — decide_fn already mapped a reputation/scan
@@ -340,6 +340,22 @@ fn run_set_verdict(
         }
     }
     observed
+}
+
+/// The classic port blocks (rules 1/2/3: 4444, Telnet 23, 31337). Operator decision 2026-11-30 (Neuro doc 62 R-M5):
+/// they keep dropping traffic FROM THE INTERNET (worm / backdoor ingress: 10.6 M Telnet-worm frames dropped in IoT-23),
+/// but a LAN device's OWN use of those ports (an old NAS admin page over Telnet, say) is observed, never dropped —
+/// ADR 0023: legitimate traffic passes. The alert fires either way. "LAN" is the ingress port
+/// (`packet::verdict_lan`), never the source address: an RFC 1918 / CGNAT neighbour on the WAN side (double NAT)
+/// or a spoofed private source on the WAN is still dropped, and it works the same for IPv6.
+pub const PORT_BLOCK_RULES: [u16; 3] = [1, 2, 3];
+
+fn port_block_scope(id: u16, from_lan: bool, v: Verdict) -> Verdict {
+    if v == Verdict::FrameDrop && PORT_BLOCK_RULES.contains(&id) && from_lan {
+        Verdict::Observe
+    } else {
+        v
+    }
 }
 
 // ---- Tri-state verdict entry points (for the enforcement-separation matrix) ----
@@ -844,6 +860,16 @@ pub fn brute_answer6(frame: &[u8], lease: u32) {
 /// so the target's RST / SYN-ACK credits the right prober. Observation only — no verdict.
 pub fn scan_response_hook(frame: &[u8]) {
     let Some(meta) = crate::net::parse(frame) else { return };
+    // Rule 132 (UDP flood): a reply to a LAN client, credited AFTER un-NAT. Before un-NAT the IDS sees it addressed
+    // to the WAN IP, so classify cannot match it to the LAN device that is being metered.
+    if meta.ip_proto == crate::net::IPPROTO_UDP {
+        if let Some(dst) = crate::net::eth_ipv4_dst(frame) {
+            if crate::net::is_lan_v4(dst) {
+                crate::ratelimit::udp_flood_reply_at(dst, crate::behavioral::now_secs());
+            }
+        }
+        return;
+    }
     if meta.ip_proto != crate::net::IPPROTO_TCP || !meta.has_l4_ports() {
         return;
     }
@@ -857,6 +883,8 @@ pub fn scan_response_hook(frame: &[u8]) {
         if flags & 0x12 == 0x12 {
             let server = crate::net::eth_ipv4_src(frame);
             crate::behavioral::brute_answer_at(server, dst, meta.src_port, crate::behavioral::now_secs());
+            // Rule 133 (one-port sweep): the probed server answered the real LAN client (same reason as above).
+            crate::ratelimit::sweep_answer(server, meta.src_port, dst);
         }
     }
 }
@@ -1624,6 +1652,160 @@ pub fn udp_reflect_verdict_at(src: u32, dst: u32, sport: u16, now: u64) -> Optio
     let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
     fire(RULE_UDP_REFLECT, SEV_MED, v, src);
     Some(v)
+}
+
+/// UDP flood from one LAN source (Neuro doc 62 R-M1; operator go 2026-11-30). Observe-only.
+pub const RULE_UDP_FLOOD: u16 = 132;
+/// One-port horizontal sweep (Neuro doc 62 R-M4; operator go 2026-11-30). Observe-only.
+pub const RULE_PORT_SWEEP: u16 = 133;
+
+/// A UDP frame `src` -> `dst`. Outbound from a LAN device to a non-LAN address feeds rule 132; a frame to a LAN
+/// device credits its replies. Observe-only (FindingClass::Behavioral, ADR 0023).
+pub fn udp_flood_observe(src: u32, dst: u32) -> Option<Verdict> {
+    // multicast (224/4), reserved 240/4 and limited broadcast are not a conversation with an internet host: IPTV,
+    // NDI / Dante audio or a camera's multicast RTP at high rate must never look like a flood
+    if dst >> 28 >= 0xE {
+        return None;
+    }
+    let now = crate::behavioral::now_secs();
+    let (src_lan, dst_lan) = (crate::net::is_lan_v4(src), crate::net::is_lan_v4(dst));
+    if dst_lan && !src_lan {
+        crate::ratelimit::udp_flood_reply_at(dst, now);
+        return None;
+    }
+    if !src_lan || dst_lan || crate::ratelimit::is_local_ip(src) || !crate::ratelimit::udp_flood_sent_at(src, now) {
+        return None;
+    }
+    if !refire_ok(RULE_UDP_FLOOD, src, now) {
+        return None;
+    }
+    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
+    fire(RULE_UDP_FLOOD, SEV_MED, v, src);
+    Some(v)
+}
+
+/// A pure SYN `src` -> (`dst`, `dport`): rule 133's sweep meter. Observe-only.
+pub fn sweep_observe(src: u32, dst: u32, dport: u16) -> Option<Verdict> {
+    let now = crate::behavioral::now_secs();
+    if crate::ratelimit::is_local_ip(src) || !crate::ratelimit::sweep_syn_at(src, dst, dport, now) {
+        return None;
+    }
+    if !refire_ok(RULE_PORT_SWEEP, src, now) {
+        return None;
+    }
+    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
+    fire(RULE_PORT_SWEEP, SEV_MED, v, src);
+    Some(v)
+}
+
+/// `[P-rm4]`: rules 132 / 133 on a synthetic clock, and the inbound-only port blocks.
+#[allow(dead_code)] // called from the netsvc self-test block
+pub fn rm4_selftest() -> bool {
+    use crate::ratelimit as rl;
+    let dev = 0x0A63_0042u32;
+    let t0 = 2_000_000u64;
+    // ---- rule 132 ----
+    rl::udp_flood_reset();
+    let mut fired_at = 0u32;
+    for sec in 0..5u64 {
+        for _ in 0..2_500 {
+            if rl::udp_flood_sent_at(dev, t0 + sec) && fired_at == 0 {
+                fired_at = sec as u32 + 1;
+            }
+        }
+    }
+    // the 3rd flood second completes when the 4th second's first frame arrives
+    let flood = fired_at == 4;
+    // a conversation (1 reply per 4 sent) at the same rate never trips
+    rl::udp_flood_reset();
+    let mut conv = false;
+    for sec in 0..6u64 {
+        for i in 0..2_500u64 {
+            conv |= rl::udp_flood_sent_at(dev, t0 + sec);
+            if i % 4 == 0 {
+                rl::udp_flood_reply_at(dev, t0 + sec);
+            }
+        }
+    }
+    // below the rate, or not sustained (one flood second, then a quiet one, then one more), never trips
+    rl::udp_flood_reset();
+    let mut burst = false;
+    for (sec, n) in [(0u64, 3_000u32), (1, 100), (2, 3_000), (3, 100), (4, 3_000), (5, 10)] {
+        for _ in 0..n {
+            burst |= rl::udp_flood_sent_at(dev, t0 + sec);
+        }
+    }
+    // code review 2026-11-30: flood seconds 0,1,2 then silence until 10 still complete the streak (late, not lost);
+    // flood 0, quiet 1-4, flood 5 and 6 is only 2 consecutive seconds and never trips
+    rl::udp_flood_reset();
+    let mut late = false;
+    for (sec, n) in [(0u64, 3_000u32), (1, 3_000), (2, 3_000), (10, 1)] {
+        for _ in 0..n {
+            late |= rl::udp_flood_sent_at(dev, t0 + sec);
+        }
+    }
+    rl::udp_flood_reset();
+    let mut gap = false;
+    for (sec, n) in [(0u64, 3_000u32), (5, 3_000), (6, 3_000), (7, 1)] {
+        for _ in 0..n {
+            gap |= rl::udp_flood_sent_at(dev, t0 + sec);
+        }
+    }
+    // a colliding neighbour cannot wipe a flood in progress: interleave another source on every frame
+    rl::udp_flood_reset();
+    let mut shared = 0u32;
+    let other = (1u32..).map(|k| dev.wrapping_add(k << 8)).find(|&o| rl::uf_collides(dev, o)).unwrap_or(dev);
+    for sec in 0..5u64 {
+        for _ in 0..2_500 {
+            if rl::udp_flood_sent_at(dev, t0 + sec) && shared == 0 {
+                shared = sec as u32 + 1;
+            }
+            let _ = rl::udp_flood_sent_at(other, t0 + sec);
+        }
+    }
+    let streak_ok = late && !gap && shared == 4 && other != dev;
+    // multicast / broadcast destinations never feed rule 132 (no side effect: returns before metering)
+    let mcast = udp_flood_observe(dev, 0xEF01_0203).is_none() && udp_flood_observe(dev, 0xFFFF_FFFF).is_none();
+    rl::udp_flood_reset();
+    // ---- rule 133 ----
+    rl::sweep_reset();
+    let mut sweep_at = 0u32;
+    for i in 0..200u32 {
+        if rl::sweep_syn_at(dev, 0x2D00_0000 + i * 7919, 37215, t0 + (i / 300) as u64) && sweep_at == 0 {
+            sweep_at = i + 1;
+        }
+    }
+    let sweep = sweep_at >= rl::SWEEP_DISTINCT && sweep_at <= rl::SWEEP_DISTINCT + 16; // bitmap estimate: a few collisions
+    // a client connecting to 200 real servers on 443 (each answers) never trips
+    rl::sweep_reset();
+    let mut browse = false;
+    for i in 0..200u32 {
+        let srv = 0x3400_0000 + i * 104_729;
+        browse |= rl::sweep_syn_at(dev, srv, 443, t0);
+        rl::sweep_answer(srv, 443, dev);
+    }
+    // the window expires: a new window starts from zero
+    rl::sweep_reset();
+    for i in 0..40u32 {
+        let _ = rl::sweep_syn_at(dev, 0x2D00_0000 + i * 7919, 22, t0);
+    }
+    let windowed = !(40..80u32).any(|i| rl::sweep_syn_at(dev, 0x2D00_0000 + i * 7919, 22, t0 + rl::SWEEP_WINDOW_SECS + 1));
+    rl::sweep_reset();
+    // ---- inbound-only port blocks (rules 1/2/3) ----
+    // scoped by INGRESS: from a LAN port observed, from the WAN (any source address, RFC 1918 included) dropped
+    let ports = port_block_scope(2, true, Verdict::FrameDrop) == Verdict::Observe
+        && port_block_scope(1, true, Verdict::FrameDrop) == Verdict::Observe
+        && port_block_scope(2, false, Verdict::FrameDrop) == Verdict::FrameDrop
+        && port_block_scope(3, false, Verdict::FrameDrop) == Verdict::FrameDrop
+        && port_block_scope(302, true, Verdict::FrameDrop) == Verdict::FrameDrop // other rules untouched
+        && !crate::packet::ingress_is_lan(); // false outside verdict_lan
+    let observe = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(dev)) == Verdict::Observe;
+    let pass = flood && !conv && !burst && streak_ok && mcast && sweep && !browse && windowed && ports && observe;
+    arch_aarch64::_print(format_args!(
+        " [P-rm4] {} — Neuro doc 62: rule 132 UDP flood from one LAN source fires after 3 sustained seconds (at second {}, want 4) a conversation never {} bursty / not sustained never {} consecutive-only + no wipe by a colliding source {} multicast ignored {} | rule 133 one-port sweep fires at {} unanswered destinations (want ~{}) a client of 200 answering servers never {} windowed {} | rules 1/2/3 drop inbound only, scoped by ingress port (from a LAN port observed, from the WAN dropped whatever the source address, other rules untouched) {} | observe-only {}\n",
+        if pass { "PASS" } else { "FAIL" }, fired_at, !conv, !burst, streak_ok, mcast, sweep_at, rl::SWEEP_DISTINCT, !browse, windowed, ports, observe
+    ));
+    pass
 }
 
 /// `[P-rm13]`: rule 130 / 131 meters and the rule 121 incumbent table, on a synthetic clock.

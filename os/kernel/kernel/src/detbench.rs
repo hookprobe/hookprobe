@@ -6,14 +6,14 @@
 //!
 //! QEMU only (`--features detbench`): the corpus is a raw virtio disk built on the host by
 //! `tools/detbench/pcap2hqdb.py` from pcaps + label rules. Format `HQDB1`:
-//!   LBA 0: "HQDB1\0\0\0" | nrec u64 | nlabels u8 | … | label names at byte 64 (16 bytes each, ≤ 15)
+//!   LBA 0: "HQDB1\0\0\0" | nrec u64 | nlabels u8 | … | label names at byte 64 (16 bytes each, ≤ 24)
 //!   LBA 1…: a byte stream of records  ts_us u64 | label u8 | 0 | len u16 | frame[len]
 //! Output: `[DETBENCH] …` lines on the console, parsed by `tools/detbench/run.sh` into a report.
 
 use arch_aarch64::virtio_blk::VirtioBlk;
 use hal::BlockDev;
 
-const MAX_LABELS: usize = 15;
+const MAX_LABELS: usize = 24; // label names at byte 64, 16 bytes each: 64 + 24 * 16 = 448 <= 512
 const MAX_RULES: usize = 64;
 
 struct Reader<'a> {
@@ -80,6 +80,8 @@ pub fn run() -> bool {
     crate::rules::ra_router_reset();
     crate::ratelimit::VICTIM_SYN.reset();
     crate::ratelimit::REFLECT.reset();
+    crate::ratelimit::udp_flood_reset();
+    crate::ratelimit::sweep_reset();
     for _ in 0..nrec {
         let mut hd = [0u8; 12];
         if rd.fill(&mut hd).is_none() {
@@ -99,7 +101,12 @@ pub fn run() -> bool {
         crate::clock::replay_set((rel as u128 * freq as u128 / 1_000_000) as u64);
         frames[lab] += 1;
         crate::rules::LAST_DROP.store(0, core::sync::atomic::Ordering::Relaxed);
-        if crate::packet::verdict(&f[..len]).1 == crate::packet::DROP {
+        // the corpus carries no ingress port: a frame from a LAN (RFC 1918 / CGNAT) source was captured on the LAN
+        // side, so it replays as LAN ingress (rules 1/2/3 observe it); everything else replays as WAN
+        let s4 = crate::net::eth_ipv4_src(&f[..len]);
+        let lan_in = s4 != 0 && crate::net::is_lan_v4(s4);
+        let v = if lan_in { crate::packet::verdict_lan(&f[..len]) } else { crate::packet::verdict(&f[..len]) };
+        if v.1 == crate::packet::DROP {
             drops[lab] += 1;
             let ld = crate::rules::LAST_DROP.load(core::sync::atomic::Ordering::Relaxed);
             let key = ((ld >> 8) as u16, (ld & 0xff) as u8);
