@@ -81,6 +81,10 @@ def wifi_diag_arg(words):
         return 5 << 28 | (int(words[2]) & 0xFFF) << 16 | h(words[1])
     if op == "ari" and len(words) == 1:
         return 6 << 28
+    if op == "ari-to" and len(words) == 2 and 0 < int(words[1], 16) <= 0xFFFF:
+        return 7 << 28 | int(words[1], 16)
+    if op == "ari-fail" and len(words) == 2 and 1 <= int(words[1]) <= 600:
+        return 8 << 28 | int(words[1])
     return None
 
 
