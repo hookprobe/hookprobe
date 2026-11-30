@@ -14,6 +14,21 @@
 //! command per excursion; the harness keeps its state in its own .bss between excursions. Everything the server
 //! writes is untrusted input to EL1.
 
+/// The server's address window (assigned by the kernel session, D3). QEMU: the crate's proposed base, free above
+/// el0-neuro (ends 0xBE02_8000). CM5: the free gap of the GB5 user window between el0-neuro (ends 0x1_4028_8000) and
+/// el0-hsh (0x1_4030_0000). Layout: image, then stack, then the IO region (`IO_SIZE` rounded up to whole pages).
+pub const BASE_QEMU: usize = 0xBE80_0000;
+pub const BASE_CM5: usize = 0x1_4029_0000;
+pub const IMAGE_MAX: usize = 0x2_0000;
+pub const STACK_OFF: usize = IMAGE_MAX;
+pub const STACK_SIZE: usize = 0x8000;
+pub const IO_OFF_WIN: usize = STACK_OFF + STACK_SIZE;
+pub const IO_PAGES: usize = IO_SIZE.div_ceil(0x1000);
+pub const WINDOW_END: usize = IO_OFF_WIN + IO_PAGES * 0x1000;
+const _: () = assert!(BASE_CM5 >= 0x1_4028_8000 && BASE_CM5 + WINDOW_END <= 0x1_4030_0000, "el0-harness CM5 window overlaps el0-neuro / el0-hsh");
+const _: () = assert!(BASE_QEMU >= 0xBE02_8000 && BASE_QEMU + WINDOW_END <= 0xBF00_0000, "el0-harness QEMU window");
+const _: () = assert!(IO_PAGES == 6);
+
 pub const MAGIC: u32 = u32::from_le_bytes(*b"HQCN");
 pub const H_MAGIC: usize = 0;
 pub const H_CMD: usize = 4;
@@ -78,6 +93,16 @@ mod tests {
 
     fn has(needle: &str) -> bool {
         SRC.contains(needle)
+    }
+
+    /// The server crate's own window constants must equal the kernel's assignment (it maps exactly these pages).
+    #[test]
+    fn window_matches_the_server_crate() {
+        const MAIN: &str = include_str!("../../../conductor/el0-harness/src/main.rs");
+        assert!(MAIN.contains("const BASE: usize = 0xBE80_0000;") || MAIN.contains("const BASE_QEMU: usize = 0xBE80_0000;"),
+            "el0-harness's QEMU base is not hal::conductorabi::BASE_QEMU");
+        assert!(MAIN.contains(&format!("pub const IMAGE_MAX: usize = 0x{:x}_{:04x};", IMAGE_MAX >> 16, IMAGE_MAX & 0xffff)), "IMAGE_MAX drifted");
+        assert!(MAIN.contains("pub const STACK_SIZE: usize = 0x8000;"), "STACK_SIZE drifted");
     }
 
     #[test]
