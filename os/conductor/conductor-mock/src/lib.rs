@@ -3,6 +3,7 @@
 //! ledger sink) and a scripted mock worker that can behave or misbehave. Used by the gate tests, the fuzz
 //! tests and the measurement tool. Never part of a device image.
 
+use conductor_core::abi;
 use conductor_core::cap::{self, SignRequest};
 use conductor_core::class::{DataClass, OwnerPolicy, Tier};
 use conductor_core::crypto::{public_key, sha256, sign, TAG_RESULT};
@@ -407,6 +408,10 @@ pub struct Report {
     pub sequence_text: String,
     pub sessions_opened: Vec<Tier>,
     pub sessions_closed: Vec<Tier>,
+    /// Events the harness received through the IO page's bytes, and events too large for the page (delivered
+    /// directly; a device's host could not send them).
+    pub events_through_bytes: usize,
+    pub events_too_large: usize,
 }
 
 impl Kernel {
@@ -455,18 +460,35 @@ impl Kernel {
                 self.now += self.latency_ms;
             }
             let now = self.now;
-            match &ev {
-                Owned::Start => h.handle(now, Event::Start, &mut out),
-                Owned::Tick => h.handle(now, Event::Tick, &mut out),
-                Owned::Session(t, b) => h.handle(now, Event::SessionOpened { tier: *t, binding: *b }, &mut out),
-                Owned::Signed(b) => h.handle(now, Event::Signed(b), &mut out),
-                Owned::SignRefused => h.handle(now, Event::SignRefused(1), &mut out),
-                Owned::Frame(b) => h.handle(now, Event::Frame(b), &mut out),
-                Owned::Tool(c, d) => h.handle(now, Event::ToolResult { class: *c, data: d.as_bytes() }, &mut out),
-                Owned::ToolTyped(c, f, d) => h.handle(now, Event::ToolOutcome { class: *c, finding: *f, data: d.as_bytes() }, &mut out),
-                Owned::ToolFailed => h.handle(now, Event::ToolFailed, &mut out),
-                Owned::Cancel => h.handle(now, Event::Cancel, &mut out),
+            let event = match &ev {
+                Owned::Start => Event::Start,
+                Owned::Tick => Event::Tick,
+                Owned::Session(t, b) => Event::SessionOpened { tier: *t, binding: *b },
+                Owned::Signed(b) => Event::Signed(b),
+                Owned::SignRefused => Event::SignRefused(1),
+                Owned::Frame(b) => Event::Frame(b),
+                Owned::Tool(c, d) => Event::ToolResult { class: *c, data: d.as_bytes() },
+                Owned::ToolTyped(c, f, d) => Event::ToolOutcome { class: *c, finding: *f, data: d.as_bytes() },
+                Owned::ToolFailed => Event::ToolFailed,
+                Owned::Cancel => Event::Cancel,
+            };
+            // The harness gets the event as the device's host sends it: through the IO page's bytes
+            // (`abi::encode_event`, then `abi::decode_event`). An event too large for the page cannot reach the
+            // harness on a device; the mock still delivers it, and counts it.
+            let mut inb = vec![0u8; abi::IN_MAX];
+            match abi::encode_event(now, &event, &mut inb) {
+                Some(n) => {
+                    let (t, e) = abi::decode_event(&inb[..n]).expect("the harness decodes what the host wrote");
+                    assert_eq!(t, now);
+                    h.handle(t, e, &mut out);
+                    rep.events_through_bytes += 1;
+                }
+                None => {
+                    h.handle(now, event, &mut out);
+                    rep.events_too_large += 1;
+                }
             }
+            host_reads_back(&out, h);
             let mut session = [0u8; 32];
             for a in out.iter().copied() {
                 rep.actions.push(a);
@@ -544,6 +566,69 @@ impl Kernel {
         let n = h.write_sequence(&mut text).expect("the sequence fits");
         rep.sequence_text = String::from_utf8(text[..n].to_vec()).expect("the sequence is text");
         rep
+    }
+}
+
+/// What the device's host sees of one step: the actions through the IO page's bytes (`abi::encode_output`, then
+/// `abi::decode_output`). Every field must be what the harness emitted, and the payload must be the sign request
+/// (as an HP-EXEC body) after a Sign, or the bytes to send after a Send.
+fn host_reads_back(acts: &Actions, h: &Harness) {
+    use abi::{HostAction, HostCall};
+    let mut buf = vec![0u8; abi::OUT_MAX];
+    let n = abi::encode_output(acts, h, &mut buf).expect("the actions fit the OUT window");
+    let o = abi::decode_output(&buf[..n]).expect("the host decodes the harness's output");
+    assert_eq!(o.n, acts.len());
+    assert!(o.actions[o.n..].iter().all(Option::is_none));
+    let call = |c: ToolCall| match c {
+        ToolCall::EvidenceGet { ev } => HostCall::EvidenceGet { ev },
+        ToolCall::FlowCount { ev, hours } => HostCall::FlowCount { ev, hours },
+        ToolCall::Investigate { tool, entity, minutes, policy } => HostCall::Investigate { tool, minutes, policy, alias: h.entity(entity).expect("the alias of the call") },
+    };
+    let (mut sign, mut send) = (false, false);
+    for (a, got) in acts.iter().zip(o.actions.iter()) {
+        let got = got.expect("one host action per action");
+        match *a {
+            Action::OpenSession { tier } => assert_eq!(got, HostAction::OpenSession { tier: tier as u8 }),
+            Action::CloseSession { tier } => assert_eq!(got, HostAction::CloseSession { tier: tier as u8 }),
+            Action::Sign => {
+                sign = true;
+                assert_eq!(got, HostAction::Sign)
+            }
+            Action::StartLease { tier, until_ms, egress_policy_id } => assert_eq!(got, HostAction::StartLease { tier: tier as u8, until_ms, egress_policy_id }),
+            Action::EndLease { tier } => assert_eq!(got, HostAction::EndLease { tier: tier as u8 }),
+            Action::Send => {
+                send = true;
+                assert_eq!(got, HostAction::Send)
+            }
+            Action::RunTool(c) => assert_eq!(got, HostAction::RunTool(call(c))),
+            Action::Propose(c) => assert_eq!(got, HostAction::Propose(call(c))),
+            Action::Ledger(rec) => {
+                let mut b = [0u8; conductor_core::ledger::RECORD_LEN];
+                rec.encode(&mut b);
+                assert_eq!(got, HostAction::Ledger(&b))
+            }
+            Action::Finished(out) => {
+                let (want_kind, want_code) = match out {
+                    Outcome::Verified(v) => (1, v.finding as u16),
+                    Outcome::Rejected(v) => (2, v as u16),
+                    Outcome::Refused(r) => (3, r as u16),
+                    Outcome::Aborted(a) => (4, a as u16),
+                    Outcome::Investigated(i) => (5, i as u16),
+                };
+                let HostAction::Finished { kind, code, .. } = got else { panic!("a Finished reads back as {got:?}") };
+                assert_eq!((kind, code), (want_kind, want_code));
+            }
+        }
+    }
+    assert!(!(sign && send), "one step never asks for a signature and a send together");
+    if sign {
+        // The sign request rides as an HP-EXEC body with zero authority fields; the host reads the request back.
+        let body = cap::HpExec::decode(o.payload).expect("the payload is an HP-EXEC body");
+        assert_eq!(&body.req, h.sign_request().expect("sign request"));
+    } else if send {
+        assert_eq!(o.payload, h.tx());
+    } else {
+        assert!(o.payload.is_empty());
     }
 }
 
