@@ -30,6 +30,73 @@ pub fn set_cores_running(n: u32) {
     HW_CORES_RUNNING.store(n, Relaxed);
 }
 
+/// ADR 0073 D3: what metal proved about the radio, set at the AP bring-up (`R_*` bits). 0 = nothing known.
+static RADIO: AtomicU32 = AtomicU32::new(0);
+/// The firmware is one a metal audit covered (its `ver` banner parsed to an audited version).
+pub const R_KNOWN: u32 = 1;
+pub const R_BW40: u32 = 2;
+pub const R_BW80: u32 = 4;
+/// CSA keeps clients for a same-block primary move.
+pub const R_CSA_SAME: u32 = 8;
+/// CSA keeps clients across blocks / widths.
+pub const R_CSA_CROSS: u32 = 16;
+/// radar = 1 read back at this AP start: DFS channels usable (with the firmware's CAC).
+pub const R_DFS_AP: u32 = 32;
+/// AP and monitor run at once on this radio.
+pub const R_MON_CONC: u32 = 64;
+/// The firmware measures channel busy time (`chanim_stats`).
+pub const R_AIRTIME: u32 = 128;
+/// The adaptive radio (ARI, feature `ari`) runs.
+pub const R_CALIB: u32 = 256;
+
+pub fn set_radio(bits: u32) {
+    RADIO.store(bits, Relaxed);
+}
+
+/// The radio ids granted / denied (with the measured reason), only when the AP is up.
+fn for_each_radio(granted: &mut dyn FnMut(&str), denied: &mut dyn FnMut(&str, &str)) {
+    if !WIFI_AP.load(Relaxed) {
+        return;
+    }
+    let r = RADIO.load(Relaxed);
+    let has = |b: u32| r & b != 0;
+    if has(R_BW80) {
+        granted("wifi_bw80");
+    }
+    if has(R_BW40) {
+        granted("wifi_bw40");
+    }
+    if has(R_CSA_SAME) || has(R_CSA_CROSS) {
+        granted("wifi_csa");
+    } else {
+        denied("wifi_csa", "Changing channel without disconnecting devices is not verified for this radio firmware");
+    }
+    if has(R_DFS_AP) {
+        granted("wifi_dfs_ap");
+    } else {
+        denied("wifi_dfs_ap", "Radar detection was not confirmed by the radio at start-up, so radar-checked (DFS) channels are not used");
+    }
+    if has(R_MON_CONC) {
+        granted("wifi_monitor");
+    } else {
+        denied("wifi_monitor", if has(R_KNOWN) {
+            "This radio's firmware crashes if it monitors while serving the network (measured); Wi-Fi monitoring needs a second radio"
+        } else {
+            "Monitoring while serving the network is not verified for this radio firmware"
+        });
+    }
+    if has(R_AIRTIME) {
+        granted("wifi_airtime");
+    } else {
+        denied("wifi_airtime", "This radio cannot measure how busy a channel is; channel quality is estimated from neighbouring networks");
+    }
+    if has(R_CALIB) {
+        granted("wifi_calibration");
+    } else {
+        denied("wifi_calibration", "Automatic Wi-Fi channel checks are not enabled on this build; the channel chosen at start-up is kept");
+    }
+}
+
 /// The Wi-Fi AP is beaconing (set by the AP bring-up).
 pub fn set_wifi_ap(up: bool) {
     WIFI_AP.store(up, Relaxed);
@@ -63,6 +130,7 @@ pub fn for_each_granted(f: &mut dyn FnMut(&str)) {
     if WPA3.load(Relaxed) {
         f("wpa3");
     }
+    for_each_radio(f, &mut |_, _| {});
 }
 
 /// `["ids",...]`
@@ -103,6 +171,12 @@ pub fn render(w: &mut JsonBuf) {
         }
         w.raw("\"wifi_ap\":\"No Wi-Fi access point on this device or build\"");
     }
+    for_each_radio(&mut |_| {}, &mut |id, why| {
+        w.raw(",");
+        w.string(id);
+        w.raw(":");
+        w.string(why);
+    });
     w.raw("}");
     let ram = HW_RAM.load(Relaxed);
     if ram != 0 {
@@ -120,14 +194,14 @@ pub fn render(w: &mut JsonBuf) {
 
 /// [P-caps]
 pub fn selftest() -> bool {
-    let mut b = [0u8; 1024];
+    let mut b = [0u8; 2048];
     let mut w = JsonBuf::new(&mut b[..]);
     set_wifi_ap(false);
     render(&mut w);
     let n = w.len;
     let s = core::str::from_utf8(&b[..n]).unwrap_or("");
     let off = s.starts_with("{\"source\":\"manifest\",\"schema\":2,\"granted\":[\"ids\",") && s.contains("\"wifi_ap\":\"No Wi-Fi") && !s.contains("\"wifi_ap\",") && s.ends_with("}}");
-    let mut b2 = [0u8; 1024];
+    let mut b2 = [0u8; 2048];
     let mut w2 = JsonBuf::new(&mut b2[..]);
     set_wifi_ap(true);
     set_wpa3(true);
@@ -135,9 +209,41 @@ pub fn selftest() -> bool {
     let n2 = w2.len;
     let s2 = core::str::from_utf8(&b2[..n2]).unwrap_or("");
     let on = s2.contains("\"wifi_ap\",\"wpa3\"]") && !s2.contains("\"wifi_ap\":") && s2.contains("\"guest_ssid\":\"This Wi-Fi firmware");
+    // ADR 0073: the radio facts metal proved (7.45.265: 40/80, same-block CSA, radar confirmed, ARI on; no AP+monitor,
+    // no airtime) — granted / denied with the measured reason, and nothing about the radio while the AP is down
+    set_radio(R_KNOWN | R_BW40 | R_BW80 | R_CSA_SAME | R_DFS_AP | R_CALIB);
+    let mut b3 = [0u8; 2048];
+    let mut w3 = JsonBuf::new(&mut b3[..]);
+    render(&mut w3);
+    let n3 = w3.len;
+    let s3 = core::str::from_utf8(&b3[..n3]).unwrap_or("");
+    let radio = s3.contains("\"wpa3\",\"wifi_bw80\",\"wifi_bw40\",\"wifi_csa\",\"wifi_dfs_ap\",\"wifi_calibration\"]")
+        && s3.contains("\"wifi_monitor\":\"This radio's firmware crashes") && s3.contains("\"wifi_airtime\":\"This radio cannot measure")
+        && s3.ends_with("}");
+    set_radio(0);
+    let mut b4 = [0u8; 2048];
+    let mut w4 = JsonBuf::new(&mut b4[..]);
+    render(&mut w4);
+    let n4 = w4.len;
+    let s4 = core::str::from_utf8(&b4[..n4]).unwrap_or("");
+    let unknown = s4.contains("\"wifi_csa\":\"Changing channel without disconnecting devices is not verified")
+        && s4.contains("\"wifi_calibration\":\"Automatic Wi-Fi channel checks are not enabled") && !s4.contains("\"wifi_bw80\"");
+    set_wifi_ap(false);
+    let none = {
+        let mut b5 = [0u8; 2048];
+        let mut w5 = JsonBuf::new(&mut b5[..]);
+        set_radio(R_KNOWN | R_BW80);
+        render(&mut w5);
+        let n5 = w5.len;
+        let s5 = core::str::from_utf8(&b5[..n5]).unwrap_or("");
+        !s5.contains("wifi_bw80") && !s5.contains("wifi_monitor")
+    };
+    set_radio(0);
     set_wifi_ap(false);
     set_wpa3(false);
-    let pass = off && on;
+    let pass = off && on && radio && unknown && none;
+    arch_aarch64::_print(format_args!(" [P-caps-radio] {} — ADR 0073 radio facts in the manifest: audited firmware -> 40/80, CSA, DFS-AP, calibration granted; monitor + airtime denied with the measured reason={} | unknown firmware -> CSA / calibration denied, no width claims={} | AP down -> no radio ids={}\n",
+        if radio && unknown && none { "PASS" } else { "FAIL" }, radio, unknown, none));
     arch_aarch64::_print(format_args!(
         " [P-caps] {} — GET /api/capabilities (UI contract: source manifest, schema 2, granted ids, denied id -> reason): no AP -> wifi_ap denied with a reason={} | AP + WPA3 up -> granted, guest_ssid denied with the measured firmware reason={}\n",
         if pass { "PASS" } else { "FAIL" }, off, on
