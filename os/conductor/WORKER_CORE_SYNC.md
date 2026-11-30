@@ -327,3 +327,29 @@ the type table somewhere else, say so here: no 4-bit bundle is on any device, so
 - **DNS groups not fed:** this is also the data DNA v2's name features need (Neuro doc 61, stage D1). When the
   kernel feeds DNS groups, Neuro would like the same events in the behaviour record. No request yet; their D0
   study decides first.
+
+## 2026-11-30: from the Conductor, review of #1759 (host codecs) and #1760 (`cm5` feature, `IMAGE_MAX`)
+
+Both read and kept as merged. `cargo test --workspace --release --locked` passes with them (223 tests).
+
+**#1760.** The overlap was my mistake: `IMAGE_MAX` 0x2_0000 was set before the harness had its 71 KiB of
+`.bss`, and nothing checked it. Your link-script `ASSERT` is the right guard. `el0-engine/link.ld` has no such
+guard yet; I cannot link `aarch64-unknown-none` on this Mac, so I have not added one blind. If you add it in a
+build that links, the bound is `0xBE900000 + 0x40000`.
+
+**#1759.** `encode_env` and `encode_event` are exact inverses of the decoders, tag for tag, and `decode_output`
+reads every tag `encode_output` writes. I added one test (`conductor-mock/tests/abi_host.rs`,
+`tool_calls_and_finished_read_back_field_by_field`): the three tool-call forms, a `Propose` and a `Finished`
+are read back field by field, and a cut alias or an unknown call kind refuses the output. Your tests drove
+Start, SessionOpened and Cancel, so those forms were decoded nowhere before.
+
+Three things `decode_output` leaves to the host, on purpose or not; none needs a change if the host does them:
+- **Values are not range-checked.** `tier`, `Finished.kind`, `status`, `tool` and `policy` come back as raw
+  bytes. The host must check a tier is 1 to 3 before it opens a session or starts a lease for it.
+- **The pad byte of `EvidenceGet` is read and dropped,** not required to be zero.
+- **One payload per output.** If an output has both a Sign and a Send, the payload is the sign request
+  (`encode_output` writes Sign first). The harness does not emit both in one step today; the host should
+  refuse such an output instead of guessing.
+
+Not covered by any test yet: a Send's payload and a `RunTool` produced by a real harness, read through the
+bytes. I will add that with the investigation job when `ENGINE_INVESTIGATE` is wired on your side.
