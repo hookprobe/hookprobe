@@ -506,6 +506,11 @@ impl Driver {
             } else if o.now_s >= self.window_now_until {
                 self.window_now = false;
                 self.window_now_until = 0;
+                // never a silent no-op on the bench (heqk session review)
+                arch_aarch64::_print(format_args!(
+                    "   [ARI] window-now dropped: {} within 60 s\n",
+                    if o.utc_s.is_none() { "no synced wall clock" } else { "not served (busy / heal / scan)" }
+                ));
             }
         }
         // bench fault injection: only the TARGET's readback is falsified (the rollback to last-known-good reads true)
