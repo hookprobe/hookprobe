@@ -18374,8 +18374,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         fail("the job after a cancel was not the same answer");
     }
     kprint!(
-        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; the investigation turn (ENGINE_INVESTIGATE, {}-byte prompt with the five tools) answered the build host's {} bytes on both cores ({} tokens); {} ms and {} ms per answer ({})\n",
-        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], ms[1], RATE_LABEL
+        " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; the investigation turn (ENGINE_INVESTIGATE, {}-byte prompt with the five tools) answered the build host's {} bytes on both cores ({} tokens); {} ms on core {} ({}) and {} ms on core {} (scalar) per answer ({})\n",
+        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, ms[1], b.idx, RATE_LABEL
     );
 }
 
@@ -18947,7 +18947,7 @@ fn p_smp_litmus(a: &mut arch_aarch64::smp::Port, freq: u64) {
         fail("a forbidden outcome occurred with barriers");
     }
     kprint!(
-        " [P-smp-litmus] PASS memory-ordering suite core 0 <-> worker, {} rounds each: SB with dmb ish 0 forbidden (both loads 0), MP with dmb ishst/ishld 0 forbidden (flag seen, data stale); without barriers SB {} and MP {} forbidden outcomes observed (with a 0-63 spin jitter on core 0's half; under QEMU TCG the two halves essentially never overlap, so these counts are 0 here and mean something only on the A76, P3); {} ms emulated\n",
-        ROUNDS, counts[1], counts[3], t_total * 1000 / freq.max(1)
+        " [P-smp-litmus] PASS memory-ordering suite core 0 <-> worker, {} rounds each: SB with dmb ish 0 forbidden (both loads 0), MP with dmb ishst/ishld 0 forbidden (flag seen, data stale); without barriers SB {} and MP {} forbidden outcomes observed (with a 0-63 spin jitter on core 0's half; under QEMU TCG the two halves essentially never overlap, so these counts are 0 here and mean something only on the A76, P3); {} ms ({})\n",
+        ROUNDS, counts[1], counts[3], t_total * 1000 / freq.max(1), RATE_LABEL
     );
 }
