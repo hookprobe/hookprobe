@@ -62,7 +62,7 @@ Image `rm13-g56` (main with #1764, plus the heqk session's #1772), flavour `ari,
 
 No panic, crash or FWTRAP over 4 boots.
 
-**Not checked:** `/api/wifi/calibration` after the reboot (the script had no owner session).
+**API after the reboot** (same boot, owner session; `calibration-after-reboot.json` in the log dir): `enabled:true`, `calibration.seq 1` with the one record intact (trigger operator, from 53292 = 0xd02c, to 57386 = 0xe02a, method restart, decision change, outcome committed, `recover_s 10`), `months` 2026-11: evaluations 1, changes 1, committed 1.
 
 **Bench gotcha:** `wifi diag csa` does not update the AP loop's `chosen_cs`, so ARI still sees the old channel as
 current. Set up a test with `wifi diag bounce` instead. ARI's own CSA path does update `chosen_cs`.
