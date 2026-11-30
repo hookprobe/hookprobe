@@ -56,6 +56,30 @@ pub fn caps_for(ver: &[u8]) -> RadioCaps {
     }
 }
 
+/// The manifest radio facts (`capabilities::R_*`) a capability set proves.
+pub fn cap_bits(c: &RadioCaps) -> u32 {
+    use crate::capabilities::*;
+    let mut b = 0;
+    if *c == CAPS_7_45_265 {
+        b |= R_KNOWN;
+    }
+    if c.bw_cap_5g & BW_CAP_40 != 0 && c.max_mhz >= 40 {
+        b |= R_BW40;
+    }
+    if c.bw_cap_5g & BW_CAP_80 != 0 && c.max_mhz >= 80 {
+        b |= R_BW80;
+    }
+    match c.csa {
+        CsaScope::SameBlock => b |= R_CSA_SAME,
+        CsaScope::CrossBlock => b |= R_CSA_SAME | R_CSA_CROSS,
+        CsaScope::None => {}
+    }
+    if c.ap_monitor_concurrent {
+        b |= R_MON_CONC;
+    }
+    b
+}
+
 /// Passive dwell per scanned chanspec, ms (Phase 1 check G: 114 ms off-channel, client gap ≤ 0.6 s).
 pub const DWELL_MS: u32 = 110;
 /// Wi-Fi RX frames per second, averaged over [`ACT_WINDOW_S`], above which the associated stations count as active.

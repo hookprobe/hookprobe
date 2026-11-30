@@ -3791,6 +3791,13 @@ fn cm5_p10_probe() {
                                 capabilities::set_wifi_ap(ap.up_ok && ap.ssid_ok);
                                 #[cfg(feature = "wpa3")]
                                 capabilities::set_wpa3(cyw43::ap_security() != cyw43::SEC_WPA2);
+                                // ADR 0073 D3: what metal proved about this radio (keyed on the firmware's ver banner), the
+                                // radar read-back of this AP start, and whether the adaptive radio runs
+                                let (vok, vbuf, vlen) = cyw43::ver_result();
+                                let rc = if vok { aridrv::caps_for(&vbuf[..vlen.min(vbuf.len())]) } else { aridrv::CAPS_UNKNOWN };
+                                capabilities::set_radio(aridrv::cap_bits(&rc)
+                                    | if cyw43::radar_on() { capabilities::R_DFS_AP } else { 0 }
+                                    | if cfg!(feature = "ari") { capabilities::R_CALIB } else { 0 });
                             }
                             kprint!("   [P11-AP2] cap_has_ap={} apsta={} set_ap={} infra={} chan={} wsec={} wpa_auth={} up={} ssid={} | get_ap={} bssid {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} mac_set={} ev={} gtk={} bssid_rb={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} verified={}\n",
                                 ap.cap_has_ap, ap.apsta_ok, ap.set_ap_ok, ap.infra_ok, ap.chan_ok, ap.wsec_ok,
