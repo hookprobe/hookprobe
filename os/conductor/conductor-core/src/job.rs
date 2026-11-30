@@ -9,7 +9,7 @@ use crate::buf::Buf;
 use crate::cap::{cache_scope, energy, offload};
 use crate::class::DataClass;
 use crate::limits::*;
-use crate::wire::Reader;
+use crate::wire::{Reader, Writer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -323,5 +323,85 @@ impl JobSpec {
             return Err(JobError::Length);
         }
         Ok(())
+    }
+}
+
+// ------------------------------------------------------------------ the issuer's side (the kernel)
+
+/// A job whose evidence is a window's context, as its issuer holds it: borrowed text, no 9 KiB `JobSpec`.
+/// [`ContextJob::encode`] writes the bytes [`JobSpec::decode_into`] reads, so the layout has one definition.
+#[derive(Clone, Copy, Debug)]
+pub struct ContextJob<'a> {
+    pub job_id: [u8; 16],
+    pub model_digest: [u8; 32],
+    /// 0 for an explainer turn; investigation bits (`tools::bit::INV_ALL`) for an investigation turn.
+    pub tools_granted: u8,
+    /// Raw L0 verdict (0 = none).
+    pub l0: u8,
+    /// `deadline_ms` is absolute on the device's monotonic clock: the issuer adds its time limit to now.
+    pub budget: Budget,
+    pub affinity_id: [u8; 16],
+    pub cache_scope: u8,
+    pub offload_hints: u8,
+    pub energy_policy: u8,
+    pub slo_ttft_ms: u32,
+    pub slo_tpot_ms: u32,
+    pub intent: &'a [u8],
+    /// `DataClass` as a byte.
+    pub context_class: u8,
+    /// `neuro_contract::cards::build_window`'s output.
+    pub context: &'a [u8],
+}
+
+/// The fixed part every job starts with, up to and including the intent.
+fn put_head(w: &mut Writer, ids: (&[u8; 16], &[u8; 32]), opts: [u8; 6], affinity: &[u8; 16], slo: [u32; 2], b: &Budget, intent: &[u8]) -> Option<()> {
+    w.put(ids.0)?;
+    w.put(ids.1)?;
+    w.put(&opts)?;
+    w.put(affinity)?;
+    for v in [slo[0], slo[1], b.max_out_units_total, b.max_compute_ms_total, b.per_call_compute_ms] {
+        w.u32(v)?;
+    }
+    w.u64(b.deadline_ms)?;
+    w.u16(u16::try_from(intent.len()).ok()?)?;
+    w.put(intent)
+}
+
+impl ContextJob<'_> {
+    /// Write the job. Returns its length, or `None` if `out` is too small or a text is longer than its field.
+    /// It does not judge the job: `JobSpec::decode_into` does, on the harness's side.
+    pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
+        if self.intent.len() > MAX_INTENT || self.context.len() > MAX_CONTEXT {
+            return None;
+        }
+        let mut w = Writer::new(out);
+        let opts = [self.tools_granted, self.l0, self.budget.max_steps, self.cache_scope, self.offload_hints, self.energy_policy];
+        put_head(&mut w, (&self.job_id, &self.model_digest), opts, &self.affinity_id, [self.slo_ttft_ms, self.slo_tpot_ms], &self.budget, self.intent)?;
+        w.u8(0)?; // no evidence cards
+        w.u8(self.context_class)?;
+        w.u16(u16::try_from(self.context.len()).ok()?)?;
+        w.put(self.context)?;
+        Some(w.len())
+    }
+}
+
+impl JobSpec {
+    /// Write a decoded job back: the inverse of [`JobSpec::decode_into`], byte for byte.
+    pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
+        let mut w = Writer::new(out);
+        let opts = [self.tools_granted, self.l0, self.budget.max_steps, self.cache_scope, self.offload_hints, self.energy_policy];
+        put_head(&mut w, (&self.job_id, &self.model_digest), opts, &self.affinity_id, [self.slo_ttft_ms, self.slo_tpot_ms], &self.budget, self.intent.as_slice())?;
+        w.u8(u8::try_from(self.n_evidence).ok()?)?;
+        for e in self.evidence() {
+            w.u16(e.id)?;
+            w.u8(e.class as u8)?;
+            w.u8(u8::from(e.required))?;
+            w.u16(u16::try_from(e.card.len()).ok()?)?;
+            w.put(e.card.as_slice())?;
+        }
+        w.u8(self.context_class)?;
+        w.u16(u16::try_from(self.context.len()).ok()?)?;
+        w.put(self.context.as_slice())?;
+        Some(w.len())
     }
 }
