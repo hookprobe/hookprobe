@@ -229,6 +229,182 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
     Some(w.len())
 }
 
+// ------------------------------------------------------------------ the host side (the kernel)
+//
+// The kernel loads el0-harness and drives it through this ABI: it writes env ‖ job and events, and reads actions.
+// These are the host's halves of the codecs above (requested by the kernel session for its harness host, ADR 0071
+// D3), so the wire format has one definition; `conductor-mock/tests/abi_host.rs` round-trips every one of them
+// against the harness-side code.
+
+/// The IN of CMD_LOAD's first `ENV_LEN` bytes: the inverse of [`decode_env`].
+pub fn encode_env(e: &Env, out: &mut [u8; ENV_LEN]) -> Option<()> {
+    let mut w = Writer::new(out);
+    w.put(&e.device_pk)?;
+    w.u8(u8::from(e.policy.remote_enabled))?;
+    w.u8(e.policy.tiers)?;
+    w.u8(u8::from(e.policy.fingerprints_p1))?;
+    w.u8(u8::from(e.policy.addresses_p1))?;
+    for wi in e.workers.iter().skip(1) {
+        w.u8(u8::from(wi.present))?;
+        w.put(&wi.public_key)?;
+        w.put(&wi.egress_policy_id)?;
+        w.u8(u8::from(wi.available))?;
+        w.u8(u8::from(wi.idle))?;
+    }
+    (w.len() == ENV_LEN).then_some(())
+}
+
+/// The IN of CMD_EVENT: the inverse of [`decode_event`]. Returns the length written.
+pub fn encode_event(now_ms: u64, ev: &Event, out: &mut [u8]) -> Option<usize> {
+    let mut w = Writer::new(out);
+    let bytes = |w: &mut Writer, b: &[u8]| -> Option<()> {
+        w.u16(u16::try_from(b.len()).ok()?)?;
+        w.put(b)
+    };
+    match *ev {
+        Event::Start => {
+            w.u8(1)?;
+            w.u64(now_ms)?;
+        }
+        Event::SessionOpened { tier, binding } => {
+            w.u8(2)?;
+            w.u64(now_ms)?;
+            w.u8(tier)?;
+            w.put(&binding)?;
+        }
+        Event::SessionFailed => {
+            w.u8(3)?;
+            w.u64(now_ms)?;
+        }
+        Event::Signed(b) => {
+            w.u8(4)?;
+            w.u64(now_ms)?;
+            bytes(&mut w, b)?;
+        }
+        Event::SignRefused(code) => {
+            w.u8(5)?;
+            w.u64(now_ms)?;
+            w.u16(code)?;
+        }
+        Event::Frame(b) => {
+            w.u8(6)?;
+            w.u64(now_ms)?;
+            bytes(&mut w, b)?;
+        }
+        Event::ToolResult { class, data } => {
+            w.u8(7)?;
+            w.u64(now_ms)?;
+            w.u8(class)?;
+            bytes(&mut w, data)?;
+        }
+        Event::ToolFailed => {
+            w.u8(8)?;
+            w.u64(now_ms)?;
+        }
+        Event::Tick => {
+            w.u8(9)?;
+            w.u64(now_ms)?;
+        }
+        Event::Cancel => {
+            w.u8(10)?;
+            w.u64(now_ms)?;
+        }
+        Event::ToolOutcome { class, finding, data } => {
+            w.u8(11)?;
+            w.u64(now_ms)?;
+            w.u8(class)?;
+            w.u8(finding)?;
+            bytes(&mut w, data)?;
+        }
+    }
+    Some(w.len())
+}
+
+/// A tool call as the host reads it from CMD_EVENT's OUT (see `put_call`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostCall<'a> {
+    EvidenceGet { ev: u16 },
+    FlowCount { ev: u16, hours: u8 },
+    /// `alias` is the entity as the provider was shown it.
+    Investigate { tool: u8, minutes: u16, policy: u8, alias: &'a [u8] },
+}
+
+/// One action as the host reads it from CMD_EVENT's OUT (tags as `encode_output` writes them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostAction<'a> {
+    OpenSession { tier: u8 },
+    CloseSession { tier: u8 },
+    Sign,
+    StartLease { tier: u8, until_ms: u64, egress_policy_id: [u8; 16] },
+    EndLease { tier: u8 },
+    Send,
+    RunTool(HostCall<'a>),
+    /// A proposal for the owner: the host stages it and never applies it (ADR 0053).
+    Propose(HostCall<'a>),
+    /// A ledger record (`ledger::RECORD_LEN` bytes, as `Record::encode` wrote them).
+    Ledger(&'a [u8]),
+    Finished { kind: u8, code: u16, status: u8, shown: u8, l0: u8, model: u8 },
+}
+
+/// CMD_EVENT's OUT as the host reads it: the actions in order, then the payload they refer to (the sign request's
+/// HP-EXEC body after a Sign, the bytes to send after a Send; empty otherwise).
+#[derive(Clone, Copy, Debug)]
+pub struct HostOutput<'a> {
+    pub actions: [Option<HostAction<'a>>; crate::harness::MAX_ACTIONS],
+    pub n: usize,
+    pub payload: &'a [u8],
+}
+
+fn get_call<'a>(r: &mut Reader<'a>) -> Option<HostCall<'a>> {
+    Some(match r.u8()? {
+        1 => {
+            let ev = r.u16()?;
+            r.u8()?;
+            HostCall::EvidenceGet { ev }
+        }
+        2 => HostCall::FlowCount { ev: r.u16()?, hours: r.u8()? },
+        3 => {
+            let (tool, minutes, policy) = (r.u8()?, r.u16()?, r.u8()?);
+            let n = usize::from(r.u8()?);
+            HostCall::Investigate { tool, minutes, policy, alias: r.take(n)? }
+        }
+        _ => return None,
+    })
+}
+
+/// Read CMD_EVENT's OUT: the inverse of [`encode_output`]. Everything here came from EL0, so every length is checked
+/// and anything malformed or left over refuses the whole output (`None`).
+pub fn decode_output(b: &[u8]) -> Option<HostOutput<'_>> {
+    let r = &mut Reader::new(b);
+    let n = usize::from(r.u8()?);
+    if n > crate::harness::MAX_ACTIONS {
+        return None;
+    }
+    let mut actions = [None; crate::harness::MAX_ACTIONS];
+    for slot in actions.iter_mut().take(n) {
+        *slot = Some(match r.u8()? {
+            1 => HostAction::OpenSession { tier: r.u8()? },
+            9 => HostAction::CloseSession { tier: r.u8()? },
+            2 => HostAction::Sign,
+            3 => HostAction::StartLease { tier: r.u8()?, until_ms: r.u64()?, egress_policy_id: r.arr()? },
+            4 => HostAction::EndLease { tier: r.u8()? },
+            5 => HostAction::Send,
+            6 => HostAction::RunTool(get_call(r)?),
+            10 => HostAction::Propose(get_call(r)?),
+            7 => HostAction::Ledger(r.take(RECORD_LEN)?),
+            8 => {
+                let (kind, code) = (r.u8()?, r.u16()?);
+                let [status, shown, l0, model]: [u8; 4] = r.arr()?;
+                HostAction::Finished { kind, code, status, shown, l0, model }
+            }
+            _ => return None,
+        });
+    }
+    let len = usize::from(r.u16()?);
+    let payload = r.take(len)?;
+    r.done().then_some(HostOutput { actions, n, payload })
+}
+
 // The largest IN (a Signed blob or a CHUNK frame plus header) and OUT (actions plus a full request frame)
 // must fit their windows.
 const _: () = assert!(crate::cap::SIGNED_LEN + 16 <= IN_MAX && crate::frame::RES_MAX + 16 <= IN_MAX);
