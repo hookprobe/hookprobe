@@ -55,7 +55,7 @@ pub fn manifest_for(file: &[u8], max_ctx: usize) -> Result<Manifest, AdmitError>
 /// The manifest of a bundle of kind `LM_BUNDLE`: that of its model, with the bundle's length as the payload.
 pub fn manifest_for_bundle(bundle: &[u8], max_ctx: usize) -> Result<Manifest, AdmitError> {
     let b = Bundle::open(bundle).map_err(AdmitError::Bundle)?;
-    manifest(b.gguf, b.packed.len(), bundle.len(), max_ctx)
+    manifest(b.gguf, b.packed_section_len(), bundle.len(), max_ctx)
 }
 
 fn manifest(file: &[u8], packed_len: usize, payload_len: usize, max_ctx: usize) -> Result<Manifest, AdmitError> {
@@ -100,7 +100,7 @@ pub fn admit<'r>(loader: &Loader, region: &'r [u8]) -> Result<Admitted<'r>, Admi
         _ => return Err(AdmitError::Container(Refusal::Kind)),
     };
     let file = bundle.map_or(payload, |b| b.gguf);
-    let truth = manifest(file, bundle.map_or(0, |b| b.packed.len()), payload.len(), max_ctx)?;
+    let truth = manifest(file, bundle.map_or(0, |b| b.packed_section_len()), payload.len(), max_ctx)?;
     // Features are the signer's statement of what the model was evaluated with; everything else is recomputed.
     if (Manifest { required_features: declared.required_features, ..truth }) != declared {
         return Err(AdmitError::ManifestMismatch);
@@ -125,7 +125,7 @@ fn bind<'r>(file: &'r [u8], bundle: Option<Bundle<'r>>, max_ctx: usize) -> Resul
         let rows = d.max_ctx.checked_mul(d.head_dim / 2).ok_or(AdmitError::Size)?;
         let tok_ok = Tokenizer::new(b.tokenizer).is_ok_and(|t| t.vocab() == d.vocab);
         // A packed section must be exactly this model's matrices.
-        let packed_ok = b.packed.is_empty() || crate::qwen3::packed_len(&hparams) == Some(b.packed.len());
+        let packed_ok = (b.packed.is_empty() && b.kinds.is_empty()) || crate::qwen3::packed_len_kinds(&hparams, b.kinds) == Some(b.packed.len());
         if b.rope_pairs() != rows || !tok_ok || !packed_ok {
             return Err(AdmitError::Tables);
         }

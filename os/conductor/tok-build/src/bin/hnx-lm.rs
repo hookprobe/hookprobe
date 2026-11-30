@@ -108,8 +108,8 @@ fn pack(args: &[String]) {
         let tok = tok_build::blob(&tok_build::from_gguf(&g).unwrap_or_else(|e| die(&e)), &tok_build::unicode_ranges(), &tok_build::nfc_tables()).unwrap_or_else(|e| die(&format!("tokenizer: {e:?}")));
         let rope: Vec<u8> = neuro_build::rope_neox_table(ctx, hp.dims.head_dim, f32::from_bits(hp.rope_base) as f64).iter().flat_map(|(c, s)| [c.to_le_bytes(), s.to_le_bytes()].concat()).collect();
         // `--packed`: the matrices are stored in the packed layout and the file keeps only metadata and norms.
-        let (packed, model_file) = if args.iter().any(|a| a == "--packed") { tok_build::packed_parts(&g, &hp).unwrap_or_else(|e| die(&e)) } else { (vec![], file.clone()) };
-        let b = tok_build::bundle([&model_file[..], &tok[..], &rope[..], &packed[..]]).unwrap_or_else(|| die("bundle layout"));
+        let (fourth, packed, model_file) = if args.iter().any(|a| a == "--packed") { tok_build::packed_section(&g, &hp).unwrap_or_else(|e| die(&e)) } else { (neuro_gguf::bundle::PACKED, vec![], file.clone()) };
+        let b = tok_build::bundle_as([&model_file[..], &tok[..], &rope[..], &packed[..]], fourth).unwrap_or_else(|| die("bundle layout"));
         println!("bundle: model file {} bytes, tokenizer tables {} bytes, RoPE table {} bytes, packed matrices {} bytes", model_file.len(), tok.len(), rope.len(), packed.len());
         b
     };
@@ -483,7 +483,7 @@ fn run(args: &[String]) {
     let gm = bind::model(&g, &hp, layers, rope).unwrap_or_else(|e| die(&format!("bind: {e:?}")));
     let packed = args.iter().any(|a| a == "--packed");
     let model: Model<'static> = if packed {
-        let pk = |m: &Mat<'static>| m.pack_into(vec![0u8; neuro_kernels::q8::packed_bytes(m.rows, m.cols)].leak()).expect("pack");
+        let pk = |m: &Mat<'static>| m.pack_into(vec![0u8; m.packed_bytes()].leak()).expect("pack");
         let pl: Vec<_> = layers.iter().map(|l| Layer { wq: pk(&l.wq), wk: pk(&l.wk), wv: pk(&l.wv), wo: pk(&l.wo), w_gate: pk(&l.w_gate), w_up: pk(&l.w_up), w_down: pk(&l.w_down), ..*l }).collect();
         Model { embed: pk(&gm.embed), layers: pl.leak(), ..gm }
     } else {

@@ -152,7 +152,7 @@ impl<'a> Session<'a> {
         let Mem { layers, rope, kv_vals, kv_shifts, work_i64, work_i8, work_pairs, work_i32, ids, prev, list, out } = mem;
         let layers = layers.get_mut(..need.layers).ok_or(P0Error::Mem)?;
         // The matrices: the packed section if the bundle has one (the stored form for a device), else the file's.
-        let mut packed = (!tables.packed.is_empty()).then(|| Packed::new(tables.packed));
+        let mut packed = (!tables.packed.is_empty()).then(|| Packed::with_kinds(tables.packed, tables.kinds));
         let embed = match packed.as_mut() {
             Some(p) => Some(p.take(h.dims.vocab, h.dims.d_model).map_err(P0Error::Bind)?),
             None => None,

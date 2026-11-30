@@ -280,6 +280,80 @@ fn qwen3_file_v(arch: &str, q_ty: u32, ctx: u32, vocab: usize) -> Vec<u8> {
     w.build()
 }
 
+/// A one-block Qwen3 file of width 256 with the matrix types of a `Q4_K_M` file and one `Q8_0` matrix, weights
+/// drawn from `seed`: meaningless, but every kernel and every type is on the path of an answer.
+fn qwen3_kq_file(ctx: u32, vocab: usize, seed: u64) -> Vec<u8> {
+    let mut state = seed;
+    let mut next = move || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 56) as u8
+    };
+    // Q4_K: d = 2^-10, dmin = 2^-11, then 12 bytes of 6-bit scales and mins and 128 bytes of nibbles.
+    let mut q4k = |rows: usize| -> Vec<u8> {
+        let mut v = vec![];
+        for _ in 0..rows {
+            v.extend_from_slice(&0x1400u16.to_le_bytes());
+            v.extend_from_slice(&0x1000u16.to_le_bytes());
+            v.extend((0..140).map(|_| next()));
+        }
+        v
+    };
+    let mut state6 = seed ^ 0x9e37_79b9_7f4a_7c15;
+    let mut next6 = move || {
+        state6 = state6.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state6 >> 56) as u8
+    };
+    // Q6_K: 128 + 64 bytes of values, 16 signed scales, d = 2^-12.
+    let mut q6k = |rows: usize| -> Vec<u8> {
+        let mut v = vec![];
+        for _ in 0..rows {
+            v.extend((0..208).map(|_| next6()));
+            v.extend_from_slice(&0x0c00u16.to_le_bytes());
+        }
+        v
+    };
+    let q8 = |rows: usize| {
+        let mut v = vec![];
+        for i in 0..rows * 8 {
+            v.extend_from_slice(&0x2000u16.to_le_bytes());
+            v.extend((0..32).map(|j| ((i * 7 + j * 13) % 251) as u8));
+        }
+        v
+    };
+    let one = |n: usize| 1.0f32.to_bits().to_le_bytes().repeat(n);
+    let mut w = W::new();
+    let mut toks = vt::STRING.to_le_bytes().to_vec();
+    toks.extend_from_slice(&(vocab as u64).to_le_bytes());
+    for t in 0..vocab {
+        s(&mut toks, &[b'a' + (t % 26) as u8]);
+    }
+    w.kv_str("general.architecture", "qwen3")
+        .kv_u32("qwen3.block_count", 1)
+        .kv_u32("qwen3.context_length", ctx)
+        .kv_u32("qwen3.embedding_length", 256)
+        .kv_u32("qwen3.feed_forward_length", 256)
+        .kv_u32("qwen3.attention.head_count", 1)
+        .kv_u32("qwen3.attention.head_count_kv", 1)
+        .kv_u32("qwen3.attention.key_length", 256)
+        .kv("qwen3.rope.freq_base", vt::F32, &1e6f32.to_bits().to_le_bytes())
+        .kv("qwen3.attention.layer_norm_rms_epsilon", vt::F32, &1e-6f32.to_bits().to_le_bytes())
+        .kv("tokenizer.ggml.tokens", vt::ARRAY, &toks)
+        .tensor("token_embd.weight", tt::Q6_K, &[256, vocab as u64], &q6k(vocab))
+        .tensor("output_norm.weight", tt::F32, &[256], &one(256))
+        .tensor("blk.0.attn_norm.weight", tt::F32, &[256], &one(256))
+        .tensor("blk.0.attn_q.weight", tt::Q4_K, &[256, 256], &q4k(256))
+        .tensor("blk.0.attn_k.weight", tt::Q8_0, &[256, 256], &q8(256))
+        .tensor("blk.0.attn_v.weight", tt::Q6_K, &[256, 256], &q6k(256))
+        .tensor("blk.0.attn_output.weight", tt::Q4_K, &[256, 256], &q4k(256))
+        .tensor("blk.0.attn_q_norm.weight", tt::F32, &[256], &one(256))
+        .tensor("blk.0.attn_k_norm.weight", tt::F32, &[256], &one(256))
+        .tensor("blk.0.ffn_norm.weight", tt::F32, &[256], &one(256))
+        .tensor("blk.0.ffn_gate.weight", tt::Q4_K, &[256, 256], &q4k(256))
+        .tensor("blk.0.ffn_up.weight", tt::Q4_K, &[256, 256], &q4k(256))
+        .tensor("blk.0.ffn_down.weight", tt::Q6_K, &[256, 256], &q6k(256));
+    w.build()
+}
+
 #[test]
 fn qwen3_binder_refuses_wrong_files() {
     let build = qwen3_file;
@@ -306,7 +380,7 @@ fn qwen3_binder_refuses_wrong_files() {
 // ------------------------------------------------------------------------------------------- the signed container
 
 mod container {
-    use super::{qwen3_file, qwen3_file_v};
+    use super::{qwen3_file, qwen3_file_v, qwen3_kq_file};
     use neuro_gguf::hnx::{admit, manifest_for, AdmitError};
     use neuro_gguf::qwen3::{layer, model};
     use neuro_gguf::tt;
@@ -975,5 +1049,124 @@ mod container {
         let z = p0::sizes(&ad.hparams, 2);
         let mut o = owned(&z);
         assert!(matches!(Session::open(&ad, Simd::SCALAR, 2, mem(&mut o)).err(), Some(P0Error::Bind(_))));
+    }
+    #[test]
+    fn a_packed_bundle_of_k_quant_matrices_says_each_type_and_gives_the_same_tokens() {
+        use neuro_gguf::bundle::{KIND_Q4_K, KIND_Q6_K, KIND_Q8_0, PACKED, PACKED_K};
+        let file = qwen3_kq_file(64, 258, 7);
+        let rope = turned_rope(CTX * 128);
+        let (tok, rb) = (tok_blob(258), rope_bytes(&rope));
+        let g = neuro_gguf::Gguf::open(&file).unwrap();
+        let h = neuro_gguf::qwen3::hparams(&g, CTX).unwrap();
+        let (fourth, section, skeleton) = tok_build::packed_section(&g, &h).unwrap();
+        assert_eq!(fourth, PACKED_K);
+        // The all-Q8_0 entry point does not take this model, and the all-Q8_0 model keeps its one stored form.
+        assert!(tok_build::packed_parts(&g, &h).is_err());
+        let q8_file = qwen3_file_v("qwen3", tt::Q8_0, 64, 256);
+        let q8_g = neuro_gguf::Gguf::open(&q8_file).unwrap();
+        let q8_h = neuro_gguf::qwen3::hparams(&q8_g, CTX).unwrap();
+        let (q8_fourth, q8_section, _) = tok_build::packed_section(&q8_g, &q8_h).unwrap();
+        assert_eq!((q8_fourth, Some(q8_section.len())), (PACKED, neuro_gguf::qwen3::packed_len(&q8_h)));
+
+        let packed_bundle = tok_build::bundle_as([&skeleton, &tok, &rb, &section], fourth).unwrap();
+        let b = Bundle::open(&packed_bundle).unwrap();
+        // The table names the eight matrices in order; the matrices follow it on a 64-byte boundary.
+        let kinds = [KIND_Q6_K, KIND_Q4_K, KIND_Q8_0, KIND_Q6_K, KIND_Q4_K, KIND_Q4_K, KIND_Q4_K, KIND_Q6_K];
+        assert_eq!(b.kinds, kinds);
+        assert_eq!((b.packed_section_len(), b.packed_section_len() - b.packed.len()), (section.len(), 64));
+        assert_eq!(neuro_gguf::qwen3::packed_len_kinds(&h, b.kinds), Some(b.packed.len()));
+        // Nothing is lost: every row of every packed K-quant matrix unpacks to the bytes of the model file.
+        let mut p = neuro_gguf::qwen3::Packed::with_kinds(b.packed, b.kinds);
+        let embed = p.take(258, 256).unwrap();
+        let l = neuro_gguf::qwen3::layer_packed(&neuro_gguf::Gguf::open(&skeleton).unwrap(), &h, 0, &mut p).unwrap();
+        assert!(p.done());
+        let names: [&[u8]; 8] = [b"token_embd.weight", b"blk.0.attn_q.weight", b"blk.0.attn_k.weight", b"blk.0.attn_v.weight", b"blk.0.attn_output.weight", b"blk.0.ffn_gate.weight", b"blk.0.ffn_up.weight", b"blk.0.ffn_down.weight"];
+        let mut rows_checked = 0;
+        for (m, name) in [&embed, &l.wq, &l.wk, &l.wv, &l.wo, &l.w_gate, &l.w_up, &l.w_down].into_iter().zip(names) {
+            let Some(kind) = m.kq else { continue };
+            let src = g.tensor(name).unwrap().data;
+            let rb = kind.row_bytes(m.cols);
+            let mut row = vec![0u8; rb];
+            for r in 0..m.rows {
+                assert!(neuro_kernels::kqp::unpack_row(kind, m.w, m.rows, m.cols, r, &mut row));
+                assert_eq!(row, src[r * rb..(r + 1) * rb], "{} row {r}", String::from_utf8_lossy(name));
+                rows_checked += 1;
+            }
+        }
+        assert_eq!(rows_checked, 258 + 6 * 256);
+
+        let prompt: [u32; 5] = [72, 101, 108, 108, 111];
+        let answer = |bytes: &[u8], simd: Simd| -> Vec<u32> {
+            let prefix = pack_as(bytes, kind::LM_BUNDLE, manifest_for_bundle(bytes, CTX).unwrap(), |_| {});
+            let mut region = vec![];
+            let l = load(&prefix, bytes, &mut region);
+            let ad = admit(&l, &region).unwrap();
+            let z = p0::sizes(&ad.hparams, 2);
+            let mut o = owned(&z);
+            let mut s = Session::open(&ad, simd, 2, mem(&mut o)).unwrap();
+            s.start_ids(&prompt).unwrap();
+            while s.advance().unwrap() != Progress::Done {}
+            s.answer().to_vec()
+        };
+        let unpacked = bundle_of(&file, &tok, &rb);
+        let want = answer(&unpacked, Simd::SCALAR);
+        assert_eq!(want.len(), CTX - prompt.len());
+        assert!(want.iter().any(|t| *t != want[0]), "the weights decide the answer");
+        assert_eq!(answer(&packed_bundle, Simd::SCALAR), want, "the packed layout computes the same numbers");
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        if std::arch::is_aarch64_feature_detected!("dotprod") {
+            // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
+            let neon = unsafe { Simd::neon_dot() };
+            assert_eq!(answer(&unpacked, neon), want, "NEON on the file's own layout");
+            assert_eq!(answer(&packed_bundle, neon), want, "NEON on the packed layout");
+        }
+        let m_pk = manifest_for_bundle(&packed_bundle, CTX).unwrap();
+        assert!(m_pk.bytes_per_token >= section.len() as u64);
+
+        // What admission refuses.
+        let admit_err = |bytes: &[u8]| {
+            let prefix = pack_as(bytes, kind::LM_BUNDLE, manifest_for_bundle(bytes, CTX).unwrap(), |_| {});
+            let mut region = vec![];
+            let l = load(&prefix, bytes, &mut region);
+            admit(&l, &region).err()
+        };
+        let with_section = |sec: &[u8], fourth: u32| tok_build::bundle_as([&skeleton, &tok, &rb, sec], fourth).unwrap();
+        // The matrices cut short or with a block too many.
+        assert_eq!(admit_err(&with_section(&section[..section.len() - 64], PACKED_K)), Some(AdmitError::Tables));
+        let mut longer = section.clone();
+        longer.extend_from_slice(&[0; 64]);
+        assert_eq!(admit_err(&with_section(&longer, PACKED_K)), Some(AdmitError::Tables));
+        // A table that names another type for a matrix: the sizes no longer add up to this model.
+        let mut other = section.clone();
+        other[8 + 1] = KIND_Q6_K;
+        assert_eq!(admit_err(&with_section(&other, PACKED_K)), Some(AdmitError::Tables));
+        // A table with a matrix too few or too many (the padding keeps the matrices where they were).
+        for n in [7u32, 9] {
+            let mut t = section.clone();
+            t[..4].copy_from_slice(&n.to_le_bytes());
+            if n == 9 {
+                t[8 + 8] = KIND_Q4_K;
+            } else {
+                t[8 + 7] = 0;
+            }
+            assert_eq!(admit_err(&with_section(&t, PACKED_K)), Some(AdmitError::Tables), "{n} types");
+        }
+        // The section read as all-Q8_0 matrices is not this model's.
+        assert_eq!(admit_err(&with_section(&section, PACKED)), Some(AdmitError::Tables));
+        // The bundle itself refuses a table that is not canonical.
+        let open_err = |edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut sec = section.clone();
+            edit(&mut sec);
+            Bundle::open(&with_section(&sec, PACKED_K)).err()
+        };
+        assert_eq!(open_err(&|s| s[8] = 2), Some(BundleError::Layout), "a type that has no packed layout");
+        assert_eq!(open_err(&|s| s[4] = 1), Some(BundleError::Layout), "the reserved field");
+        assert_eq!(open_err(&|s| s[8 + 8] = 1), Some(BundleError::Layout), "padding after the types");
+        assert_eq!(open_err(&|s| s[..4].copy_from_slice(&u32::MAX.to_le_bytes())), Some(BundleError::Layout), "a count past the section");
+        assert_eq!(open_err(&|s| s[8..16].fill(KIND_Q8_0)), Some(BundleError::Layout), "all Q8_0 has one form, PACKED");
+        assert_eq!(Bundle::open(&with_section(&[], PACKED_K)).err(), Some(BundleError::Layout), "never empty");
+        let mut unknown = packed_bundle.clone();
+        unknown[16 + 3 * 24] = 6;
+        assert_eq!(Bundle::open(&unknown).err(), Some(BundleError::Layout), "a fourth section of another kind");
     }
 }

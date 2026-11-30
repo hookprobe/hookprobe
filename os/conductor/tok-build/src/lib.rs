@@ -323,47 +323,87 @@ pub fn gguf_keeping(g: &neuro_gguf::Gguf, keep: impl Fn(&neuro_gguf::Tensor) -> 
     out
 }
 
-/// The model's matrices in the packed layout, in the order and alignment of `neuro_gguf::qwen3::packed_shapes`,
-/// and the GGUF file without them. Refuses a model whose output head is not tied to the embedding.
-pub fn packed_parts(g: &neuro_gguf::Gguf, h: &neuro_gguf::qwen3::Hparams) -> Result<(Vec<u8>, Vec<u8>), String> {
+/// The packed section of a model: its matrices in the packed layout, in the order and alignment of
+/// `neuro_gguf::qwen3::packed_shapes`, and the GGUF file without them. Returns the section's kind, its bytes and
+/// that file. A model whose matrices are all `Q8_0` gives `bundle::PACKED`; one with `Q4_K` or `Q6_K` matrices
+/// (a `Q4_K_M` file) gives `bundle::PACKED_K`, which starts with the table of matrix types. Refuses a model
+/// whose output head is not tied to the embedding.
+pub fn packed_section(g: &neuro_gguf::Gguf, h: &neuro_gguf::qwen3::Hparams) -> Result<(u32, Vec<u8>, Vec<u8>), String> {
+    use neuro_gguf::bundle::{kinds_len, write_kinds, KIND_Q4_K, KIND_Q6_K, KIND_Q8_0, PACKED, PACKED_K};
     use neuro_gguf::qwen3::{layer, PACK_ALIGN};
+    use neuro_kernels::kq::Kq;
+    use neuro_lm::qwen3::Mat;
     if g.tensor(b"output.weight").is_some() {
         return Err("the output head is not tied to the embedding; a packed section does not carry one".into());
     }
     let d = h.dims;
+    let embed = g.tensor(b"token_embd.weight").ok_or("no embedding")?;
+    if embed.matrix() != Some((d.vocab, d.d_model)) {
+        return Err("the embedding has the wrong shape".into());
+    }
+    let embed = match embed.ty {
+        neuro_gguf::tt::Q8_0 => Mat::gguf(d.vocab, d.d_model, embed.data),
+        neuro_gguf::tt::Q4_K => Mat::kquant(Kq::Q4K, d.vocab, d.d_model, embed.data),
+        neuro_gguf::tt::Q6_K => Mat::kquant(Kq::Q6K, d.vocab, d.d_model, embed.data),
+        _ => return Err("only Q8_0, Q4_K and Q6_K matrices have a packed layout".into()),
+    };
+    let mut layers = vec![];
+    for i in 0..d.n_layers {
+        layers.push(layer(g, h, i).map_err(|e| format!("layer {i}: {e:?}"))?);
+    }
+    let mut mats = vec![&embed];
+    for l in &layers {
+        mats.extend([&l.wq, &l.wk, &l.wv, &l.wo, &l.w_gate, &l.w_up, &l.w_down]);
+    }
+    let kinds: Vec<u8> = mats
+        .iter()
+        .map(|m| match m.kq {
+            None => KIND_Q8_0,
+            Some(Kq::Q4K) => KIND_Q4_K,
+            Some(Kq::Q6K) => KIND_Q6_K,
+        })
+        .collect();
+    let all_q8 = kinds.iter().all(|k| *k == KIND_Q8_0);
+    // The type table first (a multiple of the alignment, so the matrices keep theirs), then the matrices.
     let mut out: Vec<u8> = vec![];
-    let mut put = |m: &neuro_lm::qwen3::Mat| -> Result<(), String> {
+    if !all_q8 {
+        out.resize(kinds_len(kinds.len()).ok_or("too many matrices")?, 0);
+        write_kinds(&kinds, &mut out).ok_or("the matrix types do not make a table")?;
+    }
+    for m in mats {
         while !out.len().is_multiple_of(PACK_ALIGN) {
             out.push(0);
         }
         let at = out.len();
-        out.resize(at + neuro_kernels::q8::packed_bytes(m.rows, m.cols), 0);
-        m.pack_into(&mut out[at..]).map(|_| ()).ok_or_else(|| "a matrix does not pack".to_string())
-    };
-    let embed = g.tensor(b"token_embd.weight").ok_or("no embedding")?;
-    if embed.ty != neuro_gguf::tt::Q8_0 {
-        return Err("only Q8_0 matrices have a packed layout".into());
-    }
-    put(&neuro_lm::qwen3::Mat::gguf(d.vocab, d.d_model, embed.data))?;
-    for i in 0..d.n_layers {
-        let l = layer(g, h, i).map_err(|e| format!("layer {i}: {e:?}"))?;
-        for m in [&l.wq, &l.wk, &l.wv, &l.wo, &l.w_gate, &l.w_up, &l.w_down] {
-            put(m)?;
-        }
+        out.resize(at + m.packed_bytes(), 0);
+        m.pack_into(&mut out[at..]).ok_or("a matrix does not pack")?;
     }
     // The file keeps everything that is not one of those matrices: metadata, tokenizer, norm vectors.
     let is_matrix = |name: &[u8]| name == b"token_embd.weight" || (name.starts_with(b"blk.") && [&b".attn_q.weight"[..], b".attn_k.weight", b".attn_v.weight", b".attn_output.weight", b".ffn_gate.weight", b".ffn_up.weight", b".ffn_down.weight"].iter().any(|s| name.ends_with(s)));
-    Ok((out, gguf_keeping(g, |t| !is_matrix(t.name))))
+    Ok((if all_q8 { PACKED } else { PACKED_K }, out, gguf_keeping(g, |t| !is_matrix(t.name))))
+}
+
+/// [`packed_section`] for a model whose matrices are all `Q8_0`: the packed matrices and the file without them.
+pub fn packed_parts(g: &neuro_gguf::Gguf, h: &neuro_gguf::qwen3::Hparams) -> Result<(Vec<u8>, Vec<u8>), String> {
+    match packed_section(g, h)? {
+        (neuro_gguf::bundle::PACKED, packed, file) => Ok((packed, file)),
+        _ => Err("this model has K-quant matrices: use packed_section and bundle_as".into()),
+    }
 }
 
 /// A bundle from its four sections (`neuro_gguf::bundle`): model file, tokenizer tables, RoPE pairs, packed
 /// matrices (empty when the file carries them).
 pub fn bundle(parts: [&[u8]; 4]) -> Option<Vec<u8>> {
-    use neuro_gguf::bundle::{layout, write_preamble};
+    bundle_as(parts, neuro_gguf::bundle::PACKED)
+}
+
+/// [`bundle`] with the kind of the fourth section given, as [`packed_section`] returns it.
+pub fn bundle_as(parts: [&[u8]; 4], fourth: u32) -> Option<Vec<u8>> {
+    use neuro_gguf::bundle::{layout, write_preamble_as};
     let lens = [parts[0].len(), parts[1].len(), parts[2].len(), parts[3].len()];
     let (offs, total) = layout(lens)?;
     let mut b = vec![0u8; total];
-    write_preamble(lens, &mut b)?;
+    write_preamble_as(lens, fourth, &mut b)?;
     for (o, part) in offs.iter().zip(parts) {
         b.get_mut(*o..*o + part.len())?.copy_from_slice(part);
     }
