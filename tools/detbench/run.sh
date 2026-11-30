@@ -25,8 +25,13 @@ fi
 python3 - "$OUT" "$REP" <<'PY'
 import re, sys
 out, rep = sys.argv[1], sys.argv[2]
-labels, rows, frames = [], [], {}
+labels, rows, frames, drops = [], [], {}, []
 for l in out.splitlines():
+    # R-M2: dropped frames per (rule, verdict class) — what dropped them, per frame (events are deduplicated)
+    m = re.search(r"\] drop rule=(\d+) class=(\d+)(.*)", l)
+    if m:
+        drops.append((int(m.group(1)), int(m.group(2)), dict((k, int(v)) for k, v in re.findall(r"(\S+)=(\d+)", m.group(3)))))
+        continue
     m = re.search(r"label=(\S+) frames=(\d+) drops=(\d+)", l)
     if m:
         labels.append(m.group(1)); frames[m.group(1)] = (int(m.group(2)), int(m.group(3)))
@@ -42,6 +47,13 @@ fp = sum(c.get(benign, 0) for _, _, c in rows)
 missed = [l for l in labels[1:] if not any(c.get(l, 0) for _, _, c in rows)]
 md += ["", f"**False positives on `{benign}`:** {fp} alerts over {frames.get(benign, (0, 0))[0]} frames.",
        f"**Attack classes with no alert at all:** {', '.join(missed) if missed else 'none'}."]
+CLS = {3: "rate-limit (under)", 4: "rate-limit (over)", 5: "frame drop", 6: "confirmed (quarantine)", 0: "unattributed"}
+if drops:
+    md += ["", "Dropped frames by the rule and verdict class that dropped them (rule 0 = no detector fired a DROP:",
+           "malformed / segmentation / VM fault):", "",
+           "| rule | class | " + " | ".join(labels) + " |", "|---" * (len(labels) + 2) + "|"]
+    for rid, cl, c in drops:
+        md.append(f"| drop:{rid} | {cl} {CLS.get(cl, '?')} | " + " | ".join(str(c.get(l, 0)) for l in labels) + " |")
 text = "\n".join(md)
 print(text)
 if rep:
