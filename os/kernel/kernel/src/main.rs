@@ -4855,6 +4855,8 @@ fn cm5_p10_probe() {
                                                 let mut back = 0usize;
                                                 crate::arilog::for_each(&mut |_, p| back += d.restore_payload(p));
                                                 kprint!("   [ARI] calibration history: {} record(s) restored from the AriLog region\n", back);
+                                            } else {
+                                                kprint!("   [ARI] no SRK: calibration history off (not persisted across reboots on this unit)\n");
                                             }
                                         }
                                         kprint!("   [ARI] driver up on {:#06x}: window {:?}, jitter {} s, {} neighbours from the boot scan\n",
