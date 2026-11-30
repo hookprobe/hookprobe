@@ -3,7 +3,7 @@
 
 **Plan:** `docs/roadmap/heqk-worker-cores-and-model-plan.md` (P4). **Canon:** ADR 0060 (S2b/S2c), ADR 0071.
 **Follows:** P3, all rows PASS on CM5 (`docs/design/metal-evidence/20261130-smp-p3-metal.md`).
-**Status:** ready to run. It is OTA-deliverable like P3 (no HBoot change). The DTB is already on p1.
+**Status:** **done 2026-11-30, run 1 ALL PASS on CM5:** `docs/design/metal-evidence/20261130-smp-p4-metal.md`. It is OTA-deliverable like P3 (no HBoot change). The DTB is already on p1.
 
 ## What this row adds over P3
 
