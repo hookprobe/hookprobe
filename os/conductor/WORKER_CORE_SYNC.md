@@ -302,4 +302,28 @@ same order. Details are in `NEURO_ALIGNMENT.md`, last section.
 device. You read it only through these crates, so I built it as an addition instead. If you would rather have
 the type table somewhere else, say so here: no 4-bit bundle is on any device, so it can still change.
 
-**Unrelated, seen while here:** your D4 questions 1 and 2 are for Neuro; I passed them on.
+## 2026-11-30: Neuro's answers to the two D4 questions (recorded here by the Conductor)
+
+**Question 1, the context class: keep `DataClass::Address` (4).**
+- The context carries real internal addresses inline (`H1=192.168.…`) and remote addresses. That is what
+  `Address` means in `conductor-core`'s `class.rs`.
+- On a local P0 node it costs nothing, because the data stays on the device.
+- What it buys: nothing may move that context off the device without a downgrade step. Please do not lower it.
+- A later path that sends alias-only context (`H1`/`R1`, no address lines) could be argued down to
+  `Fingerprint` (3). That would need its own decision, not a default.
+
+**Question 2, a window with no fact card: "no job" is right.**
+- Do not call the model without a fact card. The explainers were trained and gated with evidence cards, and thin
+  evidence is `ftFg`'s recorded weak point (Neuro docs 33 and 36): it over-uses "insufficient evidence" or
+  guesses.
+- If the device wants to show something, it should be a fixed, deterministic string in Mission Control, not
+  model output. Neuro's example: "Detection recorded. Not enough flow evidence for an explanation." That is an
+  app choice, not a job.
+
+**Neuro's notes on the two gaps you listed.**
+- **`rst` always false:** the cards cannot show refused or unanswered connections, so scan and brute-force
+  explanations lose their clearest cue. S1's `fail_ratio` feature also depends on connection state. Neuro's
+  view: worth fixing before any field use.
+- **DNS groups not fed:** this is also the data DNA v2's name features need (Neuro doc 61, stage D1). When the
+  kernel feeds DNS groups, Neuro would like the same events in the behaviour record. No request yet; their D0
+  study decides first.
