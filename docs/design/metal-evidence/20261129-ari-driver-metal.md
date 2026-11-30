@@ -47,7 +47,6 @@ them. It takes the best non-DFS block, which is 36/80.
 - **M9:** a forced rollback.
 - **M10:** DFS plus radar in a scheduled window.
 - **M12:** a 7-day soak with a weekly window.
-- **G50 boot apply:** a signed `country=DE` WIFI.TXT.
 - **Client matrix:** iPhone, Android and WPA2-only (M7/M8).
 
 ## G56: calibration history across reboots (2026-11-30)
