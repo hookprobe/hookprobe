@@ -15,6 +15,7 @@
 //! the device comes up exactly as shipped: OWNER.TXT is the owner key again, nothing restored.
 //!   2b. the WAN / WIFI / bundle generation floors are reset (the enrolled owner configuration key is NOT cleared —
 //!   ADR 0059 Phase 0.6; a reflash resets it; the POLICY floor stays, ADR 0049 D1);
+//!   2c. the ARI calibration history (`AriLog`, 16 sectors: the radio environment learned at the owner's site);
 //! Never touched: boot slots, POLICY.TXT / WAN.TXT, the device key (SRK), anti-rollback floors, OTP.
 
 macro_rules! kprint {
@@ -70,9 +71,11 @@ pub fn run(pf: &mut crate::prodfull::ProdFull) {
     // the WAN / WIFI / bundle generation floors are reset (the store copies are gone; the shipped baseline applies)
     let own = crate::anchor::reset_cfg_floors();
     kprint!(" [FACTORY-RESET] 2b/4 configuration generation floors reset (owner key + POLICY floor kept): {:?}\n", own);
+    let ari = region(crate::datavol::Region::AriLog).ok_or("no DataVolume").and_then(|(lo, hi)| zero_dv(lo, hi));
+    kprint!(" [FACTORY-RESET] 2c/4 ARI calibration history: {:?}\n", ari);
     let snap = pf.erase_snapshot();
     kprint!(" [FACTORY-RESET] 3/4 sealed snapshot (both A/B slots rewritten empty): {}\n", snap);
-    if ev.is_err() || man.is_err() || own.is_err() || !snap {
+    if ev.is_err() || man.is_err() || own.is_err() || ari.is_err() || !snap {
         // never a reboot loop on a failing eMMC: boot normally, keep the request, retry on the next boot
         kprint!(" [FACTORY-RESET] a step failed — the request is KEPT (journal untouched); booting normally, the wipe retries next boot\n");
         return;
