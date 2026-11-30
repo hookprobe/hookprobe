@@ -467,6 +467,7 @@ dependencies = [
  "ed25519-compact",
  "hal",
  "ml-kem",
+ "neuro-contract",
  "neuro-dp",
  "neuro-hnx",
  "sae",
