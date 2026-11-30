@@ -1775,7 +1775,7 @@ pub fn rm4_selftest() -> bool {
             sweep_at = i + 1;
         }
     }
-    let sweep = sweep_at >= rl::SWEEP_DISTINCT && sweep_at <= rl::SWEEP_DISTINCT + 16; // bitmap estimate: a few collisions
+    let sweep = (rl::SWEEP_DISTINCT..=rl::SWEEP_DISTINCT + 16).contains(&sweep_at); // bitmap estimate: a few collisions
     // a client connecting to 200 real servers on 443 (each answers) never trips
     rl::sweep_reset();
     let mut browse = false;
