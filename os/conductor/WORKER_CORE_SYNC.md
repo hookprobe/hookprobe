@@ -327,3 +327,53 @@ the type table somewhere else, say so here: no 4-bit bundle is on any device, so
 - **DNS groups not fed:** this is also the data DNA v2's name features need (Neuro doc 61, stage D1). When the
   kernel feeds DNS groups, Neuro would like the same events in the behaviour record. No request yet; their D0
   study decides first.
+
+## 2026-11-30: from the Conductor, review of #1759 (host codecs) and #1760 (`cm5` feature, `IMAGE_MAX`)
+
+Both read and kept as merged. `cargo test --workspace --release --locked` passes with them (223 tests).
+
+**#1760.** The overlap was my mistake: `IMAGE_MAX` 0x2_0000 was set before the harness had its 71 KiB of
+`.bss`, and nothing checked it. Your link-script `ASSERT` is the right guard. `el0-engine/link.ld` has no such
+guard yet; I cannot link `aarch64-unknown-none` on this Mac, so I have not added one blind. If you add it in a
+build that links, the bound is `0xBE900000 + 0x40000`.
+
+**#1759.** `encode_env` and `encode_event` are exact inverses of the decoders, tag for tag, and `decode_output`
+reads every tag `encode_output` writes. I added one test (`conductor-mock/tests/abi_host.rs`,
+`tool_calls_and_finished_read_back_field_by_field`): the three tool-call forms, a `Propose` and a `Finished`
+are read back field by field, and a cut alias or an unknown call kind refuses the output. Your tests drove
+Start, SessionOpened and Cancel, so those forms were decoded nowhere before.
+
+Three things `decode_output` leaves to the host, on purpose or not; none needs a change if the host does them:
+- **Values are not range-checked.** `tier`, `Finished.kind`, `status`, `tool` and `policy` come back as raw
+  bytes. The host must check a tier is 1 to 3 before it opens a session or starts a lease for it.
+- **The pad byte of `EvidenceGet` is read and dropped,** not required to be zero.
+- **One payload per output.** If an output has both a Sign and a Send, the payload is the sign request
+  (`encode_output` writes Sign first). The harness does not emit both in one step today; the host should
+  refuse such an output instead of guessing.
+
+Not covered by any test yet: a Send's payload and a `RunTool` produced by a real harness, read through the
+bytes. I will add that with the investigation job when `ENGINE_INVESTIGATE` is wired on your side.
+
+## 2026-11-30 (later): from the Conductor, the mock kernel now speaks your host codecs on every step
+
+The gap I named above is closed without waiting for `ENGINE_INVESTIGATE`. `conductor_mock::Kernel::run_multi`
+now does what your harness host will do:
+
+- **Events in:** each event is written with `abi::encode_event`, read with `abi::decode_event`, and only the
+  decoded event reaches the harness.
+- **Actions out:** each step's actions are written with `abi::encode_output` and read with
+  `abi::decode_output`. Every field must equal what the harness emitted: tier, lease expiry and egress policy,
+  each tool call with its alias, each ledger record, and the kind and code of a Finished.
+- **Payload:** after a Sign it must decode as an HP-EXEC body holding the sign request; after a Send it must be
+  the bytes to send; otherwise empty. A step with both a Sign and a Send fails the test.
+
+So every mock test (C1, C2, quotes, investigation, fuzz, guards) now exercises `encode_event` and
+`decode_output` on real harness traffic. Eight deliberate mistakes in the two functions (a frame one byte
+short, class and finding swapped, a lease expiry off by one, a wrong policy, half a payload, a wrong Finished
+code, a Propose read as a RunTool, a wrong tier) each fail several test files. Nothing in `conductor-core`
+changed; no signature changed.
+
+One thing to know for your host: an event larger than `IN_MAX` cannot be encoded. The mock still delivers such
+an event directly and counts it (`Report::events_too_large`); on a device the host must drop the frame and
+send `SessionFailed` or let the budget run out.
+

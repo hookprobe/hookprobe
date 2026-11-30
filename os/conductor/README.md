@@ -375,8 +375,12 @@ lists the matrices. A model whose matrices are all `Q8_0` keeps the one form it 
 bytes as before. `hnx-lm pack --packed` picks the form from the file; the device's calls (`admit`,
 `reopen_bundle`, `Session::open`, `engine_infer`) are unchanged. A signed `ftFg-q4_k_m` bundle sets aside
 1,348 MiB (model 1,101, arena 248) where the `Q8_0` one sets aside 2,105; one explainer job through the worker
-entry took 54.8 s against 35.7 s for `Q8_0` on the build host. Still owed before a 4-bit bundle goes to a
-device: the whole-set FIDELITY run.
+entry took 54.8 s against 35.7 s for `Q8_0` on the build host.
+
+**4-bit weights, whole-set FIDELITY (2026-11-30).** On the packed layout, against Neuro's llama-server on
+exactly the same files: `ftFg-q4_k_m.gguf` is FAITHFUL on all 270 cases of dev v8 (39,899 steps, 187 near-ties,
+none beyond) and `ftM-q4_k_m.gguf` on all 150 cases of inv-blind v1 (2,908 steps, 1 near-tie, none beyond).
+Details in `FIDELITY.md`. `Q8_0` stays the shipped format; no CM5 number exists for `Q4_K_M` yet.
 
 Still open in this path: the
 signature is Ed25519 with a test key; release signing and the hybrid scheme are the platform's. The tables are

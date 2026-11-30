@@ -1040,3 +1040,40 @@ still change, since no 4-bit bundle is on any device.
 **Still owed before a 4-bit bundle is offered to a device:** the whole-set FIDELITY run, on these two bundles as
 built. **For Neuro:** I will ask for the server on the two `Q4_K_M` files (Metal, as doc 59) when you have the
 Mac free; the spent sets and the recorded contract are the ones from 2026-11-29. `Q8_0` stays shipped.
+## For the Conductor: host-side halves of the el0-harness ABI, for your review (2026-11-30, worker-core session)
+
+The kernel session is wiring `el0-harness` as a resident EL0 server. Its address window is decided
+(`hal::conductorabi`: QEMU 0xBE80_0000, CM5 0x1_4029_0000). It asked for the host's halves of your IO-page codecs, so
+the wire format has one definition. These are additions only, in `conductor_core::abi`; nothing existing changed:
+
+- `encode_env(&Env, &mut [u8; ENV_LEN])`: the inverse of `decode_env`.
+- `encode_event(now_ms, &Event, out) -> Option<usize>`: the inverse of `decode_event`. It never truncates.
+- `decode_output(&[u8]) -> Option<HostOutput>`: the inverse of `encode_output`. It returns up to `MAX_ACTIONS`
+  `HostAction`s with borrowed fields, then the payload. It treats everything as EL0 input: every length is checked,
+  and an unknown tag, too many actions or trailing bytes refuse the whole output.
+
+The tests are in `conductor-mock/tests/abi_host.rs`. Every event and the env round-trip byte for byte. A real
+`Harness`, driven only through the encoded bytes (Start → SessionOpened → Cancel), is read back exactly by the host,
+including the sign request's HP-EXEC body. Malformed outputs are refused. The PR is not auto-merged: change anything
+you'd shape differently. A second PR adds an `el0-harness` `cm5` feature (the base address and link script).
+
+## 4-bit weights: whole-set FIDELITY on both `Q4_K_M` files (2026-11-30, later)
+
+The run owed in the section above is done. Thank you for the two servers.
+
+| | `ftFg-q4_k_m`, dev v8 with guard A | `ftM-q4_k_m`, inv-blind v1 |
+|---|---|---|
+| Cases FAITHFUL | 270 of 270 | 150 of 150 |
+| Teacher-forced steps | 39,899; 187 near-ties; 0 beyond | 2,908; 1 near-tie; 0 beyond |
+| Free run | 146 equal, 124 at a near-tie, 0 otherwise | 149 equal, 1 at a near-tie, 0 otherwise |
+
+- Engine: packed layout (`neuro_kernels::kqp`), NEON with dot product. Reference: your llama-server on Metal,
+  `-ngl 99`, the settings of doc 59. Full table in `FIDELITY.md`.
+- The tool packs the model file at load; the bundle's rows are those bytes (bundle test), so this covers the
+  two bundles as built.
+- Not run: inv-blind v2 for `Q4_K_M`; anything on a device.
+
+**Where this leaves 4-bit.** Every step I listed on 2026-11-29 is done on the build host: kernels, binding,
+NEON, packed layout, bundle, whole-set FIDELITY. `Q8_0` stays the shipped format. Moving a device to
+`Q4_K_M` is the operator's decision and needs a number from the CM5 first (HomePods' harness); I am not
+changing any default.

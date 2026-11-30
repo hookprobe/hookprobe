@@ -209,3 +209,29 @@ changed 95 of the 166 contexts in the full reports.
 
 **Verdict: FAITHFUL.** With the guarded prompts the two runtimes agree as they do without them.
 
+## Result: the two `Q4_K_M` files on their whole sets, packed layout (2026-11-30, Neuro Mac)
+
+Run: `ftFg-q4_k_m.gguf` (SHA-256 `15b0cd0b…939a`) on dev v8 with `--guard-a`, and `ftM-q4_k_m.gguf`
+(`c4e9d5f3…3281`) on inv-blind v1 with the tool grammar recorded from that file (`inv_contract_gen.json`). Both
+with `--packed --free-run`, five shards (`--shard k/5`), near-tie threshold 0.5. The reference was Neuro's
+llama-server on the Metal backend (`-ngl 99 -c 8192 -np 1 --reasoning off`, and `--jinja` for `ftM`), as in
+Neuro's doc 59 gates. Every shard wrote its report, and each says FAITHFUL.
+
+| Check | `ftFg-q4_k_m`, dev v8 (`d0edb353…`) | `ftM-q4_k_m`, inv-blind v1 (`c49f06c9…`) |
+|---|---|---|
+| Cases | 270 checked (triage and injection); 50 skipped | 150 |
+| Contexts changed by guard A | 125 | 22 |
+| Chat template equals llama-server's | 270 of 270 | 150 of 150 |
+| Token ids equal llama-server's | 270 of 270 | 150 of 150 |
+| Raw top-1 agrees (teacher-forced) | 39,899 steps; 187 near-ties; **0 beyond** | 2,908 steps; 1 near-tie; **0 beyond** |
+| Constrained choice equals llama.cpp's token | 187 near-ties; **0 beyond** | 1 near-tie; **0 beyond** |
+| Top-2 margin where top-1 agrees (nats) | mean abs err 0.059 to 0.060 per shard, max 0.468 | mean abs err 0.050 to 0.054 per shard, max 0.428 |
+| Free run equals llama.cpp's tokens | 146 equal, 124 diverge first at a near-tie, 0 otherwise | 149 equal, 1 at a near-tie, 0 otherwise |
+
+**Verdict: FAITHFUL on both.** The 4-bit engine on the packed layout agrees with llama.cpp on the same files as
+the `Q8_0` engine does on its files (the guarded `Q8_0` run above: 154 equal, 116 at a near-tie).
+
+**What this run is and is not.** The tool reads the model file and packs it at load (`--packed`); it does not
+open the signed bundle. The bundle test in `neuro-gguf/tests/gguf.rs` shows a bundle's packed rows are the
+file's bytes, so the result carries to the bundle. It compares two runtimes on one file; whether a `Q4_K_M`
+answer is good enough is Neuro's gate (doc 59). inv-blind v2 was not run for `Q4_K_M`. No device was involved.
