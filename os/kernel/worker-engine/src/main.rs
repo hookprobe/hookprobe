@@ -45,6 +45,8 @@ const HDR: usize = 4096;
 /// next job as far as the prompts share leading tokens. Only the engine writes this worker's arena, and the model
 /// bytes change only through ENGINE_LOAD (which zeroes the block), as `engine_infer_kept` requires.
 const KEPT_AT: usize = 64;
+/// Where an IN-PLACE model lives (its address in the published region); 0 = the copy after the header.
+const MODEL_AT: usize = 24;
 
 /// # Safety
 /// Called only by the worker executive on a core with FP/SIMD enabled; every address in `env` lies in a region
@@ -112,11 +114,28 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     if p.simd > 1 || (p.simd == 1 && !has_dotprod()) {
         return (status::UNSUPPORTED, 0);
     }
-    // The model's bytes live in the signed kernel image (read-only for this worker).
+    // The model's bytes are read-only for this worker: in the signed kernel image, or in the published model region.
     let prefix: &[u8] = unsafe { core::slice::from_raw_parts(p.prefix as usize as *const u8, p.prefix_len as usize) };
     let bundle: &[u8] = unsafe { core::slice::from_raw_parts(p.bundle as usize as *const u8, p.bundle_len as usize) };
     let trust = Trust(p.pk);
     let Ok(mut l) = Loader::open(prefix, &trust) else { return (LOAD_REFUSED | 2, 0) };
+    let limits = Limits { max_ctx: MAX_CTX, max_answer: p.max_answer };
+    if p.in_place != 0 {
+        // IN PLACE: core 0 verified every segment before publishing the region (read-only here); the engine re-opens
+        // the payload's structure itself (`arena_need`). Nothing is copied; the arena after the header page is all
+        // the engine's.
+        let Ok(need) = arena_need(bundle, limits) else { return (LOAD_REFUSED | 6, 0) };
+        if HDR as u64 + need > env.arena_len {
+            return (LOAD_REFUSED | 7, need);
+        }
+        let head = &mut arena[..HDR];
+        head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
+        head[16..20].copy_from_slice(&(if p.simd == 1 { path::SDOT } else { path::SCALAR }).to_le_bytes());
+        head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
+        head[MODEL_AT..MODEL_AT + 8].copy_from_slice(&p.bundle.to_le_bytes());
+        head[..8].copy_from_slice(&MODEL_MAGIC.to_le_bytes());
+        return (status::OK, need);
+    }
     let model_end = HDR + bundle.len();
     if model_end > arena.len() {
         return (LOAD_REFUSED | 3, 0);
@@ -134,7 +153,6 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     if admit(&l, region).is_err() {
         return (LOAD_REFUSED | 5, 0);
     }
-    let limits = Limits { max_ctx: MAX_CTX, max_answer: p.max_answer };
     let Ok(need) = arena_need(region, limits) else { return (LOAD_REFUSED | 6, 0) };
     let engine_at = page_up(model_end);
     if engine_at as u64 + need > env.arena_len {
@@ -143,6 +161,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
     head[16..20].copy_from_slice(&(if p.simd == 1 { path::SDOT } else { path::SCALAR }).to_le_bytes());
     head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
+    head[MODEL_AT..MODEL_AT + 8].fill(0); // 0 = the model follows the header (a copy)
     head[..8].copy_from_slice(&MODEL_MAGIC.to_le_bytes());
     (status::OK, need)
 }
@@ -162,10 +181,16 @@ unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
     let model_len = word(8) as usize;
     let kernels = u32::from_le_bytes(head[16..20].try_into().unwrap_or([0; 4]));
     let max_answer = u32::from_le_bytes(head[20..24].try_into().unwrap_or([0; 4]));
-    let engine_at = page_up(HDR + model_len);
+    // In place: the model is the published region's (read-only) and the engine's memory starts after the header.
+    let in_place = word(MODEL_AT);
+    let (model, engine_at) = if in_place != 0 {
+        (in_place as usize as *const u8, HDR)
+    } else {
+        (unsafe { arena.add(HDR) } as *const u8, page_up(HDR + model_len))
+    };
     let mut value = 0u64;
     let args = InferArgs {
-        model: unsafe { arena.add(HDR) },
+        model,
         model_len: model_len as u64,
         arena: unsafe { arena.add(engine_at) },
         arena_len: env.arena_len - engine_at as u64,

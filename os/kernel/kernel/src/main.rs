@@ -18198,8 +18198,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
     let load_off = WINDOW_WORDS * 8 - 512;
     let (_, isar0) = a.cpacr_isar0();
     let dotprod = (isar0 >> 44) & 0xF >= 1;
-    // ADR 0061 M1: worker a loads the model from the region above 4 GiB when [P-mem-model] registered one;
-    // worker b keeps loading the copy embedded in the kernel image. Both must answer like the build host.
+    // ADR 0061 M1 / P4: worker a runs the model IN PLACE from the region [P-mem-model] published (no copy into its
+    // arena); worker b keeps copying the one embedded in the kernel image. Both must answer like the build host.
     let high = arch_aarch64::smp::model_region().map(|_| {
         let v = |i: usize| HIGH_MODEL[i].load(core::sync::atomic::Ordering::Relaxed);
         (v(0), v(1), v(2), v(3))
@@ -18209,7 +18209,9 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
             (true, Some(h)) => h,
             _ => (engine_gate::PREFIX.as_ptr() as u64, engine_gate::PREFIX.len() as u64, engine_gate::BUNDLE.as_ptr() as u64, engine_gate::BUNDLE.len() as u64),
         };
-        job::EngineLoad { prefix: pp, prefix_len: pl, bundle: bp, bundle_len: bl, pk: *pk, model: [0x4D; 32], simd, max_answer: 1600 }
+        // From the published region: IN PLACE (core 0 verified it before publishing; the worker copies nothing).
+        let in_place = u32::from(from_high && high.is_some());
+        job::EngineLoad { prefix: pp, prefix_len: pl, bundle: bp, bundle_len: bl, pk: *pk, model: [0x4D; 32], simd, max_answer: 1600, in_place, _pad: 0 }
     };
     let mk = |pk: &[u8; 32], simd: u32| job::EngineLoad {
         prefix: engine_gate::PREFIX.as_ptr() as u64,
@@ -18220,6 +18222,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         model: [0x4D; 32],
         simd,
         max_answer: 1600,
+        in_place: 0,
+        _pad: 0,
     };
     let call = |p: &mut Port, id: u32, opc: u32, x: u64, y: u64, freq: u64| -> (job::Done, u32, u64) {
         if !p.submit(job::Job { id, op: opc, a: x, b: y }) {
@@ -18375,7 +18379,7 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
     }
     kprint!(
         " [P-smp-engine] PASS the Conductor's engine through its own C entry (conductor_engine_entry::engine_infer, unchanged) on worker cores: signed HNX model (core 2 from {}, core 3 from the kernel image) verified + admitted in each worker's private arena, arena_need {} B (wrong key refused); {}-byte answers ({} and {} tokens) on core {} ({} kernels) and core {} (scalar) BYTE-IDENTICAL to the build host's x86 answer; progress followed; a repeat reused {} cached prompt tokens with the same bytes (engine_infer_kept); cancel ({} at token {}) returned no answer and the next job was identical again; the investigation turn (ENGINE_INVESTIGATE, {}-byte prompt with the five tools) answered the build host's {} bytes on both cores ({} tokens); {} ms on core {} ({}) and {} ms on core {} (scalar) per answer ({})\n",
-        if high.is_some() { "the region above 4 GiB" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, ms[1], b.idx, RATE_LABEL
+        if high.is_some() { "the model region, IN PLACE (no copy)" } else { "the kernel image" }, need, golden.len(), toks[0], toks[1], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, b.idx, reused, mode, at_cancel, inv.len(), engine_gate::INV_GOLDEN.len(), inv_toks[0], ms[0], a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, ms[1], b.idx, RATE_LABEL
     );
 }
 
@@ -18385,6 +18389,20 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
 /// bare ELF kernel (below the image at RAM base + 0x80000). The checks: the blob is a well-formed FDT that fits below
 /// the image; there is at least one `/memory` range and it contains the kernel image; the total is whole MiB; there
 /// is at least one CPU and PSCI is described. On CM5 the DTB comes from HBoot's BootInfo (metal step).
+/// Every `/memory` range and every reserved range (`/reserved-memory` + the header's reservation block), one line
+/// each, before `[P-mem-discover]`'s verdict: the model region and the worker arenas are checked against exactly
+/// these (design note C4), and on CM5 they locate the firmware's 4 MiB (4092 of 4096 MiB reported).
+#[cfg(any(not(feature = "cm5"), feature = "smp-gates"))]
+fn print_mem_map(inv: &boot_abi::fdt::Inventory) {
+    for (k, r) in inv.mem[..inv.nmem].iter().enumerate() {
+        kprint!(" mem    : /memory[{}] {:#x}..{:#x} ({} MiB)\n", k, r.base, r.base.saturating_add(r.size), r.size >> 20);
+    }
+    for (k, r) in inv.resv[..inv.nresv].iter().enumerate() {
+        kprint!(" mem    : reserved[{}] {:#x}..{:#x} ({} KiB)\n", k, r.base, r.base.saturating_add(r.size), r.size >> 10);
+    }
+    kprint!(" mem    : {} reserved range(s), {} no-map{}\n", inv.nresv, inv.resv_nomap, if inv.truncated { "; INVENTORY TRUNCATED" } else { "" });
+}
+
 #[cfg(not(feature = "cm5"))]
 fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
     use boot_abi::fdt;
@@ -18425,6 +18443,7 @@ fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
         kprint!(" [P-mem-discover] FAIL ranges {} holds_image {} ram {:#x} cpus {} psci {}\n", inv.nmem, holds_image, ram, inv.ncpus, inv.psci.present);
         arch_aarch64::semihosting::exit(1);
     }
+    print_mem_map(&inv);
     let r0 = inv.mem[0];
     kprint!(
         " [P-mem-discover] PASS device tree ({} B at {:#x}) parsed by boot-abi::fdt: {} RAM range(s), first {:#x}+{:#x}, total {} MiB (holds the kernel image {:#x}..{:#x}); {} CPU(s), PSCI {}; {} reserved range(s){}; published in /api/capabilities as measured hardware facts\n",
@@ -18498,6 +18517,7 @@ fn p_mem_discover_metal(dtb_pa: u64) -> Option<boot_abi::fdt::Inventory> {
         .iter()
         .map(|r| r.base.saturating_add(r.size).saturating_sub(r.base.max(1 << 32)))
         .sum();
+    print_mem_map(&inv);
     kprint!(
         " [P-mem-discover] PASS device tree ({} B at {:#x}): {} RAM range(s), total {} MiB ({} MiB above 4 GiB); {} CPU(s), PSCI {}{}; published as measured hardware facts\n",
         total, dtb_pa, inv.nmem, ram >> 20, above_4g >> 20, inv.ncpus,
@@ -18589,19 +18609,30 @@ static HIGH_MODEL: [core::sync::atomic::AtomicU64; 4] = [const { core::sync::ato
 fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
     use core::sync::atomic::Ordering;
     use hal::Mmu as _;
-    const MODEL_PA: u64 = 0x1_0000_0000;
     const WINDOW_VA: usize = 0x6_0000_0000;
     let Some(inv) = inv else {
         kprint!(" [P-mem-model] SKIP RAM not measured (no device tree)\n");
         return;
     };
-    let Some(r) = inv.mem[..inv.nmem].iter().find(|r| r.base <= MODEL_PA && MODEL_PA + 4096 <= r.base.saturating_add(r.size)) else {
-        kprint!(" [P-mem-model] SKIP no RAM at 4 GiB ({} MiB discovered): run with -m >= 5G\n", inv.mem_total() >> 20);
-        return;
+    // P4: the region's base comes from the device tree (boot_abi::modelregion, host-tested): RAM above 4 GiB first
+    // (M1), else QEMU's window below 4 GiB, clear of the engine image's VA (0xB000_0000: the region is identity-mapped
+    // in worker tables) and of the kernel's own first 512 MiB (image, tables, frame pool, the DTB at RAM base).
+    const WINDOWS: [(u64, u64); 2] = [(0x1_0000_0000, u64::MAX), (0x8000_0000, 0xB000_0000)];
+    const KEEP: [(u64, u64); 1] = [(0x4000_0000, 0x6000_0000)];
+    let model_pa: u64 = match boot_abi::modelregion::choose(inv, boot_abi::modelregion::ALIGN, &WINDOWS, &KEEP) {
+        Ok((b, _)) => b,
+        Err(why) => {
+            kprint!(" [P-mem-model] SKIP no model region ({:?}; {} MiB discovered)\n", why, inv.mem_total() >> 20);
+            return;
+        }
     };
-    let ram_end = r.base + r.size;
+    let Some(win) = WINDOWS.iter().find(|w| w.0 <= model_pa && model_pa < w.1) else { return };
+    let Some(r) = inv.mem[..inv.nmem].iter().find(|r| r.base <= model_pa && model_pa + 4096 <= r.base.saturating_add(r.size)) else { return };
+    // The region may grow to the end of its RAM range or its window, whichever is first.
+    let ram_end = (r.base + r.size).min(win.1);
+    let where_ = if model_pa >= 0x1_0000_0000 { "above 4 GiB" } else { "below 4 GiB (P4 low window)" };
     let mmu = arch_aarch64::Mmu;
-    if !mmu.map_page(WINDOW_VA, MODEL_PA as usize, false) {
+    if !mmu.map_page(WINDOW_VA, model_pa as usize, false) {
         kprint!(" [P-mem-model] FAIL could not map the header window\n");
         arch_aarch64::semihosting::exit(1);
     }
@@ -18616,7 +18647,7 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
     if &h[..8] != b"HQMODEL1" {
         // Nothing placed at 4 GiB: stream the container from a model disk (virtio-blk here; eMMC/NVMe on metal).
         let Some(disk) = ModelDisk::open() else {
-            kprint!(" [P-mem-model] SKIP no model container at 4 GiB and no model disk (RAM above 4 GiB exists: {} MiB)\n", (ram_end - MODEL_PA) >> 20);
+            kprint!(" [P-mem-model] SKIP no model container at 4 GiB and no model disk (RAM above 4 GiB exists: {} MiB)\n", (ram_end - model_pa) >> 20);
             return;
         };
         let mut sec = [0u8; 512];
@@ -18626,26 +18657,26 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         }
         let total = u64::from_le_bytes([sec[40], sec[41], sec[42], sec[43], sec[44], sec[45], sec[46], sec[47]]);
         let sectors = total.div_ceil(512);
-        if total < 64 || sectors > disk.sectors() || MODEL_PA.checked_add(total).is_none_or(|e| e > ram_end) {
+        if total < 64 || sectors > disk.sectors() || model_pa.checked_add(total).is_none_or(|e| e > ram_end) {
             kprint!(" [P-mem-model] FAIL the model disk declares {} B (disk {} sectors, RAM to {:#x})\n", total, disk.sectors(), ram_end);
             arch_aarch64::semihosting::exit(1);
         }
         // DMA the container straight into the region (no CPU copy, no window beyond the header page): the driver
         // refuses any target outside the window allowed here, i.e. the region itself.
-        let region_end = MODEL_PA + sectors * 512;
-        disk.allow_dma_window(MODEL_PA, region_end);
+        let region_end = model_pa + sectors * 512;
+        disk.allow_dma_window(model_pa, region_end);
         // ADR 0061 D4: admission from the SIGNED HEADER alone, before the payload is read. Only the sectors holding
         // the HNX prefix are read first; its signature is checked (kernel Ed25519) and the Conductor's reserve()
         // turns four manifest fields into the model region and arena to set aside. A device that cannot hold them
         // refuses here and reserves nothing.
         let span = ((total as usize) + 0x1F_FFFF) & !0x1F_FFFF;
-        if !mmu.map_blocks_2m(VERIFY_VA, MODEL_PA as usize, span) {
+        if !mmu.map_blocks_2m(VERIFY_VA, model_pa as usize, span) {
             kprint!(" [P-mem-model] FAIL could not map the region\n");
             arch_aarch64::semihosting::exit(1);
         }
         mapped = true;
         // The region is mapped now: let the driver keep the cache coherent with its DMA there (non-coherent on metal).
-        disk.allow_dma_window_mapped(MODEL_PA, region_end, VERIFY_VA as u64);
+        disk.allow_dma_window_mapped(model_pa, region_end, VERIFY_VA as u64);
         let hw = |i: usize| u64::from_le_bytes([sec[8 + i * 8], sec[9 + i * 8], sec[10 + i * 8], sec[11 + i * 8], sec[12 + i * 8], sec[13 + i * 8], sec[14 + i * 8], sec[15 + i * 8]]);
         let (hp_off, hp_len) = (hw(0), hw(1));
         let pre_sectors = hp_off.checked_add(hp_len).map(|e| e.div_ceil(512)).filter(|&n| n > 0 && n <= sectors && n * 512 <= u64::from(disk.max_dma()));
@@ -18653,7 +18684,7 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
             kprint!(" [P-mem-model] FAIL the container's prefix range is out of bounds\n");
             arch_aarch64::semihosting::exit(1);
         };
-        if !disk.read_into_pa(0, MODEL_PA, (pre_sectors * 512) as u32) {
+        if !disk.read_into_pa(0, model_pa, (pre_sectors * 512) as u32) {
             kprint!(" [P-mem-model] FAIL could not read the signed prefix\n");
             arch_aarch64::semihosting::exit(1);
         }
@@ -18664,12 +18695,12 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         };
         let m = l.manifest();
         let declared = conductor_engine_entry::Declared { payload_bytes: m.payload_bytes, arena_bytes: m.arena_bytes, state_bytes_per_session: m.state_bytes_per_session, max_context: m.max_context };
-        let avail = ram_end - MODEL_PA;
+        let avail = ram_end - model_pa;
         let arena_cap = arch_aarch64::smp::ARENA_BYTES as u64;
         // The refusal path is exercised too: the same decision on a declaration larger than the RAM above 4 GiB.
         let oversize = conductor_engine_entry::Declared { payload_bytes: avail + 1, ..declared };
         if admit_reserve(oversize, avail, arena_cap).is_ok() {
-            kprint!(" [P-mem-model] FAIL admission accepted a model larger than the RAM above 4 GiB\n");
+            kprint!(" [P-mem-model] FAIL admission accepted a model larger than the model region\n");
             arch_aarch64::semihosting::exit(1);
         }
         match admit_reserve(declared, avail, arena_cap) {
@@ -18695,7 +18726,7 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         let mut requests = 0u64;
         while lba < sectors {
             let n = chunk.min(sectors - lba);
-            if !disk.read_into_pa(lba, MODEL_PA + lba * 512, (n * 512) as u32) {
+            if !disk.read_into_pa(lba, model_pa + lba * 512, (n * 512) as u32) {
                 kprint!(" [P-mem-model] FAIL DMA read error at sector {}\n", lba);
                 arch_aarch64::semihosting::exit(1);
             }
@@ -18741,50 +18772,102 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
     let word = |i: usize| u64::from_le_bytes([h[8 + i * 8], h[9 + i * 8], h[10 + i * 8], h[11 + i * 8], h[12 + i * 8], h[13 + i * 8], h[14 + i * 8], h[15 + i * 8]]);
     let (p_off, p_len, b_off, b_len, total) = (word(0), word(1), word(2), word(3), word(4));
     let inside = |o: u64, l: u64| o.checked_add(l).is_some_and(|e| e <= total);
-    let ok = p_off >= 64 && inside(p_off, p_len) && inside(b_off, b_len) && p_len > 0 && b_len > 0 && MODEL_PA.checked_add(total).is_some_and(|e| e <= ram_end);
+    let ok = p_off >= 64 && inside(p_off, p_len) && inside(b_off, b_len) && p_len > 0 && b_len > 0 && model_pa.checked_add(total).is_some_and(|e| e <= ram_end);
     // ADR 0061 R5: the KERNEL verifies the model (HNX signature over its header + every Merkle segment) before any
     // worker may map it: whole region mapped into core 0's tables with 2 MiB blocks, then neuro-hnx's loader with
     // the kernel's own Ed25519. A tampered model is proven refused first, then the intact one verified.
     let verified = ok && {
         let span = ((total as usize) + 0x1F_FFFF) & !0x1F_FFFF;
-        if !mapped && !mmu.map_blocks_2m(VERIFY_VA, MODEL_PA as usize, span) {
+        if !mapped && !mmu.map_blocks_2m(VERIFY_VA, model_pa as usize, span) {
             kprint!(" [P-mem-model] FAIL could not map the region for verification\n");
             arch_aarch64::semihosting::exit(1);
         }
-        let region = unsafe { core::slice::from_raw_parts_mut(VERIFY_VA as *mut u8, total as usize) };
+        let mut region = ModelRegion::new(unsafe { core::slice::from_raw_parts_mut(VERIFY_VA as *mut u8, total as usize) });
         let (p_off, p_len, b_off, b_len) = (p_off as usize, p_len as usize, b_off as usize, b_len as usize);
         // Tamper test: one flipped bundle byte must fail verification.
         let at = b_off + b_len / 2;
-        region[at] ^= 0x40;
-        let tampered_ok = verify_model(&region[p_off..p_off + p_len], &region[b_off..b_off + b_len]);
-        region[at] ^= 0x40;
+        region.flip(at);
+        let tampered_ok = region.verify(p_off, p_len, b_off, b_len);
+        region.flip(at);
         if tampered_ok {
             kprint!(" [P-mem-model] FAIL a model with one flipped byte VERIFIED\n");
             arch_aarch64::semihosting::exit(1);
         }
-        verify_model(&region[p_off..p_off + p_len], &region[b_off..b_off + b_len])
+        let good = region.verify(p_off, p_len, b_off, b_len);
+        // C2 (design note 2026-11-30): the bytes verified are the bytes in RAM, and publish takes only what was
+        // verified. A byte changed AFTER verify (through the loader, the region's only writer) makes the seal stale:
+        // publish refuses, a re-verify fails on the changed segment, and only the restored bytes publish.
+        if good {
+            region.flip(at);
+            let stale = region.publish(model_pa).is_err();
+            let reverify = region.verify(p_off, p_len, b_off, b_len);
+            region.flip(at);
+            let restored = region.verify(p_off, p_len, b_off, b_len);
+            if !stale || reverify || !restored || arch_aarch64::smp::model_region().is_some() {
+                kprint!(" [P-model-tamper-after] FAIL stale-seal refused {} / re-verify refused {} / restored verifies {}\n", stale, !reverify, restored);
+                arch_aarch64::semihosting::exit(1);
+            }
+            kprint!(" [P-model-tamper-after] PASS one byte changed after verify: publish refused (stale seal), the re-verify refused the changed segment, nothing published; the restored bytes verify again\n");
+        }
+        good && region.publish(model_pa).is_ok()
     };
     if ok && !verified {
         kprint!(" [P-mem-model] FAIL the model's signature or a segment did not verify: NOT registered for workers\n");
         arch_aarch64::semihosting::exit(1);
     }
-    if !ok || !arch_aarch64::smp::set_model_region(MODEL_PA, total) {
+    if !ok || arch_aarch64::smp::model_region().is_none() {
         kprint!(" [P-mem-model] FAIL a malformed container header (prefix {}+{}, bundle {}+{}, total {})\n", p_off, p_len, b_off, b_len, total);
         arch_aarch64::semihosting::exit(1);
     }
-    for (slot, v) in HIGH_MODEL.iter().zip([MODEL_PA + p_off, p_len, MODEL_PA + b_off, b_len]) {
+    for (slot, v) in HIGH_MODEL.iter().zip([model_pa + p_off, p_len, model_pa + b_off, b_len]) {
         slot.store(v, Ordering::Relaxed);
     }
     kprint!(
-        " [P-mem-model] PASS model container at {:#x} (above 4 GiB, outside the kernel's map and frame pool) from {}{}: {}KERNEL-VERIFIED (HNX signature + every Merkle segment, kernel Ed25519; one flipped byte refused) before any worker maps it; header checked through a core-0 window at {:#x}, prefix {} B + bundle {} B, {} B registered as the read-only worker model region (2 MiB blocks); {} MiB of RAM above 4 GiB discovered\n",
-        MODEL_PA, source,
+        " [P-mem-model] PASS model container at {:#x} ({}, outside the kernel's map and frame pool) from {}{}: {}KERNEL-VERIFIED (HNX signature + every Merkle segment, kernel Ed25519; one flipped byte refused) before any worker maps it; header checked through a core-0 window at {:#x}, prefix {} B + bundle {} B, {} B registered as the read-only worker model region (2 MiB blocks); {} MiB of RAM above 4 GiB discovered\n",
+        model_pa, where_, source,
         if stream_note.0 > 0 { alloc::format!(" ({} DMA requests of up to {} KiB straight into the region in {} ms, emulated; a DMA target in kernel memory refused){}", stream_note.0, stream_note.2 / 1024, stream_note.1, cross) } else { alloc::string::String::new() },
         match admitted {
             Some((r, how)) => alloc::format!("ADMITTED (ADR 0061 D4, Conductor reserve(): model {} B + arena {} B reserved, {}; an oversize declaration refused); ", r.model, r.arena, how),
             None => alloc::string::String::new(),
         },
-        WINDOW_VA, p_len, b_len, total, (ram_end - MODEL_PA) >> 20
+        WINDOW_VA, p_len, b_len, total, (ram_end - model_pa) >> 20
     );
+}
+
+/// The model region as core 0's loader holds it (design note C2). The loader is the region's only writer; every
+/// write bumps a generation. `verify` seals the generation it checked; `publish` hands the region to the workers
+/// only while that seal is current, so bytes changed after verify are never published.
+#[cfg(feature = "smpboot")]
+struct ModelRegion<'a> {
+    bytes: &'a mut [u8],
+    gen: u32,
+    sealed: Option<u32>,
+}
+#[cfg(feature = "smpboot")]
+impl<'a> ModelRegion<'a> {
+    fn new(bytes: &'a mut [u8]) -> Self {
+        ModelRegion { bytes, gen: 0, sealed: None }
+    }
+    /// The loader's write (the gate's tamper): one byte flipped, the seal goes stale.
+    fn flip(&mut self, at: usize) {
+        self.bytes[at] ^= 0x40;
+        self.gen = self.gen.wrapping_add(1);
+    }
+    fn verify(&mut self, p_off: usize, p_len: usize, b_off: usize, b_len: usize) -> bool {
+        let ok = verify_model(&self.bytes[p_off..p_off + p_len], &self.bytes[b_off..b_off + b_len]);
+        self.sealed = ok.then_some(self.gen);
+        ok
+    }
+    fn publish(&self, pa: u64) -> Result<(), &'static str> {
+        if self.sealed != Some(self.gen) {
+            return Err("modified after verify");
+        }
+        if arch_aarch64::smp::set_model_region(pa, self.bytes.len() as u64) {
+            Ok(())
+        } else {
+            Err("set_model_region refused")
+        }
+    }
 }
 
 /// ADR 0061 R5: the kernel's trust policy for a worker model (QEMU gate: the build host's test key and tag).
@@ -18835,7 +18918,7 @@ fn admit_reserve(declared: conductor_engine_entry::Declared, avail_model: u64, a
     let limits = conductor_engine_entry::Limits { max_ctx: 4096, max_answer: 1600 }; // = worker-engine MAX_CTX
     let r = conductor_engine_entry::reserve(declared, limits).map_err(|_| "the limits are not the context the header declares")?;
     if r.model > avail_model {
-        return Err("the model region does not fit the RAM above 4 GiB");
+        return Err("the model region does not fit the model region");
     }
     if r.arena > arena_cap {
         return Err("the arena does not fit a worker arena");
