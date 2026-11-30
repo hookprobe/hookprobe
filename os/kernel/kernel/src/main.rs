@@ -4848,6 +4848,14 @@ fn cm5_p10_probe() {
                                         if let Some(d) = aridrv::drv() {
                                             d.seed(&seed[..n]);
                                             d.tz_offset_s = aridrv::regulatory().utc_offset_min.map_or(0, |m| m as i32 * 60);
+                                            // G56: the calibration history survives reboots in the AriLog region (#1763)
+                                            #[cfg(feature = "hboot")]
+                                            if let Some(srk) = seal_srk() {
+                                                crate::arilog::init(&srk);
+                                                let mut back = 0usize;
+                                                crate::arilog::for_each(&mut |_, p| back += d.restore_payload(p));
+                                                kprint!("   [ARI] calibration history: {} record(s) restored from the AriLog region\n", back);
+                                            }
                                         }
                                         kprint!("   [ARI] driver up on {:#06x}: window {:?}, jitter {} s, {} neighbours from the boot scan\n",
                                             chosen_cs, aridrv::drv().map(|d| d.sched), jit, n);
@@ -4951,6 +4959,14 @@ fn cm5_p10_probe() {
                                         None => aridrv::drv().map_or(aridrv::Act::None, |d| d.tick(&obs)),
                                     };
                                     print_events();
+                                    // G56: persist executed changes with their outcome (a few a week; append is a no-op off metal)
+                                    if let Some(d) = aridrv::drv() {
+                                        let mut pay = [0u8; crate::arilog::PAYLOAD_MAX];
+                                        let n = d.take_persist(&mut pay);
+                                        if n > 0 && !crate::arilog::append(&pay[..n]) {
+                                            kprint!("   [ARI] calibration record NOT persisted (AriLog unavailable)\n");
+                                        }
+                                    }
                                     // belt and braces with the driver's own guard: never stop the BSS mid-scan
                                     let act = if es == cyw43::EscanState::Running && matches!(act, aridrv::Act::Move { .. } | aridrv::Act::Csa(_)) {
                                         ari_pending = Some(act);
