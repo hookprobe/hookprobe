@@ -285,6 +285,9 @@ macro_rules! kprint {
 // ADR 0071 P0 on the device (P5 step 2): the Conductor's node on core 0, its compute on worker cores.
 #[cfg(feature = "smpboot")]
 mod p0node;
+// ADR 0071 D4: the job issuer (detection + the device's flows -> the Conductor's card contract -> a CMD_LOAD job).
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+mod jobissue;
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
@@ -8064,6 +8067,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanrelay::selftest();
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
+        #[cfg(all(feature = "smpboot", feature = "netsvc"))]
+        let _ = jobissue::selftest();
         let _ = artstore::selftest();
         #[cfg(not(feature = "cm5"))]
         let _ = cfgbundle::selftest(); // ADR 0059 step 2: HQCFG1 against the shared vectors
