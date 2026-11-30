@@ -63,6 +63,10 @@ pub fn run() -> bool {
     // (rule id, alerts per label)
     let mut rules: [(u16, [u64; MAX_LABELS]); MAX_RULES] = [(0, [0; MAX_LABELS]); MAX_RULES];
     let mut nrules = 0usize;
+    // R-M2: DROPPED frames per (rule, verdict class) and label; rule 0 / class 0 = unattributed (no detector fired a
+    // DROP for that frame: malformed / segmentation / VM-fault paths)
+    let mut dropcls: [(u16, u8, [u64; MAX_LABELS]); MAX_RULES] = [(0, 0, [0; MAX_LABELS]); MAX_RULES];
+    let mut ndrop = 0usize;
     let freq = crate::clock::freq().max(1);
     let mut rd = Reader { dev: &dev, lba: 1, sec: [0; 512], off: 512, end: dev.block_count() };
     let mut f = [0u8; 2048];
@@ -91,8 +95,24 @@ pub fn run() -> bool {
         let rel = ts_us.saturating_sub(t0) + 1_000_000;
         crate::clock::replay_set((rel as u128 * freq as u128 / 1_000_000) as u64);
         frames[lab] += 1;
+        crate::rules::LAST_DROP.store(0, core::sync::atomic::Ordering::Relaxed);
         if crate::packet::verdict(&f[..len]).1 == crate::packet::DROP {
             drops[lab] += 1;
+            let ld = crate::rules::LAST_DROP.load(core::sync::atomic::Ordering::Relaxed);
+            let key = ((ld >> 8) as u16, (ld & 0xff) as u8);
+            let i = match dropcls[..ndrop].iter().position(|d| (d.0, d.1) == key) {
+                Some(i) => Some(i),
+                None if ndrop < MAX_RULES => {
+                    dropcls[ndrop].0 = key.0;
+                    dropcls[ndrop].1 = key.1;
+                    ndrop += 1;
+                    Some(ndrop - 1)
+                }
+                None => None,
+            };
+            if let Some(i) = i {
+                dropcls[i].2[lab] += 1;
+            }
         }
         // the AP's forwarding path: outbound bytes per inside source (exfil, parity G3), LAN -> internet only
         if len >= 34 && f[12] == 0x08 && f[13] == 0x00 && f[26..29] == [10, 99, 0] && f[30..33] != [10, 99, 0] {
@@ -150,6 +170,16 @@ pub fn run() -> bool {
         arch_aarch64::_print(format_args!(" [DETBENCH] rule={} msg=\"{}\"", r.0, info.msg));
         for l in 0..nlab {
             arch_aarch64::_print(format_args!(" {}={}", label(l), r.1[l]));
+        }
+        arch_aarch64::_print(format_args!("\n"));
+    }
+    // R-M2: what dropped the frames. class: 3/4 rate-limit (under / over), 5 frame drop (signature / L2), 6 confirmed
+    // (quarantine); rule=0 class=0 = no detector fired a DROP for the frame (malformed / segmentation / VM fault)
+    dropcls[..ndrop].sort_unstable_by_key(|d| (d.0, d.1));
+    for d in &dropcls[..ndrop] {
+        arch_aarch64::_print(format_args!(" [DETBENCH] drop rule={} class={}", d.0, d.1));
+        for l in 0..nlab {
+            arch_aarch64::_print(format_args!(" {}={}", label(l), d.2[l]));
         }
         arch_aarch64::_print(format_args!("\n"));
     }

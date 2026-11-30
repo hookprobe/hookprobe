@@ -393,6 +393,10 @@ pub fn run_flow(frame: &[u8], src: u32) -> u16 {
     verdict_flow(frame, src).map_or(crate::packet::PASS, Verdict::to_wire)
 }
 
+/// R-M2: the last fired DROP as `rule_id << 8 | class_code` (0 = none since the bench zeroed it). `detbench` only.
+#[cfg(feature = "detbench")]
+pub static LAST_DROP: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// DET-SEP — a detector FIRED: export the SOAR event with the REAL wire verdict
 /// (PASS for an observed finding) and score a QSecBit hit ONLY on an enforced
 /// (wire-DROP) verdict. Shared by the bytecode tiers and the M2.1 stateful L2 tier.
@@ -402,6 +406,13 @@ fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
     // (a drop still drops every packet); only a repeat EVENT for the same (rule, source) within
     // `ALERT_DEDUP_SECS` is suppressed and counted. Behavioral rules keep their own longer cooldown.
     let wire = v.to_wire();
+    // R-M2 (Neuro doc 60): the detection bench attributes each DROPPED frame to the rule + verdict class that
+    // dropped it. Recorded BEFORE the alert dedup below (events are one per rule and source per 60 s; drops are per
+    // frame). Bench feature only: no production image carries this.
+    #[cfg(feature = "detbench")]
+    if wire == crate::packet::DROP {
+        LAST_DROP.store((rule_id as u32) << 8 | v.class_code() as u32, core::sync::atomic::Ordering::Relaxed);
+    }
     // an ESCALATION (a stronger wire verdict, or a higher severity) is never folded into an earlier, weaker event
     if !alert_ok_rank(rule_id, src, crate::behavioral::now_secs(), (wire as u8) << 4 | (severity.min(15) as u8)) {
         return;
