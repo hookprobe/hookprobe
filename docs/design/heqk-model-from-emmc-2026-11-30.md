@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Design note: a real model from the CM5's eMMC (P4)
 
-**Status:** proposal, for the kernel architect's review. Nothing is built yet.
+**Status:** approved by the kernel architect (2026-11-30) with conditions C1–C4, folded in below. Phase 1 may start.
 **Canon:** ADR 0061 (M1/M4/R5), ADR 0060 (S2b), ADR 0074 (accepted 2026-11-30).
 **Scope:** the bench CM5: 4 GiB RAM, about 64 GB eMMC, no NVMe. QEMU keeps `[P-mem-model]` over NVMe/virtio.
 **Goal:** the first tokens/s for a real model on an A76 worker core.
@@ -21,8 +21,11 @@
 
 ## (a) Where it lives
 
-- **A third MBR partition, p3, type `0xDB` ("HQ model", read-only to the kernel)**, after p2. It starts at a 1 GiB
-  aligned LBA (2,097,152) and holds two halves, A and B, of **`MODEL_HALF` = 2 GiB** each (4 GiB in total).
+- **A third MBR partition, p3, type `0xDB` ("HQ model", read-only to the kernel)**, after p2. It holds two halves,
+  A and B, of **`MODEL_HALF` = 2 GiB** each (4 GiB in total).
+- Its start is **not a fixed LBA**. It is the first 1 GiB boundary after the end of every existing partition, as
+  read from that card's MBR (C1). With the factory default it is LBA 2,097,152. The kernel finds p3 by its type
+  in the MBR, as `datavolume_from_mbr` finds p2.
 - Each half has a 1-sector header (`HQMODEL1`: offsets, lengths, total, generation) followed by the container
   exactly as `tools/build/worker-engine-model` writes it.
 - A manifest sector at the start of p3 names the active half and its generation. Writes follow the artstore
@@ -30,7 +33,7 @@
 - Not in DataVolume, as the architect asked. p2's layout does not change.
 - **One `Emmc` per consumer:** the model loader probes its own handle. Its Gate 2 is armed only for p3 during an
   upload, and never otherwise.
-- **The open item: adding p3 on existing cards.**
+- **Adding p3 on existing cards (decided: an attended one-time write, see C1).**
   - New cards get p3 from `make-cm5-heqk-disk.sh --model-gib N`.
   - The bench card has only p1 and p2. Writing LBA 0 (the MBR) is a new boot-chain write surface.
   - Proposal: **do not** write the MBR from the kernel. The bench card gets p3 once by the operator, through the
@@ -132,3 +135,87 @@
 2. `[P-model-store]`: the `model` upload type.
 3. `[P-model-real]`: once the Conductor's model exists; a bench slot.
 4. KR-2 (ADR 0074 a+b) runs alongside on its own branch. Its plan goes to the architect before code.
+
+## Architect's conditions (2026-11-30), folded in
+
+### C1: the layout is proven before anything is written
+
+**The disk factory** (`make-cm5-heqk-disk.sh`, `SIZE_MIB` default 512, `--size-mib N` ≥ 128):
+
+| Range (LBA) | What | Fixed by |
+|---|---|---|
+| 0 | MBR | — |
+| 2016..2047 | keystore window (outside every partition) | `make-cm5-heqk-disk.sh:9, 337` |
+| 8192..139,263 | p1 FAT32 (64 MiB): `heqk8-a/b.img` (the OTA slots are **files in p1**), config, signed .TXT/.SIG | `:234, 239` |
+| 139,264..`TOTAL` | p2 `0xDA` DataVolume, whole: ReachFloor, Header, G19Ctr, P0Replay, AriLog, Journal, Store, Staging (20 MiB), **Evidence to the end of p2** | `:236, 240`; `datavol.rs:11-41` |
+| `TOTAL` = `SIZE_MIB`·2048 (1,048,576 by default) .. end of eMMC | unallocated (the bench eMMC has 122,142,720 sectors) | — |
+
+- **DataVolume never lives outside p2.** `DataVol::from_mbr` takes its bounds from the p2 entry, and every
+  sub-region is checked to lie inside them (`datavol.rs:65-69, 130-140`).
+- **No OTA slot lives in raw LBA space.** The A and B images are files in p1.
+- **RPMB and the boot partitions are separate eMMC hardware partitions** (selected through EXT_CSD
+  PARTITION_CONFIG). They are not in the user-area LBA space p3 lives in, so no LBA can collide with them.
+  `hboot/src/rollback.rs` and `rpmb.rs` use RPMB only through that selection.
+- **Rule:** `p3_start = align_up(max(end of every MBR entry), 2,097,152)`, and `p3_start + 2·MODEL_HALF + 1 ≤
+  sec_count`. With `--size-mib 512` that gives LBA 2,097,152. With a larger `--size-mib` it moves up, so p3 never
+  overlaps p2/Evidence on any card.
+- **The bench card.** Its MBR is not recorded in any log in the repo, so **the attended write reads it first**:
+  1. Over the flash stub (ADR 0070), read LBA 0 and print the four entries; read and hash p1 and p2
+     (sha256 over their LBA ranges).
+  2. Compute `p3_start` by the rule; refuse if it does not fit.
+  3. Write one MBR entry (the first free slot) for p3, and p3's manifest sector. Nothing else.
+  4. Read back LBA 0 and re-hash p1 and p2. Pass only if the p1 and p2 entries are byte-identical, the hashes are
+     unchanged, and p3 matches.
+
+  The steps and the before/after read-back go into the runbook. It needs no owner re-enrolment.
+- **The kernel side.** `modelvol::from_mbr` accepts p3 only if it is disjoint from p1, p2 and the keystore window,
+  starts ≥ the end of p2, and lies inside `sec_count`. Otherwise "no model volume: <reason>" (Degrade). The kernel
+  never writes LBA 0.
+
+### C2: verify what is in RAM
+
+- Bytes go eMMC → the low region, in `CMD18` runs. The HNX Merkle check (`accept_in_place`) and the prefix
+  signature are computed **over the region's bytes after the copy**, never over a separate stream buffer.
+- The region is published (`smp::set_model_region`) only after the whole region verifies.
+- After publish it is mapped **read-only** in every worker table (Normal, PXN|UXN, as today). Core 0 does not
+  write it until the next admission, which **unpublishes first**: workers quiesce, the region is dropped from their
+  tables, and the TLB is invalidated.
+- **Gate:** `[P-model-tamper-after]` flips one byte in the region after verify and before publish. It must be
+  refused (a re-verify of the flipped segment at publish fails), and the region is never published.
+- **What protects the region after publish.**
+  - Workers map it read-only.
+  - Core 0 still maps GB1..3 as 1 GiB Normal RW blocks, so it *could* write. The protection is that no kernel code
+    path writes the region except the loader task, and the loader refuses to write while the region is published.
+  - The gate proves that refusal: a write through the loader API after publish returns "published".
+  - Making core 0's own mapping of the region read-only would need GB1..2 split into 2 MiB blocks in `mmu_cm5`.
+    That is noted as a follow-up hardening item, not part of phase 1.
+
+### C3: the trial window is unchanged
+
+- The background load starts only after `[HBoot-AB]` has committed the slot. It is a core-0 task that yields
+  between `CMD18` runs, can be cancelled (owner request, or an upload/activation of a new model), and holds only
+  its own `Emmc` handle: no lock the packet path takes.
+- **Gate:** `[P-model-boot-budget]` runs with p3 present and a full half active. The `[BOOT-TIMING]` commit time
+  must stay within the P3/P4 baseline (+10,976 / +12,612 ms) and inside 15 s. The load's first `CMD18` must print
+  after the commit line.
+
+### C4: memory is checked against the DTB
+
+- At boot, the low region (CM5 0x4000_0000..0xA000_0000) and the GB3 arena budget (0xC000_0000..0x1_0000_0000)
+  are each checked:
+  - inside one `/memory` range;
+  - disjoint from every `/reserved-memory` entry;
+  - disjoint from the kernel image, the frame pool and the BootInfo pages.
+- If not, the region is not published ("model region does not fit: <range>").
+- `[P-mem-discover]` prints every `/memory` range and every `/reserved-memory` entry, so the 4092 vs 4096 MiB
+  gap is logged with its address.
+
+### Answers that change the design
+
+- **Q2, 64 KiB chunks on the model route only.** The same owner session, HQMGMT1 envelope, CSRF and per-session
+  seq. The body cap is checked from the request header **before** any buffer is touched.
+  - The receive buffer is one static 64 KiB `.bss` buffer, used only by that route and only while a model upload
+    is in flight. It is not heap, so the MC/HTTP heap budget and the M9 memory-pressure signal are unchanged.
+  - The `.bss` does not count toward the HBoot payload (the `ap-size-gate` measures the flat binary).
+- **Q3, a faster eMMC bus:** a separate ADR 0067 proposal after the soak (provenance record, no GPL-2
+  transcription). It does not block phase 1.
