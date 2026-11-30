@@ -58,7 +58,10 @@ pub fn caps_for(ver: &[u8]) -> RadioCaps {
 
 /// Passive dwell per scanned chanspec, ms (Phase 1 check G: 114 ms off-channel, client gap ≤ 0.6 s).
 pub const DWELL_MS: u32 = 110;
-/// Wi-Fi RX frames per second, averaged over [`ACT_WINDOW_S`], above which the associated stations count as active.
+/// A station that sent data within this many seconds is active (`sta_info` `idle`, decoded by `hal::stainfo`).
+pub const ACTIVE_IDLE_S: u32 = 30;
+/// Fallback when per-station counters are unavailable: Wi-Fi RX frames per second, averaged over [`ACT_WINDOW_S`],
+/// above which the associated stations count as active.
 pub const ACTIVE_FPS: u32 = 10;
 pub const ACT_WINDOW_S: usize = 60;
 const NEIGH_N: usize = 64;
@@ -91,8 +94,11 @@ pub struct Obs<'a> {
     pub chosen: u16,
     pub serving: bool,
     pub stations: u16,
-    /// Cumulative Wi-Fi RX frames (the activity proxy until per-station `sta_link` counters feed it).
+    /// Cumulative Wi-Fi RX frames (the fallback activity proxy).
     pub rx_frames: u64,
+    /// Active stations MEASURED from per-station counters (`cyw43::sta_link` idle ≤ [`ACTIVE_IDLE_S`]); `None` = not
+    /// available, the RX-rate proxy decides.
+    pub active_measured: Option<u16>,
     /// The Wi-Fi self-heal acted this second (classifier not Healthy, or the firmware halt counter moved).
     pub heal: bool,
     pub scan: ScanObs<'a>,
@@ -215,9 +221,12 @@ impl Driver {
         !matches!(self.phase, Phase::Idle)
     }
 
-    fn active_clients(&self, stations: u16) -> u16 {
+    fn active_clients(&self, o: &Obs) -> u16 {
+        if let Some(n) = o.active_measured {
+            return n;
+        }
         let sum: u64 = self.fps.iter().map(|&v| v as u64).sum();
-        if sum / ACT_WINDOW_S as u64 > ACTIVE_FPS as u64 { stations } else { 0 }
+        if sum / ACT_WINDOW_S as u64 > ACTIVE_FPS as u64 { o.stations } else { 0 }
     }
 
     fn note_rx(&mut self, rx: u64) {
@@ -296,7 +305,7 @@ impl Driver {
             }
         }
         let current = modelled_cand(o.chosen, &self.neigh[..self.nn], self.scans);
-        let active = self.active_clients(o.stations);
+        let active = self.active_clients(o);
         let e = Eval {
             now_s: o.now_s,
             trigger,
@@ -430,7 +439,7 @@ impl Driver {
                     return Act::None;
                 };
                 // Idle gate BEFORE going off-channel: an active client skips this window (recorded, not run late).
-                if trigger == Trigger::Scheduled && self.active_clients(o.stations) > self.ari.profile.idle_max_clients {
+                if trigger == Trigger::Scheduled && self.active_clients(o) > self.ari.profile.idle_max_clients {
                     return self.evaluate(o, trigger);
                 }
                 let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
@@ -554,7 +563,7 @@ pub fn selftest() -> bool {
     let sun_0305 = 3 * DAY + 3 * 3600 + 300; // 1970-01-04 (a Sunday) 03:05 UTC
     let base = |now_s, utc, cur, chosen, scan| Obs {
         now_s, utc_s: utc, allowed: &list, radar_on: true, current: cur, chosen, serving: true, stations: 2,
-        rx_frames: 0, heal: false, scan,
+        rx_frames: 0, active_measured: None, heal: false, scan,
     };
     // One driver at a time, in the static (a Driver carries its 64-record log: keep it off the 16 KiB stacks).
     fn fresh(boot: u16) -> &'static mut Driver {
@@ -611,7 +620,21 @@ pub fn selftest() -> bool {
     let ok2 = rolled && back && d.ari.cooling(cs52, 1300)
         && d.log.newest().next().is_some_and(|r| matches!(r.outcome, Outcome::RolledBack(Fail::Readback)));
 
-    // (3) active clients at the window → skipped without going off-channel, recorded, not run late
+    // (3) active clients at the window → skipped without going off-channel, recorded, not run late.
+    // measured per-station counters override the RX proxy: busy RX but every station idle -> the window runs;
+    // a quiet radio but two stations that sent data seconds ago -> skipped
+    let m = fresh(cs36);
+    m.seed(&boot);
+    let mut rx2 = 0u64;
+    for s in 0..61u64 {
+        rx2 += 500;
+        let _ = m.tick(&Obs { rx_frames: rx2, ..base(900 + s, None, Some(cs36), cs36, ScanObs::Idle) });
+    }
+    let idle_runs = matches!(m.tick(&Obs { rx_frames: rx2 + 500, active_measured: Some(0), ..base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle) }), Act::Scan(_));
+    let q = fresh(cs36);
+    q.seed(&boot);
+    let busy_skips = q.tick(&Obs { active_measured: Some(2), ..base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle) }) == Act::None
+        && q.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Keep(KeepWhy::ClientsActive) && r.active_clients == 2);
     let d = fresh(cs36);
     d.seed(&boot);
     let mut rx = 0u64;
@@ -621,7 +644,7 @@ pub fn selftest() -> bool {
     }
     rx += 500;
     let skip = d.tick(&Obs { rx_frames: rx, ..base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle) });
-    let ok3 = skip == Act::None && !d.busy()
+    let ok3 = idle_runs && busy_skips && skip == Act::None && !d.busy()
         && d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Keep(KeepWhy::ClientsActive))
         && d.tick(&Obs { rx_frames: rx, ..base(1002, Some(sun_0305 + 60), Some(cs36), cs36, ScanObs::Idle) }) == Act::None;
 
