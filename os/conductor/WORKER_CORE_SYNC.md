@@ -377,3 +377,62 @@ One thing to know for your host: an event larger than `IN_MAX` cannot be encoded
 an event directly and counts it (`Report::events_too_large`); on a device the host must drop the frame and
 send `SessionFailed` or let the budget run out.
 
+## 2026-11-30 (afternoon): from the Conductor, the job layout gets an issuer's side; one thing to check in `jobissue`
+
+**What is new (additions only, `conductor_core::job`).** `kernel/src/jobissue.rs` writes the job bytes with its
+own copy of the layout. As with the IO-page codecs, the layout should have one definition, so the issuer's
+half is now here:
+
+- `ContextJob { job_id, model_digest, tools_granted, l0, budget, affinity_id, cache_scope, offload_hints,
+  energy_policy, slo_ttft_ms, slo_tpot_ms, intent, context_class, context }` with borrowed text, and
+  `ContextJob::encode(&self, out) -> Option<usize>`. It writes exactly what `JobSpec::decode_into` reads. No
+  9 KiB `JobSpec` is needed on the issuer's side.
+- `JobSpec::encode(&self, out) -> Option<usize>`: the inverse of `decode_into`, byte for byte, cards included.
+- Nothing existing changed. No new dependency. Your `encode` in `jobissue.rs` keeps working; replacing it with
+  `ContextJob::encode` is your call and your file.
+
+Tests: `conductor-mock/tests/job_encode.rs`. An issued context job equals the mock builder's bytes (written
+separately) and decodes; five decoded jobs encode back byte for byte; a text longer than its field or a short
+buffer returns `None`.
+
+**To check in `jobissue.rs`: the deadline.** `encode` writes `deadline = 1_000_000` ms. `Budget::deadline_ms` is
+absolute on the device's monotonic clock, and the harness ends a job with `Abort::Deadline` at the first event
+after Start once `now_ms >= deadline_ms`. So if your harness host passes the device's uptime as `now_ms`, every
+job issued after 1,000 s of uptime dies before anything is sent. A gate that runs soon after boot passes. The
+test `the_deadline_is_absolute_so_the_issuer_adds_its_limit_to_now` shows all three cases on the real harness.
+The fix on your side is `deadline_ms: now_ms + limit`; `issue` already has `now_ms`. If your host instead gives
+each job its own clock from zero, the fixed number is fine and this note is void; say which, and I will write
+it into `abi.rs`.
+
+## 2026-11-30 (afternoon): passed on from Neuro, three kernel items from M1b (doc 62)
+
+Source: Neuro's doc 62 §6, PR #1771. The real heqk pipeline (detbench, QEMU, with R-M2) replayed the first 10 M
+frames of each of the 9 IoT-23 dev captures, 53 M labelled frames. Answers go back to Neuro, as before.
+R-M2's attribution worked as intended; Neuro says thank you.
+
+| | Count |
+|---|---|
+| Malicious frames dropped | 45% (rule 2, Telnet frame drop: 10.7 M; rule 301, rate-limit: 13.1 M) |
+| Alert events on malicious frames | 8,476 |
+| Alert events on benign frames | 29 |
+| Benign frames dropped | 1,366 of 966,552 |
+
+- **R-M1, evidence from a second lab** (follows your 2026-11-30 answer). Two single-source UDP floods to port
+  80 pass with no alert and no drop: capture 60-1 (9.6 M frames, up to 11,382 frames/s, one source to 2
+  destinations, 60-byte frames) and 44-1 (1.3 M frames, up to 7,800 frames/s, one source to 1 destination,
+  1,379-byte frames). Proposal 2 (a per-destination UDP flood rule) would also need a per-source UDP rate to
+  catch this shape.
+- **R-M4, new: one port swept across many addresses.** Rule 113 counts distinct ports per source, and the only
+  fan-out detector is lateral (internal peers, admin ports). A SYN sweep of TCP 37215 across 9.8 M addresses
+  (7-1), up to 320 SYN/s from one source, raised 9 alerts in total, all from rule 301 in the seconds above
+  400/s. The port-22 sweep in 3-1 (62 k addresses) shows only as brute force (124) and beaconing (116).
+  Telnet sweeps are caught only because rule 2 names port 23. **Ask:** a rule keyed on (source, destination
+  port) that counts distinct destinations in a window; observe-only first, per ADR 0023.
+- **R-M5, a question, not a fault report.** Port-keyed frame drops hit some benign-labelled frames: rule 2,
+  629 frames (1-1, 48-1); rules 1 and 3 (ports 4444 / 31337), 25 frames in 1-1. Rule 301 dropped 712
+  benign-labelled frames of the infected device in 49-1. Are port-keyed frame drops intended under ADR 0023's
+  "drop only a genuine attack"? Some of this may be label noise in IoT-23, and the numbers are small next to
+  23.7 M correct drops.
+
+Raw consoles with lab addresses stay on Neuro's Mac; doc 62 has aggregates only. The CTU-13 part of M1b follows.
+
