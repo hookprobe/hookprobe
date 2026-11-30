@@ -290,6 +290,8 @@ macro_rules! kprint {
 mod p0node;
 // ADR 0061 M9: the memory-pressure signal (heap + frame pool).
 mod mempressure;
+// The (device, destination) pair baseline (the job issuer's baseline_pairs; observe-only, RAM).
+mod pairbase;
 // ADR 0071 D4: the job issuer (detection + the device's flows -> the Conductor's card contract -> a CMD_LOAD job).
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
 mod jobissue;
