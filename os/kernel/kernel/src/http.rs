@@ -931,6 +931,13 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             crate::capabilities::render_granted(w);
             // the kernel heap in use (bytes): flat across rule-pack reloads and long runs (DET-02 / soak on metal)
             let _ = write!(w, ",\"heap_used\":{}", crate::heap::used());
+            // ADR 0061 M9: the memory-pressure signal (heap + frame pool; pressure at 80 %)
+            let m = crate::mempressure::sample();
+            let _ = write!(
+                w,
+                ",\"memory\":{{\"heap_used\":{},\"heap_cap\":{},\"frames_used\":{},\"frames_cap\":{},\"pressure_pct\":{},\"under_pressure\":{}}}",
+                m.heap_used, m.heap_cap, m.frames_used, m.frames_cap, m.pct, m.under
+            );
             w.raw("}");
         }),
         // Audit A8: the "Get Online" pillar's read side — what the device applied, and from which source.
