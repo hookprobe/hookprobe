@@ -218,4 +218,4 @@ Every parameter can be overridden by intent. Overrides pass through the D4 guard
 
 | Radio facts in the manifest | ✅ `/api/capabilities` grants `wifi_bw80` / `wifi_bw40` / `wifi_csa` / `wifi_dfs_ap` / `wifi_calibration` and denies `wifi_monitor` / `wifi_airtime` with the measured reason, keyed on the firmware `ver` banner (#1747 / #1755) |
 | Client activity | ✅ per-station counters (`sta_link` `idle_s` ≤ 30 s; ≤ 8 reads per 10 s, never during a scan or a heal); the RX-rate proxy only as fallback (#1749). Metal check pending |
-| Calibration history across reboots | 🟡 built — the AriLog DataVolume region (#1763, heqk session) + 44-byte `CalRecord` packing and restore at driver install (#1764); QEMU round-trip through the real ring code. Metal reboot check pending (G56) |
+| Calibration history across reboots | ✅ the AriLog DataVolume region (#1763) + 44-byte `CalRecord` packing and restore at driver install (#1764); **metal 2026-11-30**: 0 → a committed move → reboot → "1 record(s) restored", and `/api/wifi/calibration` serves it intact after the reboot (G56) |
