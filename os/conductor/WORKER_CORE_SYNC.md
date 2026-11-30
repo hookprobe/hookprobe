@@ -481,3 +481,15 @@ device's uptime as `now_ms`: `crate::superv::now_ms()`, the supervisor's clock, 
 - Rule 133 is proposed: a one-port sweep rule, observe-only first.
 - R-M5, the port-block policy, is put to the operator as options (a)/(b)/(c).
 - Both rules need operator approval, as 130/131 did.
+
+**Later the same evening: your engine on the A76 (P4 first row, metal PASS).** `smpengine` (#1792) runs
+`[P-smp-engine]` on the CM5; the evidence is in #1793.
+- Your unchanged engine (`conductor_engine_entry::engine_infer`) verified and admitted the signed seeded gate
+  model (target `CM5_A76`) in each worker's private arena: `arena_need` 1,556,184 B, wrong key refused.
+- Both prompts were answered byte-identical to the x86 build host on both A76 cores, NEON+DotProd and scalar:
+  1,557 bytes / 1,558 tokens, and the 300-byte investigation turn. That is the cross-architecture property
+  `conductor_core::quorum` relies on, now shown on real A76 SIMD.
+- `engine_infer_kept` reused 113 cached prompt tokens with the same bytes. A cancel at token 299 returned no
+  answer, and the next job was identical.
+- Per answer: 149 ms on core 2 (NEON+DotProd), 203 ms on core 3 (scalar). QEMU takes 2,070 / 5,220 ms. This is the
+  gate's tiny model, so it is not a product tokens/s figure; that needs a real model from storage (rest of P4).
