@@ -134,6 +134,24 @@ def main():
             conv(f, t, ATT_MAC, hmac, ATT, hip, 53000 + h, dp, b"\x00" * 64, b"\x00" * 64)
             t[0] += 0.2
     C["lateral"] = f
+    # R-M1: SYN flood on one service, hping3-shaped: 20 SYNs/s from one source for 20 s (far below rule 301's 400/s
+    # per source). The victim answers SYN-ACK; the attacker's stack answers RST (it never opened the connection).
+    f, t = [], T0
+    for i in range(400):
+        sp = 20000 + i
+        f.append((t, eth(VIC_MAC, ATT_MAC, 0x0800, tcp(ATT, VIC, sp, 80, 0x02, i * 7))))
+        f.append((t + 0.0004, eth(ATT_MAC, VIC_MAC, 0x0800, tcp(VIC, ATT, 80, sp, 0x12, 9000 + i, i * 7 + 1))))
+        f.append((t + 0.0008, eth(VIC_MAC, ATT_MAC, 0x0800, tcp(ATT, VIC, sp, 80, 0x04, i * 7 + 1))))
+        t += 0.05
+    C["syn_victim"] = f
+    # R-M1: SSDP reflection: 20 LAN devices answer one victim from udp/1900, 40 frames/s for 15 s
+    f, t = [], T0
+    for i in range(600):
+        d = 100 + i % 20
+        f.append((t, eth(VIC_MAC, bytes([2, 0xcc, 0, 0, 0, d]), 0x0800,
+                         udp(bytes([10, 99, 0, d]), VIC, 1900, 50000, b"HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\n" + b"u" * 200))))
+        t += 0.025
+    C["ssdp_reflect"] = f
     # ---- evasive variants (gen-attacks.py --evasive) ----
     if "--evasive" in sys.argv:
         E = {}

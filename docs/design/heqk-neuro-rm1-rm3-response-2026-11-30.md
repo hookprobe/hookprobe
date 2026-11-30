@@ -2,8 +2,9 @@
 
 > **Status:** answer from the kernel session (HomePods), 2026-11-30.
 > - **R-M2** is built in this PR: bench-only attribution of dropped frames in detbench.
-> - **R-M1 and R-M3** are analysis plus proposed changes. Both change what the shipping detectors report, so they
->   wait for the operator, the same as the DET-01 tuning proposals (docs/design/det01-home-24h-2026-11-13.md).
+> - **R-M1 and R-M3** were analysis plus proposals in #1762. **The operator approved both on 2026-11-30, and they are
+>   built** in the follow-up PR: rules 130 and 131 (observe-only), and the rule 121 incumbent-router table. See
+>   "Built" at the end of this doc.
 >
 > **Source:** `docs/research/neuro/60_M1A_KERNEL_DETECTORS_ON_KITSUNE.md` (#1717). This was a code reading of the
 > rules doc 60 replayed. The Kitsune pcaps are not on this machine, so per-second rates are marked *inferred*.
@@ -133,3 +134,28 @@ The detectors that exist are all **per source** or **TCP only**:
   Ethernet source.
 - **The matching fix is DET-01 proposal 3:** exempt the established gateway, or the proxy-ARP shape. It also waits
   for the operator.
+
+## Built (operator go, 2026-11-30)
+
+| Request | Change | Wire verdict |
+|---|---|---|
+| R-M1 SYN | **rule 130**, half-open SYN flood on one service: per (victim, port), SYNs minus completing ACKs over 10 s, over 100 | Observe only (FindingClass::Behavioral) |
+| R-M1 UDP | **rule 131**, UDP reflection / amplification from source ports 19, 123, 161, 389, 1900, 3702, 11211 (not 53): per victim, over 200 per 10 s. Multicast is keyed per source, so one device storming the SSDP group counts and many devices' NOTIFYs never add up | Observe only |
+| R-M3 | **rule 121** learns the incumbent router per port. The first router alerts once. A lifetime-0 router alerts once. A second default router alerts on every RA while the incumbent is live. A challenger takes over after the incumbent expires (2 × lifetime, at least 30 min). Access-port RAs (the A9 FrameDrop) always alert | Unchanged |
+
+**Details.**
+- One event per victim per behavioural cooldown, attributed to the frame's source; the event's dst / dport name the
+  victim.
+- Both meters pause with the other observers under CPU pressure (ADR 0067 D8).
+- **Known miss, not a false alert:** ACKs are not paired with SYNs, so other ACK-heavy traffic to the same service
+  masks a SYN flood on it.
+
+**Thresholds.** They come from synthetic cases, not Kitsune (doc 60 §6: spent set):
+- `gen-attacks.py` `syn_victim`: 20 SYN/s from one source, RST-answered;
+- `gen-attacks.py` `ssdp_reflect`: 20 devices × 2/s from udp/1900;
+- the `[P-rm13]` self-test.
+
+**Not built:**
+- DET-01 proposal 3 (the ARP rules' gateway / proxy-ARP exemption): the detbench hit lines should settle the label
+  question first.
+- An IPv6 variant of rules 130 and 131.

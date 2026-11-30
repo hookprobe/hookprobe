@@ -551,7 +551,14 @@ pub fn l2_stateful_verdict(frame: &[u8], src: u32, port: u64, port_role: PortRol
     let mac_attr = if frame.len() >= 12 { crate::ratelimit::mac_hash(&frame[6..12]) } else { 0 };
     if crate::net::is_icmpv6_ra(frame) {
         let v = verdict::decide_l2(FindingClass::RaGuard, ctx);
-        fire(RULE_ROGUE_RA, SEV_HIGH, v, mac_attr as u32);
+        // R-M3 / DET-01 proposal 1: on an uplink (Observe) the established router's own RAs are not news. The
+        // first router seen on a port alerts once and becomes the incumbent; any OTHER router advertising itself
+        // as a default router while the incumbent is live keeps alerting. An access-port RA (the A9 FrameDrop)
+        // always alerts. See `ra_alert_at`.
+        let lifetime = crate::net::icmpv6_ra_lifetime(frame).unwrap_or(0);
+        if v.is_drop() || ra_alert_at(port, mac_attr, lifetime, crate::behavioral::now_secs()) {
+            fire(RULE_ROGUE_RA, SEV_HIGH, v, mac_attr as u32);
+        }
         if v.is_drop() {
             return Some(v);
         }
@@ -1490,5 +1497,217 @@ pub fn lateral6_selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-lateral6] {} — IPv6 lateral movement between LAN devices (station relay, G36): an SMB sweep over IPv6 to 8 devices raises the lateral finding under the sender's IPv4 lease={} ; repeated SMB to one file server stays quiet={} ; a web port / an unknown lease never counts={} (observe-only)\n",
         if pass { "PASS" } else { "FAIL" }, fired, quiet, web));
+    pass
+}
+
+
+// ---- R-M3 (Neuro doc 60, DET-01 proposal 1): rule 121 learns the incumbent router per port ----
+//
+// Rule 121 used to alert on EVERY RA, so the household's own router raised one event per RA interval forever (DET-01:
+// 756 alerts in 24 h; doc 60: 50 on Mirai's network). The routers a port has seen are remembered (`RA_ROUTERS`):
+// - the first router with lifetime > 0 on a port becomes the INCUMBENT: one alert at first sight, then silent;
+// - a router advertising lifetime 0 (prefixes / routes only, e.g. a Thread border router; RFC 4861 §4.2) alerts once
+//   at first sight (visibility), then silent;
+// - a SECOND router with lifetime > 0 while the incumbent is live is a CHALLENGER: it alerts on every RA (with the
+//   normal 60 s dedup) — that is the rogue-router case the rule exists for;
+// - a challenger becomes the incumbent only once the old incumbent has expired (2 x its lifetime, at least 30 min).
+// Observation only: the wire verdict is unchanged (Observe on an uplink, the A9 FrameDrop on an access port, which
+// always alerts).
+
+#[derive(Clone, Copy)]
+struct RaRouter {
+    port: u64,
+    mac: u64,
+    expires: u64,
+    kind: u8, // 0 = free, 1 = incumbent, 2 = info (lifetime 0), 3 = challenger
+}
+const RA_ROUTER_N: usize = 8;
+static mut RA_ROUTERS: [RaRouter; RA_ROUTER_N] = [RaRouter { port: 0, mac: 0, expires: 0, kind: 0 }; RA_ROUTER_N];
+const RA_INCUMBENT_MIN_HOLD: u64 = 1800;
+const RA_INFO_HOLD: u64 = 3600;
+
+fn ra_hold(lifetime: u16) -> u64 {
+    if lifetime == 0 { RA_INFO_HOLD } else { (2 * lifetime as u64).max(RA_INCUMBENT_MIN_HOLD) }
+}
+
+/// Whether an uplink RA from `mac` (its `mac_hash`) on `port` raises rule 121. `now` in seconds. Single writer (the
+/// classify path on core 0), so the table needs no lock.
+pub fn ra_alert_at(port: u64, mac: u64, lifetime: u16, now: u64) -> bool {
+    let t = unsafe { &mut *addr_of_mut!(RA_ROUTERS) };
+    for r in t.iter_mut() {
+        if r.kind != 0 && now >= r.expires {
+            r.kind = 0;
+        }
+    }
+    let incumbent_live = |t: &[RaRouter; RA_ROUTER_N], except: u64| t.iter().any(|r| r.kind == 1 && r.port == port && r.mac != except);
+    if let Some(i) = t.iter().position(|r| r.kind != 0 && r.port == port && r.mac == mac) {
+        let other = incumbent_live(t, mac);
+        let r = &mut t[i];
+        r.expires = now + ra_hold(lifetime);
+        return match (r.kind, lifetime) {
+            (1, _) => false,
+            (2, 0) => false,
+            (3, 0) => false, // a challenger that stopped claiming the default route: no longer a contender
+            _ if other => {
+                r.kind = 3;
+                true
+            }
+            (3, _) => {
+                r.kind = 1; // the old incumbent expired: the challenger is now the established router
+                false
+            }
+            _ => {
+                r.kind = 1; // an info-only router started announcing the default route with no incumbent: first sight
+                true
+            }
+        };
+    }
+    let kind = if lifetime == 0 { 2 } else if incumbent_live(t, mac) { 3 } else { 1 };
+    // a free slot, else the entry expiring first (at worst a forgotten router alerts once more)
+    let i = t.iter().position(|r| r.kind == 0).unwrap_or_else(|| (0..RA_ROUTER_N).min_by_key(|&i| t[i].expires).unwrap_or(0));
+    t[i] = RaRouter { port, mac, expires: now + ra_hold(lifetime), kind };
+    true
+}
+
+/// Forget every learned router (detbench replays and self-tests start clean).
+#[allow(dead_code)] // detbench + the netsvc self-test only
+pub fn ra_router_reset() {
+    unsafe { *addr_of_mut!(RA_ROUTERS) = [RaRouter { port: 0, mac: 0, expires: 0, kind: 0 }; RA_ROUTER_N] };
+}
+
+// ---- R-M1 (Neuro doc 60): victim-keyed flood detection, observe-only ----
+
+/// Half-open SYN flood on one victim service (many SYNs to one (host, port), few completed handshakes).
+pub const RULE_SYN_VICTIM: u16 = 130;
+/// UDP reflection / amplification flood (one victim flooded from a reflection-prone service port, or one device
+/// multicasting SSDP / WS-Discovery at storm rate).
+pub const RULE_UDP_REFLECT: u16 = 131;
+
+/// A pure SYN from `src` to (`dst`, `dport`). Observe-only (FindingClass::Behavioral): the victim's own legit
+/// clients share the key, so this can never drop (ADR 0023). One event per victim per behavioural cooldown, attributed
+/// to the SYN's source (the event's dst / dport name the victim).
+pub fn victim_syn_verdict(src: u32, dst: u32, dport: u16) -> Option<Verdict> {
+    victim_syn_verdict_at(src, dst, dport, crate::behavioral::now_secs())
+}
+
+pub fn victim_syn_verdict_at(src: u32, dst: u32, dport: u16, now: u64) -> Option<Verdict> {
+    if dst == 0 || crate::ratelimit::is_local_ip(src) || !crate::ratelimit::victim_syn_at(dst, dport, now) {
+        return None;
+    }
+    if !refire_ok(RULE_SYN_VICTIM, dst, now) {
+        return None;
+    }
+    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
+    fire(RULE_SYN_VICTIM, SEV_HIGH, v, src);
+    Some(v)
+}
+
+/// An ACK (no SYN) to (`dst`, `dport`): credits the victim meter (a completed / live connection).
+pub fn victim_ack(dst: u32, dport: u16) {
+    crate::ratelimit::victim_ack_at(dst, dport, crate::behavioral::now_secs());
+}
+
+/// A UDP frame from `src`:`sport` to `dst`. Observe-only, like rule 130.
+pub fn udp_reflect_verdict(src: u32, dst: u32, sport: u16) -> Option<Verdict> {
+    udp_reflect_verdict_at(src, dst, sport, crate::behavioral::now_secs())
+}
+
+pub fn udp_reflect_verdict_at(src: u32, dst: u32, sport: u16, now: u64) -> Option<Verdict> {
+    // dst == 0: not an IPv4 frame (no victim address to key on) — IPv6 is out of scope here
+    if dst == 0 || src == 0 || !crate::ratelimit::is_reflect_port(sport) || crate::ratelimit::is_local_ip(src) || !crate::ratelimit::reflect_at(src, dst, now) {
+        return None;
+    }
+    let key = if dst >> 28 == 0xE { src } else { dst };
+    if !refire_ok(RULE_UDP_REFLECT, key, now) {
+        return None;
+    }
+    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
+    fire(RULE_UDP_REFLECT, SEV_MED, v, src);
+    Some(v)
+}
+
+/// `[P-rm13]`: rule 130 / 131 meters and the rule 121 incumbent table, on a synthetic clock.
+#[allow(dead_code)] // called from the netsvc self-test block
+pub fn rm13_selftest() -> bool {
+    // ---- R-M3: the incumbent router ----
+    ra_router_reset();
+    let (p, r1, r2, br) = (9u64, 0x1111u64, 0x2222u64, 0x3333u64);
+    let t0 = 1_000_000u64;
+    let first = ra_alert_at(p, r1, 1800, t0);
+    let quiet = (1..=50).all(|k| !ra_alert_at(p, r1, 1800, t0 + 87 * k)); // Mirai's ~87 s cadence: silent
+    let br_once = ra_alert_at(p, br, 0, t0 + 10) && !ra_alert_at(p, br, 0, t0 + 200) && !ra_alert_at(p, br, 0, t0 + 400);
+    let rogue = ra_alert_at(p, r2, 1800, t0 + 500) && ra_alert_at(p, r2, 1800, t0 + 600) && ra_alert_at(p, r2, 600, t0 + 700)
+        && ra_alert_at(p, r2, 1800, t0 + 7000);
+    let other_port = ra_alert_at(p + 1, r1, 1800, t0 + 800); // a router is learned per port
+    // the incumbent goes away (no RA for > 2 x 1800 s): the challenger becomes the established router
+    let t1 = t0 + 87 * 50 + 3601;
+    let takeover = !ra_alert_at(p, r2, 1800, t1) && !ra_alert_at(p, r2, 1800, t1 + 100);
+    ra_router_reset();
+    let ra_ok = first && quiet && br_once && rogue && other_port && takeover;
+
+    // ---- R-M1: rule 130 victim half-open meter ----
+    crate::ratelimit::VICTIM_SYN.reset();
+    let (cam, att, cli) = (0x0A63_0005u32, 0xC0A8_0164u32, 0x0A63_0007u32);
+    let lim = crate::ratelimit::VICTIM_HALF_OPEN;
+    let mut over_at = 0u64;
+    for k in 0..(lim + 5) {
+        // 15 SYNs/s from one source: far below rule 301's 400/s per source
+        if crate::ratelimit::victim_syn_at(cam, 80, t0 + k / 15) && over_at == 0 {
+            over_at = k + 1;
+        }
+    }
+    let syn_flood = over_at == lim + 1;
+    // a busy legit service: 300 SYNs in the window, each answered by an ACK -> never over
+    crate::ratelimit::VICTIM_SYN.reset();
+    let mut legit_over = false;
+    for k in 0..300u64 {
+        legit_over |= crate::ratelimit::victim_syn_at(cam, 443, t0 + k / 40);
+        crate::ratelimit::victim_ack_at(cam, 443, t0 + k / 40);
+    }
+    // self-reverting: the next window starts from zero
+    crate::ratelimit::VICTIM_SYN.reset();
+    for k in 0..(lim + 5) {
+        let _ = crate::ratelimit::victim_syn_at(cam, 80, t0 + k / 15);
+    }
+    let reverts = !crate::ratelimit::victim_syn_at(cam, 80, t0 + 60);
+    crate::ratelimit::VICTIM_SYN.reset();
+
+    // ---- R-M1: rule 131 reflection meter ----
+    crate::ratelimit::REFLECT.reset();
+    let dvr = 0x0A63_0009u32;
+    let rl = crate::ratelimit::REFLECT_LIMIT;
+    let mut refl_over = 0u64;
+    for k in 0..(rl + 5) {
+        // 20 cameras answering from udp/1900 to one DVR, round-robin
+        if crate::ratelimit::reflect_at(0x0A63_0100 + (k % 20) as u32, dvr, t0 + k / 25) && refl_over == 0 {
+            refl_over = k + 1;
+        }
+    }
+    let reflect = refl_over == rl + 1;
+    // 20 devices each sending 10 SSDP NOTIFYs to the multicast group: keyed per source, never adds up
+    crate::ratelimit::REFLECT.reset();
+    let mut notify_over = false;
+    for d in 0..20u32 {
+        for _ in 0..10 {
+            notify_over |= crate::ratelimit::reflect_at(0x0A63_0100 + d, 0xEFFF_FFFA, t0);
+        }
+    }
+    // one device multicasting at storm rate: counted under its own key
+    let mut storm_over = false;
+    for _ in 0..(rl + 1) {
+        storm_over |= crate::ratelimit::reflect_at(0x0A63_0200, 0xEFFF_FFFA, t0 + 1);
+    }
+    let ports = crate::ratelimit::is_reflect_port(1900) && crate::ratelimit::is_reflect_port(123) && !crate::ratelimit::is_reflect_port(53) && !crate::ratelimit::is_reflect_port(443);
+    crate::ratelimit::REFLECT.reset();
+
+    // ---- observe-only by construction ----
+    let observe = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(att)) == Verdict::Observe;
+    let _ = cli;
+
+    let pass = ra_ok && syn_flood && !legit_over && reverts && reflect && !notify_over && storm_over && ports && observe;
+    arch_aarch64::_print(format_args!(
+        " [P-rm13] {} — R-M3 rule 121 incumbent: first sight alerts {} own router silent x50 {} lifetime-0 router once {} challenger keeps alerting {} per-port {} takeover after expiry {} | R-M1 rule 130 half-open flood at 15/s/source over at SYN {} (want {}) answered service never {} self-reverting {} | rule 131 reflection over at {} (want {}) multicast NOTIFYs never add up {} one source storming counted {} reflection ports {} | observe-only {}\n",
+        if pass { "PASS" } else { "FAIL" }, first, quiet, br_once, rogue, other_port, takeover, over_at, lim + 1, !legit_over, reverts, refl_over, rl + 1, !notify_over, storm_over, ports, observe
+    ));
     pass
 }

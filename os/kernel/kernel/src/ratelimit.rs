@@ -864,3 +864,112 @@ pub fn under_pressure() -> bool {
 pub fn pressure_shed(src: u64) -> bool {
     under_pressure() && is_top_talker(src)
 }
+
+// ---- R-M1 (Neuro doc 60): per-VICTIM meters, observe-only ----
+//
+// Every flood rule above is keyed on the SOURCE (one host sending too much). A SYN flood that stays under 400/s per
+// source, or comes from many / spoofed sources, and a UDP reflection flood (many devices answering one victim from a
+// service port) are invisible to them. These two meters key on the DESTINATION. They only ever feed observe-only rules
+// (FindingClass::Behavioral): a victim-keyed meter must never drop, because the victim's own legit traffic shares the
+// key (ADR 0023 — enforcement separation).
+
+/// A small windowed counter table (direct-mapped, collision-reset like `syn_rate_over`). Two counters per key: `a` and
+/// `b`, both reset when the window ends or the slot is re-keyed.
+pub struct VictimMeter<const N: usize> {
+    key: [AtomicU64; N],
+    win: [AtomicU64; N],
+    a: [AtomicU64; N],
+    b: [AtomicU64; N],
+}
+
+impl<const N: usize> VictimMeter<N> {
+    pub const fn new() -> Self {
+        VictimMeter {
+            key: [const { AtomicU64::new(0) }; N],
+            win: [const { AtomicU64::new(0) }; N],
+            a: [const { AtomicU64::new(0) }; N],
+            b: [const { AtomicU64::new(0) }; N],
+        }
+    }
+
+    /// Bump counter `a` (`which == 0`) or `b` (`which == 1`) of `key` at `now` (window `win`, both in seconds).
+    /// Returns (a, b) after the bump. `key == 0` counts nothing.
+    pub fn bump_at(&self, key: u64, which: u8, now: u64, win: u64) -> (u64, u64) {
+        if key == 0 {
+            return (0, 0);
+        }
+        let i = slot(key, N);
+        if self.key[i].load(Ordering::Relaxed) != key || now.wrapping_sub(self.win[i].load(Ordering::Relaxed)) >= win {
+            self.key[i].store(key, Ordering::Relaxed);
+            self.win[i].store(now, Ordering::Relaxed);
+            self.a[i].store(0, Ordering::Relaxed);
+            self.b[i].store(0, Ordering::Relaxed);
+        }
+        if which == 0 {
+            self.a[i].fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.b[i].fetch_add(1, Ordering::Relaxed);
+        }
+        (self.a[i].load(Ordering::Relaxed), self.b[i].load(Ordering::Relaxed))
+    }
+
+    #[allow(dead_code)] // detbench + self-tests only
+    pub fn reset(&self) {
+        for i in 0..N {
+            self.key[i].store(0, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Half-open SYN flood on one victim service: pure SYNs to (dst, dport) not matched by handshake-completing ACKs.
+pub static VICTIM_SYN: VictimMeter<128> = VictimMeter::new();
+/// Half-open SYNs to one (victim, port) in `VICTIM_WINDOW_SECS` before rule 130 fires (10/s sustained). A legit service
+/// sees its SYNs answered by ACKs, so its half-open count stays near 0 however busy it is.
+pub const VICTIM_HALF_OPEN: u64 = 100;
+pub const VICTIM_WINDOW_SECS: u64 = 10;
+
+/// The (victim, port) key: never 0 (tag bit 48).
+#[inline]
+pub fn victim_key(dst: u32, dport: u16) -> u64 {
+    dst as u64 | (dport as u64) << 32 | 1 << 48
+}
+
+/// A pure SYN to (dst, dport): true iff the half-open count (SYNs minus ACKs this window) now EXCEEDS the limit.
+/// ACKs are not paired with SYNs (no per-flow state here), so a victim busy with other ACK-heavy traffic on the SAME
+/// port masks a flood — a miss, never a false alert.
+pub fn victim_syn_at(dst: u32, dport: u16, now: u64) -> bool {
+    let (syn, ack) = VICTIM_SYN.bump_at(victim_key(dst, dport), 0, now, VICTIM_WINDOW_SECS);
+    syn.saturating_sub(ack) > VICTIM_HALF_OPEN
+}
+
+/// An ACK (no SYN) to (dst, dport): a completed handshake / live connection credits the service.
+pub fn victim_ack_at(dst: u32, dport: u16, now: u64) {
+    let k = victim_key(dst, dport);
+    let i = slot(k, 128);
+    // only credit a key already being metered (an ACK alone never opens a window)
+    if VICTIM_SYN.key[i].load(Ordering::Relaxed) == k {
+        let _ = VICTIM_SYN.bump_at(k, 1, now, VICTIM_WINDOW_SECS);
+    }
+}
+
+/// UDP reflection / amplification: unicast UDP from a reflection-prone service port to one victim.
+pub static REFLECT: VictimMeter<64> = VictimMeter::new();
+/// Frames from reflection ports to one victim in `REFLECT_WINDOW_SECS` before rule 131 fires (20/s sustained). A
+/// legit client gets one NTP answer per query, a handful of SSDP replies per M-SEARCH: orders of magnitude below.
+pub const REFLECT_LIMIT: u64 = 200;
+pub const REFLECT_WINDOW_SECS: u64 = 10;
+
+/// UDP source ports whose services answer a small request with a large reply (or to anyone): chargen, NTP, SNMP,
+/// CLDAP, SSDP, WS-Discovery, memcached. DNS (53) is excluded: a resolver legitimately answers at high rates.
+pub fn is_reflect_port(sport: u16) -> bool {
+    matches!(sport, 19 | 123 | 161 | 389 | 1900 | 3702 | 11211)
+}
+
+/// One UDP frame from a reflection port. `dst` unicast keys on the victim; a multicast `dst` (SSDP NOTIFY to
+/// 239.255.255.250) keys on the SOURCE, so one device multicasting at storm rate is counted (rule 112 exempts the
+/// SSDP group outright) while many devices' normal NOTIFYs never add up under one key. True iff over the limit.
+pub fn reflect_at(src: u32, dst: u32, now: u64) -> bool {
+    let key = if dst >> 28 == 0xE { src as u64 | 2 << 48 } else { dst as u64 | 1 << 48 };
+    let (n, _) = REFLECT.bump_at(key, 0, now, REFLECT_WINDOW_SECS);
+    n > REFLECT_LIMIT
+}
