@@ -1,6 +1,6 @@
 # 62: M1b, the real kernel detectors on the IoT-23 dev captures (plan, 2026-11-30)
 
-**Status: PLAN.** Operator: "Yes, start M1b". This continues doc 60 (M1a, Kitsune) and doc 30's M1 row. It is a
+**Status: PLAN; run 2026-11-30, result in §6.** Operator: "Yes, start M1b". This continues doc 60 (M1a, Kitsune) and doc 30's M1 row. It is a
 measurement, not a gate. Nothing ships; no kernel file changes (`os/kernel/**` is HomePods'). The CTU-13 part
 follows once the operator's `CTU-13-Dataset.tar.bz2` is here.
 
@@ -85,6 +85,90 @@ since M1a.
 - **P5.** Alerts on benign frames are at most 5 events per capture in at least 7 of 9.
 - **P6.** No benign frame is dropped in at least 7 of 9 captures.
 
-## 6. Result
+## 6. Result (2026-11-30, one run)
 
-To follow in this document, after one run.
+**Run.**
+- `m1b_run.sh`, kernel `d4859cbd` (sha256 `173637a4…`); all 12 data files passed the hash check.
+- All 9 corpora replayed to `DONE`, 11:18–11:39. Replay ran at about 20,000 frames/s, far faster than M1a's
+  estimate, so the 10 M cap cost coverage rather than time.
+- No fix was needed. Raw consoles are in `~/.cache/hookprobe-neuro/m1b/run1/raw` (local only).
+
+| Capture | Benign frames | Malicious frames | Alerts on malicious | Alerts on benign | Malicious dropped | Benign dropped | Cut by the cap |
+|---|---|---|---|---|---|---|---|
+| 1-1 | 510,470 | 1,142,305 | 6,739 | 25 | 544,451 (47.7%) | 610 (0.12%) | 0 |
+| 3-1 | 14,374 | 476,903 | 44 | 3 | 0 | 0 | 0 |
+| 42-1 | 22,106 | 626 | 0 | 0 | 0 | 0 | 0 |
+| 44-1 | 844 | 1,308,013 | 109 | 0 | 337 (0.03%) | 0 | 0 |
+| 48-1 | 8,676 | 9,986,834 | 857 | 1 | 9,974,078 (99.9%) | 44 (0.51%) | 3.6 M |
+| 49-1 | 9,472 | 9,988,480 | 270 | 0 | 3,738,672 (37.4%) | 712 (7.5%) | 8.1 M |
+| 52-1 | 2,955 | 9,994,885 | 448 | 0 | 9,469,494 (94.7%) | 0 | 54.5 M |
+| 60-1 | 386,255 | 9,612,833 | **0** | 0 | **0** | 0 | 261.2 M |
+| 7-1 | 11,400 | 9,935,749 | 9 | 0 | 3,712 (0.04%) | 0 | 1.5 M |
+| **All** | 966,552 | 52,446,628 | 8,476 | 29 | 23,730,744 (45.2%) | 1,366 (0.14%) | |
+
+`unmatched` frames (ARP, or no labelled flow) are 103,880 in all. They raised 2 alerts and are left out above.
+
+**Alerts per rule (benign / malicious frames that fired them).**
+
+| Rule | 1-1 | 3-1 | 44-1 | 48-1 | 49-1 | 52-1 | 7-1 |
+|---|---|---|---|---|---|---|---|
+| 1 Known C2 port 4444 | 17 / 0 | | | | | | |
+| 2 Telnet (23) access | 3 / 6,659 | | 0 / 109 | 1 / 431 | | 0 / 224 | |
+| 3 Backdoor port 31337 | 4 / 0 | | | | | | |
+| 116 Beaconing | 0 / 29 | 0 / 3 | | | | | |
+| 124 Brute force on a login service | 0 / 51 | 3 / 41 | | | | | |
+| 301 SYN flood | | | | 0 / 426 | 0 / 270 | 0 / 224 | 0 / 9 |
+| 302 Blocklisted IP | 1 / 0 | | | | | | |
+
+**What dropped the frames (R-M2).**
+- Rule 2 (Telnet), class 5 "frame drop": 10,656,769 malicious and 629 benign frames.
+- Rule 301, class 4 "rate-limit (over)": 13,073,975 malicious and 712 benign frames (all the benign ones in 49-1).
+- Rule 1 (port 4444) and rule 3 (port 31337), frame drop: 21 and 4 benign frames in 1-1.
+- No confirmed-scan (113) or quarantine class appears anywhere.
+
+### 6.1 Why the misses happen (diagnostic after the run; dev pcaps, aggregates only)
+
+| Capture, class | Traffic | Peak frames/s from one source | What the kernel has |
+|---|---|---|---|
+| 60-1 `ddos` (9.6 M frames) | UDP to port 80, 1 source to 2 destinations, 60-byte frames | **11,382** | no UDP rate meter: nothing fires |
+| 44-1 `ddos` (1.3 M frames) | UDP to port 80, 1 source to 1 destination, 1,379-byte frames | **7,800** | no UDP rate meter: nothing fires |
+| 7-1 `okiru` (9.9 M frames) | TCP SYN to port 37215 (a router exploit port) across 9.8 M addresses | 320 | 301 needs > 400/s from one source (it fired in 9 seconds); 113 counts distinct **ports**, so a one-port sweep never counts; the only fan-out detector is lateral (internal peers, admin ports) |
+| 3-1 `scan` + `attack` (465 k frames) | TCP to port 22 from 230 sources to 62 k addresses | 52 | 124 brute force and 116 beaconing alert (observe-only by design); no drop |
+
+- **Telnet sweeps are caught only because rule 2 keys on port 23.** The same sweep on another port (Okiru's 37215,
+  3-1's 22) is not seen as a scan.
+
+### 6.2 Predictions
+
+| # | Prediction | Outcome |
+|---|---|---|
+| P1 | Scan-heavy captures alert in ≥ 5 of 6 | **Right** (6 of 6; 7-1 only 9 events) |
+| P2 | ≥ 50% of malicious frames dropped in ≥ 3 of 6, mostly confirmed-scan / rate-limit | **Wrong**: 2 of 6 (48-1, 52-1), and the main dropper is rule 2's Telnet frame drop, not a scan verdict |
+| P3 | 42-1 and 44-1 give no alert on malicious frames | **Half**: 42-1 none; 44-1 109 Telnet alerts |
+| P4 | 60-1's DDoS alerts (about 60%) | **Wrong**: a UDP flood, unseen |
+| P5 | ≤ 5 benign alerts per capture in ≥ 7 of 9 | **Right** (8 of 9; 1-1 has 25) |
+| P6 | No benign frame dropped in ≥ 7 of 9 | **Wrong**: 6 of 9 (1-1, 48-1, 49-1 drop some) |
+
+### 6.3 Requests for HomePods (through the Conductor, as before)
+
+- **R-M1, second lab.** This confirms the UDP flood gap with two more single-source UDP floods (7,800 and 11,382
+  frames/s to port 80) that pass with no alert. HomePods' proposal 2 (a per-destination UDP flood rule) would also
+  need a **per-source** UDP rate for this shape.
+- **R-M4, new.** A one-port horizontal sweep detector: one source, one destination port, many distinct destinations
+  in a window. Today only port 23 is caught, by rule 2. Okiru's 37215 sweep (9.8 M addresses) and 3-1's port 22
+  sweep pass as scans.
+- **R-M5, question.** Rule 2's class-5 frame drop on Telnet dropped 629 **benign-labelled** frames (1-1, 48-1).
+  Rule 301's rate-limit dropped 712 benign-labelled frames of an infected device in 49-1. Rules 1 and 3 dropped 25
+  benign frames on ports 4444 / 31337 in 1-1.
+  - Are port-keyed frame drops intended under ADR 0023's "drop only a genuine attack"?
+  - Some of these may be IoT-23 label noise. The counts are small next to 23.7 M correct drops, so this is a
+    question, not a finding of fault.
+
+### 6.4 What this means for M1
+
+- M1's goal was "a kernel-measured row on public data". It now has two labs: Kitsune (doc 60) and IoT-23 dev.
+- The kernel catches Telnet worms and fast SYN sweeps well (45% of all malicious frames dropped, mostly
+  Mirai-family).
+- It is blind to UDP floods and to sweeps of any port but 23.
+- Benign impact is small: 29 alert events and 1,366 dropped frames out of 966,552 benign frames.
+- The CTU-13 dev part (M1b-2) follows when the operator's CTU-13 archive is here.
