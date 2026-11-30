@@ -18369,6 +18369,7 @@ fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
     let holds_image = inv.mem[..inv.nmem].iter().any(|r| r.base <= img_lo && img_hi <= r.base.saturating_add(r.size));
     let ram = inv.mem_total();
     let ok = inv.nmem >= 1 && holds_image && ram % (1 << 20) == 0 && inv.ncpus >= 1 && inv.psci.present;
+    #[cfg(feature = "netsvc")] // `capabilities` exists only with netsvc (as at the CM5 call site below)
     capabilities::set_hardware(ram, inv.ncpus as u32, inv.truncated);
     if !ok {
         kprint!(" [P-mem-discover] FAIL ranges {} holds_image {} ram {:#x} cpus {} psci {}\n", inv.nmem, holds_image, ram, inv.ncpus, inv.psci.present);
