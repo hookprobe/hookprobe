@@ -3,8 +3,7 @@
 //!
 //! Every matrix must be `Q8_0`, `Q4_K` or `Q6_K` (the types of the `Q8_0` and `Q4_K_M` files Neuro validated),
 //! every norm binary32, with exactly the shapes the hyperparameters imply; anything else is refused (this
-//! engine runs the bytes Neuro validated, never a conversion). K-quant matrices run on the scalar reference
-//! kernels only, and have no packed section yet. The output
+//! engine runs the bytes Neuro validated, never a conversion). The output
 //! head is `output.weight` when present, else the token embedding (tied, as in Qwen3-1.7B).
 //!
 //! Not in the GGUF and supplied by the caller: the RoPE table (built on the build host from
@@ -245,27 +244,76 @@ pub fn packed_len(h: &Hparams) -> Option<usize> {
     at
 }
 
+/// The K-quant a packed matrix of this type is stored as: `Some(None)` for `Q8_0`, `None` for a type a packed
+/// section cannot hold.
+fn packed_kind(ty: u8) -> Option<Option<Kq>> {
+    match ty {
+        crate::bundle::KIND_Q8_0 => Some(None),
+        crate::bundle::KIND_Q4_K => Some(Some(Kq::Q4K)),
+        crate::bundle::KIND_Q6_K => Some(Some(Kq::Q6K)),
+        _ => None,
+    }
+}
+
+/// Bytes of one packed matrix of this type. A K-quant needs whole 256-value blocks.
+fn packed_mat_bytes(kind: Option<Kq>, rows: usize, cols: usize) -> Option<usize> {
+    match kind {
+        None => Some(neuro_kernels::q8::packed_bytes(rows, cols)),
+        Some(_) if !cols.is_multiple_of(neuro_kernels::kq::KB) => None,
+        Some(k) => Some(neuro_kernels::kqp::packed_bytes(k, rows, cols)),
+    }
+}
+
+/// Bytes of the matrices of a packed section whose matrices have these types (`crate::bundle::PACKED_K`),
+/// alignment included; the type table is not counted. No types means every matrix is `Q8_0`
+/// ([`packed_len`]). `None` if the types are not exactly this model's matrices.
+pub fn packed_len_kinds(h: &Hparams, kinds: &[u8]) -> Option<usize> {
+    if kinds.is_empty() {
+        return packed_len(h);
+    }
+    let (mut at, mut n) = (Some(0usize), 0usize);
+    packed_shapes(h, |r, c| {
+        let bytes = kinds.get(n).and_then(|k| packed_kind(*k)).and_then(|k| packed_mat_bytes(k, r, c));
+        at = at.and_then(|a| a.checked_next_multiple_of(PACK_ALIGN)).and_then(|a| a.checked_add(bytes?));
+        n = n.saturating_add(1);
+    });
+    at.filter(|_| n == kinds.len())
+}
+
 /// A packed section read in order.
 pub struct Packed<'a> {
     b: &'a [u8],
     at: usize,
+    /// The type of each matrix, or empty when every one is `Q8_0`.
+    kinds: &'a [u8],
+    taken: usize,
 }
 
 impl<'a> Packed<'a> {
+    /// A section whose matrices are all `Q8_0` (`crate::bundle::PACKED`).
     pub fn new(b: &'a [u8]) -> Self {
-        Self { b, at: 0 }
+        Self { b, at: 0, kinds: &[], taken: 0 }
+    }
+    /// The matrices of a section with these types (`crate::bundle::Bundle::kinds`; empty means all `Q8_0`).
+    pub fn with_kinds(b: &'a [u8], kinds: &'a [u8]) -> Self {
+        Self { b, at: 0, kinds, taken: 0 }
     }
     /// The next matrix, of this shape.
     pub fn take(&mut self, rows: usize, cols: usize) -> Result<Mat<'a>, BindError> {
+        let kind = if self.kinds.is_empty() { None } else { self.kinds.get(self.taken).and_then(|k| packed_kind(*k)).ok_or(BindError::Tensor)? };
         let start = self.at.checked_next_multiple_of(PACK_ALIGN).ok_or(BindError::Tensor)?;
-        let end = start.checked_add(neuro_kernels::q8::packed_bytes(rows, cols)).ok_or(BindError::Tensor)?;
+        let end = start.checked_add(packed_mat_bytes(kind, rows, cols).ok_or(BindError::Tensor)?).ok_or(BindError::Tensor)?;
         let w = self.b.get(start..end).ok_or(BindError::Missing)?;
         self.at = end;
-        Ok(Mat::packed(rows, cols, w))
+        self.taken = self.taken.saturating_add(1);
+        Ok(match kind {
+            None => Mat::packed(rows, cols, w),
+            Some(k) => Mat::kquant_packed(k, rows, cols, w),
+        })
     }
     /// Everything was taken: the section holds exactly this model's matrices.
     pub fn done(&self) -> bool {
-        self.at == self.b.len()
+        self.at == self.b.len() && (self.kinds.is_empty() || self.taken == self.kinds.len())
     }
 }
 
