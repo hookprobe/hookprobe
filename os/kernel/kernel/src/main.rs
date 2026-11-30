@@ -3803,8 +3803,8 @@ fn cm5_p10_probe() {
                                 let (vok, vbuf, vlen) = cyw43::ver_result();
                                 let rc = if vok { aridrv::caps_for(&vbuf[..vlen.min(vbuf.len())]) } else { aridrv::CAPS_UNKNOWN };
                                 capabilities::set_radio(aridrv::cap_bits(&rc)
-                                    | if cyw43::radar_on() { capabilities::R_DFS_AP } else { 0 }
-                                    | if cfg!(feature = "ari") { capabilities::R_CALIB } else { 0 });
+                                    | if cyw43::radar_on() { aridrv::R_DFS_AP } else { 0 }
+                                    | if cfg!(feature = "ari") { aridrv::R_CALIB } else { 0 });
                             }
                             kprint!("   [P11-AP2] cap_has_ap={} apsta={} set_ap={} infra={} chan={} wsec={} wpa_auth={} up={} ssid={} | get_ap={} bssid {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} mac_set={} ev={} gtk={} bssid_rb={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} verified={}\n",
                                 ap.cap_has_ap, ap.apsta_ok, ap.set_ap_ok, ap.infra_ok, ap.chan_ok, ap.wsec_ok,

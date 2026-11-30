@@ -56,9 +56,26 @@ pub fn caps_for(ver: &[u8]) -> RadioCaps {
     }
 }
 
-/// The manifest radio facts (`capabilities::R_*`) a capability set proves.
+/// ADR 0073 D3: the manifest radio-fact bits (`/api/capabilities`, set at the AP bring-up).
+/// The firmware is one a metal audit covered (its `ver` banner parsed to an audited version).
+pub const R_KNOWN: u32 = 1;
+pub const R_BW40: u32 = 2;
+pub const R_BW80: u32 = 4;
+/// CSA keeps clients for a same-block primary move.
+pub const R_CSA_SAME: u32 = 8;
+/// CSA keeps clients across blocks / widths.
+pub const R_CSA_CROSS: u32 = 16;
+/// radar = 1 read back at this AP start: DFS channels usable (with the firmware's CAC).
+pub const R_DFS_AP: u32 = 32;
+/// AP and monitor run at once on this radio.
+pub const R_MON_CONC: u32 = 64;
+/// The firmware measures channel busy time (`chanim_stats`).
+pub const R_AIRTIME: u32 = 128;
+/// The adaptive radio (ARI, feature `ari`) runs.
+pub const R_CALIB: u32 = 256;
+
+/// The manifest radio facts a capability set proves.
 pub fn cap_bits(c: &RadioCaps) -> u32 {
-    use crate::capabilities::*;
     let mut b = 0;
     if *c == CAPS_7_45_265 {
         b |= R_KNOWN;
