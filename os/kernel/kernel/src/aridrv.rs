@@ -191,6 +191,8 @@ pub struct Driver {
     /// reported wrong, so the verify fails and the rollback path runs — the radio itself is untouched.
     fail_until_s: u64,
     fail_pending_s: u32,
+    /// Bench: run the scheduled window at the next idle tick (identical gates to a due window).
+    window_now: bool,
     neigh: [(u16, i16); NEIGH_N],
     nn: usize,
     scans: u16,
@@ -228,6 +230,7 @@ impl Driver {
             target: None,
             fail_until_s: 0,
             fail_pending_s: 0,
+            window_now: false,
             neigh: [(0, 0); NEIGH_N],
             nn: 0,
             scans: 0,
@@ -266,6 +269,13 @@ impl Driver {
     /// next `secs` seconds a readback equal to the target of the move in flight is reported wrong.
     pub fn bench_fault_readback(&mut self, secs: u32) {
         self.fail_pending_s = secs.min(600);
+    }
+
+    /// Bench (the pure part; the public entry is `bench_scheduled_now`, `wifi-diag` only): the scheduled window runs at
+    /// the next idle tick — the same idle gate, scan, scoring, DFS margin and CAC as a due window, recorded as
+    /// `scheduled`. Metal row M10 (a DFS move with its CAC) cannot wait for Sunday 03:00.
+    pub fn bench_window_now(&mut self) {
+        self.window_now = true;
     }
 
     pub fn request(&mut self) {
@@ -560,6 +570,12 @@ impl Driver {
                 let trigger = if self.operator_req {
                     self.operator_req = false;
                     Trigger::Operator
+                } else if self.window_now {
+                    self.window_now = false;
+                    if let Some(utc) = o.utc_s {
+                        self.last_window_utc = utc; // counts as this window's run
+                    }
+                    Trigger::Scheduled
                 } else if let Some(utc) = o.utc_s.filter(|&u| window_due(&self.sched, u, self.tz_offset_s, self.jitter_s, self.last_window_utc)) {
                     self.last_window_utc = utc; // one run per window, whatever it decides
                     Trigger::Scheduled
@@ -658,6 +674,13 @@ pub fn regulatory() -> Regulatory {
 #[cfg(feature = "wifi-diag")]
 pub fn bench_request_to(cs: u16) -> bool {
     drv().map(|d| d.request_to(cs)).is_some()
+}
+
+/// BENCH ONLY (`wifi-diag`, forbidden in the shipping flavour): `wifi diag ari-window` (op 9) — the scheduled window
+/// now (metal row M10: a DFS move with its CAC, only possible on the scheduled trigger with no active client).
+#[cfg(feature = "wifi-diag")]
+pub fn bench_scheduled_now() -> bool {
+    drv().map(|d| d.bench_window_now()).is_some()
 }
 
 /// BENCH ONLY (`wifi-diag`, forbidden in the shipping flavour): `wifi diag ari-fail <secs 1..600>` (op 8) — for the
@@ -928,14 +951,32 @@ pub fn selftest() -> bool {
         && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Operator && r.verdict.decision == Decision::Keep(KeepWhy::NoCandidate));
     let ok8 = rolled8 && dfs8;
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8;
+    // (9) bench window-now (metal M10): with no active client it runs as a due window — scan, then the DFS move with
+    // its CAC, recorded as scheduled; with active clients it is skipped and recorded (the same idle gate)
+    let d = fresh(cs36);
+    d.seed(&boot);
+    d.bench_window_now();
+    let w1 = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle));
+    let w2 = d.tick(&base(1002, None, Some(cs36), cs36, ScanObs::Done(&heard)));
+    let dfs9 = matches!(w1, Act::Scan(_)) && w2 == Act::Move { cs: cs52, dfs: true }
+        && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Scheduled);
+    let q = fresh(cs36);
+    q.seed(&boot);
+    q.bench_window_now();
+    let busy9 = q.tick(&Obs { active_measured: Some(2), ..base(1001, None, Some(cs36), cs36, ScanObs::Idle) }) == Act::None
+        && q.log.newest().next().is_some_and(|r| r.trigger == Trigger::Scheduled && r.verdict.decision == Decision::Keep(KeepWhy::ClientsActive))
+        && q.tick(&base(1002, None, Some(cs36), cs36, ScanObs::Idle)) == Act::None; // once, not again
+    let ok9 = dfs9 && busy9;
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
-            "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8];
+            "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault",
+            "bench window-now"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {
