@@ -185,6 +185,12 @@ pub struct Driver {
     phase: Phase,
     last_window_utc: u64,
     operator_req: bool,
+    /// `request_to`: the one chanspec an operator / bench request targets (no scan; still guarded and verified).
+    target: Option<u16>,
+    /// Bench fault injection (`bench_readback_fail`): until this second, a readback equal to the move's target is
+    /// reported wrong, so the verify fails and the rollback path runs — the radio itself is untouched.
+    fail_until_s: u64,
+    fail_pending_s: u32,
     neigh: [(u16, i16); NEIGH_N],
     nn: usize,
     scans: u16,
@@ -219,6 +225,9 @@ impl Driver {
             phase: Phase::Idle,
             last_window_utc: 0,
             operator_req: false,
+            target: None,
+            fail_until_s: 0,
+            fail_pending_s: 0,
             neigh: [(0, 0); NEIGH_N],
             nn: 0,
             scans: 0,
@@ -245,6 +254,20 @@ impl Driver {
     }
 
     /// "Calibrate now" (owner-authenticated, journaled by the caller).
+    /// "Move to `cs`" (operator / bench): one candidate, no scan, the same guard, scoring, rate limit and verify /
+    /// rollback as any move — refused (recorded) when not permitted, not clearly better, or DFS (operator moves never
+    /// take the AP into a CAC).
+    pub fn request_to(&mut self, cs: u16) {
+        self.target = Some(cs);
+        self.operator_req = true;
+    }
+
+    /// Bench fault injection (the pure part; the public entry is `bench_readback_fail`, `wifi-diag` only): for the
+    /// next `secs` seconds a readback equal to the target of the move in flight is reported wrong.
+    pub fn bench_fault_readback(&mut self, secs: u32) {
+        self.fail_pending_s = secs.min(600);
+    }
+
     pub fn request(&mut self) {
         self.operator_req = true;
     }
@@ -297,6 +320,13 @@ impl Driver {
     }
 
     fn candidates(&self, o: &Obs, out: &mut [Cand; CAND_N]) -> usize {
+        if let Some(t) = self.target {
+            if !o.allowed.contains(&t) {
+                return 0;
+            }
+            out[0] = modelled_cand(t, &self.neigh[..self.nn], self.scans);
+            return 1;
+        }
         let mut cs = [0u16; CAND_N];
         let n = enumerate_candidates(o.allowed, self.caps.bw_cap_5g, self.caps.bw_cap_2g, &mut cs);
         for i in 0..n {
@@ -450,6 +480,19 @@ impl Driver {
     /// One second.
     pub fn tick(&mut self, o: &Obs) -> Act {
         self.note_rx(o.rx_frames);
+        // bench fault injection: only the TARGET's readback is falsified (the rollback to last-known-good reads true)
+        if self.fail_pending_s > 0 {
+            self.fail_until_s = o.now_s + self.fail_pending_s as u64;
+            self.fail_pending_s = 0;
+        }
+        let faulty;
+        let o = match self.phase {
+            Phase::Executing { target, .. } if o.now_s < self.fail_until_s && o.current == Some(target) => {
+                faulty = Obs { current: Some(0xffff), ..*o };
+                &faulty
+            }
+            _ => o,
+        };
         // Never start or advance anything while a scan is on the air (heqk review): a restart would stop the BSS
         // mid-scan. The Scanning phase simply waits for the scan's end (done, or the port's deadline abort).
         if matches!(o.scan, ScanObs::Running) {
@@ -527,6 +570,12 @@ impl Driver {
                 if trigger == Trigger::Scheduled && self.active_clients(o) > self.ari.profile.idle_max_clients {
                     return self.evaluate(o, trigger);
                 }
+                // a targeted request decides on what is known: no off-channel scan
+                if self.target.is_some() {
+                    let a = self.evaluate(o, trigger);
+                    self.target = None;
+                    return a;
+                }
                 let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
                 let n = self.candidates(o, &mut cands);
                 let mut ranked = [0u16; CAND_N];
@@ -603,6 +652,19 @@ pub fn set_in_force(cc: [u8; 2]) {
 
 pub fn regulatory() -> Regulatory {
     unsafe { *core::ptr::addr_of!(REG) }
+}
+
+/// BENCH ONLY (`wifi-diag`, forbidden in the shipping flavour): `wifi diag ari-to <cs>` (op 7).
+#[cfg(feature = "wifi-diag")]
+pub fn bench_request_to(cs: u16) -> bool {
+    drv().map(|d| d.request_to(cs)).is_some()
+}
+
+/// BENCH ONLY (`wifi-diag`, forbidden in the shipping flavour): `wifi diag ari-fail <secs 1..600>` (op 8) — for the
+/// next `secs` seconds the move in flight reads back wrong, so ARI rolls it back (metal rows M9 / M6).
+#[cfg(feature = "wifi-diag")]
+pub fn bench_readback_fail(secs: u32) -> bool {
+    drv().map(|d| d.bench_fault_readback(secs)).is_some()
 }
 
 /// The AP loop's driver (single-threaded: the AP loop writes, the device server reads the log between iterations).
@@ -833,14 +895,47 @@ pub fn selftest() -> bool {
             && r.log.months().next().is_some_and(|mo| mo.changes == 1 && mo.committed == 1)
     };
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7;
+    // (8) bench hooks for metal M9 / M6: request_to + an injected readback fault → the move is verified false, rolled
+    // back to last-known-good (whose readback is true), the target cools down; a targeted DFS request is refused
+    let cs44: u16 = 44 | 0x1000 | 0xc000;
+    let d = fresh(cs44);
+    d.seed(&boot);
+    d.request_to(cs36);
+    d.bench_fault_readback(120);
+    let mv = d.tick(&base(1001, None, Some(cs44), cs44, ScanObs::Idle));
+    let mut rb8 = Act::None;
+    for t in 1002..1100 {
+        rb8 = d.tick(&base(t, None, Some(cs36), cs36, ScanObs::Idle));
+        if rb8 != Act::None {
+            break;
+        }
+    }
+    let mut back8 = false;
+    for t in 1100..1200 {
+        let _ = d.tick(&base(t, None, Some(cs44), cs44, ScanObs::Idle));
+        if !d.busy() {
+            back8 = true;
+            break;
+        }
+    }
+    let rolled8 = mv == Act::Move { cs: cs36, dfs: false } && rb8 == Act::Move { cs: cs44, dfs: false } && back8
+        && d.ari.cooling(cs36, 1200)
+        && d.log.newest().next().is_some_and(|r| r.outcome == Outcome::RolledBack(Fail::Readback));
+    let d = fresh(cs36);
+    d.seed(&boot);
+    d.request_to(cs52);
+    let dfs8 = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle)) == Act::None && !d.busy()
+        && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Operator && r.verdict.decision == Decision::Keep(KeepWhy::NoCandidate));
+    let ok8 = rolled8 && dfs8;
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
-            "radar during CAC", "scan guard/external move/caps", "AriLog persistence"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7];
+            "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {
