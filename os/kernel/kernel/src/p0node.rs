@@ -23,18 +23,20 @@ use conductor_worker::{Executor, Layout, Outcome, ResultKey, Run, Worker};
 /// The window slot the node's prompts use (below the engine gate's slots at 32 KiB and 56 KiB).
 const SLOT: (usize, usize) = (8_192, 32_768);
 const RESULT_HEADER: usize = 16;
-/// Executor error codes (reported to the device as an ERROR frame).
+/// Executor error codes (reported to the device as an ERROR frame). The numbers are `conductor_p0::code`'s, so the
+/// harness and Mission Control read one table for the host node and this kernel node (Conductor, 2026-11-29).
+/// `0x03xx` (the worker core's own status) is this node's range; the Conductor names it in `conductor_p0::code`.
 pub mod code {
-    /// Not a model this node serves.
+    /// Not a model this node serves (`conductor_p0::code` 0x0201: not this op, or not this model).
     pub const MODEL: u16 = 0x0201;
-    /// Not an operation this node runs (`embed`, `classify`).
-    pub const UNSUPPORTED: u16 = 0x0202;
-    /// The prompt does not fit the window slot.
-    pub const PROMPT: u16 = 0x0203;
+    /// Not an operation this node runs (`embed`, `classify`): the same 0x0201 as another model.
+    pub const UNSUPPORTED: u16 = 0x0201;
+    /// The prompt is refused (it does not fit the window slot): 0x0202.
+    pub const PROMPT: u16 = 0x0202;
     /// The worker core refused or failed the job (its status in the low byte).
     pub const WORKER: u16 = 0x0300;
-    /// The answer does not fit the output the capability allows.
-    pub const OUTPUT: u16 = 0x0204;
+    /// The answer does not fit the output the capability allows: 0x0205.
+    pub const OUTPUT: u16 = 0x0205;
 }
 
 fn now() -> u64 {
