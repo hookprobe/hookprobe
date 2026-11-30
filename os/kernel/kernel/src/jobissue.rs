@@ -14,7 +14,10 @@
 //! **Flows:** `rst` follows Neuro's mapping (Zeek `S0` / `REJ` -> rst: no reply, or a reset either way), from the
 //! NAT table's per-mapping TCP flags and reply bytes ([`rst_of`], [`flows_from_nat`]). **Baseline pairs** come from
 //! `pairbase` (pairs the device used before the learning horizon), so a habitual peer is not called `novel`.
-//! Not fed yet: DNS groups and behaviour records (the next step).
+//! **DNS** comes from `dnslog` (the device's queries Shield saw in the last hour, with NXDOMAIN marked), so the
+//! cards can show DNS groups, NXDOMAIN share and label entropy. **Behaviour** records (the temporal engine's deviating
+//! device-hours, `neuro.rs`, keyed by MAC) are passed in by the caller as [`BehIn`] with the device's IPv4 already
+//! resolved from its DHCP lease; the issuer turns them into the contract's records with Neuro's driver names.
 //!
 //! All working memory is one static workspace (the kernel heap is a bump allocator: nothing may be allocated per
 //! job). The strings the cards borrow live in its arena, rebuilt for each job.
@@ -75,6 +78,21 @@ pub fn flows_from_nat(now: u64, freq: u64, out: &mut [FlowIn]) -> usize {
     n
 }
 
+/// A deviating device-hour (`neuro::Evidence`, its MAC resolved to the device's IPv4 by the caller).
+#[derive(Clone, Copy, Debug)]
+pub struct BehIn {
+    pub src: u32,
+    /// Hour of day, 0..=23.
+    pub hour: u8,
+    /// Index into `hal::neuroabi::DRIVERS` (volume, fan-out, novel-peers, dns, activity).
+    pub driver: u8,
+    /// 1/256; below 256 the contract makes no card.
+    pub score_q8: u32,
+}
+
+/// How far back the window's DNS reaches (ms).
+pub const DNS_WINDOW_MS: u64 = 3_600_000;
+
 /// Why no job was issued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skip {
@@ -92,7 +110,10 @@ pub enum Skip {
 pub const MAX_FLOWS: usize = 64;
 /// The baseline pairs one window may carry (the device's habitual destinations among its flows).
 pub const MAX_PAIRS: usize = 64;
-const ARENA: usize = 4096;
+/// The DNS queries and behaviour records one window may carry.
+pub const MAX_DNS: usize = 64;
+pub const MAX_BEHAV: usize = 8;
+const ARENA: usize = 8192;
 const CARDS: usize = 192;
 const FANS: usize = 64;
 const ALIASES: usize = 256;
@@ -159,6 +180,8 @@ struct Workspace {
     used: usize,
     flows: [Flow<'static>; MAX_FLOWS],
     pairs: [(&'static str, &'static str); MAX_PAIRS],
+    dns: [cards::Dns<'static>; MAX_DNS],
+    behav: [cards::Behaviour<'static>; MAX_BEHAV],
     cards: [Card; CARDS],
     fans: [Fan<'static>; FANS],
     aliases: [Alias<'static>; ALIASES],
@@ -171,6 +194,8 @@ static mut WS: Workspace = Workspace {
     used: 0,
     flows: [Flow::new(0, "", "", 0, 0, false); MAX_FLOWS],
     pairs: [("", ""); MAX_PAIRS],
+    dns: [cards::Dns::new("", "", false); MAX_DNS],
+    behav: [cards::Behaviour { src: "", hour: 0, driver: "", score_q8: 0 }; MAX_BEHAV],
     cards: [Card::EMPTY; CARDS],
     fans: [Fan::EMPTY; FANS],
     aliases: [Alias::EMPTY; ALIASES],
@@ -263,7 +288,7 @@ pub struct RuleText {
 /// Issue the explainer job for `det`. `flows`: the flow snapshot (any devices; only `det.src`'s are used, newest
 /// first, at most `MAX_FLOWS`). `rule`: the catalogue text for `det.rule_id`. `model`: the digest the node serves.
 /// Returns the job bytes (valid until the next call) and the number of cards in the context.
-pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], model: &[u8; 32], now_ms: u64) -> Result<(&'static [u8], u32), Skip> {
+pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], behaviour: &[BehIn], dns_since: u64, model: &[u8; 32], now_ms: u64) -> Result<(&'static [u8], u32), Skip> {
     if !gate.admit(det.rule_id, det.src, now_ms) {
         return Err(Skip::RateLimited);
     }
@@ -302,9 +327,34 @@ pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], mo
     let id = intern(ws, &[dec(rule.id.into(), &mut idb)]).ok_or(Skip::Window)?;
     let ddst = if det.dst == 0 { "" } else { ip(ws, det.dst).ok_or(Skip::Window)? };
     let dets = [Detection { id, src, dst: ddst, port: det.dport.into(), category: rule.category, mitre: rule.mitre, severity: rule.severity.into(), rule_msg: rule.msg }];
-    let (flows_ws, pairs_ws, cards_ws, fans_ws, aliases_ws, ctx_ws) = (&mut ws.flows, &ws.pairs, &mut ws.cards, &mut ws.fans, &mut ws.aliases, &mut ws.ctx);
-    let mut no_dns: [cards::Dns<'static>; 0] = [];
-    let window = Window { flows: &mut flows_ws[..n], dns: &mut no_dns, detections: &dets, behaviour: &[], baseline_pairs: &pairs_ws[..np], baseline_suffixes: &[] };
+    // DNS: the device's queries since `dns_since` (the caller's clock, the one Shield records with), newest first;
+    // a name the card contract would refuse (not printable) is left out, never sent half-escaped.
+    let mut nd = 0;
+    let mut dns_err = false;
+    {
+        let ws2 = &mut *ws;
+        crate::dnslog::for_client(det.src, dns_since, &mut |q, nx| {
+            if nd >= MAX_DNS || dns_err || q.is_empty() || !q.iter().all(|c| (0x20..0x7f).contains(c)) {
+                return;
+            }
+            match intern(ws2, &[q]) {
+                Some(name) => {
+                    ws2.dns[nd] = cards::Dns::new(src, name, nx);
+                    nd += 1;
+                }
+                None => dns_err = true,
+            }
+        });
+    }
+    // Behaviour: the device's deviating hours, with Neuro's driver names.
+    let mut nb = 0;
+    for b in behaviour.iter().filter(|b| b.src == det.src).take(MAX_BEHAV) {
+        let driver = hal::neuroabi::DRIVERS.get(usize::from(b.driver)).copied().unwrap_or("activity");
+        ws.behav[nb] = cards::Behaviour { src, hour: u32::from(b.hour % 24), driver, score_q8: b.score_q8 };
+        nb += 1;
+    }
+    let (flows_ws, pairs_ws, dns_ws, behav_ws, cards_ws, fans_ws, aliases_ws, ctx_ws) = (&mut ws.flows, &ws.pairs, &mut ws.dns, &ws.behav, &mut ws.cards, &mut ws.fans, &mut ws.aliases, &mut ws.ctx);
+    let window = Window { flows: &mut flows_ws[..n], dns: &mut dns_ws[..nd], detections: &dets, behaviour: &behav_ws[..nb], baseline_pairs: &pairs_ws[..np], baseline_suffixes: &[] };
     let mut scratch = Scratch { cards: &mut cards_ws[..], fans: &mut fans_ws[..], aliases: &mut aliases_ws[..] };
     let mut out = Out::new(&mut ctx_ws[..]);
     let built = cards::build_window(window, cards::BUDGET, &mut scratch, &mut out).map_err(|_| Skip::Window)?;
@@ -342,7 +392,7 @@ pub fn selftest() -> bool {
     let model = [0x66u8; 32];
     let mut gate = Gate::new();
     crate::pairbase::reset();
-    let first = issue(&mut gate, &det, &rule, &flows, &model, 10_000);
+    let first = issue(&mut gate, &det, &rule, &flows, &[], 0, &model, 10_000);
     let (decoded, shape, named, absent, fits, cards) = match first {
         Ok((bytes, cards)) => {
             let spec = unsafe { &mut *core::ptr::addr_of_mut!(SPEC) };
@@ -363,13 +413,13 @@ pub fn selftest() -> bool {
         }
         Err(_) => (false, false, false, false, false, 0),
     };
-    let again = issue(&mut gate, &det, &rule, &flows, &model, 20_000);
-    let other_dev = issue(&mut gate, &DetIn { src: other, dst: peer(99), dport: 22, ..det }, &rule, &flows, &model, 30_000);
+    let again = issue(&mut gate, &det, &rule, &flows, &[], 0, &model, 20_000);
+    let other_dev = issue(&mut gate, &DetIn { src: other, dst: peer(99), dport: 22, ..det }, &rule, &flows, &[], 0, &model, 30_000);
     let gated = again.err() == Some(Skip::RateLimited) && other_dev.is_ok();
     // A habitual peer (learned before the horizon) is not novel: the same window, without " novel".
     crate::pairbase::observe(dev, peer(17), 1);
     let later = 1_000 * (1 + u64::from(crate::pairbase::HORIZON_S) + 60);
-    let habitual = match issue(&mut Gate::new(), &det, &rule, &flows, &model, later) {
+    let habitual = match issue(&mut Gate::new(), &det, &rule, &flows, &[], 0, &model, later) {
         Ok((bytes, _)) => {
             let spec = unsafe { &mut *core::ptr::addr_of_mut!(SPEC) };
             spec.decode_into(bytes).is_ok() && {
@@ -389,9 +439,42 @@ pub fn selftest() -> bool {
     let mut nat = [FlowIn { src: 0, dst: 0, dport: 0, bytes_out: 0, first_ms: 0, rst: false }; 4];
     let _ = flows_from_nat(0, 1, &mut nat);
     let pairs_ok = crate::pairbase::selftest() && habitual && mapping;
+    // DNS + behaviour: 24 queries under one suffix, 20 of them NXDOMAIN (a DGA-like group), and one deviating hour.
+    crate::dnslog::reset();
+    let mut qn = *b"q00a7k.badsuffix.example";
+    for i in 0..24u8 {
+        qn[1] = b'0' + i / 10;
+        qn[2] = b'0' + i % 10;
+        crate::dnslog::note_query(dev, &qn, 1 + u64::from(i), false);
+        if i < 20 {
+            crate::dnslog::note_nx(dev, &qn, 2 + u64::from(i));
+        }
+    }
+    crate::dnslog::note_query(other, b"not-this-device.example", 5, false);
+    let beh = [BehIn { src: dev, hour: 3, driver: 2, score_q8: 400 }, BehIn { src: other, hour: 4, driver: 0, score_q8: 900 }];
+    let dns_beh = match issue(&mut Gate::new(), &det, &rule, &flows, &beh, 0, &model, 50_000) {
+        Ok((bytes, ncards)) => {
+            let spec = unsafe { &mut *core::ptr::addr_of_mut!(SPEC) };
+            spec.decode_into(bytes).is_ok() && {
+                let ctx = spec.context.as_slice();
+                let has = |needle: &[u8]| ctx.windows(needle.len()).any(|w| w == needle);
+                let ok = has(b" dns ") && has(b"nxdomain=20/24") && has(b" behaviour hour=03 driver=novel-peers") && !has(b"not-this-device") && !has(b"hour=4");
+                if !ok {
+                    kprint!(" jobissue: dns/behaviour ({} cards, {} B) context was: {}\n", ncards, ctx.len(), core::str::from_utf8(&ctx[..ctx.len().min(600)]).unwrap_or("?"));
+                }
+                ok
+            }
+        }
+        Err(e) => {
+            kprint!(" jobissue: dns/behaviour job refused: {:?}\n", e);
+            false
+        }
+    };
+    crate::dnslog::reset();
+    let pairs_ok = pairs_ok && dns_beh && crate::dnslog::selftest();
     let pass = decoded && shape && named && absent && fits && gated && pairs_ok;
     kprint!(
-        " [P-jobissue] {} ADR 0071 D4 job issuer (observe-only, rate-limited): a behaviour-change detection + the device's flows -> the Conductor's card contract (cards::build_window, {} card(s)) -> a CMD_LOAD job the Conductor's JobSpec decoder accepts (explainer turn, no tools, context in place of cards)={} F-lines in order={} detection + peer named={} other device absent={} fits CMD_LOAD={} | same rule+device within the hour held back, another device let through={} | rst from the NAT TCP state (no reply / reset) shown, a habitual peer from the pair baseline not novel={}\n",
+        " [P-jobissue] {} ADR 0071 D4 job issuer (observe-only, rate-limited): a behaviour-change detection + the device's flows -> the Conductor's card contract (cards::build_window, {} card(s)) -> a CMD_LOAD job the Conductor's JobSpec decoder accepts (explainer turn, no tools, context in place of cards)={} F-lines in order={} detection + peer named={} other device absent={} fits CMD_LOAD={} | same rule+device within the hour held back, another device let through={} | rst from the NAT TCP state (no reply / reset) shown, a habitual peer from the pair baseline not novel, the device's DNS group with its NXDOMAIN share and its deviating hour (another device's absent)={}\n",
         if pass { "PASS" } else { "FAIL" }, cards, decoded, shape, named, absent, fits, gated, pairs_ok
     );
     pass

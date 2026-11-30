@@ -969,6 +969,13 @@ pub fn on_reply_frame(buf: &mut [u8], len: usize, now: u64) -> usize {
     if crate::actions::shield_paused(u32::from_be_bytes([f[30], f[31], f[32], f[33]])) {
         return len;
     }
+    // the job issuer's DNS log: an upstream NXDOMAIN (rcode 3) for this client and name (observe-only)
+    if dns[2] & 0x80 != 0 && dns[3] & 0x0f == 3 && u16::from_be_bytes([dns[4], dns[5]]) == 1 {
+        let mut name = [0u8; 256];
+        if let Some((nl, _)) = crate::dnswire::read_name(dns, 12, &mut name, false) {
+            crate::dnslog::note_nx(u32::from_be_bytes([f[30], f[31], f[32], f[33]]), &name[..nl], now);
+        }
+    }
     if dns[2] & 0x80 == 0 || dns[3] & 0x0f != 0 || u16::from_be_bytes([dns[4], dns[5]]) != 1 {
         return len; // not a successful response with one question
     }
@@ -1101,6 +1108,8 @@ pub fn record_tls_block(client: u32, name: &[u8]) {
 }
 
 fn record(t: u64, client: u32, qtype: u16, name: &[u8], v: Verdict) {
+    // the job issuer's per-device DNS log (observe-only; a blocked name was answered NXDOMAIN by Shield)
+    crate::dnslog::note_query(client, name, t, matches!(v, Verdict::Blocked | Verdict::BlockedCname));
     let s = st();
     s.c[v as usize] += 1;
     let nl = name.len().min(NAME_MAX);
