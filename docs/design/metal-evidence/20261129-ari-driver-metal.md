@@ -49,3 +49,22 @@ them. It takes the best non-DFS block, which is 36/80.
 - **M12:** a 7-day soak with a weekly window.
 - **G50 boot apply:** a signed `country=DE` WIFI.TXT.
 - **Client matrix:** iPhone, Android and WPA2-only (M7/M8).
+
+## G56: calibration history across reboots (2026-11-30)
+
+Image `rm13-g56` (main with #1764, plus the heqk session's #1772), flavour `ari,wifi-diag`. Logs:
+`~/heqk-metal-logs/20261130-g56-arilog/` (`run.txt`, `ari3.txt`, `boot4.txt`).
+
+| Step | Console |
+|---|---|
+| boot 1 | `[ARI] calibration history: 0 record(s) restored from the AriLog region` |
+| `wifi diag bounce d02c` (to 44/20), then `wifi diag ari` | `decision change 0xd02c -> 0xe02a by restart`, `move … serve-ready=true stall 475 ms`, `outcome committed (clients back after 10 s)` |
+| reboot | `[ARI] calibration history: 1 record(s) restored from the AriLog region` |
+
+No panic, crash or FWTRAP over 4 boots.
+
+**Not checked:** `/api/wifi/calibration` after the reboot (the script had no owner session).
+
+**Bench gotcha:** `wifi diag csa` does not update the AP loop's `chosen_cs`, so ARI still sees the old channel as
+current. Set up a test with `wifi diag bounce` instead. ARI's own CSA path does update `chosen_cs`.
+
