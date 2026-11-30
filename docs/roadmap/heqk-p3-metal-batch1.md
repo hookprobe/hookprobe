@@ -55,3 +55,25 @@ The script refuses to run without `HEQK_KEYDIR`, so the key choice stays with th
 | `started but never reported` | the trampoline or the kernel's MMU-off entry on the A76 (cache maintenance); HBoot prints nothing on that path |
 | a `?` on the console, then reset | a secondary took an EL1 fault HBoot did not contain |
 | doorbell never up | GIC-400 SGI group/enable as TF-A left it (`GICD_IGROUPR0` is secure-only) |
+
+## Run 1 (2026-11-30): CM5 bench, OTA, image 2d0896b3… (main d70e80cd3, debug smpmetal)
+
+Delivered by OTA. HBoot's prefix (320,564 B) was byte-identical to the running AP image. The kernel session ran it,
+with the operator's go. Serial, verbatim:
+
+```text
+ smp    : 0x0000000000000000 PSCI CPU(s) in the firmware tree; secondaries start only through hvc #4 (same stage-2)
+ [P-mem-discover] FAIL no usable device tree in BootInfo (dtb 0x0)
+ [P-smp-tsc] PASS an EL1 smc was trapped and refused by HBoot (HCR_EL2.TSC): EL3 is unreachable from EL1
+ [P-smp-boot] FAIL worker engine image refused: ELF refused by elf::parse
+ [P-smp-metal] STOP at the first failing row above: core 0 parks, HBoot's watchdog falls back
+```
+
+| Row | Result | Meaning |
+|---|---|---|
+| `[P-smp-tsc]` | **PASS on metal** | The S0b security fix holds on the A76: an EL1 `smc` is trapped and refused by HBoot, so EL3 is unreachable from EL1. |
+| STOP → fallback | **worked** | The trial watchdog reset into the known-good slot; the AP image confirmed; no relay was needed. |
+| `[P-mem-discover]`, HBoot ` smp :` | FAIL: no DTB | The firmware log says `bcm2712-rpi-cm5-cm5io.dtb not found`. The card's boot partition has no DTB: the AP image never needed one, and OTA writes only `heqk8.img`. OTA cannot write it: by design OTA only writes a slot. `make-cm5-heqk-disk.sh`'s default layout puts the DTB on p1; `--zero-linux` leaves it off. Fix (operator, Red): rpiboot and copy only the `.dtb` onto p1, or reflash with the default layout. |
+| `[P-smp-boot]` | FAIL: engine ELF refused | `elf::parse` enforces the EL0 user window. The engine links at `ENGINE_VA` 0xB000_0000, which is inside QEMU's window only by coincidence and outside CM5's. Fixed: `elf::parse_in` with the engine's own window. |
+
+Not reached in this run: worker, SIMD, timer, litmus. Run 2 follows the two fixes.
