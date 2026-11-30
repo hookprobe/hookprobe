@@ -11,10 +11,10 @@
 //! hour, at most 12 an hour, the alert hook's policy), and a window with no fact card gives no job (a model asked
 //! about nothing cites nothing; NEURO_ALIGNMENT.md).
 //!
-//! **Known gap, said plainly:** the NAT flow table keeps no TCP state, so `rst` (no reply / reset) is always false
-//! here; Neuro's mapping (`S0`/`REJ` -> rst) needs connection state the table does not have yet. DNS groups,
-//! behaviour records and the baseline pairs are not fed either (the kernel has no pair baseline). The window is
-//! therefore the flows + the detection only; the cards say no more than that.
+//! **Flows:** `rst` follows Neuro's mapping (Zeek `S0` / `REJ` -> rst: no reply, or a reset either way), from the
+//! NAT table's per-mapping TCP flags and reply bytes ([`rst_of`], [`flows_from_nat`]). **Baseline pairs** come from
+//! `pairbase` (pairs the device used before the learning horizon), so a habitual peer is not called `novel`.
+//! Not fed yet: DNS groups and behaviour records (the next step).
 //!
 //! All working memory is one static workspace (the kernel heap is a bump allocator: nothing may be allocated per
 //! job). The strings the cards borrow live in its arena, rebuilt for each job.
@@ -41,6 +41,38 @@ pub struct FlowIn {
     pub dport: u16,
     pub bytes_out: u64,
     pub first_ms: u64,
+    /// No reply, or a reset either way (see [`rst_of`]).
+    pub rst: bool,
+}
+
+/// Neuro's connection-state mapping for one NAT mapping: Zeek `S0` (no reply) and `REJ` (reset) count as `rst`.
+/// TCP: no SYN-ACK and nothing back, or a RST either way. UDP / other: nothing came back.
+pub fn rst_of(proto: u8, bytes_in: u64, tcp: u8) -> bool {
+    use arch_aarch64::nat::{TCP_RST_IN, TCP_RST_OUT, TCP_SYNACK_IN};
+    if proto == 6 {
+        tcp & (TCP_RST_IN | TCP_RST_OUT) != 0 || (tcp & TCP_SYNACK_IN == 0 && bytes_in == 0)
+    } else {
+        bytes_in == 0
+    }
+}
+
+/// The NAT table as issuer input: every live mapping (the AP's translated flows), times in ms from cntpct.
+pub fn flows_from_nat(now: u64, freq: u64, out: &mut [FlowIn]) -> usize {
+    let mut n = 0;
+    arch_aarch64::nat::for_each_flow(now, &mut |v| {
+        if let Some(slot) = out.get_mut(n) {
+            *slot = FlowIn {
+                src: u32::from_be_bytes(v.src),
+                dst: u32::from_be_bytes(v.dst),
+                dport: v.dport,
+                bytes_out: v.bytes_out,
+                first_ms: v.first.saturating_mul(1000) / freq.max(1),
+                rst: rst_of(v.proto, v.bytes_in, v.tcp),
+            };
+            n += 1;
+        }
+    });
+    n
 }
 
 /// Why no job was issued.
@@ -58,6 +90,8 @@ pub enum Skip {
 
 /// The flows one window may carry (per device, newest first).
 pub const MAX_FLOWS: usize = 64;
+/// The baseline pairs one window may carry (the device's habitual destinations among its flows).
+pub const MAX_PAIRS: usize = 64;
 const ARENA: usize = 4096;
 const CARDS: usize = 192;
 const FANS: usize = 64;
@@ -124,6 +158,7 @@ struct Workspace {
     arena: [u8; ARENA],
     used: usize,
     flows: [Flow<'static>; MAX_FLOWS],
+    pairs: [(&'static str, &'static str); MAX_PAIRS],
     cards: [Card; CARDS],
     fans: [Fan<'static>; FANS],
     aliases: [Alias<'static>; ALIASES],
@@ -135,6 +170,7 @@ static mut WS: Workspace = Workspace {
     arena: [0; ARENA],
     used: 0,
     flows: [Flow::new(0, "", "", 0, 0, false); MAX_FLOWS],
+    pairs: [("", ""); MAX_PAIRS],
     cards: [Card::EMPTY; CARDS],
     fans: [Fan::EMPTY; FANS],
     aliases: [Alias::EMPTY; ALIASES],
@@ -248,15 +284,27 @@ pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], mo
         let f = flows[i];
         let dst = ip(ws, f.dst).ok_or(Skip::Window)?;
         let t = (f.first_ms % 86_400_000) as u32;
-        ws.flows[k] = Flow::new(t, src, dst, f.dport.into(), f.bytes_out.min((1 << 53) - 1), false);
+        ws.flows[k] = Flow::new(t, src, dst, f.dport.into(), f.bytes_out.min((1 << 53) - 1), f.rst);
+    }
+    // Baseline pairs: the device's flow destinations that `pairbase` already knows as habitual.
+    let mut np = 0;
+    for &i in &picked[..n] {
+        let f = flows[i];
+        if np < MAX_PAIRS && crate::pairbase::is_baseline(det.src, f.dst, now_ms / 1000) {
+            let dst = ip(ws, f.dst).ok_or(Skip::Window)?;
+            if !ws.pairs[..np].iter().any(|p| p.1 == dst) {
+                ws.pairs[np] = (src, dst);
+                np += 1;
+            }
+        }
     }
     let mut idb = [0u8; 20];
     let id = intern(ws, &[dec(rule.id.into(), &mut idb)]).ok_or(Skip::Window)?;
     let ddst = if det.dst == 0 { "" } else { ip(ws, det.dst).ok_or(Skip::Window)? };
     let dets = [Detection { id, src, dst: ddst, port: det.dport.into(), category: rule.category, mitre: rule.mitre, severity: rule.severity.into(), rule_msg: rule.msg }];
-    let (flows_ws, cards_ws, fans_ws, aliases_ws, ctx_ws) = (&mut ws.flows, &mut ws.cards, &mut ws.fans, &mut ws.aliases, &mut ws.ctx);
+    let (flows_ws, pairs_ws, cards_ws, fans_ws, aliases_ws, ctx_ws) = (&mut ws.flows, &ws.pairs, &mut ws.cards, &mut ws.fans, &mut ws.aliases, &mut ws.ctx);
     let mut no_dns: [cards::Dns<'static>; 0] = [];
-    let window = Window { flows: &mut flows_ws[..n], dns: &mut no_dns, detections: &dets, behaviour: &[], baseline_pairs: &[], baseline_suffixes: &[] };
+    let window = Window { flows: &mut flows_ws[..n], dns: &mut no_dns, detections: &dets, behaviour: &[], baseline_pairs: &pairs_ws[..np], baseline_suffixes: &[] };
     let mut scratch = Scratch { cards: &mut cards_ws[..], fans: &mut fans_ws[..], aliases: &mut aliases_ws[..] };
     let mut out = Out::new(&mut ctx_ws[..]);
     let built = cards::build_window(window, cards::BUDGET, &mut scratch, &mut out).map_err(|_| Skip::Window)?;
@@ -284,15 +332,16 @@ pub fn selftest() -> bool {
     let dev = u32::from_be_bytes([192, 168, 50, 220]);
     let other = u32::from_be_bytes([192, 168, 50, 7]);
     let peer = |d: u8| u32::from_be_bytes([198, 51, 100, d]);
-    let mut flows = [FlowIn { src: 0, dst: 0, dport: 0, bytes_out: 0, first_ms: 0 }; 10];
+    let mut flows = [FlowIn { src: 0, dst: 0, dport: 0, bytes_out: 0, first_ms: 0, rst: false }; 40]; // Neuro shows rst= above 50 % of > 20 flows
     for (i, f) in flows.iter_mut().enumerate() {
         let mine = i % 5 != 4;
-        *f = FlowIn { src: if mine { dev } else { other }, dst: peer(if mine { 17 } else { 99 }), dport: if mine { 443 } else { 22 }, bytes_out: 1200 + i as u64, first_ms: 3_600_000 + 300_000 * i as u64 };
+        *f = FlowIn { src: if mine { dev } else { other }, dst: peer(if mine { 17 } else { 99 }), dport: if mine { 443 } else { 22 }, bytes_out: 1200 + i as u64, first_ms: 3_600_000 + 60_000 * i as u64, rst: i % 3 != 0 };
     }
     let det = DetIn { rule_id: 128, src: dev, dst: peer(17), dport: 443, ts_ms: 7_200_000 };
     let rule = RuleText { id: 1_200_128, msg: "Device behaviour change: a new destination pattern", category: "behaviour_change", mitre: "T1071", severity: 3 };
     let model = [0x66u8; 32];
     let mut gate = Gate::new();
+    crate::pairbase::reset();
     let first = issue(&mut gate, &det, &rule, &flows, &model, 10_000);
     let (decoded, shape, named, absent, fits, cards) = match first {
         Ok((bytes, cards)) => {
@@ -300,13 +349,13 @@ pub fn selftest() -> bool {
             let dec = spec.decode_into(bytes).is_ok();
             let ctx = spec.context.as_slice();
             let has = |needle: &[u8]| ctx.windows(needle.len()).any(|w| w == needle);
-            if !(has(b"det=behaviour_change[T1071,sev3,") && has(b"198.51.100.17")) {
+            if !(has(b"det=behaviour_change[T1071,sev3,") && has(b"198.51.100.17") && has(b"rst=") && has(b" novel")) {
                 kprint!(" jobissue: context was: {}\n", core::str::from_utf8(&ctx[..ctx.len().min(400)]).unwrap_or("?"));
             }
             (
                 dec && spec.tools_granted == 0 && spec.n_evidence == 0 && spec.l0 == Verdict::Suspicious as u8,
                 ctx.starts_with(b"F1 "),
-                has(b"det=behaviour_change[T1071,sev3,") && has(b"198.51.100.17"),
+                has(b"det=behaviour_change[T1071,sev3,") && has(b"198.51.100.17") && has(b"rst=") && has(b" novel"),
                 !has(b"192.168.50.7") && !has(b"198.51.100.99"),
                 bytes.len() <= JOB_MAX,
                 cards,
@@ -317,10 +366,33 @@ pub fn selftest() -> bool {
     let again = issue(&mut gate, &det, &rule, &flows, &model, 20_000);
     let other_dev = issue(&mut gate, &DetIn { src: other, dst: peer(99), dport: 22, ..det }, &rule, &flows, &model, 30_000);
     let gated = again.err() == Some(Skip::RateLimited) && other_dev.is_ok();
-    let pass = decoded && shape && named && absent && fits && gated;
+    // A habitual peer (learned before the horizon) is not novel: the same window, without " novel".
+    crate::pairbase::observe(dev, peer(17), 1);
+    let later = 1_000 * (1 + u64::from(crate::pairbase::HORIZON_S) + 60);
+    let habitual = match issue(&mut Gate::new(), &det, &rule, &flows, &model, later) {
+        Ok((bytes, _)) => {
+            let spec = unsafe { &mut *core::ptr::addr_of_mut!(SPEC) };
+            spec.decode_into(bytes).is_ok() && {
+                let ctx = spec.context.as_slice();
+                ctx.windows(9).any(|w| w == b"H1=192.16") && !ctx.windows(6).any(|w| w == b" novel")
+            }
+        }
+        Err(_) => false,
+    };
+    crate::pairbase::reset();
+    // Neuro's S0/REJ mapping on the NAT state: TCP with no SYN-ACK and nothing back, or a reset either way; UDP with
+    // nothing back. A TCP flow that was answered and never reset is not `rst`.
+    use arch_aarch64::nat::{TCP_RST_IN, TCP_RST_OUT, TCP_SYNACK_IN};
+    let mapping = rst_of(6, 0, 0) && rst_of(6, 900, TCP_SYNACK_IN | TCP_RST_IN) && rst_of(6, 0, TCP_RST_OUT)
+        && !rst_of(6, 900, TCP_SYNACK_IN) && rst_of(17, 0, 0) && !rst_of(17, 60, 0);
+    // The adapter reads the live NAT table (nothing translated in this boot: no flows, no panic).
+    let mut nat = [FlowIn { src: 0, dst: 0, dport: 0, bytes_out: 0, first_ms: 0, rst: false }; 4];
+    let _ = flows_from_nat(0, 1, &mut nat);
+    let pairs_ok = crate::pairbase::selftest() && habitual && mapping;
+    let pass = decoded && shape && named && absent && fits && gated && pairs_ok;
     kprint!(
-        " [P-jobissue] {} ADR 0071 D4 job issuer (observe-only, rate-limited): a behaviour-change detection + the device's flows -> the Conductor's card contract (cards::build_window, {} card(s)) -> a CMD_LOAD job the Conductor's JobSpec decoder accepts (explainer turn, no tools, context in place of cards)={} F-lines in order={} detection + peer named={} other device absent={} fits CMD_LOAD={} | same rule+device within the hour held back, another device let through={} (rst not derivable: the flow table keeps no TCP state)\n",
-        if pass { "PASS" } else { "FAIL" }, cards, decoded, shape, named, absent, fits, gated
+        " [P-jobissue] {} ADR 0071 D4 job issuer (observe-only, rate-limited): a behaviour-change detection + the device's flows -> the Conductor's card contract (cards::build_window, {} card(s)) -> a CMD_LOAD job the Conductor's JobSpec decoder accepts (explainer turn, no tools, context in place of cards)={} F-lines in order={} detection + peer named={} other device absent={} fits CMD_LOAD={} | same rule+device within the hour held back, another device let through={} | rst from the NAT TCP state (no reply / reset) shown, a habitual peer from the pair baseline not novel={}\n",
+        if pass { "PASS" } else { "FAIL" }, cards, decoded, shape, named, absent, fits, gated, pairs_ok
     );
     pass
 }
