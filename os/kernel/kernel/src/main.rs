@@ -769,6 +769,9 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
         let dtb = if bi.magic == boot_abi::BOOTINFO_MAGIC { bi.dtb_pa } else { 0 };
         let inv = p_mem_discover_metal(dtb);
         p_smp_tsc();
+        // P4: the model window is reserved (and mapped read-only in every worker) BEFORE the workers start.
+        #[cfg(feature = "smpengine")]
+        p_model_window(inv.as_ref());
         p_smp_boot(inv.as_ref());
     }
 
@@ -809,6 +812,14 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     boot_confirm();
     #[cfg(all(feature = "late-confirm", not(feature = "apmode")))]
     kprint!(" [HBoot-AB] confirm DEFERRED to the healthy prod loop (late-confirm) — t=+{} ms\n", boot_ms());
+
+    // --- P4 (bench `smpengine`): the model from the eMMC's model volume, loaded only AFTER the commit (design note
+    // C3), then [P-smp-worker]'s deferred fault probes. ---
+    #[cfg(feature = "smpengine")]
+    {
+        p_model_emmc();
+        smp_worker_faults_deferred();
+    }
 
     // --- P8: RP1 GEM Ethernet — polled RX first light ----------------------
     cm5_gem_rx_demo();
@@ -17857,6 +17868,61 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
         Some(d) if d.status == job::status::OK && d.value == win[100] => {}
         _ => fail("an unchecked read inside the window did not return the window's value"),
     }
+    #[cfg(not(feature = "smpengine"))]
+    smp_worker_faults(a, b, freq, total, dt, live);
+    #[cfg(feature = "smpengine")]
+    {
+        // P4 (design note C3): the model loads AFTER the boot commits, and the engine needs a live worker then. The
+        // two destructive fault probes below would leave no worker alive, so on `smpengine` they run after the
+        // post-commit model gate (smp_worker_faults_deferred), on the same two workers. Every P3 row still runs.
+        let (ai, bi) = (a.idx, b.idx);
+        let stash = unsafe { &mut *core::ptr::addr_of_mut!(SMP_DEFERRED) };
+        for slot in ports.iter_mut() {
+            if let Some(p) = slot.take() {
+                let i = p.idx;
+                stash.ports[i] = Some(p);
+            }
+        }
+        stash.args = Some((ai, bi, freq, total, dt, live));
+        kprint!(" smp-worker: fault probes DEFERRED until after the post-commit model gate (smpengine)\n");
+    }
+}
+
+/// `[P-smp-worker]`'s destructive half: an unchecked read of kernel data and an unchecked write to the read-only
+/// window, each a contained MMU fault on one worker, plus the watchdog check that tells the dead worker from the
+/// live one. It ends with the row's PASS line.
+#[cfg(feature = "smp-gates")]
+fn smp_worker_faults(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, freq: u64, total: u64, dt: u64, live: usize) {
+    use arch_aarch64::smp::{self, worker::job, ST_FAULT, WINDOW};
+    use core::sync::atomic::Ordering;
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-smp-worker] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    fn probe(p: &mut arch_aarch64::smp::Port, j: job::Job, freq: u64) -> Option<job::Done> {
+        if !p.submit(j) {
+            return None;
+        }
+        p.doorbell();
+        let t = now();
+        loop {
+            if let Some(d) = p.poll() {
+                return Some(d);
+            }
+            if now().wrapping_sub(t) > freq {
+                return None;
+            }
+        }
+    }
+    let win = unsafe { &(*core::ptr::addr_of!(WINDOW)).0 };
+    let base = win.as_ptr() as u64;
+    let win_addr = base + 8 * 100;
+    let kernel_addr = core::ptr::addr_of!(KERNEL_PROBE_WORD) as u64;
     // Wait until worker `i` reports FAULT; return (ESR, FAR).
     fn fault_of(i: usize, freq: u64) -> (u64, u64) {
         let blk = arch_aarch64::smp::block(i);
@@ -17917,6 +17983,34 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
         " [P-smp-worker] PASS {} workers served {} jobs in parallel over SPSC rings + SGI doorbell, all equal to core 0's own results ({} jobs/s, {}); each worker on PRIVATE page tables ({} tables total): out-of-window job refused in software, an unchecked read of kernel .data stopped by the MMU on core {} (ESR {:#x} translation fault, FAR = the kernel word) and contained while core {} kept serving, an unchecked write to the read-only window stopped by the MMU on core {} (ESR {:#x} permission fault, window unchanged)\n",
         live, total, total * freq / dt, RATE_LABEL, smp::tables_used(), bi, esr, ai, ai, wesr
     );
+}
+
+/// The worker ports and `[P-smp-worker]`'s figures, kept on `smpengine` until the post-commit model gate is done.
+#[cfg(feature = "smpengine")]
+struct SmpDeferred {
+    ports: [Option<arch_aarch64::smp::Port>; arch_aarch64::smp::MAX_CORES],
+    args: Option<(usize, usize, u64, u64, u64, usize)>,
+}
+#[cfg(feature = "smpengine")]
+static mut SMP_DEFERRED: SmpDeferred = SmpDeferred { ports: [const { None }; arch_aarch64::smp::MAX_CORES], args: None };
+
+/// The two workers kept for the post-commit model gate (`smpengine`), if `[P-smp-worker]` deferred its probes.
+#[cfg(feature = "smpengine")]
+fn smp_deferred_ports() -> Option<(&'static mut arch_aarch64::smp::Port, &'static mut arch_aarch64::smp::Port)> {
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(SMP_DEFERRED) };
+    let (ai, bi, ..) = st.args?;
+    let (lo, hi) = st.ports.split_at_mut(ai.max(bi));
+    let (pa, pb) = if ai < bi { (lo[ai].as_mut()?, hi[0].as_mut()?) } else { (hi[0].as_mut()?, lo[bi].as_mut()?) };
+    Some((pa, pb))
+}
+
+/// Run `[P-smp-worker]`'s deferred fault probes (`smpengine`, after the model gate).
+#[cfg(feature = "smpengine")]
+fn smp_worker_faults_deferred() {
+    let Some((_, _, freq, total, dt, live)) = (unsafe { (*core::ptr::addr_of!(SMP_DEFERRED)).args }) else { return };
+    if let Some((a, b)) = smp_deferred_ports() {
+        smp_worker_faults(a, b, freq, total, dt, live);
+    }
 }
 
 /// A kernel word in writable .data (never mapped for workers; .rodata is mapped read-only, so the word
@@ -18838,13 +18932,13 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
 /// The model region as core 0's loader holds it (design note C2). The loader is the region's only writer; every
 /// write bumps a generation. `verify` seals the generation it checked; `publish` hands the region to the workers
 /// only while that seal is current, so bytes changed after verify are never published.
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 struct ModelRegion<'a> {
     bytes: &'a mut [u8],
     gen: u32,
     sealed: Option<u32>,
 }
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 impl<'a> ModelRegion<'a> {
     fn new(bytes: &'a mut [u8]) -> Self {
         ModelRegion { bytes, gen: 0, sealed: None }
@@ -18871,13 +18965,223 @@ impl<'a> ModelRegion<'a> {
     }
 }
 
-/// ADR 0061 R5: the kernel's trust policy for a worker model (QEMU gate: the build host's test key and tag).
-#[cfg(feature = "smpboot")]
+/// P4 / design note C4: choose the CM5 model window below 4 GiB from the device tree (boot_abi::modelregion: one
+/// `/memory` range, clear of every reserved range and of the kernel's own ranges) and reserve it, read-only in every
+/// worker's tables, before any worker starts. Below `ENGINE_VA` (0xB000_0000), so the identity map cannot collide
+/// with the engine image.
+#[cfg(feature = "smpengine")]
+fn p_model_window(inv: Option<&boot_abi::fdt::Inventory>) {
+    const WINDOWS: [(u64, u64); 1] = [(0x4000_0000, 0xA000_0000)];
+    // Kept even though they lie below the window: the kernel image and its .bss, crashrec, the frame pool + JIT
+    // pool, the BootInfo/handoff pages. A future window change cannot then overlap them silently.
+    const KEEP: [(u64, u64); 4] = [(0x0100_0000, 0x0400_0000), (0x0800_0000, 0x0900_0000), (0x3000_0000, 0x3820_0000), (0x3FFA_0000, 0x4000_0000)];
+    let Some(inv) = inv else {
+        kprint!(" [P-model-window] FAIL no device tree: the window cannot be checked (C4)\n");
+        smp_gate_fail();
+    };
+    match boot_abi::modelregion::choose(inv, WINDOWS[0].1 - WINDOWS[0].0, &WINDOWS, &KEEP) {
+        Ok((pa, len)) if arch_aarch64::smp::reserve_model_window(pa, len) => kprint!(
+            " [P-model-window] PASS model window {:#x}..{:#x} ({} MiB) inside one /memory range, clear of {} reserved range(s) and the kernel's ranges (C4); read-only in every worker's tables before any worker starts\n",
+            pa, pa + len, len >> 20, inv.nresv
+        ),
+        Ok(_) => {
+            kprint!(" [P-model-window] FAIL the window could not be reserved (workers already started?)\n");
+            smp_gate_fail();
+        }
+        Err(why) => {
+            kprint!(" [P-model-window] FAIL {:?}: the window does not fit this device's memory map (C4)\n", why);
+            smp_gate_fail();
+        }
+    }
+}
+
+/// Asks a running model load to stop (owner request or a new admission); checked between eMMC runs.
+#[cfg(feature = "smpengine")]
+static MODEL_LOAD_CANCEL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// P4 phase 1 on CM5 (bench `smpengine`), AFTER [HBoot-AB] committed (C3): read the active half of the model volume
+/// (p3, its own eMMC handle, read-only) into the reserved window, verify the bytes in RAM (C2: HNX signature + every
+/// Merkle segment, a tamper before and after verify refused), publish into the window, then run the Conductor's
+/// engine IN PLACE on a kept worker: its answer must equal the build host's.
+#[cfg(feature = "smpengine")]
+fn p_model_emmc() {
+    use arch_aarch64::smp::{worker::job, Port, WINDOW, WINDOW_WORDS};
+    use core::sync::atomic::Ordering;
+    use hal::BlockDev as _;
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-model-emmc] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    let freq: u64 = {
+        let f: u64;
+        unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack)) };
+        f.max(1)
+    };
+    let t_start = boot_ms();
+    let Some((wpa, wlen)) = arch_aarch64::smp::model_window() else {
+        kprint!(" [P-model-emmc] SKIP no model window reserved\n");
+        return;
+    };
+    let dev = match arch_aarch64::emmc::Emmc::probe() {
+        Ok(d) => d,
+        Err((st, _)) => {
+            kprint!(" [P-model-emmc] SKIP eMMC probe failed (status {})\n", st);
+            return;
+        }
+    };
+    let mut mbr = [0u8; 512];
+    if dev.read_block(0, &mut mbr).is_err() {
+        fail("could not read the MBR");
+    }
+    let vol = match boot_abi::modelvol::find(&mbr, dev.block_count()) {
+        Ok(v) => v,
+        Err(why) => {
+            kprint!(" [P-model-emmc] SKIP no readable model volume ({:?}): docs/roadmap/heqk-model-p3-runbook.md\n", why);
+            return;
+        }
+    };
+    let (mut m0, mut m1) = ([0u8; 512], [0u8; 512]);
+    if dev.read_block(vol.0, &mut m0).is_err() || dev.read_block(vol.0 + 1, &mut m1).is_err() {
+        fail("could not read the model volume's manifest");
+    }
+    let (lba, len, gen) = match boot_abi::modelvol::active(vol, &m0, &m1) {
+        Ok(a) => a,
+        Err(why) => {
+            kprint!(" [P-model-emmc] SKIP the model volume names no usable half ({:?})\n", why);
+            return;
+        }
+    };
+    if len < 64 || len > wlen {
+        fail("the active container does not fit the model window");
+    }
+    // Stream it into the window (core 0's identity map of GB1..3; the workers map it read-only and are told nothing
+    // until publish). Multi-block runs of 4 MiB; cancellable between runs.
+    let window = unsafe { core::slice::from_raw_parts_mut(wpa as *mut u8, wlen as usize) };
+    let sectors = len.div_ceil(512);
+    const RUN: u64 = 8192;
+    let (t0, mut done, mut runs) = (now(), 0u64, 0u32);
+    while done < sectors {
+        if MODEL_LOAD_CANCEL.load(Ordering::Relaxed) {
+            kprint!(" [P-model-emmc] CANCELLED after {} of {} sectors: nothing published\n", done, sectors);
+            return;
+        }
+        let n = (sectors - done).min(RUN);
+        let off = (done * 512) as usize;
+        if dev.read_blocks(lba + done, &mut window[off..off + (n * 512) as usize]).is_err() {
+            fail("eMMC read error while loading the model");
+        }
+        done += n;
+        runs += 1;
+    }
+    let load_ms = now().wrapping_sub(t0) * 1000 / freq;
+    // The container (the build host's HQMODEL1 layout).
+    let w = |o: usize| u64::from_le_bytes(window[o..o + 8].try_into().unwrap_or([0; 8]));
+    if &window[..8] != b"HQMODEL1" || w(40) != len {
+        fail("the active half is not an HQMODEL1 container of the manifest's length");
+    }
+    let (p_off, p_len, b_off, b_len) = (w(8) as usize, w(16) as usize, w(24) as usize, w(32) as usize);
+    let inside = |o: usize, l: usize| o.checked_add(l).is_some_and(|e| e <= len as usize);
+    if p_off < 64 || !inside(p_off, p_len) || !inside(b_off, b_len) || p_len == 0 || b_len == 0 {
+        fail("a malformed container header");
+    }
+    // C2: verify the bytes in RAM; a byte changed before or after verify is refused; publish only a current seal.
+    let mut region = ModelRegion::new(&mut window[..len as usize]);
+    let at = b_off + b_len / 2;
+    region.flip(at);
+    let tampered = region.verify(p_off, p_len, b_off, b_len);
+    region.flip(at);
+    if tampered {
+        fail("a model with one flipped byte VERIFIED");
+    }
+    if !region.verify(p_off, p_len, b_off, b_len) {
+        fail("the model's signature or a segment did not verify: NOT published");
+    }
+    region.flip(at);
+    let stale = region.publish(wpa).is_err();
+    let reverify = region.verify(p_off, p_len, b_off, b_len);
+    region.flip(at);
+    if !stale || reverify || !region.verify(p_off, p_len, b_off, b_len) || arch_aarch64::smp::model_region().is_some() {
+        fail("[P-model-tamper-after]: a byte changed after verify was not refused");
+    }
+    if let Err(why) = region.publish(wpa) {
+        fail(why);
+    }
+    // The engine, IN PLACE, on a worker kept for this gate.
+    let Some((a, _b)) = smp_deferred_ports() else { fail("no worker was kept for the model gate") };
+    let win = unsafe { &mut *core::ptr::addr_of_mut!(WINDOW) };
+    let base = win.0.as_ptr() as usize;
+    let bytes = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, WINDOW_WORDS * 8) };
+    let (prompt_off, load_off) = (57_344usize, WINDOW_WORDS * 8 - 512);
+    bytes[prompt_off..prompt_off + engine_gate::PROMPT.len()].copy_from_slice(engine_gate::PROMPT);
+    let (_, isar0) = a.cpacr_isar0();
+    let dotprod = (isar0 >> 44) & 0xF >= 1;
+    let load = job::EngineLoad {
+        prefix: wpa + p_off as u64,
+        prefix_len: p_len as u64,
+        bundle: wpa + b_off as u64,
+        bundle_len: b_len as u64,
+        pk: *engine_gate::PK,
+        model: [0x4D; 32],
+        simd: u32::from(dotprod),
+        max_answer: 1600,
+        in_place: 1,
+        _pad: 0,
+    };
+    unsafe { core::ptr::write_volatile((base + load_off) as *mut job::EngineLoad, load) };
+    let call = |p: &mut Port, id: u32, opc: u32, x: u64, y: u64| -> (job::Done, u64) {
+        if !p.submit(job::Job { id, op: opc, a: x, b: y }) {
+            fail("job ring full");
+        }
+        p.doorbell();
+        let t = now();
+        loop {
+            if let Some(d) = p.poll() {
+                return (d, now().wrapping_sub(t));
+            }
+            if now().wrapping_sub(t) > freq * 240 {
+                fail("an engine job did not complete in 240 s");
+            }
+        }
+    };
+    let (d, _) = call(a, 900, job::op::ENGINE_LOAD, (base + load_off) as u64, 0);
+    if d.status != job::status::OK {
+        kprint!(" smp-engine: in-place ENGINE_LOAD on core {} -> {:#x}\n", a.idx, d.status);
+        fail("the eMMC model was not admitted in place by the worker");
+    }
+    let need = d.value;
+    let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
+    let golden = engine_gate::GOLDEN;
+    let ok = d.status == job::status::OK
+        && d.value as usize == golden.len()
+        && a.result().is_some_and(|r| &r[16..16 + golden.len()] == golden);
+    if !ok {
+        fail("the worker's answer from the eMMC model differs from the build host's");
+    }
+    kprint!(
+        " [P-model-emmc] PASS after the commit (load started t=+{} ms): model volume p3 at LBA {} (half at {}, gen {}), {} B read by eMMC in {} runs in {} ms ({} KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused, nothing published until the seal was current), published in the window at {:#x}; core {} ran it IN PLACE ({} kernels, arena_need {} B): answer BYTE-IDENTICAL to the build host's in {} ms\n",
+        t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx,
+        if dotprod { "NEON+DotProd" } else { "scalar" }, need, dt * 1000 / freq
+    );
+}
+
+/// ADR 0061 R5: the kernel's trust policy for a worker model. QEMU gate and the CM5 BENCH build (`smpengine`) only:
+/// the build host's test key and tag (shipping_guard keeps both features out of every shipping build); the target is
+/// this build's (A76 on CM5).
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 struct KernelModelTrust;
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 impl neuro_hnx::Platform for KernelModelTrust {
     fn target(&self) -> u8 {
-        neuro_hnx::target::QEMU_VIRT
+        if cfg!(feature = "cm5") {
+            neuro_hnx::target::CM5_A76
+        } else {
+            neuro_hnx::target::QEMU_VIRT
+        }
     }
     fn features(&self) -> u32 {
         0
@@ -18905,7 +19209,7 @@ impl neuro_hnx::Platform for KernelModelTrust {
 }
 
 /// Signature over the header, then every segment against its Merkle leaf (neuro_hnx::Loader, unchanged).
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
     let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust) else { return false };
     let seg = 1usize << 16;
