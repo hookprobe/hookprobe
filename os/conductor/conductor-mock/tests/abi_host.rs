@@ -139,3 +139,29 @@ fn malformed_output_is_refused() {
     }
     assert!(decode_output(&[0, 0, 0]).is_some_and(|o| o.n == 0 && o.payload.is_empty()));
 }
+
+/// The Conductor's review (2026-11-30): the tool-call and Finished forms, written here byte by byte as
+/// `encode_output` and `put_call` document them, read back field by field.
+#[test]
+fn tool_calls_and_finished_read_back_field_by_field() {
+    let out = [
+        5u8, // five actions
+        6, 1, 0x34, 0x12, 0, // RunTool evidence.get ev 0x1234, pad
+        6, 2, 0x02, 0x00, 24, // RunTool flows.count ev 2, 24 hours
+        6, 3, 4, 0x3C, 0x00, 1, 2, b'R', b'1', // RunTool investigation: tool 4, 60 minutes, policy 1, alias "R1"
+        10, 3, 5, 0x0A, 0x00, 0, 0, // Propose: tool 5, 10 minutes, policy 0, empty alias
+        8, 5, 0x07, 0x00, 1, 2, 1, 3, // Finished kind 5, code 7, status 1, shown 2, l0 1, model 3
+        0, 0, // no payload
+    ];
+    let o = decode_output(&out).expect("decodes");
+    assert_eq!(o.n, 5);
+    assert_eq!(o.actions[0], Some(HostAction::RunTool(HostCall::EvidenceGet { ev: 0x1234 })));
+    assert_eq!(o.actions[1], Some(HostAction::RunTool(HostCall::FlowCount { ev: 2, hours: 24 })));
+    assert_eq!(o.actions[2], Some(HostAction::RunTool(HostCall::Investigate { tool: 4, minutes: 60, policy: 1, alias: b"R1" })));
+    assert_eq!(o.actions[3], Some(HostAction::Propose(HostCall::Investigate { tool: 5, minutes: 10, policy: 0, alias: b"" })));
+    assert_eq!(o.actions[4], Some(HostAction::Finished { kind: 5, code: 7, status: 1, shown: 2, l0: 1, model: 3 }));
+    assert!(o.actions[5..].iter().all(Option::is_none) && o.payload.is_empty());
+    // An alias cut short, and an unknown call kind, refuse the whole output.
+    assert!(decode_output(&[1, 6, 3, 4, 0x3C, 0, 1, 2, b'R', 0, 0]).is_none());
+    assert!(decode_output(&[1, 6, 9, 0, 0, 0, 0, 0]).is_none());
+}
