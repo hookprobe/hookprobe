@@ -77,6 +77,9 @@ pub fn run() -> bool {
     crate::behavioral::brute_reset();
     crate::behavioral::beacon_reset_for_test();
     crate::rules::arp_binding_reset();
+    crate::rules::ra_router_reset();
+    crate::ratelimit::VICTIM_SYN.reset();
+    crate::ratelimit::REFLECT.reset();
     for _ in 0..nrec {
         let mut hd = [0u8; 12];
         if rd.fill(&mut hd).is_none() {
