@@ -464,7 +464,7 @@ static mut ARENAS: [Arena; ARENA_CORES] = [const { Arena { mem: [0; ARENA_BYTES]
 
 /// Link VA of the engine image (see `os/kernel/worker-engine/link.ld`).
 pub const ENGINE_VA: usize = 0xB000_0000;
-const ENGINE_MAX: usize = 2 * 1024 * 1024;
+pub const ENGINE_MAX: usize = 2 * 1024 * 1024;
 const ENGINE_MAX_SEGS: usize = 8;
 
 #[repr(C, align(4096))]
