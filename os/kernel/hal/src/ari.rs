@@ -1175,6 +1175,12 @@ impl CalLog {
 
     /// Attach the outcome of the most recent Change still without one (the Exec result).
     pub fn outcome(&mut self, at_s: u64, o: Outcome) -> bool {
+        self.outcome_rec(at_s, o).is_some()
+    }
+
+    /// [`outcome`](Self::outcome), returning the record it updated (what a persistence layer must store — never an
+    /// older record that happens to carry an equal outcome).
+    pub fn outcome_rec(&mut self, at_s: u64, o: Outcome) -> Option<CalRecord> {
         let mut i = self.next;
         for _ in 0..CAL_RECORDS {
             i = (i + CAL_RECORDS - 1) % CAL_RECORDS;
@@ -1189,11 +1195,11 @@ impl CalLog {
                         Outcome::Yielded(_) => s.yielded = s.yielded.saturating_add(1),
                         Outcome::None => {}
                     }
-                    return true;
+                    return self.recs[i];
                 }
             }
         }
-        false
+        None
     }
 
     /// Records, newest first.

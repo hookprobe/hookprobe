@@ -193,6 +193,8 @@ pub struct Driver {
     fail_pending_s: u32,
     /// Bench: run the scheduled window at the next idle tick (identical gates to a due window).
     window_now: bool,
+    /// Second after which an unserved window-now request is dropped (0 = not yet seen by a tick).
+    window_now_until: u64,
     neigh: [(u16, i16); NEIGH_N],
     nn: usize,
     scans: u16,
@@ -231,6 +233,7 @@ impl Driver {
             fail_until_s: 0,
             fail_pending_s: 0,
             window_now: false,
+            window_now_until: 0,
             neigh: [(0, 0); NEIGH_N],
             nn: 0,
             scans: 0,
@@ -247,7 +250,10 @@ impl Driver {
 
     /// Seed the neighbour table from the boot ACS scan.
     pub fn seed(&mut self, heard: &[(u16, i16)]) {
-        for &h in heard.iter().take(NEIGH_N) {
+        for &h in heard {
+            if self.nn == NEIGH_N {
+                break;
+            }
             self.neigh[self.nn] = h;
             self.nn += 1;
         }
@@ -329,8 +335,8 @@ impl Driver {
         }
     }
 
-    fn candidates(&self, o: &Obs, out: &mut [Cand; CAND_N]) -> usize {
-        if let Some(t) = self.target {
+    fn candidates(&self, o: &Obs, out: &mut [Cand; CAND_N], use_target: bool) -> usize {
+        if let Some(t) = self.target.filter(|_| use_target) {
             if !o.allowed.contains(&t) {
                 return 0;
             }
@@ -372,7 +378,9 @@ impl Driver {
 
     fn evaluate(&mut self, o: &Obs, trigger: Trigger) -> Act {
         let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
-        let n = self.candidates(o, &mut cands);
+        // a request_to target narrows only an OPERATOR evaluation: a scheduled run (even one that started while the
+        // request arrived) keeps its full candidate set and its own DFS rules (code review 2026-11-30)
+        let n = self.candidates(o, &mut cands, trigger == Trigger::Operator);
         self.last_top = [(0, 0, 0); 3];
         self.last_home = None;
         let prim = {
@@ -447,10 +455,10 @@ impl Driver {
     }
 
     fn outcome(&mut self, at: u64, o: Outcome) {
-        self.log.outcome(at, o);
+        let updated = self.log.outcome_rec(at, o);
         self.pending_outcome = Some(o);
-        // persist the executed change with its outcome (one AriLog record per change, a few a week)
-        if let Some(r) = self.log.newest().find(|r| r.outcome == o).copied() {
+        // persist exactly the change record this outcome completed (one AriLog record per change, a few a week)
+        if let Some(r) = updated {
             if let Some(slot) = self.persist_q.iter_mut().find(|s| s.is_none()) {
                 *slot = Some(r);
             }
@@ -490,6 +498,21 @@ impl Driver {
     /// One second.
     pub fn tick(&mut self, o: &Obs) -> Act {
         self.note_rx(o.rx_frames);
+        // window-now: dropped if not served within 60 s of the first tick that saw it (a heal, a move in flight or no
+        // clock must not leave it to fire hours later)
+        if self.window_now {
+            if self.window_now_until == 0 {
+                self.window_now_until = o.now_s + 60;
+            } else if o.now_s >= self.window_now_until {
+                self.window_now = false;
+                self.window_now_until = 0;
+                // never a silent no-op on the bench (heqk session review)
+                arch_aarch64::_print(format_args!(
+                    "   [ARI] window-now dropped: {} within 60 s\n",
+                    if o.utc_s.is_none() { "no synced wall clock" } else { "not served (busy / heal / scan)" }
+                ));
+            }
+        }
         // bench fault injection: only the TARGET's readback is falsified (the rollback to last-known-good reads true)
         if self.fail_pending_s > 0 {
             self.fail_until_s = o.now_s + self.fail_pending_s as u64;
@@ -570,11 +593,11 @@ impl Driver {
                 let trigger = if self.operator_req {
                     self.operator_req = false;
                     Trigger::Operator
-                } else if self.window_now {
+                } else if let Some(utc) = o.utc_s.filter(|_| self.window_now) {
+                    // window-now runs only with a real clock (a scheduled record carries wall time), once
                     self.window_now = false;
-                    if let Some(utc) = o.utc_s {
-                        self.last_window_utc = utc; // counts as this window's run
-                    }
+                    self.window_now_until = 0;
+                    self.last_window_utc = utc; // counts as this window's run
                     Trigger::Scheduled
                 } else if let Some(utc) = o.utc_s.filter(|&u| window_due(&self.sched, u, self.tz_offset_s, self.jitter_s, self.last_window_utc)) {
                     self.last_window_utc = utc; // one run per window, whatever it decides
@@ -593,7 +616,7 @@ impl Driver {
                     return a;
                 }
                 let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
-                let n = self.candidates(o, &mut cands);
+                let n = self.candidates(o, &mut cands, false);
                 let mut ranked = [0u16; CAND_N];
                 let mut order = [0usize; CAND_N];
                 for (i, v) in order.iter_mut().enumerate().take(n) {
@@ -736,6 +759,8 @@ pub fn selftest() -> bool {
         rx_frames: 0, active_measured: None, heal: false, scan,
     };
     // One driver at a time, in the static (a Driver carries its 64-record log: keep it off the 16 KiB stacks).
+    // Aliasing rule: every `fresh()` re-installs the one static, so a reference from an earlier `fresh()` is DEAD the
+    // moment the next one is taken — no row may use a driver after a later `fresh()` (code review 2026-11-30).
     fn fresh(boot: u16) -> &'static mut Driver {
         install(Driver::new(boot, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0));
         drv().unwrap()
@@ -953,20 +978,55 @@ pub fn selftest() -> bool {
 
     // (9) bench window-now (metal M10): with no active client it runs as a due window — scan, then the DFS move with
     // its CAC, recorded as scheduled; with active clients it is skipped and recorded (the same idle gate)
-    let d = fresh(cs36);
-    d.seed(&boot);
-    d.bench_window_now();
-    let w1 = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle));
-    let w2 = d.tick(&base(1002, None, Some(cs36), cs36, ScanObs::Done(&heard)));
-    let dfs9 = matches!(w1, Act::Scan(_)) && w2 == Act::Move { cs: cs52, dfs: true }
-        && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Scheduled);
-    let q = fresh(cs36);
-    q.seed(&boot);
-    q.bench_window_now();
-    let busy9 = q.tick(&Obs { active_measured: Some(2), ..base(1001, None, Some(cs36), cs36, ScanObs::Idle) }) == Act::None
-        && q.log.newest().next().is_some_and(|r| r.trigger == Trigger::Scheduled && r.verdict.decision == Decision::Keep(KeepWhy::ClientsActive))
-        && q.tick(&base(1002, None, Some(cs36), cs36, ScanObs::Idle)) == Act::None; // once, not again
-    let ok9 = dfs9 && busy9;
+    let mon = sun_0305 + 86_400; // Monday 03:05 UTC: no window is due — only window-now can run
+    let dfs9 = {
+        let d = fresh(cs36);
+        d.seed(&boot);
+        d.bench_window_now();
+        let w1 = d.tick(&base(1001, Some(mon), Some(cs36), cs36, ScanObs::Idle));
+        let w2 = d.tick(&base(1002, Some(mon + 1), Some(cs36), cs36, ScanObs::Done(&heard)));
+        matches!(w1, Act::Scan(_)) && w2 == Act::Move { cs: cs52, dfs: true }
+            && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Scheduled && r.at_s == mon + 1)
+    };
+    let busy9 = {
+        let q = fresh(cs36);
+        q.seed(&boot);
+        q.bench_window_now();
+        // inside the REAL window: window-now runs once, counts as the window, and the window does not re-run it
+        q.tick(&Obs { active_measured: Some(2), ..base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle) }) == Act::None
+            && q.log.newest().next().is_some_and(|r| r.trigger == Trigger::Scheduled && r.verdict.decision == Decision::Keep(KeepWhy::ClientsActive))
+            && q.tick(&base(1002, Some(sun_0305 + 60), Some(cs36), cs36, ScanObs::Idle)) == Act::None
+            && q.log.seq == 1
+    };
+    // (10) code review 2026-11-30: (a) an ari-to arriving during a scheduled scan does not narrow that run — it keeps
+    // its full candidates (here the DFS 52/80), and the operator request runs after it with its own rules; (b) no
+    // clock -> window-now waits, and is dropped 60 s later; (c) seed never overruns the neighbour table
+    let hijack = {
+        let d = fresh(cs36);
+        d.seed(&boot);
+        d.bench_window_now();
+        let w1 = d.tick(&base(1001, Some(mon), Some(cs36), cs36, ScanObs::Idle));
+        d.request_to(44 | 0x1000 | 0xc000);
+        let w2 = d.tick(&base(1002, Some(mon + 1), Some(cs36), cs36, ScanObs::Done(&heard)));
+        matches!(w1, Act::Scan(_)) && w2 == Act::Move { cs: cs52, dfs: true }
+    };
+    let noclock = {
+        let d = fresh(cs36);
+        d.seed(&boot);
+        d.bench_window_now();
+        let a = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle)) == Act::None && d.log.seq == 0;
+        let b = d.tick(&base(1070, None, Some(cs36), cs36, ScanObs::Idle)) == Act::None;
+        let c = d.tick(&base(1071, Some(mon), Some(cs36), cs36, ScanObs::Idle)) == Act::None && d.log.seq == 0; // dropped
+        a && b && c
+    };
+    let seeded = {
+        let d = fresh(cs36);
+        let many = [(cs36, -50i16); 40];
+        d.seed(&many);
+        d.seed(&many); // 80 > 64: capped, no panic
+        d.nn == NEIGH_N
+    };
+    let ok9 = dfs9 && busy9 && hijack && noclock && seeded;
 
     let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9;
     uninstall(); // the AP loop installs the real one
