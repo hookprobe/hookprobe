@@ -203,7 +203,7 @@ Every parameter can be overridden by intent. Overrides pass through the D4 guard
 |---|---|
 | Boot-time ACS (model-based), 36/80 on metal | ✅ realized |
 | DFS AP with radar=1 readback + CAC + fallback | ✅ realized (build opt-in) |
-| Country from config / confirmation | 🔴 not started (G50) |
+| Country from config / confirmation | 🟡 built — signed `country=` resolved and applied at boot with the radio down (`cyw43::set_country_down`, fail-closed); the primitive is metal-proven (DE/US/RO), the boot path's metal test is pending (G50); operator confirmation of a suggestion is not built |
 | 40 MHz, verified width ladder | 🟡 A3 / A5 ✅ on metal (40 MHz reads back exact, `bw_cap` 5 GHz 0x7); candidates from the list × `bw_cap` built (`enumerate_candidates`); radio wiring open (G51) |
 | Measured airtime (`chanim_stats`) | ❌ **unsupported on 7.45.265** (−23): airtime stays modelled (`modelled_cand`); re-test on 7.45.314 (G52) |
 | CSA on this firmware | ⚠️ **same-block primary moves only** (client kept, ≤ 0.71 s); a width/centre change drops clients ~11 s → `csa_safe`; everything else is a controlled restart (WPA3 back in 5.5 s) (G55) |

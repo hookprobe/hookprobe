@@ -3363,7 +3363,18 @@ fn cm5_p10_probe() {
                                 Some(c) => ((c.country != [0, 0]).then_some(c.country), (c.utc_offset_min != wificfg::UTC_OFFSET_UNSET).then_some(c.utc_offset_min)),
                                 None => (None, None),
                             };
+                            aridrv::set_in_force(cyw43::country_in_force());
                             let r = aridrv::set_regulatory(cc, utc);
+                            // G50: apply a signed country with the radio down, BEFORE the AP channel choice (the chanspec
+                            // list ACS and ARI read is refreshed for it); once per boot, a change applies on reboot
+                            if !r.applied() {
+                                if let Some((rb, n)) = cyw43::set_country_down(&r.decision.cc) {
+                                    aridrv::set_in_force(rb);
+                                    kprint!(" [WIFI] country {} applied (signed WIFI.TXT): radio read back {}, {} chanspecs allowed\n",
+                                        core::str::from_utf8(&r.decision.cc).unwrap_or("?"), core::str::from_utf8(&rb).unwrap_or("?"), n);
+                                }
+                            }
+                            let r = aridrv::regulatory();
                             if !r.applied() {
                                 kprint!(" [WIFI] country {} configured (signed WIFI.TXT) but NOT applied: the radio stays on {} this boot\n",
                                     core::str::from_utf8(&r.decision.cc).unwrap_or("?"), core::str::from_utf8(&r.in_force).unwrap_or("?"));
