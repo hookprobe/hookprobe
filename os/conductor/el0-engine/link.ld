@@ -11,3 +11,5 @@ SECTIONS {
   .bss    : ALIGN(0x1000) { *(.bss .bss.*) *(COMMON) }
   /DISCARD/ : { *(.eh_frame*) *(.eh_frame_hdr) *(.comment) *(.note*) *(.ARM.*) }
 }
+/* the image (text + rodata + data + .bss) must end before the stack at BASE + IMAGE_MAX (src/main.rs), as el0-harness */
+ASSERT(. <= 0xBE900000 + 0x40000, "el0-engine image overlaps its stack: raise IMAGE_MAX on both sides")

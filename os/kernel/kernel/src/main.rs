@@ -297,6 +297,9 @@ mod dnslog;
 // ADR 0071 D4: the job issuer (detection + the device's flows -> the Conductor's card contract -> a CMD_LOAD job).
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
 mod jobissue;
+// #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+mod harness;
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
@@ -8137,6 +8140,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = mempressure::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
+        #[cfg(all(feature = "smpboot", feature = "netsvc"))]
+        let _ = harness::selftest();
         let _ = artstore::selftest();
         #[cfg(not(feature = "cm5"))]
         let _ = cfgbundle::selftest(); // ADR 0059 step 2: HQCFG1 against the shared vectors
