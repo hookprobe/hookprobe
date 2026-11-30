@@ -239,41 +239,30 @@ fn ip(ws: &mut Workspace, a: u32) -> Option<&'static str> {
     intern(ws, &[s0, b".", s1, b".", s2, b".", s3])
 }
 
-/// The job encoder: `conductor_core::job`'s layout (job.rs, `decode_into`), little-endian, context instead of cards.
-struct W<'b> {
-    b: &'b mut [u8],
-    n: usize,
-}
+/// How long an issued job may run: its deadline is `now + JOB_LIMIT_MS` (the harness's deadline is absolute on the
+/// device's monotonic clock; a fixed number would expire every job once the device had been up that long).
+pub const JOB_LIMIT_MS: u64 = 1_000_000;
 
-impl W<'_> {
-    fn put(&mut self, s: &[u8]) -> Option<()> {
-        let end = self.n.checked_add(s.len())?;
-        self.b.get_mut(self.n..end)?.copy_from_slice(s);
-        self.n = end;
-        Some(())
+/// Encode the explainer job for a window's context with the Conductor's own encoder (`conductor_core::job::ContextJob`,
+/// the issuer's half of `JobSpec::decode_into`: one definition of the layout).
+fn encode(out: &mut [u8], job_id: [u8; 16], model: &[u8; 32], ctx: &[u8], now_ms: u64) -> Option<usize> {
+    job::ContextJob {
+        job_id,
+        model_digest: *model,
+        tools_granted: 0, // the explainer turn
+        l0: Verdict::Suspicious as u8, // a detection was raised
+        budget: job::Budget { max_steps: 1, max_out_units_total: 4096, max_compute_ms_total: 60_000, per_call_compute_ms: 20_000, deadline_ms: now_ms.saturating_add(JOB_LIMIT_MS) },
+        affinity_id: [0; 16],
+        cache_scope: 0,
+        offload_hints: 0,
+        energy_policy: 0,
+        slo_ttft_ms: 0,
+        slo_tpot_ms: 0,
+        intent: INTENT,
+        context_class: CONTEXT_CLASS,
+        context: ctx,
     }
-}
-
-/// Encode the explainer job for a window's context.
-fn encode(out: &mut [u8], job_id: [u8; 16], model: &[u8; 32], ctx: &[u8]) -> Option<usize> {
-    let mut w = W { b: out, n: 0 };
-    w.put(&job_id)?;
-    w.put(model)?;
-    // tools 0 (explainer), l0 Suspicious (a detection was raised), steps 1, cache_scope, offload, energy
-    w.put(&[0, Verdict::Suspicious as u8, 1, 0, 0, 0])?;
-    w.put(&[0; 16])?; // affinity
-    for v in [0u32, 0, 4096, 60_000, 20_000] {
-        // slo_ttft, slo_tpot, out_total, compute_total, per_call
-        w.put(&v.to_le_bytes())?;
-    }
-    w.put(&1_000_000u64.to_le_bytes())?; // deadline (ms)
-    w.put(&(INTENT.len() as u16).to_le_bytes())?;
-    w.put(INTENT)?;
-    w.put(&[0])?; // no evidence cards
-    w.put(&[CONTEXT_CLASS])?;
-    w.put(&(ctx.len() as u16).to_le_bytes())?;
-    w.put(ctx)?;
-    Some(w.n)
+    .encode(out)
 }
 
 /// The rule's catalogue entry as the card contract wants it (operator rule id, message, category, MITRE, severity).
@@ -368,7 +357,7 @@ pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], be
     job_id[2..6].copy_from_slice(&det.src.to_le_bytes());
     job_id[6..14].copy_from_slice(&det.ts_ms.to_le_bytes());
     let ctx = &ws.ctx[..ctx_len];
-    let len = encode(&mut ws.job[..], job_id, model, ctx).ok_or(Skip::Encode)?;
+    let len = encode(&mut ws.job[..], job_id, model, ctx, now_ms).ok_or(Skip::Encode)?;
     let bytes = unsafe { core::slice::from_raw_parts(ws.job.as_ptr(), len) };
     Ok((bytes, built.cards))
 }
@@ -420,7 +409,8 @@ pub fn selftest() -> bool {
                 kprint!(" jobissue: context was: {}\n", core::str::from_utf8(&ctx[..ctx.len().min(400)]).unwrap_or("?"));
             }
             (
-                dec && spec.tools_granted == 0 && spec.n_evidence == 0 && spec.l0 == Verdict::Suspicious as u8,
+                dec && spec.tools_granted == 0 && spec.n_evidence == 0 && spec.l0 == Verdict::Suspicious as u8
+                    && spec.budget.deadline_ms == 10_000 + JOB_LIMIT_MS,
                 ctx.starts_with(b"F1 "),
                 has(b"det=behaviour_change[T1071,sev3,") && has(b"198.51.100.17") && has(b"rst=") && has(b" novel"),
                 !has(b"192.168.50.7") && !has(b"198.51.100.99"),

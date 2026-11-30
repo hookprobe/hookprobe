@@ -88,14 +88,6 @@ pub const USER_VA_LO: usize = 0x1_4000_0000;
 #[cfg(feature = "cm5")]
 pub const USER_VA_HI: usize = arch_aarch64::mmu_cm5::USER_VA_BASE + arch_aarch64::mmu_cm5::USER_WINDOW; // ADR 0050 D4 step 2: the window's second 2 MiB block (el0-lansvc) — tied to the MMU so the two cannot drift
 
-/// Is `[va, va+len)` wholly inside the EL0 user VA window (and non-wrapping)?
-#[inline]
-fn user_span_ok(va: usize, len: usize) -> bool {
-    match va.checked_add(len) {
-        Some(end) => va >= USER_VA_LO && end <= USER_VA_HI,
-        None => false,
-    }
-}
 
 #[inline]
 fn page_up(n: usize) -> usize {
@@ -184,6 +176,15 @@ fn rd_u64(img: &[u8], off: usize) -> Result<u64, ElfError> {
 /// arithmetic on an untrusted length uses checked ops — a malformed/hostile image can
 /// only ever be REFUSED here, never read out of bounds.
 pub fn parse(img: &[u8]) -> Result<ParsedElf, ElfError> {
+    parse_in(img, USER_VA_LO, USER_VA_HI)
+}
+
+/// `parse` against another VA window `[lo, hi)`: for an image that is NOT an EL0 task. The worker cores' engine
+/// image (ADR 0060 S2) is mapped only in the worker cores' private tables at `smp::ENGINE_VA`, which is not the EL0
+/// user window: on QEMU it happened to sit inside slot 2, on CM5 it does not, and the CM5 metal run refused it
+/// (P3, 2026-11-30). Every other check is the same.
+pub fn parse_in(img: &[u8], lo: usize, hi: usize) -> Result<ParsedElf, ElfError> {
+    let span_ok = |va: usize, n: usize| va.checked_add(n).is_some_and(|end| va >= lo && end <= hi);
     let len = img.len();
     if len < EHDR_SZ {
         return Err(ElfError::TooShort);
@@ -276,7 +277,7 @@ pub fn parse(img: &[u8]) -> Result<ParsedElf, ElfError> {
         }
         // VA-WINDOW: the segment's mapped span (rounded up to whole pages, exactly what
         // `load_into` maps) must lie inside the EL0 user window — never a kernel VA.
-        if !user_span_ok(p_vaddr, page_up(p_memsz).max(PAGE)) {
+        if !span_ok(p_vaddr, page_up(p_memsz).max(PAGE)) {
             return Err(ElfError::VaOutOfWindow);
         }
         if nsegs >= MAX_SEGMENTS {
@@ -322,7 +323,7 @@ pub fn parse(img: &[u8]) -> Result<ParsedElf, ElfError> {
     // Belt-and-suspenders: e_entry itself must be in the EL0 user window (guaranteed by
     // the per-segment window check + entry-in-exec-segment above, asserted directly so a
     // future change to either can't silently re-open a kernel-VA entry point).
-    if !user_span_ok(e_entry, 1) {
+    if !span_ok(e_entry, 1) {
         return Err(ElfError::VaOutOfWindow);
     }
 
