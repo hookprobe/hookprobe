@@ -755,6 +755,10 @@ impl StaSet {
     pub fn len(&self) -> u8 {
         self.n as u8
     }
+    /// The associated stations' addresses (ADR 0073: ARI reads each one's link counters).
+    pub fn macs(&self) -> &[[u8; 6]] {
+        &self.m[..self.n]
+    }
 }
 
 // ---------------------------------------------------------------- [P-wifiheal]
