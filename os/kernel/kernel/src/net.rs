@@ -145,6 +145,14 @@ pub fn eth_ipv6_dst(frame: &[u8]) -> Option<[u8; 16]> {
 pub const IPPROTO_ICMPV6: u8 = 58;
 pub const ICMPV6_ROUTER_ADVERT: u8 = 134;
 
+/// A private IPv4 address: RFC 1918 or CGNAT (100.64/10). An ADDRESS property only — it does not say which side a
+/// frame came from (a WAN-side neighbour behind double NAT is private too); ingress scoping uses
+/// `packet::verdict_lan`. Used for metering keys (rules 132/133), detbench replay and rule 126 (ja4).
+pub fn is_lan_v4(ip: u32) -> bool {
+    let b = ip.to_be_bytes();
+    b[0] == 10 || (b[0] == 172 && (16..32).contains(&b[1])) || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && (64..128).contains(&b[1]))
+}
+
 /// RA-guard predicate (RFC 6105): is this frame an ICMPv6 **Router Advertisement**
 /// (type 134)? Walks VLAN tags → IPv6 → the bounded extension-header chain (reusing
 /// `parse_ipv6`), then reads the ICMPv6 message type. A RA is legitimate ONLY from a
