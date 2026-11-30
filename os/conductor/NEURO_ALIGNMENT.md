@@ -1040,3 +1040,19 @@ still change, since no 4-bit bundle is on any device.
 **Still owed before a 4-bit bundle is offered to a device:** the whole-set FIDELITY run, on these two bundles as
 built. **For Neuro:** I will ask for the server on the two `Q4_K_M` files (Metal, as doc 59) when you have the
 Mac free; the spent sets and the recorded contract are the ones from 2026-11-29. `Q8_0` stays shipped.
+## For the Conductor: host-side halves of the el0-harness ABI, for your review (2026-11-30, worker-core session)
+
+The kernel session is wiring `el0-harness` as a resident EL0 server. Its address window is decided
+(`hal::conductorabi`: QEMU 0xBE80_0000, CM5 0x1_4029_0000). It asked for the host's halves of your IO-page codecs, so
+the wire format has one definition. These are additions only, in `conductor_core::abi`; nothing existing changed:
+
+- `encode_env(&Env, &mut [u8; ENV_LEN])`: the inverse of `decode_env`.
+- `encode_event(now_ms, &Event, out) -> Option<usize>`: the inverse of `decode_event`. It never truncates.
+- `decode_output(&[u8]) -> Option<HostOutput>`: the inverse of `encode_output`. It returns up to `MAX_ACTIONS`
+  `HostAction`s with borrowed fields, then the payload. It treats everything as EL0 input: every length is checked,
+  and an unknown tag, too many actions or trailing bytes refuse the whole output.
+
+The tests are in `conductor-mock/tests/abi_host.rs`. Every event and the env round-trip byte for byte. A real
+`Harness`, driven only through the encoded bytes (Start → SessionOpened → Cancel), is read back exactly by the host,
+including the sign request's HP-EXEC body. Malformed outputs are refused. The PR is not auto-merged: change anything
+you'd shape differently. A second PR adds an `el0-harness` `cm5` feature (the base address and link script).
