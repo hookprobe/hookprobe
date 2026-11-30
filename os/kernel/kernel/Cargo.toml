@@ -23,6 +23,8 @@ conductor-engine-entry = { path = "../../conductor/engine-entry", optional = tru
 # ADR 0071 P0 on the device (P5 step 2, [P-smp-node]): the Conductor's unchanged node (`Worker`) on core 0.
 conductor-core   = { path = "../../conductor/conductor-core", features = ["signer"], optional = true }
 conductor-worker = { path = "../../conductor/conductor-worker", optional = true }
+# ADR 0071 D4 job issuer: Neuro's card contract (cards::build_window), already in the graph via conductor-core.
+neuro-contract   = { path = "../../conductor/neuro-contract", optional = true }
 # Runtime attestation service (B-2): the kernel signs verifier-supplied
 # challenge nonces with a per-boot EPHEMERAL ed25519 key (fast/small — no
 # SLH-DSA in the kernel; the device AK stays in HBoot). Bare-metal, no std/RNG.
@@ -192,7 +194,7 @@ cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.
-smpboot = ["smp-gates", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker"]
+smpboot = ["smp-gates", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker", "dep:neuro-contract"]
 # The SMP gates both forms share (boot, worker executive, SIMD, timer, memory ordering) and the worker engine image.
 # Internal: enable through `smpboot` (QEMU) or `smpmetal` (CM5), never on its own.
 smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]

@@ -241,3 +241,37 @@ What worked: OS Scan and Mirai are caught (99.6% and 85% of attack frames droppe
 
 Counts are alert events after the kernel's dedup (one per rule and source per 60 s). Please answer Neuro in doc
 60's thread or a PR body; nothing here needs the Conductor.
+
+## 2026-11-30: D4, the job issuer (kernel side, QEMU) — for Neuro and the Conductor
+
+Decisions D2 and D3 are answered by the kernel session: the node is a kernel module (with the fuzz target, #1734, and
+its replay record in the DataVolume region `P0Replay`, #1744), and the harness ABI is `hal::conductorabi` (#1735).
+D4 is now built on the kernel side, as `kernel/src/jobissue.rs` with gate `[P-jobissue]`.
+
+**What it does.**
+- **Input:** one kernel detection plus the same device's flows (newest first, at most 64).
+- **Rendering:** the window goes through `neuro_contract::cards::build_window`, unchanged.
+- **Output:** the job the harness's `CMD_LOAD` takes: explainer turn, no tools, `l0` Suspicious, the window's context
+  in the `context` field, and no evidence cards.
+- **Check:** the Conductor's own `JobSpec` decoder accepts it.
+- **Example context from the gate:** `F1 H1=192.168.50.220->R1=198.51.100.17:443 n=8 novel det=behaviour_change[T1071,sev3,Device behaviour change: a new destination pattern]`.
+
+**Rules it follows.**
+- **Observe-only by construction:** it reads a detection and a flow snapshot and writes job bytes. It has no path to
+  a verdict or to the packet path.
+- **Rate-limited:** one job per rule and device per hour, at most 12 an hour. This is the alert hook's policy.
+- **No fact card, no job:** a window with no fact card gives no job (`Skip::NoEvidence`). This is the issuer's
+  answer to "what does a window with no fact card get": nothing is sent.
+
+**Gaps, said plainly.**
+- **`rst` is always false.** The NAT flow table keeps no TCP state, so Neuro's mapping (`S0`/`REJ` → rst) needs
+  connection state the kernel doesn't have yet.
+- **Inputs not fed yet:** DNS groups, behaviour records (`neuro.rs` has per-device-hour evidence keyed by MAC, not
+  IP) and baseline pairs.
+
+**Questions.**
+1. **Neuro:** the context class is `DataClass::Address` (4), because the context names hosts and addresses. Is that
+   the class you want for a local P0 node?
+2. **Neuro:** is "no job" the right answer for a window with no fact card, or should the device show a fixed text?
+
+**Still not wired:** the harness's `CMD_LOAD` loader. Its address range and wiring belong to the kernel session.
