@@ -395,6 +395,18 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             // ADR 0067 D8: under CPU pressure these observe-only detectors are paused (counted and
             // reported as evidence, `inspshed`); they can never drop, so the wire verdict is unchanged.
             let observe = (syn || synack || m.dst_port == 53) && !crate::inspshed::skip_observers();
+            // R-M1 (Neuro doc 60): victim-keyed flood meters, observe-only (rules 130 / 131) — a SYN flood under the
+            // per-source caps or from many sources, and UDP reflection from a service port, are invisible to the
+            // source-keyed rules above. Paused with the other observers under CPU pressure.
+            if !crate::inspshed::skip_observers() {
+                if syn {
+                    let _ = crate::rules::victim_syn_verdict(src, dst, m.dst_port);
+                } else if tcp && frame.get(m.l4_off + 13).is_some_and(|&f| f & 0x16 == 0x10) {
+                    crate::rules::victim_ack(dst, m.dst_port); // ACK, no SYN / RST: a live connection credits the service
+                } else if m.ip_proto == crate::net::IPPROTO_UDP {
+                    let _ = crate::rules::udp_reflect_verdict(src, dst, m.src_port);
+                }
+            }
             if observe {
                 if syn {
                     let _ = crate::rules::beacon_verdict(src, dst, m.dst_port);

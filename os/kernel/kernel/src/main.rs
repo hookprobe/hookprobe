@@ -8287,6 +8287,7 @@ pub extern "C" fn kmain() -> ! {
         controlplane::cp_selftest();
         let _ = g19::selftest();
         let _ = g19ctr::selftest();
+        let _ = rules::rm13_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
         let _ = g19::rekey_selftest(); // W4: rekey + continuity on the G19 tunnel
