@@ -3709,6 +3709,8 @@ fn cm5_p10_probe() {
                         #[cfg(feature = "ari")]
                         let mut ari_active: Option<u16> = None; // stations active per their own counters (sampled every 10 s)
                         #[cfg(feature = "ari")]
+                        let (mut ari_rr, mut ari_half) = (0usize, 0u16); // round-robin past 8 stations; the other half's count
+                        #[cfg(feature = "ari")]
                         let mut ari_pending: Option<aridrv::Act> = None; // a move held back while a scan is on the air
                         loop {
                             if wifi_boot_off {
@@ -4856,22 +4858,35 @@ fn cm5_p10_probe() {
                                     let utc_s = { let st = mcserve::state(); if st.clock_synced { Some(st.epoch_ms(now()) / 1000) } else { None } };
                                     #[cfg(not(feature = "mcserve"))]
                                     let utc_s: Option<u64> = None;
-                                    // per-station activity from the firmware's counters, every 10 s and never during a scan
-                                    if ari_last_s % 10 == 0 && es != cyw43::EscanState::Running {
-                                        let mut read = 0u16;
-                                        let mut active = 0u16;
-                                        for mac in stas.macs() {
-                                            if let Some(l) = cyw43::sta_link(mac) {
-                                                read += 1;
-                                                if l.idle_s <= aridrv::ACTIVE_IDLE_S {
-                                                    active += 1;
-                                                }
-                                            }
-                                        }
-                                        ari_active = if read as usize == stas.macs().len() { Some(active) } else { None };
-                                    }
                                     let healing = heal_act != wifiheal::Action::None
                                         || matches!(heal.class, wifiheal::Class::Crash | wifiheal::Class::Freeze | wifiheal::Class::BusFaults);
+                                    // Per-station activity from the firmware's counters (each sta_link is a 1-3 ms control round
+                                    // trip that competes with the TX credit, heqk session): every 10 s, never during a scan or a
+                                    // heal, at most ARI_STA_PER_TICK stations per sample (round-robin; with more stations the
+                                    // two halves' counts are summed, so active clients are never under-counted). A station whose
+                                    // counters cannot be read (gone, a non-v4 reply) counts as not active, no retry this tick.
+                                    const ARI_STA_PER_TICK: usize = 8;
+                                    if ari_last_s % 10 == 0 && es != cyw43::EscanState::Running && !healing {
+                                        let macs = stas.macs();
+                                        let n = macs.len();
+                                        let take = n.min(ARI_STA_PER_TICK);
+                                        let mut active = 0u16;
+                                        for k in 0..take {
+                                            let mac = &macs[(ari_rr + k) % n.max(1)];
+                                            if cyw43::sta_link(mac).is_some_and(|l| l.idle_s <= aridrv::ACTIVE_IDLE_S) {
+                                                active += 1;
+                                            }
+                                        }
+                                        if n > ARI_STA_PER_TICK {
+                                            ari_rr = (ari_rr + take) % n;
+                                            ari_active = Some(active + ari_half);
+                                            ari_half = active;
+                                        } else {
+                                            ari_rr = 0;
+                                            ari_half = 0;
+                                            ari_active = Some(active);
+                                        }
+                                    }
                                     let obs = aridrv::Obs {
                                         now_s: ari_last_s,
                                         utc_s,
