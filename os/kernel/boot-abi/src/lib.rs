@@ -10,6 +10,8 @@
 pub mod fdt;
 /// ADR 0061 / P4: where the worker cores' model region may go, from the device tree (pure).
 pub mod modelregion;
+/// P4 / design note C1: the model volume (p3, 0xDB) and its HQMVOL1 manifest, parsed (pure).
+pub mod modelvol;
 /// ADR 0060 S0b: the pure checks HBoot applies to a kernel request to start a secondary core (hvc #4).
 pub mod smp;
 /// ADR 0062 T0: pure ID-register decoding + the SMCCC probe gate/order (detected state only, never a PASS).

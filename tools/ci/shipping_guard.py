@@ -63,6 +63,7 @@ FORBIDDEN = {
     "smp-gates": "ADR 0060 SMP gates shared by the QEMU (smpboot) and CM5 (smpmetal) forms",
     "smpmetal": "ADR 0060 P3 CM5 metal batch 1: worker cores + SMP gates on the A76 (bench only)",
     "smpengine": "ADR 0060 P4: smpmetal + the engine gate on the A76 with its embedded signed test model (bench only)",
+    "smpboot": "ADR 0060 QEMU SMP gates (semihosting exits, the build host's model TEST key)",
 }
 
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
@@ -97,6 +98,31 @@ def active(tree_text):
     return out
 
 
+# The build host's HNX TEST key (engine_gate::PK) and the kernel trust policy that accepts it must only exist in
+# the bench/QEMU builds: every cfg in front of these items may name no feature but these.
+TEST_KEY_ITEMS = ("mod engine_gate", "struct KernelModelTrust", "impl neuro_hnx::Platform for KernelModelTrust")
+TEST_KEY_FEATURES = {"smpboot", "smpengine"}
+
+
+def test_key_gating(main_rs):
+    """Every test-key item in kernel/src/main.rs sits behind a cfg naming only bench features (design note,
+    architect condition: a shipping build can never verify a model under the test key)."""
+    import re
+    src = open(main_rs).read()
+    bad = []
+    for item in TEST_KEY_ITEMS:
+        hits = [m.start() for m in re.finditer(re.escape(item), src)]
+        if not hits:
+            bad.append(f"{item}: not found (the guard must be updated with the code)")
+        for at in hits:
+            line_start = src.rfind("\n", 0, at) + 1
+            prev = src[:line_start].rstrip("\n").rsplit("\n", 1)[-1].strip()
+            feats = set(re.findall(r'feature = "([^"]+)"', prev))
+            if not prev.startswith("#[cfg(") or not feats or not feats <= TEST_KEY_FEATURES or "not(" in prev:
+                bad.append(f"{item}: gated by {prev!r}, which is not only {sorted(TEST_KEY_FEATURES)}")
+    return bad
+
+
 def violations(pairs):
     return sorted((c, f) for c, f in pairs if f in FORBIDDEN)
 
@@ -119,7 +145,11 @@ def main(argv=None):
     bad = violations(pairs)
     for c, f in bad:
         print(f"shipping-guard: FAIL {c} feature \"{f}\" is active in the shipping flavour — {FORBIDDEN[f]}")
-    if bad:
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    key_bad = test_key_gating(os.path.join(root, "os/kernel/kernel/src/main.rs"))
+    for b in key_bad:
+        print(f"shipping-guard: FAIL model test key reachable outside the bench builds: {b}")
+    if bad or key_bad:
         return 1
     kern = sorted(f for c, f in pairs if c == "kernel")
     print(f"shipping-guard: OK {feats} — {len(pairs)} active crate features, none development-only "
