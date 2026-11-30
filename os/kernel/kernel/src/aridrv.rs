@@ -97,6 +97,11 @@ pub fn cap_bits(c: &RadioCaps) -> u32 {
     b
 }
 
+/// Executed changes waiting to be persisted (one AriLog append drains up to [`PERSIST_PER_APPEND`]).
+pub const PERSIST_Q: usize = 4;
+/// Records per AriLog append (10 × 44 B = 440 ≤ the region's 462-byte payload).
+pub const PERSIST_PER_APPEND: usize = 10;
+
 /// Passive dwell per scanned chanspec, ms (Phase 1 check G: 114 ms off-channel, client gap ≤ 0.6 s).
 pub const DWELL_MS: u32 = 110;
 /// A station that sent data within this many seconds is active (`sta_info` `idle`, decoded by `hal::stainfo`).
@@ -190,6 +195,8 @@ pub struct Driver {
     pub last_home: Option<(u8, u16, u64, u64)>,
     printed_seq: u64,
     pending_outcome: Option<Outcome>,
+    /// Executed changes whose outcome is known, waiting for the AriLog region (G56 persistence).
+    persist_q: [Option<CalRecord>; PERSIST_Q],
     fps_i: usize,
     last_rx: Option<u64>,
 }
@@ -220,6 +227,7 @@ impl Driver {
             last_home: None,
             printed_seq: 0,
             pending_outcome: None,
+            persist_q: [None; PERSIST_Q],
             fps_i: 0,
             last_rx: None,
         }
@@ -401,6 +409,42 @@ impl Driver {
     fn outcome(&mut self, at: u64, o: Outcome) {
         self.log.outcome(at, o);
         self.pending_outcome = Some(o);
+        // persist the executed change with its outcome (one AriLog record per change, a few a week)
+        if let Some(r) = self.log.newest().find(|r| r.outcome == o).copied() {
+            if let Some(slot) = self.persist_q.iter_mut().find(|s| s.is_none()) {
+                *slot = Some(r);
+            }
+        }
+    }
+
+    /// Pack the queued records (oldest first, at most [`PERSIST_PER_APPEND`]) into `out` for `arilog::append`;
+    /// returns the bytes used (0 = nothing to write). The queue is drained only of what was packed.
+    pub fn take_persist(&mut self, out: &mut [u8]) -> usize {
+        let mut n = 0;
+        for slot in self.persist_q.iter_mut() {
+            if n + CAL_REC_BYTES > out.len() || n / CAL_REC_BYTES == PERSIST_PER_APPEND {
+                break;
+            }
+            if let Some(r) = slot.take() {
+                let mut b = [0u8; CAL_REC_BYTES];
+                r.encode(&mut b);
+                out[n..n + CAL_REC_BYTES].copy_from_slice(&b);
+                n += CAL_REC_BYTES;
+            }
+        }
+        n
+    }
+
+    /// Replay one AriLog payload (records packed by [`take_persist`](Self::take_persist)); unreadable records skipped.
+    pub fn restore_payload(&mut self, payload: &[u8]) -> usize {
+        let mut n = 0;
+        for c in payload.as_chunks::<CAL_REC_BYTES>().0 {
+            if let Some(r) = CalRecord::decode(c) {
+                self.log.restore(r);
+                n += 1;
+            }
+        }
+        n
     }
 
     /// One second.
@@ -743,14 +787,60 @@ pub fn selftest() -> bool {
         && caps_for(b"wl0: Aug 29 2023 01:47:08 version 7.45.265 (28bca26 CY) FWID 01-b677b91b") == CAPS_7_45_265
         && caps_for(b"wl0: version 7.45.314") == CAPS_UNKNOWN && caps_for(b"garbage") == CAPS_UNKNOWN;
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6;
+    // (7) G56 persistence through the real AriLog ring (arilog::append_to / for_each_in on a memory device): a committed
+    // and a rolled-back change are packed, written, read back and restored into a fresh driver's log
+    let ok7 = {
+        const N: usize = crate::arilog::SLOTS as usize + 2;
+        struct Mem {
+            s: [[u8; 512]; N],
+        }
+        impl hal::BlockDev for Mem {
+            fn block_count(&self) -> u64 {
+                N as u64
+            }
+            fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
+                *buf = *self.s.get(lba as usize).ok_or(hal::BlockErr::OutOfRange)?;
+                Ok(())
+            }
+            fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
+                *self.s.get_mut(lba as usize).ok_or(hal::BlockErr::OutOfRange)? = *buf;
+                Ok(())
+            }
+        }
+        let d = fresh(cs36);
+        d.seed(&boot);
+        // a committed DFS move (as in (1)) and a rolled-back one (as in (2))
+        let _ = d.tick(&base(1001, Some(sun_0305), Some(cs36), cs36, ScanObs::Idle));
+        let _ = d.tick(&base(1002, Some(sun_0305), Some(cs36), cs36, ScanObs::Done(&heard)));
+        for t in 1003..1200 {
+            let _ = d.tick(&base(t, Some(sun_0305 + t), Some(cs52), cs52, ScanObs::Idle));
+            if !d.busy() {
+                break;
+            }
+        }
+        let mut pay = [0u8; crate::arilog::PAYLOAD_MAX];
+        let n1 = d.take_persist(&mut pay);
+        let nothing_left = d.take_persist(&mut [0u8; crate::arilog::PAYLOAD_MAX]) == 0;
+        let m = &mut Mem { s: [[0u8; 512]; N] };
+        let key = crate::arilog::key_from_srk(&[0x5a; 32]);
+        let wrote = n1 == CAL_REC_BYTES && crate::arilog::append_to(m, 1, &key, &pay[..n1]);
+        let mut restored = 0;
+        let r = fresh(cs52);
+        crate::arilog::for_each_in(m, 1, &key, &mut |_, p| restored += r.restore_payload(p));
+        restored == 1 && nothing_left && wrote
+            && r.log.newest().next().is_some_and(|x| matches!(x.outcome, Outcome::Committed { .. })
+                && matches!(x.verdict.decision, Decision::Change { to, .. } if to == cs52))
+            && r.log.months().next().is_some_and(|mo| mo.changes == 1 && mo.committed == 1)
+    };
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
-            "radar during CAC", "scan guard/external move/caps"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6];
+            "radar during CAC", "scan guard/external move/caps", "AriLog persistence"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {

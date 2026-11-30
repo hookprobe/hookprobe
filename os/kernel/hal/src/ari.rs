@@ -981,6 +981,97 @@ pub struct CalRecord {
     pub outcome: Outcome,
 }
 
+/// Bytes of one packed [`CalRecord`] (the `AriLog` persistence format; 10 fit in a 480-byte append).
+pub const CAL_REC_BYTES: usize = 44;
+
+const KEEP_CODES: [KeepWhy; 9] = [
+    KeepWhy::Observing, KeepWhy::NoCandidate, KeepWhy::BelowMinImprovement, KeepWhy::NotDegraded, KeepWhy::NotPersistent,
+    KeepWhy::MinDwell, KeepWhy::ClientsActive, KeepWhy::RateLimited, KeepWhy::NeedsCsa,
+];
+const REJECT_CODES: [Reject; 6] = [
+    Reject::NoRegdomainList, Reject::NotInRegdomain, Reject::WidthNotVerified, Reject::DfsNotAllowed, Reject::RadarNotConfirmed,
+    Reject::Weather,
+];
+const FAIL_CODES: [Fail; 7] =
+    [Fail::ChanspecStorm, Fail::Readback, Fail::NotServing, Fail::ClientsNotRecovered, Fail::SelfHeal, Fail::Radar, Fail::External];
+const TRIGGER_CODES: [Trigger; 5] = [Trigger::Observe, Trigger::Opportunistic, Trigger::Scheduled, Trigger::Regulatory, Trigger::Operator];
+
+fn code_of<T: PartialEq + Copy>(table: &[T], v: T) -> u8 {
+    table.iter().position(|&x| x == v).unwrap_or(0) as u8
+}
+
+impl CalRecord {
+    /// Fixed 44-byte little-endian packing for the `AriLog` region (scores saturate at u32; enums as table codes).
+    pub fn encode(&self, out: &mut [u8; CAL_REC_BYTES]) {
+        let sat = |v: u64| v.min(u32::MAX as u64) as u32;
+        let v = &self.verdict;
+        let (dtag, reason, to, method, forced) = match v.decision {
+            Decision::Keep(k) => (0u8, code_of(&KEEP_CODES, k), 0u16, 0u8, 0u8),
+            Decision::Change { to, method, forced } => (1, 0, to, (method == Method::Restart) as u8, forced as u8),
+            Decision::Halt(r) => (2, code_of(&REJECT_CODES, r), 0, 0, 0),
+        };
+        let (otag, oval) = match self.outcome {
+            Outcome::None => (0u8, 0u32),
+            Outcome::Committed { recover_s } => (1, recover_s),
+            Outcome::RolledBack(f) => (2, code_of(&FAIL_CODES, f) as u32),
+            Outcome::Escalated(f) => (3, code_of(&FAIL_CODES, f) as u32),
+            Outcome::Yielded(f) => (4, code_of(&FAIL_CODES, f) as u32),
+        };
+        let mut i = 0;
+        let mut put = |b: &[u8]| {
+            out[i..i + b.len()].copy_from_slice(b);
+            i += b.len();
+        };
+        put(&self.at_s.to_le_bytes());
+        put(&[code_of(&TRIGGER_CODES, self.trigger)]);
+        put(&self.from.to_le_bytes());
+        put(&[dtag, reason]);
+        put(&to.to_le_bytes());
+        put(&[method, forced]);
+        put(&sat(v.cur_lo).to_le_bytes());
+        put(&sat(v.cur_hi).to_le_bytes());
+        put(&v.best_cs.to_le_bytes());
+        put(&sat(v.best_lo).to_le_bytes());
+        put(&sat(v.best_hi).to_le_bytes());
+        put(&[(self.quality == Quality::Modelled) as u8, self.candidates]);
+        put(&self.active_clients.to_le_bytes());
+        put(&[otag]);
+        put(&oval.to_le_bytes());
+    }
+
+    /// The inverse of [`encode`](Self::encode); `None` for any unknown code (a corrupt or newer record is skipped).
+    pub fn decode(b: &[u8; CAL_REC_BYTES]) -> Option<CalRecord> {
+        let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
+        let u32_at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as u64;
+        let at_s = u64::from_le_bytes(b[0..8].try_into().ok()?);
+        let trigger = *TRIGGER_CODES.get(b[8] as usize)?;
+        let from = u16_at(9);
+        let decision = match b[11] {
+            0 => Decision::Keep(*KEEP_CODES.get(b[12] as usize)?),
+            1 => Decision::Change {
+                to: u16_at(13),
+                method: if b[15] == 1 { Method::Restart } else if b[15] == 0 { Method::Csa } else { return None },
+                forced: match b[16] { 0 => false, 1 => true, _ => return None },
+            },
+            2 => Decision::Halt(*REJECT_CODES.get(b[12] as usize)?),
+            _ => return None,
+        };
+        let verdict = Verdict { decision, cur_lo: u32_at(17), cur_hi: u32_at(21), best_cs: u16_at(25), best_lo: u32_at(27), best_hi: u32_at(31) };
+        let quality = match b[35] { 0 => Quality::Measured, 1 => Quality::Modelled, _ => return None };
+        let fail = |v: u64| FAIL_CODES.get(v as usize).copied();
+        let oval = u32_at(40);
+        let outcome = match b[39] {
+            0 => Outcome::None,
+            1 => Outcome::Committed { recover_s: oval as u32 },
+            2 => Outcome::RolledBack(fail(oval)?),
+            3 => Outcome::Escalated(fail(oval)?),
+            4 => Outcome::Yielded(fail(oval)?),
+            _ => return None,
+        };
+        Some(CalRecord { at_s, trigger, from, verdict, quality, candidates: b[36], active_clients: u16_at(37), outcome })
+    }
+}
+
 /// Per-month counters (the long tail beyond the record ring).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MonthSummary {
@@ -1071,6 +1162,15 @@ impl CalLog {
         self.recs[self.next] = Some(r);
         self.next = (self.next + 1) % CAL_RECORDS;
         self.seq += 1;
+    }
+
+    /// Replay a persisted record (the `AriLog` region at boot): recorded as it was, its outcome counted too.
+    pub fn restore(&mut self, r: CalRecord) {
+        let o = r.outcome;
+        self.record(CalRecord { outcome: Outcome::None, ..r });
+        if o != Outcome::None {
+            self.outcome(r.at_s, o);
+        }
     }
 
     /// Attach the outcome of the most recent Change still without one (the Exec result).
@@ -1619,6 +1719,46 @@ pub fn selftest() -> u32 {
             k: kro, active_clients: 0, degraded: false, csa: CsaScope::SameBlock });
         row(26, ro.len() == 66 && wide_first && all
             && m8.decision == Decision::Change { to: CS_36_80, method: Method::Restart, forced: false });
+    }
+    // Q27 (G56 persistence, the AriLog region): every decision / outcome kind round-trips through the 44-byte packing,
+    // a bad code is refused, and restore rebuilds the log and its month counts.
+    {
+        let v = |decision| Verdict { decision, cur_lo: 9287, cur_hi: 19290, best_cs: CS_36_80, best_lo: 28145, best_hi: 58455 };
+        let base = CalRecord { at_s: 1_796_000_000, trigger: Trigger::Operator, from: CS_44_20,
+            verdict: v(Decision::Change { to: CS_36_80, method: Method::Restart, forced: false }), quality: Quality::Modelled,
+            candidates: 45, active_clients: 0, outcome: Outcome::Committed { recover_s: 12 } };
+        let variants = [
+            base,
+            CalRecord { verdict: v(Decision::Change { to: CS_40_80, method: Method::Csa, forced: true }), outcome: Outcome::RolledBack(Fail::Radar), ..base },
+            CalRecord { trigger: Trigger::Scheduled, verdict: v(Decision::Keep(KeepWhy::ClientsActive)), outcome: Outcome::None, active_clients: 2, ..base },
+            CalRecord { trigger: Trigger::Regulatory, verdict: v(Decision::Halt(Reject::NotInRegdomain)), outcome: Outcome::None, quality: Quality::Measured, ..base },
+            CalRecord { outcome: Outcome::Yielded(Fail::External), ..base },
+            CalRecord { outcome: Outcome::Escalated(Fail::ChanspecStorm), ..base },
+        ];
+        let mut rt = true;
+        for r in variants {
+            let mut b = [0u8; CAL_REC_BYTES];
+            r.encode(&mut b);
+            rt &= CalRecord::decode(&b) == Some(r);
+        }
+        let mut bad = [0u8; CAL_REC_BYTES];
+        base.encode(&mut bad);
+        let mut t = bad;
+        t[8] = 9; // unknown trigger
+        let mut d = bad;
+        d[11] = 7; // unknown decision
+        let mut o = bad;
+        o[39] = 2;
+        o[40] = 99; // unknown fail code
+        let refused = CalRecord::decode(&t).is_none() && CalRecord::decode(&d).is_none() && CalRecord::decode(&o).is_none();
+        let mut log = CalLog::new();
+        for r in variants {
+            log.restore(r);
+        }
+        let restored = log.seq == 6 && log.newest().next() == Some(&variants[5])
+            && log.months().next().is_some_and(|m| m.evaluations == 6 && m.changes == 4 && m.committed == 1 && m.rolled_back == 1
+                && m.yielded == 1 && m.escalated == 1 && m.halts == 1);
+        row(27, rt && refused && restored);
     }
     // Q19 (check C): CSA only for a same-block primary move, never across width / centre, never into DFS.
     row(19, csa_safe(CS_36_80, CS_40_80) && csa_safe(CS_36_40L, CS_40_40U)
