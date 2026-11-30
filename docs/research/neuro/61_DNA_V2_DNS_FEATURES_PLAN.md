@@ -239,3 +239,47 @@ dev):
 - **Any DNS feature that reaches D2 needs real home DNS behaviour in training or calibration.** D0 shows that lab
   benign DNS is not representative: public resolvers are common in homes. UNSW-IoTraffic's home DNS (D1's (b)) is
   therefore not optional.
+
+## 7. D1 data (2026-11-30)
+
+The operator approved the D1 downloads. They are stored in `~/.cache/hookprobe-neuro/dna-v2/data/` with a
+`SHA256SUMS` file. They are never committed. Dev captures and scenarios only; no test-split capture and no sealed
+MCFP capture was fetched.
+
+| Source | What | Size | Status |
+|---|---|---|---|
+| IoT-23 (CC BY 4.0) | pcaps of the 9 dev captures (1-1, 3-1, 7-1, 42-1, 44-1, 48-1, 49-1, 52-1, 60-1). IoT-23 publishes no `dns.log`. | 31 GB | downloaded, hashed |
+| CTU-13 dev scenarios 1, 5, 8 (captures 42, 46, 49) | Zeek `dns.log` (names, response codes, answers) | 410 MB | downloaded, hashed |
+| UNSW-IoTraffic `pcaps.zip` (CC0) | real home DNS | 13.9 GB | **blocked**. Dryad's API returns 401 and its download page is behind a bot check, so the operator downloads it by hand. Dryad SHA-256 `feb647d4…0e68`. |
+| UMUDGA (MIT) | DGA and legit name lists | small | already in intel-data |
+
+**Finding before any D1 design: the IoT-23 dev malware has almost no DNS.** Counts of IPv4/UDP port-53 packets
+(all 9 captures are plain Ethernet; the parser was checked):
+
+| Captures | DNS queries | Distinct names |
+|---|---|---|
+| 42-1 | 1,841 | 9 |
+| 7-1 | 10 | 4 |
+| 49-1 | 20 | 1 |
+| 1-1 | 1 | 1 |
+| 3-1, 44-1, 48-1, 52-1, 60-1 | 0 | 0 |
+
+These samples contact hard-coded addresses. This matches D0's strong `log_nondns_per_dns` contrast and its 6% of
+IoT-23 windows with any DNS. **Name features cannot be learned or measured on the IoT-23 malware side.** The pcaps
+are still useful: they are exactly the dev captures that M1b (doc 60, the real kernel on IoT-23 dev) was waiting for.
+
+**The CTU-13 dev `dns.log` files carry the malware-side DNS:**
+
+| Scenario | Lookups | NOERROR | NXDOMAIN | Distinct names | Clients |
+|---|---|---|---|---|---|
+| 1 (capture 42, Neris) | 1,000,913 | 394,220 | 589,363 | 35,533 | 361 |
+| 5 (capture 46, fast-flux) | 54,404 | 27,051 | 26,680 | 5,231 | 154 |
+| 8 (capture 49, Qvod) | 1,388,106 | 668,202 | 705,809 | 25,929 | 309 |
+
+- Most clients are university hosts, not home devices. The benign side of any D1 home claim therefore still needs
+  UNSW-IoTraffic, which is D0's lesson.
+- The windows pseudonymise host addresses per capture, in first-appearance order. Joining `dns.log` to the D0
+  windows means replaying intel-data's `Pseudonyms` allocation on the same conn stream. D1's pre-registration
+  will fix that join and check it: DNS lookups per window against D0's DNS flow count.
+
+**Next:** D1 is pre-registered once `pcaps.zip` is here. Nothing is computed on D1 features before then.
