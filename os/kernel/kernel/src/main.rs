@@ -17697,7 +17697,7 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
     #[cfg(feature = "netsvc")]
     capabilities::set_cores_running(cores);
     if ok && contained && alive >= 1 {
-        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} workers at EL1 on private stage-1 tables, challenge answered; 1 worker fault contained; stage-2 {})\n",
+        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} serving workers at EL1 on private stage-1 tables, challenge answered, + core 1 whose deliberate brk was contained; stage-2 {})\n",
             cores, alive, if smp::hboot_gate() { "via HBoot hvc #4: VM+TSC and one VTTBR reported on every worker (regression check)" } else { "n/a (no HBoot)" });
         p_smp_worker(&mut ports, core0_cpacr, engine_bytes);
     } else {
@@ -17705,6 +17705,11 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
         smp_gate_fail();
     }
 }
+
+/// How the SMP gates label a measured rate: a CM5 build measures the A76 (a metal figure); any other build runs under
+/// QEMU TCG, whose rates say nothing about hardware.
+#[cfg(feature = "smp-gates")]
+const RATE_LABEL: &str = if cfg!(feature = "cm5") { "measured on the A76 (metal)" } else { "emulated, not a metal figure" };
 
 /// ADR 0060 amendment S1 gate `[P-smp-worker]`: the worker executive (crate `heqk-worker`, no kernel
 /// code reachable) serves jobs from core 0 over SPSC rings with a GICv2 SGI doorbell, on every
@@ -17908,8 +17913,8 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     }
     let _ = KERNEL_PROBE_WORD.load(Ordering::Relaxed);
     kprint!(
-        " [P-smp-worker] PASS {} workers served {} jobs in parallel over SPSC rings + SGI doorbell, all equal to core 0's own results ({} jobs/s emulated, not a metal figure); each worker on PRIVATE page tables ({} tables total): out-of-window job refused in software, an unchecked read of kernel .data stopped by the MMU on core {} (ESR {:#x} translation fault, FAR = the kernel word) and contained while core {} kept serving, an unchecked write to the read-only window stopped by the MMU on core {} (ESR {:#x} permission fault, window unchanged)\n",
-        live, total, total * freq / dt, smp::tables_used(), bi, esr, ai, ai, wesr
+        " [P-smp-worker] PASS {} workers served {} jobs in parallel over SPSC rings + SGI doorbell, all equal to core 0's own results ({} jobs/s, {}); each worker on PRIVATE page tables ({} tables total): out-of-window job refused in software, an unchecked read of kernel .data stopped by the MMU on core {} (ESR {:#x} translation fault, FAR = the kernel word) and contained while core {} kept serving, an unchecked write to the read-only window stopped by the MMU on core {} (ESR {:#x} permission fault, window unchanged)\n",
+        live, total, total * freq / dt, RATE_LABEL, smp::tables_used(), bi, esr, ai, ai, wesr
     );
 }
 
@@ -18028,7 +18033,7 @@ fn p_smp_simd(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, 
             }
         }
     }
-    // Emulated throughput of the two worker paths on the largest shape (TCG: not a metal figure).
+    // Throughput of the two worker paths on the largest shape (a metal figure only on CM5, see RATE_LABEL).
     let mut rate = [0u64; 2];
     for (k, &pth) in [job::path::SCALAR, job::path::NEON].iter().enumerate() {
         let prm = job::GemvParams { w: base, x: base + 49_152, rows: 256, cols: 192, path: pth, _pad: 0 };
@@ -18041,11 +18046,11 @@ fn p_smp_simd(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, 
         rate[k] = 40 * 256 * 192 * freq / dt;
     }
     kprint!(
-        " [P-smp-simd] PASS engine image {} B (hard-float, mapped only in worker tables at {:#x}); both workers FPEN=0b11 on their own core, core 0 CPACR_EL1 unchanged ({:#x}); {} GEMV results (worker scalar + engine NEON{}) bit-identical to core 0's scalar reference across 4 shapes and 2 cores; SDOT {} ({} refusals); emulated MAC/s scalar {} vs NEON {} (TCG, not a metal figure)\n",
+        " [P-smp-simd] PASS engine image {} B (hard-float, mapped only in worker tables at {:#x}); both workers FPEN=0b11 on their own core, core 0 CPACR_EL1 unchanged ({:#x}); {} GEMV results (worker scalar + engine NEON{}) bit-identical to core 0's scalar reference across 4 shapes and 2 cores; SDOT {} ({} refusals); MAC/s scalar {} vs NEON {} ({})\n",
         engine_bytes, arch_aarch64::smp::ENGINE_VA, c0, checked,
         if dotprod { " + SDOT" } else { "" },
         if dotprod { "checked" } else { "refused on this CPU (no DotProd)" }, sdot_unsupported,
-        rate[0], rate[1]
+        rate[0], rate[1], RATE_LABEL
     );
 }
 
