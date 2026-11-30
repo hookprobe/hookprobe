@@ -3707,6 +3707,8 @@ fn cm5_p10_probe() {
                         #[cfg(feature = "ari")]
                         let (mut ari_last_s, mut ari_scan_done) = (0u64, false);
                         #[cfg(feature = "ari")]
+                        let mut ari_active: Option<u16> = None; // stations active per their own counters (sampled every 10 s)
+                        #[cfg(feature = "ari")]
                         let mut ari_pending: Option<aridrv::Act> = None; // a move held back while a scan is on the air
                         loop {
                             if wifi_boot_off {
@@ -4854,6 +4856,20 @@ fn cm5_p10_probe() {
                                     let utc_s = { let st = mcserve::state(); if st.clock_synced { Some(st.epoch_ms(now()) / 1000) } else { None } };
                                     #[cfg(not(feature = "mcserve"))]
                                     let utc_s: Option<u64> = None;
+                                    // per-station activity from the firmware's counters, every 10 s and never during a scan
+                                    if ari_last_s % 10 == 0 && es != cyw43::EscanState::Running {
+                                        let mut read = 0u16;
+                                        let mut active = 0u16;
+                                        for mac in stas.macs() {
+                                            if let Some(l) = cyw43::sta_link(mac) {
+                                                read += 1;
+                                                if l.idle_s <= aridrv::ACTIVE_IDLE_S {
+                                                    active += 1;
+                                                }
+                                            }
+                                        }
+                                        ari_active = if read as usize == stas.macs().len() { Some(active) } else { None };
+                                    }
                                     let healing = heal_act != wifiheal::Action::None
                                         || matches!(heal.class, wifiheal::Class::Crash | wifiheal::Class::Freeze | wifiheal::Class::BusFaults);
                                     let obs = aridrv::Obs {
@@ -4866,6 +4882,7 @@ fn cm5_p10_probe() {
                                         serving: ap.serve_ready(),
                                         stations: stas.len() as u16,
                                         rx_frames: wifi_frames,
+                                        active_measured: ari_active,
                                         heal: healing,
                                         scan,
                                     };
