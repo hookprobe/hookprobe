@@ -373,6 +373,23 @@ pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], be
     Ok((bytes, built.cards))
 }
 
+/// A job built from a fixed detection and flows (the `[P-jobissue]` fixture's first job), for the harness host's
+/// self-test (`[P-harness]`). Uses a private gate, and resets the pair baseline it touched.
+pub fn sample_job() -> Option<&'static [u8]> {
+    let dev = u32::from_be_bytes([192, 168, 50, 220]);
+    let peer = u32::from_be_bytes([198, 51, 100, 17]);
+    let mut flows = [FlowIn { src: 0, dst: 0, dport: 0, bytes_out: 0, first_ms: 0, rst: false }; 8];
+    for (i, f) in flows.iter_mut().enumerate() {
+        *f = FlowIn { src: dev, dst: peer, dport: 443, bytes_out: 1200 + i as u64, first_ms: 3_600_000 + 60_000 * i as u64, rst: false };
+    }
+    let det = DetIn { rule_id: 128, src: dev, dst: peer, dport: 443, ts_ms: 7_200_000 };
+    let rule = RuleText { id: 1_200_128, msg: "Device behaviour change: a new destination pattern", category: "behaviour_change", mitre: "T1071", severity: 3 };
+    crate::pairbase::reset();
+    let r = issue(&mut Gate::new(), &det, &rule, &flows, &[], 0, &[0x66u8; 32], 10_000).ok().map(|(b, _)| b);
+    crate::pairbase::reset();
+    r
+}
+
 /// `[P-jobissue]` (QEMU): a behaviour-change detection on one device with that device's flows (and another device's,
 /// which must not appear) gives a job the Conductor's own `JobSpec` decoder accepts: explainer turn (no tools), its
 /// context in place of cards, F-lines in order, the detection and the device's peers named, the other device absent,
