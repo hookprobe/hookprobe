@@ -242,6 +242,9 @@ mod g19;
 /// ADR 0069: the durable G19 msg1 counter (DataVolume `G19Ctr`).
 #[cfg(feature = "securechannel")]
 mod g19ctr;
+// #160: the store is here; the ARI driver calls init/append/for_each (its CalRecord hookup lands separately)
+#[allow(dead_code)]
+mod arilog;
 // M6 (ADR 0044 D3 B2) — on-device evidence/telemetry export over the enrolled channel.
 #[cfg(feature = "securechannel")]
 mod export;
@@ -285,6 +288,8 @@ macro_rules! kprint {
 // ADR 0071 P0 on the device (P5 step 2): the Conductor's node on core 0, its compute on worker cores.
 #[cfg(feature = "smpboot")]
 mod p0node;
+// ADR 0061 M9: the memory-pressure signal (heap + frame pool).
+mod mempressure;
 // ADR 0071 D4: the job issuer (detection + the device's flows -> the Conductor's card contract -> a CMD_LOAD job).
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
 mod jobissue;
@@ -3803,8 +3808,8 @@ fn cm5_p10_probe() {
                                 let (vok, vbuf, vlen) = cyw43::ver_result();
                                 let rc = if vok { aridrv::caps_for(&vbuf[..vlen.min(vbuf.len())]) } else { aridrv::CAPS_UNKNOWN };
                                 capabilities::set_radio(aridrv::cap_bits(&rc)
-                                    | if cyw43::radar_on() { capabilities::R_DFS_AP } else { 0 }
-                                    | if cfg!(feature = "ari") { capabilities::R_CALIB } else { 0 });
+                                    | if cyw43::radar_on() { aridrv::R_DFS_AP } else { 0 }
+                                    | if cfg!(feature = "ari") { aridrv::R_CALIB } else { 0 });
                             }
                             kprint!("   [P11-AP2] cap_has_ap={} apsta={} set_ap={} infra={} chan={} wsec={} wpa_auth={} up={} ssid={} | get_ap={} bssid {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} mac_set={} ev={} gtk={} bssid_rb={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} verified={}\n",
                                 ap.cap_has_ap, ap.apsta_ok, ap.set_ap_ok, ap.infra_ok, ap.chan_ok, ap.wsec_ok,
@@ -8106,6 +8111,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanrelay::selftest();
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
+        #[cfg(not(feature = "cm5"))]
+        let _ = mempressure::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         let _ = artstore::selftest();
@@ -8262,6 +8269,7 @@ pub extern "C" fn kmain() -> ! {
         controlplane::cp_selftest();
         let _ = g19::selftest();
         let _ = g19ctr::selftest();
+        let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
         let _ = g19::rekey_selftest(); // W4: rekey + continuity on the G19 tunnel
     }

@@ -988,6 +988,58 @@ GGUF part drops the matrices; then `reserve()` bounds; then the whole-set FIDELI
 nothing changes yet; the bundle step will come with a proposal in `WORKER_CORE_SYNC.md` before any format
 change, because you read the bundle on the device.
 
+## 4-bit weights: the bundle carries a packed `Q4_K_M` model (2026-11-30)
+
+**A correction to the section above first.** It said the bundle step would come with a proposal before any
+format change, "because you read the bundle on the device". That reason was wrong: the kernel reads a bundle
+only through this tree's own crates (`neuro_gguf::hnx::admit`, `conductor_engine_entry`), never by its own
+parser. So the step is built as an addition instead: no existing call changes, and a `Q8_0` bundle is the
+same bytes as before (checked: `ftFg-q8_0.gguf` packed again equals the file built on 2026-11-28, all
+1,947,090,274 bytes). The note for HomePods is in `WORKER_CORE_SYNC.md`; if they want it otherwise it can
+still change, since no 4-bit bundle is on any device.
+
+**What was built.**
+- **Format.** Bundle version 1 still has four sections. The fourth is `PACKED` (4) as before, or the new
+  `PACKED_K` (5): `n u32 | 0 u32 | n × type u8 | zero padding to 64 bytes`, then the `n` matrices in the order of
+  `qwen3::packed_shapes`, each on a 64-byte boundary. A type is the GGUF tensor type: 8 `Q8_0` (layout of
+  `neuro_kernels::q8`), 12 `Q4_K`, 14 `Q6_K` (layout of `neuro_kernels::kqp`).
+- **One form per model.** A table of only `Q8_0` is refused, as is an empty `PACKED_K` section: an all-`Q8_0`
+  model is stored as `PACKED`, nothing else.
+- **Reading.** `Bundle::open` checks the table (count inside the section, known types, zero in every other
+  byte) and gives `kinds` beside `packed`. `qwen3::Packed::with_kinds` binds each matrix by its type.
+  Admission requires the matrices to be exactly this model's for those types (`qwen3::packed_len_kinds`); the
+  engine's own check then validates every record. The manifest's bytes per token count the whole section.
+- **Building.** `tok_build::packed_section` returns the section's kind and bytes; `bundle_as` writes it.
+  `packed_parts` and `bundle` are unchanged for `Q8_0`. `hnx-lm pack --packed` picks the form from the file.
+
+**Checks.**
+- `neuro-gguf/tests/gguf.rs`, a one-block model of width 256 with `Q6_K`, `Q4_K` and one `Q8_0` matrix: all
+  1,794 K-quant rows unpack from the bundle to the model file's bytes; the packed bundle's tokens equal the
+  unpacked bundle's under scalar and NEON; 13 malformed sections are refused (matrices cut or extended, a wrong
+  type, a type too few or too many, the section read as `PACKED`, an unknown type, a non-zero reserved field or
+  padding, a count past the section, an all-`Q8_0` table, an empty section, a fourth section of another kind).
+  Six deliberate mistakes in the reader and in admission each fail it.
+- `cargo test --workspace --release --locked`: 219 passed.
+
+**Real files, build host** (signed with the test key; shared machine, for scale only):
+
+| Bundle | Payload | Set aside (model + arena) | Two models, one arena |
+|---|---|---|---|
+| `ftFg` or `ftM`, `Q8_0`, packed | 1,947 MB | 2,105 MiB | 3,961 MiB |
+| `ftFg` or `ftM`, `Q4_K_M`, packed | 1,154 MB | 1,348 MiB | 2,449 MiB |
+
+- **Explainer job through the worker entry** (`hnx-lm entry`, `window-synth12`, 2,502-byte prompt): `Q4_K_M`
+  54.8 s for 228 answer tokens, `Q8_0` 35.7 s for 226; in each case the entry and the node give the same bytes.
+  Both answers have the same verdict, severity, evidence, next step and confidence; the summary wording and
+  the last of eight entities differ, as two quantisations do.
+- **Investigation turn** (`ftM`, same window, same result line): the `Q4_K_M` bundle makes the same tool call
+  (`lookup_reputation` on `R1`, 85 bytes) and the same closing text (80 bytes) as the `Q8_0` bundle, and the
+  kept cache skips the same 1,054 prompt tokens on the second call.
+- `reserve()` needed no change: it reads the header's numbers, and the arena is the same for both formats.
+
+**Still owed before a 4-bit bundle is offered to a device:** the whole-set FIDELITY run, on these two bundles as
+built. **For Neuro:** I will ask for the server on the two `Q4_K_M` files (Metal, as doc 59) when you have the
+Mac free; the spent sets and the recorded contract are the ones from 2026-11-29. `Q8_0` stays shipped.
 ## For the Conductor: host-side halves of the el0-harness ABI, for your review (2026-11-30, worker-core session)
 
 The kernel session is wiring `el0-harness` as a resident EL0 server. Its address window is decided

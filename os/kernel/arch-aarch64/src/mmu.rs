@@ -61,6 +61,21 @@ static FRAME_NEXT: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
 // LIFO free list: head PA (0 = empty); each freed frame's first word links to next.
 static FRAME_FREE: AtomicUsize = AtomicUsize::new(0);
+// ADR 0061 M9: where the allocator starts, and how many frames sit on the free list (for `frame_stats`).
+static FRAME_BASE: AtomicUsize = AtomicUsize::new(0);
+static FRAMES_FREED: AtomicUsize = AtomicUsize::new(0);
+
+/// ADR 0061 M9: (bytes of frames in use, bytes the allocator can hand out). In use = the watermark above the start
+/// minus the frames on the free list.
+pub fn frame_stats() -> (u64, u64) {
+    let base = FRAME_BASE.load(Ordering::Relaxed);
+    if base == 0 {
+        return (0, 0);
+    }
+    let next = FRAME_NEXT.load(Ordering::Relaxed);
+    let freed = FRAMES_FREED.load(Ordering::Relaxed) * PAGE;
+    ((next.saturating_sub(base)).saturating_sub(freed) as u64, RAM_END.saturating_sub(base) as u64)
+}
 
 #[inline]
 fn l1_ptr() -> *mut u64 {
@@ -239,6 +254,7 @@ impl Mmu {
                 .compare_exchange_weak(head, next, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
             {
+                FRAMES_FREED.fetch_sub(1, Ordering::Relaxed);
                 zero_frame(head);
                 return head;
             }
@@ -268,6 +284,7 @@ impl hal::Mmu for Mmu {
         }
         let free_start = align_up(addr_of!(__stack_top) as usize, PAGE);
         FRAME_NEXT.store(free_start, Ordering::Relaxed);
+        FRAME_BASE.store(free_start, Ordering::Relaxed);
 
         // Identity map: GB0 = device (MMIO), GB1 = normal RAM — both EL1-only.
         // GB1 is built with W^X (P7b): kernel `.text` RO+X, all other RAM RW+PXN.
@@ -698,6 +715,7 @@ impl Mmu {
                 .compare_exchange_weak(head, pa, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
             {
+                FRAMES_FREED.fetch_add(1, Ordering::Relaxed);
                 return;
             }
         }

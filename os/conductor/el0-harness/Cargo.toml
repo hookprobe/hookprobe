@@ -15,6 +15,10 @@ license = "AGPL-3.0-only"
 name = "el0-harness"
 path = "src/main.rs"
 
+[features]
+# The CM5 window (hal::conductorabi::BASE_CM5) and its link script; without it the QEMU layout, unchanged.
+cm5 = []
+
 [dependencies]
 conductor-core = { path = "../conductor-core" }
 

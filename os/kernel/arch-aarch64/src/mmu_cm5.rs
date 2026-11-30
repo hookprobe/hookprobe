@@ -411,6 +411,13 @@ use core::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 const POOL_BASE: usize = 0x3000_0000; // 768 MiB
 const POOL_END: usize = 0x3800_0000; // 896 MiB (128 MiB of tables/frames)
 static FRAME_NEXT: AtomicUsize = AtomicUsize::new(POOL_BASE);
+
+/// ADR 0061 M9: (bytes of the runtime frame pool in use, the pool's size). The pool is bump-only (no free), so in
+/// use = the watermark.
+pub fn frame_stats() -> (u64, u64) {
+    let next = FRAME_NEXT.load(Ordering::Relaxed).min(POOL_END);
+    ((next - POOL_BASE) as u64, (POOL_END - POOL_BASE) as u64)
+}
 static NEXT_ASID: AtomicU16 = AtomicU16::new(1); // ASID 0 = the kernel/global space
 
 /// Allocate a zeroed 4 KiB physical frame from the CM5 runtime pool, or 0 if the
