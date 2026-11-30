@@ -36,6 +36,10 @@ pub const OWNER_CHALLENGE: u16 = 30;
 //                        digest = SHA-256(new owner public key)
 pub const UPLOAD_ACTIVATE: u16 = 23;
 pub const UPLOAD_ROLLBACK: u16 = 24;
+// G58: forget the store's copy of a staged type so the next boot reads the baseline (for WIFI: the per-device setup
+// AP). arg = the type code (only WIFI accepted); generation = the ACTIVE generation being dropped (a stale envelope can
+// never drop a newer pack); digest = zeros. Applies at the next boot. The anti-rollback floor stays.
+pub const UPLOAD_REVERT: u16 = 25;
 pub const OWNER_FACTORY_RESET: u16 = 32;
 pub const ANCHOR_ROTATE: u16 = 33;
 // BENCH ONLY (kernel feature `wifiheal-bench`, never in the shipping flavour): the Wi-Fi self-heal metal trigger

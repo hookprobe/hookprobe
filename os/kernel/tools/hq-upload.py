@@ -4,6 +4,7 @@
   hq-upload.py --mc https://10.99.0.1 --owner-key-file KEY --type shield_block --sig BLOCK.SIG --file BLOCK.TXT [--no-activate]
   hq-upload.py --mc https://10.99.0.1 --owner-key-file KEY --status
   hq-upload.py --mc ... --owner-key-file KEY --sign-key K_OWN.pem --rollback wan --to-generation N   # ADR 0058 (envelope)
+  hq-upload.py --mc ... --owner-key-file KEY --sign-key K_OWN.pem --revert wifi   # G58: back to the setup AP (next boot)
   hq-upload.py --mc ... --owner-key-file KEY --reboot "apply WAN"    # G49: restart so staged settings apply
   hq-upload.py --mc ... --owner-key-file KEY --enroll PROOF.TXT      # ADR 0058 D3 (policy-sign.py enroll-proof output)
   hq-upload.py --mc ... --owner-key-file KEY --sign-key OLD_K_OWN.pem --rotate ROTATE.TXT   # ADR 0058 D3 (+ envelope)
@@ -50,6 +51,7 @@ def main():
     ap.add_argument("--no-activate", action="store_true")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--rollback")
+    ap.add_argument("--revert")
     ap.add_argument("--reboot")
     ap.add_argument("--enroll")
     ap.add_argument("--rotate")
@@ -191,8 +193,15 @@ def main():
         conn[0].request("POST", f"/api/hsh?seq={seq}", body=body.encode(), headers={**conn_h, "Cookie": "; ".join(f"{k}={v}" for k, v in jar.items())})
         print(conn[0].getresponse().read().decode(errors="replace"), end="")
         return 0
-    if a.rollback or a.reboot or a.enroll or a.rotate or a.factory_reset:
-        if a.rollback:
+    if a.rollback or a.revert or a.reboot or a.enroll or a.rotate or a.factory_reset:
+        if a.revert:
+            # G58: the envelope binds the ACTIVE stored generation it drops (read from GET /api/upload)
+            t = next((x for x in req("/api/upload").get("types", []) if x.get("type") == a.revert), None)
+            if not t or t.get("source") != "store":
+                sys.exit(f"--revert {a.revert}: no stored pack of this type (the baseline is already in force)")
+            env = envelope("pack-revert", PS().TYPE_CODE[a.revert], t["generation"])
+            r = form1("/api/upload/revert", type=a.revert, envelope=env)
+        elif a.rollback:
             if a.to_generation is None:
                 sys.exit("--to-generation N (the generation to roll back to) is required: the envelope binds it")
             env = envelope("pack-rollback", PS().TYPE_CODE[a.rollback], a.to_generation)

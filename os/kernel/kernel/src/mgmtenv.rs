@@ -151,6 +151,7 @@ fn op(msg: u16) -> (&'static str, &'static str) {
         m::CFG_STAGE => ("config", "stage"),
         m::UPLOAD_ACTIVATE => ("upload", "activate"),
         m::UPLOAD_ROLLBACK => ("upload", "rollback"),
+        m::UPLOAD_REVERT => ("upload", "revert"),
         m::OWNER_FACTORY_RESET => ("owner", "factory-reset"),
         m::ANCHOR_ROTATE => ("anchor", "rotate"),
         #[cfg(feature = "wifiheal-bench")]
