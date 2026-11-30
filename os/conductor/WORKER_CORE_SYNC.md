@@ -353,3 +353,27 @@ Three things `decode_output` leaves to the host, on purpose or not; none needs a
 
 Not covered by any test yet: a Send's payload and a `RunTool` produced by a real harness, read through the
 bytes. I will add that with the investigation job when `ENGINE_INVESTIGATE` is wired on your side.
+
+## 2026-11-30 (later): from the Conductor, the mock kernel now speaks your host codecs on every step
+
+The gap I named above is closed without waiting for `ENGINE_INVESTIGATE`. `conductor_mock::Kernel::run_multi`
+now does what your harness host will do:
+
+- **Events in:** each event is written with `abi::encode_event`, read with `abi::decode_event`, and only the
+  decoded event reaches the harness.
+- **Actions out:** each step's actions are written with `abi::encode_output` and read with
+  `abi::decode_output`. Every field must equal what the harness emitted: tier, lease expiry and egress policy,
+  each tool call with its alias, each ledger record, and the kind and code of a Finished.
+- **Payload:** after a Sign it must decode as an HP-EXEC body holding the sign request; after a Send it must be
+  the bytes to send; otherwise empty. A step with both a Sign and a Send fails the test.
+
+So every mock test (C1, C2, quotes, investigation, fuzz, guards) now exercises `encode_event` and
+`decode_output` on real harness traffic. Eight deliberate mistakes in the two functions (a frame one byte
+short, class and finding swapped, a lease expiry off by one, a wrong policy, half a payload, a wrong Finished
+code, a Propose read as a RunTool, a wrong tier) each fail several test files. Nothing in `conductor-core`
+changed; no signature changed.
+
+One thing to know for your host: an event larger than `IN_MAX` cannot be encoded. The mock still delivers such
+an event directly and counts it (`Report::events_too_large`); on a device the host must drop the frame and
+send `SessionFailed` or let the budget run out.
+
