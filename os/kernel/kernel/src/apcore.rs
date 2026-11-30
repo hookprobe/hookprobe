@@ -640,6 +640,8 @@ pub fn client4<N: ApNic>(
                 })
             };
             let _ = crate::devbase::observe(u32::from_be_bytes(sip), single, frame[23], dport, now_s);
+            // the (device, destination) pair baseline: the job issuer's `baseline_pairs` (observe-only)
+            crate::pairbase::observe(u32::from_be_bytes(sip), dst, now_s);
         }
     }
     Client4::Forwarded(forward4(frame, port.pif, port.nif, cfg, pol, nst, c, nbuf, nic, reply))

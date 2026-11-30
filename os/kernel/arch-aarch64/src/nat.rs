@@ -64,6 +64,8 @@ struct Entry {
     /// a client with a live session and bypassed `wan in`.
     remotes: [[u8; 4]; 4],
     rnext: u8,
+    /// Observe (job issuer evidence): TCP flags seen on this mapping (`TCP_*`). Fits the struct's padding.
+    tcp: u8,
     /// DNS redirect: the upstream resolver the query was forwarded to (re-review P3).
     dnat_to: [u8; 4],
     /// Flow view (Observe): when the mapping was made, the first destination port it sent to, and
@@ -75,8 +77,15 @@ struct Entry {
     /// The WAN address this mapping was translated to (sealed-config step 9: `flush_wan` after a live WAN change).
     wan: [u8; 4],
 }
-const EMPTY: Entry = Entry { used: false, proto: 0, in_if: 0, in_mac: [0; 6], in_ip: [0; 4], in_port: 0, last: 0, dnat_from: [0; 4], remotes: [[0; 4]; 4], rnext: 0, dnat_to: [0; 4], first: 0, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
+const EMPTY: Entry = Entry { used: false, proto: 0, in_if: 0, in_mac: [0; 6], in_ip: [0; 4], in_port: 0, last: 0, dnat_from: [0; 4], remotes: [[0; 4]; 4], rnext: 0, tcp: 0, dnat_to: [0; 4], first: 0, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
 static mut TABLE: [Entry; N] = [EMPTY; N];
+// The TCP flags byte lives in Entry's padding: the 4096-entry table does not grow (80 B per entry).
+const _: () = assert!(core::mem::size_of::<Entry>() == 80);
+
+/// `FlowView::tcp` bits: what a mapping's TCP packets showed (observation only; forwarding never reads them).
+pub const TCP_SYNACK_IN: u8 = 1;
+pub const TCP_RST_IN: u8 = 2;
+pub const TCP_RST_OUT: u8 = 4;
 static mut HIDX: [u16; HN] = [0; HN];
 /// ADR 0067 D1 work counters: the most table entries one new flow examined, and the bytes the last
 /// rewrite checksummed.
@@ -268,7 +277,7 @@ fn lookup_or_alloc(proto: u8, in_if: u8, in_mac: &[u8; 6], in_ip: &[u8; 4], in_p
     if t[i].used {
         index_remove(t, i);
     }
-    t[i] = Entry { used: true, proto, in_if, in_mac: *in_mac, in_ip: *in_ip, in_port, last: now, dnat_from: [0; 4], remotes: [[0; 4]; 4], rnext: 0, dnat_to: [0; 4], first: now, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
+    t[i] = Entry { used: true, proto, in_if, in_mac: *in_mac, in_ip: *in_ip, in_port, last: now, dnat_from: [0; 4], remotes: [[0; 4]; 4], rnext: 0, tcp: 0, dnat_to: [0; 4], first: now, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
     index_insert(proto, in_ip, in_port, i);
     st.table_alloc += 1;
     i
@@ -564,6 +573,9 @@ pub fn outbound_redirect(f: &[u8], in_if: u8, inside_net: &[u8; 3], dns: Option<
             e.dport = u16::from_be_bytes([f[l4 + 2], f[l4 + 3]]);
         }
         e.bytes_out += (ip_end - 14) as u64;
+        if proto == 6 && l4 + 14 <= ip_end && f[l4 + 13] & 0x04 != 0 {
+            e.tcp |= TCP_RST_OUT;
+        }
     }
     fix_csums_incr(f, out, ihl, ip_end);
     st.out_fwd += 1;
@@ -686,7 +698,17 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
     }
     fix_csums_incr(f, out, ihl, ip_end);
     if let Some(i) = (ext as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
-        unsafe { (*core::ptr::addr_of_mut!(TABLE))[i].bytes_in += (ip_end - 14) as u64 };
+        let e = unsafe { &mut (*core::ptr::addr_of_mut!(TABLE))[i] };
+        e.bytes_in += (ip_end - 14) as u64;
+        if proto == 6 && l4 + 14 <= ip_end {
+            let fl = f[l4 + 13];
+            if fl & 0x12 == 0x12 {
+                e.tcp |= TCP_SYNACK_IN;
+            }
+            if fl & 0x04 != 0 {
+                e.tcp |= TCP_RST_IN;
+            }
+        }
     }
     st.in_fwd += 1;
     Some((ip_end, e.in_if))
@@ -854,6 +876,8 @@ pub struct FlowView {
     pub last: u64,
     pub bytes_out: u64,
     pub bytes_in: u64,
+    /// `TCP_*` bits seen on the mapping (0 for UDP / ICMP).
+    pub tcp: u8,
 }
 
 /// Every live (not expired at `now`) mapping, in table order.
@@ -865,7 +889,7 @@ pub fn for_each_flow(now: u64, f: &mut dyn FnMut(&FlowView)) {
         }
         let dst = if e.dnat_to != [0; 4] { e.dnat_to } else { e.remotes[0] };
         f(&FlowView { slot: i as u16, proto: e.proto, src: e.in_ip, sport: e.in_port, dst, dport: e.dport,
-            first: e.first, last: e.last, bytes_out: e.bytes_out, bytes_in: e.bytes_in });
+            first: e.first, last: e.last, bytes_out: e.bytes_out, bytes_in: e.bytes_in, tcp: e.tcp });
     }
 }
 
