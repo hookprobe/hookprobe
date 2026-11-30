@@ -9,5 +9,8 @@ SECTIONS {
   . = ALIGN(0x1000);
   .data   : ALIGN(0x1000) { *(.data .data.*) }
   .bss    : ALIGN(0x1000) { *(.bss .bss.*) *(COMMON) }
+  /* text + rodata + data + .bss must end inside IMAGE_MAX (0x4_0000, hal::conductorabi): the stack and the IO
+   * page follow it. 0x2_0000 was silently overlapped by the 71 KiB .bss (2026-11-30). */
+  ASSERT(. <= 0xBE800000 + 0x40000, "el0-harness image overflows IMAGE_MAX")
   /DISCARD/ : { *(.eh_frame*) *(.eh_frame_hdr) *(.comment) *(.note*) *(.ARM.*) }
 }
