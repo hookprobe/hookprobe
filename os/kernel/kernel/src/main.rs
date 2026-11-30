@@ -292,6 +292,8 @@ mod p0node;
 mod mempressure;
 // The (device, destination) pair baseline (the job issuer's baseline_pairs; observe-only, RAM).
 mod pairbase;
+// The per-device DNS log (the job issuer's dns input; fed by Shield, observe-only, RAM).
+mod dnslog;
 // ADR 0071 D4: the job issuer (detection + the device's flows -> the Conductor's card contract -> a CMD_LOAD job).
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
 mod jobissue;
