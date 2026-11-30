@@ -611,6 +611,7 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             "/api/upload/activate" => up::activate(&c, req.body, auth).map(Ok_::Act),
             "/api/upload/abort" => up::abort(&c, req.body).map(|_| Ok_::Abort),
             "/api/upload/rollback" => up::rollback(&c, req.body, auth).map(Ok_::Act),
+            "/api/upload/revert" => up::revert(&c, req.body, auth).map(Ok_::Act),
             _ => Err("unknown upload step"),
         };
         let ms = crate::clock::ticks().wrapping_sub(t_up) / (crate::clock::freq() / 1000).max(1);

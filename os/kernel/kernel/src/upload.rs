@@ -877,6 +877,64 @@ fn rollback_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Resul
     }
 }
 
+/// G58 `POST /api/upload/revert` (type, envelope): the owner path back to the baseline of a staged type — for WIFI the
+/// per-device setup AP, when a signed WIFI.TXT was activated and its credential is lost or unwanted. Owner-write guards
+/// and an owner-signed HQMGMT1 envelope (UPLOAD_REVERT) bound to the type code and the ACTIVE generation it drops;
+/// not the owner token. One manifest commit (`artstore::revert_to_baseline`); applies at the next boot; the
+/// anti-rollback floor stays. Journaled.
+pub fn revert(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Activated, &'static str> {
+    let r = revert_inner(c, body, auth);
+    let ty = r.as_ref().map_or(0xff, |a| a.1);
+    audit(c, "revert", ty, r.is_ok(), r.as_ref().err().copied().unwrap_or(""), r.as_ref().map_or(0, |a| a.0.gen));
+    r.map(|a| a.0)
+}
+fn revert_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<(Activated, u8), &'static str> {
+    guards(c, body)?;
+    let mut b0 = [0u8; 192];
+    let ty = form_get(body, "type", &mut b0).and_then(Ty::from_name).ok_or("type")?;
+    let _ = auth;
+    if ty != Ty::Wifi {
+        return Err("only wifi can be reverted to its baseline (G58)");
+    }
+    if up().is_some() {
+        return Err("an upload is in flight (finish or abort it first)");
+    }
+    let tag = crate::mcauth::session_tag(c.session);
+    let mut env = [0u8; hal::mgmtabi::ENV_LEN];
+    let given = crate::mgmtenv::from_form(body, &mut env);
+    let e = crate::mgmtenv::verify(hal::mgmtabi::UPLOAD_REVERT, ty as u64, if given { &env[..] } else { &[] }).map_err(|why| {
+        crate::mgmtenv::journal(hal::mgmtabi::UPLOAD_REVERT, false, 0, why, tag, c.now_ms);
+        why
+    })?;
+    let d = dev().ok_or("no artifact store")?;
+    let cur = artstore::entry(&*d, ty).map_or(0, |en| if en.half == 0 { 0 } else { en.gen });
+    if cur == 0 {
+        crate::mgmtenv::journal(hal::mgmtabi::UPLOAD_REVERT, false, 0, "nothing stored", tag, c.now_ms);
+        return Err("nothing to revert: no stored pack of this type (the baseline is already in force)");
+    }
+    if e.generation != cur || e.digest != [0; 32] {
+        crate::mgmtenv::journal(hal::mgmtabi::UPLOAD_REVERT, false, cur, crate::mgmtenv::OTHER_TARGET, tag, c.now_ms);
+        return Err(crate::mgmtenv::OTHER_TARGET);
+    }
+    match artstore::revert_to_baseline(d, ty) {
+        Ok(gen) => {
+            artstore::refresh(&*d, None);
+            let mut reason = [0u8; 64];
+            let rl = {
+                use core::fmt::Write;
+                let mut w = crate::mcstate::JsonBuf::new(&mut reason);
+                let _ = write!(w, "revert gen {}->baseline", gen);
+                w.len
+            };
+            crate::mgmtenv::journal(hal::mgmtabi::UPLOAD_REVERT, true, gen, "accepted", tag, c.now_ms);
+            Ok((Activated { pending: false, gen: 0, journal_seq: crate::ownerapi::audit_artifact(ty.info().name, 1, &reason[..rl], tag, c.now_ms), staged: true, at_rest: None, live: false, needs_confirm: false }, ty as u8))
+        }
+        Err(artstore::ActErr::NoStore) => Err("no artifact store"),
+        Err(artstore::ActErr::NothingToRollBack) => Err("nothing to revert"),
+        Err(_) => Err("store write / readback failed — the current pack stays active"),
+    }
+}
+
 /// BENCH ONLY (feature `artstore-bench`, never shipped): the ADR 0059 Phase 0.4 metal trigger behind the web console's
 /// `artstore tamper-test <type>`. Authorised ONLY by an owner-signed HQMGMT1 envelope (ARTSTORE_TAMPER_TEST, arg = the
 /// type code, generation 0, digest zeros) through the same verifier as every privileged operation (replay / sequence /

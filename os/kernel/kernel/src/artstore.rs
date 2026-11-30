@@ -752,6 +752,34 @@ pub fn rollback<D: BlockDev>(dev: &mut D, t: Ty, key: &[u8; 32]) -> Result<u64, 
     Ok(gen)
 }
 
+/// G58 (owner path back to the setup credential): forget the store's copy of a STAGED type so the next boot reads
+/// the boot-partition baseline, or the built-in default when there is none (for WIFI: the per-device setup AP). One
+/// manifest commit that clears the type's entry (`half = 0`); both halves stay on disk, unreferenced. The
+/// anti-rollback floor is NOT touched (it lives outside the manifest), so a later upload must still be newer than
+/// what was dropped. Only WIFI is allowed (a POLICY or WAN baseline revert has security / reachability consequences
+/// G58 does not cover). Returns the generation that was dropped.
+pub fn revert_to_baseline<D: BlockDev>(dev: &mut D, t: Ty) -> Result<u64, ActErr> {
+    if t != Ty::Wifi {
+        return Err(ActErr::NothingToRollBack);
+    }
+    let store = store_region(dev).ok_or(ActErr::NoStore)?;
+    let old = read_manifest(dev, store);
+    let cur = old.e[t as usize];
+    if cur.half == 0 {
+        return Err(ActErr::NothingToRollBack);
+    }
+    let g = group(t);
+    let mut m = old;
+    if g == 0 { m.seq = old.seq + 1 } else { m.seq2 = old.seq2 + 1 }
+    m.e[t as usize] = E0;
+    commit(dev, store, &m, g)?;
+    unsafe {
+        DISABLED &= !(1 << t as u8);
+        OTHER &= !(1 << t as u8);
+    }
+    Ok(cur.gen)
+}
+
 // ---- configuration sealed at rest (design the repo-root design doc heqk-sealed-config-live-apply §2, step 2) ----------------
 // A staged slot holds `[HQKSEAL1 header 128][ct(sig[..128] ‖ data[..len])]` from its signature sector on, under
 // `seal::cfg_key(SRK, type)` + `seal::cfg_policy(device_id)`. `Plain` is the read-only view the loaders read through:
@@ -1437,7 +1465,29 @@ pub fn selftest() -> bool {
     }
     crate::policysig::selftest_key(None);
     crate::devpolicy::load_text(b"");
-    let pass = fits && ver && ver_bad && ver_wrong_key && empty && act && ab && torn && rollback && owner_rb && staged_ok && fell_back && after_other && sealed_ok;
+    // G58: revert-to-baseline only for WIFI, only with a stored copy; it clears that one entry and nothing else
+    let g58 = {
+        let not_wifi = revert_to_baseline(d, Ty::Wan) == Err(ActErr::NothingToRollBack);
+        let nothing = revert_to_baseline(d, Ty::Wifi) == Err(ActErr::NothingToRollBack);
+        let mut m = read_manifest(d, store);
+        let g = group(Ty::Wifi);
+        if g == 0 { m.seq += 1 } else { m.seq2 += 1 }
+        m.e[Ty::Wifi as usize] = Entry { half: 1, gen: 5, len: 10, digest: [7; 32], state: STATE_ACTIVE, trials: 0, sealed: 0 };
+        let staged = commit(d, store, &m, g).is_ok();
+        let before = read_manifest(d, store);
+        let dropped = revert_to_baseline(d, Ty::Wifi) == Ok(5);
+        let after = read_manifest(d, store);
+        let cleared = after.e[Ty::Wifi as usize] == E0;
+        let others = ALL.iter().filter(|t| **t != Ty::Wifi).all(|t| after.e[*t as usize] == before.e[*t as usize]);
+        let twice = revert_to_baseline(d, Ty::Wifi) == Err(ActErr::NothingToRollBack);
+        let ok = not_wifi && nothing && staged && dropped && cleared && others && twice;
+        if !ok {
+            arch_aarch64::_print(format_args!(" [P-artstore] debug G58 revert: non-wifi refused={} nothing refused={} staged={} dropped gen5={} cleared={} others untouched={} twice refused={}\n",
+                not_wifi, nothing, staged, dropped, cleared, others, twice));
+        }
+        ok
+    };
+    let pass = fits && ver && ver_bad && ver_wrong_key && empty && act && ab && torn && rollback && owner_rb && g58 && staged_ok && fell_back && after_other && sealed_ok;
     arch_aarch64::_print(format_args!(
         " [P-artstore] {} — ADR 0056 D5 artifact store (DataVolume Store region, A/B slot per pack type, two-copy manifest): every type fits a half at its cap={} module's own verifier accepts the signed pack={} tampered / wrong-key refused={} empty store -> FAT={} activate: A half + manifest + live reload through the real loader={} next activation -> the other half={} torn manifest -> previous copy={} loader refusal rolls back={} owner rollback to the verified other half (ADR 0058)={} staged WAN.TXT in manifest group 1, store preferred={} tampered-at-rest active half -> the previous half, then FAT (ADR 0059 0.4)={} upload after that fallback loads + clears it={} sealed WAN at rest: no secret / no plaintext digest on disk={} Plain view: seal MAC then the WAN verifier={} flipped ciphertext byte -> half reads as zeros (refused)={} plaintext slot under sealed=1 refused (no downgrade)={} old manifest decodes sealed=0, sealed>1 rejected={}\n",
         if pass { "PASS" } else { "FAIL" }, fits, ver, ver_bad && ver_wrong_key, empty, act, ab, torn, rollback, owner_rb, staged_ok, fell_back, after_other,
