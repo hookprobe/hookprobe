@@ -213,5 +213,9 @@ Every parameter can be overridden by intent. Overrides pass through the D4 guard
 | Phase 1 capability audit A–J + I2 | ✅ done on metal, stock 7.45.265 — `docs/design/metal-evidence/20261129-ari-capability-audit.md` (PR #1712) |
 | Passive off-channel scan while serving | ✅ on LISTED chanspecs (114 ms / 110 ms dwell, client ≤ 0.6 s); `scan_plan` restricts to the list, budget 8 |
 | Radio port: `ap_move!`, `ap_csa`, non-blocking escan, `sta_link` | ✅ built + metal-checked by the heqk session (#1715, #1722) |
-| ARI driver + AP-loop arm (window → scan → evaluate → move / CSA → verify → commit / rollback / yield) | 🟡 built, QEMU `[P-aridrv]`; feature `ari` off by default; metal M-rows pending (G54, G55) |
-| Evidence store + JSON | ✅ `CalLog` (G56); endpoint, Mission Control UI, local-time offset key open |
+| ARI driver + AP-loop arm (window → scan → evaluate → move / CSA → verify → commit / rollback / yield) | 🟡 built, QEMU `[P-aridrv]`; feature `ari` off by default. **Metal:** operator-triggered M8 passed (44/20 → 36/80 by restart, clients back 12 s; DFS only in a quiet window), plus the M1 keep — `docs/design/metal-evidence/20261129-ari-driver-metal.md`. Pending: M6 / M9 / M10 / M12 |
+| Evidence store, API, UI | ✅ `CalLog`, `/api/wifi/calibration`, `POST /api/wifi/calibrate`, the Mission Control "Channel calibration" card (#1720 / #1724 / #1725); local-time offset from WIFI.TXT `utc_offset=` (#1737) |
+
+| Radio facts in the manifest | ✅ `/api/capabilities` grants `wifi_bw80` / `wifi_bw40` / `wifi_csa` / `wifi_dfs_ap` / `wifi_calibration` and denies `wifi_monitor` / `wifi_airtime` with the measured reason, keyed on the firmware `ver` banner (#1747 / #1755) |
+| Client activity | ✅ per-station counters (`sta_link` `idle_s` ≤ 30 s; ≤ 8 reads per 10 s, never during a scan or a heal); the RX-rate proxy only as fallback (#1749). Metal check pending |
+| Calibration history across reboots | 🟡 built — the AriLog DataVolume region (#1763, heqk session) + 44-byte `CalRecord` packing and restore at driver install (#1764); QEMU round-trip through the real ring code. Metal reboot check pending (G56) |
