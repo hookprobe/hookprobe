@@ -1,6 +1,6 @@
 # 61: DNA v2, DNS features (plan, and the pre-registered dev step D0)
 
-**Status: PLAN.** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
+**Status: PLAN; D0 run 2026-11-30: NO-GO (§6).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
 candidates), doc 28 (benchmark protocol), doc 30 (Research row), doc 58 (L1-0, the harness this reuses).
 Nothing here touches the kernel, ships, or opens a sealed set.
 
@@ -148,3 +148,94 @@ values from the table.
 
 DNS-over-HTTPS detection, payload inspection of any kind (DNA stays metadata-only, doc 27 §3), and any kernel
 change. If a DNS feature ever earns a place, the kernel side is a HomePods request after D2.
+
+## 6. D0 result (2026-11-30, one run): NO-GO
+
+**Run.**
+- `d0_prep.sh` with the §4.7 pins, 07:49–08:02, output in `~/.cache/hookprobe-neuro/dna-v2/d0/`.
+- Output hashes: IoT-23 v2a `6ebec0d7…`, CTU-13 v2a `b71e1c26…`, homes v2a `7abee355…`.
+- No fix was needed before or after the run.
+
+**Harness: all pass, so the run is valid.**
+- H1: the first 32 features are identical to doc 58's files (373 + 171 windows).
+- H2: the homes are identical to M4's file (175,145 device-hours).
+- H3: the frozen S1 gives 735 / 175,145, as in M4.
+
+**A. Dev, leave-one-capture-out (544 windows, 242 malicious, 13 captures).**
+
+| Features | Recall | Held-out benign FPR | False alerts / device-day | AUC | Captures with a malicious window caught |
+|---|---|---|---|---|---|
+| v1-28 | 236/242 = 0.975 | 0.0530 | 1.272 | 0.990 | 9/10 |
+| v2a-35 | 239/242 = 0.988 | 0.0728 | 1.748 | 0.995 | 10/10 |
+
+- The three extra catches come from CTU-13 scenarios 42 (+1) and 46 (+2).
+- McNemar on malicious windows: v2a alone caught 3, v1 alone caught 0, p = 0.25.
+
+**B. Source confound (benign: IoT-23 158, CTU-13 144).**
+- The 7 new features: AUC 0.787.
+- v1-28: AUC 0.951. v2a-35: AUC 0.951.
+- The new features add no source identity beyond what v1 already carries. v1's own 0.951 is the known doc 28 v1.2
+  finding.
+
+**C. Homes (spent, evaluation only).** S1 refitted on all dev:
+- v1-28: 735 / 175,145 = **0.101** false alerts per device-day.
+- v2a-35: 10,203 / 175,145 = **1.398** false alerts per device-day.
+- That is 474 devices; 14 times as many false alarms.
+
+**Gates.**
+
+| Gate | Result | Value |
+|---|---|---|
+| G1 recall | FAIL | +0.013 recall (bar +0.03); +1 capture (bar +2); McNemar 3 > 0 |
+| G2 dev false alerts | FAIL | 1.748 vs 1.272 (bar ≤ +0.05) |
+| G3 confound | PASS | 0.787 (bar ≤ 0.80) |
+| G4 homes | FAIL | 1.398 vs 0.101 (bar ≤ +0.03 and ≤ 0.14) |
+
+**Verdict: NO-GO.** v2a is dropped, and DNA v1 is unchanged.
+
+**Predictions.**
+- P1 (G3 fails): **wrong**. 0.787, just under the bar.
+- P2 (G1 fails): **right**.
+- P3 (G4 holds): **wrong**, and by the widest margin of the run.
+- P4 (overall no-go): **right**.
+
+### 6.1 Why the homes fail (diagnostic after the verdict; spent homes, aggregates only; changes nothing above)
+
+Mean of each new feature, and home false alerts when that single feature is added to v1-28 (S1 refitted on all
+dev):
+
+| Feature | Dev benign | Dev malicious | Homes | Homes false alerts / day, v1 + this feature |
+|---|---|---|---|---|
+| `log_dns_flows` | 1.900 | 0.344 | 2.051 | 0.098 |
+| `dns_noresp_frac` | 0.019 | 0.070 | 0.011 | 0.105 |
+| `log_resolvers` | 0.275 | 0.221 | 0.599 | **0.534** |
+| `ext_resolver_frac` | 0.017 | 0.078 | 0.212 | **0.868** |
+| `dns_tcp_frac` | 0.000 | 0.000 | 0.014 | 0.101 |
+| `log_dns_bytes` | 2.190 | 0.893 | 4.569 | 0.115 |
+| `log_nondns_per_dns` | 1.777 | 9.265 | 1.360 | 0.103 |
+
+**The cause is resolver behaviour.**
+- Real home devices send about 21% of their DNS to resolvers outside the LAN (hard-coded public resolvers), and use
+  more resolvers. The lab benign devices almost never do (1.7%).
+- The dev malware does slightly more external DNS than the dev benign devices. So "external resolver" learned as a
+  malware cue, and it is ordinary in homes.
+- This is the generalisation gap of doc 28 finding 1, and again the reason dev-only benign data cannot set a home
+  false-alarm rate.
+
+**What this does *not* license.**
+- `log_nondns_per_dns` (contacting addresses without looking them up) separates dev malicious from benign strongly
+  (9.3 vs 1.8). Alone it leaves home false alarms unchanged (0.103).
+- But that observation comes from the spent homes. Choosing it now would be feature selection on an evaluation set.
+- It may be proposed only as a new pre-registered candidate whose home test is a **fresh** home set (M6), not the
+  12 homes.
+
+### 6.2 What follows
+
+- **D1 is unchanged by this result.** The name features carry information that flows cannot. It still needs:
+  - the intel-data IoT-23 dev export (shared with M1b);
+  - approval to re-download UNSW-IoTraffic;
+  - UMUDGA.
+- Whether to start D1 is the operator's decision.
+- **Any DNS feature that reaches D2 needs real home DNS behaviour in training or calibration.** D0 shows that lab
+  benign DNS is not representative: public resolvers are common in homes. UNSW-IoTraffic's home DNS (D1's (b)) is
+  therefore not optional.
