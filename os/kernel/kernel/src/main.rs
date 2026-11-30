@@ -242,6 +242,9 @@ mod g19;
 /// ADR 0069: the durable G19 msg1 counter (DataVolume `G19Ctr`).
 #[cfg(feature = "securechannel")]
 mod g19ctr;
+// #160: the store is here; the ARI driver calls init/append/for_each (its CalRecord hookup lands separately)
+#[allow(dead_code)]
+mod arilog;
 // M6 (ADR 0044 D3 B2) — on-device evidence/telemetry export over the enrolled channel.
 #[cfg(feature = "securechannel")]
 mod export;
@@ -8266,6 +8269,7 @@ pub extern "C" fn kmain() -> ! {
         controlplane::cp_selftest();
         let _ = g19::selftest();
         let _ = g19ctr::selftest();
+        let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
         let _ = g19::rekey_selftest(); // W4: rekey + continuity on the G19 tunnel
     }
