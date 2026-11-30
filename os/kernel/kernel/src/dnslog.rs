@@ -11,6 +11,9 @@
 //! what a household looks up, so it is RAM only, never persisted, and a reboot (or a factory reset, which reboots)
 //! clears it.
 
+// The readers serve the job issuer (smpboot builds today); the feed (Shield's hooks) is always live.
+#![cfg_attr(not(feature = "smpboot"), allow(dead_code))]
+
 /// Records kept (newest overwrite the oldest).
 pub const RING: usize = 256;
 /// Longest qname kept (longer ones are kept truncated; the card contract caps qnames at 253 anyway).
