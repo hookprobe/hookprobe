@@ -89,8 +89,10 @@ pub const OUTCOME_NAMES: [&str; 4] = ["pending", "recovered", "escalated", "fail
 
 /// The components that recover, by a stable id (the journal stores the id, the API prints the name).
 /// `el0-neuro` (the on-device inference server, a separate track) is listed ahead of its integration so its faults are
-/// attributed by name from the first day. At most 8 components (the kernel keeps a u8 bitmask).
-pub const COMPONENTS: [&str; 8] = ["el0-wifi", "el0-wpa", "el0-tlshost", "el0-lansvc", "el0-hsh", "wifi", "el0-neuro", "other"];
+/// attributed by name from the first day. The ids are PERSISTED (the recovery journal stores them): the list only grows
+/// at the end — `el0-harness` (the Conductor harness, #161) was appended after `other`, which keeps id 7. At most 16
+/// components (the kernel keeps u16 bitmasks).
+pub const COMPONENTS: [&str; 9] = ["el0-wifi", "el0-wpa", "el0-tlshost", "el0-lansvc", "el0-hsh", "wifi", "el0-neuro", "other", "el0-harness"];
 /// The component ids as constants (hot paths pass an id, never a name; a test pins them to `COMPONENTS`).
 pub const C_WIFI_SRV: u8 = 0;
 pub const C_WPA: u8 = 1;
@@ -98,10 +100,12 @@ pub const C_TLSHOST: u8 = 2;
 pub const C_LANSVC: u8 = 3;
 pub const C_HSH: u8 = 4;
 pub const C_NEURO: u8 = 6;
+pub const C_OTHER: u8 = 7;
+pub const C_HARNESS: u8 = 8;
 
 /// The id of a component name (unknown names map to "other").
 pub fn component_id(name: &str) -> u8 {
-    COMPONENTS.iter().position(|c| *c == name).unwrap_or(COMPONENTS.len() - 1) as u8
+    COMPONENTS.iter().position(|c| *c == name).map_or(C_OTHER, |i| i as u8)
 }
 
 pub fn component_name(id: u8) -> &'static str {
@@ -483,7 +487,7 @@ impl StateClass {
 
 /// The supervisor table. `wifi` is the Wi-Fi link as a whole (its ladder lives in `wifiheal`): the only critical
 /// entry — its ladder ends in one reboot, then degrade. The EL0 servers restart in place and never reboot the device.
-pub const TABLE: [Entry; 7] = [
+pub const TABLE: [Entry; 8] = [
     Entry { name: "el0-wifi", critical: false, exhausted: Exhausted::KeepRestarting, grace: 0, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 0, cpu_ms_per_window: 0, state: StateClass::Volatile },
     Entry { name: "el0-wpa", critical: false, exhausted: Exhausted::KeepRestarting, grace: 0, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 0, cpu_ms_per_window: 0, state: StateClass::Persistent },
     Entry { name: "el0-tlshost", critical: false, exhausted: Exhausted::KeepRestarting, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: 500, state: StateClass::Volatile },
@@ -491,6 +495,8 @@ pub const TABLE: [Entry; 7] = [
     Entry { name: "el0-hsh", critical: false, exhausted: Exhausted::KeepRestarting, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: 500, state: StateClass::Stateless },
     Entry { name: "wifi", critical: true, exhausted: Exhausted::RebootOnce, grace: 0, backoff_ms: 0, backoff_max_ms: 0, stable_ms: 0, cpu_ms_per_window: 0, state: StateClass::Volatile },
     Entry { name: "el0-neuro", critical: false, exhausted: Exhausted::Degrade, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: 200, state: StateClass::Volatile },
+    // the Conductor harness (#161): a fault ends the job (its lease ends); the device never waits on it
+    Entry { name: "el0-harness", critical: false, exhausted: Exhausted::Degrade, grace: 1, backoff_ms: 50, backoff_max_ms: 5_000, stable_ms: 10_000, cpu_ms_per_window: 200, state: StateClass::Volatile },
 ];
 
 /// The table entry of a component (None = not supervised by name).
@@ -569,7 +575,7 @@ impl Sup {
 pub const fn cpu_budget_ms(c: u8) -> u32 {
     match c {
         C_TLSHOST | C_LANSVC | C_HSH => 500,
-        C_NEURO => 200,
+        C_NEURO | C_HARNESS => 200,
         _ => 0,
     }
 }
@@ -898,7 +904,7 @@ mod tests {
     #[test]
     fn cpu_window() {
         // the ids used on hot paths are the journal's
-        for (id, name) in [(C_WIFI_SRV, "el0-wifi"), (C_WPA, "el0-wpa"), (C_TLSHOST, "el0-tlshost"), (C_LANSVC, "el0-lansvc"), (C_HSH, "el0-hsh"), (C_NEURO, "el0-neuro")] {
+        for (id, name) in [(C_WIFI_SRV, "el0-wifi"), (C_WPA, "el0-wpa"), (C_TLSHOST, "el0-tlshost"), (C_LANSVC, "el0-lansvc"), (C_HSH, "el0-hsh"), (C_NEURO, "el0-neuro"), (C_OTHER, "other"), (C_HARNESS, "el0-harness")] {
             assert_eq!(component_id(name), id);
         }
         for e in TABLE.iter() {
