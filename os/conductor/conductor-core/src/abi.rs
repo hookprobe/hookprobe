@@ -70,6 +70,9 @@ use crate::ledger::RECORD_LEN;
 use crate::tools::ToolCall;
 use crate::wire::Writer;
 
+/// `now_ms` is the device's uptime in milliseconds (heqk: the supervisor's clock), the same clock for every job. A
+/// job's `Budget::deadline_ms` is an absolute time on it, so the issuer writes now plus its limit.
+///
 /// IN of CMD_EVENT: tag u8, now_ms u64, then per tag:
 /// 1 Start · 2 SessionOpened tier u8 binding[32] · 3 SessionFailed · 4 Signed len u16 blob · 5 SignRefused u16
 /// · 6 Frame len u16 bytes · 7 ToolResult class u8 len u16 data · 8 ToolFailed · 9 Tick · 10 Cancel

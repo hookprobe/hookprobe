@@ -9,7 +9,10 @@
 //!         file, bind the integer engine, answer one question. No other runtime is involved.
 //!
 //! Usage:
-//!   hnx-lm pack --gguf MODEL.gguf --out MODEL.hnx --key SEED.hex --eval REPORT [--ctx 2048] [--licence Apache-2.0] [--svn 1] [--packed | --bare]
+//!   hnx-lm pack --gguf MODEL.gguf --out MODEL.hnx --key SEED.hex --eval REPORT [--ctx 2048] [--licence Apache-2.0] [--svn 1] [--target generic] [--packed | --bare]
+//!         `--target generic|cm5-a76|aarch64-neon|qemu-virt` is the platform the signed header names. A device admits only
+//!         its own target, so a file for the CM5 is packed with `--target cm5-a76`. The commands below take the same
+//!         option (default `generic`), so this host can check the very file a device will load.
 //!         `--packed` stores the matrices in the packed layout (the form a device runs fastest, with no packing at load).
 //!   hnx-lm run  --hnx MODEL.hnx --pub PUBKEY.hex --ask "question" [--max-new 64] [--scalar] [--packed] [--batch 16]
 //!   hnx-lm triage --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--then WINDOW2.txt]... [--max-new 700] [--drafts] [--no-reuse]
@@ -86,6 +89,17 @@ fn sha(b: &[u8]) -> [u8; 32] {
 
 const SEG_LOG2: u8 = 21; // 2 MiB: one AArch64 block mapping per segment
 
+/// `--target`: the platform a header names (pack) or this host stands in for (every other command).
+fn target_arg(args: &[String]) -> u8 {
+    match arg(args, "--target").as_deref() {
+        None | Some("generic") => target::GENERIC_INT,
+        Some("cm5-a76") => target::CM5_A76,
+        Some("aarch64-neon") => target::AARCH64_NEON,
+        Some("qemu-virt") => target::QEMU_VIRT,
+        _ => die("--target generic|cm5-a76|aarch64-neon|qemu-virt"),
+    }
+}
+
 fn pack(args: &[String]) {
     let file = std::fs::read(need(args, "--gguf")).unwrap_or_else(|e| die(&format!("read the model: {e}")));
     let ctx: usize = arg(args, "--ctx").map_or(2048, |v| v.parse().unwrap_or_else(|_| die("--ctx")));
@@ -116,7 +130,7 @@ fn pack(args: &[String]) {
     let mut model_id = [0u8; 16];
     model_id.copy_from_slice(&source[..16]);
     let mut h = Header {
-        target: target::GENERIC_INT,
+        target: target_arg(args),
         scheme: scheme::ED25519,
         engine_abi: 1,
         segment_log2: SEG_LOG2,
@@ -142,19 +156,20 @@ fn pack(args: &[String]) {
     let mut out = std::fs::File::create(&out_path).unwrap_or_else(|e| die(&format!("create {out_path}: {e}")));
     out.write_all(&prefix[..n]).and_then(|()| out.write_all(&payload)).unwrap_or_else(|e| die(&format!("write {out_path}: {e}")));
     let m = h.manifest;
-    println!("packed {out_path}: {} segments of 2 MiB, prefix {n} bytes, payload {} bytes", h.n_segments, m.payload_bytes);
+    println!("packed {out_path}: target {}, {} segments of 2 MiB, prefix {n} bytes, payload {} bytes", h.target, h.n_segments, m.payload_bytes);
     println!("manifest: context {}, KV state {} bytes, arena {} bytes, {} tensor bytes per token at most", m.max_context, m.state_bytes_per_session, m.arena_bytes, m.bytes_per_token);
     println!("public key: {}", kp.pk.iter().map(|b| format!("{b:02x}")).collect::<String>());
 }
 
 struct Host {
+    target: u8,
     pk: ed25519_compact::PublicKey,
     licences: Vec<String>,
 }
 
 impl Platform for Host {
     fn target(&self) -> u8 {
-        target::GENERIC_INT
+        self.target
     }
     fn features(&self) -> u32 {
         neuro_hnx::feature::ALL
@@ -192,7 +207,7 @@ fn admitted(args: &[String]) -> neuro_gguf::hnx::Admitted<'static> {
 /// The admitted model and the verified payload it lies in (what a compute core is handed as its model region).
 fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]) {
     let path = need(args, "--hnx");
-    let host = Host { pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: vec![arg(args, "--allow-licence").unwrap_or_else(|| "Apache-2.0".into())] };
+    let host = Host { target: target_arg(args), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: vec![arg(args, "--allow-licence").unwrap_or_else(|| "Apache-2.0".into())] };
     let mut f = std::fs::File::open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
 
     // 1 and 2: the header says how long the prefix is; the loader checks it, the table and the signature.
