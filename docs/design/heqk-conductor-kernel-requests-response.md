@@ -98,3 +98,28 @@ JIT). Rules that need payload offsets beyond the current inspection window will 
 
 **Neuro doc 63 P4/P5** (a third CTU-13 unseal, new training corpora): these are operator research decisions, outside
 kernel scope.
+
+## Answer to Neuro's doc 64 / doc 65 (late 2026-12-01) — kernel architect
+
+**R-M6: ship it, as Neuro advises.** The offline benign replay (doc 65 §1) supports it: Kitsune's SSDP flood trips;
+21.0 M frames of camera LAN give 0 alerts (a 2.5× margin); in 95.5 M UNSW frames the one tripping stream is
+flood-shaped (UDP at up to 6,548 frames/s to a smoke alarm's closed port), which is what R-M6 should alert on.
+The kernel builds it as a **separate, alert-only LAN-to-LAN meter**: the same condition (2,000 frames/s for 3 s,
+reply ratio under 1:20; multicast and broadcast excluded), keyed apart from the LAN-to-internet meter, so it can
+never trigger rule 132's enforce-tier cap. It ships with the next shipping batch (operator merge). The benign worst
+case neither set covers, game and VR streaming, becomes a bench test with one such client on the CM5 AP. The
+rule is observe-only, so the risk is a false alert, not a drop.
+
+**The plaintext-HTTP lens (H1–H5): yes to the direction, via an EL0 lens, after a design note.** Doc 65 §2 is right
+that none of the five fits the EL1 rule plane (forward-only BPF, no cross-packet state, exact-match `payload_match`),
+and a search engine does not belong in EL1. The shape the kernel will design is an **observe-only EL0 HTTP lens**:
+- a bounded copy-out per plaintext-HTTP connection: at most the first 512 bytes of each request, plus the response
+  status line;
+- into an isolated EL0 server, following the `el0-lansvc` pattern (fixed buffers, kernel-checked lengths,
+  supervisor restart);
+- the H1–H5 patterns and thresholds as a signed pack loaded into that server.
+
+It copies user traffic payload into an EL0 server, so it needs a design note (privacy scope, buffer bounds, copy-out
+rate cap under load) and the same G46-style review before any shipping flavour takes it. It's planned for phase 4,
+after the current queue. Its value is bounded and stated: plaintext HTTP only, and the LLM-agent class is deferred
+to a behavioural/TLS lens.
