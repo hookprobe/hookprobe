@@ -194,7 +194,7 @@ cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.
-smpboot = ["smp-gates", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker", "dep:neuro-contract"]
+smpboot = ["smp-gates", "kr2", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker", "dep:neuro-contract"]
 # The SMP gates both forms share (boot, worker executive, SIMD, timer, memory ordering) and the worker engine image.
 # Internal: enable through `smpboot` (QEMU) or `smpmetal` (CM5), never on its own.
 smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
@@ -202,6 +202,9 @@ smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
 # shared SMP gates run on the A76 and print [P-smp-*] rows on the serial console. CPUs and RAM come from the firmware
 # device tree HBoot passes in BootInfo.   FEATURES=smpmetal os/build/make-cm5-heqk-image.sh
 smpmetal = ["hboot", "smp-gates"]
+# ADR 0074 KR-2 (PR-2/PR-3): the signed workload store types and their verifier. QEMU gate (via smpboot) and bench
+# only until PR-4 after the soak: the MVP image does not change before it (kernel architect, 2026-11-30).
+kr2 = ["hal/workload"]
 # ADR 0060 P4 (bench only, never shipped): `smpmetal` + the engine gate [P-smp-engine] on the A76: the Conductor's
 # engine answers the gate's signed seeded model on two worker cores, byte-identical to the build host, with the first
 # metal ms-per-answer. The model is embedded (no NVMe, no RAM above 4 GiB needed).   FEATURES=smpengine

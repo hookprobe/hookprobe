@@ -37,10 +37,10 @@ pub enum Ty {
     Policy = 8,
     /// ADR 0059 step 2: the HQCFG1 configuration bundle (wan + wifi + policy in ONE signed unit) — staged; cfgd
     /// runs it as a health-checked trial (step 3).
-    Config = 9,
+    Config = 9, #[cfg(feature = "kr2")] WlHarness = 10, #[cfg(feature = "kr2")] WlEngine = 11, // ADR 0074 D2 (kr2 block at the end)
 }
-pub const NTY: usize = 10;
-pub const ALL: [Ty; NTY] = [Ty::Block, Ty::Allow, Ty::Ioc, Ty::Rules, Ty::Oui, Ty::Devices, Ty::Wan, Ty::Wifi, Ty::Policy, Ty::Config];
+#[cfg(not(feature = "kr2"))] pub const NTY: usize = 10; #[cfg(feature = "kr2")] pub const NTY: usize = 12;
+#[cfg(not(feature = "kr2"))] pub const ALL: [Ty; NTY] = [Ty::Block, Ty::Allow, Ty::Ioc, Ty::Rules, Ty::Oui, Ty::Devices, Ty::Wan, Ty::Wifi, Ty::Policy, Ty::Config]; #[cfg(feature = "kr2")] pub const ALL: [Ty; NTY] = [Ty::Block, Ty::Allow, Ty::Ioc, Ty::Rules, Ty::Oui, Ty::Devices, Ty::Wan, Ty::Wifi, Ty::Policy, Ty::Config, Ty::WlHarness, Ty::WlEngine];
 /// Types at or past this index live in the SECOND manifest pair (store sectors 2/3, "HQSTMAN2"): the first
 /// manifest sector holds 6 entries; each group commits atomically on its own sector.
 pub const G1_FIRST: usize = 6;
@@ -63,7 +63,7 @@ pub struct TyInfo {
     pub cap: u64,
 }
 
-const TYPES: [TyInfo; NTY] = [
+const TYPES: [TyInfo; 10] = [
     TyInfo { name: "shield_block", txt: b"BLOCK   TXT", sig: b"BLOCK   SIG", magic: b"HQBSIG1\0", cap: 16 << 20 },
     TyInfo { name: "shield_allow", txt: b"ALLOW   TXT", sig: b"ALLOW   SIG", magic: b"HQASIG1\0", cap: 16 << 20 },
     TyInfo { name: "ioc", txt: b"IOC     TXT", sig: b"IOC     SIG", magic: b"HQISIG1\0", cap: 16 << 20 },
@@ -78,7 +78,7 @@ const TYPES: [TyInfo; NTY] = [
 
 impl Ty {
     pub fn info(self) -> &'static TyInfo {
-        &TYPES[self as usize]
+        #[cfg(feature = "kr2")] if self as usize >= TYPES.len() { return &WL_TYPES[self as usize - TYPES.len()]; } &TYPES[self as usize]
     }
     pub fn from_name(s: &str) -> Option<Ty> {
         ALL.iter().copied().find(|t| t.info().name == s)
@@ -343,7 +343,7 @@ pub fn verify<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_lba: u
         Ty::Block => crate::shield::check_sig(b"HQBSIG1\0", b"HQBLK1", sig, key, &mut digest_of),
         Ty::Allow => crate::shield::check_sig(b"HQASIG1\0", b"HQALW1", sig, key, &mut digest_of),
         Ty::Ioc => crate::ioc::check_sig(sig, key, &mut digest_of),
-        Ty::Oui => crate::oui::check_sig(sig, key, &mut digest_of),
+        Ty::Oui => crate::oui::check_sig(sig, key, &mut digest_of), #[cfg(feature = "kr2")] Ty::WlHarness | Ty::WlEngine => verify_workload(dev, t, sig, data_lba),
         Ty::Wan | Ty::Wifi | Ty::Policy => {
             let mut buf = [0u8; hal::policy::POLICY_FILE_LEN];
             let n = (cap as usize).min(buf.len());
@@ -431,7 +431,7 @@ pub fn reload<D: BlockDev>(dev: &D, t: Ty) -> Result<(), ()> {
         Ty::Oui => crate::oui::load(dev).file != 2,
         Ty::Devices => crate::devpolicy::load(dev).file != 2,
         // ADR 0058: staged — its boot loader verifies it again at the next boot (a refusal there falls back)
-        Ty::Wan | Ty::Wifi | Ty::Policy | Ty::Config => true,
+        Ty::Wan | Ty::Wifi | Ty::Policy | Ty::Config => true, #[cfg(feature = "kr2")] Ty::WlHarness | Ty::WlEngine => true, // ADR 0074: admitted at the next boot
     };
     if ok { Ok(()) } else { Err(()) }
 }
@@ -1250,7 +1250,7 @@ pub fn migrate_device() -> AtRest {
 /// The key that verifies type `t`: the owner's configuration key for WAN / Wi-Fi / POLICY (ADR 0058 D3), the
 /// vendor key for content packs.
 pub fn key_for(t: Ty) -> Option<[u8; 32]> {
-    if t.staged() { crate::policysig::config_key() } else { crate::policysig::key() }
+    #[cfg(feature = "kr2")] if t.workload() { return Some([0; 32]); } if t.staged() { crate::policysig::config_key() } else { crate::policysig::key() } // kr2: workloads use the boot root, not this key
 }
 
 /// A sparse RAM disk for the self-tests: reads of never-written sectors are zero.
@@ -1693,3 +1693,172 @@ pub fn cfgseal_selftest() -> bool {
     }
     pass
 }
+
+// ==== ADR 0074 D2 (KR-2 PR-2): the HQW1 workload store types, behind `kr2` until PR-4 after the soak ==============
+// Appended at the end of the file on purpose: the shipping image is frozen before the soak, and panic locations carry
+// file:line, so nothing above this line may move. Types WlHarness = 10 / WlEngine = 11 sit in manifest group 1
+// (6 of its 8 entries): every existing slot offset and manifest sector stays valid (K1).
+
+#[cfg(feature = "kr2")]
+impl Ty {
+    /// A signed workload package (staged on disk, not in RAM: up to 1 MiB; admitted once at the next boot).
+    pub fn workload(self) -> bool {
+        matches!(self, Ty::WlHarness | Ty::WlEngine)
+    }
+}
+
+/// No boot-FAT copy exists for these (the store is their only home); 1 MiB per slot.
+#[cfg(feature = "kr2")]
+const WL_TYPES: [TyInfo; 2] = [
+    TyInfo { name: "wl_harness", txt: b"WLHARNESHQW", sig: b"WLHARNESSIG", magic: b"HQLSIG1\0", cap: hal::workload::MAX_PACKAGE as u64 },
+    TyInfo { name: "wl_engine", txt: b"WLENGINEHQW", sig: b"WLENGINESIG", magic: b"HQLSIG1\0", cap: hal::workload::MAX_PACKAGE as u64 },
+];
+
+/// The name and kind each workload type must carry (ADR 0074 D1: the name matches the kernel's host for it).
+#[cfg(feature = "kr2")]
+fn workload_identity(t: Ty) -> (&'static str, u8) {
+    match t {
+        Ty::WlHarness => ("el0-harness", hal::workload::KIND_EL0),
+        _ => ("engine", hal::workload::KIND_ENGINE),
+    }
+}
+
+/// This build's HQW1 target.
+#[cfg(feature = "kr2")]
+const WL_TARGET: u8 = if cfg!(feature = "cm5") { hal::workload::TARGET_CM5_A76 } else { hal::workload::TARGET_QEMU_VIRT };
+
+#[cfg(feature = "kr2")]
+static mut WL_SIGS: [u8; hal::workload::SIGS_LEN] = [0; hal::workload::SIGS_LEN];
+
+/// ADR 0074 D1/D2: verify an HQW1 workload package staged at `data_lba`. The store's signature sector is a
+/// descriptor (`HQLSIG1`: generation at 8..16, length at 16..24, sha256 of the whole package at 24..56); the
+/// package carries its own hybrid signatures. Streaming, no 1 MiB buffer: the header from the first sector, then one
+/// pass that hashes the whole package (must equal the descriptor), hashes the signed body, and captures the
+/// signature block. Both signatures are checked against the boot trust root over the `HQ-workload-v1` digest; the
+/// generation returned is the MANIFEST's svn (and must equal the descriptor's). Ok((svn, length)).
+#[cfg(feature = "kr2")]
+fn verify_workload<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_lba: u64) -> Result<(u64, u64), crate::shield::LoadErr> {
+    use crate::shield::LoadErr;
+    use hal::workload as wl;
+    if &sig[..8] != b"HQLSIG1\0" {
+        return Err(LoadErr::BadSignature);
+    }
+    let gen = u64::from_le_bytes(sig[8..16].try_into().unwrap());
+    let len = u64::from_le_bytes(sig[16..24].try_into().unwrap());
+    let want: [u8; 32] = sig[24..56].try_into().unwrap();
+    if len > t.info().cap || (len as usize) < wl::HEADER_LEN + wl::SIGS_LEN {
+        return Err(LoadErr::TooBig);
+    }
+    let mut first = [0u8; 512];
+    dev.read_block(data_lba, &mut first).map_err(|_| LoadErr::Io)?;
+    let (m, elf_len) = wl::parse_header(&first).map_err(|_| LoadErr::BadSignature)?;
+    let (name, kind) = workload_identity(t);
+    if wl::package_len(elf_len) as u64 != len || m.name_str() != name || m.kind != kind || m.target != WL_TARGET || m.svn != gen {
+        return Err(LoadErr::BadSignature);
+    }
+    let body_len = (wl::HEADER_LEN + elf_len) as u64;
+    let sigs = unsafe { &mut *core::ptr::addr_of_mut!(WL_SIGS) };
+    let (mut whole, mut body) = (boot_abi::sha256::Hasher::new(), boot_abi::sha256::Hasher::new());
+    let mut at = 0u64;
+    crate::store::stream_blocks(dev, data_lba, len, &mut |c| {
+        whole.update(c);
+        let (lo, hi) = (at, at + c.len() as u64);
+        if lo < body_len {
+            body.update(&c[..(body_len.min(hi) - lo) as usize]);
+        }
+        if hi > body_len {
+            let from = body_len.max(lo);
+            let dst = (from - body_len) as usize;
+            let src = (from - lo) as usize;
+            sigs[dst..dst + (hi - from) as usize].copy_from_slice(&c[src..]);
+        }
+        at = hi;
+    })
+    .ok_or(LoadErr::Io)?;
+    if whole.finish() != want {
+        return Err(LoadErr::DigestMismatch);
+    }
+    let digest = wl::signed_digest_of_hash(m.svn, &body.finish());
+    #[cfg(feature = "p15-write")]
+    {
+        let ed: &[u8; 64] = sigs[..64].try_into().unwrap();
+        let pq: &[u8; boot_abi::SLHDSA_SIG_LEN] = sigs[64..].try_into().unwrap();
+        if boot_abi::verify::verify_ed25519(&digest, ed) && boot_abi::verify::verify_slhdsa(&digest, pq) {
+            return Ok((m.svn, len));
+        }
+    }
+    let _ = digest;
+    Err(LoadErr::BadSignature)
+}
+
+/// [P-wl-store] (KR-2 PR-2): K1 — an HQSTMAN2 sector written by the 10-type code decodes unchanged under the 12-type
+/// code (the new entries empty) and every existing slot keeps its offset; and the workload verifier refuses a
+/// mis-signed package, a descriptor digest mismatch and a package named for the other type.
+#[cfg(feature = "kr2")]
+pub fn wl_selftest() -> bool {
+    use hal::workload as wl;
+    // K1 (a): every pre-existing type's slot offset, as the 10-type layout put it (signature sector + data at cap).
+    let old_off: [(Ty, u64); 10] = [(Ty::Block, 0), (Ty::Allow, 32_769), (Ty::Ioc, 65_538), (Ty::Rules, 98_307), (Ty::Oui, 98_436), (Ty::Devices, 106_629), (Ty::Wan, 106_662), (Ty::Wifi, 106_664), (Ty::Policy, 106_667), (Ty::Config, 106_676)];
+    let offsets = old_off.iter().all(|&(t, o)| t.off() == o) && Ty::WlHarness.off() == 106_709;
+    // K1 (b): an old group-1 sector (4 entries, zeros after, sha256 over 0..480) decodes with the same entries + seq.
+    let mut old = [0u8; 512];
+    old[..8].copy_from_slice(MAGIC2);
+    old[8..16].copy_from_slice(&41u64.to_le_bytes());
+    for k in 0..4usize {
+        let o = 16 + k * 56;
+        old[o] = 1 + (k as u8 & 1);
+        old[o + 8..o + 16].copy_from_slice(&(100 + k as u64).to_le_bytes());
+        old[o + 16..o + 24].copy_from_slice(&(512 * (k as u64 + 1)).to_le_bytes());
+        old[o + 24..o + 56].fill(0xA0 + k as u8);
+    }
+    let d = boot_abi::sha256::digest(&old[..480]);
+    old[480..].copy_from_slice(&d);
+    let mut m = MAN0;
+    let decoded = Manifest::decode_g(&old, 1, &mut m).is_some()
+        && m.seq2 == 41
+        && (0..4).all(|k| {
+            let e = m.e[G1_FIRST + k];
+            e.half == 1 + (k as u8 & 1) && e.gen == 100 + k as u64 && e.len == 512 * (k as u64 + 1) && e.digest == [0xA0 + k as u8; 32]
+        })
+        && m.e[Ty::WlHarness as usize] == E0
+        && m.e[Ty::WlEngine as usize] == E0
+        && m.encode_g(1) == old; // and re-encodes to the very same sector
+    // The verifier: a well-formed package whose signatures are not the boot root's.
+    let mut name = [0u8; 16];
+    name[..6].copy_from_slice(b"engine");
+    let man = wl::Manifest { kind: wl::KIND_ENGINE, name, version: 1, svn: 3, target: WL_TARGET, abi: 1, window_lo: 0xB000_0000, window_hi: 0xB020_0000, mem_max: 0x20_0000, budget_us: 0 };
+    let elf = [0x7Fu8; 700];
+    let mut pkg = [0u8; wl::HEADER_LEN + 700 + wl::SIGS_LEN];
+    pkg[..wl::HEADER_LEN].copy_from_slice(&wl::header(&man, elf.len()).unwrap_or([0; wl::HEADER_LEN]));
+    pkg[wl::HEADER_LEN..wl::HEADER_LEN + 700].copy_from_slice(&elf);
+    pkg[wl::HEADER_LEN + 700..].fill(0x5A); // not a signature by anyone
+    let disk = test_disk();
+    let at = 1_000u64;
+    for (k, c) in pkg.chunks(512).enumerate() {
+        let mut sec = [0u8; 512];
+        sec[..c.len()].copy_from_slice(c);
+        let _ = disk.write_block(at + k as u64, &sec);
+    }
+    let mut desc = [0u8; 512];
+    desc[..8].copy_from_slice(b"HQLSIG1\0");
+    desc[8..16].copy_from_slice(&3u64.to_le_bytes());
+    desc[16..24].copy_from_slice(&(pkg.len() as u64).to_le_bytes());
+    desc[24..56].copy_from_slice(&boot_abi::sha256::digest(&pkg));
+    use crate::shield::LoadErr;
+    let mis_signed = verify(disk, Ty::WlEngine, &desc, at, &[0; 32]) == Err(LoadErr::BadSignature);
+    let mut d2 = desc;
+    d2[30] ^= 1;
+    let digest_mismatch = verify(disk, Ty::WlEngine, &d2, at, &[0; 32]) == Err(LoadErr::DigestMismatch);
+    let wrong_type = verify(disk, Ty::WlHarness, &desc, at, &[0; 32]) == Err(LoadErr::BadSignature);
+    let mut d3 = desc;
+    d3[8] = 4; // descriptor generation differs from the manifest's svn
+    let gen_mismatch = verify(disk, Ty::WlEngine, &d3, at, &[0; 32]) == Err(LoadErr::BadSignature);
+    let fits = need_per_half() * 512 <= 56 << 20;
+    let pass = offsets && decoded && mis_signed && digest_mismatch && wrong_type && gen_mismatch && fits;
+    arch_aarch64::_print(format_args!(
+        " [P-wl-store] {} K1: the 10 existing slot offsets unchanged ({}), an old HQSTMAN2 sector decodes + re-encodes identically with the workload entries empty ({}); per half {} of {} sectors ({} KiB free); HQW1 verify refuses a mis-signed package ({}), a descriptor digest mismatch ({}), a package named for the other type ({}), a descriptor generation that is not the manifest svn ({})\n",
+        if pass { "PASS" } else { "FAIL" }, offsets, decoded, need_per_half(), half_span((0, 229_376 + MAN_SECT)), (half_span((0, 229_376 + MAN_SECT)).saturating_sub(need_per_half())) / 2, mis_signed, digest_mismatch, wrong_type, gen_mismatch
+    ));
+    pass
+}
+
