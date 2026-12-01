@@ -28,7 +28,7 @@ pub const CFG_STAGE: u16 = 22;
 pub const OWNER_CHALLENGE: u16 = 30;
 // Envelope-only message ids (R6 = D, operator 2026-11-12): Mission Control's owner endpoints, authorised by an
 // HQMGMT1 envelope with these ids — never dispatched through the shell (role_for: unknown). Binding:
-//   UPLOAD_ACTIVATE      arg = artifact type code (0..9 packs / config, 0xfe os_image), generation = the staged
+//   UPLOAD_ACTIVATE      arg = artifact type code (0..9 packs / config, 10..11 workloads with `kr2`, 0xfe os_image), generation = the staged
 //                        pack's generation (os_image: SVN), digest = the staged content's SHA-256 (as finish reports)
 //   UPLOAD_ROLLBACK      arg = artifact type code, generation = the generation it rolls back TO, digest = zeros
 //   OWNER_FACTORY_RESET  arg = 0, generation = 0, digest = zeros (device + boot + sequence only)

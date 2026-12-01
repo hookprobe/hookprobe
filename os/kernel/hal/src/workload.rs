@@ -118,7 +118,7 @@ fn check(m: &Manifest) -> Result<(), Refusal> {
     if m.target != TARGET_CM5_A76 && m.target != TARGET_QEMU_VIRT {
         return Err(Refusal::Target);
     }
-    if m.window_lo >= m.window_hi || m.window_lo % PAGE != 0 || m.window_hi % PAGE != 0 {
+    if m.window_lo >= m.window_hi || !m.window_lo.is_multiple_of(PAGE) || !m.window_hi.is_multiple_of(PAGE) {
         return Err(Refusal::Window);
     }
     if m.mem_max == 0 || m.mem_max > m.window_hi - m.window_lo {
@@ -130,15 +130,16 @@ fn check(m: &Manifest) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Parse and validate a package's layout and manifest. Signatures are NOT checked here (see [`signed_digest`]).
-pub fn parse(b: &[u8]) -> Result<Workload<'_>, Refusal> {
-    if b.len() < HEADER_LEN + SIGS_LEN || b.len() > MAX_PACKAGE {
+/// Parse and validate the header alone (`magic ‖ manifest`): the manifest and the declared ELF length. The kernel's
+/// store verifier uses it on the first sector, then streams the rest (a package can be 1 MiB).
+pub fn parse_header(h: &[u8]) -> Result<(Manifest, usize), Refusal> {
+    if h.len() < HEADER_LEN {
         return Err(Refusal::Length);
     }
-    if &b[..8] != MAGIC {
+    if &h[..8] != MAGIC {
         return Err(Refusal::Magic);
     }
-    let m = &b[8..HEADER_LEN];
+    let m = &h[8..HEADER_LEN];
     let u32_at = |o: usize| u32::from_le_bytes([m[o], m[o + 1], m[o + 2], m[o + 3]]);
     let u64_at = |o: usize| {
         let mut x = [0u8; 8];
@@ -164,10 +165,27 @@ pub fn parse(b: &[u8]) -> Result<Workload<'_>, Refusal> {
         budget_us: u32_at(64),
     };
     let elf_len = u32_at(68) as usize;
-    if HEADER_LEN.checked_add(elf_len).and_then(|n| n.checked_add(SIGS_LEN)) != Some(b.len()) || elf_len == 0 {
+    if elf_len == 0 || HEADER_LEN + elf_len + SIGS_LEN > MAX_PACKAGE {
         return Err(Refusal::Length);
     }
     check(&manifest)?;
+    Ok((manifest, elf_len))
+}
+
+/// The total package length a header declares.
+pub fn package_len(elf_len: usize) -> usize {
+    HEADER_LEN + elf_len + SIGS_LEN
+}
+
+/// Parse and validate a package's layout and manifest. Signatures are NOT checked here (see [`signed_digest`]).
+pub fn parse(b: &[u8]) -> Result<Workload<'_>, Refusal> {
+    if b.len() < HEADER_LEN + SIGS_LEN || b.len() > MAX_PACKAGE {
+        return Err(Refusal::Length);
+    }
+    let (manifest, elf_len) = parse_header(b)?;
+    if package_len(elf_len) != b.len() {
+        return Err(Refusal::Length);
+    }
     let body_end = HEADER_LEN + elf_len;
     let ed25519 = b[body_end..body_end + ED25519_SIG_LEN].try_into().map_err(|_| Refusal::Length)?;
     let slhdsa = b[body_end + ED25519_SIG_LEN..].try_into().map_err(|_| Refusal::Length)?;
@@ -176,10 +194,15 @@ pub fn parse(b: &[u8]) -> Result<Workload<'_>, Refusal> {
 
 /// The 32-byte digest both signatures are over: `sha256(TAG ‖ LE64(svn) ‖ sha256(body))`.
 pub fn signed_digest(svn: u64, body: &[u8]) -> [u8; 32] {
+    signed_digest_of_hash(svn, &sha256::digest(body))
+}
+
+/// [`signed_digest`] from the body's hash (a verifier that streamed the body).
+pub fn signed_digest_of_hash(svn: u64, body_hash: &[u8; 32]) -> [u8; 32] {
     let mut pre = [0u8; 14 + 8 + 32];
     pre[..14].copy_from_slice(TAG);
     pre[14..22].copy_from_slice(&svn.to_le_bytes());
-    pre[22..].copy_from_slice(&sha256::digest(body));
+    pre[22..].copy_from_slice(body_hash);
     sha256::digest(&pre)
 }
 
@@ -318,6 +341,30 @@ mod tests {
         let n = q.len();
         q[n - 1] ^= 1;
         assert_eq!(parse(&q).unwrap().digest(), d);
+    }
+
+    #[test]
+    fn the_signed_svn_is_the_manifests() {
+        // Architect review of #1806: the svn is read from the manifest, never supplied at verify time. Editing the
+        // manifest's svn after signing changes the digest, so the signatures over the old digest no longer verify.
+        let p = package(&harness(), b"ELF");
+        let signed = parse(&p).unwrap().digest();
+        let mut q = p.clone();
+        q[8 + 24..8 + 32].copy_from_slice(&8u64.to_le_bytes()); // svn 7 -> 8, everything else unchanged
+        let w = parse(&q).unwrap();
+        assert_eq!(w.manifest.svn, 8);
+        assert_ne!(w.digest(), signed);
+        // and the streaming form agrees with the whole-buffer form
+        assert_eq!(signed_digest_of_hash(7, &sha256::digest(parse(&p).unwrap().body)), signed);
+    }
+
+    #[test]
+    fn header_alone_parses_like_the_package() {
+        let p = package(&engine(), &[0x41; 300]);
+        let (m, elf_len) = parse_header(&p[..HEADER_LEN]).unwrap();
+        assert_eq!(m, parse(&p).unwrap().manifest);
+        assert_eq!(package_len(elf_len), p.len());
+        assert_eq!(parse_header(&p[..HEADER_LEN - 1]).err(), Some(Refusal::Length));
     }
 
     #[test]
