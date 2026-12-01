@@ -28,7 +28,11 @@ neuro-contract   = { path = "../../conductor/neuro-contract", optional = true }
 # Runtime attestation service (B-2): the kernel signs verifier-supplied
 # challenge nonces with a per-boot EPHEMERAL ed25519 key (fast/small — no
 # SLH-DSA in the kernel; the device AK stays in HBoot). Bare-metal, no std/RNG.
-ed25519-compact = { version = "2", default-features = false }
+# `opt_size` (the crate's own size switch, image budget 2026-12-01): its field/point helpers are called instead of
+# force-inlined, and the base-point table for signing is computed from public constants instead of a static copy —
+# results bit-identical, signing still the same constant-time masked-window walk. −159,744 B of payload in every CM5
+# flavour; Ed25519 verify +12 %, sign +48 % (Cortex-A72). HBoot builds alone (`-p hboot`) and does not get this feature.
+ed25519-compact = { version = "2", default-features = false, features = ["opt_size"] }
 # PH6 — smoltcp TCP/IP stack for the net service (behind `netsvc`, OFF by default so the
 # default/prod kernel TCB is untouched). no_std, no heap. The production target runs this
 # as an EL0-ISOLATED service over the P17 rule-plane-gated netq; the `netsvc` build gates

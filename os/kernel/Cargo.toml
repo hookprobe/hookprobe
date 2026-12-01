@@ -35,8 +35,12 @@ panic = "abort"
 lto = true
 
 # Image budget (heqk8.img <= 5,242,880 B, hboot + kernel payload): signature verification runs rarely (boot, OTA,
-# uploads), so the Ed25519 and SLH-DSA verifiers are built for size, not speed — at opt-level 3 ed25519-compact's
-# double_scalarmult_vartime alone was ~94 KB of unrolled code (2026-11-12, live apply pushed the image 768 B over).
+# uploads), so the SLH-DSA verifier is built for size, not speed.
+# ed25519-compact: KEEP this stanza — it pins HBoot's bytes (the OTA prefix): measured 2026-12-01 through
+# make-cm5-heqk-image.sh, dropping it changes the HBoot ELF (.text 312,860 -> 315,164 B) and therefore the prefix.
+# It is NOT what keeps the kernel small: under `lto = true` it moves the shipping kernel's .text by only 1,680 B
+# (payload unchanged after 4 KiB rounding) and double_scalarmult_vartime stays ~95 KB. The kernel's Ed25519 size cut
+# is the crate's own `opt_size` feature (kernel/Cargo.toml: -159,744 B of payload).
 [profile.release.package.ed25519-compact]
 opt-level = "s"
 [profile.release.package.fips205]
