@@ -577,7 +577,8 @@ static WORKERS_STARTED: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 /// before the first `start_core`; refused afterwards. Workers touch it only through an ENGINE_LOAD core 0 issues
 /// after `set_model_region` published a verified model inside it.
 pub fn reserve_model_window(pa: u64, len: u64) -> bool {
-    if WORKERS_STARTED.load(Ordering::Acquire) || pa == 0 || len == 0 || pa % BLOCK_2M as u64 != 0 {
+    // Once only: a later caller can never move the window (architect review of #1804).
+    if WORKERS_STARTED.load(Ordering::Acquire) || WINDOW_LEN.load(Ordering::Acquire) != 0 || pa == 0 || len == 0 || pa % BLOCK_2M as u64 != 0 {
         return false;
     }
     let len = (len + BLOCK_2M as u64 - 1) & !(BLOCK_2M as u64 - 1);

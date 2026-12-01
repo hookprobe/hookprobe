@@ -19111,7 +19111,12 @@ fn p_model_emmc() {
     if let Err(why) = region.publish(wpa) {
         fail(why);
     }
-    // The engine, IN PLACE, on a worker kept for this gate.
+    drop(region); // core 0's last write to the window was the restore above
+    // C2b: core 0's own mapping of the published window becomes read-only too (after its last write; dsb inside).
+    let pub_len = len.div_ceil(2 << 20) * (2 << 20);
+    if !arch_aarch64::mmu_cm5::set_model_ro(wpa, pub_len, true) {
+        fail("[P-model-ro]: core 0's mapping of the window could not be made read-only");
+    }
     let Some((a, _b)) = smp_deferred_ports() else { fail("no worker was kept for the model gate") };
     let win = unsafe { &mut *core::ptr::addr_of_mut!(WINDOW) };
     let base = win.0.as_ptr() as usize;
@@ -19162,6 +19167,19 @@ fn p_model_emmc() {
     if !ok {
         fail("the worker's answer from the eMMC model differs from the build host's");
     }
+    // C2b gate: a core-0 store into the published model is a permission fault (the one scoped fixup), the byte is
+    // unchanged, and the worker's answer stays the build host's.
+    let probe_at = wpa + ((b_off + b_len / 2) as u64 & !7);
+    let before = unsafe { core::ptr::read_volatile(probe_at as *const u64) };
+    let faulted = arch_aarch64::mmu_cm5::model_ro_probe(probe_at, !before);
+    let after = unsafe { core::ptr::read_volatile(probe_at as *const u64) };
+    let (d2, _) = call(a, 902, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
+    let still = d2.status == job::status::OK && d2.value as usize == golden.len() && a.result().is_some_and(|r| &r[16..16 + golden.len()] == golden);
+    if !faulted || after != before || !still {
+        kprint!(" [P-model-ro] FAIL faulted {} unchanged {} answer still identical {}\n", faulted, after == before, still);
+        smp_gate_fail();
+    }
+    kprint!(" [P-model-ro] PASS core 0's mapping of the published window is read-only (C2b): a core-0 store at {:#x} took a permission fault (the one scoped fixup), the byte is unchanged, and core {}'s next answer is still the build host's\n", probe_at, a.idx);
     kprint!(
         " [P-model-emmc] PASS after the commit (load started t=+{} ms): model volume p3 at LBA {} (half at {}, gen {}), {} B read by eMMC in {} runs in {} ms ({} KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused, nothing published until the seal was current), published in the window at {:#x}; core {} ran it IN PLACE ({} kernels, arena_need {} B): answer BYTE-IDENTICAL to the build host's in {} ms\n",
         t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx,
