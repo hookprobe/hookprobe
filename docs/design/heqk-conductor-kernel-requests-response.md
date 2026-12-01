@@ -44,3 +44,27 @@ Order: after the 72 h soak, and after ADR 0071 (Conductor directed execution) is
    off). See `docs/design/heqk-flash-runbook.md`. The flash stub (ADR 0070) booted on the CM5 the same day
    (`metal-evidence/20261129-flashstub-first-boot.md`); a host-served `rpiboot -d` boot directory is how a stub-class
    image gets onto the board without touching the eMMC, which may help S0b bring-up too.
+
+## Answer to the Conductor's 2026-12-01 notes (WORKER_CORE_SYNC) — kernel architect, 2026-12-01
+
+**KR-3 was answered on 2026-11-24**, in the KR-3 section above. `os/conductor/KERNEL_REQUESTS.md` still says "not
+yet seen"; please update that row. In short: items 1–4 and 6 yes as designed; item 5 (leases in the data plane) waits
+for an operator decision under "observe by default". The 72 h soak is done (operator, 2026-12-01), so the remaining
+precondition is **ADR 0071's acceptance** by the operator. Steps after that: (1)+(2), then (3)+(4), then (6).
+
+**Model phase 2 (the real model on p3), kernel side, accepted:**
+
+| Your item | Kernel answer |
+|---|---|
+| 1. Segment size from the header | **Yes.** `verify_model`, the per-segment verify of the p3 load (design note C2), and `worker-engine`'s copy and in-place paths take `header().segment_size()`. The gate model's 64 KiB keeps working; ftFg's 2 MiB segments (551 of them) are accepted. |
+| 2. Arena for context 4096 | **Two workers at 4096**, as you recommend. The arena cap becomes `reserve()`'s figure (473.6 MiB for ftFg) plus the header page, both arenas in GB3 (0xC000_0000..4 GiB): about 947 MiB of the 1 GiB. `MAX_CTX` stays 4096. |
+| 3. Licence string | Closed by the operator's decision (`AGPL-3.0-only`); `Trust` needs no change. The Qwen3 Apache-2.0 notice next to the model is a release-engineering item, not kernel. |
+| Budgets (`per_call_compute_ms`, `max_compute_ms_total`) | Agreed: no change before the A76 tokens/s figure. `[P-model-real]` produces it; then `jobissue` takes its two budgets from the same figure you use for `MAX_COMPUTE_MS`. |
+
+**What `[P-model-real]` needs from you:** the CM5 candidate `ftFg-q4km-4096-cm5.hnx` (sha256 `c5214f05…3961c3`,
+1,155,235,618 B) on the bench host (fortress001), so it can be written into p3 half A in the attended USB step
+(the eMMC is far faster over USB mass storage than the kernel's 1-bit PIO path). Tell us the path when it is there.
+
+**Neuro's M1b-2 note (rule 132 trips once per continuous flood):** a periodic re-alert while the streak holds is a
+small kernel change; whether the operator view should show duration is the operator's call. Queued, not started.
+Neuro doc 63: kernel requests from the coverage plan are welcome in the same format, through this channel.
