@@ -269,42 +269,6 @@ impl Driver {
         self.history_ok = ok;
     }
 
-    /// Bench (the pure part; the public entry is `bench_ari_reset`, `wifi-diag` only): clear the anti-oscillation state
-    /// (24 h count, rollback cooldowns, G59 fail-safe) so the next metal row can run, then RE-BAR every radar still
-    /// inside its non-occupancy period from the AriLog records — a reset never lifts a NOP bar, never touches the
-    /// history. None = refused: a scan, move, CAC or verify is in flight. Some((changes, cooldowns, fail-safe, bars)).
-    pub fn bench_reset_state(&mut self, now_s: u64) -> Option<(u8, u8, bool, u8)> {
-        if self.busy() {
-            return None;
-        }
-        let (chg, cools, held) = self.ari.bench_reset(now_s);
-        let utc_now = self.utc_base.map(|b| b + now_s);
-        for r in self.log.newest() {
-            if r.outcome != Outcome::RolledBack(Fail::Radar) {
-                continue;
-            }
-            // a dated record ages against the wall clock; an undated one is this boot's (boot clock) — a previous
-            // boot's undated radar cannot be aged and is not in force here either (the G59 restore skips it)
-            let age = if r.at_s >= WALL_CLOCK_MIN_S { utc_now.map(|u| u.saturating_sub(r.at_s)) } else { now_s.checked_sub(r.at_s) };
-            if let Some(age) = age {
-                self.ari.restore_event(r, age, now_s);
-            }
-        }
-        // distinct channels re-barred (a radar during a move has two records: the move's and its own)
-        let mut seen = [0u16; 8];
-        let mut bars = 0usize;
-        for r in self.log.newest().filter(|r| r.outcome == Outcome::RolledBack(Fail::Radar)) {
-            let Decision::Change { to, .. } = r.verdict.decision else { continue };
-            let cs = if r.trigger == Trigger::Regulatory { r.from } else { to };
-            if bars < seen.len() && !seen[..bars].contains(&cs) && self.ari.cooling(cs, now_s) {
-                seen[bars] = cs;
-                bars += 1;
-            }
-        }
-        let bars = bars as u8;
-        Some((chg, cools.saturating_sub(bars), held, bars))
-    }
-
     /// G59 console note, once: (dated records replayed, changes in the last 24 h, channels cooling).
     pub fn take_restore_note(&mut self) -> Option<(u16, u8, u8)> {
         self.restore_note.take()
@@ -1264,4 +1228,46 @@ pub fn selftest() -> bool {
     kprint!(" [P-aridrv] {} — ADR 0073 ARI driver vs a mock radio: no clock -> no window={} window -> passive scan of listed chanspecs only={} -> DFS move 52/80={} -> settle past the CAC -> commit={} logged={} once per window={} | bad readback -> ap_move(lkg) -> rolled back + cooldown={} | active clients -> window skipped, recorded, not run late={} | operator request (never DFS) + self-heal mid-move -> yield, no penalty={} | radar during the CAC -> move ends, no rollback, 30-min bar={} | no move while a scan is on the air + an external move ends ARI's without rollback + capabilities keyed on the parsed firmware version (else conservative)={}\n",
         if ok { "PASS" } else { "FAIL" }, no_clock, planned, moved, commit && settled_after_cac, logged, again, ok2, ok3, ok4, ok5, ok6);
     ok
+}
+
+// Bench-only (`wifi diag ari-reset`): kept below every shipping line so no shipping panic location moves.
+impl Driver {
+    /// Bench (the pure part; the public entry is `bench_ari_reset`, `wifi-diag` only): clear the anti-oscillation state
+    /// (24 h count, rollback cooldowns, G59 fail-safe) so the next metal row can run, then RE-BAR every radar still
+    /// inside its non-occupancy period from the AriLog records — a reset never lifts a NOP bar, never touches the
+    /// history. None = refused: a scan, move, CAC or verify is in flight. Some((changes, cooldowns, fail-safe, bars)).
+    /// The re-bar reads the IN-RAM log, so a radar not yet persisted (or whose AriLog write failed) is still re-barred.
+    /// Edge (accepted for a bench op): a radar record evicted from the 64-record in-RAM log inside its 30 min
+    /// non-occupancy period (more than 64 records in 30 min) would not be re-barred.
+    pub fn bench_reset_state(&mut self, now_s: u64) -> Option<(u8, u8, bool, u8)> {
+        if self.busy() {
+            return None;
+        }
+        let (chg, cools, held) = self.ari.bench_reset(now_s);
+        let utc_now = self.utc_base.map(|b| b + now_s);
+        for r in self.log.newest() {
+            if r.outcome != Outcome::RolledBack(Fail::Radar) {
+                continue;
+            }
+            // a dated record ages against the wall clock; an undated one is this boot's (boot clock) — a previous
+            // boot's undated radar cannot be aged and is not in force here either (the G59 restore skips it)
+            let age = if r.at_s >= WALL_CLOCK_MIN_S { utc_now.map(|u| u.saturating_sub(r.at_s)) } else { now_s.checked_sub(r.at_s) };
+            if let Some(age) = age {
+                self.ari.restore_event(r, age, now_s);
+            }
+        }
+        // distinct channels re-barred (a radar during a move has two records: the move's and its own)
+        let mut seen = [0u16; 8];
+        let mut bars = 0usize;
+        for r in self.log.newest().filter(|r| r.outcome == Outcome::RolledBack(Fail::Radar)) {
+            let Decision::Change { to, .. } = r.verdict.decision else { continue };
+            let cs = if r.trigger == Trigger::Regulatory { r.from } else { to };
+            if bars < seen.len() && !seen[..bars].contains(&cs) && self.ari.cooling(cs, now_s) {
+                seen[bars] = cs;
+                bars += 1;
+            }
+        }
+        let bars = bars as u8;
+        Some((chg, cools.saturating_sub(bars), held, bars))
+    }
 }
