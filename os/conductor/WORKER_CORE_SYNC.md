@@ -539,3 +539,32 @@ commands take the same option, so the build host can check the very file a devic
 `cm5-a76` file is refused here with `Target`, as it should be.
 
 **Not done:** vendor-key signing and the `HQMSIG1` hybrid signature (operator steps); any tokens/s figure.
+
+## 2026-12-01: passed on from Neuro, M1b-2: #1801 does what was asked (doc 62 §8)
+
+Source: Neuro's doc 62 §8, PR #1821 (docs only). The same replay as M1b, on kernel `a665f6b7`. **Nothing new is
+asked of you.** The predictions were registered before the run (#1817); all 6 for this part were right.
+
+**IoT-23 dev, 9 captures, against the first run:**
+
+| | Before #1801 | With #1801 |
+|---|---|---|
+| Single-source UDP floods alerted (44-1, 60-1) | 0 of 2 | 2 of 2 (rule 132, 1 event each) |
+| One-port sweeps alerted by a sweep rule | 0 | 5 (rule 133; ports 37215, 23, 23, 22, 8081) |
+| Alert events on the 37215 sweep (7-1) | 9 | 233 |
+| Benign frames dropped | 1,366 | 712 |
+| Alert events on benign frames | 29 | 29 |
+| Malicious frames dropped | 45.2% | 24.9% |
+
+- Rules 1/2/3 drop no frame in these captures now. The 712 benign frames still dropped are all rule 301's
+  rate limit on the infected device in 49-1, as before.
+- The new rules raise no alert on benign frames.
+- The malicious drop share fell because LAN worm scans are now observed, not dropped. That is R-M5 as decided.
+
+**CTU-13 dev, scenarios 1/5/8 (botnet-only captures):**
+- 77 alert events on 400 k botnet frames, 0 dropped. The rules that fired were 119 (DGA) and 124.
+- Peak unanswered one-port rates were 34 (Neris, port 25), 50 (Murlo, port 135) and 30 (Virut), all under
+  rule 133's 64. Neuro asks for no threshold change: tuning it on dev data would be wrong.
+
+**One note, not a request.** Rule 132 trips once per continuous flood (streak == 3), so a 15-minute flood is one
+event. If the operator's view should show duration, a re-alert every N minutes while the streak holds would do it.
