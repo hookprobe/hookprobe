@@ -19032,10 +19032,28 @@ fn p_model_emmc() {
         kprint!(" [P-model-emmc] SKIP no model window reserved\n");
         return;
     };
-    let dev = match arch_aarch64::emmc::Emmc::probe() {
+    // The model load runs right after the commit (C3), BEFORE P10 brings the radio up. On CM5 the eMMC host shares
+    // `clk-emmc2` with the Wi-Fi SDHCI, and P10's `radio_power_on` is what sets it (100 MHz); every other eMMC consumer
+    // runs after P10. Probing first failed on metal 2026-12-01 at CMD2 (status 4). Set the clock exactly as
+    // radio_power_on does (the radio is not up yet, so nothing is retuned; P10 sets the same rate again), then probe,
+    // with two retries.
+    let clk = {
+        let _ = arch_aarch64::mailbox::set_clock_rate(arch_aarch64::mailbox::CLK_EMMC2, 100_000_000);
+        arch_aarch64::mailbox::get_clock_rate(arch_aarch64::mailbox::CLK_EMMC2).unwrap_or(0)
+    };
+    let mut probed = Err((0u8, arch_aarch64::sdhci::BlkErr::CmdTimeout));
+    for _ in 0..3 {
+        probed = arch_aarch64::emmc::Emmc::probe();
+        if probed.is_ok() {
+            break;
+        }
+        let t = now();
+        while now().wrapping_sub(t) < freq / 20 {} // 50 ms
+    }
+    let dev = match probed {
         Ok(d) => d,
         Err((st, _)) => {
-            kprint!(" [P-model-emmc] SKIP eMMC probe failed (status {})\n", st);
+            kprint!(" [P-model-emmc] SKIP eMMC probe failed (status {}, clk-emmc2 {} Hz, 3 tries)\n", st, clk);
             return;
         }
     };
