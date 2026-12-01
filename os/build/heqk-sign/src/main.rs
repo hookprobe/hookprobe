@@ -4,6 +4,10 @@
 //!
 //!   heqk-sign keygen <keydir>            -> secret keys + printable pubkeys
 //!   heqk-sign sign   <keydir> <payload> <ed25519.sig> <slhdsa.sig>
+//!   heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt
+//!                      --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]
+//!                                        -> an HQW1 signed workload package (ADR 0074 D1)
+//!   heqk-sign workload-verify <keydir> <in.hqw>   -> parse + both signatures against <keydir>'s public keys
 //!
 //! Both signatures are over the 32-byte SHA-256 of the payload (the same
 //! measurement HBoot recomputes and binds the verification to).
@@ -346,6 +350,127 @@ fn sign(keydir: &str, payload: &str, svn: u64, ed_out: &str, pq_out: &str) {
     println!("      both self-verified OK");
 }
 
+/// ADR 0074 D1: build and sign an HQW1 workload package. The layout and the signed digest come from
+/// `hal::workload` (one definition, shared with the kernel's admission); both signatures are over that digest, with
+/// the same keys and SLH-DSA context as the OS image (interim, operator decision 2026-11-30: the boot trust root
+/// until release engineering mints a dedicated workload key). Fail-closed: any bad flag or manifest exits non-zero.
+fn workload(keydir: &str, elf_path: &str, out: &str, flags: &[String]) {
+    use hal::workload as wl;
+    let flag = |name: &str| -> Option<&str> {
+        flags.iter().position(|f| f == name).and_then(|i| flags.get(i + 1)).map(String::as_str)
+    };
+    let need = |name: &str| -> &str {
+        flag(name).unwrap_or_else(|| {
+            eprintln!("workload: missing {name}");
+            std::process::exit(2)
+        })
+    };
+    let num = |name: &str| -> u64 {
+        let v = need(name);
+        let r = match v.strip_prefix("0x") {
+            Some(h) => u64::from_str_radix(&h.replace('_', ""), 16),
+            None => v.replace('_', "").parse(),
+        };
+        r.unwrap_or_else(|_| {
+            eprintln!("workload: {name} {v:?} is not a number");
+            std::process::exit(2)
+        })
+    };
+    let n = need("--name");
+    if n.len() > 16 {
+        eprintln!("workload: --name is longer than 16 bytes");
+        std::process::exit(2);
+    }
+    let mut name = [0u8; 16];
+    name[..n.len()].copy_from_slice(n.as_bytes());
+    let target = match need("--target") {
+        "cm5-a76" => wl::TARGET_CM5_A76,
+        "qemu-virt" => wl::TARGET_QEMU_VIRT,
+        t => {
+            eprintln!("workload: --target {t:?} (cm5-a76 | qemu-virt)");
+            std::process::exit(2)
+        }
+    };
+    let m = wl::Manifest {
+        kind: num("--kind") as u8,
+        name,
+        version: num("--version") as u32,
+        svn: num("--svn"),
+        target,
+        abi: num("--abi") as u32,
+        window_lo: num("--window-lo"),
+        window_hi: num("--window-hi"),
+        mem_max: num("--mem-max"),
+        budget_us: flag("--budget-us").map(|_| num("--budget-us") as u32).unwrap_or(0),
+    };
+    let elf = fs::read(elf_path).expect("read ELF");
+    if elf.get(..4) != Some(b"\x7fELF") {
+        eprintln!("workload: {elf_path} is not an ELF");
+        std::process::exit(2);
+    }
+    let header = wl::header(&m, elf.len()).unwrap_or_else(|why| {
+        eprintln!("workload: manifest refused: {why:?}");
+        std::process::exit(2)
+    });
+    let mut pkg = header.to_vec();
+    pkg.extend_from_slice(&elf);
+    let digest = wl::signed_digest(m.svn, &pkg);
+    let sk = SecretKey::from_slice(&fs::read(format!("{keydir}/ed25519.sk")).unwrap()).unwrap();
+    let ed_sig: Signature = sk.sign(digest, Some(Noise::default()));
+    let sk_bytes: [u8; slh_dsa_sha2_128s::SK_LEN] = fs::read(format!("{keydir}/slhdsa.sk")).unwrap().try_into().unwrap();
+    let pq_sk = slh_dsa_sha2_128s::PrivateKey::try_from_bytes(&sk_bytes).unwrap();
+    let pq_sig = pq_sk.try_sign(&digest, CTX, true).expect("slh sign");
+    pkg.extend_from_slice(ed_sig.as_ref());
+    pkg.extend_from_slice(&pq_sig);
+    // Self-check: the bytes written parse back to the same manifest and both signatures verify.
+    if !workload_check(keydir, &pkg, &m) {
+        eprintln!("workload: the package failed its own verification; nothing written");
+        std::process::exit(1);
+    }
+    fs::write(out, &pkg).expect("write package");
+    println!("workload: {} kind {} v{} svn {} target {} -> {out} ({} B)", m.name_str(), m.kind, m.version, m.svn, need("--target"), pkg.len());
+    println!("          signed digest (HQ-workload-v1) = {}", hex(&digest));
+    println!("          ed25519 + SLH-DSA-SHA2-128s self-verified OK");
+}
+
+/// Parse an HQW1 package and verify both signatures against `keydir`'s public keys.
+fn workload_check(keydir: &str, pkg: &[u8], expect: &hal::workload::Manifest) -> bool {
+    let Ok(w) = hal::workload::parse(pkg) else { return false };
+    if &w.manifest != expect {
+        return false;
+    }
+    workload_sigs_ok(keydir, &w)
+}
+
+fn workload_sigs_ok(keydir: &str, w: &hal::workload::Workload) -> bool {
+    let digest = w.digest();
+    let ed_pk = PublicKey::from_slice(&fs::read(format!("{keydir}/ed25519.pk")).unwrap()).unwrap();
+    let ed_ok = Signature::from_slice(w.ed25519).is_ok_and(|s| ed_pk.verify(digest, &s).is_ok());
+    let pq_pk_bytes: [u8; slh_dsa_sha2_128s::PK_LEN] = fs::read(format!("{keydir}/slhdsa.pk")).unwrap().try_into().unwrap();
+    let pq_pk = slh_dsa_sha2_128s::PublicKey::try_from_bytes(&pq_pk_bytes).unwrap();
+    ed_ok && pq_pk.verify(&digest, w.slhdsa, CTX)
+}
+
+fn workload_verify(keydir: &str, path: &str) {
+    let pkg = fs::read(path).expect("read package");
+    let w = match hal::workload::parse(&pkg) {
+        Ok(w) => w,
+        Err(why) => {
+            println!("workload-verify: REFUSED {why:?}");
+            std::process::exit(1)
+        }
+    };
+    let m = w.manifest;
+    println!("workload-verify: {} kind {} v{} svn {} target {} abi {} window {:#x}..{:#x} mem_max {} budget_us {} elf {} B",
+        m.name_str(), m.kind, m.version, m.svn, m.target, m.abi, m.window_lo, m.window_hi, m.mem_max, m.budget_us, w.elf.len());
+    if workload_sigs_ok(keydir, &w) {
+        println!("workload-verify: both signatures OK (digest {})", hex(&w.digest()));
+    } else {
+        println!("workload-verify: SIGNATURE FAIL");
+        std::process::exit(1);
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -398,8 +523,12 @@ fn main() {
         // attest-verify <enroll_dir> <bundle-file>   (per-device AK cert + TOFU enroll)
         Some("attest-verify") => attest_verify(&a[2], &a[3]),
         Some("attest-selftest") => attest_selftest(),
+        // workload <keydir> <elf> <out.hqw> --kind .. --name .. (ADR 0074 D1)
+        Some("workload") if a.len() >= 5 => workload(&a[2], &a[3], &a[4], &a[5..]),
+        // workload-verify <keydir> <in.hqw>
+        Some("workload-verify") if a.len() >= 4 => workload_verify(&a[2], &a[3]),
         _ => {
-            eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest");
+            eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest\n  heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]\n  heqk-sign workload-verify <keydir> <in.hqw>");
             std::process::exit(2);
         }
     }
