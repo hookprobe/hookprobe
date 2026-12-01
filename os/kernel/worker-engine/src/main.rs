@@ -96,6 +96,16 @@ impl Platform for Trust {
     }
 }
 
+/// The bundle's segment size from its signed header, if its geometry is sound for a payload of `len` bytes: a power of
+/// two in [4 KiB, 2 MiB] and exactly the segments the payload needs (the kernel's `hal::modelplan::segments` rules;
+/// this detached image does not link hal).
+fn segment_size(h: &neuro_hnx::Header, len: usize) -> Option<usize> {
+    let seg = h.segment_size();
+    let n = usize::try_from(h.n_segments).ok()?;
+    let sound = seg.is_power_of_two() && (4096..=2 << 20).contains(&seg) && len != 0 && u64::try_from(len).ok() == Some(h.manifest.payload_bytes);
+    (sound && n <= neuro_hnx::MAX_SEGMENTS && n == len.div_ceil(seg)).then_some(seg)
+}
+
 fn page_up(n: usize) -> usize {
     (n + 4095) & !4095
 }
@@ -123,7 +133,10 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     if p.in_place != 0 {
         // IN PLACE: core 0 verified every segment before publishing the region (read-only here); the engine re-opens
         // the payload's structure itself (`arena_need`). Nothing is copied; the arena after the header page is all
-        // the engine's.
+        // the engine's. The header's segment geometry must still be sound for the region's bundle (model phase 2).
+        if segment_size(l.header(), bundle.len()).is_none() {
+            return (LOAD_REFUSED | 8, 0);
+        }
         let Ok(need) = arena_need(bundle, limits) else { return (LOAD_REFUSED | 6, 0) };
         if HDR as u64 + need > env.arena_len {
             return (LOAD_REFUSED | 7, need);
@@ -140,9 +153,12 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     if model_end > arena.len() {
         return (LOAD_REFUSED | 3, 0);
     }
+    // Model phase 2 (PR #1838): the segment size is the signed header's (64 KiB for the gate model, 2 MiB from
+    // `hnx-lm pack`). `Loader::open` already refused a size outside [4 KiB, 2 MiB] or a count that does not match the
+    // payload; checked again here so a bad header can never divide by zero or run off the region.
+    let Some(seg) = segment_size(l.header(), bundle.len()) else { return (LOAD_REFUSED | 8, 0) };
     let (head, rest) = arena.split_at_mut(HDR);
     let region = &mut rest[..bundle.len()];
-    let seg = 1usize << 16;
     for i in 0..bundle.len().div_ceil(seg) {
         let (s, e) = (i * seg, ((i + 1) * seg).min(bundle.len()));
         region[s..e].copy_from_slice(&bundle[s..e]);
