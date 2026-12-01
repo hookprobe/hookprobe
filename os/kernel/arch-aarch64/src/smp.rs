@@ -463,6 +463,72 @@ struct Arena {
 }
 static mut ARENAS: [Arena; ARENA_CORES] = [const { Arena { mem: [0; ARENA_BYTES], result: [0; RESULT_BYTES] } }; ARENA_CORES];
 
+/// P4 model phase 2 (PR #1838, item 2): a worker's arena for a real model, in GB3 instead of its 4 MiB .bss arena,
+/// granted by core 0 before the workers start (their tables are fixed then). (pa, len), 2 MiB-aligned; len 0 = no
+/// grant, and the worker keeps its .bss arena (the gate model's). The result region stays in .bss either way.
+static GRANT_PA: [AtomicU64; ARENA_CORES] = [const { AtomicU64::new(0) }; ARENA_CORES];
+static GRANT_LEN: [AtomicU64; ARENA_CORES] = [const { AtomicU64::new(0) }; ARENA_CORES];
+
+/// Why a worker arena grant was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantRefusal {
+    /// A worker has started: worker tables are fixed.
+    Started,
+    /// Not a worker with an arena slot (1..ARENA_CORES), or already granted.
+    Worker,
+    /// Zero, unaligned (2 MiB) or overflowing.
+    Range,
+    /// Overlaps another grant, the model window or the published model region.
+    Overlap,
+}
+
+/// Grant worker `idx` the arena `[pa, pa+len)` (RAM core 0 checked against the device tree, 2 MiB-aligned), mapped
+/// read-write with L2 blocks in that worker's tables only. Core 0 only, before the first `start_core`, once per
+/// worker.
+pub fn grant_worker_arena(idx: usize, pa: u64, len: u64) -> Result<(), GrantRefusal> {
+    let blk = BLOCK_2M as u64;
+    if WORKERS_STARTED.load(Ordering::Acquire) {
+        return Err(GrantRefusal::Started);
+    }
+    if idx == 0 || idx >= ARENA_CORES || GRANT_LEN[idx].load(Ordering::Acquire) != 0 {
+        return Err(GrantRefusal::Worker);
+    }
+    if pa == 0 || len == 0 || pa % blk != 0 || len % blk != 0 {
+        return Err(GrantRefusal::Range);
+    }
+    let Some(end) = pa.checked_add(len) else { return Err(GrantRefusal::Range) };
+    let overlaps = |b: u64, l: u64| l != 0 && pa < b.saturating_add(l) && b < end;
+    if (0..ARENA_CORES).any(|k| overlaps(GRANT_PA[k].load(Ordering::Relaxed), GRANT_LEN[k].load(Ordering::Acquire)))
+        || model_window().is_some_and(|(b, l)| overlaps(b, l))
+        || model_region().is_some_and(|(b, l)| overlaps(b, l))
+    {
+        return Err(GrantRefusal::Overlap);
+    }
+    GRANT_PA[idx].store(pa, Ordering::Relaxed);
+    GRANT_LEN[idx].store(len, Ordering::Release);
+    Ok(())
+}
+
+/// Worker `idx`'s arena (pa, len): its GB3 grant if it has one, else its .bss arena; (0, 0) for a core without one.
+pub fn worker_arena(idx: usize) -> (u64, u64) {
+    if idx >= ARENA_CORES {
+        return (0, 0);
+    }
+    let len = GRANT_LEN[idx].load(Ordering::Acquire);
+    if len != 0 {
+        (GRANT_PA[idx].load(Ordering::Relaxed), len)
+    } else {
+        // SAFETY: only the address is taken (no reference to the static is made).
+        (unsafe { core::ptr::addr_of!(ARENAS[idx].mem) } as u64, ARENA_BYTES as u64)
+    }
+}
+
+/// The arena a model may count on whichever granted worker runs it: the smallest grant, or the .bss arena when none
+/// was granted.
+pub fn worker_arena_cap() -> u64 {
+    (0..ARENA_CORES).map(|k| GRANT_LEN[k].load(Ordering::Acquire)).filter(|&l| l != 0).min().unwrap_or(ARENA_BYTES as u64)
+}
+
 /// Link VA of the engine image (see `os/kernel/worker-engine/link.ld`).
 pub const ENGINE_VA: usize = 0xB000_0000;
 pub const ENGINE_MAX: usize = 2 * 1024 * 1024;
@@ -546,6 +612,8 @@ pub unsafe fn engine_load(segs: &[EngineSeg<'_>], entry: usize) -> Result<usize,
 
 /// Block descriptor attributes for the read-only model region (L2 blocks: bits[1:0] = 0b01).
 const RODATA_BLOCK: u64 = ATTR_NORMAL | SH_IS | AF | AP_RO | PXN | UXN;
+/// Block descriptor attributes for a worker's granted arena: Normal, read-write, never executable.
+const RW_BLOCK: u64 = ATTR_NORMAL | SH_IS | AF | PXN | UXN;
 const BLOCK_2M: usize = 2 * 1024 * 1024;
 
 /// Map `[pa, pa+len)` identity with 2 MiB L2 block descriptors (`pa` 2 MiB-aligned).
@@ -651,9 +719,17 @@ fn build_worker_tables(idx: usize) -> Option<u64> {
             return None;
         }
         // S2b: this worker's own arena + result region, read-write, mapped for no other core's tables.
+        // Model phase 2: a GB3 grant takes the place of the .bss arena (2 MiB blocks); the result region stays.
         if idx < ARENA_CORES {
-            let ar = core::ptr::addr_of!(ARENAS[idx]) as usize;
-            if !map_range(l1, ar, ar + core::mem::size_of::<Arena>(), RW_DATA) {
+            let grant = GRANT_LEN[idx].load(Ordering::Acquire) as usize;
+            let ok = if grant != 0 {
+                let res = core::ptr::addr_of!(ARENAS[idx].result) as usize;
+                map_blocks(l1, GRANT_PA[idx].load(Ordering::Relaxed) as usize, grant, RW_BLOCK) && map_range(l1, res, res + RESULT_BYTES, RW_DATA)
+            } else {
+                let ar = core::ptr::addr_of!(ARENAS[idx]) as usize;
+                map_range(l1, ar, ar + core::mem::size_of::<Arena>(), RW_DATA)
+            };
+            if !ok {
                 return None;
             }
         }
@@ -749,8 +825,8 @@ impl Port {
                 ticks: AtomicU64::new(0),
                 last_tick: AtomicU64::new(0),
                 busy_since: AtomicU64::new(0),
-                arena: if idx < ARENA_CORES { core::ptr::addr_of!(ARENAS[idx].mem) as u64 } else { 0 },
-                arena_len: if idx < ARENA_CORES { ARENA_BYTES as u64 } else { 0 },
+                arena: worker_arena(idx).0,
+                arena_len: worker_arena(idx).1,
                 result: if idx < ARENA_CORES { core::ptr::addr_of!(ARENAS[idx].result) as u64 } else { 0 },
                 result_len: if idx < ARENA_CORES { RESULT_BYTES as u64 } else { 0 },
                 progress: core::sync::atomic::AtomicU32::new(0),

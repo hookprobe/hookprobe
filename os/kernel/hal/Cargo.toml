@@ -12,6 +12,9 @@ workload = []
 # ADR 0061 M3/D3 (PS-27): the frame pool's free bitmap (hal::framemap). Enabled only by the kernel's BENCH feature
 # `framefree` (via arch-aarch64); the host tests always build it.
 framemap = []
+# P4 model phase 2 (PR #1838): hal::modelplan, the segment-geometry and GB3 worker-arena checks. Off by default so the
+# shipping image is byte-identical; the kernel's `smpboot` (QEMU) and `smpengine` (CM5 bench) enable it.
+model = []
 
 [dependencies]
 # ADR 0050 D4 step 5b: HMAC-SHA256 for the AKM-8 (SAE) PTK KDF in `wpaauth` (boot-abi has no dependencies by default)
