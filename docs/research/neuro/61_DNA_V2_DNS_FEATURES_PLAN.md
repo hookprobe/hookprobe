@@ -1,6 +1,6 @@
 # 61: DNA v2, DNS features (plan, and the pre-registered dev step D0)
 
-**Status: PLAN; D0 run 2026-11-30: NO-GO (§6).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
+**Status: PLAN; D0 run 2026-11-30: NO-GO (§6); D1 pre-registered 2026-12-01 (§8).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
 candidates), doc 28 (benchmark protocol), doc 30 (Research row), doc 58 (L1-0, the harness this reuses).
 Nothing here touches the kernel, ships, or opens a sealed set.
 
@@ -282,4 +282,140 @@ are still useful: they are exactly the dev captures that M1b (doc 60, the real k
   windows means replaying intel-data's `Pseudonyms` allocation on the same conn stream. D1's pre-registration
   will fix that join and check it: DNS lookups per window against D0's DNS flow count.
 
-**Next:** D1 is pre-registered once `pcaps.zip` is here. Nothing is computed on D1 features before then.
+**Next:** D1 is pre-registered once `pcaps.zip` is here. Nothing is computed on D1 features before then. (Done: §8.)
+
+## 8. D1 pre-registration (2026-12-01, before any D1 feature is computed)
+
+### 8.1 Question and scope
+
+**Question.** Do DNS **name** features flag the CTU-13 dev bots' hours without raising false alarms in real homes?
+This is the question D0 failed on for flow features.
+
+**Scope.**
+- D1 is DNS-only: one unit is a (host, UTC hour) with at least one lookup.
+- Joining these features to the D0/DNA v1 windows (doc 61 §7's pseudonym replay) is **D1b**. It is planned only if
+  D1 is a go.
+- Dev data only. Nothing ships, and the kernel is not touched.
+
+### 8.2 Data (all local, never committed; event files hold query names)
+
+| Source | Role | What is used | Lookups | Hosts |
+|---|---|---|---|---|
+| UNSW-IoTraffic `pcaps.zip` (CC0; SHA-256 `feb647d4…`, all 27 files CRC-checked) | benign homes | **Dev half only**: each device's days before its cut (below) | 352,598 | 27 devices |
+| CTU-13 dev scenario 1 (capture 42, Neris), Zeek `dns.log` | bot / normal | Clients labelled From-Botnet / From-Normal in the scenario's binetflow. Unlabelled campus hosts are dropped. | 29,221 bot / 20,787 normal | 1 / 5 |
+| CTU-13 dev scenario 5 (capture 46, Virut) | bot / normal | same | 52 / 2,963 | 1 / 4 |
+| CTU-13 dev scenario 8 (capture 49, Murlo) | bot / normal | same | 101 / 43,935 | 1 / 5 |
+| UMUDGA (MIT, intel-data `normalized/umudga`) | name scorer only | 50 DGA families (49,898 names), 1,000 legit names | — | — |
+
+**UNSW split.**
+- The UNSW second half was used by M3 (doc 31), so it is **spent**: evaluation only, and not used here at all.
+- The cut is the frozen converter's own: `bench/d1_unsw_cut.py` runs `unsw_to_dna.py`'s per-device pass with
+  `--half second` and records each device's first kept day.
+- Output: `~/.cache/hookprobe-neuro/dna-v2/d1/unsw_cut.tsv`. The lookup build was `lookup-1c5144faa881`; it changes
+  features, never which hours exist.
+
+**What I saw before writing this (disclosure).** These per-scenario counts of bot and normal lookups, by response
+code:
+
+| Scenario | Bot lookups | Bot NOERROR | Bot NXDOMAIN | Bot SERVFAIL | Bot no reply | Normal hosts' failure share |
+|---|---|---|---|---|---|---|
+| 1 Neris | 29,237 | 21,226 | 330 | 4,456 | 3,092 | ~7% |
+| 5 Virut | 52 | 48 | 1 | 0 | 3 | — |
+| 8 Murlo | 101 | 68 | 2 | 0 | 31 | — |
+
+Because of this, **no threshold is chosen by hand and no bot hour sets one**: every threshold comes from benign
+hours (§8.3).
+
+**Size, said plainly.**
+- The malicious side is three infected hosts.
+- Only Neris does much DNS: about 6 bot-hours with ≥ 10 lookups. Virut and Murlo look up a few dozen names in all.
+- So D1 can show that name features *can* flag a DNS-heavy bot without home false alarms. It cannot estimate
+  recall in general. That is D2's job, on fresh data with DNS (CICIoT2023, M6).
+
+### 8.3 Method (`bench/d1_run.py`)
+
+**Extraction.**
+- UNSW:
+  - a lookup is a DNS query (UDP or TCP port 53) from the device's MAC;
+  - its rcode is the response to that MAC with the same (transaction id, name) within 5 s, else "-";
+  - a repeat of a pending query is not counted.
+- CTU-13: Zeek `dns.log` rows. `rcode_name` "-" means no reply.
+
+**Features per host-hour:**
+- `n`: lookups;
+- `fail_frac`: share not NOERROR (NXDOMAIN, SERVFAIL, REFUSED, no reply, …);
+- `n_reg`: distinct registered domains (the pinned rule of `unsw_to_d1.registered_domain`);
+- `n_dga`: distinct registered domains whose first label scores ≥ 0.9 on the name scorer. `.arpa` names and labels
+  under 3 characters are not scored.
+- Doc 27's "**new** registered domains" is **not** used: it needs 24 h of history per host, and the CTU-13 bot
+  captures last 0.5–19.5 h. "DNS-to-flow consistency" needs the flow join (D1b).
+
+**Name scorer.**
+- Class-balanced logistic regression on 7 statistics of the first label:
+  - length;
+  - character entropy;
+  - digit, vowel and hyphen shares;
+  - longest consonant run;
+  - distinct-character share.
+- Fitted on UMUDGA.
+- Validity: AUC on 10 held-out DGA families (every 5th by name) plus 20% held-out legit names (seed 0). The scorer
+  used for features is then refitted on all of UMUDGA.
+
+**Rules (alert if any fires):**
+- **R1:** `n ≥ 10` and `fail_frac > T1`;
+- **R2:** `n_reg > T2`;
+- **R3:** `n_dga > T3`.
+
+**Thresholds.**
+- Each T is the larger of two 99.9th percentiles over benign hours: one for UNSW homes, one for CTU normal hosts.
+  R1's percentile uses only hours with `n ≥ 10`.
+- A threshold is never computed with the hours it scores:
+  - each UNSW device is scored with thresholds from all other benign hours (leave-one-device-out);
+  - each CTU-13 scenario is scored with thresholds from the other scenarios' normal hours plus all UNSW hours
+    (leave-one-scenario-out).
+- Bot hours never set a threshold.
+
+### 8.4 Gates: go to D1b/D2 only if all hold
+
+| # | Condition |
+|---|---|
+| G1 | UNSW dev homes: false alerts per device-day ≤ 0.14 (doc 30's M2 bar; D0 failed here at 1.398) |
+| G2 | CTU-13 normal hosts: ≤ 2% of host-hours alerted |
+| G3 | Bot host-hours with ≥ 10 lookups: ≥ 50% alerted pooled, **and** ≥ 50% in scenario 1 |
+| G4 | Name scorer validity: held-out AUC ≥ 0.90 |
+
+- **Go:** the rules and features go forward as a D2 candidate. D1b (the join with DNA v1 windows) is planned and
+  goes to the operator.
+- **No-go:** name features are written up as not ready. D2 does not include them.
+
+### 8.5 Predictions (before running)
+
+| # | Prediction | Confidence |
+|---|---|---|
+| P1 | G1 passes (home false alerts ≤ 0.14 per device-day) | ~70% |
+| P2 | Scenario 1 (Neris) has ≥ 50% of its ≥ 10-lookup hours alerted, mostly by R2 (spam MX breadth) | ~70% |
+| P3 | Scenarios 5 and 8 have no bot hour with ≥ 10 lookups or none alerted; recall there is not measurable | ~80% |
+| P4 | R3 (DGA names) fires on no bot hour: these 2011 bots look up real names | ~60% |
+| P5 | G4 passes (held-out AUC ≥ 0.90) | ~85% |
+| P6 | Overall D1 is a **go** | ~45% |
+
+### 8.6 Pinned inputs and rules
+
+| File | SHA-256 (first 16) |
+|---|---|
+| `bench/d1_run.py` | `2e298baf0c7fd8b6…` |
+| `bench/test_d1_run.py` (3 tests pass) | `b48a1920c07017ee…` |
+| `bench/d1_unsw_cut.py` | `1a49bec92f0360b2…` |
+| `unsw_cut.tsv` (27 devices, 0 without a second half) | `479ed5da59f7d0d7…` |
+| events `unsw_dev.tsv` (352,598 lookups, 27 devices) | `547d01d3186818c6…` |
+| events `ctu1.tsv` | `ffe06e66849d4b78…` |
+| events `ctu5.tsv` | `46678410d29e0153…` |
+| events `ctu8.tsv` | `51665a01644085f5…` |
+| UMUDGA: the 51 `records.jsonl`, concatenated in path order | `b317cf05d81d44f8…` |
+
+Command: `python -I d1_run.py run unsw_dev.tsv ctu1.tsv ctu5.tsv ctu8.tsv --umudga <intel-data normalized/umudga> --out ~/.cache/hookprobe-neuro/dna-v2/d1/run1` (numpy venv).
+
+- One look. `d1_run.py run` is executed once on the four event files. The result is written as §9 before anything
+  else is computed on these features.
+- The UNSW second half and every sealed set stay untouched.
+- Any fix after the run is a new pre-registration.
