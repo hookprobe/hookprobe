@@ -260,3 +260,95 @@ Two parts, one look each, in one session.
 - A re-run only on an infrastructure failure (no `DONE` marker), recorded here.
 - No kernel request is written until §8 (the result) is.
 - The CTU-13 test scenarios and the IoT-23 test split are not touched.
+
+## 8. M1b-2 result (2026-12-01, one run each)
+
+**Run.**
+- Kernel built at `16fdf858`: origin/main `a665f6b7` plus §7's docs and tools, no kernel change. Sha `db32f78d…`.
+- All 13 IoT-23 data files and all 10 CTU-13 files passed the hash check.
+- All 9 + 6 corpora replayed to `DONE` (10:07–10:29), with no re-run and no fix.
+- Raw consoles: `~/.cache/hookprobe-neuro/m1b/run2` and `…/m1b2-ctu13` (local only).
+
+### 8.1 Part A: IoT-23 dev on #1801's kernel (run2 against run1)
+
+| Capture | Alerts on malicious | Malicious dropped | Benign dropped | New rules on malicious (132 / 133) |
+|---|---|---|---|---|
+| 1-1 | 6,739 → 6,739 | 47.7% → **0%** | 610 → **0** | — / — |
+| 3-1 | 44 → 55 | 0 → 0 | 0 → 0 | — / 11 |
+| 42-1 | 0 → 0 | 0 → 0 | 0 → 0 | — / — |
+| 44-1 | 109 → 110 | 0.03% → 0% | 0 → 0 | **1** / — |
+| 48-1 | 857 → 936 | 99.9% → 45.5% | 44 → **0** | — / 79 |
+| 49-1 | 270 → 324 | 37.4% → 37.4% | 712 → 712 | — / 54 |
+| 52-1 | 448 → 493 | 94.7% → 47.9% | 0 → 0 | — / 45 |
+| 60-1 | **0 → 1** | 0 → 0 | 0 → 0 | **1** / — |
+| 7-1 | 9 → **233** | 0.04% → 0.04% | 0 → 0 | — / **224** |
+| **All** | 8,476 → 8,891 | 45.2% → **24.9%** | 1,366 → **712** | 2 / 413 |
+
+- **Benign alert events are unchanged at 29.** The new rules added none.
+- **The only dropper left is rule 301's SYN rate-limit** (13,073,975 malicious frames, the same count as run1).
+  Its 712 benign-labelled drops are the infected device's own frames in 49-1, as in §6.3.
+- **Rules 1/2/3 drop nothing now.**
+  - Every IoT-23 frame on those ports comes from a LAN device, so each is observed; rule 2 still alerts on the Telnet
+    worms.
+  - The 10.66 M Telnet-worm frames run1 dropped now pass.
+  - This is the intended effect of R-M5 (ADR 0023: a LAN device's own traffic is observed). In a home, those
+    frames are an infected device's outbound scans. They are still alerted, and rule 133 now flags the sweep.
+- **Rule 133** caught every one-port sweep with ≥ 64 unanswered destinations a minute:
+  - Okiru's port 37215 (7-1), Telnet (48-1, 52-1), port 22 (3-1) and port 8081 (49-1);
+  - 1-1's Telnet sweep, alerted by rule 2, did not reach it.
+- **Rule 132** fired once per flood, on the `ddos` frames of 44-1 and 60-1.
+  - It trips when a flood completes its 3rd consecutive second, and the streak only grows after that.
+  - So a flood lasting many minutes raises one alert event, not one per minute. That is enough to see it, but the
+    alert count understates the flood.
+
+| # | Prediction | Outcome |
+|---|---|---|
+| A1 | Rule 2 class-5 malicious drops < 1% of run1 | **Right** (0) |
+| A2 | Malicious dropped 15–35% | **Right** (24.9%) |
+| A3 | Rule 132 fires on `ddos` in 60-1 and 44-1 | **Right** (1 event each) |
+| A4 | Rule 133 in 7-1 and ≥ 4 of the other 5 scan-heavy captures | **Right** (7-1; 3-1, 48-1, 49-1, 52-1; not 1-1) |
+| A5 | Rules 1/2/3 drop 0 benign; benign dropped ≤ 722 | **Right** (0; 712) |
+| A6 | ≤ 5 benign alert events in ≥ 7 of 9; ≤ 10 from 132 + 133 | **Right** (8 of 9; 0) |
+
+### 8.2 Part B: CTU-13 dev scenarios 1, 5, 8 (botnet frames: recall only)
+
+| Scenario | Botnet frames | Alerts on botnet, arm A / B | Dropped, A / B | Rules |
+|---|---|---|---|---|
+| 1 Neris | 312,442 | 3 / 3 | 0 / 0 | 119 DNS tunnelling/DGA on `bot-dns` |
+| 5 Virut | 44,793 | 3 / 3 | 0 / 0 | 119 on `bot-dns` |
+| 8 Murlo | 42,955 | 70 / 71 | 0 / 0 | 124 brute force, on `bot-cc` frames (70) and `bot-attempt` (1) |
+| **All** | 400,190 | 76 / 77 | 0 / 0 | |
+
+- No benign frame exists in these pcaps; `background` and `unmatched` are left out.
+- **Arm A only:** rule 1 dropped 6 `unmatched` frames on port 4444 (WAN ingress). Arm B dropped none.
+- **These botnets live below L0's thresholds** (diagnostic after the run, pcap aggregates only):
+  - Neris's spam SYNs reach at most **34** distinct unanswered port-25 destinations a minute.
+  - Murlo's port-135 scan peaks at **50**; rule 133 needs 64.
+  - Virut's peak is 30 (port 3128).
+  - Spam, IRC/HTTP C&C and click-fraud are not packet-rate behaviours. Only rule 119 and rule 124 see anything.
+
+| # | Prediction | Outcome |
+|---|---|---|
+| B1 | Arm B: rule 133 fires on scenario 1 | **Wrong**: Neris's port-25 rate peaks at 34 unanswered/min, below 64 |
+| B2 | ≤ 5 alert events on botnet frames in scenarios 5 and 8 | **Wrong**: 5 right (3), 8 has 70/71 (rule 124 on Murlo's C&C) |
+| B3 | ≤ 1% of botnet frames dropped | **Right** (0) |
+| B4 | Arms A and B within 1 pp and 5 events | **Right** |
+
+Score: 8 right, 2 wrong.
+
+### 8.3 What this means
+
+- **R-M1, R-M4 and R-M5 work as asked**, on the same captures that showed the gaps.
+  - The two UDP floods and the five one-port sweeps that §6 missed are now alerted.
+  - No benign-labelled frame is dropped by a port rule.
+  - Benign alerts did not grow.
+- **Trade-off, for the operator's record:** the malicious drop share fell from 45.2% to 24.9%. This is a policy
+  outcome, not a regression: outbound worm scans from a LAN device now alert instead of being dropped (ADR 0023).
+  If the operator wants an infected device's outbound sweep cut, that is a quarantine decision on rule 133's alert,
+  not a port rule.
+- **L0 does not see low-rate botnets** (CTU-13: 77 events on 400 k frames, 0 dropped).
+  - That is the job doc 30 gives to L1 (behaviour) and to DNS names (doc 61's D1).
+  - It is not a kernel request: lowering rule 133 to ~30 a minute would be tuning on dev data, and no threshold is
+    proposed from it.
+- **Note for HomePods, no request:** rule 132 raises one event per continuous flood (§8.1). If a running count
+  matters for the operator's view, a re-alert every N minutes while the streak continues would show duration.
