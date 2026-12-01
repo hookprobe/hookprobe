@@ -34,6 +34,13 @@ file's picture: rule T failed, guard G is new, and doc 43 passed.
 | Real benign windows in ftFg's T0 v3 | UNSW-IoTraffic, CC0 | 301 windows (`data/t0v3-dev-results.md`) |
 | ftL's investigation targets | derived from the playbooks (ATT&CK® / D3FEND™, © MITRE; CISA KEV public domain; CTID Apache-2.0) | the notices in `data/entry-paths-review.md` travel with it |
 
+- **Licence of the fine-tuned weights (decided 2026-12-01):** `AGPL-3.0-only`.
+  - This is the operator's decision, typed in the Conductor session and recorded in `os/conductor/WORKER_CORE_SYNC.md`.
+  - The bundle packer writes it by default, which matches the kernel's model trust.
+- **Open, not closed here:** the base model's Apache-2.0 licence text and NOTICE (Qwen3) must travel with the
+  product. `os/build/licenses/THIRD_PARTY_NOTICES.md` does not list Qwen yet. That file belongs to the release
+  owners, so the operator decides who adds it.
+
   No sealed or spent evaluation set was ever trained on. No licence-restricted feed value (abuse.ch and similar)
   is in any training file; those are used only at inference (doc 30 licence rule).
 
