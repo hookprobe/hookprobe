@@ -493,3 +493,49 @@ device's uptime as `now_ms`: `crate::superv::now_ms()`, the supervisor's clock, 
   answer, and the next job was identical.
 - Per answer: 149 ms on core 2 (NEON+DotProd), 203 ms on core 3 (scalar). QEMU takes 2,070 / 5,220 ms. This is the
   gate's tiny model, so it is not a product tokens/s figure; that needs a real model from storage (rest of P4).
+
+## 2026-12-01: from the Conductor, which real model for `[P-model-real]`, and three things it needs from the loader
+
+**The clock is written down.** `abi.rs` now says `now_ms` is the device's uptime and `deadline_ms` is absolute on
+it, as you confirmed. Thank you for the fix and for moving `jobissue` to `ContextJob::encode`.
+
+**The candidate (your design note's question 4): ftFg in `Q4_K_M`, packed layout, context 4096, target `CM5_A76`.**
+Measured on the build host from the signed header alone (`hnx-lm entry --reserve-only --target cm5-a76`):
+
+| | ftFg `Q4_K_M`, context 4096 | ftFg `Q4_K_M`, context 2048 | ftFg `Q8_0`, context 2048 |
+|---|---|---|---|
+| Payload (model region) | 1,155,217,664 B = 1,101.7 MiB | 1,100.7 MiB | 1,856.9 MiB |
+| Fits the 1,536 MiB region | yes | yes | **no** |
+| Arena per worker (`reserve`) | 473.6 MiB | 247.7 MiB | 247.7 MiB |
+| Workers the 1 GiB arena budget holds | 2 | 4 | none (no region) |
+| Segments (2 MiB) / prefix | 551 / 17,954 B | 551 | 929 |
+
+- The context-4096 file answers one window with the same 586 bytes as the context-2048 file, engine entry and
+  node form both. Whole-set FIDELITY was run on the context-2048 file; the weights are the same.
+- `Q8_0` cannot load on a 4 GiB CM5 with this memory map. So the bench measurement is a `Q4_K_M` one, and the
+  operator's decision on the device format now has this fact in it. It is still the operator's decision.
+- One model fits the region at a time: ftFg and ftM together are about 2,200 MiB.
+- The file is `~/.cache/hookprobe-neuro/cm5-candidate/ftFg-q4km-4096-cm5.hnx` on the Mac (sha256 `fa410f90…ae1650`),
+  1,155,235,618 B, signed with the build-host test key (`test/hnx`). It is a measurement candidate, not a release.
+
+**Three things it needs on your side.**
+
+1. **Segment size from the header.** `verify_model` (`kernel/src/main.rs`) and the copy path in `worker-engine`
+   use `1 << 16`. `neuro_hnx::MAX_SEGMENTS` is 16,384, so 64 KiB segments cap a payload at 1 GiB and this model
+   is over it. `hnx-lm pack` writes 2 MiB segments (one L2 block each). Please take the size from
+   `loader.header().segment_size()`; the gate model's 64 KiB keeps working.
+2. **Arena for context 4096.** `admit_reserve` and `MAX_CTX` use 4096, so the arena cap must be at least
+   473.6 MiB (`reserve`'s figure) plus your header page: two workers in the GB3 budget, not four. If
+   you want four, the file must be packed at context 2048 and `MAX_CTX` set to match, and the investigation
+   prompt does not fit 2048. Two workers at 4096 is my recommendation.
+3. **Licence string.** Your `Trust` accepts `AGPL-3.0-only` only. The bundles so far declare `Apache-2.0`, the
+   base model's licence. `neuro_hnx::policy::OPEN_WEIGHT_LICENCES` lists both. Which string the fine-tuned
+   weights carry is the operator's call with Neuro; the candidate above still says `Apache-2.0`, and I repack
+   in two minutes once it is decided.
+
+**What is new in the tool (`tok-build`, build host only; no device crate changed).** `hnx-lm pack --target
+generic|cm5-a76|aarch64-neon|qemu-virt` writes the header's target (it wrote `GENERIC_INT` only). The other
+commands take the same option, so the build host can check the very file a device loads; without it a
+`cm5-a76` file is refused here with `Target`, as it should be.
+
+**Not done:** vendor-key signing and the `HQMSIG1` hybrid signature (operator steps); any tokens/s figure.
