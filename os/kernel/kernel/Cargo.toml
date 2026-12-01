@@ -12,7 +12,7 @@ hal          = { path = "../hal" }
 neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }
 arch-aarch64 = { path = "../arch-aarch64" }
 abi          = { path = "../abi" }
-boot-abi     = { path = "../boot-abi" }
+boot-abi     = { path = "../boot-abi", features = ["model"] }
 # ADR 0061 R5 (smpboot gate today): the kernel verifies a model's signed HNX container (signature + Merkle segments)
 # BEFORE any worker core maps it. The Conductor's container reader, used unchanged; signature checking is the kernel's
 # own Ed25519 through neuro_hnx::Platform. Path dependency into os/conductor (sha2 =0.10.9 as the kernel's).
