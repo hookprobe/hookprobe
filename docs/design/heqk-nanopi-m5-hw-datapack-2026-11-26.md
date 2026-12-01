@@ -1,7 +1,7 @@
 # NanoPi M5 (RK3576): hardware data pack for the heqk port
 
 **Date:** 2026-11-26 · **Status:** reference data (Green). Companion to
-`heqk-nanopi-m5-rk3576-investigation-2026-11-26.md`. Board ordered (amazon.de), expected mid-December 2026.
+`heqk-nanopi-m5-rk3576-investigation-2026-11-26.md`. Board ordered (amazon.de), expected 21 December 2026 (amazon.de ETA).
 
 **Also:** vendor-firmware facts (loader versions, reboot-to-maskrom 0xEF08A53C @ 0x2602_4040, LEDs, PCIe PRSNT, ramoops) are in `heqk-nanopi-m5-vendor-firmware-findings-2026-11-26.md`; the bench procedure is in `heqk-nanopi-m5-bench-runbook-2026-11-26.md`.
 
