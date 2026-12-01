@@ -605,7 +605,7 @@ fn finish_inner(c: &Ctx, body: &[u8]) -> Result<Finished, &'static str> {
     if u.ty == Ty::Config && !artstore::config_mgmt_ok() {
         return Err("refused: this configuration would leave no management path (HTTPS to the device on LAN / Wi-Fi, eth1 or the management VLAN)");
     }
-    let active = artstore::active_gen(&artstore::Plain::new(&*d), p1(d), u.ty);
+    let active = artstore::active_gen(&artstore::Plain::new(&*d), p1(d), u.ty); #[cfg(feature = "kr2")] let active = if u.ty.workload() { active.max(crate::wlboot::floor_of(&*d, u.ty)) } else { active }; // KR-2 K2: never under the committed floor
     if gen < active {
         return Err("rollback refused: generation older than the active pack");
     }

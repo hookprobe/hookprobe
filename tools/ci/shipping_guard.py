@@ -65,6 +65,7 @@ FORBIDDEN = {
     "smpengine": "ADR 0060 P4: smpmetal + the engine gate on the A76 with its embedded signed test model (bench only)",
     "smpboot": "ADR 0060 QEMU SMP gates (semihosting exits, the build host's model TEST key)",
     "kr2": "ADR 0074 KR-2 workload store types + verifier (QEMU/bench until PR-4 after the soak; the MVP image is frozen)",
+    "kr2-degrade": "ADR 0074 KR-2 K4 QEMU gate: the built-in workloads are not used and the store holds a refused engine",
 }
 
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
