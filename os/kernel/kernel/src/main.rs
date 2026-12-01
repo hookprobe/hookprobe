@@ -769,9 +769,9 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
         let dtb = if bi.magic == boot_abi::BOOTINFO_MAGIC { bi.dtb_pa } else { 0 };
         let inv = p_mem_discover_metal(dtb);
         p_smp_tsc();
-        // P4: the model window is reserved (and mapped read-only in every worker) BEFORE the workers start.
+        // P4: the model window is reserved (read-only in every worker), then model phase 2's GB3 worker arenas, BEFORE the workers start.
         #[cfg(feature = "smpengine")]
-        p_model_window(inv.as_ref());
+        { p_model_window(inv.as_ref()); p_model_arenas(inv.as_ref()); } // one line: shipping panic locations stay put
         p_smp_boot(inv.as_ref());
     }
 
@@ -7857,8 +7857,8 @@ pub extern "C" fn kmain() -> ! {
     // --- ADR 0061 M2/M8: discover RAM and cores ONCE from the firmware's device tree (QEMU path) ---
     let mem_inv = p_mem_discover();
     // --- ADR 0061 M1: a model region in RAM above the kernel's map, for worker cores (QEMU path) ---
-    #[cfg(feature = "smpboot")]
-    p_mem_model(mem_inv.as_ref());
+    #[cfg(feature = "smpboot")] // model phase 2 (PR #1838) first: segment geometry, GB3 worker arenas (one line: shipping panic locations stay put)
+    { p_model_seg(); p_model_arenas(mem_inv.as_ref()); p_mem_model(mem_inv.as_ref()); }
     let _ = mem_inv;
 
     // --- ADR 0060 amendment S0a: secondary cores as parked worker cores (QEMU -smp) ---
@@ -18796,7 +18796,8 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
         let m = l.manifest();
         let declared = conductor_engine_entry::Declared { payload_bytes: m.payload_bytes, arena_bytes: m.arena_bytes, state_bytes_per_session: m.state_bytes_per_session, max_context: m.max_context };
         let avail = ram_end - model_pa;
-        let arena_cap = arch_aarch64::smp::ARENA_BYTES as u64;
+        // Model phase 2: the arena a granted worker has (GB3, [P-model-arenas]), else the .bss arena.
+        let arena_cap = arch_aarch64::smp::worker_arena_cap();
         // The refusal path is exercised too: the same decision on a declaration larger than the RAM above 4 GiB.
         let oversize = conductor_engine_entry::Declared { payload_bytes: avail + 1, ..declared };
         if admit_reserve(oversize, avail, arena_cap).is_ok() {
@@ -19249,27 +19250,220 @@ impl neuro_hnx::Platform for KernelModelTrust {
     }
 }
 
-/// Signature over the header, then every segment against its Merkle leaf (neuro_hnx::Loader, unchanged).
+/// Signature over the header, then every segment against its Merkle leaf (neuro_hnx::Loader, unchanged). Model phase
+/// 2 (PR #1838): the segments are the signed header's (`segment_size()`, checked by [`model_segments`]: 64 KiB for
+/// the gate model, 2 MiB for `hnx-lm pack`), never a constant; the bundle must be exactly the declared payload.
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
 fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
     let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust) else { return false };
-    let seg = 1usize << 16;
-    (0..bundle.len().div_ceil(seg)).all(|i| l.accept_in_place(i as u32, bundle).is_ok())
+    let h = *l.header();
+    if model_segments(&h).is_err() || bundle.len() as u64 != h.manifest.payload_bytes {
+        return false;
+    }
+    (0..h.n_segments).all(|i| l.accept_in_place(i, bundle).is_ok()) && l.complete()
+}
+
+/// Model phase 2 item 1: an HNX bundle's segment geometry from its header alone (`hal::modelplan::segments`): the
+/// size a power of two in [4 KiB, 2 MiB], at most 16,384 segments, exactly the ones the payload needs.
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+fn model_segments(h: &neuro_hnx::Header) -> Result<u64, hal::modelplan::SegRefusal> {
+    hal::modelplan::segments(h.segment_size() as u64, u64::from(h.n_segments), h.manifest.payload_bytes)
 }
 
 /// ADR 0061 D4: what a worker model needs (the Conductor's `reserve()`, from the signed header's manifest) against
-/// what this device can give: the RAM above 4 GiB for the model region, one worker arena for the arena.
+/// what this device can give: the model region for the model, one worker arena for the arena. Model phase 2: a
+/// worker's arena must hold `reserve()`'s figure plus the engine's header page.
 #[cfg(feature = "smpboot")]
 fn admit_reserve(declared: conductor_engine_entry::Declared, avail_model: u64, arena_cap: u64) -> Result<conductor_engine_entry::Reserve, &'static str> {
-    let limits = conductor_engine_entry::Limits { max_ctx: 4096, max_answer: 1600 }; // = worker-engine MAX_CTX
+    let limits = conductor_engine_entry::Limits { max_ctx: hal::modelplan::MAX_CTX, max_answer: 1600 }; // = worker-engine MAX_CTX
     let r = conductor_engine_entry::reserve(declared, limits).map_err(|_| "the limits are not the context the header declares")?;
     if r.model > avail_model {
-        return Err("the model region does not fit the model region");
+        return Err("the model does not fit the model region");
     }
-    if r.arena > arena_cap {
-        return Err("the arena does not fit a worker arena");
+    if r.arena.checked_add(hal::modelplan::HDR_PAGE).is_none_or(|a| a > arena_cap) {
+        return Err("the arena (reserve() + the header page) does not fit a worker arena");
     }
     Ok(r)
+}
+
+/// The workers that get a GB3 arena (model phase 2): the two engine workers (core 1 is the fault-containment probe).
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+const ARENA_WORKERS: [usize; 2] = [2, 3];
+
+/// Model phase 2 item 1 gate `[P-model-seg]` (QEMU): the segment geometry comes from the HNX header. A synthetic
+/// ftFg-shaped header (2 MiB segments, 551 of them, payload 1,155,217,664 B > 1 GiB) passes from its 256 bytes alone,
+/// no payload byte read; size 0, not a power of two, below 4 KiB, above 2 MiB, and a count that does not cover the
+/// payload (or overshoots it) are refused; the gate model's own signed header (64 KiB) passes.
+#[cfg(feature = "smpboot")]
+fn p_model_seg() {
+    use hal::modelplan::{self as plan, SegRefusal};
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-model-seg] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    const MIB: u64 = 1 << 20;
+    // ftFg Q4_K_M, context 4096, CM5_A76 (the Conductor's 2026-12-01 note), from the header alone.
+    const FTFG_PAYLOAD: u64 = 1_155_217_664;
+    const FTFG_SEGS: u32 = 551;
+    // Encode a synthetic header as the signed form carries it, decode it back, check its geometry.
+    let header = |log2: u8, n: u32, payload: u64| -> Result<u64, SegRefusal> {
+        let mut h = neuro_hnx::Header {
+            target: neuro_hnx::target::CM5_A76,
+            scheme: neuro_hnx::scheme::ED25519,
+            engine_abi: 1,
+            segment_log2: log2,
+            n_segments: n,
+            payload_kind: neuro_hnx::kind::LM_BUNDLE,
+            ..Default::default()
+        };
+        h.manifest.payload_bytes = payload;
+        h.manifest.max_context = plan::MAX_CTX;
+        let mut b = [0u8; neuro_hnx::HEADER_LEN];
+        h.encode(&mut b);
+        let Ok(d) = neuro_hnx::Header::decode(&b) else { fail("a synthetic header did not decode") };
+        model_segments(&d)
+    };
+    if header(21, FTFG_SEGS, FTFG_PAYLOAD) != Ok(2 * MIB) {
+        fail("the ftFg-shaped header (2 MiB x 551, > 1 GiB) was refused");
+    }
+    let gate_seg = match neuro_hnx::Header::decode(engine_gate::PREFIX).map(|h| model_segments(&h)) {
+        Ok(Ok(s)) => s,
+        _ => fail("the gate model's signed header was refused"),
+    };
+    // Refusals: from headers (log2 64 = size 0, 2 KiB, 4 MiB, short, overshoot, 64 KiB over the table) and raw sizes
+    // (a header's log2 can only say a power of two).
+    let refused = [
+        (header(64, FTFG_SEGS, FTFG_PAYLOAD), SegRefusal::NotPowerOfTwo, "size 0"),
+        (header(11, 74, 150_000), SegRefusal::TooSmall, "2 KiB"),
+        (header(22, 276, FTFG_PAYLOAD), SegRefusal::TooLarge, "4 MiB"),
+        (header(21, 550, FTFG_PAYLOAD), SegRefusal::Short, "550 x 2 MiB < payload"),
+        (header(21, 0, FTFG_PAYLOAD), SegRefusal::Short, "0 segments"),
+        (header(21, 552, FTFG_PAYLOAD), SegRefusal::TooMany, "552 segments"),
+        (header(16, (FTFG_PAYLOAD >> 16) as u32 + 1, FTFG_PAYLOAD), SegRefusal::TooMany, "64 KiB over 16,384 segments"),
+        (plan::segments(0, 551, FTFG_PAYLOAD), SegRefusal::NotPowerOfTwo, "0 B"),
+        (plan::segments(3 * MIB, 386, FTFG_PAYLOAD), SegRefusal::NotPowerOfTwo, "3 MiB"),
+        (plan::segments(65_000, 3, 150_000), SegRefusal::NotPowerOfTwo, "65,000 B"),
+    ];
+    for (got, want, what) in refused {
+        if got != Err(want) {
+            kprint!(" model-seg: {} -> {:?} (want {:?})\n", what, got, want);
+            fail("a bad segment geometry was not refused");
+        }
+    }
+    kprint!(
+        " [P-model-seg] PASS segment size from the HNX header (segment_size()): an ftFg-shaped header (2 MiB x {} segments, payload {} B > 1 GiB) passes from its {} header bytes alone (no payload byte read); refused: size 0, 3 MiB and 65,000 B (not a power of two), 2 KiB (< 4 KiB), 4 MiB (> 2 MiB), 550 and 0 segments (count x size < payload), 552 (overshoot), 64 KiB over 16,384 segments; the gate model's signed header passes ({} KiB segments)\n",
+        FTFG_SEGS, FTFG_PAYLOAD, neuro_hnx::HEADER_LEN, gate_seg >> 10
+    );
+}
+
+/// Model phase 2 item 2 gate `[P-model-arenas]`, before any worker starts (worker tables are fixed at start).
+/// QEMU (`smpboot`): the planner places two arenas of `reserve()`'s figure plus the header page for an ftFg-sized
+/// context-4096 declaration in GB3 (0xC000_0000..4 GiB), refuses a third, and admission accepts the declaration
+/// against a GB3 arena. Both builds: GB3, checked against the device tree (one `/memory` range, clear of
+/// `/reserved-memory` and the kernel's ranges), is split between the two engine workers, each mapping only its own
+/// arena (2 MiB blocks, read-write); a third arena in what is left is refused. On CM5 the workers start before the
+/// model volume is read, so the grant is model-agnostic and the load's admission checks the model against it. No
+/// GB3 RAM (QEMU -m 512M): REFUSED with the reason, the workers keep their 4 MiB .bss arenas (the gate model's).
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+fn p_model_arenas(inv: Option<&boot_abi::fdt::Inventory>) {
+    use hal::modelplan as plan;
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-model-arenas] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    const MIB: u64 = 1 << 20;
+    // The planner on an ftFg-sized declaration (QEMU gate: reserve() needs the Conductor's engine-entry).
+    #[cfg(feature = "smpboot")]
+    let planned = {
+        let ftfg = conductor_engine_entry::Declared { payload_bytes: 1_155_217_664, arena_bytes: 32 << 20, state_bytes_per_session: 462_700_000, max_context: plan::MAX_CTX };
+        let Ok(r) = conductor_engine_entry::reserve(ftfg, conductor_engine_entry::Limits { max_ctx: plan::MAX_CTX, max_answer: 1600 }) else {
+            fail("reserve() refused the ftFg-sized declaration");
+        };
+        let Some(each) = plan::arena_bytes(r.arena) else { fail("no arena size for the declaration") };
+        let mut out = [(0u64, 0u64); 3];
+        let used = match plan::place(plan::GB3, each, 2, &mut out) {
+            Ok(u) => u,
+            Err(e) => {
+                kprint!(" model-arenas: two arenas of {} B refused: {:?}\n", each, e);
+                fail("two ctx-4096 arenas did not fit GB3");
+            }
+        };
+        let mut out3 = [(0u64, 0u64); 3];
+        let third = plan::place(plan::GB3, each, 3, &mut out3);
+        if !matches!(third, Err(plan::ArenaRefusal::NoFit { .. })) || out3 != [(0, 0); 3] {
+            fail("three ctx-4096 arenas were not refused");
+        }
+        if let Err(why) = admit_reserve(ftfg, 0x6000_0000, each) {
+            kprint!(" model-arenas: {}\n", why);
+            fail("admission refused a model whose arena (+ header page) is exactly a planned arena");
+        }
+        if admit_reserve(ftfg, 0x6000_0000, each - plan::ARENA_ALIGN).is_ok() {
+            fail("admission accepted an arena one block short of reserve() + the header page");
+        }
+        alloc::format!(
+            "planner: ftFg-sized ctx-{} declaration, reserve() arena {} B + header page -> {} MiB each, two placed in GB3 at {:#x} and {:#x} ({} of {} MiB), three refused ({:?}); admission accepts it in that arena and refuses one block less; ",
+            plan::MAX_CTX, r.arena, each / MIB, out[0].0, out[1].0, used / MIB, (plan::GB3.1 - plan::GB3.0) / MIB, third.err().unwrap_or(plan::ArenaRefusal::Request)
+        )
+    };
+    #[cfg(not(feature = "smpboot"))]
+    let planned = alloc::string::String::new();
+    // The grant: the free part of GB3 (device tree), split between the two engine workers.
+    let keep: &[(u64, u64)] = if cfg!(feature = "cm5") {
+        // CM5: the kernel image + .bss, crashrec, frame + JIT pool, handoff pages, the model window, the engine VA.
+        &[(0x0100_0000, 0x0400_0000), (0x0800_0000, 0x0900_0000), (0x3000_0000, 0x3820_0000), (0x3FFA_0000, 0x4000_0000), (0x4000_0000, 0xA000_0000), (0xB000_0000, 0xB020_0000)]
+    } else {
+        // QEMU: the kernel's first 512 MiB, the low model window and the engine VA.
+        &[(0x4000_0000, 0x6000_0000), (0x8000_0000, 0xB020_0000)]
+    };
+    let Some(inv) = inv else {
+        if cfg!(feature = "cm5") {
+            fail("no device tree: GB3 cannot be checked (C4)");
+        }
+        kprint!(" [P-model-arenas] REFUSED no device tree: GB3 cannot be checked; the workers keep their {} MiB .bss arenas\n", arch_aarch64::smp::ARENA_BYTES >> 20);
+        return;
+    };
+    // The largest 2 MiB-aligned span of GB3 that is RAM, unreserved and clear of the kernel's ranges.
+    let mut span = None;
+    let mut size = plan::GB3.1 - plan::GB3.0;
+    while size >= plan::ARENA_ALIGN {
+        if let Ok(s) = boot_abi::modelregion::choose(inv, size, &[plan::GB3], keep) {
+            span = Some(s);
+            break;
+        }
+        size -= plan::ARENA_ALIGN;
+    }
+    let Some((base, len)) = span else {
+        kprint!(" [P-model-arenas] REFUSED no part of GB3 is free RAM ({} MiB discovered): {}the workers keep their {} MiB .bss arenas; a model needing more is refused at admission\n", inv.mem_total() >> 20, planned, arch_aarch64::smp::ARENA_BYTES >> 20);
+        return;
+    };
+    let w = (base, base + len);
+    // Each grant must hold at least a context-4096 ftFg arena (474 MiB, the Conductor's figure + the header page).
+    let min = plan::arena_bytes(496_608_051).unwrap_or(u64::MAX);
+    let mut slots = [(0u64, 0u64); 2];
+    if let Err(e) = plan::split(w, ARENA_WORKERS.len(), min, &mut slots) {
+        kprint!(" [P-model-arenas] REFUSED GB3's free span {:#x}..{:#x} cannot hold two {} MiB arenas ({:?}): {}the workers keep their {} MiB .bss arenas\n", w.0, w.1, min / MIB, e, planned, arch_aarch64::smp::ARENA_BYTES >> 20);
+        return;
+    }
+    for (&idx, &(pa, l)) in ARENA_WORKERS.iter().zip(slots.iter()) {
+        if let Err(e) = arch_aarch64::smp::grant_worker_arena(idx, pa, l) {
+            kprint!(" model-arenas: core {} arena {:#x}+{} MiB refused: {:?}\n", idx, pa, l / MIB, e);
+            fail("a worker arena could not be granted");
+        }
+    }
+    // A third ctx-4096 arena does not fit GB3's free span: refused by the planner (three in the span) and by the grant
+    // (no room left: it overlaps a granted arena).
+    let third_plan = plan::place(w, min, 3, &mut [(0u64, 0u64); 3]);
+    let third_grant = arch_aarch64::smp::grant_worker_arena(1, slots[0].0, min);
+    if !matches!(third_plan, Err(plan::ArenaRefusal::NoFit { .. })) || third_grant.is_ok() {
+        fail("a third ctx-4096 arena was not refused");
+    }
+    if arch_aarch64::smp::worker_arena(ARENA_WORKERS[0]) != slots[0] || arch_aarch64::smp::worker_arena(1).1 != arch_aarch64::smp::ARENA_BYTES as u64 {
+        fail("the granted arenas are not the workers' arenas");
+    }
+    kprint!(
+        " [P-model-arenas] PASS {}granted: GB3 {:#x}..{:#x} (one /memory range, clear of {} reserved range(s) and the kernel's ranges) split into two {} MiB arenas for cores {} ({:#x}) and {} ({:#x}), each mapped read-write in that worker's tables only (2 MiB blocks), each >= a ctx-{} ftFg arena ({} MiB); a third refused ({:?} / grant {:?}); MAX_CTX {}; the .bss arenas stay for workers without a grant\n",
+        planned, w.0, w.1, inv.nresv, slots[0].1 / MIB, ARENA_WORKERS[0], slots[0].0, ARENA_WORKERS[1], slots[1].0, plan::MAX_CTX, min / MIB, third_plan.err().unwrap_or(plan::ArenaRefusal::Request), third_grant.err(), plan::MAX_CTX
+    );
 }
 
 /// ADR 0060 P1(a) gate `[P-smp-litmus]`: the memory-ordering suite between core 0 and a worker core (store buffering
