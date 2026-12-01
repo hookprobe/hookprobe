@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Add the model volume (p3, MBR type 0xDB) to a CM5 eMMC, touching nothing else.
+"""Add the model volume (p3, MBR type 0xDB) to a CM5 eMMC, touching nothing else; stage / activate a model in it.
 
 Design note docs/design/heqk-model-from-emmc-2026-11-30.md, condition C1. Run by the OPERATOR only (Red), with the
 CM5 in rpiboot mass-storage mode so its eMMC is a block device on the bench host (the same path used to place the
@@ -28,6 +28,12 @@ Usage:
   add-model-volume.py DEVICE --write --confirm DEVICE --model model.container
                                                                # the same, plus the bench gate model in half A
   add-model-volume.py DEVICE --verify --expect-p3 LBA --expect-hash HEX [--expect-model-hash HEX]
+  add-model-volume.py DEVICE --stage-model CONTAINER --confirm DEVICE   write the INACTIVE half of an existing p3
+                                                                      (read back; the manifest is not changed)
+  add-model-volume.py DEVICE --activate --expect-model-hash HEX --confirm DEVICE
+                                                                      re-hash the inactive half, then flip the
+                                                                      manifest to it (generation + 1)
+  (an HNX file is wrapped into an HQMODEL1 container first: tools/flash/hnx-to-container.py)
                                                                # read-only check after the gadget re-enumerated:
                                                                # THIS mode's PASS is the batch evidence
   Add --size-ok to accept a device whose size is not the bench eMMC's (e.g. an image file in a test).
@@ -60,7 +66,7 @@ def args():
     a = sys.argv[1:]
     if not a or a[0].startswith("-"):
         sys.exit(__doc__)
-    opts = {"path": a[0], "write": False, "verify": False, "size_ok": False}
+    opts = {"path": a[0], "write": False, "verify": False, "size_ok": False, "activate": False}
     i = 1
     while i < len(a):
         k = a[i]
@@ -70,14 +76,21 @@ def args():
             opts["verify"] = True
         elif k == "--size-ok":
             opts["size_ok"] = True
-        elif k in ("--confirm", "--expect-p3", "--expect-hash", "--expect-model-hash", "--model") and i + 1 < len(a):
+        elif k == "--activate":
+            opts["activate"] = True
+        elif k in ("--confirm", "--expect-p3", "--expect-hash", "--expect-model-hash", "--model", "--stage-model") and i + 1 < len(a):
             opts[k[2:].replace("-", "_")] = a[i + 1]
             i += 1
         else:
             fail(f"unknown argument {k!r}")
         i += 1
-    if opts["write"] and opts["verify"]:
-        fail("--write and --verify are separate runs")
+    modes = [m for m in ("write", "verify", "activate") if opts[m]] + (["stage"] if opts.get("stage_model") else [])
+    if len(modes) > 1:
+        fail(f"{' and '.join(modes)} are separate runs")
+    if (opts.get("stage_model") or opts["activate"]) and opts.get("confirm") != opts["path"]:
+        fail("--stage-model / --activate need --confirm <the same device path>")
+    if opts["activate"] and not opts.get("expect_model_hash"):
+        fail("--activate needs --expect-model-hash HEX (the staged container's sha256, from --stage-model)")
     if opts["write"] and opts.get("confirm") != opts["path"]:
         fail("--write needs --confirm <the same device path>")
     if opts.get("model") and not opts["write"]:
@@ -238,8 +251,109 @@ def verify(f, total, expect_p3, expect_hash, expect_model_hash=None):
           f"sha256 LBA 1..{expect_p3} = {h} (unchanged)")
 
 
+def existing_p3(f):
+    """(p3 start LBA, manifest copy 0, copy 1, active half 1|2, generation) of the EXISTING model volume."""
+    mbr = read_at(f, 0, 1)
+    if mbr[510:512] != b"\x55\xaa":
+        fail("LBA 0 has no MBR signature")
+    p3s = [e for e in entries(mbr) if e[1] == TYPE_P3]
+    if len(p3s) != 1:
+        fail(f"expected exactly one model volume (type 0xDB), found {len(p3s)}")
+    _, _, start, size = p3s[0]
+    if size != P3_SECT:
+        fail(f"p3 is {size} sectors, not {P3_SECT}")
+    head = read_at(f, start, 2)
+    c0, c1 = head[:SECTOR], head[SECTOR:]
+    if c0 != c1 or c0[:8] != MAGIC:
+        fail("the two manifest copies differ or are not HQMVOL1")
+    _, active, gen, half, first, length = struct.unpack_from("<IIQQQQ", c0, 8)
+    if (half, first) != (MODEL_HALF, MAN_SECT) or active not in (1, 2):
+        fail(f"unexpected manifest: active {active} half {half} first {first}")
+    return start, c0, active, gen, length
+
+
+def half_lba(p3, half):
+    return p3 + MAN_SECT + (half - 1) * MODEL_HALF
+
+
+def stage(f, path, container_path):
+    """Write a container into the INACTIVE half of an existing p3 and read it back (cache dropped). The manifest
+    is NOT changed: the active half keeps serving until `--activate`."""
+    p3, man, active, gen, _ = existing_p3(f)
+    inactive = 3 - active
+    model = load_container(container_path)
+    mh = hashlib.sha256(model).hexdigest()
+    before = hash_range(f, 1, p3)
+    lba = half_lba(p3, inactive)
+    print(f"stage: p3 at LBA {p3}, half {'AB'[active - 1]} active (gen {gen}); writing {len(model)} B into half "
+          f"{'AB'[inactive - 1]} at LBA {lba}, sha256 {mh}")
+    pad = (-len(model)) % SECTOR
+    f.seek(lba * SECTOR)
+    step = 1 << 22
+    for o in range(0, len(model), step):
+        f.write(model[o:o + step])
+    if pad:
+        f.write(bytes(pad))
+    drop_cache(f)
+    n = (len(model) + SECTOR - 1) // SECTOR
+    h = hashlib.sha256()
+    left, at = len(model), lba
+    while left > 0:
+        k = min(1 << 13, (left + SECTOR - 1) // SECTOR)
+        b = read_at(f, at, k)
+        h.update(b[:min(left, k * SECTOR)])
+        left -= k * SECTOR
+        at += k
+    if h.hexdigest() != mh:
+        fail("staged container read-back differs: CHECK THE CARD")
+    if read_at(f, p3, 2) != man + man:
+        fail("the manifest changed during staging: CHECK THE CARD")
+    if hash_range(f, 1, p3) != before:
+        fail("the sectors before p3 CHANGED: CHECK THE CARD")
+    print(f"STAGED: half {'AB'[inactive - 1]} holds {len(model)} B sha256 {mh} (read back, cache dropped); the manifest "
+          f"still names half {'AB'[active - 1]}; p1/p2/DataVolume unchanged. Next: --activate --expect-model-hash {mh}")
+
+
+def activate(f, expect_hash):
+    """Flip the manifest to the inactive half after re-hashing it (cache dropped): generation + 1."""
+    p3, man, active, gen, _ = existing_p3(f)
+    inactive = 3 - active
+    lba = half_lba(p3, inactive)
+    head = read_at(f, lba, 1)
+    if head[:8] != b"HQMODEL1":
+        fail(f"half {'AB'[inactive - 1]} does not start with an HQMODEL1 container")
+    length = struct.unpack_from("<Q", head, 40)[0]
+    if not 0 < length <= MODEL_HALF * SECTOR:
+        fail(f"half {'AB'[inactive - 1]}: container length {length} out of range")
+    h, left, at = hashlib.sha256(), length, lba
+    while left > 0:
+        k = min(1 << 13, (left + SECTOR - 1) // SECTOR)
+        b = read_at(f, at, k)
+        h.update(b[:min(left, k * SECTOR)])
+        left -= k * SECTOR
+        at += k
+    if h.hexdigest() != expect_hash:
+        fail(f"half {'AB'[inactive - 1]} sha256 {h.hexdigest()} != expected {expect_hash}")
+    new = manifest_sector(inactive, gen + 1, length)
+    f.seek(p3 * SECTOR)
+    f.write(new + new)
+    drop_cache(f)
+    if read_at(f, p3, 2) != new + new:
+        fail("manifest read-back differs: CHECK THE CARD")
+    print(f"ACTIVATED: half {'AB'[inactive - 1]} (gen {gen + 1}, {length} B, sha256 {expect_hash}); half "
+          f"{'AB'[active - 1]} kept as the previous model")
+
+
 def main():
     o = args()
+    if o.get("stage_model") or o["activate"]:
+        with open(o["path"], "r+b") as f:
+            check_device(o["path"], dev_sectors(f), o["size_ok"])
+            if o["activate"]:
+                activate(f, o["expect_model_hash"])
+            else:
+                stage(f, o["path"], o["stage_model"])
+        return
     path = o["path"]
     with open(path, "r+b" if o["write"] else "rb") as f:
         total = dev_sectors(f)
