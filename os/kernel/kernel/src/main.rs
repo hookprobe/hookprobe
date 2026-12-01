@@ -19476,7 +19476,12 @@ fn p_frame_free() -> bool {
 
     // (2) free all (the walker + the scrub included); every freed frame reads back zero.
     let (t, walk0) = (ff::cntpct(), ff::walked());
-    let freed_all = a.iter().fold(true, |ok, &f| be::free(f).is_ok() && ok);
+    // every frame is freed (no short-circuit): count the failures
+    let mut fails = 0usize;
+    for &f in a.iter() {
+        fails += usize::from(be::free(f).is_err());
+    }
+    let freed_all = fails == 0;
     let t_free = ff::cntpct() - t;
     let walk_per_free = (ff::walked() - walk0) / N as u64;
     let scrubbed = a.iter().all(|&f| frame_is(f, 0));
@@ -19526,7 +19531,11 @@ fn p_frame_free() -> bool {
     let as_tables = ff::stats().in_use == before_as;
 
     // the rest of the second batch
-    let rest = b[3..].iter().fold(true, |ok, &f| be::free(f).is_ok() && ok);
+    let mut rest_fails = 0usize;
+    for &f in b[3..].iter() {
+        rest_fails += usize::from(be::free(f).is_err());
+    }
+    let rest = rest_fails == 0;
 
     // (6) exact stats.
     let s2 = ff::stats();
