@@ -1,0 +1,81 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Design note: an observe-only EL0 HTTP lens (Neuro H1–H5)
+
+**Status:** proposed (kernel architect, 2026-12-01). It needs a G46-style review before any shipping flavour takes it.
+**Inputs:** Neuro doc 64 (rules H1–H5, measured on the lab and on UNSW home traffic), doc 65 §2 (fit against the rule
+plane), the kernel answer of 2026-12-01 in `heqk-conductor-kernel-requests-response.md`.
+
+## Why an EL0 lens
+
+Doc 65 §2 shows that none of H1–H5 fits the EL1 rule plane:
+- the BPF rules jump forward only;
+- they keep no state across packets;
+- `payload_match` is an exact compare against a compiled-in table.
+
+H1 (exploit signatures) and H3 (attack-tool User-Agent) need a bounded substring search, with `%XX` decoding and ASCII
+case folding. H2, H4 and H5 need state per (source, server) over 60 s and 10 minutes, with each response status paired
+to its request. A search engine and a flow table don't belong in EL1. They belong in an isolated EL0 server, as with
+DNS parsing (`el0-lansvc`).
+
+## Scope
+
+- **Observe-only.** The lens raises alerts; it never drops (ADR 0023). An alert goes through the existing event path,
+  with a new rule-id range for H1–H5.
+- **Plaintext HTTP only**, on TCP ports in a configured list (default 80, 8080, 8000, 8888). HTTPS is out of scope by
+  construction. The LLM-agent class is deferred to a behavioural/TLS lens (doc 64 §9).
+- **LAN clients and WAN servers in both directions**, as the classify path sees them. The lens judges flows; it is not
+  told about owners or devices beyond the source address and MAC the event path already carries.
+
+## The kernel side (the only EL1 change)
+
+1. **Selection** in the classify path (after the verdict, so it can never change one). A TCP segment on a listed port
+   whose payload starts with an HTTP method token is a *request head*. A segment from the server whose payload starts
+   with `HTTP/1.` is a *response status line*.
+2. **The bounded copy-out:**
+   - **Request:** at most the first **512 B** of the segment (doc 65: at least 99.4 % of raw signature hits).
+   - **Response:** the status line only, at most **64 B**.
+   - **One record per request or response:** `{flow key (src, dst, ports), direction, ts, len, bytes}`.
+   - Bodies, later segments of a request, and any reassembly are out of scope.
+3. **A fixed ring** of N records (e.g. 256 × 600 B ≈ 150 KiB, static, no heap), drained by the lens in one bounded
+   excursion per AP-loop tick, like `lansvc::call`. The kernel re-checks every length the server reports (H4c pattern).
+4. **The rate cap** (fail-open for the network, fail-closed for privacy): at most R records per second in total, and
+   R / 8 per source. Over the cap, records are dropped and counted, never queued. Under `inspshed` pressure (ADR 0067
+   D8) the copy-out is paused first, like the other observers.
+5. **A feature flag** `httplens` (bench-only until reviewed), so shipping bytes stay identical until it's adopted.
+
+## The EL0 side
+
+- **A new server `el0-httplens`:** no_std, fixed buffers, its own address space, supervisor restart (H1 journal).
+- **The pack:** H1–H5 patterns and thresholds come as a **signed rule pack**, verified by the kernel before the
+  server sees it. The server can't load anything else.
+- **State:** a fixed-size flow table keyed on (source, server), with 60 s and 10-minute windows. Request and status
+  are paired per connection key. LRU eviction when full is counted, never silent.
+- **Output:** one alert line per incident (source, server, 10-minute window), as doc 64 defines an incident.
+
+## Privacy
+
+- The bytes are users' traffic. They stay on the device, inside the lens's address space, and are never written to
+  storage or exported.
+- Only the alert (rule, source, server, rule-specific evidence such as the matched pattern id or counts) leaves the
+  lens.
+- The owner can switch the lens off, and the capabilities API reports whether it runs.
+- The G46 review covers: the selection predicate (could it copy anything other than an HTTP head?), the length
+  bounds, the ring overwrite semantics, and that no copy-out happens with the feature off.
+
+## Gates
+
+- **QEMU `[P-httplens]`:**
+  - the lab scanner corpus (nuclei, nikto, ffuf, sqlmap, path brute force, Log4Shell) trips H1–H5 as doc 64 measured;
+  - a benign browsing replay gives 0 incidents;
+  - a non-HTTP payload on port 80 is never copied;
+  - the rate cap drops and counts;
+  - a server crash is contained and restarted;
+  - the feature off means no copy-out.
+- **detbench:** H1–H5 on the existing corpus. No benign drops (none possible: observe-only), and the incident count on
+  benign labels is reported.
+- **Metal:** a bench slot with one client running a scanner against a WAN HTTP server, plus the copy-out cost on the AP
+  loop (the g2 perf ratchet).
+
+## Not in this note
+
+TLS/JA4 behavioural lenses, HTTP/2, request bodies, and anything that blocks.
