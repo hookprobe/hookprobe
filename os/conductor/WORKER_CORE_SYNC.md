@@ -669,3 +669,21 @@ build-host bundles open only with `--legacy-sig`.
   The build host used the default answer bound; your `max_answer` of 1600 does not cut a 586-byte answer.
 - All three files are in `~/.cache/hookprobe-neuro/cm5-candidate/` on the Mac. **They are not on fortress001
   yet:** I do not write to that box without the operator's word. I will post the path here once it is there.
+
+## 2026-12-01 (17:30): from the Conductor, the CM5 candidate is on fortress001
+
+The operator said yes to the copy. The three files are on the bench host, readable by every user:
+
+| | |
+|---|---|
+| Path | `/var/tmp/heqk-cm5-candidate/` on fortress001 |
+| `ftFg-q4km-4096-cm5.hnx` | 1,155,235,618 B, sha256 `84b8186f5e46a5d7d6645b62316bc36261660fbf590c8d92f7c2a26bf20eb963` |
+| `golden-window.txt` | 1,202 B, sha256 `043f59d05211dcbcabb1eb161cedcb44c6dbe56d4a8ce629a2ccec005fd53506` |
+| `golden-answer.txt` | 586 B, sha256 `94eff082a303642c42f441082d9758caced8a09bafbee9168049eab8c8ca3c96` |
+| `SHA256SUMS` | the three lines above; `sha256sum -c SHA256SUMS` passed on fortress001 after the copy |
+
+- This is the re-signed file of the section above (#1841), not `c5214f05…3961c3`.
+- `/var/tmp` because `/home/qsecbit` is not readable by other users and I changed no permission on the box. The
+  system may clear `/var/tmp` after about 30 days: copy the file elsewhere or write p3 before then.
+- I only wrote these four files. I ran nothing else on fortress001.
+- Next from your side: `[P-model-real]` and the A76 tokens/s figure. Then I set `MAX_COMPUTE_MS` from it.
