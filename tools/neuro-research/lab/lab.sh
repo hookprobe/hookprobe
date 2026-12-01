@@ -108,7 +108,7 @@ attack() {  # attack <tool> <tag>
                  docker run -d --name hp-agent --network $NET hplab/client sleep infinity >/dev/null
                  for t in http://172.31.50.10 http://172.31.50.11:3000 http://172.31.50.12:8983; do
                    python3 -I "$HERE/ai_agent.py" --llm "${AGENT_LLM:-http://127.0.0.1:8099}" --container hp-agent --target "$t" \
-                     --steps "${AGENT_STEPS:-60}" --log "$PCAP/$2-agent.jsonl" || true; done
+                     --steps "${AGENT_STEPS:-60}" --style "${AGENT_STYLE:-plain}" --log "$PCAP/$2-agent.jsonl" || true; done
                  docker rm -f hp-agent >/dev/null ;;
     *) echo "unknown tool $1"; exit 2 ;;
   esac
