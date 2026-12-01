@@ -19475,9 +19475,10 @@ fn p_frame_free() -> bool {
     }
 
     // (2) free all (the walker + the scrub included); every freed frame reads back zero.
-    let t = ff::cntpct();
+    let (t, walk0) = (ff::cntpct(), ff::walked());
     let freed_all = a.iter().fold(true, |ok, &f| be::free(f).is_ok() && ok);
     let t_free = ff::cntpct() - t;
+    let walk_per_free = (ff::walked() - walk0) / N as u64;
     let scrubbed = a.iter().all(|&f| frame_is(f, 0));
     let s1 = ff::stats();
     let back_to_start = s1.in_use == s0.in_use && s1.frees - s0.frees == N as u64;
@@ -19564,11 +19565,11 @@ fn p_frame_free() -> bool {
         && exact;
     let ns = |t: u64| t * 1_000_000_000 / freq / N as u64;
     kprint!(
-        " [P-frame-free] {} ADR 0061 M3/D3 (PS-27) frame free over hal::framemap: 1000 frames alloc (zeroed, distinct={}) -> free all (scrubbed, each reads 0={}) -> alloc 1000 again: the SAME frames, watermark unmoved={}; refused + counted, frame kept: double free={} unaligned={} out-of-pool={} pinned (DMA owner)={} IRQ context={} still mapped in a live address space (frame + its root)={}; after the teardown (root unregistered, tlbi aside1is, private tables freed)={} the frame frees={}; stats exact (counters == bitmap recount, each refusal +1, mapped +2, in use back to {} of {} frames, pinned {})={}; IRQ-context allocs {}, roots registered {}; cost per frame: bump alloc {} ticks ({} ns), reuse alloc {} ticks ({} ns), free incl. walker + scrub {} ticks ({} ns) at {} Hz\n",
+        " [P-frame-free] {} ADR 0061 M3/D3 (PS-27) frame free over hal::framemap: 1000 frames alloc (zeroed, distinct={}) -> free all (scrubbed, each reads 0={}) -> alloc 1000 again: the SAME frames, watermark unmoved={}; refused + counted, frame kept: double free={} unaligned={} out-of-pool={} pinned (DMA owner)={} IRQ context={} still mapped in a live address space (frame + its root)={}; after the teardown (root unregistered, tlbi aside1is, private tables freed)={} the frame frees={}; stats exact (counters == bitmap recount, each refusal +1, mapped +2, in use back to {} of {} frames, pinned {})={}; IRQ-context allocs {}, roots registered {}; cost per frame: bump alloc {} ticks ({} ns), reuse alloc {} ticks ({} ns), free incl. walker ({} table entries read) + scrub {} ticks ({} ns) at {} Hz\n",
         if pass { "PASS" } else { "FAIL" },
         distinct && zeroed, scrubbed && freed_all, reused && back_to_start, double, unaligned, oop, pinned, irq, walker,
         torn, after_teardown && as_tables && rest, s2.in_use, s2.nframes, s2.pinned, exact, irq_allocs, ff::roots(),
-        t_bump / N as u64, ns(t_bump), t_reuse / N as u64, ns(t_reuse), t_free / N as u64, ns(t_free), freq
+        t_bump / N as u64, ns(t_bump), t_reuse / N as u64, ns(t_reuse), walk_per_free, t_free / N as u64, ns(t_free), freq
     );
     pass
 }

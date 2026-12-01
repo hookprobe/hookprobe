@@ -210,12 +210,18 @@ pub fn roots() -> usize {
 }
 
 const OA: u64 = 0x0000_FFFF_FFFF_F000;
+/// Table entries the walker has read (all frees): the walk's size, reported by `[P-frame-free]`.
+static WALKED: AtomicU64 = AtomicU64::new(0);
+pub fn walked() -> u64 {
+    WALKED.load(Ordering::Relaxed)
+}
 const AP_EL0: u64 = 1 << 6;
 
 /// Does the table at `t` (level 1..=3), or anything below it, reference `frame` — as a table, or as an EL0-accessible
 /// leaf? `skip`: an L1 whose entries equal to it are not walked (the kernel's, already walked).
 fn refs(t: usize, level: u32, frame: u64, skip: Option<usize>) -> bool {
     let p = t as *const u64;
+    WALKED.fetch_add(512, Ordering::Relaxed);
     for i in 0..512 {
         let e = unsafe { core::ptr::read_volatile(p.add(i)) };
         if e & 1 == 0 {
