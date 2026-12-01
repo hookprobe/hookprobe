@@ -8,10 +8,6 @@
 /// Bounded DTB reader for HBoot platform discovery (ADR 0061 D1, ADR 0062 T0). Pure; LTO drops it from
 /// any image that does not call it.
 pub mod fdt;
-/// ADR 0061 / P4: where the worker cores' model region may go, from the device tree (pure).
-pub mod modelregion;
-/// P4 / design note C1: the model volume (p3, 0xDB) and its HQMVOL1 manifest, parsed (pure).
-pub mod modelvol;
 /// ADR 0060 S0b: the pure checks HBoot applies to a kernel request to start a secondary core (hvc #4).
 pub mod smp;
 /// ADR 0062 T0: pure ID-register decoding + the SMCCC probe gate/order (detected state only, never a PASS).
@@ -318,3 +314,13 @@ pub const HBOOT_IMAGE_END_MAX: usize = HBOOT_STACK_TOP - HBOOT_STACK_RESERVE; //
 
 /// Physical load/link address of the kernel payload.
 pub const KERNEL_LOAD_PA: usize = 0x0100_0000; // 16 MiB
+
+// P4 model helpers, for the kernel only. They are declared LAST and behind `model`, so HBoot's copy of boot-abi stays
+// byte-identical (its panic-location line numbers included): OTA refuses an image whose boot loader differs ("boot-loader
+// updates are USB-only"). Never insert lines above this point without proving HBoot unchanged.
+/// ADR 0061 / P4: where the worker cores' model region may go, from the device tree (pure).
+#[cfg(any(test, feature = "model"))]
+pub mod modelregion;
+/// P4 / design note C1: the model volume (p3, 0xDB) and its HQMVOL1 manifest, parsed (pure).
+#[cfg(any(test, feature = "model"))]
+pub mod modelvol;

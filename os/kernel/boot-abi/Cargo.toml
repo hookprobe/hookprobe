@@ -19,3 +19,5 @@ fips205 = { version = "0.4", default-features = false, features = ["slh_dsa_sha2
 [features]
 # The shared hybrid-signature + anti-rollback verifier (boot-abi::verify).
 otaverify = ["dep:ed25519-compact", "dep:fips205"]
+# P4 model helpers (modelregion, modelvol): kernel only, never HBoot (keeps HBoot byte-identical).
+model = []
