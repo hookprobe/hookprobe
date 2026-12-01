@@ -551,7 +551,7 @@ impl Mmu {
     /// identity/kernel mappings (copied) but has its own user (high-VA) tables,
     /// tagged with a unique 16-bit ASID. Returns (l1_root_pa, asid). ASID-tagged
     /// TLB entries mean switching between address spaces needs NO full flush.
-    pub fn new_addr_space(&self) -> (usize, u16) {
+    pub fn new_addr_space(&self) -> (usize, u16) { #[cfg(feature = "framefree")] if crate::framefree::roots_full() { return (0, 0); } // the walker must know every space
         let l1 = self.alloc_frame_raw();
         if l1 == 0 {
             return (0, 0);
@@ -561,7 +561,7 @@ impl Mmu {
             unsafe { write_volatile((l1 as *mut u64).add(i), read_volatile(src.add(i))) };
         }
         let asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed);
-        #[cfg(feature = "framefree")] crate::framefree::note_root(l1); (l1, asid)
+        #[cfg(feature = "framefree")] if !crate::framefree::note_root(l1) { return (0, 0); } (l1, asid)
     }
 
     /// Map an EL0 RW data page into a specific address space (its own tables for
@@ -805,42 +805,56 @@ impl Mmu {
         crate::framefree::free(pa, kernel_l1())
     }
 
-    /// Tear an address space from `new_addr_space` down: refused for the kernel root or while it is the live TTBR0.
-    /// Its root leaves the walker's registry, its ASID is invalidated (`tlbi aside1is` + `dsb ish`), then every
-    /// PRIVATE table (an L1 entry that differs from the kernel's, its L2 and that L2's L3s) and the L1 return to the
-    /// pool. The EL0 frames it mapped are the caller's to free after this. ASIDs are not reused.
+    /// Tear an address space from `new_addr_space` down. Refused (nothing changed) for the kernel root, while it is
+    /// the live TTBR0, or while ANY thread's saved TTBR0 names it (`framefree::root_busy`; none installed =
+    /// refused). The whole teardown runs IRQ-masked: the root leaves the walker's registry, its ASID is invalidated
+    /// (`tlbi aside1is` + `dsb ish`), then every PRIVATE table returns to the pool — an L1 entry that differs from the
+    /// kernel's names a private L2; inside it, an entry equal to the kernel L2's same slot (a `table_for_write` clone
+    /// still pointing at a SHARED kernel L3) is skipped, any other table entry names a private L3 — and the L1 always
+    /// last, whatever a table free returned. The EL0 frames it mapped are the caller's to free after this. ASIDs are
+    /// not reused (gap G60).
     pub fn free_addr_space(&self, l1: usize, asid: u16) -> bool {
         if l1 == 0 || asid == 0 || l1 == kernel_l1() {
             return false;
         }
-        let cur: u64;
-        unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
-        if (cur & ADDR_MASK) as usize == l1 {
-            return false;
-        }
-        crate::framefree::forget_root(l1);
-        unsafe {
-            core::arch::asm!("dsb ishst");
-            core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
-            core::arch::asm!("dsb ish");
-            core::arch::asm!("isb");
-        }
-        let (r, k) = (l1 as *const u64, l1_ptr() as *const u64);
-        let mut ok = true;
-        for i in 0..512 {
-            let e = unsafe { read_volatile(r.add(i)) };
-            if e & 3 != 3 || e == unsafe { read_volatile(k.add(i)) } {
-                continue;
+        crate::framefree::masked(|| {
+            let cur: u64;
+            unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
+            if (cur & ADDR_MASK) as usize == l1 || crate::framefree::root_busy(l1) {
+                return false;
             }
-            let l2 = (e & ADDR_MASK) as usize;
-            for j in 0..512 {
-                let e2 = unsafe { read_volatile((l2 as *const u64).add(j)) };
-                if e2 & 3 == 3 {
+            crate::framefree::forget_root(l1);
+            unsafe {
+                core::arch::asm!("dsb ishst");
+                core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
+                core::arch::asm!("dsb ish");
+                core::arch::asm!("isb");
+            }
+            let (r, k) = (l1 as *const u64, l1_ptr());
+            let mut ok = true;
+            for i in 0..512 {
+                let e = unsafe { read_volatile(r.add(i)) };
+                if e & 3 != 3 || e == unsafe { read_volatile(k.add(i)) } {
+                    continue;
+                }
+                let l2 = (e & ADDR_MASK) as usize;
+                let k2 = Self::table_at(k, i); // the kernel's L2 for this slot, if it has one
+                for j in 0..512 {
+                    let e2 = unsafe { read_volatile((l2 as *const u64).add(j)) };
+                    if e2 & 3 != 3 {
+                        continue;
+                    }
+                    if let Some(kt) = k2 {
+                        if e2 == unsafe { read_volatile(kt.add(j)) } {
+                            continue; // a shared kernel L3, not this space's
+                        }
+                    }
                     ok &= self.free_frame_checked((e2 & ADDR_MASK) as usize).is_ok();
                 }
+                ok &= self.free_frame_checked(l2).is_ok();
             }
-            ok &= self.free_frame_checked(l2).is_ok();
-        }
-        ok && self.free_frame_checked(l1).is_ok()
+            // the L1 regardless: its root is already unregistered and its ASID invalidated
+            self.free_frame_checked(l1).is_ok() && ok
+        })
     }
 }
