@@ -412,9 +412,16 @@ pub struct Ari {
     hist: [Hist; HIST_N],
     hist_decayed_s: u64,
     cool: [(u16, u64); COOL_N],
+    /// Client-visible changes, stored as the second each one stops counting (its time + 24 h; 0 = empty slot): an
+    /// expiry is representable for a change made before this boot (G59 restore), a past time on a boot clock is not.
     changes: [u64; CHG_N],
     /// The current configuration is the boot ACS choice, not an ARI change: no dwell period applies to it.
     boot_choice: bool,
+    /// G59 fail-safe until the state is restored from DATED history: no client-visible change before this second
+    /// (0 = none). Set at boot by [`hold`](Self::hold), cleared by [`release_hold`](Self::release_hold).
+    hold_until_s: u64,
+    /// G59 fail-safe: no DFS candidate before this second (an unknown radar may still be inside its non-occupancy).
+    dfs_hold_until_s: u64,
 }
 
 impl Ari {
@@ -431,6 +438,8 @@ impl Ari {
             cool: [(0, 0); COOL_N],
             changes: [0; CHG_N],
             boot_choice: false,
+            hold_until_s: 0,
+            dfs_hold_until_s: 0,
         }
     }
 
@@ -501,18 +510,23 @@ impl Ari {
     }
 
     fn note_change(&mut self, now_s: u64) {
+        self.change_until(now_s + DAY);
+    }
+
+    /// Book a change that stops counting at `until` (into the slot that expires first: the oldest change).
+    fn change_until(&mut self, until: u64) {
         let mut m = 0;
         for (j, &t) in self.changes.iter().enumerate() {
             if t < self.changes[m] {
                 m = j;
             }
         }
-        self.changes[m] = now_s;
+        self.changes[m] = until;
     }
 
     /// Client-visible changes in the last 24 h.
     pub fn changes_last_day(&self, now_s: u64) -> u8 {
-        self.changes.iter().filter(|&&t| t != 0 && t <= now_s && now_s - t < DAY).count() as u8
+        self.changes.iter().filter(|&&until| until > now_s).count() as u8
     }
 
     /// The (lower, upper) confidence bounds ARI scores `c` with (D5): what the decision and the evidence report.
@@ -554,10 +568,12 @@ impl Ari {
         // A DFS target silences the AP for its CAC (~60 s, metal M8 2026-11-29): only in a quiet window — the scheduled
         // trigger with no active client. Opportunistic / operator moves stay off DFS; a forced (regulatory) move may use
         // DFS only when nothing else is legal.
-        let quiet = e.trigger == Trigger::Scheduled && e.active_clients == 0;
+        // G59: while the fail-safe holds, no DFS at all (a radar before the reboot may still be in its non-occupancy).
+        let dfs_ok = e.now_s >= self.dfs_hold_until_s;
+        let quiet = e.trigger == Trigger::Scheduled && e.active_clients == 0 && dfs_ok;
         let mut best = self.pick_best(e, quiet);
         if best.is_none() && guard(e.current.cs, &e.k).is_err() {
-            best = self.pick_best(e, true);
+            best = self.pick_best(e, dfs_ok);
         }
         let (best_cs, best_lo, best_hi) = best.map_or((0, 0, 0), |(c, lo, hi, _)| (c.cs, lo, hi));
         let v = |decision| Verdict { decision, cur_lo, cur_hi, best_cs, best_lo, best_hi };
@@ -610,7 +626,8 @@ impl Ari {
         if !dwell_waived && !self.boot_choice && e.now_s.saturating_sub(self.held_since_s) < p.min_dwell_s {
             return keep(KeepWhy::MinDwell);
         }
-        if self.changes_last_day(e.now_s) >= p.max_changes_per_day {
+        // G59: the fail-safe counts as a spent day (a forced regulatory move, above, is still allowed)
+        if self.changes_last_day(e.now_s) >= p.max_changes_per_day || e.now_s < self.hold_until_s {
             return keep(KeepWhy::RateLimited);
         }
         // CSA only where clients provably follow it (A4, CsaScope); otherwise a controlled restart.
@@ -651,7 +668,64 @@ impl Ari {
         self.boot_choice = false;
         self.streak_n = 0;
     }
+
+    // --- G59: the anti-oscillation state across a reboot -------------------------------------------------------------
+
+    /// The fail-safe from `now_s` until the state is restored from DATED history (no synced clock, or no AriLog):
+    /// no client-visible change for 24 h and no DFS candidate for the non-occupancy period. A forced regulatory move
+    /// still happens (the current configuration is no longer legal).
+    pub fn hold(&mut self, now_s: u64) {
+        self.hold_until_s = now_s + DAY;
+        self.dfs_hold_until_s = now_s + DFS_NOP_S;
+    }
+
+    /// The dated history replaced the fail-safe.
+    pub fn release_hold(&mut self) {
+        self.hold_until_s = 0;
+        self.dfs_hold_until_s = 0;
+    }
+
+    /// The fail-safe in force at `now_s`: (no change, no DFS).
+    pub fn held(&self, now_s: u64) -> (bool, bool) {
+        (now_s < self.hold_until_s, now_s < self.dfs_hold_until_s)
+    }
+
+    /// Replay one DATED record, `age_s` old, into the live state, booked exactly as the live path booked it:
+    /// committed -> a change; rolled back / escalated -> a change + its target cooling for `cooldown_s`; radar -> the
+    /// DFS channel barred for the non-occupancy period (no change); yielded / keep / halt -> nothing. A radar record of
+    /// its own (trigger `Regulatory`, the AP forced OFF `from`) bars `from`; a move whose target got radar bars `to`.
+    pub fn restore_event(&mut self, r: &CalRecord, age_s: u64, now_s: u64) {
+        let Decision::Change { to, .. } = r.verdict.decision else {
+            return;
+        };
+        match r.outcome {
+            Outcome::Committed { .. } => self.restore_change(age_s, now_s),
+            Outcome::RolledBack(Fail::Radar) => {
+                let hit = if r.trigger == Trigger::Regulatory { r.from } else { to };
+                if crate::chanspec_is_dfs(hit) && age_s < DFS_NOP_S {
+                    self.cool_for(hit, now_s + (DFS_NOP_S - age_s));
+                }
+            }
+            Outcome::RolledBack(_) | Outcome::Escalated(_) => {
+                self.restore_change(age_s, now_s);
+                if age_s < self.profile.cooldown_s {
+                    self.cool_for(to, now_s + (self.profile.cooldown_s - age_s));
+                }
+            }
+            Outcome::None | Outcome::Yielded(_) => {}
+        }
+    }
+
+    fn restore_change(&mut self, age_s: u64, now_s: u64) {
+        if age_s < DAY {
+            self.change_until(now_s + (DAY - age_s));
+        }
+    }
 }
+
+/// A record time at or above this is wall-clock UTC (2020-01-01); below it, boot-relative seconds (written before
+/// SNTP synced) — an age cannot be computed, so a G59 restore skips it.
+pub const WALL_CLOCK_MIN_S: u64 = 1_577_836_800;
 
 // ---------------------------------------------------------------------------------------------------------------
 // execution: apply → settle → verify → recover → commit | rollback (D8)
@@ -1818,6 +1892,59 @@ pub fn selftest() -> u32 {
         let yr = r.step(12, None, false, false, 0, true); // heal during the rollback: yield too
         row(23, w == ExecAct::Wait && y == ExecAct::Yield(Fail::SelfHeal) && after == ExecAct::Wait
             && yr == ExecAct::Yield(Fail::SelfHeal));
+    }
+    // Q24 (G59): the anti-oscillation state survives a reboot. Before it (wall clock W): radar on 52/80 10 min ago, an
+    // operator move to 40/80 rolled back 1 h ago. After it (boot clock b): (a) no clock yet -> the fail-safe: no DFS
+    // in a quiet window, no operator change; (b) restored from the dated records -> 52/80 barred until its
+    // non-occupancy ends, then allowed; (c) 40/80 cooling and the rolled-back move counting toward the day;
+    // (d) an undated record or a yielded one books nothing.
+    {
+        static D: [Cand; 1] = [Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
+        let e = |now, trigger, cands: &'static [Cand]| Eval { now_s: now, trigger, current: crushed, cands, k: kd, active_clients: 0, degraded: false, csa: CsaScope::CrossBlock };
+        let rec = |at_s, trigger, from, to, forced, outcome| CalRecord {
+            at_s, trigger, from,
+            verdict: Verdict { decision: Decision::Change { to, method: Method::Restart, forced }, cur_lo: 0, cur_hi: 0, best_cs: to, best_lo: 0, best_hi: 0 },
+            quality: Quality::Modelled, candidates: 1, active_clients: 0, outcome,
+        };
+        let w = WALL_CLOCK_MIN_S + 300 * DAY;
+        let radar = rec(w - 600, Trigger::Regulatory, CS_52_80, CS_36_80, true, Outcome::RolledBack(Fail::Radar));
+        let rolled = rec(w - 3600, Trigger::Operator, CS_36_80, CS_40_80, false, Outcome::RolledBack(Fail::Readback));
+        let b = 40; // seconds since boot when the clock synced
+        // (a) the fail-safe before any restore
+        let mut held = Ari::from_boot(p, CS_36_80, 5);
+        held.hold(5);
+        let safe = held.evaluate(&e(b, Trigger::Scheduled, &D)).decision == Decision::Keep(KeepWhy::NoCandidate)
+            && held.evaluate(&e(b, Trigger::Operator, &BETTER)).decision == Decision::Keep(KeepWhy::RateLimited)
+            && held.held(5 + DFS_NOP_S) == (true, false)
+            && held.held(5 + DAY) == (false, false);
+        // (b) radar only: barred for the rest of the non-occupancy, then a quiet window may take it
+        let mut r1 = Ari::from_boot(p, CS_36_80, 5);
+        r1.hold(5);
+        r1.release_hold();
+        r1.restore_event(&radar, 600, b);
+        let nop_end = b + (DFS_NOP_S - 600);
+        let nop = r1.cooling(CS_52_80, nop_end - 1) && !r1.cooling(CS_52_80, nop_end)
+            && r1.evaluate(&e(b + 1, Trigger::Scheduled, &D)).decision == Decision::Keep(KeepWhy::NoCandidate)
+            && r1.changes_last_day(b) == 0
+            && r1.evaluate(&e(nop_end, Trigger::Scheduled, &D)).decision == Decision::Change { to: CS_52_80, method: Method::Restart, forced: false };
+        // (c) + (d): the rollback cools its target and spends the day; undated / yielded records book nothing
+        let mut r2 = Ari::from_boot(p, CS_36_80, 5);
+        r2.restore_event(&rolled, 3600, b);
+        r2.restore_event(&rec(3000, Trigger::Operator, CS_36_80, CS_44_20, false, Outcome::Committed { recover_s: 9 }), 0, b);
+        r2.restore_event(&rec(w - 60, Trigger::Operator, CS_36_80, CS_6_20, false, Outcome::Yielded(Fail::SelfHeal)), 60, b);
+        let cool_end = b + (p.cooldown_s - 3600);
+        let day_end = b + (DAY - 3600);
+        let rest = r2.cooling(CS_40_80, cool_end - 1) && !r2.cooling(CS_40_80, cool_end) && !r2.cooling(CS_6_20, b)
+            && r2.changes_last_day(b) == 2 // the rollback (1 h old) + a commit just before the reboot (age 0)
+            && r2.changes_last_day(day_end) == 1; // the rollback's day ended first
+        // the driver never replays an undated record (WALL_CLOCK_MIN_S): restore it alone and nothing is booked
+        let mut r3 = Ari::from_boot(p, CS_36_80, 5);
+        r3.restore_event(&rolled, 3600, b);
+        let one = r3.changes_last_day(b) == 1 && r3.changes_last_day(day_end) == 0
+            && r3.evaluate(&e(b + 1, Trigger::Operator, &BETTER)).decision == Decision::Keep(KeepWhy::RateLimited)
+            && rolled.at_s >= WALL_CLOCK_MIN_S && 3000 < WALL_CLOCK_MIN_S;
+        row(24, safe && nop && rest && one);
     }
     fail
 }
