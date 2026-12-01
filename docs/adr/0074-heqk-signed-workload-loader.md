@@ -3,7 +3,8 @@
 
 **Status:** **accepted (operator, 2026-11-30).** Decision 1: kind-1 (EL0) workloads are signed by the **vendor root
 only** (option a); owner-signed code needs its own ADR. Decision 2: accepted **independently of ADR 0072**. Kind 2 stays
-fixed to the boot trust root (D3). G46 security review still applies before the shipping flavour takes it.
+fixed to the boot trust root (D3). G46 security review still applies before the shipping flavour takes it. **Interim key (operator, 2026-11-30):** kind 1 is verified against the boot trust root pair, domain-separated by
+`HQ-workload-v1`; a dedicated workload key from release engineering replaces it before shipping (release gate TC-08).
 
 ## Context
 

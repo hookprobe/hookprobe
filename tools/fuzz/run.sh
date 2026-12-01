@@ -25,8 +25,9 @@ fuzz_one() {
   fi
 }
 
-for t in policy wan_cfg frame_facts glom sdpcm_hdr el0_ring wpa_keyer abslot dhcp_wire pppoe_disc ppp_ctl eapol_wire mgmt_records wpa_auth sae_wire rsn_assoc sta_info; do
+for t in policy wan_cfg frame_facts glom sdpcm_hdr el0_ring wpa_keyer abslot dhcp_wire pppoe_disc ppp_ctl eapol_wire mgmt_records wpa_auth sae_wire rsn_assoc sta_info workload; do
   ml=4096; [ "$t" = abslot ] && ml=32768   # abslot spans 64 sectors
+  [ "$t" = workload ] && ml=16384   # an HQW1 package carries 7,920 B of signatures
   fuzz_one heqk-hal "$t" "$ml"
 done
 # the OS-update / boot verifier (boot_abi::verify: header gates, streamed digest, Ed25519 + SLH-DSA, SVN floor)

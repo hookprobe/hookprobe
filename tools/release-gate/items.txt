@@ -16,6 +16,7 @@ TC-04 | trust chain | Owner-journal / pack rollback anchored in RPMB and checked
 TC-05 | trust chain | Device-pinned operator key + persisted POLICY floor | phase:Panchor
 TC-06 | trust chain | OS-image verifier (shared with HBoot) at the real image size | phase:Potaverify
 TC-07 | trust chain | WAN.TXT (incl. mgmt_floor) signed by the operator key; unsigned = floor ignored | phase:Pwansig,metal:docs/design/metal-evidence/20261110-batch31-32.md:WAN.TXT signature OK
+TC-08 | trust chain | ADR 0074: HQW1 workload packages signed by a DEDICATED workload key from release engineering (interim: the boot trust root pair, domain-separated by HQ-workload-v1; operator decision 2026-11-30) | blocked:dedicated workload key not minted (interim boot root)
 OTA-01 | update | OS update over Mission Control: verify, inactive slot, trial, commit-on-health | phase:P15otaimg,phase:Pabslot,metal:docs/design/metal-evidence/20261110-ota-a1.md:PASS
 OTA-02 | update | An unhealthy trial rolls back to the previous build | metal:docs/design/metal-evidence/20261110-batch29.md:OTA-ROLLBACK: PASS
 REL-01 | reliability | Runtime watchdog armed after the trial confirm | phase:Prtwdog,metal:docs/design/metal-evidence/20261110-batch29.md:WDOG\] armed=true

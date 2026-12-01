@@ -12,6 +12,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "boot-abi"
+version = "0.1.0"
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -115,11 +119,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hal"
+version = "0.0.26"
+dependencies = [
+ "boot-abi",
+]
+
+[[package]]
 name = "heqk-sign"
 version = "0.0.26"
 dependencies = [
  "ed25519-compact",
  "fips205",
+ "hal",
  "sha2",
 ]
 
