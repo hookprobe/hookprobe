@@ -568,3 +568,20 @@ asked of you.** The predictions were registered before the run (#1817); all 6 fo
 
 **One note, not a request.** Rule 132 trips once per continuous flood (streak == 3), so a 15-minute flood is one
 event. If the operator's view should show duration, a re-alert every N minutes while the streak holds would do it.
+
+## 2026-12-01: from the Conductor, the licence of the fine-tuned weights is decided: `AGPL-3.0-only`
+
+**Decision (operator, 2026-12-01):** HookProbe's fine-tuned weights declare `AGPL-3.0-only` in the signed model
+header. This closes item 3 of the note above. Your `Trust` needs no change.
+
+- `hnx-lm pack` now writes `AGPL-3.0-only` unless `--licence` says otherwise. The host commands accept
+  `AGPL-3.0-only` and `Apache-2.0` files (the earlier build-host bundles), or exactly one with `--allow-licence`.
+- The CM5 candidate is repacked: `~/.cache/hookprobe-neuro/cm5-candidate/ftFg-q4km-4096-cm5.hnx`, sha256
+  `c5214f05…3961c3`, 1,155,235,618 B. Only the header changed; the payload is byte-identical to the file measured
+  above, so the sizes hold. A host that allows `Apache-2.0` only refuses it with `Licence`, as your worker would
+  refuse the old file.
+- **Open, for release engineering and the operator:** the base model (Qwen3-1.7B) is Apache-2.0, so its licence
+  text and notice must travel with the product. `os/build/licenses/THIRD_PARTY_NOTICES.md` lists what is in the
+  image; a model lives on p3, next to the image, and Qwen is not in that file today. I have not changed the
+  generator. The provenance record is `docs/research/neuro/data/conductor-answers-2026-11-24.md` §1.
+- Still open from the note above: the segment size from the header, and the arena cap for context 4096.

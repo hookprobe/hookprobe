@@ -9,7 +9,10 @@
 //!         file, bind the integer engine, answer one question. No other runtime is involved.
 //!
 //! Usage:
-//!   hnx-lm pack --gguf MODEL.gguf --out MODEL.hnx --key SEED.hex --eval REPORT [--ctx 2048] [--licence Apache-2.0] [--svn 1] [--target generic] [--packed | --bare]
+//!   hnx-lm pack --gguf MODEL.gguf --out MODEL.hnx --key SEED.hex --eval REPORT [--ctx 2048] [--licence AGPL-3.0-only] [--svn 1] [--target generic] [--packed | --bare]
+//!         `--licence` is the SPDX name the weights carry. HookProbe's fine-tuned weights are `AGPL-3.0-only`
+//!         (operator, 2026-12-01); the base model's Apache-2.0 notice travels with the product's notices. The
+//!         commands below accept `AGPL-3.0-only` and `Apache-2.0` files unless `--allow-licence NAME` names one.
 //!         `--target generic|cm5-a76|aarch64-neon|qemu-virt` is the platform the signed header names. A device admits only
 //!         its own target, so a file for the CM5 is packed with `--target cm5-a76`. The commands below take the same
 //!         option (default `generic`), so this host can check the very file a device will load.
@@ -105,7 +108,7 @@ fn pack(args: &[String]) {
     let ctx: usize = arg(args, "--ctx").map_or(2048, |v| v.parse().unwrap_or_else(|_| die("--ctx")));
     let seed = hex32(&need(args, "--key"));
     let eval = std::fs::read(need(args, "--eval")).unwrap_or_else(|e| die(&format!("read the evaluation report: {e}")));
-    let spdx = arg(args, "--licence").unwrap_or_else(|| "Apache-2.0".into());
+    let spdx = arg(args, "--licence").unwrap_or_else(|| "AGPL-3.0-only".into());
     let mut licence = [0u8; 32];
     if spdx.is_empty() || spdx.len() > 32 {
         die("--licence: 1 to 32 bytes");
@@ -207,7 +210,7 @@ fn admitted(args: &[String]) -> neuro_gguf::hnx::Admitted<'static> {
 /// The admitted model and the verified payload it lies in (what a compute core is handed as its model region).
 fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]) {
     let path = need(args, "--hnx");
-    let host = Host { target: target_arg(args), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: vec![arg(args, "--allow-licence").unwrap_or_else(|| "Apache-2.0".into())] };
+    let host = Host { target: target_arg(args), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]) };
     let mut f = std::fs::File::open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
 
     // 1 and 2: the header says how long the prefix is; the loader checks it, the table and the signature.
