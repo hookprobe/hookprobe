@@ -976,8 +976,25 @@ pub fn reflect_at(src: u32, dst: u32, now: u64) -> bool {
 
 // ---- Neuro doc 62 (operator go 2026-11-30): rule 132 (UDP flood from one LAN source) and rule 133 (one-port sweep) ----
 
-/// Rule 132: sustained UDP from one LAN source with (almost) nothing coming back.
+/// Rule 132: sustained UDP from one LAN source with (almost) nothing coming back. Enforced since 2026-12-01
+/// (operator): once tripped, the source's outbound UDP to non-LAN destinations is CAPPED per second (frames and
+/// bytes), self-reverting the first second it stops flooding. Trip and cap are set from the CM5's MEASURED
+/// forwarding capacity (operator: "the balance based on the capabilities of the hardware ... at maximum level"):
+/// trip only near the real limit, cap = the most generous rate that keeps every other client at full throughput.
+/// Two tiers (bench measurement 2026-12-01, ~/heqk-metal-logs/20261201-capacity: ONE Wi-Fi client pushed 24,554
+/// frames/s of 64-B UDP and 8,689 frames/s = ~97 Mbit/s of 1,400-B UDP through the CM5 AP+NAT with <2 % loss and the
+/// loop gap unchanged — the client's ceiling, not the CM5's):
+/// ALERT tier (detection, as validated on IoT-23 by Neuro, unchanged): more than this many frames per second ...
 pub const UDP_FLOOD_PPS: u64 = 2_000;
+/// ENFORCE tier: about half of one client's measured ceiling (frames or bytes per second, no-reply UDP) ...
+pub const UDP_FLOOD_ENFORCE_PPS: u64 = 12_000;
+pub const UDP_FLOOD_ENFORCE_BPS: u64 = 6_000_000;
+/// ... sustained UDP_FLOOD_SECS caps the source at about a quarter of that ceiling; the rest of the airtime and the
+/// forwarding stays with the other clients. Over the cap a frame is dropped (RateLimit, self-reverting).
+pub const UDP_FLOOD_CAP_PPS: u64 = 6_000;
+pub const UDP_FLOOD_CAP_BPS: u64 = 3_000_000;
+/// While a flood goes on, rule 132 alerts again this often, with its duration.
+pub const UDP_FLOOD_REALERT_SECS: u64 = 300;
 pub const UDP_FLOOD_SECS: u32 = 3;
 /// At most 1 reply per this many frames sent counts as "no conversation".
 pub const UDP_FLOOD_REPLY_RATIO: u64 = 20;
@@ -991,8 +1008,31 @@ struct UdpFlow {
     streak: u32,
     /// the last second that was a flood second (the streak counts only consecutive ones)
     last_flood: u64,
+    /// bytes sent in the current second
+    bytes: u64,
+    /// consecutive seconds over the ENFORCE tier (no-reply)
+    enf_streak: u32,
+    /// capped (ENFORCE tier) since `cap_since`; `last_alert` paces the re-alerts while the ALERT-tier flood goes on
+    capped: bool,
+    cap_since: u64,
+    last_alert: u64,
 }
-const UF_EMPTY: UdpFlow = UdpFlow { src: 0, sec: 0, sent: 0, recv: 0, streak: 0, last_flood: 0 };
+const UF_EMPTY: UdpFlow = UdpFlow { src: 0, sec: 0, sent: 0, recv: 0, streak: 0, last_flood: 0, bytes: 0, enf_streak: 0, capped: false, cap_since: 0, last_alert: 0 };
+
+/// What one outbound frame did to the rule-132 meter.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct FloodStep {
+    /// the source has just completed its UDP_FLOOD_SECS-th consecutive ALERT-tier flood second (alert)
+    pub tripped: bool,
+    /// the source has just completed its UDP_FLOOD_SECS-th consecutive ENFORCE-tier second (the cap starts)
+    pub capped_now: bool,
+    /// the flood is still going and UDP_FLOOD_REALERT_SECS have passed since the last alert
+    pub realert: bool,
+    /// capped and over the per-second cap: this frame is dropped
+    pub over_cap: bool,
+    /// seconds since the ALERT-tier flood was first detected
+    pub duration: u64,
+}
 static mut UF: [UdpFlow; UF_N] = [UF_EMPTY; UF_N];
 
 fn uf_slot(src: u32) -> usize {
@@ -1003,35 +1043,68 @@ fn uf_slot(src: u32) -> usize {
 /// `UDP_FLOOD_SECS`-th consecutive flood second (more than `UDP_FLOOD_PPS` sent, fewer than 1 in
 /// `UDP_FLOOD_REPLY_RATIO` answered). Single writer (the classify path).
 pub fn udp_flood_sent_at(src: u32, now: u64) -> bool {
+    udp_flood_step(src, now, 60).tripped
+}
+
+/// One outbound UDP frame of `len` bytes from LAN source `src` at second `now` (rule 132 meter + cap).
+pub fn udp_flood_step(src: u32, now: u64, len: usize) -> FloodStep {
+    let mut st = FloodStep::default();
     if src == 0 {
-        return false;
+        return st;
     }
     let e = unsafe { &mut (*core::ptr::addr_of_mut!(UF))[uf_slot(src)] };
     if e.src != src {
         // a colliding source takes the slot only once the metered one has been idle for 2 s: a chatty neighbour
         // must not keep wiping a flood that is being counted (code review 2026-11-30)
         if e.src != 0 && now <= e.sec + 1 {
-            return false;
+            return st;
         }
         *e = UdpFlow { src, sec: now, ..UF_EMPTY };
     }
-    let mut tripped = false;
     if now != e.sec {
         // the second that just ended (e.sec): a flood second continues the streak only if the previous flood
         // second was the one right before it (sustained means consecutive; a quiet gap restarts at 1)
-        if e.sent > UDP_FLOOD_PPS && e.recv * UDP_FLOOD_REPLY_RATIO < e.sent {
-            e.streak = if e.streak > 0 && e.last_flood + 1 == e.sec { e.streak + 1 } else { 1 };
+        let consecutive = e.last_flood + 1 == e.sec;
+        let no_reply = e.recv * UDP_FLOOD_REPLY_RATIO < e.sent;
+        if e.sent > UDP_FLOOD_PPS && no_reply {
+            e.streak = if e.streak > 0 && consecutive { e.streak + 1 } else { 1 };
             e.last_flood = e.sec;
         } else {
             e.streak = 0;
         }
-        tripped = e.streak == UDP_FLOOD_SECS;
+        let enforce_sec = no_reply && (e.sent > UDP_FLOOD_ENFORCE_PPS || e.bytes > UDP_FLOOD_ENFORCE_BPS);
+        e.enf_streak = if enforce_sec && e.streak > 0 { if e.enf_streak > 0 && consecutive { e.enf_streak + 1 } else { 1 } } else { 0 };
+        // the offered rate fell under the ENFORCE tier, or a gap of a second or more: the cap lifts (self-reverting)
+        if e.enf_streak == 0 || now != e.sec + 1 {
+            e.capped = false;
+        }
+        if e.streak == UDP_FLOOD_SECS {
+            st.tripped = true;
+            e.cap_since = now;
+            e.last_alert = now;
+        }
+        if e.enf_streak == UDP_FLOOD_SECS && !e.capped {
+            st.capped_now = true;
+            e.capped = true;
+        }
         e.sec = now;
         e.sent = 0;
         e.recv = 0;
+        e.bytes = 0;
     }
     e.sent += 1;
-    tripped
+    e.bytes += len as u64;
+    if e.streak >= UDP_FLOOD_SECS {
+        st.duration = now.saturating_sub(e.cap_since);
+        if !st.tripped && now >= e.last_alert + UDP_FLOOD_REALERT_SECS {
+            st.realert = true;
+            e.last_alert = now;
+        }
+    }
+    if e.capped {
+        st.over_cap = e.sent > UDP_FLOOD_CAP_PPS || e.bytes > UDP_FLOOD_CAP_BPS;
+    }
+    st
 }
 
 /// A UDP frame TO LAN address `dst` (a reply): credits that source's current second, if it is being metered.
