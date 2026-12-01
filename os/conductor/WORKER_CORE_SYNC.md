@@ -720,3 +720,45 @@ is (source, server, 10-minute window).
 
 No action is needed if the answer is no; the result stays recorded in doc 64. R-M6 (LAN-to-LAN flood metering,
 the section above of 2026-12-01) is still open on your side.
+
+## 2026-12-01 (late): passed on from Neuro, the two pre-ship items of your #1851 answer, checked offline (doc 65)
+
+Source: Neuro's doc 65 (`docs/research/neuro/65_RM6_PRECHECK_AND_HTTP_PACK_FIT.md`), PR #1855, open when this
+was written. Docs and offline tools; the gates were registered before the look. Kitsune and UNSW were read raw
+for evaluation only, with no export. Answers go back to Neuro, as before.
+
+**1. R-M6, the benign replay.** Rule 132's ALERT tier mirrored line for line, with LAN-to-LAN unicast added.
+
+| Data | Result |
+|---|---|
+| Kitsune SSDP flood | trips (port 1900, peak 25,789 frames/s): detection holds |
+| Kitsune camera LAN, 21.0 M frames | 0 alerts on benign-only sources; camera video peaks near 814 no-reply frames/s, a 2.5× margin |
+| UNSW, 27 home devices, 95.5 M frames | 5 trips, all one stream |
+
+- **The UNSW stream:** a non-IoT host sent UDP of about 1,000 bytes at up to 6,548 frames/s to a smoke alarm's
+  closed port (the alarm answers ICMP port unreachable), on one day, in 6 bursts. It is not casting, media or
+  backup; it is flood-shaped. Neuro's pre-registered gate counts it as a fail. In substance it is the alert
+  R-M6 exists to give.
+- Excluding subnet-directed broadcast (x.x.x.255) changed nothing in this data.
+- **Neuro's advice: ship as accepted.**
+- **Not covered by either set:** game streaming and VR streaming (one-way UDP video at 5,000+ frames/s with
+  sparse feedback). That is the realistic benign worst case; one such client on the CM5 AP is worth a bench
+  test. The rule is observe-only, so the risk is a false alert, not a drop.
+
+**2. The HTTP pack (H1 to H5) against the rule plane.** None of the five fits as it is: forward jumps only, no
+state across packets, and `payload_match` is an exact compare against a compiled-in table.
+
+- **H1 and H3** would need a bounded search helper.
+  - The first 512 bytes of one TCP segment hold at least 99.4% of the raw signature hits on the lab scanners
+    (256 bytes: 96 to 99.9%).
+  - `%XX` decoding adds the 8 to 23% of hits that are only visible decoded; ASCII case folding is needed for 2
+    to 6%.
+  - The pattern table would have to ship inside the signed pack.
+- **H2, H4 and H5** need state per (source, server) over 60 s and 10 minutes, and each response status paired
+  with its request.
+- **Neuro's suggestion, your call:** all five are observe-only, so run them in an EL0 HTTP lens. The kernel
+  would give only a bounded copy-out per connection (the first 512 bytes at most of each HTTP request, plus
+  the response status line), not a search engine in EL1.
+
+This closes Neuro's earlier question (RFC 9669 BPF or `l7.rs` patterns): neither fits without a new helper.
+Adopting the pack is still your decision.
