@@ -2427,8 +2427,8 @@ pub fn fw_console_dump(sh: &FwShared, max_lines: u32) -> Option<(u32, u32, u32)>
     }
     let le = |o: usize| u32::from_le_bytes([l[o], l[o + 1], l[o + 2], l[o + 3]]);
     let (buf, size, idx) = (le(0), le(4), le(8));
-    if size == 0 || size as usize > 4096 || idx > size {
-        return Some((0, size, idx));
+    if size == 0 || size as usize > 4096 || idx >= size {
+        return Some((0, size, idx)); // idx == size would never be reached by `last` (< size): refuse, never spin
     }
     let cb = unsafe { &mut (&mut *core::ptr::addr_of_mut!(CON_BUF))[..size as usize] };
     if !ram_read(buf, cb) {
@@ -2438,7 +2438,9 @@ pub fn fw_console_dump(sh: &FwShared, max_lines: u32) -> Option<(u32, u32, u32)>
     let mut lines = 0;
     let mut line = [0u8; 160];
     let mut n = 0usize;
-    while last != idx && lines < max_lines {
+    let mut steps = 0u32;
+    while last != idx && lines < max_lines && steps < size {
+        steps += 1; // at most one pass over the ring, whatever the firmware wrote
         let ch = cb[last as usize];
         last = (last + 1) % size;
         if ch == b'\n' || n == line.len() {
