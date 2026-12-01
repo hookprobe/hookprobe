@@ -142,7 +142,7 @@ record and is regenerated in the same change as any edit to the generator script
 runs under g2/g6 like any platform.
 
 ### A1 · An RK3576 (NanoPi M5) Rockchip bench before H2 **[DECIDED: operator 2026-11-26 — "accept A1 as recommended"]**
-**Context.** The operator ordered a FriendlyElec NanoPi M5 (RK3576), arriving mid-December 2026, with a 512 GB NVMe.
+**Context.** The operator ordered a FriendlyElec NanoPi M5 (RK3576), arriving 21 December 2026 (amazon.de ETA), with a 512 GB NVMe.
 The research, hardware data pack, vendor-firmware findings and bench runbook are in
 `docs/design/heqk-nanopi-m5-*-2026-11-26.md`. RK3576 is a **sibling** of RK3588, not the same processor, so it does
 not satisfy D3 as written. **What carries over to RK3588:**
@@ -212,5 +212,5 @@ product, marketing or performance claim comes from the M5 (D7). The QEMU rehears
 3. Name a hardware lead or design house for H3 (routing, SI/PI review).
 4. Confirm the exact QCN9274 module (Fortress board file suggests Compex WLE7002E25) or its successor.
 5. ~~Decide A1~~ **Decided 2026-11-26 (operator): accepted as recommended** (D-M5-1 (a), D1 (i), D-M5-2 (a), D-M5-3,
-   D-M5-4 (b) then (c)). The board arrives mid-December 2026; day-one bench work follows
+   D-M5-4 (b) then (c)). The board arrives 21 December 2026 (amazon.de ETA); day-one bench work follows
    `docs/design/heqk-nanopi-m5-bench-runbook-2026-11-26.md`.
