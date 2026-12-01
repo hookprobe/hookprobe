@@ -16,6 +16,9 @@ heqk-worker = { path = "../worker", optional = true }
 # published model window can be made read-only for core 0 too, plus the ONE scoped fault fixup the gate's probe needs.
 # Without it the page tables and the vector table assemble byte-identically to before.
 c2b = []
+# ADR 0061 M3/D3 (PS-27), BENCH only (kernel feature `framefree`): one frame allocator with free for both MMU
+# backends over hal::framemap (src/framefree.rs). Without it QEMU keeps its LIFO free list and CM5 its bump pool.
+framefree = ["hal/framemap"]
 # QEMU integration-test profile only (kernel feature `qemu-itest`, operator decision 2026-11-22): the virtio-rng
 # entropy leaf. The kernel refuses it together with cm5 / cloud at compile time.
 virtio-rng = []

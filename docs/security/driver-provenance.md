@@ -30,11 +30,11 @@ legacy Linux tier (parity notes, rule numbers, `legacy/linux-tier` ports) is not
 
 | Class | arch-aarch64/src | hboot/src | flashstub/src | other dirs | Total |
 |---|---|---|---|---|---|
-| A | 33 | 9 | 8 | 1 | 51 |
+| A | 34 | 9 | 8 | 1 | 52 |
 | B | 1 | 0 | 0 | 7 | 8 |
 | C | 9 | 2 | 0 | 6 | 17 |
 | D | 4 | 2 | 0 | 0 | 6 |
-| Total | 47 | 13 | 8 | 14 | 82 |
+| Total | 48 | 13 | 8 | 14 | 83 |
 
 Class D files: six. They are the six entries of build-plan item L0.2 (`rng200.rs`, `hboot/src/rng.rs`, the
 `gem.rs` RP1 block, the `rtl8111.rs` outbound window and MDIO read, `hboot/src/watchdog.rs`, the SDHCI config
@@ -65,6 +65,7 @@ Author and first-commit date are from `git log --follow`; the history has one hu
 
 | Our file (scope) | Author, first commit | Datasheet / hardware specification cited | Linux source consulted (per comments) | Upstream file and licence | Relation (per comment) | Implementation status | Required remediation | Counsel review |
 |---|---|---|---|---|---|---|---|---|
+| `arch-aarch64/src/framefree.rs` | Runtime frame-pool free on both MMU backends (bench `framefree`): the hal::framemap bitmap glue, scrub on free, pinned DMA frames, the use-after-unmap walker | Arm architecture; own `hal::framemap` | no external source cited | — | A |
 | `arch-aarch64/src/rng200.rs` (whole file: register map, init, read) | sole contributor, 2026-08-20 | none cited; no public datasheet known for the BCM2712 RNG200 | yes | `drivers/char/hw_random/iproc-rng200.c`, GPL-2.0-only | translated ("transcribed") | part of the kernel (which image flavours include it was not checked here) | one functional note for the RNG200 block, one clean rewrite shared with `hboot/src/rng.rs` | not started (package A) |
 | `hboot/src/rng.rs` (whole file) | sole contributor, 2026-07-21 | none cited | yes | same file, GPL-2.0-only | translated ("transcribed": register map and init/read sequence) | part of hboot (which image flavours include it was not checked here) | same note and rewrite as above | not started (package A) |
 | `arch-aarch64/src/gem.rs` (RP1 MSI-X enable only) | sole contributor, 2026-07-21 | RP1 datasheet cited elsewhere in the file, not for this block | yes | `drivers/mfd/rp1.c` (raspberrypi/linux), GPL-2.0 | adapted ("mirroring ... EXACTLY") | part of the kernel; per the code map of 2026-11-19 the product path polls and MSI-X is behind diagnostic features (not re-checked here) | functional note from the RP1 datasheet for the MSI-X configuration registers, then a clean rewrite of that block | not started (package A) |
