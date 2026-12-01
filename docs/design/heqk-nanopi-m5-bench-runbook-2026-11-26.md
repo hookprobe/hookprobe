@@ -120,6 +120,21 @@ and it interrupts a USB-PD contract (see §3.1).
 
 Keep `m5-console.sh` running the whole time.
 
+**One command for checks 1–5 and the check 8 prerequisite:** copy `tools/diagnostics/m5-dayone-linux.sh` to the stock
+Debian (scp, or onto the SD card's rootfs) and run it as root. It writes `/root/m5-dayone-<date>.tar.gz` and prints a
+PASS/WARN summary:
+- SPI-NOR present
+- 8 CPUs and a 24 MHz arch timer
+- NVMe Gen2 ×1
+- 2× RTL8211F
+- first RAM range
+- OTP/nvmem dump (chip id, to compare with m5probe key `i`)
+- the reboot-mode register
+
+It also captures `dmesg`, `/proc/iomem`, the live DTB, `lspci -vvv`, regulators and clocks. It is read-only, except
+`--watchdog`, which deliberately stops feeding `/dev/watchdog` (check 7: the board must reboot). Fetch the tarball into
+`~/heqk-m5-bench/dayone/`.
+
 | # | Check | How | Why |
 |---|---|---|---|
 | 1 | **SPI-NOR populated** | stock Debian: `cat /proc/mtd` / `dmesg \| grep -i spi-nor` (expect a 16 MiB 1.8 V part on sfc1). Visually: U16 (8-pin) near the SoC | the schematic marks it "OPTIONAL". If absent, the plan switches to a UFS module for the first stage (BootROM UFS boot works) |
@@ -171,7 +186,7 @@ the M5 U-Boot has **no saved environment**) does DHCP → TFTP `heqk-m5/boot.scr
 
 ### 7a. Day-one payload: the bring-up probe (`os/kernel/m5probe`)
 
-A 31 KiB position-independent `booti` payload: a bench tool, never part of heqk or a product image. It reuses the ONE
+A ~53 KiB position-independent `booti` payload: a bench tool, never part of heqk or a product image. It reuses the ONE
 `boot-abi` FDT reader and reports, with `[m5probe]` lines:
 - the exception level, MPIDR/MIDR (A53/A72), CNTFRQ and its own load address
 - the FDT model, `/memory` (as U-Boot fixed it up), `/reserved-memory`, CPUs, and the PSCI conduit
@@ -188,6 +203,19 @@ It then waits for single keys on the console, which are day-one checks 6–8 wit
 | `m` | reboot-to-maskrom: `0xEF08A53C` → `0x2602_4040`, then reset → expect USB `2207:350e` |
 | `w` | DW-WDT armed ~2.8 s and not kicked → must reset; it reports whether the counter even runs (tclk) |
 | `l` | SYS LED (GPIO2_B3), which also heartbeats at 1 Hz while idle |
+
+**RK3576 hardware checks** (`os/kernel/m5probe/src/rk3576.rs`). These are the first facts the drivers need. Each check
+prints the block it is about to touch **before** the first access, because a clock-gated block can stall the bus. All
+waits are bounded, and none of them runs automatically. They are compile-checked and clippy-clean but run for the first
+time on the board: QEMU has no RK3576 blocks.
+
+| Key | Check | Expected | Cross-check |
+|---|---|---|---|
+| `i` | OTP chip id (16 B) + cpu version through the non-secure OTP controller | a stable 16-byte id | `m5-dayone-linux.sh` nvmem dump; it is the source of the derived MACs |
+| `n` | TRNG: 4 × 32 bytes, ones ratio, adjacent-word repeats | ~50 % ones, 0 repeats | heqk always conditions TRNG output and runs RCT/APT; this only proves the block answers |
+| `p` | GMAC0/1 MAC_VERSION + PHY id via MDIO (addr 1, regs 2/3) | `0x001cc916` (RTL8211F) ×2 | GMAC1 may be clock-gated if U-Boot never used it: the log names it |
+| `c` | PCIe0 GENERAL_CON + LTSSM_STATUS | after U-Boot `pci enum`/`nvme scan`: RC mode, link UP | stalls if the PHP power domain is off. Run it last |
+| `k` | RK806 CHIP_NAME/CHIP_VER over I2C1 @0x23, read-only (only the register address is sent) | RK806 id bytes | proves the PMIC path DVFS will need |
 
 Build: `tools/diagnostics/m5-probe-build.sh` (→ `~/heqk-m5-bench/probe/m5probe.img`). Run on metal:
 `m5-metal-loop.sh --image ~/heqk-m5-bench/probe/m5probe.img --log …`; its default markers are the probe's contract.
