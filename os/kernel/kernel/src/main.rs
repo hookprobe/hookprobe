@@ -1621,220 +1621,8 @@ fn cm5_prod_service() -> ! {
     let mut prof = RxProf::default();
 
     kprint!(" [PROD] HEQK sensor UP — isolated EL0 GEM driver -> verified rule plane -> ENFORCE (forward PASS / drop threat); self-healing; never halts\n");
-    // M2 Gate-R A7/A8/L9 ON-METAL shed-logic self-test (sepdiag). A7 (conntrack-saturation)
-    // and A8 (PSI pressure) are NOT frame-drivable — reaching 80% of a 100k flow table or
-    // real scheduler pressure from a generator is impractical. So prove the LOGIC on silicon
-    // deterministically via the documented Gate-R synthetic hooks (the honest QEMU-vs-metal
-    // split): the LIVE wiring above (resource_shed_verdict in classify) still sheds under
-    // real load; this confirms the decision function itself on-metal.
-    #[cfg(feature = "sepdiag")]
-    {
-        let flood: u64 = 0x0a63_0009;
-        let legit: u64 = 0x0a63_0002;
-        // Make `flood` the dominant top-talker: > SHED_TOPTALKER_MIN_FLOWS (100) and above
-        // anything the (not-yet-started) datapath has recorded, so is_top_talker(flood) holds.
-        for _ in 0..150 { crate::ratelimit::flow_record(flood); }
-        crate::ratelimit::flow_record(legit);
-        let a7 = crate::ratelimit::saturation_shed(flood, 85_000, 100_000); // >80% + top → shed
-        let l9_under = crate::ratelimit::saturation_shed(flood, 40_000, 100_000); // <80% → no shed
-        let l9_legit = crate::ratelimit::saturation_shed(legit, 85_000, 100_000); // not top → no shed
-        crate::ratelimit::set_synthetic_pressure(60); // >= PSI_SHED_PCT (40) floor
-        let a8 = crate::ratelimit::pressure_shed(flood); // top-talker sheds
-        let a8_legit = crate::ratelimit::pressure_shed(legit); // small legit never top → no shed
-        crate::ratelimit::set_synthetic_pressure(10); // < PSI floor
-        let a8_revert = crate::ratelimit::pressure_shed(flood); // pressure cleared → revert
-        crate::ratelimit::clear_synthetic_pressure();
-        let pass = a7 && !l9_under && !l9_legit && a8 && !a8_legit && !a8_revert;
-        kprint!("   [SEPDIAG-SHED] A7 sat-shed={} L9(under-wall)={} L9(not-top)={} | A8 psi-shed={} A8(legit)={} A8(revert)={} => {}\n",
-            a7, l9_under, l9_legit, a8, a8_legit, a8_revert, if pass { "PASS" } else { "FAIL" });
-    }
-    // M2 A1/A2 ON-METAL port-role-SOURCE self-test (sepdiag). The gap: classify() used a
-    // hardcoded DEFAULT_PORT_ROLE stub, so Access→RateLimit (row A1) could never fire on the
-    // live device. classify() now consults the per-port role TABLE (verdict::port_role_for);
-    // this proves that table → l2_stateful_verdict → decide_l2 yields DROP on a table-marked
-    // Access port and Observe on an Uplink port, on silicon, through the SAME path classify
-    // walks. Synthetic port ids 6/7 (live port 0 stays fail-safe Uplink; a real Access
-    // interface awaits the manifest reader). Restored to Uplink after, so no live effect.
-    #[cfg(feature = "sepdiag")]
-    {
-        use crate::verdict::{port_role_for, set_port_role, PortRole, Verdict};
-        set_port_role(6, PortRole::Access);
-        set_port_role(7, PortRole::Uplink);
-        let a_role = port_role_for(6) == PortRole::Access; // table returns what we wrote
-        let u_role = port_role_for(7) == PortRole::Uplink;
-        let mut fr = [0u8; 64];
-        fr[0..6].copy_from_slice(&[0x00, 0x11, 0x22, 0x33, 0x44, 0x55]); // unicast dst (mac-flood only)
-        fr[12..14].copy_from_slice(&[0x08, 0x00]);
-        // A1: 40 distinct src MACs on the ACCESS port (> MAC_FLOOD_ACCESS 20) → RateLimit DROP.
-        let mut a1_drop = false;
-        for i in 0..40u8 {
-            fr[6..12].copy_from_slice(&[0x02, 0x00, 0x00, 0x00, 0x00, i]);
-            if rules::l2_stateful_verdict(&fr, 0, 6, port_role_for(6)).map_or(false, Verdict::is_drop) {
-                a1_drop = true;
-            }
-        }
-        // A2: the SAME fan-out scaled past the Uplink bar (320 > MAC_FLOOD_UPLINK 300) MUST
-        // fire but stay Observe — a busy AP's client MACs are NEVER wire-dropped (D12).
-        let mut a2_fired = false;
-        let mut a2_drop = false;
-        for i in 0..320u16 {
-            fr[6..12].copy_from_slice(&[0x02, 0x00, 0x00, 0x00, (i >> 8) as u8, (i & 0xff) as u8]);
-            if let Some(v) = rules::l2_stateful_verdict(&fr, 0, 7, port_role_for(7)) {
-                a2_fired = true;
-                if v.is_drop() || v != Verdict::Observe {
-                    a2_drop = true;
-                }
-            }
-        }
-        set_port_role(6, PortRole::Uplink); // restore fail-safe on the synthetic ports
-        set_port_role(7, PortRole::Uplink);
-        let pass = a_role && u_role && a1_drop && a2_fired && !a2_drop;
-        kprint!("   [SEPDIAG-A1A2] table Access={} Uplink={} | A1 access-macflood-DROP={} | A2 uplink-fired={} uplink-drop={} => {}\n",
-            a_role, u_role, a1_drop, a2_fired, a2_drop, if pass { "PASS" } else { "FAIL" });
-    }
-    // M2 F4/F7/L1 ON-METAL structural + exemption self-test (sepdiag). These three are
-    // NOT host-frame-drivable — the injecting NIC pads runts to 60B (F4 can't ride the
-    // wire sub-14B) and enforces MTU 1522 (F7 oversize can't be sent), and L1 is a
-    // never-fires exemption. So prove the DECISION on silicon through the REAL datapath
-    // entry `packet::verdict` (the same chain classify walks live), which is a strictly
-    // stronger proof than calling a detector directly.
-    #[cfg(feature = "sepdiag")]
-    {
-        use crate::packet::{verdict as pkt_verdict, DROP};
-        // F4 — a frame shorter than an Ethernet header: net::parse fail-closes → DROP (rule 120).
-        let f4 = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x00];
-        let (_p4, v4) = pkt_verdict(&f4);
-        let f4_drop = v4 == DROP;
-        // F7 — oversize (> MAX_FRAME_LEN 1522): structural_anomaly → MalformedFrame → FrameDrop.
-        // src MAC unicast (LSB 0) so F6 (mcast-source) does NOT pre-empt the oversize check.
-        let mut f7 = [0u8; 1600];
-        f7[0..6].copy_from_slice(&[0x00, 0x11, 0x22, 0x33, 0x44, 0x55]);
-        f7[6..12].copy_from_slice(&[0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
-        f7[12..14].copy_from_slice(&[0x08, 0x00]);
-        let (_p7, v7) = pkt_verdict(&f7);
-        let f7_drop = v7 == DROP;
-        // L1 — a legit mDNS (01:00:5e:00:00:fb) burst is EXEMPT from the broadcast-storm
-        // counter: even 200 frames must NEVER fire the L2 tier (the exact exemption is the
-        // L1 mechanism). Asserted at l2_stateful_verdict (a well-formed-L3 mDNS frame then
-        // forwards through the rest of the chain — 5353 is no threat); this isolates the
-        // exemption without an L3-malformed confound.
-        let mut md = [0u8; 64];
-        md[0..6].copy_from_slice(&[0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb]);
-        md[6..12].copy_from_slice(&[0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
-        md[12..14].copy_from_slice(&[0x08, 0x00]);
-        let mut l1_never_fires = true;
-        for _ in 0..200 {
-            if rules::l2_stateful_verdict(&md, 0, 0, crate::verdict::port_role_for(0)).is_some() {
-                l1_never_fires = false;
-            }
-        }
-        let pass = f4_drop && f7_drop && l1_never_fires;
-        kprint!("   [SEPDIAG-STRUCT] F4 truncated-DROP={} | F7 oversize-DROP={} | L1 mDNS-200x-exempt(no-fire)={} => {}\n",
-            f4_drop, f7_drop, l1_never_fires, if pass { "PASS" } else { "FAIL" });
-    }
-    // M2 L4/A9 ON-METAL RA-guard self-test (sepdiag, RFC 6105). An ICMPv6 Router
-    // Advertisement (type 134) is legit ONLY from a router/uplink port. Port-role-gated:
-    // Access → FrameDrop (A9, rogue gateway-hijack), Uplink → Observe (L4, legit
-    // downstream-router RA accepted + logged). Proven on the synthetic port ids 6/7
-    // through the real l2_stateful_verdict → decide_l2(RaGuard) path; the live port 0
-    // defaults Uplink, so a real RA is NEVER dropped on the box (fail-safe) until a
-    // manifest marks a specific access interface.
-    #[cfg(feature = "sepdiag")]
-    {
-        use crate::verdict::{PortRole, Verdict};
-        // A minimal well-formed ICMPv6 RA: eth(IPv6) + IPv6 hdr (next-hdr 58) + type 134.
-        let mut ra = [0u8; 70];
-        ra[0..6].copy_from_slice(&[0x33, 0x33, 0x00, 0x00, 0x00, 0x01]); // IPv6 all-nodes (33:33.. exempt)
-        ra[6..12].copy_from_slice(&[0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]); // unicast src (no F6)
-        ra[12..14].copy_from_slice(&[0x86, 0xdd]); // ethertype IPv6
-        ra[14] = 0x60; // IPv6 version 6
-        ra[18] = 0x00;
-        ra[19] = 0x10; // payload length = 16 (a minimal RA body)
-        ra[20] = 58; // next-header = ICMPv6
-        ra[21] = 255; // hop limit
-        ra[54] = 134; // ICMPv6 type = Router Advertisement (IPv6 base hdr is 40B → offset 14+40)
-        let is_ra = crate::net::is_icmpv6_ra(&ra);
-        // A9 — rogue RA on an ACCESS port → FrameDrop.
-        let a9_drop = rules::l2_stateful_verdict(&ra, 0, 6, PortRole::Access).map_or(false, Verdict::is_drop);
-        // L4 — legit RA on an UPLINK port → Observe (fires but never a wire drop).
-        let l4_observe = rules::l2_stateful_verdict(&ra, 0, 7, PortRole::Uplink) == Some(Verdict::Observe);
-        let pass = is_ra && a9_drop && l4_observe;
-        kprint!("   [SEPDIAG-RAGUARD] is-RA={} | A9 rogue-RA-access-DROP={} | L4 legit-RA-uplink-Observe={} => {}\n",
-            is_ra, a9_drop, l4_observe, if pass { "PASS" } else { "FAIL" });
-    }
-    // M2 A11 ON-METAL corroboration self-test (sepdiag). Corroboration is a SOC-SEVERITY
-    // signal, NEVER a wire action (security-auditor 2026-09-08: durable Quarantine from
-    // corroboration is FP-unsafe + weaponizable + heqk has no segment-isolation primitive).
-    // This proves the tracker accumulates axes AND — the load-bearing property — that a
-    // corroborated source's wire verdict STAYS Observe/PASS (an attacker, a legit ops host
-    // that trips 3 axes benignly, both PASS), and the mgmt floor still holds.
-    #[cfg(feature = "sepdiag")]
-    {
-        use crate::corroboration as corr;
-        use crate::verdict::{decide, DecideCtx, FindingClass, Verdict};
-        // (1) attacker: REPUTATION + BEACON + SCAN → corroborated, but the wire stays PASS.
-        let atk: u64 = 0xC612_0001; // 198.18.0.1 (TEST-NET-2, off the live datapath)
-        corr::corr_observe(atk, corr::AXIS_REPUTATION);
-        corr::corr_observe(atk, corr::AXIS_BEACON);
-        let atk_axes = corr::corr_observe(atk, corr::AXIS_SCAN);
-        let atk_corr = corr::is_corroborated(atk) && atk_axes == 3;
-        let atk_pass = decide(FindingClass::Behavioral, DecideCtx::for_src(atk as u32)) == Verdict::Observe;
-        // (2) legit ops host: LATERAL + EXFIL + BEACON (benign backup/monitoring) → also
-        //     corroborated, and MUST still PASS — the whole reason corroboration is off the wire.
-        let ops: u64 = 0xC612_0002;
-        corr::corr_observe(ops, corr::AXIS_LATERAL);
-        corr::corr_observe(ops, corr::AXIS_EXFIL);
-        corr::corr_observe(ops, corr::AXIS_BEACON);
-        let ops_corr = corr::is_corroborated(ops);
-        let ops_pass = decide(FindingClass::Behavioral, DecideCtx::for_src(ops as u32)) == Verdict::Observe;
-        // (3) mgmt floor holds even when corroborated with an enforceable (scan) finding.
-        let mgmt: u64 = 0x0AC8_0005; // 10.200.0.5
-        corr::corr_observe(mgmt, corr::AXIS_REPUTATION);
-        corr::corr_observe(mgmt, corr::AXIS_SCAN);
-        corr::corr_observe(mgmt, corr::AXIS_BEACON);
-        let mgmt_floor = decide(FindingClass::ScanShape, DecideCtx::for_src(mgmt as u32)) == Verdict::Allowlisted;
-        let pass = atk_corr && atk_pass && ops_corr && ops_pass && mgmt_floor;
-        kprint!("   [SEPDIAG-CORR] attacker corroborated={} wire-PASS={} | legit-ops corroborated={} wire-PASS={} | mgmt-floor={} => {}\n",
-            atk_corr, atk_pass, ops_corr, ops_pass, mgmt_floor, if pass { "PASS" } else { "FAIL" });
-    }
-    // M-segmentation reach plane on metal — the per-device reach ACTUATOR (U2b + L5/L6 NAC +
-    // A11 quarantine-to-segment). Proves the reach matrix + fail-open invariants through the
-    // real `segment::reach_allow` decision, then leaves the plane DISARMED (C7 — inert in
-    // production until an authenticated authority arms it, so no reach-drop hits the wire).
-    #[cfg(feature = "sepdiag")]
-    {
-        let seg = crate::segment::reach_selftest();
-        let armed = crate::segment::reach_armed(); // must be false after the self-test (C7)
-        kprint!("   [SEPDIAG-SEG] reach-matrix(Full/InternetOnly/Quarantine x LAN/WAN/infra + mgmt-floor + fail-open)={} | armed-after={} (must be false) => {}\n",
-            seg, armed, if seg && !armed { "PASS" } else { "FAIL" });
-    }
-    // M2 A6 scan-tier self-test (sepdiag) — settles the M2 follow-up "FIN-scan (202) doesn't
-    // fire while NULL/XMAS do". The three stateless flag rules are byte-eq on the SAME TCP
-    // offset 13, so a lone FIN (0x01) MUST fire rule 202 exactly as NULL (0x00) fires 201 and
-    // Xmas (0x29) fires 203. This drives each single crafted header through the REAL
-    // verdict_tcp path and asserts each returns Some (a rule matched → an event fired) — proving
-    // the metal "miss" was a harness/masking artifact, not a code asymmetry. A single crafted
-    // packet with no rate context graduates to observe (RateLimit{over_limit:false}); the
-    // event still fires (fire() pushes it regardless of the wire verdict).
-    #[cfg(feature = "sepdiag")]
-    {
-        // Minimal 20-byte TCP header; byte 12 = data-offset (5<<4), byte 13 = flags.
-        let hdr = |flags: u8| -> [u8; 20] {
-            let mut t = [0u8; 20];
-            t[12] = 0x50;
-            t[13] = flags;
-            t
-        };
-        let src = 0xC612_0006u32; // 198.18.0.6 (TEST-NET-2, off the live datapath)
-        let null_fires = rules::verdict_tcp(&hdr(0x00), src).is_some();
-        let fin_fires = rules::verdict_tcp(&hdr(0x01), src).is_some();
-        let xmas_fires = rules::verdict_tcp(&hdr(0x29), src).is_some();
-        // A normal SYN(0x02) must NOT fire any scan rule (no false positive on legit setup).
-        let syn_quiet = rules::verdict_tcp(&hdr(0x02), src).is_none();
-        let pass = null_fires && fin_fires && xmas_fires && syn_quiet;
-        kprint!("   [SEPDIAG-SCAN] NULL(201)-fires={} FIN(202)-fires={} XMAS(203)-fires={} | legit-SYN-quiet={} => {}\n",
-            null_fires, fin_fires, xmas_fires, syn_quiet, if pass { "PASS" } else { "FAIL" });
-    }
+    #[cfg(feature = "sepdiag")] // M2 Gate-R [SEPDIAG-*] self-tests, shared with the AP bench flavour (apsepdiag, PS-13)
+    let _ = sepdiag_boot_selftests();
     // DRV-1 sink experiment (mipdump): the RP1 MSI-X table is unreadable (config-space
     // access returns 0xffffffff), so make the GEM actually EMIT RX-complete MSIs (IER
     // RCOMP + RP1 MSIX_CFG(6)) and unmask BOTH candidate sinks (mip0 + brcmstb RC). IRQs
@@ -2105,9 +1893,9 @@ fn cm5_prod_service() -> ! {
                     let n = crate::events::drain(&mut evs);
                     if n == 0 { break; }
                     for e in &evs[..n] {
+                        // SG-1: the per-event Gate-R line (sepdiag.rs, byte-identical to the AP's apsepdiag line)
                         #[cfg(feature = "sepdiag")]
-                        kprint!("   [SEPDIAG] rule={} verdict={} src={:#010x} sev={} class={}\n",
-                            e.rule_id, if e.verdict == 2 { "DROP" } else { "PASS" }, e.src, e.severity, e.class);
+                        sepdiag::print_event(e);
                         #[cfg(feature = "prod-full")]
                         pf.on_threat(e);
                         #[cfg(feature = "prod-mc")]
@@ -2748,6 +2536,218 @@ fn cm5_prod_service() -> ! {
             unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
         }
     }
+}
+/// M2 Gate-R on-metal self-tests ([SEPDIAG-*] => PASS|FAIL) for the matrix rows a frame generator cannot drive — shared
+/// by prod `sepdiag` (cm5_prod_service) and the AP bench flavour `apsepdiag` (PS-13; the AP loop, [P-apsepdiag]).
+/// True when every one passed. Their synthetic events are drained and discarded: printed as `[SEPDIAG] rule=` lines
+/// they would count as matrix evidence (a rule-201 NULL shape would "prove" row F11), on the AP land in the evidence log.
+#[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
+fn sepdiag_boot_selftests() -> bool {
+    let mut all = true;
+    // A7/A8/L9 shed logic. A7 (conntrack saturation) and A8 (PSI pressure) are NOT frame-drivable, so the decision
+    // function is proven on silicon via the Gate-R synthetic hooks; classify's live wiring still sheds under real load.
+    {
+        let flood: u64 = 0x0a63_0009;
+        let legit: u64 = 0x0a63_0002;
+        // Make `flood` the dominant top-talker: > SHED_TOPTALKER_MIN_FLOWS (100) and above
+        // anything the (not-yet-started) datapath has recorded, so is_top_talker(flood) holds.
+        for _ in 0..150 { crate::ratelimit::flow_record(flood); }
+        crate::ratelimit::flow_record(legit);
+        let a7 = crate::ratelimit::saturation_shed(flood, 85_000, 100_000); // >80% + top → shed
+        let l9_under = crate::ratelimit::saturation_shed(flood, 40_000, 100_000); // <80% → no shed
+        let l9_legit = crate::ratelimit::saturation_shed(legit, 85_000, 100_000); // not top → no shed
+        crate::ratelimit::set_synthetic_pressure(60); // >= PSI_SHED_PCT (40) floor
+        let a8 = crate::ratelimit::pressure_shed(flood); // top-talker sheds
+        let a8_legit = crate::ratelimit::pressure_shed(legit); // small legit never top → no shed
+        crate::ratelimit::set_synthetic_pressure(10); // < PSI floor
+        let a8_revert = crate::ratelimit::pressure_shed(flood); // pressure cleared → revert
+        crate::ratelimit::clear_synthetic_pressure();
+        let pass = a7 && !l9_under && !l9_legit && a8 && !a8_legit && !a8_revert;
+        kprint!("   [SEPDIAG-SHED] A7 sat-shed={} L9(under-wall)={} L9(not-top)={} | A8 psi-shed={} A8(legit)={} A8(revert)={} => {}\n",
+            a7, l9_under, l9_legit, a8, a8_legit, a8_revert, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // A1/A2 port-role SOURCE: the per-port role table -> l2_stateful_verdict -> decide_l2 yields DROP on a table-marked
+    // Access port and Observe on an Uplink port, through the path classify walks. Synthetic ports 6/7, restored after.
+    {
+        use crate::verdict::{port_role_for, set_port_role, PortRole, Verdict};
+        set_port_role(6, PortRole::Access);
+        set_port_role(7, PortRole::Uplink);
+        let a_role = port_role_for(6) == PortRole::Access; // table returns what we wrote
+        let u_role = port_role_for(7) == PortRole::Uplink;
+        let mut fr = [0u8; 64];
+        fr[0..6].copy_from_slice(&[0x00, 0x11, 0x22, 0x33, 0x44, 0x55]); // unicast dst (mac-flood only)
+        fr[12..14].copy_from_slice(&[0x08, 0x00]);
+        // A1: 40 distinct src MACs on the ACCESS port (> MAC_FLOOD_ACCESS 20) → RateLimit DROP.
+        let mut a1_drop = false;
+        for i in 0..40u8 {
+            fr[6..12].copy_from_slice(&[0x02, 0x00, 0x00, 0x00, 0x00, i]);
+            if rules::l2_stateful_verdict(&fr, 0, 6, port_role_for(6)).map_or(false, Verdict::is_drop) {
+                a1_drop = true;
+            }
+        }
+        // A2: the SAME fan-out scaled past the Uplink bar (320 > MAC_FLOOD_UPLINK 300) MUST
+        // fire but stay Observe — a busy AP's client MACs are NEVER wire-dropped (D12).
+        let mut a2_fired = false;
+        let mut a2_drop = false;
+        for i in 0..320u16 {
+            fr[6..12].copy_from_slice(&[0x02, 0x00, 0x00, 0x00, (i >> 8) as u8, (i & 0xff) as u8]);
+            if let Some(v) = rules::l2_stateful_verdict(&fr, 0, 7, port_role_for(7)) {
+                a2_fired = true;
+                if v.is_drop() || v != Verdict::Observe {
+                    a2_drop = true;
+                }
+            }
+        }
+        set_port_role(6, PortRole::Uplink); // restore fail-safe on the synthetic ports
+        set_port_role(7, PortRole::Uplink);
+        let pass = a_role && u_role && a1_drop && a2_fired && !a2_drop;
+        kprint!("   [SEPDIAG-A1A2] table Access={} Uplink={} | A1 access-macflood-DROP={} | A2 uplink-fired={} uplink-drop={} => {}\n",
+            a_role, u_role, a1_drop, a2_fired, a2_drop, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // F4/F7/L1 structural + exemption: not host-frame-drivable (NICs pad runts to 60 B and enforce MTU 1522; L1 never
+    // fires), so the DECISION is proven through the real datapath entry `packet::verdict`.
+    {
+        use crate::packet::{verdict as pkt_verdict, DROP};
+        // F4 — a frame shorter than an Ethernet header: net::parse fail-closes → DROP (rule 120).
+        let f4 = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x00];
+        let (_p4, v4) = pkt_verdict(&f4);
+        let f4_drop = v4 == DROP;
+        // F7 — oversize (> MAX_FRAME_LEN 1522): structural_anomaly → MalformedFrame → FrameDrop.
+        // src MAC unicast (LSB 0) so F6 (mcast-source) does NOT pre-empt the oversize check.
+        let mut f7 = [0u8; 1600];
+        f7[0..6].copy_from_slice(&[0x00, 0x11, 0x22, 0x33, 0x44, 0x55]);
+        f7[6..12].copy_from_slice(&[0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
+        f7[12..14].copy_from_slice(&[0x08, 0x00]);
+        let (_p7, v7) = pkt_verdict(&f7);
+        let f7_drop = v7 == DROP;
+        // L1 — a legit mDNS (01:00:5e:00:00:fb) burst is EXEMPT from the broadcast-storm
+        // counter: even 200 frames must NEVER fire the L2 tier (the exact exemption is the
+        // L1 mechanism). Asserted at l2_stateful_verdict (a well-formed-L3 mDNS frame then
+        // forwards through the rest of the chain — 5353 is no threat); this isolates the
+        // exemption without an L3-malformed confound.
+        let mut md = [0u8; 64];
+        md[0..6].copy_from_slice(&[0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb]);
+        md[6..12].copy_from_slice(&[0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
+        md[12..14].copy_from_slice(&[0x08, 0x00]);
+        let mut l1_never_fires = true;
+        for _ in 0..200 {
+            if rules::l2_stateful_verdict(&md, 0, 0, crate::verdict::port_role_for(0)).is_some() {
+                l1_never_fires = false;
+            }
+        }
+        let pass = f4_drop && f7_drop && l1_never_fires;
+        kprint!("   [SEPDIAG-STRUCT] F4 truncated-DROP={} | F7 oversize-DROP={} | L1 mDNS-200x-exempt(no-fire)={} => {}\n",
+            f4_drop, f7_drop, l1_never_fires, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // M2 L4/A9 ON-METAL RA-guard self-test (sepdiag, RFC 6105). An ICMPv6 Router
+    // Advertisement (type 134) is legit ONLY from a router/uplink port. Port-role-gated:
+    // Access → FrameDrop (A9, rogue gateway-hijack), Uplink → Observe (L4, legit
+    // downstream-router RA accepted + logged). Proven on the synthetic port ids 6/7
+    // through the real l2_stateful_verdict → decide_l2(RaGuard) path; the live port 0
+    // defaults Uplink, so a real RA is NEVER dropped on the box (fail-safe) until a
+    // manifest marks a specific access interface.
+    {
+        use crate::verdict::{PortRole, Verdict};
+        // A minimal well-formed ICMPv6 RA: eth(IPv6) + IPv6 hdr (next-hdr 58) + type 134.
+        let mut ra = [0u8; 70];
+        ra[0..6].copy_from_slice(&[0x33, 0x33, 0x00, 0x00, 0x00, 0x01]); // IPv6 all-nodes (33:33.. exempt)
+        ra[6..12].copy_from_slice(&[0x00, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]); // unicast src (no F6)
+        ra[12..14].copy_from_slice(&[0x86, 0xdd]); // ethertype IPv6
+        ra[14] = 0x60; // IPv6 version 6
+        ra[18] = 0x00;
+        ra[19] = 0x10; // payload length = 16 (a minimal RA body)
+        ra[20] = 58; // next-header = ICMPv6
+        ra[21] = 255; // hop limit
+        ra[54] = 134; // ICMPv6 type = Router Advertisement (IPv6 base hdr is 40B → offset 14+40)
+        let is_ra = crate::net::is_icmpv6_ra(&ra);
+        // A9 — rogue RA on an ACCESS port → FrameDrop.
+        let a9_drop = rules::l2_stateful_verdict(&ra, 0, 6, PortRole::Access).map_or(false, Verdict::is_drop);
+        // L4 — legit RA on an UPLINK port → Observe (fires but never a wire drop).
+        let l4_observe = rules::l2_stateful_verdict(&ra, 0, 7, PortRole::Uplink) == Some(Verdict::Observe);
+        let pass = is_ra && a9_drop && l4_observe;
+        kprint!("   [SEPDIAG-RAGUARD] is-RA={} | A9 rogue-RA-access-DROP={} | L4 legit-RA-uplink-Observe={} => {}\n",
+            is_ra, a9_drop, l4_observe, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // M2 A11 ON-METAL corroboration self-test (sepdiag). Corroboration is a SOC-SEVERITY
+    // signal, NEVER a wire action (security-auditor 2026-09-08: durable Quarantine from
+    // corroboration is FP-unsafe + weaponizable + heqk has no segment-isolation primitive).
+    // This proves the tracker accumulates axes AND — the load-bearing property — that a
+    // corroborated source's wire verdict STAYS Observe/PASS (an attacker, a legit ops host
+    // that trips 3 axes benignly, both PASS), and the mgmt floor still holds.
+    {
+        use crate::corroboration as corr;
+        use crate::verdict::{decide, DecideCtx, FindingClass, Verdict};
+        // (1) attacker: REPUTATION + BEACON + SCAN → corroborated, but the wire stays PASS.
+        let atk: u64 = 0xC612_0001; // 198.18.0.1 (TEST-NET-2, off the live datapath)
+        corr::corr_observe(atk, corr::AXIS_REPUTATION);
+        corr::corr_observe(atk, corr::AXIS_BEACON);
+        let atk_axes = corr::corr_observe(atk, corr::AXIS_SCAN);
+        let atk_corr = corr::is_corroborated(atk) && atk_axes == 3;
+        let atk_pass = decide(FindingClass::Behavioral, DecideCtx::for_src(atk as u32)) == Verdict::Observe;
+        // (2) legit ops host: LATERAL + EXFIL + BEACON (benign backup/monitoring) → also
+        //     corroborated, and MUST still PASS — the whole reason corroboration is off the wire.
+        let ops: u64 = 0xC612_0002;
+        corr::corr_observe(ops, corr::AXIS_LATERAL);
+        corr::corr_observe(ops, corr::AXIS_EXFIL);
+        corr::corr_observe(ops, corr::AXIS_BEACON);
+        let ops_corr = corr::is_corroborated(ops);
+        let ops_pass = decide(FindingClass::Behavioral, DecideCtx::for_src(ops as u32)) == Verdict::Observe;
+        // (3) mgmt floor holds even when corroborated with an enforceable (scan) finding.
+        let mgmt: u64 = 0x0AC8_0005; // 10.200.0.5
+        corr::corr_observe(mgmt, corr::AXIS_REPUTATION);
+        corr::corr_observe(mgmt, corr::AXIS_SCAN);
+        corr::corr_observe(mgmt, corr::AXIS_BEACON);
+        let mgmt_floor = decide(FindingClass::ScanShape, DecideCtx::for_src(mgmt as u32)) == Verdict::Allowlisted;
+        let pass = atk_corr && atk_pass && ops_corr && ops_pass && mgmt_floor;
+        kprint!("   [SEPDIAG-CORR] attacker corroborated={} wire-PASS={} | legit-ops corroborated={} wire-PASS={} | mgmt-floor={} => {}\n",
+            atk_corr, atk_pass, ops_corr, ops_pass, mgmt_floor, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // M-segmentation reach plane on metal — the per-device reach ACTUATOR (U2b + L5/L6 NAC +
+    // A11 quarantine-to-segment). Proves the reach matrix + fail-open invariants through the
+    // real `segment::reach_allow` decision, then leaves the plane DISARMED (C7 — inert in
+    // production until an authenticated authority arms it, so no reach-drop hits the wire).
+    {
+        let seg = crate::segment::reach_selftest();
+        let armed = crate::segment::reach_armed(); // must be false after the self-test (C7)
+        kprint!("   [SEPDIAG-SEG] reach-matrix(Full/InternetOnly/Quarantine x LAN/WAN/infra + mgmt-floor + fail-open)={} | armed-after={} (must be false) => {}\n",
+            seg, armed, if seg && !armed { "PASS" } else { "FAIL" });
+        all &= seg && !armed;
+    }
+    // M2 A6 scan-tier self-test (sepdiag) — settles the M2 follow-up "FIN-scan (202) doesn't
+    // fire while NULL/XMAS do". The three stateless flag rules are byte-eq on the SAME TCP
+    // offset 13, so a lone FIN (0x01) MUST fire rule 202 exactly as NULL (0x00) fires 201 and
+    // Xmas (0x29) fires 203. This drives each single crafted header through the REAL
+    // verdict_tcp path and asserts each returns Some (a rule matched → an event fired) — proving
+    // the metal "miss" was a harness/masking artifact, not a code asymmetry. A single crafted
+    // packet with no rate context graduates to observe (RateLimit{over_limit:false}); the
+    // event still fires (fire() pushes it regardless of the wire verdict).
+    {
+        // Minimal 20-byte TCP header; byte 12 = data-offset (5<<4), byte 13 = flags.
+        let hdr = |flags: u8| -> [u8; 20] {
+            let mut t = [0u8; 20];
+            t[12] = 0x50;
+            t[13] = flags;
+            t
+        };
+        let src = 0xC612_0006u32; // 198.18.0.6 (TEST-NET-2, off the live datapath)
+        let null_fires = rules::verdict_tcp(&hdr(0x00), src).is_some();
+        let fin_fires = rules::verdict_tcp(&hdr(0x01), src).is_some();
+        let xmas_fires = rules::verdict_tcp(&hdr(0x29), src).is_some();
+        // A normal SYN(0x02) must NOT fire any scan rule (no false positive on legit setup).
+        let syn_quiet = rules::verdict_tcp(&hdr(0x02), src).is_none();
+        let pass = null_fires && fin_fires && xmas_fires && syn_quiet;
+        kprint!("   [SEPDIAG-SCAN] NULL(201)-fires={} FIN(202)-fires={} XMAS(203)-fires={} | legit-SYN-quiet={} => {}\n",
+            null_fires, fin_fires, xmas_fires, syn_quiet, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    let mut junk = [crate::events::Event::EMPTY; 32];
+    while crate::events::drain(&mut junk) > 0 {}
+    all
 }
 
 /// P7b: spawn priority workers, bring up GIC-400 + the generic timer, enable
@@ -4405,7 +4405,7 @@ fn cm5_p10_probe() {
                         } else {
                             kprint!(" [SRCKEY] TRNG unavailable — IPv6 source keys use the fixed key this boot\n");
                         }
-                        // Production phase 3a: from here on a loop that stops returning resets the SoC.
+                        #[cfg(feature = "apsepdiag")] let _ = sepdiag_boot_selftests(); // PS-13 bench: [SEPDIAG-*] before the watchdog. Production phase 3a: from here on a loop that stops returning resets the SoC.
                         let wd = rtwdog::start(now());
                         kprint!(" [WDOG] runtime watchdog {} ({} s, petted from the AP loop)\n", if wd { "ARMED" } else { "not available (no HBoot hvc #3)" }, rtwdog::PET_SECS);
                         // Readiness 3.7: wall clock from the board RTC (PMIC, kept across warm resets — and power cuts with
@@ -5852,7 +5852,7 @@ fn cm5_p10_probe() {
                                             if k == 0 {
                                                 break;
                                             }
-                                            for e in &evs[..k] {
+                                            for e in &evs[..k] { #[cfg(feature = "apsepdiag")] sepdiag::print_event(e); // PS-13 bench: the Gate-R line
                                                 #[cfg(feature = "mcserve")]
                                                 mcserve::state().push_event(e);
                                                 #[cfg(feature = "appersist")]
@@ -8198,7 +8198,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::lan_selftest();
         let _ = apcore::relay_selftest();
         let _ = apcore::txprio_selftest();
-        let _ = apcore::ladder_selftest();
+        let _ = apcore::ladder_selftest(); #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
         let _ = ownerjournal::selftest();
         let _ = ownerjournal::sweep_selftest(); // release plan A9: replay under 3000 random corruptions
         let _ = rpmb::selftest();
@@ -19893,3 +19893,8 @@ fn model_sig_in_ram(prefix: &[u8]) {
 fn model_floor_after_commit() {
     modelup::boot_floor_after_commit(cfg!(not(all(feature = "late-confirm", not(feature = "apmode")))));
 }
+
+// M2 Gate-R metal attribution (the [SEPDIAG] line), prod `sepdiag` + the AP bench flavour `apsepdiag` (PS-13). Declared
+// last so the shipping build's line numbers do not move.
+#[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
+mod sepdiag;

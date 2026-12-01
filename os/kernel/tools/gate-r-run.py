@@ -15,14 +15,24 @@ the `[SEPDIAG-*]` self-tests, maps them to the 33 rows, and emits a per-row tabl
 plus one `GATE-R: PASS/INCOMPLETE` line. Pure host tooling — no board needed to
 run it (test it against an archived ~/heqk-metal-logs capture).
 
-Usage: gate-r-run.py <serial-capture.log> [more.log ...]
+Usage: gate-r-run.py [--profile prod|ap-wan] [--legit-src IP] <serial-capture.log> [more.log ...]
+  --profile ap-wan  PS-13: a capture of the Wi-Fi AP bench image (feature apsepdiag) driven through its WAN by
+                    `GATE_R_PROFILE=ap-wan gate-r-matrix.sh`. The rows the WAN ingress cannot carry
+                    (gate-r-frames.py AP_WAN "not-coverable") are reported NOT-COVERABLE-ON-WAN — never PASS — and
+                    the verdict line says GATE-R[ap-wan], not a full Gate-R pass.
+  --legit-src IP    the legit rows' source (default 10.99.0.5 = gate-r-frames.py LEGIT_IP; env GATE_R_LEGIT_IP).
 Verdict semantics: a LEGIT row (L*) is PASS if its rule is observed and NEVER
 wire-drops that legit source; an ATTACKER row (A*) is PASS if its rule is observed
 producing the expected DROP/RateLimit at least once; a FRAME row (F*) is PASS if
 its structural rule DROPs/flags. sepdiag-selftest rows PASS on `[SEPDIAG-X] PASS`.
 L5/L6 are OFF-DEVICE (ADR 0044 D3 NAC) and reported as such, not failed.
 """
+import argparse
+import importlib.util
+import os
 import re
+import socket
+import struct
 import sys
 
 # row id -> (class, human, how-proven, detail)
@@ -69,7 +79,7 @@ ROWS = {
 }
 
 RULE_LINE = re.compile(r"rule=(\d+)\s+verdict=([A-Z]+)(?:\s+src=(0x[0-9a-fA-F]+))?")
-# the legit rows' own source (gate-r-frames.py LEGIT_IP = 10.99.0.5)
+# the legit rows' own source (gate-r-frames.py LEGIT_IP = 10.99.0.5; --legit-src for another bench, e.g. the AP WAN)
 LEGIT_SRC = 0x0A630005
 SEPDIAG = re.compile(r"\[SEPDIAG-([A-Z0-9]+)\].*?\b(PASS|FAIL)\b")
 
@@ -152,35 +162,60 @@ def row_status(rid, how, rules, seldiag, shared, by_src=None):
     return "MISSING", "?"
 
 
+def ap_wan_not_coverable():
+    """Rows gate-r-frames.py's AP_WAN table (one source of truth) marks not-coverable on the AP's WAN ingress."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gate-r-frames.py")
+    spec = importlib.util.spec_from_file_location("gate_r_frames", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return {rid: why for rid, (st, why) in mod.AP_WAN.items() if st == "not-coverable"}
+
+
 def main():
-    if len(sys.argv) < 2:
-        print(__doc__)
-        sys.exit(2)
-    rules, seldiag, by_src = parse(sys.argv[1:])
+    global LEGIT_SRC
+    ap = argparse.ArgumentParser(description="Gate-R matrix readiness from CM5 serial captures")
+    ap.add_argument("--profile", choices=("prod", "ap-wan"), default="prod")
+    ap.add_argument("--legit-src", default=os.environ.get("GATE_R_LEGIT_IP"))
+    ap.add_argument("logs", nargs="+")
+    a = ap.parse_args()
+    if a.legit_src:
+        LEGIT_SRC = struct.unpack("!I", socket.inet_aton(a.legit_src))[0]
+    nocov = ap_wan_not_coverable() if a.profile == "ap-wan" else {}
+    rules, seldiag, by_src = parse(a.logs)
     shared = _shared_drop_rules()
-    print(f"== Gate-R matrix readiness from {len(sys.argv)-1} log(s) ==")
+    print(f"== Gate-R matrix readiness from {len(a.logs)} log(s) (profile {a.profile}, legit src {LEGIT_SRC:#010x}) ==")
     print(f"   observed rules: {', '.join(str(r) for r in sorted(rules))}")
     print(f"   sepdiag self-tests: {', '.join(f'{k}={v}' for k, v in sorted(seldiag.items())) or '(none)'}")
     print()
-    counts = {"PASS": 0, "FAIL": 0, "MISSING": 0, "SHARED": 0, "OFF-DEVICE": 0}
+    counts = {"PASS": 0, "FAIL": 0, "MISSING": 0, "SHARED": 0, "OFF-DEVICE": 0, "NOT-COVERABLE-ON-WAN": 0}
     for rid in sorted(ROWS, key=lambda x: (x[0], int(x[1:]))):
         klass, human, how = ROWS[rid]
-        st, why = row_status(rid, how, rules, seldiag, shared, by_src)
+        if rid in nocov:
+            st, why = "NOT-COVERABLE-ON-WAN", nocov[rid]
+        else:
+            st, why = row_status(rid, how, rules, seldiag, shared, by_src)
         counts[st] += 1
         print(f"  {rid:<4} {klass:<8} {st:<10} {human:<44} {why}")
     print()
     total = len(ROWS)
-    owned = total - counts["OFF-DEVICE"]  # rows heqk-the-sensor owns
+    nc = counts["NOT-COVERABLE-ON-WAN"]
+    owned = total - counts["OFF-DEVICE"] - nc  # rows heqk-the-sensor owns (and this ingress can carry)
     proven = counts["PASS"]
     fails = counts["FAIL"]
     unproven = counts["MISSING"] + counts["SHARED"]
-    print(f"  rows: {total} total | {counts['OFF-DEVICE']} off-device | {owned} heqk-owned")
+    print(f"  rows: {total} total | {counts['OFF-DEVICE']} off-device | {owned} heqk-owned" + (f" | {nc} not-coverable-on-WAN" if nocov else ""))
     print(f"        {proven} PASS | {fails} FAIL | {counts['MISSING']} MISSING | {counts['SHARED']} SHARED-indeterminate")
+    tag = "GATE-R" if not nocov else "GATE-R[ap-wan]"
     if fails == 0 and unproven == 0 and proven == owned:
-        print(f"\nGATE-R: PASS ({proven}/{owned} heqk-owned rows proven; {counts['OFF-DEVICE']} off-device: L5/L6)")
+        if nocov:
+            print(f"\n{tag}: PASS ({proven}/{owned} WAN-coverable rows proven; {counts['OFF-DEVICE']} off-device: L5/L6; "
+                  f"{nc} not-coverable-on-WAN: {', '.join(sorted(nocov, key=lambda x: (x[0], int(x[1:]))))} — need LAN-side "
+                  f"injection: NOT a full Gate-R pass)")
+        else:
+            print(f"\n{tag}: PASS ({proven}/{owned} heqk-owned rows proven; {counts['OFF-DEVICE']} off-device: L5/L6)")
         sys.exit(0)
     verdict = "FAIL" if fails else "INCOMPLETE"
-    print(f"\nGATE-R: {verdict} ({proven}/{owned} proven, {fails} fail, {unproven} not observed in these logs)")
+    print(f"\n{tag}: {verdict} ({proven}/{owned} proven, {fails} fail, {unproven} not observed in these logs)")
     sys.exit(1 if fails else 2)
 
 

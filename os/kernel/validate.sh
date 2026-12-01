@@ -434,6 +434,40 @@ else
   rm -f "$DGL"
 fi
 
+# --- PS-13: the AP bench flavour's Gate-R attribution (feature apsepdiag, operator 2026-12-01: the 33-row separation
+# matrix runs on the AP image, never by switching the bench to the prod image). The main build + apsepdiag, booted
+# once: [P-apsepdiag] runs the shared sepdiag.rs self-tests and drives WAN frames through apcore::wan4. Only its
+# [P-apsepdiag] / [SEPDIAG-*] / [SEPDIAG] lines join the report; the [SEPDIAG] lines are re-read with gate-r-run.py's
+# own regexes (the parser the metal run uses), so a format drift fails here, not on the bench.
+PHASES+=("Papsepdiag|[P-apsepdiag] PASS|impl|Validation|BENCH ONLY (feature apsepdiag, forbidden in the shipping flavour; PS-13): the AP image's Gate-R attribution shares kernel/src/sepdiag.rs with prod sepdiag — the seven [SEPDIAG-*] boot self-tests (SHED, A1A2, STRUCT, RAGUARD, CORR, SEG, SCAN) print PASS; through apcore::wan4 (the AP's inbound WAN leg, IDS before un-NAT) on the fake NIC a UDP :4444 frame from the internet is dropped and drained as '[SEPDIAG] rule=1 verdict=DROP', an IOC-listed source passes as 'rule=302 verdict=PASS' (observe), and a 60-byte frame whose IPv4 header overruns it fail-closes as 'rule=120 verdict=DROP'; the boot's lines parse with tools/gate-r-run.py's RULE_LINE / SEPDIAG regexes (all 7 self-tests PASS, rules 1/302/120 seen)")
+echo -n "[P-apsepdiag] AP Gate-R attribution boot (apsepdiag) ... "
+ASL="$(mktemp)"
+if cargo build --features netsvc,securechannel,securechannel-selftest,wasmhost,wpa3,smpboot,apsepdiag${FEATX:+,$FEATX} >/tmp/hp_build_apsepdiag.log 2>&1; then
+  AMODEL=$(ls -t "$CARGO_TARGET_DIR"/aarch64-unknown-none-softfloat/debug/build/kernel-*/out/model.container 2>/dev/null | head -1)
+  QEMU_AS="$QEMU"
+  [ -n "$AMODEL" ] && QEMU_AS="${QEMU% -kernel} -drive file=$AMODEL,format=raw,if=none,id=hqm,readonly=on -device virtio-blk-device,drive=hqm -drive file=$AMODEL,format=raw,if=none,id=hqn,readonly=on -device nvme,serial=heqkmodel,drive=hqn -kernel"
+  timeout "$QEMU_TIMEOUT" $QEMU_AS "$KERNEL" >"$ASL" 2>&1
+  # gate-r-run.py's parse() on this boot: all seven self-tests PASS and the three [SEPDIAG] rule lines it must attribute
+  if APARSE=$(python3 -I - "$ASL" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gr", "tools/gate-r-run.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+rules, seldiag, _ = gr.parse([sys.argv[1]])
+want = {"SHED", "A1A2", "STRUCT", "RAGUARD", "CORR", "SEG", "SCAN"}
+ok = all(seldiag.get(t) == "PASS" for t in want) and rules.get(1, {}).get("DROP") and rules.get(302, {}).get("PASS") and rules.get(120, {}).get("DROP")
+print(f"self-tests {sorted(seldiag.items())} rules {sorted(rules.items())}")
+sys.exit(0 if ok else 1)
+PYEOF
+  ) && grep -qaF "[P-apsepdiag] PASS" "$ASL"; then
+    grep -aE "\[P-apsepdiag\]|\[SEPDIAG" "$ASL" >> "$LOG"; echo "PASS (gate-r-run.py parse: $APARSE)"
+  else
+    echo "FAIL/see report (gate-r-run.py parse: ${APARSE:-none})"; grep -aE "\[P-apsepdiag\]|\[SEPDIAG|PANIC|EXCEPTION" "$ASL" | cut -c1-300 | sed 's/^/    /'
+  fi
+else
+  echo "FAIL (apsepdiag build failed — see /tmp/hp_build_apsepdiag.log)"
+fi
+rm -f "$ASL"
+
 # --- Stage 2b: M3.1 cross-restart persistence (file-backed virtio-blk) -----
 # The volatile RamDisk (P15 above) proves the write-window LOGIC but cannot prove
 # "survives reboot". A file-backed virtio-blk device — the SAME hal::BlockDev the

@@ -8,22 +8,51 @@
 # self-test ([SEPDIAG-SHED] ... => PASS) at sensor bring-up, not by this runner.
 # NOTE: send A3_bcast_storm ALONE / last — its bounded burst crosses the 10s bcast window and
 # any other broadcast-dst row sent within that window is also counted toward the storm.
+#
+# PS-13 (operator 2026-12-01): GATE_R_PROFILE=ap-wan runs the matrix against the Wi-Fi AP bench image (feature
+# apsepdiag) through its WAN: fortress enp4s0 -> CM5 eth0, every frame tagged VLAN 100. Rows the AP's WAN ingress
+# cannot carry (ARP rows, double-VLAN) are printed as ===SKIP=… and reported NOT-COVERABLE-ON-WAN by
+#   gate-r-run.py --profile ap-wan --legit-src <GATE_R_LEGIT_IP> <serial.log>
+# (row-by-row reasons: gate-r-frames.py --coverage ap-wan). Needs AP_WAN_MAC + AP_WAN_IP (the AP's WAN MAC and
+# lease: the [P11-AP3 beat] "wan lease=" line / the [MC] boot line); the sources default to free addresses in the
+# bench WAN 10.100.0.0/24 (override GATE_R_SRC_IP / GATE_R_LEGIT_IP / GATE_R_SCAN_TARGET / GATE_R_VLAN).
 GEN="$(dirname "$0")/gate-r-frames.py"
-row(){ echo "===ROW=$1 (expect $2)==="; python3 "$GEN" enp4s0 "$3" "${4:-40}" >/dev/null 2>&1; sleep 6; }
+IFACE="${GATE_R_IFACE:-enp4s0}"
+PROFILE="${GATE_R_PROFILE:-prod}"
+case "$PROFILE" in
+  prod) ;;
+  ap-wan)
+    : "${AP_WAN_MAC:?GATE_R_PROFILE=ap-wan needs AP_WAN_MAC (the AP WAN MAC)}"
+    : "${AP_WAN_IP:?GATE_R_PROFILE=ap-wan needs AP_WAN_IP (the AP WAN lease)}"
+    export GATE_R_DST_MAC="$AP_WAN_MAC" GATE_R_DST_IP="$AP_WAN_IP"
+    export GATE_R_VLAN="${GATE_R_VLAN:-100}"
+    export GATE_R_SRC_IP="${GATE_R_SRC_IP:-10.100.0.201}" GATE_R_LEGIT_IP="${GATE_R_LEGIT_IP:-10.100.0.205}"
+    export GATE_R_SCAN_TARGET="${GATE_R_SCAN_TARGET:-10.100.0.250}"
+    for ip in "$GATE_R_SRC_IP" "$GATE_R_LEGIT_IP" "$GATE_R_SCAN_TARGET"; do
+      case "$ip" in 10.99.0.*|"$AP_WAN_IP") echo "FATAL: source $ip is martian to the AP (its LAN / its lease): uplink drops it before the IDS" >&2; exit 2 ;; esac
+    done
+    echo "# ap-wan: iface=$IFACE vlan=$GATE_R_VLAN dst=$AP_WAN_MAC/$AP_WAN_IP src=$GATE_R_SRC_IP legit=$GATE_R_LEGIT_IP scan-target=$GATE_R_SCAN_TARGET" ;;
+  *) echo "unknown GATE_R_PROFILE=$PROFILE (prod | ap-wan)" >&2; exit 2 ;;
+esac
+row(){ echo "===ROW=$1 (expect $2)==="; python3 -I "$GEN" "$IFACE" "$3" "${4:-40}" >/dev/null 2>&1; sleep 6; }
+# a row the AP's WAN ingress cannot carry: said, never sent
+aprow(){ if [ "$PROFILE" = ap-wan ]; then echo "===SKIP=$1 (not-coverable-on-WAN: gate-r-frames.py --coverage ap-wan)==="; else row "$@"; fi; }
 echo "###MATRIX-START###"
 # --- LEGIT: must PASS (Observe or no-fire) ---
-row L3_arp_flipflop "rule102 PASS"       L3_arp_flipflop 40
+aprow L3_arp_flipflop "rule102 PASS"     L3_arp_flipflop 40
 row L7_cdn_443       "no-scan PASS"       L7_cdn_443 40
 row L10_newconn      "under-cap PASS"     L10_newconn_burst 40
 row L11_ioc_hit      "rule302 PASS"       L11_ioc_hit 40
 row L8_ntp_beacon    "allowlist PASS"     L8_ntp_beacon 40
 # --- FRAME: structural ---
-row F1_iphone_arp42  "no-fire PASS"       F1_iphone_arp42 40
+aprow F1_iphone_arp42 "no-fire PASS"     F1_iphone_arp42 40
 row F2_bare_ack54    "no-fire PASS"       F2_bare_ack54 40
 row F3_local_admin   "no-fire PASS"       F3_local_admin_mac 40
 row F6_mcast_src     "rule110 DROP"       F6_mcast_src 40
-row F8_double_vlan   "rule110 DROP"       F8_double_vlan 40
-row F9_arp_malformed "rule101 DROP"       F9_arp_malformed 40
+aprow F8_double_vlan "rule110 DROP"       F8_double_vlan 40
+aprow F9_arp_malformed "rule101 DROP"     F9_arp_malformed 40
+# PS-13 supplementary to F4 on the AP WAN: a 60-byte frame whose IPv4 header overruns it (rule 120 fail-closed)
+[ "$PROFILE" = ap-wan ] && row F4w_ipv4_trunc "rule120 DROP" F4w_ipv4_trunc 40
 # --- ATTACKER: correct tri-state ---
 # (each probe is followed by the target's RST answer: twice the frames for the same number of ports, ADR 0049 D3)
 row A4_synscan_rl    "rule113 DROP(RL)"   A4_synscan_ports 120

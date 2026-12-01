@@ -45,6 +45,7 @@ FORBIDDEN = {
     "txsram": "superseded TX-through-SRAM experiment",
     "txsweep": "GEM TX size/alignment sweep",
     "sepdiag": "Gate-R metal observability",
+    "apsepdiag": "Gate-R metal observability on the Wi-Fi AP bench image (PS-13)",
     "segmetal": "segmentation arming bench (responder-sim)",
     "dnssink": "DNS sinkhole first-light",
     "dhcp": "smoltcp DHCP first-light",
