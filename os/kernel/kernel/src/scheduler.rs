@@ -326,3 +326,26 @@ pub fn alive_workers() -> usize {
         (1..num).filter(|&i| alive.add(i).read()).count()
     }
 }
+
+/// ADR 0061 M3/D3 (bench `framefree`): does ANY thread slot's saved TTBR0 (alive or not: a dead slot can be restarted)
+/// name the page-table root `root`? An address space is never torn down while one does.
+#[cfg(feature = "framefree")]
+pub fn root_in_use(root: usize) -> bool {
+    unsafe {
+        let t = addr_of!(TTBR0).cast::<u64>();
+        (0..MAX_THREADS).any(|i| t.add(i).read() & 0x0000_FFFF_FFFF_F000 == root as u64)
+    }
+}
+
+/// `[P-frame-free]` only: park `ttbr0` in the spare LAST slot (never handed out while `NUM < MAX_THREADS`, never
+/// alive, never scheduled) so the gate can show a held root blocks the teardown. False when that slot is live.
+#[cfg(feature = "framefree")]
+pub fn test_hold_ttbr0(ttbr0: u64) -> bool {
+    unsafe {
+        if addr_of!(NUM).read() >= MAX_THREADS {
+            return false;
+        }
+        addr_of_mut!(TTBR0).cast::<u64>().add(MAX_THREADS - 1).write(ttbr0);
+    }
+    true
+}

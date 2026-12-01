@@ -35,6 +35,8 @@ pub enum Refuse {
     StillMapped,
     /// Wrong context (IRQ context / not core 0): counted by the arch layer through `refuse_context`.
     Context,
+    /// The walker cannot prove the frame unmapped (an address space it does not know of exists): fail closed.
+    Unwalked,
 }
 
 /// Exact counters (frames unless named otherwise).
@@ -54,6 +56,7 @@ pub struct Stats {
     pub refused_pinned: u64,
     pub refused_mapped: u64,
     pub refused_context: u64,
+    pub refused_unwalked: u64,
     /// Allocations refused because the pool is exhausted.
     pub exhausted: u64,
 }
@@ -100,17 +103,20 @@ impl<const W: usize> FrameMap<W> {
                 refused_pinned: 0,
                 refused_mapped: 0,
                 refused_context: 0,
+                refused_unwalked: 0,
                 exhausted: 0,
             },
         }
     }
 
-    /// The pool `[base, base + nframes * 4096)`, every frame free. `nframes` is clamped to the capacity `W * 64`;
-    /// `base` is rounded up to a frame. Resets every counter.
+    /// The pool `[base, base + nframes * 4096)`, every frame free. An unaligned `base` is rounded up to a frame and
+    /// the pool keeps its END (so it loses the partial first frame); `nframes` is clamped to the capacity `W * 64`.
+    /// Resets every counter.
     pub fn init(&mut self, base: usize, nframes: usize) {
         *self = Self::new();
+        let end = base.saturating_add(nframes.saturating_mul(FRAME));
         self.base = (base + FRAME - 1) & !(FRAME - 1);
-        self.nframes = nframes.min(W * 64);
+        self.nframes = (end.saturating_sub(self.base) / FRAME).min(W * 64);
         self.st.nframes = self.nframes as u64;
         self.st.free = self.nframes as u64;
     }
@@ -204,7 +210,10 @@ impl<const W: usize> FrameMap<W> {
     /// `n` CONTIGUOUS frames from the bump watermark (never from a hole), all marked allocated and, with `pin`,
     /// pinned (a DMA ring / a region the caller hands to a device). None when the pool cannot fit them.
     pub fn alloc_contig(&mut self, n: usize, pin: bool) -> Option<usize> {
-        if n == 0 || self.nframes - self.water < n {
+        if n == 0 {
+            return None; // nothing asked: not an exhaustion
+        }
+        if self.nframes - self.water < n {
             self.st.exhausted += 1;
             return None;
         }
@@ -248,6 +257,10 @@ impl<const W: usize> FrameMap<W> {
     pub fn refuse_context(&mut self) {
         self.st.refused_context += 1;
     }
+    /// Count a free refused because the walker's view is incomplete (fail closed).
+    pub fn refuse_unwalked(&mut self) {
+        self.st.refused_unwalked += 1;
+    }
 
     fn count(&mut self, r: Refuse) -> Refuse {
         let c = match r {
@@ -257,6 +270,7 @@ impl<const W: usize> FrameMap<W> {
             Refuse::Pinned => &mut self.st.refused_pinned,
             Refuse::StillMapped => &mut self.st.refused_mapped,
             Refuse::Context => &mut self.st.refused_context,
+            Refuse::Unwalked => &mut self.st.refused_unwalked,
         };
         *c += 1;
         r
@@ -428,6 +442,30 @@ mod tests {
         let mut c = map::<1>(1000);
         assert_eq!(c.stats().nframes, 64);
         assert!((0..64).all(|_| c.alloc().is_some()) && c.alloc().is_none());
+    }
+
+    #[test]
+    fn unaligned_base_keeps_the_end() {
+        let mut m = std::boxed::Box::new(FrameMap::<4>::new());
+        m.init(BASE + 8, 10);
+        // [BASE+8, BASE+8+10 frames) holds 9 whole frames starting at BASE+4096
+        assert_eq!(m.base(), BASE + FRAME);
+        assert_eq!(m.stats().nframes, 9);
+        assert!(m.end() <= BASE + 8 + 10 * FRAME);
+        assert!((0..9).all(|_| m.alloc().is_some()) && m.alloc().is_none());
+        let mut a = std::boxed::Box::new(FrameMap::<4>::new());
+        a.init(BASE, 10);
+        assert_eq!((a.base(), a.stats().nframes), (BASE, 10));
+    }
+
+    #[test]
+    fn zero_contig_is_not_exhaustion() {
+        let mut m = map::<1>(8);
+        assert_eq!(m.alloc_contig(0, true), None);
+        assert_eq!(m.stats().exhausted, 0);
+        m.refuse_unwalked();
+        assert_eq!(m.stats().refused_unwalked, 1);
+        exact(&m);
     }
 
     #[test]

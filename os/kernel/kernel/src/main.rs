@@ -19579,10 +19579,12 @@ fn p_smp_litmus(a: &mut arch_aarch64::smp::Port, freq: u64) {
 /// `smpmetal,framefree` bench image): the runtime frame pool's free over `hal::framemap`, on the real allocator of
 /// this backend. 1,000 frames allocated (zeroed), freed (scrubbed: each reads back all-zero), allocated again: the
 /// SAME frames come back and the bump watermark does not move. Refused and counted, nothing changed: a double free, an
-/// unaligned and an out-of-pool address, a PINNED frame (a DMA owner's), a free in IRQ context, and a frame still
-/// mapped in a live EL0 address space (the use-after-unmap walker) — the same frame frees once that address space is
-/// torn down (its root unregistered, `tlbi aside1is`, its private tables returned). Stats exact (the counters equal a
-/// recount of the bitmaps; every refusal counter moved by exactly its cases). Cost in cntpct ticks and ns per frame.
+/// unaligned and an out-of-pool address, a PINNED frame (a `pin`ned one and a device DMA region from the pinned
+/// reserve), an alloc / reserve / free / pin in IRQ context, a frame still mapped in a live EL0 address space (the
+/// use-after-unmap walker), any free while a root is unknown to the walker, a new address space while the registry is
+/// full, and the teardown of a space a thread's saved TTBR0 still names. Every map access is IRQ-masked (DAIF I set
+/// inside, restored after). After the teardown the frame frees and every private table is back. Stats exact. Cost in
+/// cntpct ticks and ns per frame.
 #[cfg(feature = "framefree")]
 fn p_frame_free() -> bool {
     use arch_aarch64::framefree as ff;
@@ -19601,6 +19603,13 @@ fn p_frame_free() -> bool {
         }
         pub fn free(pa: usize) -> Result<(), Refuse> {
             arch_aarch64::mmu_cm5::free_frame(pa)
+        }
+        /// A device DMA region from the pinned reserve.
+        pub fn reserve_dma(bytes: usize) -> usize {
+            arch_aarch64::mmu_cm5::reserve_dma(bytes)
+        }
+        pub fn kernel_root() -> usize {
+            arch_aarch64::mmu_cm5::kernel_ttbr0() as usize
         }
         pub fn new_as() -> (usize, u16) {
             arch_aarch64::mmu_cm5::new_addr_space()
@@ -19625,11 +19634,18 @@ fn p_frame_free() -> bool {
         pub fn free(pa: usize) -> Result<(), Refuse> {
             arch_aarch64::Mmu.free_frame_checked(pa)
         }
+        /// A device DMA region (QEMU: `reserve_region`, the virtio rings' path).
+        pub fn reserve_dma(bytes: usize) -> usize {
+            arch_aarch64::mmu::reserve_region(bytes)
+        }
+        pub fn kernel_root() -> usize {
+            arch_aarch64::mmu::kernel_l1()
+        }
         pub fn new_as() -> (usize, u16) {
             arch_aarch64::Mmu.new_addr_space()
         }
         /// A 1 GiB slot EMPTY in the kernel's L1 (outside the kernel VA range), so the address space builds PRIVATE
-        /// tables for it (a shared kernel table would keep the leaf reachable after the teardown). 0 = none.
+        /// tables for it. 0 = none.
         pub fn user_va() -> usize {
             let k = arch_aarch64::mmu::kernel_l1() as *const u64;
             (2..480usize)
@@ -19646,9 +19662,16 @@ fn p_frame_free() -> bool {
     fn frame_is(pa: usize, v: u64) -> bool {
         (0..512).all(|i| unsafe { read_volatile((pa as *const u64).add(i)) } == v)
     }
+    // The teardown precondition: no thread's saved TTBR0 and no registered resident server names the root.
+    ff::set_root_busy(framefree_root_busy);
 
     let freq = ff::cntfrq().max(1);
     let s0 = ff::stats();
+    let (irq_allocs0, _, lost0) = ff::context_counts();
+
+    // (0) the critical section: IRQs masked inside `masked`, DAIF restored after.
+    let daif_before = ff::irqs_masked();
+    let section = ff::masked(ff::irqs_masked) && ff::irqs_masked() == daif_before;
 
     // (1) 1,000 frames: the bump path; each distinct and zeroed.
     let t = ff::cntpct();
@@ -19670,7 +19693,6 @@ fn p_frame_free() -> bool {
 
     // (2) free all (the walker + the scrub included); every freed frame reads back zero.
     let (t, walk0) = (ff::cntpct(), ff::walked());
-    // every frame is freed (no short-circuit): count the failures
     let mut fails = 0usize;
     for &f in a.iter() {
         fails += usize::from(be::free(f).is_err());
@@ -19700,15 +19722,34 @@ fn p_frame_free() -> bool {
         && ff::is_allocated(b[1])
         && ff::unpin(b[1]).is_ok()
         && be::free(b[1]).is_ok();
+    // a device DMA region comes out pinned: its free is refused until the owner releases it
+    let dma = be::reserve_dma(4096);
+    let dma_pinned = dma != 0
+        && ff::is_pinned(dma)
+        && be::free(dma) == Err(Refuse::Pinned)
+        && ff::is_allocated(dma)
+        && ff::unpin(dma).is_ok()
+        && be::free(dma).is_ok();
+    let zero_reserve = be::reserve_dma(0) == 0;
+    // IRQ context: alloc, reserve, free and pin all refused, the frame kept
     let irq = {
         let g = ff::irq_enter();
-        let r = be::free(b[2]);
+        let r = (be::free(b[2]), be::alloc(), be::reserve_dma(4096), ff::pin(b[2]));
         drop(g);
-        r == Err(Refuse::Context) && ff::is_allocated(b[2]) && be::free(b[2]).is_ok()
+        r == (Err(Refuse::Context), 0, 0, Err(Refuse::Context)) && ff::is_allocated(b[2]) && !ff::is_pinned(b[2]) && be::free(b[2]).is_ok()
+    };
+    // a root the walker does not know of: every free refused (fail closed)
+    let unwalked = {
+        let f = be::alloc();
+        let prev = ff::test_roots_lost(Some(1));
+        let r = be::free(f);
+        ff::test_roots_lost(Some(prev));
+        f != 0 && r == Err(Refuse::Unwalked) && ff::is_allocated(f) && be::free(f).is_ok()
     };
 
-    // (5) use-after-unmap: a frame mapped in a live address space (and that space's root) refuse a free; after the
-    // teardown the frame frees and the space's tables are back in the pool.
+    // (5) use-after-unmap: a frame mapped in a live address space (and that space's root) refuse a free; a thread
+    // whose saved TTBR0 names the root blocks the teardown; after the teardown the frame frees and the space's
+    // tables are back in the pool.
     let before_as = ff::stats().in_use;
     let roots_before = ff::roots();
     let (root, asid) = be::new_as();
@@ -19720,9 +19761,25 @@ fn p_frame_free() -> bool {
         && be::free(h) == Err(Refuse::StillMapped)
         && be::free(root) == Err(Refuse::StillMapped)
         && ff::is_allocated(h);
+    let held = scheduler::test_hold_ttbr0(root as u64 | ((asid as u64) << 48));
+    let busy_refused = held && !be::drop_as(root, asid) && ff::roots() == roots_before + 1 && ff::is_allocated(root);
+    scheduler::test_hold_ttbr0(0);
     let torn = mapped_ok && be::drop_as(root, asid) && ff::roots() == roots_before && ff::stats().in_use == before_as + 1;
     let after_teardown = be::free(h).is_ok();
     let as_tables = ff::stats().in_use == before_as;
+
+    // (6) a full registry: no new address space (the walker must know every one); nothing poisoned.
+    let full = {
+        let k = be::kernel_root();
+        let mut added = 0usize;
+        while !ff::roots_full() && ff::note_root(k) {
+            added += 1;
+        }
+        let in_use = ff::stats().in_use;
+        let refused = be::new_as() == (0, 0) && ff::stats().in_use == in_use;
+        ff::forget_root(k);
+        refused && added > 0 && ff::roots() == roots_before && !ff::roots_full()
+    };
 
     // the rest of the second batch
     let mut rest_fails = 0usize;
@@ -19731,7 +19788,7 @@ fn p_frame_free() -> bool {
     }
     let rest = rest_fails == 0;
 
-    // (6) exact stats.
+    // (7) exact stats.
     let s2 = ff::stats();
     let (re_used, re_pinned) = ff::recount();
     let (irq_allocs, _daif, roots_lost) = ff::context_counts();
@@ -19743,13 +19800,17 @@ fn p_frame_free() -> bool {
         && s2.refused_double - s0.refused_double == 1
         && s2.refused_unaligned - s0.refused_unaligned == 1
         && s2.refused_out_of_pool - s0.refused_out_of_pool == 1
-        && s2.refused_pinned - s0.refused_pinned == 1
+        && s2.refused_pinned - s0.refused_pinned == 2
         && s2.refused_mapped - s0.refused_mapped == 2
-        && s2.refused_context - s0.refused_context == 1
-        && irq_allocs == 0
-        && roots_lost == 0;
+        && s2.refused_context - s0.refused_context == 4
+        && s2.refused_unwalked - s0.refused_unwalked == 1
+        && s2.exhausted == s0.exhausted
+        && irq_allocs - irq_allocs0 == 2
+        && roots_lost == lost0
+        && lost0 == 0;
 
-    let pass = zeroed
+    let pass = section
+        && zeroed
         && distinct
         && freed_all
         && scrubbed
@@ -19759,20 +19820,33 @@ fn p_frame_free() -> bool {
         && unaligned
         && oop
         && pinned
+        && dma_pinned
+        && zero_reserve
         && irq
+        && unwalked
         && walker
+        && busy_refused
         && torn
         && after_teardown
         && as_tables
+        && full
         && rest
         && exact;
     let ns = |t: u64| t * 1_000_000_000 / freq / N as u64;
     kprint!(
-        " [P-frame-free] {} ADR 0061 M3/D3 (PS-27) frame free over hal::framemap: 1000 frames alloc (zeroed, distinct={}) -> free all (scrubbed, each reads 0={}) -> alloc 1000 again: the SAME frames, watermark unmoved={}; refused + counted, frame kept: double free={} unaligned={} out-of-pool={} pinned (DMA owner)={} IRQ context={} still mapped in a live address space (frame + its root)={}; after the teardown (root unregistered, tlbi aside1is, private tables freed)={} the frame frees={}; stats exact (counters == bitmap recount, each refusal +1, mapped +2, in use back to {} of {} frames, pinned {})={}; IRQ-context allocs {}, roots registered {}; cost per frame: bump alloc {} ticks ({} ns), reuse alloc {} ticks ({} ns), free incl. walker ({} table entries read) + scrub {} ticks ({} ns) at {} Hz\n",
+        " [P-frame-free] {} ADR 0061 M3/D3 (PS-27) frame free over hal::framemap: every map access IRQ-masked (DAIF I set inside, restored after)={}; 1000 frames alloc (zeroed, distinct={}) -> free all (scrubbed, each reads 0={}) -> alloc 1000 again: the SAME frames, watermark unmoved={}; refused + counted, frame kept: double free={} unaligned={} out-of-pool={} pinned={} device DMA region from the pinned reserve={} (0 bytes not an exhaustion={}) IRQ context (alloc, reserve, free, pin)={} a root unknown to the walker (fail closed)={} still mapped in a live address space (frame + its root)={} teardown while a thread's saved TTBR0 names the root={} registry full -> no new address space={}; after the teardown (root unregistered, tlbi aside1is, private tables + L1 freed)={} the frame frees={}; stats exact (counters == bitmap recount, refusals double 1 unaligned 1 out-of-pool 1 pinned 2 mapped 2 context 4 unwalked 1, in use back to {} of {} frames, pinned {})={}; roots registered {}; cost per frame: bump alloc {} ticks ({} ns), reuse alloc {} ticks ({} ns), free incl. walker ({} table entries read) + scrub {} ticks ({} ns) at {} Hz\n",
         if pass { "PASS" } else { "FAIL" },
-        distinct && zeroed, scrubbed && freed_all, reused && back_to_start, double, unaligned, oop, pinned, irq, walker,
-        torn, after_teardown && as_tables && rest, s2.in_use, s2.nframes, s2.pinned, exact, irq_allocs, ff::roots(),
+        section, distinct && zeroed, scrubbed && freed_all, reused && back_to_start, double, unaligned, oop, pinned,
+        dma_pinned, zero_reserve, irq, unwalked, walker, busy_refused, full, torn, after_teardown && as_tables && rest,
+        s2.in_use, s2.nframes, s2.pinned, exact, ff::roots(),
         t_bump / N as u64, ns(t_bump), t_reuse / N as u64, ns(t_reuse), walk_per_free, t_free / N as u64, ns(t_free), freq
     );
     pass
+}
+
+/// The teardown precondition `framefree::root_busy` asks (bench `framefree`): a thread slot's saved TTBR0, or a
+/// registered resident EL0 server, names this root.
+#[cfg(feature = "framefree")]
+fn framefree_root_busy(root: usize) -> bool {
+    scheduler::root_in_use(root) || el0as::registered(root)
 }
