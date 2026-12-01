@@ -8,6 +8,9 @@
 //!                      --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]
 //!                                        -> an HQW1 signed workload package (ADR 0074 D1)
 //!   heqk-sign workload-verify <keydir> <in.hqw>   -> parse + both signatures against <keydir>'s public keys
+//!   heqk-sign model <keydir> <model.container> <out.hqm> --gen N
+//!                                        -> an HQMSIG1 signed model package (P4 phase 2, `hal::modelsig`)
+//!   heqk-sign model-verify <keydir> <in.hqm>      -> parse + digest + both signatures against <keydir>'s public keys
 //!
 //! Both signatures are over the 32-byte SHA-256 of the payload (the same
 //! measurement HBoot recomputes and binds the verification to).
@@ -471,6 +474,82 @@ fn workload_verify(keydir: &str, path: &str) {
     }
 }
 
+/// P4 phase 2: wrap an HQMODEL1 container in an HQMSIG1 package (16-sector signature block + the container) for one
+/// p3 half. Both signatures are over `hal::modelsig::signed_digest(gen, HNX prefix)` with the boot key pair and the
+/// boot SLH-DSA context (interim, release gate TC-09). Self-verified before anything is written.
+fn model(keydir: &str, container: &str, out: &str, flags: &[String]) {
+    use hal::modelsig as ms;
+    let gen: u64 = flags.iter().position(|f| f == "--gen").and_then(|i| flags.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+        eprintln!("model: --gen N (a positive generation) is required");
+        std::process::exit(2)
+    });
+    if gen == 0 {
+        eprintln!("model: --gen must be >= 1");
+        std::process::exit(2);
+    }
+    let c = fs::read(container).expect("read container");
+    let (p_off, p_len) = ms::container_prefix(&c, c.len() as u64).unwrap_or_else(|why| {
+        eprintln!("model: {container} is not an HQMODEL1 container of its own length: {why:?}");
+        std::process::exit(2)
+    });
+    if c.len() as u64 > ms::max_container() {
+        eprintln!("model: {} B does not fit a half ({} B)", c.len(), ms::max_container());
+        std::process::exit(2);
+    }
+    let prefix = &c[p_off as usize..(p_off + p_len) as usize];
+    let digest = ms::signed_digest(gen, prefix);
+    let sk = SecretKey::from_slice(&fs::read(format!("{keydir}/ed25519.sk")).unwrap()).unwrap();
+    let ed_sig: Signature = sk.sign(digest, Some(Noise::default()));
+    let sk_bytes: [u8; slh_dsa_sha2_128s::SK_LEN] = fs::read(format!("{keydir}/slhdsa.sk")).unwrap().try_into().unwrap();
+    let pq_sk = slh_dsa_sha2_128s::PrivateKey::try_from_bytes(&sk_bytes).unwrap();
+    let pq_sig = pq_sk.try_sign(&digest, CTX, true).expect("slh sign");
+    let mut pkg = vec![0u8; ms::SIG_BYTES];
+    let sha: [u8; 32] = Sha256::digest(&c).into();
+    pkg[..ms::HEADER_LEN].copy_from_slice(&ms::encode_header(&ms::Header { gen, len: c.len() as u64, sha }));
+    pkg[ms::HEADER_LEN..ms::HEADER_LEN + 64].copy_from_slice(ed_sig.as_ref());
+    pkg[ms::HEADER_LEN + 64..ms::HEADER_LEN + ms::SIGS_LEN].copy_from_slice(&pq_sig);
+    pkg.extend_from_slice(&c);
+    match ms::parse(&pkg) {
+        Ok(p) if p.header.gen == gen && p.digest() == digest && model_sigs_ok(keydir, &p) => {}
+        _ => {
+            eprintln!("model: the package failed its own verification; nothing written");
+            std::process::exit(1);
+        }
+    }
+    fs::write(out, &pkg).expect("write package");
+    println!("model: gen {gen} container {} B (HNX prefix {p_off}+{p_len}) -> {out} ({} B)", c.len(), pkg.len());
+    println!("       sha256(container) = {}", hex(&sha));
+    println!("       signed digest (HQ-model-v1) = {}", hex(&digest));
+    println!("       ed25519 + SLH-DSA-SHA2-128s self-verified OK");
+}
+
+fn model_sigs_ok(keydir: &str, p: &hal::modelsig::Package) -> bool {
+    let digest = p.digest();
+    let ed_pk = PublicKey::from_slice(&fs::read(format!("{keydir}/ed25519.pk")).unwrap()).unwrap();
+    let ed_ok = Signature::from_slice(p.ed25519).is_ok_and(|s| ed_pk.verify(digest, &s).is_ok());
+    let pq_pk_bytes: [u8; slh_dsa_sha2_128s::PK_LEN] = fs::read(format!("{keydir}/slhdsa.pk")).unwrap().try_into().unwrap();
+    let pq_pk = slh_dsa_sha2_128s::PublicKey::try_from_bytes(&pq_pk_bytes).unwrap();
+    ed_ok && pq_pk.verify(&digest, p.slhdsa, CTX)
+}
+
+fn model_verify(keydir: &str, path: &str) {
+    let pkg = fs::read(path).expect("read package");
+    let p = match hal::modelsig::parse(&pkg) {
+        Ok(p) => p,
+        Err(why) => {
+            println!("model-verify: REFUSED {why:?}");
+            std::process::exit(1)
+        }
+    };
+    println!("model-verify: gen {} container {} B sha256 {} prefix {} B", p.header.gen, p.header.len, hex(&p.header.sha), p.prefix.len());
+    if model_sigs_ok(keydir, &p) {
+        println!("model-verify: both signatures OK (digest {})", hex(&p.digest()));
+    } else {
+        println!("model-verify: SIGNATURE FAIL");
+        std::process::exit(1);
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -527,8 +606,12 @@ fn main() {
         Some("workload") if a.len() >= 5 => workload(&a[2], &a[3], &a[4], &a[5..]),
         // workload-verify <keydir> <in.hqw>
         Some("workload-verify") if a.len() >= 4 => workload_verify(&a[2], &a[3]),
+        // model <keydir> <model.container> <out.hqm> --gen N (P4 phase 2)
+        Some("model") if a.len() >= 5 => model(&a[2], &a[3], &a[4], &a[5..]),
+        // model-verify <keydir> <in.hqm>
+        Some("model-verify") if a.len() >= 4 => model_verify(&a[2], &a[3]),
         _ => {
-            eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest\n  heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]\n  heqk-sign workload-verify <keydir> <in.hqw>");
+            eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest\n  heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]\n  heqk-sign workload-verify <keydir> <in.hqw>\n  heqk-sign model <keydir> <model.container> <out.hqm> --gen N\n  heqk-sign model-verify <keydir> <in.hqm>");
             std::process::exit(2);
         }
     }

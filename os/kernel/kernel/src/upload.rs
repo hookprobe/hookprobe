@@ -128,7 +128,7 @@ fn cstr(b: &[u8; 8]) -> &str {
 /// The AP loop, every pass: advance an asynchronous verify / install by at most one bounded step (64 KiB hashed or
 /// 64 KiB copied), so Wi-Fi and forwarding keep running. Nothing to do = one branch.
 pub fn step(now_ms: u64) {
-    #[cfg(feature = "p15-write")]
+    #[cfg(feature = "modelup")] crate::modelup::tick(now_ms); #[cfg(feature = "p15-write")]
     {
         let job = unsafe { &mut *core::ptr::addr_of_mut!(JOB) };
         if matches!(job, Job::None) {

@@ -198,7 +198,7 @@ cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.
-smpboot = ["smp-gates", "kr2", "kr3", "hal/model", "framefree", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker", "dep:neuro-contract"]
+smpboot = ["smp-gates", "kr2", "kr3", "hal/model", "framefree", "modelup-core", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker", "dep:neuro-contract"]
 # The SMP gates both forms share (boot, worker executive, SIMD, timer, memory ordering) and the worker engine image.
 # Internal: enable through `smpboot` (QEMU) or `smpmetal` (CM5), never on its own.
 smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
@@ -221,6 +221,8 @@ framefree = ["arch-aarch64/framefree"]
 # g19ctr record with the Conductor's magics, gate [P-cond-ctr]. QEMU gate (via smpboot) and bench only: no shipping
 # change until the signer (KR-3 (3)+(4)) and its G46 review.
 kr3 = []
+modelup-core = ["hal/modelsig"]  # P4 phase 2, internal (QEMU via smpboot): the model-upload state machine, HQMSIG1, ModelFloor and [P-model-up]; never shipped
+modelup = ["modelup-core", "p15-write", "netsvc", "arch-aarch64/modelup"]  # P4 phase 2 BENCH ONLY: streamed model upload into the inactive p3 half (eMMC model gate), HQMSIG1 at boot, ModelFloor; never shipped
 # ADR 0060 P4 (bench only, never shipped): `smpmetal` + the engine gate [P-smp-engine] on the A76: the Conductor's
 # engine answers the gate's signed seeded model on two worker cores, byte-identical to the build host, with the first
 # metal ms-per-answer. The model is embedded (no NVMe, no RAM above 4 GiB needed).   FEATURES=smpengine

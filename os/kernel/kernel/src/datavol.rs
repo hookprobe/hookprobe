@@ -46,7 +46,7 @@ pub enum Region {
     Header,
     G19Ctr, #[cfg(feature = "kr3")] CondCtr, #[cfg(feature = "kr3")] CondEpoch,
     P0Replay,
-    AriLog,
+    AriLog, #[cfg(feature = "modelup-core")] ModelFloor,
     Journal,
     Store,
     Staging,
@@ -75,7 +75,7 @@ impl DataVol {
             Region::Header => HEADER,
             Region::G19Ctr => G19_CTR, #[cfg(feature = "kr3")] Region::CondCtr => COND_CTR, #[cfg(feature = "kr3")] Region::CondEpoch => COND_EPOCH,
             Region::P0Replay => P0_REPLAY,
-            Region::AriLog => ARI_LOG,
+            Region::AriLog => ARI_LOG, #[cfg(feature = "modelup-core")] Region::ModelFloor => MODEL_FLOOR,
             Region::Journal => JOURNAL,
             Region::Store => STORE,
             Region::Staging => STAGING,
@@ -142,7 +142,7 @@ pub fn selftest() -> bool {
             }
         }
         // the existing reach-floor home is unchanged: the first 16 sectors of the partition
-        inside &= d.region(Region::ReachFloor) == (blo, blo + 16);
+        inside &= d.region(Region::ReachFloor) == (blo, blo + 16); #[cfg(feature = "modelup-core")] { let (ok_in, ok_dis) = model_floor_check(&d, &regions); inside &= ok_in; disjoint &= ok_dis; }
     }
     // too small, wrong type, no partition: refused
     let mut small = mbr;
@@ -165,3 +165,20 @@ pub fn selftest() -> bool {
 pub const COND_CTR: (u64, u64) = (2058, 2);
 #[cfg(feature = "kr3")]
 pub const COND_EPOCH: (u64, u64) = (2060, 2);
+
+/// P4 phase 2 (K2, bench `modelup`): the model anti-rollback floor, a sealed 2-sector record (kernel/src/modelup.rs)
+/// right after `AriLog` (2068 + 16). 2058..2061 belong to KR-3.
+#[cfg(feature = "modelup-core")]
+pub const MODEL_FLOOR: (u64, u64) = (ARI_LOG.0 + ARI_LOG.1, 2);
+
+/// `[P-datavol]` with `modelup`: `ModelFloor` lies inside the partition and is disjoint from every other region.
+#[cfg(feature = "modelup-core")]
+fn model_floor_check(d: &DataVol, others: &[Region]) -> (bool, bool) {
+    let (blo, bhi) = d.bounds();
+    let (lo, hi) = d.region(Region::ModelFloor);
+    let disjoint = others.iter().all(|r| {
+        let (a, b) = d.region(*r);
+        hi <= a || b <= lo
+    });
+    (lo >= blo && hi <= bhi && lo < hi && MODEL_FLOOR == (2084, 2), disjoint)
+}
