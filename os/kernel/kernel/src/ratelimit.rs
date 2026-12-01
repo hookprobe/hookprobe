@@ -1046,13 +1046,40 @@ pub fn udp_flood_sent_at(src: u32, now: u64) -> bool {
     udp_flood_step(src, now, 60).tripped
 }
 
-/// One outbound UDP frame of `len` bytes from LAN source `src` at second `now` (rule 132 meter + cap).
+/// One outbound UDP frame of `len` bytes from LAN source `src` to the internet at second `now` (rule 132 meter + cap).
 pub fn udp_flood_step(src: u32, now: u64, len: usize) -> FloodStep {
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(UF))[uf_slot(src)] };
+    uf_meter(e, src, now, len, true)
+}
+
+/// R-M6 (Neuro doc 63 §5, shipped per doc 65): one LAN-to-LAN unicast UDP frame from `src`. Its own table, so it never
+/// touches the internet meter; ALERT tier only — `enforce = false`, it can never cap (rule 132's cap stays
+/// LAN-to-internet: a LAN-to-LAN cap would sit on the AP's own client-to-client forwarding).
+pub fn udp_flood_lan_step(src: u32, now: u64, len: usize) -> FloodStep {
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(UFL))[ufl_slot(src)] };
+    uf_meter(e, src, now, len, false)
+}
+
+/// R-M6: a LAN-to-LAN UDP frame TO `dst` credits `dst`'s own LAN flow as a reply (a two-way stream never trips).
+pub fn udp_flood_lan_reply_at(dst: u32, now: u64) {
+    let e = unsafe { &mut (*core::ptr::addr_of_mut!(UFL))[ufl_slot(dst)] };
+    if e.src == dst && e.sec == now {
+        e.recv += 1;
+    }
+}
+
+static mut UFL: [UdpFlow; UF_N] = [UF_EMPTY; UF_N];
+
+fn ufl_slot(src: u32) -> usize {
+    slot(src as u64 | 5 << 48, UF_N)
+}
+
+/// The rule-132 meter on one table entry. `enforce = false` (R-M6, LAN-to-LAN) never engages the cap.
+fn uf_meter(e: &mut UdpFlow, src: u32, now: u64, len: usize, enforce: bool) -> FloodStep {
     let mut st = FloodStep::default();
     if src == 0 {
         return st;
     }
-    let e = unsafe { &mut (*core::ptr::addr_of_mut!(UF))[uf_slot(src)] };
     if e.src != src {
         // a colliding source takes the slot only once the metered one has been idle for 2 s: a chatty neighbour
         // must not keep wiping a flood that is being counted (code review 2026-11-30)
@@ -1072,7 +1099,7 @@ pub fn udp_flood_step(src: u32, now: u64, len: usize) -> FloodStep {
         } else {
             e.streak = 0;
         }
-        let enforce_sec = no_reply && (e.sent > UDP_FLOOD_ENFORCE_PPS || e.bytes > UDP_FLOOD_ENFORCE_BPS);
+        let enforce_sec = enforce && no_reply && (e.sent > UDP_FLOOD_ENFORCE_PPS || e.bytes > UDP_FLOOD_ENFORCE_BPS);
         e.enf_streak = if enforce_sec && e.streak > 0 { if e.enf_streak > 0 && consecutive { e.enf_streak + 1 } else { 1 } } else { 0 };
         // the offered rate fell under the ENFORCE tier, or a gap of a second or more: the cap lifts (self-reverting)
         if e.enf_streak == 0 || now != e.sec + 1 {
@@ -1123,6 +1150,7 @@ pub fn uf_collides(a: u32, b: u32) -> bool {
 
 pub fn udp_flood_reset() {
     unsafe { *core::ptr::addr_of_mut!(UF) = [UF_EMPTY; UF_N] };
+    unsafe { *core::ptr::addr_of_mut!(UFL) = [UF_EMPTY; UF_N] };
 }
 
 /// Rule 133: one source probing ONE destination port across many addresses (a horizontal sweep; rule 113 counts
