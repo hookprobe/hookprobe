@@ -302,6 +302,25 @@ if ! cargo build --features netsvc,securechannel,securechannel-selftest,wasmhost
 fi
 echo "ok"
 
+# --- ADR 0074 KR-2 (kr2, via smpboot): the workload store type (PR-2) and boot admission (PR-3) ---------------
+# build.rs signs the QEMU DataVolume store's HQW1 packages with the dev boot key pair (os/build/heqk-sign `workload`):
+# the real el0-harness and engine ELFs (svn 1) + synthetic refusal cases. The kernel activates the two real ones into its
+# QEMU store at boot (artstore::activate_from, as an upload does), admits them before the first start_core / before the
+# harness host loads, and runs the four gates. Without the key (CI) build.rs leaves the packages empty, the kernel says
+# SKIP and the four rows are not added; [P-wl-store] needs no key.
+PHASES+=("Pwlstore|[P-wl-store] PASS|impl|Validation|ADR 0074 D2 (KR-2 PR-2): K1 — the 10 existing artifact-store slot offsets unchanged and an old HQSTMAN2 sector decodes + re-encodes identically with the two workload entries empty; the streaming HQW1 verifier refuses a mis-signed package, a descriptor digest mismatch, a package named for the other type, a descriptor generation that is not the manifest svn")
+WL_OUT=$(ls -td "$CARGO_TARGET_DIR"/aarch64-unknown-none-softfloat/debug/build/kernel-*/out/wl 2>/dev/null | head -1)
+if [ -n "$WL_OUT" ] && [ "$(cat "$WL_OUT/signed" 2>/dev/null)" = 1 ]; then
+  PHASES+=(
+    "Pwlload|[P-wl-load] PASS|impl|Implementation+Verification|ADR 0074 D3 (KR-2 PR-3): the dev-key engine package (kind 2, the real worker_engine.elf) is read from the QEMU store by polled reads into RAM, verified there under the boot trust root ONLY (HQ-workload-v1), D5-checked, decided ONCE before the first start_core and handed to the single engine_load — [P-smp-simd] / [P-smp-engine] answer with it; the el0-harness package (kind 1) is admitted after the store mounts, loaded through harness::load_from into a fresh address space under its supervisor entry and [P-harness] passes with it; both ELFs byte-identical to the built-ins; K2 floors 1/1 after the [HBoot-AB] commit; the PR-2 store verifier accepts both; K3 [WL-TIMING] read/verify lines (cntpct)"
+    "Pwlrefuse|[P-wl-refuse] PASS|impl|Validation|ADR 0074 D5: each refusal for its own reason, nothing mapped, the built-in chosen — kind 2: writable segment, >8 segments, unaligned VA, entry outside an executable segment, outside the engine window, wrong key, wrong kind, wrong target, wrong ABI, svn below the committed floor, svn edited after signing (PR-2 follow-up), ELF byte flipped after signing, descriptor generation != svn; kind 1: engine package in the harness slot, W+X, outside the window, over mem_max, manifest window != the kernel's, unknown name; a slot changed at rest (digest)"
+    "Pwlupdate|[P-wl-update] PASS|impl|Validation|ADR 0074 D5 + K2: a newer package (svn 2) activates on the next boot; the floor moves neither at activate nor on an uncommitted boot, only after admission + commit; after that commit an older svn is refused and the previous half serves; a refused newer package (svn 3, writable segment) leaves the previous one (svn 2) and the floor stays"
+    "Pwldegrade|[P-wl-degrade] PASS|impl|Validation|ADR 0074 D3 + K4: no built-in + a refused engine (wrong key) + an empty harness slot -> neither loaded: engine_load gets no image, two init-refused journal entries, /api/capabilities denies workload_engine / workload_el0_harness with 'not loaded: <reason>', and the kernel carries on (no STOP, no watchdog fallback)"
+  )
+else
+  echo "[wl]    [P-wl-load/refuse/update/degrade] not run: no dev boot key pair on this build host (HEQK_KEYDIR / ~/heqk-sign/keys); the kernel prints SKIP"
+fi
+
 # --- Stage 1b: verifier soundness harness (P16, host-side) ----------------
 # Compile the REAL abstract operators (kernel/src/absdom.rs) for the host and
 # check each over-approximates the concrete semantics (Agni-style). A control

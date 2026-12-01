@@ -80,6 +80,11 @@ fn main() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "../conductor/el0-harness", "el0harness-target", feat, "el0_harness.elf");
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/conductorabi.rs").display());
     }
+    // ADR 0074 KR-2 PR-3: the QEMU store's dev-key HQW1 packages (the real el0-harness / engine ELFs above + the
+    // synthetic refusal cases), signed by os/build/heqk-sign `workload` with the boot key pair. QEMU `kr2` only.
+    if std::env::var("CARGO_FEATURE_KR2").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
+        gen_wl_packages(&dir, &std::env::var("OUT_DIR").unwrap());
+    }
     if std::env::var("CARGO_FEATURE_MCTLS").is_ok() {
         build_el0_tlshost(&dir, &std::env::var("OUT_DIR").unwrap());
         // ADR 0050 D4 step 2: the EL0 LAN-services (DNS) server, same substrate
@@ -787,4 +792,189 @@ fn gen_policy_key(out_dir: &str) {
     let floor: u64 = std::env::var("HEQK_POLICY_GEN_FLOOR").ok().map(|v| v.trim().parse().expect("HEQK_POLICY_GEN_FLOOR: u64")).unwrap_or(0);
     let src = format!("pub const POLICY_PUBKEY: Option<[u8; 32]> = {key};\npub const POLICY_GEN_FLOOR: u64 = {floor};\n");
     std::fs::write(std::path::Path::new(out_dir).join("policy_key.rs"), src).expect("write policy_key.rs");
+}
+
+// ADR 0074 KR-2 PR-3 — the QEMU DataVolume store's workload packages ([P-wl-load] / [P-wl-refuse] / [P-wl-update] /
+// [P-wl-degrade]). Every output file always exists (the kernel `include_bytes!`s them); they are filled, and
+// `wl/signed` says "1", only when the build host has the boot key pair whose public halves are the kernel's trust root
+// (boot-abi/src/verify.rs): HEQK_KEYDIR, else ~/heqk-sign/keys. Without it the gates say SKIP and validate.sh does
+// not add their rows (CI has no signing key). The keys never enter the image: only signed packages do.
+const WL_HARNESS_BASE: u64 = 0xBE80_0000; // hal::conductorabi::BASE_QEMU (the kernel refuses a drifted window)
+const WL_HARNESS_MAX: u64 = 0x4_0000; // hal::conductorabi::IMAGE_MAX
+const WL_ENGINE_VA: u64 = 0xB000_0000; // arch_aarch64::smp::ENGINE_VA
+const WL_ENGINE_MAX: u64 = 0x20_0000; // arch_aarch64::smp::ENGINE_MAX
+const WL_NAMES: [&str; 17] = ["h1", "e1real", "e1", "e2", "ew3", "e9", "eun", "eent", "eout", "ekey", "etgt", "eabi", "hwx", "hout", "hmem", "hwin", "hname"];
+
+fn gen_wl_packages(kdir: &str, out_dir: &str) {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    let wl = Path::new(out_dir).join("wl");
+    std::fs::create_dir_all(&wl).expect("create OUT_DIR/wl");
+    for n in WL_NAMES {
+        std::fs::write(wl.join(format!("{n}.hqw")), b"").expect("write an empty package");
+    }
+    std::fs::write(wl.join("signed"), b"0").expect("write wl/signed");
+    println!("cargo:rerun-if-env-changed=HEQK_KEYDIR");
+    let keydir: PathBuf = match std::env::var("HEQK_KEYDIR") {
+        Ok(k) if !k.is_empty() => PathBuf::from(k),
+        _ => match std::env::var("HOME") {
+            Ok(h) => Path::new(&h).join("heqk-sign/keys"),
+            Err(_) => return,
+        },
+    };
+    for f in ["ed25519.pk", "slhdsa.pk", "ed25519.sk", "slhdsa.sk"] {
+        println!("cargo:rerun-if-changed={}", keydir.join(f).display());
+    }
+    if !keydir.join("ed25519.sk").exists() || !keydir.join("slhdsa.sk").exists() {
+        println!("cargo:warning=KR-2: no boot key pair at {} (HEQK_KEYDIR): the [P-wl-*] QEMU gates will SKIP", keydir.display());
+        return;
+    }
+    // the key pair must be the kernel's trust root (the public halves compiled into boot-abi's verifier)
+    let verify_rs = Path::new(kdir).join("../boot-abi/src/verify.rs");
+    println!("cargo:rerun-if-changed={}", verify_rs.display());
+    let src = std::fs::read_to_string(&verify_rs).expect("read boot-abi/src/verify.rs");
+    let root = |name: &str| -> Vec<u8> {
+        let Some(at) = src.find(&format!("pub const {name}: [u8; 32] = [")) else { return Vec::new() };
+        let body = &src[at..];
+        let body = &body[body.find('[').unwrap_or(0) + 1..];
+        let body = &body[body.find('[').unwrap_or(0) + 1..body.find("];").unwrap_or(0)];
+        body.split(',').filter_map(|t| u8::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok()).collect()
+    };
+    let same = |f: &str, name: &str| std::fs::read(keydir.join(f)).is_ok_and(|k| k.len() == 32 && k == root(name));
+    if !same("ed25519.pk", "TRUSTED_ED25519_PUBKEY") || !same("slhdsa.pk", "TRUSTED_SLHDSA_PUBKEY") {
+        println!("cargo:warning=KR-2: the key pair at {} is not the kernel's boot trust root: the [P-wl-*] QEMU gates will SKIP", keydir.display());
+        return;
+    }
+    // the in-tree signer (host tool), nested build in a clean environment
+    let tool = Path::new(kdir).join("../../build/heqk-sign").canonicalize().expect("os/build/heqk-sign missing");
+    println!("cargo:rerun-if-changed={}", tool.join("src").display());
+    println!("cargo:rerun-if-changed={}", tool.join("Cargo.toml").display());
+    println!("cargo:rerun-if-changed={}", tool.join("Cargo.lock").display());
+    println!("cargo:rerun-if-changed={}", Path::new(kdir).join("../hal/src/workload.rs").display());
+    let target = Path::new(out_dir).join("heqksign-target");
+    let mut cmd = Command::new("cargo");
+    cmd.arg("build").arg("--release").arg("--manifest-path").arg(tool.join("Cargo.toml")).arg("--target-dir").arg(&target).current_dir(&tool);
+    for (k, _) in std::env::vars() {
+        if k == "RUSTFLAGS"
+            || k == "CARGO_ENCODED_RUSTFLAGS"
+            || k == "RUSTC"
+            || k == "RUSTC_WRAPPER"
+            || k == "RUSTC_WORKSPACE_WRAPPER"
+            || k == "CARGO"
+            || k == "CARGO_TARGET_DIR"
+            || k == "CARGO_BUILD_TARGET"
+            || k == "OUT_DIR"
+            || k == "TARGET"
+            || k == "HOST"
+            || k == "NUM_JOBS"
+            || k == "CARGO_MANIFEST_DIR"
+            || k == "CARGO_MANIFEST_LINKS"
+            || k == "CARGO_PRIMARY_PACKAGE"
+            || k.starts_with("CARGO_FEATURE_")
+            || k.starts_with("CARGO_CFG_")
+            || k.starts_with("CARGO_PKG_")
+        {
+            cmd.env_remove(k);
+        }
+    }
+    assert!(cmd.status().map(|s| s.success()).unwrap_or(false), "heqk-sign build FAILED: the kr2 QEMU kernel cannot sign its store packages");
+    let signer = target.join("release/heqk-sign");
+    // a throwaway key pair for the wrong-key case (never the trust root)
+    let wrong = Path::new(out_dir).join("wl-wrongkey");
+    if !wrong.join("ed25519.sk").exists() {
+        let ok = Command::new(&signer).arg("keygen").arg(&wrong).stdout(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+        assert!(ok, "heqk-sign keygen (wrong-key case) FAILED");
+    }
+    // synthetic ELFs: (vaddr, p_flags, filesz, memsz) per PT_LOAD, entry
+    let (rx, r, rw, rwx) = (5u32, 4u32, 6u32, 7u32);
+    let ev = WL_ENGINE_VA;
+    let hb = WL_HARNESS_BASE;
+    let elfs: [(&str, u64, Vec<(u64, u32, u64, u64)>); 9] = [
+        ("eng_ok", ev, vec![(ev, rx, 64, 64)]),
+        ("eng_w", ev, vec![(ev, rx, 64, 64), (ev + 0x1000, rw, 64, 64)]),
+        ("eng_9", ev, (0..9u64).map(|k| (ev + k * 0x1000, if k == 0 { rx } else { r }, 64, 64)).collect()),
+        ("eng_un", ev + 0x10, vec![(ev + 0x10, rx, 64, 64)]),
+        ("eng_ent", ev + 0x1000, vec![(ev, rx, 64, 64), (ev + 0x1000, r, 64, 64)]),
+        ("eng_out", ev + WL_ENGINE_MAX, vec![(ev + WL_ENGINE_MAX, rx, 64, 64)]),
+        ("h_ok", hb, vec![(hb, rx, 64, 64)]),
+        ("h_wx", hb, vec![(hb, rwx, 64, 64)]),
+        ("h_big", hb, vec![(hb, rx, 64, 0x2000)]),
+    ];
+    for (n, entry, segs) in elfs.iter() {
+        std::fs::write(wl.join(format!("{n}.elf")), wl_elf(*entry, segs)).expect("write a synthetic ELF");
+    }
+    std::fs::write(wl.join("h_out.elf"), wl_elf(hb + WL_HARNESS_MAX, &[(hb + WL_HARNESS_MAX, rx, 64, 64)])).expect("write h_out.elf");
+    let real_h = Path::new(out_dir).join("el0_harness.elf");
+    let real_e = Path::new(out_dir).join("worker_engine.elf");
+    let e = |svn: u64| format!("--kind 2 --name engine --version {svn} --svn {svn} --target qemu-virt --abi 1 --window-lo {ev:#x} --window-hi {:#x} --mem-max {WL_ENGINE_MAX:#x}", ev + WL_ENGINE_MAX);
+    let h = |name: &str, hi: u64, mem: u64| format!("--kind 1 --name {name} --version 1 --svn 1 --target qemu-virt --abi 1 --window-lo {hb:#x} --window-hi {hi:#x} --mem-max {mem:#x} --budget-us 2000000");
+    let hok = h("el0-harness", hb + WL_HARNESS_MAX, WL_HARNESS_MAX);
+    let jobs: [(&str, PathBuf, String, &Path); 17] = [
+        ("h1", real_h.clone(), hok.clone(), &keydir),
+        ("e1real", real_e.clone(), e(1), &keydir),
+        ("e1", wl.join("eng_ok.elf"), e(1), &keydir),
+        ("e2", wl.join("eng_ok.elf"), e(2), &keydir),
+        ("ew3", wl.join("eng_w.elf"), e(3), &keydir),
+        ("e9", wl.join("eng_9.elf"), e(1), &keydir),
+        ("eun", wl.join("eng_un.elf"), e(1), &keydir),
+        ("eent", wl.join("eng_ent.elf"), e(1), &keydir),
+        ("eout", wl.join("eng_out.elf"), e(1), &keydir),
+        ("ekey", wl.join("eng_ok.elf"), e(1), &wrong),
+        ("etgt", wl.join("eng_ok.elf"), e(1).replace("qemu-virt", "cm5-a76"), &keydir),
+        ("eabi", wl.join("eng_ok.elf"), e(1).replace("--abi 1", "--abi 2"), &keydir),
+        ("hwx", wl.join("h_wx.elf"), hok.clone(), &keydir),
+        ("hout", wl.join("h_out.elf"), hok.clone(), &keydir),
+        ("hmem", wl.join("h_big.elf"), h("el0-harness", hb + WL_HARNESS_MAX, 0x1000), &keydir),
+        ("hwin", wl.join("h_ok.elf"), h("el0-harness", hb + 2 * WL_HARNESS_MAX, WL_HARNESS_MAX), &keydir),
+        ("hname", wl.join("h_ok.elf"), h("el0-other", hb + WL_HARNESS_MAX, WL_HARNESS_MAX), &keydir),
+    ];
+    for (n, elf, flags, kd) in jobs.iter() {
+        let out = wl.join(format!("{n}.hqw"));
+        let ok = Command::new(&signer)
+            .arg("workload")
+            .arg(kd)
+            .arg(elf)
+            .arg(&out)
+            .args(flags.split(' '))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "heqk-sign workload {n} FAILED");
+    }
+    std::fs::write(wl.join("signed"), b"1").expect("write wl/signed");
+}
+
+/// A minimal static ELF64/aarch64 (ET_EXEC) with the given PT_LOADs; executable segments hold `ret` words.
+fn wl_elf(entry: u64, segs: &[(u64, u32, u64, u64)]) -> Vec<u8> {
+    const EHDR: usize = 64;
+    const PHDR: usize = 56;
+    let mut e = vec![0u8; EHDR + PHDR * segs.len()];
+    e[0..4].copy_from_slice(b"\x7fELF");
+    e[4] = 2;
+    e[5] = 1;
+    e[6] = 1;
+    put16(&mut e, 16, 2);
+    put16(&mut e, 18, 183);
+    put32(&mut e, 20, 1);
+    put64(&mut e, 24, entry);
+    put64(&mut e, 32, EHDR as u64);
+    put16(&mut e, 52, EHDR as u16);
+    put16(&mut e, 54, PHDR as u16);
+    put16(&mut e, 56, segs.len() as u16);
+    for (k, &(va, flags, filesz, memsz)) in segs.iter().enumerate() {
+        let off = e.len() as u64;
+        let fill: [u8; 4] = if flags & 1 != 0 { 0xD65F_03C0u32.to_le_bytes() } else { [0; 4] };
+        e.extend((0..filesz as usize).map(|i| fill[i % 4]));
+        let p = EHDR + k * PHDR;
+        put32(&mut e, p, 1);
+        put32(&mut e, p + 4, flags);
+        put64(&mut e, p + 8, off);
+        put64(&mut e, p + 16, va);
+        put64(&mut e, p + 24, va);
+        put64(&mut e, p + 32, filesz);
+        put64(&mut e, p + 40, memsz);
+        put64(&mut e, p + 48, 0x1000);
+    }
+    e
 }

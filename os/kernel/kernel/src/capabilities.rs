@@ -165,7 +165,7 @@ pub fn render(w: &mut JsonBuf) {
         w.raw(":");
         w.string(why);
     });
-    w.raw("}");
+    #[cfg(feature = "kr2")] crate::wlboot::render_denied(w); w.raw("}"); // KR-2 K4: a workload not loaded, with its reason
     let ram = HW_RAM.load(Relaxed);
     if ram != 0 {
         // ADR 0061 M8: measured facts only; a truncated inventory is marked as a lower bound.
