@@ -1,6 +1,6 @@
 # NanoPi M5 bench runbook: serial, power/reboot control, flashing, netboot
 
-**Date:** 2026-11-26 · **Status:** prepared before the board arrives (mid-December 2026). Steps marked
+**Date:** 2026-11-26 · **Status:** prepared before the board arrives (amazon.de ETA 21 December 2026). Steps marked
 **[day one]** must be confirmed on the real board before anything depends on them.
 **Companions:** `heqk-nanopi-m5-hw-datapack-2026-11-26.md` (hardware facts) and
 `heqk-nanopi-m5-rk3576-investigation-2026-11-26.md` (decisions).
