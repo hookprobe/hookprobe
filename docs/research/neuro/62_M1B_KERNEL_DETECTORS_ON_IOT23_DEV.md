@@ -171,4 +171,92 @@ since M1a.
   Mirai-family).
 - It is blind to UDP floods and to sweeps of any port but 23.
 - Benign impact is small: 29 alert events and 1,366 dropped frames out of 966,552 benign frames.
-- The CTU-13 dev part (M1b-2) follows when the operator's CTU-13 archive is here.
+- The CTU-13 dev part (M1b-2) follows when the operator's CTU-13 archive is here. It is pre-registered in §7.
+
+## 7. M1b-2 pre-registration (2026-12-01, before any kernel run)
+
+Two parts, one look each, in one session.
+
+### 7.1 What changed since §6
+
+- **#1801 (HomePods, merged 2026-11-30)** answers R-M1, R-M4 and R-M5:
+  - rule 132: UDP flood from one LAN source (> 2,000 frames/s for 3 consecutive seconds, < 1 reply per 20 sent);
+  - rule 133: one-port sweep (≥ 64 distinct unanswered destinations of one source and port in 60 s);
+  - both are observe-only;
+  - rules 1/2/3 (ports 4444, 23, 31337) now drop **WAN ingress only**. A LAN device's own use of those ports
+    alerts but passes.
+- **detbench now replays** a frame with an RFC 1918 / CGNAT IPv4 source as LAN ingress, and everything else as WAN.
+- **Input shape** (conn logs and binetflow, aggregates only, checked before writing this):
+  - every IoT-23 infected device is a private LAN address attacking public addresses (L>W);
+  - this holds for the Telnet sweeps (1-1, 48-1, 52-1), both UDP floods (60-1, 44-1) and the Okiru 37215 sweep (7-1).
+
+### 7.2 Part A: IoT-23 dev re-run on the new kernel (run2)
+
+- `m1b_run.sh` unchanged (sha `ead6a40d…`), with `iot23_hqdb.py` unchanged (`ad010e4b…`).
+- Same 9 captures, the same 10 M frame cap and the same hash-checked pcaps.
+- Kernel: origin/main at run time, `a665f6b7` or later; its sha is recorded.
+- `m1b_report.py` (`7983d420…`) gains only an optional title and the `background` label. Its output on run1 is
+  byte-identical.
+
+**Predictions (A)**
+
+| # | Prediction |
+|---|---|
+| A1 | Rule 2's class-5 drops of malicious frames fall below 1% of run1's 10,656,769: the Telnet worms are LAN-origin and are now observed, not dropped. Rule 2 still alerts on them. |
+| A2 | Malicious frames dropped, all captures: 15–35% (run1 45.2%), mostly rule 301's rate-limit |
+| A3 | Rule 132 fires on `ddos` frames in both 60-1 and 44-1 (≥ 1 event each) |
+| A4 | Rule 133 fires in 7-1 (Okiru 37215) and in ≥ 4 of the other 5 scan-heavy captures (1-1, 3-1, 48-1, 49-1, 52-1) |
+| A5 | Rules 1/2/3 drop 0 benign frames (run1: 654). Benign frames dropped in all ≤ 722 (run1's 712 rule-301 drops in 49-1, + 10). |
+| A6 | ≤ 5 benign alert events per capture in ≥ 7 of 9 (as P5), and rules 132 + 133 add ≤ 10 benign alert events in all |
+
+### 7.3 Part B: CTU-13 dev scenarios 1, 5, 8 (botnet-only pcaps)
+
+**Data.**
+- The operator's `CTU-13-Dataset.tar.bz2` (sha `1f8daeca…`).
+- Only these files were extracted: the binetflow, pcap and README of scenarios 1, 5 and 8 (captures 42, 46, 49).
+  No executable and no other scenario was extracted.
+- The three binetflow hashes equal intel-data acquisitions `d5fafadc…`, `ec679807…` and `c2ff96c8…`.
+- Hashes are pinned in `~/.cache/hookprobe-neuro/m1b/ctu13-dev/SHA256SUMS`.
+
+**Tools.**
+- `ctu13_hqdb.py` (`c483ed7a…`, test `412d8d80…`, 2 tests pass) and `m1b2_ctu13_run.sh` (`ab5c5684…`).
+
+**Labels.** Fixed rules, first match on the binetflow label:
+- From-/To-Botnet with "CC" → `bot-cc`, with "SPAM"/"SMTP" → `bot-spam`, with "DNS" → `bot-dns`, with "Attempt" →
+  `bot-attempt`, else `bot-other`;
+- Normal → `benign`;
+- Background → `background` (neither class; left out like `unmatched`).
+
+**Clock.**
+- Binetflow times are Prague wall time, and Argus's clock differs from the capture's by a few seconds.
+- The offset is found by a fixed two-stage search (whole hours, then 0.5 s steps within ±10 s) that maximises
+  matched frames. A label-only dry run (no kernel) gave:
+
+| Scenario | Frames written | Offset | Known-flow frames matched | Unmatched | Background |
+|---|---|---|---|---|---|
+| 1 Neris | 320,524 | +2 h + 1.0 s | 100% | 1,641 (0.5%) | 6,441 |
+| 5 Virut | 44,999 | +2 h + 3.5 s | 100% | 190 (0.4%) | 16 |
+| 8 Murlo | 85,302 | +2 h + 4.0 s | 99.99% | 26,867 (31%: TCP tuples with no flow record, and non-IP) | 15,480 |
+
+**Arms.**
+- **A, as captured:** CTU's public campus addresses (147.32/16), so the infected host replays as WAN ingress.
+- **B, home view:** 147.32/16 is rewritten to 10.32/16 after labelling, with the IPv4 and TCP/UDP checksums updated.
+  The infected host replays as a LAN device, as it would in a home. **B is the primary arm.**
+
+**This part measures recall only.** The pcaps hold the infected host's traffic, and no frame is labelled Normal.
+
+**Predictions (B)**
+
+| # | Prediction |
+|---|---|
+| B1 | Arm B: rule 133 fires on scenario 1 (Neris's SMTP spam SYNs to many port-25 hosts) |
+| B2 | ≤ 5 alert events on botnet frames in scenarios 5 and 8, in each arm: low-rate C&C and spam are not what L0 detects |
+| B3 | ≤ 1% of botnet frames dropped in every scenario and arm |
+| B4 | Arms A and B differ by ≤ 1 percentage point in dropped share and ≤ 5 alert events per scenario |
+
+### 7.4 Rules
+
+- One look per part. Raw consoles stay local (`~/.cache/hookprobe-neuro/m1b/run2`, `…/m1b2-ctu13`).
+- A re-run only on an infrastructure failure (no `DONE` marker), recorded here.
+- No kernel request is written until §8 (the result) is.
+- The CTU-13 test scenarios and the IoT-23 test split are not touched.
