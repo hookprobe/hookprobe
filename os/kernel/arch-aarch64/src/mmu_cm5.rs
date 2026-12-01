@@ -480,11 +480,11 @@ use core::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 // BSS/stack, the static packet/GEM pools, and the aliases. 4 KiB granularity.
 const POOL_BASE: usize = 0x3000_0000; // 768 MiB
 const POOL_END: usize = 0x3800_0000; // 896 MiB (128 MiB of tables/frames)
-static FRAME_NEXT: AtomicUsize = AtomicUsize::new(POOL_BASE);
+#[cfg_attr(feature = "framefree", allow(dead_code))] static FRAME_NEXT: AtomicUsize = AtomicUsize::new(POOL_BASE);
 
 /// ADR 0061 M9: (bytes of the runtime frame pool in use, the pool's size). The pool is bump-only (no free), so in
 /// use = the watermark.
-pub fn frame_stats() -> (u64, u64) {
+#[cfg(not(feature = "framefree"))] pub fn frame_stats() -> (u64, u64) {
     let next = FRAME_NEXT.load(Ordering::Relaxed).min(POOL_END);
     ((next - POOL_BASE) as u64, (POOL_END - POOL_BASE) as u64)
 }
@@ -493,7 +493,7 @@ static NEXT_ASID: AtomicU16 = AtomicU16::new(1); // ASID 0 = the kernel/global s
 /// Allocate a zeroed 4 KiB physical frame from the CM5 runtime pool, or 0 if the
 /// pool is exhausted. Frames are Normal-WB cacheable (fine for page tables — the
 /// walker does cacheable walks — and for EL0 code/data mapped through user L3).
-pub fn alloc_frame() -> usize {
+#[cfg(not(feature = "framefree"))] pub fn alloc_frame() -> usize {
     let f = FRAME_NEXT.fetch_add(0x1000, Ordering::Relaxed);
     if f + 0x1000 > POOL_END {
         return 0;
@@ -574,7 +574,7 @@ pub fn new_addr_space() -> (usize, u16) {
     if asid == 0 {
         return (0, 0);
     }
-    (l1, asid)
+    #[cfg(feature = "framefree")] crate::framefree::note_root(l1); (l1, asid)
 }
 
 /// Locate the private user L3 table covering `va` (in the window, checked by the callers) from an L1 root.
@@ -713,4 +713,76 @@ pub fn map_kernel_code_page(pa: usize) -> usize {
         core::arch::asm!("isb");
     }
     va
+}
+
+// ===========================================================================
+// ADR 0061 M3/D3 (gap PS-27), BENCH feature `framefree`: the runtime pool with a real free, over the shared
+// `crate::framefree` (hal::framemap bitmap). Without the feature the bump allocator above is unchanged.
+// ===========================================================================
+
+#[cfg(feature = "framefree")]
+fn ff_ready() {
+    if !crate::framefree::ready() {
+        crate::framefree::init(POOL_BASE, (POOL_END - POOL_BASE) / 0x1000);
+    }
+}
+
+/// ADR 0061 M9 (framefree): (bytes of the runtime pool in use, the pool's size) — exact, from the bitmap.
+#[cfg(feature = "framefree")]
+pub fn frame_stats() -> (u64, u64) {
+    ff_ready();
+    let s = crate::framefree::stats();
+    (s.in_use * 0x1000, s.nframes * 0x1000)
+}
+
+/// A zeroed 4 KiB frame from the runtime pool (a freed one first), or 0 when the pool is exhausted.
+#[cfg(feature = "framefree")]
+pub fn alloc_frame() -> usize {
+    ff_ready();
+    crate::framefree::alloc()
+}
+
+/// Return a frame to the pool (scrubbed). Refused and counted: outside the pool / unaligned / not allocated /
+/// pinned / still mapped in a live address space / IRQ context or another core. Caller contract: every mapping of
+/// the frame is gone and its TLBI completed.
+#[cfg(feature = "framefree")]
+pub fn free_frame(pa: usize) -> Result<(), hal::framemap::Refuse> {
+    ff_ready();
+    crate::framefree::free(pa, kernel_ttbr0() as usize)
+}
+
+/// Tear an address space from `new_addr_space` down: refused while it is the live TTBR0. Its root leaves the
+/// walker's registry, its ASID is invalidated (`tlbi aside1is` + `dsb ish`), then its private tables (the GB5 user
+/// L2 and its two L3s) and the L1 return to the pool. The EL0 frames it mapped are the caller's to free after this.
+/// The ASID is not reused (NEXT_ASID stays monotonic).
+#[cfg(feature = "framefree")]
+pub fn free_addr_space(l1: usize, asid: u16) -> bool {
+    if l1 == 0 || asid == 0 || l1 == kernel_ttbr0() as usize {
+        return false;
+    }
+    let cur: u64;
+    unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
+    if (cur & 0xFFFF_FFFF_F000) as usize == l1 {
+        return false;
+    }
+    crate::framefree::forget_root(l1);
+    unsafe {
+        core::arch::asm!("dsb ishst");
+        core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
+        core::arch::asm!("dsb ish");
+        core::arch::asm!("isb");
+    }
+    let e1 = unsafe { core::ptr::read_volatile((l1 as *const u64).add(USER_GB as usize)) };
+    let l2u = (e1 & 0xFFFF_FFFF_F000) as usize;
+    let mut ok = true;
+    if l2u != 0 {
+        for i in 0..2 {
+            let e2 = unsafe { core::ptr::read_volatile((l2u as *const u64).add(i)) };
+            if e2 & 3 == 3 {
+                ok &= free_frame((e2 & 0xFFFF_FFFF_F000) as usize).is_ok();
+            }
+        }
+        ok &= free_frame(l2u).is_ok();
+    }
+    ok && free_frame(l1).is_ok()
 }
