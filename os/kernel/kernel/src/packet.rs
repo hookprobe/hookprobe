@@ -416,6 +416,16 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             // ADR 0067 D8: under CPU pressure these observe-only detectors are paused (counted and
             // reported as evidence, `inspshed`); they can never drop, so the wire verdict is unchanged.
             let observe = (syn || synack || m.dst_port == 53) && !crate::inspshed::skip_observers();
+            // Rule 132 (enforced, operator 2026-12-01): a LAN device flooding UDP to the internet with no conversation is
+            // capped (self-reverting RateLimit). Metered OUTSIDE the inspshed pause: a flood must never be able to switch
+            // its own enforcement off by loading the CPU.
+            if m.ip_proto == crate::net::IPPROTO_UDP {
+                if let Some(v) = crate::rules::udp_flood_verdict(src, dst, frame.len()) {
+                    if v.is_drop() {
+                        return (m.dst_port, DROP);
+                    }
+                }
+            }
             // R-M1 (Neuro doc 60): victim-keyed flood meters, observe-only (rules 130 / 131) — a SYN flood under the
             // per-source caps or from many sources, and UDP reflection from a service port, are invisible to the
             // source-keyed rules above. Paused with the other observers under CPU pressure.
@@ -431,8 +441,6 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
                     crate::rules::victim_ack(dst, m.dst_port); // ACK, no SYN / RST: a live connection credits the service
                 } else if m.ip_proto == crate::net::IPPROTO_UDP {
                     let _ = crate::rules::udp_reflect_verdict(src, dst, m.src_port);
-                    // Neuro doc 62 R-M1: a LAN device flooding UDP with no conversation (rule 132)
-                    let _ = crate::rules::udp_flood_observe(src, dst);
                 }
             }
             if observe {
