@@ -144,6 +144,12 @@ jobs:
           python3 -I ../../tools/ci/shipping_guard.py
           cargo build -p kernel --features "$SHIP" --release
           ../../tools/ci/ap-size-gate.sh target/aarch64-unknown-none-softfloat/release/kernel   # audit A3
+          # Adaptive Radio Intelligence (ADR 0073) is off in shipping and lives only in CM5 flavours, which
+          # validate.sh (QEMU) never compiles: a COMPILE-only guard (cargo check — no image, no size gate) so a
+          # change elsewhere cannot silently break (a) shipping + ari, the planned ARI-in-shipping flavour, and
+          # (b) the bench Wi-Fi diagnostics flavour (wifi-diag: bench hooks, never shipped) that metal rows run on.
+          cargo check -p kernel --features "$SHIP,ari" --release
+          cargo check -p kernel --features hboot,apmc,wpa3,ari,wifi-diag --release
           if grep -rnE 'const [A-Z_]*(PSK|PASS)[A-Z_]*: &\[u8\] = b"' kernel/src arch-aarch64/src; then
             echo "FATAL: Wi-Fi credential literal in kernel source — use build-time env (ADR 0045)"; exit 1
           fi
