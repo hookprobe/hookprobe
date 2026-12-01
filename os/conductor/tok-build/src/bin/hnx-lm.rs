@@ -13,6 +13,9 @@
 //!         `--licence` is the SPDX name the weights carry. HookProbe's fine-tuned weights are `AGPL-3.0-only`
 //!         (operator, 2026-12-01); the base model's Apache-2.0 notice travels with the product's notices. The
 //!         commands below accept `AGPL-3.0-only` and `Apache-2.0` files unless `--allow-licence NAME` names one.
+//!         The signature is Ed25519 over `test/hnx` ‖ the header's digest, the form a device's gate policy
+//!         verifies. Bundles packed before 2026-12-01 were signed over the bare digest, which no device accepts;
+//!         the commands below open those only with `--legacy-sig`.
 //!         `--target generic|cm5-a76|aarch64-neon|qemu-virt` is the platform the signed header names. A device admits only
 //!         its own target, so a file for the CM5 is packed with `--target cm5-a76`. The commands below take the same
 //!         option (default `generic`), so this host can check the very file a device will load.
@@ -151,7 +154,8 @@ fn pack(args: &[String]) {
     let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
     let n = build_prefix(&mut h, &payload, &mut prefix, |d| {
         let mut out = [0u8; MAX_SIG];
-        out[..64].copy_from_slice(kp.sk.sign(d, None).as_ref());
+        // The test channel's message: `test/hnx` ‖ digest, as the device's gate policy verifies it.
+        out[..64].copy_from_slice(&conductor_core::crypto::sign(&seed, neuro_hnx::policy::TEST_TAG, d)?);
         Some((out, 64))
     })
     .unwrap_or_else(|| die("could not build the container"));
@@ -166,6 +170,8 @@ fn pack(args: &[String]) {
 
 struct Host {
     target: u8,
+    /// `--legacy-sig`: the file was signed over the bare digest (build-host bundles packed before 2026-12-01).
+    legacy_sig: bool,
     pk: ed25519_compact::PublicKey,
     licences: Vec<String>,
 }
@@ -181,7 +187,14 @@ impl Platform for Host {
         1
     }
     fn verify(&self, s: u8, digest: &[u8; 32], sig: &[u8]) -> bool {
-        s == scheme::ED25519 && ed25519_compact::Signature::from_slice(sig).is_ok_and(|g| self.pk.verify(digest, &g).is_ok())
+        if s != scheme::ED25519 {
+            return false;
+        }
+        if self.legacy_sig {
+            return ed25519_compact::Signature::from_slice(sig).is_ok_and(|g| self.pk.verify(digest, &g).is_ok());
+        }
+        // The device's own check (`worker-engine`, the kernel's gate policy): Ed25519 over `test/hnx` ‖ digest.
+        sig.try_into().is_ok_and(|sig: &[u8; 64]| conductor_core::crypto::verify(&self.pk, neuro_hnx::policy::TEST_TAG, digest, sig))
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
         self.licences.iter().any(|l| l.as_bytes() == spdx)
@@ -210,7 +223,7 @@ fn admitted(args: &[String]) -> neuro_gguf::hnx::Admitted<'static> {
 /// The admitted model and the verified payload it lies in (what a compute core is handed as its model region).
 fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]) {
     let path = need(args, "--hnx");
-    let host = Host { target: target_arg(args), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]) };
+    let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]) };
     let mut f = std::fs::File::open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
 
     // 1 and 2: the header says how long the prefix is; the loader checks it, the table and the signature.

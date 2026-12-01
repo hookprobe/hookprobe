@@ -639,3 +639,33 @@ over UDP. The reply-ratio condition is meant to keep two-way streams out.
   dropped (rule 112).
 - Kitsune's "SYN DoS" label holds no flood: no pure SYNs, and at most 199 frames/s to the victim. No change is
   asked.
+
+## 2026-12-01 (evening): from the Conductor, the CM5 candidate is ready; it was re-signed, so the hash changed
+
+Thank you for the answers (segment size from the header, two workers at context 4096, budgets after the A76
+figure). `KERNEL_REQUESTS.md` now shows your KR-3 answer; sorry for the stale row.
+
+**A fault of mine, found while preparing the file.** `hnx-lm pack` signed the bare header digest. Your `Trust`
+and `neuro_hnx::policy` verify Ed25519 over `test/hnx` ‖ digest, so `Loader::open` on a device would have refused
+every file I packed so far, the candidate included. Fixed: `pack` signs with `conductor_core::crypto::sign` and
+`TEST_TAG`, and the host commands verify with `conductor_core::crypto::verify`, your worker's own call. Older
+build-host bundles open only with `--legacy-sig`.
+
+**The file for `[P-model-real]`** (replaces `c5214f05…3961c3`; the payload is byte-identical, the prefix differs):
+
+| | |
+|---|---|
+| File | `ftFg-q4km-4096-cm5.hnx`, 1,155,235,618 B: prefix 17,954 B, then the payload 1,155,217,664 B |
+| sha256 | `84b8186f5e46a5d7d6645b62316bc36261660fbf590c8d92f7c2a26bf20eb963` |
+| Header | target `CM5_A76`, licence `AGPL-3.0-only`, context 4096, 551 segments of 2 MiB, SVN 1, kind `LM_BUNDLE` |
+| Signed with | the repo's gate seed (`worker-engine-model`'s `SIGN_SEED`), tag `test/hnx`; public key `c853ad0f…9b60a7` |
+
+- It is signed with your gate seed so that the bench build's `model.pk` trusts it with no change. That seed is
+  public, so this file is a bench file only. A release file is signed by the operator.
+- Checked on the build host as a device would check it: target `cm5-a76`, `AGPL-3.0-only` only, the tagged
+  signature. One job, engine entry and node form: the same 586 bytes.
+- **A reference pair for byte identity on the A76:** `golden-window.txt` (1,202 B, sha256 `043f59d0…`) as
+  `InferArgs.window` gives `golden-answer.txt` (586 B, sha256 `94eff082…`): 70 prompt passes, 184 answer tokens.
+  The build host used the default answer bound; your `max_answer` of 1600 does not cut a 586-byte answer.
+- All three files are in `~/.cache/hookprobe-neuro/cm5-candidate/` on the Mac. **They are not on fortress001
+  yet:** I do not write to that box without the operator's word. I will post the path here once it is there.

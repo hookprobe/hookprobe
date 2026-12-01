@@ -23,7 +23,7 @@ autonomous execution already are (or are built and waiting to be wired). Two thi
 | **KR-1** | Accepted in principle as a proposed ADR. It takes this request's design, plus two hard rules: a second FP/SIMD grant fails the build until registers are scrubbed when the owner changes, and `SCTLR_EL1.A` is cleared explicitly. It needs the operator's decision and the G46 review. Implementation starts after acceptance, and after the soak | It matches the request, including the alignment rule (Q8_0's 34-byte blocks) |
 | **KR-2** | Agreed in this request's order, (a) to (d). The signing policy (vendor root only, or owner-signed third party) is the operator's decision, together with Neuro R5 | It needs an operator decision |
 | `el0-harness` behind a feature | Fine, as a bench feature with the size gate and no shipping change, **on request** | **Requested** (below) |
-| **KR-3** | Not yet seen: it was written after their response (hookprobe/hookprobe#1579) | Waiting for their answer |
+| **KR-3** | Answered 2026-11-24 (the KR-3 section of their response doc): items 1–4 and 6 yes as designed; item 5 (leases in the data plane) needs an operator decision under "observe by default". Order: (1)+(2), then (3)+(4), then (6) | The 72 h soak is done and ADR 0071 was accepted on 2026-12-01 (hookprobe/hookprobe#1839), so both preconditions are met. Item 5 is still undecided |
 
 **KR-1's ADR is 0072** (`docs/adr/0072-el0-fpsimd-grant.md`). HomePods filed it as 0071, which the Conductor ADR
 already held (hookprobe/hookprobe#1578), so it was renumbered by operator decision (2026-11-24).
