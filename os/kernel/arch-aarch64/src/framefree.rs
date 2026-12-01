@@ -48,10 +48,10 @@ pub fn masked<R>(f: impl FnOnce() -> R) -> R {
     let daif: u64;
     unsafe {
         core::arch::asm!("mrs {}, daif", out(reg) daif, options(nomem, nostack));
-        core::arch::asm!("msr daifset, #2", options(nomem, nostack));
+        core::arch::asm!("msr daifset, #2", options(nostack));
     }
     let r = f();
-    unsafe { core::arch::asm!("msr daif, {}", in(reg) daif, options(nomem, nostack)) };
+    unsafe { core::arch::asm!("msr daif, {}", in(reg) daif, options(nostack)) };
     r
 }
 
