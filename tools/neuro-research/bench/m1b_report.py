@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Doc 62 (M1b): aggregate report from the detbench consoles. Reads only the [DETBENCH] summary lines (label frame
 and drop counts, alerts per rule and label, drops per rule / verdict class and label); per-hit flow lines are
-ignored, so no lab address reaches the report. Labels: benign, unmatched (non-IP or no labelled flow), and the
-IoT-23 detailed classes (everything else = malicious).
-Usage: m1b_report.py <out dir>
+ignored, so no lab address reaches the report. Labels: benign, unmatched (non-IP or no labelled flow), background
+(CTU-13's unlabelled campus traffic, doc 62 §7: neither benign nor malicious), and the dataset's classes (everything
+else = malicious).
+Usage: m1b_report.py <out dir> [title]
 """
 import collections, json, os, re, sys
 
 OUT = sys.argv[1]
+TITLE = sys.argv[2] if len(sys.argv) > 2 else "M1b: IoT-23 dev captures through the real heqk detection pipeline (detbench, QEMU)"
+NOT_MAL = ("benign", "unmatched", "background")
 caps = sorted(f[:-8] for f in os.listdir(os.path.join(OUT, "raw")) if f.endswith(".console"))
 CLS = {0: "unattributed", 3: "rate-limit (under)", 4: "rate-limit (over)", 5: "frame drop", 6: "confirmed"}
 
@@ -17,7 +20,7 @@ def counts(rest):
     return {k: int(v) for k, v in re.findall(r"(\S+)=(\d+)", rest)}
 
 
-print("# M1b: IoT-23 dev captures through the real heqk detection pipeline (detbench, QEMU)\n")
+print("# %s\n" % TITLE)
 print("| capture | replayed | benign frames | malicious frames | unmatched | alerts on malicious | alerts on benign | alerts on unmatched | malicious dropped | benign dropped | over cap | s |")
 print("|---|---|---|---|---|---|---|---|---|---|---|---|")
 rule_rows, drop_rows, cls_rows = collections.defaultdict(dict), collections.defaultdict(dict), {}
@@ -28,7 +31,7 @@ for c in caps:
     conv = json.load(open(os.path.join(w, "convert.json")))
     secs = open(os.path.join(w, "seconds")).read().strip() if os.path.exists(os.path.join(w, "seconds")) else "?"
     fr = {m.group(1): (int(m.group(2)), int(m.group(3))) for m in re.finditer(r"\[DETBENCH\] label=(\S+) frames=(\d+) drops=(\d+)", txt)}
-    mal = [k for k in fr if k not in ("benign", "unmatched")]
+    mal = [k for k in fr if k not in NOT_MAL]
     cls_rows[c] = {k: fr[k][0] for k in mal}
     am = ab = au = 0
     for m in re.finditer(r'\[DETBENCH\] rule=(\d+) msg="([^"]*)"([^\n]*)', txt):
