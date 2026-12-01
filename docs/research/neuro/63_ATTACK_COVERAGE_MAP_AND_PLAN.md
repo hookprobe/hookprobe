@@ -1,6 +1,6 @@
 # 63: Attack coverage map, and the plan to close the gaps
 
-**Status: MAP + PLAN; M1a-2 (Kitsune on the current kernel) pre-registered (§4).** 2026-12-01.
+**Status: MAP + PLAN; M1a-2 (Kitsune on the current kernel) run 2026-12-01 (§5); D1-fix confirmed for precision, not breadth (doc 61 §11).** 2026-12-01.
 
 **Operator, 2026-12-01:** "we should have a working model catching intruders, exploits, botnets, AI that tries to
 check vulnerabilities, or any other type of attack", and when a step fails, investigate and fix it.
@@ -19,14 +19,14 @@ unit tests.
 |---|---|---|---|---|
 | Multi-port scans (nmap, recon) | 113 port scan (confirmed-scan drop) | Kitsune OS Scan caught and dropped (doc 60) | **covered** | — |
 | One-port sweeps (worms: Mirai, Okiru, Telnet/SSH sweeps) | 133 sweep (new, #1801), 2 Telnet, 301 SYN rate | IoT-23 dev: 5 sweeps alerted, 24.9% of malicious frames dropped (doc 62 §8) | **covered ≥ 64 targets/min** | Slow sweeps (Murlo 50/min, Neris spam 34/min) pass. Do **not** lower on dev data. Measure on CTU-13 test first (§3 P4). |
-| SYN floods / DoS | 301 SYN rate, 130 victim SYN | Kitsune SYN DoS **missed** (doc 60) | **gap** | Re-measure on the current kernel (§4). If still missed, diagnose the rate shape and propose a per-victim rule. |
-| UDP floods, reflection | 132 UDP flood (new), 131 reflection, 112 broadcast storm | IoT-23 floods alerted (doc 62 §8); Kitsune SSDP flood **missed** (doc 60) | **partial** | 132 meters LAN → internet only. A LAN → LAN or multicast flood (SSDP to 239.255.255.250) is not metered. Re-measure (§4), then diagnose. |
+| SYN floods / DoS | 301 SYN rate, 130 victim SYN | Kitsune SYN DoS missed again (§5): its labelled frames are not a flood (no pure SYNs, peak 199 frames/s to the victim) | **labelling limit, no gap shown** | Re-measure on the current kernel (§4). If still missed, diagnose the rate shape and propose a per-victim rule. |
+| UDP floods, reflection | 132 UDP flood (new), 131 reflection, 112 broadcast storm | IoT-23 floods alerted (doc 62 §8); Kitsune SSDP flood missed again (§5): LAN → LAN, 25,789 frames/s to one host | **gap: LAN-internal floods** → R-M6 (§5) | 132 meters LAN → internet only. A LAN → LAN or multicast flood (SSDP to 239.255.255.250) is not metered. Re-measure (§4), then diagnose. |
 | L2 attacks (ARP MitM, MAC flood, rogue RA) | 127 ARP poisoning, 102 ARP spoof, 111, 121, 122 | Kitsune: ARP rules fire, but on frames Kitsune labels benign (doc 60) | **unclear** | Check whether it is a labelling artefact (Kitsune labels by time window) or a timing gap. Re-measure (§4). |
 | Brute force (SSH, Telnet, admin logins) | 124 brute force | IoT-23 3-1: 41 alerts on attack frames | **covered (observe)** | Measure on CIC-IDS2017's FTP/SSH-Patator (evaluation only). |
 | **Web exploits** (SQLi, XSS, command injection, path traversal, Log4Shell-class RCE) | **none on the network path.** Machinery exists: signed rule packs (`rulepack.rs`, RFC 9669 BPF) and the L7 byte-pattern helper (`l7.rs`) | none | **gap (largest)** | §3 P3: signature + behaviour rules, built and measured on a local attack lab. |
 | **Vulnerability scanners, incl. AI-driven agents** (nuclei, nikto, sqlmap, ffuf, LLM agents) | 113 only if multi-port; 126 TLS/JA4 bypass | none | **gap** | §3 P3: per-source HTTP probe bursts (path diversity, 4xx share, tool fingerprints, JA4). Encrypted HTTPS needs JA4 plus flow shape (many short TLS sessions). |
 | Botnet C&C (low-rate: IRC/HTTP, P2P) | 116 beaconing, 125 TLS IOC, 302 IOC blocklist, 119 DGA | CTU-13 dev: 77 alert events on 400 k botnet frames (doc 62 §8.2) | **gap** | §3 P4: IOC packs from licence-cleared feeds (values used at runtime only, doc 30 licence rule), plus beaconing measured on CTU-13 test. L1 behaviour model is still open (doc 58). |
-| Spam bots, DGA malware | 119 DGA (lexical) | D1 no-go → D1-fix on dev: 0 desktop false alerts, Neris caught (doc 61 §10) | **fix built, unconfirmed** | §3 P1: confirmation on CTU-13 test + the UNSW second half. |
+| Spam bots, DGA malware | 119 DGA (lexical) | D1-fix confirmed on unseen data (doc 61 §11): 0 false alerts (918 home device-days, 291 desktop hours); spamming hours caught (Neris ×10: 33/36; Virut's spam hours 3/3) | **precise but narrow** (pre-registered breadth gate failed) | Operator: send R2-MX (spam-bot MX burst) to HomePods as a narrow observe-only rule, or not. Non-spam bots → P4. |
 | Malware download / dropper | none specific | IoT-23 42-1 (`filedl`): 0 alerts (doc 62) | **gap** | Rule-pack signatures on known dropper patterns (`wget`/`curl \| sh` in HTTP, ELF magic over plain HTTP to IoT), in P3's lab. |
 | Lateral movement | 117 lateral | not measured | **unknown** | Measure on CIC-IDS2017 infiltration (evaluation only). |
 | Exfiltration | 118 exfil | not measured | **unknown** | Same. |
@@ -73,3 +73,50 @@ Each step:
 | K6 | ARP MitM / Video Injection: ARP rules still fire on benign-labelled frames | ~80% |
 
 Each miss is diagnosed after the run (aggregates only), and a fix is proposed to HomePods with its evidence.
+
+## 5. M1a-2 result (2026-12-01, one run)
+
+**Run.** `m1a_run.sh` (unchanged) on all 9 Kitsune captures, 12:11–12:41. Kernel at `d5e3b3d8` (origin/main with
+#1801, plus doc 63's docs commit).
+
+| Capture | Alerts on attack (doc 60 → now) | Alerts on benign | Attack frames dropped | Benign dropped |
+|---|---|---|---|---|
+| Mirai | 132 → 100 | **54 → 5** | 85.3% → 83.8% (rule 112 rate-limit) | 1 → 0 |
+| OS Scan | 8 → 8 | 1 → 1 | 99.6% → 99.5% | 0 |
+| ARP MitM | 0 → 0 | 4 → 4 | 11 frames | 414 (0.03%) |
+| Video Injection | 0 → 0 | 4 → 4 | 0 | 0 |
+| SSL Renegotiation | 3 → 3 (rule 119) | 1 → 1 | 0 | 0 |
+| SSDP Flood | 0 → 0 | 0 → 1 (rule 131) | 0 | 0 |
+| SYN DoS | 0 → 0 | 0 | 0 | 0 |
+| Active Wiretap, Fuzzing | 0 → 0 | 0 | 0 | 0 |
+
+| # | Prediction | Outcome |
+|---|---|---|
+| K1 | SSDP flood still unseen | **Right** |
+| K2 | SYN DoS still unseen | **Right** |
+| K3 | Mirai: rule 133 alerts | **Wrong**: no one-port sweep in this capture (below) |
+| K4 | Mirai: fewer attack frames dropped | **Right** (83.8% from 85.3%) |
+| K5 | OS Scan still alerted and dropped | **Right** |
+| K6 | ARP rules still fire only on benign-labelled frames | **Right** |
+
+**Diagnosis of the misses** (after the run, from the pcaps and labels; aggregates only):
+
+- **SSDP flood.**
+  - 1,439,601 of 1,439,604 attack frames are UDP to port 1900, LAN → LAN, from one source to one host, peaking at
+    **25,789 frames/s**.
+  - Rule 132 meters LAN → internet only, so a flood inside the LAN is never counted.
+- **R-M6, new request for HomePods:** meter **LAN → LAN unicast UDP** in rule 132, with the same reply-ratio
+  condition. Multicast stays excluded.
+  - Evidence: this capture.
+  - The benign side to check before the change: LAN media and casting (unicast RTP inside the home answers or is
+    bidirectional; the reply ratio is meant for this).
+- **SYN DoS.**
+  - The 7,038 attack-labelled frames hold no pure SYN: TCP segments and 1,726 SYN-ACKs.
+  - The peak is 378 frames/s from one source and 199 to one victim.
+  - Kitsune labels a time window, so the label covers the victim's replies and normal traffic. Nothing here looks
+    like a flood, and no rule change is asked for.
+- **Mirai (Kitsune).**
+  - 87% of attack frames are non-IP: the bot's ARP sweeps of the LAN.
+  - TCP probes reach at most 7 targets a minute, so rule 133 rightly stays quiet.
+  - The capture is still caught: rule 112's broadcast-storm rate-limit drops 83.8%.
+- **The new kernel's benign behaviour improved:** Mirai's network went from 54 benign alert events to 5.
