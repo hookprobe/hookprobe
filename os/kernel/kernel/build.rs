@@ -797,7 +797,7 @@ fn gen_policy_key(out_dir: &str) {
 // ADR 0074 KR-2 PR-3 — the QEMU DataVolume store's workload packages ([P-wl-load] / [P-wl-refuse] / [P-wl-update] /
 // [P-wl-degrade]). Every output file always exists (the kernel `include_bytes!`s them); they are filled, and
 // `wl/signed` says "1", only when the build host has the boot key pair whose public halves are the kernel's trust root
-// (boot-abi/src/verify.rs): HEQK_KEYDIR, else ~/heqk-sign/keys. Without it the gates say SKIP and validate.sh does
+// (boot-abi/src/verify.rs): HEQK_KEYDIR only (fail-closed, no $HOME fallback). Without it the gates say SKIP and validate.sh does
 // not add their rows (CI has no signing key). The keys never enter the image: only signed packages do.
 const WL_HARNESS_BASE: u64 = 0xBE80_0000; // hal::conductorabi::BASE_QEMU (the kernel refuses a drifted window)
 const WL_HARNESS_MAX: u64 = 0x4_0000; // hal::conductorabi::IMAGE_MAX
@@ -815,12 +815,14 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
     }
     std::fs::write(wl.join("signed"), b"0").expect("write wl/signed");
     println!("cargo:rerun-if-env-changed=HEQK_KEYDIR");
+    // Fail-closed keydir (as os/build/make-cm5-heqk-image.sh): only an EXPLICIT HEQK_KEYDIR, never a silent
+    // fall-through to a key in $HOME. Unset = the [P-wl-*] gates SKIP (as in CI).
     let keydir: PathBuf = match std::env::var("HEQK_KEYDIR") {
         Ok(k) if !k.is_empty() => PathBuf::from(k),
-        _ => match std::env::var("HOME") {
-            Ok(h) => Path::new(&h).join("heqk-sign/keys"),
-            Err(_) => return,
-        },
+        _ => {
+            println!("cargo:warning=KR-2: HEQK_KEYDIR unset: the [P-wl-*] QEMU gates will SKIP (set it to the dev keydir to run them)");
+            return;
+        }
     };
     for f in ["ed25519.pk", "slhdsa.pk", "ed25519.sk", "slhdsa.sk"] {
         println!("cargo:rerun-if-changed={}", keydir.join(f).display());

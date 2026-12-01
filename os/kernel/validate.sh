@@ -318,7 +318,7 @@ if [ -n "$WL_OUT" ] && [ "$(cat "$WL_OUT/signed" 2>/dev/null)" = 1 ]; then
     "Pwldegrade|[P-wl-degrade] PASS|impl|Validation|ADR 0074 D3 + K4: no built-in + a refused engine (wrong key) + an empty harness slot -> neither loaded: engine_load gets no image, two init-refused journal entries, /api/capabilities denies workload_engine / workload_el0_harness with 'not loaded: <reason>', and the kernel carries on (no STOP, no watchdog fallback)"
   )
 else
-  echo "[wl]    [P-wl-load/refuse/update/degrade] not run: no dev boot key pair on this build host (HEQK_KEYDIR / ~/heqk-sign/keys); the kernel prints SKIP"
+  echo "[wl]    [P-wl-load/refuse/update/degrade] not run: HEQK_KEYDIR not set to a dev boot key pair (fail-closed, no $HOME fallback); the kernel prints SKIP"
 fi
 
 # --- Stage 1b: verifier soundness harness (P16, host-side) ----------------
