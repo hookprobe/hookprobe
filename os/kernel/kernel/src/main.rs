@@ -8153,7 +8153,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = harness::selftest();
-        let _ = artstore::selftest();
+        let _ = artstore::selftest(); #[cfg(feature = "kr2")] let _ = artstore::wl_selftest(); // kr2: K1 + the HQW1 store verifier
         #[cfg(not(feature = "cm5"))]
         let _ = cfgbundle::selftest(); // ADR 0059 step 2: HQCFG1 against the shared vectors
         #[cfg(not(feature = "cm5"))]
