@@ -42,6 +42,9 @@ pub const OP_ARI_FAIL: u64 = 8;
 /// ARI bench row M10 (#1786): run the scheduled window now, with exactly a due window's gates (idle, scan, DFS margin,
 /// CAC); the record's trigger is `scheduled`.
 pub const OP_ARI_WINDOW: u64 = 9;
+/// ARI bench rows on a G59 image: clear the 24 h count, the rollback cooldowns and the fail-safe between rows (never a
+/// DFS non-occupancy bar, never the history; refused while a move is in flight).
+pub const OP_ARI_RESET: u64 = 10;
 
 /// One queued request.
 #[derive(Clone, Copy)]
@@ -65,6 +68,8 @@ pub enum Req {
     AriFail(u16),
     /// ARI: run the scheduled window at the next idle tick
     AriWindow,
+    /// ARI: the bench reset between metal rows
+    AriReset,
 }
 
 /// What the AP loop must do after a request ran.
@@ -95,6 +100,7 @@ pub fn arg_for(r: &Req) -> Option<u64> {
         Req::AriTo(cs) => OP_ARI_TO << 28 | cs as u64,
         Req::AriFail(secs) => OP_ARI_FAIL << 28 | secs as u64,
         Req::AriWindow => OP_ARI_WINDOW << 28,
+        Req::AriReset => OP_ARI_RESET << 28,
         Req::Get { .. } | Req::Ioctl(_) | Req::AriLog => return None,
     })
 }
@@ -154,6 +160,7 @@ pub fn parse(words: &[&[u8]]) -> Result<Req, ()> {
         b"arilog" if words.len() == 1 => Req::AriLog,
         b"ari-to" => Req::AriTo(hexval(a(1)).filter(|&c| c <= 0xffff && c != 0).ok_or(())? as u16),
         b"ari-window" if words.len() == 1 => Req::AriWindow,
+        b"ari-reset" if words.len() == 1 => Req::AriReset,
         b"ari-fail" => Req::AriFail(decval(a(1)).filter(|&v| (1..=600).contains(&v)).ok_or(())? as u16),
         b"scan" => {
             let cs = hexval(a(1)).filter(|&c| c <= 0xffff && c != 0).ok_or(())? as u16;
@@ -165,7 +172,7 @@ pub fn parse(words: &[&[u8]]) -> Result<Req, ()> {
 }
 
 pub const USAGE: &str = "usage (BENCH build): wifi diag get <iovar> [hexparam] | ioctl <107|141|242|245> | last [page] | status\n  \
-    changes (owner envelope, msg wifi-diag): csa <chanspec-hex> <count> [mode 0|1] | country DE|GB|US | bounce <chanspec-hex|0> | monitor 0|1 | scan <chanspec-hex> <dwell-ms 20..1000> | ari (operator request; builds with `ari`) | ari-to <chanspec-hex> | ari-fail <secs 1..600> | ari-window (ARI bench rows M9/M6/M10)\n  reads also: arilog (the ARI calibration log as JSON; builds with `ari`)\n";
+    changes (owner envelope, msg wifi-diag): csa <chanspec-hex> <count> [mode 0|1] | country DE|GB|US | bounce <chanspec-hex|0> | monitor 0|1 | scan <chanspec-hex> <dwell-ms 20..1000> | ari (operator request; builds with `ari`) | ari-to <chanspec-hex> | ari-fail <secs 1..600> | ari-window | ari-reset (ARI bench rows M9/M6/M10; ari-reset between rows)\n  reads also: arilog (the ARI calibration log as JSON; builds with `ari`)\n";
 
 /// Queue a request. false = one is already waiting.
 pub fn queue(r: Req) -> Option<u32> {
@@ -340,6 +347,19 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
             #[cfg(not(feature = "ari"))]
             let _ = writeln!(w, "ari-window: refused, this image is built without the `ari` feature");
         }
+        Req::AriReset => {
+            #[cfg(feature = "ari")]
+            {
+                let _ = match crate::aridrv::bench_ari_reset(now_ms / 1000) {
+                    Some(Some((chg, cool, held, bars))) => writeln!(w, "ari-reset: done — cleared {} change(s) in 24 h, {} rollback cooldown(s), fail-safe {}; kept {} DFS non-occupancy bar(s) and the history",
+                        chg, cool, if held { "on -> off" } else { "off" }, bars),
+                    Some(None) => writeln!(w, "ari-reset: refused, a scan, move or CAC is in flight (try again when it ends)"),
+                    None => writeln!(w, "ari-reset: refused, the ARI driver is not running yet"),
+                };
+            }
+            #[cfg(not(feature = "ari"))]
+            let _ = writeln!(w, "ari-reset: refused, this image is built without the `ari` feature");
+        }
         Req::AriLog => {
             #[cfg(feature = "ari")]
             match crate::aridrv::drv() {
@@ -438,7 +458,9 @@ pub fn selftest() -> bool {
         && parse(w(b"ari-fail 601").as_slice()).is_err()
         && parse(w(b"ari-fail 0").as_slice()).is_err()
         && parse(w(b"ari-window").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0x9000_0000)
-        && parse(w(b"ari-window now").as_slice()).is_err();
+        && parse(w(b"ari-window now").as_slice()).is_err()
+        && parse(w(b"ari-reset").as_slice()).ok().and_then(|r| arg_for(&r)) == Some(0xA000_0000)
+        && parse(w(b"ari-reset all").as_slice()).is_err();
     let pass = get && bad_name && bad_ioctl && csa && ctry && bounce && mon && scan && bad_scan && ari;
     arch_aarch64::_print(format_args!(
         " [P-wifi-diag] {} — BENCH ARI audit parser: allow-listed get={} unknown iovar refused={} ioctl 108 refused as a read={} csa arg={} country arg={} bounce arg={} monitor arg={} scan arg={} over-long dwell refused={} ari request arg / arilog read={}\n",
