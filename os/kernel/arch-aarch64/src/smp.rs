@@ -400,6 +400,7 @@ extern "C" {
     static __text_start: u8;
     static __text_end: u8;
     static __rodata_end: u8;
+    static __bss_end: u8;
 }
 
 fn alloc_table() -> Option<*mut u64> {
@@ -415,6 +416,10 @@ unsafe fn next_level(t: *mut u64, i: usize) -> Option<*mut u64> {
     let e = unsafe { core::ptr::read_volatile(t.add(i)) };
     if e & DESC == DESC {
         return Some((e & ADDR) as usize as *mut u64);
+    }
+    if e & 0b11 == 0b01 {
+        // A block descriptor (model, window or granted arena) already covers this range: refuse, never replace it.
+        return None;
     }
     let n = alloc_table()?;
     unsafe { core::ptr::write_volatile(t.add(i), n as u64 | DESC) };
@@ -498,15 +503,33 @@ pub fn grant_worker_arena(idx: usize, pa: u64, len: u64) -> Result<(), GrantRefu
     }
     let Some(end) = pa.checked_add(len) else { return Err(GrantRefusal::Range) };
     let overlaps = |b: u64, l: u64| l != 0 && pa < b.saturating_add(l) && b < end;
-    if (0..ARENA_CORES).any(|k| overlaps(GRANT_PA[k].load(Ordering::Relaxed), GRANT_LEN[k].load(Ordering::Acquire)))
+    // The kernel image (.text through .bss: the worker's code, CORES, WINDOW, ARENAS, the TABLES pool) and the
+    // engine VA range are mapped in every worker's tables; a grant over them is refused (review of #1861).
+    // SAFETY: only the addresses of the linker symbols are taken.
+    let (k0, k1) = unsafe { (core::ptr::addr_of!(__text_start) as u64, core::ptr::addr_of!(__bss_end) as u64) };
+    if overlaps_grant(pa, len)
         || model_window().is_some_and(|(b, l)| overlaps(b, l))
         || model_region().is_some_and(|(b, l)| overlaps(b, l))
+        || overlaps(ENGINE_VA as u64, ENGINE_MAX as u64)
+        || overlaps(k0, k1 - k0)
+        || overlaps(GICD as u64, PAGE as u64)
+        || overlaps(GICC as u64, PAGE as u64)
     {
         return Err(GrantRefusal::Overlap);
     }
     GRANT_PA[idx].store(pa, Ordering::Relaxed);
     GRANT_LEN[idx].store(len, Ordering::Release);
     Ok(())
+}
+
+/// Whether `[pa, pa+len)` overlaps any worker's granted arena (LEN read with Acquire before its PA).
+fn overlaps_grant(pa: u64, len: u64) -> bool {
+    let end = pa.saturating_add(len);
+    (0..ARENA_CORES).any(|k| {
+        let l = GRANT_LEN[k].load(Ordering::Acquire);
+        let b = GRANT_PA[k].load(Ordering::Relaxed);
+        l != 0 && pa < b.saturating_add(l) && b < end
+    })
 }
 
 /// Worker `idx`'s arena (pa, len): its GB3 grant if it has one, else its .bss arena; (0, 0) for a core without one.
@@ -524,7 +547,8 @@ pub fn worker_arena(idx: usize) -> (u64, u64) {
 }
 
 /// The arena a model may count on whichever granted worker runs it: the smallest grant, or the .bss arena when none
-/// was granted.
+/// was granted. Models admitted against this cap are dispatched only to granted workers (a worker without a grant,
+/// e.g. core 1, keeps its .bss arena and refuses a larger model with LOAD_REFUSED|7, never runs it).
 pub fn worker_arena_cap() -> u64 {
     (0..ARENA_CORES).map(|k| GRANT_LEN[k].load(Ordering::Acquire)).filter(|&l| l != 0).min().unwrap_or(ARENA_BYTES as u64)
 }
@@ -625,7 +649,12 @@ unsafe fn map_blocks(l1: *mut u64, pa: usize, len: usize, attrs: u64) -> bool {
     while off < len {
         let v = pa + off;
         let Some(l2) = (unsafe { next_level(l1, (v >> 30) & 511) }) else { return false };
-        unsafe { core::ptr::write_volatile(l2.add((v >> 21) & 511), (v as u64 & ADDR) | attrs | 0b01) };
+        let slot = unsafe { l2.add((v >> 21) & 511) };
+        if unsafe { core::ptr::read_volatile(slot) } != 0 {
+            // Already mapped (another block or an L3 table): two mappings of one range are refused, never merged.
+            return false;
+        }
+        unsafe { core::ptr::write_volatile(slot, (v as u64 & ADDR) | attrs | 0b01) };
         off += BLOCK_2M;
     }
     true
@@ -650,6 +679,9 @@ pub fn reserve_model_window(pa: u64, len: u64) -> bool {
         return false;
     }
     let len = (len + BLOCK_2M as u64 - 1) & !(BLOCK_2M as u64 - 1);
+    if overlaps_grant(pa, len) {
+        return false;
+    }
     WINDOW_PA.store(pa, Ordering::Relaxed);
     WINDOW_LEN.store(len, Ordering::Release);
     true
@@ -674,6 +706,10 @@ pub fn set_model_region(pa: u64, len: u64) -> bool {
         if pa < wpa || pa.checked_add(len).is_none_or(|e| e > wpa + wlen) {
             return false;
         }
+    }
+    // A model region over a worker's read-write arena would be mapped twice (review of #1861): refused.
+    if overlaps_grant(pa, len) {
+        return false;
     }
     MODEL_PA.store(pa, Ordering::Relaxed);
     MODEL_LEN.store(len, Ordering::Release);
@@ -805,6 +841,7 @@ impl Port {
         let (jp, jc) = jobs.split()?;
         let (dp, dc) = done.split()?;
         let base = core::ptr::addr_of!(WINDOW) as u64;
+        let arena = worker_arena(idx);
         // SAFETY: CORES[idx].ctx is written once here (the ring split above cannot succeed twice).
         let ctx = unsafe {
             let slot = &mut *core::ptr::addr_of_mut!(CORES[idx].ctx);
@@ -825,8 +862,8 @@ impl Port {
                 ticks: AtomicU64::new(0),
                 last_tick: AtomicU64::new(0),
                 busy_since: AtomicU64::new(0),
-                arena: worker_arena(idx).0,
-                arena_len: worker_arena(idx).1,
+                arena: arena.0,
+                arena_len: arena.1,
                 result: if idx < ARENA_CORES { core::ptr::addr_of!(ARENAS[idx].result) as u64 } else { 0 },
                 result_len: if idx < ARENA_CORES { RESULT_BYTES as u64 } else { 0 },
                 progress: core::sync::atomic::AtomicU32::new(0),
