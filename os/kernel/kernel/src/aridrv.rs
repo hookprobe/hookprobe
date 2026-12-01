@@ -1215,7 +1215,8 @@ pub fn selftest() -> bool {
     };
     let ok10 = held10 && restored10 && radar10;
 
-    // (11) bench ari-reset (metal rows on a G59 image): a change 11 s ago spends the day and a radar bars 52/80 -> an
+    // (11) bench ari-reset (metal rows on a G59 image), incl. a radar seen in RAM but never persisted to AriLog: a
+    // change 11 s ago spends the day and a radar bars 52/80 -> an
     // operator move is refused rate_limited; the reset reports (1 change, 0 rollback cooldowns, fail-safe off, 1 bar
     // kept), writes no record, keeps 52/80 barred, and the same request then moves; while the move is in flight a
     // reset is refused.
@@ -1229,7 +1230,11 @@ pub fn selftest() -> bool {
             && d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Keep(KeepWhy::RateLimited));
         let recs = d.log.newest().count();
         let got = d.bench_reset_state(1001);
-        let kept = d.log.newest().count() == recs && d.ari.cooling(cs52, 1001) && !d.ari.cooling(cs52, 995 + DFS_NOP_S);
+        // the radar is in RAM only: this driver never wrote AriLog, and its record is still the one entry waiting in
+        // the persist queue (nothing was written) — the re-bar reads the in-RAM log, so the bar holds regardless
+        let mut buf = [0u8; CAL_REC_BYTES * PERSIST_PER_APPEND];
+        let unpersisted = d.take_persist(&mut buf) == CAL_REC_BYTES;
+        let kept = unpersisted && d.log.newest().count() == recs && d.ari.cooling(cs52, 1001) && !d.ari.cooling(cs52, 995 + DFS_NOP_S);
         d.request_to(cs36);
         let mv = d.tick(&base(1002, None, Some(cs44), cs44, ScanObs::Idle));
         let busy_refused = d.bench_reset_state(1002).is_none();
