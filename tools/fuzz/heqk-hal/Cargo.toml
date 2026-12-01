@@ -10,7 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-hal = { path = "../../../os/kernel/hal" }
+hal = { path = "../../../os/kernel/hal", features = ["workload"] }
 
 [workspace]
 
@@ -134,6 +134,13 @@ bench = false
 [[bin]]
 name = "el0_wifi_msgs"
 path = "fuzz_targets/el0_wifi_msgs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "workload"
+path = "fuzz_targets/workload.rs"
 test = false
 doc = false
 bench = false
