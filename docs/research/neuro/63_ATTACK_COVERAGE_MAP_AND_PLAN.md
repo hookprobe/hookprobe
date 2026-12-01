@@ -1,0 +1,75 @@
+# 63: Attack coverage map, and the plan to close the gaps
+
+**Status: MAP + PLAN; M1a-2 (Kitsune on the current kernel) pre-registered (§4).** 2026-12-01.
+
+**Operator, 2026-12-01:** "we should have a working model catching intruders, exploits, botnets, AI that tries to
+check vulnerabilities, or any other type of attack", and when a step fails, investigate and fix it.
+
+This doc says, per attack class:
+- what heqk has today;
+- what has been **measured** on real public captures;
+- what is missing, and the fix with the data it needs.
+
+"Measured" means replayed through the real kernel (detbench, docs 60/62) or the pre-registered Neuro harness, not
+unit tests.
+
+## 1. Coverage map (2026-12-01)
+
+| Attack class | Detector in heqk today | Measured evidence | Verdict | Gap → fix |
+|---|---|---|---|---|
+| Multi-port scans (nmap, recon) | 113 port scan (confirmed-scan drop) | Kitsune OS Scan caught and dropped (doc 60) | **covered** | — |
+| One-port sweeps (worms: Mirai, Okiru, Telnet/SSH sweeps) | 133 sweep (new, #1801), 2 Telnet, 301 SYN rate | IoT-23 dev: 5 sweeps alerted, 24.9% of malicious frames dropped (doc 62 §8) | **covered ≥ 64 targets/min** | Slow sweeps (Murlo 50/min, Neris spam 34/min) pass. Do **not** lower on dev data. Measure on CTU-13 test first (§3 P4). |
+| SYN floods / DoS | 301 SYN rate, 130 victim SYN | Kitsune SYN DoS **missed** (doc 60) | **gap** | Re-measure on the current kernel (§4). If still missed, diagnose the rate shape and propose a per-victim rule. |
+| UDP floods, reflection | 132 UDP flood (new), 131 reflection, 112 broadcast storm | IoT-23 floods alerted (doc 62 §8); Kitsune SSDP flood **missed** (doc 60) | **partial** | 132 meters LAN → internet only. A LAN → LAN or multicast flood (SSDP to 239.255.255.250) is not metered. Re-measure (§4), then diagnose. |
+| L2 attacks (ARP MitM, MAC flood, rogue RA) | 127 ARP poisoning, 102 ARP spoof, 111, 121, 122 | Kitsune: ARP rules fire, but on frames Kitsune labels benign (doc 60) | **unclear** | Check whether it is a labelling artefact (Kitsune labels by time window) or a timing gap. Re-measure (§4). |
+| Brute force (SSH, Telnet, admin logins) | 124 brute force | IoT-23 3-1: 41 alerts on attack frames | **covered (observe)** | Measure on CIC-IDS2017's FTP/SSH-Patator (evaluation only). |
+| **Web exploits** (SQLi, XSS, command injection, path traversal, Log4Shell-class RCE) | **none on the network path.** Machinery exists: signed rule packs (`rulepack.rs`, RFC 9669 BPF) and the L7 byte-pattern helper (`l7.rs`) | none | **gap (largest)** | §3 P3: signature + behaviour rules, built and measured on a local attack lab. |
+| **Vulnerability scanners, incl. AI-driven agents** (nuclei, nikto, sqlmap, ffuf, LLM agents) | 113 only if multi-port; 126 TLS/JA4 bypass | none | **gap** | §3 P3: per-source HTTP probe bursts (path diversity, 4xx share, tool fingerprints, JA4). Encrypted HTTPS needs JA4 plus flow shape (many short TLS sessions). |
+| Botnet C&C (low-rate: IRC/HTTP, P2P) | 116 beaconing, 125 TLS IOC, 302 IOC blocklist, 119 DGA | CTU-13 dev: 77 alert events on 400 k botnet frames (doc 62 §8.2) | **gap** | §3 P4: IOC packs from licence-cleared feeds (values used at runtime only, doc 30 licence rule), plus beaconing measured on CTU-13 test. L1 behaviour model is still open (doc 58). |
+| Spam bots, DGA malware | 119 DGA (lexical) | D1 no-go → D1-fix on dev: 0 desktop false alerts, Neris caught (doc 61 §10) | **fix built, unconfirmed** | §3 P1: confirmation on CTU-13 test + the UNSW second half. |
+| Malware download / dropper | none specific | IoT-23 42-1 (`filedl`): 0 alerts (doc 62) | **gap** | Rule-pack signatures on known dropper patterns (`wget`/`curl \| sh` in HTTP, ELF magic over plain HTTP to IoT), in P3's lab. |
+| Lateral movement | 117 lateral | not measured | **unknown** | Measure on CIC-IDS2017 infiltration (evaluation only). |
+| Exfiltration | 118 exfil | not measured | **unknown** | Same. |
+
+## 2. What "working" will mean
+
+A class counts as **covered** only when both hold:
+1. Its rule alerts on a real public or lab capture the rule was **not** built on.
+2. The home false-alert bar holds (≤ 0.14 per device-day on real homes; doc 30).
+
+Rules are developed on dev or lab data freely. The claim is made on held-out data, once. Docs 58–62 show why: three
+designs that looked right on dev failed on unseen data.
+
+## 3. Plan, in order of value per effort
+
+| Step | What | Data | Needs from the operator |
+|---|---|---|---|
+| **P1** | D1-fix confirmation (doc 61 §10.4): the DNS lens (R1 failures, R2-MX spam, R3 failed-DGA) | UNSW second half (on disk); CTU-13 test `dns.log` (967 MB) + test binetflow from the operator's archive | Approve the download, the binetflow read and the unseal record |
+| **P2** | M1a-2: Kitsune on the current kernel (§4) | on disk (spent, evaluation only) | none |
+| **P3** | **Web-exploit and scanner lab.** Containers on the Mac: vulnerable targets (DVWA, OWASP Juice Shop, vulhub Log4Shell / Struts / ThinkPHP), attackers (nuclei, nikto, sqlmap, ffuf, Metasploit auxiliary scanners, and an LLM-driven agent on the local model), and benign web traffic. Capture pcaps, write rule-pack signatures and a per-source HTTP probe-burst rule, then measure on held-out lab runs and on CIC-IDS2017's web attacks. | self-generated (training allowed); CIC-IDS2017 (evaluation only, UNB terms) | Approve installing a container runtime and pulling the images and tools (sizes listed before each pull); approve the CIC-IDS2017 download |
+| **P4** | C&C and slow sweeps on CTU-13 test, after P1 | CTU-13 test pcaps/binetflow (spent) | the same approval as P1 covers the binetflow; pcaps are a separate approval |
+| **P5** | L1 (behaviour model) retry | a second lab's malware for training (Bot-IoT / TON_IoT), CICIoT2023 after the SSD, home computers (M6) | the decisions already pending (doc 58) |
+
+Each step:
+- is pre-registered before its look;
+- writes its result back into §1;
+- sends any kernel change to HomePods as a request (the kernel is theirs). Rule-pack content is signed off-device
+  and needs no kernel change.
+
+## 4. M1a-2: Kitsune on the current kernel (pre-registered before the run)
+
+**Setup.**
+- `bench/m1a_run.sh`, unchanged from doc 60, on the same 9 hash-checked Kitsune captures (spent, evaluation only).
+- Kernel: origin/main at run time, including #1801 (rules 132/133; ports 1/2/3 drop WAN ingress only).
+- This is a new system's first look at the set, as in M3's reasoning (doc 31). No rule is tuned on it.
+
+| # | Prediction | Confidence |
+|---|---|---|
+| K1 | SSDP flood: still 0 alerts on attack frames. Rule 132 meters LAN → internet only; the flood is LAN-side. | ~70% |
+| K2 | SYN DoS: still 0 alerts (7,038 SYNs over a long capture stay under 301/130's rates) | ~65% |
+| K3 | Mirai: rule 133 alerts on attack frames | ~75% |
+| K4 | Mirai: fewer attack frames dropped than doc 60 (rule 2 now observes LAN-origin Telnet) | ~70% |
+| K5 | OS Scan: 113 still alerts and drops | ~85% |
+| K6 | ARP MitM / Video Injection: ARP rules still fire on benign-labelled frames | ~80% |
+
+Each miss is diagnosed after the run (aggregates only), and a fix is proposed to HomePods with its evidence.

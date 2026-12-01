@@ -1,6 +1,6 @@
 # 61: DNA v2, DNS features (plan, and the pre-registered dev step D0)
 
-**Status: PLAN; D0 run 2026-11-30: NO-GO (§6); D1 pre-registered 2026-12-01 (§8); D1 run 2026-12-01: NO-GO (§9).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
+**Status: PLAN; D0 run 2026-11-30: NO-GO (§6); D1 pre-registered 2026-12-01 (§8); D1 run 2026-12-01: NO-GO (§9); D1-fix diagnosed and built on dev, confirmation pre-registered (§10).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
 candidates), doc 28 (benchmark protocol), doc 30 (Research row), doc 58 (L1-0, the harness this reuses).
 Nothing here touches the kernel, ships, or opens a sealed set.
 
@@ -485,3 +485,90 @@ not planned.
   - G3's pooled 37.5% rests on 8 hours.
 - **Not done:** no threshold, rule or feature is changed after this look. A per-device baseline design, if wanted,
   is a new pre-registration and needs data with home computers (M6) and fresh malware DNS (CICIoT2023).
+
+## 10. D1-fix: diagnosis, fix, and the confirmation plan (2026-12-01)
+
+Operator, after §9: a failure must be investigated and fixed. Dev data is for exactly that. Any "it works" claim is
+made only on data the fix never saw (§10.4).
+
+### 10.1 Diagnosis (dev data, local view; aggregates here)
+
+- **The 4 false desktop hours (G2)** were two busy campus desktops in scenario 8.
+  - They looked up 309–370 distinct registered domains an hour. Thresholds learned without them were 215.
+  - Their "DGA-looking" names were mostly **single-label random probes**: one 32-letter label looked up 596 times,
+    the kind Chrome sends to detect DNS hijacking. The rest were long real compound names.
+  - Breadth and name shape describe a *busy browser*, not malware.
+- **Neris was caught by breadth** (816–4,380 domains an hour) because it is a spam bot. It looked up up to
+  **3,585 distinct mail-server (MX) names in one hour**. The normal desktops looked up none; other campus hosts at
+  most 31.
+- **Virut and Murlo do ≤ 39 lookups an hour to ≤ 15 domains.** No DNS rule can see them. They must be caught by
+  traffic behaviour (Murlo's port-135 scan peaks at 50 targets a minute; doc 62 §8.2). This is an L0/L1 matter, not
+  a DNS one.
+
+### 10.2 The fix (`bench/d1fix_run.py`)
+
+- **R2 → R2-MX:** distinct names looked up with query type MX in the host-hour. Spam bots resolve mail servers by the
+  thousand; desktops, phones and IoT devices almost never do.
+- **R3:** a DGA-looking registered domain counts only if it has a public suffix (≥ 2 labels, so Chrome's probes are
+  out) **and** at least one lookup of it failed.
+- **R1 unchanged.**
+- **Thresholds:** as before (benign 99.9th percentile, leave-one-out), with floors: R2-MX > 20, R3 > 3. All-zero
+  benign data would otherwise set "1".
+- **Extraction** now keeps the query type. Everything else is reused from `d1_run.py`.
+
+### 10.3 Dev result (post hoc: built after seeing §9, so optimistic by construction)
+
+| | D1 | D1-fix |
+|---|---|---|
+| CTU-13 normal host-hours alerted | 4 / 95 (4.2%) | **0 / 95** |
+| UNSW dev homes, false alerts per device-day | 0.0042 | 0.0042 (R1 only) |
+| Neris hours with ≥ 10 lookups | 3 / 5 | 3 / 5 (R2-MX ×3, R3 ×2) |
+| Virut, Murlo hours | 0 / 3 | 0 / 3 (not DNS-visible) |
+
+Thresholds on all dev benign hours: R1 failure share > 0.991, R2-MX > 20, R3 > 3.
+
+### 10.4 Confirmation, pre-registered (one look, on data the fix never saw)
+
+**Data (both spent, evaluation-only, never trained on):**
+- **Homes:** the UNSW second half. 27 devices, 538,079 lookups, already extracted with the frozen cut and never scored.
+- **Bots and desktops:** the CTU-13 **test** scenarios 2, 3, 4, 6, 7, 9, 11, 12, 13 (captures 43–54 without 46, 49
+  and 51).
+  - Zeek `dns.log` from `mcfp.felk.cvut.cz`: 9 files, 966,505,960 bytes, not yet downloaded.
+  - Roles from each scenario's binetflow in the operator's CTU-13 archive. Only the `.binetflow` files would be
+    extracted (no pcap, no executable).
+  - Both steps and the unseal record (`sealed.json`, purpose evaluation) **wait for the operator's approval**.
+
+**Scoring.**
+- Thresholds are fixed now from all dev benign hours: R1 > 0.991 (with n ≥ 10), R2-MX > 20, R3 > 3. They are
+  never recomputed on confirmation data.
+- Command: `d1fix_run.py run unsw_dev.tsv ctu1.tsv ctu5.tsv ctu8.tsv unsw2_spent.tsv ctu<2..13>.tsv
+  --eval-only unsw2,ctu2,ctu3,ctu4,ctu6,ctu7,ctu9,ctu11,ctu12,ctu13`.
+
+| # | Gate |
+|---|---|
+| C1 | UNSW second half: false alerts per device-day ≤ 0.14 |
+| C2 | CTU-13 test normal host-hours alerted ≤ 2% (pooled) |
+| C3 | Bot host-hours with ≥ 10 lookups: ≥ 50% alerted in at least 2 test scenarios, and ≥ 25% pooled |
+
+**Pass:** the DNS lens (R1, R2-MX, R3) is proposed to HomePods as an observe-only rule set for the kernel's DNS path
+(`dga.rs` / `dnslog.rs`), with these thresholds and a CM5 cost row.
+
+**Fail:** written up, and no DNS rule is proposed.
+
+| # | Prediction | Confidence |
+|---|---|---|
+| Q1 | C1 passes | ~85% |
+| Q2 | C2 passes | ~70% |
+| Q3 | Neris scenarios 2 and 9 are caught by R2-MX in most DNS-active hours | ~70% |
+| Q4 | Rbot (3, 4, 11), Menti (6), Sogou (7), NSIS (12) are mostly not caught: little DNS, or no spam/DGA | ~70% |
+| Q5 | C3 passes | ~55% |
+
+### 10.5 Pinned now
+
+| File | SHA-256 (first 16) |
+|---|---|
+| `bench/d1fix_run.py` | `efd3b791adf53afc…` |
+| `bench/test_d1fix_run.py` (2 tests pass) | `9b9866a107f5f7c6…` |
+| events `unsw_dev.tsv` (dev half, with qtype; 352,598 lookups) | `df1ff8343de8662c…` |
+| events `unsw2_spent.tsv` (spent second half, 538,079 lookups; extracted, **never scored**) | `990e0bb3e6cfc511…` |
+| events `ctu1/5/8.tsv` (with qtype) | `90b38e922be771df…` / `29b87ada1897eb5d…` / `4bce9f17ee2e8b2a…` |
