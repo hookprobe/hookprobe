@@ -1071,3 +1071,7 @@ pub mod ari;
 /// `workload` feature (the host tests always build it).
 #[cfg(any(test, feature = "workload"))]
 pub mod workload;
+/// ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free bitmap. Behind the `framemap` feature (the kernel's bench
+/// `framefree`); the host tests always build it.
+#[cfg(any(test, feature = "framemap"))]
+pub mod framemap;
