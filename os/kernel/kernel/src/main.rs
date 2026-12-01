@@ -299,7 +299,7 @@ mod dnslog;
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
-mod harness;
+mod harness; #[cfg(feature = "kr2")] mod wlboot; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
@@ -969,7 +969,7 @@ fn boot_ms() -> u64 {
 /// validator can gate on it.
 #[cfg(not(feature = "hboot"))]
 fn boot_confirm() {
-    kprint!(" [HBoot-AB] PASS — no EL2 trial gate (direct boot); A/B confirm not required\n");
+    kprint!(" [HBoot-AB] PASS — no EL2 trial gate (direct boot); A/B confirm not required\n"); #[cfg(feature = "smpboot")] wlboot::on_confirm(); // K2: floors advance only now
 }
 
 /// P7c step 3b (stage 1) — run a minimal driver at EL0, granted ONLY the GEM MMIO
@@ -7862,7 +7862,7 @@ pub extern "C" fn kmain() -> ! {
     let _ = mem_inv;
 
     // --- ADR 0060 amendment S0a: secondary cores as parked worker cores (QEMU -smp) ---
-    // Runs here, on the kernel's own translation table and before any EL0 task swaps TTBR0.
+    #[cfg(feature = "smpboot")] wlboot::boot_engine_qemu(WORKER_ENGINE_ELF); // KR-2 kind 2: decided once before start_core. Runs here, on the kernel's own translation table and before any EL0 task swaps TTBR0.
     #[cfg(feature = "smpboot")]
     p_smp_boot(mem_inv.as_ref());
 
@@ -8453,7 +8453,7 @@ pub extern "C" fn kmain() -> ! {
     let _ = ota::big_verify_selftest();
 
     // --- A/B: detection plane is up -> confirm this boot (disarm trial watchdog) ---
-    boot_confirm();
+    boot_confirm(); #[cfg(feature = "smpboot")] wlboot::gates(); // [P-wl-load/refuse/update/degrade]
 
     // --- P1 priority scheduler + P4 synchronous IPC (one scheduler run) ---
     scheduler::init();
@@ -17848,17 +17848,17 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     }
     let mut it = ports.iter_mut().flatten();
     let (Some(a), Some(b)) = (it.next(), it.next()) else { fail("lost a port") };
-    p_smp_simd(a, b, freq, core0_cpacr, engine_bytes);
+    if engine_bytes > 0 { p_smp_simd(a, b, freq, core0_cpacr, engine_bytes); } else { kprint!(" [P-smp-simd] SKIP no worker engine admitted (KR-2 K4 Degrade): the workers serve without one\n"); }
     p_smp_timer(a, b, freq);
     p_smp_litmus(a, freq);
     #[cfg(any(feature = "smpboot", feature = "smpengine"))]
-    p_smp_engine(a, b, freq);
+    if engine_bytes > 0 { p_smp_engine(a, b, freq); } else { kprint!(" [P-smp-engine] SKIP no worker engine admitted (KR-2 K4 Degrade)\n"); }
     #[cfg(feature = "smpboot")]
-    if !p0node::gate(a, engine_gate::NODE_INFER_TX, engine_gate::NODE_INFER_ANSWER, engine_gate::NODE_INV_TX, engine_gate::NODE_INV_ANSWER, engine_gate::NODE_WORKER_SEED) {
+    if engine_bytes > 0 && !p0node::gate(a, engine_gate::NODE_INFER_TX, engine_gate::NODE_INFER_ANSWER, engine_gate::NODE_INV_TX, engine_gate::NODE_INV_ANSWER, engine_gate::NODE_WORKER_SEED) {
         smp_gate_fail();
     }
     #[cfg(feature = "smpboot")]
-    if !p0node::quorum_gate(a, b, engine_gate::NODE_INFER_TX, engine_gate::NODE_QUORUM_TX, engine_gate::NODE_WORKER_SEED, engine_gate::NODE_OTHER_SEED) {
+    if engine_bytes > 0 && !p0node::quorum_gate(a, b, engine_gate::NODE_INFER_TX, engine_gate::NODE_QUORUM_TX, engine_gate::NODE_WORKER_SEED, engine_gate::NODE_OTHER_SEED) {
         smp_gate_fail();
     }
     // Refusal: a job that points at a kernel word outside the granted window.
@@ -18039,11 +18039,11 @@ fn cpacr_el1() -> u64 {
 fn load_worker_engine() -> Result<usize, &'static str> {
     use arch_aarch64::smp::{engine_load, EngineSeg};
     // The engine is not an EL0 image: its window is the worker tables' engine window, not the EL0 user window.
-    let parsed = elf::parse_in(WORKER_ENGINE_ELF, arch_aarch64::smp::ENGINE_VA, arch_aarch64::smp::ENGINE_VA + arch_aarch64::smp::ENGINE_MAX)
+    #[cfg(feature = "kr2")] let img: &'static [u8] = match wlboot::engine_image(WORKER_ENGINE_ELF) { Some(i) => i, None => return Ok(0) }; /* K4: none admitted -> 0 bytes, the workers start without an engine */ #[cfg(not(feature = "kr2"))] let img: &'static [u8] = WORKER_ENGINE_ELF; let parsed = elf::parse_in(img, arch_aarch64::smp::ENGINE_VA, arch_aarch64::smp::ENGINE_VA + arch_aarch64::smp::ENGINE_MAX)
         .map_err(|_| "ELF refused by elf::parse_in (engine window)")?;
     let mut segs: [Option<EngineSeg<'_>>; elf::MAX_SEGMENTS] = core::array::from_fn(|_| None);
     for (k, s) in parsed.segs.iter().take(parsed.nsegs).enumerate() {
-        let bytes = WORKER_ENGINE_ELF.get(s.offset..s.offset + s.filesz).ok_or("segment past the file")?;
+        let bytes = img.get(s.offset..s.offset + s.filesz).ok_or("segment past the file")?;
         segs[k] = Some(EngineSeg { vaddr: s.vaddr, bytes, memsz: s.memsz, exec: s.executable(), write: s.writable() });
     }
     let list: [EngineSeg<'_>; elf::MAX_SEGMENTS] = core::array::from_fn(|k| match segs[k].take() {

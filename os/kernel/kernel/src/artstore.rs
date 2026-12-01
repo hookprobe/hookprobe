@@ -1779,7 +1779,7 @@ fn verify_workload<D: BlockDev + ?Sized>(dev: &D, t: Ty, sig: &[u8; 512], data_l
         return Err(LoadErr::DigestMismatch);
     }
     let digest = wl::signed_digest_of_hash(m.svn, &body.finish());
-    #[cfg(feature = "p15-write")]
+    // kr2 links the shared verifier (boot-abi/otaverify): the boot trust root, as at boot admission (wlboot)
     {
         let ed: &[u8; 64] = sigs[..64].try_into().unwrap();
         let pq: &[u8; boot_abi::SLHDSA_SIG_LEN] = sigs[64..].try_into().unwrap();

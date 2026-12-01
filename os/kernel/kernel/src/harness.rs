@@ -41,8 +41,15 @@ const RW_MAX: usize = 32;
 const BUDGET_US: u64 = 20_000;
 #[cfg(not(feature = "cm5"))]
 const BUDGET_US: u64 = 2_000_000;
+// ADR 0074 (KR-2 PR-3): the admission caps a manifest's budget at this host's constant.
+#[cfg(feature = "kr2")]
+const _: () = assert!(crate::wlboot::HARNESS_BUDGET_CAP_US as u64 == BUDGET_US);
 
 pub struct Server {
+    /// The signed ELF this server was loaded from (the built-in, or a store copy admitted at boot): resets re-copy
+    /// from it.
+    img: &'static [u8],
+    budget_us: u64,
     entry: usize,
     aspace: crate::el0as::El0As,
     sp_top: usize,
@@ -77,13 +84,30 @@ fn map(a: &crate::el0as::El0As, va: usize, pa: usize, exec: bool, write: bool) -
     a.map(va, pa, if exec { Map::Code } else if write { Map::Data } else { Map::DataRo })
 }
 
-/// Load the signed ELF into its window: every segment inside `[BASE, BASE + IMAGE_MAX)`, no W+X, then the stack and
-/// the IO pages (`hal::conductorabi`'s layout, checked against the server crate by its drift test).
+/// Load the built-in signed ELF (covered by the boot signature).
+#[cfg_attr(feature = "kr2", allow(dead_code))]
 pub fn load() -> Result<Server, &'static str> {
-    let parsed = crate::elf::parse(HARNESS_ELF).map_err(|_| "ELF parse")?;
+    load_from(HARNESS_ELF, BUDGET_US)
+}
+
+/// ADR 0074 D3 (kind 1): the image admitted at boot — a verified store copy replaces the built-in at load; with no
+/// usable store copy, the built-in; with neither, nothing is loaded (Degrade, reported by `wlboot`).
+#[cfg(feature = "kr2")]
+pub fn load_admitted() -> Result<Server, &'static str> {
+    match crate::wlboot::harness_image(HARNESS_ELF, BUDGET_US) {
+        Some((img, budget)) => load_from(img, budget),
+        None => Err("not loaded (Degrade): no admitted image, see [WL]"),
+    }
+}
+
+/// Load a signed ELF into its window: every segment inside `[BASE, BASE + IMAGE_MAX)`, no W+X, then the stack and
+/// the IO pages (`hal::conductorabi`'s layout, checked against the server crate by its drift test). A fresh address
+/// space, registered with the supervisor under the existing entry. `img` must stay (resets re-copy from it).
+pub fn load_from(img: &'static [u8], budget_us: u64) -> Result<Server, &'static str> {
+    let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
     let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
     let entry = hal::superv::entry(NAME).ok_or("no supervisor entry")?;
-    let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + STACK_OFF + STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0, calls: 0, faults: 0, complaints: 0, restarts: 0, too_large: 0, sup: hal::superv::Sup::new(entry), loaded: false };
+    let mut s = Server { img, budget_us: budget_us.min(BUDGET_US), entry: parsed.entry, aspace, sp_top: BASE + STACK_OFF + STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0, calls: 0, faults: 0, complaints: 0, restarts: 0, too_large: 0, sup: hal::superv::Sup::new(entry), loaded: false };
     for g in parsed.segs[..parsed.nsegs].iter() {
         if g.vaddr < BASE || g.vaddr + g.memsz > BASE + IMAGE_MAX {
             return Err("segment outside the window");
@@ -100,7 +124,7 @@ pub fn load() -> Result<Server, &'static str> {
             let n = g.filesz.saturating_sub(voff).min(0x1000);
             unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
             if n > 0 {
-                unsafe { core::ptr::copy_nonoverlapping(HARNESS_ELF.as_ptr().add(g.offset + voff), f as *mut u8, n) };
+                unsafe { core::ptr::copy_nonoverlapping(img.as_ptr().add(g.offset + voff), f as *mut u8, n) };
             }
             if g.executable() {
                 arch_aarch64::mmu::sync_instruction_cache(f, 0x1000);
@@ -186,7 +210,7 @@ impl Server {
         self.write(IN_OFF, input);
         self.calls += 1;
         let t0 = crate::clock::ticks();
-        let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, BUDGET_US);
+        let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, self.budget_us);
         crate::superv::cpu_charge(C, t0);
         let st = if how == crate::Excursion::Exited { self.r32(abi::H_STATUS) } else { ST_PANIC };
         if st == ST_PANIC {
@@ -241,7 +265,7 @@ impl Server {
             unsafe {
                 core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
                 if n > 0 {
-                    core::ptr::copy_nonoverlapping(HARNESS_ELF.as_ptr().add(off), f as *mut u8, n);
+                    core::ptr::copy_nonoverlapping(self.img.as_ptr().add(off), f as *mut u8, n);
                 }
             }
         }
@@ -379,10 +403,16 @@ pub fn absorb(now_ms: u64, o: &HostOutput) -> Step {
 pub fn selftest() -> bool {
     use conductor_core::class::OwnerPolicy;
     use conductor_core::place::{Env, WorkerInfo};
-    let mut s = match load() {
+    #[cfg(feature = "kr2")]
+    let admitted = load_admitted();
+    #[cfg(not(feature = "kr2"))]
+    let admitted = load();
+    let mut s = match admitted {
         Ok(s) => s,
         Err(e) => {
             kprint!(" [P-harness] FAIL — el0-harness did not load: {}\n", e);
+            #[cfg(feature = "kr2")]
+            crate::wlboot::note_harness_gate(false);
             return false;
         }
     };
@@ -441,5 +471,7 @@ pub fn selftest() -> bool {
         " [P-harness] {} — #161 el0-harness (Conductor harness) as an EL0 excursion server at {:#x}: a job from the kernel's job issuer loads (env ‖ job via encode_env)={} Start -> OpenSession(P1)={} SessionFailed -> the harness ends the job itself={} | garbage load refused without a fault={} oversize input never reaches EL0={} OUT_LEN past OUT_MAX -> complaint + reset, job forgotten={} answers again after the reset={} | a proposal is staged, never applied={} | host checks (tier 1..=3, never Sign+Send)={} oversize event -> SessionFailed in its place={} ({} calls, {} faults, {} complaints)\n",
         if pass { "PASS" } else { "FAIL" }, BASE, loaded, opens, ends, refused, too_big, clamped, back, staged, checks, swapped, s.calls, s.faults, s.complaints
     );
+    #[cfg(feature = "kr2")]
+    crate::wlboot::note_harness_gate(pass);
     pass
 }
