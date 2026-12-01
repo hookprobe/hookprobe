@@ -880,6 +880,12 @@ pub fn on_client_frame(f: &[u8], me: &[u8; 6], out: &mut [u8], now: u64) -> Act 
     if ihl < 20 || tot < ihl + 8 || 14 + tot > f.len() || u16::from_be_bytes([f[20], f[21]]) & 0x1fff != 0 {
         return Act::Pass; // malformed or a non-first fragment: not ours to judge
     }
+    // The TCP arms read the data offset (byte 12) and the flags (byte 13): a TCP segment must carry its full 20-byte
+    // header inside the IP total length. Without this a client's short TCP header to port 53/853 indexed past the
+    // frame and panicked the kernel (parser audit 2026-12-01, F-1).
+    if f[23] == 6 && tot < ihl + 20 {
+        return Act::Pass;
+    }
     let u = 14 + ihl;
     let client = u32::from_be_bytes([f[26], f[27], f[28], f[29]]);
     let dport = u16::from_be_bytes([f[u + 2], f[u + 3]]);
@@ -1496,13 +1502,28 @@ pub fn selftest() -> bool {
     swapped[..8].copy_from_slice(b"HQASIG1\0");
     let sig_x = check_sig(b"HQASIG1\0", b"HQALW1", &swapped, &pk, &mut dig(body)) == Err(LoadErr::BadSignature);
 
+    // F-1 regression: a TCP header shorter than 20 bytes (IP total length = IHL + 8) to tcp/53 and tcp/853, in a frame
+    // that ends right there, must pass without indexing past the frame.
+    let short_tcp = [53u16, 853].iter().all(|&port| {
+        let mut s = [0u8; 14 + 20 + 8];
+        s[12..14].copy_from_slice(&[0x08, 0x00]);
+        s[14] = 0x45;
+        s[16..18].copy_from_slice(&28u16.to_be_bytes()); // IHL 20 + an 8-byte "TCP header"
+        s[22] = 64;
+        s[23] = 6;
+        s[26..30].copy_from_slice(&[10, 99, 0, 10]);
+        s[30..34].copy_from_slice(&[10, 99, 0, 1]);
+        s[34..36].copy_from_slice(&40000u16.to_be_bytes());
+        s[36..38].copy_from_slice(&port.to_be_bytes());
+        matches!(on_client_frame(&s, &me, &mut out, 10), Act::Pass)
+    });
     reset_tables();
     reset_stats();
     let empty = decide(b"ads.tracker.example") == Allowed && decide(b"_dns.resolver.arpa") == Ddr;
-    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && empty;
+    let pass_all = parse_ok && prec && nx_ede && nx_https && ddr && canary && pass && floor && trunc && dot && tcp53 && cname && cname_clean && top && cli && ring && json && sig_ok && sig_t && sig_x && short_tcp && empty;
     arch_aarch64::_print(format_args!(
-        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | empty lists still answer DDR={}\n",
-        if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, empty
+        " [P-shield] {} — Shield v2 (ADR 0052): lists (hosts/adblock/@@/bare/wildcard, junk+TLD+IP+$option refused, directives) ok={} | precedence floor>bypass>longest-match ok={} | NXDOMAIN+EDE15={} HTTPS-type NXDOMAIN={} DDR NODATA={} Firefox canary={} benign pass={} floor pass={} every truncation safe={} | DoT refused={} TCP/53 blocked name refused={} | CNAME cloak rewritten={} clean CNAME untouched={} | top-K={} per-client={} ring={} /api/dns json={} | BLOCK.SIG ok={} tampered refused={} cross-file signature refused={} | short TCP header to 53/853 passes without a panic={} | empty lists still answer DDR={}\n",
+        if pass_all { "PASS" } else { "FAIL" }, parse_ok, prec, nx_ede, nx_https, ddr, canary, pass, floor, trunc, dot, tcp53, cname, cname_clean, top, cli, ring, json, sig_ok, sig_t, sig_x, short_tcp, empty
     ));
     pass_all
 }
