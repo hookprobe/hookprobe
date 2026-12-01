@@ -162,3 +162,11 @@ pub fn report() -> bool {
     ));
     pass
 }
+
+/// ADR 0061 M3/D3 (bench `framefree`): is `root` a registered resident server's address space (its next excursion
+/// would enter it)?
+#[cfg(feature = "framefree")]
+pub fn registered(root: usize) -> bool {
+    let reg = unsafe { &*core::ptr::addr_of!(REG) };
+    reg.iter().flatten().any(|(_, _, a)| a.root == root)
+}

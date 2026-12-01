@@ -538,7 +538,7 @@ pub fn switch_ttbr0(l1_root: usize, asid: u16) {
 /// (so kernel/device/alias/W^X mappings are shared, global) but installs its OWN
 /// GB5 user tables (L2->L3) so its EL0 pages are private. Returns (l1_root_pa,
 /// asid), or (0,0) on pool exhaustion.
-pub fn new_addr_space() -> (usize, u16) {
+pub fn new_addr_space() -> (usize, u16) { #[cfg(feature = "framefree")] if crate::framefree::roots_full() { return (0, 0); } // the walker must know every space
     let l1 = alloc_frame();
     if l1 == 0 {
         return (0, 0);
@@ -574,7 +574,7 @@ pub fn new_addr_space() -> (usize, u16) {
     if asid == 0 {
         return (0, 0);
     }
-    #[cfg(feature = "framefree")] crate::framefree::note_root(l1); (l1, asid)
+    #[cfg(feature = "framefree")] if !crate::framefree::note_root(l1) { return (0, 0); } (l1, asid)
 }
 
 /// Locate the private user L3 table covering `va` (in the window, checked by the callers) from an L1 root.
@@ -751,38 +751,54 @@ pub fn free_frame(pa: usize) -> Result<(), hal::framemap::Refuse> {
     crate::framefree::free(pa, kernel_ttbr0() as usize)
 }
 
-/// Tear an address space from `new_addr_space` down: refused while it is the live TTBR0. Its root leaves the
-/// walker's registry, its ASID is invalidated (`tlbi aside1is` + `dsb ish`), then its private tables (the GB5 user
-/// L2 and its two L3s) and the L1 return to the pool. The EL0 frames it mapped are the caller's to free after this.
-/// The ASID is not reused (NEXT_ASID stays monotonic).
+/// Tear an address space from `new_addr_space` down. Refused (nothing changed) for the kernel root, while it is the
+/// live TTBR0, or while ANY thread's saved TTBR0 names it (`framefree::root_busy`, the scheduler's check; none
+/// installed = refused). The whole teardown runs IRQ-masked (no switch onto it in between): the root leaves the
+/// walker's registry, its ASID is invalidated (`tlbi aside1is` + `dsb ish`), then its private tables (the GB5 user L2
+/// and its L3s) and the L1 return to the pool — the L1 always, whatever a table free returned. The EL0 frames it
+/// mapped are the caller's to free after this. The ASID is not reused (NEXT_ASID stays monotonic; gap G60).
 #[cfg(feature = "framefree")]
 pub fn free_addr_space(l1: usize, asid: u16) -> bool {
     if l1 == 0 || asid == 0 || l1 == kernel_ttbr0() as usize {
         return false;
     }
-    let cur: u64;
-    unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
-    if (cur & 0xFFFF_FFFF_F000) as usize == l1 {
-        return false;
-    }
-    crate::framefree::forget_root(l1);
-    unsafe {
-        core::arch::asm!("dsb ishst");
-        core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
-        core::arch::asm!("dsb ish");
-        core::arch::asm!("isb");
-    }
-    let e1 = unsafe { core::ptr::read_volatile((l1 as *const u64).add(USER_GB as usize)) };
-    let l2u = (e1 & 0xFFFF_FFFF_F000) as usize;
-    let mut ok = true;
-    if l2u != 0 {
-        for i in 0..2 {
-            let e2 = unsafe { core::ptr::read_volatile((l2u as *const u64).add(i)) };
-            if e2 & 3 == 3 {
-                ok &= free_frame((e2 & 0xFFFF_FFFF_F000) as usize).is_ok();
-            }
+    crate::framefree::masked(|| {
+        let cur: u64;
+        unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
+        if (cur & 0xFFFF_FFFF_F000) as usize == l1 || crate::framefree::root_busy(l1) {
+            return false;
         }
-        ok &= free_frame(l2u).is_ok();
-    }
-    ok && free_frame(l1).is_ok()
+        crate::framefree::forget_root(l1);
+        unsafe {
+            core::arch::asm!("dsb ishst");
+            core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
+            core::arch::asm!("dsb ish");
+            core::arch::asm!("isb");
+        }
+        let k1 = unsafe { core::ptr::read_volatile((kernel_ttbr0() as *const u64).add(USER_GB as usize)) };
+        let e1 = unsafe { core::ptr::read_volatile((l1 as *const u64).add(USER_GB as usize)) };
+        let mut ok = true;
+        // only a PRIVATE GB5 L2 (new_addr_space installs one; never the kernel's own)
+        if e1 & 3 == 3 && e1 != k1 {
+            let l2u = (e1 & 0xFFFF_FFFF_F000) as usize;
+            for i in 0..(USER_WINDOW / M2 as usize) {
+                let e2 = unsafe { core::ptr::read_volatile((l2u as *const u64).add(i)) };
+                if e2 & 3 == 3 {
+                    ok &= free_frame((e2 & 0xFFFF_FFFF_F000) as usize).is_ok();
+                }
+            }
+            ok &= free_frame(l2u).is_ok();
+        }
+        // the L1 regardless: its root is already unregistered and its ASID invalidated
+        free_frame(l1).is_ok() && ok
+    })
+}
+
+/// DMA memory for a device owner (GEM / RTL rings, SDHCI ADMA, CYW43, BT, NVMe — anything a device or the IOMMU
+/// fence lets reach RAM): `bytes` rounded up to frames, contiguous, zeroed, and PINNED, so a free of any of its
+/// frames is refused and counted until the owner `unpin`s it. 0 = exhausted (or 0 bytes / wrong context).
+#[cfg(feature = "framefree")]
+pub fn reserve_dma(bytes: usize) -> usize {
+    ff_ready();
+    crate::framefree::reserve(bytes)
 }
