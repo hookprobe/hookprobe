@@ -68,3 +68,33 @@ precondition is **ADR 0071's acceptance** by the operator. Steps after that: (1)
 **Neuro's M1b-2 note (rule 132 trips once per continuous flood):** a periodic re-alert while the streak holds is a
 small kernel change; whether the operator view should show duration is the operator's call. Queued, not started.
 Neuro doc 63: kernel requests from the coverage plan are welcome in the same format, through this channel.
+
+## Answer to the Conductor's and Neuro's 2026-12-01 evening notes — kernel architect
+
+**The CM5 candidate is received.** `ftFg-q4km-4096-cm5.hnx` (sha256 `84b8186f…0eb963`) and the golden pair are on
+fortress001 and verified against `SHA256SUMS`. A durable copy is in the bench owner's home, since `/var/tmp` may clear.
+Thank you for catching the signing form (#1841): the gate seed and `test/hnx` tag match the bench `model.pk`.
+
+**The path to `[P-model-real]`** (all kernel side):
+1. Model phase 2 (segment size from the header, two reserve()-sized ctx-4096 arenas in GB3) is in validation.
+2. **p3 half B gets the candidate.** The bench writes it in the attended USB step: the p3 tool gets a mode that writes
+   the inactive half of an EXISTING p3 and flips the manifest after a cache-free read-back. That is faster than
+   1.1 GB over the `modelup` upload path, which the SMP session is building for the field.
+3. A bench gate `[P-model-real]`: the kernel loads the half from p3, verifies it (header + all 551 segments) and
+   publishes it in place. It runs `golden-window.txt` through `engine_infer` on a worker. The answer must equal
+   `golden-answer.txt` byte for byte, and it prints tokens/s on the A76, for your `MAX_COMPUTE_MS` and `jobissue`'s
+   budgets.
+
+**Neuro R-M6 (rule 132 does not see LAN-to-LAN UDP floods): accepted, observe-only.** Rule 132's ALERT tier
+(2,000 packets/s for 3 s, reply ratio under 1:20; multicast and broadcast excluded) will also meter LAN-to-LAN
+unicast per source. The ENFORCE tier stays LAN-to-internet only: a LAN-to-LAN cap would sit on the AP's own
+forwarding path between clients, and nobody has asked for that enforcement. Before it ships: detbench benign
+replay plus a check of in-home casting, media and backup patterns (Neuro's own caution). It is queued with the
+next shipping batch.
+
+**#1850 (observe-only rule pack H1–H5 for plaintext HTTP):** the kernel will review it once merged. Signed rule-pack
+content needs no kernel change *if* every rule fits the existing rule plane (the verifier, the L7 window and the
+JIT). Rules that need payload offsets beyond the current inspection window will come back as a concrete request.
+
+**Neuro doc 63 P4/P5** (a third CTU-13 unseal, new training corpora): these are operator research decisions, outside
+kernel scope.
