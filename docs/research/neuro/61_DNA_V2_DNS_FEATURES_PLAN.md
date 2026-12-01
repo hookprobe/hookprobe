@@ -1,6 +1,6 @@
 # 61: DNA v2, DNS features (plan, and the pre-registered dev step D0)
 
-**Status: PLAN; D0 run 2026-11-30: NO-GO (§6); D1 pre-registered 2026-12-01 (§8); D1 run 2026-12-01: NO-GO (§9); D1-fix diagnosed and built on dev, confirmation pre-registered (§10).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
+**Status: PLAN; D0 run 2026-11-30: NO-GO (§6); D1 pre-registered 2026-12-01 (§8); D1 run 2026-12-01: NO-GO (§9); D1-fix diagnosed and built on dev, confirmation pre-registered (§10); confirmation 2026-12-01: precision confirmed, C3 FAIL (§11).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
 candidates), doc 28 (benchmark protocol), doc 30 (Research row), doc 58 (L1-0, the harness this reuses).
 Nothing here touches the kernel, ships, or opens a sealed set.
 
@@ -572,3 +572,69 @@ Thresholds on all dev benign hours: R1 failure share > 0.991, R2-MX > 20, R3 > 3
 | events `unsw_dev.tsv` (dev half, with qtype; 352,598 lookups) | `df1ff8343de8662c…` |
 | events `unsw2_spent.tsv` (spent second half, 538,079 lookups; extracted, **never scored**) | `990e0bb3e6cfc511…` |
 | events `ctu1/5/8.tsv` (with qtype) | `90b38e922be771df…` / `29b87ada1897eb5d…` / `4bce9f17ee2e8b2a…` |
+
+## 11. D1-fix confirmation result (2026-12-01, one look)
+
+**Operator approvals (2026-12-01):**
+- download the 9 CTU-13 test `dns.log` files (966,505,960 bytes; every file matched the advertised length);
+- extract only the 9 test `.binetflow` files from the operator's archive (no pcap, no executable);
+- record an evaluation unseal in `tools/intel-data/registry/sealed.json`.
+
+**Run.**
+- The pinned `d1fix_run.py` (`efd3b791…`) and dev events matched §10.5. The command was exactly §10.4's.
+- Hashes (first 16):
+  - test `dns.log`, captures 43, 44, 45, 47, 48, 50, 52, 53, 54:
+    `19093d5a117b1a54`, `8781d23036f2d3db`, `7b18e63107d992dd`, `ee58fb29cc5ca755`, `46c57e299d31bb42`,
+    `e491f5c3083f0d02`, `b4f1ccaea48f894a`, `2e567faf651328eb`, `c92ab7b281fccb59`;
+  - test binetflow, scenarios 2, 3, 4, 6, 7, 9, 11, 12, 13:
+    `d761b4513ee42be5`, `615e28233cb3c494`, `a4dbb317f53eaaef`, `366b87099b5cbbf4`, `a5e7311e25ff280e`,
+    `a2feb2d6253c2560`, `b1b49932c7ce0c4e`, `f224baab443b56b2`, `7974f3cb3f4b707d`.
+
+| Gate | Result |
+|---|---|
+| C1 UNSW second half, false alerts per device-day ≤ 0.14 | **Pass: 0.0**. 14,013 device-hours over 918 device-days, not one alert. |
+| C2 CTU-13 test normal host-hours ≤ 2% | **Pass: 0 / 291** |
+| C3 bot hours (≥ 10 lookups): ≥ 50% in ≥ 2 scenarios, and ≥ 25% pooled | **Fail**: pooled 36 / 66 (54.5%) passes, but only one scenario clears 50% |
+
+| Scenario (bot) | Bot hours ≥ 10 lookups | Alerted | Rules |
+|---|---|---|---|
+| 2 (Neris) | 4 | 0 | — |
+| 3 (Rbot) | 0 | — | — |
+| 4 (Rbot) | 3 | 0 | — |
+| 6 (Menti) | 2 | 0 | — |
+| 7 (Sogou) | 1 | 0 | — |
+| 9 (Neris ×10) | 36 | **33** | R2-MX 33, R3 17 |
+| 11 (Rbot ×3) | 0 | — | — |
+| 12 (NSIS ×3) | 3 | 0 | — |
+| 13 (Virut) | 17 | **3** | R2-MX 3 |
+
+**Verdict:** C3 fails, so by §10.4 no DNS rule is proposed.
+
+| # | Prediction | Outcome |
+|---|---|---|
+| Q1 | C1 passes | **Right** (0.0) |
+| Q2 | C2 passes | **Right** (0 / 291) |
+| Q3 | Neris 2 and 9 caught in most DNS-active hours | **Half**: 9 yes (33 / 36), 2 no (0 / 4) |
+| Q4 | Rbot, Menti, Sogou, NSIS mostly not caught | **Right** (0 of 8 hours) |
+| Q5 | C3 passes | **Wrong** |
+
+### 11.1 Why (diagnosis after the look; aggregates only)
+
+- **Every hour in which a bot sends spam is caught.**
+  - Scenario 9's bots look up hundreds of mail servers an hour.
+  - Virut (13) does too in its first 3 hours: 227–326 MX names an hour, all 3 alerted.
+- **Hours without spam are invisible to name rules.**
+  - Scenario 2's Neris does 156–242 plain `A` lookups an hour, with 0 MX and few failures (click-fraud / C&C).
+  - So do Virut's later hours.
+- **Rbot, Menti, Sogou and NSIS** look up a few names an hour.
+
+**What is confirmed on unseen data:**
+- the DNS lens raises **no false alerts**: 0 on 918 home device-days and 291 desktop hours;
+- it **catches spam bots while they spam**.
+
+**What is not:** it is not a general botnet detector, and the pre-registered gate asked for breadth.
+
+**Operator decision (not taken here).** Whether to send HomePods R2-MX alone as a narrow, observe-only
+"spam-bot (MX burst)" rule. Its precision is now confirmed on unseen data; its recall is limited to spamming.
+That would be a new claim, not the one pre-registered. The non-spam botnet hours belong to the C&C work
+(doc 63 §3 P4).
