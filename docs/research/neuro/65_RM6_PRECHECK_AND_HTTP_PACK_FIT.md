@@ -1,6 +1,7 @@
 # 65: R-M6 benign pre-check, and what the HTTP pack needs from the rule plane
 
-**Status:** §1 pre-registered 2026-12-01, before any look at the evaluation data. Results go in §3.
+**Status:** §1 pre-registered 2026-12-01 (commit `ae0993d2`, pushed before any look). §3 holds the result, run once
+on 2026-12-01.
 
 **Why.** HomePods answered two Neuro items on 2026-12-01 (`docs/design/heqk-conductor-kernel-requests-response.md`,
 #1851):
@@ -122,6 +123,109 @@ For each request:
 
 One run of each script on the sets above. Only aggregates are published.
 
-## 3. Result
+## 3. Result (2026-12-01, one run)
 
-(After the run.)
+All 36 inputs completed with no errors: 9 Kitsune captures (21.0 M frames) and 27 UNSW device captures (95.5 M
+frames). Kitsune's labels line up one-to-one with its frames (0 rows left over in every capture). The frozen hashes
+match §1.
+
+### 3.1 R-M6
+
+| Set | `current` (shipping) | `rm6` (as accepted) | `rm6_l2` |
+|---|---|---|---|
+| Kitsune SSDP flood: attack source | 0 | **1 trip** (port 1900, peak 25,789 frames/s) | 1 trip |
+| Kitsune, 9 captures: benign-only sources | 0 | **0** | 0 |
+| UNSW, 27 home devices | 0 | **5 trips, 1 source** | 5 trips, 1 source |
+
+| # | Gate | Verdict |
+|---|---|---|
+| Q1 | SSDP flood trips | **PASS** |
+| Q2 | 0 alerts on Kitsune benign-only sources | **PASS** |
+| Q3 | 0 alerts on UNSW | **FAIL** (5 alerts, one stream) |
+
+Predictions: P1 right, P2 right, **P3 wrong**, **P4 wrong** (`rm6_l2` made no difference: no trip anywhere was
+mostly to an Ethernet group address).
+
+**The UNSW alerts, diagnosed** (from the capture; no addresses are published):
+
+- **Sender.** One host with no capture of its own in the dataset (Ethernet vendor prefix `24:fd:52`), so not one of
+  the 27 IoT devices.
+- **Traffic.**
+  - 341,934 UDP frames of about 1,000 bytes each, to the Nest Protect smoke alarm on UDP port 3179.
+  - The source port changes every 7 frames.
+  - All of it falls on one day (2017-03-02), in 6 bursts of 25, 16, 15, 13, 4 and 2 seconds, peaking at
+    6,548 frames/s.
+- **Replies.** None at the UDP level. The Nest answers with ICMP **port unreachable** quoting port 3179
+  (209 messages, rate-limited). **Nothing on the receiver was listening.**
+- **Reading (Neuro's judgement, not a dataset label).** This is not casting, media or backup: no application took
+  in the stream. A one-way stream of 1,000-byte frames at several thousand per second, aimed at a closed port, is
+  flood-shaped. The dataset's documentation does not say whether it was a lab experiment. The gate is recorded as
+  failed. In substance, an observe-only alert on this traffic is the alert R-M6 exists to give.
+
+**The margin on benign traffic** (the highest no-reply frames in one second from any source):
+
+| Set | Peak |
+|---|---|
+| Kitsune, 9 captures | 231–814 in seven captures. 1,430 and 1,464 in the two man-in-the-middle captures (Active Wiretap, ARP MitM), where the attacker relays the camera video, so those sources are not cleanly benign. |
+| UNSW, all other traffic | at most 88 |
+
+Camera video therefore stays below the 2,000 trip level, but within about 2.5× of it.
+
+**What neither set covers.** Neither dataset holds the in-home patterns most likely to look like a LAN → LAN flood:
+- game streaming and VR streaming: one-way UDP video at 5,000+ frames/s with sparse feedback;
+- screen mirroring to a TV;
+- UDP-based backup.
+
+NAS and Time Machine backups are TCP, which rule 132 does not meter.
+
+**Advice to HomePods:**
+- Ship R-M6 as accepted. Neither variant changes the result.
+- Before or after shipping, bench one game-streaming or VR-streaming client on the CM5 AP. It is the realistic
+  benign worst case, and the reply ratio (1:20) is what has to hold there.
+- The alert is observe-only, so the cost of a miss in that test is a false alert, not a drop.
+
+### 3.2 HTTP pack vs the rule plane
+
+`lab/http_fit.py` on the lab captures (aggregates only):
+
+| | Dev scanners | Held-out tools (nikto, ffuf) | LLM agents | Benign |
+|---|---|---|---|---|
+| Requests | 53,899 | 33,347 | 500 | 1,639 |
+| Signature hits (H1) | 10,595 | 2,595 | 0 | 0 |
+| Hits visible only after URL-decoding | 2,483 (23%) | 201 (8%) | – | – |
+| Raw hits that need case folding | 449 of 8,112 (5.5%) | 38 of 2,394 (1.6%) | – | – |
+| Raw hits in the request line | 84% | 94% | – | – |
+| Raw hits ending ≤ 128 B into the TCP payload | 88.8% | 97.5% | – | – |
+| ≤ 256 B | 96.4% | 99.9% | – | – |
+| ≤ 512 B | 99.4% | 100% | – | – |
+| Request header blocks cut by the segment end | 24 (0.04%) | 0 | – | – |
+
+**What the rule plane would need.** None of H1–H5 fits the plane as it is.
+
+**H1 (signatures) and H3 (tool User-Agent)** need a bounded *search* helper:
+- over the first 512 bytes of one TCP segment, which covers ≥ 99.4% of raw hits; one segment is enough;
+- with ASCII case folding;
+- with `%XX` decoding, which adds the 8–23% of hits that are only visible decoded;
+- with the pattern table shipped inside the signed pack. Today the table is compiled in, so every new signature
+  would be a kernel release.
+
+Several signatures are small regular expressions rather than literals: the SQL-injection, command-injection,
+template-injection and JNDI-obfuscation families. They would ship as sets of literal variants, at some loss.
+
+**H2, H4 and H5** need per-(source, server) counters over 60 s and 10 min, plus pairing of each response's status
+with its request. That is cross-packet state. It is the same shape as rule 132's per-source table, but the rule
+plane has no state today.
+
+**Neuro's suggestion (HomePods' design call):**
+- All five rules are observe-only, so they can live in an **EL0 HTTP lens** instead.
+- The kernel would hand the lens, per TCP connection, the first ≤ 512 bytes of each HTTP-looking request and the
+  response status line.
+- That keeps search, decoding and state out of EL1. The kernel request becomes one bounded copy-out, not a search
+  engine.
+
+The alternative is the search helper plus a stateful table described above.
+
+**Limits of these numbers:**
+- They come from self-generated lab captures of the scanners we ran; other tools place their payloads differently.
+- Plaintext HTTP only.
+- The LLM agents produced no signature hits at all, which matches doc 64 §8.
