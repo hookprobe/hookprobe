@@ -82,7 +82,8 @@ fn main() {
     }
     // ADR 0074 KR-2 PR-3: the QEMU store's dev-key HQW1 packages (the real el0-harness / engine ELFs above + the
     // synthetic refusal cases), signed by os/build/heqk-sign `workload` with the boot key pair. QEMU `kr2` only.
-    if std::env::var("CARGO_FEATURE_KR2").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
+    // smpboot (QEMU, implies kr2): the packages need el0_harness.elf / worker_engine.elf, built above only there.
+    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
         gen_wl_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     if std::env::var("CARGO_FEATURE_MCTLS").is_ok() {
@@ -803,7 +804,7 @@ const WL_HARNESS_BASE: u64 = 0xBE80_0000; // hal::conductorabi::BASE_QEMU (the k
 const WL_HARNESS_MAX: u64 = 0x4_0000; // hal::conductorabi::IMAGE_MAX
 const WL_ENGINE_VA: u64 = 0xB000_0000; // arch_aarch64::smp::ENGINE_VA
 const WL_ENGINE_MAX: u64 = 0x20_0000; // arch_aarch64::smp::ENGINE_MAX
-const WL_NAMES: [&str; 17] = ["h1", "e1real", "e1", "e2", "ew3", "e9", "eun", "eent", "eout", "ekey", "etgt", "eabi", "hwx", "hout", "hmem", "hwin", "hname"];
+const WL_NAMES: [&str; 19] = ["h1", "e1real", "e1", "e2", "ew3", "e9", "eun", "eent", "eout", "ekey", "etgt", "eabi", "emem", "hwx", "hout", "hmem", "hwin", "hname", "hbud"];
 
 fn gen_wl_packages(kdir: &str, out_dir: &str) {
     use std::path::{Path, PathBuf};
@@ -891,13 +892,14 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
     let (rx, r, rw, rwx) = (5u32, 4u32, 6u32, 7u32);
     let ev = WL_ENGINE_VA;
     let hb = WL_HARNESS_BASE;
-    let elfs: [(&str, u64, Vec<(u64, u32, u64, u64)>); 9] = [
+    let elfs: [(&str, u64, Vec<(u64, u32, u64, u64)>); 10] = [
         ("eng_ok", ev, vec![(ev, rx, 64, 64)]),
         ("eng_w", ev, vec![(ev, rx, 64, 64), (ev + 0x1000, rw, 64, 64)]),
         ("eng_9", ev, (0..9u64).map(|k| (ev + k * 0x1000, if k == 0 { rx } else { r }, 64, 64)).collect()),
         ("eng_un", ev + 0x10, vec![(ev + 0x10, rx, 64, 64)]),
         ("eng_ent", ev + 0x1000, vec![(ev, rx, 64, 64), (ev + 0x1000, r, 64, 64)]),
         ("eng_out", ev + WL_ENGINE_MAX, vec![(ev + WL_ENGINE_MAX, rx, 64, 64)]),
+        ("eng_big", ev, vec![(ev, rx, 64, 0x2000)]),
         ("h_ok", hb, vec![(hb, rx, 64, 64)]),
         ("h_wx", hb, vec![(hb, rwx, 64, 64)]),
         ("h_big", hb, vec![(hb, rx, 64, 0x2000)]),
@@ -909,9 +911,10 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
     let real_h = Path::new(out_dir).join("el0_harness.elf");
     let real_e = Path::new(out_dir).join("worker_engine.elf");
     let e = |svn: u64| format!("--kind 2 --name engine --version {svn} --svn {svn} --target qemu-virt --abi 1 --window-lo {ev:#x} --window-hi {:#x} --mem-max {WL_ENGINE_MAX:#x}", ev + WL_ENGINE_MAX);
+    let emem = format!("--kind 2 --name engine --version 1 --svn 1 --target qemu-virt --abi 1 --window-lo {ev:#x} --window-hi {:#x} --mem-max 0x1000", ev + WL_ENGINE_MAX);
     let h = |name: &str, hi: u64, mem: u64| format!("--kind 1 --name {name} --version 1 --svn 1 --target qemu-virt --abi 1 --window-lo {hb:#x} --window-hi {hi:#x} --mem-max {mem:#x} --budget-us 2000000");
     let hok = h("el0-harness", hb + WL_HARNESS_MAX, WL_HARNESS_MAX);
-    let jobs: [(&str, PathBuf, String, &Path); 17] = [
+    let jobs: [(&str, PathBuf, String, &Path); 19] = [
         ("h1", real_h.clone(), hok.clone(), &keydir),
         ("e1real", real_e.clone(), e(1), &keydir),
         ("e1", wl.join("eng_ok.elf"), e(1), &keydir),
@@ -924,11 +927,13 @@ fn gen_wl_packages(kdir: &str, out_dir: &str) {
         ("ekey", wl.join("eng_ok.elf"), e(1), &wrong),
         ("etgt", wl.join("eng_ok.elf"), e(1).replace("qemu-virt", "cm5-a76"), &keydir),
         ("eabi", wl.join("eng_ok.elf"), e(1).replace("--abi 1", "--abi 2"), &keydir),
+        ("emem", wl.join("eng_big.elf"), emem, &keydir),
         ("hwx", wl.join("h_wx.elf"), hok.clone(), &keydir),
         ("hout", wl.join("h_out.elf"), hok.clone(), &keydir),
         ("hmem", wl.join("h_big.elf"), h("el0-harness", hb + WL_HARNESS_MAX, 0x1000), &keydir),
         ("hwin", wl.join("h_ok.elf"), h("el0-harness", hb + 2 * WL_HARNESS_MAX, WL_HARNESS_MAX), &keydir),
         ("hname", wl.join("h_ok.elf"), h("el0-other", hb + WL_HARNESS_MAX, WL_HARNESS_MAX), &keydir),
+        ("hbud", wl.join("h_ok.elf"), hok.replace("--budget-us 2000000", "--budget-us 1"), &keydir),
     ];
     for (n, elf, flags, kd) in jobs.iter() {
         let out = wl.join(format!("{n}.hqw"));

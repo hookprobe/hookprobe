@@ -26,6 +26,8 @@
 //! - **K4.** A refused or missing workload with no built-in leaves the kernel booted in Degrade: nothing is mapped,
 //!   the workload is reported "not loaded: <reason>" in `/api/capabilities` and the journal. Never a STOP.
 
+#![cfg_attr(any(not(feature = "smpboot"), feature = "kr2-degrade"), allow(dead_code))]
+
 use crate::artstore::{self, Ty};
 use hal::workload as wl;
 use hal::BlockDev;
@@ -40,6 +42,9 @@ pub const ABI_ENGINE: u32 = 1;
 pub const HARNESS_BUDGET_CAP_US: u32 = 20_000;
 #[cfg(not(feature = "cm5"))]
 pub const HARNESS_BUDGET_CAP_US: u32 = 2_000_000;
+/// Review item 6: a kind-1 budget below this is refused (a 0 / 1 us budget would make every excursion a budget overrun
+/// and reset-loop the store copy that replaced the built-in).
+pub const HARNESS_BUDGET_MIN_US: u32 = 1_000;
 #[cfg(feature = "cm5")]
 const HARNESS_BASE: usize = hal::conductorabi::BASE_CM5;
 #[cfg(not(feature = "cm5"))]
@@ -102,7 +107,7 @@ impl Why {
             Why::BelowFloor => "svn below the committed floor (rollback)",
             Why::Abi => "IO-page ABI the kernel does not speak",
             Why::Window => "manifest window is not the kernel's",
-            Why::Budget => "excursion budget over the kernel's cap",
+            Why::Budget => "excursion budget outside the kernel's range",
             Why::NoHost => "no supervisor entry for this name",
             Why::Elf(E::Unaligned) => "a segment VA is not page-aligned",
             Why::Elf(E::TooManySegments) | Why::TooManySegments => "more than 8 segments",
@@ -282,8 +287,11 @@ fn read_half<D: BlockDev + ?Sized>(dev: &D, t: Ty, half: u8, buf: &mut [u8]) -> 
 
 /// Kind 2, ADR 0074 D5: beyond `parse_in`'s own refusals (unaligned, too many, out of window, W+X, entry), no
 /// writable segment and at most 8 segments, every segment inside the engine window.
-pub fn engine_elf(elf: &[u8]) -> Result<(), Why> {
+pub fn engine_elf(elf: &[u8], mem_max: u64) -> Result<(), Why> {
     let (lo, hi) = ENGINE_WIN;
+    if mem_max > (hi - lo) as u64 {
+        return Err(Why::MemMax);
+    }
     let p = crate::elf::parse_in(elf, lo, hi).map_err(Why::Elf)?;
     if p.nsegs > ENGINE_MAX_SEGS {
         return Err(Why::TooManySegments);
@@ -297,6 +305,9 @@ pub fn engine_elf(elf: &[u8]) -> Result<(), Why> {
         }
         if s.vaddr < lo || s.vaddr.checked_add(s.memsz).is_none_or(|e| e > hi) {
             return Err(Why::OutsideWindow);
+        }
+        if (s.vaddr + s.memsz - lo) as u64 > mem_max {
+            return Err(Why::MemMax);
         }
     }
     if !p.segs[..p.nsegs].iter().any(|s| s.executable() && p.entry >= s.vaddr && p.entry < s.vaddr + s.memsz) {
@@ -328,7 +339,7 @@ pub fn harness_elf(elf: &[u8], mem_max: u64) -> Result<(), Why> {
 /// Check a package already in RAM (pure: no device access). `desc_gen` is the store descriptor's generation.
 /// Ok((manifest, end of the ELF in `pkg`)).
 pub fn check(t: Ty, pkg: &[u8], desc_gen: u64, floor: u64) -> Result<(wl::Manifest, usize), Why> {
-    let w = wl::parse(pkg).map_err(Why::Format)?;
+    let w = wl::parse(pkg).map_err(|r| if r == wl::Refusal::Budget { Why::Budget } else { Why::Format(r) })?;
     let m = w.manifest;
     let (name, kind) = identity(t);
     if m.kind != kind {
@@ -359,7 +370,7 @@ pub fn check(t: Ty, pkg: &[u8], desc_gen: u64, floor: u64) -> Result<(wl::Manife
         return Err(Why::Window);
     }
     if kind == wl::KIND_EL0 {
-        if m.budget_us > HARNESS_BUDGET_CAP_US {
+        if m.budget_us > HARNESS_BUDGET_CAP_US || m.budget_us < HARNESS_BUDGET_MIN_US {
             return Err(Why::Budget);
         }
         if hal::superv::entry(name).is_none() {
@@ -367,7 +378,7 @@ pub fn check(t: Ty, pkg: &[u8], desc_gen: u64, floor: u64) -> Result<(wl::Manife
         }
         harness_elf(w.elf, m.mem_max)?;
     } else {
-        engine_elf(w.elf)?;
+        engine_elf(w.elf, m.mem_max)?;
     }
     Ok((m, wl::HEADER_LEN + w.elf.len()))
 }
@@ -413,7 +424,13 @@ pub fn decide<D: BlockDev + ?Sized>(dev: &D, t: Ty, builtin: bool, buf: &mut [u8
 fn report(t: Ty, d: &Decision) {
     let name = host_name(t);
     match (d.src, d.why) {
-        (Src::Store, _) => kprint!(" [WL] {} admitted from the store: half {} svn {} v{}{}\n", name, if d.half == 1 { 'A' } else { 'B' }, d.svn, d.version, if d.why.is_some() { " (the active half was refused: the previous package)" } else { "" }),
+        (Src::Store, w) => {
+            kprint!(" [WL] {} admitted from the store: half {} svn {} v{}{}\n", name, if d.half == 1 { 'A' } else { 'B' }, d.svn, d.version, if d.why.is_some() { " (the active half was refused: the previous package)" } else { "" });
+            if let Some(w) = w {
+                kprint!(" [WL] {}: the activated package was refused ({}): never silent — journaled, in /api/capabilities\n", name, w.text());
+                journal(t, w, false);
+            }
+        }
         (Src::Builtin, Some(Why::NoPackage)) | (Src::Builtin, None) => kprint!(" [WL] {}: no store package, the built-in runs\n", name),
         (Src::Builtin, Some(w)) => {
             kprint!(" [WL] {}: store package refused ({}), nothing mapped from it; the built-in runs\n", name, w.text());
@@ -427,17 +444,20 @@ fn report(t: Ty, d: &Decision) {
     }
 }
 
+/// Gates set this so their synthetic refusals never reach the owner audit journal (review item 3).
+static mut AUDIT_OFF: bool = false;
+
 fn journal(t: Ty, w: Why, not_loaded: bool) {
     if not_loaded {
         let _ = crate::superv::server_init_refused(host_name(t));
     }
     #[cfg(feature = "netsvc")]
-    {
+    if !unsafe { AUDIT_OFF } {
         let mut r = [0u8; 64];
         let txt = w.text().as_bytes();
         let n = txt.len().min(r.len());
         r[..n].copy_from_slice(&txt[..n]);
-        let _ = crate::ownerapi::audit_artifact(t.info().name, if not_loaded { 2 } else { 3 }, &r[..n], [0; 4], crate::superv::now_ms());
+        let _ = crate::ownerapi::audit_artifact(t.info().name, 2, &r[..n], [0; 4], crate::superv::now_ms());
     }
     #[cfg(not(feature = "netsvc"))]
     let _ = (t, w);
@@ -448,10 +468,23 @@ fn journal(t: Ty, w: Why, not_loaded: bool) {
 pub fn render_denied(w: &mut crate::mcstate::JsonBuf) {
     for t in [Ty::WlHarness, Ty::WlEngine] {
         let d = decision(t);
-        if d.decided && d.src == Src::None {
-            w.raw(if t == Ty::WlHarness { ",\"workload_el0_harness\":\"not loaded: " } else { ",\"workload_engine\":\"not loaded: " });
-            w.raw(d.why.unwrap_or(Why::NoPackage).text());
-            w.raw("\"");
+        let key = if t == Ty::WlHarness { ",\"workload_el0_harness\":\"" } else { ",\"workload_engine\":\"" };
+        match (d.decided, d.src, d.why) {
+            (true, Src::None, why) => {
+                w.raw(key);
+                w.raw("not loaded: ");
+                w.raw(why.unwrap_or(Why::NoPackage).text());
+                w.raw("\"");
+            }
+            // review item 2: a refused activation is never silent, even while an older copy serves
+            (true, Src::Store | Src::Builtin, Some(why)) if why != Why::NoPackage => {
+                w.raw(key);
+                w.raw("store package refused: ");
+                w.raw(why.text());
+                w.raw(if d.src == Src::Store { " (the previous package runs)" } else { " (the built-in runs)" });
+                w.raw("\"");
+            }
+            _ => {}
         }
     }
 }
@@ -485,6 +518,8 @@ pub fn admit_harness<D: BlockDev + ?Sized>(dev: &D, builtin: bool) -> Decision {
 }
 
 static mut ENGINE_FROM_STORE: bool = false;
+/// `load_worker_engine` asked and got no image (K4: the workers start without an engine).
+static mut ENGINE_NONE_SERVED: bool = false;
 static mut HARNESS_FROM_STORE: bool = false;
 static mut HARNESS_GATE: Option<bool> = None;
 static mut BUILTIN_ENGINE: &[u8] = &[];
@@ -496,7 +531,10 @@ pub fn engine_image(builtin: &'static [u8]) -> Option<&'static [u8]> {
     let d = decision(Ty::WlEngine);
     match (d.decided, d.src) {
         (false, _) | (true, Src::Builtin) => Some(builtin),
-        (true, Src::None) => None,
+        (true, Src::None) => {
+            unsafe { ENGINE_NONE_SERVED = true };
+            None
+        }
         (true, Src::Store) => {
             unsafe { ENGINE_FROM_STORE = true };
             let b = unsafe { &(*core::ptr::addr_of!(ENGINE_BUF)).0 };
@@ -508,9 +546,9 @@ pub fn engine_image(builtin: &'static [u8]) -> Option<&'static [u8]> {
 /// The image (and budget) the harness host loads: the decided one (QEMU: admitted here, from the QEMU store).
 pub fn harness_image(builtin: &'static [u8], budget_us: u64) -> Option<(&'static [u8], u64)> {
     unsafe { BUILTIN_HARNESS = builtin };
-    #[cfg(not(feature = "cm5"))]
-    let d = admit_harness(&*qemu::store(), true);
-    #[cfg(feature = "cm5")]
+    #[cfg(feature = "smpboot")]
+    let d = admit_harness(&*qemu::store(), !builtin.is_empty() && !cfg!(feature = "kr2-degrade"));
+    #[cfg(not(feature = "smpboot"))]
     let d = decision(Ty::WlHarness);
     match (d.decided, d.src) {
         (false, _) | (true, Src::Builtin) => Some((builtin, budget_us)),
@@ -530,7 +568,7 @@ pub fn note_harness_gate(pass: bool) {
 
 // ---- QEMU: the DataVolume store, pre-populated with the build host's dev-key packages ----------------------------
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 pub mod qemu {
     use super::*;
 
@@ -550,6 +588,8 @@ pub mod qemu {
     pub static EKEY: &[u8] = pkg!("ekey");
     pub static ETGT: &[u8] = pkg!("etgt");
     pub static EABI: &[u8] = pkg!("eabi");
+    pub static EMEM: &[u8] = pkg!("emem");
+    pub static HBUD: &[u8] = pkg!("hbud");
     pub static HWX: &[u8] = pkg!("hwx");
     pub static HOUT: &[u8] = pkg!("hout");
     pub static HMEM: &[u8] = pkg!("hmem");
@@ -650,7 +690,12 @@ pub mod qemu {
         if !unsafe { READY } {
             unsafe { READY = true };
             d.reset();
-            if signed() {
+            if signed() && cfg!(feature = "kr2-degrade") {
+                // the K4 boot (bench feature kr2-degrade): no built-in is used, the engine slot holds a wrong-key
+                // package and the harness slot is empty
+                let ok = stage(d, Ty::WlEngine, EKEY);
+                kprint!(" [WL] QEMU store (kr2-degrade): a wrong-key engine package, no harness package, built-ins not used: {}\n", if ok { "ok" } else { "FAILED" });
+            } else if signed() {
                 let ok = stage(d, Ty::WlHarness, H1) && stage(d, Ty::WlEngine, E1REAL);
                 kprint!(" [WL] QEMU store: dev-key el0-harness ({} B) + engine ({} B) packages activated (svn 1): {}\n", H1.len(), E1REAL.len(), if ok { "ok" } else { "FAILED" });
             } else {
@@ -678,14 +723,14 @@ pub mod qemu {
 }
 
 /// QEMU boot, before the first `start_core`: the store's bounds are known (the QEMU DataVolume), decide the engine.
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 pub fn boot_engine_qemu(builtin: &'static [u8]) {
     unsafe { BUILTIN_ENGINE = builtin };
-    let _ = admit_engine(&*qemu::store(), !builtin.is_empty());
+    let _ = admit_engine(&*qemu::store(), !builtin.is_empty() && !cfg!(feature = "kr2-degrade"));
 }
 
 /// QEMU boot, the `[HBoot-AB]` confirm: the slot is committed, so the floors may advance (K2).
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 pub fn on_confirm() {
     let dec = unsafe { *core::ptr::addr_of!(DEC) };
     if !dec.iter().any(|d| d.decided) {
@@ -699,31 +744,42 @@ pub fn on_confirm() {
 
 // ---- QEMU gates ------------------------------------------------------------------------------------------------
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 static mut GATES_RAN: bool = false;
 
 /// `[P-wl-load]`, `[P-wl-refuse]`, `[P-wl-update]`, `[P-wl-degrade]` — after the boot's own admission + commit.
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 pub fn gates() {
     if unsafe { GATES_RAN } {
         return;
     }
     unsafe { GATES_RAN = true };
+    #[cfg(feature = "kr2-degrade")]
+    {
+        p_wl_degrade_boot();
+        return;
+    }
+    #[cfg(not(feature = "kr2-degrade"))]
     if !qemu::signed() {
         for g in ["P-wl-load", "P-wl-refuse", "P-wl-update", "P-wl-degrade"] {
-            kprint!(" [{}] SKIP no dev-key HQW1 packages: the build host had no boot key (HEQK_KEYDIR / ~/heqk-sign/keys)\n", g);
+            kprint!(" [{}] SKIP no dev-key HQW1 packages: the build host had no boot key (HEQK_KEYDIR)\n", g);
         }
         return;
     }
+    #[cfg(not(feature = "kr2-degrade"))]
     p_wl_load();
+    #[cfg(not(feature = "kr2-degrade"))]
     p_wl_refuse();
+    #[cfg(not(feature = "kr2-degrade"))]
     p_wl_update();
+    #[cfg(not(feature = "kr2-degrade"))]
     p_wl_degrade();
     // leave a fresh store behind (nothing after this reads it)
+    #[cfg(not(feature = "kr2-degrade"))]
     qemu::store().reset();
 }
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 fn p_wl_load() {
     let he = decision(Ty::WlHarness);
     let en = decision(Ty::WlEngine);
@@ -746,13 +802,13 @@ fn p_wl_load() {
     );
 }
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 fn scratch() -> &'static mut [u8] {
     unsafe { &mut (*core::ptr::addr_of_mut!(ENGINE_BUF)).0 }
 }
 
 /// A fresh store holding `pkg` in `t`'s slot (and `floor` committed), decided with a built-in present.
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 fn refused_as(t: Ty, pkg: &[u8], gen: Option<u64>, floor: u64, builtin: bool) -> Decision {
     let d = qemu::store();
     d.reset();
@@ -771,7 +827,7 @@ fn refused_as(t: Ty, pkg: &[u8], gen: Option<u64>, floor: u64, builtin: bool) ->
     decide(&*d, t, builtin, scratch(), false)
 }
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 fn p_wl_refuse() {
     use crate::elf::ElfError as E;
     use qemu::*;
@@ -782,7 +838,7 @@ fn p_wl_refuse() {
     let mut tamper = [0u8; 16 * 1024];
     tamper[..n].copy_from_slice(&E1[..n]);
     tamper[wl::HEADER_LEN + 70] ^= 1; // one ELF byte after signing
-    let cases: [(&str, Ty, &[u8], Option<u64>, u64, Why); 19] = [
+    let cases: [(&str, Ty, &[u8], Option<u64>, u64, Why); 21] = [
         ("writable", Ty::WlEngine, EW3, None, 0, Why::Writable),
         ("9-segments", Ty::WlEngine, E9, None, 0, Why::Elf(E::TooManySegments)),
         ("unaligned-va", Ty::WlEngine, EUN, None, 0, Why::Elf(E::Unaligned)),
@@ -792,6 +848,7 @@ fn p_wl_refuse() {
         ("wrong-kind", Ty::WlEngine, H1, None, 0, Why::Kind),
         ("wrong-target", Ty::WlEngine, ETGT, None, 0, Why::Target),
         ("wrong-abi", Ty::WlEngine, EABI, None, 0, Why::Abi),
+        ("engine-mem_max", Ty::WlEngine, EMEM, None, 0, Why::MemMax),
         ("old-svn", Ty::WlEngine, E1, None, 5, Why::BelowFloor),
         ("svn-edited", Ty::WlEngine, &svn_edit[..n], Some(5), 0, Why::Signature),
         ("tampered", Ty::WlEngine, &tamper[..n], None, 0, Why::Signature),
@@ -802,6 +859,7 @@ fn p_wl_refuse() {
         ("harness-mem_max", Ty::WlHarness, HMEM, None, 0, Why::MemMax),
         ("harness-window", Ty::WlHarness, HWIN, None, 0, Why::Window),
         ("unknown-name", Ty::WlHarness, HNAME, None, 0, Why::Name),
+        ("harness-budget-1us", Ty::WlHarness, HBUD, None, 0, Why::Budget),
     ];
     let mut bad = 0u32;
     let mut n_ok = 0;
@@ -842,15 +900,15 @@ fn p_wl_refuse() {
         edited_refused && b && artstore::verify_half(&*d, Ty::WlEngine, h, &[0; 32]).is_some_and(|(g, _, _)| g == 1)
     };
     // the D5 checks on their own (the same functions the admission runs): the engine image is never mapped on refusal
-    let unit = engine_elf(&[0u8; 8]).is_err() && harness_elf(&[0u8; 8], 0x1000).is_err();
+    let unit = engine_elf(&[0u8; 8], 0x1000).is_err() && harness_elf(&[0u8; 8], 0x1000).is_err();
     let pass = bad == 0 && digest && unit && pr2_svn;
     kprint!(
-        " [P-wl-refuse] {} — {}/{} refused for the right reason with the built-in still chosen (kind 2 D5: writable segment, >8 segments, unaligned VA, entry outside an executable segment, outside the engine window; wrong key, wrong kind, wrong target, wrong ABI, svn below the committed floor, svn edited after signing (PR-2 follow-up), ELF byte flipped after signing, descriptor generation != manifest svn; kind 1: engine package in the harness slot, W+X, segment outside the window, over mem_max, manifest window != the kernel's, unknown name) + slot changed at rest (digest)={} + the PR-2 store verifier refuses the svn-edited package and accepts it unedited={} + malformed ELFs refused={}; refused = nothing read into a mapping, engine_load / harness::load_from never called with it (failing cases {:#x})\n",
+        " [P-wl-refuse] {} — {}/{} refused for the right reason with the built-in still chosen (kind 2 D5: writable segment, >8 segments, unaligned VA, entry outside an executable segment, outside the engine window; wrong key, wrong kind, wrong target, wrong ABI, over mem_max, svn below the committed floor, svn edited after signing (PR-2 follow-up), ELF byte flipped after signing, descriptor generation != manifest svn; kind 1: engine package in the harness slot, W+X, segment outside the window, over mem_max, manifest window != the kernel's, unknown name, a 1 us budget) + slot changed at rest (digest)={} + the PR-2 store verifier refuses the svn-edited package and accepts it unedited={} + malformed ELFs refused={}; refused = nothing read into a mapping, engine_load / harness::load_from never called with it (failing cases {:#x})\n",
         if pass { "PASS" } else { "FAIL" }, n_ok, cases.len(), digest, pr2_svn, unit, bad
     );
 }
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 fn p_wl_update() {
     use qemu::*;
     let d = qemu::store();
@@ -889,7 +947,7 @@ fn p_wl_update() {
     );
 }
 
-#[cfg(not(feature = "cm5"))]
+#[cfg(feature = "smpboot")]
 fn p_wl_degrade() {
     use qemu::*;
     // no built-in in this flavour, a refused engine package and an empty harness slot
@@ -903,6 +961,7 @@ fn p_wl_degrade() {
     // K4: reported, never stopped — swap the decisions in (and a fresh journal), report + render, then restore
     let saved = unsafe { *core::ptr::addr_of!(DEC) };
     let j0 = crate::superv::swap(hal::superv::Journal::new());
+    unsafe { AUDIT_OFF = true }; // synthetic refusals: never in the owner audit journal
     set(Ty::WlHarness, he);
     set(Ty::WlEngine, en);
     report(Ty::WlHarness, &he);
@@ -921,10 +980,40 @@ fn p_wl_degrade() {
     #[cfg(not(feature = "netsvc"))]
     let caps = true;
     let _ = crate::superv::swap(j0);
+    unsafe { AUDIT_OFF = false };
     unsafe { *core::ptr::addr_of_mut!(DEC) = saved };
     let pass = decided && journaled && img_none && caps;
     kprint!(
         " [P-wl-degrade] {} — K4: no built-in + a refused engine (wrong key) + an empty harness slot -> both 'none'={} | engine_load gets no image (workers run without an engine)={} | journaled (2 init-refused entries)={} | /api/capabilities denies workload_engine / workload_el0_harness with 'not loaded: <reason>'={} | the kernel carries on (this line), no STOP and no watchdog fallback\n",
         if pass { "PASS" } else { "FAIL" }, decided, img_none, journaled, caps
+    );
+}
+
+/// `[P-wl-degrade-boot]` (bench feature `kr2-degrade`, its own QEMU boot): K4 through the REAL boot path — no built-in
+/// used, a wrong-key engine package and no harness package. The engine decision is "none", `load_worker_engine` got no
+/// image, `p_smp_boot` started the workers without an engine (its engine gates skipped) instead of failing the boot,
+/// the harness host loaded nothing and its gate carried on; both are "not loaded: <reason>" in /api/capabilities; and
+/// the boot reached the confirm (this line).
+#[cfg(all(feature = "smpboot", feature = "kr2-degrade"))]
+fn p_wl_degrade_boot() {
+    let en = decision(Ty::WlEngine);
+    let he = decision(Ty::WlHarness);
+    let engine = en.src == Src::None && en.why == Some(Why::Signature) && unsafe { ENGINE_NONE_SERVED } && unsafe { !ENGINE_FROM_STORE };
+    let harness = he.src == Src::None && he.why == Some(Why::NoPackage) && unsafe { HARNESS_GATE } == Some(false) && unsafe { !HARNESS_FROM_STORE };
+    #[cfg(feature = "netsvc")]
+    let caps = {
+        let mut b = [0u8; 4096];
+        let mut w = crate::mcstate::JsonBuf::new(&mut b[..]);
+        crate::capabilities::render(&mut w);
+        let n = w.len;
+        let s = core::str::from_utf8(&b[..n]).unwrap_or("");
+        s.contains("\"workload_engine\":\"not loaded: signature does not verify under the boot trust root\"") && s.contains("\"workload_el0_harness\":\"not loaded: no package in the store\"")
+    };
+    #[cfg(not(feature = "netsvc"))]
+    let caps = true;
+    let pass = qemu::signed() && engine && harness && caps;
+    kprint!(
+        " [P-wl-degrade-boot] {} — K4 on the real boot path: engine refused (wrong key), no built-in -> load_worker_engine got no image and p_smp_boot started the workers without an engine (engine gates skipped, no smp_gate_fail)={} | no harness package, no built-in -> the harness host loaded nothing and the boot went on={} | /api/capabilities: both 'not loaded: <reason>'={} | the boot reached the [HBoot-AB] confirm (this line): no STOP, no watchdog fallback\n",
+        if pass { "PASS" } else { "FAIL" }, engine, harness, caps
     );
 }

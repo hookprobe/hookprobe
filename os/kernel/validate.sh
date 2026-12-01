@@ -307,19 +307,8 @@ echo "ok"
 # the real el0-harness and engine ELFs (svn 1) + synthetic refusal cases. The kernel activates the two real ones into its
 # QEMU store at boot (artstore::activate_from, as an upload does), admits them before the first start_core / before the
 # harness host loads, and runs the four gates. Without the key (CI) build.rs leaves the packages empty, the kernel says
-# SKIP and the four rows are not added; [P-wl-store] needs no key.
+# SKIP and the rows are not added (decided from the kernel's own boot log, after the main boot); [P-wl-store] needs no key.
 PHASES+=("Pwlstore|[P-wl-store] PASS|impl|Validation|ADR 0074 D2 (KR-2 PR-2): K1 — the 10 existing artifact-store slot offsets unchanged and an old HQSTMAN2 sector decodes + re-encodes identically with the two workload entries empty; the streaming HQW1 verifier refuses a mis-signed package, a descriptor digest mismatch, a package named for the other type, a descriptor generation that is not the manifest svn")
-WL_OUT=$(ls -td "$CARGO_TARGET_DIR"/aarch64-unknown-none-softfloat/debug/build/kernel-*/out/wl 2>/dev/null | head -1)
-if [ -n "$WL_OUT" ] && [ "$(cat "$WL_OUT/signed" 2>/dev/null)" = 1 ]; then
-  PHASES+=(
-    "Pwlload|[P-wl-load] PASS|impl|Implementation+Verification|ADR 0074 D3 (KR-2 PR-3): the dev-key engine package (kind 2, the real worker_engine.elf) is read from the QEMU store by polled reads into RAM, verified there under the boot trust root ONLY (HQ-workload-v1), D5-checked, decided ONCE before the first start_core and handed to the single engine_load — [P-smp-simd] / [P-smp-engine] answer with it; the el0-harness package (kind 1) is admitted after the store mounts, loaded through harness::load_from into a fresh address space under its supervisor entry and [P-harness] passes with it; both ELFs byte-identical to the built-ins; K2 floors 1/1 after the [HBoot-AB] commit; the PR-2 store verifier accepts both; K3 [WL-TIMING] read/verify lines (cntpct)"
-    "Pwlrefuse|[P-wl-refuse] PASS|impl|Validation|ADR 0074 D5: each refusal for its own reason, nothing mapped, the built-in chosen — kind 2: writable segment, >8 segments, unaligned VA, entry outside an executable segment, outside the engine window, wrong key, wrong kind, wrong target, wrong ABI, svn below the committed floor, svn edited after signing (PR-2 follow-up), ELF byte flipped after signing, descriptor generation != svn; kind 1: engine package in the harness slot, W+X, outside the window, over mem_max, manifest window != the kernel's, unknown name; a slot changed at rest (digest)"
-    "Pwlupdate|[P-wl-update] PASS|impl|Validation|ADR 0074 D5 + K2: a newer package (svn 2) activates on the next boot; the floor moves neither at activate nor on an uncommitted boot, only after admission + commit; after that commit an older svn is refused and the previous half serves; a refused newer package (svn 3, writable segment) leaves the previous one (svn 2) and the floor stays"
-    "Pwldegrade|[P-wl-degrade] PASS|impl|Validation|ADR 0074 D3 + K4: no built-in + a refused engine (wrong key) + an empty harness slot -> neither loaded: engine_load gets no image, two init-refused journal entries, /api/capabilities denies workload_engine / workload_el0_harness with 'not loaded: <reason>', and the kernel carries on (no STOP, no watchdog fallback)"
-  )
-else
-  echo "[wl]    [P-wl-load/refuse/update/degrade] not run: HEQK_KEYDIR not set to a dev boot key pair (fail-closed, no $HOME fallback); the kernel prints SKIP"
-fi
 
 # --- Stage 1b: verifier soundness harness (P16, host-side) ----------------
 # Compile the REAL abstract operators (kernel/src/absdom.rs) for the host and
@@ -408,6 +397,36 @@ elif [ "$RC" = 124 ]; then echo "TIMEOUT after ${QEMU_TIMEOUT}s (load: $(cut -d'
   # On GitHub Actions, surface it as an annotation (readable from the public API without the log).
   [ -n "${GITHUB_ACTIONS:-}" ] && echo "::warning title=validate.sh boot timeout::main QEMU boot hit HEQK_QEMU_TIMEOUT=${QEMU_TIMEOUT}s; missing markers may be phantom"
 else echo "rc=$RC (no ALL marker; possible hang/regression)"; fi
+
+# --- ADR 0074 KR-2 PR-3 rows: added from the main boot's own log (the kernel prints SKIP when build.rs had no key) ---
+if grep -qaF "[P-wl-load] SKIP" "$LOG"; then
+  echo "[wl]    [P-wl-*] not run: the kernel says SKIP (HEQK_KEYDIR not set to a dev boot key pair at build time)"
+else
+  PHASES+=(
+    "Pwlload|[P-wl-load] PASS|impl|Implementation+Verification|ADR 0074 D3 (KR-2 PR-3): the dev-key engine package (kind 2, the real worker_engine.elf) is read from the QEMU store by polled reads into RAM, verified there under the boot trust root ONLY (HQ-workload-v1), D5-checked, decided ONCE before the first start_core and handed to the single engine_load — [P-smp-simd] / [P-smp-engine] answer with it; the el0-harness package (kind 1) is admitted after the store mounts, loaded through harness::load_from into a fresh address space under its supervisor entry and [P-harness] passes with it; both ELFs byte-identical to the built-ins; K2 floors 1/1 after the [HBoot-AB] commit; the PR-2 store verifier accepts both; K3 [WL-TIMING] read/verify lines (cntpct)"
+    "Pwlrefuse|[P-wl-refuse] PASS|impl|Validation|ADR 0074 D5: each refusal for its own reason, nothing mapped, the built-in chosen — kind 2: writable segment, >8 segments, unaligned VA, entry outside an executable segment, outside the engine window, wrong key, wrong kind, wrong target, wrong ABI, svn below the committed floor, svn edited after signing (PR-2 follow-up), ELF byte flipped after signing, descriptor generation != svn; kind 1: engine package in the harness slot, W+X, outside the window, over mem_max, manifest window != the kernel's, unknown name; a slot changed at rest (digest)"
+    "Pwlupdate|[P-wl-update] PASS|impl|Validation|ADR 0074 D5 + K2: a newer package (svn 2) activates on the next boot; the floor moves neither at activate nor on an uncommitted boot, only after admission + commit; after that commit an older svn is refused and the previous half serves; a refused newer package (svn 3, writable segment) leaves the previous one (svn 2) and the floor stays"
+    "Pwldegrade|[P-wl-degrade] PASS|impl|Validation|ADR 0074 D3 + K4: no built-in + a refused engine (wrong key) + an empty harness slot -> neither loaded: engine_load gets no image, two init-refused journal entries, /api/capabilities denies workload_engine / workload_el0_harness with 'not loaded: <reason>', and the kernel carries on (no STOP, no watchdog fallback)"
+    "Pwldegradeboot|[P-wl-degrade-boot] PASS|impl|Validation|ADR 0074 K4 on the REAL boot path (its own QEMU boot, bench feature kr2-degrade): no built-in used, a wrong-key engine package and no harness package -> load_worker_engine gets no image and p_smp_boot starts the workers without an engine (engine gates SKIP, no smp_gate_fail); the harness host loads nothing; both 'not loaded: <reason>' in /api/capabilities; the boot reaches the [HBoot-AB] confirm"
+  )
+  # K4 boot: the same main build + kr2-degrade, booted once; only its [P-wl-degrade-boot] / [P-smp-boot] lines join the report
+  echo -n "[P-wl-degrade-boot] K4 boot (kr2-degrade: refused engine, no harness, no built-ins) ... "
+  DGL="$(mktemp)"
+  if cargo build --features netsvc,securechannel,securechannel-selftest,wasmhost,wpa3,smpboot,kr2-degrade${FEATX:+,$FEATX} >/tmp/hp_build_kr2deg.log 2>&1; then
+    DMODEL=$(ls -t "$CARGO_TARGET_DIR"/aarch64-unknown-none-softfloat/debug/build/kernel-*/out/model.container 2>/dev/null | head -1)
+    QEMU_DG="$QEMU"
+    [ -n "$DMODEL" ] && QEMU_DG="${QEMU% -kernel} -drive file=$DMODEL,format=raw,if=none,id=hqm,readonly=on -device virtio-blk-device,drive=hqm -drive file=$DMODEL,format=raw,if=none,id=hqn,readonly=on -device nvme,serial=heqkmodel,drive=hqn -kernel"
+    timeout "$QEMU_TIMEOUT" $QEMU_DG "$KERNEL" >"$DGL" 2>&1
+    if grep -qaF "[P-smp-boot] PASS" "$DGL" && grep -qaF "[P-wl-degrade-boot] PASS" "$DGL"; then
+      grep -aF "[P-wl-degrade-boot]" "$DGL" >> "$LOG"; echo "PASS"
+    else
+      echo "FAIL/see report"; grep -aE "\[P-wl-degrade-boot\]|\[P-smp-boot\]|\[WL\]|PANIC|EXCEPTION" "$DGL" | cut -c1-300 | sed 's/^/    /'
+    fi
+  else
+    echo "FAIL (kr2-degrade build failed — see /tmp/hp_build_kr2deg.log)"
+  fi
+  rm -f "$DGL"
+fi
 
 # --- Stage 2b: M3.1 cross-restart persistence (file-backed virtio-blk) -----
 # The volatile RamDisk (P15 above) proves the write-window LOGIC but cannot prove

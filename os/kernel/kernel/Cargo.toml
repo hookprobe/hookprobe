@@ -209,6 +209,9 @@ smpmetal = ["hboot", "smp-gates"]
 # ADR 0074 KR-2 (PR-2/PR-3): the signed workload store types and their verifier. QEMU gate (via smpboot) and bench
 # only until PR-4 after the soak: the MVP image does not change before it (kernel architect, 2026-11-30).
 kr2 = ["hal/workload", "boot-abi/otaverify"]
+# BENCH ONLY (QEMU gate [P-wl-degrade-boot], never shipped): smpboot's store holds a wrong-key engine package and no
+# harness package and the built-ins are not used, so the real boot path runs K4 (workers without an engine, no stop).
+kr2-degrade = ["smpboot"]
 # ADR 0060 P4 (bench only, never shipped): `smpmetal` + the engine gate [P-smp-engine] on the A76: the Conductor's
 # engine answers the gate's signed seeded model on two worker cores, byte-identical to the build host, with the first
 # metal ms-per-answer. The model is embedded (no NVMe, no RAM above 4 GiB needed).   FEATURES=smpengine
