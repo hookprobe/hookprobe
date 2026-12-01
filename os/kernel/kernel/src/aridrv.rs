@@ -1115,11 +1115,13 @@ pub fn selftest() -> bool {
     // released; (c) a live radar fallback writes its own record, dated with the radar's wall time, queued for AriLog.
     let w10 = WALL_CLOCK_MIN_S + 300 * DAY; // a Tuesday, 00:00 UTC: no window due
     let held10 = {
-        install(Driver::new(cs36, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0));
+        // the move row (8) makes (44/20 -> 36/80, a real improvement): only the fail-safe can refuse it — a worse
+        // target would stop at below_min_improvement before the rate limit is consulted
+        install(Driver::new(cs44, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0));
         let d = drv().unwrap();
         d.seed(&boot);
-        d.request_to(cs44);
-        let _ = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle));
+        d.request_to(cs36);
+        let _ = d.tick(&base(1001, None, Some(cs44), cs44, ScanObs::Idle));
         d.ari.held(1001) == (true, true)
             && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Operator && r.verdict.decision == Decision::Keep(KeepWhy::RateLimited))
     };
@@ -1173,6 +1175,9 @@ pub fn selftest() -> bool {
             if !f {
                 kprint!(" ({})", n);
             }
+        }
+        if !ok10 {
+            kprint!(" [G59 fail-safe={} restore={} radar record={}]", held10, restored10, radar10);
         }
         kprint!("\n");
     }
