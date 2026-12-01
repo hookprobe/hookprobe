@@ -1654,14 +1654,18 @@ pub fn udp_reflect_verdict_at(src: u32, dst: u32, sport: u16, now: u64) -> Optio
     Some(v)
 }
 
-/// UDP flood from one LAN source (Neuro doc 62 R-M1; operator go 2026-11-30). Observe-only.
+/// UDP flood from one LAN source (Neuro doc 62 R-M1; operator go 2026-11-30). Enforced since 2026-12-01: two tiers
+/// (alert at the validated level, cap only near the hardware's measured limit).
 pub const RULE_UDP_FLOOD: u16 = 132;
 /// One-port horizontal sweep (Neuro doc 62 R-M4; operator go 2026-11-30). Observe-only.
 pub const RULE_PORT_SWEEP: u16 = 133;
 
-/// A UDP frame `src` -> `dst`. Outbound from a LAN device to a non-LAN address feeds rule 132; a frame to a LAN
-/// device credits its replies. Observe-only (FindingClass::Behavioral, ADR 0023).
-pub fn udp_flood_observe(src: u32, dst: u32) -> Option<Verdict> {
+/// A UDP frame `src` -> `dst` of `len` bytes. Outbound from a LAN device to a non-LAN address feeds rule 132; a frame
+/// to a LAN device credits its replies. Rule 132 alerts at the ALERT tier and, at the ENFORCE tier (operator
+/// 2026-12-01), caps the source: frames over the per-second cap get a self-reverting `RateLimit`
+/// (FindingClass::FloodRate through `shed_verdict` — a genuine outbound flood, the one drop ADR 0023 allows; the mgmt
+/// floor still passes). Alerts at detection, when the cap starts, then every `UDP_FLOOD_REALERT_SECS` with duration.
+pub fn udp_flood_verdict(src: u32, dst: u32, len: usize) -> Option<Verdict> {
     // multicast (224/4), reserved 240/4 and limited broadcast are not a conversation with an internet host: IPTV,
     // NDI / Dante audio or a camera's multicast RTP at high rate must never look like a flood
     if dst >> 28 >= 0xE {
@@ -1673,15 +1677,23 @@ pub fn udp_flood_observe(src: u32, dst: u32) -> Option<Verdict> {
         crate::ratelimit::udp_flood_reply_at(dst, now);
         return None;
     }
-    if !src_lan || dst_lan || crate::ratelimit::is_local_ip(src) || !crate::ratelimit::udp_flood_sent_at(src, now) {
+    if !src_lan || dst_lan || crate::ratelimit::is_local_ip(src) {
         return None;
     }
-    if !refire_ok(RULE_UDP_FLOOD, src, now) {
-        return None;
+    let st = crate::ratelimit::udp_flood_step(src, now, len);
+    if st.tripped || st.realert || st.capped_now {
+        let b = src.to_be_bytes();
+        let what = if st.capped_now { "over the enforce tier: CAPPED" } else if st.tripped { "detected" } else { "still going" };
+        arch_aarch64::_print(format_args!(
+            " [RULE-132] UDP flood from {}.{}.{}.{} {} after {} s (cap {} frames/s, {} B/s, self-reverting)\n",
+            b[0], b[1], b[2], b[3], what, st.duration, crate::ratelimit::UDP_FLOOD_CAP_PPS, crate::ratelimit::UDP_FLOOD_CAP_BPS
+        ));
+        fire(RULE_UDP_FLOOD, SEV_MED, Verdict::RateLimit { over_limit: false }, src);
     }
-    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
-    fire(RULE_UDP_FLOOD, SEV_MED, v, src);
-    Some(v)
+    if st.over_cap {
+        return Some(shed_verdict(RULE_UDP_FLOOD, src, true));
+    }
+    None
 }
 
 /// A pure SYN `src` -> (`dst`, `dport`): rule 133's sweep meter. Observe-only.
@@ -1764,8 +1776,52 @@ pub fn rm4_selftest() -> bool {
         }
     }
     let streak_ok = late && !gap && shared == 4 && other != dev;
+    // ENFORCE tier (operator 2026-12-01): over UDP_FLOOD_ENFORCE_PPS for 3 s caps the source per second, the first
+    // frames under the cap pass, a flood that goes on re-alerts every UDP_FLOOD_REALERT_SECS with its duration, and one
+    // quiet second lifts the cap.
+    rl::udp_flood_reset();
+    let per_sec = rl::UDP_FLOOD_ENFORCE_PPS + 1;
+    let (mut trip_sec, mut cap_start, mut capped_sec4, mut realert_at, mut realert_dur) = (u64::MAX, u64::MAX, 0u64, 0u64, 0u64);
+    for sec in 0..(rl::UDP_FLOOD_REALERT_SECS + 6) {
+        for _ in 0..per_sec {
+            let st = rl::udp_flood_step(dev, t0 + sec, 60);
+            if st.tripped && trip_sec == u64::MAX {
+                trip_sec = sec;
+            }
+            if st.capped_now && cap_start == u64::MAX {
+                cap_start = sec;
+            }
+            if sec == 4 && st.over_cap {
+                capped_sec4 += 1;
+            }
+            if st.realert && realert_at == 0 {
+                realert_at = sec;
+                realert_dur = st.duration;
+            }
+        }
+    }
+    let lifted = !rl::udp_flood_step(dev, t0 + rl::UDP_FLOOD_REALERT_SECS + 8, 60).over_cap;
+    // an ALERT-tier flood under the ENFORCE tier is alerted but never capped (detection without enforcement)
+    rl::udp_flood_reset();
+    let (mut alert_only_tripped, mut alert_only_capped) = (false, false);
+    for sec in 0..6u64 {
+        for _ in 0..(rl::UDP_FLOOD_PPS + 500) {
+            let st = rl::udp_flood_step(dev, t0 + 1000 + sec, 60);
+            alert_only_tripped |= st.tripped;
+            alert_only_capped |= st.over_cap || st.capped_now;
+        }
+    }
+    let enforce = trip_sec == 3
+        && cap_start == 3
+        && capped_sec4 == per_sec.saturating_sub(rl::UDP_FLOOD_CAP_PPS)
+        && realert_at == 3 + rl::UDP_FLOOD_REALERT_SECS
+        && realert_dur == rl::UDP_FLOOD_REALERT_SECS
+        && lifted
+        && alert_only_tripped
+        && !alert_only_capped;
+    rl::udp_flood_reset();
     // multicast / broadcast destinations never feed rule 132 (no side effect: returns before metering)
-    let mcast = udp_flood_observe(dev, 0xEF01_0203).is_none() && udp_flood_observe(dev, 0xFFFF_FFFF).is_none();
+    let mcast = udp_flood_verdict(dev, 0xEF01_0203, 60).is_none() && udp_flood_verdict(dev, 0xFFFF_FFFF, 60).is_none();
     rl::udp_flood_reset();
     // ---- rule 133 ----
     rl::sweep_reset();
@@ -1800,10 +1856,10 @@ pub fn rm4_selftest() -> bool {
         && port_block_scope(302, true, Verdict::FrameDrop) == Verdict::FrameDrop // other rules untouched
         && !crate::packet::ingress_is_lan(); // false outside verdict_lan
     let observe = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(dev)) == Verdict::Observe;
-    let pass = flood && !conv && !burst && streak_ok && mcast && sweep && !browse && windowed && ports && observe;
+    let pass = flood && !conv && !burst && streak_ok && enforce && mcast && sweep && !browse && windowed && ports && observe;
     arch_aarch64::_print(format_args!(
-        " [P-rm4] {} — Neuro doc 62: rule 132 UDP flood from one LAN source fires after 3 sustained seconds (at second {}, want 4) a conversation never {} bursty / not sustained never {} consecutive-only + no wipe by a colliding source {} multicast ignored {} | rule 133 one-port sweep fires at {} unanswered destinations (want ~{}) a client of 200 answering servers never {} windowed {} | rules 1/2/3 drop inbound only, scoped by ingress port (from a LAN port observed, from the WAN dropped whatever the source address, other rules untouched) {} | observe-only {}\n",
-        if pass { "PASS" } else { "FAIL" }, fired_at, !conv, !burst, streak_ok, mcast, sweep_at, rl::SWEEP_DISTINCT, !browse, windowed, ports, observe
+        " [P-rm4] {} — Neuro doc 62: rule 132 UDP flood from one LAN source fires after 3 sustained seconds (at second {}, want 4) a conversation never {} bursty / not sustained never {} consecutive-only + no wipe by a colliding source {} | ENFORCE tier: capped from second {} to {} frames/s, re-alert after {} s, cap lifts after one quiet second, alert-tier flood never capped {} | multicast ignored {} | rule 133 one-port sweep fires at {} unanswered destinations (want ~{}) a client of 200 answering servers never {} windowed {} | rules 1/2/3 drop inbound only, scoped by ingress port (from a LAN port observed, from the WAN dropped whatever the source address, other rules untouched) {} | observe-only {}\n",
+        if pass { "PASS" } else { "FAIL" }, fired_at, !conv, !burst, streak_ok, cap_start, rl::UDP_FLOOD_CAP_PPS, realert_at.saturating_sub(trip_sec), enforce, mcast, sweep_at, rl::SWEEP_DISTINCT, !browse, windowed, ports, observe
     ));
     pass
 }
