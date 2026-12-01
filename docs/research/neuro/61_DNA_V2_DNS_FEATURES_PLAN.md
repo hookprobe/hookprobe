@@ -1,6 +1,6 @@
 # 61: DNA v2, DNS features (plan, and the pre-registered dev step D0)
 
-**Status: PLAN; D0 run 2026-11-30: NO-GO (§6); D1 pre-registered 2026-12-01 (§8).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
+**Status: PLAN; D0 run 2026-11-30: NO-GO (§6); D1 pre-registered 2026-12-01 (§8); D1 run 2026-12-01: NO-GO (§9).** 2026-11-30. Operator: "Yes, plan DNA v2". Builds on doc 27 (DNA v1, which lists the v2
 candidates), doc 28 (benchmark protocol), doc 30 (Research row), doc 58 (L1-0, the harness this reuses).
 Nothing here touches the kernel, ships, or opens a sealed set.
 
@@ -419,3 +419,69 @@ Command: `python -I d1_run.py run unsw_dev.tsv ctu1.tsv ctu5.tsv ctu8.tsv --umud
   else is computed on these features.
 - The UNSW second half and every sealed set stay untouched.
 - Any fix after the run is a new pre-registration.
+
+## 9. D1 result (2026-12-01, one run)
+
+**Run.**
+- All 9 pinned hashes matched before the run.
+- Command exactly as §8.6. One run, no fix.
+- Output: `~/.cache/hookprobe-neuro/dna-v2/d1/run1/d1_result.json` (local; aggregates below).
+
+**Name scorer (G4).**
+- Held-out AUC **0.923** on 10 unseen DGA families against 200 unseen legit names.
+
+**Homes (G1), UNSW dev half, 27 devices.**
+- 14,919 device-hours with DNS over 962 device-days.
+- 9 hours alerted, all by R1 (failure share), on 4 device-days: **0.0042 false alerts per device-day**.
+- D0's flow features gave 1.398 on the 12 homes.
+
+**CTU-13 (leave-one-scenario-out thresholds):**
+
+| Scenario | Normal host-hours (alerted) | Bot hours with ≥ 10 lookups (alerted) | Rules on bot hours | Thresholds used (R1 fail / R2 n_reg / R3 n_dga) |
+|---|---|---|---|---|
+| 1 Neris | 29 (0) | 5 (**3**) | R2 ×3, R3 ×2 | 0.991 / 370 / 13 |
+| 5 Virut | 8 (0) | 2 (0) | — | 0.991 / 370 / 13 |
+| 8 Murlo | 58 (**4**: R2 ×3, R3 ×3) | 1 (0) | — | 0.991 / 215 / 5 |
+| **All** | 95 (4 = **4.2%**) | 8 (3 = **37.5%**) | | |
+
+In scenario 8, thresholds come from scenarios 1 and 5 and the homes. Without scenario 8's busy campus desktops in
+the benign pool, R2 and R3 sit lower (215 / 5). The scenario's own normal hosts exceed them in 4 hours.
+
+| Gate | Result |
+|---|---|
+| G1 home false alerts ≤ 0.14 per device-day | **Pass** (0.0042) |
+| G2 CTU-13 normal host-hours ≤ 2% | **Fail** (4.2%, all in scenario 8) |
+| G3 bot hours ≥ 50% pooled and ≥ 50% in scenario 1 | **Fail** (pooled 37.5%; scenario 1 alone 60%) |
+| G4 scorer AUC ≥ 0.90 | **Pass** (0.923) |
+
+**Verdict: NO-GO.** Name features are not a D2 candidate as pre-registered. D1b (the join with DNA v1 windows) is
+not planned.
+
+| # | Prediction | Outcome |
+|---|---|---|
+| P1 | G1 passes | **Right** (0.0042) |
+| P2 | Neris ≥ 50% of its hours, mostly by R2 | **Right** (3 of 5, all by R2) |
+| P3 | Scenarios 5 and 8: none alerted | **Right** (0 of 2, 0 of 1) |
+| P4 | R3 fires on no bot hour | **Wrong**: 2 Neris hours have more DGA-looking names than any benign hour |
+| P5 | G4 passes | **Right** |
+| P6 | Overall go (~45%) | **Wrong**: no-go |
+
+### 9.1 What it means
+
+- **The home side is solved by design, not by luck:**
+  - IoT devices look up a few fixed names, so R2/R3 never fire on them;
+  - R1's 99.9th-percentile threshold is a 99.1% failure share, so it fires only on a device whose lookups
+    essentially all fail.
+  - This is the opposite of D0, whose flow features punished homes for using outside resolvers.
+- **The failure is on the other side: general-purpose computers.**
+  - Busy campus desktops in scenario 8 exceed the breadth (R2) and DGA-name (R3) thresholds learned from IoT homes
+    and the other scenarios' desktops.
+  - UNSW holds IoT devices only, so G1 says nothing about the laptops and phones in a real home.
+  - A deployed R2/R3 would need per-device baselines (a device's own normal breadth), not one threshold for all.
+  - That is a new design, not a re-tune of this one.
+- **Recall cannot be judged on this data.**
+  - Neris is caught in 3 of its 5 hours by its breadth: spam MX lookups to hundreds of domains.
+  - Virut and Murlo do too little DNS (52 and 101 lookups in all) for any name rule.
+  - G3's pooled 37.5% rests on 8 hours.
+- **Not done:** no threshold, rule or feature is changed after this look. A per-device baseline design, if wanted,
+  is a new pre-registration and needs data with home computers (M6) and fresh malware DNS (CICIoT2023).
