@@ -9,6 +9,9 @@
 //!           RK3576 the reboot-mode register (PMU0_GRF+0x40) left by the previous boot.
 //!   keys:   r PSCI SYSTEM_RESET · o PSCI SYSTEM_OFF · m reboot-to-maskrom (0xEF08A53C → 0x2602_4040, reset)
 //!           w DW-WDT test (arm ~3 s, stop kicking) · l SYS LED toggle · h halt
+//!   RK3576 checks (src/rk3576.rs; each announces its block before touching it):
+//!           i OTP chip id + cpu version · n TRNG sample + stats · p GMAC MDIO PHY ids · c PCIe0 LTSSM
+//!           k RK806 PMIC chip id over I2C1 (read-only)
 //!
 //! The platform (console, LED, watchdog, boot-mode register) is chosen from the FDT root `compatible`,
 //! a bench-tool table, not product code. QEMU `virt` is supported so the whole netboot chain can be
@@ -47,6 +50,8 @@ struct Platform {
     wdt: Option<usize>,
     /// Rockchip reboot-mode register (PMU0_GRF + 0x40).
     bootmode: Option<usize>,
+    /// The RK3576 day-one checks (keys i/n/p/c/k) apply.
+    rk3576: bool,
 }
 
 const PLATFORMS: &[(&str, Platform)] = &[
@@ -58,11 +63,19 @@ const PLATFORMS: &[(&str, Platform)] = &[
             led: Some((0x2ae2_0000, 11)), // GPIO2_B3 = SYS LED (vendor DT; mainline gpio-leds)
             wdt: Some(0x2ace_0000),
             bootmode: Some(0x2602_4040),
+            rk3576: true,
         },
     ),
     (
         "linux,dummy-virt",
-        Platform { name: "QEMU virt", uart: Uart::Pl011(0x0900_0000), led: None, wdt: None, bootmode: None },
+        Platform {
+            name: "QEMU virt",
+            uart: Uart::Pl011(0x0900_0000),
+            led: None,
+            wdt: None,
+            bootmode: None,
+            rk3576: false,
+        },
     ),
 ];
 
@@ -128,12 +141,15 @@ fn con() -> Option<Con> {
 
 macro_rules! say {
     ($($t:tt)*) => {{
-        if let Some(mut c) = con() {
+        if let Some(mut c) = $crate::con() {
+            use core::fmt::Write as _;
             let _ = write!(c, "[m5probe] ");
             let _ = writeln!(c, $($t)*);
         }
     }};
 }
+
+mod rk3576;
 
 // ---------------------------------------------------------------- CPU helpers
 
@@ -356,6 +372,9 @@ extern "C" fn probe_main(fdt_pa: usize, base: usize) -> ! {
     }
     say!("RESULT: {}", if ok { "PASS" } else { "FAIL" });
     say!("keys: r=PSCI reset  o=PSCI off  m=maskrom+reset  w=watchdog test  l=LED  h=halt");
+    if plat.rk3576 {
+        say!("keys: i=OTP id  n=TRNG  p=PHY ids  c=PCIe0 link  k=RK806 id (each names its block before touching it)");
+    }
 
     let c = Con(plat.uart);
     let mut led_on = false;
@@ -407,6 +426,12 @@ extern "C" fn probe_main(fdt_pa: usize, base: usize) -> ! {
                 }
                 None => say!("no LED on this platform"),
             },
+            b'i' | b'n' | b'p' | b'c' | b'k' if !plat.rk3576 => say!("RK3576 checks are not available on {}", plat.name),
+            b'i' => rk3576::otp_identity(),
+            b'n' => rk3576::trng(),
+            b'p' => rk3576::phy_ids(),
+            b'c' => rk3576::pcie_state(),
+            b'k' => rk3576::pmic_id(),
             b'h' => {
                 say!("halt");
                 loop {
