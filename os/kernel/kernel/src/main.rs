@@ -4872,6 +4872,7 @@ fn cm5_p10_probe() {
                                                 crate::arilog::init(&srk);
                                                 let mut back = 0usize;
                                                 crate::arilog::for_each(&mut |_, p| back += d.restore_payload(p));
+                                                d.set_history(true); // G59: the first synced second restores the state from it
                                                 kprint!("   [ARI] calibration history: {} record(s) restored from the AriLog region\n", back);
                                             } else {
                                                 kprint!("   [ARI] no SRK: calibration history off (not persisted across reboots on this unit)\n");
@@ -4879,6 +4880,7 @@ fn cm5_p10_probe() {
                                         }
                                         kprint!("   [ARI] driver up on {:#06x}: window {:?}, jitter {} s, {} neighbours from the boot scan\n",
                                             chosen_cs, aridrv::drv().map(|d| d.sched), jit, n);
+                                        kprint!("   [ARI] fail-safe until the clock syncs and the history is replayed (G59): no change for 24 h, no DFS for 30 min\n");
                                     }
                                     let mut heard = [(0u16, 0i16); 32];
                                     let scan = if ari_scan_done {
@@ -4947,6 +4949,9 @@ fn cm5_p10_probe() {
                                     // bench record: every decision (with the top candidates) and every outcome on the console
                                     let print_events = || {
                                         if let Some(d) = aridrv::drv() {
+                                            if let Some((n, chg, cool)) = d.take_restore_note() {
+                                                kprint!("   [ARI] state restored from {} dated record(s) (G59): {} change(s) in the last 24 h, {} channel(s) cooling; fail-safe released\n", n, chg, cool);
+                                            }
                                             let (rec, out) = d.take_events();
                                             if let Some(r) = rec {
                                                 match r.verdict.decision {

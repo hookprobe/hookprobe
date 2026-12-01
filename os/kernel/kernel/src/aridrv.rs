@@ -209,6 +209,14 @@ pub struct Driver {
     persist_q: [Option<CalRecord>; PERSIST_Q],
     fps_i: usize,
     last_rx: Option<u64>,
+    /// Wall clock minus the boot clock, once SNTP synced (dates a radar record taken between ticks).
+    utc_base: Option<u64>,
+    /// G59: the AriLog history is available on this unit (an SRK): a synced clock restores the state from it.
+    history_ok: bool,
+    /// G59: the state was restored from the dated history (once per boot).
+    restored: bool,
+    /// G59: (dated records replayed, changes in the last 24 h, channels cooling) for the console, once.
+    restore_note: Option<(u16, u8, u8)>,
 }
 
 /// Scan budget for the deep assessment = the `hal::ari` budget.
@@ -217,8 +225,12 @@ pub use hal::ari::SCAN_BUDGET;
 impl Driver {
     /// `boot_cs` = the boot ACS choice; it is not an ARI change, so it does not start a dwell period.
     pub fn new(boot_cs: u16, now_s: u64, caps: RadioCaps, profile: Profile, jitter_s: u32) -> Driver {
+        // G59: from boot until the state is restored from dated history, the fail-safe holds (no change for 24 h, no
+        // DFS for the non-occupancy period): a reboot must not reset the rate limit, a cooldown or a radar bar.
+        let mut ari = Ari::from_boot(profile, boot_cs, now_s);
+        ari.hold(now_s);
         Driver {
-            ari: Ari::from_boot(profile, boot_cs, now_s),
+            ari,
             caps,
             sched: Schedule::for_radio(caps.ap_monitor_concurrent),
             tz_offset_s: 0,
@@ -245,7 +257,52 @@ impl Driver {
             persist_q: [None; PERSIST_Q],
             fps_i: 0,
             last_rx: None,
+            utc_base: None,
+            history_ok: false,
+            restored: false,
+            restore_note: None,
         }
+    }
+
+    /// G59: the AriLog history is available on this unit (call after its records were restored into `log`).
+    pub fn set_history(&mut self, ok: bool) {
+        self.history_ok = ok;
+    }
+
+    /// G59 console note, once: (dated records replayed, changes in the last 24 h, channels cooling).
+    pub fn take_restore_note(&mut self) -> Option<(u16, u8, u8)> {
+        self.restore_note.take()
+    }
+
+    /// G59: replay the DATED history into the anti-oscillation state, then drop the fail-safe. Undated records
+    /// (written before SNTP synced, `at_s` < [`WALL_CLOCK_MIN_S`]) have no age and are skipped.
+    fn restore_state(&mut self, utc: u64, now_s: u64) {
+        self.restored = true;
+        self.ari.release_hold();
+        let mut n = 0u16;
+        for r in self.log.newest() {
+            if r.at_s < WALL_CLOCK_MIN_S {
+                continue;
+            }
+            self.ari.restore_event(r, utc.saturating_sub(r.at_s), now_s);
+            if r.trigger == Trigger::Scheduled {
+                self.last_window_utc = self.last_window_utc.max(r.at_s); // that window already ran
+            }
+            n = n.saturating_add(1);
+        }
+        let cooling = self.log.newest().filter_map(|r| match r.verdict.decision {
+            Decision::Change { to, .. } => Some(if r.trigger == Trigger::Regulatory { r.from } else { to }),
+            _ => None,
+        });
+        let mut seen = [0u16; 8];
+        let mut k = 0usize;
+        for cs in cooling {
+            if k < seen.len() && !seen[..k].contains(&cs) && self.ari.cooling(cs, now_s) {
+                seen[k] = cs;
+                k += 1;
+            }
+        }
+        self.restore_note = Some((n, self.ari.changes_last_day(now_s), k as u8));
     }
 
     /// Seed the neighbour table from the boot ACS scan.
@@ -303,6 +360,20 @@ impl Driver {
             }
         }
         self.ari.radar(dfs_cs, to, now_s);
+        // G59: a radar record of its own, dated with the RADAR's time (not a decision's), persisted: a reboot inside
+        // the non-occupancy period must still bar `dfs_cs` (trigger regulatory: the AP was forced off `dfs_cs`)
+        let at = self.utc_base.map_or(now_s, |b| b + now_s);
+        self.log.record(CalRecord {
+            at_s: at,
+            trigger: Trigger::Regulatory,
+            from: dfs_cs,
+            verdict: Verdict { decision: Decision::Change { to, method: Method::Restart, forced: true }, cur_lo: 0, cur_hi: 0, best_cs: to, best_lo: 0, best_hi: 0 },
+            quality: Quality::Measured,
+            candidates: 0,
+            active_clients: 0,
+            outcome: Outcome::None,
+        });
+        self.outcome(at, Outcome::RolledBack(Fail::Radar));
     }
 
     pub fn busy(&self) -> bool {
@@ -498,6 +569,13 @@ impl Driver {
     /// One second.
     pub fn tick(&mut self, o: &Obs) -> Act {
         self.note_rx(o.rx_frames);
+        if let Some(u) = o.utc_s {
+            self.utc_base = Some(u.saturating_sub(o.now_s));
+            // G59: the first synced second restores the state (the fail-safe stays without an AriLog history)
+            if !self.restored && self.history_ok {
+                self.restore_state(u, o.now_s);
+            }
+        }
         // window-now: dropped if not served within 60 s of the first tick that saw it (a heal, a move in flight or no
         // clock must not leave it to fire hours later)
         if self.window_now {
@@ -763,7 +841,9 @@ pub fn selftest() -> bool {
     // moment the next one is taken — no row may use a driver after a later `fresh()` (code review 2026-11-30).
     fn fresh(boot: u16) -> &'static mut Driver {
         install(Driver::new(boot, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0));
-        drv().unwrap()
+        let d = drv().unwrap();
+        d.ari.release_hold(); // rows (1)-(9) test the decisions, not the G59 boot fail-safe (row 10)
+        d
     }
     // (1) window → scan → move to 52/80 (DFS, clean) → CAC settle → clients back → commit
     let d = fresh(cs36);
@@ -1028,15 +1108,66 @@ pub fn selftest() -> bool {
     };
     let ok9 = dfs9 && busy9 && hijack && noclock && seeded;
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9;
+    // (10) G59: the anti-oscillation state across a reboot. (a) the production constructor (no fresh(): the fail-safe
+    // holds) with no clock refuses an operator move (rate_limited); (b) after a "reboot" with dated history (radar on
+    // 52/80 10 min earlier, a rollback to 44/20 1 h earlier, a window 2 days earlier) the first synced second restores:
+    // 52/80 barred until its non-occupancy ends, 44/20 cooling, the day spent, that window counted, the fail-safe
+    // released; (c) a live radar fallback writes its own record, dated with the radar's wall time, queued for AriLog.
+    let w10 = WALL_CLOCK_MIN_S + 300 * DAY; // a Tuesday, 00:00 UTC: no window due
+    let held10 = {
+        install(Driver::new(cs36, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0));
+        let d = drv().unwrap();
+        d.seed(&boot);
+        d.request_to(cs44);
+        let _ = d.tick(&base(1001, None, Some(cs36), cs36, ScanObs::Idle));
+        d.ari.held(1001) == (true, true)
+            && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Operator && r.verdict.decision == Decision::Keep(KeepWhy::RateLimited))
+    };
+    let restored10 = {
+        install(Driver::new(cs36, 1000, CAPS_7_45_265, Profile::RESIDENTIAL, 0));
+        let d = drv().unwrap();
+        d.seed(&boot);
+        let rec = |at_s, trigger, from, to, forced, outcome| CalRecord {
+            at_s, trigger, from,
+            verdict: Verdict { decision: Decision::Change { to, method: Method::Restart, forced }, cur_lo: 0, cur_hi: 0, best_cs: to, best_lo: 0, best_hi: 0 },
+            quality: Quality::Modelled, candidates: 1, active_clients: 0, outcome,
+        };
+        d.log.restore(rec(w10 - 2 * DAY, Trigger::Scheduled, cs36, cs52, false, Outcome::Committed { recover_s: 90 }));
+        d.log.restore(rec(w10 - 3600, Trigger::Operator, cs36, cs44, false, Outcome::RolledBack(Fail::Readback)));
+        d.log.restore(rec(w10 - 600, Trigger::Regulatory, cs52, cs36, true, Outcome::RolledBack(Fail::Radar)));
+        d.set_history(true);
+        let before = d.ari.held(1001) == (true, true);
+        let _ = d.tick(&base(1001, Some(w10), Some(cs36), cs36, ScanObs::Idle));
+        before && d.ari.held(1001) == (false, false)
+            && d.ari.cooling(cs52, 1001 + 1199) && !d.ari.cooling(cs52, 1001 + 1200)
+            && d.ari.cooling(cs44, 1001) && d.ari.changes_last_day(1001) == 1
+            && d.last_window_utc == w10 - 2 * DAY
+            && d.take_restore_note() == Some((3, 1, 2))
+    };
+    let radar10 = {
+        let d = fresh(cs52);
+        d.seed(&boot);
+        let _ = d.tick(&base(1001, Some(w10), Some(cs52), cs52, ScanObs::Idle));
+        d.radar(cs52, cs36, 1005);
+        let mut buf = [0u8; CAL_REC_BYTES * PERSIST_PER_APPEND];
+        let n = d.take_persist(&mut buf);
+        d.log.newest().next().is_some_and(|r| r.at_s == w10 + 4 && r.trigger == Trigger::Regulatory && r.from == cs52
+            && r.verdict.decision == Decision::Change { to: cs36, method: Method::Restart, forced: true }
+            && r.outcome == Outcome::RolledBack(Fail::Radar))
+            && n == CAL_REC_BYTES
+            && d.ari.cooling(cs52, 1005 + DFS_NOP_S - 1)
+    };
+    let ok10 = held10 && restored10 && radar10;
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
             "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault",
-            "bench window-now"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9];
+            "bench window-now", "G59 state across a reboot"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {
