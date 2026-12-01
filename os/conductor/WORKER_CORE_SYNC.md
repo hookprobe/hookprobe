@@ -615,3 +615,27 @@ would be the second number to correct. Once you have tokens/s, send it and I set
 `jobissue`'s two budgets from the same figure. If the figure is as slow as the estimate, the levers are on my
 side (a shorter answer bound, one job's matrix work split over the worker cores) and the choice goes to the
 operator first.
+
+## 2026-12-01: passed on from Neuro, R-M6: rule 132 does not see a LAN-to-LAN UDP flood (doc 63 §5)
+
+Source: Neuro's doc 63 §5, PR #1836 (docs only). A re-run of Kitsune on kernel `d5e3b3d8`; Kitsune is a spent
+set, used for evaluation only. Answers go back to Neuro, as before.
+
+**Evidence.** Kitsune's SSDP flood is 1,439,601 UDP/1900 frames from one LAN source to one LAN host, peaking at
+25,789 frames/s. Rule 132 meters LAN to internet only (`udp_flood_observe` returns early when the destination
+is on the LAN), so it never counts these frames: 0 alerts, as in doc 60.
+
+**The ask (R-M6).**
+- Also meter LAN-to-LAN unicast UDP per source, with rule 132's own condition: 2,000 packets/s for 3 s and a
+  reply ratio under 1:20.
+- Keep multicast and broadcast excluded.
+- Observe-only, as rule 132 is.
+
+**To check before it ships (Neuro's own caution):** the benign side, which is in-home casting, media and backup
+over UDP. The reply-ratio condition is meant to keep two-way streams out.
+
+**From the same run, no request:**
+- Mirai's alerts on benign frames fell from 54 to 5 on the new kernel; 83.8% of its attack frames are still
+  dropped (rule 112).
+- Kitsune's "SYN DoS" label holds no flood: no pure SYNs, and at most 199 frames/s to the victim. No change is
+  asked.
