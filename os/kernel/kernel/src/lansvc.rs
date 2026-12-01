@@ -554,7 +554,7 @@ pub fn dns_walk(dns: &[u8], w: &mut Walk) -> Option<()> {
         let qnl = u16::from_le_bytes([h[0], h[1]]) as usize;
         let k = u16::from_le_bytes([h[2], h[3]]) as usize;
         let qend = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as usize;
-        if qnl > 255 || k > WALK_MAX_CNAMES || k > crate::dnswire::MAX_CNAMES || n != WALK_HDR + k * WALK_STRIDE || qend > dns.len() {
+        if qnl > 255 || k > WALK_MAX_CNAMES || k > crate::dnswire::MAX_CNAMES || n != WALK_HDR + k * WALK_STRIDE || qend > dns.len() || qend < 12 + 5 {
             return None;
         }
         w.qnl = qnl;
