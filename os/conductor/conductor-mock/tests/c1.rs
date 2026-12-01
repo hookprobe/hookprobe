@@ -22,7 +22,10 @@ fn record_scheme_equals_the_kernels_adr_0069_counter() {
     let src = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()));
     for f in [
         r#"const MAGIC: &[u8; 8] = b"HQG19C1\0";"#,
-        "s[..8].copy_from_slice(MAGIC);",
+        "s[..8].copy_from_slice(magic);",
+        "let s = encode(magic, next);",
+        "if let Some(c) = decode(magic, &s) {",
+        "let c = advance(&mut d, lo, MAGIC);",
         "s[8..16].copy_from_slice(&ctr.to_le_bytes());",
         "let h = boot_abi::sha256::digest(&s[..16]);",
         "s[16..48].copy_from_slice(&h);",
@@ -32,6 +35,22 @@ fn record_scheme_equals_the_kernels_adr_0069_counter() {
         "best = best.max(c);",
     ] {
         assert!(src.contains(f), "g19ctr.rs no longer contains `{f}`: update conductor_core::durable to match ADR 0069");
+    }
+    // KR-3 (1)+(2): the kernel's record code takes a magic (G19 keeps HQG19C1); its Conductor magics equal ours, and
+    // its DataVolume regions are the sectors this crate's tests and the signer use (2058 / 2060, two each).
+    let lit = |m: &[u8; 8]| format!("b\"{}\\0\"", std::str::from_utf8(&m[..7]).unwrap());
+    assert_eq!(MAGIC_DELEGATION[7], 0);
+    assert_eq!(MAGIC_EPOCH[7], 0);
+    for f in [
+        format!("pub const MAGIC_COND_CTR: &[u8; 8] = {};", lit(MAGIC_DELEGATION)),
+        format!("pub const MAGIC_COND_EPOCH: &[u8; 8] = {};", lit(MAGIC_EPOCH)),
+    ] {
+        assert!(src.contains(&f), "g19ctr.rs no longer contains `{f}`: the kernel's KR-3 magics drifted from conductor_core::durable");
+    }
+    let dv = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernel/kernel/src/datavol.rs");
+    let dv = std::fs::read_to_string(&dv).unwrap_or_else(|e| panic!("cannot read {}: {e}", dv.display()));
+    for f in ["pub const COND_CTR: (u64, u64) = (2058, 2);", "pub const COND_EPOCH: (u64, u64) = (2060, 2);"] {
+        assert!(dv.contains(f), "datavol.rs no longer contains `{f}`: the KR-3 regions moved");
     }
     // Our encoder with the kernel's magic produces the kernel's record, byte for byte.
     let r = durable::encode(MAGIC_G19, 0x0102_0304_0506_0708);

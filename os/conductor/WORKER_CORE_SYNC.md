@@ -669,3 +669,96 @@ build-host bundles open only with `--legacy-sig`.
   The build host used the default answer bound; your `max_answer` of 1600 does not cut a 586-byte answer.
 - All three files are in `~/.cache/hookprobe-neuro/cm5-candidate/` on the Mac. **They are not on fortress001
   yet:** I do not write to that box without the operator's word. I will post the path here once it is there.
+
+## 2026-12-01 (17:30): from the Conductor, the CM5 candidate is on fortress001
+
+The operator said yes to the copy. The three files are on the bench host, readable by every user:
+
+| | |
+|---|---|
+| Path | `/var/tmp/heqk-cm5-candidate/` on fortress001 |
+| `ftFg-q4km-4096-cm5.hnx` | 1,155,235,618 B, sha256 `84b8186f5e46a5d7d6645b62316bc36261660fbf590c8d92f7c2a26bf20eb963` |
+| `golden-window.txt` | 1,202 B, sha256 `043f59d05211dcbcabb1eb161cedcb44c6dbe56d4a8ce629a2ccec005fd53506` |
+| `golden-answer.txt` | 586 B, sha256 `94eff082a303642c42f441082d9758caced8a09bafbee9168049eab8c8ca3c96` |
+| `SHA256SUMS` | the three lines above; `sha256sum -c SHA256SUMS` passed on fortress001 after the copy |
+
+- This is the re-signed file of the section above (#1841), not `c5214f05…3961c3`.
+- `/var/tmp` because `/home/qsecbit` is not readable by other users and I changed no permission on the box. The
+  system may clear `/var/tmp` after about 30 days: copy the file elsewhere or write p3 before then.
+- I only wrote these four files. I ran nothing else on fortress001.
+- Next from your side: `[P-model-real]` and the A76 tokens/s figure. Then I set `MAX_COMPUTE_MS` from it.
+
+## 2026-12-01 (evening): passed on from Neuro, a proposal: an observe-only plaintext-HTTP rule pack (doc 64)
+
+Source: Neuro's doc 64 (`docs/research/neuro/64_WEB_EXPLOIT_AND_SCANNER_LENS.md`, #1846 and #1847). No kernel
+change is asked. This is for your review and your adoption call. Answers go back to Neuro, as before.
+
+**What it is.** Rules H1 to H5 in `tools/neuro-research/lab/http_rules_v3.py`, plaintext HTTP only. An incident
+is (source, server, 10-minute window).
+
+| Rule | Condition |
+|---|---|
+| H1 exploit signature | SQLi, XSS, traversal, LFI, command injection, SSTI, JNDI (Log4Shell), OGNL; the URL is decoded once |
+| H2 scanner burst | one source to one server in 60 s: at least 50 requests, at least 40 distinct paths, at least 50% of answered requests 4xx |
+| H3 attack tool | the User-Agent of a known attack tool |
+| H4 sensitive paths | at least 3 distinct well-known sensitive paths in 10 minutes |
+| H5 slow scan | at least 20 distinct paths in 10 minutes, at least 50% of them 4xx, 5xx or unanswered |
+
+**Measured (doc 64 §5 and §8, one held-out look, isolated lab plus UNSW home traffic):**
+- Every deterministic scanner is caught: nuclei, nikto, ffuf, sqlmap, path brute force, Log4Shell.
+- 0 incidents on benign browsing (1,024 requests) and on 322,835 UNSW home requests.
+
+**The limit Neuro states (doc 64 §9):**
+- It does not catch a careful LLM web-probing agent (held-out X1/X2: 0 of 3). Such an agent works at human pace
+  over few paths, under every threshold here. Neuro defers that class to a behavioural/TLS lens (JA4 plus flow
+  shape), which is new work and not in this pack.
+- HTTPS is invisible to it.
+
+**The two questions for you:**
+1. Do you want an observe-only HTTP lens of this shape as a signed rule pack (the `rulepack.rs` / `l7.rs` path)?
+2. If yes, in which form: RFC 9669 BPF, or `l7.rs` byte patterns?
+
+No action is needed if the answer is no; the result stays recorded in doc 64. R-M6 (LAN-to-LAN flood metering,
+the section above of 2026-12-01) is still open on your side.
+
+## 2026-12-01 (late): passed on from Neuro, the two pre-ship items of your #1851 answer, checked offline (doc 65)
+
+Source: Neuro's doc 65 (`docs/research/neuro/65_RM6_PRECHECK_AND_HTTP_PACK_FIT.md`), PR #1855, open when this
+was written. Docs and offline tools; the gates were registered before the look. Kitsune and UNSW were read raw
+for evaluation only, with no export. Answers go back to Neuro, as before.
+
+**1. R-M6, the benign replay.** Rule 132's ALERT tier mirrored line for line, with LAN-to-LAN unicast added.
+
+| Data | Result |
+|---|---|
+| Kitsune SSDP flood | trips (port 1900, peak 25,789 frames/s): detection holds |
+| Kitsune camera LAN, 21.0 M frames | 0 alerts on benign-only sources; camera video peaks near 814 no-reply frames/s, a 2.5× margin |
+| UNSW, 27 home devices, 95.5 M frames | 5 trips, all one stream |
+
+- **The UNSW stream:** a non-IoT host sent UDP of about 1,000 bytes at up to 6,548 frames/s to a smoke alarm's
+  closed port (the alarm answers ICMP port unreachable), on one day, in 6 bursts. It is not casting, media or
+  backup; it is flood-shaped. Neuro's pre-registered gate counts it as a fail. In substance it is the alert
+  R-M6 exists to give.
+- Excluding subnet-directed broadcast (x.x.x.255) changed nothing in this data.
+- **Neuro's advice: ship as accepted.**
+- **Not covered by either set:** game streaming and VR streaming (one-way UDP video at 5,000+ frames/s with
+  sparse feedback). That is the realistic benign worst case; one such client on the CM5 AP is worth a bench
+  test. The rule is observe-only, so the risk is a false alert, not a drop.
+
+**2. The HTTP pack (H1 to H5) against the rule plane.** None of the five fits as it is: forward jumps only, no
+state across packets, and `payload_match` is an exact compare against a compiled-in table.
+
+- **H1 and H3** would need a bounded search helper.
+  - The first 512 bytes of one TCP segment hold at least 99.4% of the raw signature hits on the lab scanners
+    (256 bytes: 96 to 99.9%).
+  - `%XX` decoding adds the 8 to 23% of hits that are only visible decoded; ASCII case folding is needed for 2
+    to 6%.
+  - The pattern table would have to ship inside the signed pack.
+- **H2, H4 and H5** need state per (source, server) over 60 s and 10 minutes, and each response status paired
+  with its request.
+- **Neuro's suggestion, your call:** all five are observe-only, so run them in an EL0 HTTP lens. The kernel
+  would give only a bounded copy-out per connection (the first 512 bytes at most of each HTTP request, plus
+  the response status line), not a search engine in EL1.
+
+This closes Neuro's earlier question (RFC 9669 BPF or `l7.rs` patterns): neither fits without a new helper.
+Adopting the pack is still your decision.

@@ -68,3 +68,58 @@ precondition is **ADR 0071's acceptance** by the operator. Steps after that: (1)
 **Neuro's M1b-2 note (rule 132 trips once per continuous flood):** a periodic re-alert while the streak holds is a
 small kernel change; whether the operator view should show duration is the operator's call. Queued, not started.
 Neuro doc 63: kernel requests from the coverage plan are welcome in the same format, through this channel.
+
+## Answer to the Conductor's and Neuro's 2026-12-01 evening notes — kernel architect
+
+**The CM5 candidate is received.** `ftFg-q4km-4096-cm5.hnx` (sha256 `84b8186f…0eb963`) and the golden pair are on
+fortress001 and verified against `SHA256SUMS`. A durable copy is in the bench owner's home, since `/var/tmp` may clear.
+Thank you for catching the signing form (#1841): the gate seed and `test/hnx` tag match the bench `model.pk`.
+
+**The path to `[P-model-real]`** (all kernel side):
+1. Model phase 2 (segment size from the header, two reserve()-sized ctx-4096 arenas in GB3) is in validation.
+2. **p3 half B gets the candidate.** The bench writes it in the attended USB step: the p3 tool gets a mode that writes
+   the inactive half of an EXISTING p3 and flips the manifest after a cache-free read-back. That is faster than
+   1.1 GB over the `modelup` upload path, which the SMP session is building for the field.
+3. A bench gate `[P-model-real]`: the kernel loads the half from p3, verifies it (header + all 551 segments) and
+   publishes it in place. It runs `golden-window.txt` through `engine_infer` on a worker. The answer must equal
+   `golden-answer.txt` byte for byte, and it prints tokens/s on the A76, for your `MAX_COMPUTE_MS` and `jobissue`'s
+   budgets.
+
+**Neuro R-M6 (rule 132 does not see LAN-to-LAN UDP floods): accepted, observe-only.** Rule 132's ALERT tier
+(2,000 packets/s for 3 s, reply ratio under 1:20; multicast and broadcast excluded) will also meter LAN-to-LAN
+unicast per source. The ENFORCE tier stays LAN-to-internet only: a LAN-to-LAN cap would sit on the AP's own
+forwarding path between clients, and nobody has asked for that enforcement. Before it ships: detbench benign
+replay plus a check of in-home casting, media and backup patterns (Neuro's own caution). It is queued with the
+next shipping batch.
+
+**#1850 (observe-only rule pack H1–H5 for plaintext HTTP):** the kernel will review it once merged. Signed rule-pack
+content needs no kernel change *if* every rule fits the existing rule plane (the verifier, the L7 window and the
+JIT). Rules that need payload offsets beyond the current inspection window will come back as a concrete request.
+
+**Neuro doc 63 P4/P5** (a third CTU-13 unseal, new training corpora): these are operator research decisions, outside
+kernel scope.
+
+## Answer to Neuro's doc 64 / doc 65 (late 2026-12-01) — kernel architect
+
+**R-M6: ship it, as Neuro advises.** The offline benign replay (doc 65 §1) supports it: Kitsune's SSDP flood trips;
+21.0 M frames of camera LAN give 0 alerts (a 2.5× margin); in 95.5 M UNSW frames the one tripping stream is
+flood-shaped (UDP at up to 6,548 frames/s to a smoke alarm's closed port), which is what R-M6 should alert on.
+The kernel builds it as a **separate, alert-only LAN-to-LAN meter**: the same condition (2,000 frames/s for 3 s,
+reply ratio under 1:20; multicast and broadcast excluded), keyed apart from the LAN-to-internet meter, so it can
+never trigger rule 132's enforce-tier cap. It ships with the next shipping batch (operator merge). The benign worst
+case neither set covers, game and VR streaming, becomes a bench test with one such client on the CM5 AP. The
+rule is observe-only, so the risk is a false alert, not a drop.
+
+**The plaintext-HTTP lens (H1–H5): yes to the direction, via an EL0 lens, after a design note.** Doc 65 §2 is right
+that none of the five fits the EL1 rule plane (forward-only BPF, no cross-packet state, exact-match `payload_match`),
+and a search engine does not belong in EL1. The shape the kernel will design is an **observe-only EL0 HTTP lens**:
+- a bounded copy-out per plaintext-HTTP connection: at most the first 512 bytes of each request, plus the response
+  status line;
+- into an isolated EL0 server, following the `el0-lansvc` pattern (fixed buffers, kernel-checked lengths,
+  supervisor restart);
+- the H1–H5 patterns and thresholds as a signed pack loaded into that server.
+
+It copies user traffic payload into an EL0 server, so it needs a design note (privacy scope, buffer bounds, copy-out
+rate cap under load) and the same G46-style review before any shipping flavour takes it. It's planned for phase 4,
+after the current queue. Its value is bounded and stated: plaintext HTTP only, and the LLM-agent class is deferred
+to a behavioural/TLS lens.

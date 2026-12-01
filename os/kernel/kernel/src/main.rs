@@ -8311,7 +8311,7 @@ pub extern "C" fn kmain() -> ! {
         // metal (the metal half is the host MSSP-sim, deferred).
         controlplane::cp_selftest();
         let _ = g19::selftest();
-        let _ = g19ctr::selftest();
+        let _ = g19ctr::selftest(); #[cfg(feature = "kr3")] let _ = g19ctr::cond_selftest(); // kr3: KR-3 CondCtr + CondEpoch
         let _ = rules::rm13_selftest();
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
