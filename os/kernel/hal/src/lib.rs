@@ -1067,3 +1067,5 @@ pub mod wpakeyer;
 pub mod ip6;
 /// ADR 0073 — Adaptive Radio Intelligence: the pure Wi-Fi channel / width decision core.
 pub mod ari;
+/// ADR 0074 D1: the HQW1 signed workload package (parse, validate, signed digest, header encoder).
+pub mod workload;

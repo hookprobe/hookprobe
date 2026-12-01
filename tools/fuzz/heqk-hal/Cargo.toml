@@ -137,3 +137,10 @@ path = "fuzz_targets/el0_wifi_msgs.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "workload"
+path = "fuzz_targets/workload.rs"
+test = false
+doc = false
+bench = false
