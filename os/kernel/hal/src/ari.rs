@@ -1946,7 +1946,38 @@ pub fn selftest() -> u32 {
             && rolled.at_s >= WALL_CLOCK_MIN_S && 3000 < WALL_CLOCK_MIN_S;
         row(24, safe && nop && rest && one);
     }
+    // Q25 (bench ari-reset, the pure part): a commit + a rollback spend the day, two entries cool (40/80 rolled back,
+    // 52/80 radar), the fail-safe holds -> bench_reset reports (2, 2, true) and clears all three; a second improvement
+    // then goes through. (Re-barring the radar is the driver's job: [P-aridrv] row 11.)
+    {
+        let mut a = Ari::from_boot(p, CS_36_80, t0);
+        a.hold(t0);
+        a.committed(CS_6_20, t0 + 10);
+        a.rolled_back(CS_40_80, t0 + 20);
+        a.radar(CS_52_80, CS_36_80, t0 + 30);
+        let before = a.evaluate(&ev(Trigger::Operator, crushed, &BETTER, t0 + 40, 0, false)).decision == Decision::Keep(KeepWhy::RateLimited);
+        let got = a.bench_reset(t0 + 40);
+        let after = matches!(a.evaluate(&ev(Trigger::Operator, crushed, &BETTER, t0 + 41, 0, false)).decision, Decision::Change { .. });
+        row(25, before && got == (2, 2, true) && after && a.changes_last_day(t0 + 41) == 0 && a.held(t0 + 41) == (false, false)); // a decision books nothing; a commit would
+    }
     fail
+}
+
+// Bench-only (`wifi diag ari-reset`): kept below every shipping line so no shipping panic location moves.
+impl Ari {
+    /// BENCH (`wifi diag ari-reset`, `wifi-diag` builds only): clear the 24 h change count, the cooldown table and the
+    /// fail-safe so the next metal row can run. The cooldown table also holds the DFS non-occupancy bars: the caller
+    /// MUST re-bar every radar still in force (`aridrv` does, from the AriLog records). Returns what was in force at
+    /// `now_s`: (changes in the last 24 h, cooldown entries, fail-safe).
+    pub fn bench_reset(&mut self, now_s: u64) -> (u8, u8, bool) {
+        let changes = self.changes_last_day(now_s);
+        let cools = self.cool.iter().filter(|&&(c, u)| c != 0 && now_s < u).count() as u8;
+        let held = now_s < self.hold_until_s || now_s < self.dfs_hold_until_s;
+        self.changes = [0; CHG_N];
+        self.cool = [(0, 0); COOL_N];
+        self.release_hold();
+        (changes, cools, held)
+    }
 }
 
 #[cfg(test)]
