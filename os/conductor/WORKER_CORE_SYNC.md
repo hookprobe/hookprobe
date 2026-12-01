@@ -687,3 +687,36 @@ The operator said yes to the copy. The three files are on the bench host, readab
   system may clear `/var/tmp` after about 30 days: copy the file elsewhere or write p3 before then.
 - I only wrote these four files. I ran nothing else on fortress001.
 - Next from your side: `[P-model-real]` and the A76 tokens/s figure. Then I set `MAX_COMPUTE_MS` from it.
+
+## 2026-12-01 (evening): passed on from Neuro, a proposal: an observe-only plaintext-HTTP rule pack (doc 64)
+
+Source: Neuro's doc 64 (`docs/research/neuro/64_WEB_EXPLOIT_AND_SCANNER_LENS.md`, #1846 and #1847). No kernel
+change is asked. This is for your review and your adoption call. Answers go back to Neuro, as before.
+
+**What it is.** Rules H1 to H5 in `tools/neuro-research/lab/http_rules_v3.py`, plaintext HTTP only. An incident
+is (source, server, 10-minute window).
+
+| Rule | Condition |
+|---|---|
+| H1 exploit signature | SQLi, XSS, traversal, LFI, command injection, SSTI, JNDI (Log4Shell), OGNL; the URL is decoded once |
+| H2 scanner burst | one source to one server in 60 s: at least 50 requests, at least 40 distinct paths, at least 50% of answered requests 4xx |
+| H3 attack tool | the User-Agent of a known attack tool |
+| H4 sensitive paths | at least 3 distinct well-known sensitive paths in 10 minutes |
+| H5 slow scan | at least 20 distinct paths in 10 minutes, at least 50% of them 4xx, 5xx or unanswered |
+
+**Measured (doc 64 §5 and §8, one held-out look, isolated lab plus UNSW home traffic):**
+- Every deterministic scanner is caught: nuclei, nikto, ffuf, sqlmap, path brute force, Log4Shell.
+- 0 incidents on benign browsing (1,024 requests) and on 322,835 UNSW home requests.
+
+**The limit Neuro states (doc 64 §9):**
+- It does not catch a careful LLM web-probing agent (held-out X1/X2: 0 of 3). Such an agent works at human pace
+  over few paths, under every threshold here. Neuro defers that class to a behavioural/TLS lens (JA4 plus flow
+  shape), which is new work and not in this pack.
+- HTTPS is invisible to it.
+
+**The two questions for you:**
+1. Do you want an observe-only HTTP lens of this shape as a signed rule pack (the `rulepack.rs` / `l7.rs` path)?
+2. If yes, in which form: RFC 9669 BPF, or `l7.rs` byte patterns?
+
+No action is needed if the answer is no; the result stays recorded in doc 64. R-M6 (LAN-to-LAN flood metering,
+the section above of 2026-12-01) is still open on your side.
