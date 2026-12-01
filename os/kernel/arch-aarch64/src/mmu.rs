@@ -60,14 +60,14 @@ static FRAME_NEXT: AtomicUsize = AtomicUsize::new(0);
 // P7c — next ASID to hand out (0 = the kernel/identity address space).
 static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
 // LIFO free list: head PA (0 = empty); each freed frame's first word links to next.
-static FRAME_FREE: AtomicUsize = AtomicUsize::new(0);
+#[cfg_attr(feature = "framefree", allow(dead_code))] static FRAME_FREE: AtomicUsize = AtomicUsize::new(0);
 // ADR 0061 M9: where the allocator starts, and how many frames sit on the free list (for `frame_stats`).
 static FRAME_BASE: AtomicUsize = AtomicUsize::new(0);
-static FRAMES_FREED: AtomicUsize = AtomicUsize::new(0);
+#[cfg_attr(feature = "framefree", allow(dead_code))] static FRAMES_FREED: AtomicUsize = AtomicUsize::new(0);
 
 /// ADR 0061 M9: (bytes of frames in use, bytes the allocator can hand out). In use = the watermark above the start
 /// minus the frames on the free list.
-pub fn frame_stats() -> (u64, u64) {
+#[cfg(not(feature = "framefree"))] pub fn frame_stats() -> (u64, u64) {
     let base = FRAME_BASE.load(Ordering::Relaxed);
     if base == 0 {
         return (0, 0);
@@ -86,7 +86,7 @@ fn align_up(x: usize, a: usize) -> usize {
     (x + a - 1) & !(a - 1)
 }
 
-fn zero_frame(pa: usize) {
+#[cfg_attr(feature = "framefree", allow(dead_code))] fn zero_frame(pa: usize) {
     let p = pa as *mut u64;
     for i in 0..(PAGE / 8) {
         unsafe { write_volatile(p.add(i), 0) };
@@ -242,7 +242,7 @@ impl Mmu {
         }
     }
 
-    fn alloc_frame_raw(&self) -> usize {
+    #[cfg(not(feature = "framefree"))] fn alloc_frame_raw(&self) -> usize {
         // Reuse a freed frame first (LIFO), else bump the watermark.
         loop {
             let head = FRAME_FREE.load(Ordering::Acquire);
@@ -284,7 +284,7 @@ impl hal::Mmu for Mmu {
         }
         let free_start = align_up(addr_of!(__stack_top) as usize, PAGE);
         FRAME_NEXT.store(free_start, Ordering::Relaxed);
-        FRAME_BASE.store(free_start, Ordering::Relaxed);
+        FRAME_BASE.store(free_start, Ordering::Relaxed); #[cfg(feature = "framefree")] crate::framefree::init(free_start, RAM_END.saturating_sub(free_start) / PAGE);
 
         // Identity map: GB0 = device (MMIO), GB1 = normal RAM — both EL1-only.
         // GB1 is built with W^X (P7b): kernel `.text` RO+X, all other RAM RW+PXN.
@@ -561,7 +561,7 @@ impl Mmu {
             unsafe { write_volatile((l1 as *mut u64).add(i), read_volatile(src.add(i))) };
         }
         let asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed);
-        (l1, asid)
+        #[cfg(feature = "framefree")] crate::framefree::note_root(l1); (l1, asid)
     }
 
     /// Map an EL0 RW data page into a specific address space (its own tables for
@@ -697,7 +697,7 @@ impl Mmu {
     }
 
     /// Return a frame to the allocator's free list (LIFO reuse).
-    pub fn free_frame(&self, pa: usize) {
+    #[cfg(not(feature = "framefree"))] pub fn free_frame(&self, pa: usize) {
         // Sanity: only page-aligned frames within the allocator's watermark are
         // valid to free. Rejecting others turns a double-free / wild-free bug
         // into a no-op instead of list corruption + later frame aliasing.
@@ -724,7 +724,7 @@ impl Mmu {
 
 /// Reserve a contiguous physical region (page-aligned) from the frame allocator,
 /// e.g. to back a capability Untyped with real memory. Returns base, or 0 = OOM.
-pub fn reserve_region(bytes: usize) -> usize {
+#[cfg(not(feature = "framefree"))] pub fn reserve_region(bytes: usize) -> usize {
     let n = align_up(bytes, PAGE);
     loop {
         let cur = FRAME_NEXT.load(Ordering::Relaxed);
@@ -759,5 +759,88 @@ pub fn sync_instruction_cache(base: usize, len: usize) {
         core::arch::asm!("ic iallu");
         core::arch::asm!("dsb ish");
         core::arch::asm!("isb");
+    }
+}
+
+// ===========================================================================
+// ADR 0061 M3/D3 (gap PS-27), BENCH feature `framefree`: the QEMU pool over the SAME allocator as CM5
+// (`crate::framefree`, hal::framemap). Replaces the LIFO free list, `reserve_region` and `frame_stats` above.
+// ===========================================================================
+
+/// The kernel's L1 root (the walker's first root).
+#[cfg(feature = "framefree")]
+pub fn kernel_l1() -> usize {
+    l1_ptr() as usize
+}
+
+/// ADR 0061 M9 (framefree): (bytes of frames in use, bytes the allocator can hand out) — exact, from the bitmap.
+#[cfg(feature = "framefree")]
+pub fn frame_stats() -> (u64, u64) {
+    let s = crate::framefree::stats();
+    (s.in_use * PAGE as u64, s.nframes * PAGE as u64)
+}
+
+/// A contiguous, zeroed, PINNED region (DMA rings, packet pools, cap Untypeds, the JIT pool) from the bump
+/// watermark: every frame of it refuses a free. Returns base, or 0 = OOM.
+#[cfg(feature = "framefree")]
+pub fn reserve_region(bytes: usize) -> usize {
+    crate::framefree::reserve(bytes)
+}
+
+#[cfg(feature = "framefree")]
+impl Mmu {
+    fn alloc_frame_raw(&self) -> usize {
+        crate::framefree::alloc()
+    }
+
+    /// Return a frame to the pool (scrubbed); a refused free is counted (see `free_frame_checked`).
+    pub fn free_frame(&self, pa: usize) {
+        let _ = self.free_frame_checked(pa);
+    }
+
+    /// Return a frame to the pool, or why it was refused (outside the pool / unaligned / not allocated / pinned /
+    /// still mapped in a live address space / IRQ context or another core — each counted). Caller contract: every
+    /// mapping of the frame is gone and its TLBI completed.
+    pub fn free_frame_checked(&self, pa: usize) -> Result<(), hal::framemap::Refuse> {
+        crate::framefree::free(pa, kernel_l1())
+    }
+
+    /// Tear an address space from `new_addr_space` down: refused for the kernel root or while it is the live TTBR0.
+    /// Its root leaves the walker's registry, its ASID is invalidated (`tlbi aside1is` + `dsb ish`), then every
+    /// PRIVATE table (an L1 entry that differs from the kernel's, its L2 and that L2's L3s) and the L1 return to the
+    /// pool. The EL0 frames it mapped are the caller's to free after this. ASIDs are not reused.
+    pub fn free_addr_space(&self, l1: usize, asid: u16) -> bool {
+        if l1 == 0 || asid == 0 || l1 == kernel_l1() {
+            return false;
+        }
+        let cur: u64;
+        unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
+        if (cur & ADDR_MASK) as usize == l1 {
+            return false;
+        }
+        crate::framefree::forget_root(l1);
+        unsafe {
+            core::arch::asm!("dsb ishst");
+            core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
+            core::arch::asm!("dsb ish");
+            core::arch::asm!("isb");
+        }
+        let (r, k) = (l1 as *const u64, l1_ptr() as *const u64);
+        let mut ok = true;
+        for i in 0..512 {
+            let e = unsafe { read_volatile(r.add(i)) };
+            if e & 3 != 3 || e == unsafe { read_volatile(k.add(i)) } {
+                continue;
+            }
+            let l2 = (e & ADDR_MASK) as usize;
+            for j in 0..512 {
+                let e2 = unsafe { read_volatile((l2 as *const u64).add(j)) };
+                if e2 & 3 == 3 {
+                    ok &= self.free_frame_checked((e2 & ADDR_MASK) as usize).is_ok();
+                }
+            }
+            ok &= self.free_frame_checked(l2).is_ok();
+        }
+        ok && self.free_frame_checked(l1).is_ok()
     }
 }

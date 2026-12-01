@@ -9,6 +9,9 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 # ADR 0074 D1: the HQW1 workload package (hal::workload). Off by default so a kernel that does not use it (the
 # shipping image, frozen before the soak) is byte-identical; heqk-sign, the fuzz target and the kernel's `kr2` enable it.
 workload = []
+# ADR 0061 M3/D3 (PS-27): the frame pool's free bitmap (hal::framemap). Enabled only by the kernel's BENCH feature
+# `framefree` (via arch-aarch64); the host tests always build it.
+framemap = []
 
 [dependencies]
 # ADR 0050 D4 step 5b: HMAC-SHA256 for the AKM-8 (SAE) PTK KDF in `wpaauth` (boot-abi has no dependencies by default)

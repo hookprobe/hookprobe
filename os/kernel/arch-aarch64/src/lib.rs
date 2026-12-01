@@ -256,3 +256,7 @@ pub fn on_panic(info: &core::panic::PanicInfo) -> ! {
         unsafe { core::arch::asm!("hvc #0", options(noreturn)) }
     }
 }
+
+/// ADR 0061 M3/D3 (gap PS-27), BENCH feature `framefree`: the frame allocator with free shared by both MMU backends.
+#[cfg(feature = "framefree")]
+pub mod framefree;
