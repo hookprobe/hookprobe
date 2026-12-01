@@ -5,4 +5,8 @@
 # Operator 2026-11-23: HookProbe Neuro is part of the MVP — `neuro` = the N0 host (el0-neuro, evidence only: never an
 # alert, a verdict or an action; no model, no persistence) + GET /api/neuro. CM5 metal: 6 h load, per-excursion timing,
 # the evidence API on this exact feature set (docs/design/metal-evidence/20261123-neuro-*.md).
-hboot,apmc,wifi-bigtx,appersist,wpa3,neuro
+# `ari` = Adaptive Radio Intelligence (ADR 0073): the AP re-picks its channel/width in the weekly idle window
+# (AP and monitor are not concurrent on the CYW43455) and on operator request; DFS only on the scheduled trigger with
+# no active client, after CAC; anti-oscillation + rollback to last-known-good. +49,152 B of payload (fits only with
+# ed25519-compact `opt_size`, #1808). The bench-only `wifi-diag` hooks stay out.
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari
