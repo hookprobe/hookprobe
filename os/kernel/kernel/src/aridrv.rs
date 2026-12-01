@@ -269,6 +269,42 @@ impl Driver {
         self.history_ok = ok;
     }
 
+    /// Bench (the pure part; the public entry is `bench_ari_reset`, `wifi-diag` only): clear the anti-oscillation state
+    /// (24 h count, rollback cooldowns, G59 fail-safe) so the next metal row can run, then RE-BAR every radar still
+    /// inside its non-occupancy period from the AriLog records — a reset never lifts a NOP bar, never touches the
+    /// history. None = refused: a scan, move, CAC or verify is in flight. Some((changes, cooldowns, fail-safe, bars)).
+    pub fn bench_reset_state(&mut self, now_s: u64) -> Option<(u8, u8, bool, u8)> {
+        if self.busy() {
+            return None;
+        }
+        let (chg, cools, held) = self.ari.bench_reset(now_s);
+        let utc_now = self.utc_base.map(|b| b + now_s);
+        for r in self.log.newest() {
+            if r.outcome != Outcome::RolledBack(Fail::Radar) {
+                continue;
+            }
+            // a dated record ages against the wall clock; an undated one is this boot's (boot clock) — a previous
+            // boot's undated radar cannot be aged and is not in force here either (the G59 restore skips it)
+            let age = if r.at_s >= WALL_CLOCK_MIN_S { utc_now.map(|u| u.saturating_sub(r.at_s)) } else { now_s.checked_sub(r.at_s) };
+            if let Some(age) = age {
+                self.ari.restore_event(r, age, now_s);
+            }
+        }
+        // distinct channels re-barred (a radar during a move has two records: the move's and its own)
+        let mut seen = [0u16; 8];
+        let mut bars = 0usize;
+        for r in self.log.newest().filter(|r| r.outcome == Outcome::RolledBack(Fail::Radar)) {
+            let Decision::Change { to, .. } = r.verdict.decision else { continue };
+            let cs = if r.trigger == Trigger::Regulatory { r.from } else { to };
+            if bars < seen.len() && !seen[..bars].contains(&cs) && self.ari.cooling(cs, now_s) {
+                seen[bars] = cs;
+                bars += 1;
+            }
+        }
+        let bars = bars as u8;
+        Some((chg, cools.saturating_sub(bars), held, bars))
+    }
+
     /// G59 console note, once: (dated records replayed, changes in the last 24 h, channels cooling).
     pub fn take_restore_note(&mut self) -> Option<(u16, u8, u8)> {
         self.restore_note.take()
@@ -777,6 +813,24 @@ pub fn bench_request_to(cs: u16) -> bool {
     drv().map(|d| d.request_to(cs)).is_some()
 }
 
+/// BENCH ONLY (`wifi-diag`, forbidden in the shipping flavour): `wifi diag ari-reset` (op 10) — the metal rows' reset
+/// between rows on a G59 image (a reboot no longer clears the day). Clears the 24 h count, the rollback cooldowns and
+/// the fail-safe; keeps every DFS non-occupancy bar and the AriLog history; refused while busy. Every use is on the
+/// console. Outer None = the driver is not running; inner None = refused (busy).
+#[cfg(feature = "wifi-diag")]
+pub fn bench_ari_reset(now_s: u64) -> Option<Option<(u8, u8, bool, u8)>> {
+    let d = drv()?;
+    let got = d.bench_reset_state(now_s);
+    let recs = d.log.newest().count();
+    match got {
+        Some((chg, cool, held, bars)) => arch_aarch64::_print(format_args!(
+            "   [ARI] bench reset: cleared {} change(s) in the last 24 h, {} rollback cooldown(s), fail-safe {}; kept {} DFS non-occupancy bar(s) and the history ({} record(s))\n",
+            chg, cool, if held { "on -> off" } else { "off" }, bars, recs)),
+        None => arch_aarch64::_print(format_args!("   [ARI] bench reset: refused (a scan, move or CAC is in flight)\n")),
+    }
+    Some(got)
+}
+
 /// BENCH ONLY (`wifi-diag`, forbidden in the shipping flavour): `wifi diag ari-window` (op 9) — the scheduled window
 /// now (metal row M10: a DFS move with its CAC, only possible on the scheduled trigger with no active client).
 #[cfg(feature = "wifi-diag")]
@@ -1161,15 +1215,36 @@ pub fn selftest() -> bool {
     };
     let ok10 = held10 && restored10 && radar10;
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10;
+    // (11) bench ari-reset (metal rows on a G59 image): a change 11 s ago spends the day and a radar bars 52/80 -> an
+    // operator move is refused rate_limited; the reset reports (1 change, 0 rollback cooldowns, fail-safe off, 1 bar
+    // kept), writes no record, keeps 52/80 barred, and the same request then moves; while the move is in flight a
+    // reset is refused.
+    let reset11 = {
+        let d = fresh(cs44);
+        d.seed(&boot);
+        d.ari.committed(cs44, 990);
+        d.radar(cs52, cs44, 995);
+        d.request_to(cs36);
+        let refused = d.tick(&base(1001, None, Some(cs44), cs44, ScanObs::Idle)) == Act::None
+            && d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Keep(KeepWhy::RateLimited));
+        let recs = d.log.newest().count();
+        let got = d.bench_reset_state(1001);
+        let kept = d.log.newest().count() == recs && d.ari.cooling(cs52, 1001) && !d.ari.cooling(cs52, 995 + DFS_NOP_S);
+        d.request_to(cs36);
+        let mv = d.tick(&base(1002, None, Some(cs44), cs44, ScanObs::Idle));
+        let busy_refused = d.bench_reset_state(1002).is_none();
+        refused && got == Some((1, 0, false, 1)) && kept && mv == Act::Move { cs: cs36, dfs: false } && busy_refused
+    };
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
             "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault",
-            "bench window-now", "G59 state across a reboot"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10];
+            "bench window-now", "G59 state across a reboot", "bench ari-reset"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {
