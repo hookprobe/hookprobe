@@ -2551,7 +2551,7 @@ fn sepdiag_boot_selftests() -> bool {
         let legit: u64 = 0x0a63_0002;
         // Make `flood` the dominant top-talker: > SHED_TOPTALKER_MIN_FLOWS (100) and above
         // anything the (not-yet-started) datapath has recorded, so is_top_talker(flood) holds.
-        for _ in 0..150 { crate::ratelimit::flow_record(flood); }
+        for _ in 0..crate::ratelimit::top_talker_flows().max(100) + 50 { crate::ratelimit::flow_record(flood); } // above any earlier top-talker
         crate::ratelimit::flow_record(legit);
         let a7 = crate::ratelimit::saturation_shed(flood, 85_000, 100_000); // >80% + top → shed
         let l9_under = crate::ratelimit::saturation_shed(flood, 40_000, 100_000); // <80% → no shed
