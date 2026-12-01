@@ -173,6 +173,7 @@ pub const MODEL_FLOOR: (u64, u64) = (ARI_LOG.0 + ARI_LOG.1, 2);
 
 /// `[P-datavol]` with `modelup`: `ModelFloor` lies inside the partition and is disjoint from every other region.
 #[cfg(feature = "modelup-core")]
+#[cfg_attr(feature = "cm5", allow(dead_code))] // like selftest(): run by the QEMU boot only
 fn model_floor_check(d: &DataVol, others: &[Region]) -> (bool, bool) {
     let (blo, bhi) = d.bounds();
     let (lo, hi) = d.region(Region::ModelFloor);

@@ -293,9 +293,13 @@ checks nothing else, and grants nothing outside p3.
 - `POST /api/upload/model-activate` (`id`, `envelope`, `seq`):
   - It needs an owner-signed HQMGMT1 envelope: `UPLOAD_ACTIVATE`, arg `0xfd` (`modelup::CODE`), the gen, and
     sha256(container).
-  - **K5:** it reads back the header and the whole container and re-hashes them.
-  - It then writes both manifest copies through the one-shot admission and reads them back. The admission is revoked,
-    and the change is journaled (`model`).
+  - **K5:** it reads back the header sector at once, then re-hashes the whole container from the medium as a
+    **stepped job** in the AP loop (`K5_STEP_BYTES` = 64 KiB per step, as os_image's InstallJob), so a 500 MB model
+    never blocks the loop. The reply is `pending`; progress (kind `model`, bytes done / total) is on
+    `GET /api/upload/job`. A stall (no step for `STALL_MS`), an abort or a mismatch ends the upload with nothing
+    flipped.
+  - Only after the full read-back matches does it write both manifest copies through the one-shot admission and read
+    them back. The admission is then revoked, and the change is journaled (`model`).
   - It applies at the next boot. **Activate touches no floor.**
 - `POST /api/upload/model-abort` (`id`, `seq`).
 

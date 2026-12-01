@@ -46,7 +46,6 @@ pub trait ModelDev: BlockDev {
     fn admit_model_half(&mut self, lo: u64, hi: u64) -> Result<(), ms::GateRefusal>;
     fn admit_model_manifest(&mut self) -> Result<(), ms::GateRefusal>;
     fn revoke_model(&mut self);
-    fn model_armed(&self) -> bool;
 }
 
 #[cfg(all(feature = "cm5", feature = "modelup"))]
@@ -59,9 +58,6 @@ impl ModelDev for arch_aarch64::emmc::Emmc {
     }
     fn revoke_model(&mut self) {
         arch_aarch64::emmc::Emmc::revoke_model(self)
-    }
-    fn model_armed(&self) -> bool {
-        arch_aarch64::emmc::Emmc::model_armed(self)
     }
 }
 
@@ -80,6 +76,9 @@ fn stall_clock(given: u64) -> u64 {
 enum Phase {
     Receiving,
     Verified,
+    /// activate accepted: the K5 read-back runs as a stepped job in the AP loop (`tick`); the manifest flips only
+    /// after the whole container re-hashed to the verified digest.
+    Activating,
 }
 
 struct Up {
@@ -104,6 +103,15 @@ struct Up {
     phase: Phase,
     digest: [u8; 32],
     clen: u64,
+    /// K5 job: container bytes re-hashed so far (into `h`), and the activating session's tag (for the journal).
+    k5_done: u64,
+    act_tag: [u8; 4],
+}
+
+/// K5 read-back per AP-loop step (the os_image InstallJob's 64 KiB, ~20 ms at the bench eMMC's ~3 MB/s PIO reads).
+pub const K5_STEP_BYTES: u64 = 64 * 1024;
+fn k5_step_bytes() -> u64 {
+    if unsafe { TEST } { 512 } else { K5_STEP_BYTES } // the self-test steps one sector at a time
 }
 
 static mut UP: Option<Up> = None;
@@ -187,13 +195,99 @@ fn mine(c: &Ctx, id: Option<u64>) -> Result<&'static mut Up, &'static str> {
 pub fn tick(now_ms: u64) {
     if let Some(u) = up() {
         let idle = now_ms.saturating_sub(u.last_ms);
-        if (u.phase == Phase::Receiving && idle > STALL_MS) || idle > IDLE_MS {
+        if (u.phase != Phase::Verified && idle > STALL_MS) || idle > IDLE_MS {
             let (id, got) = (u.id, u.got);
+            if u.phase == Phase::Activating {
+                crate::upload::model_job(b"failed", "the K5 read-back stalled", u.k5_done, u.clen, u.gen, u.clen, u.digest);
+            }
             end();
             arch_aarch64::_print(format_args!(
                 " [MODEL-UP] upload {:016x} idle {} ms (> {} ms) after {} B: aborted, eMMC model admission revoked\n", id, idle, STALL_MS, got));
+            return;
+        }
+        if u.phase == Phase::Activating {
+            k5_step(now_ms);
         }
     }
+}
+
+/// One bounded step of the K5 read-back (at most `K5_STEP_BYTES` of the container from the medium); the last step
+/// compares the digest and, only on a match, commits (`k5_commit`). A mismatch or a read error ends the upload with
+/// nothing flipped.
+fn k5_step(now_ms: u64) {
+    let Some(u) = up().as_mut() else { return };
+    let Some(d) = dev() else {
+        end();
+        return;
+    };
+    let n = k5_step_bytes().min(u.clen - u.k5_done);
+    let lba = u.half.0 + ms::SIG_SECT + u.k5_done / 512;
+    let h = &mut u.h;
+    if crate::store::stream_blocks(&*d, lba, n, &mut |c| h.update(c)).is_none() {
+        crate::upload::model_job(b"failed", "K5 read error", u.k5_done, u.clen, u.gen, u.clen, u.digest);
+        k5_journal(u.gen, u.half_no, &u.digest, u.act_tag, now_ms, false);
+        end();
+        return;
+    }
+    u.k5_done += n;
+    u.last_ms = stall_clock(now_ms);
+    crate::upload::model_job(b"running", "", u.k5_done, u.clen, u.gen, u.clen, u.digest);
+    if u.k5_done < u.clen {
+        return;
+    }
+    let sha = core::mem::replace(&mut u.h, boot_abi::sha256::Hasher::new()).finish();
+    let r = if sha == u.digest { k5_commit(now_ms) } else { Err("read-back of the staged half does not match the verified package (K5): nothing activated") };
+    match r {
+        Ok(()) => {}
+        Err(why) => {
+            if let Some(u) = up().as_ref() {
+                crate::upload::model_job(b"failed", why, u.k5_done, u.clen, u.gen, u.clen, u.digest);
+                k5_journal(u.gen, u.half_no, &u.digest, u.act_tag, now_ms, false);
+            }
+            arch_aarch64::_print(format_args!(" [MODEL-UP] activate refused: {}\n", why));
+            end();
+        }
+    }
+}
+
+/// After a matching K5: floor, then the one-shot manifest admission and the flip of both copies (read back).
+fn k5_commit(now_ms: u64) -> Result<(), &'static str> {
+    let u = up().as_mut().ok_or("the model upload ended")?;
+    let d = dev().ok_or("no device")?;
+    let (gen, clen, digest, half_no, p3_lo, tag) = (u.gen, u.clen, u.digest, u.half_no, u.p3_lo, u.act_tag);
+    if gen < floor()? {
+        return Err("rollback refused: generation below the model floor");
+    }
+    d.admit_model_manifest().map_err(|_| "the eMMC gate refused the manifest admission")?;
+    let m = ms::encode_manifest(half_no, gen, clen);
+    let mut ok = true;
+    for k in 0..2 {
+        let mut r = [0u8; 512];
+        ok &= d.write_block(p3_lo + k, &m).is_ok() && d.read_block(p3_lo + k, &mut r).is_ok() && r == m;
+    }
+    let jseq = k5_journal(gen, half_no, &digest, tag, now_ms, ok);
+    if !ok {
+        return Err("manifest write / read-back failed: check the model volume (the previous half may no longer load)");
+    }
+    crate::upload::model_job(b"done", "", clen, clen, gen, clen, digest);
+    crate::upload::model_job_seq(jseq);
+    end(); // revokes whatever is left
+    arch_aarch64::_print(format_args!(" [MODEL-UP] activated gen {} (half {}): K5 read-back matched, HQMVOL1 manifest flipped (both copies, read back); loads at the next boot; floor unchanged until that boot verifies it\n",
+        gen, if half_no == 1 { 'A' } else { 'B' }));
+    Ok(())
+}
+
+/// The durable journal record of an activation (value 1 = activated, 2 = refused).
+fn k5_journal(gen: u64, half_no: u32, digest: &[u8; 32], tag: [u8; 4], now_ms: u64, ok: bool) -> Option<u64> {
+    let mut reason = [0u8; 64];
+    let rl = {
+        use core::fmt::Write;
+        let mut w = crate::mcstate::JsonBuf::new(&mut reason);
+        let _ = write!(w, "gen {} half {} sha256:{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", gen, if half_no == 1 { 'A' } else { 'B' },
+            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]);
+        w.len
+    };
+    crate::ownerapi::audit_artifact("model", if ok { 1 } else { 2 }, &reason[..rl], tag, now_ms)
 }
 
 // ---- ModelFloor (K2): a sealed 2-sector record in DataVolume `ModelFloor` ----
@@ -202,7 +296,8 @@ const FMAGIC: &[u8; 8] = b"HQMFLR1\0";
 const FMAC_OFF: usize = 480;
 
 /// The device-bound floor key = HKDF(SRK, "HQ-model-floor-v1").
-pub fn floor_key(srk: &[u8; 32]) -> [u8; 32] {
+#[cfg(all(feature = "cm5", feature = "modelup"))]
+fn floor_key(srk: &[u8; 32]) -> [u8; 32] {
     let prk = boot_abi::kdf::hkdf_extract(b"HQ-model-floor-v1", srk);
     boot_abi::kdf::hkdf_expand32(&prk, b"model-floor")
 }
@@ -296,6 +391,7 @@ pub fn floor() -> Result<u64, &'static str> {
     floor_dev(None)
 }
 
+#[cfg_attr(all(feature = "cm5", not(feature = "smpengine")), allow(dead_code))] // used by the boot hook and the self-test
 fn floor_raise(gen: u64) -> Result<u64, &'static str> {
     if unsafe { TEST } {
         return floor_advance(unsafe { &mut *core::ptr::addr_of_mut!(TEST_FLOOR) }, 0, &TEST_FLOOR_KEY, gen).map_err(|_| "floor write failed");
@@ -416,6 +512,7 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<c
     *up() = Some(Up {
         id, session: tag, gen, size, half_no, half, p3_lo: p3.0, got: 0, chunk: None, rehash: false, h: boot_abi::sha256::Hasher::new(),
         part: [0; 512], plen: 0, last_ms: stall_clock(c.now_ms), phase: Phase::Receiving, digest: [0; 32], clen: 0,
+        k5_done: 0, act_tag: [0; 4],
     });
     arch_aarch64::_print(format_args!(" [MODEL-UP] begin {:016x}: gen {} {} B into half {} (LBA {}..{}), eMMC model gate armed for that half only\n",
         id, gen, size, if half_no == 1 { 'A' } else { 'B' }, half.0, half.1));
@@ -441,7 +538,7 @@ pub fn chunk_begin(c: &Ctx, auth: &crate::mcauth::Auth, query: &str, clen: usize
         u.rehash = true;
     }
     let stop = off.checked_add(clen as u64).ok_or("chunk out of range")?;
-    if off != u.got || off % 512 != 0 || clen == 0 || clen > ms::MAX_CHUNK || stop > u.size || (clen % 512 != 0 && stop != u.size) {
+    if off != u.got || !off.is_multiple_of(512) || clen == 0 || clen > ms::MAX_CHUNK || stop > u.size || (!clen.is_multiple_of(512) && stop != u.size) {
         return Err("chunk out of order, misaligned or too large");
     }
     let t = unsafe {
@@ -585,14 +682,13 @@ fn activate_inner(c: &Ctx, body: &[u8]) -> Result<crate::upload::Activated, &'st
     let mut env = [0u8; hal::mgmtabi::ENV_LEN];
     let given = crate::mgmtenv::from_form(body, &mut env);
     crate::mgmtenv::authorise(hal::mgmtabi::UPLOAD_ACTIVATE, CODE as u64, u.gen, &u.digest, if given { &env[..] } else { &[] }, tag, c.now_ms)?;
-    let (gen, clen, digest, half_no, half, p3_lo) = (u.gen, u.clen, u.digest, u.half_no, u.half, u.p3_lo);
+    let (gen, clen, digest, half) = (u.gen, u.clen, u.digest, u.half);
     let d = dev().ok_or("no device")?;
-    // K5: what is on the medium now, not what was hashed while it streamed.
+    // K5 begins with what is on the medium now: the HQMSIG1 header (one sector), then the container as a stepped job.
     let mut s0 = [0u8; 512];
-    let k5 = d.read_block(half.0, &mut s0).is_ok()
-        && ms::parse_header(&s0[..ms::HEADER_LEN]).is_ok_and(|h| h.gen == gen && h.len == clen && h.sha == digest)
-        && hash_range(&*d, half.0 + ms::SIG_SECT, 0, clen) == Some(digest);
-    if !k5 {
+    let hdr_ok = d.read_block(half.0, &mut s0).is_ok()
+        && ms::parse_header(&s0[..ms::HEADER_LEN]).is_ok_and(|h| h.gen == gen && h.len == clen && h.sha == digest);
+    if !hdr_ok {
         end();
         return Err("read-back of the staged half does not match the verified package (K5): nothing activated");
     }
@@ -600,32 +696,15 @@ fn activate_inner(c: &Ctx, body: &[u8]) -> Result<crate::upload::Activated, &'st
         end();
         return Err("rollback refused: generation below the model floor");
     }
-    if d.admit_model_manifest().is_err() {
-        end();
-        return Err("the eMMC gate refused the manifest admission");
-    }
-    let m = ms::encode_manifest(half_no, gen, clen);
-    let mut ok = true;
-    for k in 0..2 {
-        let mut r = [0u8; 512];
-        ok &= d.write_block(p3_lo + k, &m).is_ok() && d.read_block(p3_lo + k, &mut r).is_ok() && r == m;
-    }
-    end(); // revokes whatever is left
-    let mut reason = [0u8; 64];
-    let rl = {
-        use core::fmt::Write;
-        let mut w = crate::mcstate::JsonBuf::new(&mut reason);
-        let _ = write!(w, "gen {} half {} sha256:{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", gen, if half_no == 1 { 'A' } else { 'B' },
-            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]);
-        w.len
-    };
-    let journal_seq = crate::ownerapi::audit_artifact("model", if ok { 1 } else { 2 }, &reason[..rl], tag, c.now_ms);
-    if !ok {
-        return Err("manifest write / read-back failed: check the model volume (the previous half may no longer load)");
-    }
-    arch_aarch64::_print(format_args!(" [MODEL-UP] activated gen {} (half {}): HQMVOL1 manifest flipped (both copies, read back); loads at the next boot; floor unchanged until that boot verifies it\n",
-        gen, if half_no == 1 { 'A' } else { 'B' }));
-    Ok(crate::upload::Activated { pending: false, gen, journal_seq, staged: true, at_rest: None, live: false, needs_confirm: false })
+    u.phase = Phase::Activating;
+    u.h = boot_abi::sha256::Hasher::new();
+    u.k5_done = 0;
+    u.act_tag = tag;
+    u.last_ms = stall_clock(c.now_ms);
+    crate::upload::model_job(b"running", "", 0, clen, gen, clen, digest);
+    arch_aarch64::_print(format_args!(" [MODEL-UP] activate gen {}: K5 read-back of {} B running in the AP loop ({} B per step); the manifest flips only after it matches\n",
+        gen, clen, k5_step_bytes()));
+    Ok(crate::upload::Activated { pending: true, gen, journal_seq: None, staged: true, at_rest: None, live: false, needs_confirm: false })
 }
 
 /// `model-abort`: id, seq.
@@ -705,7 +784,7 @@ pub enum HeadAction<'a> {
     /// Refuse with this status and reason, consuming NO body byte, and close.
     Refuse(u16, &'static str),
     /// Stream: (token, body starts at, Content-Length, keep-alive); `rest` = body bytes already received.
-    Stream { token: u32, head_len: usize, clen: usize, keep: bool, _rest: &'a [u8] },
+    Stream { token: u32, head_len: usize, keep: bool, _rest: &'a [u8] },
 }
 
 /// The model-chunk request's header block in `buf` (the server's receive buffer): parse, then the whole auth chain.
@@ -717,7 +796,7 @@ pub fn on_head<'a>(buf: &'a [u8], auth: &crate::mcauth::Auth, now_ms: u64) -> He
         ms::Head::Chunk(h) => {
             let c = Ctx { session: h.session, origin: h.origin, host: h.host, csrf: h.csrf, now_ms };
             match chunk_begin(&c, auth, h.query, h.clen, now_ms) {
-                Ok(token) => HeadAction::Stream { token, head_len: h.head_len, clen: h.clen, keep: h.keep_alive, _rest: &buf[h.head_len..] },
+                Ok(token) => HeadAction::Stream { token, head_len: h.head_len, keep: h.keep_alive, _rest: &buf[h.head_len..] },
                 Err(why) => HeadAction::Refuse(
                     match why {
                         "sign in required" => 401,
@@ -771,9 +850,6 @@ impl ModelDev for GatedDisk {
     fn revoke_model(&mut self) {
         self.g.revoke();
     }
-    fn model_armed(&self) -> bool {
-        self.g.armed()
-    }
 }
 #[cfg(not(feature = "cm5"))]
 static mut TDISK: Option<GatedDisk> = None;
@@ -802,9 +878,18 @@ fn test_pkg(gen: u64, tamper_prefix: bool, signer: &ed25519_compact::KeyPair, ou
     out[64..128].copy_from_slice(&sig[..]);
 }
 
-/// A model-chunk request's header block (+ `body`) into `hb`; its length.
+/// The self-test's owner session: the auth state, the session cookie and its CSRF token.
 #[cfg(not(feature = "cm5"))]
-fn test_head(id: u64, off: usize, clen: usize, seq: u64, sess: &str, csrf: &str, body: &[u8], hb: &mut [u8; 700]) -> usize {
+struct TestSess<'a> {
+    auth: &'a crate::mcauth::Auth,
+    sess: &'a str,
+    csrf: &'a str,
+}
+
+/// A model-chunk request's header block (+ `body`) into `hb`; its length. `t` gives the cookie and the CSRF token.
+#[cfg(not(feature = "cm5"))]
+fn test_head(t: (&str, &str), id: u64, off: usize, clen: usize, seq: u64, body: &[u8], hb: &mut [u8; 700]) -> usize {
+    let (sess, csrf) = t;
     use core::fmt::Write;
     let mut w = crate::mcstate::JsonBuf::new(&mut hb[..]);
     let _ = write!(w, "POST /api/upload/model-chunk?id={:016x}&off={}&seq={} HTTP/1.1\r\nHost: 10.99.0.1\r\nCookie: hq_session={}\r\nOrigin: https://10.99.0.1\r\nX-HQ-CSRF: {}\r\nContent-Length: {}\r\n\r\n", id, off, seq, sess, csrf, clen);
@@ -817,12 +902,12 @@ fn test_head(id: u64, off: usize, clen: usize, seq: u64, sess: &str, csrf: &str,
 /// One chunk through the header decision and then `stream`, in 1,460-byte pieces as the server hook delivers them;
 /// `extra` > 0 appends that many bytes past Content-Length to the last piece (an overrun). Ok(received).
 #[cfg(not(feature = "cm5"))]
-fn test_send(auth: &crate::mcauth::Auth, sess: &str, csrf: &str, id: u64, off: usize, data: &[u8], extra: usize, seq: &mut u64, now: u64) -> Result<u64, &'static str> {
+fn test_send(t: &TestSess, id: u64, off: usize, data: &[u8], extra: usize, seq: &mut u64, now: u64) -> Result<u64, &'static str> {
     let mut hb = [0u8; 700];
     *seq += 1;
-    let n = test_head(id, off, data.len(), *seq, sess, csrf, &[], &mut hb);
-    match on_head(&hb[..n], auth, now) {
-        HeadAction::Stream { token, clen, .. } if clen == data.len() => {
+    let n = test_head((t.sess, t.csrf), id, off, data.len(), *seq, &[], &mut hb);
+    match on_head(&hb[..n], t.auth, now) {
+        HeadAction::Stream { token, .. } => {
             let mut at = 0;
             while at < data.len() {
                 let e = (at + 1460).min(data.len());
@@ -862,7 +947,7 @@ fn test_run(c: &Ctx, auth: &mut crate::mcauth::Auth, kp: &ed25519_compact::KeyPa
     let mut off = 0;
     while off < PKG_LEN {
         let e = (off + 8192).min(PKG_LEN);
-        test_send(auth, c.session.unwrap_or(""), c.csrf, id, off, &pkg[off..e], 0, seq, c.now_ms)?;
+        test_send(&TestSess { auth: &*auth, sess: c.session.unwrap_or(""), csrf: c.csrf }, id, off, &pkg[off..e], 0, seq, c.now_ms)?;
         off = e;
     }
     *seq += 1;
@@ -956,30 +1041,30 @@ pub fn selftest() -> bool {
     test_pkg(3, false, &kp, &mut pkg);
     let writes0 = td.d.writes;
     seq += 1;
-    let n = test_head(id, 0, 4096, seq, sess, "00000000000000000000000000000000", &pkg[..200], &mut hb);
+    let n = test_head((sess, "00000000000000000000000000000000"), id, 0, 4096, seq, &pkg[..200], &mut hb);
     let bad_csrf = matches!(on_head(&hb[..n], &auth, 7_000), HeadAction::Refuse(403, "csrf"));
-    let n = test_head(id, 0, 4096, seq - 1, sess, csrf, &pkg[..200], &mut hb); // seq - 1 = begin's, already used
+    let n = test_head((sess, csrf), id, 0, 4096, seq - 1, &pkg[..200], &mut hb); // seq - 1 = begin's, already used
     let replay = matches!(on_head(&hb[..n], &auth, 7_000), HeadAction::Refuse(409, "replay"));
     seq += 1;
-    let n = test_head(id ^ 2, 0, 4096, seq, sess, csrf, &pkg[..200], &mut hb);
+    let n = test_head((sess, csrf), id ^ 2, 0, 4096, seq, &pkg[..200], &mut hb);
     let other_id = matches!(on_head(&hb[..n], &auth, 7_000), HeadAction::Refuse(400, "unknown upload id"));
     seq += 1;
-    let n = test_head(id, 512, 4096, seq, sess, csrf, &[], &mut hb);
+    let n = test_head((sess, csrf), id, 512, 4096, seq, &[], &mut hb);
     let off_wrong = matches!(on_head(&hb[..n], &auth, 7_000), HeadAction::Refuse(400, _));
     seq += 1;
-    let n = test_head(id, 0, 65_537, seq, sess, csrf, &[], &mut hb);
+    let n = test_head((sess, csrf), id, 0, 65_537, seq, &[], &mut hb);
     let over_cap = matches!(on_head(&hb[..n], &auth, 7_000), HeadAction::Refuse(400, "bad request"));
-    let n = test_head(id, 0, 4096, seq + 1, "ffffffffffffffffffffffffffffffff", csrf, &[], &mut hb);
+    let n = test_head(("ffffffffffffffffffffffffffffffff", csrf), id, 0, 4096, seq + 1, &[], &mut hb);
     let no_session = matches!(on_head(&hb[..n], &auth, 7_000), HeadAction::Refuse(401, _));
     let no_body = td.d.writes == writes0 && received() == 0 && up().as_ref().is_some_and(|u| u.chunk.is_none());
     let head_auth = bad_csrf && replay && other_id && off_wrong && over_cap && no_session && no_body;
     // 4. an overrun (bytes past Content-Length) is refused; the chunk is resent at the same offset; then to the end
-    let overrun = test_send(&auth, sess, csrf, id, 0, &pkg[..4096], 1, &mut seq, 8_000) == Err("overrun: more body bytes than Content-Length") && received() == 0;
-    let resent = test_send(&auth, sess, csrf, id, 0, &pkg[..4096], 0, &mut seq, 8_100) == Ok(4096);
+    let overrun = test_send(&TestSess { auth: &auth, sess, csrf }, id, 0, &pkg[..4096], 1, &mut seq, 8_000) == Err("overrun: more body bytes than Content-Length") && received() == 0;
+    let resent = test_send(&TestSess { auth: &auth, sess, csrf }, id, 0, &pkg[..4096], 0, &mut seq, 8_100) == Ok(4096);
     seq += 1;
-    let n = test_head(id, 4096, PKG_LEN, seq, sess, csrf, &[], &mut hb);
+    let n = test_head((sess, csrf), id, 4096, PKG_LEN, seq, &[], &mut hb);
     let past_end = matches!(on_head(&hb[..n], &auth, 8_200), HeadAction::Refuse(400, _));
-    let rest = test_send(&auth, sess, csrf, id, 4096, &pkg[4096..], 0, &mut seq, 8_300) == Ok(PKG_LEN as u64);
+    let rest = test_send(&TestSess { auth: &auth, sess, csrf }, id, 4096, &pkg[4096..], 0, &mut seq, 8_300) == Ok(PKG_LEN as u64);
     // 5. the real trust root: a package signed by another key is refused at finish; the upload ends, the gate closes
     const BADSIG: &str = "bad signature (not the boot trust root, or not this model's HQ-model-v1 digest)";
     seq += 1;
@@ -996,21 +1081,48 @@ pub fn selftest() -> bool {
     crate::mgmtenv::test_sign_hex(&kown, hal::mgmtabi::UPLOAD_ACTIVATE, CODE as u64, 4, dg, &mut eh);
     seq += 1;
     let other_gen = activate(&c, test_form(&mut fb, format_args!("id={:016x}&envelope={}&seq={}", sid1, core::str::from_utf8(&eh).unwrap_or(""), seq))).err() == Some(crate::mgmtenv::OTHER_TARGET);
-    // K5: a byte of the staged half changed after finish (a raw medium edit, outside every gate) -> refused
+    // K5 is a stepped job (one sector per AP-loop step here): activate returns `pending`; the read-back progresses
+    // across steps, and a byte of the staged half changed MID-WAY (a raw medium edit, outside every gate) is found at
+    // the end: refused, nothing flipped, the upload ended
+    let env = |eh: &mut [u8; 2 * hal::mgmtabi::ENV_LEN], dg: [u8; 32]| crate::mgmtenv::test_sign_hex(&kown, hal::mgmtabi::UPLOAD_ACTIVATE, CODE as u64, 3, dg, eh);
+    let steps_until_done = |now: u64| {
+        let mut n = 0u32;
+        while up().as_ref().is_some_and(|u| u.phase == Phase::Activating) && n < 64 {
+            tick(now);
+            n += 1;
+        }
+        n
+    };
+    env(&mut eh, dg);
+    seq += 1;
+    let pending = activate(&c, test_form(&mut fb, format_args!("id={:016x}&envelope={}&seq={}", sid1, core::str::from_utf8(&eh).unwrap_or(""), seq))).is_ok_and(|a| a.pending && a.gen == 3);
+    tick(6_000);
+    let (st, done1, total) = crate::upload::model_job_peek();
+    let progressing = pending && &st[..7] == b"running" && done1 == 512 && total == 1500 && up().is_some() && test_manifest(td.d, P3.0) == (man_a, man_a);
     let mut sec = [0u8; 512];
-    let _ = td.d.read_block(b_half.0 + 17, &mut sec);
+    let _ = td.d.read_block(b_half.0 + 18, &mut sec); // container bytes 1024.., not read yet
     sec[5] ^= 1;
-    let _ = td.d.write_block(b_half.0 + 17, &sec);
-    crate::mgmtenv::test_sign_hex(&kown, hal::mgmtabi::UPLOAD_ACTIVATE, CODE as u64, 3, dg, &mut eh);
+    let _ = td.d.write_block(b_half.0 + 18, &sec);
+    let n_mid = steps_until_done(6_000);
+    let (st, done2, _) = crate::upload::model_job_peek();
+    let k5 = progressing && n_mid == 2 && &st[..6] == b"failed" && done2 == 1500 && up().is_none() && !td.g.armed();
+    let mut unchanged = test_manifest(td.d, P3.0) == (man_a, man_a);
+    // the stall rule holds while the job runs: no step for STALL_MS aborts it, nothing flipped
+    let (sid_s, dg) = test_run(&Ctx { now_ms: 9_150, ..c }, &mut auth, &kp, 3, false, &mut seq).unwrap_or((0, [0; 32]));
+    env(&mut eh, dg);
     seq += 1;
-    let k5 = activate(&c, test_form(&mut fb, format_args!("id={:016x}&envelope={}&seq={}", sid1, core::str::from_utf8(&eh).unwrap_or(""), seq))).err()
-        == Some("read-back of the staged half does not match the verified package (K5): nothing activated")
-        && up().is_none() && !td.g.armed();
-    let unchanged = test_manifest(td.d, P3.0) == (man_a, man_a);
+    let p2 = activate(&Ctx { now_ms: 9_150, ..c }, test_form(&mut fb, format_args!("id={:016x}&envelope={}&seq={}", sid_s, core::str::from_utf8(&eh).unwrap_or(""), seq))).is_ok_and(|a| a.pending);
+    tick(9_150);
+    tick(9_150 + STALL_MS + 1);
+    let stalled_job = p2 && up().is_none() && &crate::upload::model_job_peek().0[..6] == b"failed" && !td.g.armed();
+    unchanged &= stalled_job && test_manifest(td.d, P3.0) == (man_a, man_a);
+    // the happy path: the job steps through the container, then flips both manifest copies
     let (sid2, dg) = test_run(&Ctx { now_ms: 9_200, ..c }, &mut auth, &kp, 3, false, &mut seq).unwrap_or((0, [0; 32]));
-    crate::mgmtenv::test_sign_hex(&kown, hal::mgmtabi::UPLOAD_ACTIVATE, CODE as u64, 3, dg, &mut eh);
+    env(&mut eh, dg);
     seq += 1;
-    let act = activate(&c, test_form(&mut fb, format_args!("id={:016x}&envelope={}&seq={}", sid2, core::str::from_utf8(&eh).unwrap_or(""), seq))).is_ok_and(|a| a.gen == 3);
+    let p3 = activate(&Ctx { now_ms: 9_200, ..c }, test_form(&mut fb, format_args!("id={:016x}&envelope={}&seq={}", sid2, core::str::from_utf8(&eh).unwrap_or(""), seq))).is_ok_and(|a| a.pending && a.gen == 3);
+    let n_ok = steps_until_done(9_200);
+    let act = p3 && n_ok == 3 && &crate::upload::model_job_peek().0[..4] == b"done";
     let (m0, m1) = test_manifest(td.d, P3.0);
     let flipped = boot_abi::modelvol::active(P3, &m0, &m1) == Ok((b_half.0, 1500, 3));
     let after_act = !td.g.armed() && up().is_none() && floor() == Ok(2) && td.write_block(P3.0, &s).is_err();
@@ -1021,7 +1133,7 @@ pub fn selftest() -> bool {
     seq += 1;
     let sid3 = begin(&Ctx { now_ms: 10_000, ..c }, test_form(&mut fb, format_args!("type=model&size={}&gen=4&owner_key={}&seq={}", PKG_LEN, k, seq)), &mut auth).map(|b| b.id).unwrap_or(0);
     let half_a = up().as_ref().is_some_and(|u| u.half == a_half) && td.g.armed() && td.write_block(b_half.0, &s).is_err();
-    let part = test_send(&auth, sess, csrf, sid3, 0, &pkg[..4096], 0, &mut seq, 10_000) == Ok(4096);
+    let part = test_send(&TestSess { auth: &auth, sess, csrf }, sid3, 0, &pkg[..4096], 0, &mut seq, 10_000) == Ok(4096);
     tick(10_000 + STALL_MS);
     let held = up().is_some() && td.g.armed();
     tick(10_000 + STALL_MS + 1);
@@ -1049,7 +1161,7 @@ pub fn selftest() -> bool {
     let activated = fin_ok && no_env && other_gen && k5 && unchanged && act && flipped && after_act && audited;
     let pass = refusals && admitted && head_auth && resend && rest && mis_signed && binding && activated && half_a && stalled && raised && below;
     arch_aarch64::_print(format_args!(
-        " [P-model-up] {} P4 phase 2 model upload on a sparse bench-layout disk whose ONLY write path is hal::modelsig::ModelGate (the CM5 eMMC model gate): gen below ModelFloor / oversize refused at begin={} begin admits only the inactive half B (writes to active half A, both manifest copies, past the half, p2 refused)={} chunk header auth (session / CSRF / replayed seq / other id / wrong offset / > 64 KiB) refused before any body byte, nothing written={} overrun past Content-Length refused + resend at the same offset={} streamed to the end={} HQMSIG1 not by the boot root refused at finish, upload ended + gate revoked={} [a test key standing in for the boot root] a prefix changed after signing refused={} finish, then activate without / with another generation's envelope refused, K5 read-back after a raw edit refused (manifest untouched), activate flips both HQMVOL1 copies to half B gen 3 + journaled, gate closed after, ModelFloor untouched={} the next upload goes to half A={} a stream idle > {} ms aborted + admission revoked={} ModelFloor raised after a committed boot: gen 2 refused={}\n",
+        " [P-model-up] {} P4 phase 2 model upload on a sparse bench-layout disk whose ONLY write path is hal::modelsig::ModelGate (the CM5 eMMC model gate): gen below ModelFloor / oversize refused at begin={} begin admits only the inactive half B (writes to active half A, both manifest copies, past the half, p2 refused)={} chunk header auth (session / CSRF / replayed seq / other id / wrong offset / > 64 KiB) refused before any body byte, nothing written={} overrun past Content-Length refused + resend at the same offset={} streamed to the end={} HQMSIG1 not by the boot root refused at finish, upload ended + gate revoked={} [a test key standing in for the boot root] a prefix changed after signing refused={} finish, then activate without / with another generation's envelope refused; activate = a STEPPED K5 read-back job (pending, progress 512 / 1500 B after one step): a raw edit found mid-way refused + nothing flipped, a job stalled > STALL_MS aborted + nothing flipped, the full read-back then flips both HQMVOL1 copies to half B gen 3 (3 steps) + journaled, gate closed after, ModelFloor untouched={} the next upload goes to half A={} a stream idle > {} ms aborted + admission revoked={} ModelFloor raised after a committed boot: gen 2 refused={}\n",
         if pass { "PASS" } else { "FAIL" }, refusals, admitted, head_auth, resend, rest, mis_signed, binding, activated, half_a, STALL_MS, stalled, raised && below
     ));
     pass
