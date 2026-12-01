@@ -80,7 +80,7 @@ benign() {  # benign <minutes> <tag>: normal page loads with human-like pauses
       for u in http://172.31.50.10/login.php http://172.31.50.10/dvwa/css/main.css http://172.31.50.11:3000/ \
                http://172.31.50.11:3000/rest/products/search?q=apple http://172.31.50.11:3000/api/Products/1 \
                http://172.31.50.12:8983/solr/ "http://172.31.50.12:8983/solr/admin/cores?action=STATUS"; do
-        curl -s -o /dev/null -A "Mozilla/5.0 (X11; Linux) Firefox/128.0" "$u"; sleep $(( RANDOM % 7 + 2 ))
+        curl -s -m 15 -o /dev/null -A "Mozilla/5.0 (X11; Linux) Firefox/128.0" "$u"; sleep $(( RANDOM % 7 + 2 ))
       done
     done'
   stop_capture "$2"
@@ -132,15 +132,15 @@ benign2() {  # benign2 <minutes> <tag>: login, searches with ordinary words, API
   docker run --rm --network $NET hplab/client sh -c '
     end=$(( $(date +%s) + '"$1"' * 60 )); words="apple banana juice lemon book water green orange coffee tea"
     while [ $(date +%s) -lt $end ]; do
-      curl -s -o /dev/null -c /tmp/c -b /tmp/c http://172.31.50.10/login.php
-      curl -s -o /dev/null -c /tmp/c -b /tmp/c -d "username=admin&password=password&Login=Login" http://172.31.50.10/login.php
-      curl -s -o /dev/null -b /tmp/c http://172.31.50.10/index.php; curl -s -o /dev/null -b /tmp/c http://172.31.50.10/instructions.php
+      curl -s -m 15 -o /dev/null -c /tmp/c -b /tmp/c http://172.31.50.10/login.php
+      curl -s -m 15 -o /dev/null -c /tmp/c -b /tmp/c -d "username=admin&password=password&Login=Login" http://172.31.50.10/login.php
+      curl -s -m 15 -o /dev/null -b /tmp/c http://172.31.50.10/index.php; curl -s -m 15 -o /dev/null -b /tmp/c http://172.31.50.10/instructions.php
       for w in $words; do
-        curl -s -o /dev/null "http://172.31.50.11:3000/rest/products/search?q=$w"; sleep $(( RANDOM % 5 + 1 ))
-        curl -s -o /dev/null "http://172.31.50.12:8983/solr/admin/info/system?wt=json"; sleep $(( RANDOM % 4 + 1 ))
+        curl -s -m 15 -o /dev/null "http://172.31.50.11:3000/rest/products/search?q=$w"; sleep $(( RANDOM % 5 + 1 ))
+        curl -s -m 15 -o /dev/null "http://172.31.50.12:8983/solr/admin/info/system?wt=json"; sleep $(( RANDOM % 4 + 1 ))
       done
-      for i in 1 2 3 4 5 6; do curl -s -o /dev/null "http://172.31.50.11:3000/api/Products/$i"; curl -s -o /dev/null "http://172.31.50.11:3000/rest/products/$i/reviews"; sleep 2; done
-      curl -s -o /dev/null http://172.31.50.11:3000/api/Quantitys/; curl -s -o /dev/null http://172.31.50.11:3000/rest/languages
+      for i in 1 2 3 4 5 6; do curl -s -m 15 -o /dev/null "http://172.31.50.11:3000/api/Products/$i"; curl -s -m 15 -o /dev/null "http://172.31.50.11:3000/rest/products/$i/reviews"; sleep 2; done
+      curl -s -m 15 -o /dev/null http://172.31.50.11:3000/api/Quantitys/; curl -s -m 15 -o /dev/null http://172.31.50.11:3000/rest/languages
     done'
   stop_capture "$2"
 }
