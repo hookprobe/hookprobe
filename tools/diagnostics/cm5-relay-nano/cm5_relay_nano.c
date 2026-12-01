@@ -24,6 +24,13 @@
  *
  * Most relay modules sold for Arduino are ACTIVE-LOW (IN pulled LOW = coil energised).
  * Build with -DACTIVE_LOW=0 for an active-high module.
+ *
+ * -DBOOT_DIRECT=1 (bench 2026-12-01: the IN2 relay coil would not pull in reliably): D3 drives nRPIBOOT DIRECTLY
+ * through a 330 ohm series resistor, as an OPEN-DRAIN output. Assert = output LOW (nRPIBOOT pulled to GND, ~9 mA);
+ * release = input with NO pull-up (high-Z; the CM5's own pull-up holds the line at ~3.1 V). D3 is NEVER driven high:
+ * the Nano is a 5 V part and a high D3 would push current into the CM5's 3.3 V I/O, and back-power an unpowered
+ * CM5 through its protection diodes. At reset the pin is high-Z, so a resetting/unplugged Nano = normal boot.
+ * ACTIVE_LOW still applies to D2 (the POWER relay) only.
  */
 #include <avr/interrupt.h>
 #include <avr/io.h>
@@ -34,6 +41,9 @@
 #endif
 #ifndef ACTIVE_LOW
 #define ACTIVE_LOW 1
+#endif
+#ifndef BOOT_DIRECT
+#define BOOT_DIRECT 0
 #endif
 
 #define PIN_POWER PD2
@@ -69,9 +79,21 @@ static void set_power(uint8_t on) {
     off_since = now();
 }
 
+static void boot_line(uint8_t assert_) {
+#if BOOT_DIRECT
+    PORTD &= ~(1 << PIN_BOOT); /* never a high level, and no pull-up as an input */
+    if (assert_)
+        DDRD |= (1 << PIN_BOOT); /* output LOW: nRPIBOOT to GND through 330 ohm */
+    else
+        DDRD &= ~(1 << PIN_BOOT); /* input, high-Z: the CM5 pull-up holds nRPIBOOT high */
+#else
+    drive(PIN_BOOT, assert_);
+#endif
+}
+
 static void set_boot(uint8_t on) {
     rpiboot = on;
-    drive(PIN_BOOT, on);
+    boot_line(on);
     if (on)
         PORTB |= (1 << PB5);
     else
@@ -158,10 +180,16 @@ static void handle(const char *c, uint8_t n) {
 
 int main(void) {
     /* Safe state before anything else: both coils de-energised. */
+#if BOOT_DIRECT
+    PORTD &= ~(1 << PIN_BOOT);
+    DDRD &= ~(1 << PIN_BOOT); /* D3 stays high-Z (released) */
+    DDRD |= (1 << PIN_POWER);
+#else
     DDRD |= (1 << PIN_POWER) | (1 << PIN_BOOT);
+#endif
     DDRB |= (1 << PB5);
     drive(PIN_POWER, 0);
-    drive(PIN_BOOT, 0);
+    boot_line(0);
 
     /* 1 kHz tick: Timer1 CTC, /64 prescaler, OCR1A = 249. */
     TCCR1A = 0;
