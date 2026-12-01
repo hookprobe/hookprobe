@@ -22,8 +22,12 @@ __vectors:
     VTENTRY 3                // SError / Current EL, SP0
     // ---- Sync / Current EL, SPx (slot 4) ----
     .align 7
+.ifdef HEQK_C2B
+    b       sync_cur_c2b             // C2b bench: the one scoped probe fixup, else the fatal path below
+.else
     mov     x0, #4
     b       __exception_common
+.endif
     // ---- IRQ / Current EL, SPx (slot 5): the scheduler tick path ----
     .align 7
     b       irq_entry
@@ -155,6 +159,56 @@ lower_sync_entry:
     ldp     x28, x29, [sp, #224]
     add     sp,  sp,  #272
     eret
+
+.ifdef HEQK_C2B
+// P4 / design note C2b (bench `smpengine` only). A core-0 write to the PUBLISHED model window must be a permission
+// fault. The gate proves it with ONE store at `__model_ro_probe_pc`; this is the only kernel fault that returns:
+// ELR == that PC, EC = data abort from the current EL (0x25), DFSC = permission fault (0x0c..0x0f), FAR == the address
+// the gate armed in `MODEL_RO_PROBE_FAR` (non-zero). Anything else, including any other write to the window, takes
+// the normal fatal path. On a match: skip the store, x0 = 1 ("faulted"), eret.
+sync_cur_c2b:
+    stp     x16, x17, [sp, #-16]!
+    mrs     x16, elr_el1
+    adrp    x17, __model_ro_probe_pc
+    add     x17, x17, :lo12:__model_ro_probe_pc
+    cmp     x16, x17
+    b.ne    1f
+    mrs     x16, esr_el1
+    ubfx    x17, x16, #26, #6
+    cmp     x17, #0x25
+    b.ne    1f
+    and     x17, x16, #0x3f
+    sub     x17, x17, #0x0c
+    cmp     x17, #3
+    b.hi    1f
+    adrp    x17, MODEL_RO_PROBE_FAR
+    add     x17, x17, :lo12:MODEL_RO_PROBE_FAR
+    ldr     x17, [x17]
+    cbz     x17, 1f
+    mrs     x16, far_el1
+    cmp     x16, x17
+    b.ne    1f
+    mrs     x16, elr_el1
+    add     x16, x16, #4
+    msr     elr_el1, x16
+    ldp     x16, x17, [sp], #16
+    mov     x0, #1
+    eret
+1:  ldp     x16, x17, [sp], #16
+    mov     x0, #4
+    b       __exception_common
+
+// u64 __model_ro_probe(u64 addr, u64 val): one store of `val` to `addr`. Returns 0 if the store happened, 1 if it
+// took the scoped permission fault above (and was skipped).
+.global __model_ro_probe
+__model_ro_probe:
+    mov     x2, x0
+    mov     x0, #0
+.global __model_ro_probe_pc
+__model_ro_probe_pc:
+    str     x1, [x2]
+    ret
+.endif
 
 __exception_common:
     // x0 already holds the vector index. Pass syndrome/fault registers.

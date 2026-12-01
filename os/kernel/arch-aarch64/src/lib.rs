@@ -118,7 +118,11 @@ global_asm!(include_str!("boot.s"));
 global_asm!(include_str!("boot_cm5.s")); // firmware-direct: own console bring-up
 #[cfg(feature = "hboot")]
 global_asm!(include_str!("boot_hboot.s")); // launched by HBoot: minimal EL1 entry
+#[cfg(not(feature = "c2b"))]
 global_asm!(include_str!("vectors.s"));
+// C2b (bench): the same vectors with the one scoped probe fixup assembled in (`.ifdef HEQK_C2B` in vectors.s).
+#[cfg(feature = "c2b")]
+global_asm!(".set HEQK_C2B, 1", include_str!("vectors.s"));
 global_asm!(include_str!("syscall.s"));
 
 /// Current Exception Level (1, 2, or 3) from `CurrentEL`.

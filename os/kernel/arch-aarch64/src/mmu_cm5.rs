@@ -45,6 +45,67 @@ pub const NC_ALIAS_VA: usize = (NC_ALIAS_GB * GB) as usize;
 #[repr(align(4096))]
 struct Table([u64; 512]);
 static mut L1: Table = Table([0; 512]);
+/// C2b (bench): GB1 and GB2 (the model window's GBs) as L2 tables of 2 MiB blocks with the same attributes the 1 GiB
+/// blocks had, so the published window can be made read-only for core 0 too. GB3 stays one 1 GiB block.
+#[cfg(feature = "c2b")]
+static mut L2_MODEL: [Table; 2] = [const { Table([0; 512]) }; 2];
+/// The address the C2b gate's single probe store may fault on (0 = no probe armed). Read by `sync_cur_c2b`.
+#[cfg(feature = "c2b")]
+#[no_mangle]
+pub static mut MODEL_RO_PROBE_FAR: u64 = 0;
+#[cfg(feature = "c2b")]
+extern "C" {
+    fn __model_ro_probe(addr: u64, val: u64) -> u64;
+}
+/// C2b: the GBs that are split (the model window must lie inside them).
+#[cfg(feature = "c2b")]
+const MODEL_GBS: core::ops::Range<u64> = 1..3;
+
+/// C2b: make `[pa, pa + len)` (2 MiB-aligned, inside GB1..2) read-only (`ro`) or read-write again for core 0, then
+/// invalidate those VAs on every core (TLBI VAAE1IS) and synchronise. A permission-only change of a valid block needs
+/// no break-before-make. The caller issues it after its last write (publish) or after unpublishing (re-admission).
+#[cfg(feature = "c2b")]
+pub fn set_model_ro(pa: u64, len: u64, ro: bool) -> bool {
+    let end = match pa.checked_add(len) {
+        Some(e) => e,
+        None => return false,
+    };
+    if pa % M2 != 0 || len == 0 || len % M2 != 0 || pa < MODEL_GBS.start * GB || end > MODEL_GBS.end * GB {
+        return false;
+    }
+    unsafe { core::arch::asm!("dsb ish", options(nostack)) }; // every prior write to the window is complete
+    let mut va = pa;
+    while va < end {
+        let gb = (va / GB - MODEL_GBS.start) as usize;
+        let l2 = unsafe { addr_of_mut!(L2_MODEL[gb].0) } as *mut u64;
+        let i2 = ((va >> 21) & 0x1FF) as usize;
+        let desc = normal_rw_block(va) | if ro { AP_RO_EL1 } else { AP_RW_EL1 };
+        unsafe { core::ptr::write_volatile(l2.add(i2), desc) };
+        va += M2;
+    }
+    unsafe { core::arch::asm!("dsb ishst", options(nostack)) };
+    let mut va = pa;
+    while va < end {
+        unsafe { core::arch::asm!("tlbi vaae1is, {}", in(reg) va >> 12, options(nostack)) };
+        va += M2;
+    }
+    unsafe { core::arch::asm!("dsb ish", "isb", options(nostack)) };
+    true
+}
+
+/// C2b gate: one core-0 store of `val` to `addr` with the scoped fixup armed for exactly that address. Returns true if
+/// the store faulted (permission) and was skipped; false if it was performed.
+#[cfg(feature = "c2b")]
+pub fn model_ro_probe(addr: u64, val: u64) -> bool {
+    unsafe {
+        core::ptr::write_volatile(addr_of_mut!(MODEL_RO_PROBE_FAR), addr);
+        core::arch::asm!("dsb ish", "isb", options(nostack));
+        let r = __model_ro_probe(addr, val);
+        core::ptr::write_volatile(addr_of_mut!(MODEL_RO_PROBE_FAR), 0);
+        core::arch::asm!("dsb ish", "isb", options(nostack));
+        r == 1
+    }
+}
 // P7b W^X: GB0 is split into an L2 table of 2 MiB RW+PXN blocks, except the
 // blocks the kernel's .text occupies, which use L3 tables (per-page: .text RO+X,
 // rest RW+PXN).
@@ -319,6 +380,15 @@ pub fn enable_identity() {
             let pa = i * GB;
             let desc = if i < NORMAL_GBS { normal_rw_block(pa) } else { device_block(pa) };
             core::ptr::write_volatile(l1.add(i as usize), desc);
+        }
+        // C2b (bench): GB1..2 through 2 MiB blocks with the same attributes (before the MMU turns on: no BBM).
+        #[cfg(feature = "c2b")]
+        for gb in MODEL_GBS {
+            let l2 = addr_of_mut!(L2_MODEL[(gb - MODEL_GBS.start) as usize].0) as *mut u64;
+            for i in 0..512u64 {
+                core::ptr::write_volatile(l2.add(i as usize), normal_rw_block(gb * GB + i * M2));
+            }
+            core::ptr::write_volatile(l1.add(gb as usize), (l2 as u64) | TABLE);
         }
         // Alias GB256 -> physical GB0 as Normal memory (VA!=PA proof; WXN makes it
         // non-exec). Alias GB257 -> Normal Non-Cacheable (GEM descriptor window).
