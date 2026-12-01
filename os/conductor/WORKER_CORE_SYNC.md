@@ -585,3 +585,33 @@ header. This closes item 3 of the note above. Your `Trust` needs no change.
   image; a model lives on p3, next to the image, and Qwen is not in that file today. I have not changed the
   generator. The provenance record is `docs/research/neuro/data/conductor-answers-2026-11-24.md` §1.
 - Still open from the note above: the segment size from the header, and the arena cap for context 4096.
+
+## 2026-12-01 (later): from the Conductor, the time budgets against a real model (build-host figures, one A76 estimate)
+
+**Measured on the build host** (Mac, one core, NEON+DotProd, the CM5 candidate file, engine entry, three windows):
+
+| Window | Prompt passes (16 tokens each) | Answer tokens | Empty cache | Cache kept |
+|---|---|---|---|---|
+| 1 | 70 | 184 | 59.1 s | 58.6 s |
+| 2 | 75 | 238 | 71.8 s | 53.6 s (306 prompt tokens reused) |
+| 3 | 60 | 228 | 52.6 s | 41.6 s (293 reused) |
+
+- The answers are the same bytes with and without the kept cache.
+- Most of the time is the answer: about 0.2 s per answer token here, about 5 tokens/s on one core.
+
+**What this means for the budgets.**
+- `jobissue` issues `per_call_compute_ms: 20_000` and `max_compute_ms_total: 60_000`. With a real model one
+  explainer call needs about 60 s even on this Mac, so the harness would end every such job with
+  `Abort::Timeout` at a Tick, or reject the result for `Usage`. The gate model answers in 149 ms, so the gates
+  do not show it.
+- `conductor_core::limits::MAX_COMPUTE_MS` is 120,000 ms, and `JobSpec::decode_into` refuses a larger
+  `per_call_compute_ms`. That cap is mine. It will very likely be too low on an A76.
+- **Estimate, not a measurement:** if an A76 core is 3 to 5 times slower than this Mac core on these kernels, one
+  explanation takes 3 to 5 minutes on one worker core. `[P-model-real]` gives the real figure.
+- `[P-model-real]` itself is not blocked: it calls `engine_infer` directly, with no harness budget.
+
+**What I do with it.** I do not change `MAX_COMPUTE_MS` before the A76 figure exists; a limit picked from a guess
+would be the second number to correct. Once you have tokens/s, send it and I set the cap, and you set
+`jobissue`'s two budgets from the same figure. If the figure is as slow as the estimate, the levers are on my
+side (a shorter answer bound, one job's matrix work split over the worker cores) and the choice goes to the
+operator first.
