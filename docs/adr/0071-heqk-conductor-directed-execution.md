@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0071 — heqk Conductor: directed execution, where the device keeps authority and compute is never trusted
 
-**Status:** proposed. Operator decisions recorded:
+**Status:** **accepted (operator, 2026-12-01)**, C1 onward included. Data-plane leases (KR-3 item 5) are NOT decided by this acceptance and still need their own operator decision under "observe by default". Operator decisions recorded:
 - C0 approved as a restricted spike (2026-11-24);
 - the Linux reference worker removed: workers are heqk-native only (2026-11-24);
 - this design supersedes row (a) of the x86 de-Linux plan §4a, "Claude as heqk's on-device AI"
   (2026-11-24);
 - ADR 0067 D12 decided as publish (2026-11-24).
 
-Everything from C1 on is awaiting review.
+Everything from C1 on was accepted on 2026-12-01 (except the data-plane leases, above).
 
 **Built so far (2026-11-24):**
 - **C0** (`os/conductor/conductor-core`, `el0-harness`): the capability, harness, verifier, ledger and
