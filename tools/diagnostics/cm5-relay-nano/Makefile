@@ -2,9 +2,11 @@
 #   make                      build cm5_relay_nano.hex
 #   make flash PORT=/dev/serial/by-id/usb-1a86_...   flash (tries the new 115200, then the old 57600 bootloader)
 #   make ACTIVE_LOW=0 ...     for an active-high relay module
+#   make BOOT_DIRECT=1 ...    D3 drives nRPIBOOT directly via 330 ohm, open-drain (never high); see the .c header
 ACTIVE_LOW ?= 1
+BOOT_DIRECT ?= 0
 PORT ?=
-CFLAGS = -mmcu=atmega328p -DF_CPU=16000000UL -DACTIVE_LOW=$(ACTIVE_LOW) -Os -Wall -Wextra -std=gnu11
+CFLAGS = -mmcu=atmega328p -DF_CPU=16000000UL -DACTIVE_LOW=$(ACTIVE_LOW) -DBOOT_DIRECT=$(BOOT_DIRECT) -Os -Wall -Wextra -std=gnu11
 
 all: cm5_relay_nano.hex
 
