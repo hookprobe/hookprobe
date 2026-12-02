@@ -10,8 +10,8 @@ description = "HEQK secure-boot signer: hybrid ed25519 + SLH-DSA (FIPS 205)"
 ed25519-compact = "2"
 fips205 = "0.4"
 sha2 = "0.10"
-# ADR 0074 D1: the HQW1 workload layout and signed digest (one definition, shared with the kernel)
-hal = { path = "../../kernel/hal", features = ["workload"] }
+# ADR 0074 D1 / P4 phase 2: the HQW1 workload and HQMSIG1 model layouts and signed digests (one definition, shared with the kernel)
+hal = { path = "../../kernel/hal", features = ["workload", "modelsig"] }
 
 [profile.release]
 opt-level = 2

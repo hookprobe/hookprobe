@@ -128,7 +128,7 @@ fn cstr(b: &[u8; 8]) -> &str {
 /// The AP loop, every pass: advance an asynchronous verify / install by at most one bounded step (64 KiB hashed or
 /// 64 KiB copied), so Wi-Fi and forwarding keep running. Nothing to do = one branch.
 pub fn step(now_ms: u64) {
-    #[cfg(feature = "p15-write")]
+    #[cfg(feature = "modelup")] crate::modelup::tick(now_ms); #[cfg(feature = "p15-write")]
     {
         let job = unsafe { &mut *core::ptr::addr_of_mut!(JOB) };
         if matches!(job, Job::None) {
@@ -1618,4 +1618,26 @@ fn run_one(c: &Ctx, auth: &mut crate::mcauth::Auth, cont: &[u8], ty: &str, seq: 
         w.len
     };
     activate(c, &ab[..n], auth).map(|a| a.gen)
+}
+
+/// P4 phase 2 (bench `modelup`): the model upload's stepped K5 read-back reports through `GET /api/upload/job`
+/// (kind "model": state, done / total bytes re-hashed, generation, length, digest, journal_seq).
+#[cfg(all(feature = "modelup-core", feature = "netsvc"))]
+pub fn model_job(state: &[u8], err: &'static str, done: u64, total: u64, gen: u64, len: u64, digest: [u8; 32]) {
+    job_state(b"model", state, err);
+    let js = unsafe { &mut *core::ptr::addr_of_mut!(JS) };
+    (js.done, js.total, js.gen, js.len, js.digest) = (done, total, gen, len, digest);
+    if state == b"running" {
+        js.journal_seq = None;
+    }
+}
+#[cfg(all(feature = "modelup-core", feature = "netsvc"))]
+pub fn model_job_seq(seq: Option<u64>) {
+    unsafe { (*core::ptr::addr_of_mut!(JS)).journal_seq = seq };
+}
+/// (state, done, total) of the job record (the model self-test reads it).
+#[cfg(all(feature = "modelup-core", feature = "netsvc", not(feature = "cm5")))]
+pub fn model_job_peek() -> ([u8; 8], u64, u64) {
+    let js = unsafe { &*core::ptr::addr_of!(JS) };
+    (js.state, js.done, js.total)
 }

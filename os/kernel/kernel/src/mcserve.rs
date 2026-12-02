@@ -900,7 +900,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
     let scratch = unsafe { &mut SCRATCH_BUF[i] };
     match *c {
         Conn::Reading { got, since, served } => {
-            // Keep-alive idle clock: a connection waiting too long for its next request is closed (HTTPS
+            #[cfg(feature = "modelup")] if model_conn(i, s, c, req, head, got, since, served, now_ms, false) { return; } // Keep-alive idle clock: a connection waiting too long for its next request is closed (HTTPS
             // has only TLS_N slots — idle browsers must not pin them).
             let since = if since == 0 { now_ms.max(1) } else { since };
             if now_ms.saturating_sub(since) > http::KEEPALIVE_SECS * 1000 {
@@ -921,7 +921,7 @@ fn serve_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, st: &McState, now_ms: 
             let n = if s.may_recv() { s.recv(&mut req[got..]) } else { 0 };
             let got = got + n;
             *c = Conn::Reading { got, since, served };
-            // ADR 0050 D4 step 1: the request is parsed in the EL0 server; the in-kernel parser only when that
+            #[cfg(feature = "modelup")] if model_conn(i, s, c, req, head, got, since, served, now_ms, true) { return; } // ADR 0050 D4 step 1: the request is parsed in the EL0 server; the in-kernel parser only when that
             // server could not be loaded on this device (reported at boot).
             let parsed = crate::tlshost::http_parse(&req[..got]).unwrap_or_else(|| http::parse(&req[..got]));
             match parsed {
@@ -1446,4 +1446,123 @@ impl McNode {
         self.tls_at[k][1] = now_ms;
         unsafe { tls_side::STATS[5] += 1 };
     }
+}
+
+// ---- P4 phase 2 (bench `modelup`): POST /api/upload/model-chunk, streamed ----
+// The request never reaches the generic parser (its 1 KiB / 2 KiB body caps stay for every other route): the header
+// block is parsed by hal::modelsig::chunk_head (Content-Length 1..=64 KiB, this path only) and the whole auth chain
+// runs in modelup::on_head BEFORE any body byte is consumed; then the body is handed to modelup::stream as it arrives
+// in this connection's 4 KiB REQ buffer. A connection in the middle of a body is marked by `since == MSTREAM_MARK`;
+// any slot reset clears the mark, and the chunk is then abandoned.
+
+#[cfg(feature = "modelup")]
+const MSTREAM_MARK: u64 = u64::MAX;
+/// Per connection: (the chunk token being streamed, 0 = none; keep-alive after it).
+#[cfg(feature = "modelup")]
+static mut MSTREAM: [(u32, bool); ALL] = [(0, false); ALL];
+
+/// True = this connection was handled here. `fresh` = called right after a receive with no stream open (a new request
+/// may start); otherwise at the top of the Reading state (a stream may be open).
+#[cfg(feature = "modelup")]
+#[allow(clippy::too_many_arguments)]
+fn model_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, req: &mut [u8; 4096], head: &mut [u8; http::HEAD_MAX], got: usize, since: u64, served: u16, now_ms: u64, fresh: bool) -> bool {
+    let ms = unsafe { &mut *core::ptr::addr_of_mut!(MSTREAM[i]) };
+    let now = crate::modelup::clock_ms();
+    if !fresh {
+        if ms.0 == 0 {
+            return false;
+        }
+        if since != MSTREAM_MARK {
+            crate::modelup::chunk_abort(ms.0); // the slot was reset under the stream
+            *ms = (0, false);
+            return false;
+        }
+        if !s.may_recv() {
+            if s.peer_closed() || !s.may_send() {
+                crate::modelup::chunk_abort(ms.0);
+                *ms = (0, false);
+                s.close();
+                *c = Conn::Reading { got: 0, since: 0, served: 0 };
+            }
+            return true;
+        }
+        let n = s.recv(&mut req[got..]);
+        return model_feed(s, c, ms, &req[..got + n], head, served, now);
+    }
+    if ms.0 != 0 || matches!(hal::modelsig::chunk_head(&req[..got], crate::mcauth::COOKIE), hal::modelsig::Head::Other) {
+        return false;
+    }
+    if !s.secure() && https_ready() {
+        model_reply(s, c, head, 400, "use https", served, false);
+        return true;
+    }
+    match crate::modelup::on_head(&req[..got], auth(), now_ms) {
+        crate::modelup::HeadAction::Other => false,
+        crate::modelup::HeadAction::Wait => true,
+        crate::modelup::HeadAction::Refuse(st, why) => {
+            model_reply(s, c, head, st, why, served, false); // nothing of the body was read
+            true
+        }
+        crate::modelup::HeadAction::Stream { token, head_len, keep, .. } => {
+            *ms = (token, keep);
+            req.copy_within(head_len..got, 0);
+            model_feed(s, c, ms, &req[..got - head_len], head, served, now)
+        }
+    }
+}
+
+/// Body bytes `body` (all of this connection's received bytes) to the open chunk.
+#[cfg(feature = "modelup")]
+fn model_feed<P: Pipe>(s: &mut P, c: &mut Conn, ms: &mut (u32, bool), body: &[u8], head: &mut [u8; http::HEAD_MAX], served: u16, now: u64) -> bool {
+    if body.is_empty() {
+        *c = Conn::Reading { got: 0, since: MSTREAM_MARK, served };
+        return true;
+    }
+    match crate::modelup::stream(ms.0, body, now) {
+        Ok(false) => *c = Conn::Reading { got: 0, since: MSTREAM_MARK, served },
+        Ok(true) => {
+            let keep = ms.1;
+            *ms = (0, false);
+            model_reply(s, c, head, 200, "", served, keep);
+        }
+        Err(why) => {
+            *ms = (0, false);
+            model_reply(s, c, head, 400, why, served, false);
+        }
+    }
+    true
+}
+
+/// A JSON reply in `head` (status 200: `{"ok":true,"received":N}`; else `{"ok":false,"refused":why}`), sent by the
+/// existing Sending state; `keep` = false closes after it.
+#[cfg(feature = "modelup")]
+fn model_reply<P: Pipe>(_s: &mut P, c: &mut Conn, head: &mut [u8; http::HEAD_MAX], st: u16, why: &str, served: u16, keep: bool) {
+    use core::fmt::Write;
+    let mut body = [0u8; 256];
+    let bl = {
+        let mut w = crate::mcstate::JsonBuf::new(&mut body);
+        if st == 200 {
+            let _ = write!(w, "{{\"ok\":true,\"received\":{}}}", crate::modelup::received());
+        } else {
+            w.raw("{\"ok\":false,\"refused\":");
+            w.string(why);
+            w.raw("}");
+        }
+        w.len
+    };
+    let reason = match st {
+        200 => "OK",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        409 => "Conflict",
+        _ => "Bad Request",
+    };
+    let hlen = {
+        let mut w = crate::mcstate::JsonBuf::new(&mut head[..]);
+        let _ = write!(w, "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n",
+            st, reason, bl, if keep { "keep-alive" } else { "close" });
+        let _ = w.write_str(core::str::from_utf8(&body[..bl]).unwrap_or(""));
+        if w.overflow { 0 } else { w.len }
+    };
+    *c = Conn::Sending { hlen, hoff: 0, body: Src::Static(b""), boff: 0, keep, carry: 0, served: served.saturating_add(1) };
 }
