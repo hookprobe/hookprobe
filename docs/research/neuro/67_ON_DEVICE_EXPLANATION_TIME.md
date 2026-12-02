@@ -128,7 +128,7 @@ over a ~17 GB/s LPDDR4X bus, so ≈ 65 ms. That is a published-figure estimate, 
    engine speed.
 3. **The contract change (B)** is Neuro work: re-run the explainer gates with a static system prompt. It is worth it
    only together with A, and adds about 3 minutes on a real window today. Neuro can do it if the operator wants it.
-4. **The answer bound.** The metal run used 1,600 tokens. At today's speed that is up to 32 minutes for one answer.
+4. **The answer bound** *(corrected in §8: the explainer's bound is the contract's 700)*. The metal run used 1,600 tokens. At today's speed that is up to 32 minutes for one answer.
    The golden answer is 184 tokens, so a bound near 256–320 would cap the worst case.
 
 ## 6. Limits
@@ -196,9 +196,61 @@ the fixed 262 tokens. `[P-model-real]` runs from an empty cache, so 8.2 minutes 
 a later job should already be near A's row. No new engine code is needed. Lever B stays Neuro's and the operator's.
 
 **The answer bound** at 767 ms per token: 1,600 tokens can take 20.5 minutes; 320 caps it at 4.1 minutes and 256 at
-3.3 minutes. The advice in §5 (256–320) stands; the Conductor has recommended 320 to HomePods (`Limits::max_answer`
-is 1,600 today). Whether a 6–8-minute explanation is acceptable at all is the operator's decision; until then the
-compute budget per job stays 120 s.
+3.3 minutes. The advice in §5 (256–320) stands. *(The bound and budget figures in this paragraph are corrected in
+§8.)*
 
 **§5 advice 1 is done** for the clock. The next largest factor is the remaining ~4.4×, concentrated in the answer
 phase. The PC-sample histogram should locate it.
+
+## 8. The answer bound: corrections and the measured answer lengths (2026-12-03)
+
+**Corrections to §5 item 4 and §7** (the Conductor, #1907):
+- **1,600 is not the explainer's bound.** It is the kernel gate model's figure (its answers are 1,558 tokens). The
+  explainer's bound is Neuro's contract: `conductor_p0::MAX_ANSWER_TOKENS` = **700**, the same as `run_eval.py`'s
+  `--max-tokens`. HomePods was asked to pass `Limits::max_answer = 0`, which selects it, for the real model.
+- **The Conductor's recommendation of 320 to HomePods is withdrawn.** Lowering 700 is a contract change: Neuro
+  proposes it, the operator decides, and the Conductor changes the constant only after that.
+- **The compute budget is no longer 120 s.** By the operator's decisions of 2026-12-03, `MAX_COMPUTE_MS` and
+  `MAX_TTL_MS` are 900,000 ms (#1902, #1904), and HomePods' job budgets match (#1906).
+
+**What 900 s covers at today's speed** (5.024 s per prefill pass, 0.767 s per answer token; the Conductor's figures):
+
+| Job | Time |
+|---|---|
+| The golden job (70 passes, 184 tokens), measured | 493 s |
+| The longest answer measured on device (75 passes, 238 tokens) | ~560 s |
+| The contract's worst case (75 passes, 700 tokens) | ~914 s: **over 900 s, ends in `Abort::Timeout`** |
+| The same with a 320 bound | ~622 s |
+
+**How long ftFg's answers actually are.** Read from outputs already on disk; no new model run, and no blind set:
+
+| Source | Task | Answers | Median | Longest | Over 320 | At the 700 cap |
+|---|---|---|---|---|---|---|
+| Dev eval, ftFg Q4_K_M, closed mode (300 cases) | triage | 170 | 147 | **260** | 0 | 0 |
+| | injection | 80 | 153 | 204 | 0 | 0 |
+| | copilot | 25 | 700 | 700 | 25 | **25** |
+| | tool | 25 | 700 | 700 | 22 | **22** |
+| E2E attack-lab runs (doc 63), ftFg explainer on alert windows | triage | 1,012 (windows repeat across runs) | 141 | 216 | 0 | 0 |
+
+The Q8 file gives the same picture (41 answers at the cap, all copilot or tool).
+
+**What this says:**
+- **For the explainer job (triage on an alert window), a 320 bound would cut no answer measured so far.** The
+  longest is 260 tokens. Decoding is greedy, so a bound that is never reached cannot change an answer; on these sets
+  the explainer gates would score the same by construction. The margin is 60 tokens (23%), measured on the dev set
+  and the lab, not on the sealed blind sets, so a blind answer over 320 remains possible. A bound would turn it into
+  a cut answer that fails the schema, not a timeout.
+- **The copilot and tool tasks do not stop on their own.** 25 of 25 copilot answers and 22 of 25 tool answers run to
+  the 700 cap. Mostly they are not loops: measured as distinct 40-character chunks, 17 of 25 copilot answers and 18
+  of 22 tool answers are ≥ 97% distinct; the text simply never ends. 8 copilot answers repeat in part (73–89%
+  distinct) and 2 tool answers loop (24% distinct). 15 of the 22 tool answers fail the tool check. On the device either task would take about 15 minutes and end in a timeout. That
+  is a Neuro model finding, independent of the bound: if these tasks are ever routed to ftFg on the device, they need
+  a fix first (training data with a clear end, or a task-specific bound). The on-device explainer runs triage only
+  today.
+
+**Proposal (Neuro's; the operator decides):**
+1. Set the **explainer's** answer bound to **320** (triage and injection). It cuts nothing measured, and puts the
+   worst case at ~622 s, inside the 900 s budget.
+2. Keep copilot and tool out of the on-device path until their stopping is fixed, or give them their own bound.
+3. If adopted, re-run the explainer gates once with `--max-tokens 320` to record it, as the Conductor asked. By the
+   data above the expected result is identical scores.
