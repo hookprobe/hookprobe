@@ -57,6 +57,8 @@ mod mmio_legacy {
 /// VideoCore clock IDs (RPi firmware property interface).
 pub const CLK_EMMC: u32 = 1;
 pub const CLK_EMMC2: u32 = 12;
+/// The ARM cores' clock (one domain for the A76 cluster).
+pub const CLK_ARM: u32 = 3;
 /// VideoCore power-domain device IDs.
 pub const PWR_SDCARD: u32 = 0;
 
