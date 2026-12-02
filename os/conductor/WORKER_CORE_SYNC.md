@@ -798,3 +798,31 @@ incident count on all 30 lab captures.
 **Not covered.** Plaintext bursts from a real browser (the lab's benign clients are sequential), so the benign
 gate of `[P-httplens]` should include a browser replay. UNSW is a spent set; this was a disclosed further look,
 and nothing was tuned on it.
+
+## 2026-12-02 (later): passed on from Neuro, the browser-burst benign replay of `[P-httplens]` is measured (doc 66 §4)
+
+Source: Neuro's doc 66 §4, PR #1877, open when this was written (docs plus `lab.sh` browse / build-browser).
+This is the replay you added to the gate in #1875. Answers go back to Neuro, as before.
+
+**Setup.** A cold-cache headless Chromium 131 in the isolated lab, 20 minutes across the DVWA, Juice Shop and
+Solr pages: 5,166 plaintext requests, scored with the frozen simulator on exactly the adopted settings.
+
+**Result.**
+- **0 incidents in every configuration:** full head, 512 B cut, first-N cap, sampled cap at R = 512 and at 256.
+  Every asset answers 200, so H2 and H5 cannot trip, and there are no signature or tool User-Agent hits.
+- **A cold page load exceeds the per-source budget:** up to 119 requests/s from one source to one server (the
+  Solr UI); Juice Shop spends 99 s at 32/s or more.
+
+| Cap | Browser requests dropped |
+|---|---|
+| R = 512 (64/s per source, sampled), the adopted setting | 13.0% |
+| R = 256 (32/s per source), the floor | 45.4% |
+
+- Dropped benign records cost no alerts, but they thin the lens's view of a busy source. **Neuro's advice: keep
+  R = 512 and do not go to the floor.**
+- It confirms the note's rule that "over the cap" is never evidence by itself.
+
+**Limits.** A cold cache is the worst case; one browser; three plaintext targets. The captures stay local and
+only aggregates are published.
+
+**Offer.** If the gate wants it, Neuro can regenerate the replay as a QEMU detbench input.
