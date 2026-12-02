@@ -441,15 +441,33 @@ pub fn boot_check() -> usize {
 /// The revocation epoch, durably bumped (`Signer` semantics: workers refuse every older capability once announced).
 /// With no DataVolume at all nothing was ever signed, so there is nothing to revoke: true (a busy store is NOT that
 /// case: it fails the bump, and the caller refuses).
-fn bump_epoch_durable() -> bool {
-    Store.bump_epoch().is_some() || store_absent()
+///
+/// KR-3 (6) + conductor #1894: every bump leaves a `Revoked` ledger record naming the new epoch (`cause` =
+/// `conductor_core::ledger::revoked::*`), so the ledger's freshness check can test CondEpoch strictly. The revocation
+/// itself never waits on the ledger: it is in force (RAM, then the durable epoch) before the record is attempted, and a
+/// record the ledger cannot take is counted in `UNRECORDED` like a refusal.
+fn bump_epoch_durable(cause: u16) -> bool {
+    // open (boot-check) the ledger BEFORE the epoch moves: a fresh ledger is recognised by CondCtr = CondEpoch = 0, so
+    // the first revocation on a fresh device must find it open, or its own Revoked record could never be appended
+    if let Some(k) = lkeys() {
+        let _ = claimed_all(|d, g, led| Some(ledger_check(d, g, led, &k, false)));
+    }
+    match Store.bump_epoch() {
+        Some(e) => {
+            if ledger_record(&LRecord::revoked(cause, e)).is_err() {
+                UNRECORDED.fetch_add(1, Ordering::Relaxed);
+            }
+            true
+        }
+        None => store_absent(),
+    }
 }
 
 /// Revoke-all / "start over" (`ownerapi`, before its `OP_CLEAR` is journaled): forget every pairing in RAM first, then
 /// bump the revocation epoch durably. false = the epoch did not persist: the caller refuses the operation.
 pub fn revoke_all() -> bool {
     journal_reset();
-    bump_epoch_durable()
+    bump_epoch_durable(conductor_core::ledger::revoked::ALL)
 }
 
 /// Remove one pairing from the live state (RAM first: a revocation takes effect before it is durable).
@@ -542,7 +560,7 @@ pub fn unpair(mut o: OwnerOp, tier: Tier, worker_pk: &[u8; 32], append: &mut dyn
         if !revoke_ram(t[0], worker_pk) {
             return Err("core");
         }
-        if !bump_epoch_durable() {
+        if !bump_epoch_durable(conductor_core::ledger::revoked::PAIRING) {
             return Err("revocation epoch not durable");
         }
         let mut r = oj::rec(Kind::Conductor, OP_REMOVE, &t, V_PAIRING, b"unpair");
@@ -573,7 +591,7 @@ pub fn set_policy(mut o: OwnerOp, p: &OwnerPolicy, append: &mut dyn FnMut(oj::Re
                 n
             })
             .ok_or("core")?;
-        if narrowing && !bump_epoch_durable() {
+        if narrowing && !bump_epoch_durable(conductor_core::ledger::revoked::POLICY) {
             return Err("revocation epoch not durable");
         }
         let mut r = oj::rec(Kind::Conductor, OP_SET, &b, V_POLICY, b"policy");
@@ -1668,8 +1686,9 @@ pub fn durable_selftest() -> bool {
 // prev_f lies below the ring's window floor (next_seq - nslots); otherwise the head was deleted (tampering). A
 // zeroed anchor counts as a fresh ledger only while CondCtr is 0 (no capability was ever signed on this device);
 // otherwise, and for any anchor that does not decode (even over an empty ring), the ledger is broken
-// (AnchorMissing) with an empty bucket: never a silent genesis restart. (CondEpoch is not part of freshness: a
-// revoke-all before the first sign bumps it legitimately with no ledger record, the ledger has no epoch kind yet.)
+// (AnchorMissing) with an empty bucket: never a silent genesis restart. CondEpoch is part of freshness too: every
+// epoch bump (revoke-all, unpair, a narrowing policy) appends a `Revoked` record naming the new epoch (conductor
+// #1894), so a zeroed anchor counts as fresh only while CondCtr AND CondEpoch are both 0.
 // A ring that is not there at first use (not mounted / not readable) is not sticky: nothing is signed and the check
 // runs again at the next use.
 //
@@ -2170,8 +2189,9 @@ fn ledger_open(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, k: &LKeys) -> Opt
             led.broken = Some(Broken::AnchorAhead);
             return Some(());
         }
-        // zeroed: fresh only on a device that never signed
-        ALoad::Fresh if ctr == 0 => ARec { a: Anchor::EMPTY, head_f: NO_F, b: Bucket::FULL, ctr, epo, ref_ms: NO_MS },
+        // zeroed: fresh only on a device that never signed AND never revoked (every epoch bump leaves a Revoked record,
+        // conductor #1894, so a zeroed anchor under a moved CondEpoch means the chain was removed)
+        ALoad::Fresh if ctr == 0 && epo == 0 => ARec { a: Anchor::EMPTY, head_f: NO_F, b: Bucket::FULL, ctr, epo, ref_ms: NO_MS },
         ALoad::Fresh | ALoad::Invalid => {
             led.broken = Some(Broken::AnchorMissing);
             return Some(());
@@ -2789,14 +2809,29 @@ fn ledger_selftest(srk: &[u8; 32], signed_logged: bool, refused_logged: bool) ->
     let _ = raw(geo.anc, Some(&[0u8; 512]));
     let _ = raw(geo.anc + 1, Some(&[0u8; 512]));
     let garbage = garbage && ledger_reboot().is_some_and(|s| s.broken.is_none() && s.tokens == LEDGER_BURST && s.head == 0);
-    let anchor_rows = invalid && bound && zeroed && garbage;
+    // 15. (conductor #1894) every epoch bump leaves a Revoked record naming the new epoch, the ledger stays whole; a
+    //     zeroed anchor under a moved CondEpoch (the chain removed after a revoke-all, no sign ever) is broken, never fresh
+    let _ = swap_test(Some(test_ram()));
+    let rv_ok = bump_epoch_durable(conductor_core::ledger::revoked::ALL);
+    let e_now = Store.epoch();
+    let rv = ledger_last();
+    let rv_stat = ledger_stat();
+    let revoked_rec = rv_ok
+        && rv.is_some_and(|(k, _, code, dg)| k == LKind::Revoked as u8 && code == conductor_core::ledger::revoked::ALL
+            && e_now.is_some_and(|e| dg[..4] == e.to_le_bytes() && dg[4..].iter().all(|&b| b == 0)))
+        && rv_stat.is_some_and(|s| s.broken.is_none() && s.head == 1)
+        && counter_now() == Some(0);
+    let _ = raw(geo.anc, Some(&[0u8; 512]));
+    let _ = raw(geo.anc + 1, Some(&[0u8; 512]));
+    let epoch_strict = ledger_reboot().is_some_and(|s| s.tokens == 0 && s.broken == Some(Broken::AnchorMissing)) && ledger_ready() == Err(REF_LEDGER_BROKEN);
+    let anchor_rows = invalid && bound && zeroed && garbage && revoked_rec && epoch_strict;
     TEST_UP.store(0, Ordering::Relaxed);
     FAULT.store(0, Ordering::Relaxed);
     zero(&mut lk);
 
     let pass = signed_logged && refused_logged && fresh && landed && cross && rolled && torn && edited && tail && pure && priority && head_del && relabelled && budget && coalesced && anchor_rows;
     kprint!(
-        " [P-cond-ledger] {} — KR-3 row 6 (ADR 0071 C1), QEMU gate target (own ring; the CM5 path is compiled, NOT exercised, and fail-closed: every Sign refused with REF_NO_LEDGER until evlog::with has a lock, pre-G46): every conductor_sign leaves a conductor_core::ledger::Record in the sealed evidence log (fslog record type {}, written by LogStore::append_sealed: the log's existing append path, HQKSEAL1 under the ledger's own seal key HKDF(VEK, HQ-conductor-ledger-seal-v1)), chained by conductor_core::chain under HKDF(SRK, HQ-conductor-ledger-v1); anchor + budget in CondAnchor (2062+2), bound to CondCtr / CondEpoch | the harness's signed capability is in the ledger (kind Signed, its capability id, digest = SHA-256 of the 397 bytes)={} a refusal is in it (kind Refused, code)={} | fresh (zeroed anchor and CondCtr 0): empty chain, full bucket={} | records land next to detection records, ciphertext at rest, a reboot replays the chain (4 entries)={} same verdict as conductor_core::chain::verify / ::recover={} | power cut between append and anchor: no capability, the ledger stops for the boot, the next boot rolls the entry forward once={} torn ring write discarded={} flipped ciphertext in a middle entry detected={} newest committed entry removed -> truncated={} | chain check: edited / removed / swapped / truncated / relabeled position / two past the anchor / evicted head vs head deleted inside the window / all evicted={} | ring wrap: {} of {} detection records evicted, the oldest ledger entries reported evicted_by_ring (not tampering)={} FIFO: every evicted detection is older than every surviving one and than the oldest surviving Conductor record={} | oldest surviving entry deleted inside the window -> tampering={} | a ledger record relabelled 7 -> evidence (framing digest recomputed) does not unseal as evidence, the evidence reader never sees it (it still unseals under the ledger seal key)={} | budget (Signed records only) {} burst, 1 per {} ms of accumulated uptime: spent ({} records) -> sign refused before any counter, no capability, a refusal still noted without spending, detections still land, a reboot does not refill, half the interval adds nothing, the full interval adds one={} | refusal flood: 1 Refused record per {} ms of accumulated uptime carrying the count (1, then 21 after 20 coalesced), none spends the budget, none unrecorded={} | anchor: undecodable -> broken + empty bucket, naming a CondCtr above the durable one -> broken (anchor-ahead), zeroed on a device that has signed (CondCtr 1) -> broken + empty bucket, garbage over an empty ring -> broken (no silent genesis restart) while zeroed on that never-signed device = fresh={}\n",
+        " [P-cond-ledger] {} — KR-3 row 6 (ADR 0071 C1), QEMU gate target (own ring; the CM5 path is compiled, NOT exercised, and fail-closed: every Sign refused with REF_NO_LEDGER until evlog::with has a lock, pre-G46): every conductor_sign leaves a conductor_core::ledger::Record in the sealed evidence log (fslog record type {}, written by LogStore::append_sealed: the log's existing append path, HQKSEAL1 under the ledger's own seal key HKDF(VEK, HQ-conductor-ledger-seal-v1)), chained by conductor_core::chain under HKDF(SRK, HQ-conductor-ledger-v1); anchor + budget in CondAnchor (2062+2), bound to CondCtr / CondEpoch | the harness's signed capability is in the ledger (kind Signed, its capability id, digest = SHA-256 of the 397 bytes)={} a refusal is in it (kind Refused, code)={} | fresh (zeroed anchor and CondCtr 0): empty chain, full bucket={} | records land next to detection records, ciphertext at rest, a reboot replays the chain (4 entries)={} same verdict as conductor_core::chain::verify / ::recover={} | power cut between append and anchor: no capability, the ledger stops for the boot, the next boot rolls the entry forward once={} torn ring write discarded={} flipped ciphertext in a middle entry detected={} newest committed entry removed -> truncated={} | chain check: edited / removed / swapped / truncated / relabeled position / two past the anchor / evicted head vs head deleted inside the window / all evicted={} | ring wrap: {} of {} detection records evicted, the oldest ledger entries reported evicted_by_ring (not tampering)={} FIFO: every evicted detection is older than every surviving one and than the oldest surviving Conductor record={} | oldest surviving entry deleted inside the window -> tampering={} | a ledger record relabelled 7 -> evidence (framing digest recomputed) does not unseal as evidence, the evidence reader never sees it (it still unseals under the ledger seal key)={} | budget (Signed records only) {} burst, 1 per {} ms of accumulated uptime: spent ({} records) -> sign refused before any counter, no capability, a refusal still noted without spending, detections still land, a reboot does not refill, half the interval adds nothing, the full interval adds one={} | refusal flood: 1 Refused record per {} ms of accumulated uptime carrying the count (1, then 21 after 20 coalesced), none spends the budget, none unrecorded={} | anchor: undecodable -> broken + empty bucket, naming a CondCtr above the durable one -> broken (anchor-ahead), zeroed on a device that has signed (CondCtr 1) -> broken + empty bucket, garbage over an empty ring -> broken (no silent genesis restart) while zeroed on that never-signed device = fresh, a revoke-all leaves a Revoked record naming the new epoch and a zeroed anchor under that moved CondEpoch -> broken (conductor #1894)={}\n",
         if pass { "PASS" } else { "FAIL" }, RT_COND_LEDGER, signed_logged, refused_logged, fresh, landed, cross, rolled, torn, edited, tail, pure, evicted_ev, nw, wrapped, fifo, head_del, relabelled, LEDGER_BURST, LEDGER_REFILL_MS, spent, budget, LEDGER_REFILL_MS, coalesced, anchor_rows
     );
     pass
