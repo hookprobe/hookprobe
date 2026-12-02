@@ -617,7 +617,9 @@ impl Driver {
         // Someone else moved the AP (a bench wifi-diag move, a heal restart): end any move in flight without a
         // rollback on top, and follow the AP's actual channel.
         if let Phase::Executing { exec, target, .. } = self.phase {
-            if o.chosen != target && o.chosen != exec.lkg {
+            // block compare (review): a followed operating channel in the target's 80 MHz block under another primary is
+            // the target, not an external move — the verify / escalation then books the failed target's cooldown
+            if !readback_matches(target, o.chosen) && !readback_matches(exec.lkg, o.chosen) {
                 self.outcome(o.utc_s.unwrap_or(o.now_s), Outcome::Yielded(Fail::External));
                 self.phase = Phase::Idle;
             }

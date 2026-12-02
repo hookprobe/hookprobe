@@ -878,6 +878,8 @@ impl Exec {
                 // roll back at once only on an operating MISMATCH, or when the readback stays missing past the budget
                 match readback {
                     Some(rb) if !readback_matches(self.target, rb) => return self.rollback(Fail::Readback, now_s),
+                    // the AP down is a fact without any readback: NotServing at the old timing (review)
+                    None if !serving => return self.rollback(Fail::NotServing, now_s),
                     None if t < self.settle_s + self.recover_budget_s => return ExecAct::Wait,
                     None => return self.rollback(Fail::Readback, now_s),
                     Some(_) => {}
@@ -2027,7 +2029,11 @@ pub fn selftest() -> u32 {
         let r1 = z.step(SETTLE_S, verify_readback(op(CS_6_20)), true, false, 0, false); // -> Recover, clients not back yet
         let r2 = z.step(SETTLE_S + 1, verify_readback(None), true, false, 0, false); // one failed read: wait
         let r3 = z.step(SETTLE_S + 2, verify_readback(op(CS_6_20)), true, false, 4, false);
-        row(26, w == ExecAct::Wait && miss == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback)
+        // (e) no readback AND the AP down at settle -> Rollback(NotServing) at once (not a ~130 s wait)
+        let mut v = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let down = v.step(SETTLE_S, verify_readback(None), false, false, 0, false);
+        row(26, down == ExecAct::Rollback(Fail::NotServing)
+            && w == ExecAct::Wait && miss == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback)
             && held == ExecAct::Wait && esc == ExecAct::Escalate(Fail::Readback)
             && now_rb == ExecAct::Rollback(Fail::Readback) && back == ExecAct::RolledBack(Fail::Readback)
             && r1 == ExecAct::Wait && r2 == ExecAct::Wait && r3 == ExecAct::Commit
