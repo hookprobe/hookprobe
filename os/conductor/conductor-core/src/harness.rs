@@ -649,14 +649,11 @@ impl Harness {
             (State::AwaitSession, Event::SessionFailed) => self.finish(out, Outcome::Aborted(Abort::Session)),
             (State::AwaitSign, Event::Signed(blob)) => self.signed(blob, out),
             (State::AwaitSign, Event::SignRefused(_)) => self.finish(out, Outcome::Aborted(Abort::SignRefused)),
+            // A call's time bounds hold on the device's own clock at every event, not only at a Tick: a frame
+            // that arrives after the compute budget or the capability's expiry is not read.
+            (State::Streaming, Event::Frame(_) | Event::Tick) if self.call_overdue() => self.finish(out, Outcome::Aborted(Abort::Timeout)),
             (State::Streaming, Event::Frame(b)) => self.frame(b, out),
-            (State::Streaming, Event::Tick) => {
-                let limit = if self.has_cap { (self.cap.req.max_compute_ms, self.cap.expiry_ms) } else { (0, 0) };
-                let elapsed = self.now_ms.saturating_sub(self.call_started_ms);
-                if elapsed > u64::from(limit.0) || self.now_ms >= limit.1 {
-                    self.finish(out, Outcome::Aborted(Abort::Timeout));
-                }
-            }
+            (State::Streaming, Event::Tick) => {}
             // A worker frame outside a call (late, duplicate FINAL, replayed): the worker misbehaves.
             (_, Event::Frame(_)) => self.finish(out, Outcome::Rejected(Violation::AfterFinal)),
             (State::AwaitTool, Event::ToolResult { class, data }) => self.tool_result(class, Finding::None, data, out),
@@ -668,6 +665,12 @@ impl Harness {
             (_, Event::Tick) => {}
             _ => self.finish(out, Outcome::Aborted(Abort::HostProtocol)),
         }
+    }
+
+    /// The streaming call has used its compute budget, or its capability has expired, by the device's clock.
+    fn call_overdue(&self) -> bool {
+        let (budget, expiry) = if self.has_cap { (self.cap.req.max_compute_ms, self.cap.expiry_ms) } else { (0, 0) };
+        self.now_ms.saturating_sub(self.call_started_ms) > u64::from(budget) || self.now_ms >= expiry
     }
 
     fn start(&mut self, out: &mut Actions) {
