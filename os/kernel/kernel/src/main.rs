@@ -8168,7 +8168,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
-        let _ = harness::selftest();
+        let _ = harness::selftest(); #[cfg(all(feature = "kr3", feature = "smpboot", feature = "netsvc"))] let _ = condsign::selftest(); // kr3: [P-cond-sign]
         let _ = artstore::selftest(); #[cfg(feature = "kr2")] let _ = artstore::wl_selftest(); // kr2: K1 + the HQW1 store verifier
         #[cfg(not(feature = "cm5"))]
         let _ = cfgbundle::selftest(); // ADR 0059 step 2: HQCFG1 against the shared vectors
@@ -8433,7 +8433,7 @@ pub extern "C" fn kmain() -> ! {
 
     // --- P15-persist: M3.1 cross-restart persistence over file-backed virtio-blk
     //     (skips diskless; the two-boot proof is driven by validate.sh) ---
-    p15_persist_selftest();
+    p15_persist_selftest(); #[cfg(all(feature = "kr3", feature = "p15-write", not(feature = "cm5")))] let _ = condsign::durable_selftest(); // kr3 H2: [P-cond-durable]
 
     // --- P15-otafat: B2 OTA delivery — locate the inactive A/B slot inside the shared
     //     FAT32 boot partition and stage a candidate into its real sectors (driven by
@@ -20486,3 +20486,8 @@ fn p_asid_reclaim() -> bool {
     );
     pass
 }
+
+// KR-3 (3)+(4), ADR 0071 C1 (bench kr3): the Conductor delegation keys and the conductor_sign EL1 service. Declared last
+// so the shipping build's line numbers do not move.
+#[cfg(feature = "kr3")]
+mod condsign;

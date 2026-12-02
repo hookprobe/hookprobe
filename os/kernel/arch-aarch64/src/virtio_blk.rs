@@ -350,3 +350,31 @@ impl BlockDev for VirtioBlk {
         }
     }
 }
+
+/// KR-3 H2 (kernel bench feature `kr3`, its QEMU path): the first DATA disk (never a model disk) whose LBA 0
+/// satisfies `pick` — the Conductor's sealed counter opens the disk that carries the DataVolume partition, not just
+/// whichever data disk is first (the two-boot gate attaches a scratch disk for the other disk self-tests too).
+/// Slots follow `open_kind`'s rule: a slot known to hold a model disk is never brought up again.
+#[cfg(feature = "p15-write")]
+pub fn open_data_where(pick: impl Fn(&[u8; 512]) -> bool) -> Option<VirtioBlk> {
+    use core::sync::atomic::Ordering::Relaxed;
+    for (i, base) in blk_slots() {
+        let bit = 1u32 << i;
+        if SCANNED.load(Relaxed) & bit != 0 && MODEL_SLOTS.load(Relaxed) & bit != 0 {
+            continue;
+        }
+        let Some(dev) = VirtioBlk::bring_up(base) else { continue };
+        let mut s = [0u8; 512];
+        let read = dev.read_block(0, &mut s).is_ok();
+        if SCANNED.load(Relaxed) & bit == 0 {
+            if read && &s[..8] == MODEL_MAGIC {
+                MODEL_SLOTS.fetch_or(bit, Relaxed);
+            }
+            SCANNED.fetch_or(bit, Relaxed);
+        }
+        if read && &s[..8] != MODEL_MAGIC && pick(&s) {
+            return Some(dev);
+        }
+    }
+    None
+}

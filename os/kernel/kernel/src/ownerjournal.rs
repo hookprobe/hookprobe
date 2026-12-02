@@ -57,7 +57,7 @@ pub enum Kind {
     /// (`hal::lanaccess::encode`: device|any, prefix, ports, duration). value 1 = always (applied, replayed at boot);
     /// value 2 = temporary (an AUDIT record only — never replayed: the API holds it in RAM, so a reboot ends it).
     /// OP_REMOVE (target = the scope) removes it.
-    LanAccess = 10,
+    LanAccess = 10, #[cfg(feature = "kr3")] Conductor = 11, // kr3: KR-3 (4) Conductor pairings + owner policy (condsign.rs)
 }
 
 impl Kind {
@@ -72,7 +72,7 @@ impl Kind {
             7 => Some(Kind::AlertHook),
             8 => Some(Kind::FactoryReset),
             9 => Some(Kind::DeviceLabel),
-            10 => Some(Kind::LanAccess),
+            10 => Some(Kind::LanAccess), #[cfg(feature = "kr3")] 11 => Some(Kind::Conductor),
             _ => None,
         }
     }
@@ -87,7 +87,7 @@ impl Kind {
             Kind::AlertHook => "alert_hook",
             Kind::FactoryReset => "factory_reset",
             Kind::DeviceLabel => "device_label",
-            Kind::LanAccess => "lan_access",
+            Kind::LanAccess => "lan_access", #[cfg(feature = "kr3")] Kind::Conductor => "conductor",
         }
     }
 }
@@ -305,7 +305,7 @@ pub fn factory_reset_requested() -> bool {
     unsafe { RESET_REQ }
 }
 
-fn apply(r: &Record) -> Result<(), JErr> {
+fn apply(r: &Record) -> Result<(), JErr> { #[cfg(feature = "kr3")] if r.kind == Kind::Conductor as u8 { return crate::condsign::journal_apply(r); }
     if r.kind == Kind::DeviceLabel as u8 {
         let tl = r.tlen as usize;
         if tl < 6 {
@@ -378,7 +378,7 @@ fn apply(r: &Record) -> Result<(), JErr> {
     }
     if r.op == OP_CLEAR {
         unsafe { NRULES = 0 };
-        crate::lanaccess::table().clear(); // "start over" ends every owner exception too
+        crate::lanaccess::table().clear(); #[cfg(feature = "kr3")] crate::condsign::journal_reset(); // "start over" ends every owner exception too (kr3: and every Conductor pairing)
         return Ok(());
     }
     if r.kind == Kind::Artifact as u8 {
@@ -490,7 +490,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0;
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset();
         }
         self.last_mac = [0; 32];
         self.next_seq = 1;
@@ -633,7 +633,7 @@ impl Journal {
         let (nr, na) = unsafe { (NRULES, ART_LEN) };
         let rot = owner_rotation();
         let hook = unsafe { *core::ptr::addr_of!(HOOK_REC) };
-        let nl = unsafe { NLABELS };
+        let nl = unsafe { NLABELS }; #[cfg(feature = "kr3")] if 2 + nr + na + usize::from(rot.is_some()) + usize::from(hook.is_some()) + nl + crate::condsign::journal_count() > (3 + MAX_RULES + ART_N + LABELS_N).min(self.half_cap() as usize) { return Err(JErr::Full); }
         if 1 + nr as u64 + na as u64 + rot.is_some() as u64 + hook.is_some() as u64 + nl as u64 + 1 > self.half_cap() || nr + na > 600 {
             return Err(JErr::Full);
         }
@@ -683,7 +683,7 @@ impl Journal {
             seq += 1;
             n += 1;
         }
-        // G47: owner device labels survive compaction
+        #[cfg(feature = "kr3")] self.carry_conductor(&mut recs[..], &mut n, &mut prev, &mut seq, e2); // G47: owner device labels survive compaction (kr3: Conductor records first)
         let labels = unsafe { &(&*core::ptr::addr_of!(LABELS))[..nl] };
         for l in labels {
             let mut t = [0u8; 6 + LABEL_MAX];
@@ -718,7 +718,7 @@ impl Journal {
             *core::ptr::addr_of_mut!(HOOK_REC) = None;
             crate::alerthook::set(None);
             RESET_REQ = false;
-            NLABELS = 0;
+            NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset();
         }
         for b in &recs[1..n] {
             let _ = apply(&Record::decode(b));
@@ -891,7 +891,7 @@ pub fn clear() {
         *core::ptr::addr_of_mut!(HOOK_REC) = None;
         crate::alerthook::set(None);
         RESET_REQ = false;
-        NLABELS = 0;
+        NLABELS = 0; #[cfg(feature = "kr3")] crate::condsign::journal_reset();
     }
 }
 
@@ -1311,4 +1311,22 @@ pub fn anchor_selftest() -> (bool, bool, bool, bool, bool) {
     };
     clear();
     (rb_ok, reset_ok, ahead_ok, compact_ok, inactive_ok)
+}
+
+// ---- KR-3 (4), bench `kr3`: the Conductor records (pairings + owner policy) survive compaction ----
+#[cfg(feature = "kr3")]
+impl Journal {
+    /// Write the live Conductor state into the checkpoint being built (`compact`); the caller checked the room.
+    fn carry_conductor(&self, recs: &mut [[u8; REC_LEN]], n: &mut usize, prev: &mut [u8; 32], seq: &mut u64, e2: u32) {
+        crate::condsign::journal_records(&mut |mut r: Record| {
+            r.seq = *seq;
+            let (b, m) = self.seal(prev, &r, e2);
+            if let Some(slot) = recs.get_mut(*n) {
+                *slot = b;
+                *prev = m;
+                *seq += 1;
+                *n += 1;
+            }
+        });
+    }
 }
