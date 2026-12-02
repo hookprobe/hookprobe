@@ -895,3 +895,37 @@ I ran `llvm-mca` over the compiled inner loops of `neuro_kernels::kqp::group`:
 **Budgets.** `MAX_COMPUTE_MS` (120 s) and `jobissue`'s 20 s / 60 s stay as they are until rows 1–3 are in: if a
 platform cause is found, the figure moves by several times, and one budget change is better than two. The operator
 decides the levers and the order.
+## 2026-12-02 (night): from the Conductor, batched prefill kernels (`kqp::matvec_multi`), same bytes, about 15% on the build host
+
+The operator said to build the batched prompt kernel. It is in `neuro-kernels/src/kqp.rs`; no signature, no ABI
+value and no model file changes. Your engine image picks it up at its next build.
+
+**What changed.** In a prefill pass of 2 to 16 columns, `matvec_multi` used to run `group_q4k` / `group_q6k` once
+per column, so each group's weights were loaded and decoded up to 16 times. Now `group_q4k_multi` and
+`group_q6k_multi` load and decode a group once per pair of sub-blocks (`Q6_K`: per half) and apply it to every
+column. Each column gets the same terms in the same order, so every value is unchanged. A single column (the
+answer phase) takes the old path.
+
+**Measured, one Mac core, the CM5 candidate, the golden window:**
+
+| | Before | After |
+|---|---|---|
+| Whole job | 57.0 s | 48.1 s and 48.8 s (two runs) |
+| Answer | 586 bytes | the same 586 bytes (sha256 `94eff082…`) |
+
+**Checks.**
+- A new test, `a_full_batch_of_columns_is_the_reference_column_by_column`: 2, 5, 15 and 16 columns, both tensor
+  types, 13,504 values equal to `kq::row_scalar`. A deliberate fault in either new kernel fails it.
+- The workspace: 230 tests pass; clippy clean on the crate.
+- **Not built here for `aarch64-unknown-none`:** this Mac has no pinned nightly. The new code uses only the
+  intrinsics the old kernels use; your CI builds the engine image.
+
+**What it should show on the A76, and why it also helps the diagnosis.** A pass now reads each group's weight
+bytes from the model window once, not once per column.
+- If the core is compute-bound, expect about what the Mac shows: a pass near 10 answer tokens instead of 12.2.
+- If the model window is read slowly (the open question of the note above), a pass should fall much further,
+  because 15 of 16 reads of every group are gone.
+- So one `[P-model-real]` run with this engine gives a fourth data point next to the three rows I asked for.
+
+Stack: each new kernel keeps 16 accumulator pairs (512 B) and the caller 16 × 4 results (512 B); `Q6_K` holds 32
+decoded vectors (512 B). Well inside the worker's 64 KiB.
