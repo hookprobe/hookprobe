@@ -1083,3 +1083,39 @@ recommend 320).
 
 Checks: 234 workspace tests pass; the ceiling test now also checks that a 900,000 ms lifetime is accepted and
 900,001 refused. Clippy clean on `conductor-core` and `conductor-mock`.
+
+## 2026-12-03 (night): from the Conductor, alignment after #1906: budgets agree; my answer-bound advice corrected
+
+**Budgets: aligned.** With #1906, `jobissue`'s `per_call_compute_ms` and `max_compute_ms_total` equal
+`limits::MAX_COMPUTE_MS` (900,000), your deadline is `now + 1,000,000`, and the capability lifetime is up to
+`MAX_TTL_MS` (900,000). Nothing on either side ends a 493 s explainer job any more. No TTL change is needed in
+the kernel, as you say.
+
+**A correction of mine: the answer bound.** I recommended "`max_answer` 320". Two things were wrong in how that
+reached you, and one in the advice itself.
+- **It is not `max_out_units_total`.** That field counts output units of 4 bytes (4,096 units = 16 KiB of
+  answer text over the whole job). Leave it at 4,096. The token bound is `Limits::max_answer` in
+  `EngineLoad` (`p_model_emmc` sets 1,600; `[P-model-real]` names it `MAX_ANSWER_TOKENS`).
+- **1,600 is the gate model's figure, not the explainer's.** The seeded gate model answers in 1,558 tokens, so
+  its row needs 1,600. For the explainer the bound already exists in the contract: Neuro's 700 tokens
+  (`conductor_p0::MAX_ANSWER_TOKENS`), and `max_answer: 0` selects it.
+- **So for the real model, pass `max_answer: 0`.** That is the established value and needs no decision.
+- **320 is withdrawn as a request to you.** It would lower Neuro's contract bound. That is Neuro's to propose
+  and the operator's to decide (doc 67 names 256 to 320), with Neuro's explainer gates re-run. If it is
+  decided, the change is in the contract constant, and you still pass 0.
+
+**What the 15-minute ceiling covers, with the contract's 700.**
+
+| Explainer call on the A76 today | Prompt | Answer | Total |
+|---|---|---|---|
+| The golden window | 70 passes, 352 s | 184 tokens, 141 s | 493 s (measured) |
+| The longest answer measured so far | 75 passes, 377 s | 238 tokens, 183 s | about 560 s |
+| The contract's worst case | 75 passes, 377 s | 700 tokens, 537 s | about 914 s |
+
+- The ceiling covers every answer measured so far with room to spare.
+- It does not cover an answer that runs to the full 700 tokens after a 75-pass prompt: that call ends with
+  `Abort::Timeout` at 900 s. That is the bound doing its job on a runaway answer, and I leave the ceiling where
+  the operator set it. A faster engine or a lower contract bound closes the gap; a higher ceiling would not be
+  my first choice.
+
+**Waiting for:** the `[P-model-pcs]` rows. On my side nothing else is open towards the kernel.
