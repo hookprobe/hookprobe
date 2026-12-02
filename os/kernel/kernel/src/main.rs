@@ -19188,12 +19188,25 @@ fn p_model_emmc() {
             }
         }
     };
+    #[cfg(feature = "modelreal")] let real = model_real_is_reference(&window[p_off..p_off + p_len], len);
     let (d, _) = call(a, 900, job::op::ENGINE_LOAD, (base + load_off) as u64, 0);
     if d.status != job::status::OK {
+        #[cfg(feature = "modelreal")] if real { kprint!(" [P-model-real] FAIL the reference model was not admitted in place on core {} (status {:#x}, value {})\n", a.idx, d.status, d.value); }
         kprint!(" smp-engine: in-place ENGINE_LOAD on core {} -> {:#x}\n", a.idx, d.status);
         fail("the eMMC model was not admitted in place by the worker");
     }
     let need = d.value;
+    #[cfg(feature = "modelreal")]
+    if real {
+        // The reference model answers the gate's toy prompt with something else, and in minutes: the gate prompt and
+        // the C2b answer re-check are the gate model's; this model's answer is checked by [P-model-real].
+        kprint!(
+            " [P-model-emmc] PASS after the commit (load started t=+{} ms): model volume p3 at LBA {} (half at {}, gen {}), {} B read by eMMC in {} runs in {} ms ({} KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused), published in the window at {:#x}; core {} admitted the REFERENCE model IN PLACE ({} kernels, arena_need {} B); its answer is [P-model-real]'s\n",
+            t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
+        );
+        kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
+        return p_model_real(a, bytes, dotprod, freq);
+    }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
     let ok = d.status == job::status::OK
@@ -19892,6 +19905,206 @@ fn model_sig_in_ram(prefix: &[u8]) {
 #[cfg(all(feature = "smpengine", feature = "modelup"))]
 fn model_floor_after_commit() {
     modelup::boot_floor_after_commit(cfg!(not(all(feature = "late-confirm", not(feature = "apmode")))));
+}
+
+/// `[P-model-real]` inputs (bench `modelreal`, build.rs from HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}): the golden window
+/// (the context, as `hnx-lm entry --context` reads it), the build host's answer to it, and the head of the reference
+/// HNX file (its signed prefix and more).
+#[cfg(feature = "modelreal")]
+mod model_real {
+    pub static WINDOW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_window.bin"));
+    pub static ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_answer.bin"));
+    pub static HEAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_head.bin"));
+}
+
+/// `[P-model-real]` detection, from p_model_emmc after the seal: the published model is the reference model when its
+/// signed HNX prefix (in RAM, already verified with every Merkle segment) is byte-identical to the reference file's
+/// first bytes. The prefix holds the signed header and the Merkle root, so equal prefixes plus a verified payload mean
+/// the reference payload exactly. Anything else (the gate model, another model) is a SKIP, with what the header says.
+#[cfg(feature = "modelreal")]
+fn model_real_is_reference(prefix: &[u8], container_len: u64) -> bool {
+    let geometry = match neuro_hnx::Loader::open(prefix, &KernelModelTrust) {
+        Ok(l) => {
+            let h = *l.header();
+            (h.target, h.n_segments, h.segment_size(), h.manifest.payload_bytes)
+        }
+        Err(_) => (0, 0, 0, 0),
+    };
+    let same = prefix.len() <= model_real::HEAD.len() && prefix == &model_real::HEAD[..prefix.len()];
+    if same {
+        kprint!(
+            " model-real: the published model IS the reference model (signed prefix {} B byte-identical to HEQK_MODEL_REAL_HNX's; target {}, {} segments of {} KiB, payload {} B, container {} B)\n",
+            prefix.len(), geometry.0, geometry.1, geometry.2 >> 10, geometry.3, container_len
+        );
+    } else {
+        kprint!(
+            " [P-model-real] SKIP the published model is not the reference model (prefix {} B differs from HEQK_MODEL_REAL_HNX's first bytes; target {}, {} segments of {} KiB, payload {} B): stage the reference model in the active p3 half\n",
+            prefix.len(), geometry.0, geometry.1, geometry.2 >> 10, geometry.3
+        );
+    }
+    same
+}
+
+/// Guard A's output for the golden context (bench `modelreal`): the redacted context the prompt shows.
+#[cfg(feature = "modelreal")]
+static mut MODEL_REAL_SHOWN: [u8; 32 * 1024] = [0; 32 * 1024];
+
+/// `[P-model-real]` (bench `modelreal`, CM5 `smpengine`): the REAL language model, published by p_model_emmc and
+/// admitted IN PLACE on worker `a`, answers the golden window. Core 0 builds the explainer prompt from the window the
+/// way `hnx-lm entry` does (guard A, Neuro's system prompt with the closed schema for the ids shown, the user framing,
+/// the chat template: neuro_contract, unchanged) into the read-only job window, runs ONE ENGINE_INFER from an empty
+/// cache (ENGINE_LOAD just zeroed the kept block) and compares the answer with the build host's, byte for byte.
+/// Timing is core 0's cntpct: the prompt phase ends when the progress word first shows an answer token (the engine's
+/// own TTFT point), the answer phase is the rest. A line every 15 s while the job runs; cancelled after 30 min.
+/// Nothing arms a watchdog here: HBoot's trial watchdog was disarmed by the commit before p_model_emmc, and the runtime
+/// watchdog starts only in the AP loop, later.
+#[cfg(feature = "modelreal")]
+fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool, freq: u64) {
+    use arch_aarch64::smp::{worker::job, RESULT_BYTES};
+    use neuro_contract::{context_ids, guard, write_system, IdList, Lang, Out, CHAT_ASSISTANT, CHAT_SYSTEM, CHAT_USER, USER_HEAD, USER_MID};
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-model-real] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    const MAX_ANSWER_TOKENS: u32 = 1600; // p_model_emmc's EngineLoad::max_answer
+    let golden = model_real::ANSWER;
+    if HEADER + golden.len() > RESULT_BYTES {
+        fail("the golden answer does not fit the worker's result window");
+    }
+    // 1) The prompt, as hnx-lm entry builds it from a context file, written at the start of the job window (below
+    //    the load block at its end). A context or prompt that does not fit is a FAIL, never truncated.
+    let mut context = model_real::WINDOW;
+    while let [rest @ .., b'\n'] = context {
+        context = rest;
+    }
+    let scratch = unsafe { &mut *core::ptr::addr_of_mut!(MODEL_REAL_SHOWN) };
+    let mut o = Out::new(scratch);
+    if guard::guard_a(context, &mut o).is_err() {
+        fail("guard A refused the golden window (not UTF-8, or its redaction does not fit 32 KiB)");
+    }
+    let n_shown = o.n;
+    let shown = &scratch[..n_shown];
+    let (mut facts, mut ents) = (IdList::new(), IdList::new());
+    if context_ids(shown, &mut facts, &mut ents).is_err() || facts.is_empty() {
+        fail("the golden window names no fact ids (context_ids)");
+    }
+    let load_off = bytes.len() - 512;
+    let mut p = Out::new(&mut bytes[..load_off]);
+    let mut built = p.put(CHAT_SYSTEM.as_bytes()).is_ok() && write_system(Lang::En, &facts, &ents, true, &mut p).is_ok();
+    for part in [CHAT_USER.as_bytes(), USER_HEAD.as_bytes(), shown, USER_MID.as_bytes(), b"Assess this window.", CHAT_ASSISTANT.as_bytes()] {
+        built = built && p.put(part).is_ok();
+    }
+    if !built {
+        kprint!(" model-real: the prompt needs more than the job window's {} B below the load block\n", load_off);
+        fail("the prompt does not fit the job window");
+    }
+    let prompt_len = p.n;
+    let ph = boot_abi::sha256::digest(&bytes[..prompt_len]);
+    kprint!(
+        " model-real: prompt {} B (sha256 {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}..) from the {}-byte golden window ({} B shown after guard A, {} fact ids); expected answer {} B; core {} ({}); a line every 15 s\n",
+        prompt_len, ph[0], ph[1], ph[2], ph[3], ph[4], ph[5], ph[6], ph[7], model_real::WINDOW.len(), n_shown, facts.len(), golden.len(), a.idx,
+        if dotprod { "NEON+DotProd" } else { "scalar" }
+    );
+    // 2) One job, timed by core 0.
+    let r = a.result().unwrap_or_else(|| fail("no result region"));
+    r.fill(0);
+    a.set_cancel(false);
+    if !a.submit(job::Job { id: 950, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
+        fail("job ring full");
+    }
+    a.doorbell();
+    let t0 = now();
+    // The progress word may still hold the previous job's count until the worker resets it at the job's start:
+    // the prompt phase ends at the first answer token seen AFTER a zero.
+    let (mut seen_zero, mut t_first, mut last_line, mut cancel_at) = (false, None::<u64>, t0, None::<u64>);
+    let (limit, grace) = (freq * 30 * 60, freq * 120);
+    let d = loop {
+        let prog = a.progress();
+        let t = now();
+        if prog == 0 {
+            seen_zero = true;
+        } else if seen_zero && t_first.is_none() {
+            t_first = Some(t);
+        }
+        if let Some(d) = a.poll() {
+            break d;
+        }
+        if t.wrapping_sub(last_line) >= freq * 15 {
+            last_line = t;
+            kprint!(
+                " model-real: t=+{} s, {} ({} answer tokens so far)\n",
+                t.wrapping_sub(t0) / freq,
+                if t_first.is_some() { "answer phase" } else { "prompt phase" },
+                if seen_zero { prog } else { 0 }
+            );
+        }
+        match cancel_at {
+            None if t.wrapping_sub(t0) > limit => {
+                kprint!(" model-real: no answer after 30 min: cancelling (progress {})\n", prog);
+                a.set_cancel(true);
+                cancel_at = Some(t);
+            }
+            Some(c) if t.wrapping_sub(c) > grace => fail("no answer in 30 min, and the cancelled job did not return in 120 s"),
+            _ => {}
+        }
+    };
+    let t_end = now();
+    a.set_cancel(false);
+    if cancel_at.is_some() {
+        kprint!(" [P-model-real] FAIL no answer in 30 min on core {}: cancelled (status {:#x}); no tokens/s figure\n", a.idx, d.status);
+        smp_gate_fail();
+    }
+    // 3) The figures.
+    let word = |i: usize| u32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+    let (toks, prefill, passes, reused) = (word(0), word(1), word(2), word(3));
+    let ms = |ticks: u64| ticks * 1000 / freq;
+    let total_ms = ms(t_end.wrapping_sub(t0));
+    let n = d.value as usize;
+    let ok_status = d.status == job::status::OK && n <= RESULT_BYTES - HEADER;
+    let answer = if ok_status { &r[HEADER..HEADER + n] } else { &r[HEADER..HEADER] };
+    let identical = ok_status && answer == golden;
+    let diff_at = answer.iter().zip(golden).position(|(x, y)| x != y).unwrap_or(answer.len().min(golden.len()));
+    let phases = match t_first {
+        Some(tf) => {
+            let (pm, am) = (ms(tf.wrapping_sub(t0)), ms(t_end.wrapping_sub(tf)));
+            let (tps10, mspt) = (u64::from(toks) * 10_000 / am.max(1), am / u64::from(toks.max(1)));
+            (pm, am, tps10, mspt, true)
+        }
+        None => (0, 0, u64::from(toks) * 10_000 / total_ms.max(1), total_ms / u64::from(toks.max(1)), false),
+    };
+    let (pm, am, tps10, mspt, split) = phases;
+    let overall10 = u64::from(toks) * 10_000 / total_ms.max(1);
+    let verdict = if identical { "PASS" } else { "FAIL" };
+    kprint!(
+        " [P-model-real] {} the REAL model (reference HNX, in place) on core {} ({} kernels), one ENGINE_INFER from an empty cache: answer {} B, BYTE-IDENTICAL to the build host's {} B: {}{}; status {:#x}; prompt {} B in {} prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), {} answer tokens in {} answer passes ({} prompt tokens reused); total {} ms; ",
+        verdict, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, n, golden.len(), if identical { "yes" } else { "no" },
+        if identical { "" } else { " (see the first differing offset below)" }, d.status, prompt_len, prefill, toks, passes, reused, total_ms
+    );
+    if split {
+        kprint!(
+            "prompt phase {} ms ({} ms per prefill pass), answer phase {} ms: {}.{} tok/s, {} ms per answer token (answer phase); {}.{} tok/s over the whole job; {}; answer bound {} tokens\n",
+            pm, pm / u64::from(prefill.max(1)), am, tps10 / 10, tps10 % 10, mspt, overall10 / 10, overall10 % 10, RATE_LABEL, MAX_ANSWER_TOKENS
+        );
+    } else {
+        kprint!(
+            "prompt/answer split NOT observed (no answer token seen on the progress word after its reset): total only: {}.{} tok/s, {} ms per answer token over the whole job (prompt included); {}; answer bound {} tokens\n",
+            tps10 / 10, tps10 % 10, mspt, RATE_LABEL, MAX_ANSWER_TOKENS
+        );
+    }
+    if !identical {
+        kprint!(" model-real: first differing offset {} (device {} B, host {} B); device bytes from there: ", diff_at, answer.len(), golden.len());
+        for &c in answer.iter().skip(diff_at).take(160) {
+            kprint!("{}", if (0x20..0x7f).contains(&c) { c as char } else { '.' });
+        }
+        kprint!("\n");
+        smp_gate_fail();
+    }
 }
 
 // M2 Gate-R metal attribution (the [SEPDIAG] line), prod `sepdiag` + the AP bench flavour `apsepdiag` (PS-13). Declared
