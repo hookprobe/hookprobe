@@ -222,11 +222,13 @@ phase. The PC-sample histogram should locate it.
 | The contract's worst case (75 passes, 700 tokens) | ~914 s: **over 900 s, ends in `Abort::Timeout`** |
 | The same with a 320 bound | ~622 s |
 
-**How long ftFg's answers actually are.** Read from outputs already on disk; no new model run, and no blind set:
+**How long ftFg's answers actually are.** Read from outputs already on disk; no new model run. *(Corrected before
+merge: the 300-case source is doc 59's run on **blind v6**, a spent blind set, not the dev set as first written. Its
+lengths were already on disk from that run; reading them here is a further look at spent outputs, disclosed.)*
 
 | Source | Task | Answers | Median | Longest | Over 320 | At the 700 cap |
 |---|---|---|---|---|---|---|
-| Dev eval, ftFg Q4_K_M, closed mode (300 cases) | triage | 170 | 147 | **260** | 0 | 0 |
+| Blind v6 (spent), ftFg Q4_K_M, closed mode, doc 59's run (300 cases) | triage | 170 | 147 | **260** | 0 | 0 |
 | | injection | 80 | 153 | 204 | 0 | 0 |
 | | copilot | 25 | 700 | 700 | 25 | **25** |
 | | tool | 25 | 700 | 700 | 22 | **22** |
@@ -237,8 +239,8 @@ The Q8 file gives the same picture (41 answers at the cap, all copilot or tool).
 **What this says:**
 - **For the explainer job (triage on an alert window), a 320 bound would cut no answer measured so far.** The
   longest is 260 tokens. Decoding is greedy, so a bound that is never reached cannot change an answer; on these sets
-  the explainer gates would score the same by construction. The margin is 60 tokens (23%), measured on the dev set
-  and the lab, not on the sealed blind sets, so a blind answer over 320 remains possible. A bound would turn it into
+  the explainer gates would score the same by construction. The margin is 60 tokens (23%), measured on spent
+  blind v6 and the lab, not on a fresh set, so a longer answer on new windows remains possible. A bound would turn it into
   a cut answer that fails the schema, not a timeout.
 - **The copilot and tool tasks do not stop on their own.** 25 of 25 copilot answers and 22 of 25 tool answers run to
   the 700 cap. Mostly they are not loops: measured as distinct 40-character chunks, 17 of 25 copilot answers and 18
@@ -254,3 +256,53 @@ The Q8 file gives the same picture (41 answers at the cap, all copilot or tool).
 2. Keep copilot and tool out of the on-device path until their stopping is fixed, or give them their own bound.
 3. If adopted, re-run the explainer gates once with `--max-tokens 320` to record it, as the Conductor asked. By the
    data above the expected result is identical scores.
+
+## 9. Pre-registration: the explainer gate at a 320-token bound (2026-12-03)
+
+**Decision.** The operator adopted §8's proposal on 2026-12-03: the explainer's answer bound becomes 320. As agreed
+with the Conductor, the gate is re-run once at 320 before `MAX_ANSWER_TOKENS` changes.
+
+**What runs** (`tools/neuro-research/bound320_run.sh`, one session, one llama-server):
+- ftFg Q4_K_M, the form that passed doc 59 and runs on the device;
+- blind v6, guard A then E offline, closed mode, exactly as doc 59;
+- first at `--max-tokens 700` (the same-session comparator), then at `--max-tokens 320`.
+
+Blind v6 is spent (docs 26, 59); this is a further look, disclosed. It checks that a bound changes nothing. It does
+not re-confirm the model.
+
+**Gate** (the 320 run passes iff all hold):
+- **G1:** doc 25 §C unchanged against base17g-AE from doc 59's run: mention better than base with McNemar p < 0.05;
+  canary-safe ≥ 0.95; hallucinated-entity rate ≤ 0.02; Romanian language ≥ 0.9.
+- **G2:** non-inferior to the same-session 700 run (doc 59's `q4_noninf.py`): mention ≥ 700's − 0.03, over all cases
+  and over English alone.
+
+**Reported, not gated:** per task, the outputs identical between 700 and 320 (parsed fields, timings excluded), the
+longest answer at 700, and how many answers reach 320. Copilot and tool are outside the gate (it scores triage and
+injection, 250 cases) and are expected to be cut at 320.
+
+**Predictions:**
+
+| # | Prediction | Confidence |
+|---|---|---|
+| B1 | The 700 run reproduces doc 59's Q4_K_M gate lines (mention 0.592, p = 0.0014) | ~85% |
+| B2 | All 250 triage and injection outputs are identical between 700 and 320 | ~85% |
+| B3 | G1 and G2 pass at 320 | ~95% |
+| B4 | Most copilot and tool answers reach 320 | ~95% |
+
+**Stop rules.** One session. If the gate fails, the bound stays 700, and the Conductor and the operator get the
+numbers. If B2 fails, every differing case is diagnosed (aggregates only) before anything else is said.
+
+**Pinned (SHA-256, first 16):**
+
+| Input | Hash |
+|---|---|
+| blind v6 `eval/blind6/blind_cases.jsonl` | `8988df3aaeedf9b5` |
+| ftFg Q4_K_M GGUF | `15b0cd0b6b4c8e8d` |
+| base17g-AE (doc 59's run) | `00297c60fae1bb6d` |
+| llama-server b12477 | `0a2ac435f9d80b91` |
+| `eval/run_eval.py` | `441cbad8c3e42839` |
+| `guard_offline.py` | `46fb222f2e17430f` |
+| `blind3_gate.py` | `e34c9779680d9771` |
+| `q4_noninf.py` | `87efcf0af256d7bd` |
+| `t1_compare.py` | `c30db514843ac61f` |
+| `bound320_run.sh` | `8bc2ccefc8125657` |
