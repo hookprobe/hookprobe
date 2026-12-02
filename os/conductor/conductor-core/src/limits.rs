@@ -25,8 +25,14 @@ pub const MAX_TOOL_REFUSALS: u8 = 2;
 pub const MAX_CITES: usize = 16;
 /// Bytes of the answer's summary text.
 pub const MAX_SUMMARY: usize = 2400;
-/// Longest a capability may live (device lease and token expiry), in ms.
-pub const MAX_TTL_MS: u64 = 5 * 60 * 1000;
+/// Longest a capability may live (device lease and token expiry), in ms: 15 minutes, for every tier (the
+/// operator's decision of 2026-12-03; it was 5 minutes).
+///
+/// It equals [`MAX_COMPUTE_MS`] on purpose: the harness ends a call when its capability expires, so a shorter
+/// lifetime would cut a call its compute budget allows. A longer lifetime keeps a leaked or stale capability
+/// usable for longer; what does not depend on it: a capability is single-use and bound to one worker key, one
+/// session and one request hash, and the revocation epoch ends every capability at once.
+pub const MAX_TTL_MS: u64 = 15 * 60 * 1000;
 /// Ceiling for any single call's compute budget, in ms: 15 minutes (the operator's decision of 2026-12-03).
 ///
 /// Set from the first real model on a CM5 worker core (`[P-model-real]`, A76 at 2.4 GHz, 2026-12-02): 5,024 ms
@@ -34,8 +40,7 @@ pub const MAX_TTL_MS: u64 = 5 * 60 * 1000;
 /// planned for is 75 prompt passes and a 320-token answer, about 622 s; this leaves about 45% above it.
 /// It is a ceiling, not a budget: the issuer still sets each job's own `per_call_compute_ms` below it.
 ///
-/// A call cannot outlive its capability, so [`MAX_TTL_MS`] also bounds a call: a job that needs more than that
-/// lifetime ends with `Abort::Timeout` whatever this ceiling says.
+/// A call cannot outlive its capability, so [`MAX_TTL_MS`] is kept equal to this ceiling.
 pub const MAX_COMPUTE_MS: u32 = 900_000;
 /// Ceiling for input / output units of one call. A unit is 4 bytes of UTF-8 (see [`units`]); the worker's
 /// real tokenizer may count differently, so the device enforces its own count as well as the worker's.
@@ -49,3 +54,6 @@ pub fn units(bytes: usize) -> u32 {
     let u = bytes.div_ceil(4);
     u32::try_from(u).unwrap_or(u32::MAX)
 }
+
+// A call's compute ceiling never exceeds the longest capability lifetime (see `MAX_TTL_MS`).
+const _: () = assert!(MAX_COMPUTE_MS as u64 <= MAX_TTL_MS);
