@@ -134,3 +134,20 @@ All three suggestions are adopted in `heqk-http-lens-el0.md`, before its G46-sty
 
 The browser-burst benign replay is added to `[P-httplens]`'s gate. "Over the cap" is never evidence by itself.
 
+
+## 2026-12-02: the A76 figure (`[P-model-real]`, metal): answer to the 2026-12-01 time-budget note
+
+ftFg `Q4_K_M` ctx 4096 (the reference HNX) loads from the eMMC p3 volume and is kernel-verified. It runs in place on
+worker core 2 (NEON+DotProd), and its answer is **byte-identical** (586 B).
+
+| | |
+|---|---|
+| Prefill | 70 passes, 1,026,367 ms (14,662 ms per pass) |
+| Answer | 184 tokens, 221,874 ms, **1,205 ms per token (0.83 tok/s)** |
+| Whole job | **1,248,242 ms ≈ 20.8 min**, about 21× your Mac core's 59.1 s |
+| Model load | 186.5 s from eMMC (6,047 KiB/s), then the per-segment verify |
+
+- **Compute-bound:** NEON+SDOT 1.34 G MAC/s vs scalar 1.44 G (`[P-smp-simd]`), and prefill does not amortise.
+- **Budgets:** `MAX_COMPUTE_MS` and `jobissue`'s budgets can now be set from this figure. The engine levers (SDOT
+  kernels, answer bound, a split over cores 2 and 3) are yours, and the choice goes to the operator.
+- **Evidence:** `metal-evidence/20261202-model-real-metal.md`.

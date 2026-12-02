@@ -279,6 +279,7 @@ PHASES=(
   "Potagate|[P-otagate] PASS|impl|Validation|release plan WS2 (OTA trust chain): a trial image commits only when the WAN is usable AND the Wi-Fi AP serves (BSS up in AP mode, no firmware halt since boot), both continuously for 30 s — WAN-only or AP-only never commits and reverts after 300 s; a dip restarts the stability window; the limit wins over a late short recovery; only the gate commits (never the watchdog)"
   "AB|[HBoot-AB] PASS|impl|Validation|A/B trial boot: kernel confirms health (hvc #1 disarms HBoot's EL2 watchdog) or firmware falls back to the known-good slot"
   "P7|[P7] PASS|plan|Validation|CM5/RP1 metal bring-up"
+  "Pmodelreal|[P-model-real] PASS|plan|Validation|CM5 BENCH ONLY (FEATURES=smpengine,modelreal; never shipped): the REAL language model (the Conductor's ftFg Q4_K_M ctx-4096 candidate, 1.1 GB on the eMMC p3 volume, detected by its signed HNX prefix) answers the golden window on an A76 worker, in place, byte-identical to the build host, with tokens/s, ms per answer token and the prompt/answer split. No QEMU row: the 1.1 GB model does not fit the QEMU model region at -m 6G with the current map, so this stays a metal row (plan here)"
 )
 
 # HEQK_VALIDATE_FEATX=a,b: extra features for the main QEMU build (e.g. a BENCH-only feature's own gate). Rows that

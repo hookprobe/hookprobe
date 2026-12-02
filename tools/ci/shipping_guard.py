@@ -72,6 +72,7 @@ FORBIDDEN = {
     "modelup": "P4 phase 2 bench model upload (streamed 64 KiB chunk route, eMMC model gate, HQMSIG1 interim boot-root key)",
     "modelup-core": "P4 phase 2 model-upload logic + [P-model-up] QEMU gate (via smpboot)",
     "modelsig": "hal::modelsig (HQMSIG1 + the model gate), pulled only by modelup / modelup-core",
+    "modelreal": "[P-model-real] bench gate: the real language model's A76 tokens/s and byte identity against the build host (embeds a golden window/answer)",
 }
 
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
