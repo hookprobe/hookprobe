@@ -483,3 +483,15 @@ pub fn envelope_msg(body: &[u8; ENV_BODY]) -> [u8; 11 + ENV_BODY] {
     m[11..].copy_from_slice(body);
     m
 }
+
+// ---- KR-3 (bench kernel feature `kr3`, never in the shipping flavour): the owner's Conductor changes ----
+// BENCH ONLY. Envelope-only (Mission Control / policy-sign.py `cond-pair`), verified by mgmtenv::authorise like every
+// other owner operation: digest = SHA-256 of the change's body, so the envelope binds exactly one change.
+//   arg COND_ARG_PAIR   (1): body = PairingRecord (61 B) || Ed25519(K_own, "hookprobe/conductor/pairing/v1\0" || record)
+//                            (64 B, the Conductor's own record signature); generation = the record's revision.
+//   arg COND_ARG_POLICY (2): body = remote || tiers || fingerprints_p1 || addresses_p1 (4 B); generation = 0.
+//   arg COND_ARG_UNPAIR (3): body = tier || worker_pk (33 B); generation = 0.
+pub const COND_PAIR: u16 = 43;
+pub const COND_ARG_PAIR: u64 = 1;
+pub const COND_ARG_POLICY: u64 = 2;
+pub const COND_ARG_UNPAIR: u64 = 3;

@@ -36,7 +36,7 @@
 
 use crate::seal; // M3.3 — HQKSEAL1 Encrypt-then-MAC for record confidentiality
 use crate::store::{SealedStore, StoreErr};
-#[cfg(feature = "p15-write")]
+#[cfg(any(feature = "p15-write", feature = "kr3"))]
 use crate::store::RegionKind; // only the guarded write path names the region kind
 use boot_abi::sha256::Hasher;
 use hal::BlockDev;
@@ -429,7 +429,7 @@ pub fn load_vek<D: BlockDev>(
 /// Format `[lo, hi)` as a fresh empty log (writes the superblock). Every sector
 /// goes through `store_sector`, so a region outside the `DataVolume` allowlist is
 /// refused by the M3.1 guard.
-#[cfg(feature = "p15-write")]
+#[cfg(any(feature = "p15-write", feature = "kr3"))]
 pub fn format<D: BlockDev>(
     store: &mut SealedStore<D>,
     lo: u64,
@@ -493,7 +493,7 @@ impl LogStore {
     /// slot `seq % nslots`, overwriting the oldest when full (bounded retention).
     /// Routes through `store_sector` (guard + read-back verify): the target LBA is
     /// asserted inside `[lo, hi)` AND inside the `DataVolume` allowlist.
-    #[cfg(feature = "p15-write")]
+    #[cfg(any(feature = "p15-write", feature = "kr3"))]
     pub fn append<D: BlockDev>(
         &mut self,
         store: &mut SealedStore<D>,
@@ -535,7 +535,7 @@ impl LogStore {
     /// MAC) as the record's opaque payload through the normal guarded `append`.
     /// The framing (magic/seq/len/rtype/digest) stays cleartext; the payload bytes
     /// are ciphertext, so a raw block read reveals no Event/QSecBit fields.
-    #[cfg(feature = "p15-write")]
+    #[cfg(any(feature = "p15-write", feature = "kr3"))]
     pub fn append_sealed<D: BlockDev>(
         &mut self,
         store: &mut SealedStore<D>,

@@ -153,7 +153,7 @@ fn op(msg: u16) -> (&'static str, &'static str) {
         m::UPLOAD_ROLLBACK => ("upload", "rollback"),
         m::UPLOAD_REVERT => ("upload", "revert"),
         m::OWNER_FACTORY_RESET => ("owner", "factory-reset"),
-        m::ANCHOR_ROTATE => ("anchor", "rotate"),
+        m::ANCHOR_ROTATE => ("anchor", "rotate"), #[cfg(feature = "kr3")] m::COND_PAIR => ("conductor", "change"),
         #[cfg(feature = "wifiheal-bench")]
         m::WIFI_HEAL_TEST => ("wifi", "heal-test"),
         #[cfg(feature = "artstore-bench")]

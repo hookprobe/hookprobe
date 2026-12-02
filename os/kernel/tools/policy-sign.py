@@ -19,9 +19,14 @@
                  [per-message binding,
                  see mgmt_args: --generation --digest --bundle --arg --type --current-key --new-key]
                                                                 # R6 = D: an HQMGMT1 command envelope (312 hex)
+  policy-sign.py cond-pair OWNERKEY --device-id HEX --epoch HEX --seq N
+                 --change pair --tier 1|3 --worker HEX --egress HEX --valid-until MS --revision N
+               | --change policy --remote 0|1 --tiers MASK --fingerprints 0|1 --addresses 0|1
+               | --change unpair --tier 1|3 --worker HEX
+                                                                # BENCH (kernel kr3): a Conductor change, msg 43
 
 HQMGMT1 envelope (156 B, R6 = D): "HQMGMT1\\0" | version u16 = 1 | msg u16 (20 confirm, 21 rollback, 22 stage,
-23 activate, 24 pack-rollback, 25 pack-revert, 32 factory-reset, 33 rotate; 40 wifi-heal-test, 41 artstore-tamper-test = BENCH builds
+23 activate, 24 pack-rollback, 25 pack-revert, 32 factory-reset, 33 rotate; 40 wifi-heal-test, 41 artstore-tamper-test, 43 cond-pair = BENCH builds
 only) |
 device_id[16] | epoch[8] | seq u64 | arg u64 | generation u64 | digest[32] | Ed25519(K_own, "HQMGMT1-SIG" || bytes 0..92),
 all little-endian. device_id / epoch / next sequence / generation / digest come from GET /api/config ("envelope")
@@ -57,7 +62,8 @@ def pubhex(k):
 
 
 MGMT_MSG = {"confirm": 20, "rollback": 21, "stage": 22, "activate": 23, "pack-rollback": 24, "factory-reset": 32, "rotate": 33,
-            "pack-revert": 25, "wifi-heal-test": 40, "artstore-tamper-test": 41, "wifi-diag": 42}
+            "pack-revert": 25, "wifi-heal-test": 40, "artstore-tamper-test": 41, "wifi-diag": 42,
+            "cond-pair": 43}
 # BENCH ONLY (kernel feature wifiheal-bench): the `arg` of a wifi-heal-test envelope = the hsh word's op code
 HEAL_TEST_OP = {"freeze": 1, "freeze-once": 2, "fwhalt": 3, "clear": 4}
 # BENCH ONLY (kernel feature wifi-diag): the `arg` of a wifi-diag envelope = op << 28 | operands (kernel wifidiag::arg_for)
@@ -162,6 +168,53 @@ def mgmt_envelope(k, device_id, epoch, seq, msg, arg=0, generation=0, digest=b"\
     return body + k.sign(b"HQMGMT1-SIG" + body)
 
 
+# BENCH ONLY (kernel feature kr3): the Conductor changes of a cond-pair envelope (hal::mgmtabi COND_ARG_*)
+COND_ARG = {"pair": 1, "policy": 2, "unpair": 3}
+COND_TAG_RECORD = b"hookprobe/conductor/pairing/v1\0"
+
+
+def cond_change(k, rest):
+    """A Conductor change (kernel condsign; ADR 0071 D3): the body the device journals and the envelope binding it
+    (msg 43, arg = the change, digest = SHA-256(body)). pair: body = PairingRecord (61 B: tier u8 | worker_pk 32 |
+    egress_policy_id 16 | valid_until_ms u64 LE | revision u32 LE) || Ed25519(K_own, TAG_RECORD || record), and
+    generation = revision. policy: body = remote | tiers | fingerprints_p1 | addresses_p1. unpair: tier | worker_pk.
+    valid_until_ms is the device's boot-relative clock (absolute time is pre-G46)."""
+    kv = {}
+    it = iter(rest)
+    for a in it:
+        if not a.startswith("--"):
+            sys.exit(f"unexpected argument {a}")
+        kv[a[2:].replace("-", "_")] = next(it, None)
+    change = kv.pop("change", None)
+    if change not in COND_ARG:
+        sys.exit(f"cond-pair: --change must be one of {', '.join(COND_ARG)}")
+    try:
+        if change == "pair":
+            tier, worker, egress = int(kv["tier"]), bytes.fromhex(kv["worker"]), bytes.fromhex(kv["egress"])
+            if tier not in (1, 3) or len(worker) != 32 or len(egress) != 16:
+                sys.exit("cond-pair pair: --tier 1|3, --worker 32-byte hex, --egress 16-byte hex")
+            revision = int(kv["revision"])
+            record = bytes([tier]) + worker + egress + struct.pack("<QI", int(kv["valid_until"]), revision)
+            sig = k.sign(COND_TAG_RECORD + record)
+            body, generation, out = record + sig, revision, {"record": record.hex(), "record_sig": sig.hex()}
+        elif change == "policy":
+            b = [int(kv["remote"]), int(kv["tiers"], 0), int(kv["fingerprints"]), int(kv["addresses"])]
+            if any(v not in (0, 1) for v in (b[0], b[2], b[3])) or b[1] & ~0b1110:
+                sys.exit("cond-pair policy: --remote/--fingerprints/--addresses 0|1, --tiers a mask of 0b1110")
+            body, generation, out = bytes(b), 0, {"policy": bytes(b).hex()}
+        else:
+            tier, worker = int(kv["tier"]), bytes.fromhex(kv["worker"])
+            if tier not in (1, 3) or len(worker) != 32:
+                sys.exit("cond-pair unpair: --tier 1|3, --worker 32-byte hex")
+            body, generation, out = bytes([tier]) + worker, 0, {"target": (bytes([tier]) + worker).hex()}
+        env = mgmt_envelope(k, bytes.fromhex(kv["device_id"]), bytes.fromhex(kv["epoch"]), int(kv["seq"]), "cond-pair",
+                            COND_ARG[change], generation, hashlib.sha256(body).digest())
+    except (KeyError, TypeError, ValueError) as e:
+        sys.exit(f"cond-pair: {e!r} (see policy-sign.py cond-pair)")
+    out["envelope"] = env.hex()
+    return out
+
+
 def main():
     a = sys.argv[1:]
     if a[:1] == ["keygen"] and len(a) == 2:
@@ -209,6 +262,9 @@ def main():
         old, new, gen = load(a[1]), load(a[2]), int(a[3])
         pk = bytes.fromhex(pubhex(new))
         print(f"public_key={pk.hex()}\nproof={new.sign(b'HQENR1' + pk).hex()}\ngeneration={gen}\nsignature={old.sign(b'HQROT1' + pk + struct.pack('<Q', gen)).hex()}")
+    elif a[:1] == ["cond-pair"] and len(a) >= 2:
+        for name, v in cond_change(load(a[1]), a[2:]).items():
+            print(f"{name}={v}")
     elif a[:1] == ["mgmt-sign"] and len(a) >= 2:
         print(mgmt_envelope(load(a[1]), **mgmt_args(a[2:])).hex())
     else:

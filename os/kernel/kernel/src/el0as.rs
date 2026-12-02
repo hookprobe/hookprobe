@@ -106,7 +106,7 @@ static mut REG: [Option<(&'static str, usize, El0As)>; REG_MAX] = [None; REG_MAX
 
 /// Record a loaded server (its name, a VA it has mapped, its address space) for the isolation check.
 pub fn register(name: &'static str, probe_va: usize, a: El0As) {
-    let reg = unsafe { &mut *core::ptr::addr_of_mut!(REG) };
+    let reg = unsafe { &mut *core::ptr::addr_of_mut!(REG) }; #[cfg(feature = "kr3")] reg_seen();
     if let Some(slot) = reg.iter_mut().find(|s| s.is_none()) {
         *slot = Some((name, probe_va, a));
     }
@@ -169,4 +169,75 @@ pub fn report() -> bool {
 pub fn registered(root: usize) -> bool {
     let reg = unsafe { &*core::ptr::addr_of!(REG) };
     reg.iter().flatten().any(|(_, _, a)| a.root == root)
+}
+
+/// KR-3 (3), bench `kr3` (`[P-cond-sign]`): may any EL0 address space read a page of the kernel range `[lo, hi)`?
+/// `AT S1E0R` on every page, under the kernel's own TTBR0 (its global table) and each registered server's, IRQs masked
+/// (DAIF saved / restored) so the TTBR0 switch is never preempted. Positive controls: `AT S1E1R` on every page under
+/// the same TTBR0 (the range IS mapped there, so an EL0 miss is a permission fact, not an unmapped VA), and every
+/// registered server's own probe page translates for EL0 in its own space. `overflow`: `register` was asked for more
+/// servers than the table holds (one the check could not name) — the gate fails closed on it. VA-level only: a walk
+/// of every PA alias of the range, and the same check on metal, are pre-G46.
+#[cfg(feature = "kr3")]
+pub struct Reach {
+    pub spaces: usize,
+    pub el0_readable: usize,
+    pub el1_mapped_all: bool,
+    pub own_probe_live: bool,
+    pub registered: usize,
+    pub overflow: bool,
+}
+#[cfg(feature = "kr3")]
+pub fn el0_reach(lo: usize, hi: usize) -> Reach {
+    let daif: u64;
+    unsafe {
+        core::arch::asm!("mrs {}, daif", out(reg) daif, options(nomem, nostack));
+        core::arch::asm!("msr daifset, #2", options(nostack));
+    }
+    let reg = unsafe { &*core::ptr::addr_of!(REG) };
+    let mut spaces = 1usize;
+    let mut readable = 0usize;
+    let mut el1_all = true;
+    let mut live = true;
+    let mut check = |ttbr0: u64| {
+        let mut p = lo & !0xFFF;
+        while p < hi {
+            if el0_pa(ttbr0, p).is_some() {
+                readable += 1;
+            }
+            el1_all &= el1_pa(ttbr0, p).is_some();
+            p += 0x1000;
+        }
+    };
+    check(kernel_ttbr0());
+    for (_, va, a) in reg.iter().flatten() {
+        spaces += 1;
+        check(a.ttbr0());
+        live &= el0_pa(a.ttbr0(), *va).is_some();
+    }
+    unsafe { core::arch::asm!("msr daif, {}", in(reg) daif, options(nostack)) };
+    let seen = REG_SEEN.load(core::sync::atomic::Ordering::Relaxed);
+    Reach { spaces, el0_readable: readable, el1_mapped_all: el1_all, own_probe_live: live && spaces >= 2, registered: seen, overflow: seen > REG_MAX }
+}
+
+/// The `AT S1E1R` twin of `el0_pa` (positive control: the kernel itself translates `va` under `ttbr0`).
+#[cfg(feature = "kr3")]
+fn el1_pa(ttbr0: u64, va: usize) -> Option<u64> {
+    let par: u64;
+    unsafe {
+        let old: u64;
+        core::arch::asm!("mrs {}, ttbr0_el1", out(reg) old, options(nomem, nostack));
+        core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) ttbr0, options(nostack));
+        core::arch::asm!("at s1e1r, {}", "isb", "mrs {}, par_el1", in(reg) va, out(reg) par, options(nostack));
+        core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) old, options(nostack));
+    }
+    (par & 1 == 0).then_some(par & 0x0000_FFFF_FFFF_F000)
+}
+
+/// How many servers ever asked to be registered (more than `REG_MAX`: the check cannot name them all).
+#[cfg(feature = "kr3")]
+static REG_SEEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "kr3")]
+fn reg_seen() {
+    REG_SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
