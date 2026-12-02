@@ -3,7 +3,8 @@
 
 **Status:** proposed (kernel architect, 2026-12-01). It needs a G46-style review before any shipping flavour takes it.
 **Inputs:** Neuro doc 64 (rules H1–H5, measured on the lab and on UNSW home traffic), doc 65 §2 (fit against the rule
-plane), the kernel answer of 2026-12-01 in `heqk-conductor-kernel-requests-response.md`.
+plane), doc 66 (the lens parameters measured offline: port selection, request cut, rate cap; adopted 2026-12-02), the
+kernel answer of 2026-12-01 in `heqk-conductor-kernel-requests-response.md`.
 
 ## Why an EL0 lens
 
@@ -21,26 +22,37 @@ DNS parsing (`el0-lansvc`).
 
 - **Observe-only.** The lens raises alerts; it never drops (ADR 0023). An alert goes through the existing event path,
   with a new rule-id range for H1–H5.
-- **Plaintext HTTP only**, on TCP ports in a configured list (default 80, 8080, 8000, 8888). HTTPS is out of scope by
-  construction. The LLM-agent class is deferred to a behavioural/TLS lens (doc 64 §9).
+- **Plaintext HTTP only**, on **any TCP port**, chosen by the payload predicate below. There is no port list: doc 66
+  measured that the list 80/8080/8000/8888 catches only 2 of 18 lab scanner sessions and 29.7% of home plaintext-HTTP
+  requests (UPnP/SOAP on 49152–49154 and 5000, application servers on 3000 and 8983). The rate cap bounds the cost.
+  HTTPS is out of scope by construction. The LLM-agent class is deferred to a behavioural/TLS lens (doc 64 §9).
 - **LAN clients and WAN servers in both directions**, as the classify path sees them. The lens judges flows; it is not
   told about owners or devices beyond the source address and MAC the event path already carries.
 
 ## The kernel side (the only EL1 change)
 
-1. **Selection** in the classify path (after the verdict, so it can never change one). A TCP segment on a listed port
+1. **Selection** in the classify path (after the verdict, so it can never change one). A TCP segment on any port
    whose payload starts with an HTTP method token is a *request head*. A segment from the server whose payload starts
    with `HTTP/1.` is a *response status line*.
 2. **The bounded copy-out:**
-   - **Request:** at most the first **512 B** of the segment (doc 65: at least 99.4 % of raw signature hits).
+   - **Request:** at most the first **512 B** of the segment (doc 65: at least 99.4 % of raw signature hits; doc 66: no
+     incident lost at 512 B).
    - **Response:** the status line only, at most **64 B**.
    - **One record per request or response:** `{flow key (src, dst, ports), direction, ts, len, bytes}`.
    - Bodies, later segments of a request, and any reassembly are out of scope.
 3. **A fixed ring** of N records (e.g. 256 × 600 B ≈ 150 KiB, static, no heap), drained by the lens in one bounded
    excursion per AP-loop tick, like `lansvc::call`. The kernel re-checks every length the server reports (H4c pattern).
-4. **The rate cap** (fail-open for the network, fail-closed for privacy): at most R records per second in total, and
-   R / 8 per source. Over the cap, records are dropped and counted, never queued. Under `inspshed` pressure (ADR 0067
-   D8) the copy-out is paused first, like the other observers.
+4. **The rate cap** (fail-open for the network, fail-closed for privacy), as doc 66 measured:
+   - **Requests only** are capped: at most **R = 512** request records per second in total (R ≥ 256 is the floor;
+     at 512 homes lose 0.14% of requests with 0 incidents), and R / 8 per source.
+   - **Sampled, not first-N:** inside a source's per-second budget, admit the first half, then every 8th request.
+     First-N hides the fastest scanners (path brute force and ffuf vanished in the dropped tail at every R tried).
+   - **Every admitted request's response status line is copied** (64 B at most), uncapped. Capping responses makes
+     admitted requests look unanswered, which H5 counts as errors (a false alert on a home printer at R = 64).
+     Responses to requests that were not admitted are not copied.
+   - Over the cap, records are dropped and counted, never queued. **Being over the cap is not evidence**: a benign
+     Wemo switch sustains 172 requests/s on one path; H2's path diversity separates scanners from polling devices.
+   - Under `inspshed` pressure (ADR 0067 D8) the copy-out is paused first, like the other observers.
 5. **A feature flag** `httplens` (bench-only until reviewed), so shipping bytes stay identical until it's adopted.
 
 ## The EL0 side
@@ -66,8 +78,10 @@ DNS parsing (`el0-lansvc`).
 
 - **QEMU `[P-httplens]`:**
   - the lab scanner corpus (nuclei, nikto, ffuf, sqlmap, path brute force, Log4Shell) trips H1–H5 as doc 64 measured;
-  - a benign browsing replay gives 0 incidents;
-  - a non-HTTP payload on port 80 is never copied;
+  - a benign browsing replay gives 0 incidents, including a **real browser's plaintext bursts** (doc 66: the lab's
+    benign clients are sequential, so a browser replay is required);
+  - the fastest lab scanners (path brute force, ffuf) still trip their rules under the sampled cap;
+  - a non-HTTP payload on any port (80 included) is never copied;
   - the rate cap drops and counts;
   - a server crash is contained and restarted;
   - the feature off means no copy-out.
