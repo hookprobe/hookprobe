@@ -20180,7 +20180,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
     if !a.submit(job::Job { id: 950, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
         fail("job ring full");
     }
-    a.doorbell();
+    #[cfg(feature = "pcsample")] a.pcs_arm(PCS_HZ); a.doorbell();
     let t0 = now();
     // The progress word may still hold the previous job's count until the worker resets it at the job's start:
     // the prompt phase ends at the first answer token seen AFTER a zero.
@@ -20192,7 +20192,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
         if prog == 0 {
             seen_zero = true;
         } else if seen_zero && t_first.is_none() {
-            t_first = Some(t);
+            t_first = Some(t); #[cfg(feature = "pcsample")] a.pcs_phase(1);
         }
         if let Some(d) = a.poll() {
             break d;
@@ -20242,7 +20242,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
     };
     let (pm, am, tps10, mspt, split) = phases;
     let overall10 = u64::from(toks) * 10_000 / total_ms.max(1);
-    let verdict = if identical { "PASS" } else { "FAIL" };
+    let verdict = if identical { "PASS" } else { "FAIL" }; #[cfg(feature = "pcsample")] p_model_pcs(a);
     kprint!(
         " [P-model-real] {} the REAL model (reference HNX, in place) on core {} ({} kernels), one ENGINE_INFER from an empty cache: answer {} B, BYTE-IDENTICAL to the build host's {} B: {}{}; status {:#x}; prompt {} B in {} prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), {} answer tokens in {} answer passes ({} prompt tokens reused); total {} ms; ",
         verdict, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, n, golden.len(), if identical { "yes" } else { "no" },
@@ -20734,3 +20734,39 @@ fn p_model_perf(window: &[u8], freq: u64) {
         );
     }
 }
+
+/// BENCH (`pcsample`): worker PC samples per second during the [P-model-real] job.
+#[cfg(feature = "pcsample")]
+const PCS_HZ: u64 = 997;
+
+/// BENCH (`pcsample`, conductor #1901): the worker's PC-sample histogram of the [P-model-real] job, per phase (prompt
+/// = before the first answer token, answer = after). One line per phase with the totals, then the top buckets as
+/// engine-image offsets (64-byte buckets from the lowest engine segment VA; map them with the engine ELF's symbols).
+#[cfg(feature = "pcsample")]
+fn p_model_pcs(a: &arch_aarch64::smp::Port) {
+    use arch_aarch64::smp::pcs::{NB, SHIFT};
+    use core::sync::atomic::Ordering::Relaxed;
+    const TOP: usize = 24;
+    let (base, total, outside, last_out, hist) = a.pcs_read();
+    for (ph, name) in [(0usize, "prompt"), (1, "answer")] {
+        kprint!(" [P-model-pcs] INFO {} phase: {} samples at {} Hz on core {} ({} outside the engine image, last such PC {:#x}); engine base {:#x}, {}-byte buckets; top {}:\n",
+            name, total[ph], PCS_HZ, a.idx, outside[ph], last_out[ph], base, 1u32 << SHIFT, TOP);
+        let mut top = [(0u32, 0usize); TOP];
+        for i in 0..NB {
+            let c = hist[ph][i].load(Relaxed);
+            if c > top[TOP - 1].0 {
+                let mut k = TOP - 1;
+                while k > 0 && top[k - 1].0 < c {
+                    top[k] = top[k - 1];
+                    k -= 1;
+                }
+                top[k] = (c, i);
+            }
+        }
+        for (c, i) in top.iter().filter(|t| t.0 > 0) {
+            let pm = u64::from(*c) * 1000 / total[ph].max(1);
+            kprint!(" [P-model-pcs]   {} +{:#07x}: {} ({}.{} %)\n", name, (*i as u64) << SHIFT, c, pm / 10, pm % 10);
+        }
+    }
+}
+
