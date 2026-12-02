@@ -357,3 +357,26 @@ byte-identical to the build host's.
 **Outcome.** Under §9 the bound can change. The Conductor sets `conductor_p0::MAX_ANSWER_TOKENS` to 320 for the
 explainer. With the device's speed (§7), the worst case is 75 passes and 320 tokens, about 622 s, inside the 900 s
 budget. Copilot and tool stay off the on-device path (§8).
+
+## 11. Note: a likely cause of the remaining ~4.4× (2026-12-03, not yet confirmed on metal)
+
+The Conductor found a probable cause of §7's unexplained ~4.4× (KR-4, `os/conductor/KERNEL_REQUESTS.md`):
+- **The cause.** The kernel builds the worker engine for `aarch64-unknown-none`, whose default features include
+  `+strict-align`. Under it, every 16-byte NEON load becomes 16 single-byte loads.
+- **Measured on the Mac** by adding only that flag (same file, same answer bytes):
+  - one answer token 61.9 → 208.0 ms (3.4×);
+  - one prefill pass 471 → 929 ms (2.0×);
+  - the Q4_K/Q6_K kernels run 3.2–4.0× more instructions.
+- **It fits the board's pattern.** The answer phase is further off than prefill (14.2× vs 9.2× a Mac core). It also
+  explains `[P-smp-simd]`'s NEON-below-scalar row, since those test kernels use the same 16-byte loads.
+- **The fix is HomePods'**: build the worker engine with `-strict-align`, and clear `SCTLR_EL1.A` on worker cores.
+- **If it holds on the board,** the golden job would take about **3.5 minutes** instead of 8.2. That is an estimate
+  from another CPU, not a measurement.
+- **For scale:** llama.cpp on one CM5 core has been reported at 4.5 tokens/s for a larger (2.6B) Q4_K_M model, so
+  1.3 tokens/s for this 1.7B model was never the core's limit.
+
+**Treat the 4.4× as probably explained, not yet confirmed on metal.** At 3.5 minutes, the prompt levers in §3 and §7
+would shrink in proportion. The 320 bound (§10) would put the worst case near 4.5 minutes.
+
+**For the record:** the CM5 candidate is packed at context 4,096, not the 2,048 of the build-host measurements,
+because the investigation prompt does not fit 2,048. The cost is arena memory (474 vs 248 MiB per worker), not time.
