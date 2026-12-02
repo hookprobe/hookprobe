@@ -2064,3 +2064,104 @@ pub fn timers_selftest() -> bool {
     ));
     pass
 }
+
+// ---- [P-apsepdiag] (PS-13, bench feature apsepdiag) ---------------------------------------------------------
+
+/// PS-13: the Gate-R attribution of the AP bench flavour, end to end on the code the board runs. The `[SEPDIAG-*]`
+/// boot self-tests (`sepdiag_boot_selftests` in main.rs, the call the AP makes before its loop) print PASS; then three WAN
+/// frames go through `apcore::wan4` (the AP's inbound WAN leg: IDS before un-NAT) on the fake NIC, the SOAR ring is
+/// drained the way the AP loop drains it (`sepdiag::print_event` per event, the real console bytes) and each line
+/// is checked in gate-r-run.py's `rule=N verdict=V src=0x…` shape: a DROP rule (rule 1, UDP to :4444 from the
+/// internet), an observe rule (rule 302, a source on the IOC list: PASS, never a wire drop) and the truncated-frame
+/// fail-closed (an IPv4 header claiming more than the frame carries: dropped, attributed to rule 120).
+#[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] // QEMU only: the board runs boot_selftests + the loop drain
+pub fn sepdiag_selftest() -> bool {
+    use crate::events::{self, Event};
+    use core::fmt::Write;
+    struct Buf {
+        b: [u8; 160],
+        n: usize,
+    }
+    impl core::fmt::Write for Buf {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let s = s.as_bytes();
+            let end = self.n + s.len();
+            if end > self.b.len() {
+                return Err(core::fmt::Error);
+            }
+            self.b[self.n..end].copy_from_slice(s);
+            self.n = end;
+            Ok(())
+        }
+    }
+    let selftests = crate::sepdiag_boot_selftests();
+    let mut evs = [Event::EMPTY; 32];
+    while events::drain(&mut evs) > 0 {} // only this test's events below
+    let wan = WanView { ip: [100, 64, 7, 9], mac: [0x02, 0x77, 0, 0, 0, 0x09], gw_mac: [0x02, 0x77, 0, 0, 0, 0x01], dns: [1, 1, 1, 1] };
+    let mut nic = FakeNic { t: 5000, wan_up: true, wan, nexthop: None, mgmt: None, wan_ok: true, wan_n: 0, mgmt_n: 0, last: [0; 1600], last_len: 0 };
+    let mut pol = Policy::new();
+    let mut nst = NatStats::default();
+    let mut c = FwdCounters::default();
+    let mut rej = RejWin::default();
+    let v6 = V6Us::default();
+    let mut nbuf = [0u8; 2048];
+    let (bssid, eth1) = ([0x02, 0, 0, 0, 0, 0x01], [0x02, 0, 0, 0, 0, 0xe1]);
+    // an inbound frame from `src` to the WAN lease, as uplink::wan_poll hands it over (VLAN tag already stripped)
+    let inbound = |proto: u8, src: [u8; 4], dport: u16, out: &mut [u8; 400]| -> usize {
+        let k = frame4(proto, wan.ip, dport, &[], out);
+        out[0..6].copy_from_slice(&wan.mac);
+        out[6..12].copy_from_slice(&wan.gw_mac);
+        out[26..30].copy_from_slice(&src);
+        out[24] = 0;
+        out[25] = 0;
+        let mut s = 0u32;
+        for i in (14..34).step_by(2) {
+            s += u16::from_be_bytes([out[i], out[i + 1]]) as u32;
+        }
+        while s > 0xffff {
+            s = (s & 0xffff) + (s >> 16);
+        }
+        out[24..26].copy_from_slice(&(!(s as u16)).to_be_bytes());
+        k
+    };
+    let mut f = [0u8; 400];
+    // DROP rule: UDP to :4444 from 203.0.113.41 (TEST-NET-3)
+    let k = inbound(17, [203, 0, 113, 41], 4444, &mut f);
+    let drop_wire = wan4(&f[..k], [&bssid, &eth1], &v6, &mut pol, &mut rej, &mut nst, &mut c, &mut nbuf, &mut nic) == Wan4::IdsDrop;
+    // observe rule: a TCP SYN to :443 from 192.0.2.141 (on the built-in IOC list): rule 302 fires, the frame passes
+    let k = inbound(6, [192, 0, 2, 141], 443, &mut f);
+    let obs_wire = wan4(&f[..k], [&bssid, &eth1], &v6, &mut pol, &mut rej, &mut nst, &mut c, &mut nbuf, &mut nic) != Wan4::IdsDrop;
+    // truncated: a 60-byte wire frame whose IPv4 total length claims 200 bytes -> net::parse refuses it
+    let k = inbound(17, [203, 0, 113, 42], 53, &mut f).max(60);
+    f[16..18].copy_from_slice(&200u16.to_be_bytes());
+    let trunc_wire = wan4(&f[..k], [&bssid, &eth1], &v6, &mut pol, &mut rej, &mut nst, &mut c, &mut nbuf, &mut nic) == Wan4::IdsDrop;
+    // drain as the AP loop does; each event printed by the shared line, then checked in the parser's shape
+    const WANT: [&str; 3] = ["rule=1 verdict=DROP src=0xcb007129 ", "rule=302 verdict=PASS src=0xc000028d ", "rule=120 verdict=DROP src="];
+    let mut seen = [false; 3];
+    let mut lines = 0u32;
+    loop {
+        let n = events::drain(&mut evs);
+        for e in &evs[..n] {
+            crate::sepdiag::print_event(e);
+            lines += 1;
+            let mut b = Buf { b: [0; 160], n: 0 };
+            let ok = write!(b, "{} ", crate::sepdiag::Line(e)).is_ok();
+            let s = core::str::from_utf8(&b.b[..b.n]).unwrap_or("");
+            for (w, hit) in WANT.iter().zip(seen.iter_mut()) {
+                if ok && s.starts_with(w) && s.contains(" sev=") && s.contains(" class=") {
+                    *hit = true;
+                }
+            }
+        }
+        if n < evs.len() {
+            break;
+        }
+    }
+    let [l_drop, l_obs, l_trunc] = seen;
+    let pass = selftests && drop_wire && obs_wire && trunc_wire && l_drop && l_obs && l_trunc;
+    arch_aarch64::_print(format_args!(
+        " [P-apsepdiag] {} — PS-13 AP Gate-R attribution (bench apsepdiag): [SEPDIAG-*] boot self-tests all PASS={} | WAN frames through apcore::wan4 on the fake NIC: :4444 from the internet dropped={} IOC source passed={} truncated IPv4 dropped={} | drained {} event(s), [SEPDIAG] lines: DROP rule 1={} observe rule 302 PASS={} truncated fail-closed rule 120 DROP={}\n",
+        if pass { "PASS" } else { "FAIL" }, selftests, drop_wire, obs_wire, trunc_wire, lines, l_drop, l_obs, l_trunc
+    ));
+    pass
+}
