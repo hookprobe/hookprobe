@@ -45,6 +45,7 @@ updates:
       - "/os/conductor/el0-harness"
       - "/os/conductor/el0-engine"
       - "/os/conductor/neon-proof"
+      - "/tools/neuro-research/bench/promptparts"
     schedule: { interval: "weekly", day: "monday" }
     labels: ["dependencies", "rust"]
     commit-message: { prefix: "chore(deps)", include: "scope" }

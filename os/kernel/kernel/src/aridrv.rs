@@ -823,7 +823,7 @@ pub fn bench_ari_reset(now_s: u64) -> Option<Option<(u8, u8, bool, u8)>> {
         Some((chg, cool, held, bars)) => arch_aarch64::_print(format_args!(
             "   [ARI] bench reset: cleared {} change(s) in the last 24 h, {} rollback cooldown(s), fail-safe {}; kept {} DFS non-occupancy bar(s) and the history ({} record(s))\n",
             chg, cool, if held { "on -> off" } else { "off" }, bars, recs)),
-        None => arch_aarch64::_print(format_args!("   [ARI] bench reset: refused (a scan, move or CAC is in flight)\n")),
+        None => arch_aarch64::_print(format_args!("   [ARI] bench reset: refused (a scan, move or CAC is in flight, or a dated radar bar cannot be aged before the wall clock syncs)\n")),
     }
     Some(got)
 }
@@ -1263,15 +1263,30 @@ pub fn selftest() -> bool {
         none && recorded && moves
     };
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && nodfs12 && halt13;
+    // (14) review 2026-12-02: a DATED radar record (wall clock) with no wall clock yet (rebooted, SNTP not synced)
+    // cannot be aged, so ari-reset is refused and the bar holds; once the clock is back the reset runs and keeps it
+    let reset14 = {
+        let d = fresh(cs44);
+        d.seed(&boot);
+        let wall = WALL_CLOCK_MIN_S + 10_000_000;
+        d.utc_base = Some(wall - 990);
+        d.radar(cs52, cs44, 995); // dated: at = wall + 5
+        d.utc_base = None; // the clock is lost (as after a reboot, before SNTP)
+        let refused = d.bench_reset_state(1001).is_none();
+        d.utc_base = Some(wall - 990);
+        let after = d.bench_reset_state(1001).is_some_and(|(_, _, _, bars)| bars == 1) && d.ari.cooling(cs52, 1001);
+        refused && after
+    };
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && nodfs12 && halt13 && reset14;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
             "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault",
-            "bench window-now", "G59 state across a reboot", "bench ari-reset", "G63 interim: no DFS", "G63 halt without an operating readback"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11, nodfs12, halt13];
+            "bench window-now", "G59 state across a reboot", "bench ari-reset", "G63 interim: no DFS", "G63 halt without an operating readback", "ari-reset refused before the wall clock with a dated radar"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11, nodfs12, halt13, reset14];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {
@@ -1298,7 +1313,9 @@ impl Driver {
     /// Edge (accepted for a bench op): a radar record evicted from the 64-record in-RAM log inside its 30 min
     /// non-occupancy period (more than 64 records in 30 min) would not be re-barred.
     pub fn bench_reset_state(&mut self, now_s: u64) -> Option<(u8, u8, bool, u8)> {
-        if self.busy() {
+        // review 2026-12-02: a DATED radar record cannot be aged before the wall clock syncs, so the re-bar below
+        // would skip it after bench_reset dropped the G59 hold: refuse instead of lifting a bar inside its NOP
+        if self.busy() || (self.utc_base.is_none() && self.log.newest().any(|r| r.outcome == Outcome::RolledBack(Fail::Radar) && r.at_s >= WALL_CLOCK_MIN_S)) {
             return None;
         }
         let (chg, cools, held) = self.ari.bench_reset(now_s);
