@@ -259,6 +259,15 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
         unsafe { crate::gic::enable_ppi(ctx.gicd, crate::timer::INTID) };
         crate::timer::arm(ctx.tick_period);
     }
+    // Model phase 2 (review of #1861): a GB3 grant is not .bss and may hold a previous boot's data (DRAM survives a
+    // warm reset). Clear the engine's header page (model magic + Kept block) before reporting ready, so "no model
+    // loaded" holds until a load. The rest of the arena is written by `load` before the engine reads it. A full scrub
+    // (474 MiB) is too slow under TCG for the doorbell deadline; it is a CM5 follow-up (dc zva on core 0).
+    const HDR_PAGE: u64 = 4096;
+    if ctx.arena != 0 && ctx.arena_len >= HDR_PAGE {
+        // SAFETY: core 0 mapped [arena, arena+len) read-write for this worker only; no job runs yet.
+        unsafe { core::ptr::write_bytes(ctx.arena as *mut u8, 0, HDR_PAGE as usize) };
+    }
     ctx.cpu_mask.store(mask, Ordering::Release);
     loop {
         while let Some(j) = ctx.jobs.pop() {
