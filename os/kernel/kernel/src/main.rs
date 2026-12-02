@@ -792,7 +792,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     // A1b cont'd (CORE-2 on CM5 silicon): per-TCB CSpace isolation (cap-algebra delegation)
     // AND distinct per-AS user page tables (RO/RW attribute mapping + cross-AS isolation +
     // unmap-severs) on the mmu_cm5 per-ASID backend.
-    p_cm5_cspace_iso(); #[cfg(feature = "framefree")] let _ = p_frame_free(); // ADR 0061 M3/D3 bench: [P-frame-free] on metal
+    p_cm5_cspace_iso(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); // ADR 0061 M3/D3 bench: [P-frame-free] + G60 [P-asid-reclaim] on metal
 
     // --- P8: load the signed HookProbe rule plane (verify every rule; JIT is
     // QEMU-only, so CM5 runs the bounds-checked interpreter — same verdict). ---
@@ -4865,7 +4865,7 @@ fn cm5_p10_probe() {
                                         }
                                         if let Some(d) = aridrv::drv() {
                                             d.seed(&seed[..n]);
-                                            d.tz_offset_s = aridrv::regulatory().utc_offset_min.map_or(0, |m| m as i32 * 60);
+                                            d.tz_offset_s = aridrv::regulatory().utc_offset_min.map_or(0, |m| m as i32 * 60); d.operator_dfs = Some(false); // G63 interim (operator 2026-12-02): ARI never chooses DFS until the rollback / operating-channel fix is green on metal
                                             // G56: the calibration history survives reboots in the AriLog region (#1763)
                                             #[cfg(feature = "hboot")]
                                             if let Some(srk) = seal_srk() {
@@ -8164,7 +8164,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]
-        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); // ADR 0061 M3/D3: [P-frame-free]
+        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); // ADR 0061 M3/D3: [P-frame-free] + G60
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -19188,12 +19188,25 @@ fn p_model_emmc() {
             }
         }
     };
+    #[cfg(feature = "modelreal")] let real = model_real_is_reference(&window[p_off..p_off + p_len], len);
     let (d, _) = call(a, 900, job::op::ENGINE_LOAD, (base + load_off) as u64, 0);
     if d.status != job::status::OK {
+        #[cfg(feature = "modelreal")] if real { kprint!(" [P-model-real] FAIL the reference model was not admitted in place on core {} (status {:#x}, value {})\n", a.idx, d.status, d.value); }
         kprint!(" smp-engine: in-place ENGINE_LOAD on core {} -> {:#x}\n", a.idx, d.status);
         fail("the eMMC model was not admitted in place by the worker");
     }
     let need = d.value;
+    #[cfg(feature = "modelreal")]
+    if real {
+        // The reference model answers the gate's toy prompt with something else, and in minutes: the gate prompt and
+        // the C2b answer re-check are the gate model's; this model's answer is checked by [P-model-real].
+        kprint!(
+            " [P-model-emmc] PASS after the commit (load started t=+{} ms): model volume p3 at LBA {} (half at {}, gen {}), {} B read by eMMC in {} runs in {} ms ({} KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused), published in the window at {:#x}; core {} admitted the REFERENCE model IN PLACE ({} kernels, arena_need {} B); its answer is [P-model-real]'s\n",
+            t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
+        );
+        kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
+        return p_model_real(a, bytes, dotprod, freq);
+    }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
     let ok = d.status == job::status::OK
@@ -19894,10 +19907,586 @@ fn model_floor_after_commit() {
     modelup::boot_floor_after_commit(cfg!(not(all(feature = "late-confirm", not(feature = "apmode")))));
 }
 
+/// `[P-model-real]` inputs (bench `modelreal`, build.rs from HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}): the golden window
+/// (the context, as `hnx-lm entry --context` reads it), the build host's answer to it, and the head of the reference
+/// HNX file (its signed prefix and more).
+#[cfg(feature = "modelreal")]
+mod model_real {
+    pub static WINDOW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_window.bin"));
+    pub static ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_answer.bin"));
+    pub static HEAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_head.bin"));
+}
+
+/// `[P-model-real]` detection, from p_model_emmc after the seal: the published model is the reference model when its
+/// signed HNX prefix (in RAM, already verified with every Merkle segment) is byte-identical to the reference file's
+/// first bytes. The prefix holds the signed header and the Merkle root, so equal prefixes plus a verified payload mean
+/// the reference payload exactly. Anything else (the gate model, another model) is a SKIP, with what the header says.
+#[cfg(feature = "modelreal")]
+fn model_real_is_reference(prefix: &[u8], container_len: u64) -> bool {
+    let geometry = match neuro_hnx::Loader::open(prefix, &KernelModelTrust) {
+        Ok(l) => {
+            let h = *l.header();
+            (h.target, h.n_segments, h.segment_size(), h.manifest.payload_bytes)
+        }
+        Err(_) => (0, 0, 0, 0),
+    };
+    let same = prefix.len() <= model_real::HEAD.len() && prefix == &model_real::HEAD[..prefix.len()];
+    if same {
+        kprint!(
+            " model-real: the published model IS the reference model (signed prefix {} B byte-identical to HEQK_MODEL_REAL_HNX's; target {}, {} segments of {} KiB, payload {} B, container {} B)\n",
+            prefix.len(), geometry.0, geometry.1, geometry.2 >> 10, geometry.3, container_len
+        );
+    } else {
+        kprint!(
+            " [P-model-real] SKIP the published model is not the reference model (prefix {} B differs from HEQK_MODEL_REAL_HNX's first bytes; target {}, {} segments of {} KiB, payload {} B): stage the reference model in the active p3 half\n",
+            prefix.len(), geometry.0, geometry.1, geometry.2 >> 10, geometry.3
+        );
+    }
+    same
+}
+
+/// Guard A's output for the golden context (bench `modelreal`): the redacted context the prompt shows.
+#[cfg(feature = "modelreal")]
+static mut MODEL_REAL_SHOWN: [u8; 32 * 1024] = [0; 32 * 1024];
+
+/// `[P-model-real]` (bench `modelreal`, CM5 `smpengine`): the REAL language model, published by p_model_emmc and
+/// admitted IN PLACE on worker `a`, answers the golden window. Core 0 builds the explainer prompt from the window the
+/// way `hnx-lm entry` does (guard A, Neuro's system prompt with the closed schema for the ids shown, the user framing,
+/// the chat template: neuro_contract, unchanged) into the read-only job window, runs ONE ENGINE_INFER from an empty
+/// cache (ENGINE_LOAD just zeroed the kept block) and compares the answer with the build host's, byte for byte.
+/// Timing is core 0's cntpct: the prompt phase ends when the progress word first shows an answer token (the engine's
+/// own TTFT point), the answer phase is the rest. A line every 15 s while the job runs; cancelled after 30 min.
+/// Nothing arms a watchdog here: HBoot's trial watchdog was disarmed by the commit before p_model_emmc, and the runtime
+/// watchdog starts only in the AP loop, later.
+#[cfg(feature = "modelreal")]
+fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool, freq: u64) {
+    use arch_aarch64::smp::{worker::job, RESULT_BYTES};
+    use neuro_contract::{context_ids, guard, write_system, IdList, Lang, Out, CHAT_ASSISTANT, CHAT_SYSTEM, CHAT_USER, USER_HEAD, USER_MID};
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-model-real] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    const MAX_ANSWER_TOKENS: u32 = 1600; // p_model_emmc's EngineLoad::max_answer
+    let golden = model_real::ANSWER;
+    if HEADER + golden.len() > RESULT_BYTES {
+        fail("the golden answer does not fit the worker's result window");
+    }
+    // 1) The prompt, as hnx-lm entry builds it from a context file, written at the start of the job window (below
+    //    the load block at its end). A context or prompt that does not fit is a FAIL, never truncated.
+    let mut context = model_real::WINDOW;
+    while let [rest @ .., b'\n'] = context {
+        context = rest;
+    }
+    let scratch = unsafe { &mut *core::ptr::addr_of_mut!(MODEL_REAL_SHOWN) };
+    let mut o = Out::new(scratch);
+    if guard::guard_a(context, &mut o).is_err() {
+        fail("guard A refused the golden window (not UTF-8, or its redaction does not fit 32 KiB)");
+    }
+    let n_shown = o.n;
+    let shown = &scratch[..n_shown];
+    let (mut facts, mut ents) = (IdList::new(), IdList::new());
+    if context_ids(shown, &mut facts, &mut ents).is_err() || facts.is_empty() {
+        fail("the golden window names no fact ids (context_ids)");
+    }
+    let load_off = bytes.len() - 512;
+    let mut p = Out::new(&mut bytes[..load_off]);
+    let mut built = p.put(CHAT_SYSTEM.as_bytes()).is_ok() && write_system(Lang::En, &facts, &ents, true, &mut p).is_ok();
+    for part in [CHAT_USER.as_bytes(), USER_HEAD.as_bytes(), shown, USER_MID.as_bytes(), b"Assess this window.", CHAT_ASSISTANT.as_bytes()] {
+        built = built && p.put(part).is_ok();
+    }
+    if !built {
+        kprint!(" model-real: the prompt needs more than the job window's {} B below the load block\n", load_off);
+        fail("the prompt does not fit the job window");
+    }
+    let prompt_len = p.n;
+    let ph = boot_abi::sha256::digest(&bytes[..prompt_len]);
+    kprint!(
+        " model-real: prompt {} B (sha256 {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}..) from the {}-byte golden window ({} B shown after guard A, {} fact ids); expected answer {} B; core {} ({}); a line every 15 s\n",
+        prompt_len, ph[0], ph[1], ph[2], ph[3], ph[4], ph[5], ph[6], ph[7], model_real::WINDOW.len(), n_shown, facts.len(), golden.len(), a.idx,
+        if dotprod { "NEON+DotProd" } else { "scalar" }
+    );
+    // 2) One job, timed by core 0.
+    let r = a.result().unwrap_or_else(|| fail("no result region"));
+    r.fill(0);
+    a.set_cancel(false);
+    if !a.submit(job::Job { id: 950, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
+        fail("job ring full");
+    }
+    a.doorbell();
+    let t0 = now();
+    // The progress word may still hold the previous job's count until the worker resets it at the job's start:
+    // the prompt phase ends at the first answer token seen AFTER a zero.
+    let (mut seen_zero, mut t_first, mut last_line, mut cancel_at) = (false, None::<u64>, t0, None::<u64>);
+    let (limit, grace) = (freq * 30 * 60, freq * 120);
+    let d = loop {
+        let prog = a.progress();
+        let t = now();
+        if prog == 0 {
+            seen_zero = true;
+        } else if seen_zero && t_first.is_none() {
+            t_first = Some(t);
+        }
+        if let Some(d) = a.poll() {
+            break d;
+        }
+        if t.wrapping_sub(last_line) >= freq * 15 {
+            last_line = t;
+            kprint!(
+                " model-real: t=+{} s, {} ({} answer tokens so far)\n",
+                t.wrapping_sub(t0) / freq,
+                if t_first.is_some() { "answer phase" } else { "prompt phase" },
+                if seen_zero { prog } else { 0 }
+            );
+        }
+        match cancel_at {
+            None if t.wrapping_sub(t0) > limit => {
+                kprint!(" model-real: no answer after 30 min: cancelling (progress {})\n", prog);
+                a.set_cancel(true);
+                cancel_at = Some(t);
+            }
+            Some(c) if t.wrapping_sub(c) > grace => fail("no answer in 30 min, and the cancelled job did not return in 120 s"),
+            _ => {}
+        }
+    };
+    let t_end = now();
+    a.set_cancel(false);
+    if cancel_at.is_some() {
+        kprint!(" [P-model-real] FAIL no answer in 30 min on core {}: cancelled (status {:#x}); no tokens/s figure\n", a.idx, d.status);
+        smp_gate_fail();
+    }
+    // 3) The figures.
+    let word = |i: usize| u32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+    let (toks, prefill, passes, reused) = (word(0), word(1), word(2), word(3));
+    let ms = |ticks: u64| ticks * 1000 / freq;
+    let total_ms = ms(t_end.wrapping_sub(t0));
+    let n = d.value as usize;
+    let ok_status = d.status == job::status::OK && n <= RESULT_BYTES - HEADER;
+    let answer = if ok_status { &r[HEADER..HEADER + n] } else { &r[HEADER..HEADER] };
+    let identical = ok_status && answer == golden;
+    let diff_at = answer.iter().zip(golden).position(|(x, y)| x != y).unwrap_or(answer.len().min(golden.len()));
+    let phases = match t_first {
+        Some(tf) => {
+            let (pm, am) = (ms(tf.wrapping_sub(t0)), ms(t_end.wrapping_sub(tf)));
+            let (tps10, mspt) = (u64::from(toks) * 10_000 / am.max(1), am / u64::from(toks.max(1)));
+            (pm, am, tps10, mspt, true)
+        }
+        None => (0, 0, u64::from(toks) * 10_000 / total_ms.max(1), total_ms / u64::from(toks.max(1)), false),
+    };
+    let (pm, am, tps10, mspt, split) = phases;
+    let overall10 = u64::from(toks) * 10_000 / total_ms.max(1);
+    let verdict = if identical { "PASS" } else { "FAIL" };
+    kprint!(
+        " [P-model-real] {} the REAL model (reference HNX, in place) on core {} ({} kernels), one ENGINE_INFER from an empty cache: answer {} B, BYTE-IDENTICAL to the build host's {} B: {}{}; status {:#x}; prompt {} B in {} prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), {} answer tokens in {} answer passes ({} prompt tokens reused); total {} ms; ",
+        verdict, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, n, golden.len(), if identical { "yes" } else { "no" },
+        if identical { "" } else { " (see the first differing offset below)" }, d.status, prompt_len, prefill, toks, passes, reused, total_ms
+    );
+    if split {
+        kprint!(
+            "prompt phase {} ms ({} ms per prefill pass), answer phase {} ms: {}.{} tok/s, {} ms per answer token (answer phase); {}.{} tok/s over the whole job; {}; answer bound {} tokens\n",
+            pm, pm / u64::from(prefill.max(1)), am, tps10 / 10, tps10 % 10, mspt, overall10 / 10, overall10 % 10, RATE_LABEL, MAX_ANSWER_TOKENS
+        );
+    } else {
+        kprint!(
+            "prompt/answer split NOT observed (no answer token seen on the progress word after its reset): total only: {}.{} tok/s, {} ms per answer token over the whole job (prompt included); {}; answer bound {} tokens\n",
+            tps10 / 10, tps10 % 10, mspt, RATE_LABEL, MAX_ANSWER_TOKENS
+        );
+    }
+    if !identical {
+        kprint!(" model-real: first differing offset {} (device {} B, host {} B); device bytes from there: ", diff_at, answer.len(), golden.len());
+        for &c in answer.iter().skip(diff_at).take(160) {
+            kprint!("{}", if (0x20..0x7f).contains(&c) { c as char } else { '.' });
+        }
+        kprint!("\n");
+        smp_gate_fail();
+    }
+}
+
 // M2 Gate-R metal attribution (the [SEPDIAG] line), prod `sepdiag` + the AP bench flavour `apsepdiag` (PS-13). Declared
 // last so the shipping build's line numbers do not move.
 #[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
 mod sepdiag;
+
+/// Gap G60 `[P-asid-reclaim]` (BENCH feature `framefree`; QEMU through `smpboot`, CM5 in a `smpmetal,framefree` bench
+/// image): ASIDs are reclaimed by `free_addr_space`, each only after its `tlbi aside1is` + `dsb ish` completed, and
+/// only for a root registered with exactly that ASID. Under a lowered ceiling (the live ASIDs + 4 free): 4x the
+/// ceiling create/free cycles with two spaces held live, never exhausted and never handing out an ASID another
+/// registered root or any thread slot's TTBR0 carries; a refused teardown (a thread holds the root) keeps its ASID
+/// and issues no TLBI; a double, a stale (after the ASID went to another space) and a mismatched teardown, and a
+/// direct release of a free ASID, all refused with the live owner's ASID kept; every free ASID taken -> (0,0), no
+/// frame leaked; the stale-TLB case through an EL0 probe that survives a fault (A maps V and V2, EL0 reads both; A is
+/// freed with TTBR0 kept on the same ASID; B gets that ASID and maps only V: an EL0 read of V2 in B must FAULT), and
+/// its negative control (the same with the release's TLBI skipped: the read of V2 in B is served by A's stale entry).
+/// Then at the 16-bit hardware width (allocator level): every free ASID handed out, the next refused (and a
+/// `new_addr_space` (0,0)), all reclaimed through `tlbi aside1is`, a space made again. The allocator's policy state is
+/// restored after (the boot continues on the monotonic counter). Counters exact.
+#[cfg(feature = "framefree")]
+fn p_asid_reclaim() -> bool {
+    use arch_aarch64::framefree as ff;
+    #[cfg(feature = "cm5")]
+    mod be {
+        pub fn alloc() -> usize {
+            arch_aarch64::mmu_cm5::alloc_frame()
+        }
+        pub fn free(pa: usize) -> bool {
+            arch_aarch64::mmu_cm5::free_frame(pa).is_ok()
+        }
+        pub fn new_as() -> (usize, u16) {
+            arch_aarch64::mmu_cm5::new_addr_space()
+        }
+        pub fn drop_as(root: usize, asid: u16) -> bool {
+            arch_aarch64::mmu_cm5::free_addr_space(root, asid)
+        }
+        pub fn kernel_root() -> usize {
+            arch_aarch64::mmu_cm5::kernel_ttbr0() as usize
+        }
+        pub fn user_va() -> usize {
+            arch_aarch64::mmu_cm5::USER_VA_BASE + 0x1F_0000
+        }
+        pub fn map(root: usize, va: usize, pa: usize) -> bool {
+            arch_aarch64::mmu_cm5::map_user_data_in(root, va, pa)
+        }
+        pub fn map_code(root: usize, va: usize, pa: usize) -> bool {
+            arch_aarch64::mmu_cm5::map_user_code_in(root, va, pa)
+        }
+        pub fn set_raw(t: u64) {
+            arch_aarch64::mmu_cm5::set_ttbr0_raw(t)
+        }
+        pub fn leave() {
+            arch_aarch64::mmu_cm5::set_ttbr0_raw(arch_aarch64::mmu_cm5::kernel_ttbr0())
+        }
+    }
+    #[cfg(not(feature = "cm5"))]
+    mod be {
+        use hal::Mmu as _;
+        pub fn alloc() -> usize {
+            arch_aarch64::Mmu.alloc_frame()
+        }
+        pub fn free(pa: usize) -> bool {
+            arch_aarch64::Mmu.free_frame_checked(pa).is_ok()
+        }
+        pub fn new_as() -> (usize, u16) {
+            arch_aarch64::Mmu.new_addr_space()
+        }
+        pub fn drop_as(root: usize, asid: u16) -> bool {
+            arch_aarch64::Mmu.free_addr_space(root, asid)
+        }
+        pub fn kernel_root() -> usize {
+            arch_aarch64::mmu::kernel_l1()
+        }
+        /// A 1 GiB slot EMPTY in the kernel's L1, so each space builds PRIVATE tables for it. 0 = none.
+        pub fn user_va() -> usize {
+            let k = arch_aarch64::mmu::kernel_l1() as *const u64;
+            (2..480usize)
+                .find(|&i| unsafe { core::ptr::read_volatile(k.add(i)) } == 0)
+                .map_or(0, |i| (i << 30) + 0x20_0000)
+        }
+        pub fn map(root: usize, va: usize, pa: usize) -> bool {
+            arch_aarch64::Mmu.map_user_data_in(root, va, pa)
+        }
+        pub fn map_code(root: usize, va: usize, pa: usize) -> bool {
+            arch_aarch64::Mmu.map_user_code_in(root, va, pa)
+        }
+        pub fn set_raw(t: u64) {
+            arch_aarch64::Mmu.set_ttbr0_raw(t)
+        }
+        pub fn leave() {
+            arch_aarch64::Mmu.set_ttbr0_raw(arch_aarch64::Mmu.kernel_ttbr0())
+        }
+    }
+    const MAXF: usize = 16;
+    ff::set_root_busy(framefree_root_busy);
+    let hw = ff::asid_hw_max();
+    let policy = ff::test_asid_state(None);
+    let (h0, r0, t0, x0) = ff::asid_stats();
+    let (bad0, mis0) = ff::asid_refusals();
+    let (mut made, mut dropped) = (0u64, 0u64);
+    // a fresh ASID: in range, not held by the gate, registered to exactly ONE root (its own: the independent
+    // ROOT_TAB record, not the allocator's bitmap), carried by no thread slot's TTBR0
+    let fresh = |a: u16, top: u32, held: &[u16]| {
+        a != 0 && a as u32 <= top && !held.contains(&a) && ff::asid_roots(a) == 1 && !scheduler::asid_in_use(a)
+    };
+
+    // (1) the lowered ceiling: the highest live ASID + 4.
+    let top_live = (1..=hw).rev().find(|&a| ff::asid_live(a as u16)).unwrap_or(0);
+    let ceil = top_live + 4;
+    let hw_back = ff::test_asid_limit(Some(ceil));
+    let (l1a, la) = be::new_as();
+    let (l2a, lb) = be::new_as();
+    made += 2;
+    let held = [la, lb];
+    let held_ok = l1a != 0 && l2a != 0 && fresh(la, ceil, &[]) && fresh(lb, ceil, &[la]);
+    let cycles = 4 * ceil as u64;
+    let (mut cyc_bad, mut cyc_max) = (0u64, 0u16);
+    for _ in 0..cycles {
+        let (r, a) = be::new_as();
+        if r == 0 || !fresh(a, ceil, &held) {
+            cyc_bad += 1;
+        }
+        cyc_max = cyc_max.max(a);
+        if r != 0 {
+            made += 1;
+            if be::drop_as(r, a) && !ff::asid_live(a) && ff::asid_roots(a) == 0 {
+                dropped += 1;
+            } else {
+                cyc_bad += 1;
+            }
+        }
+    }
+    let cycled = held_ok && cyc_bad == 0 && cyc_max as u32 <= ceil;
+
+    // (2) a refused teardown (a thread slot holds the root) keeps the ASID out of circulation, no TLBI issued.
+    let (rs, sa) = be::new_as();
+    made += 1;
+    let tl = ff::asid_stats().2;
+    let busy = rs != 0
+        && scheduler::test_hold_ttbr0(rs as u64 | ((sa as u64) << 48))
+        && !be::drop_as(rs, sa)
+        && ff::asid_live(sa)
+        && ff::asid_roots(sa) == 1
+        && ff::asid_stats().2 == tl;
+    let mut busy_bad = 0u32;
+    for _ in 0..ceil {
+        let (r, a) = be::new_as();
+        made += u64::from(r != 0);
+        busy_bad += u32::from(r == 0 || a == sa);
+        if r != 0 && be::drop_as(r, a) {
+            dropped += 1;
+        }
+    }
+    scheduler::test_hold_ttbr0(0);
+    let busy_ok = busy && busy_bad == 0 && be::drop_as(rs, sa) && ff::asid_stats().2 == tl + ceil as u64 + 1;
+    dropped += u64::from(busy_ok);
+
+    // (3) double / stale / mismatched teardowns and a bad release: refused, the live owner keeps its ASID.
+    static mut GRAB: [usize; 64] = [0; 64];
+    // SAFETY: core 0, run once at boot, no IRQ handler touches it.
+    let grab = unsafe { &mut *core::ptr::addr_of_mut!(GRAB) };
+    let (rd, ad) = be::new_as();
+    made += 1;
+    let first = rd != 0 && be::drop_as(rd, ad);
+    dropped += u64::from(first);
+    let tl = ff::asid_stats().2;
+    let double = first && !be::drop_as(rd, ad) && ff::asid_stats().2 == tl;
+    // hold rd's freed L1 frame so the next space's root differs from it (the stale pair then names no live space)
+    let mut ng = 0usize;
+    let mut held_rd = false;
+    while ng < grab.len() && !held_rd {
+        let f = be::alloc();
+        grab[ng] = f;
+        ng += 1;
+        held_rd = f == rd || f == 0;
+    }
+    let (rb, ab) = be::new_as();
+    made += u64::from(rb != 0);
+    let stale_free = held_rd
+        && rb != 0
+        && rb != rd
+        && ab == ad
+        && !be::drop_as(rd, ad)
+        && ff::asid_live(ab)
+        && ff::asid_roots(ab) == 1
+        && ff::asid_stats().2 == tl;
+    let mismatched = rb != 0
+        && !be::drop_as(rb, la)
+        && ff::asid_live(la)
+        && ff::asid_roots(la) == 1
+        && ff::asid_live(ab)
+        && ff::asid_roots(ab) == 1
+        && ff::asid_stats().2 == tl;
+    let b_down = rb != 0 && be::drop_as(rb, ab);
+    dropped += u64::from(b_down);
+    let mut grab_back = true;
+    for &f in grab[..ng].iter().filter(|&&f| f != 0) {
+        grab_back &= be::free(f);
+    }
+    // a direct release of an ASID that is not handed out (ab is free again): refused, counted
+    let bad_release = !ff::asid_live(ab) && !ff::asid_flush_release(ab) && ff::asid_stats().2 == tl + 1;
+    let (bad1, mis1) = ff::asid_refusals();
+    let refusals = double && stale_free && mismatched && b_down && grab_back && bad_release && bad1 - bad0 == 1 && mis1 - mis0 == 3;
+
+    // (4) exhaustion: every free ASID taken -> (0,0), no frame leaked, nothing reused.
+    let nfree = ff::asid_free() as usize;
+    let mut sp = [(0usize, 0u16); MAXF];
+    let mut got = 0usize;
+    while got < MAXF.min(nfree) {
+        let (r, a) = be::new_as();
+        if r == 0 {
+            break;
+        }
+        sp[got] = (r, a);
+        got += 1;
+    }
+    made += got as u64;
+    let distinct = (0..got).all(|i| (0..i).all(|j| sp[i].1 != sp[j].1) && fresh(sp[i].1, ceil, &held));
+    let in_use = ff::stats().in_use;
+    let (x_before, roots_before) = (ff::asid_stats().3, ff::roots());
+    let exhausted = nfree <= MAXF
+        && got == nfree
+        && ff::asid_free() == 0
+        && be::new_as() == (0, 0)
+        && ff::stats().in_use == in_use
+        && ff::roots() == roots_before
+        && ff::asid_stats().3 == x_before + 1;
+    let mut ex_back = true;
+    for &(r, a) in sp[..got].iter() {
+        let ok = be::drop_as(r, a);
+        dropped += u64::from(ok);
+        ex_back &= ok;
+    }
+    let exhaust_ok = distinct && exhausted && ex_back && ff::asid_free() as usize == nfree;
+
+    // (5) the stale-TLB leg through an EL0 probe (Exited = the load translated, Fault = it did not; the fault is
+    // contained). `map_user_data_in` invalidates its own VA on every ASID (tlbi vaae1is), so B maps ONLY V and the
+    // leg reads V2, which only A mapped: a V2 translation in B can come from nothing but A's entry tagged with the
+    // reused ASID. TTBR0 stays on that ASID from A's reads to B's (QEMU's soft TLB is flushed on an ASID change).
+    // Run twice: normal (V2 in B must fault) and the negative control with the release's TLBI skipped (V2 in B is
+    // served by the stale entry; the leg detects a missing invalidation).
+    let va = be::user_va();
+    let (va2, code_va) = (va + 0x1000, va + 0x2000);
+    let (fa, fa2, fb, pc) = (be::alloc(), be::alloc(), be::alloc(), be::alloc());
+    let frames_ok = va != 0 && fa != 0 && fa2 != 0 && fb != 0 && pc != 0;
+    if frames_ok {
+        // probe(V) at +0x000, probe(V2) at +0x100: ldr x0, =addr; ldr x1, [x0]; mov x8, #6 (SYS_EXIT_USER); svc #0
+        let prog = |off: usize, addr: usize| unsafe {
+            let w = |i: usize, v: u32| write_volatile((pc + off + i * 4) as *mut u32, v);
+            w(0, 0x5800_0080); // ldr x0, [pc, #16]
+            w(1, 0xF940_0001); // ldr x1, [x0]
+            w(2, 0xD280_00C8); // mov x8, #6
+            w(3, 0xD400_0001); // svc #0
+            write_volatile((pc + off + 16) as *mut u64, addr as u64);
+        };
+        prog(0x000, va);
+        prog(0x100, va2);
+        arch_aarch64::mmu::sync_instruction_cache(pc, 0x1000);
+    }
+    let probe = |off: usize| excursion_bounded(code_va + off, va + 0x1000, 20_000);
+    let kroot = be::kernel_root() as u64;
+    // -> (A reads V, A reads V2, B reads V, B reads V2, A's asid, B's asid, all steps ok)
+    let mut leg = |skip: bool| -> (Excursion, Excursion, Excursion, Excursion, u16, u16, bool) {
+        let mut out = (Excursion::Timeout, Excursion::Timeout, Excursion::Timeout, Excursion::Timeout, 0, 0, false);
+        if !frames_ok {
+            return out;
+        }
+        let (ra, aa) = be::new_as();
+        if ra == 0 || !(be::map(ra, va, fa) && be::map(ra, va2, fa2) && be::map_code(ra, code_va, pc)) {
+            return out;
+        }
+        made += 1;
+        be::set_raw(ra as u64 | ((aa as u64) << 48));
+        out.1 = probe(0x100);
+        out.0 = probe(0x000);
+        be::set_raw(kroot | ((aa as u64) << 48)); // off A's root, still A's ASID
+        ff::test_asid_skip_tlbi(skip);
+        let freed_a = be::drop_as(ra, aa);
+        ff::test_asid_skip_tlbi(false);
+        dropped += u64::from(freed_a);
+        let (rb, ab) = be::new_as();
+        made += u64::from(rb != 0);
+        let ok_b = rb != 0 && be::map(rb, va, fb) && be::map_code(rb, code_va, pc);
+        if ok_b {
+            be::set_raw(rb as u64 | ((ab as u64) << 48));
+            out.3 = probe(0x100);
+            out.2 = probe(0x000);
+        }
+        be::leave();
+        let freed_b = rb != 0 && be::drop_as(rb, ab); // a real tlbi aside1is: no stale entry outlives the leg
+        dropped += u64::from(freed_b);
+        out.4 = aa;
+        out.5 = ab;
+        out.6 = freed_a && ok_b && freed_b;
+        out
+    };
+    let n = leg(false);
+    let c = leg(true);
+    let frames_back = frames_ok && be::free(fa) && be::free(fa2) && be::free(fb) && be::free(pc);
+    let stale_ok = n.6
+        && n.4 == n.5
+        && n.0 == Excursion::Exited
+        && n.1 == Excursion::Exited
+        && n.2 == Excursion::Exited
+        && n.3 == Excursion::Fault;
+    let control = c.6 && c.4 == c.5 && c.1 == Excursion::Exited && c.2 == Excursion::Exited && c.3 == Excursion::Exited;
+    let back = be::drop_as(l1a, la) && be::drop_as(l2a, lb);
+    dropped += 2 * u64::from(back);
+
+    // (6) the hardware width (allocator level: a real space per ASID would need 65,535 L1 frames): every free ASID
+    // handed out (none registered to a root, none in a thread slot), the next one AND the next new_addr_space
+    // refused, then every one of them reclaimed through its tlbi aside1is; a real space made and torn down after.
+    static mut PRE: [u64; 1024] = [0; 1024];
+    // SAFETY: core 0, run once at boot, no IRQ handler touches it.
+    let pre = unsafe { &mut *core::ptr::addr_of_mut!(PRE) };
+    ff::test_asid_limit(None);
+    for a in 1..=hw {
+        if ff::asid_live(a as u16) {
+            pre[a as usize / 64] |= 1 << (a % 64);
+        }
+    }
+    let hw_free = ff::asid_free() as u64;
+    let t = ff::cntpct();
+    let mut taken = 0u64;
+    let mut take_bad = 0u64;
+    loop {
+        let a = ff::asid_alloc();
+        if a == 0 {
+            break;
+        }
+        taken += 1;
+        take_bad += u64::from(scheduler::asid_in_use(a));
+    }
+    // none taken is a registered root's: every root's ASID (the ROOT_TAB record) was live before the takes
+    let mut ra = [0u16; 256];
+    let nr = ff::root_asids(&mut ra);
+    take_bad += ra[..nr].iter().filter(|&&a| a == 0 || pre[a as usize / 64] & (1 << (a % 64)) == 0).count() as u64;
+    let in_use_w = ff::stats().in_use;
+    let wide_exh = taken == hw_free && ff::asid_free() == 0 && be::new_as() == (0, 0) && ff::stats().in_use == in_use_w;
+    let mut rel_bad = 0u64;
+    for a in 1..=hw {
+        if pre[a as usize / 64] & (1 << (a % 64)) == 0 && ff::asid_live(a as u16) {
+            rel_bad += u64::from(!ff::asid_flush_release(a as u16));
+        }
+    }
+    let t_full = ff::cntpct() - t;
+    let (rw, aw) = be::new_as();
+    let wide_back = ff::asid_free() as u64 == hw_free - u64::from(rw != 0) && rw != 0 && be::drop_as(rw, aw);
+    made += u64::from(rw != 0);
+    dropped += u64::from(wide_back);
+    let full = 2 * taken;
+    let full_ok = take_bad == 0 && rel_bad == 0 && wide_exh && wide_back && taken > 0;
+
+    // the boot goes back to the policy it had (the monotonic counter, not wrapped)
+    let _ = ff::test_asid_state(Some(policy));
+    let restored = ff::test_asid_state(None) == policy;
+
+    // (7) exact counters: every ASID handed out was a space made (or a width take); every TLBI a teardown (or a
+    // width release) but the ONE the negative control skipped; three exhaustions; 1 bad release, 3 mismatches.
+    let (h1, r1, t1, x1) = ff::asid_stats();
+    let exact = h1 - h0 == made + taken
+        && t1 - t0 == dropped + taken - 1
+        && x1 - x0 == 3
+        && made == dropped
+        && hw_back == hw;
+    let pass = cycled && busy_ok && refusals && exhaust_ok && stale_ok && control && frames_back && back && full_ok && restored && exact;
+    let freq = ff::cntfrq().max(1);
+    kprint!(
+        " [P-asid-reclaim] {} gap G60 ASID reclaim (framefree): hardware ASID width {} (max {}); ceiling lowered to {} (highest live {} + 4): {} create/free cycles with 2 spaces held live (ASIDs {} {}), never exhausted, never an ASID another registered root (ROOT_TAB) or a thread slot's TTBR0 carries, highest handed {}={}; teardown refused while a thread holds the root -> ASID {} kept out of {} further cycles, no TLBI={}; refused, nothing changed, the live owner keeps its ASID: double teardown={} stale teardown after ASID {} went to another space={} mismatched ASID={} release of a free ASID={} (bad releases 1, mismatches 3)={}; all {} free ASIDs taken -> new_addr_space (0,0), no frame leaked, then all back={}; stale TLB via EL0 probe (A maps V+V2, B gets A's ASID {} -> {} and maps only V): A reads V {:?} V2 {:?}, B reads V {:?} V2 {:?} (expect Fault)={}; negative control, the release's TLBI skipped (ASID {} -> {}): B reads V2 {:?} (expect Exited: the leg sees a missing TLBI)={}; hardware width: all {} free of {} ASIDs handed out (none registered to a root, none in a thread slot) -> the next refused and new_addr_space (0,0), no frame leaked -> all reclaimed through tlbi aside1is, a space made + torn down again={} ({} alloc+release ops, {} ns each); policy restored (counter {}, wrapped {})={}; counters exact (handed {} = spaces made + width takes, tlbi aside1is releases {} = teardowns + width releases - 1 skipped, reused {}, exhaustions 3)={}\n",
+        if pass { "PASS" } else { "FAIL" },
+        if hw == 0xFFFF { 16 } else { 8 }, hw, ceil, top_live, cycles, la, lb, cyc_max, cycled,
+        sa, ceil, busy_ok, double, ad, stale_free, mismatched, bad_release, refusals,
+        nfree, exhaust_ok,
+        n.4, n.5, n.0, n.1, n.2, n.3, stale_ok, c.4, c.5, c.3, control,
+        taken, hw, full_ok, full, t_full * 1_000_000_000 / freq / full.max(1),
+        policy.0, policy.1, restored,
+        h1 - h0, t1 - t0, r1 - r0, exact && back && frames_back
+    );
+    pass
+}
+
 // KR-3 (3)+(4), ADR 0071 C1 (bench kr3): the Conductor delegation keys and the conductor_sign EL1 service. Declared last
 // so the shipping build's line numbers do not move.
 #[cfg(feature = "kr3")]
