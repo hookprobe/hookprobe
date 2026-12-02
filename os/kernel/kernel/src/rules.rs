@@ -1683,6 +1683,12 @@ pub fn udp_flood_verdict(src: u32, dst: u32, len: usize) -> Option<Verdict> {
     // R-M6 (operator-approved via Neuro doc 65): LAN-to-LAN unicast is metered on its own ALERT-only table, and the
     // frame credits the receiver's own LAN flow as a reply; it can never be capped (no verdict is returned).
     if dst_lan {
+        // review 2026-12-02: a subnet-directed broadcast (x.y.z.255) or network address (x.y.z.0) is not a unicast
+        // conversation (game / discovery / NetBIOS broadcast): never metered. This table is alert-only, so the
+        // conservative /24 reading can only miss an alert on a real .255 host of a wider LAN, never drop a frame.
+        if !lan_unicast(dst) {
+            return None;
+        }
         crate::ratelimit::udp_flood_lan_reply_at(dst, now);
         let st = crate::ratelimit::udp_flood_lan_step(src, now, len);
         if st.tripped || st.realert {
@@ -1723,6 +1729,12 @@ pub fn sweep_observe(src: u32, dst: u32, dport: u16) -> Option<Verdict> {
     let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
     fire(RULE_PORT_SWEEP, SEV_MED, v, src);
     Some(v)
+}
+
+/// R-M6's meter takes LAN unicast only: a /24 network (x.y.z.0) or subnet-directed broadcast (x.y.z.255) address is
+/// not one host's conversation (review 2026-12-02).
+fn lan_unicast(dst: u32) -> bool {
+    !matches!(dst & 0xFF, 0 | 0xFF)
 }
 
 /// `[P-rm4]`: rules 132 / 133 on a synthetic clock, and the inbound-only port blocks.
@@ -1850,7 +1862,8 @@ pub fn rm4_selftest() -> bool {
             }
         }
     }
-    let rm6 = lan_trip == 3 && !lan_cap && internet_untouched && !lan_conv;
+    let rm6 = lan_trip == 3 && !lan_cap && internet_untouched && !lan_conv
+        && !lan_unicast(0x0A63_00FF) && !lan_unicast(0x0A63_0000) && lan_unicast(0x0A63_0005);
     rl::udp_flood_reset();
     let enforce = trip_sec == 3
         && cap_start == 3
@@ -1899,7 +1912,7 @@ pub fn rm4_selftest() -> bool {
     let observe = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(dev)) == Verdict::Observe;
     let pass = flood && !conv && !burst && streak_ok && enforce && rm6 && mcast && sweep && !browse && windowed && ports && observe;
     arch_aarch64::_print(format_args!(
-        " [P-rm4] {} — Neuro doc 62: rule 132 UDP flood from one LAN source fires after 3 sustained seconds (at second {}, want 4) a conversation never {} bursty / not sustained never {} consecutive-only + no wipe by a colliding source {} | ENFORCE tier: capped from second {} to {} frames/s, re-alert after {} s, cap lifts after one quiet second, alert-tier flood never capped {} | R-M6 LAN-to-LAN alert-only (trips, never capped, two-way never, internet meter untouched) {} | multicast ignored {} | rule 133 one-port sweep fires at {} unanswered destinations (want ~{}) a client of 200 answering servers never {} windowed {} | rules 1/2/3 drop inbound only, scoped by ingress port (from a LAN port observed, from the WAN dropped whatever the source address, other rules untouched) {} | observe-only {}\n",
+        " [P-rm4] {} — Neuro doc 62: rule 132 UDP flood from one LAN source fires after 3 sustained seconds (at second {}, want 4) a conversation never {} bursty / not sustained never {} consecutive-only + no wipe by a colliding source {} | ENFORCE tier: capped from second {} to {} frames/s, re-alert after {} s, cap lifts after one quiet second, alert-tier flood never capped {} | R-M6 LAN-to-LAN alert-only (trips, never capped, two-way never, internet meter untouched, subnet broadcast not metered) {} | multicast ignored {} | rule 133 one-port sweep fires at {} unanswered destinations (want ~{}) a client of 200 answering servers never {} windowed {} | rules 1/2/3 drop inbound only, scoped by ingress port (from a LAN port observed, from the WAN dropped whatever the source address, other rules untouched) {} | observe-only {}\n",
         if pass { "PASS" } else { "FAIL" }, fired_at, !conv, !burst, streak_ok, cap_start, rl::UDP_FLOOD_CAP_PPS, realert_at.saturating_sub(trip_sec), enforce, rm6, mcast, sweep_at, rl::SWEEP_DISTINCT, !browse, windowed, ports, observe
     ));
     pass

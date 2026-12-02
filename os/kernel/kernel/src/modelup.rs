@@ -489,9 +489,10 @@ fn begin_inner(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<c
     let (mut m0, mut m1) = ([0u8; 512], [0u8; 512]);
     d.read_block(p3.0, &mut m0).map_err(|_| "manifest read failed")?;
     d.read_block(p3.0 + 1, &mut m1).map_err(|_| "manifest read failed")?;
-    let active = match (ms::manifest_half(&m0), ms::manifest_half(&m1)) {
-        (Some(a), Some(b)) if a == b => a,
-        _ => return Err("the model volume's manifest copies are not one well-formed HQMVOL1 manifest"),
+    // the boot rule (boot_abi::modelvol::active): copy 0 decides, copy 1 only when copy 0 is not well-formed, so a
+    // crash between activate's two manifest writes never blocks the next upload (review 2026-12-02)
+    let Some(active) = ms::manifest_half(&m0).or_else(|| ms::manifest_half(&m1)) else {
+        return Err("the model volume has no well-formed HQMVOL1 manifest copy");
     };
     let half_no = if active == 1 { 2 } else { 1 };
     let half = ms::half_range(p3, half_no);

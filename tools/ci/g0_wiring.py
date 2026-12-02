@@ -58,6 +58,7 @@ CARGO_NOT_IN_GATES = {
     "os/neuro/neuro-dp": "kernel dependency behind feature `neuro`; its host tests are not yet gated",
     "os/neuro/neuro-l1": "research artefact, not used by the kernel (docs/research/neuro/31, 35); not yet gated",
     "os/kernel/efiboot": "arm64-cloud UEFI entry (ADR 0047 item 10), bare-metal target; not yet gated",
+    "tools/neuro-research/bench/promptparts": "Neuro doc 67 research tool (writes the explainer prompt parts on the build host); not part of any image, not yet gated",
     "os/kernel/arch-x86_64": "x86_64 port skeleton, out of the MVP (ADR 0068); not yet gated",
     "os/build/kem-diff": "libcrux ML-KEM differential (operator decision 2026-11-08), host tool; not yet gated",
     "os/build/kem-diff/nostd-check": "libcrux no_std build check for the CM5 target; not yet gated",
