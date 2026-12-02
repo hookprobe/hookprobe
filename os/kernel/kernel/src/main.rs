@@ -8433,7 +8433,7 @@ pub extern "C" fn kmain() -> ! {
 
     // --- P15-persist: M3.1 cross-restart persistence over file-backed virtio-blk
     //     (skips diskless; the two-boot proof is driven by validate.sh) ---
-    p15_persist_selftest();
+    p15_persist_selftest(); #[cfg(all(feature = "kr3", feature = "p15-write", not(feature = "cm5")))] let _ = condsign::durable_selftest(); // kr3 H2: [P-cond-durable]
 
     // --- P15-otafat: B2 OTA delivery — locate the inactive A/B slot inside the shared
     //     FAT32 boot partition and stage a candidate into its real sectors (driven by
