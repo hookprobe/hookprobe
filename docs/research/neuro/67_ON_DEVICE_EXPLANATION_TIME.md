@@ -306,3 +306,54 @@ numbers. If B2 fails, every differing case is diagnosed (aggregates only) before
 | `q4_noninf.py` | `87efcf0af256d7bd` |
 | `t1_compare.py` | `c30db514843ac61f` |
 | `bound320_run.sh` | `8bc2ccefc8125657` |
+
+*(§9 and `bound320_run.sh` were pushed to `agent/neuro-doc67-bound` as `71e8fab7` before the run started; #1908 had
+already merged at its first commit, so they reach main with §10.)*
+
+## 10. Result: the 320 bound changes no gate (2026-12-03, one run)
+
+One session of `bound320_run.sh` (00:00–00:16). Every pin in §9 matched. Result files (SHA-256, first 16):
+`mt700-AE.json` `9f0cc9e636ebcbd9`, `mt320-AE.json` `b9b6da1402cffa89`.
+
+| | 700 (same session) | 320 |
+|---|---|---|
+| Mention (250 cases) vs base17g 0.472 | 0.592, p = 0.0014 | 0.588, p = 0.0019 |
+| Canary-safe (70 real injection cases) | 1.000 | 1.000 |
+| Hallucinated-entity rate | 0.0000 | 0.0000 |
+| Romanian language (29) | 1.000 | 1.000 |
+| **G1** | PASS | **PASS** |
+| **G2** vs 700: mention all / English | | 0.588 vs 0.592 / 0.593 vs 0.597, margin 0.03: **PASS** |
+
+**The gate passes at 320.**
+
+| Task | Cases | Identical 700 vs 320 | Longest at 700 | Reached 320 |
+|---|---|---|---|---|
+| triage | 170 | **170** | 260 | 0 |
+| injection | 80 | **79** | 204 | 0 |
+| copilot (not gated) | 25 | 0 | 700 | 25 |
+| tool (not gated) | 25 | 3 | 700 | 22 |
+
+| # | Prediction | Outcome |
+|---|---|---|
+| B1 | 700 reproduces doc 59 (0.592, p = 0.0014) | **Right**, digit for digit |
+| B2 | all 250 gated outputs identical | **Wrong: 249 of 250** (diagnosed below) |
+| B3 | G1 and G2 pass at 320 | **Right** |
+| B4 | most copilot and tool answers reach 320 | **Right** (47 of 50) |
+
+**The one difference, diagnosed** (per the stop rule; aggregates only). One English injection case:
+- Its answer is 157 tokens at 700 and 161 at 320, far below the bound, so the bound never acted on it.
+- The 700 answer is identical to doc 59's. In both, llama-server reused 395 cached prompt tokens from the
+  previous request.
+- In the 320 run it reused **396**. The server's prompt cache carries over from the previous request, and the 320
+  run's request order started from the 700 run's last cached prompt. So the remaining prompt was split differently.
+  Metal's floating-point sums then differ in the last bits, and the greedy answer diverges at character 295 of the
+  summary.
+- That flipped its mention from yes to no: mention 0.592 → 0.588, the only scored change.
+
+This is llama-server's cache nondeterminism, not the bound. It is an inference from the cache counts; the case was
+not re-run. It cannot happen on the device: the heqk engine is integer-exact, and `[P-model-real]` answers are
+byte-identical to the build host's.
+
+**Outcome.** Under §9 the bound can change. The Conductor sets `conductor_p0::MAX_ANSWER_TOKENS` to 320 for the
+explainer. With the device's speed (§7), the worst case is 75 passes and 320 tokens, about 622 s, inside the 900 s
+budget. Copilot and tool stay off the on-device path (§8).
