@@ -1460,6 +1460,10 @@ const MSTREAM_MARK: u64 = u64::MAX;
 /// Per connection: (the chunk token being streamed, 0 = none; keep-alive after it).
 #[cfg(feature = "modelup")]
 static mut MSTREAM: [(u32, bool); ALL] = [(0, false); ALL];
+/// Per connection: modelup::clock_ms() of the last body byte (review 2026-12-02: a stream with no byte for
+/// modelup::STALL_MS is closed here too, so a silent peer cannot keep holding an HTTPS slot after modelup aborted).
+#[cfg(feature = "modelup")]
+static mut MSTREAM_AT: [u64; ALL] = [0; ALL];
 
 /// True = this connection was handled here. `fresh` = called right after a receive with no stream open (a new request
 /// may start); otherwise at the top of the Reading state (a stream may be open).
@@ -1487,6 +1491,16 @@ fn model_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, req: &mut [u8; 4096], 
             return true;
         }
         let n = s.recv(&mut req[got..]);
+        let at = unsafe { &mut *core::ptr::addr_of_mut!(MSTREAM_AT[i]) };
+        if n > 0 {
+            *at = now;
+        } else if now.saturating_sub(*at) > crate::modelup::STALL_MS {
+            crate::modelup::chunk_abort(ms.0);
+            *ms = (0, false);
+            s.close();
+            *c = Conn::Reading { got: 0, since: 0, served: 0 };
+            return true;
+        }
         return model_feed(s, c, ms, &req[..got + n], head, served, now);
     }
     if ms.0 != 0 || matches!(hal::modelsig::chunk_head(&req[..got], crate::mcauth::COOKIE), hal::modelsig::Head::Other) {
@@ -1505,6 +1519,7 @@ fn model_conn<P: Pipe>(i: usize, s: &mut P, c: &mut Conn, req: &mut [u8; 4096], 
         }
         crate::modelup::HeadAction::Stream { token, head_len, keep, .. } => {
             *ms = (token, keep);
+            unsafe { MSTREAM_AT[i] = now };
             req.copy_within(head_len..got, 0);
             model_feed(s, c, ms, &req[..got - head_len], head, served, now)
         }

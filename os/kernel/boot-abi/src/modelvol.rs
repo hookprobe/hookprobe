@@ -71,7 +71,17 @@ pub fn find(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
 /// absolute LBA. Both copies (p3 sectors 0 and 1) must be identical and well-formed, and the half must lie inside
 /// p3 after the manifest area.
 pub fn active(vol: (u64, u64), copy0: &[u8; 512], copy1: &[u8; 512]) -> Result<(u64, u64, u64), Refusal> {
-    if copy0 != copy1 || &copy0[..8] != MAGIC {
+    // Copy 0 is authoritative; copy 1 is read only when copy 0 is not a well-formed manifest (a torn first write).
+    // Activate writes copy 0 first, after the new half was read back in full, so a crash between the two writes
+    // leaves copy 0 naming a complete half (boot verifies it again) and never blocks the volume (review 2026-12-02).
+    match parse(vol, copy0) {
+        Err(Refusal::BadManifest) => parse(vol, copy1),
+        r => r,
+    }
+}
+
+fn parse(vol: (u64, u64), copy0: &[u8; 512]) -> Result<(u64, u64, u64), Refusal> {
+    if &copy0[..8] != MAGIC {
         return Err(Refusal::BadManifest);
     }
     let w32 = |o: usize| u32::from_le_bytes([copy0[o], copy0[o + 1], copy0[o + 2], copy0[o + 3]]);
@@ -167,8 +177,11 @@ mod tests {
         let e = man(0, 0, 0);
         assert_eq!(active(vol, &e, &e), Err(Refusal::Empty));
         let (a, mut b) = (man(1, 1, 10), man(1, 1, 10));
-        b[16] = 2; // the copies differ
-        assert_eq!(active(vol, &a, &b), Err(Refusal::BadManifest));
+        b[16] = 2; // the copies differ: copy 0 decides (a crash between the two activate writes)
+        assert_eq!(active(vol, &a, &b), active(vol, &a, &a));
+        assert_eq!(active(vol, &b, &a), active(vol, &b, &b));
+        assert_eq!(active(vol, &[0; 512], &a), active(vol, &a, &a)); // a torn copy 0: copy 1
+        assert_eq!(active(vol, &[0; 512], &[0; 512]), Err(Refusal::BadManifest));
         let m = man(3, 1, 10);
         assert_eq!(active(vol, &m, &m), Err(Refusal::BadManifest));
         let m = man(1, 1, 4_194_304 * 512 + 1); // longer than a half

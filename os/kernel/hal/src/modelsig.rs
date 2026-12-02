@@ -208,7 +208,7 @@ pub enum GateRefusal {
     NoVolume,
     /// p3 is not the 64 + 2 x MODEL_HALF layout.
     Layout,
-    /// The manifest copies are not both well-formed for this layout, or they name different halves.
+    /// Neither manifest copy is well-formed (copy 0 decides; copy 1 is read only when copy 0 is not well-formed).
     Manifest,
     /// The range is not exactly one half.
     NotAHalf,
@@ -249,10 +249,8 @@ impl ModelGate {
         if !read(p3.0, &mut m0) || !read(p3.0 + 1, &mut m1) {
             return Err(GateRefusal::Io);
         }
-        let (a, b) = (manifest_half(&m0).ok_or(GateRefusal::Manifest)?, manifest_half(&m1).ok_or(GateRefusal::Manifest)?);
-        if a != b {
-            return Err(GateRefusal::Manifest);
-        }
+        // the boot rule (boot_abi::modelvol::active): copy 0 decides, copy 1 only when copy 0 is not well-formed
+        let a = manifest_half(&m0).or_else(|| manifest_half(&m1)).ok_or(GateRefusal::Manifest)?;
         if a == n {
             return Err(GateRefusal::Active);
         }
@@ -507,9 +505,13 @@ mod tests {
         assert_eq!(g.admit_half(&mut d.read(), SEC, b.0, b.1 - 1), Err(GateRefusal::NotAHalf));
         assert_eq!(g.admit_half(&mut d.read(), SEC, P3.0, P3.0 + MODEL_HALF), Err(GateRefusal::NotAHalf));
         assert_eq!(g.admit_half(&mut d.read(), SEC, 139_264, 139_264 + MODEL_HALF), Err(GateRefusal::NotAHalf));
-        // copies that differ / garbage: nothing admitted
+        // copies that differ (a crash between the two activate writes): copy 0 decides; a torn copy 0: copy 1
         let d2 = Disk { mbr: mbr(), m0: act, m1: encode_manifest(2, 3, 100) };
-        assert_eq!(g.admit_half(&mut d2.read(), SEC, b.0, b.1), Err(GateRefusal::Manifest));
+        assert_eq!(g.admit_half(&mut d2.read(), SEC, a.0, a.1), Err(GateRefusal::Active));
+        assert_eq!(g.admit_half(&mut d2.read(), SEC, b.0, b.1), Ok(()));
+        let d4 = Disk { mbr: mbr(), m0: [0; 512], m1: encode_manifest(2, 3, 100) };
+        assert_eq!(g.admit_half(&mut d4.read(), SEC, b.0, b.1), Err(GateRefusal::Active));
+        // garbage in both: nothing admitted
         let d3 = Disk { mbr: mbr(), m0: [0; 512], m1: [0; 512] };
         assert_eq!(g.admit_half(&mut d3.read(), SEC, b.0, b.1), Err(GateRefusal::Manifest));
         // no p3 / a device too small for it

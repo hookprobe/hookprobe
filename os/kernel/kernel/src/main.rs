@@ -3856,7 +3856,7 @@ fn cm5_p10_probe() {
                                 kprint!("   [P11-ACS] chanspec iovar accepted={} (20-MHz legacy fallback used={})\n", ap.chanspec_ok, ap.chan_fallback20);
                                 let rb = cyw43::current_chanspec();
                                 kprint!("   [P11-ACS] operating chanspec readback {:#06x} vs requested {:#06x} => {}\n",
-                                    rb.unwrap_or(0), ap_cs, if rb == Some(ap_cs) { "ON THE CHOSEN CHANNEL" } else { "MISMATCH" });
+                                    rb.unwrap_or(0), ap_cs, if rb.is_some_and(|r| hal::ari::readback_matches(ap_cs, r)) { "ON THE CHOSEN CHANNEL" } else { "MISMATCH" });
                                 kprint!(" [P11-AP2] PASS(ap-config-wpa2) — WPA2 BSS up (try {}); join \"{}\" (PSK from {}); client isolation (ap_isolate) {}\n", ap_tries, core::str::from_utf8(ap_ssid).unwrap_or("?"), psk_src,
                                     if ap.isolate_ok { "ON — stations reach each other only through heqk" } else { "REFUSED by the firmware — intra-BSS traffic may bypass the IDS" });
                                 break;
@@ -4066,6 +4066,13 @@ fn cm5_p10_probe() {
                                                 #[cfg(feature = "wpa3")]
                                                 cyw43::ap_sae_forget_all();
                                                 ok = hp.start();
+                                            }
+                                            Some(c) if !hal::ari::readback_matches(chosen_cs, c) => {
+                                                // review 2026-12-02: off target on a non-DFS channel - follow the radio too, so
+                                                // chosen_cs, NET and the DFS watch name the channel the BSS really beacons on
+                                                chosen_cs = c;
+                                                dfs_watch = None;
+                                                kprint!("   [AP-MOVE] still off target on {:#06x} (non-DFS): following the operating channel (G63)\n", c);
                                             }
                                             Some(_) => {}
                                         }
