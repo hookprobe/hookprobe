@@ -4861,7 +4861,19 @@ pub fn ap_install_gtk(gtk: &[u8; 16], keyid: u8) -> bool {
 /// Take the BSS down (stop beaconing). Used when the AP cannot become serve-ready: a
 /// BSS that advertises WPA2 but can never key a client must not keep beaconing.
 pub fn ap_stop() -> bool {
-    wlc_set_int(WLC_DOWN, 0)
+    // G63 (metal 2026-12-02, experiment 5): a bare WLC_DOWN left the BSS configured, and the next WLC_UP brought it
+    // back (see `ap_start_inner`). A restart onto a new chanspec within ~20 s of a station (re)joining then came back
+    // on the OLD channel, while bss_info, the chanspec iovar and WLC_GET_CHANNEL all named the new one (the Pi saw the
+    // old channel; reproduced 4/4, with no station 0/1). Tear the BSS down first, as the AP stop sequence of the
+    // firmware interface does: the BSS off (bss_enable {bsscfg 0, enable 0}), an empty SSID, the radio down, not an AP
+    // — so the next `ap_start` builds a new BSS on the configured chanspec. Each step is harmless with no BSS up (boot).
+    let mut bb = [0u8; 32];
+    let n = iovar_buf(b"bss", &[0u8; 8], &mut bb);
+    let _ = bcdc_iovar_set(&bb[..n]);
+    let _ = bcdc_dcmd(WLC_SET_SSID, BCDC_SET, &[0u8; 4], &mut []);
+    let down = wlc_set_int(WLC_DOWN, 0);
+    let _ = wlc_set_int(WLC_SET_AP, 0);
+    down
 }
 
 // --- AP-side DHCP server + ARP responder (M-AP-DHCP): give an associated client a real
