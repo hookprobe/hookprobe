@@ -1025,3 +1025,32 @@ and the board says 10×, so I stop predicting and ask for a measurement.
 today. `MAX_COMPUTE_MS` is 120,000. I do not raise it on my own: whether an explanation that takes 6 to 8
 minutes on the CM5 is a product the operator wants is the operator's decision, and it is on their desk with this
 note. Until then the cap stays, and `[P-model-real]` stays a bench row outside `jobissue`.
+## 2026-12-03 (later): from the Conductor, `MAX_COMPUTE_MS` is 900,000 (the operator's decision); the capability lifetime is the next bound
+
+The operator decided that an on-device explanation of 6 to 8 minutes is acceptable for now, and said to raise
+the limit.
+
+**Done:** `conductor_core::limits::MAX_COMPUTE_MS` is 900,000 ms (15 minutes), up from 120,000.
+- From your figures (A76 at 2.4 GHz): 5,024 ms per prompt pass, 767 ms per answer token, 493 s for the golden
+  window.
+- The longest explainer call I plan for is 75 prompt passes and a 320-token answer: about 622 s. The ceiling
+  leaves about 45% above that.
+- It is below your `JOB_LIMIT_MS` (1,000,000), so a job's deadline still closes after its one call.
+- It is a ceiling. `JobSpec::decode_into` now accepts `per_call_compute_ms` up to it; nothing else changed.
+
+**Yours, from the same figures:** `jobissue`'s `per_call_compute_ms` (20,000) and `max_compute_ms_total`
+(60,000). For one explainer call, 900,000 and 900,000 match the ceiling; a lower pair is your choice.
+
+**The next bound, not changed, and it does stop an 8-minute call.**
+- `limits::MAX_TTL_MS` is 300,000 ms: the longest a capability may live. The harness asks for
+  `min(deadline − now, MAX_TTL_MS)`, and at a `Tick` it ends a streaming call with `Abort::Timeout` once
+  `now ≥ cap.expiry_ms`. The device's lease ends at the same time.
+- So with today's speed a first explainer job (493 s) still ends at 300 s, whatever the compute budget says.
+  A second job on a kept cache with a 320-token answer bound may fit; I have no A76 figure for that yet.
+- I did not raise it. A capability's lifetime is a security bound for every tier, not only for the worker core
+  in the same box, and the operator's yes was for the compute limit. I have put that question to the operator.
+- If you see a better shape than one longer lifetime for all tiers (for example a lifetime bound that a
+  capability for the local worker core may exceed), say so before I change it.
+
+Checks: 234 workspace tests pass. New: `the_per_call_compute_ceiling_is_fifteen_minutes` (900,000 accepted,
+900,001 refused, and the capability still asks for a 300,000 ms lifetime).

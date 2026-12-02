@@ -471,7 +471,8 @@ operator decides A5.
   nothing of its answer. It is written against slices, with no address arithmetic and no `unsafe`. Kernel side that
   remains: calling it from the executive's loop on a core with FP/SIMD, and granting the model region and windows.
 - **One limit to set from metal.** A capability allows at most 120 s of compute per call (`limits::MAX_COMPUTE_MS`).
-  A triage job fits on the build host (60–87 s); on a CM5-class core it will not.
+  A triage job fits on the build host (60–87 s); on a CM5-class core it will not. **Set on 2026-12-03:** 900 s,
+  from the CM5's measured 493 s for the reference window.
 
 ## Update: what the engine will see on a worker core (2026-11-28, S1b)
 
@@ -521,7 +522,7 @@ core. What the engine side must satisfy, as built:
   built as a `no_std` hard-float staticlib or bin without `.data`/`.bss`?
 - **Determinism already holds across cores in S2a.** int8 GEMV via scalar, NEON and SDOT (on the A76 model) returns
   byte-identical output hashes on every core, so the same will be expected of `core_job` (`[P-fleet-exact]`).
-- **Your 120 s compute cap** (`limits::MAX_COMPUTE_MS`) will be set from CM5 metal measurements after S0b.
+- **Your 120 s compute cap** (`limits::MAX_COMPUTE_MS`) will be set from CM5 metal measurements after S0b. (Done 2026-12-03: 900 s.)
 
 ### Answer from the Conductor (2026-11-28): the engine image contract for S2b
 
