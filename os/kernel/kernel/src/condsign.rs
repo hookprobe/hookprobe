@@ -36,11 +36,14 @@
 //! a tier the owner policy does not enable and an empty class mask, and runs `conductor_core::signer::Signer::sign`.
 //! The answer is exactly 397 bytes (`Event::Signed`) or a refusal code (`Event::SignRefused`).
 //!
-//! **The sealed state (KR-3 rows 1-2): a RAM stand-in on every build — eMMC/RPMB wiring is pre-G46.** `SealRam`
-//! carries the `CondCtr` / `CondEpoch` sectors in the `g19ctr` record format. Every access is a short IRQ-masked
-//! claim, then the I/O with IRQs ON (only the claim holder touches the device), then a short masked release — so the
-//! eMMC path drops in without a masked section across I/O. A second request while the claim is held (a preempted
-//! signer) gets nothing. The counter is written AND read back before the signature is computed (`g19ctr::advance`),
+//! **The sealed state (KR-3 rows 1-2, H2): durable on the DataVolume.** `CondCtr` (2058+2) and `CondEpoch` (2060+2)
+//! hold `g19ctr` records on the DataVolume: the CM5 eMMC (Gate 2 armed over those four sectors only) or, on QEMU, the
+//! virtio-blk disk whose MBR carries the 0xDA partition (`[P-cond-durable]` proves both records survive a reboot).
+//! There is no RAM fallback: no DataVolume (or a build without the store write path, `p15-write`) = every request is
+//! refused (`REF_NO_STORE`); only `[P-cond-sign]` installs a RAM device of its own, on a boot with no data disk, after
+//! proving that refusal. RPMB (rollback of the whole eMMC) is pre-G46. Every access is a short IRQ-masked claim, then
+//! the I/O with IRQs ON (only the claim holder touches the device), then a short masked release. A second request
+//! while the claim is held (a preempted signer) gets nothing. The counter is written AND read back before the signature is computed (`g19ctr::advance`),
 //! both sectors must read for a load (a read error refuses; only a decode failure falls back), so a crash, a torn
 //! write or a refused write never hands out a counter twice and never hands out a signature without a durable counter.
 //! After signing, a short masked check that the journal state the signature was made under is still current closes
@@ -48,6 +51,9 @@
 //!
 //! Concurrency: core 0's kernel threads are preempted by the timer, so the key cell and the journal table are only
 //! touched inside short IRQ-masked sections (DAIF saved / restored), and every one fails closed off core 0.
+
+// The owner admission API (`pair` / `unpair` / `set_policy`) has its caller only in the smpboot gate today.
+#![cfg_attr(not(feature = "smpboot"), allow(dead_code))]
 
 use crate::ownerjournal::{self as oj, Kind, OP_CLEAR, OP_REMOVE, OP_SET};
 use conductor_core::cap::{HpExec, BODY_LEN, SIGNED_LEN, VERSION};
@@ -97,6 +103,8 @@ pub const REF_REVOKED: u16 = 0x15;
 pub const REF_NO_OWNER: u16 = 0x16;
 /// Kernel state reached off core 0 (fail closed).
 pub const REF_CORE: u16 = 0x17;
+/// No DataVolume for the sealed counter / epoch (or no store write path in this build): nothing is ever signed.
+pub const REF_NO_STORE: u16 = 0x18;
 
 fn code(r: SignRefusal) -> u16 {
     match r {
@@ -393,8 +401,10 @@ pub fn boot_check() -> usize {
 }
 
 /// The revocation epoch, durably bumped (`Signer` semantics: workers refuse every older capability once announced).
+/// With no DataVolume at all nothing was ever signed, so there is nothing to revoke: true (a busy store is NOT that
+/// case: it fails the bump, and the caller refuses).
 fn bump_epoch_durable() -> bool {
-    Store.bump_epoch().is_some()
+    Store.bump_epoch().is_some() || store_absent()
 }
 
 /// Revoke-all / "start over" (`ownerapi`, before its `OP_CLEAR` is journaled): forget every pairing in RAM first, then
@@ -544,123 +554,250 @@ fn jerr(e: oj::JErr) -> &'static str {
     }
 }
 
-// ------------------------------------------------------------------ the sealed state (KR-3 rows 1-2)
+// ------------------------------------------------------------------ the sealed state (KR-3 rows 1-2, H2)
 
-/// The QEMU / bench stand-in for the DataVolume (a RAM stand-in on EVERY build; eMMC/RPMB wiring is pre-G46): only
-/// the `CondCtr` and `CondEpoch` sectors exist (their Gate-2 windows), at their registry offsets.
+/// The device the sealed records live on: the DataVolume (eMMC on the CM5, the virtio-blk disk that carries the
+/// 0xDA partition on QEMU), opened once with a write window over `CondCtr`..`CondEpoch` only. A build without the
+/// store write path (`p15-write`) has none: every request is then refused (there is no RAM fallback).
+#[cfg(all(feature = "p15-write", feature = "cm5"))]
+type Dev = arch_aarch64::emmc::Emmc;
+#[cfg(all(feature = "p15-write", not(feature = "cm5")))]
+type Dev = arch_aarch64::virtio_blk::VirtioBlk;
+#[cfg(not(feature = "p15-write"))]
+type Dev = NoDev;
+
+/// No write path in this build: never constructed.
+#[cfg(not(feature = "p15-write"))]
+struct NoDev;
+#[cfg(not(feature = "p15-write"))]
+impl BlockDev for NoDev {
+    fn block_count(&self) -> u64 {
+        0
+    }
+    fn read_block(&self, _: u64, _: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
+        Err(hal::BlockErr::Io)
+    }
+}
+
+/// Distance from the `CondCtr` record to the `CondEpoch` record (registry offsets: 2058 and 2060).
+const EPOCH_OFF: u64 = crate::datavol::COND_EPOCH.0 - crate::datavol::COND_CTR.0;
+
+/// The absolute `[lo, hi)` of `CondCtr` + `CondEpoch` (contiguous) from the MBR, or None (no DataVolume).
+#[cfg(feature = "p15-write")]
+fn cond_window(mbr: &[u8; 512]) -> Option<(u64, u64)> {
+    let dv = crate::datavol::DataVol::from_mbr(mbr)?;
+    let (lo, _) = dv.region(crate::datavol::Region::CondCtr);
+    let (elo, hi) = dv.region(crate::datavol::Region::CondEpoch);
+    (elo == lo + EPOCH_OFF).then_some((lo, hi))
+}
+
+/// CM5: the eMMC with the DataVolume registered and Gate 2 armed over the four Conductor sectors only.
+#[cfg(all(feature = "p15-write", feature = "cm5"))]
+fn probe() -> Option<Window<Dev>> {
+    let mut d = arch_aarch64::emmc::Emmc::probe().ok()?;
+    let mut mbr = [0u8; 512];
+    d.read_block(0, &mut mbr).ok()?;
+    let (lo, hi) = cond_window(&mbr)?;
+    let (blo, bhi) = crate::datavol::DataVol::from_mbr(&mbr)?.bounds();
+    d.set_data_volume(blo, bhi);
+    if d.arm_write_window(lo, hi) != (lo, hi) {
+        return None;
+    }
+    Some(Window { d, lo, hi })
+}
+/// QEMU: the virtio-blk data disk whose MBR carries a DataVolume (virtio-blk has no Gate 2 of its own: `Window`
+/// is it — no read or write outside the four Conductor sectors).
+#[cfg(all(feature = "p15-write", not(feature = "cm5")))]
+fn probe() -> Option<Window<Dev>> {
+    let d = arch_aarch64::virtio_blk::open_data_where(|mbr| cond_window(mbr).is_some())?;
+    let mut mbr = [0u8; 512];
+    d.read_block(0, &mut mbr).ok()?;
+    let (lo, hi) = cond_window(&mbr)?;
+    Some(Window { d, lo, hi })
+}
+#[cfg(not(feature = "p15-write"))]
+fn probe() -> Option<Window<Dev>> {
+    None
+}
+
+/// The gate's RAM device (`[P-cond-sign]`, a boot with no DataVolume disk): only the `CondCtr` and `CondEpoch`
+/// sectors exist, at their registry offsets. Installed and removed by the gate itself; production never uses it.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 struct SealRam {
     s: [[u8; 512]; 4],
 }
-/// Gate fault injection: 0 none, 1 refuse every write, 2 tear the next write (written, not what was asked), 3 the
-/// second `CondCtr` sector does not read.
-static FAULT: AtomicU8 = AtomicU8::new(0);
-/// Gate: run once inside the next write, with the claim held and IRQs on (a request that preempted the I/O).
-static HOOK: Cell<Option<fn()>> = Cell(UnsafeCell::new(None));
-impl SealRam {
-    fn idx(lba: u64) -> Option<usize> {
-        let (c, e) = (crate::datavol::COND_CTR, crate::datavol::COND_EPOCH);
-        if (c.0..c.0 + c.1).contains(&lba) {
-            Some((lba - c.0) as usize)
-        } else if (e.0..e.0 + e.1).contains(&lba) {
-            Some(2 + (lba - e.0) as usize)
-        } else {
-            None
-        }
-    }
-}
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 impl BlockDev for SealRam {
     fn block_count(&self) -> u64 {
         crate::datavol::COND_EPOCH.0 + crate::datavol::COND_EPOCH.1
     }
     fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
-        if FAULT.load(Ordering::Relaxed) == 3 && lba == crate::datavol::COND_CTR.0 + 1 {
-            return Err(hal::BlockErr::Io);
-        }
-        *buf = *Self::idx(lba).and_then(|i| self.s.get(i)).ok_or(hal::BlockErr::OutOfRange)?;
+        let i = lba.checked_sub(crate::datavol::COND_CTR.0).ok_or(hal::BlockErr::OutOfRange)?;
+        *buf = *self.s.get(i as usize).ok_or(hal::BlockErr::OutOfRange)?;
         Ok(())
     }
     fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
-        if let Some(h) = HOOK.with(|h| h.take()).flatten() {
-            h();
-        }
-        let slot = Self::idx(lba).and_then(|i| self.s.get_mut(i)).ok_or(hal::BlockErr::OutOfRange)?;
-        match FAULT.load(Ordering::Relaxed) {
-            1 => Err(hal::BlockErr::Io),
-            2 => {
-                // a torn sector: only the first 12 bytes landed (magic + half the value), the old tail stays
-                let old = *slot;
-                *slot = *buf;
-                slot[12..].copy_from_slice(&old[12..]);
-                FAULT.store(0, Ordering::Relaxed);
-                Ok(())
-            }
-            _ => {
-                *slot = *buf;
-                Ok(())
-            }
+        let i = lba.checked_sub(crate::datavol::COND_CTR.0).ok_or(hal::BlockErr::OutOfRange)?;
+        *self.s.get_mut(i as usize).ok_or(hal::BlockErr::OutOfRange)? = *buf;
+        Ok(())
+    }
+}
+
+/// Gate fault injection (any backing): 0 none, 1 refuse every write, 2 tear the next write (only its first 12 bytes
+/// land, the old tail stays), 3 the second `CondCtr` sector does not read.
+static FAULT: AtomicU8 = AtomicU8::new(0);
+/// Gate: run once inside the next write, with the claim held and IRQs on (a request that preempted the I/O).
+static HOOK: Cell<Option<fn()>> = Cell(UnsafeCell::new(None));
+
+/// The Conductor's view of its device: reads and writes inside `[lo, hi)` only (on the CM5 the eMMC's own Gate 2
+/// says the same), plus the gate's fault injection.
+struct Window<D: BlockDev> {
+    d: D,
+    lo: u64,
+    hi: u64,
+}
+impl<D: BlockDev> Window<D> {
+    fn inside(&self, lba: u64) -> Result<(), hal::BlockErr> {
+        if (self.lo..self.hi).contains(&lba) {
+            Ok(())
+        } else {
+            Err(hal::BlockErr::OutOfRange)
         }
     }
 }
-struct Sealed(UnsafeCell<SealRam>);
+impl<D: BlockDev> BlockDev for Window<D> {
+    fn block_count(&self) -> u64 {
+        self.d.block_count()
+    }
+    fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
+        self.inside(lba)?;
+        if FAULT.load(Ordering::Relaxed) == 3 && lba == self.lo + 1 {
+            return Err(hal::BlockErr::Io);
+        }
+        self.d.read_block(lba, buf)
+    }
+    fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
+        self.inside(lba)?;
+        if let Some(h) = HOOK.with(|h| h.take()).flatten() {
+            h();
+        }
+        match FAULT.load(Ordering::Relaxed) {
+            1 => Err(hal::BlockErr::Io),
+            2 => {
+                FAULT.store(0, Ordering::Relaxed);
+                let mut torn = [0u8; 512];
+                self.d.read_block(lba, &mut torn)?;
+                torn[..12].copy_from_slice(&buf[..12]);
+                self.d.write_block(lba, &torn)
+            }
+            _ => self.d.write_block(lba, buf),
+        }
+    }
+}
+
+struct SealState {
+    probed: bool,
+    dev: Option<Window<Dev>>,
+    #[cfg(all(feature = "smpboot", feature = "netsvc"))]
+    test: Option<Window<SealRam>>,
+}
+struct Sealed(UnsafeCell<SealState>);
 // SAFETY: only reached through `claimed`, whose masked reservation gives one holder at a time on core 0.
 unsafe impl Sync for Sealed {}
-static SEALED: Sealed = Sealed(UnsafeCell::new(SealRam { s: [[0; 512]; 4] }));
+static SEALED: Sealed = Sealed(UnsafeCell::new(SealState {
+    probed: false,
+    dev: None,
+    #[cfg(all(feature = "smpboot", feature = "netsvc"))]
+    test: None,
+}));
 static CLAIM: AtomicBool = AtomicBool::new(false);
 
-/// A short masked reservation, the I/O with IRQs ON (only the holder touches the device), a short masked release.
-/// Held already (a preempted request), or off core 0: None, nothing done.
-fn claimed<R>(f: impl FnOnce(&mut SealRam) -> Option<R>) -> Option<R> {
+/// Why there is no device to work on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NoStore {
+    /// Another request holds the claim (a preempted one), or not core 0.
+    Busy,
+    /// No DataVolume (or no write path in this build): every request is refused.
+    Absent,
+}
+
+/// A short masked reservation, then the device (opened once, on first use) and the I/O with IRQs ON — only the
+/// holder touches it — then a short masked release. `f` gets the device and the absolute `CondCtr` / `CondEpoch`
+/// record LBAs.
+fn claimed<R>(f: impl FnOnce(&mut dyn BlockDev, u64, u64) -> Option<R>) -> Result<Option<R>, NoStore> {
     if !core0() || !masked(|| !CLAIM.swap(true, Ordering::Acquire)) {
-        return None;
+        return Err(NoStore::Busy);
     }
-    let r = f(unsafe { &mut *SEALED.0.get() });
+    let s = unsafe { &mut *SEALED.0.get() };
+    let r = (|| {
+        #[cfg(all(feature = "smpboot", feature = "netsvc"))]
+        if let Some(t) = s.test.as_mut() {
+            let lo = t.lo;
+            return Ok(f(t, lo, lo + EPOCH_OFF));
+        }
+        if !s.probed {
+            s.probed = true;
+            s.dev = probe();
+        }
+        let w = s.dev.as_mut().ok_or(NoStore::Absent)?;
+        let lo = w.lo;
+        Ok(f(w, lo, lo + EPOCH_OFF))
+    })();
     masked(|| CLAIM.store(false, Ordering::Release));
     r
+}
+/// `claimed`, flattened: no device, busy, or `f` said no.
+fn with_store<R>(f: impl FnOnce(&mut dyn BlockDev, u64, u64) -> Option<R>) -> Option<R> {
+    claimed(f).ok().flatten()
+}
+/// Is there no DataVolume at all (as opposed to busy)?
+fn store_absent() -> bool {
+    claimed(|_, _, _| Some(())) == Err(NoStore::Absent)
 }
 
 /// Both sectors of a Conductor record must read (a read error refuses: an unreadable newer copy must never let the
 /// older one be handed out again); only a sector that reads but does not decode falls back to the other.
-fn both_read(d: &SealRam, lo: u64) -> bool {
+fn both_read(d: &dyn BlockDev, lo: u64) -> bool {
     let mut b = [0u8; 512];
     d.read_block(lo, &mut b).is_ok() && d.read_block(lo + 1, &mut b).is_ok()
 }
-fn load(d: &SealRam, lo: u64, magic: &[u8; 8]) -> Option<u64> {
+fn load(d: &dyn BlockDev, lo: u64, magic: &[u8; 8]) -> Option<u64> {
     if !both_read(d, lo) {
         return None;
     }
     crate::g19ctr::load(d, lo, magic).ok()
 }
 
-/// The signer's counter store: `g19ctr`'s record (one mechanism, KR-3 row 2) on the sealed regions.
+/// The signer's counter store: `g19ctr`'s record (one mechanism, KR-3 row 2) on the DataVolume regions.
 struct Store;
 impl CounterStore for Store {
     fn advance(&mut self) -> Option<u64> {
-        let (lo, m) = (crate::datavol::COND_CTR.0, crate::g19ctr::MAGIC_COND_CTR);
-        claimed(|d| {
-            load(d, lo, m)?;
-            crate::g19ctr::advance(d, lo, m)
+        let m = crate::g19ctr::MAGIC_COND_CTR;
+        with_store(|d, c, _| {
+            load(d, c, m)?;
+            crate::g19ctr::advance(d, c, m)
         })
     }
     fn epoch(&self) -> Option<u32> {
-        let v = claimed(|d| load(d, crate::datavol::COND_EPOCH.0, crate::g19ctr::MAGIC_COND_EPOCH))?;
+        let v = with_store(|d, _, e| load(d, e, crate::g19ctr::MAGIC_COND_EPOCH))?;
         u32::try_from(v.max(1)).ok()
     }
     fn bump_epoch(&mut self) -> Option<u32> {
         // A fresh store reads 0 and means epoch 1, so the first bump writes 1 and then 2 (`conductor_core::durable`).
-        let (lo, m) = (crate::datavol::COND_EPOCH.0, crate::g19ctr::MAGIC_COND_EPOCH);
-        claimed(|d| {
-            if load(d, lo, m)? == 0 {
-                crate::g19ctr::advance(d, lo, m)?;
+        let m = crate::g19ctr::MAGIC_COND_EPOCH;
+        with_store(|d, _, e| {
+            if load(d, e, m)? == 0 {
+                crate::g19ctr::advance(d, e, m)?;
             }
-            u32::try_from(crate::g19ctr::advance(d, lo, m)?).ok()
+            u32::try_from(crate::g19ctr::advance(d, e, m)?).ok()
         })
     }
 }
 
 /// The durable delegation counter (0 = never used).
-#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
 fn counter_now() -> Option<u64> {
-    claimed(|d| load(d, crate::datavol::COND_CTR.0, crate::g19ctr::MAGIC_COND_CTR))
+    with_store(|d, c, _| load(d, c, crate::g19ctr::MAGIC_COND_CTR))
 }
 
 // ------------------------------------------------------------------ the service (KR-3 row 4)
@@ -724,6 +861,9 @@ fn sign_in(req: &[u8], now_ms: u64) -> Result<[u8; SIGNED_LEN], u16> {
     if !(Tier::from_u8(cap.req.tier).is_some_and(|t| policy.tier_enabled(t)) && cap.req.data_classes != 0) {
         return Err(REF_POLICY);
     }
+    if store_absent() {
+        return Err(REF_NO_STORE);
+    }
     let mut k = Keys::zeroed();
     if !keys_into(&mut k) {
         return Err(REF_NO_KEY);
@@ -784,6 +924,22 @@ pub fn serve(s: &mut crate::harness::Server, now_ms: u64, req: &[u8], out: &mut 
 }
 
 // ------------------------------------------------------------------ [P-cond-sign]
+
+/// Gate: the RAM device for a boot with no DataVolume disk, over the registry's `CondCtr`..`CondEpoch` sectors.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+fn test_ram() -> Window<SealRam> {
+    Window { d: SealRam { s: [[0; 512]; 4] }, lo: crate::datavol::COND_CTR.0, hi: crate::datavol::COND_EPOCH.0 + crate::datavol::COND_EPOCH.1 }
+}
+/// Gate: install (Some) or remove (None) the gate's RAM device under the claim; returns the previous one.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+fn swap_test(t: Option<Window<SealRam>>) -> Option<Window<SealRam>> {
+    if !core0() || !masked(|| !CLAIM.swap(true, Ordering::Acquire)) {
+        return t;
+    }
+    let prev = core::mem::replace(unsafe { &mut (*SEALED.0.get()).test }, t);
+    masked(|| CLAIM.store(false, Ordering::Release));
+    prev
+}
 
 /// Gate: the request a preempting signer sends from inside the counter write, and what it got.
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -856,10 +1012,10 @@ pub fn selftest() -> bool {
 
     // 2. no SRK: nothing is signed, the counter does not move
     FAULT.store(0, Ordering::Relaxed);
-    let _ = claimed(|s| {
-        s.s = [[0; 512]; 4];
-        Some(())
-    });
+    // this boot has no DataVolume disk (and the main build no store write path): the store is ABSENT, never a RAM
+    // fallback; the gate installs its own RAM device for the logic rows below
+    let no_datavol = store_absent();
+    let _ = swap_test(Some(test_ram()));
     let any = [0u8; BODY_LEN];
     let no_key = !install_keys(None) && delegation_public_key().is_none() && counter_now() == Some(0);
     let mut probe = [0u8; BODY_LEN];
@@ -1049,6 +1205,10 @@ pub fn selftest() -> bool {
     let c1 = counter_now();
     let e0 = epoch_now();
     let unpaired = conductor_sign(&body(SignRequest { worker_public_key: [0x52; 32], ..base }), T0 + 30) == Err(REF_NOT_PAIRED);
+    // H2: without the DataVolume the same valid request is refused (no RAM fallback)
+    let ram = swap_test(None);
+    let no_store = no_datavol && store_absent() && conductor_sign(&body(base), T0 + 30) == Err(REF_NO_STORE);
+    let _ = swap_test(ram);
     // H1: an empty class mask, a tier the policy does not enable (P3), remote off
     let mask0 = conductor_sign(&body(SignRequest { data_classes: 0, ..base }), T0 + 30) == Err(REF_POLICY);
     let p3 = conductor_sign(&body(SignRequest { tier: Tier::P3 as u8, ..base }), T0 + 30) == Err(REF_POLICY);
@@ -1139,17 +1299,103 @@ pub fn selftest() -> bool {
     journal_reset();
     oj::clear();
     FAULT.store(0, Ordering::Relaxed);
-    let _ = claimed(|s| {
-        s.s = [[0; 512]; 4];
-        Some(())
-    });
+    let _ = swap_test(None);
     crate::mgmtenv::test_reset();
     crate::anchor::install_owner(saved_owner.0, saved_owner.1);
 
-    let pass = fresh && key_match && derive_ok && no_key && bad_reauth && wrong_digest && no_owner && bad_rsig && roundtrip && replayed_env && stale && p2 && expired && other_key && compacted && anchor_drop && e2e && verifies && unpaired && mask0 && p3 && class && remote_off && epoch_moves && egress && authority && length && refusals_hold_counter && increasing && no_reuse && preempted && check_then_use && unpaired_now && unpair_epoch && revoked_all && el0_blind;
+    let pass = fresh && key_match && derive_ok && no_key && bad_reauth && wrong_digest && no_owner && bad_rsig && roundtrip && replayed_env && stale && p2 && expired && other_key && compacted && anchor_drop && e2e && verifies && unpaired && no_store && mask0 && p3 && class && remote_off && epoch_moves && egress && authority && length && refusals_hold_counter && increasing && no_reuse && preempted && check_then_use && unpaired_now && unpair_epoch && revoked_all && el0_blind;
     kprint!(
-        " [P-cond-sign] {} — KR-3 (3)+(4), ADR 0071 D2 C1 (sealed counter/epoch: RAM stand-in, eMMC/RPMB wiring pre-G46): keys HKDF(SRK, HQ-conductor-delegation-v1 / -salt-v1) deterministic, label- and SRK-separated, not the owner journal key={} | no SRK -> every request refused, counter unmoved={} | pairing = K_own-signed record in an HQMGMT1 envelope (msg {}, digest = SHA-256(record||sig)) + owner re-auth: bad re-auth refused={} wrong digest refused={} unenrolled owner refused={} record-sig not K_own's refused, nothing written={} round-trip through journal append + replay={} replayed envelope refused={} stale revision refused={} P2 refused={} lapsed valid_until refused={} compaction carries them={} another device key reads nothing={} anchor changed -> boot drops it loudly (1), old anchor restores (0)={} | the real el0-harness: Start -> OpenSession(P1) -> Sign -> conductor_sign -> Signed (397 B) -> the harness accepted it and Sends={} verifies with the delegation key (counter = sealed + 1), not another={} | refused: unpaired worker={} empty class mask={} tier not enabled (P3)={} disallowed class after the owner narrowed the policy={} remote off (any mask)={} narrowing moves the revocation epoch, widening does not ({} -> {} -> {})={} wrong egress={} harness-set authority field={} length 332 / 334={} none moves the counter={} | counter strictly increasing ({:?} -> {:?} -> {:?})={} refused / torn / unreadable counter write -> no signature, next = last durable + 1={} a request preempting the counter I/O gets nothing, no shared counter={} a revocation landing mid-sign withholds the capability={} | owner unpair -> refused={} and the epoch moves={} revoke-all clears + moves the epoch={} | AT S1E0R: key cell EL0-readable in 0 of {} address spaces (readable pages {}), AT S1E1R maps it in each={} own probe pages translate={} servers registered {} (no overflow)={}\n",
-        if pass { "PASS" } else { "FAIL" }, derive_ok && key_match, no_key, m::COND_PAIR, bad_reauth, wrong_digest, no_owner, bad_rsig, roundtrip, replayed_env, stale, p2, expired, compacted, other_key, anchor_drop, e2e, verifies, unpaired, mask0, p3, class, remote_off, e0, e1, e2, epoch_moves, egress, authority, length, refusals_hold_counter, c1, s1, s2, increasing, no_reuse, preempted, check_then_use, unpaired_now, unpair_epoch, revoked_all, reach.spaces, reach.el0_readable, reach.el1_mapped_all, reach.own_probe_live, reach.registered, !reach.overflow
+        " [P-cond-sign] {} — KR-3 (3)+(4), ADR 0071 D2 C1 (sealed counter/epoch on the DataVolume, durability in [P-cond-durable]; this boot has none, so the logic rows run on the gate's own RAM device; RPMB pre-G46): keys HKDF(SRK, HQ-conductor-delegation-v1 / -salt-v1) deterministic, label- and SRK-separated, not the owner journal key={} | no SRK -> every request refused, counter unmoved={} | pairing = K_own-signed record in an HQMGMT1 envelope (msg {}, digest = SHA-256(record||sig)) + owner re-auth: bad re-auth refused={} wrong digest refused={} unenrolled owner refused={} record-sig not K_own's refused, nothing written={} round-trip through journal append + replay={} replayed envelope refused={} stale revision refused={} P2 refused={} lapsed valid_until refused={} compaction carries them={} another device key reads nothing={} anchor changed -> boot drops it loudly (1), old anchor restores (0)={} | the real el0-harness: Start -> OpenSession(P1) -> Sign -> conductor_sign -> Signed (397 B) -> the harness accepted it and Sends={} verifies with the delegation key (counter = sealed + 1), not another={} | refused: unpaired worker={} no DataVolume (store absent, valid request refused, no RAM fallback)={} empty class mask={} tier not enabled (P3)={} disallowed class after the owner narrowed the policy={} remote off (any mask)={} narrowing moves the revocation epoch, widening does not ({} -> {} -> {})={} wrong egress={} harness-set authority field={} length 332 / 334={} none moves the counter={} | counter strictly increasing ({:?} -> {:?} -> {:?})={} refused / torn / unreadable counter write -> no signature, next = last durable + 1={} a request preempting the counter I/O gets nothing, no shared counter={} a revocation landing mid-sign withholds the capability={} | owner unpair -> refused={} and the epoch moves={} revoke-all clears + moves the epoch={} | AT S1E0R: key cell EL0-readable in 0 of {} address spaces (readable pages {}), AT S1E1R maps it in each={} own probe pages translate={} servers registered {} (no overflow)={}\n",
+        if pass { "PASS" } else { "FAIL" }, derive_ok && key_match, no_key, m::COND_PAIR, bad_reauth, wrong_digest, no_owner, bad_rsig, roundtrip, replayed_env, stale, p2, expired, compacted, other_key, anchor_drop, e2e, verifies, unpaired, no_store, mask0, p3, class, remote_off, e0, e1, e2, epoch_moves, egress, authority, length, refusals_hold_counter, c1, s1, s2, increasing, no_reuse, preempted, check_then_use, unpaired_now, unpair_epoch, revoked_all, reach.spaces, reach.el0_readable, reach.el1_mapped_all, reach.own_probe_live, reach.registered, !reach.overflow
     );
+    pass
+}
+
+// ------------------------------------------------------------------ [P-cond-durable] (H2)
+
+/// `[P-cond-durable]` (QEMU two-boot, validate.sh: a p15-write + kr3 build, one file-backed disk whose MBR carries the
+/// DataVolume, attached after a scratch disk): `CondCtr` / `CondEpoch` are durable on the DataVolume. Boot 1 (fresh
+/// records) hands out counters 1, 2, 3 at the current epoch, bumps the epoch, then a counter write is torn (only its
+/// first 12 bytes land): refused, no signature. Boot 2 (same disk) reads counter 3 (the torn record fell back to the
+/// other sector) and an epoch no lower than boot 1's last (validate.sh compares the two), and its next capability
+/// carries counter 4 at that epoch — above every counter boot 1 handed out.
+#[cfg(all(feature = "p15-write", not(feature = "cm5")))]
+pub fn durable_selftest() -> bool {
+    use conductor_core::cap::{self, SignRequest};
+    use conductor_core::class::DataClass;
+    use conductor_core::pairing::TAG_RECORD;
+    macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
+    const SRK: [u8; 32] = [0x5c; 32];
+    const OWN: [u8; 32] = [0x6d; 32]; // test K_own (this gate only)
+    const WORKER: [u8; 32] = [0x51; 32];
+    const EGRESS: [u8; 16] = [0x0e; 16];
+    const T: u64 = 50_000;
+
+    if !(KEYS.with(|k| !k.present).unwrap_or(false) && journal_count() == 0) {
+        kprint!(" [P-cond-durable] FAIL — keys or Conductor state already installed on entry\n");
+        return false;
+    }
+    if store_absent() {
+        // not the two-boot disk stage (validate.sh greps the BOOT1 / PASS lines of that stage only)
+        kprint!(" [P-cond-durable] SKIP — no DataVolume disk on this boot: every Conductor request is refused\n");
+        return false;
+    }
+    let saved_owner = (crate::anchor::owner(), crate::anchor::owner_gen());
+    crate::anchor::install_owner(Some(conductor_core::crypto::public_key(&OWN)), 1);
+    install_keys(Some(&SRK));
+    let dpk = delegation_public_key();
+    let mut rb = [0u8; PAIR_LEN];
+    PairingRecord { tier: Tier::P1, worker_pk: WORKER, egress_policy_id: EGRESS, valid_until_ms: u64::MAX / 2, revision: 1 }.encode(&mut rb);
+    let rs = conductor_core::crypto::sign(&OWN, TAG_RECORD, &rb).unwrap_or([0; 64]);
+    let setup = journal_apply(&oj::rec(Kind::Conductor, OP_SET, &rb, V_PAIRING, &rs)).is_ok()
+        && journal_apply(&oj::rec(Kind::Conductor, OP_SET, &[1, Tier::P1.bit(), 0, 0], V_POLICY, b"durable")).is_ok();
+    let req = SignRequest {
+        tier: Tier::P1 as u8,
+        worker_public_key: WORKER,
+        operations: 1,
+        data_classes: DataClass::Public.bit(),
+        egress_policy_id: EGRESS,
+        max_input_units: 1,
+        max_output_units: 1,
+        max_compute_ms: 1,
+        max_response_bytes: 1,
+        ttl_ms: 1_000,
+        ..SignRequest::ZERO
+    };
+    let mut body = [0u8; BODY_LEN];
+    let _ = HpExec { version: VERSION, req, expiry_ms: req.ttl_ms, ..HpExec::ZERO }.encode(&mut body);
+    let sign = |t: u64| conductor_sign(&body, t).ok().and_then(|b| dpk.and_then(|k| cap::open(&b, &k).ok())).map(|c| (c.counter, c.revocation_epoch));
+    let c0 = counter_now();
+    let e0 = Store.epoch();
+    // (the epoch may already be above 1: the owner journal self-test's revoke-all bumps it durably every boot, as
+    //  it must; so the epoch checks are relative, and validate.sh compares boot 2's epoch with boot 1's last one)
+    let pass = if c0 == Some(0) {
+        let a = sign(T);
+        let b = sign(T + 1);
+        let c = sign(T + 2);
+        let bumped = Store.bump_epoch();
+        FAULT.store(2, Ordering::Relaxed);
+        let torn = conductor_sign(&body, T + 3) == Err(REF_COUNTER);
+        FAULT.store(0, Ordering::Relaxed);
+        let fell_back = counter_now() == Some(3);
+        let e1 = e0.unwrap_or(0);
+        let ok = setup && e1 >= 1 && a == Some((1, e1)) && b == Some((2, e1)) && c == Some((3, e1)) && bumped == Some(e1 + 1) && Store.epoch() == Some(e1 + 1) && torn && fell_back;
+        kprint!(
+            " [P-cond-durable] BOOT1 {} — on the DataVolume disk (CondCtr 2058+2 / CondEpoch 2060+2): handed out (counter, epoch) {:?} {:?} {:?}, then the epoch bumped durably to {:?}, a torn counter write (first 12 bytes landed) refused with no signature={} and falls back to the other sector={} — reboot next; epoch_end={}\n",
+            if ok { "OK" } else { "FAIL" }, a, b, c, bumped, torn, fell_back, bumped.unwrap_or(0)
+        );
+        ok
+    } else {
+        let n = sign(T);
+        let ok = setup && c0 == Some(3) && e0.is_some_and(|e| e >= 2) && e0.is_some_and(|e| n == Some((4, e))) && counter_now() == Some(4);
+        kprint!(
+            " [P-cond-durable] {} — KR-3 H2: CondCtr / CondEpoch survive a reboot on the DataVolume disk: boot 2 reads counter {:?} (boot 1 handed out 1..3, then its torn write of 4 fell back to the other sector) and epoch {:?} (at least boot 1's last epoch: checked by validate.sh); the next capability carries (counter, epoch) {:?}: counter 4, above every counter boot 1 handed out, at the durable epoch; the counter is durable again ({:?}); epoch_read={}\n",
+            if ok { "PASS" } else { "FAIL" }, c0, e0, n, counter_now(), e0.unwrap_or(0)
+        );
+        ok
+    };
+    install_keys(None);
+    journal_reset();
+    crate::anchor::install_owner(saved_owner.0, saved_owner.1);
     pass
 }

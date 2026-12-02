@@ -191,7 +191,8 @@ PHASES=(
   "Pharness|[P-harness] PASS|impl|Implementation+Verification|#161 ADR 0071 D3: the Conductor harness (os/conductor/el0-harness) as an EL0 excursion server in its hal::conductorabi window, driven through the IO page with the Conductor's host codecs (encode_env / encode_event / decode_output): a job from the kernel's job issuer loads, Start asks for a P1 session, SessionFailed ends the job in the harness; garbage refused without a fault, oversize input never reaches EL0, OUT_LEN past OUT_MAX is a complaint + reset (job forgotten), the server answers again; a proposal is staged, never applied. Supervisor component el0-harness = id 8 (appended; persisted ids unchanged). Transport / signer / tools not built"
   "Pg19ctr|[P-g19ctr] PASS|impl|Validation|ADR 0069 G19 msg1 counter record (DataVolume G19Ctr, two sectors written alternately): fresh = 0, strictly increasing, a torn newest record falls back to the previous one, a refused write sends nothing"
   "Pcondctr|[P-cond-ctr] PASS|impl|Implementation+Verification|KR-3 (1)+(2), ADR 0071 C1 (feature kr3, via smpboot): the Conductor's sealed delegation counter (DataVolume CondCtr 2058+2, magic HQCDLG1) and revocation epoch (CondEpoch 2060+2, magic HQCEPO1) on the same ADR 0069 record code as G19Ctr (g19ctr::{load, advance} with a magic): for each, fresh = 0, strictly increasing, alternating sectors, a torn newest record falls back to the previous one, a refused write hands out nothing; the three magics never decode as each other; both regions in [P-datavol]'s disjointness check"
-  "Pcondsign|[P-cond-sign] PASS|impl|Implementation+Verification|KR-3 (3)+(4), ADR 0071 D2 C1 (feature kr3, via smpboot; kernel/src/condsign.rs): delegation + cache-salt keys HKDF(SRK, HQ-conductor-delegation-v1 / HQ-conductor-salt-v1), derived like the owner journal key: deterministic, label- and SRK-separated, EL1 only; no SRK -> every request refused; the kernel holds no owner key. Pairings are K_own-signed records (the Conductor format) carried in an HQMGMT1 envelope (msg 43 COND_PAIR, digest = SHA-256(record || sig)) plus owner re-auth; refused: bad re-auth, wrong digest, replayed envelope, unenrolled owner, record-sig not K_own, stale revision, P2, lapsed valid_until; round-trip through the owner journal (kind conductor) + replay + compaction; an anchor change drops pairings LOUDLY at boot. The real el0-harness gets its 397-byte capability only through conductor_sign and accepts it. Refused: unpaired worker, empty class mask, tier not enabled / remote off, disallowed class, wrong egress, harness-set authority field, length != 333 (none moves the counter); unpair / narrowing / revoke-all move the revocation epoch durably first. Counter: short masked claim, I/O with IRQs on, masked release; strictly increasing; refused / torn / unreadable write -> no signature; a request preempting the counter I/O gets nothing; a revocation landing mid-sign withholds the capability. AT S1E0R: the key page is not EL0-readable in any address space (AT S1E1R positive control, no REG overflow). Sealed CondCtr/CondEpoch: RAM stand-in on every build; eMMC/RPMB wiring, PA-alias walk, metal and the G46 review come before any shipping use"
+  "Pcondsign|[P-cond-sign] PASS|impl|Implementation+Verification|KR-3 (3)+(4), ADR 0071 D2 C1 (feature kr3, via smpboot; kernel/src/condsign.rs): delegation + cache-salt keys HKDF(SRK, HQ-conductor-delegation-v1 / HQ-conductor-salt-v1), derived like the owner journal key: deterministic, label- and SRK-separated, EL1 only; no SRK -> every request refused; the kernel holds no owner key. Pairings are K_own-signed records (the Conductor format) carried in an HQMGMT1 envelope (msg 43 COND_PAIR, digest = SHA-256(record || sig)) plus owner re-auth; refused: bad re-auth, wrong digest, replayed envelope, unenrolled owner, record-sig not K_own, stale revision, P2, lapsed valid_until; round-trip through the owner journal (kind conductor) + replay + compaction; an anchor change drops pairings LOUDLY at boot. The real el0-harness gets its 397-byte capability only through conductor_sign and accepts it. Refused: unpaired worker, empty class mask, tier not enabled / remote off, disallowed class, wrong egress, harness-set authority field, length != 333 (none moves the counter); unpair / narrowing / revoke-all move the revocation epoch durably first. Counter: short masked claim, I/O with IRQs on, masked release; strictly increasing; refused / torn / unreadable write -> no signature; a request preempting the counter I/O gets nothing; a revocation landing mid-sign withholds the capability. AT S1E0R: the key page is not EL0-readable in any address space (AT S1E1R positive control, no REG overflow). Sealed CondCtr/CondEpoch live on the DataVolume (no RAM fallback): this boot has no DataVolume disk, so a valid request is refused (REF_NO_STORE) before the gate installs its own RAM device for the logic rows; durability is [P-cond-durable]. RPMB, the PA-alias walk, metal and the G46 review come before any shipping use"
+  "Pconddurable|[P-cond-durable] PASS|impl|Implementation+Verification|KR-3 H2 (feature kr3 + p15-write, kernel/src/condsign.rs): the Conductor's sealed delegation counter (CondCtr 2058+2, HQCDLG1) and revocation epoch (CondEpoch 2060+2, HQCEPO1) are durable on the DataVolume - the CM5 eMMC with Gate 2 armed over those four sectors, or on QEMU the virtio-blk disk whose MBR carries the 0xDA partition (opened by its MBR, a window over the four sectors). Two boots over one file-backed disk (attached after a scratch disk): boot 1 hands out counters 1..3, bumps the epoch durably, then a torn counter write (only its first 12 bytes land) is refused with no signature; boot 2 reads counter 3 (the torn record fell back to the other sector) and an epoch no lower than boot 1's last (compared on the host; the owner-journal self-test's revoke-all also bumps it durably every boot), and hands out counter 4 at that epoch, above every counter boot 1 handed out; the host finds nothing but the MBR and the four Conductor sectors written on that disk. No DataVolume = every request refused (REF_NO_STORE, row in [P-cond-sign]). RPMB (whole-eMMC rollback) and the metal run are pre-G46"
   "Parilog|[P-arilog] PASS|impl|Validation|#160 ARI calibration history (DataVolume AriLog, 16-sector ring, HMAC-SHA256 under HKDF(SRK)): oldest-first, wrap keeps the newest 16, torn / foreign-key / slot-moved records ignored, oversize and refused writes report not durable, neighbouring sectors untouched"
   "Prm13|[P-rm13] PASS|impl|Validation|R-M1/R-M3 (Neuro doc 60): rule 121 learns the incumbent router per port (first sight alerts once, own router silent, a challenger keeps alerting, takeover after expiry); rule 130 victim half-open SYN meter and rule 131 UDP reflection meter (per victim, multicast per source), observe-only, self-reverting"
   "Prm4|[P-rm4] PASS|impl|Validation|Neuro doc 62 (operator go 2026-11-30): rule 132 UDP flood from one LAN source: ALERT tier >2000 f/s sustained 3 s, <1 reply per 20; ENFORCE tier (operator 2026-12-01, from the measured CM5 capacity) >12000 f/s or >6 MB/s sustained 3 s caps the source at 6000 f/s / 3 MB/s, self-reverting, re-alert every 300 s; metered outside the inspshed pause; R-M6 LAN-to-LAN unicast on its own alert-only table (never capped); and rule 133 one-port sweep (>=64 unanswered distinct destinations per (source, port) in 60 s, answered SYN-ACKs subtracted), both observe-only; rules 1/2/3 drop inbound only (a LAN source is observed, an internet source dropped)"
@@ -503,6 +504,72 @@ if command -v dd >/dev/null 2>&1 && cargo build --features netsvc,securechannel,
   rm -f "$DISK" "$B1" "$B2"
 else
   echo "skip (no dd, or p15-write build failed — see /tmp/hp_build_p15w.log)"
+fi
+
+# --- Stage 2b2: KR-3 H2 — the Conductor's CondCtr / CondEpoch survive a reboot on the DataVolume -----------------
+# A p15-write + kr3 build (the store write path + the Conductor service, no smpboot) boots twice against ONE
+# file-backed disk whose MBR carries the 0xDA DataVolume partition, plus a scratch disk that QEMU virt places in the
+# lower virtio-mmio slot (the LAST -device on the command line gets it), so the other p15 disk self-tests (which take
+# the first data disk) never touch the DataVolume disk; condsign opens its disk by the MBR. Boot 1
+# hands out counters 1..3, bumps the epoch, tears a counter write; boot 2 must read 3, an epoch no lower than boot
+# 1's last (the owner-journal self-test's revoke-all also bumps it, durably, every boot), and hand out 4.
+# The host then checks the DataVolume disk: nothing but the MBR and the four Conductor sectors was ever written.
+echo -n "[P-cond-durable] two-boot CondCtr/CondEpoch on the DataVolume (virtio-blk, p15-write + kr3) ... "
+if command -v dd >/dev/null 2>&1 && command -v truncate >/dev/null 2>&1 && cargo build --features netsvc,securechannel,securechannel-selftest,p15-write,kr3 >/tmp/hp_build_conddur.log 2>&1; then
+  CSCR="$(mktemp)"; CDV="$(mktemp)"; CB1="$(mktemp)"; CB2="$(mktemp)"
+  dd if=/dev/zero of="$CSCR" bs=1M count=64 status=none           # scratch: the P15 factory layout (p1 FAT)
+  printf '\x0c'             | dd of="$CSCR" bs=1 seek=450 conv=notrunc status=none
+  printf '\x00\x08\x00\x00' | dd of="$CSCR" bs=1 seek=454 conv=notrunc status=none
+  printf '\x00\xf8\x01\x00' | dd of="$CSCR" bs=1 seek=458 conv=notrunc status=none
+  printf '\x55\xaa'         | dd of="$CSCR" bs=1 seek=510 conv=notrunc status=none
+  truncate -s 256M "$CDV"                                          # DataVolume disk: p1 = 0xDA @ 2048, 522240 sectors
+  printf '\xda'             | dd of="$CDV" bs=1 seek=450 conv=notrunc status=none
+  printf '\x00\x08\x00\x00' | dd of="$CDV" bs=1 seek=454 conv=notrunc status=none
+  printf '\x00\xf8\x07\x00' | dd of="$CDV" bs=1 seek=458 conv=notrunc status=none
+  printf '\x55\xaa'         | dd of="$CDV" bs=1 seek=510 conv=notrunc status=none
+  QEMU_CD="qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \
+    -global virtio-mmio.force-legacy=false -netdev user,id=n0 -device virtio-net-device,netdev=n0 \
+    -drive file=$CDV,format=raw,if=none,id=hd1 -device virtio-blk-device,drive=hd1 \
+    -drive file=$CSCR,format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 -kernel"
+  timeout "$QEMU_TIMEOUT" $QEMU_CD "$KERNEL" >"$CB1" 2>&1   # boot 1: counters 1..3, epoch 2, torn write of 4
+  timeout "$QEMU_TIMEOUT" $QEMU_CD "$KERNEL" >"$CB2" 2>&1   # boot 2: SAME disks -> 3 / 2 read back, 4 handed out
+  # only the Conductor sectors (partition 2048 + 2058..2062) and the MBR may be non-zero on the DataVolume disk
+  CISO=$(python3 -I - "$CDV" <<'PYEOF'
+import sys
+ok = {0} | set(range(2048 + 2058, 2048 + 2062))
+bad = []
+with open(sys.argv[1], "rb") as f:
+    lba = 0
+    while True:
+        chunk = f.read(512 * 2048)
+        if not chunk:
+            break
+        for i in range(0, len(chunk), 512):
+            if chunk[i:i + 512].strip(b"\0") and (lba + i // 512) not in ok:
+                bad.append(lba + i // 512)
+        lba += len(chunk) // 512
+print("isolated" if not bad else "WROTE-OUTSIDE " + ",".join(map(str, bad[:8])))
+PYEOF
+)
+  # boot 2's epoch must be at least the last one boot 1 made durable (the epoch never goes back across a reboot)
+  CE1=$(grep -aoE "epoch_end=[0-9]+" "$CB1" | tail -1 | cut -d= -f2); CE2=$(grep -aoE "epoch_read=[0-9]+" "$CB2" | tail -1 | cut -d= -f2)
+  if [ -n "$CE1" ] && [ -n "$CE2" ] && [ "$CE1" -ge 2 ] && [ "$CE2" -ge "$CE1" ]; then CEPO="kept ($CE1 -> $CE2)"; else CEPO="WENT BACK or missing (${CE1:-?} -> ${CE2:-?})"; fi
+  if grep -qF "[P-cond-durable] BOOT1 OK" "$CB1" && grep -qF "[P-cond-durable] PASS" "$CB2" && [ "$CISO" = "isolated" ] && [ "${CEPO#kept}" != "$CEPO" ]; then
+    grep -aF "[P-cond-durable]" "$CB1" "$CB2" | sed 's/^[^:]*://' >> "$LOG"
+    echo " [P-cond-durable] epoch across the reboot: $CEPO; DataVolume disk: only the MBR + the four Conductor sectors written" >> "$LOG"
+    echo "PASS (counter + epoch survived the reboot, epoch $CEPO; the DataVolume disk holds only the Conductor sectors)"
+  else
+    { grep -aF "[P-cond-durable]" "$CB1" "$CB2" | sed 's/^[^:]*://' | sed 's/\[P-cond-durable\] PASS/[P-cond-durable] (boot 2)/'
+      echo " [P-cond-durable] FAIL — boot1 OK: $(grep -qF '[P-cond-durable] BOOT1 OK' "$CB1" && echo yes || echo no), epoch: $CEPO, disk isolation: $CISO"; } >> "$LOG"
+    echo "FAIL/see report"; grep -aE "\[P-cond-durable\]|PANIC|EXCEPTION" "$CB1" "$CB2" | cut -c1-300 | sed 's/^/    /'; echo "    disk: $CISO"
+  fi
+  rm -f "$CSCR" "$CDV" "$CB1" "$CB2"
+  # the later disk stages boot "$KERNEL" as the p15-write build left it: put that build back (no kr3)
+  cargo build --features netsvc,securechannel,securechannel-selftest,p15-write >>/tmp/hp_build_conddur.log 2>&1 \
+    || echo " [P-cond-durable] FAIL — could not restore the p15-write build for the later stages" >> "$LOG"
+else
+  echo " [P-cond-durable] FAIL — the p15-write + kr3 build failed (see /tmp/hp_build_conddur.log)" >> "$LOG"
+  echo "FAIL (p15-write + kr3 build failed — see /tmp/hp_build_conddur.log)"
 fi
 
 # --- Stage 2c: B2 (M3.4) OTA DELIVERY — locate the inactive A/B slot inside the
