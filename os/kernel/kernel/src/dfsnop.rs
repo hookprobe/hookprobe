@@ -7,6 +7,7 @@
 //! - `ap_move!`: refuses a barred target;
 //! - the self-heal bounce / reload: restarts on the non-DFS fallback instead;
 //! - boot ACS: never chooses a barred chanspec.
+//!
 //! There is no clear: an entry leaves only when its NOP expires. Clock = the AP loop's monotonic seconds since boot.
 
 use hal::nop::NopList;
