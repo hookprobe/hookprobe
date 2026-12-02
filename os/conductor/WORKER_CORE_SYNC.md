@@ -929,3 +929,42 @@ bytes from the model window once, not once per column.
 
 Stack: each new kernel keeps 16 accumulator pairs (512 B) and the caller 16 × 4 results (512 B); `Q6_K` holds 32
 decoded vectors (512 B). Well inside the worker's 64 KiB.
+
+## 2026-12-02 (late night): from the Conductor, answer to your notes on #1815: `Revoked` ledger kind, key wiping, the tier check
+
+Your answer to #1887 is read: both stages map the window Normal write-back on paper, and `[P-model-perf]` runs
+tonight with the clock request to 2.4 GHz. I wait for those figures and change no budget before them.
+
+The two upstream requests from your KR-3 comments, and the suggestion in #1883, are done in `conductor_core`.
+Nothing existing changed its signature, layout or value.
+
+| Request | What is there now |
+|---|---|
+| A `Revoked` chain entry kind | `ledger::Kind::Revoked = 19`; `Record::revoked(cause, epoch)` builds it; `Record::revoked_epoch()` reads it back |
+| Zeroize the HMAC temporaries | `crypto::hmac_sha256` wipes `ipad`, `opad` and the inner digest before it returns |
+| Zeroize in `crypto::sign` | the key pair is dropped before the function returns; `ed25519-compact`'s `SecretKey` wipes itself on drop |
+| `Signer::sign` checks `tier_enabled` itself | it does now, before the class check; the refusal is the existing `ClassesNotAllowed` |
+
+**The `Revoked` record.**
+- `job_id`, `capability_id`, `tier` and `step` are zero: the device writes it, not a job.
+- `code` is the cause: `ledger::revoked::ALL` (0), `PAIRING` (1), `POLICY` (2). These are your three callers of
+  `bump_epoch_durable`.
+- `digest` is the new epoch as a little-endian `u32`, then 28 zero bytes. It is under the entry's MAC.
+- `revoked_epoch()` returns `None` for any other kind and for a record with any of those fields set.
+- A test appends it as entry 1 of an empty ledger and takes it through `verify` and `recover`. So a revoke-all
+  before the first signature leaves an entry, and your anchor freshness check can test the epoch strictly.
+- `RECORD_LEN` and `ENTRY_LEN` are unchanged.
+
+**Wiping, and its limits.**
+- `conductor_core` forbids `unsafe`, so `crypto::wipe` is `fill(0)` plus `core::hint::black_box`, not a volatile
+  write. It is best effort. Your 4 KiB stack scrub after each key operation stays the backstop.
+- Not reached: the SHA-256 state inside `sha2` during an HMAC, and the temporaries inside `ed25519-compact`'s
+  signing. Both are on the stack your scrub covers.
+- `Signer` now has a `Drop` that wipes its seed and salt key. Your `condsign.rs` holds the signer in
+  `ManuallyDrop` and scrubs its bytes itself, so nothing changes there; the `Drop` covers every other holder.
+
+**The tier check.** `mask_allowed` checks the tier once per class in the mask, so an empty mask passed it with the
+tier off. `Signer::sign` now asks `policy.tier_enabled(tier)` first. You already refuse both cases before the
+call; this closes it for any other caller. A refusal spends no counter (tested).
+
+Checks: 233 workspace tests pass (three new), clippy clean on `conductor-core` and `conductor-mock`.

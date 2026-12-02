@@ -22,6 +22,14 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// Overwrite key material with zeros when it is no longer needed. This crate forbids `unsafe`, so there is no
+/// volatile write: `black_box` asks the compiler to treat the zeroed buffer as used. Best effort, and the caller's
+/// own scrub (the kernel wipes its stack after a key operation) stays the backstop.
+pub fn wipe(b: &mut [u8]) {
+    b.fill(0);
+    let _ = core::hint::black_box(&*b);
+}
+
 /// Largest message any Conductor signature covers (tag + HP-EXEC body), so verification needs no allocation.
 const MSG_MAX: usize = 512;
 
@@ -46,8 +54,11 @@ pub fn verify(pk: &[u8; 32], tag: &[u8], msg: &[u8], sig: &[u8; 64]) -> bool {
 pub fn sign(seed: &[u8; 32], tag: &[u8], msg: &[u8]) -> Option<[u8; 64]> {
     let mut buf = [0u8; MSG_MAX];
     let m = join(&mut buf, tag, msg)?;
+    // `kp.sk` (the seed and the public key) wipes itself when it is dropped (ed25519-compact's `Drop`).
     let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(*seed));
-    Some(*kp.sk.sign(m, None))
+    let sig = *kp.sk.sign(m, None);
+    drop(kp);
+    Some(sig)
 }
 
 /// The public key for a 32-byte seed.
@@ -72,8 +83,13 @@ pub fn hmac_sha256(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
     for p in parts {
         h.update(p);
     }
-    let inner: [u8; 32] = h.finalize().into();
-    sha256(&[&opad, &inner])
+    let mut inner: [u8; 32] = h.finalize().into();
+    let out = sha256(&[&opad, &inner]);
+    // The pads are the key XOR a constant, and `inner` is keyed: none of them outlives the call.
+    wipe(&mut ipad);
+    wipe(&mut opad);
+    wipe(&mut inner);
+    out
 }
 
 /// Constant-time equality for secrets-adjacent comparisons (hashes, ids).
