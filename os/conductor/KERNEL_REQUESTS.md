@@ -314,6 +314,82 @@ update; (d) remove, after ADR 0061 D3.
 C1's gate (ADR 0071): no unauthorized execution or replay, and ledger integrity across power cycles. Then C2,
 a P1 heqk worker on the owner's LAN.
 
+## KR-4 — Build the worker engine without `strict-align`, and clear `SCTLR_EL1.A` on worker cores (2026-12-03)
+
+**This is the gap between the CM5 and what an A76 can do: the A76 cost model, run on the code as the device
+builds it, predicts the CM5's measured answer speed within 1%.** The fix is a build flag and one register bit,
+both on the kernel side.
+
+### Evidence
+
+- `os/kernel/worker-engine/.cargo/config.toml` builds the engine for `aarch64-unknown-none` with no `rustflags`.
+  That target's default features are `+v8a,+strict-align,+neon` (`rustc --print target-spec-json`).
+- Under `strict-align` the compiler may not emit an unaligned load. Every 16-byte NEON load in the engine
+  (`vld1q_u8`, `vld1q_s8`: an align-1 vector load) becomes 16 byte loads and their merges. The kernels are built
+  from such loads.
+- **Measured on the build host by adding only that flag** (`RUSTFLAGS="-C target-feature=+strict-align"`, same
+  source, same CM5 candidate file, the same answer bytes):
+
+| | Default build | With `+strict-align` | Factor |
+|---|---|---|---|
+| One answer token (short context) | 61.9 ms | 208.0 ms | 3.4× |
+| One prefill pass | 471 ms | 929 ms | 2.0× |
+| `kqp::neon::group_q4k_multi`, instructions | 248 | 801 | 3.2× |
+| `kqp::neon::group_q6k_multi`, instructions | 522 | 1,828 | 3.5× |
+| `kqp::group` (the single-column kernels), instructions | 630 | 2,533 | 4.0× |
+| `gemv_q4_group`, instructions | 65 | 308 | 4.7× |
+
+- In `group_q4k_multi` the difference is 224 more `ldrb` and 196 more `orr`: the byte loads.
+- **The A76 cost model on the device's code** (`llvm-mca -mcpu=cortex-a76` over the compiled inner loops; the
+  same method predicted the build host's speed within about 10%):
+
+| Inner loop | Default build | With `+strict-align` | Factor | Predicted on the A76 at 2.4 GHz | CM5 measured |
+|---|---|---|---|---|---|
+| `Q4_K`, one column (the answer phase), 256 MAC | 55 cycles | 242 cycles | 4.4× | 175 ms → **770 ms** per answer token | **767 ms** |
+| `Q4_K`, batched (prefill), 256 MAC per column | 46 cycles | 109 cycles | 2.4× | 1.65 s → **3.9 s** per pass | 5.0 s |
+| `Q6_K`, one column, 512 MAC | 177 cycles | 708 cycles | 4.0× | | |
+| `Q6_K`, batched, 512 MAC per column | 104 cycles | 230 cycles | 2.2× | | |
+
+- **It fits the shape of what the CM5 shows as well as the size.** The answer phase is hit harder than prefill,
+  here (3.4× against 2.0×) and in the model (4.4× against 2.4×); on the CM5 the answer phase is further from
+  the build host than prefill (14.2× against 9.2×). The batched kernels load the weights once for 16 columns,
+  so they have fewer loads per multiply-add.
+- **It also explains `[P-smp-simd]`.** `dot_neon` and `dot_sdot` in `worker-engine/src/main.rs` load with
+  `vld1q_s8`, so under `strict-align` each iteration is 32 byte loads around one `SMULL` or `SDOT`. That is why
+  NEON is no faster than scalar there (1.34 against 1.62 G MAC/s).
+- **This was asked once, for another route.** KR-1 above (2026-11-24) says "`SCTLR_EL1.A` must be clear" and "the
+  kernels are then built without `strict-align`", for an FP/SIMD server on core 0. The route changed to worker
+  cores (ADR 0060 S2) and the build rule did not move with it. I should have repeated it for the worker engine
+  when S2 was built; I did not.
+- Public figures say what the core can do: llama.cpp on one CM5 core runs a 2.6B `Q4_K_M` model at 4.5 tokens/s
+  (element14 road test); the Conductor's engine runs a 1.7B model at 1.3.
+
+### Request
+
+1. **`worker-engine` is built with `-C target-feature=-strict-align`** (in its own `.cargo/config.toml`, so the
+   nested build picks it up). Nothing else in the kernel changes its flags: core 0 and the EL0 servers stay as
+   they are.
+2. **`SCTLR_EL1.A` is cleared on every worker core, explicitly.** `mmu_cm5.rs` ORs M, C, I and WXN into
+   `SCTLR_EL1` and never writes A, and a worker copies core 0's value. With A set, the unaligned loads the
+   engine will then make fault. `t0inv` reads the bit (`r0.sctlr_el1.a`); the value is not in the evidence
+   notes, so clear it rather than rely on it. The model window and the arenas are Normal memory, where an
+   unaligned access is legal with A clear.
+3. **A gate so it cannot come back.** Either of:
+   - `[P-smp-simd]` also times `job::path::SDOT` on the largest shape and requires it to be several times the
+     scalar figure (on QEMU as a ratio of instructions under `-icount`, on metal as time);
+   - or a build check that counts `ldrb` in the engine ELF's `.text` and fails above a small bound.
+
+### What I expect, and what I do not know
+
+- From the cost model: about 175 ms per answer token and about 1.7 to 2.2 s per prefill pass on the A76, so
+  about 2.5 to 3 minutes for the golden job instead of 8.2. **This is a prediction, not a measurement.** The
+  model was within 1% on the answer phase and 22% optimistic on prefill for today's build.
+- The answer bytes do not change: the arithmetic is the same.
+- It does not need the PC-sample histogram, but that run on the same image would confirm it: under
+  `strict-align` the samples sit in the kernels' load sequences.
+- If you would rather not change the flag, the alternative is on my side: every load in the kernels through
+  inline assembly. It needs A clear as well, costs the compiler's view of those loads, and I would not choose it.
+
 ## Order and what needs no kernel change meanwhile
 
 1. R0 readouts: ID registers done (DotProd = 1, SVE = 0); control registers after the 72 h soak (one `t0inv` boot).
