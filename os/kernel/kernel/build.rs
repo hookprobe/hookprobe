@@ -112,6 +112,11 @@ fn main() {
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/hshabi.rs").display());
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/mgmtabi.rs").display());
     }
+    // [P-model-real] (bench `modelreal` only): the reference window, its build-host answer and the head of the
+    // reference HNX file, from the paths in HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}. Without the feature nothing is read.
+    if std::env::var("CARGO_FEATURE_MODELREAL").is_ok() {
+        model_real_inputs(&std::env::var("OUT_DIR").unwrap());
+    }
     println!("cargo:rerun-if-changed=build.rs");
 }
 
@@ -984,4 +989,30 @@ fn wl_elf(entry: u64, segs: &[(u64, u32, u64, u64)]) -> Vec<u8> {
         put64(&mut e, p + 48, 0x1000);
     }
     e
+}
+
+/// `[P-model-real]` inputs (bench `modelreal`): copies the golden window (the context `hnx-lm entry --context` takes)
+/// and the golden answer whole, and the first 64 KiB of the reference HNX file (its signed prefix is shorter: the
+/// kernel compares the published prefix with it). Fails the build when a path is missing, empty or too large: the
+/// gate never runs on a truncated input.
+fn model_real_inputs(out_dir: &str) {
+    use std::io::Read;
+    let path = |k: &str| {
+        println!("cargo:rerun-if-env-changed={k}");
+        let p = std::env::var(k).unwrap_or_else(|_| panic!("feature modelreal needs {k} (a path)"));
+        println!("cargo:rerun-if-changed={p}");
+        p
+    };
+    let out = std::path::Path::new(out_dir);
+    for (k, dest, max) in [("HEQK_MODEL_REAL_WINDOW", "model_real_window.bin", 16 * 1024), ("HEQK_MODEL_REAL_ANSWER", "model_real_answer.bin", 60 * 1024)] {
+        let p = path(k);
+        let b = std::fs::read(&p).unwrap_or_else(|e| panic!("{k}={p}: {e}"));
+        assert!(!b.is_empty() && b.len() <= max, "{k}={p}: {} bytes (1..={max} accepted)", b.len());
+        std::fs::write(out.join(dest), &b).unwrap();
+    }
+    let p = path("HEQK_MODEL_REAL_HNX");
+    let mut head = Vec::new();
+    std::fs::File::open(&p).unwrap_or_else(|e| panic!("HEQK_MODEL_REAL_HNX={p}: {e}")).take(64 * 1024).read_to_end(&mut head).unwrap();
+    assert!(head.len() >= 4096, "HEQK_MODEL_REAL_HNX={p}: shorter than an HNX prefix");
+    std::fs::write(out.join("model_real_head.bin"), &head).unwrap();
 }

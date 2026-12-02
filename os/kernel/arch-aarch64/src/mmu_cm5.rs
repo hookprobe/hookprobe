@@ -488,7 +488,7 @@ const POOL_END: usize = 0x3800_0000; // 896 MiB (128 MiB of tables/frames)
     let next = FRAME_NEXT.load(Ordering::Relaxed).min(POOL_END);
     ((next - POOL_BASE) as u64, (POOL_END - POOL_BASE) as u64)
 }
-static NEXT_ASID: AtomicU16 = AtomicU16::new(1); // ASID 0 = the kernel/global space
+#[cfg_attr(feature = "framefree", allow(dead_code))] static NEXT_ASID: AtomicU16 = AtomicU16::new(1); // ASID 0 = the kernel/global space
 
 /// Allocate a zeroed 4 KiB physical frame from the CM5 runtime pool, or 0 if the
 /// pool is exhausted. Frames are Normal-WB cacheable (fine for page tables — the
@@ -555,7 +555,7 @@ pub fn new_addr_space() -> (usize, u16) { #[cfg(feature = "framefree")] if crate
     let l3u = alloc_frame();
     let l3u2 = alloc_frame();
     if l2u == 0 || l3u == 0 || l3u2 == 0 {
-        return (0, 0);
+        #[cfg(feature = "framefree")] ff_free_partial(&[l1, l2u, l3u, l3u2]); return (0, 0);
     }
     const _: () = assert!(USER_WINDOW == 2 * M2 as usize);
     unsafe {
@@ -570,11 +570,11 @@ pub fn new_addr_space() -> (usize, u16) { #[cfg(feature = "framefree")] if crate
     // collision. Refuse (fail closed) rather than issue 0. (Full reclamation of freed
     // ASIDs on TCB death is a later enhancement; today only a handful of address
     // spaces are ever created, so exhaustion means a leak to fix, not a normal state.)
-    let asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed);
+    #[cfg(not(feature = "framefree"))] let asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed); #[cfg(feature = "framefree")] let asid = match crate::framefree::asid_alloc() { 0 => { ff_drop_unregistered(l1); return (0, 0); } a => a }; // G60
     if asid == 0 {
         return (0, 0);
     }
-    #[cfg(feature = "framefree")] if !crate::framefree::note_root(l1) { return (0, 0); } (l1, asid)
+    #[cfg(feature = "framefree")] if !crate::framefree::register_space(l1, asid) { ff_drop_unregistered(l1); return (0, 0); } (l1, asid)
 }
 
 /// Locate the private user L3 table covering `va` (in the window, checked by the callers) from an L1 root.
@@ -756,11 +756,15 @@ pub fn free_frame(pa: usize) -> Result<(), hal::framemap::Refuse> {
 /// installed = refused). The whole teardown runs IRQ-masked (no switch onto it in between): the root leaves the
 /// walker's registry, its ASID is invalidated (`tlbi aside1is` + `dsb ish`), then its private tables (the GB5 user L2
 /// and its L3s) and the L1 return to the pool — the L1 always, whatever a table free returned. The EL0 frames it
-/// mapped are the caller's to free after this. The ASID is not reused (NEXT_ASID stays monotonic; gap G60).
+/// mapped are the caller's to free after this. The ASID is reclaimed only after its `tlbi aside1is` completed
+/// (`framefree::asid_flush_release`, gap G60).
 #[cfg(feature = "framefree")]
 pub fn free_addr_space(l1: usize, asid: u16) -> bool {
     if l1 == 0 || asid == 0 || l1 == kernel_ttbr0() as usize {
         return false;
+    }
+    if !crate::framefree::context_ok() {
+        return false; // IRQ context / another core: nothing changed
     }
     crate::framefree::masked(|| {
         let cur: u64;
@@ -768,12 +772,14 @@ pub fn free_addr_space(l1: usize, asid: u16) -> bool {
         if (cur & 0xFFFF_FFFF_F000) as usize == l1 || crate::framefree::root_busy(l1) {
             return false;
         }
-        crate::framefree::forget_root(l1);
-        unsafe {
-            core::arch::asm!("dsb ishst");
-            core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
-            core::arch::asm!("dsb ish");
-            core::arch::asm!("isb");
+        // G60: only a root registered with exactly this ASID (a double / stale / mismatched teardown changes
+        // nothing); then tlbi aside1is + dsb ish + isb, THEN the ASID is free again
+        if !crate::framefree::take_root(l1, asid) {
+            return false;
+        }
+        if !crate::framefree::asid_flush_release(asid) {
+            // cannot happen (registered => handed out, context checked above): keep every table, fail closed
+            return false;
         }
         let k1 = unsafe { core::ptr::read_volatile((kernel_ttbr0() as *const u64).add(USER_GB as usize)) };
         let e1 = unsafe { core::ptr::read_volatile((l1 as *const u64).add(USER_GB as usize)) };
@@ -801,4 +807,31 @@ pub fn free_addr_space(l1: usize, asid: u16) -> bool {
 pub fn reserve_dma(bytes: usize) -> usize {
     ff_ready();
     crate::framefree::reserve(bytes)
+}
+
+/// G60 (framefree): free a just-built address space that was never registered (no ASID, or a full registry): its
+/// private GB5 tables, then the L1. Nothing can reach it (never returned, never in a TTBR0).
+#[cfg(feature = "framefree")]
+fn ff_drop_unregistered(l1: usize) {
+    let e1 = unsafe { core::ptr::read_volatile((l1 as *const u64).add(USER_GB as usize)) };
+    let k1 = unsafe { core::ptr::read_volatile((kernel_ttbr0() as *const u64).add(USER_GB as usize)) };
+    if e1 & 3 == 3 && e1 != k1 {
+        let l2u = (e1 & 0xFFFF_FFFF_F000) as usize;
+        for i in 0..(USER_WINDOW / M2 as usize) {
+            let e2 = unsafe { core::ptr::read_volatile((l2u as *const u64).add(i)) };
+            if e2 & 3 == 3 {
+                let _ = free_frame((e2 & 0xFFFF_FFFF_F000) as usize);
+            }
+        }
+        let _ = free_frame(l2u);
+    }
+    let _ = free_frame(l1);
+}
+
+/// G60 (framefree): `new_addr_space` ran out of frames part-way: free what it took (never published, never mapped).
+#[cfg(feature = "framefree")]
+fn ff_free_partial(frames: &[usize]) {
+    for &f in frames.iter().filter(|&&f| f != 0) {
+        let _ = free_frame(f);
+    }
 }
