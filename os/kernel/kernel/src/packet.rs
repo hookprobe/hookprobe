@@ -484,8 +484,8 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
         None => {
             // malformed/truncated -> fail-closed. SG-2: attribute it to the event ring so
             // matrix row F4 is observable on metal (the wire action was always correct;
-            // only the per-event attribution was missing). sepdiag-gated => prod unchanged.
-            #[cfg(feature = "sepdiag")]
+            // only the per-event attribution was missing). sepdiag / apsepdiag (AP bench, PS-13) only.
+            #[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
             crate::events::push_hit(crate::rules::RULE_TRUNCATED, crate::rules::SEV_MED as u8, DROP as u8, crate::verdict::CLASS_FRAMEDROP, src);
             (0, DROP)
         }

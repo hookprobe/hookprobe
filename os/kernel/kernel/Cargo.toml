@@ -352,6 +352,14 @@ wifi-vec-rx = ["wifi-vec", "arch-aarch64/wifi-vec-rx"]
 # verdict can be ATTRIBUTED on metal (prod exposes only aggregate counters otherwise). Also
 # attributes the truncated-frame fail-closed drop (SG-2). Additive to prod; NEVER shipped.
 sepdiag = ["prod"]
+# apsepdiag — PS-13 (operator 2026-12-01): the same Gate-R attribution on the Wi-Fi AP image, so the 33-row
+# separation matrix runs on the AP bench image (never by switching the bench to the prod image). The AP loop's ONE
+# SOAR-ring drain prints the byte-identical `[SEPDIAG] rule=…` line per event, the AP prints the `[SEPDIAG-*]` boot
+# self-tests before the loop, and the truncated-frame fail-closed is attributed (rule 120). Shared code:
+# kernel/src/sepdiag.rs. No dependencies, so the QEMU row [P-apsepdiag] builds it without `apmode`. BENCH ONLY:
+# combine with the bench AP set (hboot,apmc,wifi-bigtx,appersist,wpa3,ari,wifi-diag,apsepdiag); NEVER shipped
+# (tools/ci/shipping_guard.py).
+apsepdiag = []
 # segmetal — M4.5 SEGMENTATION ARMING over the live Session (the U2b metal proof). Additive to
 # the netmetal+securechannel ControlPlane: once Established, the device sends an encrypted
 # reach-policy REQ over the Session, the host `responder-sim --live` answers with an operator-
