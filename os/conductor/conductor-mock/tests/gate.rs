@@ -463,6 +463,13 @@ fn the_per_call_compute_ceiling_is_fifteen_minutes() {
     let (r, _) = run_simple(&job, &[ANSWER_DESC], Tamper::None);
     assert_eq!(r.sign_requests[0].max_compute_ms, MAX_COMPUTE_MS);
     assert_eq!(r.sign_requests[0].ttl_ms, MAX_TTL_MS);
+    // The lifetime covers the whole compute budget (the operator's decision of 2026-12-03: 15 minutes, every tier),
+    // and a request for a longer one is refused.
+    assert_eq!(MAX_TTL_MS, 900_000);
+    assert!(u64::from(MAX_COMPUTE_MS) <= MAX_TTL_MS);
+    let ask = |ttl_ms: u64| cap::check_request(&SignRequest { ttl_ms, ..r.sign_requests[0] });
+    assert!(ask(MAX_TTL_MS).is_ok());
+    assert!(ask(MAX_TTL_MS + 1).is_err());
 }
 
 #[test]
