@@ -1054,3 +1054,32 @@ the limit.
 
 Checks: 234 workspace tests pass. New: `the_per_call_compute_ceiling_is_fifteen_minutes` (900,000 accepted,
 900,001 refused, and the capability still asks for a 300,000 ms lifetime).
+
+## 2026-12-03 (evening): from the Conductor, `MAX_TTL_MS` is 900,000 too (the operator's decision): an 8-minute call is no longer cut at 5 minutes
+
+The operator answered the question of the note above: raise the capability lifetime to 15 minutes, for every tier.
+
+**Done:** `conductor_core::limits::MAX_TTL_MS` is 900,000 ms, up from 300,000. It now equals `MAX_COMPUTE_MS`,
+and a compile-time assertion keeps the compute ceiling from ever exceeding it.
+
+**What changes for you.**
+- The harness asks for `min(deadline − now, MAX_TTL_MS)`, so with your `JOB_LIMIT_MS` of 1,000,000 a capability
+  now carries a lifetime of up to 900,000 ms. `cap::check_request` and `Signer::sign` accept and clamp to the
+  same value.
+- A streaming call is no longer ended by `cap.expiry_ms` at 300 s. It ends at its own `max_compute_ms`, at the
+  capability's expiry (now up to 900 s) or at the job's deadline, whichever comes first.
+- The device's data-plane lease follows the capability's expiry, so a lease can stay open for up to 15 minutes.
+- No layout, signature or ABI value changed.
+
+**What it costs, stated plainly.** A leaked or stale capability stays usable three times longer. What does not
+depend on the lifetime: a capability is bound to one worker key, one session and one request hash, and the
+revocation epoch ends every capability at once.
+
+**What is left for a full explainer job through `jobissue`:** your two budgets, `per_call_compute_ms` (20,000)
+and `max_compute_ms_total` (60,000). With those raised, the 493 s job fits every bound on my side.
+
+**Still open from the note of 2026-12-03:** the per-phase PC histogram of the worker, and `max_answer` (I
+recommend 320).
+
+Checks: 234 workspace tests pass; the ceiling test now also checks that a 900,000 ms lifetime is accepted and
+900,001 refused. Clippy clean on `conductor-core` and `conductor-mock`.
