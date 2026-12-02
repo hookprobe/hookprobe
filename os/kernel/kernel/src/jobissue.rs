@@ -243,6 +243,13 @@ fn ip(ws: &mut Workspace, a: u32) -> Option<&'static str> {
 /// device's monotonic clock; a fixed number would expire every job once the device had been up that long).
 pub const JOB_LIMIT_MS: u64 = 1_000_000;
 
+/// The explainer call's compute budget: the Conductor's per-call ceiling (15 min, operator 2026-12-03, #1902). The
+/// old 20 s per call / 60 s total refused every real explainer job: one is ~493 s on an A76 at 2.4 GHz
+/// (`[P-model-real]`, 2026-12-02). One step, so the job total equals the one call.
+pub const EXPLAIN_COMPUTE_MS: u32 = conductor_core::limits::MAX_COMPUTE_MS;
+// the harness deadline must not cut a call the budget allows
+const _: () = assert!(EXPLAIN_COMPUTE_MS as u64 <= JOB_LIMIT_MS);
+
 /// Encode the explainer job for a window's context with the Conductor's own encoder (`conductor_core::job::ContextJob`,
 /// the issuer's half of `JobSpec::decode_into`: one definition of the layout).
 fn encode(out: &mut [u8], job_id: [u8; 16], model: &[u8; 32], ctx: &[u8], now_ms: u64) -> Option<usize> {
@@ -251,7 +258,7 @@ fn encode(out: &mut [u8], job_id: [u8; 16], model: &[u8; 32], ctx: &[u8], now_ms
         model_digest: *model,
         tools_granted: 0, // the explainer turn
         l0: Verdict::Suspicious as u8, // a detection was raised
-        budget: job::Budget { max_steps: 1, max_out_units_total: 4096, max_compute_ms_total: 60_000, per_call_compute_ms: 20_000, deadline_ms: now_ms.saturating_add(JOB_LIMIT_MS) },
+        budget: job::Budget { max_steps: 1, max_out_units_total: 4096, max_compute_ms_total: EXPLAIN_COMPUTE_MS, per_call_compute_ms: EXPLAIN_COMPUTE_MS, deadline_ms: now_ms.saturating_add(JOB_LIMIT_MS) },
         affinity_id: [0; 16],
         cache_scope: 0,
         offload_hints: 0,
@@ -410,7 +417,8 @@ pub fn selftest() -> bool {
             }
             (
                 dec && spec.tools_granted == 0 && spec.n_evidence == 0 && spec.l0 == Verdict::Suspicious as u8
-                    && spec.budget.deadline_ms == 10_000 + JOB_LIMIT_MS,
+                    && spec.budget.deadline_ms == 10_000 + JOB_LIMIT_MS
+                    && spec.budget.per_call_compute_ms == EXPLAIN_COMPUTE_MS && spec.budget.max_compute_ms_total == EXPLAIN_COMPUTE_MS,
                 ctx.starts_with(b"F1 "),
                 has(b"det=behaviour_change[T1071,sev3,") && has(b"198.51.100.17") && has(b"rst=") && has(b" novel"),
                 !has(b"192.168.50.7") && !has(b"198.51.100.99"),
