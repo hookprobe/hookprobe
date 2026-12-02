@@ -33,3 +33,4 @@ cargo os/conductor
 cargo os/conductor/el0-harness
 cargo os/conductor/el0-engine
 cargo os/conductor/neon-proof
+cargo tools/neuro-research/bench/promptparts
