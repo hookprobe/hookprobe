@@ -349,3 +349,16 @@ pub fn test_hold_ttbr0(ttbr0: u64) -> bool {
     }
     true
 }
+
+/// Gap G60 (bench `framefree`): does ANY thread slot's saved TTBR0 carry the ASID `asid` (bits 63:48)? The
+/// `[P-asid-reclaim]` gate checks a freshly handed-out ASID against it.
+#[cfg(feature = "framefree")]
+pub fn asid_in_use(asid: u16) -> bool {
+    unsafe {
+        let t = addr_of!(TTBR0).cast::<u64>();
+        (0..MAX_THREADS).any(|i| {
+            let v = t.add(i).read();
+            v != 0 && (v >> 48) as u16 == asid
+        })
+    }
+}
