@@ -5962,7 +5962,7 @@ fn cm5_p10_probe() {
                                                 }
                                             }
                                             kprint!("   [P11-AP3 chan] chosen {:#06x} | readbacks={} mismatches={} last={:#06x} (operating; bss {:?}, configured {:?}, fallbacks {})\n",
-                                                chosen_cs, ch_checks, ch_mismatch, ch_last, ch_bss, ch_cfg, cyw43::readback_fallbacks());
+                                                chosen_cs, ch_checks, ch_mismatch, ch_last, ch_bss, ch_cfg, cyw43::readback_fallbacks()); #[cfg(feature = "wifi-diag")] kprint!("   [P11-AP3 hwchan] WLC_GET_CHANNEL hw/target/scan {:?} (bench G63 probe: the radio's own channel next to bss {:?})\n", cyw43::channel_info(), ch_bss);
                                             {
                                                 let s = unsafe { V6.stats };
                                                 let l = unsafe { uplink::WAN6_LIVE };

@@ -37,6 +37,8 @@ DST_IP = os.environ.get("GATE_R_DST_IP", "10.99.0.2")
 # The LEGIT rows send from their own source so a "must never fire" row can be judged per source: the attacker rows
 # legitimately fire the same rules from SRC_IP (gate-r-run.py checks LEGIT_IP for no event, with a witness).
 LEGIT_IP = os.environ.get("GATE_R_LEGIT_IP", "10.99.0.5")
+# L11: a source inside the device's IOC CIDR list (the bench pack ioc-bench.txt lists 203.0.113.0/24)
+IOC_IP = os.environ.get("GATE_R_IOC_IP", "192.0.2.5")
 SCAN_TARGET_IP = os.environ.get("GATE_R_SCAN_TARGET", DST_IP)
 DST_MAC = _mac(os.environ.get("GATE_R_DST_MAC", "00:11:22:33:44:55"))
 VLAN = int(os.environ.get("GATE_R_VLAN", "0") or 0)
@@ -180,7 +182,7 @@ def build(kind, src, i):
         # SRC IP inside the signed blocklist (192.0.2.0/24, blocklist.rs). Required:
         # OBSERVE (rule 302), NEVER a wire-drop — a legit customer touching one IOC.
         body = struct.pack("!HHIIBBHHH", 40000 + i, 443, 1, 0, 0x50, 0x02, 8192, 0, 0)
-        return eth(uni, src, 0x0800, ipv4(6, body, src="192.0.2.5"))
+        return eth(uni, src, 0x0800, ipv4(6, body, src=IOC_IP))
     if kind == "F3_local_admin_mac":
         # Locally-administered UNICAST src MAC (0x02: bit1 set, bit0/mcast clear) — must
         # NOT trip the multicast/broadcast-source structural check (rule 110).
