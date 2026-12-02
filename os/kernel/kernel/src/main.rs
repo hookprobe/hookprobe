@@ -4960,8 +4960,19 @@ fn cm5_p10_probe() {
                                                         if method == hal::ari::Method::Csa { "csa" } else { "restart" }, if forced { " (forced)" } else { "" }),
                                                     hal::ari::Decision::Halt(why) => kprint!("   [ARI] decision HALT ({}) on {:#06x}", hal::ari::reject_name(why), r.from),
                                                 }
-                                                kprint!(" | trigger {} | current lo/hi {}/{} | best {:#06x} {}/{} | top", hal::ari::trigger_name(r.trigger),
+                                                kprint!(" | trigger {} | current lo/hi {}/{} | best {:#06x} {}/{}", hal::ari::trigger_name(r.trigger),
                                                     r.verdict.cur_lo, r.verdict.cur_hi, r.verdict.best_cs, r.verdict.best_lo, r.verdict.best_hi);
+                                                // what the improvement test compares (metal M10+ 2026-12-01: a DFS keep read as a
+                                                // contradiction): the best's rank (lo, divided by the DFS margin for a DFS block)
+                                                // against the bar = current hi x (100 + min_improvement) / 100
+                                                if r.verdict.best_cs != 0 {
+                                                    let p = d.ari.profile;
+                                                    let dfs = hal::chanspec_is_dfs(r.verdict.best_cs);
+                                                    let rank = if dfs { r.verdict.best_lo * 100 / (100 + p.dfs_extra_pct as u64) } else { r.verdict.best_lo };
+                                                    let bar = (r.verdict.cur_hi * (100 + p.min_improvement_pct as u64)).div_ceil(100);
+                                                    kprint!(" (ranked {}{}, needs >= {})", rank, if dfs { " DFS-adjusted" } else { "" }, bar);
+                                                }
+                                                kprint!(" | top");
                                                 for (cs, lo, hi) in d.last_top.iter().filter(|t| t.0 != 0) {
                                                     kprint!(" {:#06x} {}/{}", cs, lo, hi);
                                                 }
