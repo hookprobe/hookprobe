@@ -58,7 +58,7 @@ static mut L1: Table = Table([0; 512]);
 
 static FRAME_NEXT: AtomicUsize = AtomicUsize::new(0);
 // P7c — next ASID to hand out (0 = the kernel/identity address space).
-static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
+#[cfg_attr(feature = "framefree", allow(dead_code))] static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
 // LIFO free list: head PA (0 = empty); each freed frame's first word links to next.
 #[cfg_attr(feature = "framefree", allow(dead_code))] static FRAME_FREE: AtomicUsize = AtomicUsize::new(0);
 // ADR 0061 M9: where the allocator starts, and how many frames sit on the free list (for `frame_stats`).
@@ -560,8 +560,8 @@ impl Mmu {
         for i in 0..512 {
             unsafe { write_volatile((l1 as *mut u64).add(i), read_volatile(src.add(i))) };
         }
-        let asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed);
-        #[cfg(feature = "framefree")] if !crate::framefree::note_root(l1) { return (0, 0); } (l1, asid)
+        #[cfg(not(feature = "framefree"))] let asid = NEXT_ASID.fetch_add(1, Ordering::Relaxed); #[cfg(feature = "framefree")] let asid = crate::framefree::asid_alloc(); // G60: reclaimed
+        #[cfg(feature = "framefree")] if !crate::framefree::register_space(l1, asid) { self.free_frame(l1); return (0, 0); } (l1, asid)
     }
 
     /// Map an EL0 RW data page into a specific address space (its own tables for
@@ -811,8 +811,8 @@ impl Mmu {
     /// (`tlbi aside1is` + `dsb ish`), then every PRIVATE table returns to the pool — an L1 entry that differs from the
     /// kernel's names a private L2; inside it, an entry equal to the kernel L2's same slot (a `table_for_write` clone
     /// still pointing at a SHARED kernel L3) is skipped, any other table entry names a private L3 — and the L1 always
-    /// last, whatever a table free returned. The EL0 frames it mapped are the caller's to free after this. ASIDs are
-    /// not reused (gap G60).
+    /// last, whatever a table free returned. The EL0 frames it mapped are the caller's to free after this. The ASID is
+    /// reclaimed only after its `tlbi aside1is` completed (`framefree::asid_flush_release`, gap G60).
     pub fn free_addr_space(&self, l1: usize, asid: u16) -> bool {
         if l1 == 0 || asid == 0 || l1 == kernel_l1() {
             return false;
@@ -824,12 +824,8 @@ impl Mmu {
                 return false;
             }
             crate::framefree::forget_root(l1);
-            unsafe {
-                core::arch::asm!("dsb ishst");
-                core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48);
-                core::arch::asm!("dsb ish");
-                core::arch::asm!("isb");
-            }
+            // tlbi aside1is + dsb ish + isb, THEN the ASID is free again (gap G60)
+            crate::framefree::asid_flush_release(asid);
             let (r, k) = (l1 as *const u64, l1_ptr());
             let mut ok = true;
             for i in 0..512 {

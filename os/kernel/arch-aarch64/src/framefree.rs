@@ -383,3 +383,162 @@ pub fn test_roots_lost(set: Option<u64>) -> u64 {
 pub fn irqs_masked() -> bool {
     daif_i()
 }
+
+// --- ASID reclaim (gap G60) ----------------------------------------------------------------------------------------
+//
+// `new_addr_space` (both backends) takes its ASID here; `free_addr_space` gives it back through `asid_flush_release`,
+// the ONLY way a bit is ever cleared: `dsb ishst; tlbi aside1is; dsb ish; isb`, THEN the clear, all in one IRQ-masked
+// section. So an ASID is free only after every TLB / walk-cache entry tagged with it is gone, and it is free only
+// once its root has left the registry with no thread slot naming it (`free_addr_space` refuses otherwise and keeps
+// the ASID). Policy: the monotonic counter (as without `framefree`) until it passes the top, then the LOWEST free
+// ASID; none free = 0 (the caller fails closed with (0,0)). ASID 0 is the kernel's (global entries) and never handed
+// out. The width is what the hardware AND TCR_EL1.AS give (16-bit on both backends, 8-bit clamp otherwise).
+
+const ASIDS: usize = 1 << 16;
+
+struct AsidMap {
+    bits: [u64; ASIDS / 64],
+    next: u32,
+    wrapped: bool,
+    low: usize, // every word below it is full (the lowest-free scan starts here)
+}
+
+struct AsidCell(UnsafeCell<AsidMap>);
+// SAFETY: as `Cell`: only touched inside `masked` on the boot core (`asid_alloc` refuses any other context).
+unsafe impl Sync for AsidCell {}
+static ASID_MAP: AsidCell = AsidCell(UnsafeCell::new(AsidMap { bits: [0; ASIDS / 64], next: 1, wrapped: false, low: 0 }));
+static ASID_LIMIT: AtomicU64 = AtomicU64::new(u64::MAX); // `[P-asid-reclaim]` only lowers it
+static ASID_HANDED: AtomicU64 = AtomicU64::new(0);
+static ASID_REUSED: AtomicU64 = AtomicU64::new(0);
+static ASID_TLBIS: AtomicU64 = AtomicU64::new(0);
+static ASID_EXHAUSTED: AtomicU64 = AtomicU64::new(0);
+
+fn with_asids<R>(f: impl FnOnce(&mut AsidMap) -> R) -> R {
+    // SAFETY: see `AsidCell` — IRQs masked for the whole closure, one core, no closure re-enters.
+    masked(|| f(unsafe { &mut *ASID_MAP.0.get() }))
+}
+
+/// The highest ASID the MMU tags with: 65,535 when ID_AA64MMFR0_EL1.ASIDBits says 16 AND TCR_EL1.AS is set, else
+/// 255.
+pub fn asid_hw_max() -> u32 {
+    let (mmfr0, tcr): (u64, u64);
+    unsafe {
+        core::arch::asm!("mrs {}, id_aa64mmfr0_el1", out(reg) mmfr0, options(nomem, nostack));
+        core::arch::asm!("mrs {}, tcr_el1", out(reg) tcr, options(nomem, nostack));
+    }
+    if (mmfr0 >> 4) & 0xF == 0b0010 && tcr & (1 << 36) != 0 {
+        0xFFFF
+    } else {
+        0xFF
+    }
+}
+
+/// The ceiling in force: the hardware's, or the gate's lower test ceiling.
+pub fn asid_max() -> u32 {
+    (ASID_LIMIT.load(Ordering::Relaxed).min(asid_hw_max() as u64)) as u32
+}
+
+fn bit(m: &AsidMap, a: u32) -> bool {
+    m.bits[a as usize / 64] & (1 << (a % 64)) != 0
+}
+
+/// A fresh ASID for a new address space, or 0: exhausted (every ASID up to the ceiling live or awaiting its
+/// teardown), or called from IRQ context / another core.
+pub fn asid_alloc() -> u16 {
+    if !context_ok() {
+        return 0;
+    }
+    let top = asid_max();
+    with_asids(|m| {
+        if !m.wrapped {
+            while m.next <= top {
+                let a = m.next;
+                m.next += 1;
+                if !bit(m, a) {
+                    m.bits[a as usize / 64] |= 1 << (a % 64);
+                    ASID_HANDED.fetch_add(1, Ordering::Relaxed);
+                    return a as u16;
+                }
+            }
+            m.wrapped = true;
+        }
+        for w in m.low..=(top as usize / 64) {
+            let free = !m.bits[w] & if w == 0 { !1u64 } else { !0 }; // ASID 0 is the kernel's
+            if free == 0 {
+                continue;
+            }
+            let a = (w * 64) as u32 + free.trailing_zeros();
+            if a > top {
+                break;
+            }
+            m.low = w;
+            m.bits[a as usize / 64] |= 1 << (a % 64);
+            ASID_HANDED.fetch_add(1, Ordering::Relaxed);
+            ASID_REUSED.fetch_add(1, Ordering::Relaxed);
+            return a as u16;
+        }
+        ASID_EXHAUSTED.fetch_add(1, Ordering::Relaxed);
+        0
+    })
+}
+
+/// Invalidate every TLB / walk-cache entry tagged `asid` on all cores of the inner-shareable domain, wait for it,
+/// and only THEN make the ASID allocatable again. The single release path (teardown, or a creation that failed after
+/// taking its ASID). ASID 0 is never released.
+pub fn asid_flush_release(asid: u16) {
+    if asid == 0 {
+        return;
+    }
+    with_asids(|m| {
+        unsafe {
+            core::arch::asm!("dsb ishst", options(nostack));
+            core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48, options(nostack));
+            core::arch::asm!("dsb ish", options(nostack));
+            core::arch::asm!("isb", options(nostack));
+        }
+        ASID_TLBIS.fetch_add(1, Ordering::Relaxed);
+        m.bits[asid as usize / 64] &= !(1 << (asid % 64));
+        m.low = m.low.min(asid as usize / 64);
+    })
+}
+
+/// A new address space's root + ASID, registered together or not at all: false = `asid` 0, or the walker's
+/// registry is full (the ASID is released again, through the TLBI path). The caller frees its tables on false.
+pub fn register_space(l1: usize, asid: u16) -> bool {
+    if asid == 0 {
+        return false;
+    }
+    if note_root(l1) {
+        return true;
+    }
+    asid_flush_release(asid);
+    false
+}
+
+/// Is `asid` handed out (a live space, or one whose teardown was refused)?
+pub fn asid_live(asid: u16) -> bool {
+    with_asids(|m| bit(m, asid as u32))
+}
+
+/// ASIDs free under the ceiling in force.
+pub fn asid_free() -> u32 {
+    let top = asid_max();
+    with_asids(|m| (1..=top).filter(|&a| !bit(m, a)).count() as u32)
+}
+
+/// (handed out, of them reused after the wrap, `tlbi aside1is` releases, exhaustions).
+pub fn asid_stats() -> (u64, u64, u64, u64) {
+    (
+        ASID_HANDED.load(Ordering::Relaxed),
+        ASID_REUSED.load(Ordering::Relaxed),
+        ASID_TLBIS.load(Ordering::Relaxed),
+        ASID_EXHAUSTED.load(Ordering::Relaxed),
+    )
+}
+
+/// `[P-asid-reclaim]` only: lower the ASID ceiling (`None` = back to the hardware's), returning the one in force.
+pub fn test_asid_limit(set: Option<u32>) -> u32 {
+    let v = asid_max();
+    ASID_LIMIT.store(set.map_or(u64::MAX, |n| n as u64), Ordering::Relaxed);
+    v
+}

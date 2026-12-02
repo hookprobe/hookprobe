@@ -792,7 +792,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     // A1b cont'd (CORE-2 on CM5 silicon): per-TCB CSpace isolation (cap-algebra delegation)
     // AND distinct per-AS user page tables (RO/RW attribute mapping + cross-AS isolation +
     // unmap-severs) on the mmu_cm5 per-ASID backend.
-    p_cm5_cspace_iso(); #[cfg(feature = "framefree")] let _ = p_frame_free(); // ADR 0061 M3/D3 bench: [P-frame-free] on metal
+    p_cm5_cspace_iso(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); // ADR 0061 M3/D3 bench: [P-frame-free] + G60 [P-asid-reclaim] on metal
 
     // --- P8: load the signed HookProbe rule plane (verify every rule; JIT is
     // QEMU-only, so CM5 runs the bounds-checked interpreter — same verdict). ---
@@ -8164,7 +8164,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]
-        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); // ADR 0061 M3/D3: [P-frame-free]
+        let _ = mempressure::selftest(); #[cfg(feature = "framefree")] let _ = p_frame_free(); #[cfg(feature = "framefree")] let _ = p_asid_reclaim(); // ADR 0061 M3/D3: [P-frame-free] + G60
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -19898,3 +19898,268 @@ fn model_floor_after_commit() {
 // last so the shipping build's line numbers do not move.
 #[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
 mod sepdiag;
+
+/// Gap G60 `[P-asid-reclaim]` (BENCH feature `framefree`; QEMU through `smpboot`, CM5 in a `smpmetal,framefree` bench
+/// image): ASIDs are reclaimed by `free_addr_space`, each only after its `tlbi aside1is` + `dsb ish` completed. Under
+/// a lowered ceiling (the live ASIDs + 4 free): 4x the ceiling create/free cycles with two spaces held live, never
+/// exhausted and never handing out a live ASID or one any thread slot's TTBR0 carries; a teardown refused (a thread
+/// holds the root) keeps its ASID out of circulation and issues no TLBI; every free ASID taken, the next
+/// `new_addr_space` = (0,0) with no frame leaked; the stale-TLB case (A maps V -> frame A and is entered, so the TLB
+/// holds V tagged A's ASID; A is freed; B gets the SAME ASID and maps V -> frame B; entering B reads frame B's value).
+/// Then at the hardware width (16-bit, allocator level): every free ASID handed out, the next refused (and a
+/// `new_addr_space` (0,0)), all reclaimed through `tlbi aside1is`, a space made again. Counters exact.
+#[cfg(feature = "framefree")]
+fn p_asid_reclaim() -> bool {
+    use arch_aarch64::framefree as ff;
+    #[cfg(feature = "cm5")]
+    mod be {
+        pub fn alloc() -> usize {
+            arch_aarch64::mmu_cm5::alloc_frame()
+        }
+        pub fn free(pa: usize) -> bool {
+            arch_aarch64::mmu_cm5::free_frame(pa).is_ok()
+        }
+        pub fn new_as() -> (usize, u16) {
+            arch_aarch64::mmu_cm5::new_addr_space()
+        }
+        pub fn drop_as(root: usize, asid: u16) -> bool {
+            arch_aarch64::mmu_cm5::free_addr_space(root, asid)
+        }
+        pub fn user_va() -> usize {
+            arch_aarch64::mmu_cm5::USER_VA_BASE + 0x1F_0000
+        }
+        pub fn map(root: usize, va: usize, pa: usize) -> bool {
+            arch_aarch64::mmu_cm5::map_user_data_in(root, va, pa)
+        }
+        pub fn enter(root: usize, asid: u16) {
+            arch_aarch64::mmu_cm5::switch_ttbr0(root, asid)
+        }
+        pub fn leave() {
+            arch_aarch64::mmu_cm5::set_ttbr0_raw(arch_aarch64::mmu_cm5::kernel_ttbr0())
+        }
+    }
+    #[cfg(not(feature = "cm5"))]
+    mod be {
+        use hal::Mmu as _;
+        pub fn alloc() -> usize {
+            arch_aarch64::Mmu.alloc_frame()
+        }
+        pub fn free(pa: usize) -> bool {
+            arch_aarch64::Mmu.free_frame_checked(pa).is_ok()
+        }
+        pub fn new_as() -> (usize, u16) {
+            arch_aarch64::Mmu.new_addr_space()
+        }
+        pub fn drop_as(root: usize, asid: u16) -> bool {
+            arch_aarch64::Mmu.free_addr_space(root, asid)
+        }
+        /// A 1 GiB slot EMPTY in the kernel's L1, so each space builds PRIVATE tables for it. 0 = none.
+        pub fn user_va() -> usize {
+            let k = arch_aarch64::mmu::kernel_l1() as *const u64;
+            (2..480usize)
+                .find(|&i| unsafe { core::ptr::read_volatile(k.add(i)) } == 0)
+                .map_or(0, |i| (i << 30) + 0x20_0000)
+        }
+        pub fn map(root: usize, va: usize, pa: usize) -> bool {
+            arch_aarch64::Mmu.map_user_data_in(root, va, pa)
+        }
+        pub fn enter(root: usize, asid: u16) {
+            arch_aarch64::Mmu.switch_ttbr0(root, asid)
+        }
+        pub fn leave() {
+            arch_aarch64::Mmu.set_ttbr0_raw(arch_aarch64::Mmu.kernel_ttbr0())
+        }
+    }
+    const MAXF: usize = 16;
+    ff::set_root_busy(framefree_root_busy);
+    let hw = ff::asid_hw_max();
+    let (h0, r0, t0, x0) = ff::asid_stats();
+    let (mut made, mut dropped) = (0u64, 0u64);
+    // a fresh ASID is sane: in range, not held live by the gate, carried by no thread slot's TTBR0
+    let fresh = |a: u16, top: u32, held: &[u16]| a != 0 && a as u32 <= top && !held.contains(&a) && !scheduler::asid_in_use(a);
+
+    // (1) the lowered ceiling: the highest live ASID + 4.
+    let top_live = (1..=hw).rev().find(|&a| ff::asid_live(a as u16)).unwrap_or(0);
+    let ceil = top_live + 4;
+    let hw_back = ff::test_asid_limit(Some(ceil));
+    let (l1a, la) = be::new_as();
+    let (l2a, lb) = be::new_as();
+    made += 2;
+    let held = [la, lb];
+    let held_ok = l1a != 0 && l2a != 0 && fresh(la, ceil, &[]) && fresh(lb, ceil, &[la]);
+    let cycles = 4 * ceil as u64;
+    let (mut cyc_bad, mut cyc_max) = (0u64, 0u16);
+    for _ in 0..cycles {
+        let (r, a) = be::new_as();
+        if r == 0 || !fresh(a, ceil, &held) || !ff::asid_live(a) {
+            cyc_bad += 1;
+        }
+        cyc_max = cyc_max.max(a);
+        if r != 0 {
+            made += 1;
+            if be::drop_as(r, a) && !ff::asid_live(a) {
+                dropped += 1;
+            } else {
+                cyc_bad += 1;
+            }
+        }
+    }
+    let cycled = held_ok && cyc_bad == 0 && cyc_max as u32 <= ceil;
+
+    // (2) a refused teardown (a thread slot holds the root) keeps the ASID out of circulation, no TLBI issued.
+    let (rs, sa) = be::new_as();
+    made += 1;
+    let tl = ff::asid_stats().2;
+    let busy = rs != 0
+        && scheduler::test_hold_ttbr0(rs as u64 | ((sa as u64) << 48))
+        && !be::drop_as(rs, sa)
+        && ff::asid_live(sa)
+        && ff::asid_stats().2 == tl;
+    let mut busy_bad = 0u32;
+    for _ in 0..ceil {
+        let (r, a) = be::new_as();
+        made += u64::from(r != 0);
+        busy_bad += u32::from(r == 0 || a == sa);
+        if r != 0 && be::drop_as(r, a) {
+            dropped += 1;
+        }
+    }
+    scheduler::test_hold_ttbr0(0);
+    let busy_ok = busy && busy_bad == 0 && be::drop_as(rs, sa) && ff::asid_stats().2 == tl + ceil as u64 + 1;
+    dropped += u64::from(busy_ok);
+
+    // (3) exhaustion: every free ASID taken -> (0,0), no frame leaked, nothing reused.
+    let nfree = ff::asid_free() as usize;
+    let mut sp = [(0usize, 0u16); MAXF];
+    let mut got = 0usize;
+    while got < MAXF.min(nfree) {
+        let (r, a) = be::new_as();
+        if r == 0 {
+            break;
+        }
+        sp[got] = (r, a);
+        got += 1;
+    }
+    made += got as u64;
+    let distinct = (0..got).all(|i| (0..i).all(|j| sp[i].1 != sp[j].1) && fresh(sp[i].1, ceil, &held));
+    let in_use = ff::stats().in_use;
+    let (x_before, roots_before) = (ff::asid_stats().3, ff::roots());
+    let exhausted = nfree <= MAXF
+        && got == nfree
+        && ff::asid_free() == 0
+        && be::new_as() == (0, 0)
+        && ff::stats().in_use == in_use
+        && ff::roots() == roots_before
+        && ff::asid_stats().3 == x_before + 1;
+    let mut ex_back = true;
+    for &(r, a) in sp[..got].iter() {
+        let ok = be::drop_as(r, a);
+        dropped += u64::from(ok);
+        ex_back &= ok;
+    }
+    let exhaust_ok = distinct && exhausted && ex_back && ff::asid_free() as usize == nfree;
+
+    // (4) a stale TLB entry is never used after reuse: same VA, same ASID, a different frame.
+    let va = be::user_va();
+    let (fa, fb) = (be::alloc(), be::alloc());
+    let (va_a, va_b) = (0xA5A5_0060_0000_00A1u64, 0x5A5A_0060_0000_00B2u64);
+    let (ra, aa) = be::new_as();
+    made += 1;
+    let mut stale = (0u64, 0u64, 0u16, 0u16);
+    let stale_ok = va != 0 && fa != 0 && fb != 0 && ra != 0 && {
+        unsafe {
+            write_volatile(fa as *mut u64, va_a);
+            write_volatile(fb as *mut u64, va_b);
+        }
+        let mapped = be::map(ra, va, fa);
+        // enter A and read V: the TLB now holds V -> frame A tagged with A's ASID
+        let first = ff::masked(|| {
+            be::enter(ra, aa);
+            let v = unsafe { read_volatile(va as *const u64) };
+            be::leave();
+            v
+        });
+        let freed_a = be::drop_as(ra, aa);
+        dropped += u64::from(freed_a);
+        let (rb, ab) = be::new_as();
+        made += u64::from(rb != 0);
+        let ok_b = rb != 0 && be::map(rb, va, fb);
+        let second = ff::masked(|| {
+            if !ok_b {
+                return 0;
+            }
+            be::enter(rb, ab);
+            let v = unsafe { read_volatile(va as *const u64) };
+            be::leave();
+            v
+        });
+        stale = (first, second, aa, ab);
+        let freed_b = rb != 0 && be::drop_as(rb, ab);
+        dropped += u64::from(freed_b);
+        mapped && freed_a && ok_b && freed_b && ab == aa && first == va_a && second == va_b
+    };
+    let frames_back = be::free(fa) && be::free(fb);
+    let back = be::drop_as(l1a, la) && be::drop_as(l2a, lb);
+    dropped += 2 * u64::from(back);
+
+    // (5) the hardware width (allocator level: a real space per ASID would need 65,535 L1 frames): every free ASID
+    // handed out, the next one AND the next new_addr_space refused, then every one of them reclaimed through its
+    // tlbi aside1is; a real space is made and torn down again after.
+    static mut PRE: [u64; 1024] = [0; 1024];
+    // SAFETY: core 0, run once at boot, no IRQ handler touches it.
+    let pre = unsafe { &mut *core::ptr::addr_of_mut!(PRE) };
+    ff::test_asid_limit(None);
+    for a in 1..=hw {
+        if ff::asid_live(a as u16) {
+            pre[a as usize / 64] |= 1 << (a % 64);
+        }
+    }
+    let hw_free = ff::asid_free() as u64;
+    let t = ff::cntpct();
+    let mut taken = 0u64;
+    let mut take_bad = 0u64;
+    loop {
+        let a = ff::asid_alloc();
+        if a == 0 {
+            break;
+        }
+        taken += 1;
+        take_bad += u64::from(pre[a as usize / 64] & (1 << (a % 64)) != 0 || scheduler::asid_in_use(a));
+    }
+    let in_use_w = ff::stats().in_use;
+    let wide_exh = taken == hw_free && ff::asid_free() == 0 && be::new_as() == (0, 0) && ff::stats().in_use == in_use_w;
+    for a in 1..=hw {
+        if pre[a as usize / 64] & (1 << (a % 64)) == 0 && ff::asid_live(a as u16) {
+            ff::asid_flush_release(a as u16);
+        }
+    }
+    let t_full = ff::cntpct() - t;
+    let (rw, aw) = be::new_as();
+    let wide_back = ff::asid_free() as u64 == hw_free - u64::from(rw != 0) && rw != 0 && be::drop_as(rw, aw);
+    made += u64::from(rw != 0);
+    dropped += u64::from(wide_back);
+    let full = 2 * taken;
+    let full_ok = take_bad == 0 && wide_exh && wide_back && taken > 0;
+
+    // (6) exact counters: every ASID handed out was a space made (or taken at the hardware width); every TLBI
+    // release a teardown (or a hardware-width release); three exhaustions (the ceiling, the raw width, the width's
+    // new_addr_space).
+    let (h1, r1, t1, x1) = ff::asid_stats();
+    let exact = h1 - h0 == made + taken
+        && t1 - t0 == dropped + taken
+        && x1 - x0 == 3
+        && made == dropped
+        && hw_back == hw;
+    let pass = cycled && busy_ok && exhaust_ok && stale_ok && frames_back && back && full_ok && exact;
+    let freq = ff::cntfrq().max(1);
+    kprint!(
+        " [P-asid-reclaim] {} gap G60 ASID reclaim (framefree): hardware ASID width {} (max {}); ceiling lowered to {} (highest live {} + 4): {} create/free cycles with 2 spaces held live (ASIDs {} {}), never exhausted, never a live ASID or one a thread slot's TTBR0 carries, highest handed {}={}; teardown refused while a thread holds the root -> ASID {} kept out of {} further cycles, no TLBI={}; all {} free ASIDs taken -> new_addr_space (0,0), no frame leaked, then all back={}; stale TLB: A (asid {}) maps V -> frame A, entered, read {:#x}; A freed; B gets asid {} with V -> frame B, entered, read {:#x} (expect B's {:#x})={}; hardware width: all {} free of {} ASIDs handed out (none live before, none in a thread slot) -> the next refused and new_addr_space (0,0), no frame leaked -> all reclaimed through tlbi aside1is, a space made + torn down again={} ({} alloc+release ops, {} ns each); counters exact (handed {} = spaces made + width takes, tlbi aside1is releases {} = teardowns + width releases, reused {}, exhaustions 3)={}\n",
+        if pass { "PASS" } else { "FAIL" },
+        if hw == 0xFFFF { 16 } else { 8 }, hw, ceil, top_live, cycles, la, lb, cyc_max, cycled,
+        sa, ceil, busy_ok, nfree, exhaust_ok,
+        stale.2, stale.0, stale.3, stale.1, va_b, stale_ok && frames_back,
+        taken, hw, full_ok, full, t_full * 1_000_000_000 / freq / full.max(1),
+        h1 - h0, t1 - t0, r1 - r0, exact && back
+    );
+    pass
+}
