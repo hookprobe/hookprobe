@@ -596,8 +596,8 @@ This is the path, not an evaluation: three synthetic windows say nothing about f
 device numbers. One limit showed up: a capability allows at most 120 s of compute per call
 (`limits::MAX_COMPUTE_MS`). A job fits on this host; on a CM5-class core it will not, so that limit has to be set
 from the first device measurement. **Set on 2026-12-03:** 900 s (15 minutes), from the CM5's measured 493 s for the
-reference window (`[P-model-real]`, A76 at 2.4 GHz); the capability's lifetime (`MAX_TTL_MS`, 5 minutes) still
-bounds a call.
+reference window (`[P-model-real]`, A76 at 2.4 GHz); the capability's lifetime (`MAX_TTL_MS`) was raised from 5 to
+15 minutes with it, because a call cannot outlive its capability.
 
 The tests above are host tests. The node's EL0 wiring, block device
 and kernel-held key are still kernel work (below).
