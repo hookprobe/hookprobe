@@ -49,6 +49,16 @@
 //! After signing, a short masked check that the journal state the signature was made under is still current closes
 //! the check-then-use gap with a concurrent revocation.
 //!
+//! **The ledger (KR-3 row 6).** Every `conductor_sign` call leaves one `conductor_core::ledger::Record` (kind `Signed`
+//! or `Refused`) in the sealed evidence log, as fslog record type `RT_COND_LEDGER` through the log's own append path
+//! (`LogStore::append_sealed`), chained by `conductor_core::chain` under its own key
+//! `HKDF(SRK, "HQ-conductor-ledger-v1")`, sealed under its own key `HKDF(VEK, "HQ-conductor-ledger-seal-v1")`; the
+//! chain's anchor and the record budget live in `CondAnchor` (2062+2). A signature is returned only after its record
+//! is in the log and the anchor names it, and only if no revocation landed during the ledger I/O. The ledger runs on
+//! the QEMU / gate builds only (its own ring); the CM5 path (the evidence log's shared ring) is compiled but NOT
+//! exercised and fails closed (every Sign refused, REF_NO_LEDGER) until `evlog::with` has a lock (pre-G46). See the
+//! ledger section at the end of this file.
+//!
 //! Concurrency: core 0's kernel threads are preempted by the timer, so the key cell and the journal table are only
 //! touched inside short IRQ-masked sections (DAIF saved / restored), and every one fails closed off core 0.
 
@@ -70,6 +80,9 @@ const _: () = assert!(BODY_LEN == 333 && SIGNED_LEN == 397);
 /// HKDF labels (extract salt, expand info), the owner journal's pattern.
 const DELEGATION: (&[u8], &[u8]) = (b"HQ-conductor-delegation", b"HQ-conductor-delegation-v1");
 const SALT: (&[u8], &[u8]) = (b"HQ-conductor-salt", b"HQ-conductor-salt-v1");
+const LEDGER: (&[u8], &[u8]) = (b"HQ-conductor-ledger", b"HQ-conductor-ledger-v1");
+/// The ledger records' seal key, derived from the evidence volume key (not the SRK): `HKDF(VEK, ...)`.
+const LSEAL: (&[u8], &[u8]) = (b"HQ-conductor-ledger-seal", b"HQ-conductor-ledger-seal-v1");
 
 /// `Kind::Conductor` record values: an owner-signed pairing (target = the 61-byte `PairingRecord`, reason = the
 /// owner's 64-byte record signature; remove: target = tier ‖ worker_pk) and the owner policy (target = remote ‖ tiers ‖
@@ -105,6 +118,13 @@ pub const REF_NO_OWNER: u16 = 0x16;
 pub const REF_CORE: u16 = 0x17;
 /// No DataVolume for the sealed counter / epoch (or no store write path in this build): nothing is ever signed.
 pub const REF_NO_STORE: u16 = 0x18;
+/// KR-3 (6): the ledger could not take the record (no evidence ring, a failed append or anchor write, or the ledger is
+/// not wired on this target: the CM5 until the evidence log has a lock): no signature.
+pub const REF_NO_LEDGER: u16 = 0x19;
+/// KR-3 (6): the ledger's record budget is spent (it refills only with accumulated uptime, never at boot).
+pub const REF_LEDGER_BUDGET: u16 = 0x1A;
+/// KR-3 (6): the ledger failed its boot check (edited, removed, reordered or truncated records): nothing is signed.
+pub const REF_LEDGER_BROKEN: u16 = 0x1B;
 
 fn code(r: SignRefusal) -> u16 {
     match r {
@@ -193,8 +213,13 @@ struct KeyState {
     present: bool,
     delegation: [u8; 32],
     salt: [u8; 32],
+    /// KR-3 (6): the ledger chain key (its own purpose), the ledger records' seal key `HKDF(VEK, LSEAL)` and the
+    /// evidence-log volume key `evlog::vek_of(SRK)` (the gate's detection records in the QEMU ring).
+    ledger: [u8; 32],
+    lseal: [u8; 32],
+    vek: [u8; 32],
 }
-static KEYS: Cell<KeyState> = Cell(UnsafeCell::new(KeyState { present: false, delegation: [0; 32], salt: [0; 32] }));
+static KEYS: Cell<KeyState> = Cell(UnsafeCell::new(KeyState { present: false, delegation: [0; 32], salt: [0; 32], ledger: [0; 32], lseal: [0; 32], vek: [0; 32] }));
 
 /// `HKDF(SRK, label)` as the owner journal derives its key, written into `out`; the PRK and the output copy zeroed.
 fn derive_into(srk: &[u8; 32], label: (&[u8], &[u8]), out: &mut [u8; 32]) {
@@ -216,10 +241,18 @@ fn install_keys_in(srk: Option<&[u8; 32]>) -> bool {
     KEYS.with(|k| {
         zero(&mut k.delegation);
         zero(&mut k.salt);
+        zero(&mut k.ledger);
+        zero(&mut k.lseal);
+        zero(&mut k.vek);
         k.present = false;
         if let Some(srk) = srk {
             derive_into(srk, DELEGATION, &mut k.delegation);
             derive_into(srk, SALT, &mut k.salt);
+            derive_into(srk, LEDGER, &mut k.ledger);
+            let mut v = crate::evlog::vek_of(srk);
+            derive_into(&v, LSEAL, &mut k.lseal);
+            k.vek.copy_from_slice(&v);
+            zero(&mut v);
             k.present = true;
         }
         k.present
@@ -397,6 +430,11 @@ fn prune(owner: Option<&[u8; 32]>) -> usize {
 /// Boot (after the owner journal replay): re-check every journaled pairing against the current owner anchor; any
 /// that no longer verifies (an `ANCHOR_ROTATE` since it was signed) is dropped with a boot line, never silently.
 pub fn boot_check() -> usize {
+    // KR-3 (6): on the CM5 the ledger is compiled but not wired (the evidence log has no lock yet): say so at boot
+    #[cfg(all(feature = "cm5", feature = "appersist"))]
+    if !CM5_LEDGER_WIRED {
+        ledger_line(&Ledger { broken: Some(Broken::Unwired), ..Ledger::NEW });
+    }
     prune(crate::anchor::owner().as_ref())
 }
 
@@ -582,16 +620,30 @@ impl BlockDev for NoDev {
 /// Distance from the `CondCtr` record to the `CondEpoch` record (registry offsets: 2058 and 2060).
 const EPOCH_OFF: u64 = crate::datavol::COND_EPOCH.0 - crate::datavol::COND_CTR.0;
 
-/// The absolute `[lo, hi)` of `CondCtr` + `CondEpoch` (contiguous) from the MBR, or None (no DataVolume).
-#[cfg(feature = "p15-write")]
+/// Distance from the `CondCtr` record to the ledger's `CondAnchor` record (registry offsets: 2058 and 2062).
+const ANCHOR_OFF: u64 = crate::datavol::COND_ANCHOR.0 - crate::datavol::COND_CTR.0;
+
+/// The absolute `[lo, hi)` of `CondCtr` + `CondEpoch` + `CondAnchor` (contiguous, six sectors) from the MBR, or None
+/// (no DataVolume).
 fn cond_window(mbr: &[u8; 512]) -> Option<(u64, u64)> {
     let dv = crate::datavol::DataVol::from_mbr(mbr)?;
     let (lo, _) = dv.region(crate::datavol::Region::CondCtr);
-    let (elo, hi) = dv.region(crate::datavol::Region::CondEpoch);
-    (elo == lo + EPOCH_OFF).then_some((lo, hi))
+    let (elo, _) = dv.region(crate::datavol::Region::CondEpoch);
+    let (alo, hi) = dv.region(crate::datavol::Region::CondAnchor);
+    (elo == lo + EPOCH_OFF && alo == lo + ANCHOR_OFF).then_some((lo, hi))
 }
 
-/// CM5: the eMMC with the DataVolume registered and Gate 2 armed over the four Conductor sectors only.
+/// QEMU (no product evidence log there): the ledger's ring, laid out like the evidence log (fslog superblock + slots)
+/// at the start of the DataVolume `Evidence` region, `slots` record slots.
+#[cfg(not(feature = "cm5"))]
+fn own_ring(mbr: &[u8; 512], slots: u64) -> Option<(u64, u64)> {
+    let (lo, hi) = crate::datavol::DataVol::from_mbr(mbr)?.region(crate::datavol::Region::Evidence);
+    let end = lo.checked_add(1 + slots)?;
+    (end <= hi).then_some((lo, end))
+}
+
+/// CM5: the eMMC with the DataVolume registered and Gate 2 armed over the six Conductor sectors only (the ledger's
+/// ring is the evidence log's own instance, `evlog::with`, on its own handle).
 #[cfg(all(feature = "p15-write", feature = "cm5"))]
 fn probe() -> Option<Window<Dev>> {
     let mut d = arch_aarch64::emmc::Emmc::probe().ok()?;
@@ -603,51 +655,84 @@ fn probe() -> Option<Window<Dev>> {
     if d.arm_write_window(lo, hi) != (lo, hi) {
         return None;
     }
-    Some(Window { d, lo, hi })
+    Some(Window { d, lo, hi, ring: (0, 0) })
 }
 /// QEMU: the virtio-blk data disk whose MBR carries a DataVolume (virtio-blk has no Gate 2 of its own: `Window`
-/// is it — no read or write outside the four Conductor sectors).
+/// is it — no write outside the six Conductor sectors and the ledger's ring, no read elsewhere but the MBR).
 #[cfg(all(feature = "p15-write", not(feature = "cm5")))]
 fn probe() -> Option<Window<Dev>> {
     let d = arch_aarch64::virtio_blk::open_data_where(|mbr| cond_window(mbr).is_some())?;
     let mut mbr = [0u8; 512];
     d.read_block(0, &mut mbr).ok()?;
     let (lo, hi) = cond_window(&mbr)?;
-    Some(Window { d, lo, hi })
+    // the own ring only on the QEMU gate targets (L5); a cloud build gets none, so the ledger refuses there
+    #[cfg(not(feature = "cloud"))]
+    let ring = own_ring(&mbr, QEMU_RING_SLOTS)?;
+    #[cfg(feature = "cloud")]
+    let ring = (0, 0);
+    Some(Window { d, lo, hi, ring })
 }
 #[cfg(not(feature = "p15-write"))]
 fn probe() -> Option<Window<Dev>> {
     None
 }
 
-/// The gate's RAM device (`[P-cond-sign]`, a boot with no DataVolume disk): only the `CondCtr` and `CondEpoch`
-/// sectors exist, at their registry offsets. Installed and removed by the gate itself; production never uses it.
+/// The gate's RAM device (`[P-cond-sign]` / `[P-cond-ledger]`, a boot with no DataVolume disk): a sparse disk whose
+/// MBR carries a DataVolume at `TEST_PART`; only the MBR, the six Conductor sectors and a `TEST_RING_SLOTS` ring at
+/// the start of `Evidence` exist (in `RAMDISK`). Installed and removed by the gate itself; production never uses it.
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
 struct SealRam {
-    s: [[u8; 512]; 4],
+    cond_lo: u64,
+    ring_lo: u64,
+}
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+const TEST_PART: u64 = 2048;
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+const TEST_RING_SLOTS: u64 = 16;
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+const RAM_SECT: usize = 1 + 6 + 1 + TEST_RING_SLOTS as usize;
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+static mut RAMDISK: [[u8; 512]; RAM_SECT] = [[0; 512]; RAM_SECT];
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+impl SealRam {
+    fn index(&self, lba: u64) -> Option<usize> {
+        if lba == 0 {
+            Some(0)
+        } else if (self.cond_lo..self.cond_lo + 6).contains(&lba) {
+            Some(1 + (lba - self.cond_lo) as usize)
+        } else if (self.ring_lo..self.ring_lo + 1 + TEST_RING_SLOTS).contains(&lba) {
+            Some(7 + (lba - self.ring_lo) as usize)
+        } else {
+            None
+        }
+    }
 }
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
 impl BlockDev for SealRam {
     fn block_count(&self) -> u64 {
-        crate::datavol::COND_EPOCH.0 + crate::datavol::COND_EPOCH.1
+        TEST_PART + crate::datavol::MIN_SECT
     }
     fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
-        let i = lba.checked_sub(crate::datavol::COND_CTR.0).ok_or(hal::BlockErr::OutOfRange)?;
-        *buf = *self.s.get(i as usize).ok_or(hal::BlockErr::OutOfRange)?;
+        let i = self.index(lba).ok_or(hal::BlockErr::OutOfRange)?;
+        // SAFETY: the RAM disk is reached only through the claim holder (one at a time, core 0) and the gate
+        *buf = unsafe { (*core::ptr::addr_of!(RAMDISK))[i] };
         Ok(())
     }
     fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
-        let i = lba.checked_sub(crate::datavol::COND_CTR.0).ok_or(hal::BlockErr::OutOfRange)?;
-        *self.s.get_mut(i as usize).ok_or(hal::BlockErr::OutOfRange)? = *buf;
+        let i = self.index(lba).ok_or(hal::BlockErr::OutOfRange)?;
+        unsafe { (*core::ptr::addr_of_mut!(RAMDISK))[i] = *buf };
         Ok(())
     }
 }
 
-/// Gate fault injection (any backing): 0 none, 1 refuse every write, 2 tear the next write (only its first 12 bytes
-/// land, the old tail stays), 3 the second `CondCtr` sector does not read.
+/// Gate fault injection (any backing): 0 none, 1 refuse every `CondCtr`/`CondEpoch` write, 2 tear the next one (only
+/// its first 12 bytes land, the old tail stays), 3 the second `CondCtr` sector does not read, 4 refuse every
+/// `CondAnchor` write (a power cut between the ledger append and its anchor), 5 tear the next ledger-ring write.
 static FAULT: AtomicU8 = AtomicU8::new(0);
 /// Gate: run once inside the next write, with the claim held and IRQs on (a request that preempted the I/O).
 static HOOK: Cell<Option<fn()>> = Cell(UnsafeCell::new(None));
+/// Gate: the same, but only inside the next ledger-ring write (a revocation landing during the ledger I/O).
+static LHOOK: Cell<Option<fn()>> = Cell(UnsafeCell::new(None));
 
 /// The Conductor's view of its device: reads and writes inside `[lo, hi)` only (on the CM5 the eMMC's own Gate 2
 /// says the same), plus the gate's fault injection.
@@ -655,14 +740,31 @@ struct Window<D: BlockDev> {
     d: D,
     lo: u64,
     hi: u64,
+    /// The ledger's own fslog ring `[lo, hi)` where this module keeps one (QEMU, the gate); `(0, 0)` on the CM5.
+    ring: (u64, u64),
+}
+/// Where the records are on the claimed device (absolute LBAs).
+#[derive(Clone, Copy)]
+struct Geo {
+    ctr: u64,
+    epo: u64,
+    anc: u64,
+    #[cfg_attr(not(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write"))), allow(dead_code))]
+    ring: (u64, u64),
 }
 impl<D: BlockDev> Window<D> {
-    fn inside(&self, lba: u64) -> Result<(), hal::BlockErr> {
-        if (self.lo..self.hi).contains(&lba) {
-            Ok(())
-        } else {
-            Err(hal::BlockErr::OutOfRange)
-        }
+    fn writable(&self, lba: u64) -> bool {
+        (self.lo..self.hi).contains(&lba) || (self.ring.0..self.ring.1).contains(&lba)
+    }
+    fn geo(&self) -> Geo {
+        Geo { ctr: self.lo, epo: self.lo + EPOCH_OFF, anc: self.lo + ANCHOR_OFF, ring: self.ring }
+    }
+    fn torn(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
+        FAULT.store(0, Ordering::Relaxed);
+        let mut torn = [0u8; 512];
+        self.d.read_block(lba, &mut torn)?;
+        torn[..12].copy_from_slice(&buf[..12]);
+        self.d.write_block(lba, &torn)
     }
 }
 impl<D: BlockDev> BlockDev for Window<D> {
@@ -670,26 +772,34 @@ impl<D: BlockDev> BlockDev for Window<D> {
         self.d.block_count()
     }
     fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
-        self.inside(lba)?;
+        // the MBR is readable only where this module keeps its own ring (the fslog store opens by it)
+        if !(self.writable(lba) || (lba == 0 && self.ring.1 > self.ring.0)) {
+            return Err(hal::BlockErr::OutOfRange);
+        }
         if FAULT.load(Ordering::Relaxed) == 3 && lba == self.lo + 1 {
             return Err(hal::BlockErr::Io);
         }
         self.d.read_block(lba, buf)
     }
     fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
-        self.inside(lba)?;
+        if !self.writable(lba) {
+            return Err(hal::BlockErr::OutOfRange);
+        }
         if let Some(h) = HOOK.with(|h| h.take()).flatten() {
             h();
         }
-        match FAULT.load(Ordering::Relaxed) {
-            1 => Err(hal::BlockErr::Io),
-            2 => {
-                FAULT.store(0, Ordering::Relaxed);
-                let mut torn = [0u8; 512];
-                self.d.read_block(lba, &mut torn)?;
-                torn[..12].copy_from_slice(&buf[..12]);
-                self.d.write_block(lba, &torn)
+        let counter = (self.lo..self.lo + ANCHOR_OFF).contains(&lba); // CondCtr / CondEpoch
+        let anchor = (self.lo + ANCHOR_OFF..self.hi).contains(&lba);
+        if !counter && !anchor {
+            if let Some(h) = LHOOK.with(|h| h.take()).flatten() {
+                h();
             }
+        }
+        match FAULT.load(Ordering::Relaxed) {
+            1 if counter => Err(hal::BlockErr::Io),
+            2 if counter => self.torn(lba, buf),
+            4 if anchor => Err(hal::BlockErr::Io),
+            5 if !counter && !anchor => self.torn(lba, buf),
             _ => self.d.write_block(lba, buf),
         }
     }
@@ -700,6 +810,8 @@ struct SealState {
     dev: Option<Window<Dev>>,
     #[cfg(all(feature = "smpboot", feature = "netsvc"))]
     test: Option<Window<SealRam>>,
+    /// KR-3 (6): the ledger's RAM view (loaded on first use, from the device in use).
+    led: Ledger,
 }
 struct Sealed(UnsafeCell<SealState>);
 // SAFETY: only reached through `claimed`, whose masked reservation gives one holder at a time on core 0.
@@ -709,6 +821,7 @@ static SEALED: Sealed = Sealed(UnsafeCell::new(SealState {
     dev: None,
     #[cfg(all(feature = "smpboot", feature = "netsvc"))]
     test: None,
+    led: Ledger::NEW,
 }));
 static CLAIM: AtomicBool = AtomicBool::new(false);
 
@@ -725,6 +838,10 @@ enum NoStore {
 /// holder touches it — then a short masked release. `f` gets the device and the absolute `CondCtr` / `CondEpoch`
 /// record LBAs.
 fn claimed<R>(f: impl FnOnce(&mut dyn BlockDev, u64, u64) -> Option<R>) -> Result<Option<R>, NoStore> {
+    claimed_all(|d, g, _| f(d, g.ctr, g.epo))
+}
+/// `claimed`, with the whole geometry and the ledger's RAM view.
+fn claimed_all<R>(f: impl FnOnce(&mut dyn BlockDev, Geo, &mut Ledger) -> Option<R>) -> Result<Option<R>, NoStore> {
     if !core0() || !masked(|| !CLAIM.swap(true, Ordering::Acquire)) {
         return Err(NoStore::Busy);
     }
@@ -732,16 +849,16 @@ fn claimed<R>(f: impl FnOnce(&mut dyn BlockDev, u64, u64) -> Option<R>) -> Resul
     let r = (|| {
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         if let Some(t) = s.test.as_mut() {
-            let lo = t.lo;
-            return Ok(f(t, lo, lo + EPOCH_OFF));
+            let g = t.geo();
+            return Ok(f(t, g, &mut s.led));
         }
         if !s.probed {
             s.probed = true;
             s.dev = probe();
         }
         let w = s.dev.as_mut().ok_or(NoStore::Absent)?;
-        let lo = w.lo;
-        Ok(f(w, lo, lo + EPOCH_OFF))
+        let g = w.geo();
+        Ok(f(w, g, &mut s.led))
     })();
     masked(|| CLAIM.store(false, Ordering::Release));
     r
@@ -829,14 +946,30 @@ fn entropy32() -> Option<[u8; 32]> {
 /// or a refusal code out. Nothing in `req` is trusted: exact length, the Conductor's own decoder and structural rules,
 /// every authority field zero, a tier the owner policy enables and a non-empty class mask, then `Signer::sign`
 /// re-checks pairing, egress profile and data classes against the journal's state.
+///
+/// KR-3 (6): every call leaves a ledger record (`Signed`, or a coalesced `Refused`) when the ledger can take one, and
+/// a capability is returned only after its `Signed` record is in the evidence log and the anchor names it
+/// (`ledger_note`), and only if the journal state it was signed under is still current after that I/O.
 pub fn conductor_sign(req: &[u8], now_ms: u64) -> Result<[u8; SIGNED_LEN], u16> {
     let r = sign_in(req, now_ms);
+    let gen = r.as_ref().ok().map(|x| x.1);
+    let r = ledger_note(req, r.map(|x| x.0));
+    // a revocation that landed during the ledger I/O (IRQs on) withholds the capability; its Signed record stays in
+    // the ledger (it was signed), the withholding is a coalesced Refused(REF_REVOKED)
+    let r = match (r, gen) {
+        (Ok(_), Some(g)) if JS.with(|s| s.gen) != Some(g) => {
+            note_refused(req, REF_REVOKED);
+            Err(REF_REVOKED)
+        }
+        (r, _) => r,
+    };
     scrub_stack();
     r
 }
 
+/// The signed capability and the journal generation it was signed under.
 #[inline(never)]
-fn sign_in(req: &[u8], now_ms: u64) -> Result<[u8; SIGNED_LEN], u16> {
+fn sign_in(req: &[u8], now_ms: u64) -> Result<([u8; SIGNED_LEN], u64), u16> {
     if req.len() != BODY_LEN {
         return Err(REF_LENGTH);
     }
@@ -868,6 +1001,8 @@ fn sign_in(req: &[u8], now_ms: u64) -> Result<[u8; SIGNED_LEN], u16> {
     if !keys_into(&mut k) {
         return Err(REF_NO_KEY);
     }
+    // KR-3 (6): no counter is spent when the ledger cannot take the record (broken chain, spent budget, no ring)
+    ledger_ready()?;
     let mut ent = entropy32().ok_or(REF_ENTROPY)?;
     let mut signer = core::mem::ManuallyDrop::new(Signer::new(k.delegation, k.salt, owner_pk, policy, Store));
     drop(k);
@@ -906,7 +1041,7 @@ fn sign_in(req: &[u8], now_ms: u64) -> Result<[u8; SIGNED_LEN], u16> {
     if JS.with(|s| s.gen) != Some(gen) {
         return Err(REF_REVOKED);
     }
-    Ok(blob)
+    Ok((blob, gen))
 }
 
 /// Serve the harness's `Sign` action: `req` is its payload, already copied out of the IO page by
@@ -928,7 +1063,20 @@ pub fn serve(s: &mut crate::harness::Server, now_ms: u64, req: &[u8], out: &mut 
 /// Gate: the RAM device for a boot with no DataVolume disk, over the registry's `CondCtr`..`CondEpoch` sectors.
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
 fn test_ram() -> Window<SealRam> {
-    Window { d: SealRam { s: [[0; 512]; 4] }, lo: crate::datavol::COND_CTR.0, hi: crate::datavol::COND_EPOCH.0 + crate::datavol::COND_EPOCH.1 }
+    let mut mbr = [0u8; 512];
+    mbr[450] = 0xDA;
+    mbr[454..458].copy_from_slice(&(TEST_PART as u32).to_le_bytes());
+    mbr[458..462].copy_from_slice(&(crate::datavol::MIN_SECT as u32).to_le_bytes());
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
+    let (lo, hi) = cond_window(&mbr).unwrap_or((0, 0));
+    let ring = own_ring(&mbr, TEST_RING_SLOTS).unwrap_or((0, 0));
+    unsafe {
+        let d = &mut *core::ptr::addr_of_mut!(RAMDISK);
+        *d = [[0; 512]; RAM_SECT];
+        d[0] = mbr;
+    }
+    Window { d: SealRam { cond_lo: lo, ring_lo: ring.0 }, lo, hi, ring }
 }
 /// Gate: install (Some) or remove (None) the gate's RAM device under the claim; returns the previous one.
 #[cfg(all(feature = "smpboot", feature = "netsvc"))]
@@ -936,7 +1084,9 @@ fn swap_test(t: Option<Window<SealRam>>) -> Option<Window<SealRam>> {
     if !core0() || !masked(|| !CLAIM.swap(true, Ordering::Acquire)) {
         return t;
     }
-    let prev = core::mem::replace(unsafe { &mut (*SEALED.0.get()).test }, t);
+    let s = unsafe { &mut *SEALED.0.get() };
+    let prev = core::mem::replace(&mut s.test, t);
+    s.led = Ledger::NEW; // another device: the ledger is loaded again from it
     masked(|| CLAIM.store(false, Ordering::Release));
     prev
 }
@@ -1205,6 +1355,7 @@ pub fn selftest() -> bool {
     let c1 = counter_now();
     let e0 = epoch_now();
     let unpaired = conductor_sign(&body(SignRequest { worker_public_key: [0x52; 32], ..base }), T0 + 30) == Err(REF_NOT_PAIRED);
+    let refused_logged = ledger_last().is_some_and(|(k, _, c, _)| k == LKind::Refused as u8 && c == REF_NOT_PAIRED);
     // H2: without the DataVolume the same valid request is refused (no RAM fallback)
     let ram = swap_test(None);
     let no_store = no_datavol && store_absent() && conductor_sign(&body(base), T0 + 30) == Err(REF_NO_STORE);
@@ -1273,7 +1424,29 @@ pub fn selftest() -> bool {
     let _ = HOOK.with(|h| *h = None);
     journal_reset();
     let _ = jr2.replay(&*disk);
-    let check_then_use = withheld && conductor_sign(&body(base), T0 + 74).is_ok();
+    let ctu = conductor_sign(&body(base), T0 + 74);
+    let check_then_use = withheld && ctu.is_ok();
+    let signed_logged = ctu.is_ok_and(|b| {
+        ledger_last().is_some_and(|(k, cid, _, dg)| k == LKind::Signed as u8 && dg == boot_abi::sha256::digest(&b) && cap::open(&b, &dpk).is_ok_and(|c| c.capability_id == cid))
+    });
+    // KR-3 (6) M1: a revocation landing during the LEDGER write (after the signature and sign_in's own check, IRQs on)
+    // withholds the capability; its Signed record stays in the ledger (then at most a coalesced Refused)
+    let h0 = ledger_stat().map(|s| s.head);
+    let _ = LHOOK.with(|h| *h = Some(revoke_test_worker as fn()));
+    let lw = conductor_sign(&body(base), T0 + 75) == Err(REF_REVOKED);
+    let fired = LHOOK.with(|h| h.is_none()).unwrap_or(false);
+    let _ = LHOOK.with(|h| *h = None);
+    let mut last2 = [0u8; 2];
+    let _ = ledger_records(&mut |_, k, _, _, _| last2 = [last2[1], k]);
+    let (ks, kr) = (LKind::Signed as u8, LKind::Refused as u8);
+    let kept = match ledger_stat().zip(h0).map(|(s, h)| s.head.wrapping_sub(h)) {
+        Some(1) => last2[1] == ks,
+        Some(2) => last2 == [ks, kr],
+        _ => false,
+    };
+    let ledger_revoked = lw && fired && kept;
+    journal_reset();
+    let _ = jr2.replay(&*disk);
 
     // 8. unpairing (owner envelope, re-authenticated) ends it and moves the revocation epoch; revoke-all moves it too
     let e3 = epoch_now();
@@ -1295,6 +1468,9 @@ pub fn selftest() -> bool {
     let reach = crate::el0as::el0_reach(lo, hi);
     let el0_blind = reach.spaces >= 2 && reach.el0_readable == 0 && reach.el1_mapped_all && reach.own_probe_live && !reach.overflow;
 
+    // KR-3 row 6, on a fresh RAM device (its own row)
+    let _ = ledger_selftest(&SRK, signed_logged, refused_logged);
+
     install_keys(None);
     journal_reset();
     oj::clear();
@@ -1303,10 +1479,10 @@ pub fn selftest() -> bool {
     crate::mgmtenv::test_reset();
     crate::anchor::install_owner(saved_owner.0, saved_owner.1);
 
-    let pass = fresh && key_match && derive_ok && no_key && bad_reauth && wrong_digest && no_owner && bad_rsig && roundtrip && replayed_env && stale && p2 && expired && other_key && compacted && anchor_drop && e2e && verifies && unpaired && no_store && mask0 && p3 && class && remote_off && epoch_moves && egress && authority && length && refusals_hold_counter && increasing && no_reuse && preempted && check_then_use && unpaired_now && unpair_epoch && revoked_all && el0_blind;
+    let pass = fresh && key_match && derive_ok && no_key && bad_reauth && wrong_digest && no_owner && bad_rsig && roundtrip && replayed_env && stale && p2 && expired && other_key && compacted && anchor_drop && e2e && verifies && unpaired && no_store && mask0 && p3 && class && remote_off && epoch_moves && egress && authority && length && refusals_hold_counter && increasing && no_reuse && preempted && check_then_use && ledger_revoked && unpaired_now && unpair_epoch && revoked_all && el0_blind;
     kprint!(
-        " [P-cond-sign] {} — KR-3 (3)+(4), ADR 0071 D2 C1 (sealed counter/epoch on the DataVolume, durability in [P-cond-durable]; this boot has none, so the logic rows run on the gate's own RAM device; RPMB pre-G46): keys HKDF(SRK, HQ-conductor-delegation-v1 / -salt-v1) deterministic, label- and SRK-separated, not the owner journal key={} | no SRK -> every request refused, counter unmoved={} | pairing = K_own-signed record in an HQMGMT1 envelope (msg {}, digest = SHA-256(record||sig)) + owner re-auth: bad re-auth refused={} wrong digest refused={} unenrolled owner refused={} record-sig not K_own's refused, nothing written={} round-trip through journal append + replay={} replayed envelope refused={} stale revision refused={} P2 refused={} lapsed valid_until refused={} compaction carries them={} another device key reads nothing={} anchor changed -> boot drops it loudly (1), old anchor restores (0)={} | the real el0-harness: Start -> OpenSession(P1) -> Sign -> conductor_sign -> Signed (397 B) -> the harness accepted it and Sends={} verifies with the delegation key (counter = sealed + 1), not another={} | refused: unpaired worker={} no DataVolume (store absent, valid request refused, no RAM fallback)={} empty class mask={} tier not enabled (P3)={} disallowed class after the owner narrowed the policy={} remote off (any mask)={} narrowing moves the revocation epoch, widening does not ({} -> {} -> {})={} wrong egress={} harness-set authority field={} length 332 / 334={} none moves the counter={} | counter strictly increasing ({:?} -> {:?} -> {:?})={} refused / torn / unreadable counter write -> no signature, next = last durable + 1={} a request preempting the counter I/O gets nothing, no shared counter={} a revocation landing mid-sign withholds the capability={} | owner unpair -> refused={} and the epoch moves={} revoke-all clears + moves the epoch={} | AT S1E0R: key cell EL0-readable in 0 of {} address spaces (readable pages {}), AT S1E1R maps it in each={} own probe pages translate={} servers registered {} (no overflow)={}\n",
-        if pass { "PASS" } else { "FAIL" }, derive_ok && key_match, no_key, m::COND_PAIR, bad_reauth, wrong_digest, no_owner, bad_rsig, roundtrip, replayed_env, stale, p2, expired, compacted, other_key, anchor_drop, e2e, verifies, unpaired, no_store, mask0, p3, class, remote_off, e0, e1, e2, epoch_moves, egress, authority, length, refusals_hold_counter, c1, s1, s2, increasing, no_reuse, preempted, check_then_use, unpaired_now, unpair_epoch, revoked_all, reach.spaces, reach.el0_readable, reach.el1_mapped_all, reach.own_probe_live, reach.registered, !reach.overflow
+        " [P-cond-sign] {} — KR-3 (3)+(4), ADR 0071 D2 C1 (sealed counter/epoch on the DataVolume, durability in [P-cond-durable]; this boot has none, so the logic rows run on the gate's own RAM device; RPMB pre-G46): keys HKDF(SRK, HQ-conductor-delegation-v1 / -salt-v1) deterministic, label- and SRK-separated, not the owner journal key={} | no SRK -> every request refused, counter unmoved={} | pairing = K_own-signed record in an HQMGMT1 envelope (msg {}, digest = SHA-256(record||sig)) + owner re-auth: bad re-auth refused={} wrong digest refused={} unenrolled owner refused={} record-sig not K_own's refused, nothing written={} round-trip through journal append + replay={} replayed envelope refused={} stale revision refused={} P2 refused={} lapsed valid_until refused={} compaction carries them={} another device key reads nothing={} anchor changed -> boot drops it loudly (1), old anchor restores (0)={} | the real el0-harness: Start -> OpenSession(P1) -> Sign -> conductor_sign -> Signed (397 B) -> the harness accepted it and Sends={} verifies with the delegation key (counter = sealed + 1), not another={} | refused: unpaired worker={} no DataVolume (store absent, valid request refused, no RAM fallback)={} empty class mask={} tier not enabled (P3)={} disallowed class after the owner narrowed the policy={} remote off (any mask)={} narrowing moves the revocation epoch, widening does not ({} -> {} -> {})={} wrong egress={} harness-set authority field={} length 332 / 334={} none moves the counter={} | counter strictly increasing ({:?} -> {:?} -> {:?})={} refused / torn / unreadable counter write -> no signature, next = last durable + 1={} a request preempting the counter I/O gets nothing, no shared counter={} a revocation landing mid-sign withholds the capability={} a revocation landing during the ledger write (after the signature) withholds it too, its Signed record kept (KR-3 (6))={} | owner unpair -> refused={} and the epoch moves={} revoke-all clears + moves the epoch={} | AT S1E0R: key cell EL0-readable in 0 of {} address spaces (readable pages {}), AT S1E1R maps it in each={} own probe pages translate={} servers registered {} (no overflow)={}\n",
+        if pass { "PASS" } else { "FAIL" }, derive_ok && key_match, no_key, m::COND_PAIR, bad_reauth, wrong_digest, no_owner, bad_rsig, roundtrip, replayed_env, stale, p2, expired, compacted, other_key, anchor_drop, e2e, verifies, unpaired, no_store, mask0, p3, class, remote_off, e0, e1, e2, epoch_moves, egress, authority, length, refusals_hold_counter, c1, s1, s2, increasing, no_reuse, preempted, check_then_use, ledger_revoked, unpaired_now, unpair_epoch, revoked_all, reach.spaces, reach.el0_readable, reach.el1_mapped_all, reach.own_probe_live, reach.registered, !reach.overflow
     );
     pass
 }
@@ -1316,9 +1492,10 @@ pub fn selftest() -> bool {
 /// `[P-cond-durable]` (QEMU two-boot, validate.sh: a p15-write + kr3 build, one file-backed disk whose MBR carries the
 /// DataVolume, attached after a scratch disk): `CondCtr` / `CondEpoch` are durable on the DataVolume. Boot 1 (fresh
 /// records) hands out counters 1, 2, 3 at the current epoch, bumps the epoch, then a counter write is torn (only its
-/// first 12 bytes land): refused, no signature. Boot 2 (same disk) reads counter 3 (the torn record fell back to the
-/// other sector) and an epoch no lower than boot 1's last (validate.sh compares the two), and its next capability
-/// carries counter 4 at that epoch — above every counter boot 1 handed out.
+/// first 12 bytes land): refused, no signature, and the counter falls back to 3; then (KR-3 (6)) capabilities 4..64
+/// spend the ledger's budget of Signed records. Boot 2 (same disk) reads counter 64 and an epoch no lower than boot 1's
+/// last (validate.sh compares the two), and its next capability carries counter 65 at that epoch — above every
+/// counter boot 1 handed out.
 #[cfg(all(feature = "p15-write", not(feature = "cm5")))]
 pub fn durable_selftest() -> bool {
     use conductor_core::cap::{self, SignRequest};
@@ -1384,18 +1561,1243 @@ pub fn durable_selftest() -> bool {
             " [P-cond-durable] BOOT1 {} — on the DataVolume disk (CondCtr 2058+2 / CondEpoch 2060+2): handed out (counter, epoch) {:?} {:?} {:?}, then the epoch bumped durably to {:?}, a torn counter write (first 12 bytes landed) refused with no signature={} and falls back to the other sector={} — reboot next; epoch_end={}\n",
             if ok { "OK" } else { "FAIL" }, a, b, c, bumped, torn, fell_back, bumped.unwrap_or(0)
         );
-        ok
-    } else {
-        let n = sign(T);
-        let ok = setup && c0 == Some(3) && e0.is_some_and(|e| e >= 2) && e0.is_some_and(|e| n == Some((4, e))) && counter_now() == Some(4);
+        // KR-3 (6): this boot's ledger (Signed 1..3, then the torn write's Refused), then the budget (Signed records
+        // only) is spent with real capabilities: counters 4..64
+        let mut kinds = [(0u8, 0u16); 4];
+        let mut nk = 0usize;
+        let _ = ledger_records(&mut |_, k, _, c, _| {
+            if nk < 4 {
+                kinds[nk] = (k, c);
+            }
+            nk += 1;
+        });
+        let (s_, r_) = (LKind::Signed as u8, LKind::Refused as u8);
+        let first4 = nk == 4 && kinds == [(s_, 0), (s_, 0), (s_, 0), (r_, REF_COUNTER)];
+        let mut spent = 0u32;
+        while spent < LEDGER_BURST + 8 && ledger_stat().is_some_and(|s| s.tokens > 0) {
+            if sign(T + 4).is_none() {
+                break;
+            }
+            spent += 1;
+        }
+        let ls = ledger_stat();
+        let (ids, nsig) = signed_ids();
+        let ring = claimed_all(|_, g, _| Some(g.ring)).ok().flatten().unwrap_or((0, 0));
+        let lok = first4 && spent == LEDGER_BURST - 3 && nsig == LEDGER_BURST && counter_now() == Some(u64::from(LEDGER_BURST))
+            && ls.is_some_and(|s| s.broken.is_none() && s.tokens == 0 && s.head == 4 + u64::from(spent) && s.first == 1);
         kprint!(
-            " [P-cond-durable] {} — KR-3 H2: CondCtr / CondEpoch survive a reboot on the DataVolume disk: boot 2 reads counter {:?} (boot 1 handed out 1..3, then its torn write of 4 fell back to the other sector) and epoch {:?} (at least boot 1's last epoch: checked by validate.sh); the next capability carries (counter, epoch) {:?}: counter 4, above every counter boot 1 handed out, at the durable epoch; the counter is durable again ({:?}); epoch_read={}\n",
-            if ok { "PASS" } else { "FAIL" }, c0, e0, n, counter_now(), e0.unwrap_or(0)
+            " [P-cond-ledger-boot] BOOT1 {} — the ledger on the DataVolume disk's evidence ring (fslog type {}): Signed x3 then the torn write's Refused (REF_COUNTER) in order={}, then {} more capabilities (counters 4..{:?}) spent the budget of Signed records (tokens {:?}) — reboot next; head_end={} sig_ids={:016x} ring_lba={}..{}\n",
+            if lok { "OK" } else { "FAIL" }, RT_COND_LEDGER, first4, spent, counter_now(), ls.map(|s| s.tokens), ls.map_or(0, |s| s.head), ids, ring.0, ring.1
         );
-        ok
+        ok && lok
+    } else {
+        // KR-3 (6): the boot check replays boot 1's chain; the spent budget is still spent (no refill at boot), so the
+        // first request is refused before any counter; one refill interval of accumulated uptime later it is signed
+        let last1 = u64::from(LEDGER_BURST); // boot 1's last counter: 1..3, the torn 4 fell back, then 4..64 (ledger rows)
+        let ls = ledger_stat();
+        let (ids, nsig) = signed_ids();
+        let starved = conductor_sign(&body, T) == Err(REF_LEDGER_BUDGET) && counter_now() == Some(last1);
+        TEST_UP.store(LEDGER_REFILL_MS + 1, Ordering::Relaxed);
+        let n = sign(T);
+        let ok = setup && c0 == Some(last1) && e0.is_some_and(|e| e >= 2) && e0.is_some_and(|e| n == Some((last1 + 1, e))) && counter_now() == Some(last1 + 1);
+        kprint!(
+            " [P-cond-durable] {} — KR-3 H2: CondCtr / CondEpoch survive a reboot on the DataVolume disk: boot 2 reads counter {:?} (boot 1 handed out 1..3, its torn write of 4 fell back to the other sector, then the ledger rows handed out 4..{}) and epoch {:?} (at least boot 1's last epoch: checked by validate.sh); the next capability carries (counter, epoch) {:?}: above every counter boot 1 handed out, at the durable epoch; the counter is durable again ({:?}); epoch_read={}\n",
+            if ok { "PASS" } else { "FAIL" }, c0, last1, e0, n, counter_now(), e0.unwrap_or(0)
+        );
+        let ls2 = ledger_stat();
+        let chained = ls.zip(ls2).is_some_and(|(a, b)| b.broken.is_none() && b.head == a.head + 1);
+        let signed_last = ledger_last().is_some_and(|(k, _, _, _)| k == LKind::Signed as u8);
+        let lok = ls.is_some_and(|s| s.broken.is_none() && s.tokens == 0 && s.first == 1) && nsig == LEDGER_BURST && starved && chained && signed_last;
+        kprint!(
+            " [P-cond-ledger-boot] {} — KR-3 row 6: the Conductor ledger survives a reboot in the evidence ring: boot 2's check replays boot 1's chain (head {:?}, chain ok={}, Signed records {} with the same capability ids as boot 1: checked by validate.sh); boot 1 spent the budget and it is still spent (tokens {:?}: no refill at boot), so the first request is refused before any counter (REF_LEDGER_BUDGET, counter still {})={}; after one refill interval of accumulated uptime the next capability (counter {}) is signed and its Signed record chains onto boot 1's head (the refusal before it was coalesced, no record)={}; head_read={} sig_ids={:016x}\n",
+            if lok { "PASS" } else { "FAIL" }, ls.map(|s| s.head), ls.is_some_and(|s| s.broken.is_none()), nsig, ls.map(|s| s.tokens), last1, starved, last1 + 1, chained && signed_last, ls.map_or(0, |s| s.head), ids
+        );
+        TEST_UP.store(0, Ordering::Relaxed);
+        ok && lok
     };
     install_keys(None);
     journal_reset();
     crate::anchor::install_owner(saved_owner.0, saved_owner.1);
+    pass
+}
+
+// ------------------------------------------------------------------ the ledger (KR-3 row 6)
+//
+// Every `conductor_sign` call leaves a `conductor_core::ledger::Record` in the sealed evidence log (refusals coalesced,
+// below): an fslog record of type `RT_COND_LEDGER` written through the log's own append path
+// (`LogStore::append_sealed`, HQKSEAL1), sealed under the ledger's own seal key `HKDF(VEK, "HQ-conductor-ledger-seal-v1")`
+// (not the evidence key: a type-7 record relabelled as evidence does not unseal as evidence, and no detection record
+// unseals as a ledger entry). The ring is selected per target, explicitly:
+//   * QEMU gate builds (smpboot, or p15-write; not cm5, not cloud): this module's own ring, laid out like the evidence
+//     log at the start of the DataVolume `Evidence` region (`QEMU_RING_SLOTS` slots), mounted KEY-FREE (it holds
+//     records under two seal keys, so its head comes from the framing, not from one key's view). This is the only
+//     target the ledger runs on.
+//   * CM5 (cm5 + appersist): the evidence log's own instance (`evlog::with`). COMPILED, NOT EXERCISED, FAIL-CLOSED:
+//     `evlog::with` has no lock and the AP loop appends through it while a sign runs with IRQs on, so two `&mut EvLog`
+//     could write the same slot and drop a released capability's record after the fact. Until that lock exists
+//     (pre-G46, a shipping change, not this PR) every Sign is refused with REF_NO_LEDGER, nothing is written to the
+//     ring, and the boot line says why. The code is kept so the later wiring is right: mount, the window floor and
+//     the scan run inside ONE `evlog::with`. Also needed before it is wired (pre-G46): `EvLog::open` mounts with
+//     `mount_sealed` under the evidence key, which would DROP the ledger's records and derive a head below them (the
+//     next append would overwrite one): it has to mount key-free first. And the ring I/O would run under this module's
+//     CLAIM (the evidence log's own callers do not take it).
+//   * any other target: no ring, every Sign refused (REF_NO_LEDGER).
+// `datavol::usage` counts the ledger's records as evidence (they are records of the same ring).
+//
+// The record: `conductor_core::chain`'s entry, used as is (`seq | prev_mac | Record | mac`, mac = HMAC(K_ledger,
+// chain::TAG | seq | prev | record), K_ledger = HKDF(SRK, "HQ-conductor-ledger-v1"), its own purpose), then `prev_f`:
+// the fslog seq of the previous ledger entry (`NO_F` before the first). Records carry hashes and codes only.
+//   Signed:  job_id, capability_id and tier of the capability, digest = SHA-256 of the 397-byte signed capability.
+//   Refused: job_id and tier of the request when it decodes, code = the REF_* code, digest = SHA-256 of the request,
+//            capability_id[0..8] = LE64 count of the refusals it stands for (itself + those coalesced before it).
+//
+// The anchor (`CondAnchor`, two alternating sectors, newest valid wins, written and read back, HMAC under K_ledger):
+// `HQCLAN1\0 | seq | mac | head_f | tokens | accum_ms | basis_ms | ctr | epoch | ref_ms | tag`. `ctr` / `epoch` are
+// the durable CondCtr / CondEpoch values the anchor was written under: an anchor AHEAD of them means those records
+// were rolled back (broken). Commit order of a sign: counter (claim, I/O, release) -> signature -> ledger entry
+// appended -> anchor advanced -> a masked check that no revocation landed meanwhile -> only then the capability is
+// returned. A failed append or anchor write withholds the capability (REF_NO_LEDGER) and stops the ledger for the
+// rest of the boot.
+//
+// The boot check (first use): the durable counter and epoch, the anchor, every surviving entry's MAC, its link to the
+// previous one (prev mac, prev_f, seq + 1), then the anchor: up to the anchor everything must verify; one complete
+// entry beyond it is rolled forward (a power cut between append and anchor) and the anchor re-committed; more than
+// one, a chain short of the anchor, or an entry at the anchor's seq that is not the anchored one = tampering,
+// reported and never repaired: nothing is signed (REF_LEDGER_BROKEN) until an owner reset (not in this PR). Old
+// entries leave the shared ring as it wraps: a missing prefix 1..k-1 counts as evicted only when entry k's sealed
+// prev_f lies below the ring's window floor (next_seq - nslots); otherwise the head was deleted (tampering). A
+// zeroed anchor counts as a fresh ledger only while CondCtr is 0 (no capability was ever signed on this device);
+// otherwise, and for any anchor that does not decode (even over an empty ring), the ledger is broken
+// (AnchorMissing) with an empty bucket: never a silent genesis restart. (CondEpoch is not part of freshness: a
+// revoke-all before the first sign bumps it legitimately with no ledger record, the ledger has no epoch kind yet.)
+// A ring that is not there at first use (not mounted / not readable) is not sticky: nothing is signed and the check
+// runs again at the next use.
+//
+// The budget: a token bucket in the anchor, `LEDGER_BURST` = 64 Signed records, refilled one per `LEDGER_REFILL_MS`
+// of ACCUMULATED DEVICE UPTIME (512 a day = 1/8 of the 4096-slot CM5 ring), `accum_ms` / `basis_ms` persisted at
+// every anchor write. Only Signed records spend it. A reboot restores the bucket from the anchor and never refills it
+// (uptime after the last anchor write of a boot is not counted: the fail-safe direction). A fresh device starts
+// full; a missing, unreadable or undecodable anchor means an EMPTY bucket. Bucket empty: a sign is refused before
+// any counter is spent (REF_LEDGER_BUDGET). Refusals are coalesced: at most one Refused record per
+// `LEDGER_REFILL_MS` of accumulated uptime (`ref_ms` in the anchor), carrying the count; the refusals in between
+// are counted in RAM (`refusals_pending`, in the next Refused record; a reboot loses that count, it was never on
+// disk). So the ledger writes at most 512 Signed + 512 Refused records a day. Refusals that cannot be recorded at
+// all (no ring, broken chain, busy) are counted in `unrecorded`. The fslog ring is FIFO (an append at seq S
+// overwrites only seq S - nslots, the oldest), so a Conductor record never evicts a detection younger than the
+// oldest surviving Conductor record (`[P-cond-ledger]` checks it after a wrap).
+
+use conductor_core::chain::{self, Anchor, ENTRY_LEN, GENESIS};
+use conductor_core::ledger::{Kind as LKind, Record as LRecord, RECORD_LEN as LREC_LEN};
+
+/// fslog record type of a Conductor ledger entry (the log's other types: 1..6 and 0xFF, `fslog.rs`).
+pub const RT_COND_LEDGER: u16 = 7;
+/// The ledger entry in the fslog payload: the chain entry, then `prev_f` (LE64).
+const LPAYLOAD: usize = ENTRY_LEN + 8;
+const _: () = assert!(LPAYLOAD <= crate::fslog::MAX_SEALED_PAYLOAD);
+/// `prev_f` / `head_f` of "no entry".
+const NO_F: u64 = u64::MAX;
+/// `ref_ms` of "no Refused record yet".
+const NO_MS: u64 = u64::MAX;
+/// The record budget: burst, and one record per this much accumulated uptime (512 per 24 h).
+pub const LEDGER_BURST: u32 = 64;
+pub const LEDGER_REFILL_MS: u64 = 168_750;
+const _: () = assert!(LEDGER_REFILL_MS * 512 == 86_400_000);
+/// QEMU: slots of the ledger's own ring (the CM5 would use the evidence log's 4096).
+#[cfg(all(feature = "p15-write", not(feature = "cm5"), not(feature = "cloud")))]
+const QEMU_RING_SLOTS: u64 = 128;
+const ANCHOR_MAGIC: &[u8; 8] = b"HQCLAN1\0";
+const ANCHOR_TAG: &[u8] = b"hookprobe/conductor/ledger-anchor/v1\0";
+const ANCHOR_BODY: usize = 104;
+/// CM5: the shared evidence ring is not wired until `evlog::with` has a lock (pre-G46): every Sign is refused.
+#[cfg(all(feature = "cm5", feature = "appersist"))]
+const CM5_LEDGER_WIRED: bool = false;
+
+/// Why the ledger stopped (boot check or a failed write this boot).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Broken {
+    /// An anchor or counter sector did not read.
+    Unreadable,
+    /// The ring append failed this boot (the slot may or may not hold the entry: the next boot check decides).
+    Ring,
+    /// Entry `n` fails its MAC or its link (prev mac / prev_f / position).
+    Entry(u64),
+    /// Entries out of sequence at `n` (removed, duplicated or reordered).
+    Sequence(u64),
+    /// Entry `n` is missing although its successor says it is still inside the ring's window (head deleted).
+    HeadMissing(u64),
+    /// The chain ends at `.0` below the anchor `.1` (committed entries removed).
+    Truncated(u64, u64),
+    /// The chain does not pass through the anchor, or runs more than one entry past it.
+    AnchorMismatch,
+    /// The anchor write after an append failed (this boot).
+    AnchorWrite,
+    /// A zeroed anchor on a device that has signed (CondCtr > 0), or an anchor that does not decode: no genesis restart.
+    AnchorMissing,
+    /// The anchor names a CondCtr / CondEpoch value above the durable one (those records were rolled back).
+    AnchorAhead,
+    /// CM5: compiled, not wired (the evidence log has no lock yet, pre-G46).
+    #[cfg_attr(not(all(feature = "cm5", feature = "appersist")), allow(dead_code))]
+    Unwired,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Bucket {
+    tokens: u32,
+    accum_ms: u64,
+    basis_ms: u64,
+}
+impl Bucket {
+    const EMPTY: Bucket = Bucket { tokens: 0, accum_ms: 0, basis_ms: 0 };
+    const FULL: Bucket = Bucket { tokens: LEDGER_BURST, accum_ms: 0, basis_ms: 0 };
+    /// Credit the tokens earned by accumulated uptime `now` (never above the burst; a full bucket banks nothing).
+    fn refill(&mut self, now: u64) {
+        self.accum_ms = self.accum_ms.max(now);
+        if self.tokens >= LEDGER_BURST {
+            self.tokens = LEDGER_BURST;
+            self.basis_ms = self.accum_ms;
+            return;
+        }
+        let n = self.accum_ms.saturating_sub(self.basis_ms) / LEDGER_REFILL_MS;
+        if n > 0 {
+            self.tokens = (u64::from(self.tokens) + n).min(u64::from(LEDGER_BURST)) as u32;
+            self.basis_ms = if self.tokens == LEDGER_BURST { self.accum_ms } else { self.basis_ms + n * LEDGER_REFILL_MS };
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ARec {
+    a: Anchor,
+    head_f: u64,
+    b: Bucket,
+    /// The durable CondCtr / CondEpoch values when this anchor was written.
+    ctr: u64,
+    epo: u64,
+    /// Accumulated uptime of the last Refused record (`NO_MS`: none yet).
+    ref_ms: u64,
+}
+
+fn anchor_encode(key: &[u8; 32], r: &ARec) -> [u8; 512] {
+    let mut s = [0u8; 512];
+    s[..8].copy_from_slice(ANCHOR_MAGIC);
+    s[8..16].copy_from_slice(&r.a.seq.to_le_bytes());
+    s[16..48].copy_from_slice(&r.a.mac);
+    s[48..56].copy_from_slice(&r.head_f.to_le_bytes());
+    s[56..60].copy_from_slice(&r.b.tokens.to_le_bytes());
+    s[64..72].copy_from_slice(&r.b.accum_ms.to_le_bytes());
+    s[72..80].copy_from_slice(&r.b.basis_ms.to_le_bytes());
+    s[80..88].copy_from_slice(&r.ctr.to_le_bytes());
+    s[88..96].copy_from_slice(&r.epo.to_le_bytes());
+    s[96..104].copy_from_slice(&r.ref_ms.to_le_bytes());
+    let t = conductor_core::crypto::hmac_sha256(key, &[ANCHOR_TAG, &s[..ANCHOR_BODY]]);
+    s[ANCHOR_BODY..ANCHOR_BODY + 32].copy_from_slice(&t);
+    s
+}
+fn anchor_decode(key: &[u8; 32], s: &[u8; 512]) -> Option<ARec> {
+    let t = conductor_core::crypto::hmac_sha256(key, &[ANCHOR_TAG, &s[..ANCHOR_BODY]]);
+    if &s[..8] != ANCHOR_MAGIC || !conductor_core::crypto::ct_eq(&t, &s[ANCHOR_BODY..ANCHOR_BODY + 32]) {
+        return None;
+    }
+    let u = |o: usize| u64::from_le_bytes(s[o..o + 8].try_into().unwrap_or([0; 8]));
+    let mut mac = [0u8; 32];
+    mac.copy_from_slice(&s[16..48]);
+    let tokens = u32::from_le_bytes(s[56..60].try_into().unwrap_or([0; 4])).min(LEDGER_BURST);
+    Some(ARec { a: Anchor { seq: u(8), mac }, head_f: u(48), b: Bucket { tokens, accum_ms: u(64), basis_ms: u(72) }, ctr: u(80), epo: u(88), ref_ms: u(96) })
+}
+enum ALoad {
+    /// Both sectors zero: never written.
+    Fresh,
+    Found(ARec),
+    /// Readable, but no sector decodes under this key.
+    Invalid,
+    Unreadable,
+}
+fn anchor_load(d: &dyn BlockDev, lo: u64, key: &[u8; 32]) -> ALoad {
+    let mut best: Option<ARec> = None;
+    let mut zero = true;
+    for i in 0..2 {
+        let mut s = [0u8; 512];
+        if d.read_block(lo + i, &mut s).is_err() {
+            return ALoad::Unreadable;
+        }
+        zero &= s.iter().all(|&x| x == 0);
+        if let Some(r) = anchor_decode(key, &s) {
+            if best.is_none_or(|b| r.a.seq > b.a.seq) {
+                best = Some(r);
+            }
+        }
+    }
+    match best {
+        Some(r) => ALoad::Found(r),
+        None if zero => ALoad::Fresh,
+        None => ALoad::Invalid,
+    }
+}
+/// Write the anchor into the sector of its seq's parity and read it back.
+fn anchor_store(d: &mut dyn BlockDev, lo: u64, key: &[u8; 32], r: &ARec) -> bool {
+    let s = anchor_encode(key, r);
+    let at = lo + (r.a.seq & 1);
+    let mut back = [0u8; 512];
+    d.write_block(at, &s).is_ok() && d.read_block(at, &mut back).is_ok() && back == s
+}
+
+/// Uptime of this boot in ms (gate builds: + the gate's simulated uptime).
+fn uptime_ms() -> u64 {
+    let f = u128::from(crate::clock::freq().max(1));
+    let ms = u128::from(crate::clock::ticks()) * 1000 / f;
+    let up = u64::try_from(ms).unwrap_or(u64::MAX);
+    #[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
+    let up = up.saturating_add(TEST_UP.load(Ordering::Relaxed));
+    up
+}
+/// Gate builds only: simulated uptime added to the clock (the refill rows).
+#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
+static TEST_UP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// Refusals that left no record and are not pending (no ring, broken chain, busy, or a failed append).
+static UNRECORDED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// Signs refused because the budget was spent.
+static BUDGET_REFUSED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The "no ring yet" line was printed (it is not repeated at every retry).
+static NO_RING_SAID: AtomicBool = AtomicBool::new(false);
+
+/// The ledger's RAM view, under the claim.
+struct Ledger {
+    loaded: bool,
+    broken: Option<Broken>,
+    head: Anchor,
+    head_f: u64,
+    b: Bucket,
+    /// Accumulated uptime at load (from the anchor) and this boot's uptime then.
+    acc0: u64,
+    up0: u64,
+    first: u64,
+    entries: u64,
+    rolled: bool,
+    /// Accumulated uptime of the last Refused record, and the refusals counted since (not yet in a record).
+    ref_ms: u64,
+    ref_pend: u64,
+    #[cfg(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")))]
+    ring: Option<crate::fslog::LogStore>,
+}
+impl Ledger {
+    const NEW: Ledger = Ledger {
+        loaded: false,
+        broken: None,
+        head: Anchor::EMPTY,
+        head_f: NO_F,
+        b: Bucket::EMPTY,
+        acc0: 0,
+        up0: 0,
+        first: 0,
+        entries: 0,
+        rolled: false,
+        ref_ms: NO_MS,
+        ref_pend: 0,
+        #[cfg(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")))]
+        ring: None,
+    };
+    fn now(&self) -> u64 {
+        self.acc0.saturating_add(uptime_ms().saturating_sub(self.up0))
+    }
+    fn evicted(&self) -> u64 {
+        if self.first > 0 {
+            self.first - 1
+        } else {
+            self.head.seq
+        }
+    }
+}
+
+/// A working copy of the ledger key, the ledger seal key and the volume key, zeroed when dropped.
+struct LKeys {
+    ledger: [u8; 32],
+    lseal: [u8; 32],
+    #[cfg_attr(not(all(feature = "smpboot", feature = "netsvc")), allow(dead_code))]
+    vek: [u8; 32],
+}
+impl Drop for LKeys {
+    fn drop(&mut self) {
+        zero(&mut self.ledger);
+        zero(&mut self.lseal);
+        zero(&mut self.vek);
+    }
+}
+fn lkeys() -> Option<LKeys> {
+    let mut o = LKeys { ledger: [0; 32], lseal: [0; 32], vek: [0; 32] };
+    KEYS.with(|k| {
+        if k.present {
+            o.ledger.copy_from_slice(&k.ledger);
+            o.lseal.copy_from_slice(&k.lseal);
+            o.vek.copy_from_slice(&k.vek);
+        }
+        k.present
+    })
+    .unwrap_or(false)
+    .then_some(o)
+}
+
+/// The chain check over the surviving entries in ring order (`feed`), then against the anchor (`finish`).
+struct Verify<'k> {
+    key: &'k [u8; 32],
+    a: Anchor,
+    a_f: u64,
+    /// The ring's window floor: fslog seqs below it have been overwritten.
+    wlow: u64,
+    last: Option<(u64, [u8; 32], u64)>,
+    first: u64,
+    n: u64,
+    err: Option<Broken>,
+}
+impl Verify<'_> {
+    fn feed(&mut self, f: u64, pl: &[u8]) {
+        if self.err.is_none() {
+            self.err = self.step(f, pl).err();
+        }
+    }
+    fn step(&mut self, f: u64, pl: &[u8]) -> Result<(), Broken> {
+        let at = self.last.map_or(0, |l| l.0.wrapping_add(1));
+        if pl.len() != LPAYLOAD {
+            return Err(Broken::Entry(at));
+        }
+        let u = |o: usize| u64::from_le_bytes(pl[o..o + 8].try_into().unwrap_or([0; 8]));
+        let seq = u(0);
+        let mut prev = [0u8; 32];
+        prev.copy_from_slice(&pl[8..40]);
+        let rec = &pl[40..40 + LREC_LEN];
+        let mut mac = [0u8; 32];
+        mac.copy_from_slice(&pl[40 + LREC_LEN..ENTRY_LEN]);
+        let pf = u(ENTRY_LEN);
+        let want = conductor_core::crypto::hmac_sha256(self.key, &[chain::TAG, &seq.to_le_bytes(), &prev, rec]);
+        if !conductor_core::crypto::ct_eq(&want, &mac) {
+            return Err(Broken::Entry(seq));
+        }
+        match self.last {
+            None => {
+                if seq == 0 {
+                    return Err(Broken::Sequence(0));
+                }
+                if seq == 1 {
+                    if !(conductor_core::crypto::ct_eq(&prev, &GENESIS) && pf == NO_F) {
+                        return Err(Broken::Entry(1));
+                    }
+                } else if !(pf != NO_F && pf < self.wlow && pf < f) {
+                    // the predecessor is gone, but the ring has not overwritten its slot: deleted, not evicted
+                    return Err(Broken::HeadMissing(seq - 1));
+                }
+                if self.a.seq > 0 && seq == self.a.seq + 1 && !conductor_core::crypto::ct_eq(&prev, &self.a.mac) {
+                    return Err(Broken::AnchorMismatch);
+                }
+                self.first = seq;
+            }
+            Some((ls, lm, lf)) => {
+                if seq != ls.wrapping_add(1) {
+                    return Err(Broken::Sequence(seq));
+                }
+                if !conductor_core::crypto::ct_eq(&prev, &lm) || pf != lf || f <= lf {
+                    return Err(Broken::Entry(seq));
+                }
+            }
+        }
+        if seq == self.a.seq && !(conductor_core::crypto::ct_eq(&mac, &self.a.mac) && f == self.a_f) {
+            return Err(Broken::AnchorMismatch);
+        }
+        self.last = Some((seq, mac, f));
+        self.n += 1;
+        Ok(())
+    }
+    /// The head after the check, its fslog seq, and whether one entry beyond the anchor was rolled forward.
+    fn finish(&self) -> Result<(Anchor, u64, bool), Broken> {
+        if let Some(e) = self.err {
+            return Err(e);
+        }
+        let a = self.a;
+        match self.last {
+            None if a.seq == 0 || (self.a_f != NO_F && self.a_f < self.wlow) => Ok((a, self.a_f, false)),
+            None => Err(Broken::Truncated(0, a.seq)),
+            Some((s, _, _)) if s < a.seq => Err(Broken::Truncated(s, a.seq)),
+            Some((s, _, _)) if s == a.seq => Ok((a, self.a_f, false)),
+            Some((s, m, f)) if s == a.seq + 1 => Ok((Anchor { seq: s, mac: m }, f, true)),
+            Some(_) => Err(Broken::AnchorMismatch),
+        }
+    }
+}
+
+/// A `&mut dyn BlockDev` as a sized device (the fslog store is generic over one).
+struct Dyn<'a>(&'a mut dyn BlockDev);
+impl BlockDev for Dyn<'_> {
+    fn block_count(&self) -> u64 {
+        self.0.block_count()
+    }
+    fn read_block(&self, lba: u64, buf: &mut [u8; 512]) -> Result<(), hal::BlockErr> {
+        self.0.read_block(lba, buf)
+    }
+    fn write_block(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), hal::BlockErr> {
+        self.0.write_block(lba, buf)
+    }
+}
+
+// ---- the ring, selected per target (see above): own (QEMU gate builds), shared (CM5, fail-closed), none
+
+/// The own ring's seal policy: the evidence log's device-id-only policy (`evlog::evidence_policy`); QEMU has no
+/// device id, so 0.
+#[cfg(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")))]
+fn ring_policy() -> crate::seal::Policy {
+    crate::evlog::evidence_policy(0)
+}
+/// Mount KEY-FREE (the framing: the ring holds records under two seal keys) or format on first use; (next seq, slots).
+#[cfg(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")))]
+fn ring_mount(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger) -> Option<(u64, u64)> {
+    use crate::fslog::{FsErr, LogStore};
+    let (lo, hi) = g.ring;
+    if hi <= lo + 1 {
+        return None;
+    }
+    let mut dd = Dyn(d);
+    let mut st = crate::store::SealedStore::open(&mut dd).ok()?;
+    st.add_region(lo, hi, crate::store::RegionKind::DataVolume).ok()?;
+    let log = match LogStore::mount(&st, lo, hi) {
+        Ok(l) => l,
+        Err(FsErr::NotFormatted) => crate::fslog::format(&mut st, lo, hi).ok()?,
+        Err(_) => return None,
+    };
+    let r = (log.next_seq(), log.capacity());
+    led.ring = Some(log);
+    Some(r)
+}
+/// Every live record of type `rt` that unseals under `key`, oldest first: `cb(fslog seq, plaintext)`.
+#[cfg(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")))]
+fn ring_scan(d: &mut dyn BlockDev, led: &Ledger, key: &[u8; 32], rt: u16, cb: &mut dyn FnMut(u64, &[u8])) -> bool {
+    let Some(log) = led.ring.as_ref() else { return false };
+    let mut dd = Dyn(d);
+    let Ok(st) = crate::store::SealedStore::open(&mut dd) else { return false };
+    let pol = ring_policy();
+    log.for_each_sealed(&st, &crate::fslog::SealCtx { vek: key, policy: &pol }, |f, t, pt| {
+        if t == rt {
+            cb(f, pt);
+        }
+    })
+    .is_ok()
+}
+/// Append one record of type `rt` sealed under `key` through the log's own path (`append_sealed`); its fslog seq.
+#[cfg(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")))]
+fn ring_append(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, key: &[u8; 32], rt: u16, pt: &[u8]) -> Option<u64> {
+    let log = led.ring.as_mut()?;
+    let mut dd = Dyn(d);
+    let mut st = crate::store::SealedStore::open(&mut dd).ok()?;
+    st.add_region(g.ring.0, g.ring.1, crate::store::RegionKind::DataVolume).ok()?;
+    let pol = ring_policy();
+    log.append_sealed(&mut st, &crate::fslog::SealCtx { vek: key, policy: &pol }, rt, pt).ok()
+}
+/// The boot check's ring part: mount, the window floor, every ledger entry into `v`. false = no ring (retry later).
+#[cfg(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")))]
+fn ring_load(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, key: &[u8; 32], v: &mut Verify) -> bool {
+    let Some((next, nslots)) = ring_mount(d, g, led) else { return false };
+    v.wlow = next.saturating_sub(nslots);
+    ring_scan(d, led, key, RT_COND_LEDGER, &mut |f, pl| v.feed(f, pl))
+}
+/// CM5 (compiled, not exercised: `ledger_load` refuses first while `CM5_LEDGER_WIRED` is false): mount state, window
+/// floor and scan inside ONE `evlog::with`, so they see one ring state.
+#[cfg(all(feature = "cm5", feature = "appersist"))]
+fn ring_load(_d: &mut dyn BlockDev, _g: Geo, _led: &mut Ledger, key: &[u8; 32], v: &mut Verify) -> bool {
+    let mut ok = false;
+    crate::evlog::with(&mut |l, s| {
+        v.wlow = l.log.next_seq().saturating_sub(l.log.capacity());
+        ok = l.for_each_rt(s, key, RT_COND_LEDGER, &mut |f, pl| v.feed(f, pl));
+    });
+    ok
+}
+#[cfg(all(feature = "cm5", feature = "appersist"))]
+fn ring_scan(_d: &mut dyn BlockDev, _led: &Ledger, key: &[u8; 32], rt: u16, cb: &mut dyn FnMut(u64, &[u8])) -> bool {
+    let mut ok = false;
+    crate::evlog::with(&mut |l, s| ok = l.for_each_rt(s, key, rt, &mut *cb));
+    ok
+}
+#[cfg(all(feature = "cm5", feature = "appersist"))]
+fn ring_append(_d: &mut dyn BlockDev, _g: Geo, _led: &mut Ledger, key: &[u8; 32], rt: u16, pt: &[u8]) -> Option<u64> {
+    let mut r = None;
+    crate::evlog::with(&mut |l, s| r = l.append_rt(s, key, rt, pt).ok());
+    r
+}
+/// Any other target: no ring, so nothing is signed (REF_NO_LEDGER).
+#[cfg(not(any(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")), all(feature = "cm5", feature = "appersist"))))]
+fn ring_load(_d: &mut dyn BlockDev, _g: Geo, _led: &mut Ledger, _key: &[u8; 32], _v: &mut Verify) -> bool {
+    false
+}
+#[cfg(not(any(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")), all(feature = "cm5", feature = "appersist"))))]
+fn ring_scan(_d: &mut dyn BlockDev, _led: &Ledger, _key: &[u8; 32], _rt: u16, _cb: &mut dyn FnMut(u64, &[u8])) -> bool {
+    false
+}
+#[cfg(not(any(all(not(feature = "cm5"), not(feature = "cloud"), any(feature = "smpboot", feature = "p15-write")), all(feature = "cm5", feature = "appersist"))))]
+fn ring_append(_d: &mut dyn BlockDev, _g: Geo, _led: &mut Ledger, _key: &[u8; 32], _rt: u16, _pt: &[u8]) -> Option<u64> {
+    None
+}
+
+// ---- load, append, the sign path
+
+/// The boot check (first use on this device): counter, epoch, anchor, ring, chain; rolls one entry forward; prints
+/// the operator line. A ring that is not there leaves `loaded` unset (retried at the next use).
+fn ledger_load(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, k: &LKeys) {
+    *led = Ledger::NEW;
+    led.loaded = true;
+    led.up0 = uptime_ms();
+    #[cfg(all(feature = "cm5", feature = "appersist"))]
+    if !CM5_LEDGER_WIRED {
+        led.broken = Some(Broken::Unwired);
+        ledger_line(led);
+        return;
+    }
+    if ledger_open(d, g, led, k).is_none() {
+        led.loaded = false;
+        if !NO_RING_SAID.swap(true, Ordering::Relaxed) {
+            arch_aarch64::_print(format_args!(" [cond-ledger] chain=no-ring (the ledger ring is not mounted or not readable: every Sign refused with REF_NO_LEDGER; checked again at the next use)\n"));
+        }
+        return;
+    }
+    if led.broken.is_some() {
+        led.b.tokens = 0; // a broken ledger shows (and has) an empty bucket
+    }
+    ledger_line(led);
+}
+/// `ledger_load`'s body. None = the ring could not be mounted or scanned (not sticky); a broken ledger is Some.
+fn ledger_open(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, k: &LKeys) -> Option<()> {
+    let (Some(ctr), Some(epo)) = (load(d, g.ctr, crate::g19ctr::MAGIC_COND_CTR), load(d, g.epo, crate::g19ctr::MAGIC_COND_EPOCH)) else {
+        led.broken = Some(Broken::Unreadable);
+        return Some(());
+    };
+    let r = match anchor_load(d, g.anc, &k.ledger) {
+        ALoad::Found(r) if r.ctr <= ctr && r.epo <= epo => r,
+        ALoad::Found(_) => {
+            led.broken = Some(Broken::AnchorAhead);
+            return Some(());
+        }
+        // zeroed: fresh only on a device that never signed
+        ALoad::Fresh if ctr == 0 => ARec { a: Anchor::EMPTY, head_f: NO_F, b: Bucket::FULL, ctr, epo, ref_ms: NO_MS },
+        ALoad::Fresh | ALoad::Invalid => {
+            led.broken = Some(Broken::AnchorMissing);
+            return Some(());
+        }
+        ALoad::Unreadable => {
+            led.broken = Some(Broken::Unreadable);
+            return Some(());
+        }
+    };
+    led.b = r.b;
+    led.acc0 = r.b.accum_ms;
+    led.head = r.a;
+    led.head_f = r.head_f;
+    led.ref_ms = r.ref_ms;
+    let mut v = Verify { key: &k.ledger, a: r.a, a_f: r.head_f, wlow: 0, last: None, first: 0, n: 0, err: None };
+    if !ring_load(d, g, led, &k.lseal, &mut v) {
+        return None;
+    }
+    match v.finish() {
+        Err(e) => led.broken = Some(e),
+        Ok((head, hf, rolled)) => {
+            let mut b = r.b;
+            if rolled {
+                // the rolled-forward entry is charged a token whatever its kind (fail-safe)
+                b.tokens = b.tokens.saturating_sub(1);
+                if !anchor_store(d, g.anc, &k.ledger, &ARec { a: head, head_f: hf, b, ctr, epo, ref_ms: r.ref_ms }) {
+                    led.broken = Some(Broken::AnchorWrite);
+                }
+            }
+            led.head = head;
+            led.head_f = hf;
+            led.b = b;
+            led.first = v.first;
+            led.entries = v.n;
+            led.rolled = rolled;
+        }
+    }
+    Some(())
+}
+
+/// The operator line (boot check). Semantics: `tokens_left` is the persisted bucket of Signed records (refilled only
+/// by accumulated uptime, never by a reboot; a missing, unreadable or undecodable anchor = an empty bucket);
+/// `evicted_by_ring` = older entries the shared ring overwrote (bounded retention, not tampering);
+/// `refusals_pending` = refusals counted since the last Refused record (they go into the next one);
+/// `unrecorded_refusals` = refusals that could not be recorded at all.
+fn ledger_line(led: &Ledger) {
+    let chain = match led.broken {
+        None => "ok",
+        Some(Broken::Unreadable) => "anchor-or-counter-unreadable",
+        Some(Broken::Ring) => "ring-write-failed",
+        Some(Broken::Entry(_)) => "broken (edited or relinked entry)",
+        Some(Broken::Sequence(_)) => "broken (removed / reordered entry)",
+        Some(Broken::HeadMissing(_)) => "broken (head deleted inside the window)",
+        Some(Broken::Truncated(..)) => "truncated (committed entries removed)",
+        Some(Broken::AnchorMismatch) => "anchor-mismatch",
+        Some(Broken::AnchorWrite) => "anchor-write-failed",
+        Some(Broken::AnchorMissing) => "anchor-missing (zeroed on a device that has signed, or undecodable: no genesis restart)",
+        Some(Broken::AnchorAhead) => "anchor-ahead (the CondCtr / CondEpoch records were rolled back)",
+        Some(Broken::Unwired) => "unavailable (evlog shared ring: needs the evlog lock, pre-G46; every Sign refused with REF_NO_LEDGER, nothing written)",
+    };
+    arch_aarch64::_print(format_args!(
+        " [cond-ledger] chain={} entries={} window={}..{} evicted_by_ring={} rolled_forward={} tokens_left={}/{} (Signed records; refill 1 per {} ms of accumulated uptime, persisted in CondAnchor; a reboot does not refill; a missing, unreadable or undecodable anchor = empty bucket) refusals: at most 1 Refused record per {} ms (with a count), pending={} budget_refused={} unrecorded_refusals={}\n",
+        chain,
+        led.entries,
+        led.first,
+        led.head.seq,
+        led.evicted(),
+        led.rolled,
+        led.b.tokens,
+        LEDGER_BURST,
+        LEDGER_REFILL_MS,
+        LEDGER_REFILL_MS,
+        led.ref_pend,
+        BUDGET_REFUSED.load(Ordering::Relaxed),
+        UNRECORDED.load(Ordering::Relaxed)
+    ));
+}
+
+/// Load if needed, refuse if broken or absent, credit uptime; with `signed`, refuse a spent budget. Ok = a record
+/// (of that kind) can be taken now.
+fn ledger_check(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, k: &LKeys, signed: bool) -> Result<(), u16> {
+    if !led.loaded {
+        ledger_load(d, g, led, k);
+    }
+    if !led.loaded {
+        return Err(REF_NO_LEDGER);
+    }
+    match led.broken {
+        Some(Broken::Unwired) => return Err(REF_NO_LEDGER),
+        Some(_) => return Err(REF_LEDGER_BROKEN),
+        None => {}
+    }
+    let now = led.now();
+    led.b.refill(now);
+    if signed && led.b.tokens == 0 {
+        return Err(REF_LEDGER_BUDGET);
+    }
+    Ok(())
+}
+
+/// Append one record: entry into the ring, then the anchor (a Signed record spends a token; a Refused one moves
+/// `ref_ms`; both carry the durable counter / epoch).
+fn ledger_append(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, rec: &LRecord) -> Result<(), u16> {
+    let k = lkeys().ok_or(REF_NO_KEY)?;
+    let signed = rec.kind == LKind::Signed;
+    ledger_check(d, g, led, &k, signed)?;
+    let ctr = load(d, g.ctr, crate::g19ctr::MAGIC_COND_CTR).ok_or(REF_NO_LEDGER)?;
+    let epo = load(d, g.epo, crate::g19ctr::MAGIC_COND_EPOCH).ok_or(REF_NO_LEDGER)?;
+    let (entry, next) = chain::append(&k.ledger, &led.head, rec).ok_or(REF_NO_LEDGER)?;
+    let mut pl = [0u8; LPAYLOAD];
+    pl[..ENTRY_LEN].copy_from_slice(&entry);
+    pl[ENTRY_LEN..].copy_from_slice(&led.head_f.to_le_bytes());
+    let Some(f) = ring_append(d, g, led, &k.lseal, RT_COND_LEDGER, &pl) else {
+        led.broken = Some(Broken::Ring); // the slot may hold the entry or not: stop for this boot, the boot check decides
+        return Err(REF_NO_LEDGER);
+    };
+    let mut b = led.b;
+    if signed {
+        b.tokens -= 1;
+    }
+    let ref_ms = if signed { led.ref_ms } else { b.accum_ms };
+    if !anchor_store(d, g.anc, &k.ledger, &ARec { a: next, head_f: f, b, ctr, epo, ref_ms }) {
+        led.broken = Some(Broken::AnchorWrite); // the next boot rolls this entry forward
+        return Err(REF_NO_LEDGER);
+    }
+    led.head = next;
+    led.head_f = f;
+    led.b = b;
+    led.ref_ms = ref_ms;
+    if !signed {
+        led.ref_pend = 0;
+    }
+    led.entries += 1;
+    if led.first == 0 {
+        led.first = next.seq;
+    }
+    Ok(())
+}
+
+fn no_store_code(e: NoStore) -> u16 {
+    match e {
+        NoStore::Busy => REF_CORE,
+        NoStore::Absent => REF_NO_STORE,
+    }
+}
+/// `sign_in`'s check before any counter is spent.
+fn ledger_ready() -> Result<(), u16> {
+    let k = lkeys().ok_or(REF_NO_KEY)?;
+    claimed_all(|d, g, led| Some(ledger_check(d, g, led, &k, true))).map_err(no_store_code)?.unwrap_or(Err(REF_NO_LEDGER))
+}
+fn ledger_record(rec: &LRecord) -> Result<(), u16> {
+    claimed_all(|d, g, led| Some(ledger_append(d, g, led, rec))).map_err(no_store_code)?.unwrap_or(Err(REF_NO_LEDGER))
+}
+
+/// A refusal, coalesced: a Refused record when none was written in the last `LEDGER_REFILL_MS` of accumulated
+/// uptime (carrying the count of the refusals it stands for in `capability_id[0..8]`), else only counted
+/// (`ref_pend`). Never spends the budget.
+fn refusal_in(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, k: &LKeys, rec: &LRecord) -> Result<(), u16> {
+    ledger_check(d, g, led, k, false)?;
+    let now = led.b.accum_ms; // credited just now
+    if led.ref_ms != NO_MS && now < led.ref_ms.saturating_add(LEDGER_REFILL_MS) {
+        led.ref_pend += 1;
+        return Ok(());
+    }
+    let mut r = *rec;
+    r.capability_id[..8].copy_from_slice(&(led.ref_pend + 1).to_le_bytes());
+    ledger_append(d, g, led, &r)
+}
+fn ledger_refusal(rec: &LRecord) -> Result<(), u16> {
+    let k = lkeys().ok_or(REF_NO_KEY)?;
+    claimed_all(|d, g, led| Some(refusal_in(d, g, led, &k, rec))).map_err(no_store_code)?.unwrap_or(Err(REF_NO_LEDGER))
+}
+/// Note a refusal in the ledger (coalesced), or count it in `unrecorded` when the ledger cannot take it.
+fn note_refused(req: &[u8], c: u16) {
+    let cannot = matches!(c, REF_NO_STORE | REF_NO_LEDGER | REF_LEDGER_BROKEN | REF_CORE | REF_NO_KEY);
+    if cannot || ledger_refusal(&refused_record(req, c)).is_err() {
+        UNRECORDED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn signed_record(blob: &[u8; SIGNED_LEN]) -> LRecord {
+    let c = blob[..BODY_LEN].try_into().ok().and_then(|b: &[u8; BODY_LEN]| HpExec::decode(b).ok());
+    LRecord {
+        kind: LKind::Signed,
+        job_id: c.map_or([0; 16], |c| c.req.job_id),
+        capability_id: c.map_or([0; 16], |c| c.capability_id),
+        tier: c.map_or(0, |c| c.req.tier),
+        step: 0,
+        code: 0,
+        digest: boot_abi::sha256::digest(blob),
+    }
+}
+fn refused_record(req: &[u8], code: u16) -> LRecord {
+    let c = <&[u8; BODY_LEN]>::try_from(req).ok().and_then(|b| HpExec::decode(b).ok());
+    LRecord {
+        kind: LKind::Refused,
+        job_id: c.map_or([0; 16], |c| c.req.job_id),
+        capability_id: [0; 16],
+        tier: c.map_or(0, |c| c.req.tier),
+        step: 0,
+        code,
+        digest: boot_abi::sha256::digest(req),
+    }
+}
+
+/// After `sign_in`: a capability goes out only with its `Signed` record committed; a refusal is noted (coalesced)
+/// when the ledger can take it, else counted in `unrecorded`.
+fn ledger_note(req: &[u8], r: Result<[u8; SIGNED_LEN], u16>) -> Result<[u8; SIGNED_LEN], u16> {
+    let r = match r {
+        Ok(blob) => match ledger_record(&signed_record(&blob)) {
+            Ok(()) => Ok(blob),
+            Err(c) => {
+                note_refused(req, c);
+                Err(c)
+            }
+        },
+        Err(c) => {
+            note_refused(req, c);
+            Err(c)
+        }
+    };
+    if r == Err(REF_LEDGER_BUDGET) {
+        BUDGET_REFUSED.fetch_add(1, Ordering::Relaxed);
+    }
+    r
+}
+
+// ---- gate helpers
+
+/// What the gates read back (loads the ledger if needed, credits uptime).
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5")))), allow(dead_code))]
+struct LStat {
+    broken: Option<Broken>,
+    head: u64,
+    head_f: u64,
+    first: u64,
+    entries: u64,
+    evicted: u64,
+    rolled: bool,
+    tokens: u32,
+    ref_pend: u64,
+}
+#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
+fn ledger_stat() -> Option<LStat> {
+    let k = lkeys()?;
+    claimed_all(|d, g, led| {
+        let _ = ledger_check(d, g, led, &k, false);
+        Some(LStat { broken: led.broken, head: led.head.seq, head_f: led.head_f, first: led.first, entries: led.entries, evicted: led.evicted(), rolled: led.rolled, tokens: led.b.tokens, ref_pend: led.ref_pend })
+    })
+    .ok()
+    .flatten()
+}
+/// Gate: a reboot as the ledger sees it (the RAM view is dropped; the next use runs the boot check again).
+#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
+fn ledger_reboot() -> Option<LStat> {
+    let _ = claimed_all(|_, _, led| {
+        *led = Ledger::NEW;
+        Some(())
+    });
+    ledger_stat()
+}
+/// Gate: every surviving ledger record, oldest first: `cb(fslog seq, kind, capability_id, code, digest)`.
+#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
+fn ledger_records(cb: &mut dyn FnMut(u64, u8, [u8; 16], u16, [u8; 32])) -> bool {
+    let Some(k) = lkeys() else { return false };
+    claimed_all(|d, _, led| {
+        Some(ring_scan(d, led, &k.lseal, RT_COND_LEDGER, &mut |f, pl| {
+            if pl.len() == LPAYLOAD {
+                let r = &pl[40..40 + LREC_LEN];
+                let mut cid = [0u8; 16];
+                cid.copy_from_slice(&r[17..33]);
+                let mut dg = [0u8; 32];
+                dg.copy_from_slice(&r[37..69]);
+                cb(f, r[0], cid, u16::from_le_bytes([r[35], r[36]]), dg);
+            }
+        }))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+/// Gate: SHA-256 over the capability ids of the surviving `Signed` records, in order (first 8 bytes), and their count.
+#[cfg(all(feature = "p15-write", not(feature = "cm5")))]
+fn signed_ids() -> (u64, u32) {
+    let mut h = boot_abi::sha256::Hasher::new();
+    let mut n = 0u32;
+    let _ = ledger_records(&mut |_, kind, cid, _, _| {
+        if kind == LKind::Signed as u8 {
+            h.update(&cid);
+            n += 1;
+        }
+    });
+    (u64::from_be_bytes(h.finish()[..8].try_into().unwrap_or([0; 8])), n)
+}
+/// Gate: the newest surviving ledger record: (kind, capability_id, code, digest).
+#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
+fn ledger_last() -> Option<(u8, [u8; 16], u16, [u8; 32])> {
+    let mut l = None;
+    let _ = ledger_records(&mut |_, k, c, code, dg| l = Some((k, c, code, dg)));
+    l
+}
+
+// ------------------------------------------------------------------ [P-cond-ledger]
+
+/// Gate: one detection-shaped record (`RT_EVIDENCE_C`: build tag, provenance, one 16-byte image) through the same
+/// ring and append path; its fslog seq.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+fn test_evidence(tag: u8) -> Option<u64> {
+    let k = lkeys()?;
+    let mut pt = [0u8; 48];
+    pt[16..32].fill(0xff);
+    pt[32..].fill(tag);
+    claimed_all(|d, g, led| {
+        if !led.loaded {
+            ledger_load(d, g, led, &k);
+        }
+        ring_append(d, g, led, &k.vek, crate::fslog::RT_EVIDENCE_C, &pt)
+    })
+    .ok()
+    .flatten()
+}
+/// Gate: the fslog seqs of the surviving records of type `rt` that unseal under the ledger seal key (`ledger`) or the
+/// evidence key (up to 32), and how many.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+fn ring_seqs(rt: u16, ledger: bool, out: &mut [u64; 32]) -> usize {
+    let Some(k) = lkeys() else { return 0 };
+    let mut n = 0usize;
+    let _ = claimed_all(|d, _, led| {
+        Some(ring_scan(d, led, if ledger { &k.lseal } else { &k.vek }, rt, &mut |f, _| {
+            if n < out.len() {
+                out[n] = f;
+            }
+            n += 1;
+        }))
+    });
+    n.min(out.len())
+}
+/// Gate: read (and with `put`, write back) one sector of the claimed device.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+fn raw(lba: u64, put: Option<&[u8; 512]>) -> [u8; 512] {
+    let mut s = [0u8; 512];
+    let _ = claimed_all(|d, _, _| {
+        if let Some(p) = put {
+            let _ = d.write_block(lba, p);
+        }
+        d.read_block(lba, &mut s).ok()
+    });
+    s
+}
+/// Gate: the chain check alone, over `items` (fslog seq, payload) in ring order.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+fn vcheck(key: &[u8; 32], a: Anchor, a_f: u64, wlow: u64, items: &[(u64, &[u8])]) -> (Result<(Anchor, u64, bool), Broken>, u64) {
+    let mut v = Verify { key, a, a_f, wlow, last: None, first: 0, n: 0, err: None };
+    for (f, pl) in items {
+        v.feed(*f, pl);
+    }
+    (v.finish(), v.first)
+}
+
+/// `[P-cond-ledger]` (QEMU, after `[P-cond-sign]`'s rows, its keys still installed; on a fresh RAM device with a
+/// `TEST_RING_SLOTS` ring): KR-3 row 6.
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+fn ledger_selftest(srk: &[u8; 32], signed_logged: bool, refused_logged: bool) -> bool {
+    macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
+    let _ = swap_test(Some(test_ram()));
+    FAULT.store(0, Ordering::Relaxed);
+    TEST_UP.store(0, Ordering::Relaxed);
+    let Some(geo) = claimed_all(|_, g, _| Some(g)).ok().flatten() else {
+        kprint!(" [P-cond-ledger] FAIL — no RAM device\n");
+        return false;
+    };
+    let slot = |f: u64| geo.ring.0 + 1 + f % TEST_RING_SLOTS;
+    let rec = |i: u8| LRecord { kind: LKind::Refused, job_id: [i; 16], capability_id: [0xc0 | (i & 0x0f); 16], tier: 1, step: 0, code: u16::from(i), digest: [i; 32] };
+    let srec = |i: u8| LRecord { kind: LKind::Signed, code: 0, ..rec(i) };
+    let put = |i: u8| ledger_record(&rec(i)).ok().and_then(|()| ledger_stat()).map(|s| s.head_f);
+    let ok_at = |s: Option<LStat>, head: u64| s.is_some_and(|s| s.broken.is_none() && s.head == head);
+
+    // 1. fresh (zeroed anchor AND CondCtr 0: this device never signed): an empty chain, a full bucket
+    let fresh = counter_now() == Some(0) && ledger_stat().is_some_and(|s| s.broken.is_none() && s.entries == 0 && s.head == 0 && s.tokens == LEDGER_BURST);
+
+    // 2. ledger records land in the evidence ring next to detection records, ciphertext at rest; a reboot replays them
+    let (l1, l2, l3) = (put(1), put(2), put(3));
+    let (e1, e2) = (test_evidence(0xe1), test_evidence(0xe2));
+    let l4 = put(4);
+    let mut clear = false;
+    for s in geo.ring.0..geo.ring.1 {
+        clear |= raw(s, None).windows(16).any(|w| w == [0xc1; 16]);
+    }
+    let r = ledger_reboot();
+    let mut evs = [0u64; 32];
+    let nev = ring_seqs(crate::fslog::RT_EVIDENCE_C, false, &mut evs);
+    let landed = l1.is_some() && l2.is_some() && l3.is_some() && l4.is_some() && e1.is_some() && e2.is_some() && !clear
+        && r.is_some_and(|s| s.broken.is_none() && s.entries == 4 && s.head == 4 && s.first == 1) && nev == 2;
+    // the same chain through conductor_core::chain::verify and ::recover (no eviction yet)
+    let mut lk = [0u8; 32];
+    derive_into(srk, LEDGER, &mut lk);
+    let mut buf = [0u8; 4 * ENTRY_LEN];
+    let mut nb = 0usize;
+    let _ = claimed_all(|d, _, led| {
+        let Some(k) = lkeys() else { return Some(()) };
+        let _ = ring_scan(d, led, &k.lseal, RT_COND_LEDGER, &mut |_, pl| {
+            if nb < 4 && pl.len() == LPAYLOAD {
+                buf[nb * ENTRY_LEN..(nb + 1) * ENTRY_LEN].copy_from_slice(&pl[..ENTRY_LEN]);
+                nb += 1;
+            }
+        });
+        Some(())
+    });
+    let head = claimed_all(|_, _, led| Some(led.head)).ok().flatten().unwrap_or(Anchor::EMPTY);
+    let mut m3 = [0u8; 32];
+    m3.copy_from_slice(&buf[2 * ENTRY_LEN + ENTRY_LEN - 32..3 * ENTRY_LEN]);
+    let cross = nb == 4
+        && chain::verify(&lk, &buf, &head) == Ok(head)
+        && chain::recover(&lk, &buf, &Anchor { seq: 3, mac: m3 }).is_ok_and(|rc| rc.rolled_forward && rc.anchor == head);
+
+    // 3. a power cut between the append and the anchor: no capability; the next boot rolls the entry forward
+    FAULT.store(4, Ordering::Relaxed);
+    let cut = ledger_note(&[0u8; BODY_LEN], Ok([0u8; SIGNED_LEN])) == Err(REF_NO_LEDGER);
+    let stopped = ledger_stat().is_some_and(|s| s.broken == Some(Broken::AnchorWrite)) && ledger_ready() == Err(REF_LEDGER_BROKEN);
+    FAULT.store(0, Ordering::Relaxed);
+    let rf = ledger_reboot();
+    let rolled = cut && stopped && ok_at(rf, 5) && rf.is_some_and(|s| s.rolled) && ledger_reboot().is_some_and(|s| !s.rolled && s.head == 5);
+    // 4. a torn ring write: refused, the torn tail is discarded at the next boot
+    FAULT.store(5, Ordering::Relaxed);
+    let tw = ledger_record(&rec(6)) == Err(REF_NO_LEDGER);
+    FAULT.store(0, Ordering::Relaxed);
+    let torn = tw && ok_at(ledger_reboot(), 5);
+    // 5. a flipped ciphertext byte in a middle entry (the seal drops it): the chain breaks; restored, it holds again
+    let edited = l2.is_some_and(|f| {
+        let saved = raw(slot(f), None);
+        let mut bad = saved;
+        bad[200] ^= 1;
+        let _ = raw(slot(f), Some(&bad));
+        // the seal drops the record; fslog's live window (next_seq - count) then also hides the oldest valid record,
+        // so the chain sees a gap or a head deleted inside the window: either way refused
+        let b = ledger_reboot().is_some_and(|s| matches!(s.broken, Some(Broken::Sequence(_) | Broken::Entry(_) | Broken::HeadMissing(_))));
+        let _ = raw(slot(f), Some(&saved));
+        b && ok_at(ledger_reboot(), 5)
+    });
+    // 6. the newest committed entry removed: truncated below the anchor; restored, it holds again
+    let tail = ledger_stat().is_some_and(|st| {
+        let saved = raw(slot(st.head_f), None);
+        let _ = raw(slot(st.head_f), Some(&[0u8; 512]));
+        let b = ledger_reboot().is_some_and(|s| s.broken == Some(Broken::Truncated(4, 5)));
+        let _ = raw(slot(st.head_f), Some(&saved));
+        b && ok_at(ledger_reboot(), 5)
+    });
+
+    // 7. the chain check itself: five entries at fslog seqs 10..14
+    let mut ent = [[0u8; LPAYLOAD]; 5];
+    let mut anc = [Anchor::EMPTY; 6];
+    for i in 0..5 {
+        let Some((e, nx)) = chain::append(&lk, &anc[i], &rec(0x20 + i as u8)) else { return false };
+        ent[i][..ENTRY_LEN].copy_from_slice(&e);
+        let pf = if i == 0 { NO_F } else { 10 + i as u64 - 1 };
+        ent[i][ENTRY_LEN..].copy_from_slice(&pf.to_le_bytes());
+        anc[i + 1] = nx;
+    }
+    let it = |i: usize| (10 + i as u64, &ent[i][..]);
+    let all = [it(0), it(1), it(2), it(3), it(4)];
+    let ok_all = vcheck(&lk, anc[5], 14, 0, &all).0 == Ok((anc[5], 14, false));
+    let mut ed3 = ent[2];
+    ed3[45] ^= 1; // a record byte
+    let p_edit = vcheck(&lk, anc[5], 14, 0, &[it(0), it(1), (12, &ed3[..]), it(3), it(4)]).0 == Err(Broken::Entry(3));
+    let p_removed = vcheck(&lk, anc[5], 14, 0, &[it(0), it(1), it(3), it(4)]).0 == Err(Broken::Sequence(4));
+    let p_swapped = vcheck(&lk, anc[5], 14, 0, &[it(0), it(1), it(3), it(2), it(4)]).0 == Err(Broken::Sequence(4));
+    let p_trunc = vcheck(&lk, anc[5], 14, 0, &all[..4]).0 == Err(Broken::Truncated(4, 5));
+    let p_relabel = vcheck(&lk, anc[5], 14, 0, &[it(0), it(1), (20, &ent[2][..]), it(3), it(4)]).0 == Err(Broken::Entry(4));
+    let p_roll = vcheck(&lk, anc[4], 13, 0, &all).0 == Ok((anc[5], 14, true));
+    let p_two = vcheck(&lk, anc[3], 12, 0, &all).0 == Err(Broken::AnchorMismatch);
+    let p_evict = vcheck(&lk, anc[5], 14, 12, &all[2..]) == (Ok((anc[5], 14, false)), 3);
+    let p_deleted = vcheck(&lk, anc[5], 14, 11, &all[2..]).0 == Err(Broken::HeadMissing(2));
+    let p_gone = vcheck(&lk, anc[5], 14, 15, &[]).0 == Ok((anc[5], 14, false)) && vcheck(&lk, anc[5], 14, 14, &[]).0 == Err(Broken::Truncated(0, 5));
+    let pure = ok_all && p_edit && p_removed && p_swapped && p_trunc && p_relabel && p_roll && p_two && p_evict && p_deleted && p_gone;
+
+    // 8. the ring wraps: detection records evict the oldest ledger entries (reported as evicted, not tampering), and
+    //    the FIFO order holds: every evicted detection is older than every surviving detection and than the oldest
+    //    surviving Conductor record
+    let mut written = [0u64; 32];
+    let mut nw = 0usize;
+    for f in [e1, e2].into_iter().flatten() {
+        written[nw] = f;
+        nw += 1;
+    }
+    for i in 0..12u8 {
+        if let Some(f) = test_evidence(0x40 + i) {
+            written[nw] = f;
+            nw += 1;
+        }
+    }
+    let l7 = put(7);
+    let wr = ledger_reboot();
+    let mut sev = [0u64; 32];
+    let nsev = ring_seqs(crate::fslog::RT_EVIDENCE_C, false, &mut sev);
+    let mut sled = [0u64; 32];
+    let nsled = ring_seqs(RT_COND_LEDGER, true, &mut sled);
+    let min_ev = sev[..nsev].iter().copied().min().unwrap_or(u64::MAX);
+    let min_led = sled[..nsled].iter().copied().min().unwrap_or(u64::MAX);
+    let evicted_ev: u64 = written[..nw].iter().filter(|f| !sev[..nsev].contains(f)).count() as u64;
+    let fifo = written[..nw].iter().filter(|f| !sev[..nsev].contains(f)).all(|&f| f < min_ev && f < min_led);
+    let wrapped = l7.is_some() && nw == 14 && wr.is_some_and(|s| s.broken.is_none() && s.head == 6 && s.evicted >= 1 && s.first == s.evicted + 1) && evicted_ev >= 1 && nsled >= 1;
+    let priority = wrapped && fifo;
+    // 9. the oldest surviving entry deleted although its slot is inside the window: tampering, not eviction
+    let head_del = wr.is_some_and(|w| {
+        let f = min_led;
+        let saved = raw(slot(f), None);
+        let _ = raw(slot(f), Some(&[0u8; 512]));
+        let b = ledger_reboot().is_some_and(|s| s.broken == Some(Broken::HeadMissing(w.first)));
+        let _ = raw(slot(f), Some(&saved));
+        b && ok_at(ledger_reboot(), 6)
+    });
+
+    // 9b. (L1) a ledger record relabelled as a detection (type 7 -> 6, framing digest recomputed: the framing is keyless)
+    //     does not unseal under the evidence key, so the evidence reader never sees it; under the ledger seal key it
+    //     still does (the record is there and authentic: only the key separation rejects it); restored, the chain holds
+    let relabelled = ledger_stat().is_some_and(|st| {
+        let f = st.head_f;
+        let saved = raw(slot(f), None);
+        let mut sec = saved;
+        sec[18..20].copy_from_slice(&crate::fslog::RT_EVIDENCE_C.to_le_bytes());
+        let len = usize::from(u16::from_le_bytes([sec[16], sec[17]])).min(crate::fslog::MAX_PAYLOAD);
+        let mut h = boot_abi::sha256::Hasher::new();
+        h.update(&sec[..24]);
+        h.update(&sec[32..32 + len]);
+        sec[24..32].copy_from_slice(&h.finish()[..8]);
+        let mut x = [0u64; 32];
+        let nb = ring_seqs(crate::fslog::RT_EVIDENCE_C, false, &mut x);
+        let _ = raw(slot(f), Some(&sec));
+        let na = ring_seqs(crate::fslog::RT_EVIDENCE_C, false, &mut x);
+        let as_evidence = x[..na].contains(&f);
+        let nl = ring_seqs(crate::fslog::RT_EVIDENCE_C, true, &mut x);
+        let under_lseal = x[..nl].contains(&f);
+        let _ = raw(slot(f), Some(&saved));
+        nb == na && !as_evidence && under_lseal && ok_at(ledger_reboot(), 6)
+    });
+
+    // 10. the budget (Signed records only): spent -> a sign is refused before any counter, no capability, a refusal is
+    //     still noted (coalesced, never spending), detections still land; a reboot does not refill it; only
+    //     accumulated uptime does
+    let mut spent = 0u32;
+    for _ in 0..(LEDGER_BURST + 8) {
+        match ledger_record(&srec(9)) {
+            Ok(()) => spent += 1,
+            Err(_) => break,
+        }
+    }
+    let empty = ledger_stat().is_some_and(|s| s.tokens == 0 && s.broken.is_none());
+    let ready = ledger_ready() == Err(REF_LEDGER_BUDGET);
+    let br0 = BUDGET_REFUSED.load(Ordering::Relaxed);
+    let no_cap = ledger_note(&[0u8; BODY_LEN], Ok([0u8; SIGNED_LEN])) == Err(REF_LEDGER_BUDGET) && BUDGET_REFUSED.load(Ordering::Relaxed) == br0 + 1;
+    let u0 = UNRECORDED.load(Ordering::Relaxed);
+    let p0 = ledger_stat().map_or(u64::MAX, |s| s.ref_pend);
+    let counted = ledger_note(&[0u8; BODY_LEN], Err(REF_NOT_PAIRED)) == Err(REF_NOT_PAIRED)
+        && UNRECORDED.load(Ordering::Relaxed) == u0
+        && ledger_stat().is_some_and(|s| s.tokens == 0 && s.ref_pend == p0.wrapping_add(1));
+    let detections = test_evidence(0x77).is_some();
+    let after_boot = ledger_reboot();
+    let no_boot_refill = after_boot.is_some_and(|s| s.tokens == 0 && s.broken.is_none());
+    TEST_UP.store(LEDGER_REFILL_MS / 2, Ordering::Relaxed);
+    let half = ledger_stat().is_some_and(|s| s.tokens == 0);
+    TEST_UP.store(LEDGER_REFILL_MS + 1, Ordering::Relaxed);
+    let one = ledger_stat().is_some_and(|s| s.tokens == 1) && ledger_record(&srec(10)).is_ok() && ledger_stat().is_some_and(|s| s.tokens == 0);
+    let budget = spent >= 1 && empty && ready && no_cap && counted && detections && no_boot_refill && half && one;
+
+    // 11. (L2) a refusal flood: one Refused record per refill interval of accumulated uptime, carrying the count of the
+    //     refusals it stands for (capability_id[0..8]); in between they are only counted; none spends the budget
+    let cnt = |c: [u8; 16]| u64::from_le_bytes(c[..8].try_into().unwrap_or([0; 8]));
+    let up = 4 * LEDGER_REFILL_MS;
+    TEST_UP.store(up, Ordering::Relaxed);
+    let u1 = UNRECORDED.load(Ordering::Relaxed);
+    let f0 = ledger_stat();
+    let first_ref = ledger_note(&[0u8; BODY_LEN], Err(REF_POLICY)) == Err(REF_POLICY);
+    let f1 = ledger_stat();
+    let rec1 = ledger_last();
+    for _ in 0..20 {
+        let _ = ledger_note(&[0u8; BODY_LEN], Err(REF_POLICY));
+    }
+    let f2 = ledger_stat();
+    TEST_UP.store(up + LEDGER_REFILL_MS, Ordering::Relaxed);
+    let _ = ledger_note(&[0u8; BODY_LEN], Err(REF_EGRESS));
+    let f3 = ledger_stat();
+    let rec3 = ledger_last();
+    let coalesced = first_ref
+        && matches!((f0, f1, f2, f3), (Some(a), Some(b), Some(c), Some(d)) if b.head == a.head + 1 && b.ref_pend == 0
+            && c.head == b.head && c.ref_pend == 20 && c.tokens == b.tokens
+            && d.head == c.head + 1 && d.ref_pend == 0 && d.tokens >= c.tokens && d.broken.is_none())
+        && rec1.is_some_and(|(k, c, code, _)| k == LKind::Refused as u8 && code == REF_POLICY && cnt(c) == 1)
+        && rec3.is_some_and(|(k, c, code, _)| k == LKind::Refused as u8 && code == REF_EGRESS && cnt(c) == 21)
+        && UNRECORDED.load(Ordering::Relaxed) == u1;
+
+    // 12. an anchor that does not decode (both sectors overwritten): an EMPTY bucket, broken (AnchorMissing)
+    let junk = [0x5au8; 512];
+    let _ = raw(geo.anc, Some(&junk));
+    let _ = raw(geo.anc + 1, Some(&junk));
+    let invalid = ledger_reboot().is_some_and(|s| s.tokens == 0 && s.broken == Some(Broken::AnchorMissing)) && ledger_ready() == Err(REF_LEDGER_BROKEN);
+    // 13. (M2) the anchor is bound to the durable counter: a valid anchor naming a CondCtr above the durable one (the
+    //     counter records rolled back) is refused; a zeroed anchor on a device that has signed (CondCtr > 0) is
+    //     broken with an empty bucket, never a fresh start
+    let ahead = anchor_encode(&lk, &ARec { a: Anchor::EMPTY, head_f: NO_F, b: Bucket::FULL, ctr: 99, epo: 0, ref_ms: NO_MS });
+    let _ = raw(geo.anc, Some(&ahead));
+    let _ = raw(geo.anc + 1, Some(&[0u8; 512]));
+    let bound = ledger_reboot().is_some_and(|s| s.tokens == 0 && s.broken == Some(Broken::AnchorAhead));
+    let ctr1 = Store.advance();
+    let _ = raw(geo.anc, Some(&[0u8; 512]));
+    let zeroed = ctr1 == Some(1)
+        && ledger_reboot().is_some_and(|s| s.tokens == 0 && s.broken == Some(Broken::AnchorMissing))
+        && ledger_ready() == Err(REF_LEDGER_BROKEN);
+    // 14. (M2) garbage in the anchor over an EMPTY ring (a fresh device): broken, empty bucket, not a silent genesis
+    //     restart; the same device with the anchor zeroed is a fresh ledger (it never signed)
+    let _ = swap_test(Some(test_ram()));
+    let _ = raw(geo.anc, Some(&junk));
+    let _ = raw(geo.anc + 1, Some(&junk));
+    let garbage = ledger_stat().is_some_and(|s| s.tokens == 0 && s.head == 0 && s.entries == 0 && s.broken == Some(Broken::AnchorMissing)) && ledger_ready() == Err(REF_LEDGER_BROKEN);
+    let _ = raw(geo.anc, Some(&[0u8; 512]));
+    let _ = raw(geo.anc + 1, Some(&[0u8; 512]));
+    let garbage = garbage && ledger_reboot().is_some_and(|s| s.broken.is_none() && s.tokens == LEDGER_BURST && s.head == 0);
+    let anchor_rows = invalid && bound && zeroed && garbage;
+    TEST_UP.store(0, Ordering::Relaxed);
+    FAULT.store(0, Ordering::Relaxed);
+    zero(&mut lk);
+
+    let pass = signed_logged && refused_logged && fresh && landed && cross && rolled && torn && edited && tail && pure && priority && head_del && relabelled && budget && coalesced && anchor_rows;
+    kprint!(
+        " [P-cond-ledger] {} — KR-3 row 6 (ADR 0071 C1), QEMU gate target (own ring; the CM5 path is compiled, NOT exercised, and fail-closed: every Sign refused with REF_NO_LEDGER until evlog::with has a lock, pre-G46): every conductor_sign leaves a conductor_core::ledger::Record in the sealed evidence log (fslog record type {}, written by LogStore::append_sealed: the log's existing append path, HQKSEAL1 under the ledger's own seal key HKDF(VEK, HQ-conductor-ledger-seal-v1)), chained by conductor_core::chain under HKDF(SRK, HQ-conductor-ledger-v1); anchor + budget in CondAnchor (2062+2), bound to CondCtr / CondEpoch | the harness's signed capability is in the ledger (kind Signed, its capability id, digest = SHA-256 of the 397 bytes)={} a refusal is in it (kind Refused, code)={} | fresh (zeroed anchor and CondCtr 0): empty chain, full bucket={} | records land next to detection records, ciphertext at rest, a reboot replays the chain (4 entries)={} same verdict as conductor_core::chain::verify / ::recover={} | power cut between append and anchor: no capability, the ledger stops for the boot, the next boot rolls the entry forward once={} torn ring write discarded={} flipped ciphertext in a middle entry detected={} newest committed entry removed -> truncated={} | chain check: edited / removed / swapped / truncated / relabeled position / two past the anchor / evicted head vs head deleted inside the window / all evicted={} | ring wrap: {} of {} detection records evicted, the oldest ledger entries reported evicted_by_ring (not tampering)={} FIFO: every evicted detection is older than every surviving one and than the oldest surviving Conductor record={} | oldest surviving entry deleted inside the window -> tampering={} | a ledger record relabelled 7 -> evidence (framing digest recomputed) does not unseal as evidence, the evidence reader never sees it (it still unseals under the ledger seal key)={} | budget (Signed records only) {} burst, 1 per {} ms of accumulated uptime: spent ({} records) -> sign refused before any counter, no capability, a refusal still noted without spending, detections still land, a reboot does not refill, half the interval adds nothing, the full interval adds one={} | refusal flood: 1 Refused record per {} ms of accumulated uptime carrying the count (1, then 21 after 20 coalesced), none spends the budget, none unrecorded={} | anchor: undecodable -> broken + empty bucket, naming a CondCtr above the durable one -> broken (anchor-ahead), zeroed on a device that has signed (CondCtr 1) -> broken + empty bucket, garbage over an empty ring -> broken (no silent genesis restart) while zeroed on that never-signed device = fresh={}\n",
+        if pass { "PASS" } else { "FAIL" }, RT_COND_LEDGER, signed_logged, refused_logged, fresh, landed, cross, rolled, torn, edited, tail, pure, evicted_ev, nw, wrapped, fifo, head_del, relabelled, LEDGER_BURST, LEDGER_REFILL_MS, spent, budget, LEDGER_REFILL_MS, coalesced, anchor_rows
+    );
     pass
 }
