@@ -19253,7 +19253,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        return p_model_real(a, bytes, dotprod, freq);
+        p_model_perf(window, freq); return p_model_real(a, bytes, dotprod, freq);
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -20539,3 +20539,84 @@ fn p_asid_reclaim() -> bool {
 // so the shipping build's line numbers do not move.
 #[cfg(feature = "kr3")]
 mod condsign;
+
+/// `[P-model-perf]` (bench `modelreal`, CM5): the three platform rows hookprobes asked for on #1815 (2026-12-02),
+/// run on core 0 just before `[P-model-real]`. Core 0 shares the A76 cluster clock with the workers, and its window
+/// mapping has the same attributes as theirs (stage 1 Normal WB inner-shareable, HBoot stage 2 Normal WB for GB1..3):
+///   1. the A76 clock: the firmware's GET_CLOCK_RATE(ARM) and a timed chain of dependent adds (1 cycle each);
+///   2. one pass of the first 256 MiB of the model window as u64 (DRAM streaming);
+///   3. one 256 KiB slice of the window read 1,000 times (cache-resident if the window is cacheable).
+/// `HEQK_ARM_HZ` (bench build env): after the rows, ask the firmware for that ARM rate and re-run row 1.
+#[cfg(feature = "modelreal")]
+fn p_model_perf(window: &[u8], freq: u64) {
+    const CLK_ARM: u32 = 3;
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    // 2^26 iterations x 16 dependent adds: a 1-cycle-latency chain the core cannot overlap.
+    fn add_chain_hz(freq: u64) -> u64 {
+        const ITERS: u64 = 1 << 26;
+        let t = now();
+        let mut x: u64 = 0;
+        unsafe {
+            core::arch::asm!(
+                "2:",
+                "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1",
+                "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1",
+                "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1",
+                "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1", "add {x}, {x}, #1",
+                "subs {n}, {n}, #1",
+                "b.ne 2b",
+                x = inout(reg) x, n = inout(reg) ITERS => _, options(nomem, nostack),
+            );
+        }
+        core::hint::black_box(x);
+        let dt = now().wrapping_sub(t).max(1);
+        (ITERS * 16).saturating_mul(freq) / dt
+    }
+    fn xor_sum(s: &[u8]) -> u64 {
+        let (_, words, _) = unsafe { s.align_to::<u64>() };
+        let (mut a, mut b, mut c, mut d) = (0u64, 0u64, 0u64, 0u64);
+        for q in words.chunks_exact(4) {
+            a ^= q[0];
+            b ^= q[1];
+            c ^= q[2];
+            d ^= q[3];
+        }
+        a ^ b ^ c ^ d
+    }
+    fn mib_s(bytes: u64, ticks: u64, freq: u64) -> u64 {
+        bytes.saturating_mul(freq) / ticks.max(1) >> 20
+    }
+    let fw_hz = arch_aarch64::mailbox::get_clock_rate(CLK_ARM).unwrap_or(0);
+    let hz = add_chain_hz(freq);
+    const BIG: usize = 256 << 20;
+    const SLICE: usize = 256 << 10;
+    let n = BIG.min(window.len());
+    let t = now();
+    let s1 = xor_sum(core::hint::black_box(&window[..n]));
+    let dram = mib_s(n as u64, now().wrapping_sub(t), freq);
+    let _ = xor_sum(&window[..SLICE]); // warm the slice
+    let t = now();
+    let mut s2 = 0u64;
+    for _ in 0..1000 {
+        s2 ^= xor_sum(core::hint::black_box(&window[..SLICE]));
+    }
+    let cached = mib_s(SLICE as u64 * 1000, now().wrapping_sub(t), freq);
+    core::hint::black_box((s1, s2));
+    kprint!(
+        " [P-model-perf] INFO core 0 (same A76 cluster clock and window attributes as the workers): firmware ARM clock {} MHz; measured {} MHz (dependent-add chain); model window DRAM pass {} MiB in one read: {} MiB/s; 256 KiB slice x1000: {} MiB/s (healthy: clock ~2400, DRAM >= 3000, cached >= 10000)\n",
+        fw_hz / 1_000_000, hz / 1_000_000, n >> 20, dram, cached
+    );
+    if let Some(want) = option_env!("HEQK_ARM_HZ").and_then(|v| v.parse::<u32>().ok()) {
+        let set = arch_aarch64::mailbox::set_clock_rate(CLK_ARM, want).unwrap_or(0);
+        let fw2 = arch_aarch64::mailbox::get_clock_rate(CLK_ARM).unwrap_or(0);
+        let hz2 = add_chain_hz(freq);
+        kprint!(
+            " [P-model-perf] INFO asked the firmware for ARM {} MHz: it reports set {} MHz, now {} MHz; measured {} MHz\n",
+            want / 1_000_000, set / 1_000_000, fw2 / 1_000_000, hz2 / 1_000_000
+        );
+    }
+}
