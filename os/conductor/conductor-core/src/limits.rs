@@ -27,8 +27,16 @@ pub const MAX_CITES: usize = 16;
 pub const MAX_SUMMARY: usize = 2400;
 /// Longest a capability may live (device lease and token expiry), in ms.
 pub const MAX_TTL_MS: u64 = 5 * 60 * 1000;
-/// Ceiling for any single call's compute budget, in ms.
-pub const MAX_COMPUTE_MS: u32 = 120_000;
+/// Ceiling for any single call's compute budget, in ms: 15 minutes (the operator's decision of 2026-12-03).
+///
+/// Set from the first real model on a CM5 worker core (`[P-model-real]`, A76 at 2.4 GHz, 2026-12-02): 5,024 ms
+/// per prompt pass and 767 ms per answer token, 493 s for the reference window. The longest explainer call
+/// planned for is 75 prompt passes and a 320-token answer, about 622 s; this leaves about 45% above it.
+/// It is a ceiling, not a budget: the issuer still sets each job's own `per_call_compute_ms` below it.
+///
+/// A call cannot outlive its capability, so [`MAX_TTL_MS`] also bounds a call: a job that needs more than that
+/// lifetime ends with `Abort::Timeout` whatever this ceiling says.
+pub const MAX_COMPUTE_MS: u32 = 900_000;
 /// Ceiling for input / output units of one call. A unit is 4 bytes of UTF-8 (see [`units`]); the worker's
 /// real tokenizer may count differently, so the device enforces its own count as well as the worker's.
 #[allow(clippy::cast_possible_truncation)] // 2048 and 1024: far below u32::MAX
