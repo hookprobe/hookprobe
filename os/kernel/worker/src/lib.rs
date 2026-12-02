@@ -25,3 +25,11 @@ pub mod ring;
 pub mod gic;
 #[cfg(target_arch = "aarch64")]
 pub mod timer;
+
+// BENCH ONLY (`pcsample`, conductor #1901): the PC sampler lives in arch-aarch64 `smp::pcs` (it knows this core's
+// shared block); the job loop brackets ENGINE_INFER with these two calls. begin = false: sampling not armed.
+#[cfg(feature = "pcsample")]
+extern "C" {
+    pub fn heqk_pcs_begin() -> bool;
+    pub fn heqk_pcs_end();
+}
