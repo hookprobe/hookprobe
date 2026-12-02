@@ -67,7 +67,7 @@ Precondition: the Pi 4 is associated and pinging (rollback must bring the client
 
 1. Note the current channel `C` from `[ARI] driver up on 0x….`.
 2. `wifi diag ari-fail 120` replies `ari-fail 120 s: armed (the move in flight reads back wrong for that long: ARI rolls it back)`.
-3. `wifi diag ari-to <T>`, with `T` a **non-DFS** chanspec other than `C` (for example 36/80 `0xe02a`, or 44/20 `0xd02c` if already on 36/80). DFS targets are refused. The reply is `ari-to 0x….: queued (guard + verify/rollback as any change; DFS refused; [ARI] lines on the console)`.
+3. First `wifi diag bounce d02c` (44/20; not an ARI change), then `wifi diag ari-to 0xe02a` (36/80). The target must be an **improvement**: an operator move still passes min-improvement, so a worse target (for example 44/20 from 36/80) is refused with `keep (below_min_improvement)` and never exercises the rollback (metal 2026-12-02). DFS targets are refused. The reply is `ari-to 0x….: queued (guard + verify/rollback as any change; DFS refused; [ARI] lines on the console)`.
 4. Expect:
    - `[ARI] decision change C -> T by …` with `trigger operator`;
    - `[ARI] move C -> T: …`, then the readback mismatch (only the target's readback is falsified);
@@ -123,6 +123,12 @@ At each reboot, check that `[ARI] calibration history: N record(s) restored…` 
 | row | date | image | result | evidence |
 |---|---|---|---|---|
 | M10+ | 2026-12-01 | main `f6fd11552` (wpa3, ari, wifi-diag); OTA accepted (HBoot = the pin) | **PASS** | `~/heqk-metal-logs/20261201-ari-m10-run3/` |
+| G59 across a reboot | 2026-12-02 | main `b40f48ff2` bench image | **PASS** | `[ARI] state restored from 2 dated record(s) (G59): 1 change(s) in the last 24 h …` |
+| `ari-reset` | 2026-12-02 | same | **PASS** | `[ARI] bench reset: cleared 1 change(s) …; kept 0 DFS non-occupancy bar(s) and the history` |
+| M9 | 2026-12-02 | same | **FAIL on air** (G63) | the ARI lines pass, but the BSS stayed on channel 36 while everything read 44/20; `metal-evidence/20261202-ari-rows-metal.md` |
+| clients-active | 2026-12-02 | same | **PASS** | `decision keep (clients_active)`, no move, ping gaps 0.62 / 0.61 s |
+| M6 A / B | — | — | **blocked by G63** | — |
+| M10− | — | — | **needs operator** | WAN unplug + IN1 |
 
 M10+ in full:
 1. Setup: `wifi diag bounce d02c`, then `ari-window`.
