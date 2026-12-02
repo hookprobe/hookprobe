@@ -112,15 +112,18 @@ over a ~17 GB/s LPDDR4X bus, so ≈ 65 ms. That is a published-figure estimate, 
 **What this means for the levers:**
 - **If the board rows find the 6.8×**, the golden job drops to about 3 minutes with no engine or prompt change. Every
   saving in §3 then shrinks by the same factor; as shares, A is ~20% of prefill and B up to ~35% of the job.
-- **Prefill stays poorly amortised on both machines.** A 16-token pass costs ~12 answer tokens. The Conductor's planned
-  batched prefill kernel (decode each weight group once for up to 16 columns, integer-exact) targets exactly that, to
-  be measured on the Mac first.
+- **Prefill stays poorly amortised on both machines.** A 16-token pass costs ~12 answer tokens. The Conductor's
+  batched prefill kernel (decode each weight group once for up to 16 columns, integer-exact) targets exactly that.
+  **Measured (#1888, one Mac core, golden window):** 57.0 s → 48.1–48.8 s for the whole job, the same 586-byte answer,
+  so **about 15%**. Per column the cost is mostly the exact scale arithmetic, not the decode. It could be worth more on
+  the CM5 only if the model window is read slowly (each group is now read once per pass, not up to 16 times); the next
+  `[P-model-real]` run will show that.
 
 ## 5. Advice (the operator's choice; the engine is the Conductor's)
 
 1. **Find the unexplained ~6.8× first.** It is on the board side (clock, memory attributes, prefetch; HomePods' three
-   rows). It is the largest single factor in sight, and no engine or prompt change touches it. Then the Conductor's
-   batched prefill kernel.
+   rows). It is the largest single factor in sight, and no engine or prompt change touches it. The Conductor's
+   batched prefill kernel has landed (#1888): about 15% on a compute-bound core.
 2. **The prefix KV cache (A)** is cheap and model-neutral: about 4 minutes saved today, and about 20% of prefill at any
    engine speed.
 3. **The contract change (B)** is Neuro work: re-run the explainer gates with a static system prompt. It is worth it
