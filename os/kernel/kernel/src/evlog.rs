@@ -476,18 +476,22 @@ pub fn selftest() -> bool {
 }
 
 // ---- KR-3 (6) (bench kr3): the Conductor ledger shares this ring, through the same append path ------------------
+// NOT wired yet (condsign fails closed on the CM5): `with` has no lock, and `open` mounts with `mount_sealed` under this
+// log's key, which would drop the ledger's records (sealed under their own key) and derive a head below them. Both
+// come before the ledger is wired here (pre-G46).
 
 #[cfg(all(feature = "kr3", feature = "appersist"))]
 impl EvLog {
-    /// Append one sealed record of type `rt` (`condsign::RT_COND_LEDGER`) through `LogStore::append_sealed` under this
-    /// log's volume key; its fslog seq.
-    pub fn append_rt<D: BlockDev>(&mut self, store: &mut SealedStore<D>, rt: u16, pt: &[u8]) -> Result<u64, fslog::FsErr> {
-        self.log.append_sealed(store, &SealCtx { vek: &self.vek, policy: &self.policy }, rt, pt)
+    /// Append one record of type `rt` (`condsign::RT_COND_LEDGER`) through `LogStore::append_sealed`, sealed under
+    /// `key` (the ledger's own seal key, derived from this log's volume key); its fslog seq.
+    pub fn append_rt<D: BlockDev>(&mut self, store: &mut SealedStore<D>, key: &[u8; 32], rt: u16, pt: &[u8]) -> Result<u64, fslog::FsErr> {
+        self.log.append_sealed(store, &SealCtx { vek: key, policy: &self.policy }, rt, pt)
     }
-    /// Every live record of type `rt`, oldest first: `cb(fslog seq, plaintext)`. False = the ring did not read.
-    pub fn for_each_rt<D: BlockDev>(&self, store: &SealedStore<D>, rt: u16, cb: &mut dyn FnMut(u64, &[u8])) -> bool {
+    /// Every live record of type `rt` that unseals under `key`, oldest first: `cb(fslog seq, plaintext)`. False = the
+    /// ring did not read.
+    pub fn for_each_rt<D: BlockDev>(&self, store: &SealedStore<D>, key: &[u8; 32], rt: u16, cb: &mut dyn FnMut(u64, &[u8])) -> bool {
         self.log
-            .for_each_sealed(store, &SealCtx { vek: &self.vek, policy: &self.policy }, |s, t, pt| {
+            .for_each_sealed(store, &SealCtx { vek: key, policy: &self.policy }, |s, t, pt| {
                 if t == rt {
                     cb(s, pt);
                 }
