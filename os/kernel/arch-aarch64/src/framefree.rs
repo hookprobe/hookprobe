@@ -25,7 +25,7 @@
 //!   root (`set_root_busy` installs the scheduler's check; unset = refused, fail closed).
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use hal::framemap::{FrameMap, Refuse, Stats, FRAME};
 
 /// Capacity in 64-bit words: CM5 = 32,768 frames (the 128 MiB pool, 4 KiB per bitmap); QEMU = 131,072 frames (the
@@ -98,7 +98,7 @@ fn daif_i() -> bool {
 /// True when this call may touch the map: core 0 (the core that initialised it) and not inside `handle_irq`.
 /// DAIF.I alone is NOT the test: every boot self-test runs with IRQs masked (they are unmasked at the end of
 /// `kmain`), so it is only counted (`daif_i_masked`).
-fn context_ok() -> bool {
+pub fn context_ok() -> bool {
     if daif_i() {
         DAIF_I_MASKED.fetch_add(1, Ordering::Relaxed);
     }
@@ -235,6 +235,9 @@ pub fn context_counts() -> (u64, u64, u64) {
 
 const ROOTS: usize = 256;
 static ROOT_TAB: [AtomicUsize; ROOTS] = [const { AtomicUsize::new(0) }; ROOTS];
+/// The ASID each root was registered with (same slot as `ROOT_TAB`; 0 = none). Written only together with its
+/// `ROOT_TAB` slot, inside one masked section (G60).
+static ROOT_ASID: [AtomicU16; ROOTS] = [const { AtomicU16::new(0) }; ROOTS];
 static ROOTS_LOST: AtomicU64 = AtomicU64::new(0);
 
 /// `new_addr_space` asks first: no space is created while the registry is full (fail closed).
@@ -255,7 +258,7 @@ pub fn note_root(l1: usize) -> bool {
                 return true;
             }
         }
-        ROOTS_LOST.fetch_add(1, Ordering::Relaxed);
+        ROOTS_LOST.fetch_add(1, Ordering::Relaxed); // (a G60 space registers through `try_note_root`)
         false
     })
 }
@@ -263,9 +266,10 @@ pub fn note_root(l1: usize) -> bool {
 /// An address space's teardown removes its root BEFORE its tables are freed.
 pub fn forget_root(l1: usize) {
     masked(|| {
-        for r in ROOT_TAB.iter() {
+        for (r, a) in ROOT_TAB.iter().zip(ROOT_ASID.iter()) {
             if r.load(Ordering::Relaxed) == l1 {
                 r.store(0, Ordering::Relaxed);
+                a.store(0, Ordering::Relaxed);
             }
         }
     })
@@ -412,6 +416,9 @@ static ASID_HANDED: AtomicU64 = AtomicU64::new(0);
 static ASID_REUSED: AtomicU64 = AtomicU64::new(0);
 static ASID_TLBIS: AtomicU64 = AtomicU64::new(0);
 static ASID_EXHAUSTED: AtomicU64 = AtomicU64::new(0);
+static ASID_BAD_RELEASE: AtomicU64 = AtomicU64::new(0);
+static TEARDOWN_MISMATCH: AtomicU64 = AtomicU64::new(0);
+static ASID_SKIP_TLBI: AtomicBool = AtomicBool::new(false); // `[P-asid-reclaim]` negative control only
 
 fn with_asids<R>(f: impl FnOnce(&mut AsidMap) -> R) -> R {
     // SAFETY: see `AsidCell` — IRQs masked for the whole closure, one core, no closure re-enters.
@@ -484,21 +491,88 @@ pub fn asid_alloc() -> u16 {
 
 /// Invalidate every TLB / walk-cache entry tagged `asid` on all cores of the inner-shareable domain, wait for it,
 /// and only THEN make the ASID allocatable again. The single release path (teardown, or a creation that failed after
-/// taking its ASID). ASID 0 is never released.
-pub fn asid_flush_release(asid: u16) {
-    if asid == 0 {
-        return;
+/// taking its ASID). Refused (nothing changed, counted when it is a bad release): ASID 0, IRQ context / another
+/// core, or an ASID that is not handed out (a double or stale release must never free a live space's ASID).
+pub fn asid_flush_release(asid: u16) -> bool {
+    if asid == 0 || !context_ok() {
+        return false;
     }
     with_asids(|m| {
-        unsafe {
-            core::arch::asm!("dsb ishst", options(nostack));
-            core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48, options(nostack));
-            core::arch::asm!("dsb ish", options(nostack));
-            core::arch::asm!("isb", options(nostack));
+        if !bit(m, asid as u32) {
+            ASID_BAD_RELEASE.fetch_add(1, Ordering::Relaxed);
+            return false;
         }
-        ASID_TLBIS.fetch_add(1, Ordering::Relaxed);
+        if !ASID_SKIP_TLBI.load(Ordering::Relaxed) {
+            unsafe {
+                core::arch::asm!("dsb ishst", options(nostack));
+                core::arch::asm!("tlbi aside1is, {}", in(reg) (asid as u64) << 48, options(nostack));
+                core::arch::asm!("dsb ish", options(nostack));
+                core::arch::asm!("isb", options(nostack));
+            }
+            ASID_TLBIS.fetch_add(1, Ordering::Relaxed);
+        }
         m.bits[asid as usize / 64] &= !(1 << (asid % 64));
         m.low = m.low.min(asid as usize / 64);
+        true
+    })
+}
+
+/// Register a new space's root WITH its ASID: the full check and the insert in one masked section. False when the
+/// registry is full; the root was never published, so nothing is lost (no `ROOTS_LOST`) and the caller frees it.
+pub fn try_note_root(l1: usize, asid: u16) -> bool {
+    if l1 == 0 || asid == 0 {
+        return false;
+    }
+    masked(|| {
+        for (r, a) in ROOT_TAB.iter().zip(ROOT_ASID.iter()) {
+            if r.load(Ordering::Relaxed) == 0 {
+                r.store(l1, Ordering::Relaxed);
+                a.store(asid, Ordering::Relaxed);
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// The teardown's first step: remove `l1` from the registry ONLY if it was registered with exactly `asid`. False
+/// (nothing changed, counted) for an unknown root or another ASID: a double, stale or mismatched teardown.
+pub fn take_root(l1: usize, asid: u16) -> bool {
+    masked(|| {
+        for (r, a) in ROOT_TAB.iter().zip(ROOT_ASID.iter()) {
+            if l1 != 0 && r.load(Ordering::Relaxed) == l1 && a.load(Ordering::Relaxed) == asid {
+                r.store(0, Ordering::Relaxed);
+                a.store(0, Ordering::Relaxed);
+                return true;
+            }
+        }
+        TEARDOWN_MISMATCH.fetch_add(1, Ordering::Relaxed);
+        false
+    })
+}
+
+/// How many registered roots carry `asid` (the independent record the gate checks a fresh ASID against).
+pub fn asid_roots(asid: u16) -> usize {
+    masked(|| {
+        ROOT_TAB
+            .iter()
+            .zip(ROOT_ASID.iter())
+            .filter(|(r, a)| r.load(Ordering::Relaxed) != 0 && a.load(Ordering::Relaxed) == asid)
+            .count()
+    })
+}
+
+/// The ASIDs of every registered root, into `out` (at most `out.len()`); returns how many.
+pub fn root_asids(out: &mut [u16]) -> usize {
+    masked(|| {
+        let mut n = 0;
+        for (r, a) in ROOT_TAB.iter().zip(ROOT_ASID.iter()) {
+            if r.load(Ordering::Relaxed) != 0 && n < out.len() {
+                out[n] = a.load(Ordering::Relaxed);
+                n += 1;
+            }
+        }
+        n
     })
 }
 
@@ -508,7 +582,7 @@ pub fn register_space(l1: usize, asid: u16) -> bool {
     if asid == 0 {
         return false;
     }
-    if note_root(l1) {
+    if try_note_root(l1, asid) {
         return true;
     }
     asid_flush_release(asid);
@@ -536,9 +610,34 @@ pub fn asid_stats() -> (u64, u64, u64, u64) {
     )
 }
 
+/// (refused releases of an ASID not handed out, teardowns refused for an unknown root / another ASID).
+pub fn asid_refusals() -> (u64, u64) {
+    (ASID_BAD_RELEASE.load(Ordering::Relaxed), TEARDOWN_MISMATCH.load(Ordering::Relaxed))
+}
+
 /// `[P-asid-reclaim]` only: lower the ASID ceiling (`None` = back to the hardware's), returning the one in force.
 pub fn test_asid_limit(set: Option<u32>) -> u32 {
     let v = asid_max();
     ASID_LIMIT.store(set.map_or(u64::MAX, |n| n as u64), Ordering::Relaxed);
     v
+}
+
+/// `[P-asid-reclaim]` only: the allocator's policy state (counter, wrapped), optionally restored, so the boot goes
+/// back to the monotonic counter after the gate.
+pub fn test_asid_state(set: Option<(u32, bool)>) -> (u32, bool) {
+    with_asids(|m| {
+        let v = (m.next, m.wrapped);
+        if let Some((next, wrapped)) = set {
+            m.next = next;
+            m.wrapped = wrapped;
+            m.low = 0;
+        }
+        v
+    })
+}
+
+/// `[P-asid-reclaim]` negative control only: release WITHOUT the `tlbi aside1is` (shows the stale-TLB leg detects a
+/// missing invalidation). Never set outside that one leg.
+pub fn test_asid_skip_tlbi(on: bool) {
+    ASID_SKIP_TLBI.store(on, Ordering::Relaxed);
 }

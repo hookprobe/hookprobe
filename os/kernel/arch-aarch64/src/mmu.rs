@@ -817,15 +817,24 @@ impl Mmu {
         if l1 == 0 || asid == 0 || l1 == kernel_l1() {
             return false;
         }
+        if !crate::framefree::context_ok() {
+            return false; // IRQ context / another core: nothing changed
+        }
         crate::framefree::masked(|| {
             let cur: u64;
             unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
             if (cur & ADDR_MASK) as usize == l1 || crate::framefree::root_busy(l1) {
                 return false;
             }
-            crate::framefree::forget_root(l1);
-            // tlbi aside1is + dsb ish + isb, THEN the ASID is free again (gap G60)
-            crate::framefree::asid_flush_release(asid);
+            // G60: only a root registered with exactly this ASID (a double / stale / mismatched teardown changes
+            // nothing); then tlbi aside1is + dsb ish + isb, THEN the ASID is free again
+            if !crate::framefree::take_root(l1, asid) {
+                return false;
+            }
+            if !crate::framefree::asid_flush_release(asid) {
+                // cannot happen (registered => handed out, context checked above): keep every table, fail closed
+                return false;
+            }
             let (r, k) = (l1 as *const u64, l1_ptr());
             let mut ok = true;
             for i in 0..512 {

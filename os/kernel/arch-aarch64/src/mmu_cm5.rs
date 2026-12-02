@@ -555,7 +555,7 @@ pub fn new_addr_space() -> (usize, u16) { #[cfg(feature = "framefree")] if crate
     let l3u = alloc_frame();
     let l3u2 = alloc_frame();
     if l2u == 0 || l3u == 0 || l3u2 == 0 {
-        return (0, 0);
+        #[cfg(feature = "framefree")] ff_free_partial(&[l1, l2u, l3u, l3u2]); return (0, 0);
     }
     const _: () = assert!(USER_WINDOW == 2 * M2 as usize);
     unsafe {
@@ -763,15 +763,24 @@ pub fn free_addr_space(l1: usize, asid: u16) -> bool {
     if l1 == 0 || asid == 0 || l1 == kernel_ttbr0() as usize {
         return false;
     }
+    if !crate::framefree::context_ok() {
+        return false; // IRQ context / another core: nothing changed
+    }
     crate::framefree::masked(|| {
         let cur: u64;
         unsafe { core::arch::asm!("mrs {}, ttbr0_el1", out(reg) cur) };
         if (cur & 0xFFFF_FFFF_F000) as usize == l1 || crate::framefree::root_busy(l1) {
             return false;
         }
-        crate::framefree::forget_root(l1);
-        // tlbi aside1is + dsb ish + isb, THEN the ASID is free again (gap G60)
-        crate::framefree::asid_flush_release(asid);
+        // G60: only a root registered with exactly this ASID (a double / stale / mismatched teardown changes
+        // nothing); then tlbi aside1is + dsb ish + isb, THEN the ASID is free again
+        if !crate::framefree::take_root(l1, asid) {
+            return false;
+        }
+        if !crate::framefree::asid_flush_release(asid) {
+            // cannot happen (registered => handed out, context checked above): keep every table, fail closed
+            return false;
+        }
         let k1 = unsafe { core::ptr::read_volatile((kernel_ttbr0() as *const u64).add(USER_GB as usize)) };
         let e1 = unsafe { core::ptr::read_volatile((l1 as *const u64).add(USER_GB as usize)) };
         let mut ok = true;
@@ -817,4 +826,12 @@ fn ff_drop_unregistered(l1: usize) {
         let _ = free_frame(l2u);
     }
     let _ = free_frame(l1);
+}
+
+/// G60 (framefree): `new_addr_space` ran out of frames part-way: free what it took (never published, never mapped).
+#[cfg(feature = "framefree")]
+fn ff_free_partial(frames: &[usize]) {
+    for &f in frames.iter().filter(|&&f| f != 0) {
+        let _ = free_frame(f);
+    }
 }
