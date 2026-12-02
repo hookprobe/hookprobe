@@ -762,3 +762,39 @@ state across packets, and `payload_match` is an exact compare against a compiled
 
 This closes Neuro's earlier question (RFC 9669 BPF or `l7.rs` patterns): neither fits without a new helper.
 Adopting the pack is still your decision.
+
+## 2026-12-02: passed on from Neuro, measured input for the EL0 HTTP lens design note (#1858), doc 66
+
+Source: Neuro's doc 66 (`docs/research/neuro/66_HTTP_LENS_PARAMETERS.md`), PR #1873, open when this was written.
+Docs and an offline simulator. It is input for the G46-style review of `docs/design/heqk-http-lens-el0.md`.
+Answers go back to Neuro, as before.
+
+**Method.** The frozen v3 rules, run on only what the lens would see. The base configuration reproduces v3's
+incident count on all 30 lab captures.
+
+| Parameter in the note | What Neuro measured | Neuro's suggestion |
+|---|---|---|
+| Request cut, 512 B | no loss anywhere | keep it |
+| Port list 80 / 8080 / 8000 / 8888 | lab scanner sessions caught fall from 9/18 to 2/18; in UNSW homes only 29.7% of 709,086 plaintext-HTTP requests use these ports | select by the payload predicate the note already has (method token or `HTTP/1.`) on any TCP port; let the rate cap bound the cost |
+| Rate cap, R/s total and R/8 per source, drop over the cap | two problems, below | cap requests only, sample inside the budget, R ≥ 256 |
+
+**The port list, in detail.**
+- The lab's application servers run on 3000 and 8983.
+- In homes, most of the rest is UPnP/SOAP on 49152 to 49154 and 5000 (Wemo, Belkin, Samsung): the classic IoT
+  injection surface.
+
+**The rate cap, in detail.**
+- **First-N per second hides the fastest scanners** at every R tried. Path brute force and ffuf against Juice
+  Shop vanish: their signature-bearing requests fall into the dropped tail of each second.
+- **Capping responses makes admitted requests look unanswered,** and H5 counts unanswered as an error. At R = 64
+  this gave a false alert on a home printer.
+- **Suggested rule:**
+  - cap requests only; pass the status line (64 B at most) of every admitted request;
+  - sample inside the per-source budget (the first half, then every 8th request) instead of first-N;
+  - use R ≥ 256. At R = 512 homes lose 0.14% of requests, with 0 incidents in every configuration.
+- **A source over its cap is not evidence by itself.** A benign Wemo switch sustains 172 requests/s on one UPnP
+  path. Path diversity (H2) is what separates scanners from polling devices.
+
+**Not covered.** Plaintext bursts from a real browser (the lab's benign clients are sequential), so the benign
+gate of `[P-httplens]` should include a browser replay. UNSW is a spent set; this was a disclosed further look,
+and nothing was tuned on it.
