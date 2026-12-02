@@ -73,41 +73,54 @@ contract mirrors Neuro's `run_eval.py`).
 **Prompt levers stop here.** The window's own context, about 620 tokens on a real window, and the answer phase
 (3.7 minutes at today's engine speed) remain. The best prompt-side result is about **35% off a real window**.
 
-## 4. The engine: where the large factor is
+## 4. The engine: where the large factor is (corrected 2026-12-02)
 
-**The engine is compute-bound well below what the core can do:**
+**Correction.** The first version of this section treated 1.34 G MAC/s (`[P-smp-simd]`) as the engine's measured
+throughput, and from that concluded the kernels run about 57× below the A76's SDOT peak. That was wrong. The Conductor
+pointed out (PR #1887) that `[P-smp-simd]` times HomePods' own plain-NEON GEMV test (256 × 192, 36.7 µs per job). It
+times neither SDOT nor the model's Q4_K kernels. The figure happened to match 1.72 G MAC per token ÷ 1.205 s by
+coincidence; it is not a measurement of the explainer's code. The conclusion is withdrawn.
 
-| | Figure |
+**What is measured** (the Conductor, PR #1887: same model file, same golden window, one Mac core):
+
+| | Mac core | A76 worker (metal) | Ratio |
+|---|---|---|---|
+| Prefill | 47.0 s (671 ms per pass) | 1,026 s (14,662 ms per pass) | 22× |
+| Answer | 10.0 s (54 ms per token) | 222 s (1,205 ms per token) | 22× |
+| One prefill pass, in answer tokens | 12.4 | 12.2 | — |
+
+The A76 is a uniform 22× slower than one Mac core, in both phases.
+
+**What the engine code predicts.** The Conductor ran `llvm-mca` with the Cortex-A76 model over the compiled kernel
+loops:
+
+| Loop | Predicted cost |
 |---|---|
-| Multiply-accumulates per token (from ftFg's config: hidden 2,048, 28 layers, FFN 6,144, 8 KV heads, tied 151,936-word vocabulary; attention over the context excluded) | ≈ 1.72 G |
-| Measured core throughput, NEON+SDOT (`[P-smp-simd]`) | 1.34 G MAC/s |
-| Predicted time per token from those two | ≈ 1.28 s (measured 1.205 s) |
+| Q4_K pair | 256 MAC in 55–61 cycles |
+| Q6_K half | 512 MAC in 177–183 cycles |
 
-**What the hardware allows** (estimates; HomePods' note gives the same order for the memory floor):
+That predicts about 3.2× the Mac's time: about 175 ms per answer token, and about 3 minutes for the golden job. The
+same method predicts the Mac within about 10%.
 
-| Bound | Figure |
-|---|---|
-| A76 SDOT peak (two 128-bit SIMD pipes × 16 int8 MACs × 2.4 GHz) | ≈ 77 G MAC/s, about 57× the measured figure |
-| Memory floor per answer token (~1.1 GB of weights read per token, LPDDR4X on a 32-bit bus ≈ 17 GB/s) | ≈ 65 ms, about 18× under 1,205 ms |
+**So about 6.8× of the gap is not explained by the engine code.** The candidates are on the board: the worker core's
+clock, the memory attributes of the model window (stage-2 mapping and cacheability), and prefetch. The Conductor has
+asked HomePods for three board rows: the worker clock, the DRAM read rate of the model window, and the cached read rate.
 
-**Prefill is not amortising.** A 16-token pass costs 12.2 answer tokens' worth of time, so prefill pays nearly full
-price per token. With weight reuse across a pass, prefill should approach compute speed.
+**Estimate kept from the first version:** the memory floor per answer token. About 1.1 GB of weights is read per token
+over a ~17 GB/s LPDDR4X bus, so ≈ 65 ms. That is a published-figure estimate, not measured on this board.
 
-**If the kernels reached even a third of the SDOT peak:**
-
-| | Figure |
-|---|---|
-| Throughput | ≈ 25 G MAC/s |
-| Prefill, 1,115 tokens | ≈ 1.3 min |
-| Answer, 184 tokens at the memory floor | ≈ 15–20 s |
-| One explanation | **≈ 1.5–2 min** |
-
-That is an order of magnitude more than every prompt lever together.
+**What this means for the levers:**
+- **If the board rows find the 6.8×**, the golden job drops to about 3 minutes with no engine or prompt change. Every
+  saving in §3 then shrinks by the same factor; as shares, A is ~20% of prefill and B up to ~35% of the job.
+- **Prefill stays poorly amortised on both machines.** A 16-token pass costs ~12 answer tokens. The Conductor's planned
+  batched prefill kernel (decode each weight group once for up to 16 columns, integer-exact) targets exactly that, to
+  be measured on the Mac first.
 
 ## 5. Advice (the operator's choice; the engine is the Conductor's)
 
-1. **Engine kernels first** (int8/SDOT layout, prefill blocking). They are the only lever that can bring an explanation
-   near the Conductor's existing budgets. HomePods named them the largest lever, and the figures above say the same.
+1. **Find the unexplained ~6.8× first.** It is on the board side (clock, memory attributes, prefetch; HomePods' three
+   rows). It is the largest single factor in sight, and no engine or prompt change touches it. Then the Conductor's
+   batched prefill kernel.
 2. **The prefix KV cache (A)** is cheap and model-neutral: about 4 minutes saved today, and about 20% of prefill at any
    engine speed.
 3. **The contract change (B)** is Neuro work: re-run the explainer gates with a static system prompt. It is worth it
@@ -120,6 +133,6 @@ That is an order of magnitude more than every prompt lever together.
 - Answer length is fixed at 184 tokens; real answers vary.
 - The dev cases are short synthetic windows. Production windows near the golden window's size are closer to the
   20.8-minute row.
-- The peak and floor figures in §4 are estimates from published microarchitecture and bus figures, not measured on
-  this board.
+- The memory floor in §4 is an estimate from published bus figures, not measured on this board. §4's first version
+  misread a microbenchmark as the engine's throughput; it was corrected the same day (above).
 - Romanian prompts were not measured.
