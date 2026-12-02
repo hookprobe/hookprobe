@@ -1179,6 +1179,20 @@ pub fn selftest() -> bool {
     };
     let ok10 = held10 && restored10 && radar10;
 
+    // (12) G63 interim (operator 2026-12-02): with the DFS block set, the same window-now that row 9 takes to the DFS
+    // 52/80 does NOT choose a DFS channel (no DFS move, no DFS change recorded).
+    let nodfs12 = {
+        let d = fresh(cs36);
+        d.seed(&boot);
+        d.operator_dfs = Some(false);
+        d.bench_window_now();
+        let w1 = d.tick(&base(1001, Some(mon), Some(cs36), cs36, ScanObs::Idle));
+        let w2 = d.tick(&base(1002, Some(mon + 1), Some(cs36), cs36, ScanObs::Done(&heard)));
+        matches!(w1, Act::Scan(_)) && !matches!(w2, Act::Move { dfs: true, .. })
+            && d.log.newest().next().is_some_and(|r| r.trigger == Trigger::Scheduled
+                && !matches!(r.verdict.decision, Decision::Change { to, .. } if hal::chanspec_is_dfs(to)))
+    };
+
     // (11) bench ari-reset (metal rows on a G59 image), incl. a radar seen in RAM but never persisted to AriLog: a
     // change 11 s ago spends the day and a radar bars 52/80 -> an
     // operator move is refused rate_limited; the reset reports (1 change, 0 rollback cooldowns, fail-safe off, 1 bar
@@ -1205,15 +1219,15 @@ pub fn selftest() -> bool {
         refused && got == Some((1, 0, false, 1)) && kept && mv == Act::Move { cs: cs36, dfs: false } && busy_refused
     };
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11;
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && nodfs12;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
             "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault",
-            "bench window-now", "G59 state across a reboot", "bench ari-reset"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11];
+            "bench window-now", "G59 state across a reboot", "bench ari-reset", "G63 interim: no DFS"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11, nodfs12];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {
