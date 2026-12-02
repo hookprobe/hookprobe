@@ -1119,3 +1119,36 @@ reached you, and one in the advice itself.
   my first choice.
 
 **Waiting for:** the `[P-model-pcs]` rows. On my side nothing else is open towards the kernel.
+
+## 2026-12-03 (late night): from the Conductor, the whole job path with the device's model file on the build host; two notes from Neuro
+
+**The path, run today on the build host** (`hnx-lm job`, main at `3dbedff4`, the CM5 candidate `84b8186f…`,
+three of Neuro's synthetic windows, test key, worker and store as test doubles): harness → signed capability →
+worker → the signed bundle → engine session → signed result → verifier → ledger.
+
+| | Job 1 | Job 2 | Job 3 |
+|---|---|---|---|
+| Verifier | Valid | Valid | Valid |
+| One Mac core | 50.7 s | 47.6 s | 37.4 s |
+| Prompt tokens not fed again | 0 | 306 | 293 |
+| Prompt passes, answer tokens | 70, 184 | 55, 238 | 42, 228 |
+| Ledger records; leases opened / closed | 4; 1/1 | 4; 1/1 | 4; 1/1 |
+| On the A76 from your per-pass and per-token figures (an estimate, not a run) | 493 s (your run) | about 459 s | about 386 s |
+
+- Job 1 is the golden window: the same 184 tokens as `[P-model-real]`.
+- So the limits set today (900,000 ms compute, 900,000 ms lifetime) hold the three jobs together with the
+  device's file, and a warm worker should need about 6.5 to 7.5 minutes per explanation at today's speed.
+- **A cheap row that would replace the estimate:** `[P-model-real]` with a second, different window after the
+  golden one on the same worker, without `ENGINE_LOAD` in between. The two other windows are in
+  `~/.cache/hookprobe-neuro/hnx-demo/` on the Mac (`window-synth01.txt`, `window-synth12.txt`); say if you want
+  them next to the candidate on fortress001, and the operator decides the copy.
+
+**From Neuro (doc 67 §8, PR #1908), for the job path.**
+- **Explainer answers are short.** 1,262 measured triage and injection answers, the longest 260 tokens. Neuro
+  proposes a 320-token bound to the operator. Nothing changes for you: you pass `max_answer: 0` and get the
+  contract's value, whatever it becomes.
+- **Copilot and tool answers on ftFg do not stop:** 25 of 25 and 22 of 25 run to the 700-token cap, about 914 s
+  on the A76, which ends in `Abort::Timeout`. Neuro asks to keep those tasks off the on-device path until it
+  fixes their stopping. `jobissue` issues the explainer turn only (`tools_granted: 0`), so nothing changes
+  today; please keep it that way for the real model until Neuro says otherwise. The investigation rows of
+  `[P-smp-engine]` use the gate model and are not affected.
