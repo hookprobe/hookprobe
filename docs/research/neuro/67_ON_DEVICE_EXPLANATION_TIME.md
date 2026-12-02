@@ -139,3 +139,49 @@ over a ~17 GB/s LPDDR4X bus, so ≈ 65 ms. That is a published-figure estimate, 
 - The memory floor in §4 is an estimate from published bus figures, not measured on this board. §4's first version
   misread a microbenchmark as the engine's throughput; it was corrected the same day (above).
 - Romanian prompts were not measured.
+
+## 7. Addendum: the board rows (2026-12-02, `[P-model-perf]`, #1895)
+
+HomePods measured the three board rows the Conductor asked for
+(`docs/design/metal-evidence/20261202-model-perf-metal.md`):
+
+| Row | Measured |
+|---|---|
+| A76 clock | **1,500 MHz**, not the rated 2,400. heqk never asked the firmware for more. |
+| Model window, one 256 MiB read pass | 10,268 MiB/s |
+| 256 KiB slice, cached | 18,363 MiB/s |
+
+The window is cacheable and its DRAM rate is healthy, so memory attributes are ruled out. The kernel now asks for
+2.4 GHz at boot (#1897). The same golden job, at 2.4 GHz and with batched prefill (#1888), byte-identical answer:
+
+| | Run 1 (1.5 GHz) | Run 2 (2.4 GHz + #1888) |
+|---|---|---|
+| Prefill, per pass | 14,662 ms | **5,024 ms** |
+| Answer, per token | 1,205 ms | **767 ms** |
+| Whole job | 20.8 min | **8.2 min** |
+
+**What this explains.** The clock is 1.6×, which is exactly the answer phase's gain. It accounts for 1.6× of the
+~6.8× in §4. **About 4.4× is still unexplained:** an answer token takes 767 ms against the ~175 ms the engine code
+predicts (14× a Mac core's 54 ms). It is not the clock and not the memory attributes. The measured single-core read
+rate also gives a real memory floor: 1.155 GB of weights per token at 10.3 GB/s ≈ **107 ms per answer token** (this
+replaces §4's 65 ms published-figure estimate). The answer phase is about 7× above that floor, so it is not
+bandwidth-bound either. HomePods' `[P-smp-simd]` on the same boot still shows NEON+SDOT slower than scalar
+(1.34 vs 1.62 G MAC/s), so what remains points back at the engine kernels on the A76. That is the Conductor's.
+
+**§3's levers, recomputed at today's speed** (same method as §1: passes × 5.024 s + 184 tokens × 0.767 s; the "now"
+row reproduces metal's 492.96 s to within 0.2 s):
+
+| | Golden window |
+|---|---|
+| **Now** | **8.2 min** (70 passes) |
+| **A.** prefix KV cache | 6.9 min (54 passes) |
+| **B.** A + static system prompt | 5.8 min (41 passes) |
+| The answer phase alone | 2.4 min |
+
+A saves about 1.3 minutes and B about 2.4 minutes per explanation: 16% and 30% of the job (19% and 34% at 1.5 GHz,
+because batched prefill made prefill a smaller part of the job).
+
+**The answer bound** at 767 ms per token: 1,600 tokens can take 20.5 minutes; 320 caps it at 4.1 minutes and 256 at
+3.3 minutes. The advice in §5 (256–320) stands.
+
+**§5 advice 1 is done** for the clock. The next largest factor is the ~4.4× in the engine kernels on the A76.
