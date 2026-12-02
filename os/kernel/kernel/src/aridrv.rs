@@ -134,8 +134,10 @@ pub struct Obs<'a> {
     pub allowed: &'a [u16],
     /// radar=1 read back at the last AP start.
     pub radar_on: bool,
-    /// Operating chanspec readback.
+    /// The OPERATING chanspec readback (our BSS's own); None = no proof (G63: never the configured value).
     pub current: Option<u16>,
+    /// An operating readback has been possible this boot; without one ARI never moves (it would move blind, G63).
+    pub operating_ever: bool,
     /// The chanspec the AP loop believes it is on (`chosen_cs`).
     pub chosen: u16,
     pub serving: bool,
@@ -217,6 +219,8 @@ pub struct Driver {
     restored: bool,
     /// G59: (dated records replayed, changes in the last 24 h, channels cooling) for the console, once.
     restore_note: Option<(u16, u8, u8)>,
+    /// G63: the "no operating readback, no moves" halt has been said this boot.
+    halt_noted: bool,
 }
 
 /// Scan budget for the deep assessment = the `hal::ari` budget.
@@ -261,6 +265,7 @@ impl Driver {
             history_ok: false,
             restored: false,
             restore_note: None,
+            halt_noted: false,
         }
     }
 
@@ -598,7 +603,7 @@ impl Driver {
         }
         let faulty;
         let o = match self.phase {
-            Phase::Executing { target, .. } if o.now_s < self.fail_until_s && o.current == Some(target) => {
+            Phase::Executing { target, .. } if o.now_s < self.fail_until_s && o.current.is_some_and(|c| readback_matches(target, c)) => {
                 faulty = Obs { current: Some(0xffff), ..*o };
                 &faulty
             }
@@ -612,7 +617,9 @@ impl Driver {
         // Someone else moved the AP (a bench wifi-diag move, a heal restart): end any move in flight without a
         // rollback on top, and follow the AP's actual channel.
         if let Phase::Executing { exec, target, .. } = self.phase {
-            if o.chosen != target && o.chosen != exec.lkg {
+            // block compare (review): a followed operating channel in the target's 80 MHz block under another primary is
+            // the target, not an external move — the verify / escalation then books the failed target's cooldown
+            if !readback_matches(target, o.chosen) && !readback_matches(exec.lkg, o.chosen) {
                 self.outcome(o.utc_s.unwrap_or(o.now_s), Outcome::Yielded(Fail::External));
                 self.phase = Phase::Idle;
             }
@@ -641,10 +648,13 @@ impl Driver {
                         Act::None
                     }
                     ExecAct::Escalate(f) => {
+                        // the rollback did not verify on the operating channel: one more restart on the LKG (the bounce
+                        // that retuned on metal, G63); the driver is idle after it, so this is bounded — a radio that
+                        // still misbehaves is the Wi-Fi self-heal's (its own classifier), not another ARI move
                         self.ari.rolled_back(target, o.now_s);
                         self.outcome(at, Outcome::Escalated(f));
                         self.phase = Phase::Idle;
-                        Act::None
+                        Act::Move { cs: exec.lkg, dfs: hal::chanspec_is_dfs(exec.lkg) }
                     }
                     ExecAct::Yield(f) => {
                         // the heal owns the radio; not the candidate's fault, so no history penalty
@@ -666,6 +676,29 @@ impl Driver {
             },
             Phase::Idle => {
                 if o.heal {
+                    return Act::None;
+                }
+                // G63: no operating-channel readback this boot -> no verify is possible -> no move. Checked BEFORE a trigger
+                // is spent (a request / window stays pending and runs once a readback works) and before any off-channel
+                // scan; one Halt record per boot says why (the console prints it as `decision HALT (no_operating_readback)`).
+                if !o.operating_ever {
+                    let pending = self.operator_req
+                        || self.window_now
+                        || o.utc_s.is_some_and(|u| window_due(&self.sched, u, self.tz_offset_s, self.jitter_s, self.last_window_utc));
+                    if pending && !self.halt_noted {
+                        self.halt_noted = true;
+                        let v = Verdict { decision: Decision::Halt(Reject::NoOperatingReadback), cur_lo: 0, cur_hi: 0, best_cs: 0, best_lo: 0, best_hi: 0 };
+                        self.log.record(CalRecord {
+                            at_s: o.utc_s.unwrap_or(o.now_s),
+                            trigger: if self.operator_req { Trigger::Operator } else { Trigger::Scheduled },
+                            from: o.chosen,
+                            verdict: v,
+                            quality: Quality::Modelled,
+                            candidates: 0,
+                            active_clients: self.active_clients(o),
+                            outcome: Outcome::None,
+                        });
+                    }
                     return Act::None;
                 }
                 let trigger = if self.operator_req {
@@ -851,7 +884,7 @@ pub fn selftest() -> bool {
     let boot = [(cs36, -50i16), (cs36, -55), (cs36, -60), (1 | 0x1000, -40), (6 | 0x1000, -40), (11 | 0x1000, -40)];
     let sun_0305 = 3 * DAY + 3 * 3600 + 300; // 1970-01-04 (a Sunday) 03:05 UTC
     let base = |now_s, utc, cur, chosen, scan| Obs {
-        now_s, utc_s: utc, allowed: &list, radar_on: true, current: cur, chosen, serving: true, stations: 2,
+        now_s, utc_s: utc, allowed: &list, radar_on: true, current: cur, operating_ever: true, chosen, serving: true, stations: 2,
         rx_frames: 0, active_measured: None, heal: false, scan,
     };
     // One driver at a time, in the static (a Driver carries its 64-record log: keep it off the 16 KiB stacks).
@@ -1219,15 +1252,26 @@ pub fn selftest() -> bool {
         refused && got == Some((1, 0, false, 1)) && kept && mv == Act::Move { cs: cs36, dfs: false } && busy_refused
     };
 
-    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && nodfs12;
+    // (13) G63 review: no operating-channel readback this boot -> an operator request does not move (ARI halts)
+    let halt13 = {
+        let d = fresh(cs44);
+        d.seed(&boot);
+        d.request_to(cs36);
+        let none = d.tick(&Obs { operating_ever: false, ..base(1001, None, Some(cs44), cs44, ScanObs::Idle) }) == Act::None && !d.busy();
+        let recorded = d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Halt(Reject::NoOperatingReadback));
+        let moves = d.tick(&base(1002, None, Some(cs44), cs44, ScanObs::Idle)) == Act::Move { cs: cs36, dfs: false };
+        none && recorded && moves
+    };
+
+    let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && nodfs12 && halt13;
     uninstall(); // the AP loop installs the real one
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
     // the failing sub-cases FIRST (a CI log truncates the long line, heqk session 2026-11-29)
     if !ok {
         let names = ["window/scan/DFS move/commit", "rollback", "active clients skip", "operator + self-heal yield",
             "radar during CAC", "scan guard/external move/caps", "AriLog persistence", "bench request_to + readback fault",
-            "bench window-now", "G59 state across a reboot", "bench ari-reset", "G63 interim: no DFS"];
-        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11, nodfs12];
+            "bench window-now", "G59 state across a reboot", "bench ari-reset", "G63 interim: no DFS", "G63 halt without an operating readback"];
+        let flags = [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, reset11, nodfs12, halt13];
         kprint!(" [P-aridrv] FAILING:");
         for (n, f) in names.iter().zip(flags) {
             if !f {
