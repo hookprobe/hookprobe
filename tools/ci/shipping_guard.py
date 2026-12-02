@@ -68,6 +68,9 @@ FORBIDDEN = {
     "kr2": "ADR 0074 KR-2 workload store types + verifier (QEMU/bench until PR-4 after the soak; the MVP image is frozen)",
     "kr2-degrade": "ADR 0074 KR-2 K4 QEMU gate: the built-in workloads are not used and the store holds a refused engine",
     "kr3": "KR-3 (1)+(2) Conductor C1 sealed counter + epoch regions and [P-cond-ctr] (QEMU/bench until the signer and its G46 review)",
+    "modelup": "P4 phase 2 bench model upload (streamed 64 KiB chunk route, eMMC model gate, HQMSIG1 interim boot-root key)",
+    "modelup-core": "P4 phase 2 model-upload logic + [P-model-up] QEMU gate (via smpboot)",
+    "modelsig": "hal::modelsig (HQMSIG1 + the model gate), pulled only by modelup / modelup-core",
 }
 
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")

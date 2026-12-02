@@ -119,3 +119,23 @@ The tool was checked on sparse image files (`--size-ok`) with the factory layout
 - **The device checks:** a non-bench size is refused without `--size-ok`, and a path that is neither a block device
   nor an image file is refused. The partition-path and mounted-partition refusals read `/sys/class/block` and
   `/proc/self/mounts`.
+
+## With a `modelup` kernel (P4 phase 2, bench)
+
+A kernel built with the bench feature `modelup` loads only a **signed** package from p3: the half starts with a
+16-sector `HQMSIG1` block, and the container follows it (design note, "Phase 2 as built").
+
+- **First write over rpiboot (this runbook).** Sign the gate container first, then pass the package to `--model`:
+  ```
+  os/build/heqk-sign/target/release/heqk-sign model <keydir> <smpengine OUT_DIR>/model.container model.hqm --gen 1
+  os/build/heqk-sign/target/release/heqk-sign model-verify <keydir> model.hqm
+  sudo python3 -I tools/flash/add-model-volume.py /dev/sdX --write --confirm /dev/sdX --model model.hqm
+  ```
+  - The tool writes the whole package into half A. The manifest records the **container's** length.
+  - The printed model hash, and the one `--verify` checks, are the container's sha256.
+  - A bare container keeps working exactly as before, for a kernel without `modelup`.
+- **Every later model goes over the upload path, not this runbook.** Use `POST /api/upload/model-begin` →
+  `model-chunk` (≤ 64 KiB each) → `model-finish` → `model-activate`. Activate needs an owner-signed HQMGMT1
+  envelope with arg `0xfd`. The upload writes only the inactive half and flips the manifest, and the new model loads
+  at the next boot.
+- **ModelFloor rises only after that boot.** A generation below it is refused at begin, at finish and at boot.
