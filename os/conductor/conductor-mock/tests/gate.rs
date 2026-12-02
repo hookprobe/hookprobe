@@ -444,6 +444,27 @@ fn output_unit_budget_caps_the_capability() {
     assert!(matches!(r.outcome, Some(Outcome::Rejected(Violation::Usage))), "{:?}", r.outcome);
 }
 
+/// The per-call compute ceiling (the operator's decision of 2026-12-03, from the CM5's measured speed): a job
+/// may ask for up to 15 minutes per call and not one millisecond more. The capability's lifetime is a separate,
+/// shorter bound, and the harness never asks for more than it.
+#[test]
+fn the_per_call_compute_ceiling_is_fifteen_minutes() {
+    use conductor_core::limits::{MAX_COMPUTE_MS, MAX_TTL_MS};
+    assert_eq!(MAX_COMPUTE_MS, 900_000);
+    let decode = |per_call: u32| {
+        let mut spec = Box::new(conductor_core::job::JobSpec::EMPTY);
+        spec.decode_into(&JobBuilder { per_call, compute_total: 2_000_000, deadline: 10_000_000, ..Default::default() }.encode()).map(|()| spec.budget.per_call_compute_ms)
+    };
+    assert_eq!(decode(MAX_COMPUTE_MS), Ok(MAX_COMPUTE_MS));
+    assert_eq!(decode(MAX_COMPUTE_MS + 1), Err(conductor_core::job::JobError::Budget));
+    assert_eq!(decode(0), Err(conductor_core::job::JobError::Budget));
+    // The capability carries the job's own per-call budget, and a lifetime no longer than MAX_TTL_MS.
+    let job = JobBuilder { per_call: MAX_COMPUTE_MS, compute_total: 2_000_000, deadline: 10_000_000, ..Default::default() };
+    let (r, _) = run_simple(&job, &[ANSWER_DESC], Tamper::None);
+    assert_eq!(r.sign_requests[0].max_compute_ms, MAX_COMPUTE_MS);
+    assert_eq!(r.sign_requests[0].ttl_ms, MAX_TTL_MS);
+}
+
 #[test]
 fn deadline_aborts() {
     let job = JobBuilder { deadline: 1_005, ..Default::default() };
