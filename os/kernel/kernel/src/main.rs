@@ -4034,7 +4034,43 @@ fn cm5_p10_probe() {
                                 #[cfg(feature = "wpa3")]
                                 cyw43::ap_sae_forget_all();
                                 let mut hp = MetalHeal { ssid: ap_ssid, cs: chosen_cs, gtk: &gtk, ap: &mut ap, head: None, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
-                                let ok = hp.start();
+                                let mut ok = hp.start();
+                                // G63 (metal ARI M9 2026-12-02): a restart soon after another brought the previous BSS back on
+                                // its old channel while the configured chanspec read the new one. Check the OPERATING channel (a
+                                // configured fallback proves nothing) — never during a CAC (a false mismatch would restart it) —
+                                // and restart once more if it is off target (a second restart retuned on metal). The CAC skip
+                                // applies only when the TARGET is DFS: a rollback that leaves the BSS on DFS starts a CAC THERE,
+                                // which is exactly the case to catch. Still off target AND on DFS: follow the radio — chosen_cs
+                                // = the operating channel and the DFS watch armed for it, so CAC / radar / fallback work as at
+                                // boot and the AP keeps serving; with no operating readback at that point, one more bounce (the
+                                // path proven on metal) — never a bare stop.
+                                if ok && !(hal::chanspec_is_dfs(chosen_cs) && cyw43::dfs_cac_state() == Some(1)) {
+                                    if let Some(op) = cyw43::operating_chanspec().filter(|&c| !hal::ari::readback_matches(chosen_cs, c)) {
+                                        kprint!("   [AP-MOVE] operating {:#06x} != target {:#06x} (configured {:?}): restarting once more (G63)\n",
+                                            op, chosen_cs, cyw43::configured_chanspec());
+                                        let _ = cyw43::ap_stop();
+                                        #[cfg(feature = "wpa3")]
+                                        cyw43::ap_sae_forget_all();
+                                        ok = hp.start();
+                                        let op2 = cyw43::operating_chanspec();
+                                        kprint!("   [AP-MOVE] after the second restart: operating {:?}\n", op2);
+                                        match op2 {
+                                            Some(c) if !hal::ari::readback_matches(chosen_cs, c) && hal::chanspec_is_dfs(c) => {
+                                                chosen_cs = c;
+                                                dfs_watch = Some(hal::DfsWatch::new());
+                                                kprint!("   [AP-MOVE] still on DFS {:#06x}: DFS watch armed on the operating channel (G63)\n", c);
+                                            }
+                                            None => {
+                                                kprint!("   [AP-MOVE] no operating readback after the second restart: one more bounce (G63)\n");
+                                                let _ = cyw43::ap_stop();
+                                                #[cfg(feature = "wpa3")]
+                                                cyw43::ap_sae_forget_all();
+                                                ok = hp.start();
+                                            }
+                                            Some(_) => {}
+                                        }
+                                    }
+                                }
                                 clear_station_v6_state();
                                 wifi_tx_dropped += (wq_n + pq_n) as u32;
                                 wq_n = 0;
@@ -4371,6 +4407,7 @@ fn cm5_p10_probe() {
                         let mut last_ev_drain = now();
                         // "stays on the chosen channel": read the operating chanspec back every 12th beat (~60 s)
                         let (mut beat_n, mut ch_checks, mut ch_mismatch, mut ch_last) = (0u32, 0u32, 0u32, 0u16);
+                        let (mut ch_bss, mut ch_cfg): (Option<u16>, Option<u16>) = (None, None);
                         // OS-image update (production phase 1): after an activation, give the HTTP
                         // response 2 s to leave, then reboot ONCE into the slot tryboot.txt names.
                         #[cfg(all(feature = "p15-write", feature = "mcserve"))]
@@ -4802,7 +4839,7 @@ fn cm5_p10_probe() {
                             if !wifi_off && dfs_watch.is_some() && now() / freq != dfs_last_s {
                                 dfs_last_s = now() / freq;
                                 let st = cyw43::dfs_cac_state();
-                                let on = cyw43::current_chanspec().map(|c| c == chosen_cs);
+                                let on = cyw43::operating_chanspec().map(|c| hal::ari::readback_matches(chosen_cs, c)).filter(|_| st != Some(1)); // G63: operating only, block compare, unknown during the CAC
                                 // Infineon 2026-11-25: without radar = 1 the firmware runs the CAC but detects no radar — never
                                 // stay on a DFS channel unless the AP start confirmed radar detection (cyw43::radar_on).
                                 let act = if !cyw43::radar_on() {
@@ -4937,7 +4974,8 @@ fn cm5_p10_probe() {
                                         utc_s,
                                         allowed: cyw43::allowed_chanspecs(),
                                         radar_on: cyw43::radar_on(),
-                                        current: cyw43::current_chanspec(),
+                                        current: cyw43::operating_chanspec(),
+                                        operating_ever: cyw43::operating_ever(),
                                         chosen: chosen_cs,
                                         serving: ap.serve_ready(),
                                         stations: stas.len() as u16,
@@ -4984,7 +5022,7 @@ fn cm5_p10_probe() {
                                             match out {
                                                 Some(hal::ari::Outcome::Committed { recover_s }) => kprint!("   [ARI] outcome committed (clients back after {} s)\n", recover_s),
                                                 Some(hal::ari::Outcome::RolledBack(f)) => kprint!("   [ARI] outcome rolled_back ({})\n", hal::ari::fail_name(f)),
-                                                Some(hal::ari::Outcome::Escalated(f)) => kprint!("   [ARI] outcome escalated ({}) -> Wi-Fi self-heal\n", hal::ari::fail_name(f)),
+                                                Some(hal::ari::Outcome::Escalated(f)) => kprint!("   [ARI] outcome escalated ({}) -> AP restart on the last-known-good\n", hal::ari::fail_name(f)),
                                                 Some(hal::ari::Outcome::Yielded(f)) => kprint!("   [ARI] outcome yielded ({})\n", hal::ari::fail_name(f)),
                                                 _ => {}
                                             }
@@ -5906,15 +5944,18 @@ fn cm5_p10_probe() {
                                                 }
                                             }
                                             if beat_n % 12 == 0 && !wifi_off {
-                                                if let Some(cs) = cyw43::current_chanspec() {
+                                                ch_bss = cyw43::bss_chanspec();
+                                                ch_cfg = cyw43::configured_chanspec();
+                                                if let Some(cs) = ch_bss {
                                                     ch_checks += 1;
                                                     ch_last = cs;
-                                                    if cs != chosen_cs {
+                                                    if !hal::ari::readback_matches(chosen_cs, cs) {
                                                         ch_mismatch += 1;
                                                     }
                                                 }
                                             }
-                                            kprint!("   [P11-AP3 chan] chosen {:#06x} | readbacks={} mismatches={} last={:#06x}\n", chosen_cs, ch_checks, ch_mismatch, ch_last);
+                                            kprint!("   [P11-AP3 chan] chosen {:#06x} | readbacks={} mismatches={} last={:#06x} (operating; bss {:?}, configured {:?}, fallbacks {})\n",
+                                                chosen_cs, ch_checks, ch_mismatch, ch_last, ch_bss, ch_cfg, cyw43::readback_fallbacks());
                                             {
                                                 let s = unsafe { V6.stats };
                                                 let l = unsafe { uplink::WAN6_LIVE };
