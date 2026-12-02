@@ -15,7 +15,7 @@
 //! | `ReachFloor` | 0 | 16 | segmentation reach-floor log (existing, M4.5) |
 //! | (reserved) | 16 | 2032 | bench self-tests (offset 1024, p15-bench) — never a product writer |
 //! | `Header` | 2048 | 8 | layout magic + version (format-on-first-use) |
-//! | `G19Ctr` | 2056 | 2 | ADR 0069 G19 msg1 counter (two records written alternately); then KR-3 `CondCtr` 2058+2, `CondEpoch` 2060+2 (`kr3`, end of file) |
+//! | `G19Ctr` | 2056 | 2 | ADR 0069 G19 msg1 counter (two records written alternately); then KR-3 `CondCtr` 2058+2, `CondEpoch` 2060+2, `CondAnchor` 2062+2 (`kr3`, end of file) |
 //! | `P0Replay` | 2064 | 4 | ADR 0071 P0 node replay state: capability high-water + revocation epoch (ADR 0069 records, 2 sectors each) |
 //! | `AriLog` | 2068 | 16 | #160 ARI calibration history: HMAC'd ring, one record per sector (kernel/src/arilog.rs) |
 //! | `Journal` | 4096 | 512 | ADR 0055 owner policy journal (append area + A/B checkpoints), 256 KiB |
@@ -44,7 +44,7 @@ pub const MIN_SECT: u64 = EVIDENCE_OFF + EVIDENCE_MIN;
 pub enum Region {
     ReachFloor,
     Header,
-    G19Ctr, #[cfg(feature = "kr3")] CondCtr, #[cfg(feature = "kr3")] CondEpoch,
+    G19Ctr, #[cfg(feature = "kr3")] CondCtr, #[cfg(feature = "kr3")] CondEpoch, #[cfg(feature = "kr3")] CondAnchor,
     P0Replay,
     AriLog, #[cfg(feature = "modelup-core")] ModelFloor,
     Journal,
@@ -73,7 +73,7 @@ impl DataVol {
         let (off, len) = match r {
             Region::ReachFloor => REACH_FLOOR,
             Region::Header => HEADER,
-            Region::G19Ctr => G19_CTR, #[cfg(feature = "kr3")] Region::CondCtr => COND_CTR, #[cfg(feature = "kr3")] Region::CondEpoch => COND_EPOCH,
+            Region::G19Ctr => G19_CTR, #[cfg(feature = "kr3")] Region::CondCtr => COND_CTR, #[cfg(feature = "kr3")] Region::CondEpoch => COND_EPOCH, #[cfg(feature = "kr3")] Region::CondAnchor => COND_ANCHOR,
             Region::P0Replay => P0_REPLAY,
             Region::AriLog => ARI_LOG, #[cfg(feature = "modelup-core")] Region::ModelFloor => MODEL_FLOOR,
             Region::Journal => JOURNAL,
@@ -129,7 +129,7 @@ pub fn selftest() -> bool {
     part(&mut mbr, 1, 0xDA, p2, 15_000_000);
     let dv = DataVol::from_mbr(&mbr);
     let found = dv.map(|d| d.bounds()) == Some((p2 as u64, p2 as u64 + 15_000_000));
-    let regions = [Region::ReachFloor, Region::Header, Region::G19Ctr, Region::P0Replay, Region::AriLog, Region::Journal, Region::Store, Region::Staging, Region::Evidence]; #[cfg(feature = "kr3")] let regions = [regions[0], regions[1], regions[2], Region::CondCtr, Region::CondEpoch, regions[3], regions[4], regions[5], regions[6], regions[7], regions[8]];
+    let regions = [Region::ReachFloor, Region::Header, Region::G19Ctr, Region::P0Replay, Region::AriLog, Region::Journal, Region::Store, Region::Staging, Region::Evidence]; #[cfg(feature = "kr3")] let regions = [regions[0], regions[1], regions[2], Region::CondCtr, Region::CondEpoch, Region::CondAnchor, regions[3], regions[4], regions[5], regions[6], regions[7], regions[8]];
     let (mut inside, mut disjoint) = (true, true);
     if let Some(d) = dv {
         let (blo, bhi) = d.bounds();
@@ -167,7 +167,7 @@ pub const COND_CTR: (u64, u64) = (2058, 2);
 pub const COND_EPOCH: (u64, u64) = (2060, 2);
 
 /// P4 phase 2 (K2, bench `modelup`): the model anti-rollback floor, a sealed 2-sector record (kernel/src/modelup.rs)
-/// right after `AriLog` (2068 + 16). 2058..2061 belong to KR-3.
+/// right after `AriLog` (2068 + 16). 2058..2063 belong to KR-3.
 #[cfg(feature = "modelup-core")]
 pub const MODEL_FLOOR: (u64, u64) = (ARI_LOG.0 + ARI_LOG.1, 2);
 
@@ -183,3 +183,9 @@ fn model_floor_check(d: &DataVol, others: &[Region]) -> (bool, bool) {
     });
     (lo >= blo && hi <= bhi && lo < hi && MODEL_FLOOR == (2084, 2), disjoint)
 }
+
+/// KR-3 (6), ADR 0071 C1: the Conductor ledger's sealed anchor (head seq + MAC, the head's evidence-log seq and the
+/// record budget), two alternating records keyed by the ledger key, in the last free pair before `P0Replay`.
+/// `CondCtr`, `CondEpoch` and `CondAnchor` are contiguous (2058..2064): one Gate-2 window of six sectors.
+#[cfg(feature = "kr3")]
+pub const COND_ANCHOR: (u64, u64) = (2062, 2);
