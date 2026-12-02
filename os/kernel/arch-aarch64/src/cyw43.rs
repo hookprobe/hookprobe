@@ -1342,16 +1342,44 @@ pub fn bss_chanspec() -> Option<u16> {
 
 /// Set once the operating-channel source has been reported unavailable (once per boot).
 static BSS_CS_NOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Set once a `bss_info` read has given an operating chanspec this boot.
+static BSS_CS_EVER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Readbacks that fell back to the configured chanspec (no proof), this boot.
+static BSS_CS_FALLBACKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// The channel readback every check uses (ARI verify, the DFS watch, the AP loop's channel check): the OPERATING
-/// chanspec of our BSS when the firmware reports it, else the configured one (G63) — and the fallback is said, once
-/// per boot, so a metal run shows which source is live.
-pub fn current_chanspec() -> Option<u16> {
-    let op = bss_chanspec();
-    if op.is_none() && !BSS_CS_NOTED.swap(true, core::sync::atomic::Ordering::Relaxed) {
-        crate::_print(format_args!("   [ARI] operating channel unavailable (bss_info), verify uses the configured chanspec\n"));
+/// The channel readback with its SOURCE (G63): the OPERATING chanspec of our BSS when the firmware reports it, else
+/// the configured one, tagged so no check mistakes it for proof. Every fallback is counted; the first is said.
+pub fn chanspec_readback() -> Option<(u16, hal::ari::ReadSrc)> {
+    use core::sync::atomic::Ordering::Relaxed;
+    if let Some(cs) = bss_chanspec() {
+        BSS_CS_EVER.store(true, Relaxed);
+        return Some((cs, hal::ari::ReadSrc::Operating));
     }
-    hal::ari::operating_readback(op, configured_chanspec)
+    BSS_CS_FALLBACKS.fetch_add(1, Relaxed);
+    if !BSS_CS_NOTED.swap(true, Relaxed) {
+        crate::_print(format_args!("   [ARI] operating channel unavailable (bss_info), verify uses the configured chanspec — as NO proof (G63)\n"));
+    }
+    configured_chanspec().map(|cs| (cs, hal::ari::ReadSrc::Configured))
+}
+
+/// The OPERATING chanspec, or None when the firmware gives no proof (what every verify and the DFS watch use).
+pub fn operating_chanspec() -> Option<u16> {
+    hal::ari::verify_readback(chanspec_readback())
+}
+
+/// Any readback, operating or configured — for display only (boot line, bench replies), never for a verify.
+pub fn current_chanspec() -> Option<u16> {
+    chanspec_readback().map(|(cs, _)| cs)
+}
+
+/// An operating chanspec has been read at least once this boot (ARI halts without one: it never moves blind).
+pub fn operating_ever() -> bool {
+    BSS_CS_EVER.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Readbacks that fell back to the configured chanspec this boot.
+pub fn readback_fallbacks() -> u32 {
+    BSS_CS_FALLBACKS.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// The firmware DFS state machine: word 0 of the `dfs_status` iovar (wl_dfs_status: state, duration ms, cleared

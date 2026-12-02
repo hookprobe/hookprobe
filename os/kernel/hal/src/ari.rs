@@ -723,15 +723,29 @@ impl Ari {
     }
 }
 
-/// G63: the channel readback for every verify is the OPERATING chanspec of our BSS when the firmware reports one;
-/// the configured value (`chanspec` iovar, what was last SET) is only the fallback — on metal (ARI M9, 2026-12-02) it
-/// read the target while the BSS beaconed elsewhere, so a verify on it passed a move / rollback that never happened.
-pub fn operating_readback(operating: Option<u16>, configured: impl FnOnce() -> Option<u16>) -> Option<u16> {
-    operating.or_else(configured)
+/// Where a channel readback came from (G63). Only `Operating` (our BSS's own chanspec, `WLC_GET_BSS_INFO`) proves the
+/// channel in use; `Configured` (the `chanspec` iovar) is what was last SET — on metal (ARI M9, 2026-12-02) it read
+/// the target while the BSS beaconed elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadSrc {
+    Operating,
+    Configured,
+}
+
+/// G63 (review item 1): what a verify may use — the OPERATING chanspec only. A configured fallback is NO proof (it is
+/// the value just set: the target while settling, the last-known-good while rolling back), so it becomes None and the
+/// verify treats it as a missing readback: Settle / Recover -> Rollback(Readback), RollingBack -> wait, then Escalate.
+pub fn verify_readback(r: Option<(u16, ReadSrc)>) -> Option<u16> {
+    match r {
+        Some((cs, ReadSrc::Operating)) => Some(cs),
+        _ => None,
+    }
 }
 
 /// Fixed part of brcmf_bss_info_le up to and including ie_length (@120): a reply must cover it.
 pub const BSS_INFO_FIXED: usize = 124;
+/// brcmf_bss_info_le.version (BRCMF_BSS_INFO_VERSION = 109): any other layout is refused.
+pub const BSS_INFO_VERSION: u32 = 109;
 
 /// G63: our BSS's operating chanspec from a `WLC_GET_BSS_INFO` reply buffer (u32 buffer length, then
 /// brcmf_bss_info_le; chanspec @72, the offset the escan parse reads on metal). The control path copies only what the
@@ -740,6 +754,9 @@ pub const BSS_INFO_FIXED: usize = 124;
 pub fn bss_info_chanspec(reply: &[u8]) -> Option<u16> {
     let bi = reply.get(4..)?;
     if bi.len() < BSS_INFO_FIXED {
+        return None;
+    }
+    if u32::from_le_bytes([bi[0], bi[1], bi[2], bi[3]]) != BSS_INFO_VERSION {
         return None;
     }
     let len = u32::from_le_bytes([bi[4], bi[5], bi[6], bi[7]]) as usize;
@@ -1973,17 +1990,25 @@ pub fn selftest() -> u32 {
             && rolled.at_s >= WALL_CLOCK_MIN_S && 3000 < WALL_CLOCK_MIN_S;
         row(24, safe && nop && rest && one);
     }
-    // Q26 (G63): verify reads the OPERATING channel. The configured chanspec says the target while the BSS is elsewhere
-    // -> the verify rolls back; a rollback whose configured value says the LKG while the BSS is still on the target is
-    // NOT RolledBack; with no operating value the configured one is used.
+    // Q26 (G63 + review item 7): verify reads the OPERATING channel only.
+    // (a) settle: the configured chanspec says the target (no proof) -> Rollback(Readback);
+    // (b) the real failure: rolling back, the operating readback missing and the configured one = the LKG -> NOT
+    //     RolledBack, then Escalate after the settle time; (c) an operating LKG readback -> RolledBack.
     {
+        let op = |cs| Some((cs, ReadSrc::Operating));
+        let cfg = |cs| Some((cs, ReadSrc::Configured));
         let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
-        let w = x.step(5, operating_readback(Some(CS_6_20), || Some(CS_6_20)), true, false, 0, false);
-        let rb = x.step(10, operating_readback(Some(CS_44_20), || Some(CS_6_20)), true, false, 0, false);
-        let stuck = x.step(15, operating_readback(Some(CS_6_20), || Some(CS_36_80)), true, false, 4, false);
-        row(26, w == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback) && stuck != ExecAct::RolledBack(Fail::Readback)
-            && operating_readback(None, || Some(CS_6_20)) == Some(CS_6_20)
-            && operating_readback(Some(CS_44_20), || Some(CS_6_20)) == Some(CS_44_20));
+        let w = x.step(5, verify_readback(cfg(CS_6_20)), true, false, 0, false);
+        let rb = x.step(10, verify_readback(cfg(CS_6_20)), true, false, 0, false);
+        let held = x.step(11, verify_readback(cfg(CS_36_80)), true, false, 4, false);
+        let esc = x.step(10 + SETTLE_S + 1, verify_readback(cfg(CS_36_80)), true, false, 4, false);
+        let mut y = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let _ = y.step(10, verify_readback(op(CS_44_20)), true, false, 0, false); // -> Rollback(Readback)
+        let back = y.step(11, verify_readback(op(CS_36_80)), true, false, 4, false);
+        row(26, w == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback)
+            && held == ExecAct::Wait && esc == ExecAct::Escalate(Fail::Readback)
+            && back == ExecAct::RolledBack(Fail::Readback)
+            && verify_readback(cfg(CS_6_20)).is_none() && verify_readback(op(CS_6_20)) == Some(CS_6_20) && verify_readback(None).is_none());
     }
     // Q27 (G63): the WLC_GET_BSS_INFO parse refuses what is not a whole bss_info — a reply too short for the fixed
     // struct, a short firmware reply (zeros past what was copied), a struct length below / beyond the buffer, a
@@ -1991,6 +2016,7 @@ pub fn selftest() -> u32 {
     {
         let mut full = [0u8; 4 + 256];
         full[0..4].copy_from_slice(&256u32.to_le_bytes());
+        full[4..4 + 4].copy_from_slice(&BSS_INFO_VERSION.to_le_bytes());
         full[4 + 4..4 + 8].copy_from_slice(&200u32.to_le_bytes());
         full[4 + 72..4 + 74].copy_from_slice(&CS_36_80.to_le_bytes());
         let mut short = [0u8; 4 + 256];
@@ -2001,13 +2027,16 @@ pub fn selftest() -> u32 {
         tiny_len[4 + 4..4 + 8].copy_from_slice(&100u32.to_le_bytes());
         let mut huge_len = full;
         huge_len[4 + 4..4 + 8].copy_from_slice(&4096u32.to_le_bytes());
+        let mut other_ver = full;
+        other_ver[4..4 + 4].copy_from_slice(&108u32.to_le_bytes());
         row(27, bss_info_chanspec(&full) == Some(CS_36_80)
             && bss_info_chanspec(&short).is_none()
             && bss_info_chanspec(&full[..4 + BSS_INFO_FIXED - 1]).is_none()
             && bss_info_chanspec(&full[..3]).is_none()
             && bss_info_chanspec(&nobw).is_none()
             && bss_info_chanspec(&tiny_len).is_none()
-            && bss_info_chanspec(&huge_len).is_none());
+            && bss_info_chanspec(&huge_len).is_none()
+            && bss_info_chanspec(&other_ver).is_none());
     }
     // Q25 (bench ari-reset, the pure part): a commit + a rollback spend the day, two entries cool (40/80 rolled back,
     // 52/80 radar), the fail-safe holds -> bench_reset reports (2, 2, true) and clears all three; a second improvement
