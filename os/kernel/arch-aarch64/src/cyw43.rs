@@ -7970,3 +7970,19 @@ pub mod diag {
     }
 
 }
+
+/// BENCH (`wifi-diag`), G63 probe: WLC_GET_CHANNEL (29, verbatim from wlioctl_defs.h: "#define WLC_GET_CHANNEL 29")
+/// returns channel_info_t { hw_channel, target_channel, scan_channel } (three LE int32). bss_info lagged a quick
+/// restart on metal (2026-12-02 G63 rerun: it named the previous BSS's channel while the Pi saw the new one), so this
+/// reads the radio's own channel next to it.
+#[cfg(feature = "wifi-diag")]
+pub fn channel_info() -> Option<[u32; 3]> {
+    const WLC_GET_CHANNEL: u32 = 29;
+    let mut rep = [0u8; 12];
+    if !bcdc_dcmd(WLC_GET_CHANNEL, 0, &[0u8; 12], &mut rep).0 {
+        return None;
+    }
+    let w = |o: usize| u32::from_le_bytes([rep[o], rep[o + 1], rep[o + 2], rep[o + 3]]);
+    Some([w(0), w(4), w(8)])
+}
+
