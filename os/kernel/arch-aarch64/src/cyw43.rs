@@ -1317,13 +1317,39 @@ pub fn allowed_chanspecs() -> &'static [u16] {
     }
 }
 
-/// Read back the operating chanspec (`chanspec` iovar) — proves the AP is on the channel ACS chose.
-pub fn current_chanspec() -> Option<u16> {
+/// The CONFIGURED chanspec (`chanspec` iovar): what was last SET. Not proof of the operating channel — metal ARI M9
+/// 2026-12-02 (gap G63): it read 44/20 while our BSS beaconed on channel 36. Kept for the diagnostics.
+pub fn configured_chanspec() -> Option<u16> {
     let mut out = [0u8; 8];
     let mut req = [0u8; 32];
     let n = iovar_buf(b"chanspec", &[], &mut req);
     let (ok, _) = bcdc_dcmd(WLC_GET_VAR, 0, &req[..n], &mut out);
     if ok { Some(u16::from_le_bytes([out[0], out[1]])) } else { None }
+}
+
+/// Our own BSS's OPERATING chanspec: `WLC_GET_BSS_INFO` (u32 buffer length, then brcmf_bss_info_le) with the chanspec
+/// at bss_info + 72 — the same offset the escan parse reads on metal. None when the firmware gives no plausible BSS
+/// info (no reply, a short struct, or a chanspec without a bandwidth field); the caller then falls back.
+pub fn bss_chanspec() -> Option<u16> {
+    let mut req = [0u8; 4];
+    req.copy_from_slice(&1024u32.to_le_bytes());
+    let mut rep = [0u8; 1024];
+    if !bcdc_dcmd(WLC_GET_BSS_INFO, 0, &req, &mut rep).0 {
+        return None;
+    }
+    let bi = &rep[4..];
+    let len = u32::from_le_bytes([bi[4], bi[5], bi[6], bi[7]]);
+    let cs = u16::from_le_bytes([bi[72], bi[73]]);
+    if len < 124 || cs & 0x3800 == 0 {
+        return None;
+    }
+    Some(cs)
+}
+
+/// The channel readback every check uses (ARI verify, the DFS watch, the AP loop's channel check): the OPERATING
+/// chanspec of our BSS when the firmware reports it, else the configured one (G63).
+pub fn current_chanspec() -> Option<u16> {
+    hal::ari::operating_readback(bss_chanspec(), configured_chanspec)
 }
 
 /// The firmware DFS state machine: word 0 of the `dfs_status` iovar (wl_dfs_status: state, duration ms, cleared
@@ -4604,7 +4630,6 @@ fn wpa3_drop_pmksa(sta: &[u8; 6]) {
     }
 }
 
-#[cfg(feature = "wpa3")]
 const WLC_GET_BSS_INFO: u32 = 136;
 
 /// Why a beacon-IE read-back failed (logged once per bring-up).

@@ -4034,7 +4034,22 @@ fn cm5_p10_probe() {
                                 #[cfg(feature = "wpa3")]
                                 cyw43::ap_sae_forget_all();
                                 let mut hp = MetalHeal { ssid: ap_ssid, cs: chosen_cs, gtk: &gtk, ap: &mut ap, head: None, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
-                                let ok = hp.start();
+                                let mut ok = hp.start();
+                                // G63 (metal ARI M9 2026-12-02): a restart soon after another brought the previous BSS back on
+                                // its old channel while the configured chanspec read the new one. Check the OPERATING channel and
+                                // restart once more if it is not the target (a second restart retuned on metal); a mismatch that
+                                // survives it is left for the caller's verify to see (ARI rolls back / self-heal acts).
+                                if ok {
+                                    if let Some(op) = cyw43::current_chanspec().filter(|&c| c != chosen_cs) {
+                                        kprint!("   [AP-MOVE] operating {:#06x} != target {:#06x} (configured {:?}): restarting once more (G63)\n",
+                                            op, chosen_cs, cyw43::configured_chanspec());
+                                        let _ = cyw43::ap_stop();
+                                        #[cfg(feature = "wpa3")]
+                                        cyw43::ap_sae_forget_all();
+                                        ok = hp.start();
+                                        kprint!("   [AP-MOVE] after the second restart: operating {:?}\n", cyw43::current_chanspec());
+                                    }
+                                }
                                 clear_station_v6_state();
                                 wifi_tx_dropped += (wq_n + pq_n) as u32;
                                 wq_n = 0;
@@ -5914,7 +5929,8 @@ fn cm5_p10_probe() {
                                                     }
                                                 }
                                             }
-                                            kprint!("   [P11-AP3 chan] chosen {:#06x} | readbacks={} mismatches={} last={:#06x}\n", chosen_cs, ch_checks, ch_mismatch, ch_last);
+                                            kprint!("   [P11-AP3 chan] chosen {:#06x} | readbacks={} mismatches={} last={:#06x} (operating; bss {:?}, configured {:?})\n",
+                                                chosen_cs, ch_checks, ch_mismatch, ch_last, cyw43::bss_chanspec(), cyw43::configured_chanspec());
                                             {
                                                 let s = unsafe { V6.stats };
                                                 let l = unsafe { uplink::WAN6_LIVE };

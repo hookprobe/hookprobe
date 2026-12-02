@@ -723,6 +723,13 @@ impl Ari {
     }
 }
 
+/// G63: the channel readback for every verify is the OPERATING chanspec of our BSS when the firmware reports one;
+/// the configured value (`chanspec` iovar, what was last SET) is only the fallback — on metal (ARI M9, 2026-12-02) it
+/// read the target while the BSS beaconed elsewhere, so a verify on it passed a move / rollback that never happened.
+pub fn operating_readback(operating: Option<u16>, configured: impl FnOnce() -> Option<u16>) -> Option<u16> {
+    operating.or_else(configured)
+}
+
 /// A record time at or above this is wall-clock UTC (2020-01-01); below it, boot-relative seconds (written before
 /// SNTP synced) — an age cannot be computed, so a G59 restore skips it.
 pub const WALL_CLOCK_MIN_S: u64 = 1_577_836_800;
@@ -1945,6 +1952,18 @@ pub fn selftest() -> u32 {
             && r3.evaluate(&e(b + 1, Trigger::Operator, &BETTER)).decision == Decision::Keep(KeepWhy::RateLimited)
             && rolled.at_s >= WALL_CLOCK_MIN_S && 3000 < WALL_CLOCK_MIN_S;
         row(24, safe && nop && rest && one);
+    }
+    // Q26 (G63): verify reads the OPERATING channel. The configured chanspec says the target while the BSS is elsewhere
+    // -> the verify rolls back; a rollback whose configured value says the LKG while the BSS is still on the target is
+    // NOT RolledBack; with no operating value the configured one is used.
+    {
+        let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let w = x.step(5, operating_readback(Some(CS_6_20), || Some(CS_6_20)), true, false, 0, false);
+        let rb = x.step(10, operating_readback(Some(CS_44_20), || Some(CS_6_20)), true, false, 0, false);
+        let stuck = x.step(15, operating_readback(Some(CS_6_20), || Some(CS_36_80)), true, false, 4, false);
+        row(26, w == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback) && stuck != ExecAct::RolledBack(Fail::Readback)
+            && operating_readback(None, || Some(CS_6_20)) == Some(CS_6_20)
+            && operating_readback(Some(CS_44_20), || Some(CS_6_20)) == Some(CS_44_20));
     }
     // Q25 (bench ari-reset, the pure part): a commit + a rollback spend the day, two entries cool (40/80 rolled back,
     // 52/80 radar), the fail-safe holds -> bench_reset reports (2, 2, true) and clears all three; a second improvement
