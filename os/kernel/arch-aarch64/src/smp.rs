@@ -95,7 +95,7 @@ struct CoreShared {
     ctx: core::mem::MaybeUninit<Ctx>,
     /// P1(a): the litmus lines core 0 and this worker share (inside the worker's own read-write area).
     litmus: heqk_worker::job::litmus::Area,
-    stack: [u8; STACK_SIZE],
+    stack: [u8; STACK_SIZE], #[cfg(feature = "pcsample")] pcs: pcs::Pcs,
 }
 
 static mut CORES: [CoreShared; MAX_CORES] = [const {
@@ -105,7 +105,7 @@ static mut CORES: [CoreShared; MAX_CORES] = [const {
         done: Ring::new(),
         ctx: core::mem::MaybeUninit::uninit(),
         litmus: heqk_worker::job::litmus::Area::new(),
-        stack: [0; STACK_SIZE],
+        stack: [0; STACK_SIZE], #[cfg(feature = "pcsample")] pcs: pcs::Pcs::new(),
     }
 }; MAX_CORES];
 
@@ -308,7 +308,7 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
     b.tcr = tcr;
     b.ttbr0 = ttbr0;
     b.sctlr = sctlr;
-    b.vbar = core::ptr::addr_of!(__smp_worker_vectors) as u64;
+    b.vbar = core::ptr::addr_of!(__smp_worker_vectors) as u64; #[cfg(feature = "pcsample")] { b.vbar = pcs::vectors(); }
     b.challenge = challenge;
     b.fault_test = fault_test as u64;
     b.worker = worker.as_ref().map_or(0, |p| p.ctx as u64);
@@ -954,3 +954,231 @@ impl Port {
         unsafe { (*core::ptr::addr_of!((*self.ctx).served)).load(Ordering::Relaxed) }
     }
 }
+
+/// BENCH ONLY (`pcsample`, conductor #1901): where does a worker spend an ENGINE_INFER? The worker samples its own PC.
+/// - **Vectors:** a second vector table, used only in `pcsample` builds. Its IRQ entries (current EL, SP0 and SPx) go
+///   to the sampler; every other entry parks the core exactly as `__smp_worker_vectors` does. The shipping table is
+///   untouched.
+/// - **Window:** only around ENGINE_INFER, and only when core 0 armed it. The worker raises its timer PPI above the
+///   doorbell, masks the doorbell with PMR (it stays pending for the idle loop), runs its own EL1 physical timer at
+///   the sampling period, and unmasks IRQs.
+/// - **Each tick:** ELR_EL1 goes into a 64-byte-bucket histogram of the engine image, one per phase (core 0 flips the
+///   phase at the first answer token).
+/// - **Afterwards:** IRQs masked, priorities and PMR restored; the heartbeat re-arms in the idle loop.
+#[cfg(feature = "pcsample")]
+pub mod pcs {
+    use super::{CoreShared, CORES, GICC, GICD};
+    use core::ptr::{read_volatile, write_volatile};
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+
+    pub const SHIFT: u32 = 6;
+    /// 8192 x 64 B = 512 KiB of engine image per phase.
+    pub const NB: usize = 8192;
+    const PPI: usize = 30;
+
+    #[repr(C)]
+    pub struct Pcs {
+        pub armed: AtomicU32,
+        pub phase: AtomicU32,
+        pub base: AtomicU64,
+        pub len: AtomicU64,
+        pub period: AtomicU64,
+        pub total: [AtomicU64; 2],
+        pub outside: [AtomicU64; 2],
+        /// The last PC outside the engine image, per phase (a hint for hookprobes when `outside` is large).
+        pub last_out: [AtomicU64; 2],
+        pub hist: [[AtomicU32; NB]; 2],
+    }
+    impl Pcs {
+        pub const fn new() -> Self {
+            Pcs {
+                armed: AtomicU32::new(0),
+                phase: AtomicU32::new(0),
+                base: AtomicU64::new(0),
+                len: AtomicU64::new(0),
+                period: AtomicU64::new(0),
+                total: [AtomicU64::new(0), AtomicU64::new(0)],
+                outside: [AtomicU64::new(0), AtomicU64::new(0)],
+                last_out: [AtomicU64::new(0), AtomicU64::new(0)],
+                hist: [[const { AtomicU32::new(0) }; NB], [const { AtomicU32::new(0) }; NB]],
+            }
+        }
+    }
+
+    core::arch::global_asm!(
+        r#"
+.section .text
+.balign 2048
+.global __smp_worker_vectors_pcs
+__smp_worker_vectors_pcs:
+    .balign 0x80
+    b       __smp_worker_fault
+    .balign 0x80
+    b       __smp_worker_pcs_irq
+    .rept 3
+    .balign 0x80
+    b       __smp_worker_fault
+    .endr
+    .balign 0x80
+    b       __smp_worker_pcs_irq
+    .rept 10
+    .balign 0x80
+    b       __smp_worker_fault
+    .endr
+
+// IRQ on a worker while it samples: save the caller-saved registers (the handler is softfloat Rust: no FP/SIMD
+// register is touched), hand ELR_EL1 to the sampler, restore, return to the interrupted engine code.
+__smp_worker_pcs_irq:
+    sub     sp, sp, #192
+    stp     x0, x1, [sp, #0]
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x16, x17, [sp, #128]
+    stp     x18, x29, [sp, #144]
+    mrs     x0, elr_el1
+    mrs     x1, spsr_el1
+    stp     x30, x0, [sp, #160]
+    str     x1, [sp, #176]
+    bl      {tick}
+    ldr     x1, [sp, #176]
+    ldp     x30, x0, [sp, #160]
+    msr     spsr_el1, x1
+    msr     elr_el1, x0
+    ldp     x18, x29, [sp, #144]
+    ldp     x16, x17, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp, #0]
+    add     sp, sp, #192
+    eret
+"#,
+        tick = sym tick,
+    );
+
+    extern "C" {
+        static __smp_worker_vectors_pcs: u8;
+    }
+    pub fn vectors() -> u64 {
+        unsafe { core::ptr::addr_of!(__smp_worker_vectors_pcs) as u64 }
+    }
+
+    /// This worker's sampler: TPIDR_EL1 holds its BootBlock, the first-declared field of its CoreShared.
+    fn mine() -> &'static Pcs {
+        let b: usize;
+        unsafe { core::arch::asm!("mrs {}, tpidr_el1", out(reg) b, options(nomem, nostack)) };
+        let off = core::mem::offset_of!(CoreShared, block);
+        unsafe { &(*((b - off) as *const CoreShared)).pcs }
+    }
+
+    fn arm_timer(ticks: u64) {
+        unsafe { core::arch::asm!("msr cntp_tval_el0, {t}", "msr cntp_ctl_el0, {c}", "isb", t = in(reg) ticks, c = in(reg) 1u64, options(nomem, nostack)) };
+    }
+
+    extern "C" fn tick(elr: u64) {
+        let p = mine();
+        let iar = unsafe { read_volatile((GICC + 0x0C) as *const u32) };
+        let id = iar & 0x3FF;
+        if id as usize == PPI {
+            let ph = (p.phase.load(Relaxed) as usize).min(1);
+            let off = elr.wrapping_sub(p.base.load(Relaxed));
+            if off < p.len.load(Relaxed) && ((off >> SHIFT) as usize) < NB {
+                p.hist[ph][(off >> SHIFT) as usize].fetch_add(1, Relaxed);
+            } else {
+                p.outside[ph].fetch_add(1, Relaxed);
+                p.last_out[ph].store(elr, Relaxed);
+            }
+            p.total[ph].fetch_add(1, Relaxed);
+            arm_timer(p.period.load(Relaxed));
+        }
+        if id < 1020 {
+            unsafe { write_volatile((GICC + 0x10) as *mut u32, iar) };
+        }
+    }
+
+    /// The worker's side, before ENGINE_INFER: false = not armed (nothing changed).
+    #[no_mangle]
+    pub extern "C" fn heqk_pcs_begin() -> bool {
+        let p = mine();
+        if p.armed.load(Relaxed) == 0 || p.period.load(Relaxed) == 0 {
+            return false;
+        }
+        unsafe {
+            write_volatile((GICD + 0x400 + PPI) as *mut u8, 0x80); // timer above the doorbell (0xA0)
+            write_volatile((GICC + 0x04) as *mut u32, 0xA0); // PMR: only priorities < 0xA0 are signalled
+            core::arch::asm!("dsb sy", "isb", options(nostack));
+        }
+        arm_timer(p.period.load(Relaxed));
+        unsafe { core::arch::asm!("msr daifclr, #2", "isb", options(nomem, nostack)) };
+        true
+    }
+
+    /// The worker's side, after ENGINE_INFER.
+    #[no_mangle]
+    pub extern "C" fn heqk_pcs_end() {
+        unsafe {
+            core::arch::asm!("msr daifset, #2", "isb", options(nomem, nostack));
+            write_volatile((GICC + 0x04) as *mut u32, 0xF0);
+            write_volatile((GICD + 0x400 + PPI) as *mut u8, 0xA0);
+            core::arch::asm!("dsb sy", "isb", options(nostack));
+        }
+        mine().armed.store(0, Relaxed);
+    }
+
+    impl super::Port {
+        fn pcs(&self) -> &'static Pcs {
+            unsafe { &(*core::ptr::addr_of!(CORES[self.idx])).pcs }
+        }
+        /// Core 0: arm sampling of the next ENGINE_INFER on this worker at `hz`, over the engine image.
+        pub fn pcs_arm(&self, hz: u64) {
+            let p = self.pcs();
+            for h in p.hist.iter() {
+                for c in h.iter() {
+                    c.store(0, Relaxed);
+                }
+            }
+            for k in 0..2 {
+                p.total[k].store(0, Relaxed);
+                p.outside[k].store(0, Relaxed);
+                p.last_out[k].store(0, Relaxed);
+            }
+            let (lo, hi) = super::engine_extent();
+            p.base.store(lo as u64, Relaxed);
+            p.len.store((hi - lo) as u64, Relaxed);
+            p.period.store(heqk_worker::timer::freq() / hz.max(1), Relaxed);
+            p.phase.store(0, Relaxed);
+            p.armed.store(1, core::sync::atomic::Ordering::Release);
+        }
+        pub fn pcs_phase(&self, ph: u32) {
+            self.pcs().phase.store(ph, Relaxed);
+        }
+        /// (base, totals, outside, last outside PC, the histogram) after the job.
+        pub fn pcs_read(&self) -> (u64, [u64; 2], [u64; 2], [u64; 2], &'static [[AtomicU32; NB]; 2]) {
+            let p = self.pcs();
+            let t = [p.total[0].load(Relaxed), p.total[1].load(Relaxed)];
+            let o = [p.outside[0].load(Relaxed), p.outside[1].load(Relaxed)];
+            let l = [p.last_out[0].load(Relaxed), p.last_out[1].load(Relaxed)];
+            (p.base.load(Relaxed), t, o, l, &p.hist)
+        }
+    }
+}
+
+/// BENCH (`pcsample`): the engine image's [lowest VA, highest end) over its mapped segments.
+#[cfg(feature = "pcsample")]
+fn engine_extent() -> (usize, usize) {
+    let n = ENGINE_NSEGS.load(Ordering::Acquire);
+    let segs = unsafe { &*core::ptr::addr_of!(ENGINE_SEGS) };
+    let lo = segs[..n].iter().map(|s| s.0).min().unwrap_or(ENGINE_VA);
+    let hi = segs[..n].iter().map(|s| s.0 + s.1).max().unwrap_or(ENGINE_VA);
+    (lo, hi.max(lo))
+}
+

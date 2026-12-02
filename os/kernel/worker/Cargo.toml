@@ -14,3 +14,5 @@ description = "ADR 0060 worker-core executive: runs on cores 1..n, never runs ke
 # QEMU gate only (kernel `smpboot`): raw read/write ops with NO window check, used to prove that the worker's
 # private page tables, not the software check, stop it reaching kernel memory or writing the read-only window.
 mmu-probe = []
+# BENCH ONLY (kernel `pcsample`): the worker samples its own PC during ENGINE_INFER (timer IRQ, histogram on core 0).
+pcsample = []

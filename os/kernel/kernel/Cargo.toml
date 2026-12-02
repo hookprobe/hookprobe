@@ -233,6 +233,8 @@ smpengine = ["smpmetal", "dep:neuro-hnx", "arch-aarch64/c2b", "hal/model"]
 # the worker that has the model and compares the answer with HEQK_MODEL_REAL_ANSWER; prints tokens/s and ms per token.
 #   FEATURES=smpengine,modelreal HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}=... os/build/make-cm5-heqk-image.sh
 modelreal = ["smpengine", "dep:neuro-contract"]
+# BENCH ONLY (conductor #1901): a PC-sample histogram of the worker core during the [P-model-real] job, per phase
+pcsample = ["modelreal", "arch-aarch64/pcsample"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]

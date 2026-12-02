@@ -284,7 +284,7 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
                 progress: &ctx.progress as *const _ as u64,
                 cancel: &ctx.cancel as *const _ as u64,
             };
-            let d = execute(&j, ctx.window_base, ctx.window_len, ctx.engine, crate::timer::now, &env);
+            #[cfg(feature = "pcsample")] let pcs = j.op == op::ENGINE_INFER && unsafe { crate::heqk_pcs_begin() }; let d = execute(&j, ctx.window_base, ctx.window_len, ctx.engine, crate::timer::now, &env); #[cfg(feature = "pcsample")] if pcs { unsafe { crate::heqk_pcs_end() } }
             ctx.busy_since.store(0, Ordering::Release);
             while !ctx.done.push(d) {
                 core::hint::spin_loop(); // core 0 drains results; the ring is sized for a burst
