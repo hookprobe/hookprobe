@@ -730,6 +730,26 @@ pub fn operating_readback(operating: Option<u16>, configured: impl FnOnce() -> O
     operating.or_else(configured)
 }
 
+/// Fixed part of brcmf_bss_info_le up to and including ie_length (@120): a reply must cover it.
+pub const BSS_INFO_FIXED: usize = 124;
+
+/// G63: our BSS's operating chanspec from a `WLC_GET_BSS_INFO` reply buffer (u32 buffer length, then
+/// brcmf_bss_info_le; chanspec @72, the offset the escan parse reads on metal). The control path copies only what the
+/// firmware sent into a ZEROED buffer, so a short or absent reply leaves zeros: refused unless the buffer covers the
+/// fixed struct, the struct's own length covers it too and fits the buffer, and the chanspec has a bandwidth field.
+pub fn bss_info_chanspec(reply: &[u8]) -> Option<u16> {
+    let bi = reply.get(4..)?;
+    if bi.len() < BSS_INFO_FIXED {
+        return None;
+    }
+    let len = u32::from_le_bytes([bi[4], bi[5], bi[6], bi[7]]) as usize;
+    let cs = u16::from_le_bytes([bi[72], bi[73]]);
+    if len < BSS_INFO_FIXED || len > bi.len() || cs & 0x3800 == 0 {
+        return None;
+    }
+    Some(cs)
+}
+
 /// A record time at or above this is wall-clock UTC (2020-01-01); below it, boot-relative seconds (written before
 /// SNTP synced) — an age cannot be computed, so a G59 restore skips it.
 pub const WALL_CLOCK_MIN_S: u64 = 1_577_836_800;
@@ -1964,6 +1984,30 @@ pub fn selftest() -> u32 {
         row(26, w == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback) && stuck != ExecAct::RolledBack(Fail::Readback)
             && operating_readback(None, || Some(CS_6_20)) == Some(CS_6_20)
             && operating_readback(Some(CS_44_20), || Some(CS_6_20)) == Some(CS_44_20));
+    }
+    // Q27 (G63): the WLC_GET_BSS_INFO parse refuses what is not a whole bss_info — a reply too short for the fixed
+    // struct, a short firmware reply (zeros past what was copied), a struct length below / beyond the buffer, a
+    // chanspec without a bandwidth field — and reads the chanspec @72 of a whole one.
+    {
+        let mut full = [0u8; 4 + 256];
+        full[0..4].copy_from_slice(&256u32.to_le_bytes());
+        full[4 + 4..4 + 8].copy_from_slice(&200u32.to_le_bytes());
+        full[4 + 72..4 + 74].copy_from_slice(&CS_36_80.to_le_bytes());
+        let mut short = [0u8; 4 + 256];
+        short[..40].copy_from_slice(&full[..40]); // the firmware sent 40 bytes: struct length and chanspec never arrived
+        let mut nobw = full;
+        nobw[4 + 72..4 + 74].copy_from_slice(&(36u16 | 0xc000).to_le_bytes());
+        let mut tiny_len = full;
+        tiny_len[4 + 4..4 + 8].copy_from_slice(&100u32.to_le_bytes());
+        let mut huge_len = full;
+        huge_len[4 + 4..4 + 8].copy_from_slice(&4096u32.to_le_bytes());
+        row(27, bss_info_chanspec(&full) == Some(CS_36_80)
+            && bss_info_chanspec(&short).is_none()
+            && bss_info_chanspec(&full[..4 + BSS_INFO_FIXED - 1]).is_none()
+            && bss_info_chanspec(&full[..3]).is_none()
+            && bss_info_chanspec(&nobw).is_none()
+            && bss_info_chanspec(&tiny_len).is_none()
+            && bss_info_chanspec(&huge_len).is_none());
     }
     // Q25 (bench ari-reset, the pure part): a commit + a rollback spend the day, two entries cool (40/80 rolled back,
     // 52/80 radar), the fail-safe holds -> bench_reset reports (2, 2, true) and clears all three; a second improvement

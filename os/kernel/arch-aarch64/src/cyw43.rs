@@ -1337,19 +1337,21 @@ pub fn bss_chanspec() -> Option<u16> {
     if !bcdc_dcmd(WLC_GET_BSS_INFO, 0, &req, &mut rep).0 {
         return None;
     }
-    let bi = &rep[4..];
-    let len = u32::from_le_bytes([bi[4], bi[5], bi[6], bi[7]]);
-    let cs = u16::from_le_bytes([bi[72], bi[73]]);
-    if len < 124 || cs & 0x3800 == 0 {
-        return None;
-    }
-    Some(cs)
+    hal::ari::bss_info_chanspec(&rep) // the pure, host-tested parse (hal Q27): refuses a short / partial reply
 }
 
+/// Set once the operating-channel source has been reported unavailable (once per boot).
+static BSS_CS_NOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// The channel readback every check uses (ARI verify, the DFS watch, the AP loop's channel check): the OPERATING
-/// chanspec of our BSS when the firmware reports it, else the configured one (G63).
+/// chanspec of our BSS when the firmware reports it, else the configured one (G63) — and the fallback is said, once
+/// per boot, so a metal run shows which source is live.
 pub fn current_chanspec() -> Option<u16> {
-    hal::ari::operating_readback(bss_chanspec(), configured_chanspec)
+    let op = bss_chanspec();
+    if op.is_none() && !BSS_CS_NOTED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        crate::_print(format_args!("   [ARI] operating channel unavailable (bss_info), verify uses the configured chanspec\n"));
+    }
+    hal::ari::operating_readback(op, configured_chanspec)
 }
 
 /// The firmware DFS state machine: word 0 of the `dfs_status` iovar (wl_dfs_status: state, duration ms, cleared

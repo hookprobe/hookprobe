@@ -4040,7 +4040,7 @@ fn cm5_p10_probe() {
                                 // restart once more if it is not the target (a second restart retuned on metal); a mismatch that
                                 // survives it is left for the caller's verify to see (ARI rolls back / self-heal acts).
                                 if ok {
-                                    if let Some(op) = cyw43::current_chanspec().filter(|&c| c != chosen_cs) {
+                                    if let Some(op) = cyw43::current_chanspec().filter(|&c| !hal::ari::readback_matches(chosen_cs, c)) {
                                         kprint!("   [AP-MOVE] operating {:#06x} != target {:#06x} (configured {:?}): restarting once more (G63)\n",
                                             op, chosen_cs, cyw43::configured_chanspec());
                                         let _ = cyw43::ap_stop();
