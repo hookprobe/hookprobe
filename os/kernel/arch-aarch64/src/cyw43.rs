@@ -3322,6 +3322,15 @@ const WLC_GET_AP: u32 = 117;
 const WLC_E_AUTH_IND: u32 = 4;
 const WLC_E_ASSOC_IND: u32 = 8;
 const WLC_E_REASSOC_IND: u32 = 10;
+/// G64 (Infineon case 13): the firmware finished its OWN channel switch (a radar hit on a DFS channel; the firmware
+/// picks the new channel and runs the CSA itself). The host follows it, never restarts on top of it.
+const WLC_E_CSA_COMPLETE_IND: u32 = 80;
+/// Event-80 arrivals since boot (diagnostics; `[P11-DFS]` lines carry them).
+static CSA_EVENTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// G64: firmware CSA-complete events (event 80) seen since boot.
+pub fn csa_events() -> u32 {
+    CSA_EVENTS.load(core::sync::atomic::Ordering::Relaxed)
+}
 
 const AES_ENABLED: u32 = 0x0004; // wsec bit: CCMP/AES
 const WLC_SET_BCNPRD: u32 = 76;
@@ -3679,7 +3688,7 @@ fn ap_start_inner(ssid: &[u8], channel: u32, chanspec: u16, open: bool, out: &mu
     // (silent "no joins") — so the SET result is recorded and gates serve_ready().
     let mut mask = [0u8; 16];
     let _ = bcdc_iovar_get(b"event_msgs", &mut mask);
-    for e in [WLC_E_AUTH_IND, WLC_E_ASSOC_IND, WLC_E_REASSOC_IND, WLC_E_DISASSOC_IND, WLC_E_DEAUTH_IND] {
+    for e in [WLC_E_AUTH_IND, WLC_E_ASSOC_IND, WLC_E_REASSOC_IND, WLC_E_DISASSOC_IND, WLC_E_DEAUTH_IND, WLC_E_CSA_COMPLETE_IND] {
         mask[(e / 8) as usize] |= 1 << (e % 8);
     }
     // WPA3: the firmware's OWN deauth / disassoc of a station too (e.g. reason 6 to an association it did not see
@@ -5609,6 +5618,8 @@ pub enum ApEvent {
     Keyed(KeyDone),
     /// G-E: a keying station's EAPOL-Key frame, consumed by the authenticator.
     Eapol,
+    /// G64: the firmware completed its own channel switch (event 80); the value is the event status.
+    Csa(u32),
 }
 
 /// Keep the 43455's backplane HT clock alive while the serve loop idles (the chip drops HT
@@ -5800,6 +5811,10 @@ pub fn ap_poll(rx: &mut [u8], force: bool) -> ApEvent {
             }
         }
         if let Some((et, st, sta)) = parse_ap_event(rx, doff) {
+            if et == WLC_E_CSA_COMPLETE_IND {
+                CSA_EVENTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                return ApEvent::Csa(st);
+            }
             note_auth_event(et, &sta);
             #[cfg(feature = "wpa3")]
             {
