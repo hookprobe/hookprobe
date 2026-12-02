@@ -274,8 +274,9 @@ pub enum DfsAct {
 
 /// The AP on a DFS channel, watched once a second from the firmware `dfs_status` state (0 idle, 1 pre-ISM CAC,
 /// 2 in-service monitoring, 3 channel switch, 4 post-ISM CAC, 5 / 6 out-of-channel CAC) and the operating chanspec
-/// readback. The firmware runs the CAC and radar detection itself; on a radar hit it switches or silences the
-/// BSS — heqk then moves to the non-DFS fallback instead of following the firmware to another DFS channel.
+/// readback. The firmware runs the CAC and radar detection itself; on a radar hit it switches the BSS by its own CSA
+/// and reports event 80 (Infineon case 13, G64). The AP loop FOLLOWS that switch (no host restart); the watch waits
+/// [`DfsWatch::CSA_GRACE_S`] for the event before it treats "left the channel" as a host fallback.
 pub struct DfsWatch {
     /// The first `step` (the watch starts with the serve loop's clock, not the bring-up's).
     start_s: Option<u64>,
@@ -292,6 +293,9 @@ impl Default for DfsWatch {
 impl DfsWatch {
     /// A CAC is 60 s on the candidates (weather channels are never chosen); past this the AP gives up on DFS.
     pub const CAC_MAX_S: u64 = 90;
+    /// G64: consecutive seconds off the channel (or in the firmware's channel-switch state 3) before the host falls
+    /// back. Within this the firmware's own CSA (event 80) is expected, and the AP loop follows it instead.
+    pub const CSA_GRACE_S: u8 = 10;
     pub const fn new() -> Self {
         DfsWatch { start_s: None, in_service: false, bad: 0 }
     }
@@ -312,9 +316,10 @@ impl DfsWatch {
             if now_s.saturating_sub(start) > Self::CAC_MAX_S {
                 return DfsAct::Fallback("the CAC did not finish");
             }
-            if left || matches!(state, Some(3) | Some(5) | Some(6)) {
-                self.bad += 1;
-                if self.bad >= 2 {
+            let csa = left || state == Some(3);
+            if csa || matches!(state, Some(5) | Some(6)) {
+                self.bad = self.bad.saturating_add(1);
+                if self.bad >= if csa { Self::CSA_GRACE_S } else { 2 } {
                     return DfsAct::Fallback("radar during the CAC (channel switch / left the channel)");
                 }
             } else {
@@ -323,8 +328,8 @@ impl DfsWatch {
             return DfsAct::Wait;
         }
         if left || matches!(state, Some(s) if s != 2) {
-            self.bad += 1;
-            if self.bad >= 2 {
+            self.bad = self.bad.saturating_add(1);
+            if self.bad >= if left || state == Some(3) { Self::CSA_GRACE_S } else { 2 } {
                 return DfsAct::Fallback("radar in service (channel switch / CAC / left the channel)");
             }
         } else {
@@ -1067,6 +1072,8 @@ pub mod wpakeyer;
 pub mod ip6;
 /// ADR 0073 — Adaptive Radio Intelligence: the pure Wi-Fi channel / width decision core.
 pub mod ari;
+/// G64 (b): the host-side DFS non-occupancy list (a firmware reload or a reboot loses the firmware's own NOP).
+pub mod nop;
 /// ADR 0074 D1: the HQW1 signed workload package (parse, validate, signed digest, header encoder). Behind the
 /// `workload` feature (the host tests always build it).
 #[cfg(any(test, feature = "workload"))]
