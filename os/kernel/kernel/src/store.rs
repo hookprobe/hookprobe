@@ -11,7 +11,7 @@
 //! cannot escape gate (2), and a driver bug cannot escape gate (1).
 
 use hal::BlockDev;
-#[cfg(feature = "p15-write")]
+#[cfg(any(feature = "p15-write", feature = "kr3"))]
 use hal::BlockErr; // only the guarded write path maps the driver's gate-2 refusal
 
 /// Reserved write window (SEALED_STORAGE.md), half-open [lo, hi).
@@ -498,7 +498,7 @@ impl<'d, D: BlockDev> SealedStore<'d, D> {
     /// real eMMC is still refused (`BlockErr::WriteRefused`, Phase 1b of the
     /// production phases plan in the repository-root design docs), surfaced as the DISTINCT
     /// `StoreErr::WindowEscape`, never a generic `Io` fault. Read-back verified on success.
-    #[cfg(feature = "p15-write")]
+    #[cfg(any(feature = "p15-write", feature = "kr3"))]
     pub fn store_sector(&mut self, lba: u64, buf: &[u8; 512]) -> Result<RegionKind, StoreErr> {
         let kind = match self.guard.region_of(lba) {
             Some(k) => k,

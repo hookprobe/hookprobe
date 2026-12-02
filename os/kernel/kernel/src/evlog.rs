@@ -474,3 +474,24 @@ pub fn selftest() -> bool {
     ));
     pass
 }
+
+// ---- KR-3 (6) (bench kr3): the Conductor ledger shares this ring, through the same append path ------------------
+
+#[cfg(all(feature = "kr3", feature = "appersist"))]
+impl EvLog {
+    /// Append one sealed record of type `rt` (`condsign::RT_COND_LEDGER`) through `LogStore::append_sealed` under this
+    /// log's volume key; its fslog seq.
+    pub fn append_rt<D: BlockDev>(&mut self, store: &mut SealedStore<D>, rt: u16, pt: &[u8]) -> Result<u64, fslog::FsErr> {
+        self.log.append_sealed(store, &SealCtx { vek: &self.vek, policy: &self.policy }, rt, pt)
+    }
+    /// Every live record of type `rt`, oldest first: `cb(fslog seq, plaintext)`. False = the ring did not read.
+    pub fn for_each_rt<D: BlockDev>(&self, store: &SealedStore<D>, rt: u16, cb: &mut dyn FnMut(u64, &[u8])) -> bool {
+        self.log
+            .for_each_sealed(store, &SealCtx { vek: &self.vek, policy: &self.policy }, |s, t, pt| {
+                if t == rt {
+                    cb(s, pt);
+                }
+            })
+            .is_ok()
+    }
+}
