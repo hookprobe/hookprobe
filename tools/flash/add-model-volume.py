@@ -12,6 +12,9 @@ What it writes, and nothing else:
     active) unless --model is given.
   * with --model CONTAINER (the phase-1 bench slot only): the container in half A, and the manifest says half A is
     active (generation 1, the container's length).
+  * with --model PACKAGE (an HQMSIG1 package from `heqk-sign model ... --gen 1`, for a kernel built with the bench
+    feature `modelup`): the whole package in half A (the container 16 sectors in), the manifest as above with the
+    CONTAINER's length. The tool does not verify the signature (the kernel does, `heqk-sign model-verify` on the host).
 
 What it proves:
   * LBA 0 is a valid MBR (0x55AA) with p1 (FAT32, type 0x0C) and p2 (DataVolume, type 0xDA), and no p3 yet.
@@ -53,6 +56,8 @@ P3_SECT = MAN_SECT + 2 * MODEL_HALF
 TYPE_P1, TYPE_P2, TYPE_P3 = 0x0C, 0xDA, 0xDB
 KEYSTORE_END = 2048  # LBA 2016..2047 is the keystore window, outside every partition
 MAGIC = b"HQMVOL1\0"
+SIG_MAGIC = b"HQMSIG1\0"  # P4 phase 2: a signed package = 16-sector HQMSIG1 block + the container
+SIG_BYTES = 16 * SECTOR
 HASH_STEP = 8192  # sectors per read (4 MiB)
 BENCH_SECTORS = 122_142_720  # the bench CM5's eMMC (flashstub metal log)
 BLKFLSBUF = 0x1261
@@ -149,14 +154,23 @@ def manifest_sector(active=0, gen=0, length=0):
 
 
 def load_container(path):
+    """(bytes for half A, the manifest's length = the container's). A bare HQMODEL1 container, or an HQMSIG1 package
+    (block + container): then the bytes are the whole package and the length is the container's."""
     with open(path, "rb") as c:
         b = c.read()
-    if b[:8] != b"HQMODEL1":
-        fail(f"{path} is not an HQMODEL1 container")
-    total = struct.unpack_from("<Q", b, 40)[0]
-    if total != len(b) or len(b) > MODEL_HALF * SECTOR:
-        fail(f"{path}: declared {total} B, file {len(b)} B, half {MODEL_HALF * SECTOR} B")
-    return b
+    cont = b[SIG_BYTES:] if b[:8] == SIG_MAGIC else b
+    if b[:8] == SIG_MAGIC:
+        glen, clen = struct.unpack_from("<QQ", b, 8)
+        if glen == 0 or clen != len(cont) or hashlib.sha256(cont).digest() != b[24:56]:
+            fail(f"{path}: an HQMSIG1 package whose header does not match its container")
+        if glen != 1:
+            fail(f"{path}: the package is generation {glen}; this tool writes generation 1 (re-sign with --gen 1)")
+    if cont[:8] != b"HQMODEL1":
+        fail(f"{path} is not an HQMODEL1 container (or an HQMSIG1 package of one)")
+    total = struct.unpack_from("<Q", cont, 40)[0]
+    if total != len(cont) or len(b) > MODEL_HALF * SECTOR:
+        fail(f"{path}: declared {total} B, container {len(cont)} B, file {len(b)} B, half {MODEL_HALF * SECTOR} B")
+    return b, len(cont)
 
 
 def dev_sectors(f):
@@ -238,7 +252,8 @@ def verify(f, total, expect_p3, expect_hash, expect_model_hash=None):
             fail(f"manifest is not 'half A active, gen 1': active {active} gen {gen} length {length}")
         drop_cache(f)
         n = (length + SECTOR - 1) // SECTOR
-        mh = hashlib.sha256(read_at(f, expect_p3 + MAN_SECT, n)[:length]).hexdigest()
+        skip = 16 if read_at(f, expect_p3 + MAN_SECT, 1)[:8] == SIG_MAGIC else 0  # a signed package: the container
+        mh = hashlib.sha256(read_at(f, expect_p3 + MAN_SECT + skip, n)[:length]).hexdigest()
         if mh != expect_model_hash:
             fail(f"the model in half A hashes to {mh}, expected {expect_model_hash}")
         model_note = f"half A active (gen 1), model {length} B sha256 {mh}"
@@ -281,7 +296,10 @@ def stage(f, path, container_path):
     is NOT changed: the active half keeps serving until `--activate`."""
     p3, man, active, gen, _ = existing_p3(f)
     inactive = 3 - active
-    model = load_container(container_path)
+    model, clen = load_container(container_path)
+    if clen != len(model):
+        fail("--stage-model takes a bare HQMODEL1 container; a signed HQMSIG1 package goes over the kernel model upload "
+             "(model-begin .. model-activate, bench feature modelup)")
     mh = hashlib.sha256(model).hexdigest()
     before = hash_range(f, 1, p3)
     lba = half_lba(p3, inactive)
@@ -361,7 +379,7 @@ def main():
         if o["verify"]:
             verify(f, total, int(o["expect_p3"]), o["expect_hash"], o.get("expect_model_hash"))
             return
-        model = load_container(o["model"]) if o.get("model") else None
+        model, mlen = load_container(o["model"]) if o.get("model") else (None, 0)
         mbr, es, slot, p3, total = plan(f)
         print(f"device {path}: {total} sectors ({total * SECTOR >> 30} GiB)")
         for i, t, s, n in es:
@@ -375,7 +393,7 @@ def main():
             return
         new = bytearray(mbr)
         struct.pack_into("<BBBBBBBBII", new, 446 + 16 * slot, 0, 0xFE, 0xFF, 0xFF, TYPE_P3, 0xFE, 0xFF, 0xFF, p3, P3_SECT)
-        man = manifest_sector(1, 1, len(model)) if model else manifest_sector()
+        man = manifest_sector(1, 1, mlen) if model else manifest_sector()
         head = man + man + bytes(SECTOR * (MAN_SECT - 2))
         if model:
             # The container first (half A), then the manifest that names it, then the MBR.
@@ -402,8 +420,8 @@ def main():
             n = (len(model) + SECTOR - 1) // SECTOR
             if read_at(f, p3 + MAN_SECT, n)[:len(model)] != model:
                 fail("the model in half A read back differently")
-            model_hash = hashlib.sha256(model).hexdigest()
-            print(f"model: {len(model)} B in half A (LBA {p3 + MAN_SECT}), sha256 {model_hash}, read back")
+            model_hash = hashlib.sha256(model[len(model) - mlen:]).hexdigest()  # the container's (what --verify hashes)
+            print(f"model: {len(model)} B in half A (LBA {p3 + MAN_SECT}), container {mlen} B sha256 {model_hash}, read back")
         after = hash_range(f, 1, p3)
         print(f"sha256 LBA 1..{p3} AFTER:  {after}")
         if after != before:

@@ -219,3 +219,114 @@
   - The `.bss` does not count toward the HBoot payload (the `ap-size-gate` measures the flat binary).
 - **Q3, a faster eMMC bus:** a separate ADR 0067 proposal after the soak (provenance record, no GPL-2
   transcription). It does not block phase 1.
+
+## Phase 2 as built: the `model` upload (bench feature `modelup`, 2026-12-01)
+
+Everything below is behind the kernel feature `modelup` (bench only: `tools/ci/shipping_guard.py` forbids `modelup`,
+`modelup-core` and `hal/modelsig`; it implies `p15-write`). The CM5 shipping payload is byte-identical with and
+without this work. The pure logic (`modelup-core`) also builds in the QEMU `smpboot` gate, row `[P-model-up]`.
+
+**The package (`hal::modelsig`, host-tested).** One p3 half holds an `HQMSIG1` block (16 sectors) followed by the
+HQMODEL1 container unchanged:
+
+| Bytes of the block | Field |
+|---|---|
+| 0..8 | magic `HQMSIG1\0` |
+| 8..16 | `gen` (LE u64) |
+| 16..24 | container length in bytes |
+| 24..56 | sha256(container) |
+| 56..64 | reserved, zero |
+| 64..128 | Ed25519 signature |
+| 128..7,984 | SLH-DSA-SHA2-128s signature |
+| 7,984..8,192 | zero |
+
+Both signatures are over `sha256("HQ-model-v1" ‖ LE64(gen) ‖ sha256(HNX prefix))`, the prefix being the
+container's `[p_off, p_off + p_len)`. Key: the boot trust root pair, interim (release gate **TC-09**, like TC-08 for
+HQW1). `heqk-sign model <keydir> <model.container> <out.hqm> --gen N` writes it (self-verified first);
+`heqk-sign model-verify <keydir> <in.hqm>` checks one. The HQMVOL1 manifest's `len` stays the container's length;
+with `modelup` the container starts 16 sectors into the half.
+
+**The eMMC gate (`arch-aarch64/src/emmc.rs`, decision in `hal::modelsig::ModelGate`).** A per-handle field, armed
+only by the model upload's own `Emmc::probe()` handle:
+
+- `admit_model_half(lo, hi)`: the driver reads p3 itself (its MBR through `boot_abi::modelvol::find`, the
+  64 + 2 × 2 GiB layout) and both manifest copies. The range must be exactly one half and not the active one. On a
+  refusal nothing stays armed.
+- `admit_model_manifest()`: p3 sectors 0 and 1, one write each; used only by activate.
+- `revoke_model()`.
+
+`write_block_impl` admits an LBA only if it lies inside the admitted half or is an unused manifest admission. It
+checks nothing else, and grants nothing outside p3.
+
+**Routes.**
+
+- `POST /api/upload/model-begin`: `type=model`, `size` (package bytes, at most 2 GiB), `gen`, `owner_key`, `seq`.
+  The owner re-authenticates. It refuses `gen < ModelFloor` and a second upload in flight. The upload's handle then
+  admits the inactive half.
+- `POST /api/upload/model-chunk?id=&off=&seq=`: a raw body of at most 64 KiB.
+  - Its header block never reaches `httpreq::parse`. The generic 1 KiB / 2 KiB caps are unchanged, and `httpreq.rs`
+    is not edited: it is `#[path]`-included into the EL0 TLS host, and a full-buffer parse cannot stream.
+  - `mcserve` intercepts the route. `hal::modelsig::chunk_head` accepts only this path, with exactly one
+    `Content-Length` of 1..=65,536 and no `Transfer-Encoding`.
+  - `modelup::on_head` then runs the whole chain on the headers: a live owner session, Origin, CSRF, the
+    per-session `seq` (in the query), the upload id, `off` equal to the bytes received so far, and the chunk inside
+    the declared size. Only then is a body byte consumed. A refusal answers 400/401/403/409 and closes the connection.
+  - The body is handed to `modelup::stream` as it arrives in the connection's existing 4 KiB receive buffer (TLS
+    included). One 512-byte sector is filled, written to the inactive half and hashed.
+  - **RAM:** the upload state is one sector plus a SHA-256 state plus about 100 B, and 8 B per connection. At finish
+    there is an 8 KiB `SIGBUF` (the HQMSIG1 block for the signature check). No 64 KiB buffer exists: the .bss buffer
+    proposed in Q2 is not needed.
+  - Chunks start on a sector boundary and are whole sectors, except the last one.
+  - More body bytes than `Content-Length` (an overrun) are refused. A chunk that breaks off leaves the received
+    count unchanged: the client resends at the same offset, which overwrites. Finish then hashes the half from the
+    medium instead of trusting the streamed hash.
+  - `STALL_MS` = 20 s without a byte aborts the upload and revokes the admission. `upload::step` drives it from the
+    AP loop.
+- `POST /api/upload/model-finish` (`id`, `seq`):
+  - the HQMSIG1 header must match the declared gen and size;
+  - sha256(container) must equal the header's;
+  - the HQMODEL1 prefix must be well-formed;
+  - the hybrid signature must verify against the boot root;
+  - `gen ≥ ModelFloor`.
+
+  Any failure ends the upload. Success revokes the admission until activate.
+- `POST /api/upload/model-activate` (`id`, `envelope`, `seq`):
+  - It needs an owner-signed HQMGMT1 envelope: `UPLOAD_ACTIVATE`, arg `0xfd` (`modelup::CODE`), the gen, and
+    sha256(container).
+  - **K5:** it reads back the header sector at once, then re-hashes the whole container from the medium as a
+    **stepped job** in the AP loop (`K5_STEP_BYTES` = 64 KiB per step, as os_image's InstallJob), so a 500 MB model
+    never blocks the loop. The reply is `pending`; progress (kind `model`, bytes done / total) is on
+    `GET /api/upload/job`. A stall (no step for `STALL_MS`), an abort or a mismatch ends the upload with nothing
+    flipped.
+  - Only after the full read-back matches does it write both manifest copies through the one-shot admission and read
+    them back. The admission is then revoked, and the change is journaled (`model`).
+  - It applies at the next boot. **Activate touches no floor.**
+- `POST /api/upload/model-abort` (`id`, `seq`).
+
+**ModelFloor (K2).** DataVolume region `ModelFloor` = p2 + 2084, 2 sectors, right after AriLog. KR-3 owns
+2058..2061.
+
+- **Record:** `HQMFLR1\0 | gen | HMAC-SHA256(HKDF(SRK, "HQ-model-floor-v1")) @480`. Two sectors written
+  alternately; the highest genuine one wins.
+- **Handle:** its own `Emmc` handle, with Gate 2 armed to the region only.
+- **Disjointness:** it is in `[P-datavol]`.
+- **No SRK:** begin and finish are refused (fail-closed).
+- **When it rises:** only in `model_floor_after_commit`, after `[P-model-emmc]` PASS on a committed boot. That boot
+  verified and published the generation. With `late-confirm` the floor stays.
+
+**Boot (`p_model_emmc`, `smpengine` + `modelup`).**
+
+1. Before the load, `model_signed_half` reads HQMSIG1 at the half's start. Its gen and length must equal the
+   manifest's, and the gen must be at or above ModelFloor. The container then loads from half + 16 sectors.
+2. After the load and before `ModelRegion` publishes, `model_sig_in_ram` verifies the hybrid signature over the HNX
+   prefix **as it is in RAM** (C2). It prints `[P-model-sig]`.
+3. Without `modelup` the phase-1 unsigned bench path is unchanged.
+
+**Gate rows.**
+
+- `[P-model-up]` (QEMU, validate.sh): see the row text.
+  - Signatures by the real boot key cannot be produced in CI. The real path's refusal is proven with a package signed
+    by another key.
+  - The digest binding and the activate flow run with a QEMU-only test key in place of the boot root
+    (`TEST_PK`, `not(cm5)`).
+- `[P-model-sig]` / `[P-model-floor]`: CM5 bench rows (metal, not yet run).

@@ -126,7 +126,7 @@ mod ownerapi;
 #[cfg(feature = "netsvc")]
 mod mgmtenv;
 #[cfg(feature = "netsvc")]
-mod upload;
+mod upload; #[cfg(all(feature = "modelup-core", feature = "netsvc"))] mod modelup; // P4 phase 2 (bench): the model upload
 mod discovery;
 #[cfg(feature = "netsvc")]
 mod actionapi;
@@ -817,7 +817,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
     // C3), then [P-smp-worker]'s deferred fault probes. ---
     #[cfg(feature = "smpengine")]
     {
-        p_model_emmc();
+        p_model_emmc(); #[cfg(feature = "modelup")] model_floor_after_commit();
         smp_worker_faults_deferred();
     }
 
@@ -8199,7 +8199,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(feature = "netsvc")]
         let _ = ownerapi::rotate_selftest();
         #[cfg(feature = "netsvc")]
-        let _ = upload::selftest();
+        let _ = upload::selftest(); #[cfg(all(feature = "modelup-core", feature = "netsvc", not(feature = "cm5")))] let _ = modelup::selftest(); // [P-model-up]
         #[cfg(feature = "wifi-diag")]
         let _ = wifidiag::selftest(); // [P-wifi-diag] (BENCH feature wifi-diag)
         #[cfg(feature = "netsvc")]
@@ -19080,7 +19080,7 @@ fn p_model_emmc() {
             return;
         }
     };
-    if len < 64 || len > wlen {
+    #[cfg(feature = "modelup")] let (lba, len, gen) = model_signed_half(&dev, (lba, len, gen)); if len < 64 || len > wlen {
         fail("the active container does not fit the model window");
     }
     // Stream it into the window (core 0's identity map of GB1..3; the workers map it read-only and are told nothing
@@ -19114,7 +19114,7 @@ fn p_model_emmc() {
         fail("a malformed container header");
     }
     // C2: verify the bytes in RAM; a byte changed before or after verify is refused; publish only a current seal.
-    let mut region = ModelRegion::new(&mut window[..len as usize]);
+    #[cfg(feature = "modelup")] model_sig_in_ram(&window[p_off..p_off + p_len]); let mut region = ModelRegion::new(&mut window[..len as usize]);
     let at = b_off + b_len / 2;
     region.flip(at);
     let tampered = region.verify(p_off, p_len, b_off, b_len);
@@ -19849,4 +19849,36 @@ fn p_frame_free() -> bool {
 #[cfg(feature = "framefree")]
 fn framefree_root_busy(root: usize) -> bool {
     scheduler::root_in_use(root) || el0as::registered(root)
+}
+
+/// P4 phase 2 (bench `smpengine` + `modelup`), called from p_model_emmc before the load: the active half is an
+/// HQMSIG1 package (gen and length = the manifest's, gen >= ModelFloor); the container starts 16 sectors in.
+#[cfg(all(feature = "smpengine", feature = "modelup"))]
+fn model_signed_half(dev: &arch_aarch64::emmc::Emmc, a: (u64, u64, u64)) -> (u64, u64, u64) {
+    match modelup::boot_signed_half(dev, a) {
+        Ok(x) => x,
+        Err(why) => {
+            kprint!(" [P-model-emmc] FAIL HQMSIG1: {}: NOT loaded\n", why);
+            smp_gate_fail();
+        }
+    }
+}
+
+/// P4 phase 2, from p_model_emmc after the load and before publish (C2): the hybrid HQ-model-v1 signature (boot trust
+/// root) over the HNX prefix AS IT IS IN RAM. A failure means nothing is published.
+#[cfg(all(feature = "smpengine", feature = "modelup"))]
+fn model_sig_in_ram(prefix: &[u8]) {
+    match modelup::boot_prefix_in_ram(prefix) {
+        Ok(gen) => kprint!(" [P-model-sig] PASS HQMSIG1 gen {}: Ed25519 + SLH-DSA (boot trust root) over sha256(\"HQ-model-v1\" || gen || sha256(HNX prefix in RAM))\n", gen),
+        Err(why) => {
+            kprint!(" [P-model-emmc] FAIL {}: NOT published\n", why);
+            smp_gate_fail();
+        }
+    }
+}
+
+/// P4 phase 2 (K2): after p_model_emmc returned (PASS = published), post-commit: raise ModelFloor to that generation.
+#[cfg(all(feature = "smpengine", feature = "modelup"))]
+fn model_floor_after_commit() {
+    modelup::boot_floor_after_commit(cfg!(not(all(feature = "late-confirm", not(feature = "apmode")))));
 }

@@ -1079,3 +1079,7 @@ pub mod framemap;
 /// Behind the `model` feature (the host tests always build it).
 #[cfg(any(test, feature = "model"))]
 pub mod modelplan;
+/// P4 phase 2: the HQMSIG1 signed model package, the model-upload eMMC gate decision, the model-chunk header parser.
+/// Behind the `modelsig` feature (bench `modelup`; the host tests always build it).
+#[cfg(any(test, feature = "modelsig"))]
+pub mod modelsig;

@@ -104,7 +104,7 @@ pub struct Emmc {
     /// `admit_inactive_slot` from the card itself (`hal::abslot`). The only boot-partition range
     /// that ever takes a bulk write; revoked when a BootConfig sector is admitted.
     #[cfg(feature = "p15-write")]
-    slot: Option<(u64, u64)>,
+    slot: Option<(u64, u64)>, #[cfg(feature = "modelup")] model: hal::modelsig::ModelGate,
     /// ADR 0070 flash stub ONLY: the whole user area (LBA 0..sec_count) admitted for one flashing session by
     /// `admit_full_medium`. The field and the gate do not exist in any other build.
     #[cfg(feature = "flashstub")]
@@ -269,7 +269,7 @@ impl Emmc {
             #[cfg(feature = "p15-write")]
             bootcfg: [None, None],
             #[cfg(feature = "p15-write")]
-            slot: None,
+            slot: None, #[cfg(feature = "modelup")] model: hal::modelsig::ModelGate::NONE,
             #[cfg(feature = "flashstub")]
             full: false,
         };
@@ -554,7 +554,7 @@ impl Emmc {
         }
         // Gate 1 (OTA): the admitted inactive A/B slot run — derived by the driver from the card,
         // never the slot config.txt names, never the FAT / directory / BPB / MBR.
-        if let Some((lo, hi)) = self.slot {
+        #[cfg(feature = "modelup")] if self.model.allows(lba) { return self.cmd24(lba, buf); } if let Some((lo, hi)) = self.slot {
             if lba >= lo && lba < hi {
                 return self.cmd24(lba, buf);
             }
@@ -648,3 +648,35 @@ fn wait_ms(ms: u64) {
     }
 }
 
+
+/// P4 phase 2 (bench `modelup`): the model-upload write gate, one per handle (the upload probes its own). p3 and the
+/// active half come from THIS medium (its MBR and both HQMVOL1 manifest copies), never from the caller; the decision is
+/// `hal::modelsig::ModelGate` (host-tested). Nothing is armed outside an in-flight model upload.
+#[cfg(feature = "modelup")]
+impl Emmc {
+    /// Admit exactly one p3 half that is not the active one, after the 64 manifest sectors (else nothing is armed).
+    pub fn admit_model_half(&mut self, lo: u64, hi: u64) -> Result<(), hal::modelsig::GateRefusal> {
+        let mut g = self.model;
+        let sc = self.sec_count;
+        let r = g.admit_half(&mut |lba, b| self.read_block_impl(lba, b).is_ok(), sc, lo, hi);
+        self.model = g;
+        r
+    }
+
+    /// One-shot: the two manifest copies (p3 sectors 0 and 1), one write each. Activate only.
+    pub fn admit_model_manifest(&mut self) -> Result<(), hal::modelsig::GateRefusal> {
+        let mut g = self.model;
+        let sc = self.sec_count;
+        let r = g.admit_manifest(&mut |lba, b| self.read_block_impl(lba, b).is_ok(), sc);
+        self.model = g;
+        r
+    }
+
+    pub fn revoke_model(&mut self) {
+        self.model.revoke();
+    }
+
+    pub fn model_armed(&self) -> bool {
+        self.model.armed()
+    }
+}
