@@ -67,7 +67,7 @@ static mut LAST_REPLAY: oj::Replay = oj::Replay { records: 0, damaged: false, fu
 #[cfg_attr(not(feature = "appersist"), allow(dead_code))]
 pub fn install(dev: &'static mut dyn BlockDev, lo: u64, hi: u64, srk: &[u8; 32]) -> oj::Replay {
     let mut j = oj::Journal::new(lo, hi, srk);
-    let r = j.replay(&*dev);
+    let r = j.replay(&*dev); #[cfg(feature = "kr3")] crate::condsign::boot_check(); // kr3: pairings the anchor no longer verifies are dropped, loudly
     unsafe {
         DEV = Some(dev);
         J = Some(j);
@@ -190,7 +190,7 @@ pub fn submit(c: &Ctx, body: &[u8], auth: &mut crate::mcauth::Auth) -> Result<Ou
             return refuse(c, "re-authentication failed");
         }
         let _ = n;
-        let mut r = oj::rec(Kind::DevicePolicy, OP_CLEAR, b"*", 0, reason.as_bytes());
+        let mut r = oj::rec(Kind::DevicePolicy, OP_CLEAR, b"*", 0, reason.as_bytes()); #[cfg(feature = "kr3")] if !crate::condsign::revoke_all() { return refuse(c, "conductor revocation epoch not durable"); }
         r.session = u32::from_le_bytes(tag);
         r.ms = c.now_ms;
         let res = unsafe {
