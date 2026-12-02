@@ -28,6 +28,7 @@ case "$PROFILE" in
     export GATE_R_VLAN="${GATE_R_VLAN:-100}"
     export GATE_R_SRC_IP="${GATE_R_SRC_IP:-10.100.0.201}" GATE_R_LEGIT_IP="${GATE_R_LEGIT_IP:-10.100.0.205}"
     export GATE_R_SCAN_TARGET="${GATE_R_SCAN_TARGET:-10.100.0.250}"
+    export GATE_R_IOC_IP="${GATE_R_IOC_IP:-203.0.113.5}"   # bench IOC pack (docs/design/bench-task26/ioc-bench.txt) cidr
     for ip in "$GATE_R_SRC_IP" "$GATE_R_LEGIT_IP" "$GATE_R_SCAN_TARGET"; do
       case "$ip" in 10.99.0.*|"$AP_WAN_IP") echo "FATAL: source $ip is martian to the AP (its LAN / its lease): uplink drops it before the IDS" >&2; exit 2 ;; esac
     done
