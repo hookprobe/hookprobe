@@ -155,3 +155,42 @@ polling device (one path), and a sampled cap preserves that diversity.
 | Rate cap | R/s total, R/8 per source, drop over cap (requests and responses) | first-N loses the fastest scanners at every R tried; capping responses makes requests look unanswered (a false H5 alert in homes) | cap requests only and pass each admitted request's status line; sample inside the per-source budget; R ≥ 256 (R = 512: 0.14% of home requests) |
 
 **Files:** `lab/http_lens_sim.py` (SHA-256 `1f43e09acd218501…`).
+
+## 4. Addendum: a real browser's plaintext bursts (2026-12-02)
+
+HomePods adopted §3 into the design note (#1875) and added a browser-burst replay to the `[P-httplens]` benign gate.
+Neuro produced that replay in the isolated lab (operator-approved 2026-12-02).
+
+**The replay.**
+- Image: `hplab/browser`, Alpine 3.20 Chromium 131.0.
+- Each page is loaded by a fresh, cold-cache headless process, which is the worst case for bursts.
+- Session: 20 minutes cycling through six pages: the DVWA login and setup pages, three Juice Shop single-page-app
+  views, and the Solr admin UI.
+- Capture: `lab.sh browse` (now in-tree), on the `--internal` lab network.
+- Scoring: the same frozen tool (`http_lens_sim.py`, `1f43e09acd218501…`).
+
+**Results:**
+
+| Target | Requests | Peak requests/s (one source → one server) | Seconds at ≥ 32/s | Incidents (every configuration) |
+|---|---|---|---|---|
+| DVWA (port 80) | 90 | 7 | 0 | 0 |
+| Juice Shop (port 3000) | 4,797 | 47 | 99 | 0 |
+| Solr admin UI (port 8983) | 279 | 119 | 1 | 0 |
+
+**What a real browser shows:**
+- **0 incidents** in every configuration: full head, 512 B cut, first-N cap and sampled cap at R = 512 and 256.
+  - Every asset in a page load answers 200, so H2 and H5 (which need ≥ 50% errors) cannot trip.
+  - None of the requests carries a signature or a tool User-Agent.
+- **A cold page load exceeds the per-source budget.** The adopted cap (R = 512, so 64/s per source) drops **13.0%**
+  of the browser's 5,166 requests, with sampling. At the floor (R = 256, 32/s per source) it drops **45.4%**.
+  - Dropped benign records cost no alerts.
+  - They do thin the lens's view of a busy browsing source, so an attack sent by the same source during a page load
+    is seen only in part.
+  - That favours R = 512 over the floor.
+- **The doc 66 conclusion holds.** Bursts are real (up to 119/s), so "over the cap" must never be evidence. The design
+  note already says so.
+
+**Limits of the replay:**
+- A cold cache is the worst case; a warm browser re-fetches less.
+- Only plaintext pages on the three lab targets were loaded; a page with many more assets bursts higher.
+- One browser, Chromium.
