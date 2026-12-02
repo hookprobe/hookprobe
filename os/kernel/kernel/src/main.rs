@@ -98,6 +98,9 @@ mod wifiheal;
 // ADR 0073 ARI driver: pure orchestration (QEMU self-test always; the AP-loop arm is cm5 + feature `ari`)
 #[allow(dead_code)]
 mod aridrv;
+// G64: the DFS non-occupancy list every AP (re)start path reads (a firmware reload / reboot loses the firmware's own)
+#[allow(dead_code)]
+mod dfsnop;
 // BENCH ONLY: the ARI capability audit on the web console (never shipped)
 #[cfg(feature = "wifi-diag")]
 #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
@@ -3728,6 +3731,10 @@ fn cm5_p10_probe() {
                         let ap_dfs = matches!(option_env!("HEQK_AP_DFS"), Some("1"));
                         let mut dfs_fallback_cs: u16 = if cyw43::allowed_chanspecs().contains(&0xe02a) { 0xe02a } else { cyw43::ap_chanspec(6) };
                         let mut dfs_watch: Option<hal::DfsWatch> = None;
+                        // G64: the firmware reported its own channel switch (event 80): follow it, re-reading the operating
+                        // channel once a second until this second (the readback may lag the event)
+                        let mut csa_follow: Option<u64> = None;
+                        let mut csa_last_s: u64 = 0;
                         let mut dfs_last_s = 0u64;
                         // ADR 0073 ARI (feature `ari`): the driver's 1 Hz tick and the latched end of its passive scan
                         #[cfg(feature = "ari")]
@@ -4024,7 +4031,17 @@ fn cm5_p10_probe() {
                         macro_rules! ap_move {
                             ($cs:expr, $now:ident, $freq:ident) => {{
                                 let t0 = $now();
-                                chosen_cs = $cs;
+                                let want: u16 = $cs;
+                                // G64: a chanspec in its DFS non-occupancy period is never started (a bench bounce, an
+                                // operator request, a follow-up move): the non-DFS fallback serves instead
+                                chosen_cs = match crate::dfsnop::until(want, $now() / $freq) {
+                                    Some(u) => {
+                                        kprint!("   [AP-MOVE] {:#06x} is in its DFS non-occupancy period ({} s left, G64): starting on the non-DFS fallback {:#06x}\n",
+                                            want, u.saturating_sub($now() / $freq), dfs_fallback_cs);
+                                        dfs_fallback_cs
+                                    }
+                                    None => want,
+                                };
                                 // The DFS watch follows the target: armed for a DFS chanspec (the firmware runs the CAC),
                                 // cleared for any other. CM5 metal 2026-11-29: a move from DFS ch52 to 36/80 left the watch
                                 // armed; it read dfs_status 0 on the non-DFS channel as "left the channel" (radar) and fell
@@ -4799,6 +4816,8 @@ fn cm5_p10_probe() {
                             // Audit A7 self-heal (wifiheal): one classification per iteration. The Kick stage is the metal-proven
                             // TX-to-station stall kick (2026-11-05, img 6ed4833: one control frame restarted it 2/2, a bare
                             // dongle interrupt 0/2) — now issued only while tx_max is frozen with an awake station waiting.
+                            // G64: a firmware reload forgets the firmware's own NOP — the heal never restarts on a barred chanspec
+                            let heal_cs = if crate::dfsnop::blocked(chosen_cs, now() / freq) { dfs_fallback_cs } else { chosen_cs };
                             let heal_act = if wifi_off {
                                 wifiheal::Action::None
                             } else {
@@ -4814,7 +4833,7 @@ fn cm5_p10_probe() {
                                 let smp = wifiheal::Sample { now_ms: now() / (freq / 1000).max(1), queued: (wq_n + pq_n) as u32, tx_seq: seq, tx_max: max,
                                     rx_frames: wifi_frames, stations: stas.len(), fw_halts: cyw43::fw_halts(),
                                     bus_faults };
-                                let mut hp = MetalHeal { ssid: ap_ssid, cs: chosen_cs, gtk: &gtk, ap: &mut ap, head, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
+                                let mut hp = MetalHeal { ssid: ap_ssid, cs: heal_cs, gtk: &gtk, ap: &mut ap, head, nv: unsafe { &mut *core::ptr::addr_of_mut!(NVSCRATCH) } };
                                 let a = heal.step(&smp, &mut hp);
                                 superv::wifi_heal(a as u8, heal.class == wifiheal::Class::Healthy, smp.now_ms); // H1
                                 superv::probe_tick(smp.now_ms); // H4a: one functional probe per period
@@ -4823,6 +4842,17 @@ fn cm5_p10_probe() {
                             };
                             match heal_act {
                                 wifiheal::Action::BssBounce | wifiheal::Action::FirmwareReload => {
+                                    if heal_cs != chosen_cs {
+                                        kprint!("   [WIFI-HEAL] {:#06x} is in its DFS non-occupancy period (G64): the restart used the non-DFS fallback {:#06x}\n", chosen_cs, heal_cs);
+                                        chosen_cs = heal_cs;
+                                        dfs_watch = None;
+                                        #[cfg(feature = "mcserve")]
+                                        unsafe {
+                                            let (p, w) = cyw43::chanspec_primary(chosen_cs);
+                                            (*core::ptr::addr_of_mut!(NET)).channel = p as u16;
+                                            (*core::ptr::addr_of_mut!(NET)).width_mhz = w;
+                                        }
+                                    }
                                     // the stations re-join: what was queued for them is stale
                                     wifi_tx_dropped += (wq_n + pq_n) as u32;
                                     wq_n = 0;
@@ -4841,6 +4871,47 @@ fn cm5_p10_probe() {
                                 }
                                 _ => {}
                             }
+                            // G64 (Infineon case 13): the firmware switched the channel itself (a radar hit on DFS: it picks the
+                            // channel and runs the CSA). Follow it with NO restart and NO host CSA — the stations already followed
+                            // the CSA; a host move on top would make them re-join twice. A DFS chanspec left this way is radar:
+                            // the host NOP list bars it (a reload / reboot loses the firmware's own NOP) and ARI books it.
+                            if let Some(until) = csa_follow.filter(|_| !wifi_off && now() / freq != csa_last_s) {
+                                csa_last_s = now() / freq;
+                                match cyw43::operating_chanspec() {
+                                    Some(new) if !hal::ari::readback_matches(chosen_cs, new) => {
+                                        let old = chosen_cs;
+                                        csa_follow = None;
+                                        chosen_cs = new;
+                                        dfs_watch = if hal::chanspec_is_dfs(new) { Some(hal::DfsWatch::new()) } else { None };
+                                        kprint!("   [P11-DFS] firmware CSA {:#06x} -> {:#06x}: followed, no host restart (DFS watch {})\n", old, new,
+                                            if dfs_watch.is_some() { "armed on the new DFS channel" } else { "off" });
+                                        if hal::chanspec_is_dfs(old) {
+                                            if crate::dfsnop::radar(old, csa_last_s) {
+                                                kprint!("   [P11-DFS] {:#06x} barred for the {} s non-occupancy period (host NOP list, G64)\n", old, hal::nop::NOP_S);
+                                            }
+                                            #[cfg(feature = "ari")]
+                                            if let Some(d) = aridrv::drv() {
+                                                d.radar(old, new, csa_last_s);
+                                            }
+                                        }
+                                        #[cfg(feature = "mcserve")]
+                                        unsafe {
+                                            let (p, w) = cyw43::chanspec_primary(new);
+                                            (*core::ptr::addr_of_mut!(NET)).channel = p as u16;
+                                            (*core::ptr::addr_of_mut!(NET)).width_mhz = w;
+                                        }
+                                    }
+                                    Some(_) => {
+                                        csa_follow = None;
+                                        kprint!("   [P11-DFS] event 80: the BSS still operates on {:#06x} (a host CSA, or no change)\n", chosen_cs);
+                                    }
+                                    None if csa_last_s >= until => {
+                                        csa_follow = None;
+                                        kprint!("   [P11-DFS] event 80: no operating-channel readback in 10 s; the DFS watch decides\n");
+                                    }
+                                    None => {}
+                                }
+                            }
                             // task #90: an AP on a DFS channel — once a second: CAC finished? radar? A fallback moves the BSS to
                             // the non-DFS choice (the stations re-join, like a heal bounce).
                             if !wifi_off && dfs_watch.is_some() && now() / freq != dfs_last_s {
@@ -4849,7 +4920,8 @@ fn cm5_p10_probe() {
                                 let on = cyw43::operating_chanspec().map(|c| hal::ari::readback_matches(chosen_cs, c)).filter(|_| st != Some(1)); // G63: operating only, block compare, unknown during the CAC
                                 // Infineon 2026-11-25: without radar = 1 the firmware runs the CAC but detects no radar — never
                                 // stay on a DFS channel unless the AP start confirmed radar detection (cyw43::radar_on).
-                                let act = if !cyw43::radar_on() {
+                                let unconfirmed = !cyw43::radar_on();
+                                let act = if unconfirmed {
                                     hal::DfsAct::Fallback("radar detection not confirmed by the firmware (WLC_GET_RADAR != 1)")
                                 } else {
                                     dfs_watch.as_mut().map_or(hal::DfsAct::Wait, |w| w.step(dfs_last_s, st, on))
@@ -4859,8 +4931,12 @@ fn cm5_p10_probe() {
                                     hal::DfsAct::Fallback(why) => {
                                         kprint!("   [P11-DFS] leaving DFS chanspec {:#06x}: {} (dfs_status {:?}, on channel {:?}) -> non-DFS {:#06x}\n", chosen_cs, why, st, on, dfs_fallback_cs);
                                         dfs_watch = None;
-                                        #[cfg(feature = "ari")]
                                         let radar_cs = chosen_cs;
+                                        // G64: a CAC that never finished or a channel left without event 80 may be radar —
+                                        // barred for the NOP (over-conservative); "radar not confirmed" is not radar
+                                        if !unconfirmed && crate::dfsnop::radar(radar_cs, now() / freq) {
+                                            kprint!("   [P11-DFS] {:#06x} barred for the {} s non-occupancy period (host NOP list, G64)\n", radar_cs, hal::nop::NOP_S);
+                                        }
                                         let (ok, _) = ap_move!(dfs_fallback_cs, now, freq);
                                         kprint!("   [P11-DFS] AP restarted on {:#06x}: serve-ready={}\n", chosen_cs, ok);
                                         // ARI: the DFS chanspec is barred for the non-occupancy period
@@ -5406,6 +5482,11 @@ fn cm5_p10_probe() {
                                 }
                                 cyw43::ApEvent::Other => {
                                     wifi_frames += 1;
+                                }
+                                cyw43::ApEvent::Csa(st) => {
+                                    wifi_frames += 1;
+                                    kprint!("   [P11-DFS] firmware CSA complete (event 80, status {}, #{}) on {:#06x}: following the firmware's channel\n", st, cyw43::csa_events(), chosen_cs);
+                                    csa_follow = Some(now() / freq + 10);
                                 }
                                 cyw43::ApEvent::Idle => {}
                             }
@@ -8191,6 +8272,12 @@ pub extern "C" fn kmain() -> ! {
             let f = hal::ari::selftest();
             kprint!(" [P-ari] {} — ADR 0073 adaptive radio core: fail-closed regulatory guard (no list / not listed / unverified width / weather / DFS needs opt-in + radar=1), country = signed > confirmed > image default (GeoIP only suggests), DFS default follows the firmware's radar readback, min-improvement on confidence bounds (modelled inputs widen them), persistence, dwell, 1 change/24 h, rollback cooldown, idle gate, CSA by verified scope (CsaScope; 7.45.265 = same-block primary moves only, metal check C) and never into DFS, candidates from the firmware chanspecs list x bw_cap, modelled airtime (no chanim_stats on 7.45.265), scan plan only listed 20 MHz chanspecs within budget, 30-min non-occupancy after radar, forced move / halt when the country forbids the current channel, exec settle -> readback (80 MHz by block) -> client recovery -> commit or rollback -> escalate, yield to self-heal mid-move, bounded calibration evidence log (64 records + 12 months, /api/wifi/calibration JSON, no client identifiers), window weekly (daily only with AP+monitor concurrency) never run late; failing rows {:#x}\n",
                 if f == 0 { "PASS" } else { "FAIL" }, f);
+        }
+        {
+            // G64 (b): the host DFS non-occupancy list (a firmware reload / reboot loses the firmware's own NOP)
+            let f = hal::nop::selftest();
+            kprint!(" [P-nop] {} — G64 DFS non-occupancy list: an 80 MHz radar bars all four 20 MHz channels and every chanspec touching them (block compare), never a non-DFS one; free exactly at +{} s; a full list merges and never drops a radar; restore bars only the remaining time; a re-radar extends, an older restore never shortens; no clear path (a reload keeps it); failing rows {:#x}\n",
+                if f == 0 { "PASS" } else { "FAIL" }, hal::nop::NOP_S, f);
         }
         glom_selftest();
         dnsfwd_selftest();
@@ -15325,10 +15412,18 @@ fn acs_selftest() {
     let _ = w.step(61, Some(2), Some(true));
     let blip = w.step(62, Some(3), Some(true)) == hal::DfsAct::Wait && w.step(63, Some(2), Some(true)) == hal::DfsAct::Wait
         && w.step(64, None, None) == hal::DfsAct::Wait;
-    let radar = w.step(65, Some(3), Some(false)) == hal::DfsAct::Wait && matches!(w.step(66, Some(1), Some(false)), hal::DfsAct::Fallback(_));
-    let dfs_ok = dfs_tie && dfs_off && dfs_nolist && dfs_move && no_weather && cls && cac_ok && stuck && blip && radar;
-    kprint!(" [P11-acs-dfs] {} — DFS auto-channel: clean air keeps 36/80={} opt-in off keeps 36/80={} no regdomain list never DFS={} crowded UNII-1 -> 52/80 (DFS)={} weather channels never chosen (-> {:#06x})={} DFS classification={} | watch: 60 s CAC -> in service={} CAC past {} s -> fallback={} one stale read ignored={} radar in service -> fallback={}\n",
-        if dfs_ok { "PASS" } else { "FAIL" }, dfs_tie, dfs_off, dfs_nolist, dfs_move, wx.chanspec, no_weather, cls, cac_ok, hal::DfsWatch::CAC_MAX_S, stuck, blip, radar);
+    // G64: off the channel / channel-switch state = the firmware's own CSA: the host waits CSA_GRACE_S for event 80
+    // (the AP loop follows it) and falls back only when none came; a CAC restart in service still falls back in 2 s
+    let g = hal::DfsWatch::CSA_GRACE_S as u64;
+    let radar = (65..65 + g - 1).all(|t| w.step(t, Some(3), Some(false)) == hal::DfsAct::Wait)
+        && matches!(w.step(65 + g - 1, Some(1), Some(false)), hal::DfsAct::Fallback(_));
+    let mut w = hal::DfsWatch::new();
+    let _ = w.step(0, Some(1), Some(true));
+    let _ = w.step(61, Some(2), Some(true));
+    let recac = w.step(62, Some(1), Some(true)) == hal::DfsAct::Wait && matches!(w.step(63, Some(1), Some(true)), hal::DfsAct::Fallback(_));
+    let dfs_ok = dfs_tie && dfs_off && dfs_nolist && dfs_move && no_weather && cls && cac_ok && stuck && blip && radar && recac;
+    kprint!(" [P11-acs-dfs] {} — DFS auto-channel: clean air keeps 36/80={} opt-in off keeps 36/80={} no regdomain list never DFS={} crowded UNII-1 -> 52/80 (DFS)={} weather channels never chosen (-> {:#06x})={} DFS classification={} | watch: 60 s CAC -> in service={} CAC past {} s -> fallback={} one stale read ignored={} off the channel with no event 80 for {} s -> fallback={} CAC restart in service -> fallback in 2 s={}\n",
+        if dfs_ok { "PASS" } else { "FAIL" }, dfs_tie, dfs_off, dfs_nolist, dfs_move, wx.chanspec, no_weather, cls, cac_ok, hal::DfsWatch::CAC_MAX_S, stuck, blip, g, radar, recac);
     let ok = dfs_ok && (a.channel, a.mhz, a.chanspec) == (36, 80, 0xe02a)
         && (b.channel, b.mhz, b.chanspec) == (36, 80, 0xe02a) && b.score == 1
         && (c.channel, c.mhz) == (36, 80) && c.score == 0

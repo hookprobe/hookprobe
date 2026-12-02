@@ -290,6 +290,13 @@ impl Driver {
                 continue;
             }
             self.ari.restore_event(r, utc.saturating_sub(r.at_s), now_s);
+            // G64: the kernel's NOP list too (every AP restart path reads it, not ARI's cooldowns); the radar's own record
+            // names the DFS chanspec in `from`, a move rolled back by radar names it in `to`
+            if r.outcome == Outcome::RolledBack(Fail::Radar) {
+                if let Decision::Change { to, .. } = r.verdict.decision {
+                    let _ = crate::dfsnop::restore(if r.trigger == Trigger::Regulatory { r.from } else { to }, now_s, utc.saturating_sub(r.at_s));
+                }
+            }
             if r.trigger == Trigger::Scheduled {
                 self.last_window_utc = self.last_window_utc.max(r.at_s); // that window already ran
             }
