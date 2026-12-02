@@ -453,14 +453,6 @@ impl Driver {
     }
 
     fn evaluate(&mut self, o: &Obs, trigger: Trigger) -> Act {
-        // G63: no operating-channel readback this boot -> no verify is possible -> ARI never moves (said once)
-        if !o.operating_ever {
-            if !self.halt_noted {
-                self.halt_noted = true;
-                arch_aarch64::_print(format_args!("   [ARI] halted: no operating-channel readback this boot (bss_info) — no moves (G63)\n"));
-            }
-            return Act::None;
-        }
         let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
         // a request_to target narrows only an OPERATOR evaluation: a scheduled run (even one that started while the
         // request arrived) keeps its full candidate set and its own DFS rules (code review 2026-11-30)
@@ -682,6 +674,29 @@ impl Driver {
             },
             Phase::Idle => {
                 if o.heal {
+                    return Act::None;
+                }
+                // G63: no operating-channel readback this boot -> no verify is possible -> no move. Checked BEFORE a trigger
+                // is spent (a request / window stays pending and runs once a readback works) and before any off-channel
+                // scan; one Halt record per boot says why (the console prints it as `decision HALT (no_operating_readback)`).
+                if !o.operating_ever {
+                    let pending = self.operator_req
+                        || self.window_now
+                        || o.utc_s.is_some_and(|u| window_due(&self.sched, u, self.tz_offset_s, self.jitter_s, self.last_window_utc));
+                    if pending && !self.halt_noted {
+                        self.halt_noted = true;
+                        let v = Verdict { decision: Decision::Halt(Reject::NoOperatingReadback), cur_lo: 0, cur_hi: 0, best_cs: 0, best_lo: 0, best_hi: 0 };
+                        self.log.record(CalRecord {
+                            at_s: o.utc_s.unwrap_or(o.now_s),
+                            trigger: if self.operator_req { Trigger::Operator } else { Trigger::Scheduled },
+                            from: o.chosen,
+                            verdict: v,
+                            quality: Quality::Modelled,
+                            candidates: 0,
+                            active_clients: self.active_clients(o),
+                            outcome: Outcome::None,
+                        });
+                    }
                     return Act::None;
                 }
                 let trigger = if self.operator_req {
@@ -1226,7 +1241,10 @@ pub fn selftest() -> bool {
         let d = fresh(cs44);
         d.seed(&boot);
         d.request_to(cs36);
-        d.tick(&Obs { operating_ever: false, ..base(1001, None, Some(cs44), cs44, ScanObs::Idle) }) == Act::None && !d.busy()
+        let none = d.tick(&Obs { operating_ever: false, ..base(1001, None, Some(cs44), cs44, ScanObs::Idle) }) == Act::None && !d.busy();
+        let recorded = d.log.newest().next().is_some_and(|r| r.verdict.decision == Decision::Halt(Reject::NoOperatingReadback));
+        let moves = d.tick(&base(1002, None, Some(cs44), cs44, ScanObs::Idle)) == Act::Move { cs: cs36, dfs: false };
+        none && recorded && moves
     };
 
     let ok = ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && reset11 && halt13;

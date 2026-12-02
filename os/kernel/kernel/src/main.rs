@@ -4038,10 +4038,13 @@ fn cm5_p10_probe() {
                                 // G63 (metal ARI M9 2026-12-02): a restart soon after another brought the previous BSS back on
                                 // its old channel while the configured chanspec read the new one. Check the OPERATING channel (a
                                 // configured fallback proves nothing) — never during a CAC (a false mismatch would restart it) —
-                                // and restart once more if it is off target (a second restart retuned on metal). Still off
-                                // target AND on a DFS channel: stop the AP (no unwatched DFS transmission; the watch follows
-                                // chosen_cs); the caller's verify then fails and ARI escalates to a restart on the LKG.
-                                if ok && cyw43::dfs_cac_state() != Some(1) {
+                                // and restart once more if it is off target (a second restart retuned on metal). The CAC skip
+                                // applies only when the TARGET is DFS: a rollback that leaves the BSS on DFS starts a CAC THERE,
+                                // which is exactly the case to catch. Still off target AND on DFS: follow the radio — chosen_cs
+                                // = the operating channel and the DFS watch armed for it, so CAC / radar / fallback work as at
+                                // boot and the AP keeps serving; with no operating readback at that point, one more bounce (the
+                                // path proven on metal) — never a bare stop.
+                                if ok && !(hal::chanspec_is_dfs(chosen_cs) && cyw43::dfs_cac_state() == Some(1)) {
                                     if let Some(op) = cyw43::operating_chanspec().filter(|&c| !hal::ari::readback_matches(chosen_cs, c)) {
                                         kprint!("   [AP-MOVE] operating {:#06x} != target {:#06x} (configured {:?}): restarting once more (G63)\n",
                                             op, chosen_cs, cyw43::configured_chanspec());
@@ -4051,10 +4054,20 @@ fn cm5_p10_probe() {
                                         ok = hp.start();
                                         let op2 = cyw43::operating_chanspec();
                                         kprint!("   [AP-MOVE] after the second restart: operating {:?}\n", op2);
-                                        if let Some(c) = op2.filter(|&c| !hal::ari::readback_matches(chosen_cs, c) && hal::chanspec_is_dfs(c)) {
-                                            let _ = cyw43::ap_stop();
-                                            ok = false;
-                                            kprint!("   [AP-MOVE] still on DFS {:#06x} after two restarts: AP STOPPED (no unwatched DFS transmission, G63)\n", c);
+                                        match op2 {
+                                            Some(c) if !hal::ari::readback_matches(chosen_cs, c) && hal::chanspec_is_dfs(c) => {
+                                                chosen_cs = c;
+                                                dfs_watch = Some(hal::DfsWatch::new());
+                                                kprint!("   [AP-MOVE] still on DFS {:#06x}: DFS watch armed on the operating channel (G63)\n", c);
+                                            }
+                                            None => {
+                                                kprint!("   [AP-MOVE] no operating readback after the second restart: one more bounce (G63)\n");
+                                                let _ = cyw43::ap_stop();
+                                                #[cfg(feature = "wpa3")]
+                                                cyw43::ap_sae_forget_all();
+                                                ok = hp.start();
+                                            }
+                                            Some(_) => {}
                                         }
                                     }
                                 }
