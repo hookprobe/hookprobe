@@ -386,6 +386,11 @@ pub struct Kernel {
     pub mutated: bool,
     /// Simulated network + inference latency added before each worker frame is delivered.
     pub latency_ms: u64,
+    /// Simulated compute time of a call: the wait before the worker's first frame after each `Send`.
+    pub call_ms: u64,
+    /// While that wait lasts the host delivers a `Tick` every `tick_ms`, as a device does. 0: no tick arrives
+    /// before the frame (the wait passes in one step).
+    pub tick_ms: u64,
 }
 
 #[derive(Default, Debug)]
@@ -419,7 +424,7 @@ impl Kernel {
         let mut signer = Signer::new(DEVICE_SEED, SALT_KEY, public_key(&OWNER_SEED), policy, MemCounter::new());
         let (rec, sig) = owner_pairing(tier, public_key(&WORKER_SEED), u64::MAX, 1);
         signer.install_pairing(&rec, &sig).expect("owner-signed pairing");
-        Self { signer, rng: Rng(0x9e3779b97f4a7c15), now: 1_000, tool_data: vec![], inv_results: Default::default(), inv_findings: Default::default(), max_ticks: 3, cancel_after_sends: None, corrupt_signature: false, frame_mutator: None, mutated: false, latency_ms: 0 }
+        Self { signer, rng: Rng(0x9e3779b97f4a7c15), now: 1_000, tool_data: vec![], inv_results: Default::default(), inv_findings: Default::default(), max_ticks: 3, cancel_after_sends: None, corrupt_signature: false, frame_mutator: None, mutated: false, latency_ms: 0, call_ms: 0, tick_ms: 0 }
     }
 
     pub fn run<W: Remote>(&mut self, h: &mut Harness, job: &[u8], env: Env, worker: &mut W) -> Report {
@@ -436,11 +441,24 @@ impl Kernel {
         queue.push_back(Owned::Start);
         let mut idle_ticks = 0;
         let mut guard = 0;
+        // What is left of the current call's simulated compute time before its first frame is delivered.
+        let mut call_wait = 0u64;
         while !h.is_done() {
             guard += 1;
             assert!(guard < 10_000, "driver loop did not terminate");
-            let ev = match queue.pop_front() {
+            let waiting = call_wait > 0 && matches!(queue.front(), Some(Owned::Frame(_)));
+            let ev = match if waiting && self.tick_ms > 0 { None } else { queue.pop_front() } {
+                None if waiting => {
+                    let step = self.tick_ms.min(call_wait);
+                    call_wait -= step;
+                    self.now += step;
+                    Owned::Tick
+                }
                 Some(e) => {
+                    if waiting {
+                        self.now += call_wait;
+                        call_wait = 0;
+                    }
                     idle_ticks = 0;
                     e
                 }
@@ -538,6 +556,7 @@ impl Kernel {
                             }
                             queue.push_back(Owned::Frame(f));
                         }
+                        call_wait = self.call_ms;
                     }
                     Action::RunTool(call) => {
                         rep.tool_calls.push(call);
