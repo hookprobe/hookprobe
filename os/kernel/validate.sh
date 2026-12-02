@@ -363,7 +363,8 @@ fi
 echo -n "[docs]  design-doc canon refs ... "
 DOC_MISSING=0
 for d in $(grep -rhoE 'docs/design/heqk-[a-z0-9-]+\.md' --include='*.rs' --include='*.md' --include='*.py' --include='*.sh' . 2>/dev/null | sort -u); do
-  if [ ! -f "$d" ]; then echo; echo "  MISSING: $d"; DOC_MISSING=1; fi
+  # Either os/kernel/docs/design/ or the repo-root docs/design/ (since the 2026-11-07 merge, PR #731).
+  if [ ! -f "$d" ] && [ ! -f "../../$d" ]; then echo; echo "  MISSING: $d"; DOC_MISSING=1; fi
 done
 if [ "$DOC_MISSING" -eq 0 ]; then
   echo "PASS (every cited docs/design/*.md exists)"
