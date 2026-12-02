@@ -1317,13 +1317,69 @@ pub fn allowed_chanspecs() -> &'static [u16] {
     }
 }
 
-/// Read back the operating chanspec (`chanspec` iovar) — proves the AP is on the channel ACS chose.
-pub fn current_chanspec() -> Option<u16> {
+/// The CONFIGURED chanspec (`chanspec` iovar): what was last SET. Not proof of the operating channel — metal ARI M9
+/// 2026-12-02 (gap G63): it read 44/20 while our BSS beaconed on channel 36. Kept for the diagnostics.
+pub fn configured_chanspec() -> Option<u16> {
     let mut out = [0u8; 8];
     let mut req = [0u8; 32];
     let n = iovar_buf(b"chanspec", &[], &mut req);
     let (ok, _) = bcdc_dcmd(WLC_GET_VAR, 0, &req[..n], &mut out);
     if ok { Some(u16::from_le_bytes([out[0], out[1]])) } else { None }
+}
+
+/// Our own BSS's OPERATING chanspec: `WLC_GET_BSS_INFO` (u32 buffer length, then brcmf_bss_info_le) with the chanspec
+/// at bss_info + 72 — the same offset the escan parse reads on metal. None when the firmware gives no plausible BSS
+/// info (no reply, a short struct, or a chanspec without a bandwidth field); the caller then falls back.
+pub fn bss_chanspec() -> Option<u16> {
+    let mut req = [0u8; 4];
+    req.copy_from_slice(&1024u32.to_le_bytes());
+    let mut rep = [0u8; 1024];
+    if !bcdc_dcmd(WLC_GET_BSS_INFO, 0, &req, &mut rep).0 {
+        return None;
+    }
+    hal::ari::bss_info_chanspec(&rep) // the pure, host-tested parse (hal Q27): refuses a short / partial reply
+}
+
+/// Set once the operating-channel source has been reported unavailable (once per boot).
+static BSS_CS_NOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Set once a `bss_info` read has given an operating chanspec this boot.
+static BSS_CS_EVER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Readbacks that fell back to the configured chanspec (no proof), this boot.
+static BSS_CS_FALLBACKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The channel readback with its SOURCE (G63): the OPERATING chanspec of our BSS when the firmware reports it, else
+/// the configured one, tagged so no check mistakes it for proof. Every fallback is counted; the first is said.
+pub fn chanspec_readback() -> Option<(u16, hal::ari::ReadSrc)> {
+    use core::sync::atomic::Ordering::Relaxed;
+    if let Some(cs) = bss_chanspec() {
+        BSS_CS_EVER.store(true, Relaxed);
+        return Some((cs, hal::ari::ReadSrc::Operating));
+    }
+    BSS_CS_FALLBACKS.fetch_add(1, Relaxed);
+    if !BSS_CS_NOTED.swap(true, Relaxed) {
+        crate::_print(format_args!("   [ARI] operating channel unavailable (bss_info), verify uses the configured chanspec — as NO proof (G63)\n"));
+    }
+    configured_chanspec().map(|cs| (cs, hal::ari::ReadSrc::Configured))
+}
+
+/// The OPERATING chanspec, or None when the firmware gives no proof (what every verify and the DFS watch use).
+pub fn operating_chanspec() -> Option<u16> {
+    hal::ari::verify_readback(chanspec_readback())
+}
+
+/// Any readback, operating or configured — for display only (boot line, bench replies), never for a verify.
+pub fn current_chanspec() -> Option<u16> {
+    chanspec_readback().map(|(cs, _)| cs)
+}
+
+/// An operating chanspec has been read at least once this boot (ARI halts without one: it never moves blind).
+pub fn operating_ever() -> bool {
+    BSS_CS_EVER.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Readbacks that fell back to the configured chanspec this boot.
+pub fn readback_fallbacks() -> u32 {
+    BSS_CS_FALLBACKS.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// The firmware DFS state machine: word 0 of the `dfs_status` iovar (wl_dfs_status: state, duration ms, cleared
@@ -4604,7 +4660,6 @@ fn wpa3_drop_pmksa(sta: &[u8; 6]) {
     }
 }
 
-#[cfg(feature = "wpa3")]
 const WLC_GET_BSS_INFO: u32 = 136;
 
 /// Why a beacon-IE read-back failed (logged once per bring-up).

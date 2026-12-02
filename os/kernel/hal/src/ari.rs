@@ -170,6 +170,8 @@ pub enum Reject {
     DfsNotAllowed,
     RadarNotConfirmed,
     Weather,
+    /// G63: no operating-channel readback this boot — no verify is possible, so ARI does not move.
+    NoOperatingReadback,
 }
 
 /// The guard every candidate — and every proposal, including an AI planner's or an operator pin — passes first.
@@ -723,6 +725,50 @@ impl Ari {
     }
 }
 
+/// Where a channel readback came from (G63). Only `Operating` (our BSS's own chanspec, `WLC_GET_BSS_INFO`) proves the
+/// channel in use; `Configured` (the `chanspec` iovar) is what was last SET — on metal (ARI M9, 2026-12-02) it read
+/// the target while the BSS beaconed elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadSrc {
+    Operating,
+    Configured,
+}
+
+/// G63 (review item 1): what a verify may use — the OPERATING chanspec only. A configured fallback is NO proof (it is
+/// the value just set: the target while settling, the last-known-good while rolling back), so it becomes None and the
+/// verify treats it as a missing readback: Settle / Recover -> Rollback(Readback), RollingBack -> wait, then Escalate.
+pub fn verify_readback(r: Option<(u16, ReadSrc)>) -> Option<u16> {
+    match r {
+        Some((cs, ReadSrc::Operating)) => Some(cs),
+        _ => None,
+    }
+}
+
+/// Fixed part of brcmf_bss_info_le up to and including ie_length (@120): a reply must cover it.
+pub const BSS_INFO_FIXED: usize = 124;
+/// brcmf_bss_info_le.version (BRCMF_BSS_INFO_VERSION = 109): any other layout is refused.
+pub const BSS_INFO_VERSION: u32 = 109;
+
+/// G63: our BSS's operating chanspec from a `WLC_GET_BSS_INFO` reply buffer (u32 buffer length, then
+/// brcmf_bss_info_le; chanspec @72, the offset the escan parse reads on metal). The control path copies only what the
+/// firmware sent into a ZEROED buffer, so a short or absent reply leaves zeros: refused unless the buffer covers the
+/// fixed struct, the struct's own length covers it too and fits the buffer, and the chanspec has a bandwidth field.
+pub fn bss_info_chanspec(reply: &[u8]) -> Option<u16> {
+    let bi = reply.get(4..)?;
+    if bi.len() < BSS_INFO_FIXED {
+        return None;
+    }
+    if u32::from_le_bytes([bi[0], bi[1], bi[2], bi[3]]) != BSS_INFO_VERSION {
+        return None;
+    }
+    let len = u32::from_le_bytes([bi[4], bi[5], bi[6], bi[7]]) as usize;
+    let cs = u16::from_le_bytes([bi[72], bi[73]]);
+    if len < BSS_INFO_FIXED || len > bi.len() || cs & 0x3800 == 0 {
+        return None;
+    }
+    Some(cs)
+}
+
 /// A record time at or above this is wall-clock UTC (2020-01-01); below it, boot-relative seconds (written before
 /// SNTP synced) — an age cannot be computed, so a G59 restore skips it.
 pub const WALL_CLOCK_MIN_S: u64 = 1_577_836_800;
@@ -828,8 +874,15 @@ impl Exec {
                 if t < self.settle_s {
                     return ExecAct::Wait;
                 }
-                if !readback.is_some_and(|rb| readback_matches(self.target, rb)) {
-                    return self.rollback(Fail::Readback, now_s);
+                // G63 re-review: a missing readback (one failed bss_info read) is not a mismatch: wait within the budget;
+                // roll back at once only on an operating MISMATCH, or when the readback stays missing past the budget
+                match readback {
+                    Some(rb) if !readback_matches(self.target, rb) => return self.rollback(Fail::Readback, now_s),
+                    // the AP down is a fact without any readback: NotServing at the old timing (review)
+                    None if !serving => return self.rollback(Fail::NotServing, now_s),
+                    None if t < self.settle_s + self.recover_budget_s => return ExecAct::Wait,
+                    None => return self.rollback(Fail::Readback, now_s),
+                    Some(_) => {}
                 }
                 if !serving {
                     return self.rollback(Fail::NotServing, now_s);
@@ -839,8 +892,14 @@ impl Exec {
                 self.step(now_s, readback, serving, storm, stations, false)
             }
             Phase::Recover => {
-                if storm || !readback.is_some_and(|rb| readback_matches(self.target, rb)) {
-                    return self.rollback(if storm { Fail::ChanspecStorm } else { Fail::Readback }, now_s);
+                if storm {
+                    return self.rollback(Fail::ChanspecStorm, now_s);
+                }
+                match readback {
+                    Some(rb) if !readback_matches(self.target, rb) => return self.rollback(Fail::Readback, now_s),
+                    None if t < self.recover_budget_s => return ExecAct::Wait, // G63 re-review: missing, not wrong
+                    None => return self.rollback(Fail::Readback, now_s),
+                    Some(_) => {}
                 }
                 let need = (self.stations_before as u64 * self.min_recover_pct as u64).div_ceil(100);
                 if stations as u64 >= need {
@@ -1062,9 +1121,9 @@ const KEEP_CODES: [KeepWhy; 9] = [
     KeepWhy::Observing, KeepWhy::NoCandidate, KeepWhy::BelowMinImprovement, KeepWhy::NotDegraded, KeepWhy::NotPersistent,
     KeepWhy::MinDwell, KeepWhy::ClientsActive, KeepWhy::RateLimited, KeepWhy::NeedsCsa,
 ];
-const REJECT_CODES: [Reject; 6] = [
+const REJECT_CODES: [Reject; 7] = [
     Reject::NoRegdomainList, Reject::NotInRegdomain, Reject::WidthNotVerified, Reject::DfsNotAllowed, Reject::RadarNotConfirmed,
-    Reject::Weather,
+    Reject::Weather, Reject::NoOperatingReadback, // appended: earlier codes keep their numbers in AriLog
 ];
 const FAIL_CODES: [Fail; 7] =
     [Fail::ChanspecStorm, Fail::Readback, Fail::NotServing, Fail::ClientsNotRecovered, Fail::SelfHeal, Fail::Radar, Fail::External];
@@ -1351,6 +1410,7 @@ pub fn reject_name(r: Reject) -> &'static str {
         Reject::DfsNotAllowed => "dfs_not_allowed",
         Reject::RadarNotConfirmed => "radar_not_confirmed",
         Reject::Weather => "weather",
+        Reject::NoOperatingReadback => "no_operating_readback",
     }
 }
 
@@ -1945,6 +2005,67 @@ pub fn selftest() -> u32 {
             && r3.evaluate(&e(b + 1, Trigger::Operator, &BETTER)).decision == Decision::Keep(KeepWhy::RateLimited)
             && rolled.at_s >= WALL_CLOCK_MIN_S && 3000 < WALL_CLOCK_MIN_S;
         row(24, safe && nop && rest && one);
+    }
+    // Q26 (G63 + reviews): verify reads the OPERATING channel only, and a MISSING readback is not a mismatch.
+    // (a) settle with only the configured chanspec (no proof) -> Wait within settle + recover budget, then
+    //     Rollback(Readback); (b) the real failure: rolling back with only the configured LKG -> NOT RolledBack, then
+    //     Escalate; (c) an operating mismatch at settle -> Rollback at once, an operating LKG -> RolledBack;
+    // (d) recover: one missing readback waits, the move still commits.
+    {
+        let op = |cs| Some((cs, ReadSrc::Operating));
+        let cfg = |cs| Some((cs, ReadSrc::Configured));
+        let budget = p.recover_budget_s;
+        let mut x = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let w = x.step(5, verify_readback(cfg(CS_6_20)), true, false, 0, false);
+        let miss = x.step(SETTLE_S, verify_readback(cfg(CS_6_20)), true, false, 0, false);
+        let rb = x.step(SETTLE_S + budget, verify_readback(cfg(CS_6_20)), true, false, 0, false);
+        let t_rb = SETTLE_S + budget;
+        let held = x.step(t_rb + 1, verify_readback(cfg(CS_36_80)), true, false, 4, false);
+        let esc = x.step(t_rb + SETTLE_S + 1, verify_readback(cfg(CS_36_80)), true, false, 4, false);
+        let mut y = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let now_rb = y.step(SETTLE_S, verify_readback(op(CS_44_20)), true, false, 0, false);
+        let back = y.step(SETTLE_S + 1, verify_readback(op(CS_36_80)), true, false, 4, false);
+        let mut z = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let r1 = z.step(SETTLE_S, verify_readback(op(CS_6_20)), true, false, 0, false); // -> Recover, clients not back yet
+        let r2 = z.step(SETTLE_S + 1, verify_readback(None), true, false, 0, false); // one failed read: wait
+        let r3 = z.step(SETTLE_S + 2, verify_readback(op(CS_6_20)), true, false, 4, false);
+        // (e) no readback AND the AP down at settle -> Rollback(NotServing) at once (not a ~130 s wait)
+        let mut v = Exec::new(CS_36_80, CS_6_20, Method::Restart, 0, 4, 0, &p);
+        let down = v.step(SETTLE_S, verify_readback(None), false, false, 0, false);
+        row(26, down == ExecAct::Rollback(Fail::NotServing)
+            && w == ExecAct::Wait && miss == ExecAct::Wait && rb == ExecAct::Rollback(Fail::Readback)
+            && held == ExecAct::Wait && esc == ExecAct::Escalate(Fail::Readback)
+            && now_rb == ExecAct::Rollback(Fail::Readback) && back == ExecAct::RolledBack(Fail::Readback)
+            && r1 == ExecAct::Wait && r2 == ExecAct::Wait && r3 == ExecAct::Commit
+            && verify_readback(cfg(CS_6_20)).is_none() && verify_readback(op(CS_6_20)) == Some(CS_6_20) && verify_readback(None).is_none());
+    }
+    // Q27 (G63): the WLC_GET_BSS_INFO parse refuses what is not a whole bss_info — a reply too short for the fixed
+    // struct, a short firmware reply (zeros past what was copied), a struct length below / beyond the buffer, a
+    // chanspec without a bandwidth field — and reads the chanspec @72 of a whole one.
+    {
+        let mut full = [0u8; 4 + 256];
+        full[0..4].copy_from_slice(&256u32.to_le_bytes());
+        full[4..4 + 4].copy_from_slice(&BSS_INFO_VERSION.to_le_bytes());
+        full[4 + 4..4 + 8].copy_from_slice(&200u32.to_le_bytes());
+        full[4 + 72..4 + 74].copy_from_slice(&CS_36_80.to_le_bytes());
+        let mut short = [0u8; 4 + 256];
+        short[..40].copy_from_slice(&full[..40]); // the firmware sent 40 bytes: struct length and chanspec never arrived
+        let mut nobw = full;
+        nobw[4 + 72..4 + 74].copy_from_slice(&(36u16 | 0xc000).to_le_bytes());
+        let mut tiny_len = full;
+        tiny_len[4 + 4..4 + 8].copy_from_slice(&100u32.to_le_bytes());
+        let mut huge_len = full;
+        huge_len[4 + 4..4 + 8].copy_from_slice(&4096u32.to_le_bytes());
+        let mut other_ver = full;
+        other_ver[4..4 + 4].copy_from_slice(&108u32.to_le_bytes());
+        row(27, bss_info_chanspec(&full) == Some(CS_36_80)
+            && bss_info_chanspec(&short).is_none()
+            && bss_info_chanspec(&full[..4 + BSS_INFO_FIXED - 1]).is_none()
+            && bss_info_chanspec(&full[..3]).is_none()
+            && bss_info_chanspec(&nobw).is_none()
+            && bss_info_chanspec(&tiny_len).is_none()
+            && bss_info_chanspec(&huge_len).is_none()
+            && bss_info_chanspec(&other_ver).is_none());
     }
     // Q25 (bench ari-reset, the pure part): a commit + a rollback spend the day, two entries cool (40/80 rolled back,
     // 52/80 radar), the fail-safe holds -> bench_reset reports (2, 2, true) and clears all three; a second improvement
