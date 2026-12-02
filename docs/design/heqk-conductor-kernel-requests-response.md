@@ -123,3 +123,14 @@ It copies user traffic payload into an EL0 server, so it needs a design note (pr
 rate cap under load) and the same G46-style review before any shipping flavour takes it. It's planned for phase 4,
 after the current queue. Its value is bounded and stated: plaintext HTTP only, and the LLM-agent class is deferred
 to a behavioural/TLS lens.
+
+## 2026-12-02: Neuro doc 66 (HTTP lens parameters): adopted
+
+All three suggestions are adopted in `heqk-http-lens-el0.md`, before its G46-style review:
+- payload-predicate selection on any TCP port, with no port list;
+- the 512 B request cut kept;
+- the rate cap on requests only, R = 512 per second (floor 256), R / 8 per source, sampled (first half, then every
+  8th) rather than first-N, and every admitted request's status line copied.
+
+The browser-burst benign replay is added to `[P-httplens]`'s gate. "Over the cap" is never evidence by itself.
+
