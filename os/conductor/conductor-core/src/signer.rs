@@ -66,6 +66,14 @@ pub struct Signer<S: CounterStore> {
     store: S,
 }
 
+/// The delegation seed and the salt key do not outlive the signer.
+impl<S: CounterStore> Drop for Signer<S> {
+    fn drop(&mut self) {
+        crate::crypto::wipe(&mut self.seed);
+        crate::crypto::wipe(&mut self.salt_key);
+    }
+}
+
 impl<S: CounterStore> Signer<S> {
     /// `seed`: the delegation key (purpose: Conductor delegation only). `salt_key`: the cache-salt key.
     /// Both are distinct from the Noise static key and every other heqk key (key separation, v2 §03).
@@ -142,7 +150,8 @@ impl<S: CounterStore> Signer<S> {
         if pairing.egress_policy_id != r.egress_policy_id {
             return Err(SignRefusal::EgressMismatch);
         }
-        if !mask_allowed(r.data_classes, tier, &self.policy) {
+        // The tier itself must be on. `mask_allowed` checks it per class, so an empty mask would pass it.
+        if !self.policy.tier_enabled(tier) || !mask_allowed(r.data_classes, tier, &self.policy) {
             return Err(SignRefusal::ClassesNotAllowed);
         }
         let ttl = r.ttl_ms.min(MAX_TTL_MS);
