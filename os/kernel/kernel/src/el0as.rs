@@ -170,3 +170,37 @@ pub fn registered(root: usize) -> bool {
     let reg = unsafe { &*core::ptr::addr_of!(REG) };
     reg.iter().flatten().any(|(_, _, a)| a.root == root)
 }
+
+/// KR-3 (3), bench `kr3` (`[P-cond-sign]`): may any EL0 address space read a page of the kernel range `[lo, hi)`?
+/// `AT S1E0R` on every page, under the kernel's own TTBR0 (its global table) and each registered server's, IRQs masked
+/// (DAIF saved / restored) so the TTBR0 switch is never preempted. Returns (address spaces checked, EL0-readable pages,
+/// positive control: every registered server's own probe page translates in its own space, so the check is live).
+#[cfg(feature = "kr3")]
+pub fn el0_reach(lo: usize, hi: usize) -> (usize, usize, bool) {
+    let daif: u64;
+    unsafe {
+        core::arch::asm!("mrs {}, daif", out(reg) daif, options(nomem, nostack));
+        core::arch::asm!("msr daifset, #2", options(nostack));
+    }
+    let reg = unsafe { &*core::ptr::addr_of!(REG) };
+    let mut spaces = 1usize;
+    let mut readable = 0usize;
+    let mut live = true;
+    let mut check = |ttbr0: u64| {
+        let mut p = lo & !0xFFF;
+        while p < hi {
+            if el0_pa(ttbr0, p).is_some() {
+                readable += 1;
+            }
+            p += 0x1000;
+        }
+    };
+    check(kernel_ttbr0());
+    for (_, va, a) in reg.iter().flatten() {
+        spaces += 1;
+        check(a.ttbr0());
+        live &= el0_pa(a.ttbr0(), *va).is_some();
+    }
+    unsafe { core::arch::asm!("msr daif, {}", in(reg) daif, options(nostack)) };
+    (spaces, readable, live && spaces >= 2)
+}

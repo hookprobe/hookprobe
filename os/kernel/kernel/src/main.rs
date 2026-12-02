@@ -8168,7 +8168,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
-        let _ = harness::selftest();
+        let _ = harness::selftest(); #[cfg(all(feature = "kr3", feature = "smpboot", feature = "netsvc"))] let _ = condsign::selftest(); // kr3: [P-cond-sign]
         let _ = artstore::selftest(); #[cfg(feature = "kr2")] let _ = artstore::wl_selftest(); // kr2: K1 + the HQW1 store verifier
         #[cfg(not(feature = "cm5"))]
         let _ = cfgbundle::selftest(); // ADR 0059 step 2: HQCFG1 against the shared vectors
@@ -19898,3 +19898,7 @@ fn model_floor_after_commit() {
 // last so the shipping build's line numbers do not move.
 #[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
 mod sepdiag;
+// KR-3 (3)+(4), ADR 0071 C1 (bench kr3): the Conductor delegation keys and the conductor_sign EL1 service. Declared last
+// so the shipping build's line numbers do not move.
+#[cfg(feature = "kr3")]
+mod condsign;
