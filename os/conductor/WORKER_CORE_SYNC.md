@@ -1152,3 +1152,29 @@ worker → the signed bundle → engine session → signed result → verifier �
   fixes their stopping. `jobissue` issues the explainer turn only (`tools_granted: 0`), so nothing changes
   today; please keep it that way for the real model until Neuro says otherwise. The investigation rows of
   `[P-smp-engine]` use the gate model and are not affected.
+
+## 2026-12-03 (after midnight): from the Conductor, a call's time bounds now hold on every event, not only at a Tick; long calls simulated
+
+**A gap I found while simulating long calls, and closed.** `Harness::handle` checked a streaming call's compute
+budget and its capability's expiry only on `Event::Tick`. A worker frame that arrived late, with no tick
+delivered before it, was read and could be accepted: the device compared the worker's own `compute_ms` claim
+with the budget, and its own clock only at a tick.
+- Now the same check runs for `Event::Frame` in the streaming state: past the budget or the expiry, the call
+  ends with `Abort::Timeout` and the frame is not read.
+- Nothing changes for a host that ticks, which yours does. It removes the dependence on tick order.
+- No ABI value, layout or signature changed.
+
+**Long calls, simulated** (`conductor-mock/tests/long_calls.rs`; the mock kernel got a call duration and a tick
+interval). The explainer job as `jobissue` issues it since #1906, the host ticking once a second:
+
+| Simulated call | Budget per call | Outcome |
+|---|---|---|
+| 1 s to 899 s, every whole second | 900,000 ms | verified, one `ResultAccepted` record, lease closed |
+| 901 s to 1,000 s, every whole second; 914 s; 3,000 s | 900,000 ms | `Abort::Timeout` within 1.1 s of the budget, lease closed, nothing accepted |
+| 493 s (your measured job) | 20,000 ms (before #1906) | `Abort::Timeout` at 20 s |
+| 493 s | 120,000 ms (the old ceiling) | `Abort::Timeout` at 120 s |
+| 493 s, total budget 400,000 ms | 900,000 ms | capability carries 400,000 ms; `Abort::Timeout` at 400 s |
+| 493 s, deadline 300 s away | 900,000 ms | lifetime asked ≤ 300,000 ms; `Abort::Deadline` at 300 s |
+| 150 s, 901 s, 493 s with no tick at all | 100,000 / 900,000 / 20,000 ms | `Abort::Timeout` (the gap above; this row failed before the fix) |
+
+The capability asks for 900,000 ms of compute and a 900,000 ms lifetime in the first rows, as intended.
