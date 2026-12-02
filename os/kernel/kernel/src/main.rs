@@ -3128,6 +3128,8 @@ fn cm5_p10_probe() {
     }
     #[cfg(feature = "hboot")]
     print_id_line();
+    #[cfg(feature = "hboot")]
+    arm_clock_max();
     kprint!(" [P10] CYW43455 WiFi (SDIO) — power on radio (WL_ON gpio28 + clk_emmc2), then Stage A\n");
     let clk = cyw43::radio_power_on();
     kprint!(" [P10] WL_ON asserted; clk_emmc2 = {} Hz {}\n", clk, if clk > 0 { "(clock live)" } else { "(clock OFF — mailbox failed?)" });
@@ -6880,6 +6882,23 @@ fn print_id_line() {
         }
         None => kprint!(" [ID] image={} git={} svn={} — no device secret (blank customer OTP): no unit identity\n", build, git, svn),
     }
+}
+
+/// The A76 cluster at its rated clock (metal 2026-12-02, `[P-model-perf]`, PR #1895): the VideoCore firmware boots
+/// the CM5's ARM cores at 1.5 GHz and raises them only when the OS asks (Linux does it through cpufreq; heqk never
+/// did), so every heqk image ran at 62 % of the BCM2712's 2.4 GHz. Asked once at boot through HBoot's mailbox proxy
+/// (SET_CLOCK_RATE is on its allowlist). The firmware clamps the request to the board's limit and keeps its own
+/// thermal throttling (soft limit / 85 °C), so no host governor is needed; the idle loop stays WFE.
+#[cfg(feature = "hboot")]
+fn arm_clock_max() {
+    use arch_aarch64::mailbox::{get_clock_rate, set_clock_rate, CLK_ARM};
+    const ARM_HZ: u32 = 2_400_000_000;
+    let before = get_clock_rate(CLK_ARM).unwrap_or(0);
+    let set = set_clock_rate(CLK_ARM, ARM_HZ).unwrap_or(0);
+    let now = get_clock_rate(CLK_ARM).unwrap_or(0);
+    kprint!(" [CPU-CLK] ARM clock {} MHz at boot -> asked {} MHz: firmware set {} MHz, now {} MHz{}\n",
+        before / 1_000_000, ARM_HZ / 1_000_000, set / 1_000_000, now / 1_000_000,
+        if now >= ARM_HZ - ARM_HZ / 100 { "" } else { " (below the request: the firmware's board limit or thermal state)" });
 }
 
 /// Configuration sealed at rest (artstore::Plain / activate_sealed): the device's SRK + the HBoot handoff's device id
