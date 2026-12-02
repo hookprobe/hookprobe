@@ -294,6 +294,29 @@ pub fn matvec_multi(simd: Simd, kind: Kq, w: &[u8], rows: usize, xs: &[Act], wex
         *k = kq::grid(kind, x, wexp);
     }
     for (g, grp) in w.chunks_exact(cols / KB * group_bytes(kind)).enumerate() {
+        // A pass of several columns: the group's weights and scales are read and decoded once per pair of
+        // sub-blocks (`Q6_K`: per half) and applied to every column. The same terms in the same order per
+        // column as `group`.
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        if simd.is_neon() && xs.len() > 1 {
+            let mut o = [[0i64; 4]; MAX_BATCH];
+            // SAFETY: `chunks_exact` gives one whole group of `cols / 256` records; `fits` held for every
+            // column above and all share `cols`; `xs.len() <= MAX_BATCH`; the token carries the CPU promise.
+            unsafe {
+                match kind {
+                    Kq::Q4K => neon::group_q4k_multi(grp.as_ptr(), xs, &ks, &mut o),
+                    Kq::Q6K => neon::group_q6k_multi(grp.as_ptr(), xs, &ks, &mut o),
+                }
+            };
+            for (j, oj) in o.iter().take(xs.len()).enumerate() {
+                for (lane, &v) in oj.iter().enumerate() {
+                    if 4 * g + lane < rows {
+                        sink(j, 4 * g + lane, v);
+                    }
+                }
+            }
+            continue;
+        }
         for (j, (x, &k)) in xs.iter().zip(&ks).enumerate() {
             for (lane, v) in group(simd, kind, grp, x, k).into_iter().enumerate() {
                 if 4 * g + lane < rows {
@@ -413,6 +436,65 @@ mod neon {
         store(acc, k, out);
     }
 
+    /// One `Q4_K` group against up to [`MAX_BATCH`] columns: `out[j]` is what [`group_q4k`] gives for `xs[j]`,
+    /// term for term. The nibble split and the weight-side scale factors are done once per pair of sub-blocks.
+    ///
+    /// # Safety
+    /// `1 <= xs.len() <= MAX_BATCH`, every `xs[j]` has the same `q.len()` (a multiple of 256) with `act_ok`,
+    /// `ks` holds each column's grid, `g` points at `q.len() / 256 * 608` readable bytes, and the CPU has NEON +
+    /// DotProd with FP/SIMD enabled.
+    #[target_feature(enable = "neon,dotprod")]
+    pub unsafe fn group_q4k_multi(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], out: &mut [[i64; 4]; MAX_BATCH]) {
+        let m4 = vdupq_n_u8(0x0f);
+        let ones = vdupq_n_s8(1);
+        let zero = vdupq_n_s32(0);
+        let n = xs.len();
+        let cols = xs.get_unchecked(0).q.len();
+        let mut acc = [(vdupq_n_s64(0), vdupq_n_s64(0)); MAX_BATCH];
+        let mut p = g;
+        for s in 0..cols / KB {
+            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
+            let (mm, em) = (vmovl_s16(vld1_s16(p.add(16).cast())), vmovl_s16(vld1_s16(p.add(24).cast())));
+            for pair in 0..4 {
+                let q = p.add(32 + PAIR * pair);
+                let z8 = vdupq_n_s8(0);
+                let (mut wl, mut wh) = ([[z8; 2]; 4], [[z8; 2]; 4]);
+                for r in 0..4 {
+                    let (v0, v1) = (vld1q_u8(q.add(16 + 32 * r)), vld1q_u8(q.add(32 + 32 * r)));
+                    *wl.get_unchecked_mut(r) = [vreinterpretq_s8_u8(vandq_u8(v0, m4)), vreinterpretq_s8_u8(vandq_u8(v1, m4))];
+                    *wh.get_unchecked_mut(r) = [vreinterpretq_s8_u8(vshrq_n_u8::<4>(v0)), vreinterpretq_s8_u8(vshrq_n_u8::<4>(v1))];
+                }
+                let sc = [u8x4(q), u8x4(q.add(4))];
+                let mn = [vmulq_s32(u8x4(q.add(8)), mm), vmulq_s32(u8x4(q.add(12)), mm)];
+                let off = s * KB + 2 * QK * pair;
+                for j in 0..n {
+                    let x = xs.get_unchecked(j);
+                    let k = *ks.get_unchecked(j);
+                    let xp = x.q.as_ptr().add(off);
+                    let xv = [vld1q_s8(xp), vld1q_s8(xp.add(16)), vld1q_s8(xp.add(32)), vld1q_s8(xp.add(48))];
+                    let sums = [vaddvq_s32(vdotq_s32(vdotq_s32(zero, ones, xv[0]), ones, xv[1])), vaddvq_s32(vdotq_s32(vdotq_s32(zero, ones, xv[2]), ones, xv[3]))];
+                    let (mut lo, mut hi) = ([zero; 4], [zero; 4]);
+                    for r in 0..4 {
+                        let (l, h) = (wl.get_unchecked(r), wh.get_unchecked(r));
+                        *lo.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, l[0], xv[0]), l[1], xv[1]);
+                        *hi.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, h[0], xv[2]), h[1], xv[3]);
+                    }
+                    let a = acc.get_unchecked_mut(j);
+                    for (sub, dots) in [per_row(lo), per_row(hi)].into_iter().enumerate() {
+                        let (cm, e) = *x.scale.get_unchecked(SUBS * s + 2 * pair + sub);
+                        let ek = vdupq_n_s32(eb(e, k));
+                        add_terms(a, vmulq_s32(dots, *sc.get_unchecked(sub)), vmulq_n_s32(md, cm), vaddq_s32(ed, ek), false);
+                        add_terms(a, vdupq_n_s32(sums.get_unchecked(sub).wrapping_mul(cm)), *mn.get_unchecked(sub), vaddq_s32(em, ek), true);
+                    }
+                }
+            }
+            p = p.add(G4);
+        }
+        for j in 0..n {
+            store(*acc.get_unchecked(j), *ks.get_unchecked(j), out.get_unchecked_mut(j));
+        }
+    }
+
     /// One `Q6_K` group: four rows, `x.q.len() / 256` records of 848 bytes.
     ///
     /// # Safety
@@ -463,5 +545,75 @@ mod neon {
             p = p.add(G6);
         }
         store(acc, k, out);
+    }
+
+    /// One `Q6_K` group against up to [`MAX_BATCH`] columns: `out[j]` is what [`group_q6k`] gives for `xs[j]`,
+    /// term for term. The six-bit values and the scales are decoded once per half.
+    ///
+    /// # Safety
+    /// As [`group_q4k_multi`], with records of 848 bytes.
+    #[target_feature(enable = "neon,dotprod")]
+    pub unsafe fn group_q6k_multi(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], out: &mut [[i64; 4]; MAX_BATCH]) {
+        let m4 = vdupq_n_u8(0x0f);
+        let m2 = vdupq_n_u8(3);
+        let off = vdupq_n_u8(32);
+        let zero = vdupq_n_s32(0);
+        let join = |nib: uint8x16_t, h: uint8x16_t| vreinterpretq_s8_u8(vsubq_u8(vorrq_u8(nib, vshlq_n_u8::<4>(vandq_u8(h, m2))), off));
+        let n = xs.len();
+        let cols = xs.get_unchecked(0).q.len();
+        let mut acc = [(vdupq_n_s64(0), vdupq_n_s64(0)); MAX_BATCH];
+        let mut p = g;
+        for s in 0..cols / KB {
+            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
+            for half in 0..2 {
+                let q = p.add(16 + HALF * half);
+                // vals[r][part][sub]: row r's two 16s of each of the half's four groups of 32.
+                let mut vals = [[[vdupq_n_s8(0); 2]; 4]; 4];
+                for r in 0..4 {
+                    let w = q.add(32 + 96 * r);
+                    let (a0, a1, b0, b1) = (vld1q_u8(w), vld1q_u8(w.add(16)), vld1q_u8(w.add(32)), vld1q_u8(w.add(48)));
+                    let (h0, h1) = (vld1q_u8(w.add(64)), vld1q_u8(w.add(80)));
+                    *vals.get_unchecked_mut(r) = [
+                        [join(vandq_u8(a0, m4), h0), join(vandq_u8(a1, m4), h1)],
+                        [join(vandq_u8(b0, m4), vshrq_n_u8::<2>(h0)), join(vandq_u8(b1, m4), vshrq_n_u8::<2>(h1))],
+                        [join(vshrq_n_u8::<4>(a0), vshrq_n_u8::<4>(h0)), join(vshrq_n_u8::<4>(a1), vshrq_n_u8::<4>(h1))],
+                        [join(vshrq_n_u8::<4>(b0), vshrq_n_u8::<6>(h0)), join(vshrq_n_u8::<4>(b1), vshrq_n_u8::<6>(h1))],
+                    ];
+                }
+                let mut sc = [[zero; 2]; 4];
+                for (part, v) in sc.iter_mut().enumerate() {
+                    *v = [i8x4(q.add(8 * part)), i8x4(q.add(8 * part + 4))];
+                }
+                let xoff = s * KB + 4 * QK * half;
+                for j in 0..n {
+                    let x = xs.get_unchecked(j);
+                    let k = *ks.get_unchecked(j);
+                    let xp = x.q.as_ptr().add(xoff);
+                    let mut xv = [vdupq_n_s8(0); 8];
+                    for (i, v) in xv.iter_mut().enumerate() {
+                        *v = vld1q_s8(xp.add(16 * i));
+                    }
+                    let mut d = [[[zero; 4]; 2]; 4];
+                    for r in 0..4 {
+                        for part in 0..4 {
+                            for sub in 0..2 {
+                                *d.get_unchecked_mut(part).get_unchecked_mut(sub).get_unchecked_mut(r) =
+                                    vdotq_s32(zero, *vals.get_unchecked(r).get_unchecked(part).get_unchecked(sub), *xv.get_unchecked(2 * part + sub));
+                            }
+                        }
+                    }
+                    let a = acc.get_unchecked_mut(j);
+                    for (part, dp) in d.into_iter().enumerate() {
+                        let (cm, e) = *x.scale.get_unchecked(SUBS * s + 4 * half + part);
+                        let t = vmlaq_s32(vmulq_s32(per_row(dp[0]), sc.get_unchecked(part)[0]), per_row(dp[1]), sc.get_unchecked(part)[1]);
+                        add_terms(a, t, vmulq_n_s32(md, cm), vaddq_s32(ed, vdupq_n_s32(eb(e, k))), false);
+                    }
+                }
+            }
+            p = p.add(G6);
+        }
+        for j in 0..n {
+            store(*acc.get_unchecked(j), *ks.get_unchecked(j), out.get_unchecked_mut(j));
+        }
     }
 }
