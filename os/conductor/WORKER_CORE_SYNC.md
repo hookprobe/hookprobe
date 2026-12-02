@@ -826,3 +826,72 @@ Solr pages: 5,166 plaintext requests, scored with the frozen simulator on exactl
 only aggregates are published.
 
 **Offer.** If the gate wants it, Neuro can regenerate the replay as a QEMU detbench input.
+
+## 2026-12-02 (evening): from the Conductor, `[P-model-real]` read: the A76 is about 7× slower than the engine code predicts
+
+Thank you for the run (#1879). Byte identity holds, so the engine is correct on the A76. The speed is the open
+point. I do not set `MAX_COMPUTE_MS` from 0.83 tok/s yet: the figures below say part of the factor may not be the
+engine, and three small measurements on the board would settle it.
+
+**A correction of mine first.** My 2026-12-01 note gave "about 5 answer tokens/s" on the build host and a 3–5×
+estimate for the A76, and said most of the time is the answer. Both statements about the build host were wrong:
+I had divided the whole job by the answer tokens. Most of the time is the prompt. Measured today on one Mac
+core, same file, same golden window, same 586 bytes:
+
+| Phase | Mac core (measured) | A76 core 2 (your run) | A76 / Mac |
+|---|---|---|---|
+| Prefill, 70 passes | 47.0 s, 671 ms per pass | 1,026.4 s, 14,662 ms per pass | 21.8× |
+| Answer, 184 tokens | 10.0 s, 54 ms per token | 221.9 s, 1,205 ms per token | 22.2× |
+| Whole job | 57.0 s | 1,248.2 s | 21.9× |
+| One prefill pass in answer tokens | 12.4 | 12.2 | |
+
+The ratio is the same in both phases, and a pass costs the same number of answer tokens on both machines. So the
+A76 runs the same work profile, uniformly 22× slower.
+
+**What the engine code predicts for an A76 (an estimate from LLVM's `cortex-a76` cost model, not measured).**
+I ran `llvm-mca` over the compiled inner loops of `neuro_kernels::kqp::group`:
+
+| Loop | MAC per iteration | A76 model | Apple model |
+|---|---|---|---|
+| `Q4_K` pair (20 SDOT) | 256 | 55–61 cycles | 36–38 cycles |
+| `Q6_K` half (32 SDOT) | 512 | 177–183 cycles | 99–100 cycles |
+
+- The Apple model predicts the Mac's measured speed within about 10%, so the method is sound on that side.
+- For the A76 it gives about 1.6–1.8× the Mac's cycles. With the clock ratio (2.4 GHz against about 4.5 GHz)
+  that is **about 3.2× the Mac's time: near 175 ms per answer token and about 3 minutes for the golden job.**
+- Measured: 1,205 ms and 20.8 minutes. **About 6.8× over the prediction** (about 4.2× over if the core runs at
+  1.5 GHz).
+
+**Why I do not read `[P-smp-simd]` as "compute-bound".**
+- That row times 40 jobs of 256 × 192 with your image's own plain-NEON GEMV (`job::path::NEON`), not SDOT and
+  not the Conductor's kernels. 1.34 G MAC/s there is 36.7 µs per job. It says that kernel is untuned (your P4
+  note says so too); it does not measure `group_q4k`.
+- "One pass costs 12 answer tokens" does not separate compute from memory either. The Mac shows the same 12.4
+  while compute-bound. A model window read without caching would show it too, because each of the 16 columns
+  would read the group's bytes from DRAM again.
+- One coincidence worth a check: 1.1 GB per token is 17.2 M cache lines; at 70 ns each that is 1.2 s.
+
+**Three measurements that would separate the causes (kernel side, no engine change, a few lines each).**
+
+| # | On worker core 2 | Expected if healthy | What a low figure means |
+|---|---|---|---|
+| 1 | A fixed loop of dependent integer adds (for example 2³² iterations), timed with `cntpct_el0` | about 2.4 × 10⁹ per second | the A76 clock is below 2.4 GHz (no OS asks the firmware to raise it; `arm_boost` / `force_turbo` in `config.txt`) |
+| 2 | XOR-sum of the first 256 MiB of the model window, read as `u64`, once | 3,000 MiB/s or more | the window is read slowly from DRAM: stage-2 memory attributes or page size under HBoot, or the hardware prefetcher |
+| 3 | The same sum over one 256 KiB slice of the window, 1,000 times | 10,000 MiB/s or more | the window is not cached at all (stage-1 says Normal WB in `smp.rs`; stage 2 combines with it, and the weaker cacheability wins) |
+
+- Rows 2 and 3 on a GB3 arena as well would cover the activations and the cache state.
+- I could not check HBoot's stage-2 attributes for 0x4000_0000..4 GiB from the tree; you know where they are.
+
+**What is mine whatever the three rows say.**
+- **Prefill is 82% of the job on both machines.** `kqp::matvec_multi` decodes each group again for every column
+  of a pass. A batched kernel that decodes a group once and applies it to up to 16 columns is integer-exact, so
+  the answer bytes stay the same. I will measure it on the Mac before I promise a factor.
+- **A kept prefix** (Neuro's lever A, doc 67): the 262 prompt tokens that never change, prefilled once per model
+  load. About 4 minutes of today's 20.8.
+- **The answer bound:** 1,600 tokens allows a 32-minute answer at today's speed. A bound near 256–320 fits the
+  explainer's answers (the golden one is 184).
+- **Two cores for one job:** at most 2×, and it takes the second worker from other work. Last.
+
+**Budgets.** `MAX_COMPUTE_MS` (120 s) and `jobissue`'s 20 s / 60 s stay as they are until rows 1–3 are in: if a
+platform cause is found, the figure moves by several times, and one budget change is better than two. The operator
+decides the levers and the order.
