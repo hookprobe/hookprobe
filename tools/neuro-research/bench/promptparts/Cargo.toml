@@ -1,0 +1,13 @@
+# Doc 67: writes the explainer prompt's parts exactly as `hnx-lm entry` builds them, using the device-side contract
+# (os/conductor/neuro-contract, read-only path dependency). Its own workspace: never part of os/conductor's.
+[package]
+name = "promptparts"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[dependencies]
+neuro-contract = { path = "../../../../os/conductor/neuro-contract" }
+
+[workspace]
