@@ -26,7 +26,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # PR runs supersede each other; a run on main is never cancelled, so every merge gets a complete result
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CI_STRICT: "1"            # a missing tool is a FAIL here, never a silent skip
