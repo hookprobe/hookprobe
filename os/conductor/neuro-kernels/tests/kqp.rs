@@ -140,6 +140,48 @@ fn packing_is_lossless_and_every_value_is_the_reference() {
     println!("{rows_back} rows unpack to their exact bytes; {values} packed row values equal to the GGUF reference, bit for bit");
 }
 
+/// A prefill pass: 2 to `MAX_BATCH` columns, each with its own grid, against one packed matrix. The batched
+/// kernels decode a group once for all columns; every value is still `kq::row_scalar`'s for that column.
+#[test]
+fn a_full_batch_of_columns_is_the_reference_column_by_column() {
+    let sets = kernels();
+    let mut r = Rng(0x62617463);
+    let mut values = 0usize;
+    for kind in [Kq::Q4K, Kq::Q6K] {
+        for case in 0..60 {
+            let cols = KB * (1 + (r.next() % 5) as usize);
+            let rows = 1 + (r.next() % 11) as usize;
+            let m = matrix(kind, &mut r, rows, cols);
+            let rb = kind.row_bytes(cols);
+            let mut p = vec![0u8; kqp::packed_bytes(kind, rows, cols)];
+            assert!(kqp::pack(kind, &m, rows, cols, &mut p));
+            let wexp = kq::wexp(kind, &m);
+            let n = [q8::MAX_BATCH, 2, 5, q8::MAX_BATCH - 1][case % 4];
+            let quantised: Vec<_> = (0..n).map(|j| {
+                let amag = [1e-3, 1.0, 40.0, 3000.0, 2e5][(case + j) % 5];
+                let mut x: Vec<i64> = (0..cols).map(|_| (r.normal() * amag * 65536.0).round() as i64).collect();
+                if (case + j) % 5 == 0 {
+                    x[..32].fill(i64::from(i32::MAX));
+                    x[32..64].fill(-i64::from(i32::MAX));
+                }
+                quantise(&x)
+            }).collect();
+            let acts: Vec<Act> = quantised.iter().map(|(q, s)| Act { q, scale: s }).collect();
+            let want: Vec<Vec<i64>> = acts.iter().map(|a| (0..rows).map(|i| kq::row_scalar(kind, &m[i * rb..(i + 1) * rb], a, wexp).unwrap()).collect()).collect();
+            for &simd in &sets {
+                let mut got = vec![vec![i64::MIN; rows]; n];
+                assert!(kqp::matvec_multi(simd, kind, &p, rows, &acts, wexp, |j, i, v| {
+                    assert_eq!(got[j][i], i64::MIN, "column {j} row {i} reported twice");
+                    got[j][i] = v;
+                }));
+                assert_eq!(got, want, "{kind:?} case {case} {}: {n} columns", simd.name());
+                values += n * rows;
+            }
+        }
+    }
+    println!("batched columns: {values} values equal the reference");
+}
+
 #[test]
 fn extremes_saturate_as_the_reference_does() {
     let cols = 32 * 1024;
