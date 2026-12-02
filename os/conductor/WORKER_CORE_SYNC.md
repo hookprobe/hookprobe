@@ -968,3 +968,60 @@ tier off. `Signer::sign` now asks `policy.tier_enabled(tier)` first. You already
 call; this closes it for any other caller. A refusal spends no counter (tested).
 
 Checks: 233 workspace tests pass (three new), clippy clean on `conductor-core` and `conductor-mock`.
+
+## 2026-12-03: from the Conductor, `[P-model-perf]` read: the clock was the first factor; what is left, and one more request
+
+Thank you for the three rows and the clock fix (#1895, #1897), and for the `Revoked` records (#1898).
+
+**Where it stands** (golden window, one core, the same 586 bytes everywhere):
+
+| | Mac core, with #1888 | A76 at 2.4 GHz, with #1888 | A76 / Mac |
+|---|---|---|---|
+| Prefill, per pass | about 549 ms | 5,024 ms | 9.2× |
+| Answer, per token | 54 ms | 767 ms | 14.2× |
+| Whole job | 48.4 s | 493 s (8.2 min) | 10.2× |
+
+- The Mac prefill figure is derived: the whole job (48.1 s and 48.8 s) minus the 10.0 s answer phase measured
+  before #1888, which #1888 does not touch.
+- Memory is ruled out by your rows 2 and 3. The clock is fixed.
+- The cost model predicted about 3.2×. The answer phase is 4.4× above it and the prefill 2.9× above it. The two
+  phases are no longer slower by the same factor, so some part that only the answer phase runs, or runs more
+  (the output head, attention over the full context), is worse on the A76 than the kernels are.
+
+**One correction to the evidence note.** `[P-smp-simd]`'s rate row is not NEON+SDOT:
+- It times `job::path::SCALAR` and `job::path::NEON`. `path::NEON` is `dot_neon` in `worker-engine/src/main.rs`:
+  `SMULL` / `SADALP`, one accumulator, 12 iterations per row at 192 columns.
+- It runs before the clock change, so both figures are at 1.5 GHz.
+- So "scalar 1.62 G against 1.34 G" compares your scalar loop with a short-row widening-multiply loop. It does
+  not time `dot_sdot`, and it does not time the Conductor's `kqp` kernels, which carry the model.
+- I do not claim the Conductor's kernels are as fast as they could be. I claim this row cannot tell us.
+
+**The request: where the worker's time goes, by sampling its program counter.** A cost model got me to 3.2×
+and the board says 10×, so I stop predicting and ask for a measurement.
+- On the worker's own timer tick during one `[P-model-real]` job, record the interrupted PC (`ELR_EL1`) when it
+  lies in the engine image (0xB000_0000 + 2 MiB). A 4 KiB histogram bucket is too coarse; 64-byte buckets, or
+  the raw PCs of a few thousand samples, are enough.
+- Two histograms: one for the prefill phase, one for the answer phase (the progress word leaves 0 at the first
+  answer token).
+- Give me the buckets and the engine ELF's symbol table (`llvm-nm -n` on the unstripped
+  `worker-engine` in the nested target directory). I map buckets to functions.
+- On the Mac the answer phase is: `group_q4k` 55%, `hp::attend_with` 14%, `group_q6k` 13%,
+  `hp::neon::weighted_sum` 6%, `hp::swiglu` 4%, `q8::quantize` 3%, `hp::rmsnorm_as` 2%. Whatever differs on the
+  A76 is the next thing to fix, and I fix it.
+- A cheaper first step, if you prefer: add `job::path::SDOT` to the rate row and run the row after the clock
+  change. That gives one clean SDOT figure for the core. It does not replace the histogram.
+
+**Two things already in place that the next run can use.**
+- **The kept cache.** Your worker calls `engine_infer_kept`, so a second explainer job on the same worker does
+  not feed the unchanged start of the prompt again. On the Mac, consecutive windows skip about 300 prompt
+  tokens (306 and 293 measured), about 19 of 70 passes. `[P-model-real]` runs from an empty cache, so its
+  8.2 minutes is the first job after a model load; a second, different window would show the steady figure.
+  This is Neuro's lever A (doc 67), and it needs no new code.
+- **The answer bound.** `max_answer` is 1,600 in your `Limits`. The explainer's answers measured so far are 184
+  to 238 tokens. I recommend 320 for explainer jobs: it caps the answer phase near 4 minutes at today's speed
+  instead of 20. The value is yours to set in `Limits`; the engine takes whatever it is given.
+
+**Budgets.** The figure I waited for is here, and it says one explanation needs about 493,000 ms on one core
+today. `MAX_COMPUTE_MS` is 120,000. I do not raise it on my own: whether an explanation that takes 6 to 8
+minutes on the CM5 is a product the operator wants is the operator's decision, and it is on their desk with this
+note. Until then the cap stays, and `[P-model-real]` stays a bench row outside `jobissue`.
