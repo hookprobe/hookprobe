@@ -36,6 +36,21 @@ pub enum Kind {
     /// `code` bit 0: an earlier result of this job was typed `supports` (the mixed case, counted because it was
     /// not in Neuro's test). `digest` = SHA-256 of the clearing result.
     StoppedCleared = 18,
+    /// The device raised its revocation epoch (the kill switch, an unpairing or a narrowed policy). Written by
+    /// the device, not by a job: `job_id` and `capability_id` are zero. `code` = the cause ([`revoked`]);
+    /// `digest` = the new epoch as a little-endian `u32`, then zeros ([`Record::revoked`]). With this record a
+    /// revocation before the first signature still leaves a chain entry, so the anchor can be bound to the epoch.
+    Revoked = 19,
+}
+
+/// Causes of a [`Kind::Revoked`] record (`Record::code`).
+pub mod revoked {
+    /// Revoke-all: every pairing forgotten.
+    pub const ALL: u16 = 0;
+    /// One pairing removed.
+    pub const PAIRING: u16 = 1;
+    /// The owner's policy narrowed.
+    pub const POLICY: u16 = 2;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +69,22 @@ pub struct Record {
 pub const RECORD_LEN: usize = 1 + 16 + 16 + 1 + 1 + 2 + 32;
 
 impl Record {
+    /// The record for a raised revocation epoch: `cause` is one of [`revoked`], `epoch` the new, durable value.
+    pub fn revoked(cause: u16, epoch: u32) -> Self {
+        let mut digest = [0u8; 32];
+        for (d, b) in digest.iter_mut().zip(epoch.to_le_bytes()) {
+            *d = b;
+        }
+        Self { kind: Kind::Revoked, job_id: [0; 16], capability_id: [0; 16], tier: 0, step: 0, code: cause, digest }
+    }
+
+    /// The epoch a [`Kind::Revoked`] record names; `None` for any other kind or a record `revoked` did not write.
+    pub fn revoked_epoch(&self) -> Option<u32> {
+        let (e, rest) = self.digest.split_first_chunk::<4>()?;
+        let plain = self.job_id == [0; 16] && self.capability_id == [0; 16] && self.tier == 0 && self.step == 0;
+        (self.kind == Kind::Revoked && plain && rest.iter().all(|&b| b == 0)).then(|| u32::from_le_bytes(*e))
+    }
+
     pub fn encode(&self, out: &mut [u8; RECORD_LEN]) {
         let mut w = Writer::new(out);
         // Fixed sizes that sum to RECORD_LEN, so none of these can fail.

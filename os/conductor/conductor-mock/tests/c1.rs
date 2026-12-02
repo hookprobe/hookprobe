@@ -209,3 +209,26 @@ fn signer_on_a_sealed_disk_survives_crashes_and_reboots() {
     println!("signer on a sealed disk: {} signatures over {boots} crashing boots, counters strictly increasing; epoch {after} survives a reboot and revokes", seen.len());
 }
 
+
+/// The signer refuses a tier the owner's policy has switched off, whatever the class mask says, and spends no
+/// counter on the refusal.
+#[test]
+fn the_signer_refuses_a_disabled_tier_itself() {
+    let p = Platter::default();
+    let mut s = signer(Disk::new(&p));
+    let mut e = |b: &mut [u8]| b.fill(7);
+    let first = s.sign(&request(), 1_000, &mut e).unwrap();
+    for off in [
+        conductor_core::class::OwnerPolicy { remote_enabled: false, ..policy_p1() },
+        conductor_core::class::OwnerPolicy { tiers: 0, ..policy_p1() },
+    ] {
+        s.policy = off;
+        assert_eq!(s.sign(&request(), 1_000, &mut e).err(), Some(SignRefusal::ClassesNotAllowed));
+        assert!(s.sign(&cap::SignRequest { data_classes: 0, ..request() }, 1_000, &mut e).is_err(), "an empty class mask does not pass a disabled tier");
+    }
+    s.policy = policy_p1();
+    let next = s.sign(&request(), 1_000, &mut e).unwrap();
+    let pk = s.public_key();
+    let ctr = |c: &[u8]| cap::open(c, &pk).unwrap().counter;
+    assert_eq!(ctr(&next) - ctr(&first), 1, "the refusals spent no counter");
+}

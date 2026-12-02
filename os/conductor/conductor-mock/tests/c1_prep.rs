@@ -259,3 +259,47 @@ fn c1_decoders_never_panic() {
         let _ = gate.apply_epoch(&b);
     }
 }
+
+// ------------------------------------------------------------------ the revocation record (KR-3 (6), the kernel's request)
+
+/// A revocation before the first signature leaves a chain entry, so the anchor can be bound to the epoch too.
+#[test]
+fn a_revocation_before_the_first_signature_is_a_chain_entry() {
+    use conductor_core::ledger::revoked;
+    let r = Record::revoked(revoked::ALL, 2);
+    assert_eq!((r.kind, r.kind as u8, r.code), (Kind::Revoked, 19, revoked::ALL));
+    assert_eq!(r.revoked_epoch(), Some(2));
+    assert_eq!(Record::revoked(revoked::POLICY, u32::MAX).revoked_epoch(), Some(u32::MAX));
+    // Entry 1 of an empty ledger: appended, anchored, verified, recovered.
+    let (e, a) = chain::append(&LKEY, &Anchor::EMPTY, &r).unwrap();
+    assert_eq!(a.seq, 1);
+    assert_eq!(chain::verify(&LKEY, &e, &a), Ok(a));
+    let rc = chain::recover(&LKEY, &e, &Anchor::EMPTY).unwrap();
+    assert!(rc.rolled_forward && rc.anchor == a, "an appended revocation whose anchor write was lost rolls forward");
+    // The epoch is under the MAC: another epoch is another entry.
+    let (e3, _) = chain::append(&LKEY, &Anchor::EMPTY, &Record::revoked(revoked::ALL, 3)).unwrap();
+    assert_ne!(e, e3);
+    assert!(chain::verify(&LKEY, &e3, &a).is_err());
+    // Only a record `revoked` wrote reads as an epoch.
+    assert_eq!(rec(1).revoked_epoch(), None);
+    assert_eq!(Record { job_id: [1; 16], ..r }.revoked_epoch(), None);
+    assert_eq!(Record { step: 1, ..r }.revoked_epoch(), None);
+    let mut d = r.digest;
+    d[9] = 1;
+    assert_eq!(Record { digest: d, ..r }.revoked_epoch(), None);
+}
+
+/// HMAC-SHA256 still gives the RFC 4231 value after its key-derived buffers are wiped (test case 1: a 20-byte
+/// key is the same key zero-padded to 32 bytes).
+#[test]
+fn hmac_is_rfc_4231_and_wipe_zeroes() {
+    let mut key = [0u8; 32];
+    key[..20].fill(0x0b);
+    let want = [
+        0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b, 0xf1, 0x2b, 0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7,
+        0x26, 0xe9, 0x37, 0x6c, 0x2e, 0x32, 0xcf, 0xf7,
+    ];
+    assert_eq!(conductor_core::crypto::hmac_sha256(&key, &[b"Hi ", b"There"]), want);
+    conductor_core::crypto::wipe(&mut key);
+    assert_eq!(key, [0u8; 32]);
+}
