@@ -13,6 +13,8 @@
 #                                   held-out (doc 64): nikto | ffuf | ai-agent
 #   lab.sh benign2 <minutes> <tag>  a second benign client: logs in, searches, browses APIs (held-out baseline)
 #   lab.sh build-heldout            build the held-out attacker images (nikto, ffuf) while the build has internet
+#   lab.sh build-browser            build the headless-browser image (Alpine chromium; doc 66 addendum)
+#   lab.sh browse <minutes> <tag>   a real headless browser loads the targets' pages (benign burst baseline)
 #   lab.sh stop-capture <tag>       stop the sidecars of a capture (closes the pcaps)
 #   lab.sh down                     stop and remove the lab containers and network (images kept)
 set -euo pipefail
@@ -145,12 +147,33 @@ benign2() {  # benign2 <minutes> <tag>: login, searches with ordinary words, API
   stop_capture "$2"
 }
 
+browse() {  # browse <minutes> <tag>: a real headless browser (cold cache, a fresh process per page) loads the targets' pages
+  capture "$2"
+  docker run --rm --network $NET --shm-size 256m hplab/browser sh -c '
+    end=$(( $(date +%s) + '"$1"' * 60 ))
+    while [ $(date +%s) -lt $end ]; do
+      for u in http://172.31.50.10/login.php http://172.31.50.10/setup.php http://172.31.50.11:3000/ \
+               "http://172.31.50.11:3000/#/search?q=apple" http://172.31.50.11:3000/#/about http://172.31.50.12:8983/solr/; do
+        timeout 40 chromium-browser --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --no-first-run \
+          --virtual-time-budget=15000 --dump-dom "$u" > /dev/null 2>&1; sleep $(( RANDOM % 6 + 2 ))
+      done
+    done'
+  stop_capture "$2"
+}
+
+build_browser() {
+  docker build -q -t hplab/browser - <<'EOF2'
+FROM alpine:3.20
+RUN apk add --no-cache chromium font-noto
+EOF2
+}
+
 down() {
   docker ps -a --filter name=hp --format '{{.Names}}' | xargs -r docker rm -f >/dev/null
   docker network rm $NET >/dev/null 2>&1 || true
 }
 
 case "${1:-}" in
-  up) up ;; build-heldout) build_heldout ;; benign2) benign2 "$2" "$3" ;; benign) benign "$2" "$3" ;; attack) attack "$2" "$3" ;; stop-capture) stop_capture "$2" ;; down) down ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  up) up ;; build-heldout) build_heldout ;; build-browser) build_browser ;; browse) browse "$2" "$3" ;; benign2) benign2 "$2" "$3" ;; benign) benign "$2" "$3" ;; attack) attack "$2" "$3" ;; stop-capture) stop_capture "$2" ;; down) down ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
 esac
