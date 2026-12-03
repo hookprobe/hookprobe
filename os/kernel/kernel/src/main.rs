@@ -20534,8 +20534,8 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     }
     #[cfg(feature = "enginepair")]
     kprint!(
-        " [P-model-pair] {} KR-5: core {} led, core {} helped ({}): answer {} (byte-identical: {}); total {} ms against the one-core figure of {} ms (#1921, same image otherwise): {}.{:02}x\n",
-        if identical && pair_line.0 { "PASS" } else { "FAIL" }, a.idx, helper.idx, pair_line.1, if identical { "the same bytes" } else { "DIFFERENT bytes" }, identical,
+        " [P-model-pair] {} KR-5: core {} led, core {} helped ({}; {} halves run by the helper, ~49,800 expected for the reference job): answer {} (byte-identical: {}); total {} ms against the one-core figure of {} ms (#1921, same image otherwise): {}.{:02}x\n",
+        if identical && pair_line.0 { "PASS" } else { "FAIL" }, a.idx, helper.idx, pair_line.1, arch_aarch64::smp::pair_helped(), if identical { "the same bytes" } else { "DIFFERENT bytes" }, identical,
         total_ms, ONE_CORE_MS, ONE_CORE_MS * 100 / total_ms.max(1) / 100, ONE_CORE_MS * 100 / total_ms.max(1) % 100
     );
     if !identical {
