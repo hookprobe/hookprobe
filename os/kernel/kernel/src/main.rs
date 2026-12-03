@@ -8375,7 +8375,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::relay_selftest();
         let _ = apcore::txprio_selftest();
         let _ = apcore::ladder_selftest();
-        let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
+        let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding
+        #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
         let _ = ownerjournal::selftest();
         let _ = ownerjournal::sweep_selftest(); // release plan A9: replay under 3000 random corruptions
         let _ = rpmb::selftest();

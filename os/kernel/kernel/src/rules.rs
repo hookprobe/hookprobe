@@ -193,6 +193,15 @@ pub(crate) fn jit_ok(min_len: u64) -> bool {
     min_len <= crate::packet::FRAME_SZ as u64
 }
 
+/// Rule 101's "not a complete 42-byte ARP" leg (`ArpObs::is_malformed`). Its program proves min_len 42 through the
+/// LDX at offset 38, and since XC-11 a frame under a rule's min_len skips the rule. That made a truncated ARP
+/// unreachable: only a Wi-Fi station can send one, since wired frames are padded to 60. Found by the Gate-R[ap] LAN
+/// row F5, 2026-12-03. An ARP frame under rule 101's min_len IS the finding; every other short frame still skips
+/// (XC-11 unchanged).
+fn arp_truncated(id: u16, pkt: &[u8]) -> bool {
+    id == 101 && pkt.len() >= 14 && pkt[12] == 0x08 && pkt[13] == 0x06
+}
+
 fn compile_set(rules: &[Rule], state: *mut RState) -> (usize, usize) {
     let mut verified = 0usize;
     let mut jitted = 0usize;
@@ -285,7 +294,8 @@ fn run_set_verdict(
         // load. Enforce min_len on BOTH backends: a packet shorter than the rule's proven
         // minimum cannot satisfy it, so SKIP it — fail-closed, never a spurious match, and it
         // makes the verifier's `min_len` a runtime reality independent of a rule's structure.
-        if (pkt.len() as u64) < st.min_len {
+        let short = (pkt.len() as u64) < st.min_len;
+        if short && !arp_truncated(rules[i].id, pkt) {
             continue;
         }
         // ADR 0067 D5 step 1: a guarded rule is PASS, with no effect, for every other dst port —
@@ -311,7 +321,9 @@ fn run_set_verdict(
         // on one core (os/kernel/ARCHITECTURE.md) and this is a diagnostic count, so a lost update
         // under a future SMP data plane would cost a count, never a verdict.
         PROG_RUNS.store(PROG_RUNS.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
-        let v = if st.jit != 0 {
+        let v = if short {
+            bpf::DROP // rule 101 on a truncated ARP frame (`arp_truncated`): the shortness is the finding
+        } else if st.jit != 0 {
             let f: extern "C" fn(*const u8) -> u64 =
                 unsafe { core::mem::transmute::<usize, extern "C" fn(*const u8) -> u64>(st.jit) };
             // PS-30: the JIT has no per-load checks (the verifier discharged them for len >= min_len), so the
