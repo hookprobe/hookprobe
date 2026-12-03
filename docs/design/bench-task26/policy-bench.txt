@@ -6,8 +6,10 @@ acl MGMT-IN seq 10 allow any pl:ADMINS any
 interface mgmt acl in MGMT-IN
 # Wi-Fi clients: http to 1.1.1.1 is REJECTED (fast fail), DNS to 9.9.9.9 is DROPPED (silent)
 # A-01 (upstream private networks refused by default): the bench throughput sink on the WAN VLAN is an explicit,
-# operator-signed exception — exactly one host and port
+# operator-signed exceptions — exactly one host, two ports: the throughput sink, and the bench host's sshd that the
+# LAN-client rule 124 row (cm5-lan-client.sh: 30 answered attempts to 10.100.0.1:22) needs answered
 acl LAN-IN seq 5 allow tcp any 10.100.0.1/32 8088
+acl LAN-IN seq 6 allow tcp any 10.100.0.1/32 22
 acl LAN-IN seq 10 block tcp any 1.1.1.1/32 80
 acl LAN-IN seq 20 drop udp any 9.9.9.9/32 53
 acl LAN-IN default allow
