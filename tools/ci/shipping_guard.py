@@ -32,6 +32,7 @@ FORBIDDEN = {
     "wifi-pmkid-noexpire": "PMKID never-expire bench mode (REL-08)",
     "p15-bench": "eMMC write self-tests that clobber production LBAs",
     "crashtest": "deliberate kernel panic (metal test J10)",
+    "wdtest": "deliberate watchdog hang (PS-36 metal: the journal across a watchdog reset)",
     "otaflip": "self-rebooting tryboot proof",
     "rollback-test": "self-rebooting rollback proof",
     "abcommit-metal": "rewrites config.txt/tryboot.txt every boot",

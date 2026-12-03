@@ -1,0 +1,34 @@
+07:48:11 == OTA ffwd (6cae1292395b896f)
+install: {"kind": "install", "state": "done", "done": 10163, "total": 10163, "error": "", "generation": 1, "length": 5203320, "digest": "c2dddb5ed95237ca0a9d892
+07:50:06 ok  ffwd committed
+ [P-frame-free] PASS ADR 0061 M3/D3 (PS-27) frame free over hal::framemap: every map access IRQ-masked (DAIF I set inside, restored after)=true; 1000 frames alloc (zeroed, distinct=true) -> free all (scrubbed, each reads 0=true) -> alloc 1000 again: the SAME frames, watermark unmoved=true; refused + counted, frame kept: double free=true unaligned=true out-of-pool=true pinned=true device DMA region
+ [P-asid-reclaim] PASS gap G60 ASID reclaim (framefree): hardware ASID width 16 (max 65535); ceiling lowered to 7 (highest live 3 + 4): 28 create/free cycles with 2 spaces held live (ASIDs 5 6), never exhausted, never an ASID another registered root (ROOT_TAB) or a thread slot's TTBR0 carries, highest handed 7=true; teardown refused while a thread holds the root -> ASID 4 kept out of 7 further cyc
+07:50:06 ok  [P-frame-free] PASS on CM5
+07:50:06 ok  [P-asid-reclaim] PASS on CM5
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5726ms
+rtt min/avg/max/mdev = 23.205/43.130/360.734/73.032 ms, pipe 2
+07:50:42 ok  the Pi reaches the AP on the freeing allocator (0% loss to 10.99.0.1)
+07:50:42 ok  boot 1 /api/recoveries read
+07:54:37 ok  [WDTEST] hang reached (300 s into the AP loop, watchdog armed)
+07:55:07 ok  boot 2 started after the hang (watchdog reset)
+ reset  : PM_RSTS 0x0000000000000000
+ [WDOG] firmware reset status: /chosen/bootloader/rsts = 0x20 (watchdog reset HADWRF=true)
+ [CRASH-PROBE] DRAM canaries from the last crash still present: 0x8001000=false 0x20000000=false 0x3f000000=false (all false after a power-on = normal)
+07:56:58 ok  boot 2 /api/recoveries read
+previous_boot keys: ['by_kind', 'dropped', 'recoveries', 'total', 'written_ms']
+previous_boot reason: None culprit: None
+boot1 entries: 1 previous_boot entries: 1 boot1 entries all present in previous_boot: True
+ffwd3-c0e1d830c
+07:56:58 ok  boot 2 still runs ffwd (no trial revert)
+08:03:58 ok  no second hang (the boot after a watchdog reset runs on)
+   [WDOG] armed=true pets=485 worst_loop_gap_ms=448 prev_reset_was_watchdog=true
+08:03:58 ok  boot 2: the bootloader's PM_RSTS copy shows the watchdog reset (HADWRF)
+08:03:58 ok  boot 2: prev_reset_was_watchdog=true
+last_boot reason: watchdog
+08:03:58 ok  boot 2: /api/recoveries last_boot names the watchdog, not power-on
+08:03:58 RESULT 13/13
+08:03:58 == OTA main AP image back (0a504e7d0dd870bc)
+install: {"kind": "install", "state": "done", "done": 9974, "total": 9974, "error": "", "generation": 1, "length": 5106576, "digest": "eca9514ca38f32223be916901
+08:05:52 ok  main committed
+pi-ensure-ap: joined on wlan0 (try 1)

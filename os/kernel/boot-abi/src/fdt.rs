@@ -443,6 +443,72 @@ pub fn parse(blob: &[u8]) -> Result<Inventory, FdtErr> {
     Ok(inv)
 }
 
+/// PS-36: the 4-byte property `prop` of the node at `path` below the root (e.g. `[b"chosen", b"bootloader"]`; unit
+/// addresses ignored), as a big-endian u32. Read-only and bounded like `parse`; None on any malformation or absence.
+/// The Raspberry Pi bootloader leaves the PM_RSTS value it saw at boot there: on CM5 the PM_RSTS register itself
+/// reads 0 by the time HBoot runs (metal 2026-12-03, right after a real watchdog reset).
+pub fn find_u32(blob: &[u8], path: &[&[u8]], prop: &[u8]) -> Option<u32> {
+    if blob.len() < 40 || be32(blob, 0)? != FDT_MAGIC || path.len() >= MAX_DEPTH {
+        return None;
+    }
+    let h = |i: usize| be32(blob, 4 * i).map(|v| v as usize);
+    let (total, off_struct, off_strings) = (h(1)?, h(2)?, h(3)?);
+    let (size_strings, size_struct) = (h(8)?, h(9)?);
+    if total > blob.len() || total > MAX_BLOB {
+        return None;
+    }
+    let end_struct = off_struct.checked_add(size_struct)?;
+    let strings = blob.get(off_strings..off_strings.checked_add(size_strings)?)?;
+    if end_struct > total || !off_struct.is_multiple_of(4) {
+        return None;
+    }
+    // on[d]: the node at depth d (root = 0) lies on `path`
+    let mut on = [false; MAX_DEPTH];
+    let mut depth = 0usize;
+    let mut p = off_struct;
+    while p < end_struct {
+        let tok = be32(blob, p)?;
+        p += 4;
+        match tok {
+            TOK_BEGIN => {
+                let rest = blob.get(p..end_struct)?;
+                let nl = rest.iter().position(|&c| c == 0)?;
+                let name = &rest[..nl];
+                p = align4(p + nl + 1)?;
+                if depth == MAX_DEPTH {
+                    return None;
+                }
+                on[depth] = depth == 0 || (on[depth - 1] && depth <= path.len() && node_base(name) == path[depth - 1]);
+                depth += 1;
+            }
+            TOK_END => {
+                depth = depth.checked_sub(1)?;
+            }
+            TOK_PROP => {
+                let len = be32(blob, p)? as usize;
+                let nameoff = be32(blob, p + 4)? as usize;
+                let vstart = p + 8;
+                let vend = vstart.checked_add(len)?;
+                if vend > end_struct || depth == 0 {
+                    return None;
+                }
+                p = align4(vend)?;
+                if depth == path.len() + 1 && on[depth - 1] {
+                    let pn_all = strings.get(nameoff..)?;
+                    let pn = &pn_all[..pn_all.iter().position(|&c| c == 0)?];
+                    if pn == prop && len == 4 {
+                        return be32(blob, vstart);
+                    }
+                }
+            }
+            TOK_NOP => {}
+            TOK_FINISH => return None,
+            _ => return None,
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -656,5 +722,19 @@ mod tests {
             let _ = parse(&m[..cut.max(1).min(m.len())]);
             let _ = parse(&m);
         }
+    }
+
+    #[test]
+    fn find_u32_chosen_bootloader() {
+        let mut b = B::new();
+        b.begin("").begin("chosen").u32p("pm_rsts", 7).begin("bootloader").u32p("version", 1).u32p("pm_rsts", 0x1020).end().end();
+        b.begin("other").begin("bootloader").u32p("pm_rsts", 9).end().end().end();
+        let blob = b.build();
+        let path: [&[u8]; 2] = [b"chosen", b"bootloader"];
+        assert_eq!(find_u32(&blob, &path, b"pm_rsts"), Some(0x1020));
+        assert_eq!(find_u32(&blob, &path, b"rsts"), None);
+        assert_eq!(find_u32(&blob, &[b"chosen"], b"pm_rsts"), Some(7));
+        assert_eq!(find_u32(&blob, &[b"other", b"bootloader"], b"pm_rsts"), Some(9));
+        assert_eq!(find_u32(&blob[..40], &path, b"pm_rsts"), None);
     }
 }
