@@ -96,5 +96,5 @@ After the 72 h soak, never in the soak candidate:
 1. R0 metal readout (one `t0inv` boot). **Done 2026-11-28**, see R0 above.
 2. This ADR accepted.
 3. Implementation behind a bench feature, with the QEMU gates.
-4. Metal gates.
+4. Metal gates. **Done 2026-12-03** (`docs/design/metal-evidence/20261203-fpgrant-metal.md`): all PASS on CM5, Gate-R 31/31, worst loop gap unchanged. Round trip 263 ns granted against a 419 ns bar, but +44 % over the same-boot plain 182 ns (the 388 ns reference predates the 2.4 GHz clock) — for the G46 review.
 5. Shipping only after the G46 review.
