@@ -122,5 +122,9 @@ fn zeroed_memory_is_an_empty_mate() {
         stop.store(true, Ordering::Release);
     });
     assert_eq!((a, b), (1_999_000, 3_998_000));
+    // The kernel reads the count of helped pieces as a `u32` at offset 8 of the page (`smp::pair_helped`, #1940).
+    // SAFETY: an aligned `u32` inside the live page.
+    let at8 = unsafe { std::ptr::read_volatile((page.0.as_ptr() as *const u8).add(8) as *const u32) };
+    assert_eq!(at8, mate.helped(), "the helped count is not the u32 at offset 8");
     assert_eq!(page.0[2..], [0u64; 510], "nothing beyond the slot is written");
 }
