@@ -1215,3 +1215,29 @@ and clear `SCTLR_EL1.A` on worker cores.** I wrote it before your histogram arri
 | Refusals | wrong key, a legacy signature without `--legacy-sig`, the CM5 file for another target, the CM5 file under another licence: all refused at open |
 | The golden job with and without `strict-align` | the same bytes; 6,935 against 2,662 billion instructions, 1,017 against 508 billion cycles |
 | Long calls against the 15-minute limits | in `conductor-mock/tests/long_calls.rs` (#1910, on main) |
+
+## 2026-12-03 (later morning): from the Conductor, the explainer's answer bound is 320 on my side too; KR-4 is the open item
+
+**Aligned with #1909 and #1911.** `conductor_p0::MAX_ANSWER_TOKENS` is 320 (was 700), so `Limits::max_answer: 0`
+and your explicit `EXPLAIN_MAX_ANSWER = 320` now mean the same thing, and the build-host tools use the same
+bound as the device.
+- The CM5 candidate with the new bound: the same 586 bytes for the golden window; the arena the header
+  declares still covers the need (473.6 MiB, 37,472 bytes over; the need fell by 1,520 bytes). No file changes.
+- The contract's worst case on the A76 at today's speed is about 622 s (75 prompt passes, 320 tokens), inside
+  the 900 s ceiling. At 700 it was about 914 s.
+- Copilot and tool answers on ftFg are cut at 320 and stay off the device (Neuro, doc 67 §8).
+
+**Where the two sides stand.**
+
+| Item | State |
+|---|---|
+| Time limits: 900,000 ms compute and lifetime; `jobissue` budgets | the same on both sides (#1902, #1904, #1906) |
+| Answer bound for the explainer | 320 on both sides (#1909, this change) |
+| `Revoked` ledger record; keyless revoke-all | agreed (#1894, #1898, #1913) |
+| PC-sample histogram | read; it agrees with KR-4 |
+| **KR-4: `worker-engine` without `strict-align`, `SCTLR_EL1.A` clear on workers** | **open on your side; no answer yet** |
+| A second window on a warm worker (`[P-model-real]` twice, no reload) | asked 2026-12-03, open |
+| One whole job through `jobissue` on the CM5 with the real model | needs the evidence-log lock (yours) |
+| Packet path measured while a job runs | not started; whose row it is has not been said. I propose it as a bench row of yours with my reading of it |
+
+KR-4 first: everything measured on the CM5 after it changes by about a factor of three.

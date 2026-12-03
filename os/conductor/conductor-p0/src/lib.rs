@@ -43,8 +43,14 @@ pub mod code {
 
 pub mod core_job;
 
-/// Neuro's bound on an answer (its evaluations ran with `max_tokens` 700).
-pub const MAX_ANSWER_TOKENS: usize = 700;
+/// Neuro's bound on an explainer answer: 320 tokens (the operator's decision of 2026-12-03; it was 700).
+///
+/// Neuro's doc 67 §8 to §10: 1,262 measured triage and injection answers, the longest 260 tokens; the explainer
+/// gate re-run at 320 passes, with the same outputs as at 700 except where the server's own cache differed. On
+/// a CM5 worker core the contract's worst case (a full prompt and a full answer) is then about 622 s, inside the
+/// 15-minute call ceiling; at 700 it was about 914 s. Copilot and tool answers on ftFg do not stop by themselves
+/// and are cut here; Neuro keeps those tasks off the device.
+pub const MAX_ANSWER_TOKENS: usize = 320;
 
 pub struct P0Executor<'a, C: FnMut() -> u64> {
     session: Session<'a>,
@@ -68,7 +74,7 @@ impl<'a, C: FnMut() -> u64> P0Executor<'a, C> {
         Self { session, model, opts: Options { prune_max: 8192, draft_max: 0, max_new: MAX_ANSWER_TOKENS }, cps, buf, clock, last: Stats::default(), quote_ttft_ms: 0, quote_tpot_ms: 0 }
     }
 
-    /// Another bound on the answer than Neuro's 700 tokens (a model whose tokens are not the explainer's).
+    /// Another bound on the answer than Neuro's [`MAX_ANSWER_TOKENS`] (a model whose tokens are not the explainer's).
     pub fn with_max_answer(mut self, tokens: usize) -> Self {
         self.opts.max_new = tokens;
         self
