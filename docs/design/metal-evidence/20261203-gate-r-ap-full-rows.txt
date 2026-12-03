@@ -1,0 +1,42 @@
+== Gate-R matrix readiness from 1 log(s) (profile ap-wan, legit src 0x0a6400cd) ==
+   observed rules: 1, 101, 102, 110, 112, 113, 117, 120, 201, 302, 1009
+   sepdiag self-tests: A1A2=PASS, CORR=PASS, RAGUARD=PASS, SCAN=PASS, SEG=PASS, SHED=PASS, STRUCT=PASS
+
+  A1   attacker PASS       access-port mac-flood >=20 -> RateLimit      [SEPDIAG-A1A2] PASS
+  A2   attacker PASS       uplink 300+-MAC flood -> Observe             [SEPDIAG-A1A2] PASS
+  A3   attacker PASS       non-exempt bcast flood -> RateLimit          rule 112 [DROPx1]
+  A4   attacker PASS       unconfirmed SYN scan -> RateLimit            rule 113 [DROPx1 PASSx1]
+  A5   attacker PASS       confirmed SYN scan -> Quarantine             rule 113 [DROPx1 PASSx1]
+  A6   attacker PASS       FIN/NULL/XMAS stealth scan -> observe/rate   [SEPDIAG-SCAN] PASS
+  A7   attacker PASS       conntrack saturation -> shed source          [SEPDIAG-SHED] PASS
+  A8   attacker PASS       sustained PSI top-talker -> shed             [SEPDIAG-SHED] PASS
+  A9   attacker PASS       rogue RA on access port -> FrameDrop         [SEPDIAG-RAGUARD] PASS
+  A10  attacker PASS       lateral/C2 beacon -> detected, not enforced  rule 117 [PASSx1]
+  A11  attacker PASS       corroborated IOC -> Observe + CRIT sev       [SEPDIAG-CORR] PASS
+  F1   frame    PASS       iPhone 42B unpadded ARP -> not anomalous     LAN: no rule 101/110 for the 42-byte ARP; ARP reaches the IDS (F5/F9 fired)
+  F2   frame    PASS       bare 54B TCP ACK -> not anomalous            [SEPDIAG-STRUCT] PASS
+  F3   frame    PASS       locally-admin unicast MAC -> no mcast trip   [SEPDIAG-STRUCT] PASS
+  F4   frame    PASS       frame < eth header -> flagged                [SEPDIAG-STRUCT] PASS
+  F5   frame    PASS       ARP truncated <42B -> flagged                LAN: rule 101 [DROPx1]
+  F6   frame    PASS       mcast/bcast source MAC -> flagged            rule 110 [DROPx2]
+  F7   frame    PASS       oversize >1522B -> flagged                   [SEPDIAG-STRUCT] PASS
+  F8   frame    PASS       double-VLAN -> flagged                       LAN: rule 110 [DROPx1]
+  F9   frame    PASS       malformed ARP header -> flagged              LAN: rule 101 [DROPx1]
+  F10  frame    PASS       ARP sender/eth-src mismatch -> flagged(obs)  LAN: rule 102 [PASSx1]
+  F11  frame    PASS       FIN/NULL/XMAS shapes -> recognized           rule 201 [PASSx1]
+  L1   legit    PASS       mDNS/SSDP mcast burst -> no storm alert      [SEPDIAG-STRUCT] PASS
+  L2   legit    PASS       busy uplink many MACs -> Observe             [SEPDIAG-A1A2] PASS
+  L3   legit    PASS       ARP flip-flop -> Observe, never FrameDrop    LAN: rule 102 [PASSx1]
+  L4   legit    PASS       downstream RA on uplink -> observed+accepted [SEPDIAG-RAGUARD] PASS
+  L5   legit    OFF-DEVICE new device -> OnboardingGrace                NAC state machine (ADR 0044 D3)
+  L6   legit    OFF-DEVICE stale device -> InternetOnly                 NAC state machine (ADR 0044 D3)
+  L7   legit    PASS       CDN fan-out 100 conns:443 -> no scan alert   rule 113 never fired for the legit source (witness: rules [201])
+  L8   legit    PASS       NTP beacon-shape :123 -> allowlisted         rule 116 never fired for the legit source (witness: rules [201])
+  L9   legit    PASS       heavy legit src, low PSI -> no shed          [SEPDIAG-SHED] PASS
+  L10  legit    PASS       ~100 new-conn/s under 400/s cap -> allow     rule 114 never fired for the legit source (witness: rules [201])
+  L11  legit    PASS       customer touches one IOC -> never quarantine rule 302 [PASSx1]
+
+  rows: 33 total | 2 off-device | 31 heqk-owned
+        31 PASS | 0 FAIL | 0 MISSING | 0 SHARED-indeterminate
+
+GATE-R[ap]: PASS (31/31 heqk-owned rows proven (6 of them on the LAN side: F1, F5, F8, F9, F10, L3); 2 off-device: L5/L6)
