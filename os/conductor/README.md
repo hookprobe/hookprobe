@@ -1,7 +1,9 @@
 # os/conductor — HookProbe Conductor, C0 spike
 
-> **Status: C0, restricted research spike (approved 2026-11-24).** Not wired into `os/kernel`. Published by
-> operator decision under ADR 0067 D12 (2026-11-24; see the D12 record in ADR 0067).
+> **Status on 2026-12-03: the engine runs on a CM5.** See "On the device" below; where an older section and that
+> one disagree, that one is current. This crate set began as C0, a restricted research spike (approved
+> 2026-11-24) not wired into `os/kernel`; since then the kernel's bench images build the engine and the harness
+> from here. Published by operator decision under ADR 0067 D12 (2026-11-24; see the D12 record in ADR 0067).
 > Wire formats are **prototypes** built from primitives heqk already ships; they are not a production
 > protocol. Design: *heqk Conductor* design review v2/v3 (private artifact).
 
@@ -23,17 +25,59 @@ Why it matters to the product:
 - **One thing to sign, admit and audit.** A model is data with a manifest: the device knows what it will cost
   before it loads a byte, refuses what it cannot afford, and can prove afterwards which model answered.
   A general-purpose runtime on the device is a second operating system to patch and to trust.
-- **Speed where it can be had.** A token is limited by memory bandwidth, so the gains are bytes not read
-  (a packed layout, a pruned output head, verified drafts) and calls not made (rules decide, the model
-  explains). None of that needs another runtime; all of it is measured below.
+- **Speed where it can be had.** The gains are work not done (a packed layout, a pruned output head) and calls
+  not made (rules decide, the model explains). None of that needs another runtime; all of it is measured below.
+  This section used to say a token is limited by memory bandwidth. On the CM5 it is not: the board reads the
+  model at 10.3 GB/s and the engine uses about 1.4 GB/s, so the A76 is compute-bound ("On the device").
 - **The same authority when the model is elsewhere.** Compute beyond the device comes from other heqk nodes
   only (the owner's, a fleet's, a heqk node in a cloud), each directed under a capability and a network lease.
   There is no external model and no API tier (operator decision 2026-11-26, ADR 0071 amendment), so this engine
   is the product's only engine.
 
-What is decided and not reopened here: no tensor work in the kernel; FP/SIMD for one isolated server only
-(ADR 0072); greedy decoding under Neuro's grammar at temperature 0; the kernel's own crypto crates; no
-Linux-hosted worker. `EXTERNAL_REVIEW.md` records an outside review against these.
+What is decided and not reopened here: no tensor work in the kernel; the engine runs on a compute-role worker
+core with FP/SIMD on that core only (ADR 0060 amendment; ADR 0072 stays the route for a server on core 0);
+greedy decoding under Neuro's grammar at temperature 0; the kernel's own crypto crates; no Linux-hosted worker.
+`EXTERNAL_REVIEW.md` records an outside review against these.
+
+## On the device (CM5, 2026-12-03)
+
+HomePods' bench runs, recorded in `docs/design/metal-evidence/` (`20261202-model-real-metal.md`,
+`20261202-model-perf-metal.md`). The file is ftFg in `Q4_K_M`, packed layout, context 4,096, target `CM5_A76`,
+1,155,235,618 B, signed with the bench test key.
+
+| | Result |
+|---|---|
+| Load | 1,155 MB from the eMMC model volume in 186.5 s; the kernel verifies the signature and all 551 segments; the worker runs the model in place |
+| Answer to the reference window | 586 bytes, byte-identical to the build host's |
+| Speed (A76 at 2.4 GHz, one worker core, batched prefill kernels) | 5,024 ms per prompt pass of 16 tokens; 767 ms per answer token (1.3 tokens/s); 493 s for the job |
+| The same job on one core of the build host (Mac) | 48.4 s |
+| Memory | the model window is cached and reads at 10.3 GB/s; not the limit |
+| First run, for the record | 1,248 s: every heqk image ran the A76 at 1.5 GHz until the kernel asked the firmware for 2.4 GHz (#1897) |
+
+What follows from it, and what older sections here still say differently:
+- **`Q8_0` does not fit a 4 GiB CM5:** its model region is 1,857 MiB and the board's is 1,536 MiB. `Q4_K_M` is
+  1,102 MiB plus 474 MiB of arena per worker at context 4,096, so two workers. `Q8_0` stays the reference the
+  fidelity runs were made on; which format ships is the operator's decision.
+- **The admitted context on the CM5 is 4,096, not the 2,048 used for the build-host measurements below.** The
+  investigation prompt does not fit 2,048. The cost is memory (474 MiB per worker against 248 MiB), not time:
+  a pass costs by the tokens present, not by the bound.
+- **The A76 estimate below (0.2–0.3 s per token, "set by LPDDR4X bandwidth") had the wrong reason.** Measured:
+  0.77 s, and compute-bound. The cause is the build, not the core: the kernel builds the worker engine for
+  `aarch64-unknown-none`, whose default is `+strict-align`, and under it every 16-byte NEON load becomes 16
+  byte loads. The A76 cost model on that code predicts 770 ms per answer token (measured 767) and 175 ms
+  without the flag. `KERNEL_REQUESTS.md` KR-4 asks for the flag to go and for `SCTLR_EL1.A` to be clear on
+  worker cores; the expected explanation time is then 2.5 to 3 minutes, not yet measured.
+- **How to check a device speed claim on the build host:** build with
+  `RUSTFLAGS="-C target-feature=+strict-align"` (or without it, to match a fixed device build) and compare
+  instructions and cycles with `/usr/bin/time -l`; run `llvm-mca -mcpu=cortex-a76` on that build's loops. The
+  default host build is not the device's code.
+- **Drafts** (verified speculation) were kept for "memory-bound targets". The A76 is not one, so nothing here
+  says they would pay on it.
+- **Limits, set from these figures by the operator on 2026-12-03:** a call may compute for up to 15 minutes
+  (`limits::MAX_COMPUTE_MS`) and its capability may live as long (`limits::MAX_TTL_MS`). The harness holds both
+  on the device's clock at every event (`conductor-mock/tests/long_calls.rs`).
+- **Not yet done on a device:** one whole job through the kernel's job path with the real model; the packet path
+  measured while a job runs; a model signed with the vendor key.
 
 ## C0 boundaries (as approved)
 
@@ -237,7 +281,7 @@ Apple M5 Pro with NEON, a test key, not a device number. What it shows that a de
   reads the KV cache.
 - **Drafts cost more than they save where compute is the limit**, as measured before on x86, and they make one
   pass eight times longer. For a job that must be paced between passes, the plain mode has the tight bound.
-  Whether drafts pay on a memory-bound A76 is still to be measured there.
+  The A76 turned out to be compute-bound (2026-12-02, "On the device"), so nothing suggests drafts pay there.
 
 **Agreed with Neuro on this evidence (2026-11-28):**
 - **The admitted context is 2,048.** Neuro's largest measured prompts are about 700 tokens with answers of up to
@@ -681,7 +725,8 @@ provably fits an i64 and only the add is 128-bit. Proven-bounded operations in t
 arithmetic, so they skip overflow checks (the release profile keeps checks everywhere else). Results are
 bit-identical to before: same exact sum, same real-model numbers.
 
-No ARM hardware is available, so speed is given as **executed instructions** on the emulated Cortex-A76.
+When this was measured no ARM hardware was available (CM5 figures: "On the device"), so speed is given as
+**executed instructions** on the emulated Cortex-A76.
 `qemu -icount shift=0` makes the generic timer count instructions; this is deterministic, but it is not
 cycles, and memory bandwidth is not modelled. Measured on a 512×2048 matrix with realistic scales:
 
@@ -751,7 +796,8 @@ instructions, not cycles):
 That is about 12 instructions per four rows × 32 columns, scales included. With 0.37 instructions per
 multiply-add, Qwen3-1.7B needs about 0.6 × 10⁹ instructions per token. On an A76 that is no longer the
 limit: reading about 1.9 GB of weights per token is. Rough estimate, not a measurement: about
-0.2–0.3 s/token, set by LPDDR4X bandwidth.
+0.2–0.3 s/token, set by LPDDR4X bandwidth. **This estimate was wrong:** the CM5 measures 0.77 s per token on the
+smaller `Q4_K_M` file and is compute-bound, not bandwidth-bound ("On the device").
 
 | Gate | Result |
 |---|---|
