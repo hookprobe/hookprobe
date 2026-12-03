@@ -19330,7 +19330,7 @@ fn p_model_emmc() {
         pk: *engine_gate::PK,
         model: [0x4D; 32],
         simd: u32::from(dotprod),
-        max_answer: 1600,
+        max_answer: hal::modelplan::EXPLAIN_MAX_ANSWER,
         in_place: 1,
         _pad: 0,
     };
@@ -19461,7 +19461,7 @@ fn model_segments(h: &neuro_hnx::Header) -> Result<u64, hal::modelplan::SegRefus
 /// worker's arena must hold `reserve()`'s figure plus the engine's header page.
 #[cfg(feature = "smpboot")]
 fn admit_reserve(declared: conductor_engine_entry::Declared, avail_model: u64, arena_cap: u64) -> Result<conductor_engine_entry::Reserve, &'static str> {
-    let limits = conductor_engine_entry::Limits { max_ctx: hal::modelplan::MAX_CTX, max_answer: 1600 }; // = worker-engine MAX_CTX
+    let limits = conductor_engine_entry::Limits { max_ctx: hal::modelplan::MAX_CTX, max_answer: hal::modelplan::EXPLAIN_MAX_ANSWER }; // = worker-engine MAX_CTX; the load's answer bound
     let r = conductor_engine_entry::reserve(declared, limits).map_err(|_| "the limits are not the context the header declares")?;
     if r.model > avail_model {
         return Err("the model does not fit the model region");
@@ -19562,7 +19562,7 @@ fn p_model_arenas(inv: Option<&boot_abi::fdt::Inventory>) {
     #[cfg(feature = "smpboot")]
     let planned = {
         let ftfg = conductor_engine_entry::Declared { payload_bytes: 1_155_217_664, arena_bytes: 32 << 20, state_bytes_per_session: 462_700_000, max_context: plan::MAX_CTX };
-        let Ok(r) = conductor_engine_entry::reserve(ftfg, conductor_engine_entry::Limits { max_ctx: plan::MAX_CTX, max_answer: 1600 }) else {
+        let Ok(r) = conductor_engine_entry::reserve(ftfg, conductor_engine_entry::Limits { max_ctx: plan::MAX_CTX, max_answer: plan::EXPLAIN_MAX_ANSWER }) else {
             fail("reserve() refused the ftFg-sized declaration");
         };
         let Some(each) = plan::arena_bytes(r.arena) else { fail("no arena size for the declaration") };
@@ -20134,7 +20134,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
         c
     }
     const HEADER: usize = 16;
-    const MAX_ANSWER_TOKENS: u32 = 1600; // p_model_emmc's EngineLoad::max_answer
+    const MAX_ANSWER_TOKENS: u32 = hal::modelplan::EXPLAIN_MAX_ANSWER; // p_model_emmc's EngineLoad::max_answer
     let golden = model_real::ANSWER;
     if HEADER + golden.len() > RESULT_BYTES {
         fail("the golden answer does not fit the worker's result window");
