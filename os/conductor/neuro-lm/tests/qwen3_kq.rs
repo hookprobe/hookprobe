@@ -537,6 +537,13 @@ fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
                         assert!(wq.logits == w2.logits, "{} two cores ({helper}): logits differ in chunk {c}", simd.name());
                     }
                     assert!(kvq.vals == kv2.vals && kvq.shifts == kv2.shifts, "{} two cores ({helper}): the caches differ", simd.name());
+                    // One column at a time (the answer phase): the heads are shared instead of the columns.
+                    for (i, t) in [9usize, 200, 31].into_iter().enumerate() {
+                        m.forward(Simd::SCALAR, &[t], toks.len() + i, &mut kvq, &mut wq, Head::All).unwrap();
+                        two.forward(simd, &[t], toks.len() + i, &mut kv2, &mut w2, Head::All).unwrap();
+                        assert!(wq.logits_of(0, D.vocab) == w2.logits_of(0, D.vocab), "{} two cores ({helper}): one-column logits differ at {i}", simd.name());
+                    }
+                    assert!(kvq.vals == kv2.vals && kvq.shifts == kv2.shifts, "{} two cores ({helper}): the caches differ after single columns", simd.name());
                     if helper == "none" || (mate.helped() > before && round >= 2) {
                         break;
                     }
