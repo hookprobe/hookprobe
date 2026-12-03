@@ -39,11 +39,11 @@ case "$PROFILE" in
     # kept as $GATE_R_LAN_DIR/<row>.log for gate-r-run.py --lan-dir. The Pi needs root for a raw socket: its sudo
     # password is read from GATE_R_PI_PWFILE (chmod 600) on stdin, never put on a command line.
     : "${GATE_R_PI:?ap-lan needs GATE_R_PI (ssh target of the Wi-Fi station, e.g. claude@10.200.0.4)}"
-    : "${GATE_R_PI_PWFILE:?ap-lan needs GATE_R_PI_PWFILE (the station's sudo password, chmod 600)}"
+    : "${GATE_R_PI_PWFILE:?ap-lan needs GATE_R_PI_PWFILE (the station sudo password, chmod 600)}"
     : "${GATE_R_SERIAL:?ap-lan needs GATE_R_SERIAL (the local CM5 console capture)}"
     : "${GATE_R_LAN_DIR:?ap-lan needs GATE_R_LAN_DIR (where the per-row slices go)}"
-    : "${AP_LAN_MAC:?ap-lan needs AP_LAN_MAC (the AP's LAN-side MAC, the station's gateway)}"
-    PI_IF="${GATE_R_PI_IFACE:-wlan1}"; PI_IP="${GATE_R_PI_IP:?ap-lan needs GATE_R_PI_IP (the station's lease)}"
+    : "${AP_LAN_MAC:?ap-lan needs AP_LAN_MAC (the AP LAN-side MAC, the station gateway)}"
+    PI_IF="${GATE_R_PI_IFACE:-wlan1}"; PI_IP="${GATE_R_PI_IP:?ap-lan needs GATE_R_PI_IP (the station lease)}"
     mkdir -p "$GATE_R_LAN_DIR"
     scp -q "$GEN" "$GATE_R_PI:/tmp/gate-r-frames.py" || { echo "FATAL: cannot copy the generator to $GATE_R_PI" >&2; exit 2; }
     echo "# ap-lan: station=$GATE_R_PI iface=$PI_IF src=$PI_IP dst=$AP_LAN_MAC slices=$GATE_R_LAN_DIR"
@@ -51,16 +51,21 @@ case "$PROFILE" in
       local m; m=$(stat -c %s "$GATE_R_SERIAL")
       echo "===ROW=$1 ($2 x$3)==="
       ssh -o ConnectTimeout=5 "$GATE_R_PI" "sudo -S -p '' env GATE_R_DST_MAC=$AP_LAN_MAC GATE_R_DST_IP=10.99.0.1 GATE_R_SRC_IP=$PI_IP GATE_R_VLAN=0 python3 -I /tmp/gate-r-frames.py $PI_IF $2 $3" < "$GATE_R_PI_PWFILE"
-      sleep 6
+      sleep "${GATE_R_LAN_GAP:-25}" # beyond rule 112's 10 s broadcast window: the next ARP row starts unthrottled
       tail -c +$((m + 1)) "$GATE_R_SERIAL" | tr -d '\r\000' > "$GATE_R_LAN_DIR/$1.log"
     }
     echo "###MATRIX-START###"
-    lanrow L3 L3_arp_flipflop 40
-    lanrow F10 F10_arp_mismatch 40
-    lanrow F5 F5_arp_trunc 40
-    lanrow F9 F9_arp_malformed 40
-    lanrow F1 F1_iphone_arp42 40
-    lanrow F8 F8_double_vlan 40
+    # One station sends every row, and the IDS logs one EVENT per (rule, source) per ALERT_DEDUP_SECS = 60 s (rules.rs):
+    # two rows of the same rule inside a minute leave the second with no event (runs 3/4 on 2026-12-03 lost exactly the
+    # second row of 101 = F5/F9 and of 102 = F10/L3, whichever order they ran in). So the same-rule pairs are split:
+    # F5 (101), F10 (102), F8 (110), F1 (none), then F9 (101) and L3 (102) over 60 s after their first. The gap also
+    # keeps the broadcast ARP rows out of each other's rule-112 storm window.
+    lanrow F5 F5_arp_trunc 20
+    lanrow F10 F10_arp_mismatch 20
+    lanrow F8 F8_double_vlan 20
+    lanrow F1 F1_iphone_arp42 20
+    lanrow F9 F9_arp_malformed 20
+    lanrow L3 L3_arp_flipflop 20
     echo "###MATRIX-END###"
     exit 0 ;;
   *) echo "unknown GATE_R_PROFILE=$PROFILE (prod | ap-wan | ap-lan)" >&2; exit 2 ;;
