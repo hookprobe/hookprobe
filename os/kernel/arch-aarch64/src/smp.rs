@@ -307,7 +307,9 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
     b.mair = mair;
     b.tcr = tcr;
     b.ttbr0 = ttbr0;
-    b.sctlr = sctlr;
+    // KR-4: alignment checking OFF on every worker, explicitly (core 0's value is copied, and nothing else sets A):
+    // the engine is built without strict-align and makes unaligned NEON loads, legal on Normal memory with A clear
+    b.sctlr = sctlr & !SCTLR_A;
     b.vbar = core::ptr::addr_of!(__smp_worker_vectors) as u64; #[cfg(feature = "pcsample")] { b.vbar = pcs::vectors(); }
     b.challenge = challenge;
     b.fault_test = fault_test as u64;
@@ -1182,3 +1184,5 @@ fn engine_extent() -> (usize, usize) {
     (lo, hi.max(lo))
 }
 
+/// SCTLR_EL1.A (bit 1): alignment fault checking. Cleared for worker cores (KR-4).
+pub const SCTLR_A: u64 = 1 << 1;
