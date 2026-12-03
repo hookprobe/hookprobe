@@ -23,6 +23,11 @@ pub const ARENA_ALIGN: u64 = 2 << 20;
 pub const GB3: (u64, u64) = (0xC000_0000, 0x1_0000_0000);
 /// The worker context a model is admitted at (worker-engine `MAX_CTX`).
 pub const MAX_CTX: u32 = 4096;
+/// The on-device explainer's answer bound, in tokens (`EngineLoad::max_answer`, the engine-entry `Limits::max_answer`).
+/// Operator decision 2026-12-03 (Neuro doc 67 §8, #1908): 320. No measured triage or injection answer is longer
+/// (triage max 260, injection 204); the worst case at 767 ms per token on the A76 is ~622 s per job, inside the 900 s
+/// per-call ceiling. It was 1600 here (the gate model's figure); the contract default (`max_answer: 0`) is 700.
+pub const EXPLAIN_MAX_ANSWER: u32 = 320;
 
 /// Why a segment geometry is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
