@@ -21,7 +21,7 @@
 //!         option (default `generic`), so this host can check the very file a device will load.
 //!         `--packed` stores the matrices in the packed layout (the form a device runs fastest, with no packing at load).
 //!   hnx-lm run  --hnx MODEL.hnx --pub PUBKEY.hex --ask "question" [--max-new 64] [--scalar] [--packed] [--batch 16]
-//!   hnx-lm triage --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--then WINDOW2.txt]... [--max-new 700] [--drafts] [--no-reuse]
+//!   hnx-lm triage --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--then WINDOW2.txt]... [--max-new 320] [--drafts] [--no-reuse]
 //!
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex [--l0 benign|suspicious|malicious] [--fact "TEXT"]... [--jobs 2]
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--context WINDOW2.txt]...
@@ -638,8 +638,8 @@ fn triage(args: &[String]) {
     let mut paths = vec![need(args, "--context")];
     paths.extend(args.iter().enumerate().filter(|(_, a)| *a == "--then").filter_map(|(i, _)| args.get(i + 1).cloned()));
     let question = arg(args, "--ask").unwrap_or_else(|| "Assess this window.".into());
-    // Neuro measured answers of up to 700 tokens; a job whose prompt leaves less room is refused.
-    let max_new: usize = arg(args, "--max-new").map_or(700, |v| v.parse().unwrap_or_else(|_| die("--max-new")));
+    // Neuro's answer bound (320 since 2026-12-03); a job whose prompt leaves less room is refused.
+    let max_new: usize = arg(args, "--max-new").map_or(conductor_p0::MAX_ANSWER_TOKENS, |v| v.parse().unwrap_or_else(|_| die("--max-new")));
     let ad = admitted(args);
     if ad.bundle.is_none() {
         die("this container is a bare GGUF payload; a device needs the bundle");

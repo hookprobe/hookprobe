@@ -80,7 +80,7 @@ const SLACK: usize = 16 * 16;
 pub struct Limits {
     /// The context the bundle was admitted at.
     pub max_ctx: u32,
-    /// Bound on the answer in tokens; 0 is Neuro's 700.
+    /// Bound on the answer in tokens; 0 is Neuro's bound, `conductor_p0::MAX_ANSWER_TOKENS` (320).
     pub max_answer: u32,
 }
 
