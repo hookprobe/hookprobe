@@ -1090,3 +1090,11 @@ pub mod modelplan;
 /// Behind the `modelsig` feature (bench `modelup`; the host tests always build it).
 #[cfg(any(test, feature = "modelsig"))]
 pub mod modelsig;
+#[cfg(test)]
+mod fuzzsweep; // PS-38: the index-panic sweep over every peer-fed parser
+#[cfg(test)]
+mod fuzzsweep_kernel; // PS-38: the kernel crate's self-contained EL1 parsers, swept on the host
+#[cfg(test)]
+mod fuzzsweep_arch; // PS-38: the arch crate's IPv6 router and reject builder, swept on the host
+#[cfg(test)]
+extern crate self as hal; // fuzzsweep_arch compiles arch files that name `hal::`
