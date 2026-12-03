@@ -44,6 +44,10 @@ pub struct Ctx {
     pub cancel: core::sync::atomic::AtomicBool,
     /// P1(a): this worker's litmus area (`job::litmus::Area`, in its own read-write memory), 0 = none.
     pub litmus: u64,
+    /// KR-5 (bench `enginepair`): the pair's mate word if this worker LEADS paired engine jobs, else 0.
+    pub pair_lead: u64,
+    /// KR-5: the same word if this worker is the pair's HELPER (ENGINE_HELP), else 0. Never both on one worker.
+    pub pair_help: u64,
 }
 
 /// Execute one job. Pure except for the deliberate fault and the reads inside the granted window.
@@ -98,6 +102,9 @@ pub fn execute(j: &Job, window_base: u64, window_len: u64, engine: usize, clock:
         // The prompt's range is an offset/length INSIDE the window; the engine bounds it (core_job::run).
         op::ENGINE_INFER => call_engine(engine, op::ENGINE_INFER, j.a, j.b, env),
         op::ENGINE_INVESTIGATE => call_engine(engine, op::ENGINE_INVESTIGATE, j.a, j.b, env),
+        // KR-5: only the pair's helper, which core 0 mapped the lead's memory for (the mate word is set on no other).
+        op::ENGINE_HELP if env.mate != 0 => call_engine(engine, op::ENGINE_HELP, 0, 0, env),
+        op::ENGINE_HELP => (status::UNSUPPORTED, 0),
         op::SPIN => spin(j.a, j.b, clock),
         #[cfg(target_arch = "aarch64")]
         // a = test | rounds << 16, b = the litmus area core 0 placed in this worker's own read-write memory.
@@ -283,6 +290,7 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
                 scratch_len: 0,
                 progress: &ctx.progress as *const _ as u64,
                 cancel: &ctx.cancel as *const _ as u64,
+                mate: if j.op == op::ENGINE_HELP { ctx.pair_help } else { ctx.pair_lead },
             };
             #[cfg(feature = "pcsample")] let pcs = j.op == op::ENGINE_INFER && unsafe { crate::heqk_pcs_begin() }; let d = execute(&j, ctx.window_base, ctx.window_len, ctx.engine, crate::timer::now, &env); #[cfg(feature = "pcsample")] if pcs { unsafe { crate::heqk_pcs_end() } }
             ctx.busy_since.store(0, Ordering::Release);
@@ -341,6 +349,16 @@ mod tests {
         assert_eq!(huge.status, status::OUT_OF_WINDOW);
         assert_eq!(execute(&Job { id: 1, op: op::ECHO, a: 5, b: 3 }, 0, 0, 0, fake_clock, &job::EngineEnv::default()).value, 6);
         assert_eq!(execute(&Job { id: 2, op: 42, a: 0, b: 0 }, 0, 0, 0, fake_clock, &job::EngineEnv::default()).status, status::UNKNOWN_OP);
+    }
+
+    #[test]
+    fn engine_help_needs_the_pair() {
+        // KR-5: a worker that is not the pair's helper has no mate word: refused, the engine is never called.
+        let d = execute(&Job { id: 5, op: op::ENGINE_HELP, a: 0, b: 0 }, 0, 0, 0, fake_clock, &job::EngineEnv::default());
+        assert_eq!(d.status, status::UNSUPPORTED);
+        // A helper without an engine image: unsupported too.
+        let env = job::EngineEnv { mate: 0x1000, ..job::EngineEnv::default() };
+        assert_eq!(execute(&Job { id: 6, op: op::ENGINE_HELP, a: 0, b: 0 }, 0, 0, 0, fake_clock, &env).status, status::UNSUPPORTED);
     }
 
     #[test]
