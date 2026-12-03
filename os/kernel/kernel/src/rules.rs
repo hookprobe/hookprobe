@@ -178,6 +178,21 @@ pub fn rule_sig_ok(prog: &[u8], sig: &[u8]) -> bool {
     .is_some()
 }
 
+/// PS-30: where a JIT'd rule's loads go when a mispredicted min_len check runs it on a too-short packet. Zeroed
+/// .bss (no image bytes), never written.
+static mut SPEC_SINK: [u8; crate::packet::FRAME_SZ] = [0; crate::packet::FRAME_SZ];
+
+fn spec_sink() -> u64 {
+    core::ptr::addr_of!(SPEC_SINK) as u64
+}
+
+/// May a rule with this proven `min_len` be JIT-compiled? Only if the speculation sink covers every load it makes.
+/// No frame exceeds `FRAME_SZ`, so a longer rule could never match anyway. It stays on the interpreter, whose
+/// loads are masked one by one.
+pub(crate) fn jit_ok(min_len: u64) -> bool {
+    min_len <= crate::packet::FRAME_SZ as u64
+}
+
 fn compile_set(rules: &[Rule], state: *mut RState) -> (usize, usize) {
     let mut verified = 0usize;
     let mut jitted = 0usize;
@@ -186,7 +201,7 @@ fn compile_set(rules: &[Rule], state: *mut RState) -> (usize, usize) {
         let st = match bpf::verify_prevail(rule.prog) {
             Ok(min_len) => {
                 verified += 1;
-                let jit = arch_aarch64::bpf_jit::compile_with_helper(rule.prog, crate::ratelimit::call_helper_c as *const () as usize, crate::ratelimit::JIT_HELPERS).unwrap_or(0);
+                let jit = if jit_ok(min_len) { arch_aarch64::bpf_jit::compile_with_helper(rule.prog, crate::ratelimit::call_helper_c as *const () as usize, crate::ratelimit::JIT_HELPERS).unwrap_or(0) } else { 0 };
                 if jit != 0 {
                     jitted += 1;
                 }
@@ -299,7 +314,10 @@ fn run_set_verdict(
         let v = if st.jit != 0 {
             let f: extern "C" fn(*const u8) -> u64 =
                 unsafe { core::mem::transmute::<usize, extern "C" fn(*const u8) -> u64>(st.jit) };
-            f(pkt.as_ptr())
+            // PS-30: the JIT has no per-load checks (the verifier discharged them for len >= min_len), so the
+            // min_len branch above is the only bound. CSEL + CSDB give the code the zero sink on a refused length.
+            // A JIT'd rule's min_len never exceeds the sink (`jit_ok`), so even speculative loads stay inside it.
+            f(arch_aarch64::spec::sel_ge(pkt.as_ptr() as u64, pkt.len() as u64, st.min_len, spec_sink()) as *const u8)
         } else {
             bpf::run(rules[i].prog, pkt.as_ptr(), pkt.len())
         };
@@ -1374,6 +1392,35 @@ pub fn active() -> usize {
     let d = (0..NRULES_FLOW.load(Ordering::Relaxed))
         .filter(|&i| rstate(addr_of_mut!(RSTATE_FLOW).cast::<RState>(), i).verified).count();
     a + b + c + d
+}
+
+/// `[P-ps30]` — Spectre-v1 barriers on the BPF bounds checks (PS-30): `spec::sel_ge` selects by CMP + CSEL + CSDB
+/// (taken at equality, refused one below, unsigned at the extremes); a rule whose min_len exceeds the sink stays off
+/// the JIT; a JIT'd rule fed the sink (the refused-length path) reads only zeros and returns; the interpreter's masked
+/// loads still read the right bytes and still refuse one byte past the end.
+pub fn spec_selftest() -> bool {
+    use crate::bpf::{insn, run, INVALID};
+    use arch_aarch64::spec::sel_ge;
+    let sel = sel_ge(7, 10, 10, 9) == 7 && sel_ge(7, 9, 10, 9) == 9 && sel_ge(7, u64::MAX, 0, 9) == 7 && sel_ge(7, 0, 1, 9) == 9;
+    let bound = jit_ok(crate::packet::FRAME_SZ as u64) && !jit_ok(crate::packet::FRAME_SZ as u64 + 1);
+    // r0 = byte[3]; exit — min_len 4
+    let prog = [insn(0x71, 0, 1, 3, 0), insn(0x95, 0, 0, 0, 0)];
+    let min = crate::bpf::verify_prevail(&prog).unwrap_or(0);
+    let interp = run(&prog, [1u8, 2, 3, 0x5a].as_ptr(), 4) == 0x5a && run(&prog, [1u8, 2, 3].as_ptr(), 3) == INVALID;
+    let sink = match arch_aarch64::bpf_jit::compile(&prog) {
+        Some(va) => {
+            let f: extern "C" fn(*const u8) -> u64 = unsafe { core::mem::transmute::<usize, extern "C" fn(*const u8) -> u64>(va) };
+            let short = [0xffu8; 2];
+            let p = sel_ge(short.as_ptr() as u64, short.len() as u64, min, spec_sink());
+            p == spec_sink() && f(p as *const u8) == 0
+        }
+        None => false,
+    };
+    let pass = sel && bound && min == 4 && interp && sink;
+    arch_aarch64::_print(format_args!(
+        " [P-ps30] {} — Spectre-v1 barriers on the BPF bounds checks: CMP+CSEL+CSDB select (equal taken, one below refused, unsigned extremes)={} | rule longer than the sink stays off the JIT={} | refused length gives the JIT the zero sink, reads zeros={} | interpreter masked loads read the byte + refuse one past the end={} (min_len {})\n",
+        if pass { "PASS" } else { "FAIL" }, sel, bound, sink, interp, min));
+    pass
 }
 
 /// `[P8-JIT-CALL]` — the JIT's BPF CALL support, differential against the interpreter (QEMU + metal):
