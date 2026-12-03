@@ -8,9 +8,15 @@
 //!
 //! Scope of this pass (SEALED_STORAGE.md phase A): read-only bring-up + single
 //! block reads. The write path is compiled out unless `p15-write`. The driver
-//! contains NO code path that can emit CMD6/SWITCH, CMD38/ERASE, CMD42/LOCK, or
-//! any RPMB / boot-area partition switch — reaching those is one wrong EXT_CSD
-//! index away from an unrecoverable brick, so they simply do not exist here.
+//! contains NO code path that can emit CMD38/ERASE, CMD42/LOCK, or any RPMB /
+//! boot-area partition switch — reaching those is one wrong EXT_CSD index away
+//! from an unrecoverable brick, so they simply do not exist here. CMD6/SWITCH does
+//! not exist either, except in the bench feature `emmchs`: there it can write
+//! exactly two VOLATILE EXT_CSD bytes, BUS_WIDTH [183] and HS_TIMING [185], through
+//! the closed enum `BusSwitch` (the index is not a parameter; a const check
+//! fails the build if a variant names any other byte). Both bytes are cleared by
+//! power-up, hardware reset and CMD0 (JEDEC JESD84-B51 §7.4, the `_P` volatile
+//! attribute), and the driver puts them back to legacy before every planned reset.
 //!
 //! ADR 0070 flash stub only (feature `flashstub`, never in a device image): one more gate, `admit_full_medium`,
 //! opens LBA 0..SEC_COUNT of the user area for one flashing session after the stub's positive verdict. Still CMD24
@@ -47,6 +53,116 @@ const CMD9_SEND_CSD: u16 = 9;
 const CMD16_SET_BLOCKLEN: u16 = 16;
 const CMD17_READ_SINGLE: u16 = 17;
 const CMD18_READ_MULTIPLE: u16 = 18;
+/// Bench `emmchs` only: CMD6 SWITCH (through `BusSwitch` alone) and CMD13 SEND_STATUS (its completion check).
+#[cfg(feature = "emmchs")]
+const CMD6_SWITCH: u16 = 6;
+#[cfg(feature = "emmchs")]
+const CMD13_SEND_STATUS: u16 = 13;
+/// EXT_CSD DEVICE_TYPE [196]: bit 1 = High Speed eMMC at 52 MHz (JESD84-B51 §7.4.44).
+#[cfg(feature = "emmchs")]
+const EXT_CSD_DEVICE_TYPE: usize = 196;
+/// EXT_CSD BUS_WIDTH [183] (write-only, volatile) and HS_TIMING [185] (volatile).
+#[cfg(feature = "emmchs")]
+const EXT_CSD_BUS_WIDTH: usize = 183;
+#[cfg(feature = "emmchs")]
+const EXT_CSD_HS_TIMING: usize = 185;
+/// HS52 data-phase ceiling (JESD84-B51 §10.6: High Speed interface timing, 0-52 MHz).
+#[cfg(feature = "emmchs")]
+const HS_CLK_HZ: u32 = 52_000_000;
+
+/// Bench `emmchs`: the ONLY EXT_CSD writes this driver can emit. A closed enum: the byte index is fixed per variant,
+/// never a parameter, so no caller can reach PARTITION_CONFIG, RPMB, boot, cache or any other byte.
+#[cfg(feature = "emmchs")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BusSwitch {
+    Width1,
+    Width4,
+    Width8,
+    TimingLegacy,
+    TimingHs,
+}
+
+#[cfg(feature = "emmchs")]
+impl BusSwitch {
+    const ALL: [BusSwitch; 5] = [BusSwitch::Width1, BusSwitch::Width4, BusSwitch::Width8, BusSwitch::TimingLegacy, BusSwitch::TimingHs];
+    const fn index_value(self) -> (usize, u8) {
+        match self {
+            BusSwitch::Width1 => (EXT_CSD_BUS_WIDTH, 0),
+            BusSwitch::Width4 => (EXT_CSD_BUS_WIDTH, 1),
+            BusSwitch::Width8 => (EXT_CSD_BUS_WIDTH, 2), // 8-bit SDR (never a DDR value)
+            BusSwitch::TimingLegacy => (EXT_CSD_HS_TIMING, 0),
+            BusSwitch::TimingHs => (EXT_CSD_HS_TIMING, 1), // High Speed (never HS200 / HS400)
+        }
+    }
+    /// CMD6 argument: Access = 0b11 (write byte) [25:24], Index [23:16], Value [15:8], Cmd Set 0 (JESD84-B51 §6.10.4).
+    const fn arg(self) -> u32 {
+        let (i, v) = self.index_value();
+        (0b11 << 24) | ((i as u32) << 16) | ((v as u32) << 8)
+    }
+}
+
+#[cfg(feature = "emmchs")]
+const _: () = {
+    let mut k = 0;
+    while k < BusSwitch::ALL.len() {
+        let (i, v) = BusSwitch::ALL[k].index_value();
+        assert!((i == EXT_CSD_BUS_WIDTH && v <= 2) || (i == EXT_CSD_HS_TIMING && v <= 1), "emmchs: CMD6 may write only BUS_WIDTH 0..2 or HS_TIMING 0..1");
+        k += 1;
+    }
+};
+
+/// Bench `emmchs`: one SWITCH, then CMD13 until the device is back in Transfer state. False on a command error,
+/// SWITCH_ERROR (card status bit 7) or no return to Transfer within ~250 ms.
+#[cfg(feature = "emmchs")]
+fn switch(host: &Host, s: BusSwitch) -> bool {
+    if host.cmd(CMD6_SWITCH, s.arg(), Resp::R1b, false).is_err() {
+        return false;
+    }
+    for _ in 0..250 {
+        if let Ok(st) = host.cmd(CMD13_SEND_STATUS, RCA << 16, Resp::R1, false) {
+            if st & (1 << 7) != 0 {
+                return false; // SWITCH_ERROR
+            }
+            if (st >> 9) & 0xF == 4 {
+                return true; // CURRENT_STATE = tran
+            }
+        }
+        wait_ms(1);
+    }
+    false
+}
+
+/// Bench `emmchs`: true while the device runs a non-legacy bus mode (so a planned reset must put it back first).
+#[cfg(feature = "emmchs")]
+static BUS_FAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Bench `emmchs`: put BUS_WIDTH and HS_TIMING back to legacy (1-bit, default timing) before a planned reset, so the
+/// boot ROM / bootloader meet the device as after power-up even if it skipped CMD0. Called by `smccc::system_reset`.
+/// A no-op unless a faster mode is live.
+#[cfg(feature = "emmchs")]
+pub fn bus_legacy() {
+    if BUS_FAST.swap(false, core::sync::atomic::Ordering::SeqCst) {
+        let host = Host::new(EMMC_HOST, EMMC_CFG);
+        let _ = switch(&host, BusSwitch::Width1);
+        let _ = switch(&host, BusSwitch::TimingLegacy);
+        host.set_bus(1, false);
+    }
+}
+
+/// Bench `emmchs`: the verdict of this boot's bus ladder: 0 = not run, 1 = a faster mode verified, 2 = none did
+/// (legacy kept). The kernel withholds the A/B confirm unless it is 1, so HBoot falls back to the committed slot.
+#[cfg(feature = "emmchs")]
+static BUS_VERDICT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Bench `emmchs`: true when this boot's ladder verified a faster mode (false before it ran or when none held).
+#[cfg(feature = "emmchs")]
+pub fn bus_verified() -> bool {
+    BUS_VERDICT.load(core::sync::atomic::Ordering::SeqCst) == 1
+}
+
+/// Sectors the ladder compares: LBA 0..REF_SECTORS, read one by one in legacy mode first (the reference).
+#[cfg(feature = "emmchs")]
+const REF_SECTORS: usize = 128;
 /// Data-phase SDCLK ceiling: eMMC default-speed (backward-compatible) timing, 0–26 MHz, no CMD6 needed.
 const DATA_CLK_HZ: u32 = 25_000_000;
 
@@ -85,6 +201,9 @@ pub struct Emmc {
     sdclk_hz: u32,
     /// CMD18 multi-block reads verified at probe against single-block reads (else every read is single).
     multi_ok: bool,
+    /// Bench `emmchs`: (bus width, HS52) in effect after probe.
+    #[cfg(feature = "emmchs")]
+    bus: (u8, bool),
     /// One-shot narrowing write window for the reserved KEYSTORE window (write build).
     #[cfg(feature = "p15-write")]
     win: Option<(u64, u64)>,
@@ -229,6 +348,8 @@ impl Emmc {
             fast = 1;
         }
         let mut sdclk_hz = base_hz / (2 * divisor.max(1) as u32);
+        #[cfg_attr(not(feature = "emmchs"), allow(unused_mut, unused_variables))]
+        let mut cur_div = divisor;
         if (fast as u16) < divisor {
             host.set_clock(fast as u16);
             let mut ext2 = [0u8; 512];
@@ -237,6 +358,7 @@ impl Emmc {
             let ok = host.cmd(CMD8_SEND_EXT_CSD, 0, Resp::R1, true).is_ok() && host.pio_in(&mut ext2, 512).is_ok() && ext2[..] == ext[..];
             if ok {
                 sdclk_hz = base_hz / (2 * fast);
+                cur_div = fast as u16;
             } else {
                 host.set_clock(divisor);
             }
@@ -260,6 +382,8 @@ impl Emmc {
             wear,
             sdclk_hz,
             multi_ok: false,
+            #[cfg(feature = "emmchs")]
+            bus: (1, false),
             #[cfg(feature = "p15-write")]
             win: None,
             #[cfg(feature = "p15-write")]
@@ -274,7 +398,143 @@ impl Emmc {
             full: false,
         };
         e.multi_ok = e.multi_selfcheck();
+        // Bench `emmchs`: the ladder, from the legacy mode that just verified (multi-block included).
+        #[cfg(feature = "emmchs")]
+        if e.multi_ok {
+            let dt = ext[EXT_CSD_DEVICE_TYPE];
+            e.bus_ladder(dt, base_hz, cur_div);
+            e.multi_ok = e.multi_selfcheck();
+        }
         Ok(e)
+    }
+
+    /// Bench `emmchs`: try the faster modes in order — 8-bit HS52, 8-bit default timing, 4-bit HS52, 4-bit default
+    /// timing (8-bit only when CAPS bit 18 says the host has it; HS52 only when DEVICE_TYPE bit 1 says the device does)
+    /// — and keep the first that VERIFIES: CMD13 in `tran` after each SWITCH, then LBA 0..128 read four times with CMD18
+    /// and once sector by sector, every byte equal to the legacy-mode reference. Any failure puts both bytes and the
+    /// host back to legacy and tries the next rung. One `[P-emmc-bus]` row per rung on the first probe of the boot.
+    #[cfg(feature = "emmchs")]
+    fn bus_ladder(&mut self, device_type: u8, base_hz: u32, legacy_div: u16) {
+        use core::sync::atomic::Ordering::SeqCst;
+        static mut REF: [u8; REF_SECTORS * 512] = [0; REF_SECTORS * 512];
+        static mut GOT: [u8; REF_SECTORS * 512] = [0; REF_SECTORS * 512];
+        static REPORTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        let report = !REPORTED.swap(true, SeqCst);
+        let (rf, got) = unsafe { (&mut *core::ptr::addr_of_mut!(REF), &mut *core::ptr::addr_of_mut!(GOT)) };
+        let legacy_hz = self.sdclk_hz;
+        // The reference: sector by sector in the legacy mode.
+        for k in 0..REF_SECTORS {
+            let mut sec = [0u8; 512];
+            if self.read_block_impl(k as u64, &mut sec).is_err() {
+                BUS_VERDICT.store(2, SeqCst);
+                return;
+            }
+            rf[k * 512..(k + 1) * 512].copy_from_slice(&sec);
+        }
+        // The real SDCLK, bounded from below by a timed 64 KiB CMD18 in 1-bit (each byte = 8 clocks on DAT0, plus
+        // CRC/gaps: the clock is at least bits / time). On 2026-12-03 the 1-bit "25 MHz" path moved 6047 KiB/s (main,
+        // [P-model-emmc]) — over 1-bit 25 MHz's 3125 KB/s ceiling — so the firmware's clk_emmc2 figure is not this
+        // host's base. When the bound exceeds the computed clock by > 5 %, the base is scaled up by the whole factor.
+        let frq: u64;
+        unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) frq, options(nomem, nostack)) };
+        let now = || -> u64 { let c: u64; unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) }; c };
+        let t0 = now();
+        let timed = self.read_multi(0, got).is_ok() && got[..] == rf[..];
+        let ticks = now().wrapping_sub(t0).max(1);
+        let bound_hz = ((REF_SECTORS as u64 * 512 * 8) * frq / ticks) as u32;
+        let factor = if timed && u64::from(bound_hz) * 100 > u64::from(legacy_hz) * 105 { bound_hz.div_ceil(legacy_hz.max(1)) } else { 1 };
+        let base_eff = base_hz.saturating_mul(factor.max(1));
+        if report {
+            crate::_print(format_args!(" [P-emmc-clk] firmware clk_emmc2 {} Hz (SDHCI CAPS base {} MHz), divisor {} -> computed SDCLK {} Hz; a timed 1-bit CMD18 moved {} B in {} us -> SDCLK >= {} Hz; base taken as {} Hz (x{}){}\n",
+                base_hz, self.host.caps_base_mhz(), legacy_div, legacy_hz, REF_SECTORS * 512, ticks * 1_000_000 / frq.max(1), bound_hz, base_eff, factor,
+                if factor > 1 { ": the 'default speed' clock is above the 26 MHz default-timing limit" } else { "" }));
+        }
+        let has8 = self.host.caps() & (1 << 18) != 0;
+        let has_hs = device_type & 0x02 != 0;
+        let def_div = base_eff.div_ceil(2 * DATA_CLK_HZ).max(1) as u16;
+        for (bits, hs) in [(8u8, true), (8, false), (4, true), (4, false), (1, true)] {
+            if (bits == 8 && !has8) || (hs && !has_hs) {
+                continue;
+            }
+            let div = if hs { base_eff.div_ceil(2 * HS_CLK_HZ).max(1) as u16 } else { def_div };
+            let mut step = "SWITCH HS_TIMING";
+            let mut ok = !hs || switch(&self.host, BusSwitch::TimingHs);
+            if ok {
+                BUS_FAST.store(true, SeqCst);
+                self.host.set_bus(1, hs);
+                self.host.set_clock(div);
+                step = "SWITCH BUS_WIDTH";
+                ok = bits == 1 || switch(&self.host, if bits == 8 { BusSwitch::Width8 } else { BusSwitch::Width4 });
+            }
+            if ok {
+                self.host.set_bus(bits, hs);
+                if !hs {
+                    self.host.set_clock(div);
+                }
+                step = "CMD18 compare";
+                for _ in 0..4 {
+                    got.fill(0);
+                    ok = ok && self.read_multi(0, got).is_ok() && got[..] == rf[..];
+                }
+                if ok {
+                    step = "CMD17 compare";
+                    let mut sec = [0u8; 512];
+                    ok = (0..REF_SECTORS).all(|k| self.read_block_impl(k as u64, &mut sec).is_ok() && sec[..] == rf[k * 512..(k + 1) * 512]);
+                }
+            }
+            let hz = base_eff / (2 * div.max(1) as u32);
+            if report {
+                crate::_print(format_args!(" [P-emmc-bus] rung {}-bit {} at SDCLK {} Hz: {}\n", bits, if hs { "HS52" } else { "default timing" }, hz,
+                    if ok { "VERIFIED (4 x 64 KiB CMD18 + 128 x CMD17 equal to the legacy reference)" } else { step }));
+            }
+            if ok {
+                self.bus = (bits, hs);
+                self.sdclk_hz = hz;
+                if self.timed_read(report) {
+                    BUS_VERDICT.store(1, SeqCst);
+                    return;
+                }
+                self.bus = (1, false);
+            }
+            // back to legacy on both sides before the next rung
+            let _ = switch(&self.host, BusSwitch::Width1);
+            let _ = switch(&self.host, BusSwitch::TimingLegacy);
+            self.host.set_bus(1, false);
+            self.host.set_clock(legacy_div);
+            BUS_FAST.store(false, SeqCst);
+        }
+        self.sdclk_hz = legacy_hz;
+        BUS_VERDICT.store(2, SeqCst);
+        if report {
+            crate::_print(format_args!(" [P-emmc-bus] FAIL — bench emmchs: no faster mode verified; legacy 1-bit at {} Hz kept (the kernel withholds the A/B confirm)\n", legacy_hz));
+        }
+    }
+
+    /// The last check of a verified rung: a timed 1 MiB read (16 x 64 KiB CMD18 from LBA 0) must complete; prints
+    /// `[P-emmc-bus] PASS` with the rate (or the FAIL) when `report`.
+    #[cfg(feature = "emmchs")]
+    fn timed_read(&self, report: bool) -> bool {
+        static mut BUF: [u8; 65536] = [0; 65536];
+        let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+        let (frq, t0): (u64, u64);
+        unsafe {
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) frq, options(nomem, nostack));
+            core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) t0, options(nomem, nostack));
+        }
+        let full = (0..16u64).all(|k| self.read_multi(k * 128, buf).is_ok());
+        let t1: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) t1, options(nomem, nostack)) };
+        let us = t1.wrapping_sub(t0).saturating_mul(1_000_000) / frq.max(1);
+        if !report {
+            return full;
+        }
+        if full {
+            crate::_print(format_args!(" [P-emmc-bus] PASS — bench emmchs: {}-bit {} at SDCLK {} Hz verified; 1 MiB CMD18 read in {} us = {} KiB/s\n",
+                self.bus.0, if self.bus.1 { "HS52" } else { "default timing" }, self.sdclk_hz, us, (1024 * 1_000_000) / us.max(1)));
+        } else {
+            crate::_print(format_args!(" [P-emmc-bus] rung failed the 1 MiB timed read after {} us: back to legacy\n", us));
+        }
+        full
     }
 
     /// Snapshot of the controller registers before bring-up (dump-before-touch).
