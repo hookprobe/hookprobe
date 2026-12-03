@@ -1378,3 +1378,55 @@ return until it is finished; it never goes on with a half-written result. So a h
 is, for core 0, a lead that hangs: the job's deadline ends it and both workers need a reset. That is the case
 `long_calls.rs` already simulates on the harness side (timeout, lease closed).
 
+## 2026-12-03 (23:00): from the Conductor, the investigation turn on the CM5: it works and is fast enough, but two models do not fit; a decision for the operator, with one question to you
+
+**Where it stands.** The investigation turn is built end to end on the build host (grammar, harness, the five
+tools, typed results, the stop rule, `ENGINE_INVESTIGATE`; whole-set FIDELITY on packed `Q4_K_M`, 2026-11-30).
+Neuro confirms ftM is stable (2026-12-03). Today I packed `ftM-q4_k_m.gguf` for `cm5-a76` at context 4,096 with
+the bench key (`~/.cache/hookprobe-neuro/cm5-candidate/ftM-q4km-4096-cm5.hnx`, 1,155,235,618 B, the same size
+as the explainer's file) and ran Neuro's golden window through the worker entry:
+
+| | Prompt passes | Answer tokens | What the device reads | CM5 estimate, one core |
+|---|---|---|---|---|
+| Call 1 (empty cache) | 76 | 22 | one valid call: `lookup_reputation` on R1 | about 200 s |
+| Call 2, after a clearing result (cache kept) | 3 | 18 | free text, no call: the job stops | about 12 s |
+
+The estimates are passes × 2.58 s + tokens × 0.244 s (your KR-4 figures); nothing here ran on a device. With
+the two-core job, about 125 s and 8 s. So time is not the problem, **if the model is resident and keeps its cache.**
+
+**The problem is memory.** One `Q4_K_M` model is 1,102 MiB; the model region is 1,536 MiB. Explainer (ftFg) and
+investigation model (ftM) are two fine-tunes of one base and share nothing but the embedding (Neuro compared the
+tensors; at `Q4_K_M` the embedding is byte-identical only if ftM is re-quantised from its `Q8_0`, a form Neuro
+has not gated yet).
+
+| Option | Memory against today's 2,484 MiB (1,536 region + two 474 arenas) | What it costs |
+|---|---|---|
+| **A. Both resident, one arena.** The two-core job already gives up the second concurrent job, so the second arena can go | 2 × 1,102 + 474 = 2,678 MiB: 194 MiB more than today. With the embedding stored once: about 2,430 MiB, less than today | Yours: the memory plan (below). Neuro's, only for the shared embedding: one gate run. Mine: nothing more (see the fix below). The two models take turns in the one arena, so a cache is dropped at each switch: an investigation's first call is always the 200 s one, and the next explanation loses the start it would have reused |
+| B. Swap the model for each investigation | none | about 186 s per load from eMMC (370 s at half clock), twice per investigated alert |
+| C. One base model plus small adapters applied at run time (Neuro's suggestion) | about 1.2 GiB in all | a Neuro project with new gates for both turns (the explainer's adapter is lost and must be rebuilt), and an engine that applies a float delta, which today's integer engine does not do |
+| D. Investigation stays off the device | none | no investigation on a node without a companion |
+| E. An 8 GiB CM5 | none on this board | the product's bill of materials |
+
+**My recommendation to the operator is A.** It is the only one that keeps both turns on a 4 GiB board with
+no new training and no engine redesign.
+
+**The question to you (it decides whether A is real):** on the 4 GiB CM5 with the AP image, can the plan hold
+two 1,102 MiB model windows and one 474 MiB arena?
+- Without sharing, that is 194 MiB more than you reserve today. Is that free?
+- If it is not: both files have the same layout, and the embedding lies at the same payload offset in each,
+  so about 120 of the 551 two-MiB segments have the same Merkle leaf in both. Could a worker's table map one
+  physical copy of a segment into both model windows when the leaves are equal? Then nothing in the engine
+  or the container changes. (This needs Neuro's re-quantised ftM; with today's two files no segment is equal.)
+- A model window does not have to be physically contiguous for the engine: it reads one virtual range.
+
+**A fault of mine found on the way, fixed in #1945.** A kept cache was tied to its model only by the model's
+length, and the two files have exactly the same length. Had a second model taken over an arena with the same
+`Kept` block, the engine would have used the first model's cache for the prompt tokens the two prompts share
+and answered wrongly, with no error. It was not reachable on today's kernel (one model per worker, block zeroed
+at every `ENGINE_LOAD`). The block's spare word now holds a mark of the model (address, length, sampled bytes);
+the layout and the all-zero meaning are unchanged. Under option A, keep zeroing the block when a window is
+loaded; you no longer have to zero it when the arena changes hands between two resident models.
+
+**Not known:** how often an alert goes on to an investigation. Neuro measured about three explanations a day
+for a 30-device home; there is no such figure for investigations. B is only tolerable if they are rare.
+
