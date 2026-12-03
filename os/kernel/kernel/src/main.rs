@@ -944,6 +944,17 @@ fn boot_confirm() {
     let armed = bi.magic == BOOTINFO_MAGIC
         && bi.el2_gate != 0
         && (bi.boot_flags & BOOT_FLAG_TRIAL_WDOG) != 0;
+    // Bench `emmchs` (lesson of 2026-12-03: a committed image with a broken storage path left no OTA way back): the
+    // trial is confirmed only when this boot's eMMC bus ladder verified a faster mode by data compare. Otherwise the
+    // confirm is withheld and HBoot's trial watchdog falls back to the committed slot.
+    #[cfg(feature = "emmchs")]
+    if armed {
+        let _ = arch_aarch64::emmc::Emmc::probe();
+        if !arch_aarch64::emmc::bus_verified() {
+            kprint!(" [HBoot-AB] WITHHELD — bench emmchs: no eMMC bus mode verified; not confirming, HBoot falls back to the committed slot\n");
+            return;
+        }
+    }
     if armed {
         // hvc #1 -> the EL2 gate disarms the PM watchdog and erets back to EL1.
         unsafe { core::arch::asm!("hvc #1") };

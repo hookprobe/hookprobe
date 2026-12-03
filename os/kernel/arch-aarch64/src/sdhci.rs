@@ -373,6 +373,32 @@ impl Host {
     }
 
     /// Diagnostic snapshot (dump-before-touch): key registers as-found.
+    /// The Capabilities register (0x40; SD Host Controller Simplified Specification v4.20 §2.2.26: bit 18 = 8-bit
+    /// support for embedded devices).
+    pub fn caps(&self) -> u32 {
+        self.r32(CAPS)
+    }
+
+    /// Host Control 1 (0x28; same spec §2.2.11): data transfer width (bit 1 = 4-bit, bit 5 = extended 8-bit) and
+    /// High Speed Enable (bit 2). Only those three bits change. Bench `emmchs`: the eMMC driver sets them after the
+    /// device has switched to the same width and timing.
+    #[cfg(feature = "emmchs")]
+    pub fn set_bus(&self, width: u8, high_speed: bool) {
+        const W4: u8 = 1 << 1;
+        const HS: u8 = 1 << 2;
+        const W8: u8 = 1 << 5;
+        let mut v = self.r8(HOST_CTRL1) & !(W4 | HS | W8);
+        match width {
+            8 => v |= W8,
+            4 => v |= W4,
+            _ => {}
+        }
+        if high_speed {
+            v |= HS;
+        }
+        self.w8(HOST_CTRL1, v);
+    }
+
     /// [CAPS, PRESENT_STATE, HOST_CTRL1, CLOCK_CTRL, INT_STATUS, INT_ENABLE].
     pub fn dump(&self) -> [u32; 6] {
         [
