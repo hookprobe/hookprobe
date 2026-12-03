@@ -1,0 +1,6 @@
+ [P-ct-sae] start — PS-31 dudect on the CM5: 4 tests x 4000 measurements, classes fixed vs random secret
+   [P-ct-sae] pwe_hnp max|t|=0.87 (class 0 / 1: 2040 / 1960 samples, median 68649 ticks)
+   [P-ct-sae] derive_pt max|t|=1.74 (class 0 / 1: 2001 / 1999 samples, median 9938 ticks)
+   [P-ct-sae] commit max|t|=1.04 (class 0 / 1: 1993 / 2007 samples, median 43730 ticks)
+   [P-ct-sae] control max|t|=76.08 (class 0 / 1: 1988 / 2012 samples, median 213 ticks)
+ [P-ct-sae] PASS — PS-31: pwe_hnp 0.87 | derive_pt 1.74 | commit 1.04 (all must stay < 4.50) | leaky control 76.08 (must exceed 4.50: the method sees a real leak=true)
