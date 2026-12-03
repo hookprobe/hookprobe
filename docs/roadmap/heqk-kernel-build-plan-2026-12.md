@@ -65,7 +65,7 @@ These change shipping bytes. They go in as reviewed batches, with the shipping p
 | eMMC 4/8-bit + HS52 (CMD6) with a provenance record | model note Q3 | architect |
 | Autoheal metal holes: the journal across a watchdog reset | PS-36 | architect |
 | HBoot field-update path (needs the operator's decision first) | PS-12 | architect, after decision |
-| P-256 dudect on CM5; ADR 0067 E2/E5/E6 efficiency items | PS-31 / PS-41 | architect |
+| P-256 dudect on CM5; ADR 0067 E2/E5/E6 efficiency items | PS-31 / PS-41 | architect — **PS-31 done 2026-12-03 (#1938, metal PASS):** max\|t\| pwe_hnp 0.87, derive_pt 1.74, commit 1.04 (< 4.5), leaky control 76.08 (> 4.5); evidence `docs/design/metal-evidence/20261203-ct-sae-metal.md`. PS-41 open. |
 
 ## Alignment checkpoints
 
