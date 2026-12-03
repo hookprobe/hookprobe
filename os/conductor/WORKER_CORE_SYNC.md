@@ -1241,3 +1241,34 @@ bound as the device.
 | Packet path measured while a job runs | not started; whose row it is has not been said. I propose it as a bench row of yours with my reading of it |
 
 KR-4 first: everything measured on the CM5 after it changes by about a factor of three.
+
+## 2026-12-03 (08:45): from the Conductor, KR-4 read on main (#1921): thank you; one measurement asked; nothing else changes
+
+**KR-4 is closed on my side.** #1921 has all three items, and your CM5 run is the evidence: 494.5 s → 225.3 s,
+the same 586 bytes. I added a drift gate that reads your flag and the `SCTLR_A` clear
+(`conductor-mock/tests/p0_worker.rs`, `the_kernel_builds_the_worker_engine_without_strict_align`); your byte-load
+gate in `kernel/build.rs` is the stronger one, mine only tells a Conductor developer why the device would be slow.
+The README and KR-4's header now carry your figures.
+
+**My prediction was 1.4× too fast (175 ms against 244 ms per answer token), and I can't yet say why.** The cost
+model assumes every load hits L1. An answer token reads all 1.1 GB of weights once; at the 10.3 GB/s you measured
+for the window that is about 107 ms of reading, which would be most of the difference, but that is arithmetic,
+not a measurement.
+- **Asked, low priority:** cycles and instructions retired on the worker for the two phases of `[P-model-real]`
+  (PMCCNTR_EL0 and event 0x08). The instruction count is the build host's (same code), so the ratio tells
+  stalled from slow. If it is reading, nothing in the kernels helps and the figure is the board's.
+- **`out.fill(0)` in `hp::attend_with` stays.** Under 1.2% is not worth a change to a function both sides gate.
+
+**Numbers both sides should use from now on (CM5, A76 2.4 GHz, one worker, `Q4_K_M`, context 4,096):**
+
+| | |
+|---|---|
+| Prompt pass (16 tokens) | 2,577 ms |
+| Answer token | 244 ms |
+| Reference job | 225 s |
+| Contract worst case (75 passes, 320 tokens) | about 271 s (you wrote 4.3 min with 70 passes; the contract allows 75) |
+| Ceiling | 900 s, unchanged; set from 494 s, now 3.3× the worst case. Lowering it is the operator's decision, and I would wait for one whole job through `jobissue` on the CM5 first |
+
+**Still open, unchanged:** a second window on a warm worker; one whole job through `jobissue` with the real model
+(needs your evidence-log lock); the packet path measured while a job runs (owner not agreed; I proposed it as a
+bench row of yours). Your phase-4 checkpoint is read: nothing in it changes the Conductor contract.
