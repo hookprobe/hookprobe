@@ -822,6 +822,28 @@ mod entry {
         let (st, got, reused) = job(&mut arena[..need], &mut kept, 0, paths[0], false);
         assert_eq!((st, &got, reused), (status::OK, &want[0], 0), "a cleared block: an empty cache");
 
+        // Another model of the same length takes over the arena and the block (two fine-tunes of one base
+        // model on a device: same sizes, other weights). Nothing of the first model's cache is used: the
+        // answer is that model's own from an empty cache, and afterwards the cache is its own.
+        let twin = bundle_bytes(Some(8));
+        assert!(twin.len() == model.len() && twin != model, "the twin has the same length and other bytes");
+        let twin_job = |arena: &mut [u8], kept: Option<&mut ee::Kept>, i: usize| {
+            let mut r = vec![0u8; 8192];
+            let (st, value, _) = call_on(Call { model: twin, arena, window: &windows[i], result: &mut r, cancel: false, limits: LIMITS, op: op::ENGINE_INFER, path: paths[0] }, kept);
+            (st, r[HEADER..HEADER + value as usize].to_vec(), u32::from_le_bytes(r[12..16].try_into().unwrap()))
+        };
+        let (st, twin_want, _) = twin_job(&mut scratch, None, 0);
+        assert_eq!(st, status::OK);
+        assert!(twin_want != want[0], "the twin answers differently");
+        assert!(kept.tokens() > 20, "the first model's cache is in the block");
+        let (st, got, reused) = twin_job(&mut arena[..need], Some(&mut kept), 0);
+        assert_eq!((st, &got, reused), (status::OK, &twin_want, 0), "the twin took nothing from the other model's cache");
+        let (st, got, reused) = twin_job(&mut arena[..need], Some(&mut kept), 0);
+        assert_eq!((st, &got), (status::OK, &twin_want));
+        assert!(reused > 20, "the twin's own cache is kept: {reused}");
+        let (st, got, reused) = job(&mut arena[..need], &mut kept, 0, paths[0], false);
+        assert_eq!((st, &got, reused), (status::OK, &want[0], 0), "back to the first model: an empty cache again");
+
         // A block that does not describe the call is not used: the arena somewhere else, another model length.
         let (st, got, reused) = job(&mut arena[1..], &mut kept, 1, paths[0], false);
         assert_eq!((st, &got, reused), (status::OK, &want[1], 0), "the arena moved");
