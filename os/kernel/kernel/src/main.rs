@@ -6272,6 +6272,10 @@ fn cm5_p10_probe() {
                                                     #[cfg(feature = "mcserve")]
                                                     let _ = crate::hsh::ensure_loaded();
                                                     let _ = crate::el0as::report();
+                                                    // ADR 0072 step 4 (bench fpgrant): the [P-fpsimd-*] gates on CM5 metal, once, with the
+                                                    // resident servers (el0-wifi, el0-wpa, ...) loaded and the AP serving
+                                                    #[cfg(all(feature = "fpgrant", feature = "cm5"))]
+                                                    p_fpsimd();
                                                 }
                                                 let (c, f, r, h) = crate::el0srv::keyer::stats();
                                                 let (rxe, rxr, txe, txl, cte, ctl) = crate::el0srv::keyer::rx_stats();
@@ -8097,7 +8101,7 @@ pub extern "C" fn kmain() -> ! {
     #[cfg(not(feature = "cm5"))]
     exc_bound_selftest();
     #[cfg(all(feature = "fpgrant", not(feature = "cm5")))]
-    p_fpsimd(); // ADR 0072 [P-fpsimd-*]
+    p_fpsimd(); // ADR 0072 [P-fpsimd-*] (the CM5 runs it from the AP loop, after its resident servers)
 
     // Verify the signed threat rule BEFORE the datapath ever runs it (verify-
     // then-run; any future third-party rule must clear the verifier + JIT too).
@@ -14725,15 +14729,18 @@ pub fn excursion_fp(entry: usize, sp: usize, budget_us: u64) -> Excursion {
     r
 }
 
-/// `[P-fpsimd-align]` / `[P-fpsimd-grant]` / `[P-fpsimd-deny]` / `[P-fpsimd-persist]` / `[P-fpsimd-leak]` (ADR 0072 QEMU
-/// gates). Tiny hand-encoded EL0 programs in one RO+X page, their data in one RW page (the kernel reads it by PA):
-/// a vector known answer (SDOT where ID_AA64ISAR0.DP >= 1, else MLA .4S: the gate's A72 has no DotProd) as the
-/// grantee; the same code without the grant traps and is contained; V5 set in one grantee excursion survives the
-/// registers being overwritten in between and reads back in the next; a non-grantee reading V5 afterwards traps and
-/// writes nothing; FPEN is 0 after every excursion.
-#[cfg(all(feature = "fpgrant", not(feature = "cm5")))]
-fn p_fpsimd() {
+/// `[P-fpsimd-align]` / `[P-fpsimd-grant]` / `[P-fpsimd-deny]` / `[P-fpsimd-persist]` / `[P-fpsimd-leak]` /
+/// `[P-fpsimd-rt]` (ADR 0072 gates, QEMU and, step 4, CM5 metal). Tiny hand-encoded EL0 programs in one RO+X page,
+/// their data in one RW page (the kernel reads it by PA), both in a private address space of their own (`el0as`, as
+/// every resident server): a vector known answer (SDOT where ID_AA64ISAR0.DP >= 1, as on the CM5's A76; else MLA .4S:
+/// the QEMU gate's A72 has no DotProd) as the grantee; the same code without the grant traps and is contained; V5 set
+/// in one grantee excursion survives the registers being overwritten in between and reads back in the next; a
+/// non-grantee reading V5 afterwards traps and writes nothing; FPEN is 0 after every excursion. `[P-fpsimd-rt]`: the
+/// grantee's round trip (528-byte restore + save, two CPACR writes) against the plain one, same boot, same path.
+#[cfg(feature = "fpgrant")]
+pub(crate) fn p_fpsimd() {
     use arch_aarch64::fpgrant::{fpen, has_dotprod, sctlr_a, scribble, FpState};
+    use crate::el0as::{El0As, Map};
     const fn movz(rd: u32, imm: u32, hw: u32) -> u32 { 0xD280_0000 | (hw << 21) | (imm << 5) | rd }
     const fn movk(rd: u32, imm: u32, hw: u32) -> u32 { 0xF280_0000 | (hw << 21) | (imm << 5) | rd }
     const fn ldr_q(rt: u32, rn: u32, off: u32) -> u32 { 0x3DC0_0000 | ((off / 16) << 10) | (rn << 5) | rt }
@@ -14741,35 +14748,62 @@ fn p_fpsimd() {
     const fn sdot(rd: u32, rn: u32, rm: u32) -> u32 { 0x4E80_9400 | (rm << 16) | (rn << 5) | rd } // SDOT Vd.4S, Vn.16B, Vm.16B
     const fn mla(rd: u32, rn: u32, rm: u32) -> u32 { 0x4EA0_9400 | (rm << 16) | (rn << 5) | rd } // MLA Vd.4S, Vn.4S, Vm.4S
     const EXIT: [u32; 3] = [0xD280_00C8, 0xD400_0001, 0x1400_0000]; // mov x8,#6 (SYS_EXIT_USER); svc #0; b .
+    // The top two pages of the GB5 user window on the CM5 (a private space: no other server's pages are in it).
+    #[cfg(feature = "cm5")]
+    const CODE_VA: usize = arch_aarch64::mmu_cm5::USER_VA_BASE + arch_aarch64::mmu_cm5::USER_WINDOW - 0x2000;
+    #[cfg(not(feature = "cm5"))]
     const CODE_VA: usize = 0xD014_0000;
-    const DATA_VA: usize = 0xD014_1000;
-    let x9 = [movz(9, (DATA_VA & 0xffff) as u32, 0), movk(9, (DATA_VA >> 16) as u32, 1)];
-    let mmu = arch_aarch64::Mmu;
-    let (code, data) = (mmu.alloc_frame(), mmu.alloc_frame());
+    const DATA_VA: usize = CODE_VA + 0x1000;
+    let x9 = [
+        movz(9, (DATA_VA & 0xffff) as u32, 0),
+        movk(9, ((DATA_VA >> 16) & 0xffff) as u32, 1),
+        movk(9, ((DATA_VA >> 32) & 0xffff) as u32, 2),
+    ];
+    let alloc = || {
+        #[cfg(feature = "cm5")]
+        {
+            arch_aarch64::mmu_cm5::alloc_frame()
+        }
+        #[cfg(not(feature = "cm5"))]
+        {
+            arch_aarch64::Mmu.alloc_frame()
+        }
+    };
+    let (code, data) = (alloc(), alloc());
+    let Some(asp) = El0As::new() else {
+        kprint!(" [P-fpsimd-grant] FAIL: no address space\n");
+        return;
+    };
     if code == 0 || data == 0 {
         kprint!(" [P-fpsimd-grant] FAIL: no frames\n");
         return;
     }
+    unsafe {
+        core::ptr::write_bytes(code as *mut u8, 0, 0x1000);
+        core::ptr::write_bytes(data as *mut u8, 0, 0x1000);
+    }
     let dp = has_dotprod();
     let op = if dp { sdot(2, 0, 1) } else { mla(2, 0, 1) };
-    let w = |off: usize, prog: &[u32]| {
-        for (i, ins) in prog.iter().enumerate() {
+    // Each program at its offset, x9 = DATA_VA first, EXIT appended.
+    let w = |off: usize, body: &[u32]| {
+        let mut i = 0;
+        for ins in x9.iter().chain(body.iter()).chain(EXIT.iter()) {
             unsafe { core::ptr::write_volatile((code + off + i * 4) as *mut u32, *ins) };
+            i += 1;
         }
     };
     // 0x000 known answer: v2 += v0 (op) v1, stored at +48
-    w(0x000, &[x9[0], x9[1], ldr_q(0, 9, 0), ldr_q(1, 9, 16), ldr_q(2, 9, 32), op, str_q(2, 9, 48)]);
-    w(0x01c, &EXIT);
-    // 0x100 set V5 from +64; 0x200 store V5 to +80; 0x300 store V5 to +96 (the non-grantee's attempt)
-    w(0x100, &[x9[0], x9[1], ldr_q(5, 9, 64)]);
-    w(0x10c, &EXIT);
-    w(0x200, &[x9[0], x9[1], str_q(5, 9, 80)]);
-    w(0x20c, &EXIT);
-    w(0x300, &[x9[0], x9[1], str_q(5, 9, 96)]);
-    w(0x30c, &EXIT);
+    w(0x000, &[ldr_q(0, 9, 0), ldr_q(1, 9, 16), ldr_q(2, 9, 32), op, str_q(2, 9, 48)]);
+    // 0x100 set V5 from +64; 0x200 store V5 to +80; 0x300 store V5 to +96 (the non-grantee's attempt); 0x400 exit only
+    w(0x100, &[ldr_q(5, 9, 64)]);
+    w(0x200, &[str_q(5, 9, 80)]);
+    w(0x300, &[str_q(5, 9, 96)]);
+    w(0x400, &[]);
     arch_aarch64::mmu::sync_instruction_cache(code, 0x1000);
-    mmu.map_user_code_page(CODE_VA, code);
-    mmu.map_user_data_page(DATA_VA, data);
+    if !asp.map(CODE_VA, code, Map::Code) || !asp.map(DATA_VA, data, Map::Data) {
+        kprint!(" [P-fpsimd-grant] FAIL: map refused (code {:#x} data {:#x})\n", CODE_VA, DATA_VA);
+        return;
+    }
     let d = |off: usize| data + off;
     let rd = |off: usize| -> [u8; 16] {
         let mut b = [0u8; 16];
@@ -14810,6 +14844,8 @@ fn p_fpsimd() {
     }
     let sp = DATA_VA + 0x1000;
     let budget = 20_000u64;
+    let fp = |entry: usize| crate::el0as::excursion_fp(&asp, entry, sp, budget);
+    let plain = |entry: usize| crate::el0as::excursion(&asp, entry, sp, budget);
 
     // align (rule 7)
     let align = !sctlr_a();
@@ -14817,7 +14853,7 @@ fn p_fpsimd() {
         if align && fpen() == 0 { "PASS" } else { "FAIL" }, sctlr_a() as u8, fpen());
 
     // grant: the grantee computes the known answer; FPEN back to 0 after
-    let g = excursion_fp(CODE_VA, sp, budget);
+    let g = fp(CODE_VA);
     let got = rd(48);
     let grant = g == Excursion::Exited && got == want && fpen() == 0;
     kprint!(" [P-fpsimd-grant] {} — ADR 0072: the one grantee ({}) runs {} at EL0 = the scalar reference {} | exited={:?} FPEN after={} | grantees={} (a second fails the build)\n",
@@ -14825,7 +14861,7 @@ fn p_fpsimd() {
 
     // deny: the same code without the grant traps (EC 0x07) and is contained; it stored nothing
     wr(48, &[0; 16]);
-    let dn = excursion_bounded(CODE_VA, sp, budget);
+    let dn = plain(CODE_VA);
     let deny = dn == Excursion::Fault && rd(48) == [0; 16] && fpen() == 0;
     kprint!(" [P-fpsimd-deny] {} — a server without the grant: the vector instruction traps, contained as a fault ({:?}), nothing stored={}, FPEN={}\n",
         if deny { "PASS" } else { "FAIL" }, dn, rd(48) == [0; 16], fpen());
@@ -14834,21 +14870,51 @@ fn p_fpsimd() {
     let pat: [u8; 16] = core::array::from_fn(|i| 0xA0 ^ (i as u8 * 17));
     wr(64, &pat);
     wr(80, &[0; 16]);
-    let p1 = excursion_fp(CODE_VA + 0x100, sp, budget);
+    let p1 = fp(CODE_VA + 0x100);
     let mut other = FpState::ZERO;
     other.v = [0x5555_5555_5555_5555_5555_5555_5555_5555u128; 32];
     unsafe { scribble(&other) };
-    let p2 = excursion_fp(CODE_VA + 0x200, sp, budget);
+    let p2 = fp(CODE_VA + 0x200);
     let persist = p1 == Excursion::Exited && p2 == Excursion::Exited && rd(80) == pat && fpen() == 0;
     kprint!(" [P-fpsimd-persist] {} — the grantee's V5 survives the registers being overwritten between its excursions (528-byte eager save area): {:?}/{:?} read back={}\n",
         if persist { "PASS" } else { "FAIL" }, p1, p2, rd(80) == pat);
 
     // leak: the grantee's V5 is still in the registers; a non-grantee reading it traps and writes nothing
     wr(96, &[0; 16]);
-    let lk = excursion_bounded(CODE_VA + 0x300, sp, budget);
+    let lk = plain(CODE_VA + 0x300);
     let leak = lk == Excursion::Fault && rd(96) == [0; 16] && fpen() == 0;
     kprint!(" [P-fpsimd-leak] {} — a non-grantee after the grantee: reading V5 traps ({:?}), nothing written={}, FPEN={} (one owner: the registers are never another server's to read)\n",
         if leak { "PASS" } else { "FAIL" }, lk, rd(96) == [0; 16], fpen());
+
+    // rt: N plain and N granted round trips of the exit-only program, interleaved in blocks (same boot, same path:
+    // TTBR0 switch, watchdog arm, eret, svc, disarm). ADR 0072 metal bar: the granted one within 8% of the measured
+    // 388 ns (ADR 0065 step 1, ADR 0067 F2) — enforced on the CM5 only; QEMU's timing is not the board's.
+    const N: u64 = 256;
+    const BLOCKS: u64 = 8;
+    let (mut tp, mut tg, mut bad) = (0u64, 0u64, 0u32);
+    for _ in 0..BLOCKS {
+        let t0 = crate::clock::ticks();
+        for _ in 0..N {
+            bad += (plain(CODE_VA + 0x400) != Excursion::Exited) as u32;
+        }
+        let t1 = crate::clock::ticks();
+        for _ in 0..N {
+            bad += (fp(CODE_VA + 0x400) != Excursion::Exited) as u32;
+        }
+        let t2 = crate::clock::ticks();
+        tp += t1.wrapping_sub(t0);
+        tg += t2.wrapping_sub(t1);
+    }
+    let hz = crate::clock::freq().max(1);
+    let ns = |t: u64| t.saturating_mul(1_000_000_000) / hz / (N * BLOCKS);
+    let (np, ng) = (ns(tp), ns(tg));
+    let over_pm = if np > 0 { (ng.saturating_sub(np)) * 1000 / np } else { 0 };
+    const BAR_NS: u64 = 388 * 108 / 100; // 419 ns
+    let metal = cfg!(feature = "cm5");
+    let rt = bad == 0 && fpen() == 0 && (!metal || ng <= BAR_NS);
+    kprint!(" [P-fpsimd-rt] {} — ADR 0072 metal bar: the grantee's round trip {} ns vs the plain one {} ns on this boot (+{}.{}%), {} each at {} Hz, non-exits={} | bar: <= {} ns (388 ns + 8%) {}\n",
+        if rt { "PASS" } else { "FAIL" }, ng, np, over_pm / 10, over_pm % 10, N * BLOCKS, hz, bad, BAR_NS,
+        if metal { "enforced (CM5)" } else { "reported only (QEMU timing)" });
 }
 
 /// `[P-exc-bound]` — a spinning EL0 program is preempted by the watchdog within its budget and the kernel

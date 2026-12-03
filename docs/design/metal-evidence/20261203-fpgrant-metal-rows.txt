@@ -1,0 +1,21 @@
+17:51:58 ok  apsep committed
+17:54:12 wan matrix RC=0
+17:57:04 lan matrix RC=0
+17:57:14 gate-r-run RC=0
+GATE-R[ap]: PASS (31/31 heqk-owned rows proven (6 of them on the LAN side: F1, F5, F8, F9, F10, L3); 2 off-device: L5/L6)
+17:59:08 ok  main committed
+--- serial: fpsimd rows
+ [P-fpsimd-align] PASS — ADR 0072 rule 7: SCTLR_EL1.A cleared explicitly at MMU enable (A=0), FPEN at rest=0
+ [P-fpsimd-grant] PASS — ADR 0072: the one grantee (fpsimd-gate) runs SDOT .4S at EL0 = the scalar reference true | exited=Exited FPEN after=0 | grantees=1 (a second fails the build)
+ [P-fpsimd-deny] PASS — a server without the grant: the vector instruction traps, contained as a fault (Fault), nothing stored=true, FPEN=0
+ [P-fpsimd-persist] PASS — the grantee's V5 survives the registers being overwritten between its excursions (528-byte eager save area): Exited/Exited read back=true
+ [P-fpsimd-leak] PASS — a non-grantee after the grantee: reading V5 traps (Fault), nothing written=true, FPEN=0 (one owner: the registers are never another server's to read)
+ [P-fpsimd-rt] PASS — ADR 0072 metal bar: the grantee's round trip 263 ns vs the plain one 182 ns on this boot (+44.5%), 2048 each at 54000000 Hz, non-exits=0 | bar: <= 419 ns (388 ns + 8%) enforced (CM5)
+--- serial: WDOG heartbeat (worst loop gap, distinct values)
+     44 worst_loop_gap_ms=530
+     24 worst_loop_gap_ms=589
+      5 worst_loop_gap_ms=505
+      1 worst_loop_gap_ms=155
+--- gate-r verdict
+
+GATE-R[ap]: PASS (31/31 heqk-owned rows proven (6 of them on the LAN side: F1, F5, F8, F9, F10, L3); 2 off-device: L5/L6)

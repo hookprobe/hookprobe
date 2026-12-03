@@ -222,8 +222,8 @@ kr2-degrade = ["smpboot"]
 #   FEATURES=smpmetal,framefree os/build/make-cm5-heqk-image.sh
 framefree = ["arch-aarch64/framefree"]
 # ADR 0072 (accepted 2026-11-30, Conductor KR-1 = Neuro R2), BENCH only (never shipped before the G46 review;
-# tools/ci/shipping_guard.py forbids it): FP/SIMD for ONE granted EL0 server on core 0 (FPEN 0b01 inside its
-# excursion only, a 528-byte eager save area, a second grantee fails the build) and the [P-fpsimd-*] gates. QEMU via
+# tools/ci/shipping_guard.py forbids it): FP/SIMD for ONE granted EL0 server on core 0 (FPEN 0b11 inside its
+# excursion only, 0b00 elsewhere — ADR erratum, a 528-byte eager save area, a second grantee fails the build) and the [P-fpsimd-*] gates. QEMU via
 # `smpboot` (validate.sh).
 fpgrant = ["arch-aarch64/fpgrant"]
 # KR-3 (1)+(2), ADR 0071 C1 (accepted 2026-12-01): DataVolume regions CondCtr (2058+2) / CondEpoch (2060+2) and the

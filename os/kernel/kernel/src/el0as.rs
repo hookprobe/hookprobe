@@ -100,6 +100,16 @@ pub fn excursion(a: &El0As, entry: usize, sp: usize, budget_us: u64) -> crate::E
     r
 }
 
+/// ADR 0072: the one FP/SIMD grantee's excursion, in its address space (`crate::excursion_fp`: registers restored,
+/// FPEN open for the excursion only, saved and trapping again after, whatever the outcome).
+#[cfg(feature = "fpgrant")]
+pub fn excursion_fp(a: &El0As, entry: usize, sp: usize, budget_us: u64) -> crate::Excursion {
+    set_ttbr0(a.ttbr0());
+    let r = crate::excursion_fp(entry, sp, budget_us);
+    set_ttbr0(kernel_ttbr0());
+    r
+}
+
 // ---- [P-el0-as]: the isolation, checked with the MMU ----
 const REG_MAX: usize = 12;
 static mut REG: [Option<(&'static str, usize, El0As)>; REG_MAX] = [None; REG_MAX];
