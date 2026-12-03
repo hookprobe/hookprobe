@@ -27,6 +27,11 @@ impl Rng {
     }
 }
 
+/// Cases per tensor type: `default`, times `SOAK` when that is set (a long run of the same random tests).
+fn cases(default: usize) -> usize {
+    default * std::env::var("SOAK").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1)
+}
+
 fn kernels() -> Vec<Simd> {
     #[allow(unused_mut)]
     let mut sets = vec![Simd::SCALAR];
@@ -80,7 +85,7 @@ fn packing_is_lossless_and_every_value_is_the_reference() {
     let mut r = Rng(0x7061636b);
     let (mut values, mut rows_back) = (0usize, 0usize);
     for kind in [Kq::Q4K, Kq::Q6K] {
-        for case in 0..300 {
+        for case in 0..cases(300) {
             let cols = KB * (1 + (r.next() % 8) as usize);
             let rows = 1 + (r.next() % 13) as usize;
             let m = matrix(kind, &mut r, rows, cols);
@@ -148,7 +153,7 @@ fn a_full_batch_of_columns_is_the_reference_column_by_column() {
     let mut r = Rng(0x62617463);
     let mut values = 0usize;
     for kind in [Kq::Q4K, Kq::Q6K] {
-        for case in 0..60 {
+        for case in 0..cases(60) {
             let cols = KB * (1 + (r.next() % 5) as usize);
             let rows = 1 + (r.next() % 11) as usize;
             let m = matrix(kind, &mut r, rows, cols);
