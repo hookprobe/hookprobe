@@ -673,6 +673,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
             kprint!(" hboot: BootInfo v{} @ {:#x} — verified handoff\n", bi.version, bootinfo_pa);
             kprint!(" hboot: kernel {:#x} ({} bytes), dtb {:#x}, el2_gate={}\n",
                 bi.kernel_pa, bi.kernel_size, bi.dtb_pa, bi.el2_gate);
+            rtwdog::note_fw_rsts(bi.dtb_pa); // PS-36: the bootloader's PM_RSTS, read before the DTB memory is reused
             // ADR 0060 S0b: behind HBoot's gate a core is started only through `hvc #4` (there `hvc #0` = reboot).
             #[cfg(feature = "smp-gates")]
             arch_aarch64::smp::set_hboot_gate(bi.el2_gate != 0);

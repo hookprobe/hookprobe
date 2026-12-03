@@ -34,13 +34,51 @@ pub fn should_arm(magic_ok: bool, el2_gate: u64, boot_flags: u64) -> bool {
     magic_ok && el2_gate != 0 && boot_flags & boot_abi::BOOT_FLAG_RT_WDOG != 0
 }
 
+/// PM_RSTS HADWRF (bit 5): the last reset was a watchdog full reset.
+#[cfg(feature = "hboot")]
+const RSTS_HADWRF: u64 = 1 << 5;
+/// The bootloader's PM_RSTS copy from the firmware device tree: bit 32 set = found, low 32 bits = the value.
+#[cfg(feature = "hboot")]
+static FW_RSTS: AtomicU64 = AtomicU64::new(0);
+
+/// PS-36: read the PM_RSTS value the Raspberry Pi bootloader saw (`/chosen/bootloader/pm_rsts`, or `rsts`) from the
+/// firmware device tree, once at boot while the DTB is still intact, and print what was found. HBoot reads the
+/// register itself, but on CM5 it is already 0 when HBoot runs.
+#[cfg(feature = "hboot")]
+pub fn note_fw_rsts(dtb_pa: u64) {
+    const MAPPED_END: u64 = 4 << 30; // the kernel's Normal identity map (mmu_cm5)
+    let found = (|| {
+        if dtb_pa == 0 || !dtb_pa.is_multiple_of(8) || dtb_pa.saturating_add(40) > MAPPED_END {
+            return None;
+        }
+        // SAFETY: inside the identity map, read-only, bounded by the header's total size and the map end.
+        let hdr = unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, 8) };
+        let total = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as u64;
+        let len = total.min(boot_abi::fdt::MAX_BLOB as u64).min(MAPPED_END - dtb_pa).max(40) as usize;
+        let blob = unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, len) };
+        let path: [&[u8]; 2] = [b"chosen", b"bootloader"];
+        ["pm_rsts", "rsts"].into_iter().find_map(|n| boot_abi::fdt::find_u32(blob, &path, n.as_bytes()).map(|v| (n, v)))
+    })();
+    match found {
+        Some((n, v)) => {
+            FW_RSTS.store(1 << 32 | v as u64, Relaxed);
+            arch_aarch64::_print(format_args!(" [WDOG] firmware reset status: /chosen/bootloader/{} = {:#x} (watchdog reset HADWRF={})\n",
+                n, v, v as u64 & RSTS_HADWRF != 0));
+        }
+        None => arch_aarch64::_print(format_args!(" [WDOG] firmware reset status: no /chosen/bootloader pm_rsts / rsts in the device tree (dtb {:#x})\n", dtb_pa)),
+    }
+}
+
 /// Read the HBoot handoff once (after the trial confirm). Returns whether the watchdog is armed.
 #[cfg(feature = "hboot")]
 pub fn start(now: u64) -> bool {
     use boot_abi::{BootInfo, BOOTINFO_ADDR, BOOTINFO_MAGIC, BOOT_FLAG_WDOG_RESET};
     let bi = unsafe { &*(BOOTINFO_ADDR as *const BootInfo) };
     let ok = bi.magic == BOOTINFO_MAGIC;
-    PREV_WDOG_RESET.store(ok && bi.boot_flags & BOOT_FLAG_WDOG_RESET != 0, Relaxed);
+    // PS-36: on CM5 PM_RSTS reads 0 by the time HBoot runs (metal 2026-12-03, right after a real watchdog reset), so
+    // HBoot's flag alone misses it; the bootloader's copy in the device tree (`note_fw_rsts`) fills the gap.
+    let fw_wdog = FW_RSTS.load(Relaxed) & (1 << 32 | RSTS_HADWRF) == (1 << 32 | RSTS_HADWRF);
+    PREV_WDOG_RESET.store(ok && (bi.boot_flags & BOOT_FLAG_WDOG_RESET != 0 || fw_wdog), Relaxed);
     CAPABLE.store(should_arm(ok, bi.el2_gate, bi.boot_flags), Relaxed);
     LAST_CALL.store(now, Relaxed);
     try_arm(now);
