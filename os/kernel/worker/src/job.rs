@@ -52,6 +52,11 @@ pub mod op {
     /// ENGINE_INFER with the investigation's prompt in the window; the answer is free text or one tool call (at most
     /// 300 tokens). Reading, authorising and running a tool call stay with the harness on core 0.
     pub const ENGINE_INVESTIGATE: u32 = 0x0102;
+    /// KR-5 (bench `enginepair`): the HELPER side of one engine job on two worker cores. The helper runs the
+    /// Conductor's `engine_help` on the pair's mate word until core 0 sets this worker's cancel flag (after the
+    /// lead's Done); the lead's ENGINE_INFER / ENGINE_INVESTIGATE then hands it the lower half of every matrix
+    /// product. `a`, `b` unused. UNSUPPORTED on a worker that is not the pair's helper. value = 0.
+    pub const ENGINE_HELP: u32 = 0x0103;
     /// P1(a) memory-ordering suite: run the worker's side of `a >> 16` rounds of litmus test `a & 0xff`
     /// ([`super::litmus`]), with barriers when `a & 0x100`, on the area at `b` (in this worker's own read-write
     /// memory: a worker has no writable statics). value = rounds completed.
@@ -159,6 +164,9 @@ pub struct EngineEnv {
     pub progress: u64,
     /// `*const AtomicBool`: set by core 0 to stop the job in flight; read after every pass.
     pub cancel: u64,
+    /// KR-5: the pair's mate word (a `neuro_kernels::pair::Mate`, all zero = empty) when this worker leads
+    /// (ENGINE_INFER / ENGINE_INVESTIGATE) or helps (ENGINE_HELP) a paired job; 0 = not paired, one core's job.
+    pub mate: u64,
 }
 
 /// ENGINE_LOAD parameters (in the window). The model's bytes are in the signed kernel image (read-only for the

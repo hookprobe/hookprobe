@@ -555,6 +555,98 @@ pub fn worker_arena_cap() -> u64 {
     (0..ARENA_CORES).map(|k| GRANT_LEN[k].load(Ordering::Acquire)).filter(|&l| l != 0).min().unwrap_or(ARENA_BYTES as u64)
 }
 
+/// KR-5 (bench `enginepair`): one engine job on two worker cores. The LEAD runs ENGINE_INFER as before and posts
+/// the lower half of every matrix product on the pair's mate word; the HELPER runs ENGINE_HELP (`engine_help`) on the
+/// same word. The Conductor's entry needs the helper to see the lead's memory AT THE LEAD'S ADDRESSES: the posted
+/// task and the closure it names live on the lead's stack (in the lead's `CoreShared`), the outputs and quantised
+/// activations in the lead's arena; the model window and the engine image are mapped for every worker already. So the
+/// helper's tables also map, read-write, the lead's `CoreShared` and the lead's arena, and both map the mate page.
+/// This gives up the separation between those two workers (ADR 0060 S1b keeps each worker's writable memory its own):
+/// a fault on either is a fault of the pair, and core 0 ends the job by its deadline and resets BOTH. Bench only
+/// (`shipping_guard`) until that reset exists outside the bench path.
+#[cfg(feature = "enginepair")]
+static PAIR_LEAD: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "enginepair")]
+static PAIR_HELP: AtomicU64 = AtomicU64::new(0);
+/// The mate word's page: zero = `Mate::new()` (a null slot, nothing helped). Mapped read-write for the pair only.
+#[cfg(feature = "enginepair")]
+#[repr(C, align(4096))]
+struct MatePage([u64; 512]);
+#[cfg(feature = "enginepair")]
+static mut MATE_PAGE: MatePage = MatePage([0; 512]);
+
+/// Why a pairing was refused.
+#[cfg(feature = "enginepair")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairRefusal {
+    /// A worker has started: worker tables are fixed.
+    Started,
+    /// Not two distinct workers with arena slots (1..ARENA_CORES), or a pair is already set.
+    Workers,
+}
+
+/// KR-5: make `helper` the helper of `lead`'s engine jobs. Core 0 only, before the first `start_core` (after the
+/// arena grants, so the helper maps the lead's granted arena), once.
+#[cfg(feature = "enginepair")]
+pub fn pair_workers(lead: usize, helper: usize) -> Result<(), PairRefusal> {
+    if WORKERS_STARTED.load(Ordering::Acquire) {
+        return Err(PairRefusal::Started);
+    }
+    if lead == helper || lead == 0 || helper == 0 || lead >= ARENA_CORES || helper >= ARENA_CORES || PAIR_LEAD.load(Ordering::Acquire) != 0 {
+        return Err(PairRefusal::Workers);
+    }
+    PAIR_HELP.store(helper as u64, Ordering::Relaxed);
+    PAIR_LEAD.store(lead as u64, Ordering::Release);
+    Ok(())
+}
+
+/// The pair (lead, helper), if one was set.
+#[cfg(feature = "enginepair")]
+pub fn pair() -> Option<(usize, usize)> {
+    let l = PAIR_LEAD.load(Ordering::Acquire) as usize;
+    (l != 0).then(|| (l, PAIR_HELP.load(Ordering::Relaxed) as usize))
+}
+
+/// The mate word's address if worker `idx` leads (first) or helps (second) the pair.
+fn pair_mate(idx: usize) -> (u64, u64) {
+    #[cfg(feature = "enginepair")]
+    if let Some((l, h)) = pair() {
+        let m = core::ptr::addr_of!(MATE_PAGE) as u64;
+        return (if idx == l { m } else { 0 }, if idx == h { m } else { 0 });
+    }
+    let _ = idx;
+    (0, 0)
+}
+
+/// The helper's extra mappings (KR-5): the mate page, the lead's `CoreShared` (its stack) and the lead's arena.
+#[cfg(feature = "enginepair")]
+unsafe fn map_pair(l1: *mut u64, idx: usize) -> bool {
+    let Some((lead, helper)) = pair() else { return true };
+    if idx != lead && idx != helper {
+        return true;
+    }
+    let mate = core::ptr::addr_of!(MATE_PAGE) as usize;
+    if !unsafe { map_range(l1, mate, mate + PAGE, RW_DATA) } {
+        return false;
+    }
+    if idx != helper {
+        return true;
+    }
+    let shared = unsafe { core::ptr::addr_of!(CORES[lead]) } as usize;
+    if !unsafe { map_range(l1, shared, shared + core::mem::size_of::<CoreShared>(), RW_DATA) } {
+        return false;
+    }
+    let grant = GRANT_LEN[lead].load(Ordering::Acquire) as usize;
+    unsafe {
+        if grant != 0 {
+            map_blocks(l1, GRANT_PA[lead].load(Ordering::Relaxed) as usize, grant, RW_BLOCK)
+        } else {
+            let ar = core::ptr::addr_of!(ARENAS[lead].mem) as usize;
+            map_range(l1, ar, ar + ARENA_BYTES, RW_DATA)
+        }
+    }
+}
+
 /// Link VA of the engine image (see `os/kernel/worker-engine/link.ld`).
 pub const ENGINE_VA: usize = 0xB000_0000;
 pub const ENGINE_MAX: usize = 2 * 1024 * 1024;
@@ -771,6 +863,10 @@ fn build_worker_tables(idx: usize) -> Option<u64> {
                 return None;
             }
         }
+        #[cfg(feature = "enginepair")]
+        if !map_pair(l1, idx) {
+            return None;
+        }
         let ok = map_range(l1, text.0, text.1, TEXT)
             && map_range(l1, text.1, rodata_end, RODATA)
             && map_range(l1, area, area + core::mem::size_of::<CoreShared>(), RW_DATA)
@@ -871,6 +967,8 @@ impl Port {
                 progress: core::sync::atomic::AtomicU32::new(0),
                 cancel: core::sync::atomic::AtomicBool::new(false),
                 litmus: core::ptr::addr_of!(CORES[idx].litmus) as u64,
+                pair_lead: pair_mate(idx).0,
+                pair_help: pair_mate(idx).1,
             }) as *mut Ctx
         };
         Some(Port { idx, jobs: jp, done: dc, ctx })
