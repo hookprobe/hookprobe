@@ -39,11 +39,11 @@ case "$PROFILE" in
     # kept as $GATE_R_LAN_DIR/<row>.log for gate-r-run.py --lan-dir. The Pi needs root for a raw socket: its sudo
     # password is read from GATE_R_PI_PWFILE (chmod 600) on stdin, never put on a command line.
     : "${GATE_R_PI:?ap-lan needs GATE_R_PI (ssh target of the Wi-Fi station, e.g. claude@10.200.0.4)}"
-    : "${GATE_R_PI_PWFILE:?ap-lan needs GATE_R_PI_PWFILE (the station's sudo password, chmod 600)}"
+    : "${GATE_R_PI_PWFILE:?ap-lan needs GATE_R_PI_PWFILE (the station sudo password, chmod 600)}"
     : "${GATE_R_SERIAL:?ap-lan needs GATE_R_SERIAL (the local CM5 console capture)}"
     : "${GATE_R_LAN_DIR:?ap-lan needs GATE_R_LAN_DIR (where the per-row slices go)}"
-    : "${AP_LAN_MAC:?ap-lan needs AP_LAN_MAC (the AP's LAN-side MAC, the station's gateway)}"
-    PI_IF="${GATE_R_PI_IFACE:-wlan1}"; PI_IP="${GATE_R_PI_IP:?ap-lan needs GATE_R_PI_IP (the station's lease)}"
+    : "${AP_LAN_MAC:?ap-lan needs AP_LAN_MAC (the AP LAN-side MAC, the station gateway)}"
+    PI_IF="${GATE_R_PI_IFACE:-wlan1}"; PI_IP="${GATE_R_PI_IP:?ap-lan needs GATE_R_PI_IP (the station lease)}"
     mkdir -p "$GATE_R_LAN_DIR"
     scp -q "$GEN" "$GATE_R_PI:/tmp/gate-r-frames.py" || { echo "FATAL: cannot copy the generator to $GATE_R_PI" >&2; exit 2; }
     echo "# ap-lan: station=$GATE_R_PI iface=$PI_IF src=$PI_IP dst=$AP_LAN_MAC slices=$GATE_R_LAN_DIR"
