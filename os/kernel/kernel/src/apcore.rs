@@ -1375,6 +1375,57 @@ pub fn station_relay(frame: &[u8], dh: &arch_aarch64::dhcpd::ApDhcp, now_s: u64,
     }
 }
 
+/// PS-13 finding (Gate-R[ap] LAN rows, 2026-12-03): the L2 frames from a station that the AP consumes itself (ARP: its
+/// own responder, proxy-ARP; any length, a truncated one too) or would ignore (802.1Q / 802.1ad tagged). They pass
+/// `packet::verdict_lan` before anything answers or drops them, or rules 101 (malformed ARP), 102 (ARP spoof,
+/// observe-only) and 110 (stacked VLAN tags) never see a Wi-Fi client.
+pub fn lan_ids_first(frame: &[u8]) -> bool {
+    frame.len() >= 14 && matches!([frame[12], frame[13]], [0x08, 0x06] | [0x81, 0x00] | [0x88, 0xa8])
+}
+
+/// `[P-ap-lan-l2]` — the Gate-R LAN-row shapes from a station, through `lan_ids_first` + `verdict_lan`: F9 (bad
+/// hlen/plen) and F5 (34-byte unpadded) ARP are refused (rule 101), F8 (stacked 802.1Q) is refused (rule 110), F10 (ARP
+/// sender != frame source) is observed and passes (rule 102 never drops), a 42-byte ARP request for the gateway passes,
+/// and IPv4 is not on this path.
+pub fn lan_l2_selftest() -> bool {
+    let sta = [0x02u8, 0x5a, 0, 0, 0, 0x10];
+    let arp = |hlen: u8, plen: u8, sender: [u8; 6], len: usize| -> ([u8; 64], usize) {
+        let mut f = [0u8; 64];
+        f[0..6].copy_from_slice(&[0xff; 6]);
+        f[6..12].copy_from_slice(&sta);
+        f[12..14].copy_from_slice(&[0x08, 0x06]);
+        f[14..22].copy_from_slice(&[0, 1, 8, 0, hlen, plen, 0, 1]);
+        f[22..28].copy_from_slice(&sender);
+        f[28..32].copy_from_slice(&[10, 99, 0, 10]);
+        f[38..42].copy_from_slice(&[10, 99, 0, 1]);
+        (f, len)
+    };
+    let refused = |f: &[u8]| lan_ids_first(f) && crate::packet::verdict_lan(f).1 == crate::packet::DROP;
+    let passes = |f: &[u8]| lan_ids_first(f) && crate::packet::verdict_lan(f).1 == crate::packet::PASS;
+    let (f9, n9) = arp(99, 99, [0; 6], 60);
+    let f9_refused = refused(&f9[..n9]);
+    let (f5, _) = arp(6, 4, sta, 0);
+    let f5_refused = refused(&f5[..34]);
+    let (f10, n10) = arp(6, 4, [0x02, 0x10, 0x10, 0x10, 0x10, 0x01], 60);
+    let f10_passes = passes(&f10[..n10]);
+    let (ok, nok) = arp(6, 4, sta, 42);
+    let gw_passes = passes(&ok[..nok]);
+    let mut f8 = [0u8; 64];
+    f8[0..6].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x01]);
+    f8[6..12].copy_from_slice(&sta);
+    f8[12..22].copy_from_slice(&[0x81, 0x00, 0x00, 0x64, 0x81, 0x00, 0x00, 0xc8, 0x08, 0x00]);
+    f8[22] = 0x45;
+    let f8_refused = refused(&f8[..60]);
+    let mut v4 = [0u8; 60];
+    v4[12..14].copy_from_slice(&[0x08, 0x00]);
+    let v4_not = !lan_ids_first(&v4);
+    let pass = f9_refused && f5_refused && f8_refused && f10_passes && gw_passes && v4_not;
+    arch_aarch64::_print(format_args!(
+        " [P-ap-lan-l2] {} — PS-13 finding: a Wi-Fi station's ARP / VLAN-tagged frames pass the IDS before the AP answers, proxies or ignores them: F9 malformed ARP refused={} F5 34-byte ARP refused={} F8 stacked 802.1Q refused={} | F10 sender!=source observed, passes={} gateway ARP passes={} | IPv4 not on this path={}\n",
+        if pass { "PASS" } else { "FAIL" }, f9_refused, f5_refused, f8_refused, f10_passes, gw_passes, v4_not));
+    pass
+}
+
 // ---- AP TX priority (soak 2026-11-10: DNS lost / 2-s tails under a saturating download) -----------------------
 
 /// A frame to a Wi-Fi station that must not wait behind a bulk backlog: ARP, DHCP, DNS answers (UDP from port 53),
