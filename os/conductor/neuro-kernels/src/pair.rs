@@ -32,7 +32,8 @@ fn done() -> *mut Task {
 ///
 /// **Layout promise (the kernel relies on it, `os/kernel/arch-aarch64/src/smp.rs`, `MATE_PAGE`):** memory that is
 /// all zero and aligned for a pointer is a valid, empty `Mate`, equal to [`Mate::new`]; a `Mate` is at most 16
-/// bytes. `tests/pair.rs` holds both.
+/// bytes; the count of pieces helpers ran ([`Mate::helped`]) is the `u32` at offset 8, which the kernel reads for
+/// its bench line (`smp::pair_helped`). `tests/pair.rs` holds all three.
 #[repr(C)]
 pub struct Mate {
     /// Null: empty. A `Task` address: posted. [`taken`]: a helper runs it. [`done`]: the helper finished it.
