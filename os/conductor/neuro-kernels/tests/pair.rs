@@ -128,3 +128,45 @@ fn zeroed_memory_is_an_empty_mate() {
     assert_eq!(at8, mate.helped(), "the helped count is not the u32 at offset 8");
     assert_eq!(page.0[2..], [0u64; 510], "nothing beyond the slot is written");
 }
+
+/// A helper that has started a piece and is slow (on a device: a helper core that stalls). The lead does not
+/// go on with a half-written result: `join` returns only when the piece is finished. A helper that never
+/// finishes therefore looks to core 0 like a lead that hangs, which the deadline ends
+/// (`conductor-mock/tests/long_calls.rs`).
+#[test]
+fn the_lead_waits_for_a_piece_the_helper_has_started() {
+    let mate = Mate::new();
+    let (release, started, returned, stop) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+    let mut value = 0u64;
+    std::thread::scope(|s| {
+        s.spawn(|| mate.serve(|| stop.load(Ordering::Acquire)));
+        s.spawn(|| {
+            // Core 0's view: the piece was started, time passes, and the lead has not returned.
+            while !started.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!returned.load(Ordering::Acquire), "the lead went on while the helper held a piece");
+            release.store(true, Ordering::Release);
+        });
+        // The lead's own piece takes long enough for the helper to take the other one, every time.
+        mate.join(
+            || {
+                while !started.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            },
+            || {
+                started.store(true, Ordering::Release);
+                while !release.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                value = 7;
+            },
+        );
+        returned.store(true, Ordering::Release);
+        stop.store(true, Ordering::Release);
+    });
+    assert_eq!(value, 7);
+    assert_eq!(mate.helped(), 1, "the helper, not the lead, ran the second piece");
+}

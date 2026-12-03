@@ -312,6 +312,9 @@ fn quantize_cols<'q>(x: &[i64], cols: usize, n: usize, xq: &'q mut [i8], xs: &'q
 /// Matrices with fewer rows are not cut for a second core.
 const SPLIT_MIN_ROWS: usize = 256;
 
+/// Largest head dimension whose attention is shared with a second core (its quantised query is on the stack).
+const SPLIT_HEAD_DIM: usize = 128;
+
 /// What a product does with a value: store it, or add it to what is there (the residual stream).
 #[derive(Clone, Copy)]
 enum Put {
@@ -488,29 +491,55 @@ impl Model<'_> {
                     }
                 }
             }
-            for j in 0..n {
-                let p = pos + j;
-                for h in 0..nh {
-                    let g = h / group;
-                    let kvec = li * per_layer + g * 2 * ctx;
-                    let vvec = kvec + ctx;
-                    let ok = hp::attend_with(
-                        simd,
-                        q.get(j * qd + h * hd..j * qd + (h + 1) * hd).ok_or(LmError::Shape)?,
-                        kv.vals.get(kvec * hd..(kvec + p + 1) * hd).ok_or(LmError::Shape)?,
-                        kv.shifts.get(kvec..=kvec + p).ok_or(LmError::Shape)?,
-                        kv.vals.get(vvec * hd..(vvec + p + 1) * hd).ok_or(LmError::Shape)?,
-                        kv.shifts.get(vvec..=vvec + p).ok_or(LmError::Shape)?,
-                        p + 1,
-                        self.kq_scale,
-                        qq,
-                        w,
-                        att.get_mut(j * qd + h * hd..j * qd + (h + 1) * hd).ok_or(LmError::Shape)?,
-                    );
-                    if !ok {
-                        return Err(LmError::Shape);
+            // Attention, head by head. Each head of each column reads the cache and writes its own `head_dim`
+            // values, so the work may be shared between two cores: half of the columns each (a prompt pass),
+            // or half of the heads each (one column). The mate has scratch of its own: `up` is free until the
+            // feed-forward block, and the quantised query is on the stack.
+            let (kv_vals, kv_shifts): (&[i16], &[u8]) = (kv.vals, kv.shifts);
+            let kvec0 = li * per_layer;
+            // Columns `j0..j1`, heads `h0..h1` of each, into `out` (those values, column after column).
+            let heads = |j0: usize, j1: usize, h0: usize, h1: usize, out: &mut [i64], qq: &mut [i32], w: &mut [i64]| -> Result<(), LmError> {
+                for (j, col) in (j0..j1).zip(out.chunks_exact_mut((h1 - h0) * hd)) {
+                    let p = pos + j;
+                    for (h, o) in (h0..h1).zip(col.chunks_exact_mut(hd)) {
+                        let kvec = kvec0 + (h / group) * 2 * ctx;
+                        let vvec = kvec + ctx;
+                        let ok = hp::attend_with(
+                            simd,
+                            q.get(j * qd + h * hd..j * qd + (h + 1) * hd).ok_or(LmError::Shape)?,
+                            kv_vals.get(kvec * hd..(kvec + p + 1) * hd).ok_or(LmError::Shape)?,
+                            kv_shifts.get(kvec..=kvec + p).ok_or(LmError::Shape)?,
+                            kv_vals.get(vvec * hd..(vvec + p + 1) * hd).ok_or(LmError::Shape)?,
+                            kv_shifts.get(vvec..=vvec + p).ok_or(LmError::Shape)?,
+                            p + 1,
+                            self.kq_scale,
+                            qq,
+                            w,
+                            o,
+                        );
+                        if !ok {
+                            return Err(LmError::Shape);
+                        }
                     }
                 }
+                Ok(())
+            };
+            let all = att.get_mut(..n * qd).ok_or(LmError::Work)?;
+            // Where the second core starts: at a column, or (one column) at a head.
+            let (jc, hc) = if n > 1 { (n / 2, 0) } else { (0, nh / 2) };
+            let mut qq2 = [0i32; SPLIT_HEAD_DIM];
+            match (self.mate.filter(|_| jc + hc > 0 && up.len() >= ctx), qq2.get_mut(..hd)) {
+                (Some(mate), Some(qq2)) => {
+                    let (first, second) = all.split_at_mut_checked(jc * qd + hc * hd).ok_or(LmError::Work)?;
+                    let (mut ra, mut rb) = (Ok(()), Ok(()));
+                    if n > 1 {
+                        mate.join(|| ra = heads(0, jc, 0, nh, first, qq, w), || rb = heads(jc, n, 0, nh, second, qq2, up));
+                    } else {
+                        mate.join(|| ra = heads(0, 1, 0, hc, first, qq, w), || rb = heads(0, 1, hc, nh, second, qq2, up));
+                    }
+                    ra.and(rb)?;
+                }
+                _ => heads(0, n, 0, nh, all, qq, w)?,
             }
             gemm(simd, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
