@@ -323,6 +323,11 @@ impl hal::Mmu for Mmu {
             // M | C | I, plus WXN (bit 19): any writable page is forced execute-
             // never — the hardware W^X backstop on top of the per-page PXN (P7b).
             sctlr |= (1 << 0) | (1 << 2) | (1 << 12) | (1 << 19);
+            // ADR 0072 rule 7: alignment checking off, explicitly, in the same write (an FP grantee's NEON loads)
+            #[cfg(feature = "fpgrant")]
+            {
+                sctlr &= !(1 << 1);
+            }
             core::arch::asm!("msr sctlr_el1, {}", in(reg) sctlr);
             core::arch::asm!("isb");
         }

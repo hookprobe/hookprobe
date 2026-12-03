@@ -8096,6 +8096,8 @@ pub extern "C" fn kmain() -> ! {
     p3_user_demo();
     #[cfg(not(feature = "cm5"))]
     exc_bound_selftest();
+    #[cfg(all(feature = "fpgrant", not(feature = "cm5")))]
+    p_fpsimd(); // ADR 0072 [P-fpsimd-*]
 
     // Verify the signed threat rule BEFORE the datapath ever runs it (verify-
     // then-run; any future third-party rule must clear the verifier + JIT too).
@@ -14697,6 +14699,156 @@ pub fn excursion_bounded(entry: usize, sp: usize, budget_us: u64) -> Excursion {
     } else {
         Excursion::Exited
     }
+}
+
+// ---------------------------------------------------------------- ADR 0072: one FP/SIMD grantee on core 0
+
+/// ADR 0072 rule 4: the ONE EL0 server that may hold FP/SIMD on core 0. With one owner the registers need no scrub;
+/// a second entry fails the build until the owner-switch scrub exists.
+#[cfg(feature = "fpgrant")]
+pub const FP_GRANTEES: &[&str] = &["fpsimd-gate"];
+#[cfg(feature = "fpgrant")]
+const _: () = assert!(FP_GRANTEES.len() == 1, "ADR 0072 rule 4: one FP/SIMD grantee on core 0 (a second needs the owner-switch scrub first)");
+
+/// The grantee's 528-byte save area (rule 3).
+#[cfg(feature = "fpgrant")]
+static mut FP_SAVE: arch_aarch64::fpgrant::FpState = arch_aarch64::fpgrant::FpState::ZERO;
+
+/// The grantee's bounded excursion: its registers restored, FP/SIMD open to EL0 only, then saved and trapping again,
+/// whatever the outcome (exit, fault, timeout).
+#[cfg(feature = "fpgrant")]
+pub fn excursion_fp(entry: usize, sp: usize, budget_us: u64) -> Excursion {
+    let s = unsafe { &mut *core::ptr::addr_of_mut!(FP_SAVE) };
+    unsafe { arch_aarch64::fpgrant::enter(s) };
+    let r = excursion_bounded(entry, sp, budget_us);
+    unsafe { arch_aarch64::fpgrant::exit(s) };
+    r
+}
+
+/// `[P-fpsimd-align]` / `[P-fpsimd-grant]` / `[P-fpsimd-deny]` / `[P-fpsimd-persist]` / `[P-fpsimd-leak]` (ADR 0072 QEMU
+/// gates). Tiny hand-encoded EL0 programs in one RO+X page, their data in one RW page (the kernel reads it by PA):
+/// a vector known answer (SDOT where ID_AA64ISAR0.DP >= 1, else MLA .4S: the gate's A72 has no DotProd) as the
+/// grantee; the same code without the grant traps and is contained; V5 set in one grantee excursion survives the
+/// registers being overwritten in between and reads back in the next; a non-grantee reading V5 afterwards traps and
+/// writes nothing; FPEN is 0 after every excursion.
+#[cfg(all(feature = "fpgrant", not(feature = "cm5")))]
+fn p_fpsimd() {
+    use arch_aarch64::fpgrant::{fpen, has_dotprod, sctlr_a, scribble, FpState};
+    const fn movz(rd: u32, imm: u32, hw: u32) -> u32 { 0xD280_0000 | (hw << 21) | (imm << 5) | rd }
+    const fn movk(rd: u32, imm: u32, hw: u32) -> u32 { 0xF280_0000 | (hw << 21) | (imm << 5) | rd }
+    const fn ldr_q(rt: u32, rn: u32, off: u32) -> u32 { 0x3DC0_0000 | ((off / 16) << 10) | (rn << 5) | rt }
+    const fn str_q(rt: u32, rn: u32, off: u32) -> u32 { 0x3D80_0000 | ((off / 16) << 10) | (rn << 5) | rt }
+    const fn sdot(rd: u32, rn: u32, rm: u32) -> u32 { 0x4E80_9400 | (rm << 16) | (rn << 5) | rd } // SDOT Vd.4S, Vn.16B, Vm.16B
+    const fn mla(rd: u32, rn: u32, rm: u32) -> u32 { 0x4EA0_9400 | (rm << 16) | (rn << 5) | rd } // MLA Vd.4S, Vn.4S, Vm.4S
+    const EXIT: [u32; 3] = [0xD280_00C8, 0xD400_0001, 0x1400_0000]; // mov x8,#6 (SYS_EXIT_USER); svc #0; b .
+    const CODE_VA: usize = 0xD014_0000;
+    const DATA_VA: usize = 0xD014_1000;
+    let x9 = [movz(9, (DATA_VA & 0xffff) as u32, 0), movk(9, (DATA_VA >> 16) as u32, 1)];
+    let mmu = arch_aarch64::Mmu;
+    let (code, data) = (mmu.alloc_frame(), mmu.alloc_frame());
+    if code == 0 || data == 0 {
+        kprint!(" [P-fpsimd-grant] FAIL: no frames\n");
+        return;
+    }
+    let dp = has_dotprod();
+    let op = if dp { sdot(2, 0, 1) } else { mla(2, 0, 1) };
+    let w = |off: usize, prog: &[u32]| {
+        for (i, ins) in prog.iter().enumerate() {
+            unsafe { core::ptr::write_volatile((code + off + i * 4) as *mut u32, *ins) };
+        }
+    };
+    // 0x000 known answer: v2 += v0 (op) v1, stored at +48
+    w(0x000, &[x9[0], x9[1], ldr_q(0, 9, 0), ldr_q(1, 9, 16), ldr_q(2, 9, 32), op, str_q(2, 9, 48)]);
+    w(0x01c, &EXIT);
+    // 0x100 set V5 from +64; 0x200 store V5 to +80; 0x300 store V5 to +96 (the non-grantee's attempt)
+    w(0x100, &[x9[0], x9[1], ldr_q(5, 9, 64)]);
+    w(0x10c, &EXIT);
+    w(0x200, &[x9[0], x9[1], str_q(5, 9, 80)]);
+    w(0x20c, &EXIT);
+    w(0x300, &[x9[0], x9[1], str_q(5, 9, 96)]);
+    w(0x30c, &EXIT);
+    arch_aarch64::mmu::sync_instruction_cache(code, 0x1000);
+    mmu.map_user_code_page(CODE_VA, code);
+    mmu.map_user_data_page(DATA_VA, data);
+    let d = |off: usize| data + off;
+    let rd = |off: usize| -> [u8; 16] {
+        let mut b = [0u8; 16];
+        for (i, x) in b.iter_mut().enumerate() {
+            *x = unsafe { core::ptr::read_volatile((d(off) + i) as *const u8) };
+        }
+        b
+    };
+    let wr = |off: usize, b: &[u8; 16]| {
+        for (i, x) in b.iter().enumerate() {
+            unsafe { core::ptr::write_volatile((d(off) + i) as *mut u8, *x) };
+        }
+    };
+    // inputs + the scalar reference
+    let mut a = [0u8; 16];
+    let mut b = [0u8; 16];
+    let mut c = [0u8; 16];
+    for i in 0..16 {
+        a[i] = (i as i8 * 7 - 50) as u8;
+        b[i] = (13 - i as i8 * 5) as u8;
+        c[i] = (i * 3) as u8;
+    }
+    wr(0, &a);
+    wr(16, &b);
+    wr(32, &c);
+    wr(48, &[0; 16]);
+    let mut want = [0u8; 16];
+    for j in 0..4 {
+        let acc = i32::from_le_bytes([c[4 * j], c[4 * j + 1], c[4 * j + 2], c[4 * j + 3]]);
+        let v = if dp {
+            (0..4).fold(acc, |s, k| s.wrapping_add(a[4 * j + k] as i8 as i32 * b[4 * j + k] as i8 as i32))
+        } else {
+            let aw = i32::from_le_bytes([a[4 * j], a[4 * j + 1], a[4 * j + 2], a[4 * j + 3]]);
+            let bw = i32::from_le_bytes([b[4 * j], b[4 * j + 1], b[4 * j + 2], b[4 * j + 3]]);
+            acc.wrapping_add(aw.wrapping_mul(bw))
+        };
+        want[4 * j..4 * j + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    let sp = DATA_VA + 0x1000;
+    let budget = 20_000u64;
+
+    // align (rule 7)
+    let align = !sctlr_a();
+    kprint!(" [P-fpsimd-align] {} — ADR 0072 rule 7: SCTLR_EL1.A cleared explicitly at MMU enable (A={}), FPEN at rest={}\n",
+        if align && fpen() == 0 { "PASS" } else { "FAIL" }, sctlr_a() as u8, fpen());
+
+    // grant: the grantee computes the known answer; FPEN back to 0 after
+    let g = excursion_fp(CODE_VA, sp, budget);
+    let got = rd(48);
+    let grant = g == Excursion::Exited && got == want && fpen() == 0;
+    kprint!(" [P-fpsimd-grant] {} — ADR 0072: the one grantee ({}) runs {} at EL0 = the scalar reference {} | exited={:?} FPEN after={} | grantees={} (a second fails the build)\n",
+        if grant { "PASS" } else { "FAIL" }, FP_GRANTEES[0], if dp { "SDOT .4S" } else { "MLA .4S (no DotProd on this CPU)" }, got == want, g, fpen(), FP_GRANTEES.len());
+
+    // deny: the same code without the grant traps (EC 0x07) and is contained; it stored nothing
+    wr(48, &[0; 16]);
+    let dn = excursion_bounded(CODE_VA, sp, budget);
+    let deny = dn == Excursion::Fault && rd(48) == [0; 16] && fpen() == 0;
+    kprint!(" [P-fpsimd-deny] {} — a server without the grant: the vector instruction traps, contained as a fault ({:?}), nothing stored={}, FPEN={}\n",
+        if deny { "PASS" } else { "FAIL" }, dn, rd(48) == [0; 16], fpen());
+
+    // persist: V5 set by the grantee, the registers overwritten in between, V5 back in its next excursion
+    let pat: [u8; 16] = core::array::from_fn(|i| 0xA0 ^ (i as u8 * 17));
+    wr(64, &pat);
+    wr(80, &[0; 16]);
+    let p1 = excursion_fp(CODE_VA + 0x100, sp, budget);
+    let mut other = FpState::ZERO;
+    other.v = [0x5555_5555_5555_5555_5555_5555_5555_5555u128; 32];
+    unsafe { scribble(&other) };
+    let p2 = excursion_fp(CODE_VA + 0x200, sp, budget);
+    let persist = p1 == Excursion::Exited && p2 == Excursion::Exited && rd(80) == pat && fpen() == 0;
+    kprint!(" [P-fpsimd-persist] {} — the grantee's V5 survives the registers being overwritten between its excursions (528-byte eager save area): {:?}/{:?} read back={}\n",
+        if persist { "PASS" } else { "FAIL" }, p1, p2, rd(80) == pat);
+
+    // leak: the grantee's V5 is still in the registers; a non-grantee reading it traps and writes nothing
+    wr(96, &[0; 16]);
+    let lk = excursion_bounded(CODE_VA + 0x300, sp, budget);
+    let leak = lk == Excursion::Fault && rd(96) == [0; 16] && fpen() == 0;
+    kprint!(" [P-fpsimd-leak] {} — a non-grantee after the grantee: reading V5 traps ({:?}), nothing written={}, FPEN={} (one owner: the registers are never another server's to read)\n",
+        if leak { "PASS" } else { "FAIL" }, lk, rd(96) == [0; 16], fpen());
 }
 
 /// `[P-exc-bound]` — a spinning EL0 program is preempted by the watchdog within its budget and the kernel

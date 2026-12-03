@@ -13,6 +13,8 @@ mod exception;
 pub mod crashrec;
 pub mod bpf_jit;
 pub mod spec;
+#[cfg(feature = "fpgrant")]
+pub mod fpgrant;
 #[cfg(feature = "cm5")]
 pub mod gem;
 #[cfg(not(feature = "gicv3"))]
