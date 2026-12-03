@@ -4,8 +4,11 @@
 //!
 //! * The grantee's 528-byte save area (V0..V31, FPCR, FPSR) is restored on entry and saved on exit (rule 3, eager:
 //!   no lazy-FP states to prove).
-//! * `CPACR_EL1.FPEN` is `0b01` (EL0 only) inside the grantee's excursion and `0b00` everywhere else (rule 2): EL1
-//!   stays softfloat and still traps, and any other EL0 server traps (rule 5: a contained fault).
+//! * `CPACR_EL1.FPEN` is `0b11` inside the grantee's excursion and `0b00` everywhere else (rule 2), so any other EL0
+//!   server traps (rule 5: a contained fault). ERRATUM to the ADR text: `0b01` traps EL0 and NOT EL1 (Arm ARM
+//!   CPACR_EL1.FPEN). No encoding opens EL0 while trapping EL1. During the excursion, EL1 code that runs (the watchdog
+//!   IRQ, the exception entry and exit) is FP-free because the whole kernel builds softfloat; outside the excursion
+//!   EL1 traps again.
 //! * One owner, so there is nothing to scrub (rule 4). The kernel enforces "one" at build time (`FP_GRANTEES`).
 //!
 //! The load/store sequences run at EL1 with `FPEN = 0b11` for just those instructions. The crate builds softfloat, so
@@ -25,8 +28,7 @@ impl FpState {
 }
 
 const CPACR_FPEN_SHIFT: u32 = 20;
-/// FPEN = 0b01: EL0 accesses do not trap, EL1 accesses do.
-pub const FPEN_EL0: u64 = 0b01 << CPACR_FPEN_SHIFT;
+/// FPEN = 0b11: no trap at EL0 or EL1 (0b01 would trap EL0 and not EL1: the ADR text had it inverted).
 const FPEN_ALL: u64 = 0b11 << CPACR_FPEN_SHIFT;
 const FPEN_MASK: u64 = 0b11 << CPACR_FPEN_SHIFT;
 
@@ -108,14 +110,13 @@ pub fn fpen() -> u64 {
     (cpacr() & FPEN_MASK) >> CPACR_FPEN_SHIFT
 }
 
-/// Before the grantee's excursion: load its registers, then leave FP/SIMD open to EL0 only.
+/// Before the grantee's excursion: load its registers and leave FP/SIMD open (FPEN = 0b11) for the excursion.
 ///
 /// # Safety
 /// Core 0, IRQs masked, immediately before the grantee's `eret` (no EL1 code in between may expect FPEN = 0).
 pub unsafe fn enter(s: &FpState) {
     set_fpen(FPEN_ALL);
     hq_fp_load(s);
-    set_fpen(FPEN_EL0);
 }
 
 /// After the grantee's excursion (exit, fault or timeout alike): save its registers, then trap FP/SIMD again.
