@@ -226,6 +226,11 @@ framefree = ["arch-aarch64/framefree"]
 # excursion only, a 528-byte eager save area, a second grantee fails the build) and the [P-fpsimd-*] gates. QEMU via
 # `smpboot` (validate.sh).
 fpgrant = ["arch-aarch64/fpgrant"]
+# Build plan phase 4 (model note Q3), BENCH only (tools/ci/shipping_guard.py forbids it until metal-proven and reviewed):
+# eMMC HS52 + 8-bit (else 4-bit) through a whitelisted CMD6 (BUS_WIDTH / HS_TIMING only), verified by an EXT_CSD
+# re-read, legacy fallback, reverted before every planned reset; [P-emmc-bus] with a 1 MiB read figure. CM5 only:
+#   FEATX=...,emmchs (bench AP image)
+emmchs = ["arch-aarch64/emmchs"]
 # KR-3 (1)+(2), ADR 0071 C1 (accepted 2026-12-01): DataVolume regions CondCtr (2058+2) / CondEpoch (2060+2) and the
 # g19ctr record with the Conductor's magics, gate [P-cond-ctr]. QEMU gate (via smpboot) and bench only: no shipping
 # change until the signer (KR-3 (3)+(4)) and its G46 review.
