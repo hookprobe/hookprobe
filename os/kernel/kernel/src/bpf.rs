@@ -686,6 +686,7 @@ pub fn verify_prevail(prog: &[u64]) -> Result<u64, &'static str> {
 /// Execute `prog` against the packet `[pkt, pkt+len)`. R1 = packet pointer.
 /// Returns the verdict in R0, or INVALID on any safety violation.
 pub fn run(prog: &[u64], pkt: *const u8, len: usize) -> u64 {
+    use arch_aarch64::spec;
     let mut r = [0u64; 11];
     r[1] = pkt as u64;
     let pbase = pkt as u64;
@@ -724,6 +725,9 @@ pub fn run(prog: &[u64], pkt: *const u8, len: usize) -> u64 {
                 if addr < pbase || end > pend || end < addr {
                     return INVALID; // OOB / wrap — the software sandbox
                 }
+                // PS-30: a mispredicted check must not steer the load, so the address goes through CSEL + CSDB
+                // (pbase when out of range: the speculative read stays inside the packet)
+                let addr = spec::sel_ge(spec::sel_ge(addr, pend, end, pbase), addr, pbase, pbase);
                 let mut v = 0u64;
                 for k in 0..w {
                     v |= (unsafe { read_volatile((addr + k) as *const u8) } as u64) << (8 * k);
@@ -771,6 +775,10 @@ pub fn run(prog: &[u64], pkt: *const u8, len: usize) -> u64 {
                     let end = addr.wrapping_add(plen);
                     if plen != 0 && (addr < pbase || end > pend || end < addr) {
                         return INVALID; // OOB helper pointer — fail closed, no oracle read
+                    }
+                    if plen != 0 {
+                        // PS-30: the helper's raw read follows the masked pointer, never a speculatively refused one
+                        r[1] = spec::sel_ge(spec::sel_ge(addr, pend, end, pbase), addr, pbase, pbase);
                     }
                 }
                 r[0] = crate::ratelimit::call_helper(imm as u32, r[1], r[2]);
