@@ -4492,6 +4492,8 @@ fn cm5_p10_probe() {
                         }
                         #[cfg(feature = "crashtest")]
                         let crash_at = now() + 120 * freq;
+                        #[cfg(feature = "wdtest")]
+                        let hang_at = now() + 300 * freq;
                         loop {
                             rtwdog::pet(now(), freq);
                             // G19: drive the super-PoP tunnel (handshake / keepalive / re-handshake); idle without a policy.
@@ -4522,6 +4524,16 @@ fn cm5_p10_probe() {
                             #[cfg(feature = "crashtest")]
                             if now() > crash_at && rtwdog::last_crash().is_none() { // once: the boot that reports it runs on
                                 panic!("crashtest: deliberate panic 120 s into the AP loop (bench build)");
+                            }
+                            // PS-36 (bench): a hang the runtime watchdog must recover. Only once it is armed (the trial confirmed, so
+                            // the reset cannot read as a failed trial) and once (the boot after a watchdog reset runs on).
+                            #[cfg(feature = "wdtest")]
+                            if now() > hang_at && rtwdog::stats(freq).0 && !rtwdog::prev_reset_was_watchdog() {
+                                kprint!(" [WDTEST] hang 300 s into the AP loop (bench build): IRQs masked, no more pets — the PM watchdog must reset the board\n");
+                                unsafe { core::arch::asm!("msr daifset, #0xf", options(nomem, nostack)) };
+                                loop {
+                                    core::hint::spin_loop();
+                                }
                             }
                             #[cfg(all(feature = "p15-write", feature = "mcserve"))]
                             {
