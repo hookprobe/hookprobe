@@ -447,11 +447,15 @@ pub fn boot_check() -> usize {
 /// itself never waits on the ledger: it is in force (RAM, then the durable epoch) before the record is attempted, and a
 /// record the ledger cannot take is counted in `UNRECORDED` like a refusal.
 fn bump_epoch_durable(cause: u16) -> bool {
+    // No delegation keys = no SRK: this device cannot sign, and (the SRK being its hardware root) never signed under a
+    // key it does not hold, so no capability exists to revoke (the RAM pairings are cleared by the caller). The epoch
+    // is NOT moved: a bump with no ledger to take its Revoked record would leave a zeroed anchor under a moved
+    // CondEpoch, which the strict freshness rule (conductor #1894) must read as a removed chain, refusing every
+    // later signature (the QEMU gate's owner-journal self-test did exactly that before [P-cond-durable], #1898).
+    let Some(k) = lkeys() else { return true };
     // open (boot-check) the ledger BEFORE the epoch moves: a fresh ledger is recognised by CondCtr = CondEpoch = 0, so
     // the first revocation on a fresh device must find it open, or its own Revoked record could never be appended
-    if let Some(k) = lkeys() {
-        let _ = claimed_all(|d, g, led| Some(ledger_check(d, g, led, &k, false)));
-    }
+    let _ = claimed_all(|d, g, led| Some(ledger_check(d, g, led, &k, false)));
     match Store.bump_epoch() {
         Some(e) => {
             if ledger_record(&LRecord::revoked(cause, e)).is_err() {
@@ -1562,8 +1566,8 @@ pub fn durable_selftest() -> bool {
     let sign = |t: u64| conductor_sign(&body, t).ok().and_then(|b| dpk.and_then(|k| cap::open(&b, &k).ok())).map(|c| (c.counter, c.revocation_epoch));
     let c0 = counter_now();
     let e0 = Store.epoch();
-    // (the epoch may already be above 1: the owner journal self-test's revoke-all bumps it durably every boot, as
-    //  it must; so the epoch checks are relative, and validate.sh compares boot 2's epoch with boot 1's last one)
+    // (the epoch checks are relative: a keyless revoke-all, the owner journal self-test's, no longer moves it, but any
+    //  keyed one does; validate.sh compares boot 2's epoch with boot 1's last one)
     let pass = if c0 == Some(0) {
         let a = sign(T);
         let b = sign(T + 1);
@@ -1574,7 +1578,7 @@ pub fn durable_selftest() -> bool {
         FAULT.store(0, Ordering::Relaxed);
         let fell_back = counter_now() == Some(3);
         let e1 = e0.unwrap_or(0);
-        let ok = setup && e1 >= 1 && a == Some((1, e1)) && b == Some((2, e1)) && c == Some((3, e1)) && bumped == Some(e1 + 1) && Store.epoch() == Some(e1 + 1) && torn && fell_back;
+        let ok = setup && a == Some((1, e1)) && b == Some((2, e1)) && c == Some((3, e1)) && bumped == Some(e1 + 1) && Store.epoch() == Some(e1 + 1) && torn && fell_back;
         kprint!(
             " [P-cond-durable] BOOT1 {} — on the DataVolume disk (CondCtr 2058+2 / CondEpoch 2060+2): handed out (counter, epoch) {:?} {:?} {:?}, then the epoch bumped durably to {:?}, a torn counter write (first 12 bytes landed) refused with no signature={} and falls back to the other sector={} — reboot next; epoch_end={}\n",
             if ok { "OK" } else { "FAIL" }, a, b, c, bumped, torn, fell_back, bumped.unwrap_or(0)
@@ -1617,7 +1621,7 @@ pub fn durable_selftest() -> bool {
         let starved = conductor_sign(&body, T) == Err(REF_LEDGER_BUDGET) && counter_now() == Some(last1);
         TEST_UP.store(LEDGER_REFILL_MS + 1, Ordering::Relaxed);
         let n = sign(T);
-        let ok = setup && c0 == Some(last1) && e0.is_some_and(|e| e >= 2) && e0.is_some_and(|e| n == Some((last1 + 1, e))) && counter_now() == Some(last1 + 1);
+        let ok = setup && c0 == Some(last1) && e0.is_some_and(|e| e >= 1) && e0.is_some_and(|e| n == Some((last1 + 1, e))) && counter_now() == Some(last1 + 1);
         kprint!(
             " [P-cond-durable] {} — KR-3 H2: CondCtr / CondEpoch survive a reboot on the DataVolume disk: boot 2 reads counter {:?} (boot 1 handed out 1..3, its torn write of 4 fell back to the other sector, then the ledger rows handed out 4..{}) and epoch {:?} (at least boot 1's last epoch: checked by validate.sh); the next capability carries (counter, epoch) {:?}: above every counter boot 1 handed out, at the durable epoch; the counter is durable again ({:?}); epoch_read={}\n",
             if ok { "PASS" } else { "FAIL" }, c0, last1, e0, n, counter_now(), e0.unwrap_or(0)
