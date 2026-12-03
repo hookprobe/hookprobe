@@ -398,6 +398,16 @@ both on the kernel side.
 
 ## KR-5 — One job on two worker cores (2026-12-03)
 
+> **Kernel side landed the same day (HomePods, #1936, bench feature `enginepair`):** op `ENGINE_HELP` (0x0103) on
+> the helper core, `engine_infer_kept_mate` on a lead whose environment carries a mate word, `smp::pair_workers`
+> before the workers start. The mate is one zeroed page, which `Mate` now promises is a valid empty slot
+> (`repr(C)`, `neuro-kernels/tests/pair.rs`). The helper's stop flag is its own cancel word, set by core 0 on
+> the lead's `Done`. **Not yet run on a CM5:** `[P-model-pair]` (byte identity and the time against 225 s) waits
+> for the bench, which is down after an unrelated eMMC test.
+> **One thing this request got wrong:** item 2 below names the model region and the lead's arena. The helper
+> also needs the lead's **stack**, read-write: the posted closure, the matrix halves' descriptors and the
+> result flag it writes live in the lead's frames. HomePods saw that and map it.
+
 **Asked by the operator on 2026-12-03 ("build it"). The engine side is on main; nothing changes for a kernel
 that does not use it: `engine_infer_kept` and `InferArgs` are as they were.**
 
