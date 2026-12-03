@@ -316,6 +316,12 @@ a P1 heqk worker on the owner's LAN.
 
 ## KR-4 — Build the worker engine without `strict-align`, and clear `SCTLR_EL1.A` on worker cores (2026-12-03)
 
+> **Done by HomePods on 2026-12-03 (#1921), all three items, and measured on the CM5:** the reference job fell
+> from 494.5 s to 225.3 s with a byte-identical answer; 768 → 244 ms per answer token, 5,045 → 2,577 ms per
+> prompt pass (`docs/design/metal-evidence/20261203-model-kr4-metal.md`). The kernel's build gate counts byte
+> loads in the engine's `.text` (1,230, bound 2,000; 4,809 with the flag). The text below is the request as made;
+> its prediction of 175 ms per token was 1.4× too fast.
+
 **This is the gap between the CM5 and what an A76 can do: the A76 cost model, run on the code as the device
 builds it, predicts the CM5's measured answer speed within 1%.** The fix is a build flag and one register bit,
 both on the kernel side.

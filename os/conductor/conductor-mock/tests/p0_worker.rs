@@ -492,6 +492,26 @@ fn job_with_stack_measured(simd: Simd, job_op: u32) -> (u32, Vec<u8>, usize) {
         .unwrap()
 }
 
+/// KR-4 drift gate. `aarch64-unknown-none` defaults to `+strict-align`, under which every 16-byte NEON load in
+/// the kernels becomes 16 byte loads: the same answers, 2-3x slower (CM5, 2026-12-03: 494 s against 225 s for the
+/// reference job). Nothing functional fails, so the build flag and the register bit are read here.
+#[test]
+fn the_kernel_builds_the_worker_engine_without_strict_align() {
+    let kernel = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernel");
+    let code = |rel: &str, comment: &str| -> String {
+        let text = std::fs::read_to_string(kernel.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        text.lines().map(|l| l.split(comment).next().unwrap_or("")).collect::<Vec<_>>().join("\n")
+    };
+    let cfg = code("worker-engine/.cargo/config.toml", "#");
+    let flags: Vec<&str> = cfg.lines().filter(|l| l.trim_start().starts_with("rustflags")).collect();
+    assert!(flags.iter().any(|l| l.contains("target-feature=-strict-align")), "worker-engine rustflags: {flags:?}");
+    assert!(!cfg.contains("+strict-align"), "worker-engine config turns strict-align back on");
+    // Unaligned loads are only legal with alignment checking off on the core that runs the engine.
+    let smp = code("arch-aarch64/src/smp.rs", "//");
+    assert!(smp.contains("& !SCTLR_A"), "smp.rs no longer clears SCTLR_EL1.A for worker cores");
+    assert!(smp.contains("SCTLR_A: u64 = 1 << 1"), "SCTLR_A is not bit 1");
+}
+
 /// The stack a worker core gets (`os/kernel/arch-aarch64/src/smp.rs`, `STACK_SIZE`), and what of it the engine
 /// job may use: the rest is for the worker executive's own frames and an exception entry.
 const WORKER_STACK: usize = 16 * 1024;
