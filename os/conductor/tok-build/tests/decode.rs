@@ -140,7 +140,7 @@ fn model<'a>(b: &'a Bytes, vocab: usize, rope: &'a [(i32, i32)], pack: bool) -> 
             w_down: mats[7 * l + 6],
         })
         .collect();
-    let m = Model { dims: d, embed, layers: layers.leak(), final_norm: &b.final_norm, head: None, rope, eps: 1e-6f32.to_bits(), kq_scale: (1.0f32 / 4.0).to_bits() };
+    let m = Model { dims: d, embed, layers: layers.leak(), final_norm: &b.final_norm, head: None, rope, eps: 1e-6f32.to_bits(), kq_scale: (1.0f32 / 4.0).to_bits(), mate: None };
     m.check().unwrap();
     m
 }

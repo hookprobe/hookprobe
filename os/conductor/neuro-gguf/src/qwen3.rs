@@ -333,7 +333,7 @@ pub fn layer_packed<'a>(g: &Gguf<'a>, h: &Hparams, i: usize, p: &mut Packed<'a>)
 /// `layer_packed` for every block, in order.
 pub fn model_packed<'a>(g: &Gguf<'a>, h: &Hparams, embed: Mat<'a>, layers: &'a [Layer<'a>], rope: &'a [(i32, i32)]) -> Result<Model<'a>, BindError> {
     let d = h.dims;
-    let m = Model { dims: d, embed, layers, final_norm: norm(g.tensor(b"output_norm.weight"), d.d_model)?, head: None, rope, eps: h.eps, kq_scale: h.kq_scale };
+    let m = Model { dims: d, embed, layers, final_norm: norm(g.tensor(b"output_norm.weight"), d.d_model)?, head: None, rope, eps: h.eps, kq_scale: h.kq_scale, mate: None };
     m.check().map_err(|_| BindError::Check)?;
     Ok(m)
 }
@@ -346,7 +346,7 @@ pub fn model<'a>(g: &Gguf<'a>, h: &Hparams, layers: &'a [Layer<'a>], rope: &'a [
         Some(t) => Some(mat(Some(t), d.vocab, d.d_model)?),
         None => None,
     };
-    let m = Model { dims: d, embed, layers, final_norm: norm(g.tensor(b"output_norm.weight"), d.d_model)?, head, rope, eps: h.eps, kq_scale: h.kq_scale };
+    let m = Model { dims: d, embed, layers, final_norm: norm(g.tensor(b"output_norm.weight"), d.d_model)?, head, rope, eps: h.eps, kq_scale: h.kq_scale, mate: None };
     m.check().map_err(|_| BindError::Check)?;
     Ok(m)
 }

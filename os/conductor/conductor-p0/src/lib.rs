@@ -74,6 +74,12 @@ impl<'a, C: FnMut() -> u64> P0Executor<'a, C> {
         Self { session, model, opts: Options { prune_max: 8192, draft_max: 0, max_new: MAX_ANSWER_TOKENS }, cps, buf, clock, last: Stats::default(), quote_ttft_ms: 0, quote_tpot_ms: 0 }
     }
 
+    /// A second core for the matrix products, if the job has one. The answers do not depend on it.
+    pub fn with_mate(mut self, mate: Option<&'a neuro_gguf::p0::Mate>) -> Self {
+        self.session.set_mate(mate);
+        self
+    }
+
     /// Another bound on the answer than Neuro's [`MAX_ANSWER_TOKENS`] (a model whose tokens are not the explainer's).
     pub fn with_max_answer(mut self, tokens: usize) -> Self {
         self.opts.max_new = tokens;

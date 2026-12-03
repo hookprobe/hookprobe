@@ -3,6 +3,8 @@
 # no_std, no alloc, no float. `unsafe` exists ONLY in the NEON module (intrinsics), behind a token whose
 # construction is the caller's promise that the CPU has the features and FP/SIMD is enabled for this
 # context (on heqk: the KR-1 grant).
+# One more place since 2026-12-03: `pair` (two cores on one job) hands a borrowed closure to a second core
+# through one atomic word; its three `unsafe` blocks are that hand-over.
 [package]
 name = "neuro-kernels"
 version = "0.0.26"

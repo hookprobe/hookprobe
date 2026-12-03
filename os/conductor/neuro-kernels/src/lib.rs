@@ -23,6 +23,7 @@ pub mod hp;
 pub mod kq;
 pub mod kqp;
 pub mod lm;
+pub mod pair;
 pub mod q8;
 
 /// View int8 activations as the bytes the GEMV kernels read (same size and alignment; sound).
