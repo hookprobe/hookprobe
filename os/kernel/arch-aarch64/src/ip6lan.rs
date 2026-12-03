@@ -70,6 +70,10 @@ pub struct Stats {
     pub echo_tx: u32,
 }
 
+/// PS-38: the largest fixed-size frame `on_lan` / `on_wan` write into the caller's buffer: an RA with prefix, MTU,
+/// source link-layer and RDNSS options (Ethernet 14 + IPv6 40 + ICMPv6 16 + 8 + 32 + 8 + 24). NA and NS are smaller.
+pub const REPLY_MAX: usize = 14 + 40 + 16 + 8 + 32 + 8 + 24;
+
 pub enum LanAction {
     /// Send this Ethernet frame back on the LAN (RA / NA).
     Reply(usize),
@@ -447,8 +451,9 @@ impl V6Lan {
         }
         let ip = &f[14..];
         let plen = u16::from_be_bytes([ip[4], ip[5]]) as usize;
-        // Peer review P1: bound by the caller's output buffer too (an 802.11 MSDU may exceed it).
-        if 40 + plen > ip.len() || 14 + 40 + plen > out.len() {
+        // Peer review P1: bound by the caller's output buffer too (an 802.11 MSDU may exceed it). PS-38: and never
+        // below the largest fixed-size answer (an RA with RDNSS), which a 16-byte RS would otherwise overrun.
+        if 40 + plen > ip.len() || 14 + 40 + plen > out.len() || out.len() < REPLY_MAX {
             self.stats.drop_bad += 1;
             return LanAction::Drop;
         }
@@ -550,7 +555,8 @@ impl V6Lan {
             return WanAction::Drop;
         }
         let plen = u16::from_be_bytes([ip[4], ip[5]]) as usize;
-        if 40 + plen > ip.len() || 14 + 40 + plen > out.len() {
+        // PS-38: `out` also takes the Neighbor Solicitation of a cache miss (fixed size), whatever `plen` is
+        if 40 + plen > ip.len() || 14 + 40 + plen > out.len() || out.len() < REPLY_MAX {
             self.stats.drop_bad += 1;
             return WanAction::Drop;
         }

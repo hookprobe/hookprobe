@@ -65,6 +65,11 @@ pub fn reject4(f: &[u8], router: &[u8; 4], mac: &[u8; 6], out: &mut [u8]) -> Opt
     }
     let ip = &f[14..14 + tot];
     let proto = ip[9];
+    // PS-38: the longest answer is 14 + 20 + 8 + (60 + 8) = 110 bytes (an ICMP error quoting a 60-byte header + 8);
+    // every caller's buffer is >= 128, and the bound is checked here so none can be overrun.
+    if out.len() < 110 {
+        return None;
+    }
     out[0..6].copy_from_slice(&f[6..12]);
     out[6..12].copy_from_slice(mac);
     out[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
@@ -113,6 +118,12 @@ pub fn reject6(f: &[u8], router: &[u8; 16], mac: &[u8; 6], out: &mut [u8]) -> Op
     let plen = (u16::from_be_bytes([f[18], f[19]]) as usize).min(f.len() - 54);
     let ip = &f[14..54 + plen];
     let nh = ip[6];
+    // PS-38: the ICMPv6 error quotes up to 1,232 bytes of the packet (1,294 bytes in all); every caller's buffer is
+    // 1,400. Checked here so a long blocked packet can never overrun a smaller one.
+    let need = if nh == 6 && plen >= 20 { 14 + 60 } else { 14 + 48 + ip.len().min(1280 - 48) };
+    if out.len() < need {
+        return None;
+    }
     let (mut s, mut d) = ([0u8; 16], [0u8; 16]);
     s.copy_from_slice(&ip[8..24]);
     d.copy_from_slice(&ip[24..40]);
