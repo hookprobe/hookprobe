@@ -405,7 +405,22 @@ fn entry(args: &[String]) {
     let mut result = vec![0u8; HEADER + 8192];
     let (progress, cancel) = (AtomicU32::new(0), AtomicBool::new(false));
     let t = Instant::now();
-    let (st, value) = ee::run(ee::Job { model: payload, arena: &mut arena, limits, simd: sd, op: op::ENGINE_INFER, a: 0, b: prompt.len() as u64, link: Link { window: &prompt, progress: &progress, cancel: &cancel }, result: &mut result });
+    // The progress word leaves 0 at the first answer token: a watcher (core 0's part on a device) times the phases.
+    let (done, first_ns) = (AtomicBool::new(false), std::sync::atomic::AtomicU64::new(0));
+    let (st, value) = std::thread::scope(|sc| {
+        sc.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                if progress.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                    first_ns.store(u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let r = ee::run(ee::Job { model: payload, arena: &mut arena, limits, simd: sd, op: op::ENGINE_INFER, a: 0, b: prompt.len() as u64, link: Link { window: &prompt, progress: &progress, cancel: &cancel }, result: &mut result });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        r
+    });
     let secs = t.elapsed().as_secs_f64();
     println!("\nentry: model region {} bytes (read-only), arena {:.1} MiB (one byte region, {}), reading the model's structure again {:?}", payload.len(), need_bytes as f64 / 1048576.0, sd.name(), reopen);
     if st != status::OK {
@@ -414,6 +429,16 @@ fn entry(args: &[String]) {
     let word = |i: usize| u32::from_le_bytes(result[i * 4..i * 4 + 4].try_into().unwrap_or([0; 4]));
     let answer = &result[HEADER..HEADER + value as usize];
     println!("entry: {secs:.1} s; prompt {} bytes; {} prefill passes, {} answer passes, {} answer tokens; answer {} bytes", prompt.len(), word(1), word(2), word(0), answer.len());
+    let first = first_ns.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9;
+    if first > 0.0 && word(1) > 0 && word(0) > 1 {
+        // Up to the first answer token is the prompt phase (it includes that token's own pass).
+        println!(
+            "phases: prompt {first:.1} s, {:.0} ms per prefill pass; answer {:.1} s, {:.0} ms per token after the first",
+            first * 1000.0 / f64::from(word(1)),
+            secs - first,
+            (secs - first) * 1000.0 / f64::from(word(0) - 1)
+        );
+    }
 
     if paths.len() > 1 {
         // A worker core serving one window after another: the arena and a 32-byte block outlive the call.
