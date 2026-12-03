@@ -105,23 +105,30 @@ pub fn selftest() -> bool {
     let _ = crate::devpolicy::load_text(b"02:00:00:00:00:a1 full shield=off\n");
     let (std_mac, off_mac) = ([0x02u8, 0, 0, 0, 0, 0xc3], [0x02u8, 0, 0, 0, 0, 0xa1]);
     let blocks0 = sni_blocks();
-    let enforced = observe_at(&rec[..n], 0x0a63_0050, [0; 16], Some(std_mac));
+    let enforced = observe_dev(&rec[..n], 0x0a63_0050, &std_mac);
     let logged = sni_blocks() == blocks0 + 1;
-    let off_passes = !observe_at(&rec[..n], 0x0a63_0051, [0; 16], Some(off_mac)); // Shield off for that device
-    let wan_passes = !observe_at(&rec[..n], 0x0808_0808, [0; 16], Some(std_mac)); // not a LAN source
+    let off_passes = !observe_dev(&rec[..n], 0x0a63_0051, &off_mac); // Shield off for that device
+    let wan_passes = !observe_dev(&rec[..n], 0x0808_0808, &std_mac); // not a LAN source (unscoped path: by address)
+    // PS-14: the ingress port decides, not the address — an RFC 1918 source on the WAN port (double NAT) passes, a
+    // public source on a LAN port is judged, and a v6-only LAN device (248/5 identity, not private IPv4) is judged
+    use crate::packet::{with_ingress, ING_LAN, ING_WAN};
+    let wan_port_passes = !with_ingress(ING_WAN, || observe_dev(&rec[..n], 0x0a64_0053, &std_mac));
+    let lan_port_judged = with_ingress(ING_LAN, || observe_dev(&rec[..n], 0x2d00_0054, &std_mac));
+    let v6only_judged = observe6(&f[..74 + n], 0xf800_0055);
+    let ingress = wan_port_passes && lan_port_judged && v6only_judged;
     crate::shield::load_text(b"", b"");
-    let allowed_passes = !observe_at(&rec[..n], 0x0a63_0052, [0; 16], Some(std_mac)); // bypass to an allowed name
+    let allowed_passes = !observe_dev(&rec[..n], 0x0a63_0052, &std_mac); // bypass to an allowed name
     let _ = crate::devpolicy::load_text(b"");
     for e in unsafe { (*core::ptr::addr_of_mut!(SEEN)).iter_mut() } {
-        if (0x0a63_0050..=0x0a63_0052).contains(&e.client) || e.client == 0x0808_0808 {
+        if (0x0a63_0050..=0x0a63_0052).contains(&e.client) || [0x0808_0808, 0x0a64_0053, 0x2d00_0054, 0xf800_0055].contains(&e.client) {
             *e = S0;
         }
     }
     unsafe { SNI_BLOCKS = blocks0 };
-    let sni = enforced && logged && off_passes && wan_passes && allowed_passes;
+    let sni = enforced && logged && off_passes && wan_passes && ingress && allowed_passes;
     arch_aarch64::_print(format_args!(
-        " [P-sni-block] {} — rule 126 enforcement (operator 2026-11-10): DNS bypass to a Shield-blocked name refused + logged={} a device whose Shield is off passes={} a non-LAN source passes={} a bypass to an allowed name passes={}\n",
-        if sni { "PASS" } else { "FAIL" }, enforced && logged, off_passes, wan_passes, allowed_passes));
+        " [P-sni-block] {} — rule 126 enforcement (operator 2026-11-10): DNS bypass to a Shield-blocked name refused + logged={} a device whose Shield is off passes={} a non-LAN source passes={} a bypass to an allowed name passes={} | PS-14 scoped by ingress port: RFC 1918 source on the WAN port passes={} public source on a LAN port judged={} v6-only LAN device judged={}\n",
+        if sni { "PASS" } else { "FAIL" }, enforced && logged, off_passes, wan_passes, allowed_passes, wan_port_passes, lan_port_judged, v6only_judged));
     unsafe { HELLOS = before };
     let pass = kat && gr && safe && v6 && sni;
     arch_aarch64::_print(format_args!(
@@ -168,12 +175,12 @@ fn ms() -> u64 {
 /// whose Shield is off for that category, never an owner allow, never a non-LAN source). The bypass itself is
 /// always only observed (rule 126 alert); a bypass to an allowed name always passes (ADR 0023).
 pub fn observe(payload: &[u8], src: u32) -> bool {
-    observe_at(payload, src, [0; 16], None)
+    observe_at(payload, src, [0; 16], None, lan_src(src))
 }
 
 /// As `observe`, with the client's MAC (its DEVICES.TXT Shield profile decides).
 pub fn observe_dev(payload: &[u8], src: u32, mac: &[u8; 6]) -> bool {
-    observe_at(payload, src, [0; 16], Some(*mac))
+    observe_at(payload, src, [0; 16], Some(*mac), lan_src(src))
 }
 
 /// An IPv6 TCP frame from a LAN client (Ethernet/IPv6, no extension headers on the TLS path). `attrib` is the
@@ -192,12 +199,17 @@ pub fn observe6(frame: &[u8], attrib: u32) -> bool {
     s6.copy_from_slice(&frame[22..38]);
     let mut mac = [0u8; 6];
     mac.copy_from_slice(&frame[6..12]);
-    observe_at(&frame[pay..], attrib, s6, Some(mac))
+    // a LAN client by contract (apcore's client IPv6 path): `attrib` may be a v6-only device's 248/5 identity, which
+    // is not a private IPv4 address, so the side must not come from it (PS-14)
+    observe_at(&frame[pay..], attrib, s6, Some(mac), true)
 }
 
-/// LAN-side source (RFC 1918 / CGNAT): rule 126 enforcement only ever judges the protected network's own devices.
+/// Is this a protected-network device (rule 126 enforcement only ever judges the LAN's own devices)? PS-14: the
+/// ingress PORT decides (`packet::verdict_lan` / `verdict_wan`) — a WAN-side RFC 1918 / CGNAT neighbour behind double
+/// NAT, or a spoofed private source on the WAN, is not a LAN device. Only a path with no port distinction (the
+/// single-NIC sensor, benches) falls back to the address.
 fn lan_src(ip: u32) -> bool {
-    crate::net::is_lan_v4(ip)
+    crate::packet::ingress_side().unwrap_or_else(|| crate::net::is_lan_v4(ip))
 }
 
 static mut SNI_BLOCKS: u64 = 0;
@@ -206,7 +218,7 @@ pub fn sni_blocks() -> u64 {
     unsafe { SNI_BLOCKS }
 }
 
-fn observe_at(payload: &[u8], src: u32, src6: [u8; 16], mac: Option<[u8; 6]>) -> bool {
+fn observe_at(payload: &[u8], src: u32, src6: [u8; 16], mac: Option<[u8; 6]>, lan: bool) -> bool {
     if payload.len() < 43 || payload[0] != 22 || payload[5] != 1 {
         return false;
     }
@@ -235,7 +247,7 @@ fn observe_at(payload: &[u8], src: u32, src6: [u8; 16], mac: Option<[u8; 6]>) ->
         crate::rules::tls_bypass_verdict(src);
     }
     // Enforcement: only a name the DEVICE's Shield decision blocks (category / owner block), only a LAN source.
-    let block = h.sni_len > 0 && src != 0 && lan_src(src) && {
+    let block = h.sni_len > 0 && src != 0 && lan && {
         let sni = &h.sni[..h.sni_len as usize];
         let v = match mac {
             Some(m) => crate::shield::decide_for_dev(sni, src, &m),
