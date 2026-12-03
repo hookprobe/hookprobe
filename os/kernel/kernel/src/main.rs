@@ -19491,7 +19491,8 @@ fn p_model_emmc() {
     if !arch_aarch64::mmu_cm5::set_model_ro(wpa, pub_len, true) {
         fail("[P-model-ro]: core 0's mapping of the window could not be made read-only");
     }
-    let Some((a, _b)) = smp_deferred_ports() else { fail("no worker was kept for the model gate") };
+    let Some((a, helper)) = smp_deferred_ports() else { fail("no worker was kept for the model gate") };
+    let _ = &helper;
     let win = unsafe { &mut *core::ptr::addr_of_mut!(WINDOW) };
     let base = win.0.as_ptr() as usize;
     let bytes = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, WINDOW_WORDS * 8) };
@@ -19544,7 +19545,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); return p_model_real(a, bytes, dotprod, freq);
+        p_model_perf(window, freq); return p_model_real(a, helper, bytes, dotprod, freq);
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -19827,6 +19828,14 @@ fn p_model_arenas(inv: Option<&boot_abi::fdt::Inventory>) {
         " [P-model-arenas] PASS {}granted: GB3 {:#x}..{:#x} (one /memory range, clear of {} reserved range(s) and the kernel's ranges) split into two {} MiB arenas for cores {} ({:#x}) and {} ({:#x}), each mapped read-write in that worker's tables only (2 MiB blocks), each >= a ctx-{} ftFg arena ({} MiB); a third refused ({:?} / grant {:?}); MAX_CTX {}; the .bss arenas stay for workers without a grant\n",
         planned, w.0, w.1, inv.nresv, slots[0].1 / MIB, ARENA_WORKERS[0], slots[0].0, ARENA_WORKERS[1], slots[1].0, plan::MAX_CTX, min / MIB, third_plan.err().unwrap_or(plan::ArenaRefusal::Request), third_grant.err(), plan::MAX_CTX
     );
+    #[cfg(feature = "enginepair")]
+    match arch_aarch64::smp::pair_workers(ARENA_WORKERS[0], ARENA_WORKERS[1]) {
+        Ok(()) => kprint!(" model-pair: core {} helps core {}: its tables also map core {}'s stack and arena (KR-5, bench)\n", ARENA_WORKERS[1], ARENA_WORKERS[0], ARENA_WORKERS[0]),
+        Err(e) => {
+            kprint!(" model-pair: pairing refused: {:?}\n", e);
+            fail("the KR-5 pair could not be set");
+        }
+    }
 }
 
 /// ADR 0060 P1(a) gate `[P-smp-litmus]`: the memory-ordering suite between core 0 and a worker core (store buffering
@@ -20298,7 +20307,8 @@ static mut MODEL_REAL_SHOWN: [u8; 32 * 1024] = [0; 32 * 1024];
 /// Nothing arms a watchdog here: HBoot's trial watchdog was disarmed by the commit before p_model_emmc, and the runtime
 /// watchdog starts only in the AP loop, later.
 #[cfg(feature = "modelreal")]
-fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool, freq: u64) {
+fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool, freq: u64) {
+    let _ = &helper;
     use arch_aarch64::smp::{worker::job, RESULT_BYTES};
     use neuro_contract::{context_ids, guard, write_system, IdList, Lang, Out, CHAT_ASSISTANT, CHAT_SYSTEM, CHAT_USER, USER_HEAD, USER_MID};
     fn fail(why: &str) -> ! {
@@ -20354,6 +20364,9 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
     let r = a.result().unwrap_or_else(|| fail("no result region"));
     r.fill(0);
     a.set_cancel(false);
+    // KR-5 (bench `enginepair`): the helper core joins first (order does not matter to the engine).
+    #[cfg(feature = "enginepair")]
+    let paired = model_pair_start(a, helper);
     if !a.submit(job::Job { id: 950, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
         fail("job ring full");
     }
@@ -20395,6 +20408,8 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
     };
     let t_end = now();
     a.set_cancel(false);
+    #[cfg(feature = "enginepair")]
+    let pair_line = model_pair_stop(helper, paired, freq);
     if cancel_at.is_some() {
         kprint!(" [P-model-real] FAIL no answer in 30 min on core {}: cancelled (status {:#x}); no tokens/s figure\n", a.idx, d.status);
         smp_gate_fail();
@@ -20436,6 +20451,12 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
             tps10 / 10, tps10 % 10, mspt, RATE_LABEL, MAX_ANSWER_TOKENS
         );
     }
+    #[cfg(feature = "enginepair")]
+    kprint!(
+        " [P-model-pair] {} KR-5: core {} led, core {} helped ({}): answer {} (byte-identical: {}); total {} ms against the one-core figure of {} ms (#1921, same image otherwise): {}.{:02}x\n",
+        if identical && pair_line.0 { "PASS" } else { "FAIL" }, a.idx, helper.idx, pair_line.1, if identical { "the same bytes" } else { "DIFFERENT bytes" }, identical,
+        total_ms, ONE_CORE_MS, ONE_CORE_MS * 100 / total_ms.max(1) / 100, ONE_CORE_MS * 100 / total_ms.max(1) % 100
+    );
     if !identical {
         kprint!(" model-real: first differing offset {} (device {} B, host {} B); device bytes from there: ", diff_at, answer.len(), golden.len());
         for &c in answer.iter().skip(diff_at).take(160) {
@@ -20443,6 +20464,50 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool
         }
         kprint!("\n");
         smp_gate_fail();
+    }
+}
+
+/// KR-5: the one-core reference time of the same job on the CM5 at 2.4 GHz with strict alignment off (#1921, 225 s).
+#[cfg(feature = "enginepair")]
+const ONE_CORE_MS: u64 = 225_000;
+
+/// KR-5: put the pair's helper in ENGINE_HELP before the lead's job. False (and the job runs on one core) when the
+/// pair is not (lead = `a`, helper = `h`) or the helper refuses to queue it.
+#[cfg(feature = "enginepair")]
+fn model_pair_start(a: &arch_aarch64::smp::Port, h: &mut arch_aarch64::smp::Port) -> bool {
+    use arch_aarch64::smp::worker::job;
+    if arch_aarch64::smp::pair() != Some((a.idx, h.idx)) {
+        kprint!(" model-pair: the pair is {:?}, not (lead {}, helper {}): one core\n", arch_aarch64::smp::pair(), a.idx, h.idx);
+        return false;
+    }
+    h.set_cancel(false);
+    if !h.submit(job::Job { id: 951, op: job::op::ENGINE_HELP, a: 0, b: 0 }) {
+        kprint!(" model-pair: the helper's job ring is full: one core\n");
+        return false;
+    }
+    h.doorbell();
+    true
+}
+
+/// KR-5: after the lead's Done, stop the helper and collect its Done (it reads the flag between halves: milliseconds).
+/// (ok, what happened). A helper that does not return in 5 s is a FAIL (the bench then stops: both workers are lost).
+#[cfg(feature = "enginepair")]
+fn model_pair_stop(h: &mut arch_aarch64::smp::Port, started: bool, freq: u64) -> (bool, &'static str) {
+    use arch_aarch64::smp::worker::job;
+    if !started {
+        return (false, "no helper: the pair was not set up");
+    }
+    h.set_cancel(true);
+    let t0 = { let c: u64; unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) }; c };
+    loop {
+        if let Some(d) = h.poll() {
+            h.set_cancel(false);
+            return if d.id == 951 && d.status == job::status::OK { (true, "ENGINE_HELP returned OK after the stop") } else { (false, "ENGINE_HELP returned an error") };
+        }
+        let t = { let c: u64; unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) }; c };
+        if t.wrapping_sub(t0) > freq * 5 {
+            return (false, "the helper did not return within 5 s of the stop");
+        }
     }
 }
 

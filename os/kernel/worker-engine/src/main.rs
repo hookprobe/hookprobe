@@ -11,10 +11,14 @@
 //! - ENGINE_INFER (S2c): the Conductor's own C-ABI entry, `conductor_engine_entry::engine_infer` (#1666), over the
 //!   admitted model, the rest of the arena, the window, the result and the progress/cancel words. Stateless per
 //!   call: the same regions and prompt give the same bytes on any core.
+//! - ENGINE_HELP (KR-5, kernel bench `enginepair`): the helper core's side of a paired job,
+//!   `conductor_engine_entry::engine_help` on the pair's mate word until the worker's cancel flag is set. A lead whose
+//!   environment carries a mate word calls `engine_infer_kept_mate` instead of `engine_infer_kept`: the same answer
+//!   bytes, counters and kept cache, with the lower half of every matrix product on the helper when it takes it.
 #![no_std]
 #![no_main]
 
-use conductor_engine_entry::{arena_need, engine_infer_kept, InferArgs, Kept, Limits};
+use conductor_engine_entry::{arena_need, engine_help, engine_infer_kept, engine_infer_kept_mate, InferArgs, Kept, Limits};
 use core::arch::aarch64::*;
 use core::sync::atomic::{AtomicBool, AtomicU32};
 use heqk_worker::job::{op, path, status, EngineEntry, EngineEnv, EngineLoad, GemvParams, GEMV_MAX_COLS, GEMV_MAX_ROWS};
@@ -60,6 +64,10 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
         op::ENGINE_LOAD => unsafe { load(a, env) },
         op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env) },
         op::ENGINE_INVESTIGATE => unsafe { infer(op::ENGINE_INVESTIGATE, a, b, env) },
+        // SAFETY: the executive passes ENGINE_HELP only on the pair's helper, whose tables map the lead's stack and
+        // arena at the lead's addresses and the mate page (the kernel's `smp::pair_workers`); `cancel` is this
+        // worker's own flag, which core 0 sets after the lead's Done.
+        op::ENGINE_HELP if env.mate != 0 => (unsafe { engine_help(env.mate as usize as *const _, env.cancel as usize as *const AtomicBool) }, 0),
         _ => (status::UNKNOWN_OP, 0),
     };
     unsafe { *value = v };
@@ -228,7 +236,14 @@ unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
     // Kept block is in the header page (not in the arena the engine carves), zeroed by every ENGINE_LOAD, and nothing
     // but this entry writes the arena between calls.
     let kept = unsafe { arena.add(KEPT_AT) } as *mut Kept;
-    let st = unsafe { engine_infer_kept(&args, kept) };
+    // KR-5: a paired lead posts half of every product on the mate word (the helper may or may not take it).
+    let st = if env.mate != 0 {
+        // SAFETY: as above; the mate word is the pair's page (all zero = `Mate::new()`), mapped for the pair only,
+        // and this core is its only lead (the kernel sets `pair_lead` on one worker).
+        unsafe { engine_infer_kept_mate(&args, kept, env.mate as usize as *const _) }
+    } else {
+        unsafe { engine_infer_kept(&args, kept) }
+    };
     (st, value)
 }
 
