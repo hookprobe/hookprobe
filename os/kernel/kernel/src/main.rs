@@ -8372,6 +8372,7 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(all(feature = "securechannel", feature = "p15-write"))]
         let _ = evlog::selftest();
         let _ = rules::jit_call_selftest();
+        let _ = rules::spec_selftest(); // [P-ps30]
         let _ = behavioral::beacon_busy_selftest();
         let _ = devpolicy::selftest();
         let _ = wificfg::selftest();
