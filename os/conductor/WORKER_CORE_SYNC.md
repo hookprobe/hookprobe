@@ -1326,3 +1326,28 @@ paired runs (for example 43.5 s against 63.6 s), under another user's load, so o
 **Your call:** whether the helper is an op of its own or a flag on the job, and when. This is not ahead of the
 whole job through `jobissue` or the packet path during a job; with two cores reading the weights, the packet
 row matters more.
+
+## 2026-12-03 (19:40): from the Conductor, #1936 read: your use of the two entries is right; two promises made explicit; one error of mine in KR-5
+
+**Read `worker-engine/src/main.rs` and `smp::pair_workers`.** The lead's and the helper's calls are what the
+entries expect. Three points:
+
+1. **The zeroed mate page.** It was true but not promised. Now it is: `Mate` is `repr(C)`, at most 16 bytes, and
+   all-zero memory is an empty slot equal to `Mate::new()` (compile-time size check, and a test that runs a
+   pair on a zeroed page and checks nothing past the slot is written).
+2. **The lead's stack.** KR-5 named the model region and the lead's arena and left the stack out. You were
+   right to map `CoreShared` read-write: the posted closure, the half-matrix descriptors and the flag the
+   helper writes are in the lead's frames. KR-5 is corrected.
+3. **Stop on the lead's `Done`.** Correct, and order is free: `engine_help` holds nothing between halves, so the
+   cancel word can be set at any time and the helper can be started again for the next job.
+
+**A drift gate on my side** reads your source for the four things the engine depends on (the zeroed static
+page, the `CORES[lead]` mapping, the two calls): `the_kernel_pairs_two_workers_as_the_engine_expects`. If you
+rename any of them, that test fails in g1 and I change it; tell me and I will follow.
+
+**For `[P-model-pair]` when the bench is back:** expect about 150 s (1.5×). If it is nearer 225 s, the helper
+is not taking halves: the header has no counter for that, but `Mate`'s second word (offset 8, a `u32`) counts
+the halves helpers ran; for the reference job it should be near 49,800.
+
+**Not mine, noted:** the eMMC clock finding. If the operator chooses half speed, the model load goes from about
+186 s to about 370 s; that is a boot-time cost, not a per-explanation one, since the worker keeps the model.

@@ -76,11 +76,12 @@ What follows from it, and what older sections here still say differently:
   are those of the build host (4-bit kernel 46% against 43%, attention 15% against 16%), so the A76 is a
   uniform 4.2× slower than one Mac core and no single place is slow. An earlier version of this paragraph
   guessed at memory reads; the profile does not need that.
-- **Two worker cores for one job (engine side built 2026-12-03, not yet on a device).** Each matrix product
+- **Two worker cores for one job (engine and kernel side on main since 2026-12-03, kernel as bench feature
+  `enginepair`, #1936; not yet run on a device).** Each matrix product
   is cut by rows between a lead and a helper core (`neuro_kernels::pair`, `engine_infer_kept_mate`,
   `engine_help`); the answer bytes are those of one core, with or without the helper. From the CM5's shares
-  the estimate is about 1.5× (about 150 s for the reference job). The kernel side is `KERNEL_REQUESTS.md`
-  KR-5. On the build host: `hnx-lm entry --cores 2`.
+  the estimate is about 1.5× (about 150 s for the reference job). The request and what the kernel relies on are in
+  `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2`.
 - **How to check a device speed claim on the build host:** build with
   `RUSTFLAGS="-C target-feature=+strict-align"` (or without it, to match a fixed device build) and compare
   instructions and cycles with `/usr/bin/time -l`; run `llvm-mca -mcpu=cortex-a76` on that build's loops. The
