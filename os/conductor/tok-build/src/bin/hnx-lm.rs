@@ -441,7 +441,7 @@ fn entry(args: &[String]) {
         die(&format!("entry: status {st:#x}"));
     }
     if two_cores {
-        println!("two cores: the second ran {} matrix halves", mate.helped());
+        println!("two cores: the second ran {} pieces (matrix halves and attention halves)", mate.helped());
     }
     let word = |i: usize| u32::from_le_bytes(result[i * 4..i * 4 + 4].try_into().unwrap_or([0; 4]));
     let answer = &result[HEADER..HEADER + value as usize];
