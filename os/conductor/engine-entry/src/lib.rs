@@ -229,9 +229,11 @@ impl<'a> Carver<'a> {
 /// the arena, or lets anything else write to it. The engine reads the block at the start of a job, clears it
 /// while the job runs (a core that faults in a job leaves nothing kept) and writes it again at the end.
 ///
-/// The engine compares the block with the call (context, arena address, model length) and starts from an
-/// empty cache when they differ. It cannot see that the arena's bytes or the model's are the ones it left:
-/// that is the caller's promise. A block that claims a cache the arena does not hold gives a wrong answer,
+/// The engine compares the block with the call (context, arena address, model length, and a mark of the
+/// model: its address and bytes sampled across it) and starts from an empty cache when they differ. So a second
+/// model that takes over the same arena, even one of the same length, starts from an empty cache. The mark is
+/// a sample, not a digest: it cannot see that every byte of the arena or the model is the one it left, and
+/// that stays the caller's promise. A block that claims a cache the arena does not hold gives a wrong answer,
 /// not a fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -240,14 +242,15 @@ pub struct Kept {
     /// Leading tokens whose positions the cache holds.
     tokens: u32,
     max_ctx: u32,
-    zero: u32,
+    /// [`model_mark`] of the model the cache was computed with; never 0 in a block this build wrote.
+    model_mark: u32,
     arena: u64,
     model_len: u64,
 }
 
 impl Kept {
     /// Nothing kept: the next job feeds its whole prompt.
-    pub const EMPTY: Kept = Kept { tag: 0, tokens: 0, max_ctx: 0, zero: 0, arena: 0, model_len: 0 };
+    pub const EMPTY: Kept = Kept { tag: 0, tokens: 0, max_ctx: 0, model_mark: 0, arena: 0, model_len: 0 };
     /// Marks a block this build wrote. It changes with the arena's layout ([`BATCH`] is part of it).
     const TAG: u32 = 0x314B_5148;
 
@@ -260,19 +263,40 @@ impl Kept {
         }
     }
 
-    fn of(tokens: usize, max_ctx: u32, arena: u64, model_len: u64) -> Kept {
-        Kept { tag: Self::TAG, tokens: u32::try_from(tokens).unwrap_or(0), max_ctx, zero: 0, arena, model_len }
+    fn of(tokens: usize, max_ctx: u32, arena: u64, model_len: u64, model_mark: u32) -> Kept {
+        Kept { tag: Self::TAG, tokens: u32::try_from(tokens).unwrap_or(0), max_ctx, model_mark, arena, model_len }
     }
 
     /// The tokens to take up, if this block describes this call.
-    fn matching(&self, max_ctx: u32, arena: u64, model_len: u64) -> usize {
-        let same = self.tag == Self::TAG && self.zero == 0 && self.max_ctx == max_ctx && self.arena == arena && self.model_len == model_len;
+    fn matching(&self, max_ctx: u32, arena: u64, model_len: u64, model_mark: u32) -> usize {
+        let same = self.tag == Self::TAG && self.model_mark == model_mark && self.max_ctx == max_ctx && self.arena == arena && self.model_len == model_len;
         if same {
             usize::try_from(self.tokens).unwrap_or(0)
         } else {
             0
         }
     }
+}
+
+/// Which model a kept cache belongs to, in 32 bits: where the model region is, how long it is, and eight bytes
+/// at each of 256 places spread evenly over it (FNV-1a). Two fine-tunes of one base model have the same length
+/// and layout and differ in every matrix, so the samples tell them apart; the address tells apart two models
+/// that are both resident. Never 0.
+fn model_mark(model: &[u8]) -> u32 {
+    const PLACES: usize = 256;
+    let mut h: u32 = 0x811C_9DC5;
+    let mut eat = |bytes: &[u8]| {
+        for b in bytes {
+            h = (h ^ u32::from(*b)).wrapping_mul(0x0100_0193);
+        }
+    };
+    eat(&(model.as_ptr() as usize as u64).to_le_bytes());
+    eat(&(model.len() as u64).to_le_bytes());
+    let step = (model.len() / PLACES).max(1);
+    for chunk in model.chunks(step).take(PLACES) {
+        eat(chunk.get(chunk.len().saturating_sub(8)..).unwrap_or(chunk));
+    }
+    h | 1
 }
 
 /// One engine job, over slices.
@@ -333,7 +357,7 @@ fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>)
     };
     let z = p0::sizes(&ad.hparams, BATCH);
     // What a kept cache is tied to. The address counts: the pieces are aligned from where the arena starts.
-    let key = (limits.max_ctx, arena.as_ptr() as usize as u64, model.len() as u64);
+    let key = (limits.max_ctx, arena.as_ptr() as usize as u64, model.len() as u64, model_mark(model));
     let mut c = Carver { rest: arena };
     let mut carve = || {
         Some((
@@ -366,11 +390,11 @@ fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>)
     let Some(kept) = kept else {
         return core_job::run(&mut engine, job_op, a, b, link, result);
     };
-    engine.resume(kept.matching(key.0, key.1, key.2));
+    engine.resume(kept.matching(key.0, key.1, key.2, key.3));
     // Nothing is kept while the job writes the cache.
     *kept = Kept::EMPTY;
     let done = core_job::run(&mut engine, job_op, a, b, link, result);
-    *kept = Kept::of(engine.suspend(), key.0, key.1, key.2);
+    *kept = Kept::of(engine.suspend(), key.0, key.1, key.2, key.3);
     done
 }
 
