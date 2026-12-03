@@ -1096,7 +1096,7 @@ mod container {
         assert_eq!(rows_checked, 258 + 6 * 256);
 
         let prompt: [u32; 5] = [72, 101, 108, 108, 111];
-        let answer = |bytes: &[u8], simd: Simd| -> Vec<u32> {
+        let answer = |bytes: &[u8], simd: Simd, mate: Option<&neuro_kernels::pair::Mate>| -> Vec<u32> {
             let prefix = pack_as(bytes, kind::LM_BUNDLE, manifest_for_bundle(bytes, CTX).unwrap(), |_| {});
             let mut region = vec![];
             let l = load(&prefix, bytes, &mut region);
@@ -1104,22 +1104,39 @@ mod container {
             let z = p0::sizes(&ad.hparams, 2);
             let mut o = owned(&z);
             let mut s = Session::open(&ad, simd, 2, mem(&mut o)).unwrap();
+            s.set_mate(mate);
             s.start_ids(&prompt).unwrap();
             while s.advance().unwrap() != Progress::Done {}
             s.answer().to_vec()
         };
         let unpacked = bundle_of(&file, &tok, &rb);
-        let want = answer(&unpacked, Simd::SCALAR);
+        let want = answer(&unpacked, Simd::SCALAR, None);
         assert_eq!(want.len(), CTX - prompt.len());
         assert!(want.iter().any(|t| *t != want[0]), "the weights decide the answer");
-        assert_eq!(answer(&packed_bundle, Simd::SCALAR), want, "the packed layout computes the same numbers");
+        assert_eq!(answer(&packed_bundle, Simd::SCALAR, None), want, "the packed layout computes the same numbers");
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         if std::arch::is_aarch64_feature_detected!("dotprod") {
             // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
             let neon = unsafe { Simd::neon_dot() };
-            assert_eq!(answer(&unpacked, neon), want, "NEON on the file's own layout");
-            assert_eq!(answer(&packed_bundle, neon), want, "NEON on the packed layout");
+            assert_eq!(answer(&unpacked, neon, None), want, "NEON on the file's own layout");
+            assert_eq!(answer(&packed_bundle, neon, None), want, "NEON on the packed layout");
         }
+        // Two cores on the packed layout: the same tokens with no helper and with one.
+        let mate = neuro_kernels::pair::Mate::new();
+        assert_eq!(answer(&packed_bundle, Simd::SCALAR, Some(&mate)), want, "a mate nobody serves");
+        assert_eq!(mate.helped(), 0);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|sc| {
+            sc.spawn(|| mate.serve(|| stop.load(std::sync::atomic::Ordering::Acquire)));
+            for _ in 0..20 {
+                assert_eq!(answer(&packed_bundle, Simd::SCALAR, Some(&mate)), want, "a second core on the matrix halves");
+                if mate.helped() > 0 {
+                    break;
+                }
+            }
+            stop.store(true, std::sync::atomic::Ordering::Release);
+        });
+        assert!(mate.helped() > 0, "the second core never took a matrix half");
         let m_pk = manifest_for_bundle(&packed_bundle, CTX).unwrap();
         assert!(m_pk.bytes_per_token >= section.len() as u64);
 

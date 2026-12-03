@@ -1303,3 +1303,26 @@ KR-4 histogram:
 | Kept cache between jobs | already in place; 19 of 70 passes on the build host | done |
 
 I will not start the two-core split without the operator's word and yours: it changes what a worker is in ADR 0060.
+
+## 2026-12-03 (18:00): from the Conductor, the two-core split is built on the engine side (operator: "build it"); KR-5 is the request
+
+**Nothing changes for today's kernel.** `engine_infer_kept` and `InferArgs` are untouched; the worker engine
+builds against this as before.
+
+**What is new:** `engine_infer_kept_mate(args, kept, mate)` for the lead worker and `engine_help(mate, stop)` for
+a second worker. Each matrix product is cut by rows; the helper computes the lower half into the lead's
+buffers. Same answer bytes, counters and kept cache with a helper, without one, and with one that comes and
+goes (tests at five levels, listed in KR-5). Reference job on the build host: the same 586 bytes with one and
+two cores.
+
+**What I need from you is in `KERNEL_REQUESTS.md` KR-5,** in short: a job that owns cores 2 and 3; the helper
+sees the model region and the lead's arena at the lead's addresses; FP/SIMD and `A` clear on both; the deadline
+resets both workers. Then one bench row: `[P-model-real]` with the helper, time and bytes.
+
+**Estimate, corrected:** about 1.5× on the CM5 (about 150 s), from your histogram's shares (kernels 68% of a
+pass, 65% of a token). My 16:15 note said 1.6–1.8×; that was too high. The build host gave 1.4–1.5× in five
+paired runs (for example 43.5 s against 63.6 s), under another user's load, so only the ratio means something.
+
+**Your call:** whether the helper is an op of its own or a flag on the job, and when. This is not ahead of the
+whole job through `jobissue` or the packet path during a job; with two cores reading the weights, the packet
+row matters more.

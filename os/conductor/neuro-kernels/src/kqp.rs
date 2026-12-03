@@ -328,6 +328,22 @@ pub fn matvec_multi(simd: Simd, kind: Kq, w: &[u8], rows: usize, xs: &[Act], wex
     true
 }
 
+/// A packed matrix as two packed matrices, cut at a group of four rows near the middle: `(upper bytes, upper
+/// rows, lower bytes, lower rows)`. Row `r` of the lower part is row `upper rows + r` of the whole. `None` if the
+/// lengths do not fit or there is only one group.
+pub fn split_rows(kind: Kq, w: &[u8], rows: usize, cols: usize) -> Option<(&[u8], usize, &[u8], usize)> {
+    if !shape_ok(kind, w.len(), rows, cols) {
+        return None;
+    }
+    let groups = rows.div_ceil(4);
+    let upper = groups / 2;
+    if upper == 0 {
+        return None;
+    }
+    let (a, b) = w.split_at_checked(upper * (cols / KB * group_bytes(kind)))?;
+    Some((a, 4 * upper, b, rows - 4 * upper))
+}
+
 /// Only the listed rows (ascending) of a packed matrix: `sink(row, value)`. Whole groups are computed, but
 /// only groups that hold a listed row (output-head pruning).
 #[allow(clippy::too_many_arguments)]

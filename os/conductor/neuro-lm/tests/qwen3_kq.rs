@@ -172,7 +172,7 @@ fn layers(b: &Bytes) -> Vec<Layer<'_>> {
 }
 
 fn model<'a>(b: &'a Bytes, layers: &'a [Layer<'a>], rope: &'a [(i32, i32)]) -> Model<'a> {
-    Model { dims: D, embed: b.embed.mat(), layers, final_norm: &b.final_norm, head: None, rope, eps: 1e-6f32.to_bits(), kq_scale: (1.0f32 / (D.head_dim as f32).sqrt()).to_bits() }
+    Model { dims: D, embed: b.embed.mat(), layers, final_norm: &b.final_norm, head: None, rope, eps: 1e-6f32.to_bits(), kq_scale: (1.0f32 / (D.head_dim as f32).sqrt()).to_bits(), mate: None }
 }
 
 /// The f64 runtime: the same decoded weights, every activation in f64.
@@ -502,5 +502,53 @@ fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
         m.forward(Simd::SCALAR, &[9], toks.len(), &mut kvr, &mut wr, Head::Rows(&list)).unwrap();
         pm.forward(simd, &[9], toks.len(), &mut kv, &mut w, Head::Rows(&list)).unwrap();
         assert!(wr.logits_of(0, D.vocab) == w.logits_of(0, D.vocab), "{}: pruned-head logits differ", simd.name());
+
+        // Two cores on the packed model: no helper, a helper all the time, a helper that comes and goes.
+        // The logits and the cache are those of the reference every time.
+        let mate = neuro_kernels::pair::Mate::new();
+        let two = Model { mate: Some(&mate), ..pm };
+        for helper in ["none", "steady", "in bursts"] {
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            std::thread::scope(|sc| {
+                match helper {
+                    "steady" => drop(sc.spawn(|| mate.serve(|| stop.load(std::sync::atomic::Ordering::Acquire)))),
+                    "in bursts" => drop(sc.spawn(|| {
+                        while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                            let mut left = 50;
+                            mate.serve(|| {
+                                left -= 1;
+                                left == 0
+                            });
+                            std::thread::yield_now();
+                        }
+                    })),
+                    _ => {}
+                }
+                let before = mate.helped();
+                // Repeat until the helper has taken part (a helper thread may start late); every repeat is checked.
+                for round in 0..200 {
+                    let mut mem2 = Mem::new(4);
+                    let (mut kv2, mut w2) = mem2.split(4);
+                    let mut memr = Mem::new(4);
+                    let (mut kvq, mut wq) = memr.split(4);
+                    for (c, chunk) in toks.chunks(4).enumerate() {
+                        m.forward(Simd::SCALAR, chunk, 4 * c, &mut kvq, &mut wq, Head::All).unwrap();
+                        two.forward(simd, chunk, 4 * c, &mut kv2, &mut w2, Head::All).unwrap();
+                        assert!(wq.logits == w2.logits, "{} two cores ({helper}): logits differ in chunk {c}", simd.name());
+                    }
+                    assert!(kvq.vals == kv2.vals && kvq.shifts == kv2.shifts, "{} two cores ({helper}): the caches differ", simd.name());
+                    if helper == "none" || (mate.helped() > before && round >= 2) {
+                        break;
+                    }
+                }
+                stop.store(true, std::sync::atomic::Ordering::Release);
+                if helper == "none" {
+                    assert_eq!(mate.helped(), before);
+                } else {
+                    assert!(mate.helped() > before, "{} two cores ({helper}): the helper never took a piece", simd.name());
+                }
+            });
+        }
+        println!("{}: two cores gave the reference; the helper ran {} matrix halves", simd.name(), mate.helped());
     }
 }

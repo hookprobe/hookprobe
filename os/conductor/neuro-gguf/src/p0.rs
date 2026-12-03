@@ -114,6 +114,8 @@ pub enum Progress {
     Done,
 }
 
+pub use neuro_kernels::pair::Mate;
+
 pub struct Session<'a> {
     model: Model<'a>,
     tok: Tokenizer<'a>,
@@ -193,6 +195,12 @@ impl<'a> Session<'a> {
 
     pub fn tokenizer(&self) -> &Tokenizer<'a> {
         &self.tok
+    }
+
+    /// Give the session a second core for its matrix products (`neuro_kernels::pair`), or take it away. The
+    /// answers do not depend on it.
+    pub fn set_mate(&mut self, mate: Option<&'a Mate>) {
+        self.model.mate = mate;
     }
 
     pub fn model(&self) -> &Model<'a> {
