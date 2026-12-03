@@ -105,7 +105,7 @@ pub fn run() -> bool {
         // side, so it replays as LAN ingress (rules 1/2/3 observe it); everything else replays as WAN
         let s4 = crate::net::eth_ipv4_src(&f[..len]);
         let lan_in = s4 != 0 && crate::net::is_lan_v4(s4);
-        let v = if lan_in { crate::packet::verdict_lan(&f[..len]) } else { crate::packet::verdict(&f[..len]) };
+        let v = if lan_in { crate::packet::verdict_lan(&f[..len]) } else { crate::packet::verdict_wan(&f[..len]) };
         if v.1 == crate::packet::DROP {
             drops[lab] += 1;
             let ld = crate::rules::LAST_DROP.load(core::sync::atomic::Ordering::Relaxed);

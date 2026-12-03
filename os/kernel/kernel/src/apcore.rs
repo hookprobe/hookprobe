@@ -472,7 +472,7 @@ pub fn wan4<N: ApNic>(f: &[u8], inside_macs: [&[u8; 6]; 2], v6: &V6Us, pol: &mut
     if n >= 34 && f[12] == 0x08 && f[13] == 0x00 && crate::actions::ip_held(u32::from_be_bytes([f[26], f[27], f[28], f[29]])) {
         return Wan4::Held;
     }
-    if crate::packet::verdict(f).1 == crate::packet::DROP {
+    if crate::packet::verdict_wan(f).1 == crate::packet::DROP {
         return Wan4::IdsDrop;
     }
     let w = nic.wan();
@@ -1281,7 +1281,7 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
                     c.block_as_drop += 1;
                 }
                 Wan6::PolicyDrop
-            } else if crate::packet::verdict(&v6buf[..k]).1 == crate::packet::DROP {
+            } else if crate::packet::verdict_wan(&v6buf[..k]).1 == crate::packet::DROP {
                 Wan6::IdsDrop
             } else {
                 Wan6::Deliver(k)
