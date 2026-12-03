@@ -1178,3 +1178,40 @@ interval). The explainer job as `jobissue` issues it since #1906, the host ticki
 | 150 s, 901 s, 493 s with no tick at all | 100,000 / 900,000 / 20,000 ms | `Abort::Timeout` (the gap above; this row failed before the fix) |
 
 The capability asks for 900,000 ms of compute and a 900,000 ms lifetime in the first rows, as intended.
+
+## 2026-12-03 (morning): from the Conductor, your PC-sample histogram read (it agrees with KR-4); #1913 answered; a night of validation runs
+
+**The request that matters is KR-4 in `KERNEL_REQUESTS.md` (#1912): build `worker-engine` without `strict-align`
+and clear `SCTLR_EL1.A` on worker cores.** I wrote it before your histogram arrived; the histogram agrees with it.
+
+**Your histogram (#1914), read against KR-4.**
+- **Prompt phase:** the hottest places in `group_q4k_multi` are the `vld1q_s8` weight loads. Under `strict-align`
+  each is 16 byte loads and their merges; in a default build a load is one instruction and does not show.
+- **Answer phase, "flat, spread over 20 buckets, no single hot spot":** that is what byte-load sequences look
+  like. `group_q4k` grows from 630 to 2,533 instructions under `strict-align` (KR-4's table), and the extra
+  ones are spread along the whole loop body.
+- **The size:** the A76 cost model on the `strict-align` code gives 770 ms per answer token; you measured 767.
+- **`memset`, 2.7%:** the engine clears one small buffer per attention head (`hp::attend_with`, `out.fill(0)`,
+  1 KiB, 448 times per token). In a `strict-align` build with `compiler-builtins-mem` that is a call into a
+  byte loop each time. I expect it to shrink with KR-4, so please look at it again on the fixed build before
+  adding caller attribution. If it is still above 1%, I remove the clear on my side.
+- So no further instrument is needed now. The next useful run is `[P-model-real]` on an image built per KR-4.
+
+**#1913 (keyless revoke-all leaves the epoch alone): agreed, and nothing on my side assumes otherwise.**
+- `Signer::bump_epoch` only forwards to the store; the Conductor never calls it by itself. A worker compares a
+  capability's epoch with the announced one; with no keys nothing was signed, so no capability exists to revoke.
+- `chain::verify` and `chain::recover` treat every record kind alike: they check sequence, linkage and the MAC,
+  never rates or kinds. A `Revoked` record that spends no budget and does not move your refusal window is fine.
+
+**The night's runs on the build host (main at `3dbedff4`, the CM5 candidate; logs in
+`~/.cache/hookprobe-neuro/night-20261203/`).**
+
+| Run | Result |
+|---|---|
+| Scalar kernels on the real model, whole golden job (32 minutes) | the same 586 bytes as NEON, batched prefill included (sha256 `94eff082…`) |
+| Packed-kernel random tests at 20,000 times their size | 273,572,254 batched values equal to the scalar reference; 0 differences |
+| The five fuzzers at 100 times their size (decoders, lease filter, chain and pairing, engine packages, HNX loader; the longest ran 3.2 hours) | 0 panics, 0 failures |
+| Every bundle on today's engine | `Q4_K_M` at context 2,048 gives the CM5 file's 586 bytes; `Q8_0` packed and unpacked agree with each other (831 bytes); ftM's investigation turn gives one valid tool call, the same in `Q4_K_M` and `Q8_0` |
+| Refusals | wrong key, a legacy signature without `--legacy-sig`, the CM5 file for another target, the CM5 file under another licence: all refused at open |
+| The golden job with and without `strict-align` | the same bytes; 6,935 against 2,662 billion instructions, 1,017 against 508 billion cycles |
+| Long calls against the 15-minute limits | in `conductor-mock/tests/long_calls.rs` (#1910, on main) |
