@@ -83,6 +83,15 @@ What follows from it, and what older sections here still say differently:
   prompt pass, heads for one column). Build host: 1.6–1.7×. Estimate for the CM5 from its shares: about
   1.6× (about 140 s for the reference job). The request and what the kernel relies on are in
   `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2`.
+- **The investigation turn on the CM5 (measured on the build host 2026-12-03, not on a device).** The
+  investigation model (ftM) packed for `cm5-a76` answers Neuro's golden window through the worker entry: a valid
+  tool call after 76 prompt passes and 22 tokens, then, after a clearing result and with the cache kept, plain
+  text after 3 passes and 18 tokens. From the device's per-pass and per-token times that is about 200 s and
+  about 12 s. **Open decision:** the explainer and the investigation model are 1,102 MiB each and the model
+  region is 1,536 MiB. The options (both resident with one arena, swapping, run-time adapters, off-device, a
+  larger board) are in `WORKER_CORE_SYNC.md`, 2026-12-03 23:00.
+- **A kept cache belongs to one model.** The block names the model by address, length and sampled bytes, so a
+  second model of the same length in the same arena starts from an empty cache (#1945).
 - **How to check a device speed claim on the build host:** build with
   `RUSTFLAGS="-C target-feature=+strict-align"` (or without it, to match a fixed device build) and compare
   instructions and cycles with `/usr/bin/time -l`; run `llvm-mca -mcpu=cortex-a76` on that build's loops. The
