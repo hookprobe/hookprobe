@@ -49,7 +49,8 @@ HomePods' bench runs, recorded in `docs/design/metal-evidence/` (`20261202-model
 |---|---|
 | Load | 1,155 MB from the eMMC model volume in 186.5 s; the kernel verifies the signature and all 551 segments; the worker runs the model in place |
 | Answer to the reference window | 586 bytes, byte-identical to the build host's |
-| Speed (A76 at 2.4 GHz, one worker core, batched prefill kernels) | 5,024 ms per prompt pass of 16 tokens; 767 ms per answer token (1.3 tokens/s); 493 s for the job |
+| Speed (A76 at 2.4 GHz, one worker core, engine built without `strict-align`, #1921) | 2,577 ms per prompt pass of 16 tokens; 244 ms per answer token (4.1 tokens/s); 225 s (3.75 min) for the job |
+| The same before #1921 (`strict-align` build) | 5,045 ms per pass; 768 ms per token; 494 s |
 | The same job on one core of the build host (Mac) | 48.4 s |
 | Memory | the model window is cached and reads at 10.3 GB/s; not the limit |
 | First run, for the record | 1,248 s: every heqk image ran the A76 at 1.5 GHz until the kernel asked the firmware for 2.4 GHz (#1897) |
@@ -61,12 +62,17 @@ What follows from it, and what older sections here still say differently:
 - **The admitted context on the CM5 is 4,096, not the 2,048 used for the build-host measurements below.** The
   investigation prompt does not fit 2,048. The cost is memory (474 MiB per worker against 248 MiB), not time:
   a pass costs by the tokens present, not by the bound.
-- **The A76 estimate below (0.2–0.3 s per token, "set by LPDDR4X bandwidth") had the wrong reason.** Measured:
-  0.77 s, and compute-bound. The cause is the build, not the core: the kernel builds the worker engine for
-  `aarch64-unknown-none`, whose default is `+strict-align`, and under it every 16-byte NEON load becomes 16
-  byte loads. The A76 cost model on that code predicts 770 ms per answer token (measured 767) and 175 ms
-  without the flag. `KERNEL_REQUESTS.md` KR-4 asks for the flag to go and for `SCTLR_EL1.A` to be clear on
-  worker cores; the expected explanation time is then 2.5 to 3 minutes, not yet measured.
+- **The A76 estimate below (0.2–0.3 s per token, "set by LPDDR4X bandwidth") came out right in size, and its
+  reason is not shown.** The first device figure was 0.77 s, and the cause was the build, not the core: the
+  kernel built the worker engine for `aarch64-unknown-none`, whose default is `+strict-align`, and under it
+  every 16-byte NEON load becomes 16 byte loads. The A76 cost model on that code predicted 770 ms per answer
+  token (measured 767). HomePods removed the flag and cleared `SCTLR_EL1.A` on worker cores (`KERNEL_REQUESTS.md`
+  KR-4, #1921), with a build gate that counts byte loads in the engine. Measured after it: 244 ms per token,
+  byte-identical answer. `conductor-mock/tests/p0_worker.rs` reads the flag and the register bit.
+- **What is still unexplained:** the cost model says 175 ms per token and 1.7–2.2 s per pass for this code, so
+  1.4× and 1.2–1.5× remain. The model assumes every load hits the first-level cache; an answer token reads the
+  whole 1.1 GB of weights once, which at the measured 10.3 GB/s is about 107 ms of reading. Whether that is the
+  rest has not been measured (cycles and instructions per phase on the worker would say).
 - **How to check a device speed claim on the build host:** build with
   `RUSTFLAGS="-C target-feature=+strict-align"` (or without it, to match a fixed device build) and compare
   instructions and cycles with `/usr/bin/time -l`; run `llvm-mca -mcpu=cortex-a76` on that build's loops. The
@@ -75,7 +81,9 @@ What follows from it, and what older sections here still say differently:
   says they would pay on it.
 - **Limits, set from these figures by the operator on 2026-12-03:** a call may compute for up to 15 minutes
   (`limits::MAX_COMPUTE_MS`) and its capability may live as long (`limits::MAX_TTL_MS`). The harness holds both
-  on the device's clock at every event (`conductor-mock/tests/long_calls.rs`).
+  on the device's clock at every event (`conductor-mock/tests/long_calls.rs`). They were set from the
+  494 s figure. The contract's worst case (75 prompt passes, 320 answer tokens) is now about 271 s, so the
+  ceiling leaves 3.3×; lowering it is the operator's decision.
 - **Not yet done on a device:** one whole job through the kernel's job path with the real model; the packet path
   measured while a job runs; a model signed with the vendor key.
 
