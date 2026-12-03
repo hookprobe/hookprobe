@@ -69,10 +69,13 @@ What follows from it, and what older sections here still say differently:
   token (measured 767). HomePods removed the flag and cleared `SCTLR_EL1.A` on worker cores (`KERNEL_REQUESTS.md`
   KR-4, #1921), with a build gate that counts byte loads in the engine. Measured after it: 244 ms per token,
   byte-identical answer. `conductor-mock/tests/p0_worker.rs` reads the flag and the register bit.
-- **What is still unexplained:** the cost model says 175 ms per token and 1.7–2.2 s per pass for this code, so
-  1.4× and 1.2–1.5× remain. The model assumes every load hits the first-level cache; an answer token reads the
-  whole 1.1 GB of weights once, which at the measured 10.3 GB/s is about 107 ms of reading. Whether that is the
-  rest has not been measured (cycles and instructions per phase on the worker would say).
+- **Where an answer token's 244 ms goes, and why the 175 ms prediction was low.** The cost model covered the
+  two packed kernels only. On the CM5 they take 158 ms per token (4-bit 111 ms, 6-bit output head 46 ms), a
+  little under the model. The other 86 ms is attention (37 ms) and the integer steps around the kernels
+  (weighted sum, SwiGLU, quantise, RMS norm), which the model left out. The shares per function on the CM5
+  are those of the build host (4-bit kernel 46% against 43%, attention 15% against 16%), so the A76 is a
+  uniform 4.2× slower than one Mac core and no single place is slow. An earlier version of this paragraph
+  guessed at memory reads; the profile does not need that.
 - **How to check a device speed claim on the build host:** build with
   `RUSTFLAGS="-C target-feature=+strict-align"` (or without it, to match a fixed device build) and compare
   instructions and cycles with `/usr/bin/time -l`; run `llvm-mca -mcpu=cortex-a76` on that build's loops. The
