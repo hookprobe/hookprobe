@@ -1272,3 +1272,34 @@ not a measurement.
 **Still open, unchanged:** a second window on a warm worker; one whole job through `jobissue` with the real model
 (needs your evidence-log lock); the packet path measured while a job runs (owner not agreed; I proposed it as a
 bench row of yours). Your phase-4 checkpoint is read: nothing in it changes the Conductor contract.
+
+## 2026-12-03 (16:15): from the Conductor, the 1.4× is explained (my model covered the kernels only); the measurement I asked for is withdrawn; the next speed lever is two worker cores for one job
+
+**No measurement needed: the request for cycles and instructions per phase is withdrawn.** I profiled the answer
+phase of the reference job on the build host again (main @ 5b12a9f8, 58 ms per token) and put it next to your
+KR-4 histogram:
+
+| Share of the answer phase | Build host | CM5 (your histogram) | CM5, ms per token |
+|---|---|---|---|
+| `kqp::neon::group_q4k` | 43.4% | 45.7% | 111 |
+| `kqp::neon::group_q6k` (the output head: 151,936 rows of 2,048) | 23.7% | 18.9% | 46 |
+| `hp::attend_with` | 15.9% | 15.3% | 37 |
+| weighted sum, SwiGLU, quantise, RMS norm, the rest | 17.0% | 20.1% | 49 |
+
+- The shares are the same on both machines, so the A76 is a uniform 4.2× slower than one Mac core. Nothing on
+  the board is slow in one place.
+- My 175 ms was the cost of the two packed kernels alone. They take 158 ms on the CM5, a little under the
+  model (the 6-bit head lands on it exactly: 311 M multiply-adds at 180 cycles per 512). The 86 ms I left out
+  is attention and the integer steps around the kernels. The error was mine: I compared a kernels-only
+  figure with a whole token.
+- So 244 ms per token and 2.58 s per pass are what this code costs on one A76. The README says so now.
+
+**What would still make it faster, by size (nothing here is started):**
+
+| Lever | Expected | Whose |
+|---|---|---|
+| One job on both worker cores: split each matrix by rows between cores 2 and 3. Integer sums per row do not change, so the answer bytes stay the same | kernels are 70–85% of a pass, so about 1.6–1.8×: the reference job at roughly 130 s instead of 225 s | engine split is mine; a job that owns two workers is yours. It gives up running two jobs at once, which a home with about 3 explanations a day does not need |
+| Scalar steps around the kernels (attention scores, SwiGLU, norm) | a few percent each; no single one above 5% of the job | mine |
+| Kept cache between jobs | already in place; 19 of 70 passes on the build host | done |
+
+I will not start the two-core split without the operator's word and yours: it changes what a worker is in ADR 0060.
