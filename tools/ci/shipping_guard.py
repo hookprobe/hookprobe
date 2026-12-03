@@ -67,6 +67,7 @@ FORBIDDEN = {
     "smpengine": "ADR 0060 P4: smpmetal + the engine gate on the A76 with its embedded signed test model (bench only)",
     "smpboot": "ADR 0060 QEMU SMP gates (semihosting exits, the build host's model TEST key)",
     "framefree": "ADR 0061 M3/D3 frame-pool free (bitmap, scrub, use-after-unmap walker) and its [P-frame-free] gate (bench until metal-proven)",
+    "fpgrant": "ADR 0072 EL0 FP/SIMD grant (CPACR_EL1.FPEN in one server's excursion) and its [P-fpsimd-*] gates (bench until the G46 review)",
     "kr2": "ADR 0074 KR-2 workload store types + verifier (QEMU/bench until PR-4 after the soak; the MVP image is frozen)",
     "kr2-degrade": "ADR 0074 KR-2 K4 QEMU gate: the built-in workloads are not used and the store holds a refused engine",
     "kr3": "KR-3 (1)-(4) Conductor C1 sealed counter + epoch regions, the delegation keys and conductor_sign, [P-cond-ctr] / [P-cond-sign] (QEMU/bench until the eMMC wiring and the G46 review)",

@@ -61,6 +61,14 @@ stays the path for FP/SIMD in an EL0 server **on core 0**, does not have to land
 G46 review. Rule 4 ("a second grant fails the build") is unaffected: a worker core is not a second
 grant on core 0's owner-switch path.
 
+### Erratum (2026-12-03, implementation)
+
+Item 2 had the encoding inverted. In CPACR_EL1, `FPEN = 0b01` traps **EL0** and not EL1 (Arm ARM). No encoding
+opens EL0 while trapping EL1. The implementation therefore sets `FPEN = 0b11` for the grantee's excursion only and
+`0b00` everywhere else. During that window, EL1 code that runs (exception entry and exit, the watchdog IRQ) is
+FP-free because every kernel crate builds softfloat. Outside the window, a vector instruction in EL1 traps as
+before. The QEMU gate first failed on exactly this inversion (PR #1927).
+
 ## Gates (from the request)
 
 QEMU:

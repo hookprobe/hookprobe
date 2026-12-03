@@ -452,6 +452,10 @@ pub fn enable_identity() {
             ttbr = in(reg) l1 as u64,
             tmp = out(reg) _,
         );
+        // ADR 0072 rule 7: alignment checking off, explicitly (an FP grantee's NEON loads). HBoot leaves A = 0 (R0
+        // read 0x30d00800); this makes it a property of the kernel, not of the boot path.
+        #[cfg(feature = "fpgrant")]
+        core::arch::asm!("mrs {t}, sctlr_el1", "bic {t}, {t}, #(1 << 1)", "msr sctlr_el1, {t}", "isb", t = out(reg) _, options(nostack));
     }
 }
 
