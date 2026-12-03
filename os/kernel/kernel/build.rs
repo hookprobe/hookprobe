@@ -69,6 +69,7 @@ fn main() {
     if std::env::var("CARGO_FEATURE_SMP_GATES").is_ok() {
         let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", feat, "worker_engine.elf");
+        engine_byte_load_gate(&std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("worker_engine.elf"));
     }
     // The engine gate's signed model: QEMU `smpboot`, and the CM5 bench `smpengine` (P4, built for the A76 target).
     if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() || std::env::var("CARGO_FEATURE_SMPENGINE").is_ok() {
@@ -1015,4 +1016,43 @@ fn model_real_inputs(out_dir: &str) {
     std::fs::File::open(&p).unwrap_or_else(|e| panic!("HEQK_MODEL_REAL_HNX={p}: {e}")).take(64 * 1024).read_to_end(&mut head).unwrap();
     assert!(head.len() >= 4096, "HEQK_MODEL_REAL_HNX={p}: shorter than an HNX prefix");
     std::fs::write(out.join("model_real_head.bin"), &head).unwrap();
+}
+
+/// KR-4 gate: the worker engine must be built WITHOUT strict-align (worker-engine/.cargo/config.toml). Under
+/// strict-align every 16-byte NEON load becomes 16 byte loads, and the kernels run 3-4x slower: the build would still
+/// pass every functional gate, only slowly. So count the byte-load instructions (LDRB / LDRSB, every addressing form)
+/// in the engine's .text and refuse the build above the bound. 2026-12-03: 1,230 without strict-align, 4,809 with it.
+fn engine_byte_load_gate(elf: &std::path::Path) {
+    const MAX_BYTE_LOADS: usize = 2000;
+    let b = std::fs::read(elf).unwrap_or_else(|e| panic!("KR-4 gate: cannot read {}: {e}", elf.display()));
+    let u16le = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
+    let u32le = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    let u64le = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap()) as usize;
+    assert!(b.len() > 0x40 && &b[..4] == b"\x7fELF" && b[4] == 2, "KR-4 gate: {} is not an ELF64", elf.display());
+    let (shoff, shentsize, shnum, shstrndx) = (u64le(0x28), u16le(0x3A), u16le(0x3C), u16le(0x3E));
+    let sh = |i: usize| shoff + i * shentsize;
+    let stro = u64le(sh(shstrndx) + 0x18);
+    let text = (0..shnum).find(|&i| {
+        let n = stro + u32le(sh(i)) as usize;
+        b.get(n..n + 6) == Some(b".text\0")
+    });
+    let Some(t) = text else { panic!("KR-4 gate: no .text in {}", elf.display()) };
+    let (off, size) = (u64le(sh(t) + 0x18), u64le(sh(t) + 0x20));
+    let n = b[off..off + size]
+        .chunks_exact(4)
+        .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+        .filter(|&w| {
+            // size = 00, V = 0: LDRB/LDRSB unsigned offset; LDURB/LDRB post/pre-index (and the LDRSB forms); register
+            (w & 0xFFC0_0000) == 0x3940_0000 || (w & 0xFF80_0000) == 0x3980_0000
+                || ((w & 0xFFA0_0000) == 0x3880_0000 || (w & 0xFFE0_0000) == 0x3840_0000) && (w >> 10) & 3 != 2
+                || (w & 0xFFA0_0C00) == 0x38A0_0800 || (w & 0xFFE0_0C00) == 0x3860_0800
+        })
+        .count();
+    println!("cargo:warning=KR-4 gate: worker engine .text has {n} byte loads (bound {MAX_BYTE_LOADS})");
+    assert!(
+        n <= MAX_BYTE_LOADS,
+        "KR-4 gate: the worker engine has {n} byte loads in .text (bound {MAX_BYTE_LOADS}): it was built with strict-align, \
+         so every NEON vector load is split into byte loads (3-4x slower). worker-engine/.cargo/config.toml must keep \
+         target-feature=-strict-align"
+    );
 }
