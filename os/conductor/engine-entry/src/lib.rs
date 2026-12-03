@@ -36,6 +36,7 @@ use core::mem::{align_of, size_of};
 use core::sync::atomic::{AtomicBool, AtomicU32};
 use neuro_gguf::hnx::reopen_bundle;
 use neuro_gguf::p0::{self, Mem, Session};
+use neuro_kernels::pair::Mate;
 use neuro_kernels::Simd;
 use neuro_lm::qwen3::Layer;
 
@@ -293,17 +294,33 @@ pub struct Job<'a, 'l> {
 /// Run one job. Returns `(status, value)` for the executive's `Done`: on `OK`, `value` is the answer's length
 /// after the 16-byte header in `result`.
 pub fn run(job: Job<'_, '_>) -> (u32, u64) {
-    run_on(job, None)
+    run_on(job, None, None)
 }
 
 /// [`run`], taking up the cache the last job left in `job.arena` and leaving this job's for the next. The
 /// answer is the one [`run`] gives; the fourth counter of the result header says how many prompt tokens were
 /// not fed again. See [`Kept`] for what the caller promises.
 pub fn run_kept(job: Job<'_, '_>, kept: &mut Kept) -> (u32, u64) {
-    run_on(job, Some(kept))
+    run_on(job, Some(kept), None)
 }
 
-fn run_on(job: Job<'_, '_>, kept: Option<&mut Kept>) -> (u32, u64) {
+/// [`run_kept`] with a second core for the matrix products: while this job runs, another core may call
+/// [`help`] on the same `mate`. The answer and the counters are those of [`run_kept`]; a helper that never
+/// comes, or leaves, changes only the time.
+pub fn run_kept_with<'a>(job: Job<'a, '_>, kept: &mut Kept, mate: &'a Mate) -> (u32, u64) {
+    run_on(job, Some(kept), Some(mate))
+}
+
+/// The second core's side of [`run_kept_with`]: take matrix halves from `mate` until `stop` is set. Uses no
+/// arena, no model handle and no result window of its own: it reads the model and the lead's activations and
+/// writes into the lead's working memory, through references the lead hands over for one product at a time.
+/// So this core must see the model region and the lead's arena at the lead's addresses, and have FP/SIMD
+/// enabled as the lead has.
+pub fn help(mate: &Mate, stop: &AtomicBool) {
+    mate.serve(|| stop.load(core::sync::atomic::Ordering::Acquire));
+}
+
+fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>) -> (u32, u64) {
     let Job { model, arena, limits, simd, op: job_op, a, b, link, result } = job;
     if !matches!(job_op, op::ENGINE_INFER | op::ENGINE_INVESTIGATE) {
         return (status::UNKNOWN_OP, 0);
@@ -345,7 +362,7 @@ fn run_on(job: Job<'_, '_>, kept: Option<&mut Kept>) -> (u32, u64) {
         return (refused(code::MODEL), 0);
     };
     // No clock on a compute core: the times in a result are core 0's to measure.
-    let mut engine = P0Executor::new(session, [0; 32], cps, buf, || 0).with_max_answer(answer);
+    let mut engine = P0Executor::new(session, [0; 32], cps, buf, || 0).with_max_answer(answer).with_mate(mate);
     let Some(kept) = kept else {
         return core_job::run(&mut engine, job_op, a, b, link, result);
     };
@@ -402,7 +419,7 @@ pub unsafe extern "C" fn engine_infer(args: *const InferArgs) -> u32 {
         return refused(code::NULL);
     }
     // SAFETY: the caller's promises, passed on.
-    let (st, value) = unsafe { over_pointers(&g, None) };
+    let (st, value) = unsafe { over_pointers(&g, None, None) };
     // SAFETY: `value` points to a live word. It is written on every path, so the caller never reads a stale one.
     unsafe { g.value.write(value) };
     st
@@ -425,15 +442,54 @@ pub unsafe extern "C" fn engine_infer_kept(args: *const InferArgs, kept: *mut Ke
         return refused(code::NULL);
     }
     // SAFETY: the caller's promises, passed on; `kept` is live and exclusively ours for the call.
-    let (st, value) = unsafe { over_pointers(&g, Some(&mut *kept)) };
+    let (st, value) = unsafe { over_pointers(&g, Some(&mut *kept), None) };
     // SAFETY: as in `engine_infer`.
     unsafe { g.value.write(value) };
     st
 }
 
+/// [`engine_infer_kept`] with a second core: [`run_kept_with`] for an engine image's entry stub. While it runs,
+/// another worker core may call [`engine_help`] with the same `mate`.
+///
+/// # Safety
+/// As [`engine_infer_kept`], and:
+/// - `mate` points to a live [`Mate`] that stays live for the whole call and that no other job leads;
+/// - any core that calls [`engine_help`] on it sees the model region and this call's `arena` at the same
+///   addresses as this core, with FP/SIMD enabled as `path` promises for this one.
+pub unsafe extern "C" fn engine_infer_kept_mate(args: *const InferArgs, kept: *mut Kept, mate: *const Mate) -> u32 {
+    if args.is_null() || kept.is_null() || mate.is_null() {
+        return refused(code::NULL);
+    }
+    // SAFETY: `args` is non-null and, by the caller's promise, points to a live `InferArgs`.
+    let g = unsafe { *args };
+    if g.model.is_null() || g.arena.is_null() || g.window.is_null() || g.result.is_null() || g.progress.is_null() || g.cancel.is_null() || g.value.is_null() {
+        return refused(code::NULL);
+    }
+    // SAFETY: the caller's promises, passed on; `kept` and `mate` are non-null and live.
+    let (st, value) = unsafe { over_pointers(&g, Some(&mut *kept), Some(&*mate)) };
+    // SAFETY: `value` points to a live word. It is written on every path, so the caller never reads a stale one.
+    unsafe { g.value.write(value) };
+    st
+}
+
+/// The helper core's entry: [`help`] until `*stop` is set. Returns [`status::OK`].
+///
+/// # Safety
+/// `mate` and `stop` point to a live [`Mate`] and a live flag for the whole call; this core meets what
+/// [`engine_infer_kept_mate`] asks of a helper (same addresses for the model region and the lead's arena,
+/// FP/SIMD enabled).
+pub unsafe extern "C" fn engine_help(mate: *const Mate, stop: *const AtomicBool) -> u32 {
+    if mate.is_null() || stop.is_null() {
+        return refused(code::NULL);
+    }
+    // SAFETY: both are non-null and, by the caller's promise, live for the call.
+    unsafe { help(&*mate, &*stop) };
+    status::OK
+}
+
 /// # Safety
 /// As [`engine_infer`], with no null pointer in `g`.
-unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>) -> (u32, u64) {
+unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Mate>) -> (u32, u64) {
     let len = |n: u64| usize::try_from(n).ok();
     let (Some(model_len), Some(arena_len), Some(window_len), Some(result_len)) = (len(g.model_len), len(g.arena_len), len(g.window_len), len(g.result_len)) else {
         return (refused(code::LIMITS), 0);
@@ -460,6 +516,7 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>) -> (u32, u64) {
             result: core::slice::from_raw_parts_mut(g.result, result_len),
             },
             kept,
+            mate,
         )
     }
 }

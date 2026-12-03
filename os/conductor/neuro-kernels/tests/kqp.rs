@@ -181,6 +181,17 @@ fn a_full_batch_of_columns_is_the_reference_column_by_column() {
                 }));
                 assert_eq!(got, want, "{kind:?} case {case} {}: {n} columns", simd.name());
                 values += n * rows;
+                // Cut by rows (the two-core form): each part alone gives its rows of the whole.
+                match kqp::split_rows(kind, &p, rows, cols) {
+                    None => assert!(rows <= 4, "{rows} rows were not cut"),
+                    Some((pa, ra, pb, rb2)) => {
+                        assert!(ra % 4 == 0 && ra > 0 && ra + rb2 == rows && pa.len() + pb.len() == p.len());
+                        let mut cut = vec![vec![i64::MIN; rows]; n];
+                        assert!(kqp::matvec_multi(simd, kind, pa, ra, &acts, wexp, |j, i, v| cut[j][i] = v));
+                        assert!(kqp::matvec_multi(simd, kind, pb, rb2, &acts, wexp, |j, i, v| cut[j][ra + i] = v));
+                        assert_eq!(cut, want, "{kind:?} case {case} {}: cut at row {ra}", simd.name());
+                    }
+                }
             }
         }
     }

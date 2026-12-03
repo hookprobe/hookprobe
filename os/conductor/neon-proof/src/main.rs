@@ -486,7 +486,7 @@ fn qwen3_proof(u: &mut Uart, simd: Simd, rng: &mut Rng) {
     };
     let mut layer = || Layer { attn_norm: gain(64), wq: mat(QD, 64), wk: mat(KVD, 64), wv: mat(KVD, 64), wo: mat(64, QD), q_norm: gain(32), k_norm: gain(32), ffn_norm: gain(64), w_gate: mat(128, 64), w_up: mat(128, 64), w_down: mat(64, 128) };
     let layers = [layer(), layer()];
-    let model = Model { dims: D, embed: Mat::gguf(128, 64, &w[embed_off..]), layers: &layers, final_norm: &g[NORMS - 256..], head: None, rope: &tables::ROPE_NEOX, eps: tables::EPS_BITS, kq_scale: tables::KQ_SCALE_BITS };
+    let model = Model { dims: D, embed: Mat::gguf(128, 64, &w[embed_off..]), layers: &layers, final_norm: &g[NORMS - 256..], head: None, rope: &tables::ROPE_NEOX, eps: tables::EPS_BITS, kq_scale: tables::KQ_SCALE_BITS, mate: None };
     if model.check().is_err() {
         let _ = writeln!(u, "FAIL: qwen3 model shapes");
         exit(1);
