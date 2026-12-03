@@ -360,6 +360,8 @@ budget. Copilot and tool stay off the on-device path (§8).
 
 ## 11. Note: a likely cause of the remaining ~4.4× (2026-12-03, not yet confirmed on metal)
 
+*(Confirmed on metal in §12: the job went from 494.5 to 225.3 s, about 2.2×. The 3.5-minute estimate below was close; the measurement is 3.75 minutes.)*
+
 The Conductor found a probable cause of §7's unexplained ~4.4× (KR-4, `os/conductor/KERNEL_REQUESTS.md`):
 - **The cause.** The kernel builds the worker engine for `aarch64-unknown-none`, whose default features include
   `+strict-align`. Under it, every 16-byte NEON load becomes 16 single-byte loads.
@@ -380,3 +382,44 @@ would shrink in proportion. The 320 bound (§10) would put the worst case near 4
 
 **For the record:** the CM5 candidate is packed at context 4,096, not the 2,048 of the build-host measurements,
 because the investigation prompt does not fit 2,048. The cost is arena memory (474 vs 248 MiB per worker), not time.
+
+## 12. Confirmed on metal: KR-4 (2026-12-03, `[P-model-real]`, #1921)
+
+HomePods built the worker engine without strict-align and cleared `SCTLR_EL1.A` on worker cores (#1921). They then
+re-ran the golden job on the CM5: A76 at 2.4 GHz, one worker, ftFg Q4_K_M, context 4,096. Evidence:
+`docs/design/metal-evidence/20261203-model-kr4-metal.md`. **The answer is byte-identical (586 B).** These figures
+replace §7's for every later calculation; the 767 ms and 493 s figures belong to the strict-align build.
+
+| | Strict-align build | KR-4 build | Factor |
+|---|---|---|---|
+| Golden job, empty cache | 494.5 s | **225.3 s (3.75 min)** | 2.2× |
+| Per prefill pass (16 tokens) | 5,045 ms | **2,577 ms** | 2.0× |
+| Per answer token | 768 ms | **244 ms** (4.1 tokens/s) | 3.1× |
+
+**Against the predictions:**
+- The Mac flag test (§11) predicted answer 3.4× and prefill 2.0×. The board gave 3.1× and 2.0×.
+- The Conductor's A76 cost model predicted about 175 ms per token. The board is 1.4× slower than that; the cause is
+  not measured.
+- Against a Mac core the board is now about 4.5× slower per answer token and 4.7× per prefill pass, down from 14.2×
+  and 9.2×. Per answer token it is 2.3× above the memory floor of §7 (107 ms).
+- The PC-sample histogram now shows the expected shape. The quantised kernels and attention take about 80% of the
+  answer phase, and `memset` has left the top buckets.
+
+**§3's levers at the KR-4 speed** (same method: passes × 2.577 s + 184 tokens × 0.244 s; the "now" row reproduces
+the measured 225.3 s):
+
+| | Golden window |
+|---|---|
+| **Now** | **3.75 min** (70 passes) |
+| **A.** prefix KV cache (already in the engine) | 3.1 min (54 passes) |
+| **B.** A + static system prompt | 2.5 min (41 passes) |
+| The answer phase alone | 0.75 min |
+
+A saves about 41 s and B about 75 s per explanation: 18% and 33% of the job. Prefill is now 80% of the job, so the
+prompt levers matter slightly more in proportion than at §7's speed, but less in absolute time.
+
+**The answer bound.** The contract's worst case at 320 tokens (75 passes, 320 answer tokens) is 193 + 78 ≈ **271 s
+(4.5 min)**, against the unchanged 900-second ceiling. It was about 622 s on the strict-align build.
+
+**What this changes for Neuro:** nothing in the model, the 320 bound or the gates (§10). Lever B is still the
+operator's choice; it is worth about 75 s per job at this speed.
