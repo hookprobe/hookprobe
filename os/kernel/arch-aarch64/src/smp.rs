@@ -607,6 +607,14 @@ pub fn pair() -> Option<(usize, usize)> {
     (l != 0).then(|| (l, PAIR_HELP.load(Ordering::Relaxed) as usize))
 }
 
+/// KR-5: the halves the helper has run since boot: `Mate`'s second word (offset 8, a `u32`; `neuro_kernels::pair::Mate`
+/// is `repr(C)` and promises this layout, conductor #1939). Read-only diagnostics for `[P-model-pair]`.
+#[cfg(feature = "enginepair")]
+pub fn pair_helped() -> u32 {
+    // SAFETY: an aligned u32 inside the mate page; the workers write it atomically, this is a plain observation.
+    unsafe { core::ptr::read_volatile((core::ptr::addr_of!(MATE_PAGE) as *const u8).add(8) as *const u32) }
+}
+
 /// The mate word's address if worker `idx` leads (first) or helps (second) the pair.
 fn pair_mate(idx: usize) -> (u64, u64) {
     #[cfg(feature = "enginepair")]
