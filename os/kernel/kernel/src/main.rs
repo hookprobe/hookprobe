@@ -673,6 +673,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
             kprint!(" hboot: BootInfo v{} @ {:#x} — verified handoff\n", bi.version, bootinfo_pa);
             kprint!(" hboot: kernel {:#x} ({} bytes), dtb {:#x}, el2_gate={}\n",
                 bi.kernel_pa, bi.kernel_size, bi.dtb_pa, bi.el2_gate);
+            rtwdog::note_fw_rsts(bi.dtb_pa); // PS-36: the bootloader's PM_RSTS, read before the DTB memory is reused
             // ADR 0060 S0b: behind HBoot's gate a core is started only through `hvc #4` (there `hvc #0` = reboot).
             #[cfg(feature = "smp-gates")]
             arch_aarch64::smp::set_hboot_gate(bi.el2_gate != 0);
@@ -4492,6 +4493,8 @@ fn cm5_p10_probe() {
                         }
                         #[cfg(feature = "crashtest")]
                         let crash_at = now() + 120 * freq;
+                        #[cfg(feature = "wdtest")]
+                        let hang_at = now() + 300 * freq;
                         loop {
                             rtwdog::pet(now(), freq);
                             // G19: drive the super-PoP tunnel (handshake / keepalive / re-handshake); idle without a policy.
@@ -4522,6 +4525,16 @@ fn cm5_p10_probe() {
                             #[cfg(feature = "crashtest")]
                             if now() > crash_at && rtwdog::last_crash().is_none() { // once: the boot that reports it runs on
                                 panic!("crashtest: deliberate panic 120 s into the AP loop (bench build)");
+                            }
+                            // PS-36 (bench): a hang the runtime watchdog must recover. Only once it is armed (the trial confirmed, so
+                            // the reset cannot read as a failed trial) and once (the boot after a watchdog reset runs on).
+                            #[cfg(feature = "wdtest")]
+                            if now() > hang_at && rtwdog::stats(freq).0 && !rtwdog::prev_reset_was_watchdog() {
+                                kprint!(" [WDTEST] hang 300 s into the AP loop (bench build): IRQs masked, no more pets — the PM watchdog must reset the board\n");
+                                unsafe { core::arch::asm!("msr daifset, #0xf", options(nomem, nostack)) };
+                                loop {
+                                    core::hint::spin_loop();
+                                }
                             }
                             #[cfg(all(feature = "p15-write", feature = "mcserve"))]
                             {
