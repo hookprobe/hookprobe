@@ -47,7 +47,7 @@ step. **Inputs:** the post-soak gap assessment (PS-xx rows), ADRs 0060/0061/0072
 |---|---|---|
 | **KR-2 PR-3**: boot admission, kind 2 before the workers and kind 1 after the store mounts, behind `kr2`, with K2 (floor after commit), K3 (timing), K4 (degrade, never STOP) | Conductor session or architect | [P-wl-load] / [P-wl-refuse] / [P-wl-update] green. Align with hookprobes |
 | Model phase 2: the `model` upload type (64 KiB chunks), HQMSIG1 hybrid signature | Conductor session or architect | QEMU rows green. Align with hookprobes (model trust, PS-24) |
-| **PS-38**: index-panic audit of every network parser | architect | findings filed. Fixes queued for phase 4 |
+| **PS-38**: index-panic audit of every network parser | architect | **done 2026-12-03 (PR ps38-parser-sweep):** host sweep `hal/src/fuzzsweep*.rs` (32 parsers in hal, kernel and arch, seeded positive controls, 2M mutations each locally, 40k in CI g1) found no panic on peer bytes; 3 implicit caller contracts made local (`apcore::client4` length, `reject4/6` and `ip6lan` output-buffer floors). Complements the QEMU `[P-fuzz]` |
 
 ## Phase 4: shipping kernel fixes
 

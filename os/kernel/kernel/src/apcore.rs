@@ -576,6 +576,11 @@ pub fn client4<N: ApNic>(
     nic: &mut N,
     reply: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Client4 {
+    // PS-38: the reads below need an Ethernet + IPv4 header. Both loop callers check `>= 34` first; the check is here
+    // too so the function carries its own bound (a new caller cannot turn a short frame into an EL1 panic).
+    if frame.len() < 34 {
+        return Client4::Trunc;
+    }
     let mut smac = [0u8; 6];
     smac.copy_from_slice(&frame[6..12]);
     let mut sip = [0u8; 4];
