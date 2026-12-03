@@ -51,19 +51,21 @@ case "$PROFILE" in
       local m; m=$(stat -c %s "$GATE_R_SERIAL")
       echo "===ROW=$1 ($2 x$3)==="
       ssh -o ConnectTimeout=5 "$GATE_R_PI" "sudo -S -p '' env GATE_R_DST_MAC=$AP_LAN_MAC GATE_R_DST_IP=10.99.0.1 GATE_R_SRC_IP=$PI_IP GATE_R_VLAN=0 python3 -I /tmp/gate-r-frames.py $PI_IF $2 $3" < "$GATE_R_PI_PWFILE"
-      sleep "${GATE_R_LAN_GAP:-20}" # beyond rule 112's 10 s broadcast window: the next ARP row starts unthrottled
+      sleep "${GATE_R_LAN_GAP:-25}" # beyond rule 112's 10 s broadcast window: the next ARP row starts unthrottled
       tail -c +$((m + 1)) "$GATE_R_SERIAL" | tr -d '\r\000' > "$GATE_R_LAN_DIR/$1.log"
     }
     echo "###MATRIX-START###"
-    # Every ARP row is BROADCAST from the one station: 40 + 40 within rule 112's 10 s window tripped the storm limiter in
-    # the 2026-12-03 run 3 (F10's slice showed rule 112, F5 was rate-dropped before rule 101 could log). 20 frames per row,
-    # a 20 s gap, and the two rows that run 3 lost go first, before any broadcast history from this station.
+    # One station sends every row, and the IDS logs one EVENT per (rule, source) per ALERT_DEDUP_SECS = 60 s (rules.rs):
+    # two rows of the same rule inside a minute leave the second with no event (runs 3/4 on 2026-12-03 lost exactly the
+    # second row of 101 = F5/F9 and of 102 = F10/L3, whichever order they ran in). So the same-rule pairs are split:
+    # F5 (101), F10 (102), F8 (110), F1 (none), then F9 (101) and L3 (102) over 60 s after their first. The gap also
+    # keeps the broadcast ARP rows out of each other's rule-112 storm window.
     lanrow F5 F5_arp_trunc 20
     lanrow F10 F10_arp_mismatch 20
+    lanrow F8 F8_double_vlan 20
+    lanrow F1 F1_iphone_arp42 20
     lanrow F9 F9_arp_malformed 20
     lanrow L3 L3_arp_flipflop 20
-    lanrow F1 F1_iphone_arp42 20
-    lanrow F8 F8_double_vlan 20
     echo "###MATRIX-END###"
     exit 0 ;;
   *) echo "unknown GATE_R_PROFILE=$PROFILE (prod | ap-wan | ap-lan)" >&2; exit 2 ;;
