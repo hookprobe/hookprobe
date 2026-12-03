@@ -46,7 +46,10 @@ wait_for "$mark" "\[OTA\] COMMITTED" 360; chk $? "commit-on-health: committed on
 
 # 3. cold boot runs the new build
 mark=$(stat -c %s "$LOG")
-python3 "$HERE/cm5-relay.py" --backend nano --dev auto cycle >/dev/null 2>&1
+# the relay helper's output is kept and its result checked: on 2026-12-02 this cycle left the board running with the
+# output thrown away, so the cold-boot rows failed with no trace of why (the same helper worked on the next run)
+RLY=$(python3 "$HERE/cm5-relay.py" --backend nano --dev auto cycle 2>&1); rc=$?; echo "$RLY" | sed 's/^/  relay: /'
+chk $rc "the relay power-cycled the board (cm5-relay.py cycle: IN1 on, 5 s, IN1 off)"
 wait_for "$mark" "\[OTA\] this boot: Cold build=$BID" 300; chk $? "after a power cycle the COLD boot runs the new build"
 since "$mark" | grep -a "secure boot: PASS" >/dev/null; chk $? "HBoot verified the committed image at the cold boot"
 
