@@ -512,6 +512,25 @@ fn the_kernel_builds_the_worker_engine_without_strict_align() {
     assert!(smp.contains("SCTLR_A: u64 = 1 << 1"), "SCTLR_A is not bit 1");
 }
 
+/// KR-5 drift gate: what the kernel's side of a two-core job relies on in the engine, read from its source.
+/// The mate is a zeroed page (so `Mate` must stay valid as all zero: `neuro-kernels/tests/pair.rs`), the lead
+/// calls the entry with a mate, the helper calls `engine_help`, and the helper maps the lead's stack.
+#[test]
+fn the_kernel_pairs_two_workers_as_the_engine_expects() {
+    let kernel = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kernel");
+    let code = |rel: &str| -> String {
+        let text = std::fs::read_to_string(kernel.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
+    };
+    let smp = code("arch-aarch64/src/smp.rs");
+    assert!(smp.contains("static mut MATE_PAGE: MatePage = MatePage([0; 512]);"), "the mate page is no longer a zeroed static");
+    assert!(smp.contains("addr_of!(CORES[lead])"), "the helper no longer maps the lead's CoreShared (its stack)");
+    let engine = code("worker-engine/src/main.rs");
+    assert!(engine.contains("engine_infer_kept_mate(&args, kept, env.mate"), "the lead no longer passes the mate");
+    assert!(engine.contains("engine_help(env.mate"), "the helper no longer calls engine_help on the mate");
+    assert_eq!(std::mem::size_of::<neuro_kernels::pair::Mate>(), 16);
+}
+
 /// The stack a worker core gets (`os/kernel/arch-aarch64/src/smp.rs`, `STACK_SIZE`), and what of it the engine
 /// job may use: the rest is for the worker executive's own frames and an exception entry.
 const WORKER_STACK: usize = 16 * 1024;

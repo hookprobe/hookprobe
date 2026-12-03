@@ -29,12 +29,19 @@ fn done() -> *mut Task {
 }
 
 /// The slot. One lead at a time; any number of helpers.
+///
+/// **Layout promise (the kernel relies on it, `os/kernel/arch-aarch64/src/smp.rs`, `MATE_PAGE`):** memory that is
+/// all zero and aligned for a pointer is a valid, empty `Mate`, equal to [`Mate::new`]; a `Mate` is at most 16
+/// bytes. `tests/pair.rs` holds both.
+#[repr(C)]
 pub struct Mate {
     /// Null: empty. A `Task` address: posted. [`taken`]: a helper runs it. [`done`]: the helper finished it.
     slot: AtomicPtr<Task>,
     /// Pieces helpers have run, for tests and reports.
     helped: AtomicU32,
 }
+
+const _: () = assert!(core::mem::size_of::<Mate>() <= 16 && core::mem::align_of::<Mate>() <= 8);
 
 impl core::fmt::Debug for Mate {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

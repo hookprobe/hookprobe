@@ -94,3 +94,33 @@ fn a_second_lead_on_a_busy_slot_runs_its_own_pieces() {
     );
     assert_eq!((inner_a, inner_b, outer_b), (work(1, 50), work(2, 50), work(3, 50)));
 }
+
+/// The kernel hands the engine a zeroed page as the slot (`MATE_PAGE`): that must be an empty `Mate`.
+#[test]
+fn zeroed_memory_is_an_empty_mate() {
+    assert!(std::mem::size_of::<Mate>() <= 16);
+    #[repr(C, align(4096))]
+    struct Page([u64; 512]);
+    let page = Page([0; 512]);
+    // SAFETY: the page is aligned for and larger than a `Mate`, lives for the test, and all-zero bytes are a
+    // valid `Mate` (a null `AtomicPtr` and a zero `AtomicU32`), which is the promise under test.
+    let mate: &Mate = unsafe { &*(page.0.as_ptr() as *const Mate) };
+    let fresh = Mate::new();
+    // SAFETY: plain bytes of a live value; `Mate` is `repr(C)` and its padding, if any, was written as zero by
+    // neither side, so only the fields' bytes are compared.
+    let bytes = |m: &Mate| unsafe { std::slice::from_raw_parts(m as *const Mate as *const u8, 12) }.to_vec();
+    assert_eq!(bytes(mate), bytes(&fresh), "Mate::new() is not all zero");
+    assert_eq!(mate.helped(), 0);
+    assert!(!mate.help(), "an empty slot has nothing to run");
+    let (mut a, mut b) = (0, 0);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| mate.serve(|| stop.load(Ordering::Acquire)));
+        for i in 0..2000u64 {
+            mate.join(|| a += i, || b += 2 * i);
+        }
+        stop.store(true, Ordering::Release);
+    });
+    assert_eq!((a, b), (1_999_000, 3_998_000));
+    assert_eq!(page.0[2..], [0u64; 510], "nothing beyond the slot is written");
+}
