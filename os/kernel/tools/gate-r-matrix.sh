@@ -51,16 +51,19 @@ case "$PROFILE" in
       local m; m=$(stat -c %s "$GATE_R_SERIAL")
       echo "===ROW=$1 ($2 x$3)==="
       ssh -o ConnectTimeout=5 "$GATE_R_PI" "sudo -S -p '' env GATE_R_DST_MAC=$AP_LAN_MAC GATE_R_DST_IP=10.99.0.1 GATE_R_SRC_IP=$PI_IP GATE_R_VLAN=0 python3 -I /tmp/gate-r-frames.py $PI_IF $2 $3" < "$GATE_R_PI_PWFILE"
-      sleep 6
+      sleep "${GATE_R_LAN_GAP:-20}" # beyond rule 112's 10 s broadcast window: the next ARP row starts unthrottled
       tail -c +$((m + 1)) "$GATE_R_SERIAL" | tr -d '\r\000' > "$GATE_R_LAN_DIR/$1.log"
     }
     echo "###MATRIX-START###"
-    lanrow L3 L3_arp_flipflop 40
-    lanrow F10 F10_arp_mismatch 40
-    lanrow F5 F5_arp_trunc 40
-    lanrow F9 F9_arp_malformed 40
-    lanrow F1 F1_iphone_arp42 40
-    lanrow F8 F8_double_vlan 40
+    # Every ARP row is BROADCAST from the one station: 40 + 40 within rule 112's 10 s window tripped the storm limiter in
+    # the 2026-12-03 run 3 (F10's slice showed rule 112, F5 was rate-dropped before rule 101 could log). 20 frames per row,
+    # a 20 s gap, and the two rows that run 3 lost go first, before any broadcast history from this station.
+    lanrow F5 F5_arp_trunc 20
+    lanrow F10 F10_arp_mismatch 20
+    lanrow F9 F9_arp_malformed 20
+    lanrow L3 L3_arp_flipflop 20
+    lanrow F1 F1_iphone_arp42 20
+    lanrow F8 F8_double_vlan 20
     echo "###MATRIX-END###"
     exit 0 ;;
   *) echo "unknown GATE_R_PROFILE=$PROFILE (prod | ap-wan | ap-lan)" >&2; exit 2 ;;
