@@ -270,6 +270,8 @@ mod notify;
 mod packet;
 mod ratelimit;
 mod rtwdog;
+#[cfg(feature = "ctdudect")]
+mod ctdudect; // PS-31 bench: the SAE P-256 dudect run on the CM5
 mod segment;
 mod rules;
 mod scheduler;
@@ -4508,6 +4510,8 @@ fn cm5_p10_probe() {
                         let hang_at = now() + 300 * freq;
                         loop {
                             rtwdog::pet(now(), freq);
+                            #[cfg(feature = "ctdudect")]
+                            ctdudect::step(now(), freq); // PS-31 bench: ~20 ms of SAE timing measurements per iteration
                             // G19: drive the super-PoP tunnel (handshake / keepalive / re-handshake); idle without a policy.
                             #[cfg(all(feature = "securechannel", feature = "hboot"))]
                             if g19::enabled() {
