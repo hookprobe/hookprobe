@@ -5403,6 +5403,14 @@ fn cm5_p10_probe() {
                                     let frame = &rx[off..off + len];
                                     #[cfg(feature = "neuro")]
                                     neuro::tap(frame, true); // HookProbe Neuro: observe only (evidence), never a verdict
+                                    // PS-13 finding (Gate-R[ap] LAN rows, 2026-12-03): a station's ARP went to the AP's own
+                                    // responder and to proxy-ARP, and a VLAN-tagged frame was ignored, all without the IDS, so
+                                    // rules 101 / 102 / 110 never judged a Wi-Fi client. Those frames pass the IDS first now; a
+                                    // DROP is not answered, proxied or relayed.
+                                    'data: {
+                                    if apcore::lan_ids_first(frame) && packet::verdict_lan(frame).1 == packet::DROP {
+                                        break 'data;
+                                    }
                                     let act = cyw43::ap_handle_data(frame, &ap.bssid, &our_ip, &pool_base, &client_dns, &mut dh);
                                     // G10: an IPv6 Neighbour Solicitation from one station also goes to the others (as the
                                     // firmware's isolation would swallow it); the frame still continues to heqk's IPv6 LAN below.
@@ -5494,6 +5502,7 @@ fn cm5_p10_probe() {
                                             apcore::Client4::Forwarded(_) => {}
                                         }
                                     }
+                                    } // 'data
                                 }
                                 cyw43::ApEvent::Other => {
                                     wifi_frames += 1;
@@ -8365,7 +8374,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::lan_selftest();
         let _ = apcore::relay_selftest();
         let _ = apcore::txprio_selftest();
-        let _ = apcore::ladder_selftest(); #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
+        let _ = apcore::ladder_selftest();
+        let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
         let _ = ownerjournal::selftest();
         let _ = ownerjournal::sweep_selftest(); // release plan A9: replay under 3000 random corruptions
         let _ = rpmb::selftest();
