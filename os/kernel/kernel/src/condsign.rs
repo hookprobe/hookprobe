@@ -2297,7 +2297,7 @@ fn ledger_check(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, k: &LKeys, signe
 }
 
 /// Append one record: entry into the ring, then the anchor (a Signed record spends a token; a Refused one moves
-/// `ref_ms`; both carry the durable counter / epoch).
+/// `ref_ms`; a Revoked one does neither; all carry the durable counter / epoch).
 fn ledger_append(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, rec: &LRecord) -> Result<(), u16> {
     let k = lkeys().ok_or(REF_NO_KEY)?;
     let signed = rec.kind == LKind::Signed;
@@ -2316,7 +2316,10 @@ fn ledger_append(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, rec: &LRecord) 
     if signed {
         b.tokens -= 1;
     }
-    let ref_ms = if signed { led.ref_ms } else { b.accum_ms };
+    // only a Refused record moves the refusal window: a Revoked record (KR-3, #1898) is an owner action, not a refusal,
+    // and must not swallow the next refusal into a coalesced count
+    let refused = rec.kind == LKind::Refused;
+    let ref_ms = if refused { b.accum_ms } else { led.ref_ms };
     if !anchor_store(d, g.anc, &k.ledger, &ARec { a: next, head_f: f, b, ctr, epo, ref_ms }) {
         led.broken = Some(Broken::AnchorWrite); // the next boot rolls this entry forward
         return Err(REF_NO_LEDGER);
@@ -2325,7 +2328,7 @@ fn ledger_append(d: &mut dyn BlockDev, g: Geo, led: &mut Ledger, rec: &LRecord) 
     led.head_f = f;
     led.b = b;
     led.ref_ms = ref_ms;
-    if !signed {
+    if refused {
         led.ref_pend = 0;
     }
     led.entries += 1;
