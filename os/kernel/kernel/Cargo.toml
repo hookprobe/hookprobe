@@ -155,6 +155,9 @@ crashtest = []
 # with IRQs masked: the PM watchdog must reset the board, and the next boot must report the previous boot's journal
 # (/api/recoveries.previous_boot) and a watchdog reset. Once: not after a boot that itself followed a watchdog reset.
 wdtest = []
+# PS-31 BENCH only (tools/ci/shipping_guard.py forbids it): a dudect-style timing test of the SAE P-256 code
+# (hunting-and-pecking, H2E, commit) on the CM5, with a leaky control; [P-ct-sae] from the AP loop. Needs wpa3.
+ctdudect = ["wpa3"]
 # BENCH ONLY: the WPA3-SAE AP feasibility probe (arch-aarch64/wpa3probe). Never in a product image.
 wpa3probe = ["arch-aarch64/wpa3probe"]
 # REL-08: every WPA3 build carries the PMKID-cache expiry correction (the defect only exists when SAE stations key)

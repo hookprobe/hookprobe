@@ -68,6 +68,7 @@ FORBIDDEN = {
     "smpboot": "ADR 0060 QEMU SMP gates (semihosting exits, the build host's model TEST key)",
     "framefree": "ADR 0061 M3/D3 frame-pool free (bitmap, scrub, use-after-unmap walker) and its [P-frame-free] gate (bench until metal-proven)",
     "fpgrant": "ADR 0072 EL0 FP/SIMD grant (CPACR_EL1.FPEN in one server's excursion) and its [P-fpsimd-*] gates (bench until the G46 review)",
+    "ctdudect": "PS-31 dudect timing test of the SAE P-256 code from the AP loop (bench measurement only)",
     "emmchs": "eMMC HS52 + 8-bit bus through a whitelisted CMD6 (BUS_WIDTH / HS_TIMING only) and [P-emmc-bus] (bench until metal-proven and reviewed)",
     "kr2": "ADR 0074 KR-2 workload store types + verifier (QEMU/bench until PR-4 after the soak; the MVP image is frozen)",
     "kr2-degrade": "ADR 0074 KR-2 K4 QEMU gate: the built-in workloads are not used and the store holds a refused engine",
