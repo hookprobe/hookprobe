@@ -208,25 +208,49 @@ pub fn seg_reach_drops() -> u64 {
 /// *client* of the signed rule plane, never a bypass of it. Returns
 /// (dst_port, verdict) where verdict is PASS or DROP. Malformed/truncated frames
 /// fail closed to DROP. Same code path as the inline datapath verdict.
-/// The frame being classified arrived from the protected LAN side (a client / station port), not from the WAN.
-/// Set only around one `verdict_lan` call on core 0's packet path (single writer, ADR 0060); every other entry point
-/// leaves it false, so an unknown ingress is treated as the internet (fail-closed for rules 1/2/3).
-static INGRESS_LAN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Which side the frame being classified arrived on (PS-14). Set only around one `verdict_lan` / `verdict_wan` call on
+/// core 0's packet path (single writer, ADR 0060); every other entry point leaves it UNSCOPED: a path with no port
+/// distinction (the single-NIC sensor, the management plane, benches). Rules 1/2/3 treat UNSCOPED as the internet
+/// (fail-closed); rule 126 falls back to the source address there.
+pub(crate) const ING_UNSCOPED: u8 = 0;
+pub(crate) const ING_LAN: u8 = 1;
+pub(crate) const ING_WAN: u8 = 2;
+static INGRESS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(ING_UNSCOPED);
+
+/// Run `f` with the ingress side set to `side` (restored to UNSCOPED after).
+pub(crate) fn with_ingress<R>(side: u8, f: impl FnOnce() -> R) -> R {
+    INGRESS.store(side, Ordering::Relaxed);
+    let r = f();
+    INGRESS.store(ING_UNSCOPED, Ordering::Relaxed);
+    r
+}
 
 /// `verdict` for a frame received on a LAN-side port (operator 2026-11-30, Neuro doc 62 R-M5: the classic port blocks
 /// drop inbound traffic only; a LAN device's own use of those ports is observed). The scope comes from the ingress
 /// port, never from the source address: a WAN-side RFC 1918 / CGNAT neighbour or a spoofed private source is still
 /// the internet.
 pub fn verdict_lan(frame: &[u8]) -> (u16, u16) {
-    INGRESS_LAN.store(true, Ordering::Relaxed);
-    let r = verdict(frame);
-    INGRESS_LAN.store(false, Ordering::Relaxed);
-    r
+    with_ingress(ING_LAN, || verdict(frame))
 }
 
-/// True only inside `verdict_lan` (see `INGRESS_LAN`).
+/// `verdict` for a frame received on the WAN port (PS-14): whatever its source address, it is not a LAN device's
+/// (rule 126 never enforces on it; rules 1/2/3 drop it).
+pub fn verdict_wan(frame: &[u8]) -> (u16, u16) {
+    with_ingress(ING_WAN, || verdict(frame))
+}
+
+/// True only inside `verdict_lan`.
 pub fn ingress_is_lan() -> bool {
-    INGRESS_LAN.load(Ordering::Relaxed)
+    INGRESS.load(Ordering::Relaxed) == ING_LAN
+}
+
+/// The ingress side: `Some(true)` inside `verdict_lan`, `Some(false)` inside `verdict_wan`, `None` on an unscoped path.
+pub fn ingress_side() -> Option<bool> {
+    match INGRESS.load(Ordering::Relaxed) {
+        ING_LAN => Some(true),
+        ING_WAN => Some(false),
+        _ => None,
+    }
 }
 
 pub fn verdict(frame: &[u8]) -> (u16, u16) {
