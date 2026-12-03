@@ -951,7 +951,28 @@ fn boot_confirm() {
     // confirm is withheld and HBoot's trial watchdog falls back to the committed slot.
     #[cfg(feature = "emmchs")]
     if armed {
-        let _ = arch_aarch64::emmc::Emmc::probe();
+        // On metal 2026-12-03 the first probe here failed before EXT_CSD (no ladder rows; main's own probe later in
+        // the boot worked): up to 5 tries, 100 ms apart, each failure reported with its step.
+        for attempt in 1..=5u32 {
+            match arch_aarch64::emmc::Emmc::probe() {
+                Ok(_) => break,
+                Err((step, e)) => {
+                    kprint!(" [P-emmc-bus] probe attempt {} before the confirm failed at step {} ({:?})\n", attempt, step, e);
+                    let (f, t0): (u64, u64);
+                    unsafe {
+                        core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack));
+                        core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) t0, options(nomem, nostack));
+                    }
+                    loop {
+                        let t: u64;
+                        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) t, options(nomem, nostack)) };
+                        if t.wrapping_sub(t0) >= f / 10 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         if !arch_aarch64::emmc::bus_verified() {
             kprint!(" [HBoot-AB] WITHHELD — bench emmchs: no eMMC bus mode verified; not confirming, HBoot falls back to the committed slot\n");
             return;
