@@ -929,6 +929,69 @@ mod entry {
         assert!(refused_with(arena_need(&bent, LIMITS).unwrap_err(), ee::code::MODEL));
     }
 
+    /// The entry with a second core (`engine_infer_kept_mate`, `engine_help`). The tiny model's matrices are
+    /// `Q8_0` in the file's own layout, which is not cut by rows, so this is the entry's plumbing: the answer
+    /// and the kept cache are those of the one-core entry while a helper serves, and the refusals hold.
+    /// That cut matrices give the same numbers is `neuro-lm/tests/qwen3_kq.rs` and `neuro-gguf/tests/gguf.rs`.
+    #[test]
+    fn the_entry_with_a_second_core_answers_as_the_entry_with_one() {
+        let model = bundle_bytes(Some(7));
+        let need = arena_need(model, LIMITS).unwrap() as usize;
+        let mate = neuro_kernels::pair::Mate::new();
+        let stop = AtomicBool::new(false);
+        let (mut arena1, mut arena2) = (vec![0u8; need], vec![0u8; need]);
+        let (mut kept1, mut kept2) = (ee::Kept::EMPTY, ee::Kept::EMPTY);
+        std::thread::scope(|sc| {
+            // SAFETY: both point to live values that outlive the scope; a hosted thread shares the address
+            // space and has FP/SIMD.
+            let helper = sc.spawn(|| unsafe { ee::engine_help(&mate, &stop) });
+            for (i, window) in windows().iter().enumerate() {
+                let (mut r1, mut r2) = (vec![0u8; 8192], vec![0u8; 8192]);
+                let one = call_on(Call { model, arena: &mut arena1, window, result: &mut r1, cancel: false, limits: LIMITS, op: op::ENGINE_INFER, path: ee::path::SCALAR }, Some(&mut kept1));
+                let (progress, cancel) = (AtomicU32::new(9), AtomicBool::new(false));
+                let mut value = u64::MAX;
+                let args = InferArgs {
+                    model: model.as_ptr(),
+                    model_len: model.len() as u64,
+                    arena: arena2.as_mut_ptr(),
+                    arena_len: arena2.len() as u64,
+                    window: window.as_ptr(),
+                    window_len: window.len() as u64,
+                    result: r2.as_mut_ptr(),
+                    result_len: r2.len() as u64,
+                    progress: &progress,
+                    cancel: &cancel,
+                    value: &mut value,
+                    a: 0,
+                    b: window.len() as u64,
+                    limits: LIMITS,
+                    op: op::ENGINE_INFER,
+                    path: ee::path::SCALAR,
+                };
+                // SAFETY: live, distinct regions of the stated lengths; live words; a live block and mate.
+                let st = unsafe { ee::engine_infer_kept_mate(&args, &mut kept2, &mate) };
+                assert_eq!((st, value, progress.load(Ordering::Acquire)), one, "window {i}");
+                assert_eq!(st, status::OK);
+                assert_eq!(r1, r2, "window {i}: header and answer");
+                assert_eq!(kept1.tokens(), kept2.tokens(), "window {i}: the kept cache");
+                // Null pointers are refused before anything is read.
+                // SAFETY: as above, with one null each.
+                unsafe {
+                    assert!(refused_with(ee::engine_infer_kept_mate(&args, &mut kept2, std::ptr::null()), ee::code::NULL));
+                    assert!(refused_with(ee::engine_infer_kept_mate(&args, std::ptr::null_mut(), &mate), ee::code::NULL));
+                    assert!(refused_with(ee::engine_infer_kept_mate(std::ptr::null(), &mut kept2, &mate), ee::code::NULL));
+                }
+            }
+            stop.store(true, Ordering::Release);
+            assert_eq!(helper.join().unwrap(), status::OK, "the helper returns when it is told to stop");
+        });
+        // SAFETY: null arguments are refused before anything is read.
+        unsafe {
+            assert!(refused_with(ee::engine_help(std::ptr::null(), &stop), ee::code::NULL));
+            assert!(refused_with(ee::engine_help(&mate, std::ptr::null()), ee::code::NULL));
+        }
+    }
+
     #[test]
     fn the_whole_entry_fits_a_worker_core_stack() {
         // Unlike `the_engine_job_fits_a_worker_core_stack`, this includes opening the model and the session.

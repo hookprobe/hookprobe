@@ -538,7 +538,7 @@ fn qwen3_integer_engine_tracks_f64_runtime_on_the_same_weights() {
             head: None,
             rope: &rope,
             eps: 1e-6f32.to_bits(),
-            kq_scale: (1.0f32 / (D.head_dim as f32).sqrt()).to_bits(),
+            kq_scale: (1.0f32 / (D.head_dim as f32).sqrt()).to_bits(), mate: None,
         };
         model.check().unwrap();
         let (kvn, kvs) = D.kv_len();
@@ -595,7 +595,7 @@ fn qwen3_rejects_bad_models_and_inputs() {
         w_down: Mat::gguf(128, 384, l[10].clone().leak()),
     };
     let layers: Vec<Layer> = b.layers.iter().map(mk).collect();
-    let good = Model { dims: D, embed: Mat::gguf(384, 128, &b.embed), layers: &layers, final_norm: &b.final_norm, head: None, rope: &rope, eps: 1e-6f32.to_bits(), kq_scale: 0.125f32.to_bits() };
+    let good = Model { dims: D, embed: Mat::gguf(384, 128, &b.embed), layers: &layers, final_norm: &b.final_norm, head: None, rope: &rope, eps: 1e-6f32.to_bits(), kq_scale: 0.125f32.to_bits(), mate: None };
     good.check().unwrap();
     // A NaN gain, an infinite weight scale, a short matrix, a wrong rope table: all refused.
     let mut nan_norm = b.final_norm.clone();

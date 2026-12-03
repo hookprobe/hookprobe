@@ -407,6 +407,12 @@ fn entry(args: &[String]) {
     let t = Instant::now();
     // The progress word leaves 0 at the first answer token: a watcher (core 0's part on a device) times the phases.
     let (done, first_ns) = (AtomicBool::new(false), std::sync::atomic::AtomicU64::new(0));
+    let two_cores = match arg(args, "--cores").as_deref() {
+        None | Some("1") => false,
+        Some("2") => true,
+        Some(_) => die("--cores takes 1 or 2"),
+    };
+    let mate = neuro_kernels::pair::Mate::new();
     let (st, value) = std::thread::scope(|sc| {
         sc.spawn(|| {
             while !done.load(std::sync::atomic::Ordering::Relaxed) {
@@ -417,7 +423,15 @@ fn entry(args: &[String]) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         });
-        let r = ee::run(ee::Job { model: payload, arena: &mut arena, limits, simd: sd, op: op::ENGINE_INFER, a: 0, b: prompt.len() as u64, link: Link { window: &prompt, progress: &progress, cancel: &cancel }, result: &mut result });
+        let job = ee::Job { model: payload, arena: &mut arena, limits, simd: sd, op: op::ENGINE_INFER, a: 0, b: prompt.len() as u64, link: Link { window: &prompt, progress: &progress, cancel: &cancel }, result: &mut result };
+        // `--cores 2`: a second thread stands in for a second worker core (`engine_help` on a device).
+        let r = if two_cores {
+            sc.spawn(|| ee::help(&mate, &done));
+            let mut kept = ee::Kept::EMPTY;
+            ee::run_kept_with(job, &mut kept, &mate)
+        } else {
+            ee::run(job)
+        };
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         r
     });
@@ -425,6 +439,9 @@ fn entry(args: &[String]) {
     println!("\nentry: model region {} bytes (read-only), arena {:.1} MiB (one byte region, {}), reading the model's structure again {:?}", payload.len(), need_bytes as f64 / 1048576.0, sd.name(), reopen);
     if st != status::OK {
         die(&format!("entry: status {st:#x}"));
+    }
+    if two_cores {
+        println!("two cores: the second ran {} matrix halves", mate.helped());
     }
     let word = |i: usize| u32::from_le_bytes(result[i * 4..i * 4 + 4].try_into().unwrap_or([0; 4]));
     let answer = &result[HEADER..HEADER + value as usize];

@@ -19,6 +19,7 @@ use crate::{Dims, LmError};
 use neuro_kernels::hp;
 use neuro_kernels::kq::{self, Kq};
 use neuro_kernels::kqp;
+use neuro_kernels::pair::Mate;
 use neuro_kernels::q8::{self, Act};
 use neuro_kernels::Simd;
 
@@ -122,6 +123,14 @@ impl<'a> Mat<'a> {
         }
     }
 
+    /// This matrix as an upper and a lower part by rows, where its layout can be cut (the packed `Q4_K` /
+    /// `Q6_K` layout, the device's) and it is large enough to be worth a second core.
+    fn halves(&self) -> Option<(Mat<'a>, Mat<'a>)> {
+        let kind = self.kq.filter(|_| self.packed && self.rows >= SPLIT_MIN_ROWS)?;
+        let (wa, ra, wb, rb) = kqp::split_rows(kind, self.w, self.rows, self.cols)?;
+        Some((Mat { rows: ra, w: wa, ..*self }, Mat { rows: rb, w: wb, ..*self }))
+    }
+
     /// Only the rows in `list` (ascending) against `x`: `sink(row, value)`.
     fn apply_rows(&self, simd: Simd, x: &Act, list: &[u32], sink: impl FnMut(usize, i64)) -> bool {
         match self.kq {
@@ -170,6 +179,9 @@ pub struct Model<'a> {
     pub eps: u32,
     /// Attention score scale (1/sqrt(head_dim)), binary32 bits.
     pub kq_scale: u32,
+    /// A second core for the matrix products (`neuro_kernels::pair`), if the job has one. The numbers do not
+    /// depend on it: each product is cut by rows, and a row's value does not depend on who computes it.
+    pub mate: Option<&'a Mate>,
 }
 
 /// Longest context the attention arithmetic is proven for (no i64 overflow).
@@ -297,9 +309,30 @@ fn quantize_cols<'q>(x: &[i64], cols: usize, n: usize, xq: &'q mut [i8], xs: &'q
     Ok(())
 }
 
-/// `m` against `n` columns of `x`; `sink(column, row, value)`. Every column is bit-identical to a
-/// single-column pass; the matrix streams from memory once.
-fn gemm(simd: Simd, m: &Mat, x: &[i64], n: usize, xq: &mut [i8], xs: &mut [(i32, i32)], sink: impl FnMut(usize, usize, i64)) -> Result<(), LmError> {
+/// Matrices with fewer rows are not cut for a second core.
+const SPLIT_MIN_ROWS: usize = 256;
+
+/// What a product does with a value: store it, or add it to what is there (the residual stream).
+#[derive(Clone, Copy)]
+enum Put {
+    Set,
+    Add,
+}
+
+impl Put {
+    fn put(self, o: &mut i64, v: i64) {
+        *o = match self {
+            Put::Set => v,
+            Put::Add => o.saturating_add(v),
+        };
+    }
+}
+
+/// `m` against `n` columns of `x`; value `(column j, row r)` goes to `out[j * stride + r]` as `put` says.
+/// Every column is bit-identical to a single-column pass; the matrix streams from memory once. With a `mate`,
+/// the lower half of the rows may be computed on a second core: the same values in the same places.
+#[allow(clippy::too_many_arguments)]
+fn gemm(simd: Simd, mate: Option<&Mate>, m: &Mat, x: &[i64], n: usize, xq: &mut [i8], xs: &mut [(i32, i32)], out: &mut [i64], stride: usize, put: Put) -> Result<(), LmError> {
     let cols = m.cols;
     if x.len() < n * cols || xq.len() < n * cols || xs.len() < n * cols / q8::QK {
         return Err(LmError::Work);
@@ -311,26 +344,36 @@ fn gemm(simd: Simd, m: &Mat, x: &[i64], n: usize, xq: &mut [i8], xs: &mut [(i32,
         *d = a.ok_or(LmError::Work)?;
     }
     let xs_ref = list.get(..n).ok_or(LmError::Work)?;
-    if m.apply(simd, xs_ref, sink) {
+    if let (Some(mate), Some((upper, lower))) = (mate, m.halves()) {
+        if m.rows <= stride && stride != 0 && out.len() >= n * stride {
+            // Each column's rows as two disjoint pieces, one per half.
+            let mut up: [&mut [i64]; MAX_BATCH] = core::array::from_fn(|_| Default::default());
+            let mut low: [&mut [i64]; MAX_BATCH] = core::array::from_fn(|_| Default::default());
+            for ((col, u), l) in out.chunks_exact_mut(stride).take(n).zip(up.iter_mut()).zip(low.iter_mut()) {
+                let (a, b) = col.get_mut(..m.rows).ok_or(LmError::Work)?.split_at_mut_checked(upper.rows).ok_or(LmError::Work)?;
+                (*u, *l) = (a, b);
+            }
+            fn sink<'s, 'o>(part: &'s mut [&'o mut [i64]; MAX_BATCH], put: Put) -> impl FnMut(usize, usize, i64) + use<'s, 'o> {
+                move |j, r, v| {
+                    if let Some(o) = part.get_mut(j).and_then(|c| c.get_mut(r)) {
+                        put.put(o, v);
+                    }
+                }
+            }
+            let (mut ok_up, mut ok_low) = (false, false);
+            mate.join(|| ok_up = upper.apply(simd, xs_ref, sink(&mut up, put)), || ok_low = lower.apply(simd, xs_ref, sink(&mut low, put)));
+            return if ok_up && ok_low { Ok(()) } else { Err(LmError::Shape) };
+        }
+    }
+    let whole = |j: usize, r: usize, v: i64| {
+        if let Some(o) = out.get_mut(j * stride + r) {
+            put.put(o, v);
+        }
+    };
+    if m.apply(simd, xs_ref, whole) {
         Ok(())
     } else {
         Err(LmError::Shape)
-    }
-}
-
-fn into(out: &mut [i64], stride: usize) -> impl FnMut(usize, usize, i64) + '_ {
-    move |j, r, v| {
-        if let Some(o) = out.get_mut(j * stride + r) {
-            *o = v;
-        }
-    }
-}
-
-fn add_into(out: &mut [i64], stride: usize) -> impl FnMut(usize, usize, i64) + '_ {
-    move |j, r, v| {
-        if let Some(o) = out.get_mut(j * stride + r) {
-            *o = o.saturating_add(v);
-        }
     }
 }
 
@@ -421,9 +464,9 @@ impl Model<'_> {
             for c in xs_n.chunks_exact_mut(d) {
                 hp::rmsnorm(c, l.attn_norm, self.eps);
             }
-            gemm(simd, &l.wq, xn, n, xq, xs, into(q, qd))?;
-            gemm(simd, &l.wk, xn, n, xq, xs, into(k, kvd))?;
-            gemm(simd, &l.wv, xn, n, xq, xs, into(v, kvd))?;
+            gemm(simd, self.mate, &l.wq, xn, n, xq, xs, q, qd, Put::Set)?;
+            gemm(simd, self.mate, &l.wk, xn, n, xq, xs, k, kvd, Put::Set)?;
+            gemm(simd, self.mate, &l.wv, xn, n, xq, xs, v, kvd, Put::Set)?;
             // Norms, rotary position, cache writes: every column at its own position first, so that
             // column j then attends over exactly what a one-token pass at pos + j would see.
             for j in 0..n {
@@ -469,18 +512,18 @@ impl Model<'_> {
                     }
                 }
             }
-            gemm(simd, &l.wo, att, n, xq, xs, add_into(res, d))?;
+            gemm(simd, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
             xs_n.copy_from_slice(rs);
             for c in xs_n.chunks_exact_mut(d) {
                 hp::rmsnorm(c, l.ffn_norm, self.eps);
             }
-            gemm(simd, &l.w_gate, xn, n, xq, xs, into(gate, ffn))?;
-            gemm(simd, &l.w_up, xn, n, xq, xs, into(up, ffn))?;
+            gemm(simd, self.mate, &l.w_gate, xn, n, xq, xs, gate, ffn, Put::Set)?;
+            gemm(simd, self.mate, &l.w_up, xn, n, xq, xs, up, ffn, Put::Set)?;
             for (gc, uc) in gate.chunks_exact_mut(ffn).zip(up.chunks_exact(ffn)).take(n) {
                 hp::swiglu(gc, uc);
             }
-            gemm(simd, &l.w_down, gate, n, xq, xs, add_into(res, d))?;
+            gemm(simd, self.mate, &l.w_down, gate, n, xq, xs, res, d, Put::Add)?;
         }
         let hm = self.head.as_ref().unwrap_or(&self.embed);
         let vocab = dm.vocab;
@@ -516,7 +559,7 @@ impl Model<'_> {
                 // Head::All writes column j at j; Head::Last writes its single column at n - 1.
                 let base = first * vocab;
                 let out = logits.get_mut(base..base + m * vocab).ok_or(LmError::Work)?;
-                gemm(simd, hm, xn, m, xq, xs, into(out, vocab))?;
+                gemm(simd, self.mate, hm, xn, m, xq, xs, out, vocab, Put::Set)?;
             }
         }
         Ok(())

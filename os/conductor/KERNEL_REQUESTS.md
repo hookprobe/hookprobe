@@ -396,6 +396,78 @@ both on the kernel side.
 - If you would rather not change the flag, the alternative is on my side: every load in the kernels through
   inline assembly. It needs A clear as well, costs the compiler's view of those loads, and I would not choose it.
 
+## KR-5 — One job on two worker cores (2026-12-03)
+
+**Asked by the operator on 2026-12-03 ("build it"). The engine side is on main; nothing changes for a kernel
+that does not use it: `engine_infer_kept` and `InferArgs` are as they were.**
+
+### What the engine does
+
+Each matrix product of the model is cut by rows at a group of four (`neuro_kernels::kqp::split_rows`, the packed
+`Q4_K` / `Q6_K` layout). The lead core computes the upper half and the helper core the lower half, into the
+lead's own output buffers. A row's value does not depend on who computes it, so the answer bytes, the counters
+and the kept cache are those of one core. Attention, norms and the decoding stay on the lead.
+
+The two cores meet in one word, `neuro_kernels::pair::Mate` (one `AtomicPtr`, no lock, no allocation, no
+kernel call). The lead posts the lower half, computes the upper half, then takes the lower half back if nobody
+started it, or waits until the helper has finished it. So:
+- no helper, a late helper, a helper that stops: the same answer, only slower (down to one core's time);
+- nothing is shared between jobs: the slot is empty whenever the lead is not inside a product.
+
+### The two entries (`conductor_engine_entry`)
+
+```rust
+pub unsafe extern "C" fn engine_infer_kept_mate(args: *const InferArgs, kept: *mut Kept, mate: *const Mate) -> u32;
+pub unsafe extern "C" fn engine_help(mate: *const Mate, stop: *const AtomicBool) -> u32;
+```
+- `Mate::new()` is `const`: a `static` in the worker engine image, or a word in memory both workers map.
+- The lead worker calls `engine_infer_kept_mate` exactly as it calls `engine_infer_kept` today, plus the mate.
+- The helper worker calls `engine_help`. It returns `OK` soon after `*stop` is set (it reads the flag between
+  halves; a half is milliseconds to a few tens of milliseconds on the A76). Order does not matter: the helper may start before or after
+  the lead, and may be stopped and started again during a job.
+
+### What it needs from the kernel
+
+1. **A job that owns both compute workers.** An `ENGINE_HELP` op (or a flag on `ENGINE_INFER`) that puts core 3
+   in `engine_help` while core 2 runs the job, and sets `stop` when the lead's `Done` arrives.
+2. **The helper sees the lead's memory at the lead's addresses:** the model region (read) and the lead's
+   arena (write: the lower halves of the outputs, and read: the quantised activations). The helper uses no
+   arena, model handle or result window of its own. Workers copy core 0's translation regime today, so this
+   may already hold; it is a promise the entry now depends on.
+3. **FP/SIMD on and `SCTLR_EL1.A` clear on the helper**, as on the lead (KR-1, KR-4).
+4. **The deadline covers both.** Once the helper has started a half, the lead waits for it without a bound. A
+   helper core that faults inside a half leaves the lead waiting; core 0 must then end the job by its
+   deadline and reset both workers, as it does for a lead that hangs. Cancel is unchanged: the lead reads it
+   after every pass.
+5. **Stack.** The helper runs only the kernel's group functions and a closure: less than the lead's matrix
+   product, which is inside the 12 KiB budget (`the_engine_job_fits_a_worker_core_stack`).
+
+### What it costs
+
+- The board runs one explanation at a time instead of two. At about three explanations a day that is free.
+- Both worker cores are busy for the job, and the helper spins between halves (about a third of the time).
+- The weights are read by two cores at once: the packet-path measurement during a job (still not done)
+  matters more with this than without.
+
+### Expected, and what is measured
+
+On the CM5 the two packed kernels are 68% of a prompt pass and 65% of an answer token (your KR-4 histogram),
+so two cores should give about **1.5×: the reference job in about 150 s instead of 225 s**. That is an
+estimate from the shares; an earlier note of mine said 1.6–1.8×, which was too high. On the build host the
+reference job gave the same 586 bytes with one and with two cores in six runs of six (`hnx-lm entry
+--cores 2`); the helper ran about 49,000 of 49,841 halves. Time in the same process, two cores then one:
+43.5 s against 63.6 s, 43.8 / 63.2, 42.9 / 64.2, 44.2 / 61.2, 38.7 / 53.9, so **1.4–1.5×** on that host.
+The host was under another user's load (load average 9 to 30), so the absolute times are not figures to quote.
+
+**Bench row asked:** `[P-model-real]` with the helper on core 3: the time, and the answer byte-identical.
+
+### Tests (host)
+
+`neuro-kernels/tests/pair.rs` (each piece once: no helper, a steady one, one in bursts, a second lead),
+`neuro-kernels/tests/kqp.rs` (cut matrices equal the reference), `neuro-lm/tests/qwen3_kq.rs` (logits and
+cache, scalar and NEON, three kinds of helper), `neuro-gguf/tests/gguf.rs` (a session's tokens),
+`conductor-mock/tests/p0_worker.rs` (the two entries: same result block and kept cache, null pointers refused).
+
 ## Order and what needs no kernel change meanwhile
 
 1. R0 readouts: ID registers done (DotProd = 1, SVE = 0); control registers after the 72 h soak (one `t0inv` boot).
