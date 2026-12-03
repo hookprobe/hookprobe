@@ -61,6 +61,13 @@ pub static NOW_SECS_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic:
 /// RFC1918 + loopback "internal" test on a HOST-ORDER IPv4 u32 — parity with
 /// `napse_loader::lateral::is_private_ipv4` (which also treats 127/8 as private). Used by
 /// the lateral (internal→internal) and exfil (internal→external) direction guards.
+///
+/// PS-14: an ADDRESS property only — it never says which side a frame came from. Every caller is audited: the AP
+/// device baseline (apcore client path) and the segmentation reach gate test a DESTINATION on a frame already known
+/// to be LAN-side; the passive "My Network" inventory (prod-mc single-NIC sensor, mcserve) has no port distinction,
+/// so the address is the only signal there. Anything that decides "is the SENDER a LAN device" on a routed path
+/// must use the ingress port (`packet::verdict_lan` / `verdict_wan`, `packet::ingress_side`), as rules 1/2/3 and
+/// rule 126 do.
 #[inline]
 pub fn is_internal(ip: u32) -> bool {
     let o = ip.to_be_bytes();
