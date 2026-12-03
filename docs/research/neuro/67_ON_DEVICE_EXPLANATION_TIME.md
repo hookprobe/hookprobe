@@ -399,11 +399,23 @@ replace §7's for every later calculation; the 767 ms and 493 s figures belong t
 **Against the predictions:**
 - The Mac flag test (§11) predicted answer 3.4× and prefill 2.0×. The board gave 3.1× and 2.0×.
 - The Conductor's A76 cost model predicted about 175 ms per token. The board is 1.4× slower than that; the cause is
-  not measured.
+  not measured. *(Corrected below: the cause is now explained.)*
 - Against a Mac core the board is now about 4.5× slower per answer token and 4.7× per prefill pass, down from 14.2×
   and 9.2×. Per answer token it is 2.3× above the memory floor of §7 (107 ms).
 - The PC-sample histogram now shows the expected shape. The quantised kernels and attention take about 80% of the
   answer phase, and `memset` has left the top buckets.
+
+**Correction (2026-12-03, the Conductor, #1931).** The 1.4× is explained, and it is not memory:
+- The 175 ms prediction covered only the two packed kernels. On the board those take 158 ms per token (4-bit 111 ms,
+  6-bit output head 46 ms), a little under the prediction.
+- The other 86 ms is attention (37 ms) plus the integer steps around the kernels, which the model did not cover.
+- Each function takes the same share of the time on the board as on the build host (4-bit kernel 46% vs 43%,
+  attention 15% vs 16%). So the A76 is a uniform ~4.2× slower than one Mac core, and no single place is slow. (The
+  4.5× above used a different Mac baseline; the conclusion is the same.)
+- Being 2.3× above §7's memory floor therefore does not mean memory is the limit: 244 ms per token and 2.58 s per
+  pass are what this code costs on one A76.
+- The only large speed lever left is one job split across both worker cores: about 1.6–1.8×, same answer bytes, the
+  golden job near 130 s. It is not started and needs the operator and HomePods. It is not a Neuro item.
 
 **§3's levers at the KR-4 speed** (same method: passes × 2.577 s + 184 tokens × 0.244 s; the "now" row reproduces
 the measured 225.3 s):
