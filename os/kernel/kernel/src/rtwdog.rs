@@ -41,7 +41,8 @@ const RSTS_HADWRF: u64 = 1 << 5;
 #[cfg(feature = "hboot")]
 static FW_RSTS: AtomicU64 = AtomicU64::new(0);
 
-/// PS-36: read the PM_RSTS value the Raspberry Pi bootloader saw (`/chosen/bootloader/pm_rsts`, or `rsts`) from the
+/// PS-36: read the PM_RSTS value the Raspberry Pi bootloader saw (`/chosen/bootloader/rsts` on the CM5 bench board,
+/// metal 2026-12-03; `pm_rsts` also accepted) from the
 /// firmware device tree, once at boot while the DTB is still intact, and print what was found. HBoot reads the
 /// register itself, but on CM5 it is already 0 when HBoot runs.
 #[cfg(feature = "hboot")]
@@ -57,7 +58,7 @@ pub fn note_fw_rsts(dtb_pa: u64) {
         let len = total.min(boot_abi::fdt::MAX_BLOB as u64).min(MAPPED_END - dtb_pa).max(40) as usize;
         let blob = unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, len) };
         let path: [&[u8]; 2] = [b"chosen", b"bootloader"];
-        ["pm_rsts", "rsts"].into_iter().find_map(|n| boot_abi::fdt::find_u32(blob, &path, n.as_bytes()).map(|v| (n, v)))
+        ["rsts", "pm_rsts"].into_iter().find_map(|n| boot_abi::fdt::find_u32(blob, &path, n.as_bytes()).map(|v| (n, v)))
     })();
     match found {
         Some((n, v)) => {
@@ -77,7 +78,10 @@ pub fn start(now: u64) -> bool {
     let ok = bi.magic == BOOTINFO_MAGIC;
     // PS-36: on CM5 PM_RSTS reads 0 by the time HBoot runs (metal 2026-12-03, right after a real watchdog reset), so
     // HBoot's flag alone misses it; the bootloader's copy in the device tree (`note_fw_rsts`) fills the gap.
-    let fw_wdog = FW_RSTS.load(Relaxed) & (1 << 32 | RSTS_HADWRF) == (1 << 32 | RSTS_HADWRF);
+    // HADWRF is also set after every PLANNED reset (OTA trial, owner reboot: they go through the PM watchdog too;
+    // metal 2026-12-03 read rsts = 0x20 after an OTA reboot), so it counts as a watchdog-type reset only when the
+    // previous boot wrote no planned reason.
+    let fw_wdog = FW_RSTS.load(Relaxed) & (1 << 32 | RSTS_HADWRF) == (1 << 32 | RSTS_HADWRF) && last_planned().is_none();
     PREV_WDOG_RESET.store(ok && (bi.boot_flags & BOOT_FLAG_WDOG_RESET != 0 || fw_wdog), Relaxed);
     CAPABLE.store(should_arm(ok, bi.el2_gate, bi.boot_flags), Relaxed);
     LAST_CALL.store(now, Relaxed);
