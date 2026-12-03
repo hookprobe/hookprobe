@@ -79,8 +79,9 @@ What follows from it, and what older sections here still say differently:
 - **Two worker cores for one job (engine and kernel side on main since 2026-12-03, kernel as bench feature
   `enginepair`, #1936; not yet run on a device).** Each matrix product
   is cut by rows between a lead and a helper core (`neuro_kernels::pair`, `engine_infer_kept_mate`,
-  `engine_help`); the answer bytes are those of one core, with or without the helper. From the CM5's shares
-  the estimate is about 1.5× (about 150 s for the reference job). The request and what the kernel relies on are in
+  `engine_help`); the answer bytes are those of one core, with or without the helper. Attention is shared as well (columns in a
+  prompt pass, heads for one column). Build host: 1.6–1.7×. Estimate for the CM5 from its shares: about
+  1.6× (about 140 s for the reference job). The request and what the kernel relies on are in
   `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2`.
 - **How to check a device speed claim on the build host:** build with
   `RUSTFLAGS="-C target-feature=+strict-align"` (or without it, to match a fixed device build) and compare

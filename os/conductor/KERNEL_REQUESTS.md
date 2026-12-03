@@ -404,6 +404,12 @@ both on the kernel side.
 > (`repr(C)`, `neuro-kernels/tests/pair.rs`). The helper's stop flag is its own cancel word, set by core 0 on
 > the lead's `Done`. **Not yet run on a CM5:** `[P-model-pair]` (byte identity and the time against 225 s) waits
 > for the bench, which is down after an unrelated eMMC test.
+> **Since 2026-12-03 evening attention is shared too** (half of the columns in a prompt pass, half of the heads
+> for one column). It needs nothing new from the kernel: the helper's scratch is a buffer of the lead's arena
+> that is idle during attention, and 512 bytes on the lead's stack. Build host: the same 586 bytes, 35–37 s
+> against 57–62 s for one core (1.6–1.7×; 1.4–1.5× with the matrix products alone). Estimate for the CM5:
+> about 1.6×, about 140 s for the reference job. The helper now runs about 56,700 pieces for that job, not
+> 49,800. The lead's stack use on the host rose by 720 bytes (entry: 10,408 of the 12,288 budget).
 > **One thing this request got wrong:** item 2 below names the model region and the lead's arena. The helper
 > also needs the lead's **stack**, read-write: the posted closure, the matrix halves' descriptors and the
 > result flag it writes live in the lead's frames. HomePods saw that and map it.

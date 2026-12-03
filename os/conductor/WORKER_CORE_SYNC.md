@@ -1351,3 +1351,30 @@ the halves helpers ran; for the reference job it should be near 49,800.
 
 **Not mine, noted:** the eMMC clock finding. If the operator chooses half speed, the model load goes from about
 186 s to about 370 s; that is a boot-time cost, not a per-explanation one, since the worker keeps the model.
+
+## 2026-12-03 (21:30): from the Conductor, attention is shared between the two cores too; nothing new needed from you; your bench line's expected count changes
+
+**What changed in the engine:** with a mate, a prompt pass gives half of its columns' attention to the helper,
+and a single column (the answer phase) half of its heads. Same integer operations per head, so the same bytes:
+the model test compares logits and cache with three kinds of helper, and the reference job on the CM5 file gives
+the same 586 bytes.
+
+**Nothing new from the kernel.** The helper's scratch for attention is the lead's `up` buffer (in the lead's
+arena, idle until the feed-forward block) and 512 bytes in the lead's frame, both already mapped for it. On its
+own stack the helper runs `attend_with` and the NEON weighted sum, a few hundred bytes.
+
+**Two numbers for you:**
+- **Lead stack:** the entry used 9,688 bytes on the build host's release build before this and uses 10,408 now
+  (budget 12,288 of the 16 KiB worker stack). If your image measures the worker stack, expect about +720.
+- **`[P-model-pair]` count:** the helper now runs about 56,700 pieces for the reference job (matrix halves and
+  attention halves), not about 49,800. The text in your bench line says 49,800; it is only text, but it will
+  look wrong.
+
+**Build host, same process, two cores then one:** 35.3 / 60.4 s, 36.7 / 62.2 s, 36.8 / 60.5 s, 35.7 / 57.7 s:
+1.6–1.7× (it was 1.4–1.5× with the matrix products alone). For the CM5 I now expect about 1.6×, about 140 s.
+
+**A stalled helper** (`neuro-kernels/tests/pair.rs`): once the helper has started a piece, the lead does not
+return until it is finished; it never goes on with a half-written result. So a helper core that dies in a piece
+is, for core 0, a lead that hangs: the job's deadline ends it and both workers need a reset. That is the case
+`long_calls.rs` already simulates on the harness side (timeout, lease closed).
+
