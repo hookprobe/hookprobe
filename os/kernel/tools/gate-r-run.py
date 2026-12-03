@@ -15,7 +15,9 @@ the `[SEPDIAG-*]` self-tests, maps them to the 33 rows, and emits a per-row tabl
 plus one `GATE-R: PASS/INCOMPLETE` line. Pure host tooling — no board needed to
 run it (test it against an archived ~/heqk-metal-logs capture).
 
-Usage: gate-r-run.py [--profile prod|ap-wan] [--legit-src IP] <serial-capture.log> [more.log ...]
+Usage: gate-r-run.py [--profile prod|ap-wan] [--legit-src IP] [--lan-dir DIR] <serial-capture.log> [more.log ...]
+  --lan-dir DIR     with ap-wan: the WAN-uncoverable rows judged from per-row LAN slices (GATE_R_PROFILE=ap-lan
+                    gate-r-matrix.sh); all of them PASS -> GATE-R[ap], the full matrix on the AP image.
   --profile ap-wan  PS-13: a capture of the Wi-Fi AP bench image (feature apsepdiag) driven through its WAN by
                     `GATE_R_PROFILE=ap-wan gate-r-matrix.sh`. The rows the WAN ingress cannot carry
                     (gate-r-frames.py AP_WAN "not-coverable") are reported NOT-COVERABLE-ON-WAN — never PASS — and
@@ -171,16 +173,68 @@ def ap_wan_not_coverable():
     return {rid: why for rid, (st, why) in mod.AP_WAN.items() if st == "not-coverable"}
 
 
+def lan_rows(lan_dir, rids):
+    """PS-13 LAN side: each WAN-uncoverable row judged on its OWN serial slice (gate-r-matrix.sh ap-lan writes
+    <lan_dir>/<row>.log), never on aggregate counts: F8's rule-110 DROP must be F8's, not the WAN F6 row's."""
+    def slice_rules(rid):
+        try:
+            data = open(os.path.join(lan_dir, f"{rid}.log"), "rb").read().decode("utf-8", "replace")
+        except OSError:
+            return None
+        r = {}
+        for m in RULE_LINE.finditer(data):
+            r.setdefault(int(m.group(1)), {}).setdefault(m.group(2), 0)
+            r[int(m.group(1))][m.group(2)] += 1
+        return r
+
+    def dist(v):
+        return " ".join(f"{k}x{c}" for k, c in sorted(v.items()))
+
+    out = {}
+    for rid in ("L3", "F10", "F5", "F9", "F8"):
+        if rid not in rids:
+            continue
+        r = slice_rules(rid)
+        if r is None:
+            out[rid] = ("MISSING", f"no LAN slice {rid}.log")
+            continue
+        want_rule, want = {"L3": (102, "PASS"), "F10": (102, "PASS"), "F5": (101, "DROP"), "F9": (101, "DROP"), "F8": (110, "DROP")}[rid]
+        v = r.get(want_rule)
+        if not v:
+            out[rid] = ("MISSING", f"LAN: rule {want_rule} not observed in the row's slice (rules seen: {sorted(r) or 'none'})")
+        elif want == "DROP":
+            out[rid] = ("PASS" if v.get("DROP", 0) + v.get("RATE", 0) else "FAIL", f"LAN: rule {want_rule} [{dist(v)}]")
+        else:
+            out[rid] = ("PASS" if v.get("PASS", 0) and not v.get("DROP", 0) else "FAIL", f"LAN: rule {want_rule} [{dist(v)}]")
+    if "F1" in rids:
+        r = slice_rules("F1")
+        arp_live = any(out.get(x, ("",))[0] == "PASS" for x in ("F5", "F9"))
+        if r is None:
+            out["F1"] = ("MISSING", "no LAN slice F1.log")
+        elif r.get(101) or r.get(110):
+            out["F1"] = ("FAIL", f"LAN: the 42-byte ARP fired rule 101/110 [{dist(r.get(101, {}))} {dist(r.get(110, {}))}]")
+        elif not arp_live:
+            out["F1"] = ("MISSING", "LAN: no rule 101/110, but no ARP row (F5/F9) reached the IDS either: absence proves nothing")
+        else:
+            out["F1"] = ("PASS", "LAN: no rule 101/110 for the 42-byte ARP; ARP reaches the IDS (F5/F9 fired)")
+    return out
+
+
 def main():
     global LEGIT_SRC
     ap = argparse.ArgumentParser(description="Gate-R matrix readiness from CM5 serial captures")
     ap.add_argument("--profile", choices=("prod", "ap-wan"), default="prod")
     ap.add_argument("--legit-src", default=os.environ.get("GATE_R_LEGIT_IP"))
+    ap.add_argument("--lan-dir", help="ap-wan only: the per-row LAN slices (gate-r-matrix.sh ap-lan); the WAN-uncoverable rows are judged from them")
     ap.add_argument("logs", nargs="+")
     a = ap.parse_args()
     if a.legit_src:
         LEGIT_SRC = struct.unpack("!I", socket.inet_aton(a.legit_src))[0]
     nocov = ap_wan_not_coverable() if a.profile == "ap-wan" else {}
+    if a.lan_dir and a.profile != "ap-wan":
+        raise SystemExit("--lan-dir needs --profile ap-wan")
+    lan = lan_rows(a.lan_dir, set(nocov)) if a.lan_dir else {}
+    nocov = {k: v for k, v in nocov.items() if k not in lan}
     rules, seldiag, by_src = parse(a.logs)
     shared = _shared_drop_rules()
     print(f"== Gate-R matrix readiness from {len(a.logs)} log(s) (profile {a.profile}, legit src {LEGIT_SRC:#010x}) ==")
@@ -190,7 +244,9 @@ def main():
     counts = {"PASS": 0, "FAIL": 0, "MISSING": 0, "SHARED": 0, "OFF-DEVICE": 0, "NOT-COVERABLE-ON-WAN": 0}
     for rid in sorted(ROWS, key=lambda x: (x[0], int(x[1:]))):
         klass, human, how = ROWS[rid]
-        if rid in nocov:
+        if rid in lan:
+            st, why = lan[rid]
+        elif rid in nocov:
             st, why = "NOT-COVERABLE-ON-WAN", nocov[rid]
         else:
             st, why = row_status(rid, how, rules, seldiag, shared, by_src)
@@ -205,14 +261,15 @@ def main():
     unproven = counts["MISSING"] + counts["SHARED"]
     print(f"  rows: {total} total | {counts['OFF-DEVICE']} off-device | {owned} heqk-owned" + (f" | {nc} not-coverable-on-WAN" if nocov else ""))
     print(f"        {proven} PASS | {fails} FAIL | {counts['MISSING']} MISSING | {counts['SHARED']} SHARED-indeterminate")
-    tag = "GATE-R" if not nocov else "GATE-R[ap-wan]"
+    tag = "GATE-R[ap]" if lan and not nocov else ("GATE-R" if not nocov else "GATE-R[ap-wan]")
     if fails == 0 and unproven == 0 and proven == owned:
         if nocov:
             print(f"\n{tag}: PASS ({proven}/{owned} WAN-coverable rows proven; {counts['OFF-DEVICE']} off-device: L5/L6; "
                   f"{nc} not-coverable-on-WAN: {', '.join(sorted(nocov, key=lambda x: (x[0], int(x[1:]))))} — need LAN-side "
                   f"injection: NOT a full Gate-R pass)")
         else:
-            print(f"\n{tag}: PASS ({proven}/{owned} heqk-owned rows proven; {counts['OFF-DEVICE']} off-device: L5/L6)")
+            how = f" ({len(lan)} of them on the LAN side: {', '.join(sorted(lan, key=lambda x: (x[0], int(x[1:]))))})" if lan else ""
+            print(f"\n{tag}: PASS ({proven}/{owned} heqk-owned rows proven{how}; {counts['OFF-DEVICE']} off-device: L5/L6)")
         sys.exit(0)
     verdict = "FAIL" if fails else "INCOMPLETE"
     print(f"\n{tag}: {verdict} ({proven}/{owned} proven, {fails} fail, {unproven} not observed in these logs)")

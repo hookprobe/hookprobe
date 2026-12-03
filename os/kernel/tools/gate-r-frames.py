@@ -10,6 +10,7 @@ Canon: docs/design/heqk-detection-parity.md §1a (legit, must NEVER wire-drop),
 
 Usage: gate-r-frames.py <iface> <kind> <count>
        gate-r-frames.py --coverage ap-wan      (which rows the AP's WAN ingress can carry, PS-13)
+       gate-r-frames.py --coverage ap-lan      (the rest, sent by a Wi-Fi station on the AP's LAN, PS-13)
 
 Addressing (defaults = the prod sensor bench, unchanged). Environment overrides, for the
 Wi-Fi AP image's WAN (PS-13: the matrix runs on the AP bench image, injected from fortress
@@ -99,9 +100,28 @@ AP_WAN = {
 }
 
 
+# PS-13, the LAN side of the AP: the rows its WAN ingress cannot carry, sent by a Wi-Fi station associated with the AP
+# (the bench Pi on wlan1, `GATE_R_PROFILE=ap-lan gate-r-matrix.sh`). A station's frames reach the AP with the
+# station's own source MAC (3-address 802.11), so every row is built from what the station controls: the ARP
+# payload, the frame length (no 60-byte padding over Wi-Fi), and the tags. Each row is judged on its OWN serial slice
+# (gate-r-run.py --lan-dir): row -> (kind sent, expectation)
+AP_LAN = {
+    "L3": ("L3_arp_flipflop", "rule 102 observed, never a DROP"),
+    "F1": ("F1_iphone_arp42", "no rule 101 / 110 event, AND ARP reaches the IDS in this run (F5 or F9 fired)"),
+    "F5": ("F5_arp_trunc", "rule 101 DROP"),
+    "F8": ("F8_double_vlan", "rule 110 DROP"),
+    "F9": ("F9_arp_malformed", "rule 101 DROP"),
+    "F10": ("F10_arp_mismatch", "rule 102 observed, never a DROP"),
+}
+
+
 def coverage(profile):
+    if profile == "ap-lan":
+        for rid, (kind, want) in AP_LAN.items():
+            print(f"  {rid:<4} {kind:<18} {want}")
+        return 0
     if profile != "ap-wan":
-        raise SystemExit(f"unknown coverage profile {profile!r} (known: ap-wan)")
+        raise SystemExit(f"unknown coverage profile {profile!r} (known: ap-wan, ap-lan)")
     for rid in sorted(AP_WAN, key=lambda x: (x[0], int(x[1:]))):
         st, why = AP_WAN[rid]
         print(f"  {rid:<4} {st:<18} {why}")
@@ -233,6 +253,16 @@ def build(kind, src, i):
         return eth(uni, b"\x01\x00\x5e\x00\x00\x01", 0x0800, udp(40000 + i, 443))
     if kind == "F7_oversize":
         return eth(uni, src, 0x0800, udp(40000 + i, 443, b"A" * 1600), minlen=1600)
+    if kind == "F5_arp_trunc":
+        # ARP cut short: the 8-byte ARP header plus 12 of the 20 address bytes (34 bytes on the wire, NO padding: only a
+        # Wi-Fi station can deliver a frame under 60 bytes). Must be flagged as malformed (rule 101).
+        body = struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + src + socket.inet_aton(SRC_IP) + b"\x00\x00"
+        return eth(bcast, src, 0x0806, body, minlen=0)
+    if kind == "F10_arp_mismatch":
+        # ARP whose sender MAC differs from the frame's source MAC (the spoof shape bpf::ARP_SPOOF keys on): observed
+        # (rule 102), never a wire drop. Over Wi-Fi the frame's source is always the station's own MAC, so only the ARP
+        # payload can differ, which is exactly this row.
+        return arp(src, bytes([0x02, 0x10, 0x10, 0x10, 0x10, i & 0xFF]))
     if kind == "F9_arp_malformed":
         bad = struct.pack("!HHBBH", 1, 0x0800, 99, 99, 1) + b"\x00" * 20   # bad hlen/plen
         return eth(bcast, src, 0x0806, bad)

@@ -33,7 +33,37 @@ case "$PROFILE" in
       case "$ip" in 10.99.0.*|"$AP_WAN_IP") echo "FATAL: source $ip is martian to the AP (its LAN / its lease): uplink drops it before the IDS" >&2; exit 2 ;; esac
     done
     echo "# ap-wan: iface=$IFACE vlan=$GATE_R_VLAN dst=$AP_WAN_MAC/$AP_WAN_IP src=$GATE_R_SRC_IP legit=$GATE_R_LEGIT_IP scan-target=$GATE_R_SCAN_TARGET" ;;
-  *) echo "unknown GATE_R_PROFILE=$PROFILE (prod | ap-wan)" >&2; exit 2 ;;
+  ap-lan)
+    # PS-13, the LAN side: the rows the AP's WAN cannot carry (gate-r-frames.py AP_LAN), sent by the bench Pi as a
+    # Wi-Fi station of the AP (wlan1). Each row's serial slice is cut from the local capture of the CM5 console and
+    # kept as $GATE_R_LAN_DIR/<row>.log for gate-r-run.py --lan-dir. The Pi needs root for a raw socket: its sudo
+    # password is read from GATE_R_PI_PWFILE (chmod 600) on stdin, never put on a command line.
+    : "${GATE_R_PI:?ap-lan needs GATE_R_PI (ssh target of the Wi-Fi station, e.g. claude@10.200.0.4)}"
+    : "${GATE_R_PI_PWFILE:?ap-lan needs GATE_R_PI_PWFILE (the station's sudo password, chmod 600)}"
+    : "${GATE_R_SERIAL:?ap-lan needs GATE_R_SERIAL (the local CM5 console capture)}"
+    : "${GATE_R_LAN_DIR:?ap-lan needs GATE_R_LAN_DIR (where the per-row slices go)}"
+    : "${AP_LAN_MAC:?ap-lan needs AP_LAN_MAC (the AP's LAN-side MAC, the station's gateway)}"
+    PI_IF="${GATE_R_PI_IFACE:-wlan1}"; PI_IP="${GATE_R_PI_IP:?ap-lan needs GATE_R_PI_IP (the station's lease)}"
+    mkdir -p "$GATE_R_LAN_DIR"
+    scp -q "$GEN" "$GATE_R_PI:/tmp/gate-r-frames.py" || { echo "FATAL: cannot copy the generator to $GATE_R_PI" >&2; exit 2; }
+    echo "# ap-lan: station=$GATE_R_PI iface=$PI_IF src=$PI_IP dst=$AP_LAN_MAC slices=$GATE_R_LAN_DIR"
+    lanrow(){ # row-id kind count
+      local m; m=$(stat -c %s "$GATE_R_SERIAL")
+      echo "===ROW=$1 ($2 x$3)==="
+      ssh -o ConnectTimeout=5 "$GATE_R_PI" "sudo -S -p '' env GATE_R_DST_MAC=$AP_LAN_MAC GATE_R_DST_IP=10.99.0.1 GATE_R_SRC_IP=$PI_IP GATE_R_VLAN=0 python3 -I /tmp/gate-r-frames.py $PI_IF $2 $3" < "$GATE_R_PI_PWFILE"
+      sleep 6
+      tail -c +$((m + 1)) "$GATE_R_SERIAL" | tr -d '\r\000' > "$GATE_R_LAN_DIR/$1.log"
+    }
+    echo "###MATRIX-START###"
+    lanrow L3 L3_arp_flipflop 40
+    lanrow F10 F10_arp_mismatch 40
+    lanrow F5 F5_arp_trunc 40
+    lanrow F9 F9_arp_malformed 40
+    lanrow F1 F1_iphone_arp42 40
+    lanrow F8 F8_double_vlan 40
+    echo "###MATRIX-END###"
+    exit 0 ;;
+  *) echo "unknown GATE_R_PROFILE=$PROFILE (prod | ap-wan | ap-lan)" >&2; exit 2 ;;
 esac
 row(){ echo "===ROW=$1 (expect $2)==="; python3 -I "$GEN" "$IFACE" "$3" "${4:-40}" >/dev/null 2>&1; sleep 6; }
 # a row the AP's WAN ingress cannot carry: said, never sent
