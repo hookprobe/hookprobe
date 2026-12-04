@@ -105,3 +105,67 @@ the explainer's answer, without choosing between them:
 | blind v6 cases | `8988df3aaeedf9b5` |
 | doc 67 §10 `mt320-AE.json` | `9f0cc9e636ebcbd9` |
 | home1 … home12 CSV | `d74d729bbefb2762` `212ba717bff0bbfc` `f0903fc8dc37b8f9` `c418779eb8bac512` `ece4b710510b0979` `797d3ae5871d2004` `91c3ae74fe873873` `c3792ccae733f1c1` `eb92cbc739ac2973` `1d90f07fa01f1f15` `0f516b4c22fe6a79` `66a2e6b5e865ad04` |
+
+## 9. Result (one run, 2026-12-04)
+
+`inv_rate_run.sh` ran as pinned; every pin matched.
+- **Reproduction check passed:** 175,145 scored windows and 735 S1 alerts, equal to M4. All 735 were explained,
+  and every answer was valid.
+- Results are in `~/.cache/hookprobe-neuro/invrate/run1/` (outside the repo).
+
+**What the explainer answered on the 735 home false alerts:**
+
+| Verdict | Next step | Alerts |
+|---|---|---|
+| insufficient_evidence | observe | 635 (86.4%) |
+| suspicious | investigate | 63 |
+| malicious | isolate_review | 30 |
+| malicious | investigate | 7 |
+
+**Rates.** Alerts per home-day, pooled: 1.42 (735 over 516.9 home-days).
+
+| Rule | Share of explained alerts (95% CI) | Investigations per home-day |
+|---|---|---|
+| **R1** next_step = investigate | **0.095** (0.076–0.119) | **0.14** (about one a week) |
+| **R2** verdict malicious or suspicious | 0.136 (0.113–0.163) | 0.19 |
+| **R3** R1 or R2 | 0.136 (0.113–0.163) | 0.19 |
+
+**Across homes:**
+- Alerts range from 0.25 to 3.58 per home-day.
+- R1 ranges from 0.00 to 0.29.
+- The busiest home (3.58 alerts per day) has R1 = 0.024, so about 0.09 investigations per day.
+
+**Attacks (secondary; blind v6 gold-malicious, 73 cases, existing 320 run):**
+- R1 0.712 (0.600–0.803);
+- R2 and R3 0.918 (0.832–0.962);
+- next_step: investigate 52, isolate_review 15, observe 6.
+
+**Predictions (§5):**
+- R2 below 0.25 in homes: **held** (0.136).
+- R1 in 0.2–0.6 in homes: **wrong**. It is 0.095, lower than guessed.
+- R2 at least 0.8 on attacks: **held** (0.918).
+
+### What it costs on the CM5 (doc 67 §13 figures; the investigation figures are the Conductor's estimates)
+
+- **What one investigation costs.** On two cores:
+  - the first call takes about 124 s, and each later call about 8 s;
+  - the next explanation loses the reused prompt start: 140 s instead of about 115 s, so about 25 s.
+- **So one investigation costs about 150–170 s of worker time.** On one core it is about 250 s.
+- **Under R1:** 0.14 per home-day × about 160 s is about **20–25 s of worker time per home per day** on two cores,
+  and about 35 s on one core.
+- **Under R2 or R3:** about 30 s on two cores.
+
+**Reading.** Investigations are rare: about one a week per home under R1, and about 1.3 a week under R2.
+- **For the two-model decision:** taking turns in one arena costs well under a minute of worker time per home per
+  day. The cache loss is not a reason to revisit it.
+- **For the issue rule (HomePods and the operator):**
+  - R1 picks out 71% of attack cases and 9.5% of home false alerts;
+  - R2 picks out 92% of attack cases and 13.6% of home false alerts.
+  - Either is cheap at this rate. This doc does not choose.
+
+**A finding for Neuro, not a gate.** 37 of the 735 home false alerts (5.0%) got a `malicious` verdict, and 30 of
+those were `isolate_review`. These are real homes where nothing malicious was labelled. An isolate-review
+suggestion that is wrong on about one alert in 20 is a wording risk, the same direction as doc 26's calm-wording
+work. It stays a candidate item; nothing is tuned on this set.
+
+**Limitations (§7) stand.** Only S1 alerts are modelled; the kernel's rule detections would add to the stream.
