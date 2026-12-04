@@ -9,4 +9,7 @@
 # (AP and monitor are not concurrent on the CYW43455) and on operator request; DFS only on the scheduled trigger with
 # no active client, after CAC; anti-oscillation + rollback to last-known-good. +49,152 B of payload (fits only with
 # ed25519-compact `opt_size`, #1808). The bench-only `wifi-diag` hooks stay out.
-hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari
+# Operator 2026-12-04: `emmchs` = the eMMC bus ladder (8-bit HS52 first; each rung verified by a data compare against the
+# legacy reference, the full ladder once per boot; no rung = legacy at an in-spec clock; the confirm is never withheld).
+# CM5 metal: 8-bit HS52 at 50 MHz, 41.6 MB/s vs 6 MB/s (docs/design/metal-evidence/20261203-emmchs-ladder-metal.md).
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs

@@ -949,7 +949,7 @@ fn boot_confirm() {
     // Bench `emmchs` (lesson of 2026-12-03: a committed image with a broken storage path left no OTA way back): the
     // trial is confirmed only when this boot's eMMC bus ladder verified a faster mode by data compare. Otherwise the
     // confirm is withheld and HBoot's trial watchdog falls back to the committed slot.
-    #[cfg(feature = "emmchs")]
+    #[cfg(feature = "emmchs-withhold")]
     if armed {
         // On metal 2026-12-03 the first probe here failed before EXT_CSD (no ladder rows; main's own probe later in
         // the boot worked): up to 5 tries, 100 ms apart, each failure reported with its step.

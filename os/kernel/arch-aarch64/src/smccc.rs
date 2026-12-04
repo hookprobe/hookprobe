@@ -108,7 +108,7 @@ pub fn system_off() -> ! {
 /// PSCI SYSTEM_RESET. Does not return; if the call is refused, park (never fall through).
 pub fn system_reset() -> ! {
     #[cfg(all(feature = "cm5", feature = "emmchs"))]
-    crate::emmc::bus_legacy(); // bench emmchs: the eMMC back to 1-bit legacy timing before the reset
+    crate::emmc::bus_legacy(); // emmchs: the eMMC back to 1-bit legacy timing before the reset
     let _ = hvc(PSCI_SYSTEM_RESET, 0, 0, 0);
     park()
 }
