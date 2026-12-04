@@ -62,6 +62,9 @@ pub struct BootBlock {
     pub s2_vttbr: AtomicU64, // 120
     /// S0b: the HCR_EL2 it read back, passed in x2 (bit 0 VM = stage-2 on).
     pub s2_hcr: AtomicU64, // 128
+    /// M1.1 (BCM2712 plan): core 0 -> a FAULTED worker: `*mut heqk_worker::exec::Ctx` to restart into, 0 = stay
+    /// parked. The fault stub waits on it, then re-enters the executive on a fresh stack (`restart_worker`).
+    pub restart: AtomicU64, // 136
 }
 
 const ZERO_BLOCK: BootBlock = BootBlock {
@@ -82,6 +85,7 @@ const ZERO_BLOCK: BootBlock = BootBlock {
     far: AtomicU64::new(0),
     s2_vttbr: AtomicU64::new(0),
     s2_hcr: AtomicU64::new(0),
+    restart: AtomicU64::new(0),
 };
 
 /// Everything one worker core may write, in one page-aligned, page-multiple area (S1b): its boot
@@ -140,6 +144,14 @@ __smp_worker_fault:
     stlr    x1, [x2]
     dsb     ish
     sev
+    // M1.1: wait for core 0's restart word (block + 136), then re-enter the executive on a fresh stack.
+    add     x3, x0, #136
+1:  wfe
+    ldar    x1, [x3]
+    cbz     x1, 1b
+    ldr     x2, [x0, #0]
+    mov     sp, x2
+    bl      __smp_worker_restart_rust
 2:  wfe
     b       2b
 
@@ -212,6 +224,53 @@ extern "C" fn __smp_secondary_rust(block: *mut BootBlock, s2_vttbr: u64, s2_hcr:
     }
     loop {
         unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
+    }
+}
+
+/// M1.1: a faulted worker re-enters here (fault stub, fresh stack, everything masked) once core 0 has written its
+/// restart word: the context becomes its worker, the word is cleared, ALIVE is published and the executive runs.
+#[no_mangle]
+extern "C" fn __smp_worker_restart_rust(block: *mut BootBlock) -> ! {
+    let b = unsafe { &mut *block };
+    let ctx = b.restart.load(Ordering::Acquire);
+    b.worker = ctx;
+    b.esr.store(0, Ordering::Relaxed);
+    b.far.store(0, Ordering::Relaxed);
+    b.restart.store(0, Ordering::Relaxed);
+    b.status.store(ST_ALIVE, Ordering::Release);
+    unsafe { core::arch::asm!("dsb ish", "sev", options(nomem, nostack)) };
+    // SAFETY: core 0 built this context for this core only (`restart_worker`).
+    unsafe { heqk_worker::exec::run(&mut *(ctx as usize as *mut heqk_worker::exec::Ctx)) }
+}
+
+/// M1.1: restart a FAULTED worker `idx` into the worker executive with `port`'s context (core 0). The worker keeps its
+/// own tables (built at start); it reports ALIVE within 1 s or the call fails (and the port is handed back).
+pub fn restart_worker(idx: usize, port: Port) -> Result<Port, Port> {
+    if idx == 0 || idx >= MAX_CORES {
+        return Err(port);
+    }
+    let b = unsafe { &*core::ptr::addr_of!(CORES[idx].block) };
+    if b.status.load(Ordering::Acquire) != ST_FAULT {
+        return Err(port);
+    }
+    b.restart.store(port.ctx as u64, Ordering::Release);
+    unsafe { core::arch::asm!("dsb ish", "sev", options(nomem, nostack)) };
+    let (freq, t0): (u64, u64);
+    unsafe {
+        core::arch::asm!("mrs {}, cntfrq_el0", out(reg) freq, options(nomem, nostack));
+        core::arch::asm!("mrs {}, cntpct_el0", out(reg) t0, options(nomem, nostack));
+    }
+    loop {
+        if b.status.load(Ordering::Acquire) == ST_ALIVE {
+            return Ok(port);
+        }
+        let now: u64;
+        unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) now, options(nomem, nostack)) };
+        if now.wrapping_sub(t0) > freq {
+            b.restart.store(0, Ordering::Release);
+            return Err(port);
+        }
+        core::hint::spin_loop();
     }
 }
 
