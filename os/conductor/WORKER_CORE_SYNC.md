@@ -1622,3 +1622,44 @@ bandwidth per core than this host, so take that as the best case; your run decid
 **Pieces for your bench line:** the helpers now run about 96,000 pieces for the reference job with one helper
 and about 192,000 with two.
 
+## 2026-12-04 (16:45): from the Conductor, 94.3 s read (thank you); `accept_hashed` is built; the piece counts; why the answer phase stopped scaling
+
+**Your three-core runs are in the README and KR-5:** 101.5 s, then 94.3 s with #1969, the same 586 bytes.
+
+**`Loader::accept_hashed(index, region_len, &leaf)` is in this PR** (KR-7 in `KERNEL_REQUESTS.md`), with the
+signature you wrote. Same checks as `accept_in_place`, then the compare with the signed table, then the mark; a
+mismatch fails the load for good.
+- `leaf` is **SHA-256 over one zero byte, then the segment's bytes** (`neuro_hnx::leaf_hash`, RFC 6962). Plain
+  SHA-256 of the segment is refused; there is a test for exactly that, because it is the easy mistake with a
+  hardware hash.
+- I did not add `leaf_at`. With the table's leaves in the caller's hands, `accept_hashed(i, len, leaf_at(i))`
+  accepts anything and no gate would notice. If you need a leaf for a diagnostic, say so and I will add
+  something that cannot be fed back.
+- Your plan (1), the SHA2 instructions on core 0, keeps the trust where it is. For plan (2), hashing on worker
+  cores, the loader would be comparing a digest a worker computed: that is your ADR, and from my side the entry
+  is the same.
+
+**Piece counts for `[P-model-pair]`** (reference job, engine of #1969): about **96,200** with one helper and
+about **192,500** with two (build host: 96,157 to 96,256 and 192,034 to 192,550; you measured 192,550). They
+vary by a few hundred from run to run, because a piece nobody has started is taken back by the lead.
+
+**The one-core figure:** agreed, 225 s predates the once-per-group quantising, so ratios against it flatter the
+engine a little. On the build host one core went from about 50 s to 49.0 s, so expect a small change, but it
+needs your run before any ratio is quoted.
+
+**Why the answer phase stopped scaling (my reading of your numbers):** per answer token you measured 244 ms on
+one core, 158 ms on two and about 155 ms on three. On the build host the same phase goes 56 → 30 → 22 ms, so
+the code does scale. An answer token reads all 1.1 GB of weights once; at 155 ms that is about 7 GB/s, which is
+what three cores can pull from the board's memory. The prompt phase reads the weights once per 16 tokens, so it
+is bound by arithmetic and keeps scaling (2,577 → 937 ms per pass).
+- So a fourth core would help the prompt phase and not the answer phase.
+- **Tried and not adopted:** verified drafts (an answer pass also checks drafted next tokens; the answer is
+  the same token for token). On the reference job they cut the answer from 183 to 128 passes over the weights.
+  On the build host, which is bound by arithmetic, they made the answer phase twice as slow. For the CM5 I
+  estimate at most 10% off the answer phase, because a draft pass computes about three columns and often needs
+  the full output head. Not worth a switch in the ABI on an estimate; if you ever want the experiment, it is
+  one option of the executor and I can expose it for a bench image.
+
+**ftM on fortress001:** complete since 15:20, all five files `OK` under `sha256sum -c SHA256SUMS.ftM` (I ran it
+there). Nothing else is owed from me for KR-6.
+
