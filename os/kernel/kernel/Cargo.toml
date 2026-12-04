@@ -268,6 +268,12 @@ modelreal = ["smpengine", "dep:neuro-contract"]
 # (ENGINE_HELP, the Conductor's engine_help): the helper's tables also map core 2's stack and arena (smp::pair_workers).
 # The answer must stay byte-identical; the row adds the time against the one-core figure.   FEATURES=...,enginepair
 enginepair = ["modelreal", "arch-aarch64/enginepair"]
+# KR-6 / multicore plan M1.5 (BENCH ONLY, never shipped; shipping_guard forbids it): two resident models, one arena.
+# Two model windows (the explainer from the model volume p3, the investigation model from the second model volume,
+# MBR type 0xDC), one ctx-4096 arena for the lead between them, ENGINE_INVESTIGATE bound to the second model by its
+# signed model_id; [P-model-two] compares both answers with the build host's.
+#   FEATURES=...,modeltwo HEQK_MODEL_INV_{PROMPT,ANSWER,HNX}=... os/build/make-cm5-heqk-image.sh
+modeltwo = ["enginepair"]
 # BENCH ONLY (conductor #1901): a PC-sample histogram of the worker core during the [P-model-real] job, per phase
 pcsample = ["modelreal", "arch-aarch64/pcsample"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console

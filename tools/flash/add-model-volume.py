@@ -54,6 +54,10 @@ MODEL_HALF = 4 * 1024 * 1024  # sectors in 2 GiB
 MAN_SECT = 64
 P3_SECT = MAN_SECT + 2 * MODEL_HALF
 TYPE_P1, TYPE_P2, TYPE_P3 = 0x0C, 0xDA, 0xDB
+# KR-6 (two resident models): the SECOND model volume (the investigation model), same layout, after the first.
+# `--volume2` makes every mode work on it instead of p3 (boot_abi::modelvol::PTYPE_MODEL2).
+TYPE_VOL2 = 0xDC
+VOL = TYPE_P3  # the volume type this run works on
 KEYSTORE_END = 2048  # LBA 2016..2047 is the keystore window, outside every partition
 MAGIC = b"HQMVOL1\0"
 SIG_MAGIC = b"HQMSIG1\0"  # P4 phase 2: a signed package = 16-sector HQMSIG1 block + the container
@@ -83,6 +87,9 @@ def args():
             opts["size_ok"] = True
         elif k == "--activate":
             opts["activate"] = True
+        elif k == "--volume2":
+            global VOL
+            VOL = TYPE_VOL2
         elif k in ("--confirm", "--expect-p3", "--expect-hash", "--expect-model-hash", "--model", "--stage-model") and i + 1 < len(a):
             opts[k[2:].replace("-", "_")] = a[i + 1]
             i += 1
@@ -209,8 +216,10 @@ def plan(f):
     es = entries(mbr)
     used = [e for e in es if e[1] != 0]
     types = [e[1] for e in used]
-    if TYPE_P3 in types:
-        fail("a model volume (type 0xDB) already exists")
+    if VOL in types:
+        fail(f"a model volume (type {VOL:#04x}) already exists")
+    if VOL == TYPE_VOL2 and TYPE_P3 not in types:
+        fail("--volume2 needs the first model volume (type 0xDB) to exist")
     if TYPE_P1 not in types or TYPE_P2 not in types:
         fail(f"expected p1 type 0x0C and p2 type 0xDA, found {[hex(t) for t in types]}")
     free = [e for e in es if e[1] == 0 and e[2] == 0 and e[3] == 0]
@@ -233,13 +242,14 @@ def verify(f, total, expect_p3, expect_hash, expect_model_hash=None):
     if mbr[510:512] != b"\x55\xaa":
         fail("LBA 0 has no MBR signature")
     es = entries(mbr)
-    p3s = [e for e in es if e[1] == TYPE_P3]
+    p3s = [e for e in es if e[1] == VOL]
     types = [e[1] for e in es if e[1] != 0]
     if len(p3s) != 1 or p3s[0][2] != expect_p3 or p3s[0][3] != P3_SECT:
         fail(f"expected one p3 at LBA {expect_p3} ({P3_SECT} sectors), found {p3s}")
     if TYPE_P1 not in types or TYPE_P2 not in types:
         fail("p1/p2 entries missing after the write")
-    others_end = max([KEYSTORE_END] + [e[2] + e[3] for e in es if e[1] not in (0, TYPE_P3)])
+    # The first volume may have the second after it; the second lies after everything else, the first included.
+    others_end = max([KEYSTORE_END] + [e[2] + e[3] for e in es if e[1] not in (0, VOL) and (VOL == TYPE_VOL2 or e[1] != TYPE_VOL2)])
     if expect_p3 < others_end or expect_p3 + P3_SECT > total:
         fail("p3 overlaps another entry or runs past the device")
     head = read_at(f, expect_p3, MAN_SECT)
@@ -271,9 +281,9 @@ def existing_p3(f):
     mbr = read_at(f, 0, 1)
     if mbr[510:512] != b"\x55\xaa":
         fail("LBA 0 has no MBR signature")
-    p3s = [e for e in entries(mbr) if e[1] == TYPE_P3]
+    p3s = [e for e in entries(mbr) if e[1] == VOL]
     if len(p3s) != 1:
-        fail(f"expected exactly one model volume (type 0xDB), found {len(p3s)}")
+        fail(f"expected exactly one model volume (type {VOL:#04x}), found {len(p3s)}")
     _, _, start, size = p3s[0]
     if size != P3_SECT:
         fail(f"p3 is {size} sectors, not {P3_SECT}")
@@ -384,7 +394,7 @@ def main():
         print(f"device {path}: {total} sectors ({total * SECTOR >> 30} GiB)")
         for i, t, s, n in es:
             print(f"  MBR entry {i}: type {t:#04x} start {s} sectors {n}")
-        print(f"plan: p3 type 0xDB in entry {slot}, LBA {p3} .. {p3 + P3_SECT} ({P3_SECT} sectors: "
+        print(f"plan: model volume type {VOL:#04x} in entry {slot}, LBA {p3} .. {p3 + P3_SECT} ({P3_SECT} sectors: "
               f"{MAN_SECT} manifest + 2 halves of {MODEL_HALF})")
         before = hash_range(f, 1, p3)
         print(f"sha256 LBA 1..{p3} (p1, p2/DataVolume, keystore window, gaps) BEFORE: {before}")
@@ -392,7 +402,7 @@ def main():
             print("dry run: nothing written (add --write --confirm <device> to apply)")
             return
         new = bytearray(mbr)
-        struct.pack_into("<BBBBBBBBII", new, 446 + 16 * slot, 0, 0xFE, 0xFF, 0xFF, TYPE_P3, 0xFE, 0xFF, 0xFF, p3, P3_SECT)
+        struct.pack_into("<BBBBBBBBII", new, 446 + 16 * slot, 0, 0xFE, 0xFF, 0xFF, VOL, 0xFE, 0xFF, 0xFF, p3, P3_SECT)
         man = manifest_sector(1, 1, mlen) if model else manifest_sector()
         head = man + man + bytes(SECTOR * (MAN_SECT - 2))
         if model:
@@ -428,7 +438,7 @@ def main():
             fail("the sectors before p3 CHANGED: CHECK THE CARD")
         print(f"WRITTEN: p3 in entry {slot} at LBA {p3}; LBA 0 changed only in that entry; p1, p2/DataVolume and "
               "the keystore window unchanged (read back, cache dropped)")
-        print(f"next, after the gadget re-enumerates: add-model-volume.py {path} --verify --expect-p3 {p3} "
+        print(f"next, after the gadget re-enumerates: add-model-volume.py {path} {'--volume2 ' if VOL == TYPE_VOL2 else ''}--verify --expect-p3 {p3} "
               f"--expect-hash {before}" + (f" --expect-model-hash {model_hash}" if model_hash else ""))
 
 

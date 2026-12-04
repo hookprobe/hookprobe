@@ -79,6 +79,7 @@ FORBIDDEN = {
     "modelreal": "[P-model-real] bench gate: the real language model's A76 tokens/s and byte identity against the build host (embeds a golden window/answer)",
     "enginepair": "KR-5 bench: one engine job on two worker cores; the helper core maps the lead core's stack and arena read-write (gives up worker separation between the two)",
     "sdio-cardint": "BCM2712 plan M3.2 bench: el0-wifi RX polls gated on the SDHCI CARD_INT bit; shipping waits for the metal A/B (throughput, missed interrupts)",
+    "modeltwo": "KR-6 bench: two resident models and one arena on the lead worker (second model window and volume); rides on the enginepair pair",
     "txasync-bench": "ADR 0067 E2 bench: the [P-txasync] measurement, a 2x2000-frame inert broadcast burst on the WAN 150 s after boot",
 }
 

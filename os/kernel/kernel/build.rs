@@ -118,6 +118,18 @@ fn main() {
     if std::env::var("CARGO_FEATURE_MODELREAL").is_ok() {
         model_real_inputs(&std::env::var("OUT_DIR").unwrap());
     }
+    // [P-model-two] (bench `modeltwo` only): the investigation's first-call prompt and the build host's answer.
+    if std::env::var("CARGO_FEATURE_MODELTWO").is_ok() {
+        let out = std::env::var("OUT_DIR").unwrap();
+        for (k, dest, max) in [("HEQK_MODEL_INV_PROMPT", "model_inv_prompt.bin", 20 * 1024), ("HEQK_MODEL_INV_ANSWER", "model_inv_answer.bin", 8 * 1024)] {
+            println!("cargo:rerun-if-env-changed={k}");
+            let p = std::env::var(k).unwrap_or_else(|_| panic!("feature modeltwo needs {k} (a path)"));
+            println!("cargo:rerun-if-changed={p}");
+            let b = std::fs::read(&p).unwrap_or_else(|e| panic!("{k}={p}: {e}"));
+            assert!(!b.is_empty() && b.len() <= max, "{k}={p}: {} bytes (1..={max} accepted)", b.len());
+            std::fs::write(std::path::Path::new(&out).join(dest), &b).unwrap();
+        }
+    }
     println!("cargo:rerun-if-changed=build.rs");
 }
 

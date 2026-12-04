@@ -51,6 +51,13 @@ const HDR: usize = 4096;
 const KEPT_AT: usize = 64;
 /// Where an IN-PLACE model lives (its address in the published region); 0 = the copy after the header.
 const MODEL_AT: usize = 24;
+/// The model's signed `model_id` (16 bytes), from the header this core verified at the load.
+const ID_AT: usize = 32;
+/// KR-6 (two resident models, one arena): the header page holds one record per model slot, with the layout above
+/// (magic, length, kernel set, answer bound, in-place address, model id). Slot 0 is at the page's start; slot 1
+/// follows the `Kept` block. Slot 1 is always in place (a second copy would not leave room for the engine).
+const SLOT_AT: [usize; 2] = [0, 128];
+const _: () = assert!(KEPT_AT + core::mem::size_of::<Kept>() <= SLOT_AT[1] && ID_AT + 16 <= KEPT_AT && SLOT_AT[1] + ID_AT + 16 <= HDR);
 
 /// # Safety
 /// Called only by the worker executive on a core with FP/SIMD enabled; every address in `env` lies in a region
@@ -126,9 +133,29 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     if arena.len() < HDR {
         return (LOAD_REFUSED | 1, 0);
     }
+    // KR-6: the slot this model takes. Slot 0 is the base: loading it drops slot 1 too (the engine's memory may
+    // move). Slot 1 needs slot 0 loaded, and is in place only.
+    let slot = p.slot as usize;
+    if slot >= SLOT_AT.len() || (slot == 1 && p.in_place == 0) {
+        return (LOAD_REFUSED | 10, 0);
+    }
+    let at = SLOT_AT[slot];
     // Magic 0 (no model) and an all-zero Kept block (nothing cached) until this load succeeds.
-    arena[..8].fill(0);
+    arena[at..at + 8].fill(0);
+    if slot == 0 {
+        arena[SLOT_AT[1]..SLOT_AT[1] + 8].fill(0);
+    }
     arena[KEPT_AT..KEPT_AT + core::mem::size_of::<Kept>()].fill(0);
+    // Where the engine's own memory starts: after slot 0's copy, or after the header page when slot 0 is in place.
+    let engine_at = if slot == 1 {
+        let word = |o: usize| u64::from_le_bytes(arena[o..o + 8].try_into().unwrap_or([0; 8]));
+        if word(0) != MODEL_MAGIC {
+            return (LOAD_REFUSED | 11, 0);
+        }
+        if word(MODEL_AT) != 0 { HDR } else { page_up(HDR + word(8) as usize) }
+    } else {
+        HDR
+    };
     if p.simd > 1 || (p.simd == 1 && !has_dotprod()) {
         return (status::UNSUPPORTED, 0);
     }
@@ -137,6 +164,12 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     let bundle: &[u8] = unsafe { core::slice::from_raw_parts(p.bundle as usize as *const u8, p.bundle_len as usize) };
     let trust = Trust(p.pk);
     let Ok(mut l) = Loader::open(prefix, &trust) else { return (LOAD_REFUSED | 2, 0) };
+    // KR-6: the model core 0 named for this slot is the one whose signed header this is (`expect_id`: all zero =
+    // not named, as before two models). The op -> slot binding rests on this check.
+    let id = l.header().model_id;
+    if p.model[..16] != [0u8; 16] && p.model[..16] != id {
+        return (LOAD_REFUSED | 9, 0);
+    }
     let limits = Limits { max_ctx: MAX_CTX, max_answer: p.max_answer };
     if p.in_place != 0 {
         // IN PLACE: core 0 verified every segment before publishing the region (read-only here); the engine re-opens
@@ -146,14 +179,15 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
             return (LOAD_REFUSED | 8, 0);
         }
         let Ok(need) = arena_need(bundle, limits) else { return (LOAD_REFUSED | 6, 0) };
-        if HDR as u64 + need > env.arena_len {
+        if engine_at as u64 + need > env.arena_len {
             return (LOAD_REFUSED | 7, need);
         }
-        let head = &mut arena[..HDR];
+        let head = &mut arena[at..at + ID_AT + 16];
         head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
         head[16..20].copy_from_slice(&(if p.simd == 1 { path::SDOT } else { path::SCALAR }).to_le_bytes());
         head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
         head[MODEL_AT..MODEL_AT + 8].copy_from_slice(&p.bundle.to_le_bytes());
+        head[ID_AT..ID_AT + 16].copy_from_slice(&id);
         head[..8].copy_from_slice(&MODEL_MAGIC.to_le_bytes());
         return (status::OK, need);
     }
@@ -186,6 +220,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     head[16..20].copy_from_slice(&(if p.simd == 1 { path::SDOT } else { path::SCALAR }).to_le_bytes());
     head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
     head[MODEL_AT..MODEL_AT + 8].fill(0); // 0 = the model follows the header (a copy)
+    head[ID_AT..ID_AT + 16].copy_from_slice(&id);
     head[..8].copy_from_slice(&MODEL_MAGIC.to_le_bytes());
     (status::OK, need)
 }
@@ -202,16 +237,18 @@ unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
     if word(0) != MODEL_MAGIC {
         return (status::UNSUPPORTED, 0); // no model loaded (or the load was refused)
     }
-    let model_len = word(8) as usize;
-    let kernels = u32::from_le_bytes(head[16..20].try_into().unwrap_or([0; 4]));
-    let max_answer = u32::from_le_bytes(head[20..24].try_into().unwrap_or([0; 4]));
-    // In place: the model is the published region's (read-only) and the engine's memory starts after the header.
-    let in_place = word(MODEL_AT);
-    let (model, engine_at) = if in_place != 0 {
-        (in_place as usize as *const u8, HDR)
-    } else {
-        (unsafe { arena.add(HDR) } as *const u8, page_up(HDR + model_len))
-    };
+    // The engine's memory starts after slot 0's copy, or after the header page when slot 0 is in place.
+    let engine_at = if word(MODEL_AT) != 0 { HDR } else { page_up(HDR + word(8) as usize) };
+    // KR-6: the op picks the model. With a second model loaded, ENGINE_INVESTIGATE runs on slot 1 and ENGINE_INFER
+    // on slot 0, each the model whose signed id core 0 named for that slot at the load. With one model (slot 1
+    // empty) both ops run on it, as before.
+    let at = if job_op == op::ENGINE_INVESTIGATE && word(SLOT_AT[1]) == MODEL_MAGIC { SLOT_AT[1] } else { SLOT_AT[0] };
+    let model_len = word(at + 8) as usize;
+    let kernels = u32::from_le_bytes(head[at + 16..at + 20].try_into().unwrap_or([0; 4]));
+    let max_answer = u32::from_le_bytes(head[at + 20..at + 24].try_into().unwrap_or([0; 4]));
+    // In place: the model is the published region's (read-only).
+    let in_place = word(at + MODEL_AT);
+    let model = if in_place != 0 { in_place as usize as *const u8 } else { (unsafe { arena.add(HDR) }) as *const u8 };
     let mut value = 0u64;
     let args = InferArgs {
         model,

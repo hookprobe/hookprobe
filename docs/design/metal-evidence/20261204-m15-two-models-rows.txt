@@ -1,0 +1,33 @@
+ [P-model-window] PASS model window 0x40000000..0x85000000 (1104 MiB) inside one /memory range, clear of 2 reserved range(s) and the kernel's ranges (C4); read-only in every worker's tables before any worker starts
+ [P-model-window2] PASS second model window 0xb0200000..0xf5200000 (1104 MiB, KR-6) inside one /memory range, clear of the reserved ranges, the kernel's ranges, the first window and the engine image's addresses; read-only in every worker's tables before any worker starts
+ [P-model-arenas] PASS KR-6 layout: one 474 MiB arena 0x85000000..0xa2a00000 for core 2 between the two model windows (0x40000000..0x85000000 and 0xb0200000..0xf5200000), one /memory range, clear of 2 reserved range(s) and the kernel's ranges; a second arena over a window refused (Some(Overlap)); cores 3 and 1 keep their 4 MiB .bss arenas and help core 2
+ model-verify: 1155217664 B on core 0 in 3995 ms (282388 KiB/s): refused
+ model-verify: 1155217664 B on core 0 in 7982 ms (141335 KiB/s): accepted
+ model-verify: 1155217664 B on core 0 in 4000 ms (282035 KiB/s): refused
+ model-verify: 1155217664 B on core 0 in 7976 ms (141442 KiB/s): accepted
+ [P-model-emmc] PASS after the commit (load started t=+12266 ms): model volume p3 at LBA 2097152 (half at 2097216, gen 1), 1155242240 B read by eMMC in 276 runs in 186546 ms (6047 KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused), published in the window at 0x40000000; core 2 admitted the REFERENCE model IN PLACE (NEON+DotProd kernels, arena_need 496586144 B); its answer is [P-model-real]'s
+ [P-model-perf] INFO core 0 (same A76 cluster clock and window attributes as the workers): firmware ARM clock 1500 MHz; measured 1500 MHz (dependent-add chain); model window DRAM pass 256 MiB in one read: 10201 MiB/s; 256 KiB slice x1000: 18406 MiB/s (healthy: clock ~2400, DRAM >= 3000, cached >= 10000)
+ [P-model-perf] INFO asked the firmware for ARM 2400 MHz: it reports set 2400 MHz, now 2400 MHz; measured 2399 MHz
+ [P-model-real] PASS the REAL model (reference HNX, in place) on core 2 (NEON+DotProd kernels), one ENGINE_INFER from an empty cache: answer 586 B, BYTE-IDENTICAL to the build host's 586 B: yes; status 0x0; prompt 2826 B in 70 prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), 184 answer tokens in 183 answer passes (0 prompt tokens reused); total 93318 ms; prompt phase 65274 ms (932 ms per prefill pass), answer phase 28044 ms: 6.5 tok/s, 152 ms per answer token (answer phase); 1.9 tok/s over the whole job; measured on the A76 (metal); answer bound 320 tokens
+ [P-model-pair] PASS KR-5/M1.2: core 2 led, core 3 helped (ENGINE_HELP returned OK after the stop), second helper core 1 (ENGINE_HELP returned OK after the stop); 192550 pieces run by helpers (~56,700 expected with one helper, ~113,500 with two, conductor #1965): answer the same bytes (byte-identical: true); total 93318 ms against the one-core figure of 225000 ms (#1921, same image otherwise): 2.41x
+ model-verify: 1155217664 B on core 0 in 2498 ms (451618 KiB/s): refused
+ model-verify: 1155217664 B on core 0 in 4986 ms (226261 KiB/s): accepted
+ model-verify: 1155217664 B on core 0 in 4986 ms (226261 KiB/s): accepted
+ model-two: second model 1155242240 B from volume 2 (LBA 12582912, half at 12582976, gen 1) in 186547 ms, verified and published at 0xb0200000; model ids 15b0cd0b.. (explainer, slot 0) and c4e9d5f3.. (investigation, slot 1; refused under the explainer's id: 0x20009); four jobs follow, a line every 30 s
+ model-two: investigate (model 2) t=+30 s (0 answer tokens so far)
+ model-two: investigate (model 2) t=+60 s (0 answer tokens so far)
+ model-two: investigate (model 2): status 0x0, answer 85 B (host 85 B), byte-identical true, 22 answer tokens, 0 prompt tokens not fed again, 75003 ms, helpers stopped cleanly true
+ model-two: explain (model 1) t=+30 s (0 answer tokens so far)
+ model-two: explain (model 1) t=+60 s (0 answer tokens so far)
+ model-two: explain (model 1) t=+90 s (160 answer tokens so far)
+ model-two: explain (model 1): status 0x0, answer 586 B (host 586 B), byte-identical true, 184 answer tokens, 0 prompt tokens not fed again, 93317 ms, helpers stopped cleanly true
+ model-two: investigate again (model 2) t=+30 s (0 answer tokens so far)
+ model-two: investigate again (model 2) t=+60 s (0 answer tokens so far)
+ model-two: investigate again (model 2): status 0x0, answer 85 B (host 85 B), byte-identical true, 22 answer tokens, 0 prompt tokens not fed again, 74997 ms, helpers stopped cleanly true
+ model-two: explain again (model 1) t=+30 s (0 answer tokens so far)
+ model-two: explain again (model 1) t=+60 s (0 answer tokens so far)
+ model-two: explain again (model 1) t=+90 s (160 answer tokens so far)
+ model-two: explain again (model 1): status 0x0, answer 586 B (host 586 B), byte-identical true, 184 answer tokens, 0 prompt tokens not fed again, 93317 ms, helpers stopped cleanly true
+ [P-model-two] PASS KR-6: two models resident on the CM5, one 474 MiB arena on core 2: the explainer in window 1 (0x40000000) and the investigation model in window 2 (0xb0200000, 1155242240 B read from the second model volume in 186547 ms, kernel-verified, read-only for core 0 and the workers); slot 1 refused under the explainer's model_id; after [P-model-real]'s explanation: investigate 75003 ms (85 B, host's bytes: true), explain 93317 ms (true), investigate 74997 ms (true), explain 93317 ms (true); every job started from an empty cache (the model changed): true
+ [ID] image=m15-efb8f780a git=unknown svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [CPU-CLK] ARM clock 2400 MHz at boot -> asked 2400 MHz: firmware set 2400 MHz, now 2400 MHz

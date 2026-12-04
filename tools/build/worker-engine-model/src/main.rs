@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32};
 pub const CTX: usize = 4096;
 pub const MAX_ANSWER: usize = 1600;
 pub const SEED: u64 = 7;
+/// KR-6 gate: the second model (other weights, another signed `model_id`), for `[P-model-two]`.
+pub const SEED2: u64 = 11;
 /// Test signing seed: QEMU gate only, never a release key.
 const SIGN_SEED: [u8; 32] = [0x77; 32];
 pub const TAG: &[u8] = b"test/hnx";
@@ -64,12 +66,11 @@ fn gguf_tokens() -> Vec<Vec<u8>> {
     t
 }
 
-fn main() {
-    let out = std::env::args().nth(1).expect("usage: worker-engine-model <out_dir>");
-    let out = std::path::Path::new(&out);
-
+/// One signed gate model: the Conductor's tiny seeded model as an HNX bundle with the given weights seed and signed
+/// `model_id`, loaded and admitted on this host the way the worker engine will. Returns (prefix, bundle, region).
+fn signed_model(seed: u64, id: [u8; 16]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     // The signed bundle, exactly as the Conductor's test builds it (seeded weights: the answer depends on arithmetic).
-    let file = tok_build::tiny_qwen3_gguf_seeded(&gguf_tokens(), CTX as u32, SEED);
+    let file = tok_build::tiny_qwen3_gguf_seeded(&gguf_tokens(), CTX as u32, seed);
     let tok = tok_build::blob(&tok_build::Source { tokens: tokens(), merges: vec![], added: vec![256] }, &tok_build::unicode_ranges(), &tok_build::nfc_tables()).unwrap();
     let rope: Vec<u8> = (0..CTX * 16)
         .flat_map(|i| if i % 3 == 0 { [0i32.to_le_bytes(), (1i32 << 30).to_le_bytes()].concat() } else { [(1i32 << 30).to_le_bytes(), 0i32.to_le_bytes()].concat() })
@@ -83,7 +84,7 @@ fn main() {
         engine_abi: 1,
         segment_log2: 16,
         n_segments: 0,
-        model_id: [9; 16],
+        model_id: id,
         model_svn: 1,
         manifest: manifest_for_bundle(&bundle, CTX).unwrap(),
         licence,
@@ -110,6 +111,15 @@ fn main() {
         l.accept_in_place(i as u32, &mut region).unwrap();
     }
     admit(&l, &region).unwrap();
+
+    (prefix, bundle, region)
+}
+
+fn main() {
+    let out = std::env::args().nth(1).expect("usage: worker-engine-model <out_dir>");
+    let out = std::path::Path::new(&out);
+
+    let (prefix, bundle, region) = signed_model(SEED, [9; 16]);
 
     // Answer through the Conductor's own entry (conductor_engine_entry::run, the safe form of the C entry the
     // worker calls), with scalar kernels on this host: the same code path the worker core runs.
@@ -159,6 +169,30 @@ fn main() {
     assert_eq!(st, status::OK, "the host could not answer the investigation: {st:#x}");
     std::fs::write(out.join("inv_prompt.bin"), &inv_prompt).unwrap();
     std::fs::write(out.join("inv_golden.bin"), &iresult[HEADER..HEADER + ivalue as usize]).unwrap();
+
+    // KR-6 (`[P-model-two]`): a second model with other weights and another signed id. The gate loads it in the second
+    // slot and requires ENGINE_INVESTIGATE to give THIS model's answer and ENGINE_INFER the first model's.
+    let (prefix2, bundle2, region2) = signed_model(SEED2, [10; 16]);
+    assert!(arena_need(&region2, limits).unwrap() <= need, "the second gate model needs a larger arena than the first");
+    let (iprogress2, icancel2) = (AtomicU32::new(0), AtomicBool::new(false));
+    let mut iresult2 = vec![0u8; HEADER + MAX_ANSWER * 4];
+    let (st, ivalue2) = run(Job {
+        model: &region2,
+        arena: &mut arena,
+        limits,
+        simd: Simd::SCALAR,
+        op: op::ENGINE_INVESTIGATE,
+        a: 0,
+        b: inv_prompt.len() as u64,
+        link: Link { window: &inv_prompt, progress: &iprogress2, cancel: &icancel2 },
+        result: &mut iresult2,
+    });
+    assert_eq!(st, status::OK, "the host could not answer the investigation on the second model: {st:#x}");
+    let inv2 = &iresult2[HEADER..HEADER + ivalue2 as usize];
+    assert_ne!(inv2, &iresult[HEADER..HEADER + ivalue as usize], "the two gate models answer alike: the gate could not tell them apart");
+    std::fs::write(out.join("model2.prefix"), &prefix2).unwrap();
+    std::fs::write(out.join("model2.bundle"), &bundle2).unwrap();
+    std::fs::write(out.join("inv2_golden.bin"), inv2).unwrap();
 
     std::fs::write(out.join("model.prefix"), &prefix).unwrap();
     std::fs::write(out.join("model.bundle"), &bundle).unwrap();
