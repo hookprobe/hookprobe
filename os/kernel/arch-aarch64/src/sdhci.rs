@@ -411,8 +411,12 @@ impl Host {
         ]
     }
 
-    /// Base clock in MHz from the capabilities register ([13:8] on SDHCIv3).
+    /// Base clock in MHz from the capabilities register ([15:8], SDHCI 3.00 and later).
     pub fn caps_base_mhz(&self) -> u32 {
-        (self.r32(CAPS) >> 8) & 0x3F
+        // BASE_CLK_FREQ is 8 bits [15:8] from SDHCI 3.00 on (6 bits [13:8] only in 2.00). The CM5 eMMC host reads
+        // CAPS 0x55eec832 = 0xC8 = 200 MHz; the old 6-bit mask gave 8 MHz, and the early-boot probe (mailbox
+        // clk_emmc2 still 0) then ran identification at ~10 MHz instead of 390 kHz: CMD1 answered, CMD2 timed out
+        // (metal 2026-12-03, bench emmchs).
+        (self.r32(CAPS) >> 8) & 0xFF
     }
 }
