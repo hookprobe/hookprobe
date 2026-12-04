@@ -13,3 +13,7 @@
 # legacy reference, the full ladder once per boot; no rung = legacy at an in-spec clock; the confirm is never withheld).
 # CM5 metal: 8-bit HS52 at 50 MHz, 41.6 MB/s vs 6 MB/s (docs/design/metal-evidence/20261203-emmchs-ladder-metal.md).
 hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs
+# Operator 2026-12-04: `gem-async-tx` = ADR 0067 E2 asynchronous WAN transmit (64-slot GEM TX ring, completions reaped at
+# the next send and every WAN poll; CM5 metal 5,887 -> 1,210 ns per frame, docs/design/metal-evidence/20261204-e2-*). The
+# bench-only measurement `txasync-bench` stays out.
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,gem-async-tx

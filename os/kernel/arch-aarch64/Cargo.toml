@@ -88,8 +88,10 @@ pcsample = ["smp", "heqk-worker/pcsample"]
 # ~1.5 ms of a gigabit burst and 64 % of WAN frames hit res_err on the bench. The EL0 GEM stages (whose
 # scan stubs hardcode 128, syscall.s) never run in the AP image: its loop lives inside cm5_p10_probe.
 gem-deep-rx = ["cm5"]
-# ADR 0067 E2, BENCH only: asynchronous GEM transmit (64-slot ring, reaped at the next send / WAN poll) + [P-txasync].
+# ADR 0067 E2 (shipping since operator 2026-12-04): asynchronous GEM transmit (64-slot ring, reaped at the next send / WAN poll).
 gem-async-tx = ["cm5"]
+# BENCH only: the [P-txasync] measurement (a synchronous then an asynchronous 2,000-frame inert burst on the WAN at 150 s).
+txasync-bench = ["gem-async-tx"]
 hboot = ["cm5"] # entered by HBoot (heqk-boot) at EL1, console already up
 # P15 eMMC WRITE path — OFF by default (read-only, no brick risk). The only
 # sectors ever writable are 2016..2047; LBA 0 + partitions are never touched.
