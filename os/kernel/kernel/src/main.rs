@@ -18826,6 +18826,14 @@ mod engine_gate {
     pub static GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/golden.bin"));
     pub static INV_PROMPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv_prompt.bin"));
     pub static INV_GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv_golden.bin"));
+    // KR-6 (`[P-model-two]`, QEMU half): a second gate model (other weights, signed model_id [10; 16]) and its answer
+    // to the investigation prompt.
+    #[cfg(feature = "smpboot")]
+    pub static PREFIX2: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model2.prefix"));
+    #[cfg(feature = "smpboot")]
+    pub static BUNDLE2: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model2.bundle"));
+    #[cfg(feature = "smpboot")]
+    pub static INV2_GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv2_golden.bin"));
     pub static NODE_INFER_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_infer_tx.bin"));
     pub static NODE_INFER_ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_infer_answer.bin"));
     pub static NODE_INV_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_inv_tx.bin"));
@@ -18879,7 +18887,7 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         };
         // From the published region: IN PLACE (core 0 verified it before publishing; the worker copies nothing).
         let in_place = u32::from(from_high && high.is_some());
-        job::EngineLoad { prefix: pp, prefix_len: pl, bundle: bp, bundle_len: bl, pk: *pk, model: [0x4D; 32], simd, max_answer: 1600, in_place, _pad: 0 }
+        job::EngineLoad { prefix: pp, prefix_len: pl, bundle: bp, bundle_len: bl, pk: *pk, model: [0; 32], simd, max_answer: 1600, in_place, slot: 0 }
     };
     let mk = |pk: &[u8; 32], simd: u32| job::EngineLoad {
         prefix: engine_gate::PREFIX.as_ptr() as u64,
@@ -18887,11 +18895,11 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         bundle: engine_gate::BUNDLE.as_ptr() as u64,
         bundle_len: engine_gate::BUNDLE.len() as u64,
         pk: *pk,
-        model: [0x4D; 32],
+        model: [0; 32],
         simd,
         max_answer: 1600,
         in_place: 0,
-        _pad: 0,
+        slot: 0,
     };
     let call = |p: &mut Port, id: u32, opc: u32, x: u64, y: u64, freq: u64| -> (job::Done, u32, u64) {
         if !p.submit(job::Job { id, op: opc, a: x, b: y }) {
@@ -18980,6 +18988,87 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
             fail("a worker's investigation answer differs from the build host's");
         }
         inv_toks[k] = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+    }
+    // 3d) KR-6, QEMU half of [P-model-two]: two models resident on one worker, one arena. The second gate model (in
+    //     place, from the kernel image's read-only data) takes slot 1 under its signed model_id; ENGINE_INVESTIGATE
+    //     then answers with the second model's bytes and ENGINE_INFER with the first's, back and forth, and the kept
+    //     cache is dropped at each change of model and reused within one. Worker a has slot 0 in place (the CM5 form)
+    //     when the region is published, worker b has slot 0 as a copy in its arena.
+    #[cfg(feature = "smpboot")]
+    {
+        let (id1, id2) = ([9u8; 16], [10u8; 16]);
+        let mk2 = |id: [u8; 16], in_place: u32, slot: u32| {
+            let mut model = [0u8; 32];
+            model[..16].copy_from_slice(&id);
+            job::EngineLoad {
+                prefix: engine_gate::PREFIX2.as_ptr() as u64,
+                prefix_len: engine_gate::PREFIX2.len() as u64,
+                bundle: engine_gate::BUNDLE2.as_ptr() as u64,
+                bundle_len: engine_gate::BUNDLE2.len() as u64,
+                pk: *engine_gate::PK,
+                model,
+                simd: 0,
+                max_answer: 1600,
+                in_place,
+                slot,
+            }
+        };
+        let two_fail = |why: &str| -> ! {
+            kprint!(" [P-model-two] FAIL {}\n", why);
+            smp_gate_fail();
+        };
+        let mut switch_ms = [0u64; 2];
+        for (k, (p, simd, from_high)) in [(&mut *a, simd_a, true), (&mut *b, 0u32, false)].into_iter().enumerate() {
+            let mut load = |p: &mut Port, id: u32, l: job::EngineLoad| {
+                unsafe { core::ptr::write_volatile((base + load_off) as *mut job::EngineLoad, l) };
+                call(p, id, job::op::ENGINE_LOAD, (base + load_off) as u64, 0, freq).0.status
+            };
+            let answer = |p: &mut Port, id: u32, opc: u32, want: &[u8]| -> (bool, u32, u64) {
+                let (off, len) = if opc == job::op::ENGINE_INFER { (prompt_off, engine_gate::PROMPT.len()) } else { (inv_off, inv.len()) };
+                let (d, _, dt) = call(p, id, opc, off as u64, len as u64, freq);
+                let r = p.result().unwrap_or_else(|| two_fail("no result region"));
+                let n = d.value as usize;
+                (d.status == job::status::OK && n == want.len() && &r[HEADER..HEADER + n] == want, u32::from_le_bytes([r[12], r[13], r[14], r[15]]), dt * 1000 / freq)
+            };
+            let id0 = 600 + 20 * k as u32;
+            // Refused: the second model named with the first model's id, a slot-1 copy, a slot that does not exist.
+            if load(p, id0, mk2(id1, 1, 1)) == job::status::OK {
+                two_fail("slot 1 took a model whose signed model_id is not the one core 0 named");
+            }
+            if load(p, id0 + 1, mk2(id2, 0, 1)) == job::status::OK || load(p, id0 + 2, mk2(id2, 1, 2)) == job::status::OK {
+                two_fail("a slot-1 copy or a third slot was accepted");
+            }
+            // The refused loads left slot 1 empty: the investigation still runs on the first model.
+            if !answer(p, id0 + 3, job::op::ENGINE_INVESTIGATE, engine_gate::INV_GOLDEN).0 {
+                two_fail("with slot 1 empty the investigation did not run on the first model");
+            }
+            if load(p, id0 + 4, mk2(id2, 1, 1)) != job::status::OK {
+                two_fail("the second model was not admitted into slot 1");
+            }
+            // Investigate (model 2), explain (model 1), and back: each the build host's bytes for that model.
+            let (i1, _, _) = answer(p, id0 + 5, job::op::ENGINE_INVESTIGATE, engine_gate::INV2_GOLDEN);
+            let (e1, e1_reused, t) = answer(p, id0 + 6, job::op::ENGINE_INFER, golden);
+            let (i2, i2_reused, _) = answer(p, id0 + 7, job::op::ENGINE_INVESTIGATE, engine_gate::INV2_GOLDEN);
+            let (e2, e2_reused, _) = answer(p, id0 + 8, job::op::ENGINE_INFER, golden);
+            let (e3, e3_reused, _) = answer(p, id0 + 9, job::op::ENGINE_INFER, golden);
+            switch_ms[k] = t;
+            if !(i1 && e1 && i2 && e2 && e3) {
+                kprint!(" model-two: core {} investigate {} {} explain {} {} {}\n", p.idx, i1, i2, e1, e2, e3);
+                two_fail("an op did not answer with its own model's bytes");
+            }
+            if e1_reused != 0 || i2_reused != 0 || e2_reused != 0 || e3_reused == 0 {
+                kprint!(" model-two: core {} tokens not fed again: {} {} {} {}\n", p.idx, e1_reused, i2_reused, e2_reused, e3_reused);
+                two_fail("the kept cache was not dropped at a change of model, or not reused within one");
+            }
+            // A load into slot 0 empties slot 1: one model again, as the rest of this gate expects.
+            if load(p, id0 + 10, mk_from(engine_gate::PK, simd, from_high)) != job::status::OK || !answer(p, id0 + 11, job::op::ENGINE_INVESTIGATE, engine_gate::INV_GOLDEN).0 {
+                two_fail("a load into slot 0 did not leave one model");
+            }
+        }
+        kprint!(
+            " [P-model-two] PASS (QEMU half) KR-6: two signed models resident on one worker, one arena and one kept block: the second model ({} B, in place) takes slot 1 only under its own signed model_id (the first model's id, a slot-1 copy and a third slot refused); ENGINE_INVESTIGATE answers with the second model's bytes and ENGINE_INFER with the first's, in that order and back again, on core {} (first model in place) and core {} (first model a copy); the kept cache is dropped at each change of model and reused within one; a load into slot 0 empties slot 1; explain after a switch {} / {} ms\n",
+            engine_gate::BUNDLE2.len(), a.idx, b.idx, switch_ms[0], switch_ms[1]
+        );
     }
     // 4) Cancel: core 0 stops a job in flight; nothing of an answer comes back; the next job is whole again.
     //    A fast core can finish the job before core 0's cancel lands (the answer is then simply OK): retry with an
@@ -19517,6 +19606,18 @@ impl<'a> ModelRegion<'a> {
     fn new(bytes: &'a mut [u8]) -> Self {
         ModelRegion { bytes, gen: 0, sealed: None }
     }
+    /// KR-6: publish into the SECOND model window, under the same seal rule as `publish`.
+    #[cfg(feature = "modeltwo")]
+    fn publish2(&self, pa: u64) -> Result<(), &'static str> {
+        if self.sealed != Some(self.gen) {
+            return Err("modified after verify");
+        }
+        if arch_aarch64::smp::set_model_region2(pa, self.bytes.len() as u64) {
+            Ok(())
+        } else {
+            Err("set_model_region2 refused")
+        }
+    }
     /// The loader's write (the gate's tamper): one byte flipped, the seal goes stale.
     fn flip(&mut self, at: usize) {
         self.bytes[at] ^= 0x40;
@@ -19529,7 +19630,7 @@ impl<'a> ModelRegion<'a> {
         let ok = verify_model(&self.bytes[p_off..p_off + p_len], &self.bytes[b_off..b_off + b_len]);
         let ms = tick().wrapping_sub(t0) * 1000 / hz.max(1);
         // M1.4 baseline (BCM2712 plan): the whole verify runs on core 0 today (signature + every Merkle leaf).
-        kprint!(" model-verify: {} B on core 0 in {} ms ({} KiB/s): {}\n", b_len, ms, (b_len as u64 / 1024) * 1000 / ms.max(1), if ok { "accepted" } else { "refused" });
+        kprint!(" model-verify: {} B on core 0 in {} ms ({} KiB/s, {}): {}\n", b_len, ms, (b_len as u64 / 1024) * 1000 / ms.max(1), if arch_aarch64::sha256hw::available() { "SHA2 instructions" } else { "software SHA-256" }, if ok { "accepted" } else { "refused" });
         self.sealed = ok.then_some(self.gen);
         ok
     }
@@ -19551,7 +19652,10 @@ impl<'a> ModelRegion<'a> {
 /// with the engine image.
 #[cfg(feature = "smpengine")]
 fn p_model_window(inv: Option<&boot_abi::fdt::Inventory>) {
+    #[cfg(not(feature = "modeltwo"))]
     const WINDOWS: [(u64, u64); 1] = [(0x4000_0000, 0xA000_0000)];
+    #[cfg(feature = "modeltwo")]
+    const WINDOWS: [(u64, u64); 1] = [MODEL_TWO_WINDOWS[0]];
     // Kept even though they lie below the window: the kernel image and its .bss, crashrec, the frame pool + JIT
     // pool, the BootInfo/handoff pages. A future window change cannot then overlap them silently.
     const KEEP: [(u64, u64); 4] = [(0x0100_0000, 0x0400_0000), (0x0800_0000, 0x0900_0000), (0x3000_0000, 0x3820_0000), (0x3FFA_0000, 0x4000_0000)];
@@ -19573,7 +19677,33 @@ fn p_model_window(inv: Option<&boot_abi::fdt::Inventory>) {
             smp_gate_fail();
         }
     }
+    // KR-6: the second window, above the engine image's VA, with the first window kept clear of it.
+    #[cfg(feature = "modeltwo")]
+    {
+        let w2 = MODEL_TWO_WINDOWS[1];
+        let keep2 = [KEEP[0], KEEP[1], KEEP[2], KEEP[3], MODEL_TWO_WINDOWS[0], (0xB000_0000, 0xB020_0000)];
+        match boot_abi::modelregion::choose(inv, w2.1 - w2.0, &[w2], &keep2) {
+            Ok((pa, len)) if arch_aarch64::smp::reserve_model_window2(pa, len) => kprint!(
+                " [P-model-window2] PASS second model window {:#x}..{:#x} ({} MiB, KR-6) inside one /memory range, clear of the reserved ranges, the kernel's ranges, the first window and the engine image's addresses; read-only in every worker's tables before any worker starts\n",
+                pa, pa + len, len >> 20
+            ),
+            Ok(_) => {
+                kprint!(" [P-model-window2] FAIL the second window could not be reserved\n");
+                smp_gate_fail();
+            }
+            Err(why) => {
+                kprint!(" [P-model-window2] FAIL {:?}: the second window does not fit this device's memory map\n", why);
+                smp_gate_fail();
+            }
+        }
+    }
 }
+
+/// KR-6 (bench `modeltwo`): the two model windows on the 4 GiB CM5. Each holds one 1,102 MiB container (1,104 MiB);
+/// the second starts above the engine image's VA (0xB000_0000 + 2 MiB), because the workers' maps are identity maps.
+/// Between them (0x8500_0000..0xB000_0000) lies the one ctx-4096 arena.
+#[cfg(feature = "modeltwo")]
+const MODEL_TWO_WINDOWS: [(u64, u64); 2] = [(0x4000_0000, 0x8500_0000), (0xB020_0000, 0xF520_0000)];
 
 /// Asks a running model load to stop (owner request or a new admission); checked between eMMC runs.
 #[cfg(feature = "smpengine")]
@@ -19730,11 +19860,11 @@ fn p_model_emmc() {
         bundle: wpa + b_off as u64,
         bundle_len: b_len as u64,
         pk: *engine_gate::PK,
-        model: [0x4D; 32],
+        model: [0; 32],
         simd: u32::from(dotprod),
         max_answer: hal::modelplan::EXPLAIN_MAX_ANSWER,
         in_place: 1,
-        _pad: 0,
+        slot: 0,
     };
     unsafe { core::ptr::write_volatile((base + load_off) as *mut job::EngineLoad, load) };
     let call = |p: &mut Port, id: u32, opc: u32, x: u64, y: u64| -> (job::Done, u64) {
@@ -19769,7 +19899,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); return p_model_real(a, helper, bytes, dotprod, freq);
+        p_model_perf(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -19847,6 +19977,21 @@ fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
     let h = *l.header();
     if model_segments(&h).is_err() || bundle.len() as u64 != h.manifest.payload_bytes {
         return false;
+    }
+    // Multicore plan M1.4: with the CPU's SHA-256 instructions core 0 hashes each segment itself (the RFC 6962 leaf:
+    // one zero byte, then the segment) and the loader compares that leaf with the table under the verified signature
+    // (`accept_hashed`, conductor KR-7). Which digest is accepted is still the loader's decision; only who runs
+    // SHA-256 over the bytes changes. The leaf is computed from the bytes in the region, here, every time.
+    if arch_aarch64::sha256hw::available() {
+        let seg = h.segment_size();
+        return (0..h.n_segments).all(|i| {
+            let s = (i as usize).saturating_mul(seg);
+            let Some(data) = bundle.get(s..s.saturating_add(seg).min(bundle.len())) else { return false };
+            let mut d = arch_aarch64::sha256hw::Sha256::new();
+            d.update(&[0u8]);
+            d.update(data);
+            l.accept_hashed(i, bundle.len(), &d.finalize()).is_ok()
+        }) && l.complete();
     }
     (0..h.n_segments).all(|i| l.accept_in_place(i, bundle).is_ok()) && l.complete()
 }
@@ -20010,6 +20155,36 @@ fn p_model_arenas(inv: Option<&boot_abi::fdt::Inventory>) {
         kprint!(" [P-model-arenas] REFUSED no device tree: GB3 cannot be checked; the workers keep their {} MiB .bss arenas\n", arch_aarch64::smp::ARENA_BYTES >> 20);
         return;
     };
+    // KR-6 (bench `modeltwo`): two model windows and ONE arena. The first window is 0x4000_0000..0x8500_0000, the
+    // second 0xB020_0000..0xF520_0000 (above the engine image's VA), so the one ctx-4096 arena lies between them and
+    // goes to the lead; the helpers map it (KR-5). No second arena fits: a grant for the other engine worker is refused.
+    #[cfg(feature = "modeltwo")]
+    {
+        let _ = keep;
+        let min = plan::arena_bytes(496_608_051).unwrap_or(u64::MAX);
+        let keep2 = [(0x0100_0000u64, 0x0400_0000u64), (0x0800_0000, 0x0900_0000), (0x3000_0000, 0x3820_0000), (0x3FFA_0000, 0x4000_0000), MODEL_TWO_WINDOWS[0], (0xB000_0000, MODEL_TWO_WINDOWS[1].1)];
+        let (pa, l) = match boot_abi::modelregion::choose(inv, min, &[(MODEL_TWO_WINDOWS[0].1, 0xB000_0000)], &keep2) {
+            Ok(s) => s,
+            Err(why) => {
+                kprint!(" model-arenas: no {} MiB arena between the two model windows: {:?}\n", min / MIB, why);
+                fail("the KR-6 arena does not fit this device's memory map");
+            }
+        };
+        if let Err(e) = arch_aarch64::smp::grant_worker_arena(ARENA_WORKERS[0], pa, l) {
+            kprint!(" model-arenas: core {} arena {:#x}+{} MiB refused: {:?}\n", ARENA_WORKERS[0], pa, l / MIB, e);
+            fail("the lead's arena could not be granted");
+        }
+        let second = arch_aarch64::smp::grant_worker_arena(ARENA_WORKERS[1], MODEL_TWO_WINDOWS[1].0, min);
+        if second.is_ok() || arch_aarch64::smp::worker_arena(ARENA_WORKERS[0]) != (pa, l) {
+            fail("a second arena over the second model window was granted, or the lead's arena is not the grant");
+        }
+        kprint!(
+            " [P-model-arenas] PASS KR-6 layout: one {} MiB arena {:#x}..{:#x} for core {} between the two model windows ({:#x}..{:#x} and {:#x}..{:#x}), one /memory range, clear of {} reserved range(s) and the kernel's ranges; a second arena over a window refused ({:?}); cores {} and 1 keep their {} MiB .bss arenas and help core {}\n",
+            l / MIB, pa, pa + l, ARENA_WORKERS[0], MODEL_TWO_WINDOWS[0].0, MODEL_TWO_WINDOWS[0].1, MODEL_TWO_WINDOWS[1].0, MODEL_TWO_WINDOWS[1].1, inv.nresv, second.err(), ARENA_WORKERS[1], arch_aarch64::smp::ARENA_BYTES >> 20, ARENA_WORKERS[0]
+        );
+    }
+    #[cfg(not(feature = "modeltwo"))]
+    {
     // The largest 2 MiB-aligned span of GB3 that is RAM, unreserved and clear of the kernel's ranges.
     let mut span = None;
     let mut size = plan::GB3.1 - plan::GB3.0;
@@ -20052,6 +20227,7 @@ fn p_model_arenas(inv: Option<&boot_abi::fdt::Inventory>) {
         " [P-model-arenas] PASS {}granted: GB3 {:#x}..{:#x} (one /memory range, clear of {} reserved range(s) and the kernel's ranges) split into two {} MiB arenas for cores {} ({:#x}) and {} ({:#x}), each mapped read-write in that worker's tables only (2 MiB blocks), each >= a ctx-{} ftFg arena ({} MiB); a third refused ({:?} / grant {:?}); MAX_CTX {}; the .bss arenas stay for workers without a grant\n",
         planned, w.0, w.1, inv.nresv, slots[0].1 / MIB, ARENA_WORKERS[0], slots[0].0, ARENA_WORKERS[1], slots[1].0, plan::MAX_CTX, min / MIB, third_plan.err().unwrap_or(plan::ArenaRefusal::Request), third_grant.err(), plan::MAX_CTX
     );
+    }
     #[cfg(feature = "enginepair")]
     match arch_aarch64::smp::pair_workers(ARENA_WORKERS[0], ARENA_WORKERS[1]) {
         Ok(()) => {
@@ -20586,6 +20762,8 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
         fail("the prompt does not fit the job window");
     }
     let prompt_len = p.n;
+    #[cfg(feature = "modeltwo")]
+    MODEL_REAL_PROMPT_LEN.store(prompt_len, core::sync::atomic::Ordering::Relaxed);
     let ph = boot_abi::sha256::digest(&bytes[..prompt_len]);
     kprint!(
         " model-real: prompt {} B (sha256 {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}..) from the {}-byte golden window ({} B shown after guard A, {} fact ids); expected answer {} B; core {} ({}); a line every 15 s\n",
@@ -20708,6 +20886,249 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
             kprint!("{}", if (0x20..0x7f).contains(&c) { c as char } else { '.' });
         }
         kprint!("\n");
+        smp_gate_fail();
+    }
+}
+
+/// `[P-model-two]` inputs (bench `modeltwo`, build.rs from HEQK_MODEL_INV_{PROMPT,ANSWER}): the investigation's first
+/// call as the build host wrote it (`hnx-lm entry --with-inv --dump`: the prompt as the device writes it into the job
+/// window, and the answer).
+#[cfg(feature = "modeltwo")]
+mod model_inv {
+    pub static PROMPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_inv_prompt.bin"));
+    pub static ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_inv_answer.bin"));
+}
+/// The explainer prompt's length in the job window, left by [P-model-real] for [P-model-two].
+#[cfg(feature = "modeltwo")]
+static MODEL_REAL_PROMPT_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// `[P-model-two]` (KR-6 / multicore plan M1.5, bench `modeltwo`, CM5): two models resident, one arena. After
+/// [P-model-real] answered on the explainer (window 1, from the model volume p3), core 0 reads the investigation model
+/// from the SECOND model volume (MBR type 0xDC) into window 2, verifies it in RAM (HNX signature + every Merkle
+/// segment), publishes it and makes its own mapping read-only. The lead then holds both: slot 0 named with the
+/// explainer's signed model_id, slot 1 with the investigation model's (a slot-1 load under the other id is refused).
+/// ENGINE_INVESTIGATE must give the build host's first-call answer and ENGINE_INFER the explainer's golden answer, in
+/// that order and back again, each from an empty cache (the engine drops the kept cache at a change of model).
+#[cfg(feature = "modeltwo")]
+#[allow(clippy::too_many_arguments)]
+fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, bytes: &mut [u8], m1: (u64, usize, usize, usize, usize), dotprod: bool, freq: u64) {
+    use arch_aarch64::smp::{worker::job, RESULT_BYTES};
+    use hal::BlockDev as _;
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-model-two] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    let ms = |ticks: u64| ticks * 1000 / freq;
+    let (w1pa, p1_off, p1_len, b1_off, b1_len) = m1;
+    let Some((w2pa, w2len)) = arch_aarch64::smp::model_window2() else { fail("no second model window was reserved") };
+    // 1) The second model volume and its active half.
+    let mut mbr = [0u8; 512];
+    if dev.read_block(0, &mut mbr).is_err() {
+        fail("could not read the MBR");
+    }
+    let vol = match boot_abi::modelvol::find2(&mbr, dev.block_count()) {
+        Ok(v) => v,
+        Err(why) => {
+            kprint!(" [P-model-two] SKIP no readable second model volume (MBR type 0xDC: {:?}); the explainer stays the only model\n", why);
+            return;
+        }
+    };
+    let (mut c0, mut c1) = ([0u8; 512], [0u8; 512]);
+    if dev.read_block(vol.0, &mut c0).is_err() || dev.read_block(vol.0 + 1, &mut c1).is_err() {
+        fail("could not read the second model volume's manifest");
+    }
+    let (lba, len, gen) = match boot_abi::modelvol::active(vol, &c0, &c1) {
+        Ok(x) => x,
+        Err(why) => {
+            kprint!(" [P-model-two] SKIP the second model volume names no usable half ({:?})\n", why);
+            return;
+        }
+    };
+    if len < 64 || len > w2len {
+        fail("the second container does not fit the second model window");
+    }
+    // 2) Read it into window 2 (core 0's identity map; the workers are told nothing until publish).
+    let window = unsafe { core::slice::from_raw_parts_mut(w2pa as *mut u8, w2len as usize) };
+    let sectors = len.div_ceil(512);
+    const RUN: u64 = 8192;
+    let (t0, mut done) = (now(), 0u64);
+    while done < sectors {
+        let n = (sectors - done).min(RUN);
+        let off = (done * 512) as usize;
+        if dev.read_blocks(lba + done, &mut window[off..off + (n * 512) as usize]).is_err() {
+            fail("eMMC read error while loading the second model");
+        }
+        done += n;
+    }
+    let load_ms = ms(now().wrapping_sub(t0));
+    let w = |o: usize| u64::from_le_bytes(window[o..o + 8].try_into().unwrap_or([0; 8]));
+    if &window[..8] != b"HQMODEL1" || w(40) != len {
+        fail("the second volume's active half is not an HQMODEL1 container of the manifest's length");
+    }
+    let (p_off, p_len, b_off, b_len) = (w(8) as usize, w(16) as usize, w(24) as usize, w(32) as usize);
+    let inside = |o: usize, l: usize| o.checked_add(l).is_some_and(|e| e <= len as usize);
+    if p_off < 64 || !inside(p_off, p_len) || !inside(b_off, b_len) || p_len == 0 || b_len == 0 {
+        fail("a malformed container header in the second volume");
+    }
+    // 3) Verify in RAM, a flipped byte refused before and after; publish only a current seal; read-only for core 0.
+    let mut region = ModelRegion::new(&mut window[..len as usize]);
+    let at = b_off + b_len / 2;
+    region.flip(at);
+    let tampered = region.verify(p_off, p_len, b_off, b_len);
+    region.flip(at);
+    if tampered || !region.verify(p_off, p_len, b_off, b_len) {
+        fail("the second model did not verify, or verified with one flipped byte: NOT published");
+    }
+    region.flip(at);
+    let stale = region.publish2(w2pa).is_err();
+    region.flip(at);
+    if !stale || !region.verify(p_off, p_len, b_off, b_len) || arch_aarch64::smp::model_region2().is_some() {
+        fail("a byte changed after verify was not refused for the second window");
+    }
+    if let Err(why) = region.publish2(w2pa) {
+        fail(why);
+    }
+    drop(region);
+    let pub_len = len.div_ceil(2 << 20) * (2 << 20);
+    if !arch_aarch64::mmu_cm5::set_model_ro(w2pa, pub_len, true) {
+        fail("core 0's mapping of the second window could not be made read-only");
+    }
+    // 4) The two signed model ids (each from a prefix whose signature verifies under the kernel's trust).
+    let w1 = unsafe { core::slice::from_raw_parts(w1pa as *const u8, p1_off + p1_len) };
+    let w2 = unsafe { core::slice::from_raw_parts(w2pa as *const u8, p_off + p_len) };
+    let id_of = |prefix: &[u8]| neuro_hnx::Loader::open(prefix, &KernelModelTrust).ok().map(|l| l.header().model_id);
+    let (Some(id1), Some(id2)) = (id_of(&w1[p1_off..]), id_of(&w2[p_off..])) else { fail("a model prefix did not open under the kernel's trust") };
+    if id1 == id2 {
+        fail("both volumes hold a model with the same signed model_id: the ops could not be bound");
+    }
+    // 5) Both models on the lead: slot 0 named with the explainer's id, slot 1 with the investigation model's.
+    let load_off = bytes.len() - 512;
+    let base = bytes.as_ptr() as usize;
+    let named = |id: [u8; 16]| {
+        let mut m = [0u8; 32];
+        m[..16].copy_from_slice(&id);
+        m
+    };
+    let mk = |wpa: u64, po: usize, pl: usize, bo: usize, bl: usize, id: [u8; 16], slot: u32| job::EngineLoad {
+        prefix: wpa + po as u64,
+        prefix_len: pl as u64,
+        bundle: wpa + bo as u64,
+        bundle_len: bl as u64,
+        pk: *engine_gate::PK,
+        model: named(id),
+        simd: u32::from(dotprod),
+        max_answer: hal::modelplan::EXPLAIN_MAX_ANSWER,
+        in_place: 1,
+        slot,
+    };
+    let mut load = |a: &mut arch_aarch64::smp::Port, id: u32, l: job::EngineLoad| -> job::Done {
+        unsafe { core::ptr::write_volatile((base + load_off) as *mut job::EngineLoad, l) };
+        if !a.submit(job::Job { id, op: job::op::ENGINE_LOAD, a: (base + load_off) as u64, b: 0 }) {
+            fail("job ring full");
+        }
+        a.doorbell();
+        let t = now();
+        loop {
+            if let Some(d) = a.poll() {
+                return d;
+            }
+            if now().wrapping_sub(t) > freq * 240 {
+                fail("an ENGINE_LOAD did not complete in 240 s");
+            }
+        }
+    };
+    if load(a, 960, mk(w1pa, p1_off, p1_len, b1_off, b1_len, id1, 0)).status != job::status::OK {
+        fail("the explainer was not admitted into slot 0 under its signed model_id");
+    }
+    let wrong = load(a, 961, mk(w2pa, p_off, p_len, b_off, b_len, id1, 1));
+    if wrong.status == job::status::OK {
+        fail("slot 1 took the investigation model under the explainer's model_id");
+    }
+    let d = load(a, 962, mk(w2pa, p_off, p_len, b_off, b_len, id2, 1));
+    if d.status != job::status::OK {
+        kprint!(" model-two: ENGINE_LOAD slot 1 -> {:#x} (value {})\n", d.status, d.value);
+        fail("the investigation model was not admitted into slot 1");
+    }
+    // 6) The jobs: the investigation prompt sits in the job window above the explainer's.
+    let exp_len = MODEL_REAL_PROMPT_LEN.load(core::sync::atomic::Ordering::Relaxed);
+    let inv_off = 40_960usize;
+    let inv = model_inv::PROMPT;
+    if exp_len == 0 || exp_len > inv_off || inv_off + inv.len() > load_off || HEADER + model_inv::ANSWER.len() > RESULT_BYTES {
+        fail("the two prompts do not fit the job window");
+    }
+    bytes[inv_off..inv_off + inv.len()].copy_from_slice(inv);
+    kprint!(
+        " model-two: second model {} B from volume 2 (LBA {}, half at {}, gen {}) in {} ms, verified and published at {:#x}; model ids {:02x}{:02x}{:02x}{:02x}.. (explainer, slot 0) and {:02x}{:02x}{:02x}{:02x}.. (investigation, slot 1; refused under the explainer's id: {:#x}); four jobs follow, a line every 30 s\n",
+        len, vol.0, lba, gen, load_ms, w2pa, id1[0], id1[1], id1[2], id1[3], id2[0], id2[1], id2[2], id2[3], wrong.status
+    );
+    let mut run = |a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, id: u32, opc: u32, off: usize, n: usize, want: &[u8], what: &str| -> (bool, u64, u32, u32) {
+        let r = a.result().unwrap_or_else(|| fail("no result region"));
+        r.fill(0);
+        a.set_cancel(false);
+        let mut third = smp_deferred_port(arch_aarch64::smp::helpers()[1]);
+        arch_aarch64::smp::mate_reset();
+        let paired = model_pair_start(a, helper);
+        let paired3 = paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+        if !a.submit(job::Job { id, op: opc, a: off as u64, b: n as u64 }) {
+            fail("job ring full");
+        }
+        a.doorbell();
+        let (t0, mut last) = (now(), now());
+        let d = loop {
+            if let Some(d) = a.poll() {
+                break d;
+            }
+            let t = now();
+            if t.wrapping_sub(last) >= freq * 30 {
+                last = t;
+                kprint!(" model-two: {} t=+{} s ({} answer tokens so far)\n", what, t.wrapping_sub(t0) / freq, a.progress());
+            }
+            if t.wrapping_sub(t0) > freq * 30 * 60 {
+                fail("a job gave no answer in 30 min");
+            }
+        };
+        let total = ms(now().wrapping_sub(t0));
+        let stop = model_pair_stop(helper, paired, freq);
+        let stop3 = match third.as_deref_mut() {
+            Some(h3) if paired3 => model_pair_stop(h3, true, freq),
+            _ => (true, ""),
+        };
+        let word = |i: usize| u32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+        let len = d.value as usize;
+        let same = d.status == job::status::OK && len == want.len() && &r[HEADER..HEADER + len] == want;
+        kprint!(
+            " model-two: {}: status {:#x}, answer {} B (host {} B), byte-identical {}, {} answer tokens, {} prompt tokens not fed again, {} ms, helpers stopped cleanly {}\n",
+            what, d.status, len, want.len(), same, word(0), word(3), total, stop.0 && stop3.0
+        );
+        if !same && d.status == job::status::OK {
+            kprint!(" model-two: device answer: ");
+            for &c in r[HEADER..HEADER + len.min(200)].iter() {
+                kprint!("{}", if (0x20..0x7f).contains(&c) { c as char } else { '.' });
+            }
+            kprint!("\n");
+        }
+        (same && stop.0 && stop3.0, total, word(0), word(3))
+    };
+    let i1 = run(a, helper, 963, job::op::ENGINE_INVESTIGATE, inv_off, inv.len(), model_inv::ANSWER, "investigate (model 2)");
+    let e1 = run(a, helper, 964, job::op::ENGINE_INFER, 0, exp_len, model_real::ANSWER, "explain (model 1)");
+    let i2 = run(a, helper, 965, job::op::ENGINE_INVESTIGATE, inv_off, inv.len(), model_inv::ANSWER, "investigate again (model 2)");
+    let e2 = run(a, helper, 966, job::op::ENGINE_INFER, 0, exp_len, model_real::ANSWER, "explain again (model 1)");
+    let answers = i1.0 && e1.0 && i2.0 && e2.0;
+    // Each job follows a job on the other model: the cache must have been dropped every time.
+    let dropped = i1.3 == 0 && e1.3 == 0 && i2.3 == 0 && e2.3 == 0;
+    let pass = answers && dropped;
+    kprint!(
+        " [P-model-two] {} KR-6: two models resident on the CM5, one {} MiB arena on core {}: the explainer in window 1 ({:#x}) and the investigation model in window 2 ({:#x}, {} B read from the second model volume in {} ms, kernel-verified, read-only for core 0 and the workers); slot 1 refused under the explainer's model_id; after [P-model-real]'s explanation: investigate {} ms ({} B, host's bytes: {}), explain {} ms ({}), investigate {} ms ({}), explain {} ms ({}); every job started from an empty cache (the model changed): {}\n",
+        if pass { "PASS" } else { "FAIL" }, arch_aarch64::smp::worker_arena(a.idx).1 >> 20, a.idx, w1pa, w2pa, len, load_ms,
+        i1.1, model_inv::ANSWER.len(), i1.0, e1.1, e1.0, i2.1, i2.0, e2.1, e2.0, dropped
+    );
+    if !pass {
         smp_gate_fail();
     }
 }

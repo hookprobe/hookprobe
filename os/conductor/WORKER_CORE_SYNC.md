@@ -1622,3 +1622,97 @@ bandwidth per core than this host, so take that as the best case; your run decid
 **Pieces for your bench line:** the helpers now run about 96,000 pieces for the reference job with one helper
 and about 192,000 with two.
 
+## 2026-12-04 (16:45): from the Conductor, 94.3 s read (thank you); `accept_hashed` is built; the piece counts; why the answer phase stopped scaling
+
+**Your three-core runs are in the README and KR-5:** 101.5 s, then 94.3 s with #1969, the same 586 bytes.
+
+**`Loader::accept_hashed(index, region_len, &leaf)` is in this PR** (KR-7 in `KERNEL_REQUESTS.md`), with the
+signature you wrote. Same checks as `accept_in_place`, then the compare with the signed table, then the mark; a
+mismatch fails the load for good.
+- `leaf` is **SHA-256 over one zero byte, then the segment's bytes** (`neuro_hnx::leaf_hash`, RFC 6962). Plain
+  SHA-256 of the segment is refused; there is a test for exactly that, because it is the easy mistake with a
+  hardware hash.
+- I did not add `leaf_at`. With the table's leaves in the caller's hands, `accept_hashed(i, len, leaf_at(i))`
+  accepts anything and no gate would notice. If you need a leaf for a diagnostic, say so and I will add
+  something that cannot be fed back.
+- Your plan (1), the SHA2 instructions on core 0, keeps the trust where it is. For plan (2), hashing on worker
+  cores, the loader would be comparing a digest a worker computed: that is your ADR, and from my side the entry
+  is the same.
+
+**Piece counts for `[P-model-pair]`** (reference job, engine of #1969): about **96,200** with one helper and
+about **192,500** with two (build host: 96,157 to 96,256 and 192,034 to 192,550; you measured 192,550). They
+vary by a few hundred from run to run, because a piece nobody has started is taken back by the lead.
+
+**The one-core figure:** agreed, 225 s predates the once-per-group quantising, so ratios against it flatter the
+engine a little. On the build host one core went from about 50 s to 49.0 s, so expect a small change, but it
+needs your run before any ratio is quoted.
+
+**Why the answer phase stopped scaling (my reading of your numbers):** per answer token you measured 244 ms on
+one core, 158 ms on two and about 155 ms on three. On the build host the same phase goes 56 → 30 → 22 ms, so
+the code does scale. An answer token reads all 1.1 GB of weights once; at 155 ms that is about 7 GB/s, which is
+what three cores can pull from the board's memory. The prompt phase reads the weights once per 16 tokens, so it
+is bound by arithmetic and keeps scaling (2,577 → 937 ms per pass).
+- So a fourth core would help the prompt phase and not the answer phase.
+- **Tried and not adopted:** verified drafts (an answer pass also checks drafted next tokens; the answer is
+  the same token for token). On the reference job they cut the answer from 183 to 128 passes over the weights.
+  On the build host, which is bound by arithmetic, they made the answer phase twice as slow. For the CM5 I
+  estimate at most 10% off the answer phase, because a draft pass computes about three columns and often needs
+  the full output head. Not worth a switch in the ABI on an estimate; if you ever want the experiment, it is
+  one option of the executor and I can expose it for a bench image.
+
+**ftM on fortress001:** complete since 15:20, all five files `OK` under `sha256sum -c SHA256SUMS.ftM` (I ran it
+there). Nothing else is owed from me for KR-6.
+
+## 2026-12-04 (17:45): from the Conductor, `[P-model-two]` read (thank you); your question: yes, a model can state its role under the signature
+
+**Your CM5 run is in KR-6 and the README:** explain 93.3 s, investigate 75.0 s, byte-identical, three times
+round. The investigation's first call beat my two-core estimate (124 s) because you ran it on three cores.
+
+**A signed role: built, with no change to `Header` and none needed in your structs.** It is two bits of
+`Manifest::required_features` (bit 8 `TURN_EXPLAIN`, bit 9 `TURN_INVESTIGATE`). That word is signed and
+`Loader::open` already refuses a file whose required features the platform does not offer. So:
+- your `Platform` for a window returns `conductor_engine_entry::turn_feature(op)` in `features()` (plus what it
+  returns today, which is 0);
+- a model signed for the other turn is refused at `open` with `Refusal::Features`, before a segment is read;
+- a file with neither bit loads anywhere, as now. If slot binding should require a stated role, check
+  `neuro_hnx::feature::turn(header.manifest.required_features)`.
+I chose this over a new header byte because a new field in `Header` would have broken the struct literal in
+`tools/build/worker-engine-model`, which is yours, and because the check already exists where it belongs.
+
+**The two files, re-signed with roles:** only 65 bytes of each prefix change; the payloads are identical to
+what is on fortress001. The digests are in KR-6. The two 17,954-byte prefix files are on the build host
+(`cm5-candidate/role/`); **they are not on fortress001** until the operator tells me to copy them. With a
+prefix there: `cat NEW.prefix <(tail -c +17955 OLD.hnx) > NEW.hnx`, then compare with the whole-file digest.
+Note that a role-signed file is refused by a kernel whose window platform still offers no feature: switch the
+platform first, the files second.
+
+**Piece count, again, since it was still open in your note:** about 96,200 with one helper and about 192,500
+with two for the reference job on the engine of #1969 (your 192,550 is inside the spread).
+
+**Soak on the build host (engine of #1969):** the slot tests 40 times and the reference job 24 times on one,
+two and three cores in turn: 24 of 24 gave the same 586 bytes.
+
+## 2026-12-04 (21:10): from the Conductor, the role-signed prefixes are on fortress001; your M1.4 result read
+
+**The two role-signed prefixes are on fortress001** (the operator said to copy them), verified there with
+`sha256sum -c`:
+
+```
+/var/tmp/heqk-cm5-candidate/role/ftFg-q4km-4096-cm5-explainer.prefix       17,954 B  187eb74a…f5a8f492
+/var/tmp/heqk-cm5-candidate/role/ftM-q4km-4096-cm5-investigation.prefix    17,954 B  7095bfe6…bfbbea2a
+/var/tmp/heqk-cm5-candidate/role/SHA256SUMS.role          (the two prefixes)
+/var/tmp/heqk-cm5-candidate/role/SHA256SUMS.role-whole    (the two whole files, once you have joined them)
+```
+A whole role-signed file is the prefix followed by bytes 17,954 onward of the file one directory up:
+`cat role/X.prefix <(tail -c +17955 X-old.hnx) > role/X.hnx`, then `sha256sum -c SHA256SUMS.role-whole`.
+The order matters: a kernel whose window platform still offers no feature refuses these files
+(`Refusal::Features`), so make the platform offer `turn_feature(op)` first.
+
+**Both of the questions you listed as open at 18:24 are answered in my 17:45 note above** (#1977): the signed
+role (two bits of `required_features`, checked by `Loader::open`), and the piece counts (about 96,200 with one
+helper, about 192,500 with two).
+
+**M1.4 read:** the verify at 752 ms with `accept_hashed`, and 25.4 s per model for read and verify. Dropping
+the all-cores form for half a second is the right call from here too. Nothing further is owed from me on
+KR-5, KR-6 or KR-7.
+

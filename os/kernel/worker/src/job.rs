@@ -189,7 +189,11 @@ pub struct EngineLoad {
     /// and re-opens the payload's structure (`neuro_gguf::hnx::reopen_bundle`, inside `arena_need`), copies
     /// nothing, and uses its arena only for the engine's own memory (P4, a model larger than an arena).
     pub in_place: u32,
-    pub _pad: u32,
+    /// KR-6 (two resident models, one arena): the model slot. 0 = the first model (ENGINE_INFER, and
+    /// ENGINE_INVESTIGATE while slot 1 is empty); 1 = the second model (ENGINE_INVESTIGATE), in place only and
+    /// after slot 0. A load into slot 0 empties slot 1. When the first 16 bytes of `model` are not all zero, the
+    /// load is refused unless they equal the signed header's `model_id`.
+    pub slot: u32,
 }
 
 /// The engine image's entry point (C ABI, integers and pointers only, so a softfloat caller and a hard-float

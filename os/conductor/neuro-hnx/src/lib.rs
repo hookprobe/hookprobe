@@ -80,7 +80,30 @@ pub mod feature {
     pub const FPSIMD: u32 = 1 << 0;
     /// AArch64 DotProd (SDOT/UDOT).
     pub const DOTPROD: u32 = 1 << 1;
-    pub const ALL: u32 = FPSIMD | DOTPROD;
+    /// **The model's role, as a requirement on where it is loaded.** A model packed with one of these two bits
+    /// was gated for that turn and needs a host that runs it: the explainer's turn (one answer under the closed
+    /// contract; the worker op `ENGINE_INFER`) or the investigation turn (free text or one tool call; the worker
+    /// op `ENGINE_INVESTIGATE`). A platform offers the bit of the turn it loads the model for, and
+    /// [`crate::Loader::open`] refuses the file anywhere else ([`crate::Refusal::Features`]). The bit is in the
+    /// signed header, so the role does not rest on where a file was stored. A model with neither bit states no
+    /// role and is refused nowhere for it; a platform that insists on a stated role checks [`turn`] itself.
+    pub const TURN_EXPLAIN: u32 = 1 << 8;
+    /// See [`TURN_EXPLAIN`].
+    pub const TURN_INVESTIGATE: u32 = 1 << 9;
+    /// Both role bits.
+    pub const TURNS: u32 = TURN_EXPLAIN | TURN_INVESTIGATE;
+    pub const ALL: u32 = FPSIMD | DOTPROD | TURNS;
+
+    /// The role a header's `required_features` states: [`TURN_EXPLAIN`], [`TURN_INVESTIGATE`], or `None` for
+    /// no role. A header with both bits is one no single turn can load; it reads as `None` here and is refused
+    /// by any platform that offers one turn.
+    pub const fn turn(required_features: u32) -> Option<u32> {
+        match required_features & TURNS {
+            TURN_EXPLAIN => Some(TURN_EXPLAIN),
+            TURN_INVESTIGATE => Some(TURN_INVESTIGATE),
+            _ => None,
+        }
+    }
 }
 
 /// Signature schemes. heqk's image and artifact trust root is the hybrid one.
@@ -483,6 +506,27 @@ impl<'a> Loader<'a> {
 
     /// Where segment `index` goes in a region of `region_len` bytes, after the checks every segment gets: the
     /// load has not failed, the region is exactly the reserved size, the index exists and was not seen.
+    /// [`Loader::accept_in_place`] for a caller that hashes the segment itself (a kernel with the CPU's SHA-256
+    /// instructions): segment `index` lies in its place in the region of `region_len` bytes, and `leaf` is its
+    /// leaf hash, **SHA-256 over one zero byte followed by the segment's bytes** (RFC 6962; [`leaf_hash`]).
+    ///
+    /// The checks are those of `accept_in_place` (a failed load, the region's size, the index, a duplicate).
+    /// Then `leaf` is compared with the table under the verified signature: a mismatch fails the load. So what
+    /// moves to the caller is only who runs SHA-256 over the bytes; which digest is accepted is still decided
+    /// here. The caller's promise is that `leaf` was computed from the bytes that are in the region now and
+    /// stay there: a digest taken from anywhere else (the table, an earlier read) verifies nothing. That is why
+    /// the table's leaves are not exposed.
+    pub fn accept_hashed(&mut self, index: u32, region_len: usize, leaf: &[u8; 32]) -> Result<(), Refusal> {
+        self.slot(index, region_len)?;
+        let at = usize::try_from(index).map_err(|_| Refusal::BadIndex)?.checked_mul(LEAF_LEN).ok_or(Refusal::BadIndex)?;
+        let want = self.table.get(at..at.saturating_add(LEAF_LEN)).ok_or(Refusal::BadIndex)?;
+        if leaf.as_slice() != want {
+            self.failed = true;
+            return Err(Refusal::SegmentHash(index));
+        }
+        self.mark(index)
+    }
+
     fn slot(&self, index: u32, region_len: usize) -> Result<(usize, usize), Refusal> {
         if self.failed {
             return Err(Refusal::Failed);
