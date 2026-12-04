@@ -190,6 +190,21 @@ fn a_full_batch_of_columns_is_the_reference_column_by_column() {
                         assert!(kqp::matvec_multi(simd, kind, pa, ra, &acts, wexp, |j, i, v| cut[j][i] = v));
                         assert!(kqp::matvec_multi(simd, kind, pb, rb2, &acts, wexp, |j, i, v| cut[j][ra + i] = v));
                         assert_eq!(cut, want, "{kind:?} case {case} {}: cut at row {ra}", simd.name());
+                        // Three parts (a lead and two helpers): cut after a third of the groups, then the rest in two.
+                        let groups = rows.div_ceil(4);
+                        if let Some((p1, r1, rest, rr)) = kqp::cut_rows(kind, &p, rows, cols, groups / 3) {
+                            let mut three = vec![vec![i64::MIN; rows]; n];
+                            assert!(kqp::matvec_multi(simd, kind, p1, r1, &acts, wexp, |j, i, v| three[j][i] = v));
+                            match kqp::cut_rows(kind, rest, rr, cols, rr.div_ceil(4) / 2) {
+                                Some((p2, r2, p3, r3)) => {
+                                    assert!(kqp::matvec_multi(simd, kind, p2, r2, &acts, wexp, |j, i, v| three[j][r1 + i] = v));
+                                    assert!(kqp::matvec_multi(simd, kind, p3, r3, &acts, wexp, |j, i, v| three[j][r1 + r2 + i] = v));
+                                }
+                                None => assert!(kqp::matvec_multi(simd, kind, rest, rr, &acts, wexp, |j, i, v| three[j][r1 + i] = v)),
+                            }
+                            assert_eq!(three, want, "{kind:?} case {case} {}: three parts", simd.name());
+                        }
+                        assert!(kqp::cut_rows(kind, &p, rows, cols, 0).is_none() && kqp::cut_rows(kind, &p, rows, cols, groups).is_none());
                     }
                 }
             }

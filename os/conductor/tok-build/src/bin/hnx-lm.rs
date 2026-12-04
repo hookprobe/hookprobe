@@ -493,11 +493,13 @@ fn entry(args: &[String]) {
     let t = Instant::now();
     // The progress word leaves 0 at the first answer token: a watcher (core 0's part on a device) times the phases.
     let (done, first_ns) = (AtomicBool::new(false), std::sync::atomic::AtomicU64::new(0));
-    let two_cores = match arg(args, "--cores").as_deref() {
-        None | Some("1") => false,
-        Some("2") => true,
-        Some(_) => die("--cores takes 1 or 2"),
+    let helpers = match arg(args, "--cores").as_deref() {
+        None | Some("1") => 0usize,
+        Some("2") => 1,
+        Some("3") => 2,
+        Some(_) => die("--cores takes 1, 2 or 3"),
     };
+    let two_cores = helpers > 0;
     let mate = neuro_kernels::pair::Mate::new();
     let (st, value) = std::thread::scope(|sc| {
         sc.spawn(|| {
@@ -512,7 +514,13 @@ fn entry(args: &[String]) {
         let job = ee::Job { model: payload, arena: &mut arena, limits, simd: sd, op: op::ENGINE_INFER, a: 0, b: prompt.len() as u64, link: Link { window: &prompt, progress: &progress, cancel: &cancel }, result: &mut result };
         // `--cores 2`: a second thread stands in for a second worker core (`engine_help` on a device).
         let r = if two_cores {
-            sc.spawn(|| ee::help(&mate, &done));
+            for _ in 0..helpers {
+                sc.spawn(|| ee::help(&mate, &done));
+            }
+            // The helpers are in place before the job starts, as on a device.
+            while mate.helpers() < helpers {
+                std::thread::yield_now();
+            }
             let mut kept = ee::Kept::EMPTY;
             ee::run_kept_with(job, &mut kept, &mate)
         } else {
@@ -527,7 +535,7 @@ fn entry(args: &[String]) {
         die(&format!("entry: status {st:#x}"));
     }
     if two_cores {
-        println!("two cores: the second ran {} pieces (matrix halves and attention halves)", mate.helped());
+        println!("{} cores: the helpers ran {} pieces (parts of matrix products and of attention)", helpers + 1, mate.helped());
     }
     let word = |i: usize| u32::from_le_bytes(result[i * 4..i * 4 + 4].try_into().unwrap_or([0; 4]));
     let answer = &result[HEADER..HEADER + value as usize];

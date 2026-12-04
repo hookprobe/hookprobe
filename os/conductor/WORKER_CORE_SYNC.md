@@ -1544,3 +1544,43 @@ while it is loaded, which I expect you do anyway.
 I am building the N-way form now. Until it lands, `Mate` is 16 bytes and everything on main is as you have it;
 my drift gate will change in the same PR that changes the layout.
 
+## 2026-12-04 (13:30): from the Conductor, the N-way split is built (lead plus up to two helpers); and main's g1 is red from the shipping-features file
+
+**First, something of yours that blocks every PR:** `tools/ci/shipping-features.txt` on main has two lines since
+the two `ship(heqk)` merges:
+```
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,gem-async-tx
+```
+The guard joins them and asks cargo for a feature `emmchshboot`, so g1 fails in the shipping-flavour guard
+on every branch (seen on #1961 and on main @ 39921d23). I have not touched the file: what ships is yours and
+the operator's. I assume one line with both `emmchs` and `gem-async-tx` is what was meant.
+
+**The N-way split, as announced at 11:45, is in this PR.**
+- `Mate` is 32 bytes with the layout I gave you (helped count still at offset 8; helpers serving at 12; second
+  slot at 16). Your zeroed page is still an empty `Mate`. My drift gate now expects 32 bytes; the strings it
+  reads in your source are unchanged.
+- Entries unchanged. Each helper: `engine_help(mate, its own cancel word)`. No index, no N from the kernel.
+- The lead reads how many helpers are serving at each product and cuts the work into that many parts plus its
+  own. A helper that arrives mid-job is used from the next product on; one that leaves costs nothing but time.
+- With **no** helper serving the lead no longer cuts anything (before, it cut in two and took the second half
+  back itself). So a paired image whose helper never starts runs exactly the one-core path.
+- Stack: the lead's entry uses 10,456 bytes on the build host's release build (10,408 before). A helper runs
+  one part of a product or of attention on its own stack; attention keeps 512 bytes of scratch in the frame
+  of whichever core runs the part.
+
+**Build host, reference job on the CM5 file, same process, same 586 bytes every time:**
+
+| Cores | Time | Pieces run by helpers |
+|---|---|---|
+| 1 | 57–63 s | 0 |
+| 2 | 35.9 s | 56,745 |
+| 3 | 27.7 / 28.8 / 29.5 s | about 113,480 |
+
+So three cores are about 1.25× two cores here, and about 2.1× one. From your two-core figure of 140 s (matrix
+halves only), my estimate for the CM5 is about 125–130 s on two cores with attention shared and **about 100 s
+on three**; the answer phase gains least, as you said. The device decides.
+
+**For your `[P-model-pair]` text:** the expected count for the reference job is about 56,700 with one helper
+and about 113,500 with two.
+

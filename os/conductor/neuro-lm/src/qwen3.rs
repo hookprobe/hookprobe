@@ -123,12 +123,29 @@ impl<'a> Mat<'a> {
         }
     }
 
-    /// This matrix as an upper and a lower part by rows, where its layout can be cut (the packed `Q4_K` /
-    /// `Q6_K` layout, the device's) and it is large enough to be worth a second core.
-    fn halves(&self) -> Option<(Mat<'a>, Mat<'a>)> {
-        let kind = self.kq.filter(|_| self.packed && self.rows >= SPLIT_MIN_ROWS)?;
-        let (wa, ra, wb, rb) = kqp::split_rows(kind, self.w, self.rows, self.cols)?;
-        Some((Mat { rows: ra, w: wa, ..*self }, Mat { rows: rb, w: wb, ..*self }))
+    /// This matrix as up to `want` parts by rows (at most [`MAX_PARTS`]), one after the other, of about the
+    /// same size: the parts and how many there are. One part (the matrix itself) where its layout cannot be
+    /// cut (only the packed `Q4_K` / `Q6_K` layout, the device's, can) or it is too small to be worth it.
+    fn parts(&self, want: usize) -> ([Mat<'a>; MAX_PARTS], usize) {
+        let mut out = [*self; MAX_PARTS];
+        let Some(kind) = self.kq.filter(|_| self.packed && self.rows >= SPLIT_MIN_ROWS) else { return (out, 1) };
+        let (mut rest, mut n) = (*self, 0usize);
+        for (left, slot) in (1..=want.clamp(1, MAX_PARTS)).rev().zip(out.iter_mut()) {
+            // `left` parts are still to be made of `rest`: this one gets its share of the groups.
+            let cut = if left > 1 { kqp::cut_rows(kind, rest.w, rest.rows, rest.cols, rest.rows.div_ceil(4) / left) } else { None };
+            n += 1;
+            match cut {
+                Some((wa, ra, wb, rb)) => {
+                    *slot = Mat { rows: ra, w: wa, ..rest };
+                    rest = Mat { rows: rb, w: wb, ..rest };
+                }
+                None => {
+                    *slot = rest;
+                    break;
+                }
+            }
+        }
+        (out, n)
     }
 
     /// Only the rows in `list` (ascending) against `x`: `sink(row, value)`.
@@ -309,8 +326,11 @@ fn quantize_cols<'q>(x: &[i64], cols: usize, n: usize, xq: &'q mut [i8], xs: &'q
     Ok(())
 }
 
-/// Matrices with fewer rows are not cut for a second core.
+/// Matrices with fewer rows are not cut for other cores.
 const SPLIT_MIN_ROWS: usize = 256;
+
+/// Most parts a piece of work is cut into: the lead and `neuro_kernels::pair::MAX_HELPERS` helpers.
+const MAX_PARTS: usize = 3;
 
 /// Largest head dimension whose attention is shared with a second core (its quantised query is on the stack).
 const SPLIT_HEAD_DIM: usize = 128;
@@ -347,26 +367,38 @@ fn gemm(simd: Simd, mate: Option<&Mate>, m: &Mat, x: &[i64], n: usize, xq: &mut 
         *d = a.ok_or(LmError::Work)?;
     }
     let xs_ref = list.get(..n).ok_or(LmError::Work)?;
-    if let (Some(mate), Some((upper, lower))) = (mate, m.halves()) {
-        if m.rows <= stride && stride != 0 && out.len() >= n * stride {
-            // Each column's rows as two disjoint pieces, one per half.
-            let mut up: [&mut [i64]; MAX_BATCH] = core::array::from_fn(|_| Default::default());
-            let mut low: [&mut [i64]; MAX_BATCH] = core::array::from_fn(|_| Default::default());
-            for ((col, u), l) in out.chunks_exact_mut(stride).take(n).zip(up.iter_mut()).zip(low.iter_mut()) {
-                let (a, b) = col.get_mut(..m.rows).ok_or(LmError::Work)?.split_at_mut_checked(upper.rows).ok_or(LmError::Work)?;
-                (*u, *l) = (a, b);
+    // With helpers serving, the rows are cut into one part per core. Each column's rows become disjoint
+    // pieces, one per part, so every part writes where the whole product would.
+    let (parts, np) = match mate {
+        Some(mate) if mate.helpers() > 0 && m.rows <= stride && stride != 0 && out.len() >= n * stride => m.parts(1 + mate.helpers()),
+        _ => ([*m; MAX_PARTS], 1),
+    };
+    if let (Some(mate), true) = (mate, np > 1) {
+        let mut outs: [[&mut [i64]; MAX_BATCH]; MAX_PARTS] = core::array::from_fn(|_| core::array::from_fn(|_| Default::default()));
+        for (j, col) in out.chunks_exact_mut(stride).take(n).enumerate() {
+            let mut rest = col.get_mut(..m.rows).ok_or(LmError::Work)?;
+            for (part, o) in parts.iter().take(np).zip(outs.iter_mut()) {
+                let (a, b) = core::mem::take(&mut rest).split_at_mut_checked(part.rows).ok_or(LmError::Work)?;
+                *o.get_mut(j).ok_or(LmError::Work)? = a;
+                rest = b;
             }
-            fn sink<'s, 'o>(part: &'s mut [&'o mut [i64]; MAX_BATCH], put: Put) -> impl FnMut(usize, usize, i64) + use<'s, 'o> {
-                move |j, r, v| {
-                    if let Some(o) = part.get_mut(j).and_then(|c| c.get_mut(r)) {
-                        put.put(o, v);
-                    }
+        }
+        fn sink<'s, 'o>(part: &'s mut [&'o mut [i64]; MAX_BATCH], put: Put) -> impl FnMut(usize, usize, i64) + use<'s, 'o> {
+            move |j, r, v| {
+                if let Some(o) = part.get_mut(j).and_then(|c| c.get_mut(r)) {
+                    put.put(o, v);
                 }
             }
-            let (mut ok_up, mut ok_low) = (false, false);
-            mate.join(|| ok_up = upper.apply(simd, xs_ref, sink(&mut up, put)), || ok_low = lower.apply(simd, xs_ref, sink(&mut low, put)));
-            return if ok_up && ok_low { Ok(()) } else { Err(LmError::Shape) };
         }
+        let [o0, o1, o2] = &mut outs;
+        let [p0, p1, p2] = &parts;
+        let (mut k0, mut k1, mut k2) = (false, false, true);
+        if np == 2 {
+            mate.join(|| k0 = p0.apply(simd, xs_ref, sink(o0, put)), || k1 = p1.apply(simd, xs_ref, sink(o1, put)));
+        } else {
+            mate.join3(|| k0 = p0.apply(simd, xs_ref, sink(o0, put)), || k1 = p1.apply(simd, xs_ref, sink(o1, put)), || k2 = p2.apply(simd, xs_ref, sink(o2, put)));
+        }
+        return if k0 && k1 && k2 { Ok(()) } else { Err(LmError::Shape) };
     }
     let whole = |j: usize, r: usize, v: i64| {
         if let Some(o) = out.get_mut(j * stride + r) {
@@ -525,21 +557,35 @@ impl Model<'_> {
                 Ok(())
             };
             let all = att.get_mut(..n * qd).ok_or(LmError::Work)?;
-            // Where the second core starts: at a column, or (one column) at a head.
-            let (jc, hc) = if n > 1 { (n / 2, 0) } else { (0, nh / 2) };
-            let mut qq2 = [0i32; SPLIT_HEAD_DIM];
-            match (self.mate.filter(|_| jc + hc > 0 && up.len() >= ctx), qq2.get_mut(..hd)) {
-                (Some(mate), Some(qq2)) => {
-                    let (first, second) = all.split_at_mut_checked(jc * qd + hc * hd).ok_or(LmError::Work)?;
-                    let (mut ra, mut rb) = (Ok(()), Ok(()));
-                    if n > 1 {
-                        mate.join(|| ra = heads(0, jc, 0, nh, first, qq, w), || rb = heads(jc, n, 0, nh, second, qq2, up));
+            // What is shared out: columns (a prompt pass) or, for one column, heads. One part per core
+            // serving, each with scratch of its own: the helpers use `up` and `gate`, which are free until
+            // the feed-forward block, and a quantised query on the stack of whichever core runs the part.
+            let (units, unit) = if n > 1 { (n, qd) } else { (nh, hd) };
+            let scratch = hd <= SPLIT_HEAD_DIM && up.len() >= ctx && gate.len() >= ctx;
+            let np = self.mate.filter(|_| scratch).map_or(1, |m| 1 + m.helpers()).min(units).min(MAX_PARTS);
+            let b1 = units / np;
+            let b2 = if np == 3 { b1 + (units - b1) / 2 } else { units };
+            // Units `u0..u1` as columns and heads.
+            let span = |u0: usize, u1: usize| if n > 1 { (u0, u1, 0, nh) } else { (0, 1, u0, u1) };
+            match self.mate.filter(|_| np > 1) {
+                Some(mate) => {
+                    let (first, rest) = all.split_at_mut_checked(b1 * unit).ok_or(LmError::Work)?;
+                    let (second, third) = rest.split_at_mut_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
+                    let (mut ra, mut rb, mut rc) = (Ok(()), Ok(()), Ok(()));
+                    let ((a0, a1, a2, a3), (c0, c1, c2, c3), (e0, e1, e2, e3)) = (span(0, b1), span(b1, b2), span(b2, units));
+                    // A helper's part, with its quantised query in the frame of the core that runs it.
+                    let part = |j0: usize, j1: usize, h0: usize, h1: usize, out: &mut [i64], w: &mut [i64]| -> Result<(), LmError> {
+                        let mut own = [0i32; SPLIT_HEAD_DIM];
+                        heads(j0, j1, h0, h1, out, own.get_mut(..hd).ok_or(LmError::Work)?, w)
+                    };
+                    if np == 2 {
+                        mate.join(|| ra = heads(a0, a1, a2, a3, first, qq, w), || rb = part(c0, c1, c2, c3, second, up));
                     } else {
-                        mate.join(|| ra = heads(0, 1, 0, hc, first, qq, w), || rb = heads(0, 1, hc, nh, second, qq2, up));
+                        mate.join3(|| ra = heads(a0, a1, a2, a3, first, qq, w), || rb = part(c0, c1, c2, c3, second, up), || rc = part(e0, e1, e2, e3, third, gate));
                     }
-                    ra.and(rb)?;
+                    ra.and(rb).and(rc)?;
                 }
-                _ => heads(0, n, 0, nh, all, qq, w)?,
+                None => heads(0, n, 0, nh, all, qq, w)?,
             }
             gemm(simd, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
