@@ -1,0 +1,21 @@
+11:07:03 == OTA e2 (c0a2776fb4f17b01)
+install: {"kind": "install", "state": "done", "done": 10067, "total": 10067, "error": "", "generation": 1, "length": 5154128, "digest": "ee2528720ed8fa7b61fcbc3
+11:08:58 ok  e2 committed by the OTA health check (WAN usable 30 s on async TX)
+ [P-emmc-clk] firmware clk_emmc2 100000000 Hz (SDHCI CAPS base 200 MHz), divisor 2 -> computed SDCLK 25000000 Hz; a timed 1-bit CMD18 moved 65536 B in 10710 us -> SDCLK >= 48950334 Hz; base taken as 200000000 Hz (x2): the 'default speed' clock is above the 26 MHz default-timing limit
+ [P-emmc-bus] rung 8-bit HS52 at SDCLK 50000000 Hz: VERIFIED (4 x 64 KiB CMD18 + 128 x CMD17 equal to the legacy reference)
+ [P-emmc-bus] PASS — 8-bit HS52 at SDCLK 50000000 Hz verified; 1 MiB CMD18 read in 24575 us = 41668 KiB/s
+11:08:58 ok  [P-emmc-bus] PASS on the first probe (shipping ladder)
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5735ms
+rtt min/avg/max/mdev = 5.250/36.413/339.448/87.353 ms, pipe 2
+11:09:25 ok  e2: the Pi reaches 1.1.1.1 through the AP NAT (0% loss)
+11:12:25 ok  no DEGRADED after 3+ min of runtime probes (each switched to the verified rung)
+rung rows this boot (expect one ladder): 1
+11:12:25 == OTA main back
+install: {"kind": "install", "state": "done", "done": 9814, "total": 9814, "error": "", "generation": 1, "length": 5024640, "digest": "070a8663ab1c11dcb558269ab
+11:14:16 ok  main committed
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5736ms
+rtt min/avg/max/mdev = 4.325/36.909/357.785/89.160 ms, pipe 2
+11:14:43 ok  main: the Pi reaches 1.1.1.1 through the AP NAT (0% loss)
+11:14:43 RESULT 6/6
