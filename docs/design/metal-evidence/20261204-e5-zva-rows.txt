@@ -1,0 +1,35 @@
+09:22:43 == OTA e5 (1222e851f68f728c)
+install: {"kind": "install", "state": "done", "done": 10019, "total": 10019, "error": "", "generation": 1, "length": 5129568, "digest": "37feb235c37506b399fbbb5
+09:24:38 ok  e5 committed by the OTA health check
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10301 ms (watchdog budget 15 s)
+ [ID] image=e5-zva git=35c7e56a90 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [OTA] this boot: Trial(98) build=e5-zva — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5728ms
+rtt min/avg/max/mdev = 21.004/60.838/404.416/98.165 ms, pipe 2
+09:25:05 ok  e5: the Pi reaches the AP (0% loss)
+09:25:05 == OTA e5ff (7f7a42aca2707a81)
+install: {"kind": "install", "state": "done", "done": 10099, "total": 10099, "error": "", "generation": 1, "length": 5170560, "digest": "a51accff592150ee782e025
+09:26:59 ok  e5ff committed by the OTA health check
+ [P-frame-free] PASS ADR 0061 M3/D3 (PS-27) frame free over hal::framemap: every map access IRQ-masked (DAIF I set inside, restored after)=true; 1000 frames alloc (zeroed, distinct=true) -> free all (scrubbed, each reads 0=true) -> alloc 1000 again: the SAME frames, watermark unmoved=true; refused +
+ [P-asid-reclaim] PASS gap G60 ASID reclaim (framefree): hardware ASID width 16 (max 65535); ceiling lowered to 7 (highest live 3 + 4): 28 create/free cycles with 2 spaces held live (ASIDs 5 6), never exhausted, never an ASID another registered root (ROOT_TAB) or a thread slot's TTBR0 carries, highe
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10583 ms (watchdog budget 15 s)
+ [ID] image=e5-zva-ff git=873e2ec91d svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [OTA] this boot: Trial(97) build=e5-zva-ff — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)
+09:26:59 ok  [P-frame-free] PASS through DC ZVA zeroing
+09:26:59 ok  [P-asid-reclaim] PASS
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5713ms
+rtt min/avg/max/mdev = 22.478/36.398/268.452/53.249 ms
+09:27:26 ok  e5ff: the Pi reaches the AP (0% loss)
+09:27:26 == OTA main (04f14901eb738c14)
+install: {"kind": "install", "state": "done", "done": 9814, "total": 9814, "error": "", "generation": 1, "length": 5024640, "digest": "070a8663ab1c11dcb558269ab
+09:29:20 ok  main committed by the OTA health check
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10290 ms (watchdog budget 15 s)
+ [ID] image=main-73ae82696 git=2994002610 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [OTA] this boot: Trial(98) build=main-73ae82696 — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5738ms
+rtt min/avg/max/mdev = 23.803/43.695/377.364/76.780 ms, pipe 2
+09:29:47 ok  main: the Pi reaches the AP (0% loss)
+09:29:47 RESULT 8/8

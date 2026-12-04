@@ -29,22 +29,21 @@ pub fn zva_block() -> usize {
 /// it took (the E5 work counter): `bytes / block` on the `DC ZVA` path, `bytes / 8` on the word loop.
 pub fn zero(pa: usize, bytes: usize) -> usize {
     let b = zva_block();
-    let n;
-    if b >= 16 && b <= 2048 && pa % b == 0 && bytes % b == 0 {
+    let n = if (16..=2048).contains(&b) && pa.is_multiple_of(b) && bytes.is_multiple_of(b) {
         let mut a = pa;
         let end = pa + bytes;
         while a < end {
             unsafe { core::arch::asm!("dc zva, {}", in(reg) a, options(nostack, preserves_flags)) };
             a += b;
         }
-        n = bytes / b;
+        bytes / b
     } else {
         let p = pa as *mut u64;
         for i in 0..bytes / 8 {
             unsafe { core::ptr::write_volatile(p.add(i), 0) };
         }
-        n = bytes / 8;
-    }
+        bytes / 8
+    };
     unsafe { core::arch::asm!("dsb ish", options(nostack, preserves_flags)) };
     n
 }
