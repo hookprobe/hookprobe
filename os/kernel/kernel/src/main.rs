@@ -19630,7 +19630,7 @@ impl<'a> ModelRegion<'a> {
         let ok = verify_model(&self.bytes[p_off..p_off + p_len], &self.bytes[b_off..b_off + b_len]);
         let ms = tick().wrapping_sub(t0) * 1000 / hz.max(1);
         // M1.4 baseline (BCM2712 plan): the whole verify runs on core 0 today (signature + every Merkle leaf).
-        kprint!(" model-verify: {} B on core 0 in {} ms ({} KiB/s): {}\n", b_len, ms, (b_len as u64 / 1024) * 1000 / ms.max(1), if ok { "accepted" } else { "refused" });
+        kprint!(" model-verify: {} B on core 0 in {} ms ({} KiB/s, {}): {}\n", b_len, ms, (b_len as u64 / 1024) * 1000 / ms.max(1), if arch_aarch64::sha256hw::available() { "SHA2 instructions" } else { "software SHA-256" }, if ok { "accepted" } else { "refused" });
         self.sealed = ok.then_some(self.gen);
         ok
     }
@@ -19977,6 +19977,21 @@ fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
     let h = *l.header();
     if model_segments(&h).is_err() || bundle.len() as u64 != h.manifest.payload_bytes {
         return false;
+    }
+    // Multicore plan M1.4: with the CPU's SHA-256 instructions core 0 hashes each segment itself (the RFC 6962 leaf:
+    // one zero byte, then the segment) and the loader compares that leaf with the table under the verified signature
+    // (`accept_hashed`, conductor KR-7). Which digest is accepted is still the loader's decision; only who runs
+    // SHA-256 over the bytes changes. The leaf is computed from the bytes in the region, here, every time.
+    if arch_aarch64::sha256hw::available() {
+        let seg = h.segment_size();
+        return (0..h.n_segments).all(|i| {
+            let s = (i as usize).saturating_mul(seg);
+            let Some(data) = bundle.get(s..s.saturating_add(seg).min(bundle.len())) else { return false };
+            let mut d = arch_aarch64::sha256hw::Sha256::new();
+            d.update(&[0u8]);
+            d.update(data);
+            l.accept_hashed(i, bundle.len(), &d.finalize()).is_ok()
+        }) && l.complete();
     }
     (0..h.n_segments).all(|i| l.accept_in_place(i, bundle).is_ok()) && l.complete()
 }
