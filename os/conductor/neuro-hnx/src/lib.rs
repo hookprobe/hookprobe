@@ -483,6 +483,27 @@ impl<'a> Loader<'a> {
 
     /// Where segment `index` goes in a region of `region_len` bytes, after the checks every segment gets: the
     /// load has not failed, the region is exactly the reserved size, the index exists and was not seen.
+    /// [`Loader::accept_in_place`] for a caller that hashes the segment itself (a kernel with the CPU's SHA-256
+    /// instructions): segment `index` lies in its place in the region of `region_len` bytes, and `leaf` is its
+    /// leaf hash, **SHA-256 over one zero byte followed by the segment's bytes** (RFC 6962; [`leaf_hash`]).
+    ///
+    /// The checks are those of `accept_in_place` (a failed load, the region's size, the index, a duplicate).
+    /// Then `leaf` is compared with the table under the verified signature: a mismatch fails the load. So what
+    /// moves to the caller is only who runs SHA-256 over the bytes; which digest is accepted is still decided
+    /// here. The caller's promise is that `leaf` was computed from the bytes that are in the region now and
+    /// stay there: a digest taken from anywhere else (the table, an earlier read) verifies nothing. That is why
+    /// the table's leaves are not exposed.
+    pub fn accept_hashed(&mut self, index: u32, region_len: usize, leaf: &[u8; 32]) -> Result<(), Refusal> {
+        self.slot(index, region_len)?;
+        let at = usize::try_from(index).map_err(|_| Refusal::BadIndex)?.checked_mul(LEAF_LEN).ok_or(Refusal::BadIndex)?;
+        let want = self.table.get(at..at.saturating_add(LEAF_LEN)).ok_or(Refusal::BadIndex)?;
+        if leaf.as_slice() != want {
+            self.failed = true;
+            return Err(Refusal::SegmentHash(index));
+        }
+        self.mark(index)
+    }
+
     fn slot(&self, index: u32, region_len: usize) -> Result<(usize, usize), Refusal> {
         if self.failed {
             return Err(Refusal::Failed);
