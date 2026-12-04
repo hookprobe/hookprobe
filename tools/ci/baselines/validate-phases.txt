@@ -189,3 +189,4 @@ Pwriterate
 Pwx
 Pzerozva
 Psmprecover
+Psha256hw

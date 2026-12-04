@@ -47,6 +47,9 @@ pub mod uplink;
 pub mod nat;
 pub mod perfctr;
 pub mod zero;
+// M1.4: SHA-256 on the Armv8 SHA2 instructions (aarch64 assembly, so not on the host test build).
+#[cfg(target_arch = "aarch64")]
+pub mod sha256hw;
 // PPPoE client engine (pure frame state machine) — built on every target so QEMU tests it.
 pub mod pppoe;
 // IPv6 WAN builders/parsers (RS/RA, DHCPv6 IA_PD) — pure, built on every target so QEMU tests it.
