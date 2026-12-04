@@ -18459,6 +18459,90 @@ fn smp_worker_faults(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp:
         " [P-smp-worker] PASS {} workers served {} jobs in parallel over SPSC rings + SGI doorbell, all equal to core 0's own results ({} jobs/s, {}); each worker on PRIVATE page tables ({} tables total): out-of-window job refused in software, an unchecked read of kernel .data stopped by the MMU on core {} (ESR {:#x} translation fault, FAR = the kernel word) and contained while core {} kept serving, an unchecked write to the read-only window stopped by the MMU on core {} (ESR {:#x} permission fault, window unchanged)\n",
         live, total, total * freq / dt, RATE_LABEL, smp::tables_used(), bi, esr, ai, ai, wesr
     );
+    smp_worker_recover(a, b, freq);
+}
+
+/// M1.3 (BCM2712 plan) gate `[P-smp-recover]`: both workers `[P-smp-worker]` just killed (an MMU read fault, an MMU
+/// write fault) are brought back in place by `smp::recover_worker` (rings reclaimed with all four endpoints, context
+/// rebuilt, the core re-enters the executive on its own private tables). Each then serves 256 ECHO jobs and ticks
+/// again; one is killed a second time and recovered again (recovery is repeatable, not a one-shot); an ALIVE worker
+/// is refused.
+#[cfg(feature = "smp-gates")]
+fn smp_worker_recover(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::smp::{self, worker::job, RecoverRefusal, ST_FAULT};
+    use core::sync::atomic::Ordering;
+    fn fail(why: &str) -> ! {
+        kprint!(" [P-smp-recover] FAIL {}\n", why);
+        smp_gate_fail();
+    }
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    // 256 ECHO round trips through the port, each within 1 s.
+    fn serves(p: &mut arch_aarch64::smp::Port, freq: u64) -> bool {
+        (0..256u32).all(|n| {
+            if !p.submit(job::Job { id: n, op: job::op::ECHO, a: n as u64, b: 0x5A5A }) {
+                return false;
+            }
+            p.doorbell();
+            let t = now();
+            loop {
+                if let Some(d) = p.poll() {
+                    return d.id == n && d.value == (n as u64 ^ 0x5A5A);
+                }
+                if now().wrapping_sub(t) > freq {
+                    return false;
+                }
+            }
+        })
+    }
+    let t0 = now();
+    for p in [&mut *b, &mut *a] {
+        match smp::recover_worker(p) {
+            Ok(_) => {}
+            Err(e) => {
+                kprint!(" smp-recover: core {} refused: {:?}\n", p.idx, e);
+                fail("a faulted worker was not brought back");
+            }
+        }
+    }
+    let us = now().wrapping_sub(t0) * 1_000_000 / freq.max(1);
+    if !serves(a, freq) || !serves(b, freq) {
+        fail("a recovered worker did not serve 256 jobs");
+    }
+    let (ta0, tb0) = (a.heartbeat().0, b.heartbeat().0);
+    let t = now();
+    while now().wrapping_sub(t) < freq / 10 {
+        core::hint::spin_loop();
+    }
+    let (ta1, tb1) = (a.heartbeat().0, b.heartbeat().0);
+    if ta1 <= ta0 || tb1 <= tb0 {
+        kprint!(" smp-recover: ticks {}->{} / {}->{}\n", ta0, ta1, tb0, tb1);
+        fail("a recovered worker's heartbeat did not run");
+    }
+    if smp::recover_worker(a) != Err(RecoverRefusal::NotFaulted) {
+        fail("recovery of an ALIVE worker was not refused");
+    }
+    // Repeatable: kill core b again (the same unchecked kernel read), recover, serve.
+    let bi = b.idx;
+    let kernel_addr = core::ptr::addr_of!(KERNEL_PROBE_WORD) as u64;
+    let _ = b.submit(job::Job { id: 9, op: job::op::PROBE_READ, a: kernel_addr, b: 0 });
+    b.doorbell();
+    let t = now();
+    while smp::block(bi).status.load(Ordering::Acquire) != ST_FAULT {
+        if now().wrapping_sub(t) > freq * 2 {
+            fail("the second fault did not report");
+        }
+    }
+    if smp::recover_worker(b).is_err() || !serves(b, freq) {
+        fail("the second recovery of the same worker failed");
+    }
+    kprint!(
+        " [P-smp-recover] PASS both faulted workers (cores {} and {}) recovered in place in {} us: rings reclaimed with all four endpoints, context rebuilt, executive re-entered on private tables; each served 256 jobs and ticks again ({}->{}, {}->{}); recovery of an ALIVE worker refused; core {} killed a second time and recovered again\n",
+        bi, a.idx, us, ta0, ta1, tb0, tb1, bi
+    );
 }
 
 /// The worker ports and `[P-smp-worker]`'s figures, kept on `smpengine` until the post-commit model gate is done.

@@ -246,14 +246,16 @@ extern "C" fn __smp_worker_restart_rust(block: *mut BootBlock) -> ! {
 /// M1.1: restart a FAULTED worker `idx` into the worker executive with `port`'s context (core 0). The worker keeps its
 /// own tables (built at start); it reports ALIVE within 1 s or the call fails (and the port is handed back).
 pub fn restart_worker(idx: usize, port: Port) -> Result<Port, Port> {
-    if idx == 0 || idx >= MAX_CORES {
+    if idx == 0 || idx >= MAX_CORES || block(idx).status.load(Ordering::Acquire) != ST_FAULT {
         return Err(port);
     }
-    let b = unsafe { &*core::ptr::addr_of!(CORES[idx].block) };
-    if b.status.load(Ordering::Acquire) != ST_FAULT {
-        return Err(port);
-    }
-    b.restart.store(port.ctx as u64, Ordering::Release);
+    if kick(idx, port.ctx) { Ok(port) } else { Err(port) }
+}
+
+/// Hand a parked (FAULT) worker its restart context and wait up to 1 s for ALIVE. On a timeout the word is withdrawn.
+fn kick(idx: usize, ctx: *mut Ctx) -> bool {
+    let b = block(idx);
+    b.restart.store(ctx as u64, Ordering::Release);
     unsafe { core::arch::asm!("dsb ish", "sev", options(nomem, nostack)) };
     let (freq, t0): (u64, u64);
     unsafe {
@@ -262,16 +264,64 @@ pub fn restart_worker(idx: usize, port: Port) -> Result<Port, Port> {
     }
     loop {
         if b.status.load(Ordering::Acquire) == ST_ALIVE {
-            return Ok(port);
+            return true;
         }
         let now: u64;
         unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) now, options(nomem, nostack)) };
         if now.wrapping_sub(t0) > freq {
             b.restart.store(0, Ordering::Release);
-            return Err(port);
+            return false;
         }
         core::hint::spin_loop();
     }
+}
+
+/// Why `recover_worker` refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoverRefusal {
+    /// The worker is not parked in its fault stub (alive, off, or never started).
+    NotFaulted,
+    /// The worker did not report ALIVE within 1 s of its restart word.
+    Timeout,
+}
+
+/// M1.3 (BCM2712 plan): bring a FAULTED engine worker back into service in place (core 0). Results the worker
+/// published before its fault are dropped and counted (`Ok(n)`; the caller polls first if it wants them); jobs
+/// still queued behind the faulting one are dropped (the caller resubmits). Both rings are taken back with
+/// all four endpoints (the structural SPSC proof, `Ring::reclaim`), the context is rebuilt (heartbeat, progress
+/// and cancel words start from zero; the executive clears the arena header, so a model must be loaded again), and
+/// the worker re-enters the executive on its own private tables and a fresh stack.
+pub fn recover_worker(port: &mut Port) -> Result<u32, RecoverRefusal> {
+    let idx = port.idx;
+    if block(idx).status.load(Ordering::Acquire) != ST_FAULT {
+        return Err(RecoverRefusal::NotFaulted);
+    }
+    let mut drained = 0u32;
+    while port.done.pop().is_some() {
+        drained += 1;
+    }
+    // SAFETY: FAULT was published with release after the worker's last ring access, and the fault stub touches
+    // nothing until its restart word: its context (and the two endpoints in it) is dead. Core 0 owns `port`. The
+    // endpoints are moved out with ptr::read and every one is written back below before `port` is used again
+    // (reclaim of a ring's own endpoints cannot refuse; on the impossible refusal the duplicates are forgotten).
+    unsafe {
+        let old = core::ptr::read(port.ctx);
+        let (jobs, done) = (&*core::ptr::addr_of!(CORES[idx].jobs), &*core::ptr::addr_of!(CORES[idx].done));
+        let ((jp, jc), (dp, dc)) = match (
+            jobs.reclaim(core::ptr::read(&port.jobs), old.jobs),
+            done.reclaim(old.done, core::ptr::read(&port.done)),
+        ) {
+            (Ok(j), Ok(d)) => (j, d),
+            (j, d) => {
+                core::mem::forget((j, d));
+                return Err(RecoverRefusal::NotFaulted);
+            }
+        };
+        core::ptr::write(&mut port.jobs, jp);
+        core::ptr::write(&mut port.done, dc);
+        port.ctx = Port::build_ctx(idx, jc, dp);
+    }
+    if kick(idx, port.ctx) { Ok(drained) } else { Err(RecoverRefusal::Timeout) }
 }
 
 /// S0b: set once by the kernel from the BootInfo when HBoot's EL2 gate is present (`el2_gate`). Then a core is
@@ -1005,9 +1055,16 @@ impl Port {
         let (jobs, done) = unsafe { (&*core::ptr::addr_of!(CORES[idx].jobs), &*core::ptr::addr_of!(CORES[idx].done)) };
         let (jp, jc) = jobs.split()?;
         let (dp, dc) = done.split()?;
+        let ctx = Self::build_ctx(idx, jc, dp);
+        Some(Port { idx, jobs: jp, done: dc, ctx })
+    }
+
+    /// Write worker `idx`'s context (core 0; the worker is not running: before its start, or parked in its fault
+    /// stub for M1.3 recovery) and return it.
+    fn build_ctx(idx: usize, jc: Consumer<Job>, dp: Producer<Done>) -> *mut Ctx {
         let base = core::ptr::addr_of!(WINDOW) as u64;
         let arena = worker_arena(idx);
-        // SAFETY: CORES[idx].ctx is written once here (the ring split above cannot succeed twice).
+        // SAFETY: the worker does not run while its context is written (see above); core 0 is the only writer.
         let ctx = unsafe {
             let slot = &mut *core::ptr::addr_of_mut!(CORES[idx].ctx);
             slot.write(Ctx {
@@ -1038,7 +1095,7 @@ impl Port {
                 pair_help: pair_mate(idx).1,
             }) as *mut Ctx
         };
-        Some(Port { idx, jobs: jp, done: dc, ctx })
+        ctx
     }
 
     pub fn submit(&mut self, j: Job) -> bool {
