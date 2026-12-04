@@ -87,7 +87,12 @@ LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
 def shipping_features(path=None):
     path = path or os.path.join(ROOT, "tools/ci/shipping-features.txt")
     with open(path) as f:
-        feats = "".join(l for l in f if not l.lstrip().startswith("#"))
+        lines = [l for l in f if not l.lstrip().startswith("#") and l.strip()]
+    # Readers (make-cm5-heqk-image.sh, build-heqk.yml) join every non-comment line: a second line glues its first
+    # feature onto the last one of the line before (#1959 + #1960 produced `emmchshboot`). Exactly one line.
+    if len(lines) != 1:
+        raise ValueError(f"{path}: {len(lines)} feature lines, want exactly one (readers concatenate them)")
+    feats = lines[0]
     feats = re.sub(r"\s+", "", feats)
     if not feats or not re.fullmatch(r"[A-Za-z0-9_\-]+(,[A-Za-z0-9_\-]+)*", feats):
         raise ValueError(f"{path}: not a comma-separated feature list: {feats!r}")
