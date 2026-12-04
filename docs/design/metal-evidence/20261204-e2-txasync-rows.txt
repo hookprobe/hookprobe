@@ -1,0 +1,19 @@
+10:03:59 == OTA e2 (5205d49c5746d612)
+install: {"kind": "install", "state": "done", "done": 10035, "total": 10035, "error": "", "generation": 1, "length": 5137760, "digest": "0c91b17e143657c2c0f39a6
+10:05:55 ok  e2 committed by the OTA health check (WAN usable 30 s on async TX)
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10293 ms (watchdog budget 15 s)
+ [ID] image=e2-txasync2 git=f9c71df291 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [P-txasync] PASS — ADR 0067 E2: 2000 inert 60 B frames per burst; synchronous 5887 ns/frame (2000 sent), asynchronous 1210 ns/frame (2000 sent): 80% less; completion polls per frame 1.04 (target <= 1.10: one per frame + one per batch reap), full-ring waits 0, kicks 533, resyncs 0 (dropped 0); target >= 30% less
+10:07:55 ok  [P-txasync] PASS (async >= 30% less ns/frame, polls <= 1, no resync)
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5726ms
+rtt min/avg/max/mdev = 4.585/31.348/318.096/77.706 ms, pipe 2
+10:08:22 ok  e2: the Pi reaches 1.1.1.1 through the AP NAT (0% loss)
+10:08:22 == OTA main back
+install: {"kind": "install", "state": "done", "done": 9814, "total": 9814, "error": "", "generation": 1, "length": 5024640, "digest": "070a8663ab1c11dcb558269ab
+10:10:16 ok  main committed
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5716ms
+rtt min/avg/max/mdev = 4.819/15.966/200.547/42.367 ms
+10:10:43 ok  main: the Pi reaches 1.1.1.1 through the AP NAT (0% loss)
+10:10:43 RESULT 5/5
