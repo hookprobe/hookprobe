@@ -48,6 +48,19 @@ impl<T: Copy> Ring<T> {
         Some((Producer { r: self }, Consumer { r: self }))
     }
 
+    /// M1.3 worker recovery: take back BOTH endpoints (by value: the proof that no other side is live), empty the
+    /// ring and hand the pair out again. An endpoint of another ring is refused and both are handed back unchanged.
+    #[allow(clippy::type_complexity)]
+    pub fn reclaim(&'static self, p: Producer<T>, c: Consumer<T>) -> Result<(Producer<T>, Consumer<T>), (Producer<T>, Consumer<T>)> {
+        if !core::ptr::eq(p.r, self) || !core::ptr::eq(c.r, self) {
+            return Err((p, c));
+        }
+        // Both endpoints are here, so nobody reads or writes the indices: queued entries are dropped (T: Copy).
+        self.tail.0.store(0, Ordering::Relaxed);
+        self.head.0.store(0, Ordering::Release);
+        Ok((p, c))
+    }
+
     /// Entries currently queued (a snapshot; exact only from one of the two endpoints).
     pub fn len(&self) -> usize {
         self.head.0.load(Ordering::Acquire).wrapping_sub(self.tail.0.load(Ordering::Acquire)) as usize
@@ -114,6 +127,21 @@ impl<T: Copy> Consumer<T> {
 #[cfg(test)]
 mod tests {
     extern crate std;
+
+    #[test]
+    fn reclaim_empties_and_refuses_strangers() {
+        static R: Ring<u32> = Ring::new();
+        static OTHER: Ring<u32> = Ring::new();
+        let (mut p, c) = R.split().unwrap();
+        assert!(p.push(1) && p.push(2));
+        let (op, oc) = OTHER.split().unwrap();
+        let (p, oc) = match R.reclaim(p, oc) { Err(back) => back, Ok(_) => panic!("a stranger endpoint was accepted") };
+        let (mut p, mut c) = R.reclaim(p, c).ok().unwrap();
+        assert!(R.is_empty() && c.pop().is_none());
+        assert!(p.push(7));
+        assert_eq!(c.pop(), Some(7));
+        let _ = (op, oc);
+    }
     use super::*;
 
     #[test]
