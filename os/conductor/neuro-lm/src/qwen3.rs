@@ -310,20 +310,95 @@ fn gains_ok(g: &[u8], n: usize) -> bool {
     g.len() == 4 * n && (0..n).all(|i| hp::single_finite(hp::single_at(g, i)))
 }
 
-/// Quantise columns `0..n` of `x` (each `cols` long) into the activation buffers.
-fn quantize_cols<'q>(x: &[i64], cols: usize, n: usize, xq: &'q mut [i8], xs: &'q mut [(i32, i32)], acts: &mut [Option<Act<'q>>; MAX_BATCH]) -> Result<(), LmError> {
-    let (mut qrest, mut srest) = (xq, xs);
-    for (j, slot) in acts.iter_mut().enumerate().take(n) {
-        let (q, qr) = core::mem::take(&mut qrest).split_at_mut(cols);
-        let (s, sr) = core::mem::take(&mut srest).split_at_mut(cols / q8::QK);
-        qrest = qr;
-        srest = sr;
-        if !q8::quantize(x.get(j * cols..(j + 1) * cols).ok_or(LmError::Work)?, q, s) {
-            return Err(LmError::Shape);
+/// How a piece of work of `units` equal units is shared out: the number of parts (one per core serving, at
+/// most [`MAX_PARTS`] and at most `units`) and where the second and third part start.
+fn bounds(mate: Option<&Mate>, units: usize) -> (usize, usize, usize) {
+    let np = mate.map_or(1, |m| 1 + m.helpers()).min(units).clamp(1, MAX_PARTS);
+    let b1 = units / np;
+    (np, b1, if np == 3 { b1 + (units - b1) / 2 } else { units })
+}
+
+/// Run `f` on each part: on this core and, with a mate, on the helpers that take one. True if every part
+/// gave true. Each part must be work whose result does not depend on which core does it.
+fn fan<P: Send>(mate: Option<&Mate>, parts: [Option<P>; MAX_PARTS], f: impl Fn(P) -> bool + Sync) -> bool {
+    let [a, mut b, mut c] = parts;
+    let (mut ka, mut kb, mut kc) = (true, true, true);
+    let first = |ka: &mut bool| {
+        if let Some(p) = a {
+            *ka = f(p);
         }
-        *slot = Some(Act { q, scale: s });
+    };
+    match (mate, b.is_some(), c.is_some()) {
+        (Some(m), true, true) => m.join3(
+            || first(&mut ka),
+            || {
+                if let Some(p) = b.take() {
+                    kb = f(p);
+                }
+            },
+            || {
+                if let Some(p) = c.take() {
+                    kc = f(p);
+                }
+            },
+        ),
+        (Some(m), true, false) => m.join(
+            || first(&mut ka),
+            || {
+                if let Some(p) = b.take() {
+                    kb = f(p);
+                }
+            },
+        ),
+        _ => {
+            first(&mut ka);
+            for p in [b, c].into_iter().flatten() {
+                kb &= f(p);
+            }
+        }
     }
-    Ok(())
+    ka && kb && kc
+}
+
+/// Quantise columns `0..n` of `x` (each `cols` long) into the activation buffers: block by block of 32, so the
+/// columns (or, for one column, runs of blocks) may be shared between cores.
+fn quantize_cols(mate: Option<&Mate>, x: &[i64], cols: usize, n: usize, xq: &mut [i8], xs: &mut [(i32, i32)]) -> Result<(), LmError> {
+    let per = cols / q8::QK;
+    let (x, q, s) = (x.get(..n * cols).ok_or(LmError::Work)?, xq.get_mut(..n * cols).ok_or(LmError::Work)?, xs.get_mut(..n * per).ok_or(LmError::Work)?);
+    if cols == 0 || cols % q8::QK != 0 {
+        return Err(LmError::Shape);
+    }
+    // Units: columns, or the blocks of the one column.
+    let (units, unit) = if n > 1 { (n, cols) } else { (per, q8::QK) };
+    let (np, b1, b2) = bounds(mate, units);
+    let (x0, xr) = x.split_at_checked(b1 * unit).ok_or(LmError::Work)?;
+    let (x1, x2) = xr.split_at_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
+    let (q0, qr) = q.split_at_mut_checked(b1 * unit).ok_or(LmError::Work)?;
+    let (q1, q2) = qr.split_at_mut_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
+    let (s0, sr) = s.split_at_mut_checked(b1 * unit / q8::QK).ok_or(LmError::Work)?;
+    let (s1, s2) = sr.split_at_mut_checked((b2 - b1) * unit / q8::QK).ok_or(LmError::Work)?;
+    let parts = [Some((x0, q0, s0)), (np > 1).then_some((x1, q1, s1)), (np > 2).then_some((x2, q2, s2))];
+    let ok = fan(mate.filter(|_| np > 1), parts, |(x, q, s): (&[i64], &mut [i8], &mut [(i32, i32)])| {
+        // A part is whole columns, or a run of blocks of one column: either way `quantize` takes it column-sized or smaller.
+        x.chunks(cols).zip(q.chunks_mut(cols)).zip(s.chunks_mut(per)).all(|((a, b), c)| q8::quantize(a, b, c))
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(LmError::Shape)
+    }
+}
+
+/// The quantised columns `0..n` as the kernels read them.
+fn acts_of<'q>(xq: &'q [i8], xs: &'q [(i32, i32)], cols: usize, n: usize) -> Result<[Act<'q>; MAX_BATCH], LmError> {
+    let mut list = [Act { q: &[], scale: &[] }; MAX_BATCH];
+    if n > MAX_BATCH || cols < q8::QK || xq.len() < n * cols || xs.len() < n * cols / q8::QK {
+        return Err(LmError::Work);
+    }
+    for (d, (q, s)) in list.iter_mut().zip(xq.chunks_exact(cols).zip(xs.chunks_exact(cols / q8::QK))).take(n) {
+        *d = Act { q, scale: s };
+    }
+    Ok(list)
 }
 
 /// Matrices with fewer rows are not cut for other cores.
@@ -353,20 +428,19 @@ impl Put {
 
 /// `m` against `n` columns of `x`; value `(column j, row r)` goes to `out[j * stride + r]` as `put` says.
 /// Every column is bit-identical to a single-column pass; the matrix streams from memory once. With a `mate`,
-/// the lower half of the rows may be computed on a second core: the same values in the same places.
+/// parts of the rows may be computed on other cores: the same values in the same places.
 #[allow(clippy::too_many_arguments)]
 fn gemm(simd: Simd, mate: Option<&Mate>, m: &Mat, x: &[i64], n: usize, xq: &mut [i8], xs: &mut [(i32, i32)], out: &mut [i64], stride: usize, put: Put) -> Result<(), LmError> {
-    let cols = m.cols;
-    if x.len() < n * cols || xq.len() < n * cols || xs.len() < n * cols / q8::QK {
-        return Err(LmError::Work);
-    }
-    let mut acts: [Option<Act>; MAX_BATCH] = [None; MAX_BATCH];
-    quantize_cols(x, cols, n, xq, xs, &mut acts)?;
-    let mut list = [Act { q: &[], scale: &[] }; MAX_BATCH];
-    for (d, a) in list.iter_mut().zip(acts.iter()).take(n) {
-        *d = a.ok_or(LmError::Work)?;
-    }
-    let xs_ref = list.get(..n).ok_or(LmError::Work)?;
+    quantize_cols(mate, x, m.cols, n, xq, xs)?;
+    product(simd, mate, m, xq, xs, n, out, stride, put)
+}
+
+/// `m` against `n` columns that are already quantised in `xq` and `xs` ([`quantize_cols`], each `m.cols`
+/// long): several matrices that read the same input share one quantisation. Otherwise as [`gemm`].
+#[allow(clippy::too_many_arguments)]
+fn product(simd: Simd, mate: Option<&Mate>, m: &Mat, xq: &[i8], xs: &[(i32, i32)], n: usize, out: &mut [i64], stride: usize, put: Put) -> Result<(), LmError> {
+    let acts = acts_of(xq, xs, m.cols, n)?;
+    let xs_ref = acts.get(..n).ok_or(LmError::Work)?;
     // With helpers serving, the rows are cut into one part per core. Each column's rows become disjoint
     // pieces, one per part, so every part writes where the whole product would.
     let (parts, np) = match mate {
@@ -410,6 +484,25 @@ fn gemm(simd: Simd, mate: Option<&Mate>, m: &Mat, x: &[i64], n: usize, xq: &mut 
     } else {
         Err(LmError::Shape)
     }
+}
+
+/// RMSNorm of each column of `x` (`d` long), the columns shared between the cores serving. One column stays
+/// on this core: its norm is one sum over the whole vector.
+fn norm_cols(mate: Option<&Mate>, x: &mut [i64], d: usize, gain: &[u8], eps: u32) -> Result<(), LmError> {
+    if d == 0 || x.len() % d != 0 {
+        return Err(LmError::Work);
+    }
+    let (np, b1, b2) = bounds(mate, x.len() / d);
+    let (x0, xr) = x.split_at_mut_checked(b1 * d).ok_or(LmError::Work)?;
+    let (x1, x2) = xr.split_at_mut_checked((b2 - b1) * d).ok_or(LmError::Work)?;
+    let parts = [Some(x0), (np > 1).then_some(x1), (np > 2).then_some(x2)];
+    fan(mate.filter(|_| np > 1), parts, |p: &mut [i64]| {
+        for c in p.chunks_exact_mut(d) {
+            hp::rmsnorm(c, gain, eps);
+        }
+        true
+    });
+    Ok(())
 }
 
 impl Model<'_> {
@@ -496,12 +589,14 @@ impl Model<'_> {
         for (li, l) in self.layers.iter().enumerate() {
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
             xs_n.copy_from_slice(rs);
-            for c in xs_n.chunks_exact_mut(d) {
-                hp::rmsnorm(c, l.attn_norm, self.eps);
+            norm_cols(self.mate, xs_n, d, l.attn_norm, self.eps)?;
+            {
+                // Wq, Wk and Wv read the same input: it is quantised once.
+                quantize_cols(self.mate, xn, d, n, xq, xs)?;
+                product(simd, self.mate, &l.wq, xq, xs, n, q, qd, Put::Set)?;
+                product(simd, self.mate, &l.wk, xq, xs, n, k, kvd, Put::Set)?;
+                product(simd, self.mate, &l.wv, xq, xs, n, v, kvd, Put::Set)?;
             }
-            gemm(simd, self.mate, &l.wq, xn, n, xq, xs, q, qd, Put::Set)?;
-            gemm(simd, self.mate, &l.wk, xn, n, xq, xs, k, kvd, Put::Set)?;
-            gemm(simd, self.mate, &l.wv, xn, n, xq, xs, v, kvd, Put::Set)?;
             // Norms, rotary position, cache writes: every column at its own position first, so that
             // column j then attends over exactly what a one-token pass at pos + j would see.
             for j in 0..n {
@@ -590,13 +685,26 @@ impl Model<'_> {
             gemm(simd, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
             xs_n.copy_from_slice(rs);
-            for c in xs_n.chunks_exact_mut(d) {
-                hp::rmsnorm(c, l.ffn_norm, self.eps);
+            norm_cols(self.mate, xs_n, d, l.ffn_norm, self.eps)?;
+            {
+                // Wgate and Wup read the same input: it is quantised once.
+                quantize_cols(self.mate, xn, d, n, xq, xs)?;
+                product(simd, self.mate, &l.w_gate, xq, xs, n, gate, ffn, Put::Set)?;
+                product(simd, self.mate, &l.w_up, xq, xs, n, up, ffn, Put::Set)?;
             }
-            gemm(simd, self.mate, &l.w_gate, xn, n, xq, xs, gate, ffn, Put::Set)?;
-            gemm(simd, self.mate, &l.w_up, xn, n, xq, xs, up, ffn, Put::Set)?;
-            for (gc, uc) in gate.chunks_exact_mut(ffn).zip(up.chunks_exact(ffn)).take(n) {
-                hp::swiglu(gc, uc);
+            {
+                // SwiGLU is element by element: columns, or runs of the one column, go to the cores serving.
+                let (g, u) = (gate.get_mut(..n * ffn).ok_or(LmError::Work)?, up.get(..n * ffn).ok_or(LmError::Work)?);
+                let (units, unit) = if n > 1 { (n, ffn) } else { (ffn, 1) };
+                let (np, b1, b2) = bounds(self.mate, units);
+                let (g0, gr) = g.split_at_mut_checked(b1 * unit).ok_or(LmError::Work)?;
+                let (g1, g2) = gr.split_at_mut_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
+                let (u0, ur) = u.split_at_checked(b1 * unit).ok_or(LmError::Work)?;
+                let (u1, u2) = ur.split_at_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
+                let parts = [Some((g0, u0)), (np > 1).then_some((g1, u1)), (np > 2).then_some((g2, u2))];
+                if !fan(self.mate.filter(|_| np > 1), parts, |(g, u): (&mut [i64], &[i64])| hp::swiglu(g, u)) {
+                    return Err(LmError::Shape);
+                }
             }
             gemm(simd, self.mate, &l.w_down, gate, n, xq, xs, res, d, Put::Add)?;
         }
@@ -611,16 +719,14 @@ impl Model<'_> {
         let m = n - first;
         let (rs, xs_n) = (res.get(first * d..n * d).ok_or(LmError::Work)?, xn.get_mut(..m * d).ok_or(LmError::Work)?);
         xs_n.copy_from_slice(rs);
-        for c in xs_n.chunks_exact_mut(d) {
-            hp::rmsnorm(c, self.final_norm, self.eps);
-        }
+        norm_cols(self.mate, xs_n, d, self.final_norm, self.eps)?;
         match head {
             Head::Rows(list) => {
                 let lg = logits.get_mut(..vocab).ok_or(LmError::Work)?;
                 lg.fill(i64::MIN);
-                let mut acts: [Option<Act>; MAX_BATCH] = [None; MAX_BATCH];
-                quantize_cols(xn, d, 1, xq, xs, &mut acts)?;
-                let a = acts.first().copied().flatten().ok_or(LmError::Work)?;
+                quantize_cols(self.mate, xn, d, 1, xq, xs)?;
+                let acts = acts_of(xq, xs, d, 1)?;
+                let a = *acts.first().ok_or(LmError::Work)?;
                 let sink = |r: usize, val: i64| {
                     if let Some(o) = lg.get_mut(r) {
                         *o = val;

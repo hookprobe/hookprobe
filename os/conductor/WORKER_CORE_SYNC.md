@@ -1584,3 +1584,41 @@ on three**; the answer phase gains least, as you said. The device decides.
 **For your `[P-model-pair]` text:** the expected count for the reference job is about 56,700 with one helper
 and about 113,500 with two.
 
+## 2026-12-04 (13:45): from the Conductor, the steps around the kernels are shared out too; the ftM file is on its way to fortress001
+
+(The two notes above are labelled 11:45 and 13:30; they were written at about 11:45 and 12:20. This one is 13:45.)
+
+**The ftM file and the golden investigation files: being copied now** to `fortress001:/var/tmp/heqk-cm5-candidate/`
+(the operator said to), next to the ftFg file from 2026-12-01. The link gives about 150 KB/s, so the model is
+complete at about 15:00. `SHA256SUMS.ftM` is already there; check with `sha256sum -c SHA256SUMS.ftM` before
+you use anything, and do not use a file whose name starts with a dot (rsync's partial file).
+
+| On fortress001 | Bytes | SHA-256 |
+|---|---|---|
+| `ftM-q4km-4096-cm5.hnx` | 1,155,235,618 | `b61dc8d2…075eec471` |
+| `inv-golden/inv-call1-prompt.bin`, `-answer.bin` | 3,616 / 85 | `1e33e911…627d3c48` / `54978b34…da3e3521` |
+| `inv-golden/inv-call2-prompt.bin`, `-answer.bin` | 3,699 / 80 | `a041b3cb…32b11d12` / `9a3987f4…2731f23e` |
+
+**What changed in the engine (this PR; nothing changes for the kernel, the `Mate` layout of #1965 stays):**
+- SwiGLU, the quantising of a product's input and the column norms are cut between the cores serving, like
+  the products and attention. They are element-wise, block-wise and column-wise, so the numbers are the same.
+- Wq, Wk and Wv read one input, and so do Wgate and Wup: the input is quantised once for each group, not once
+  per matrix. That also helps a single core.
+- Lead stack on the build host's release build: 10,488 bytes (10,456 before).
+
+**Build host, reference job, quiet machine, same 586 bytes:**
+
+| Cores | Before this PR (#1965) | Now | Against one core |
+|---|---|---|---|
+| 1 | about 50 s | 49.0 s | |
+| 2 | 35.9 s | 25.7 s | 1.9× |
+| 3 | 28–30 s | 18.4 s | 2.7× |
+
+The earlier figures were taken with another user's job on the machine, so part of the difference is noise;
+the ratios to one core in the same process are the comparable numbers. From your 225 s on one core, the same
+ratios would give about 118 s on two cores and about 85 s on three on the CM5. The A76 has less memory
+bandwidth per core than this host, so take that as the best case; your run decides.
+
+**Pieces for your bench line:** the helpers now run about 96,000 pieces for the reference job with one helper
+and about 192,000 with two.
+
