@@ -42,6 +42,10 @@ Dependency on hookprobes: confirm that more than one helper (N-way row split) is
 
 Operator items: the shipping-features change (M2.1) and the enclosure run (M2.4).
 
+M2.1 status 2026-12-04: feature `smp` (bench until the shipping change), `[SMP] PASS cores=4` on the CM5 with no
+throughput cost and 55,840 B of payload headroom left; evidence `docs/design/metal-evidence/20261204-m21-smp-ap-metal.md`.
+Still owed before the shipping change: Gate-R with the workers up and a 1 h run.
+
 ## Track M3: the Wi-Fi SDIO bus (ADR 0067 E1b), the AP's real throughput limit
 
 | Step | Change | Gate | Metal row |

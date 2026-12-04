@@ -1,0 +1,71 @@
+ [SMP] PASS cores=4 (core 0 kernel + 3 of 3 worker cores serving: EL1 on private stage-1 tables, stage-2 on and smc trapped under one VTTBR, one job answered each) in 0 ms
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10610 ms (watchdog budget 15 s)
+ [ID] image=- git=b704b24fc1 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+   [SMP beat] workers=3 answering=3 idle_ticks=144720 served=6
+   [SMP beat] workers=3 answering=3 idle_ticks=14999 served=117
+--- run log
+23:11:58 == OTA smp (e950d80dd022bb9e, 5187040 B)
+install: {"kind": "install", "state": "done", "done": 10131, "total": 10131, "error": "", "generation": 1, "length": 5187040, "digest": "ef5fc250a3df98aef849b04
+23:13:51 ok  smp committed by the OTA health check
+ [SMP] PASS cores=4 (core 0 kernel + 3 of 3 worker cores serving: EL1 on private stage-1 tables, stage-2 on and smc trapped under one VTTBR, one job answered each) in 0 ms
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10610 ms (watchdog budget 15 s)
+ [ID] image=- git=b704b24fc1 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [OTA] this boot: Trial(98) build=- — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)
+23:14:22 BAD smp throughput run 1 >= 96 Mbps
+23:14:22 smp run 1: THROUGHPUT: FAIL — median 95.4 Mbps (floor 96)
+   [SDIO-BUS] 5040 ms: el0-wifi cpu 1804205 us (357 per mille) | cmd52 15751 cmd53 rd 92823 wr 39165 blk rd 6 wr 37621 | 5737 KB in 56291 KB out | frames 2980 dry polls 88186 gated 0 missed 0 ints 0 g
+   [SMP beat] workers=3 answering=3 idle_ticks=15120 served=39
+23:14:52 BAD smp throughput run 2 >= 96 Mbps
+23:14:52 smp run 2: THROUGHPUT: FAIL — median 95.1 Mbps (floor 96)
+   [SDIO-BUS] 5026 ms: el0-wifi cpu 1814417 us (361 per mille) | cmd52 15883 cmd53 rd 96537 wr 39137 blk rd 5 wr 37601 | 5964 KB in 56261 KB out | frames 2850 dry polls 91945 gated 0 missed 0 ints 0 g
+   [SMP beat] workers=3 answering=3 idle_ticks=15076 served=57
+23:15:22 BAD smp throughput run 3 >= 96 Mbps
+23:15:22 smp run 3: THROUGHPUT: FAIL — median 95.1 Mbps (floor 96)
+   [SDIO-BUS] 5028 ms: el0-wifi cpu 1809775 us (359 per mille) | cmd52 15842 cmd53 rd 92043 wr 39361 blk rd 6 wr 37825 | 5682 KB in 56594 KB out | frames 2812 dry polls 87441 gated 0 missed 0 ints 0 g
+   [SMP beat] workers=3 answering=3 idle_ticks=15084 served=75
+23:16:17 smp idle:
+   [SDIO-BUS] 5000 ms: el0-wifi cpu 597 us (0 per mille) | cmd52 228 cmd53 rd 32 wr 12 blk rd 5 wr 0 | 7 KB in 0 KB out | frames 6 dry polls 25 gated 0 missed 0 ints 0 gate 0x0 spurious intstat 0x0 | present at int 0x0, 
+   [SMP beat] workers=3 answering=3 idle_ticks=14999 served=105
+   [SDIO-BUS] 5000 ms: el0-wifi cpu 566 us (0 per mille) | cmd52 218 cmd53 rd 29 wr 10 blk rd 5 wr 0 | 6 KB in 0 KB out | frames 5 dry polls 24 gated 0 missed 0 ints 0 gate 0x0 spurious intstat 0x0 | present at int 0x0, 
+   [SMP beat] workers=3 answering=3 idle_ticks=14999 served=108
+50 packets transmitted, 50 received, 0% packet loss, time 9837ms
+rtt min/avg/max/mdev = 21.011/42.339/359.471/66.778 ms, pipe 2
+23:16:28 ok  smp idle ping to the AP 0% loss
+23:16:30 ok  [SMP] PASS cores=4 (three workers serving)
+   [SMP beat] workers=0 answering=0 idle_ticks=0 served=0
+   [SMP beat] workers=0 answering=0 idle_ticks=0 served=0
+   [SMP beat] workers=0 answering=0 idle_ticks=0 served=0
+23:16:30 BAD every [SMP beat] had 3 of 3 workers answering (43 beats)
+23:16:30 == OTA base (ee395f736f964778, 5166560 B)
+install: {"kind": "install", "state": "done", "done": 10091, "total": 10091, "error": "", "generation": 1, "length": 5166560, "digest": "94fbded08230f964d79253a
+23:18:18 ok  base committed by the OTA health check
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10302 ms (watchdog budget 15 s)
+ [ID] image=- git=b704b24fc1 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [OTA] this boot: Trial(97) build=- — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)
+23:18:50 BAD base throughput run 1 >= 96 Mbps
+23:18:50 base run 1: THROUGHPUT: FAIL — median 92.6 Mbps (floor 96)
+   [SDIO-BUS] 5001 ms: el0-wifi cpu 1909326 us (381 per mille) | cmd52 17643 cmd53 rd 96578 wr 41521 blk rd 5 wr 39896 | 5970 KB in 59694 KB out | frames 3197 dry polls 91732 gated 0 missed 0 ints 0 g
+   [SDIO-BUS] 5040 ms: el0-wifi cpu 1771348 us (351 per mille) | cmd52 16562 cmd53 rd 89711 wr 38508 blk rd 6 wr 37005 | 5541 KB in 55368 KB out | frames 2809 dry polls 85228 gated 0 missed 0 ints 0 g
+23:19:20 BAD base throughput run 2 >= 96 Mbps
+23:19:20 base run 2: THROUGHPUT: FAIL — median 93.1 Mbps (floor 96)
+   [SDIO-BUS] 5000 ms: el0-wifi cpu 1961429 us (392 per mille) | cmd52 17189 cmd53 rd 99812 wr 42651 blk rd 5 wr 40976 | 6168 KB in 61311 KB out | frames 3138 dry polls 94907 gated 0 missed 0 ints 0 g
+   [SDIO-BUS] 5037 ms: el0-wifi cpu 1721443 us (341 per mille) | cmd52 16359 cmd53 rd 84129 wr 37683 blk rd 5 wr 36174 | 5198 KB in 54126 KB out | frames 2912 dry polls 79694 gated 0 missed 0 ints 0 g
+23:19:50 BAD base throughput run 3 >= 96 Mbps
+23:19:50 base run 3: THROUGHPUT: FAIL — median 92.8 Mbps (floor 96)
+   [SDIO-BUS] 5000 ms: el0-wifi cpu 1902072 us (380 per mille) | cmd52 17839 cmd53 rd 97184 wr 41320 blk rd 5 wr 39655 | 6012 KB in 59333 KB out | frames 3288 dry polls 92327 gated 0 missed 0 ints 0 g
+   [SDIO-BUS] 5028 ms: el0-wifi cpu 1686356 us (335 per mille) | cmd52 17272 cmd53 rd 84015 wr 36771 blk rd 6 wr 35273 | 5190 KB in 52778 KB out | frames 2764 dry polls 79681 gated 0 missed 0 ints 0 g
+23:20:45 base idle:
+   [SDIO-BUS] 5000 ms: el0-wifi cpu 557 us (0 per mille) | cmd52 211 cmd53 rd 29 wr 10 blk rd 5 wr 0 | 6 KB in 0 KB out | frames 5 dry polls 24 gated 0 missed 0 ints 0 gate 0x0 spurious intstat 0x0 | present at int 0x0, 
+   [SDIO-BUS] 5000 ms: el0-wifi cpu 595 us (0 per mille) | cmd52 228 cmd53 rd 32 wr 12 blk rd 5 wr 0 | 7 KB in 0 KB out | frames 6 dry polls 25 gated 0 missed 0 ints 0 gate 0x0 spurious intstat 0x0 | present at int 0x0, 
+   [SDIO-BUS] 5000 ms: el0-wifi cpu 555 us (0 per mille) | cmd52 211 cmd53 rd 29 wr 10 blk rd 5 wr 0 | 6 KB in 0 KB out | frames 5 dry polls 24 gated 0 missed 0 ints 0 gate 0x0 spurious intstat 0x0 | present at int 0x0, 
+   [SDIO-BUS] 4999 ms: el0-wifi cpu 597 us (0 per mille) | cmd52 228 cmd53 rd 32 wr 12 blk rd 5 wr 0 | 7 KB in 0 KB out | frames 6 dry polls 25 gated 0 missed 0 ints 0 gate 0x0 spurious intstat 0x0 | present at int 0x0, 
+50 packets transmitted, 50 received, 0% packet loss, time 9837ms
+rtt min/avg/max/mdev = 23.416/42.382/369.603/66.714 ms, pipe 2
+23:20:56 ok  base idle ping to the AP 0% loss
+23:20:56 RESULT 5/12
+--- run 1 (first-job check too early: every worker left out, image still committed)
+ smp: core 1 (mpidr 0x100) left out: no answer to its first job
+ smp: core 2 (mpidr 0x200) left out: no answer to its first job
+ smp: core 3 (mpidr 0x300) left out: no answer to its first job
+ [SMP] DEGRADED cores=1 (core 0 kernel + 0 of 3 worker cores serving: EL1 on private stage-1 tables, stage-2 on and smc trapped under one VTTBR, one job answered each) in 16 ms
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10628 ms (watchdog budget 15 s)
