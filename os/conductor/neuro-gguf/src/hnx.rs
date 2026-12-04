@@ -19,6 +19,9 @@ use crate::bundle::{Bundle, BundleError};
 use crate::qwen3::{hparams, BindError, Hparams};
 use crate::{Gguf, GgufError};
 use neuro_hnx::{kind, Loader, Manifest, Refusal};
+
+/// The feature bits of the container, among them a model's role (`TURN_EXPLAIN`, `TURN_INVESTIGATE`).
+pub use neuro_hnx::feature;
 use neuro_lm::qwen3::{Work, MAX_BATCH};
 use neuro_lm::tok::Tokenizer;
 

@@ -95,6 +95,9 @@ What follows from it, and what older sections here still say differently:
   about 12 s. The explainer and the investigation model are 1,102 MiB each and the model region is
   1,536 MiB. **Decided by the operator on 2026-12-04: both stay loaded and take turns in one arena.** The
   engine does that today (`hnx-lm entry --with-inv`); the kernel side is `KERNEL_REQUESTS.md` KR-6.
+  **Run on the CM5 on 2026-12-04 (#1976):** explain 93.3 s, the investigation's first call 75.0 s, both
+  byte-identical to the build host's, on three cores. A model can now state its role in its signed header
+  (`neuro_hnx::feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`): the loader refuses it for the other turn.
 - **A kept cache belongs to one model.** The block names the model by address, length and sampled bytes, so a
   second model of the same length in the same arena starts from an empty cache (#1945).
 - **How to check a device speed claim on the build host:** build with
