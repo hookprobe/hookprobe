@@ -416,8 +416,9 @@ both on the kernel side.
 > zero word at 24; all zero is still an empty `Mate`. The entries are unchanged: every helper calls
 > `engine_help(mate, its own cancel word)` and maps what the one helper mapped. Helpers have no index; the lead
 > cuts each product and each attention step into one part per core serving at that moment, and takes back
-> any part nobody started. Build host, reference job, same 586 bytes: one core 57–63 s, two cores 36 s, three
-> cores 28–30 s. If a helper is reset while inside `engine_help`, zero the mate page before the next job (its
+> any part nobody started. Build host, reference job, same 586 bytes, on a quiet machine after the scalar steps
+> were shared out too (SwiGLU, input quantising, column norms; 2026-12-04): one core 49.0 s, two cores 25.7 s
+> (1.9×), three cores 18.4 s (2.7×). If a helper is reset while inside `engine_help`, zero the mate page before the next job (its
 > "serving" count would stay one too high: answers stay right, the split becomes uneven).
 > **One thing this request got wrong:** item 2 below names the model region and the lead's arena. The helper
 > also needs the lead's **stack**, read-write: the posted closure, the matrix halves' descriptors and the
