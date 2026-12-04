@@ -511,6 +511,13 @@ pub mod rxmsg {
         o[9] = 0;
         o[10..12].copy_from_slice(&(cap.min(u16::MAX as usize) as u16).to_le_bytes());
     }
+    /// M3.2: ask for the poll to be gated on the host's CARD_INT bit (byte 9 of an encoded request; 0 = as before).
+    pub fn set_cardint(o: &mut [u8; IN_LEN]) {
+        o[9] = 1;
+    }
+    pub fn cardint(b: &[u8]) -> bool {
+        b.len() == IN_LEN && b[9] == 1
+    }
     pub fn decode_in(b: &[u8]) -> Option<(u32, u32, bool, bool, usize)> {
         if b.len() != IN_LEN {
             return None;
@@ -884,6 +891,8 @@ pub mod rxvmsg {
         pub max: u8,
         /// The kernel's per-frame buffer size: the server pushes no frame longer than this.
         pub cap: u16,
+        /// M3.2: gate the batch's first F2 read on the host's CARD_INT bit (no bus transaction for a dry poll).
+        pub cardint: bool,
     }
     /// What the server says it did.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -905,15 +914,15 @@ pub mod rxvmsg {
         o[4] = i.skip_int as u8;
         o[5] = i.block_rx as u8;
         o[6] = i.max;
-        o[7] = 0;
+        o[7] = i.cardint as u8;
         o[8..10].copy_from_slice(&i.cap.to_le_bytes());
         o[10] = 0;
         o[11] = 0;
     }
-    /// `None` for a malformed request: wrong length, a flag that is not 0/1, a batch size outside
+    /// `None` for a malformed request: wrong length, a flag that is not 0/1 (byte 7 = `cardint`), a batch size outside
     /// `1..=VEC_MAX`, a zero or over-slot `cap`, or non-zero reserved bytes.
     pub fn decode_in(b: &[u8]) -> Option<In> {
-        if b.len() != IN_LEN || b[4] > 1 || b[5] > 1 || b[7] != 0 || b[10] != 0 || b[11] != 0 {
+        if b.len() != IN_LEN || b[4] > 1 || b[5] > 1 || b[7] > 1 || b[10] != 0 || b[11] != 0 {
             return None;
         }
         let max = b[6];
@@ -921,7 +930,7 @@ pub mod rxvmsg {
         if max == 0 || max as usize > VEC_MAX || cap == 0 || cap as usize > crate::el0ring::FRAME_MAX {
             return None;
         }
-        Some(In { sdb: u32::from_le_bytes([b[0], b[1], b[2], b[3]]), skip_int: b[4] == 1, block_rx: b[5] == 1, max, cap })
+        Some(In { sdb: u32::from_le_bytes([b[0], b[1], b[2], b[3]]), skip_int: b[4] == 1, block_rx: b[5] == 1, max, cap, cardint: b[7] == 1 })
     }
     pub fn encode_out(r: &Out, o: &mut [u8; OUT_LEN]) {
         o[0] = r.produced;
@@ -1078,11 +1087,11 @@ mod vec_tests {
 
     #[test]
     fn rx_request_round_trips_and_refuses_bad_values() {
-        let i = rxvmsg::In { sdb: 0x1800_2000, skip_int: true, block_rx: false, max: 16, cap: 1600 };
+        let i = rxvmsg::In { sdb: 0x1800_2000, skip_int: true, block_rx: false, max: 16, cap: 1600, cardint: true };
         let mut b = [0u8; rxvmsg::IN_LEN];
         rxvmsg::encode_in(&i, &mut b);
         assert_eq!(rxvmsg::decode_in(&b), Some(i));
-        for (at, v) in [(6usize, 0u8), (6, 17), (4, 2), (5, 2), (7, 1), (10, 1), (11, 9)] {
+        for (at, v) in [(6usize, 0u8), (6, 17), (4, 2), (5, 2), (7, 2), (10, 1), (11, 9)] {
             let mut bad = b;
             bad[at] = v;
             assert_eq!(rxvmsg::decode_in(&bad), None, "byte {at} = {v}");
