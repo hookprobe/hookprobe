@@ -381,6 +381,67 @@ fn segments_read_straight_into_the_region_are_verified_in_place() {
     assert!(l.finish(&region).is_ok());
 }
 
+#[test]
+fn segments_hashed_by_the_caller_are_checked_against_the_signed_table() {
+    // A kernel with SHA-256 instructions hashes each segment itself and hands over the leaf hash.
+    let payload = q4_payload(64, 512, 13);
+    let (prefix, h) = build(&payload, header_for(&payload, 12), DEV_SEED);
+    let size = h.segment_size();
+    let n = h.n_segments;
+    assert!(n >= 4, "a multi-segment payload");
+    let d = dev();
+    let seg = |i: u32| &payload[i as usize * size..((i as usize + 1) * size).min(payload.len())];
+
+    // Every segment by its own leaf hash, any order: the load completes and the model is the copied load's.
+    let mut l = Loader::open(&prefix, &d).unwrap();
+    for i in (0..n).rev() {
+        assert!(!l.complete());
+        l.accept_hashed(i, payload.len(), &neuro_hnx::leaf_hash(seg(i))).unwrap();
+    }
+    assert!(l.complete());
+    assert!(l.finish(&payload).is_ok());
+
+    // The refusals of `accept_in_place`.
+    let mut l = Loader::open(&prefix, &d).unwrap();
+    let leaf0 = neuro_hnx::leaf_hash(seg(0));
+    assert_eq!(l.accept_hashed(0, 10, &leaf0), Err(Refusal::Region));
+    l.accept_hashed(0, payload.len(), &leaf0).unwrap();
+    assert_eq!(l.accept_hashed(0, payload.len(), &leaf0), Err(Refusal::Duplicate));
+    assert_eq!(l.accept_hashed(9999, payload.len(), &leaf0), Err(Refusal::BadIndex));
+
+    // A digest that is not this segment's leaf hash fails the load for good: another segment's leaf, the
+    // digest of changed bytes, plain SHA-256 without the leaf prefix, zeros.
+    let mut changed = seg(1).to_vec();
+    changed[5] ^= 0x10;
+    let plain: [u8; 32] = {
+        use sha2::Digest;
+        sha2::Sha256::digest(seg(1)).into()
+    };
+    for (what, bad) in [("another segment's leaf", neuro_hnx::leaf_hash(seg(2))), ("changed bytes", neuro_hnx::leaf_hash(&changed)), ("no leaf prefix", plain), ("zeros", [0u8; 32])] {
+        let mut l = Loader::open(&prefix, &d).unwrap();
+        assert_eq!(l.accept_hashed(1, payload.len(), &bad), Err(Refusal::SegmentHash(1)), "{what}");
+        assert_eq!(l.accept_hashed(1, payload.len(), &neuro_hnx::leaf_hash(seg(1))), Err(Refusal::Failed), "{what}: the load stays failed");
+        assert!(!l.complete() && l.finish(&payload).is_err(), "{what}");
+    }
+
+    // Mixed with the other two ways in one load; a segment left out leaves the load incomplete.
+    let mut region = vec![0u8; payload.len()];
+    let mut l = Loader::open(&prefix, &d).unwrap();
+    l.feed(0, seg(0), &mut region).unwrap();
+    region[size..2 * size].copy_from_slice(seg(1));
+    l.accept_in_place(1, &region).unwrap();
+    for i in 2..n - 1 {
+        let (s, e) = (i as usize * size, ((i as usize + 1) * size).min(payload.len()));
+        region[s..e].copy_from_slice(seg(i));
+        l.accept_hashed(i, region.len(), &neuro_hnx::leaf_hash(&region[s..e])).unwrap();
+    }
+    assert!(!l.complete() && l.finish(&region).is_err(), "one segment is missing");
+    let last = n - 1;
+    region[last as usize * size..].copy_from_slice(seg(last));
+    l.accept_hashed(last, region.len(), &neuro_hnx::leaf_hash(seg(last))).unwrap();
+    assert!(l.finish(&region).is_ok());
+}
+
 // ------------------------------------------------------------------ the one trust policy (`policy`)
 
 mod model_policy {
