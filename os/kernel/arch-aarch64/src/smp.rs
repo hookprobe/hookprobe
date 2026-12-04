@@ -673,10 +673,16 @@ pub fn worker_arena_cap() -> u64 {
 /// This gives up the separation between those two workers (ADR 0060 S1b keeps each worker's writable memory its own):
 /// a fault on either is a fault of the pair, and core 0 ends the job by its deadline and resets BOTH. Bench only
 /// (`shipping_guard`) until that reset exists outside the bench path.
+/// M1.2 (conductor #1965): up to TWO helpers (`add_helper`), each mapped exactly like the first; the Conductor cuts
+/// every product and attention step into one part per core serving, so a helper that never starts costs nothing.
 #[cfg(feature = "enginepair")]
 static PAIR_LEAD: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "enginepair")]
 static PAIR_HELP: AtomicU64 = AtomicU64::new(0);
+/// M1.2 (BCM2712 plan, conductor #1965): a second helper of the same lead (0 = none). The Conductor's `Mate` has two
+/// slots and counts the helpers serving; helpers have no index, so the kernel only maps and starts them.
+#[cfg(feature = "enginepair")]
+static PAIR_HELP2: AtomicU64 = AtomicU64::new(0);
 /// The mate word's page: zero = `Mate::new()` (a null slot, nothing helped). Mapped read-write for the pair only.
 #[cfg(feature = "enginepair")]
 #[repr(C, align(4096))]
@@ -709,6 +715,54 @@ pub fn pair_workers(lead: usize, helper: usize) -> Result<(), PairRefusal> {
     Ok(())
 }
 
+/// M1.2: add a second helper to the lead's engine jobs (core 0, before the first `start_core`, after `pair_workers`,
+/// once). A helper needs no arena slot of its own: it maps the lead's.
+#[cfg(feature = "enginepair")]
+pub fn add_helper(helper: usize) -> Result<(), PairRefusal> {
+    if WORKERS_STARTED.load(Ordering::Acquire) {
+        return Err(PairRefusal::Started);
+    }
+    let Some((lead, first)) = pair() else { return Err(PairRefusal::Workers) };
+    if helper == 0 || helper >= MAX_CORES || helper == lead || helper == first || PAIR_HELP2.load(Ordering::Acquire) != 0 {
+        return Err(PairRefusal::Workers);
+    }
+    PAIR_HELP2.store(helper as u64, Ordering::Release);
+    Ok(())
+}
+
+/// M1.2: the lead's helpers, first then second (0 = none).
+#[cfg(feature = "enginepair")]
+pub fn helpers() -> [usize; 2] {
+    match pair() {
+        Some((_, h)) => [h, PAIR_HELP2.load(Ordering::Acquire) as usize],
+        None => [0, 0],
+    }
+}
+
+#[cfg(feature = "enginepair")]
+fn is_helper(idx: usize) -> bool {
+    idx != 0 && helpers().contains(&idx)
+}
+
+/// M1.2: how many helpers are inside `engine_help` now: `Mate`'s word at offset 12 (conductor #1965). Diagnostics.
+#[cfg(feature = "enginepair")]
+pub fn pair_serving() -> u32 {
+    // SAFETY: an aligned u32 inside the mate page; a plain observation.
+    unsafe { core::ptr::read_volatile((core::ptr::addr_of!(MATE_PAGE) as *const u8).add(12) as *const u32) }
+}
+
+/// M1.2: zero the `Mate` (32 bytes = `Mate::new()`). Core 0, between jobs only: no pair member is inside the engine.
+/// After a helper was reset inside `engine_help` its serving count would stay one too high (conductor #1965).
+#[cfg(feature = "enginepair")]
+pub fn mate_reset() {
+    let m = core::ptr::addr_of_mut!(MATE_PAGE) as *mut u64;
+    for k in 0..4 {
+        // SAFETY: the first 32 bytes of the mate page, core 0 the only writer while no job runs.
+        unsafe { core::ptr::write_volatile(m.add(k), 0) };
+    }
+    unsafe { core::arch::asm!("dsb ish", options(nomem, nostack)) };
+}
+
 /// The pair (lead, helper), if one was set.
 #[cfg(feature = "enginepair")]
 pub fn pair() -> Option<(usize, usize)> {
@@ -727,9 +781,9 @@ pub fn pair_helped() -> u32 {
 /// The mate word's address if worker `idx` leads (first) or helps (second) the pair.
 fn pair_mate(idx: usize) -> (u64, u64) {
     #[cfg(feature = "enginepair")]
-    if let Some((l, h)) = pair() {
+    if let Some((l, _)) = pair() {
         let m = core::ptr::addr_of!(MATE_PAGE) as u64;
-        return (if idx == l { m } else { 0 }, if idx == h { m } else { 0 });
+        return (if idx == l { m } else { 0 }, if is_helper(idx) { m } else { 0 });
     }
     let _ = idx;
     (0, 0)
@@ -738,15 +792,15 @@ fn pair_mate(idx: usize) -> (u64, u64) {
 /// The helper's extra mappings (KR-5): the mate page, the lead's `CoreShared` (its stack) and the lead's arena.
 #[cfg(feature = "enginepair")]
 unsafe fn map_pair(l1: *mut u64, idx: usize) -> bool {
-    let Some((lead, helper)) = pair() else { return true };
-    if idx != lead && idx != helper {
+    let Some((lead, _)) = pair() else { return true };
+    if idx != lead && !is_helper(idx) {
         return true;
     }
     let mate = core::ptr::addr_of!(MATE_PAGE) as usize;
     if !unsafe { map_range(l1, mate, mate + PAGE, RW_DATA) } {
         return false;
     }
-    if idx != helper {
+    if !is_helper(idx) {
         return true;
     }
     let shared = unsafe { core::ptr::addr_of!(CORES[lead]) } as usize;
