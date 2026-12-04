@@ -435,3 +435,48 @@ prompt levers matter slightly more in proportion than at §7's speed, but less i
 
 **What this changes for Neuro:** nothing in the model, the 320 bound or the gates (§10). Lever B is still the
 operator's choice; it is worth about 75 s per job at this speed.
+
+## 13. Confirmed on metal: one job on two worker cores (2026-12-04, KR-5, #1947)
+
+HomePods ran the reference explanation with core 2 as lead and core 3 as helper. Each matrix product is split by rows
+between the two cores. Evidence: `docs/design/metal-evidence/20261203-kr5-pair-metal.md`. The CM5 ran at 2.4 GHz,
+with ftFg Q4_K_M at context 4,096. **The answer is byte-identical (586 B).**
+
+| | One core (§12) | Two cores |
+|---|---|---|
+| Golden job, empty cache | 225.3 s | **140.1 s (2.3 min)** |
+| Per prefill pass (16 tokens) | 2,577 ms | **1,585 ms** |
+| Per answer token | 244 ms | **158 ms** (6.3 tokens/s) |
+
+That is 1.60×, above the Conductor's 1.5× estimate. Attention is not split between the cores in this image (#1944
+does that); the Conductor estimates about 1.6–1.7× with it, not yet measured on a device.
+
+**Two-core is still a bench feature (`enginepair`).** The helper core can write the lead core's stack and arena, so
+the two workers are no longer separated. Shipping it needs a reset path for both workers and a decision; the board
+then runs one explanation at a time instead of two. Until then, quote both rows: one core is what ships today.
+
+**§3's levers on two cores** (passes × 1.585 s + 184 tokens × 0.158 s; the "now" row reproduces the measured 140.1 s):
+
+| | Golden window |
+|---|---|
+| **Now** | **2.3 min** (70 passes) |
+| **A.** prefix KV cache | 1.9 min (54 passes) |
+| **B.** A + static system prompt | 1.6 min (41 passes) |
+| The answer phase alone | 0.5 min |
+
+**The answer bound on two cores:** 75 passes and 320 tokens take 119 + 51 ≈ **169 s (2.8 min)**.
+
+**What the operator's two-model decision changes here (2026-12-04, #1946, KR-6 #1951).** ftFg (explanation) and ftM
+(investigation) both stay loaded on the 4 GiB CM5 and take turns in one arena. Each switch of model drops the kept
+cache. So:
+- lever A applies only to explanations that follow another explanation;
+- the first explanation after an investigation starts from an empty cache (the "now" row).
+
+The Conductor's estimates for an investigation, from the build host and not yet measured on a device, are:
+- first call about 201 s on one core and 124 s on two;
+- each later call, after a result, about 12 s and 8 s.
+
+How often an alert leads to an investigation decides how much lever A is worth on the device. Neuro has not
+measured that rate.
+
+**What this changes for Neuro:** nothing in the models, the 320 bound or the gates.
