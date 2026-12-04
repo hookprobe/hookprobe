@@ -1,0 +1,25 @@
+22:03:55 == OTA emmchs ladder (5c2dfa0cf93af706)
+install: {"kind": "install", "state": "done", "done": 10043, "total": 10043, "error": "", "generation": 1, "length": 5141856, "digest": "0cad58cc67288df44bfba5d
+ [P-emmc-clk] firmware clk_emmc2 200000000 Hz (SDHCI CAPS base 200 MHz), divisor 4 -> computed SDCLK 25000000 Hz; a timed 1-bit CMD18 moved 65536 B in 21298 us -> SDCLK >= 24616600 Hz; base taken as 200000000 Hz (x1)
+ [P-emmc-bus] rung 8-bit HS52 at SDCLK 50000000 Hz: VERIFIED (4 x 64 KiB CMD18 + 128 x CMD17 equal to the legacy reference)
+ [P-emmc-bus] PASS — bench emmchs: 8-bit HS52 at SDCLK 50000000 Hz verified; 1 MiB CMD18 read in 24617 us = 41597 KiB/s
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10448 ms (watchdog budget 15 s)
+22:04:40 ok  [P-emmc-bus] PASS (a faster rung verified by data compare + timed read)
+22:05:50 ok  emmchs image committed by the OTA health check (MC + DataVolume readable)
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5715ms
+rtt min/avg/max/mdev = 23.231/57.679/451.507/102.846 ms
+22:06:17 ok  the Pi reaches the AP (0% loss)
+22:06:17 == OTA main AP image back (04f14901eb738c14) — written in the fast bus mode
+install: {"kind": "install", "state": "done", "done": 9814, "total": 9814, "error": "", "generation": 1, "length": 5024640, "digest": "070a8663ab1c11dcb558269ab
+22:08:09 ok  main committed after the reset from the fast bus mode (bus_legacy + bootloader read)
+ [OTA] new image written to the inactive slot and verified from the slot — trial boot in 2 s (tryboot one-shot; an unhealthy trial falls back to this slot)
+ [OTA] tryboot flag set=Some(0) notify=true — 
+| HBoot v1 — HEQK boot manager (EL2)       |
+ stage2 : EL1<->EL2 isolation armed (HBoot region 0x200000..0x800000 hidden)
+ [P7e] EL1 probing HBoot EL2 region @0x200000 (expect EL2 trap 'X'): X
+ [P7e] PASS — EL1 blocked from HBoot EL2 region (stage-2 isolation, B-3)
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10290 ms (watchdog budget 15 s)
+ [OTA] this boot: Trial(97) build=main-73ae82696 — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot t
+pi-ensure-ap: joined on wlan0 (try 1)
+22:09:10 RESULT 4/4
