@@ -18832,6 +18832,9 @@ mod engine_gate {
     pub static PREFIX2: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model2.prefix"));
     #[cfg(feature = "smpboot")]
     pub static BUNDLE2: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model2.bundle"));
+    // The first gate model's bundle under a third signed header: model_id [11; 16], signed for the explainer's turn.
+    #[cfg(feature = "smpboot")]
+    pub static PREFIX3: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model3.prefix"));
     #[cfg(feature = "smpboot")]
     pub static INV2_GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv2_golden.bin"));
     pub static NODE_INFER_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_infer_tx.bin"));
@@ -18996,15 +18999,17 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
     //     when the region is published, worker b has slot 0 as a copy in its arena.
     #[cfg(feature = "smpboot")]
     {
-        let (id1, id2) = ([9u8; 16], [10u8; 16]);
-        let mk2 = |id: [u8; 16], in_place: u32, slot: u32| {
+        let (id1, id2, id3) = ([9u8; 16], [10u8; 16], [11u8; 16]);
+        // The worker engine's refusal for a model whose signed role is not the slot's turn (LOAD_REFUSED | 12).
+        const ROLE_REFUSED: u32 = 0x0002_000C;
+        let mk23 = |(prefix, bundle): (&'static [u8], &'static [u8]), id: [u8; 16], in_place: u32, slot: u32| {
             let mut model = [0u8; 32];
             model[..16].copy_from_slice(&id);
             job::EngineLoad {
-                prefix: engine_gate::PREFIX2.as_ptr() as u64,
-                prefix_len: engine_gate::PREFIX2.len() as u64,
-                bundle: engine_gate::BUNDLE2.as_ptr() as u64,
-                bundle_len: engine_gate::BUNDLE2.len() as u64,
+                prefix: prefix.as_ptr() as u64,
+                prefix_len: prefix.len() as u64,
+                bundle: bundle.as_ptr() as u64,
+                bundle_len: bundle.len() as u64,
                 pk: *engine_gate::PK,
                 model,
                 simd: 0,
@@ -19013,6 +19018,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
                 slot,
             }
         };
+        let mk2 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX2, engine_gate::BUNDLE2), id, in_place, slot);
+        let mk3 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX3, engine_gate::BUNDLE), id, in_place, slot);
         let two_fail = |why: &str| -> ! {
             kprint!(" [P-model-two] FAIL {}\n", why);
             smp_gate_fail();
@@ -19060,13 +19067,29 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
                 kprint!(" model-two: core {} tokens not fed again: {} {} {} {}\n", p.idx, e1_reused, i2_reused, e2_reused, e3_reused);
                 two_fail("the kept cache was not dropped at a change of model, or not reused within one");
             }
+            // The signed role (Conductor's TURN_EXPLAIN / TURN_INVESTIGATE bits; the second gate model is signed for
+            // the investigation turn, the third header for the explainer's). Each named with its own id, so only
+            // the role can refuse it: the explainer's model is not taken into slot 1, the investigation model is not
+            // taken into slot 0, and a lone explainer model in slot 0 answers ENGINE_INFER but not ENGINE_INVESTIGATE.
+            if load(p, id0 + 12, mk3(id3, 1, 1)) != ROLE_REFUSED {
+                two_fail("slot 1 took (or refused for another reason) a model signed for the explainer's turn");
+            }
+            if load(p, id0 + 13, mk2(id2, 1, 0)) != ROLE_REFUSED {
+                two_fail("slot 0 took (or refused for another reason) a model signed for the investigation turn");
+            }
+            if load(p, id0 + 14, mk3(id3, 1, 0)) != job::status::OK || !answer(p, id0 + 15, job::op::ENGINE_INFER, golden).0 {
+                two_fail("a model signed for the explainer's turn did not load into slot 0 and explain");
+            }
+            if call(p, id0 + 16, job::op::ENGINE_INVESTIGATE, inv_off as u64, inv.len() as u64, freq).0.status != job::status::UNSUPPORTED {
+                two_fail("a lone model signed for the explainer's turn answered an investigation");
+            }
             // A load into slot 0 empties slot 1: one model again, as the rest of this gate expects.
             if load(p, id0 + 10, mk_from(engine_gate::PK, simd, from_high)) != job::status::OK || !answer(p, id0 + 11, job::op::ENGINE_INVESTIGATE, engine_gate::INV_GOLDEN).0 {
                 two_fail("a load into slot 0 did not leave one model");
             }
         }
         kprint!(
-            " [P-model-two] PASS (QEMU half) KR-6: two signed models resident on one worker, one arena and one kept block: the second model ({} B, in place) takes slot 1 only under its own signed model_id (the first model's id, a slot-1 copy and a third slot refused); ENGINE_INVESTIGATE answers with the second model's bytes and ENGINE_INFER with the first's, in that order and back again, on core {} (first model in place) and core {} (first model a copy); the kept cache is dropped at each change of model and reused within one; a load into slot 0 empties slot 1; explain after a switch {} / {} ms\n",
+            " [P-model-two] PASS (QEMU half) KR-6: two signed models resident on one worker, one arena and one kept block: the second model ({} B, in place) takes slot 1 only under its own signed model_id (the first model's id, a slot-1 copy and a third slot refused); signed roles hold (the investigation model refused in slot 0, an explainer-signed model refused in slot 1 and for ENGINE_INVESTIGATE); ENGINE_INVESTIGATE answers with the second model's bytes and ENGINE_INFER with the first's, in that order and back again, on core {} (first model in place) and core {} (first model a copy); the kept cache is dropped at each change of model and reused within one; a load into slot 0 empties slot 1; explain after a switch {} / {} ms\n",
             engine_gate::BUNDLE2.len(), a.idx, b.idx, switch_ms[0], switch_ms[1]
         );
     }
@@ -19446,7 +19469,7 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
             arch_aarch64::semihosting::exit(1);
         }
         let prefix = unsafe { core::slice::from_raw_parts((VERIFY_VA + hp_off as usize) as *const u8, hp_len as usize) };
-        let Ok(l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust) else {
+        let Ok(l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust(neuro_hnx::feature::TURN_EXPLAIN)) else {
             kprint!(" [P-mem-model] FAIL the model header's signature did not verify: payload NOT read\n");
             arch_aarch64::semihosting::exit(1);
         };
@@ -19600,11 +19623,13 @@ struct ModelRegion<'a> {
     bytes: &'a mut [u8],
     gen: u32,
     sealed: Option<u32>,
+    /// The turn this region's model is verified for (the signed role bit offered to the loader).
+    turn: u32,
 }
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
 impl<'a> ModelRegion<'a> {
     fn new(bytes: &'a mut [u8]) -> Self {
-        ModelRegion { bytes, gen: 0, sealed: None }
+        ModelRegion { bytes, gen: 0, sealed: None, turn: neuro_hnx::feature::TURN_EXPLAIN }
     }
     /// KR-6: publish into the SECOND model window, under the same seal rule as `publish`.
     #[cfg(feature = "modeltwo")]
@@ -19627,7 +19652,7 @@ impl<'a> ModelRegion<'a> {
         let tick = || { let c: u64; unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) }; c };
         let hz: u64; unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack)) };
         let t0 = tick();
-        let ok = verify_model(&self.bytes[p_off..p_off + p_len], &self.bytes[b_off..b_off + b_len]);
+        let ok = verify_model(&self.bytes[p_off..p_off + p_len], &self.bytes[b_off..b_off + b_len], self.turn);
         let ms = tick().wrapping_sub(t0) * 1000 / hz.max(1);
         // M1.4 baseline (BCM2712 plan): the whole verify runs on core 0 today (signature + every Merkle leaf).
         kprint!(" model-verify: {} B on core 0 in {} ms ({} KiB/s, {}): {}\n", b_len, ms, (b_len as u64 / 1024) * 1000 / ms.max(1), if arch_aarch64::sha256hw::available() { "SHA2 instructions" } else { "software SHA-256" }, if ok { "accepted" } else { "refused" });
@@ -19931,9 +19956,11 @@ fn p_model_emmc() {
 
 /// ADR 0061 R5: the kernel's trust policy for a worker model. QEMU gate and the CM5 BENCH build (`smpengine`) only:
 /// the build host's test key and tag (shipping_guard keeps both features out of every shipping build); the target is
-/// this build's (A76 on CM5).
+/// this build's (A76 on CM5). The field is the turn the model is being verified for: the signed role bit this
+/// platform offers (`neuro_hnx::feature::TURN_EXPLAIN` for the first model volume / window,
+/// `TURN_INVESTIGATE` for the second). The loader refuses a model whose signed header requires the other turn.
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
-struct KernelModelTrust;
+struct KernelModelTrust(u32);
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
 impl neuro_hnx::Platform for KernelModelTrust {
     fn target(&self) -> u8 {
@@ -19944,7 +19971,7 @@ impl neuro_hnx::Platform for KernelModelTrust {
         }
     }
     fn features(&self) -> u32 {
-        0
+        self.0
     }
     fn engine_abi(&self) -> u16 {
         1
@@ -19972,8 +19999,8 @@ impl neuro_hnx::Platform for KernelModelTrust {
 /// 2 (PR #1838): the segments are the signed header's (`segment_size()`, checked by [`model_segments`]: 64 KiB for
 /// the gate model, 2 MiB for `hnx-lm pack`), never a constant; the bundle must be exactly the declared payload.
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
-fn verify_model(prefix: &[u8], bundle: &[u8]) -> bool {
-    let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust) else { return false };
+fn verify_model(prefix: &[u8], bundle: &[u8], turn: u32) -> bool {
+    let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust(turn)) else { return false };
     let h = *l.header();
     if model_segments(&h).is_err() || bundle.len() as u64 != h.manifest.payload_bytes {
         return false;
@@ -20679,7 +20706,7 @@ mod model_real {
 /// the reference payload exactly. Anything else (the gate model, another model) is a SKIP, with what the header says.
 #[cfg(feature = "modelreal")]
 fn model_real_is_reference(prefix: &[u8], container_len: u64) -> bool {
-    let geometry = match neuro_hnx::Loader::open(prefix, &KernelModelTrust) {
+    let geometry = match neuro_hnx::Loader::open(prefix, &KernelModelTrust(neuro_hnx::feature::TURN_EXPLAIN)) {
         Ok(l) => {
             let h = *l.header();
             (h.target, h.n_segments, h.segment_size(), h.manifest.payload_bytes)
@@ -20876,7 +20903,7 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     }
     #[cfg(feature = "enginepair")]
     kprint!(
-        " [P-model-pair] {} KR-5/M1.2: core {} led, core {} helped ({}), second helper core {} ({}); {} pieces run by helpers (~56,700 expected with one helper, ~113,500 with two, conductor #1965): answer {} (byte-identical: {}); total {} ms against the one-core figure of {} ms (#1921, same image otherwise): {}.{:02}x\n",
+        " [P-model-pair] {} KR-5/M1.2: core {} led, core {} helped ({}), second helper core {} ({}); {} pieces run by helpers (~96,200 expected with one helper, ~192,500 with two, conductor, engine of #1969): answer {} (byte-identical: {}); total {} ms against the one-core figure of {} ms (#1921, same image otherwise): {}.{:02}x\n",
         if identical && pair_line.0 && pair_line3.0 { "PASS" } else { "FAIL" }, a.idx, helper.idx, pair_line.1, helper3, pair_line3.1, arch_aarch64::smp::pair_helped(), if identical { "the same bytes" } else { "DIFFERENT bytes" }, identical,
         total_ms, ONE_CORE_MS, ONE_CORE_MS * 100 / total_ms.max(1) / 100, ONE_CORE_MS * 100 / total_ms.max(1) % 100
     );
@@ -20977,13 +21004,16 @@ fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, 
         fail("a malformed container header in the second volume");
     }
     // 3) Verify in RAM, a flipped byte refused before and after; publish only a current seal; read-only for core 0.
+    // The second volume is the investigation turn's: the kernel offers that role bit only, so a model signed for the
+    // explainer's turn does not verify here (the signed header, not the partition it was stored in, states the role).
     let mut region = ModelRegion::new(&mut window[..len as usize]);
+    region.turn = neuro_hnx::feature::TURN_INVESTIGATE;
     let at = b_off + b_len / 2;
     region.flip(at);
     let tampered = region.verify(p_off, p_len, b_off, b_len);
     region.flip(at);
     if tampered || !region.verify(p_off, p_len, b_off, b_len) {
-        fail("the second model did not verify, or verified with one flipped byte: NOT published");
+        fail("the second model did not verify for the investigation turn (bad bytes, or a model signed for the explainer's turn), or verified with one flipped byte: NOT published");
     }
     region.flip(at);
     let stale = region.publish2(w2pa).is_err();
@@ -21002,8 +21032,11 @@ fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, 
     // 4) The two signed model ids (each from a prefix whose signature verifies under the kernel's trust).
     let w1 = unsafe { core::slice::from_raw_parts(w1pa as *const u8, p1_off + p1_len) };
     let w2 = unsafe { core::slice::from_raw_parts(w2pa as *const u8, p_off + p_len) };
-    let id_of = |prefix: &[u8]| neuro_hnx::Loader::open(prefix, &KernelModelTrust).ok().map(|l| l.header().model_id);
-    let (Some(id1), Some(id2)) = (id_of(&w1[p1_off..]), id_of(&w2[p_off..])) else { fail("a model prefix did not open under the kernel's trust") };
+    //    Each opens only under its own turn; `role` is what the signed header states (None: the model states no
+    //    role and is bound by its id alone).
+    let id_of = |prefix: &[u8], turn: u32| neuro_hnx::Loader::open(prefix, &KernelModelTrust(turn)).ok().map(|l| (l.header().model_id, neuro_hnx::feature::turn(l.header().manifest.required_features)));
+    let (Some((id1, role1)), Some((id2, role2))) = (id_of(&w1[p1_off..], neuro_hnx::feature::TURN_EXPLAIN), id_of(&w2[p_off..], neuro_hnx::feature::TURN_INVESTIGATE)) else { fail("a model prefix did not open under the kernel's trust for its turn") };
+    let role_text = |r: Option<u32>| match r { Some(neuro_hnx::feature::TURN_EXPLAIN) => "signed for the explainer's turn", Some(_) => "signed for the investigation turn", None => "no signed role (bound by its model_id alone)" };
     if id1 == id2 {
         fail("both volumes hold a model with the same signed model_id: the ops could not be bound");
     }
@@ -21124,9 +21157,9 @@ fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, 
     let dropped = i1.3 == 0 && e1.3 == 0 && i2.3 == 0 && e2.3 == 0;
     let pass = answers && dropped;
     kprint!(
-        " [P-model-two] {} KR-6: two models resident on the CM5, one {} MiB arena on core {}: the explainer in window 1 ({:#x}) and the investigation model in window 2 ({:#x}, {} B read from the second model volume in {} ms, kernel-verified, read-only for core 0 and the workers); slot 1 refused under the explainer's model_id; after [P-model-real]'s explanation: investigate {} ms ({} B, host's bytes: {}), explain {} ms ({}), investigate {} ms ({}), explain {} ms ({}); every job started from an empty cache (the model changed): {}\n",
+        " [P-model-two] {} KR-6: two models resident on the CM5, one {} MiB arena on core {}: the explainer in window 1 ({:#x}) and the investigation model in window 2 ({:#x}, {} B read from the second model volume in {} ms, kernel-verified, read-only for core 0 and the workers); slot 1 refused under the explainer's model_id; roles: model 1 {}, model 2 {}; after [P-model-real]'s explanation: investigate {} ms ({} B, host's bytes: {}), explain {} ms ({}), investigate {} ms ({}), explain {} ms ({}); every job started from an empty cache (the model changed): {}\n",
         if pass { "PASS" } else { "FAIL" }, arch_aarch64::smp::worker_arena(a.idx).1 >> 20, a.idx, w1pa, w2pa, len, load_ms,
-        i1.1, model_inv::ANSWER.len(), i1.0, e1.1, e1.0, i2.1, i2.0, e2.1, e2.0, dropped
+        role_text(role1), role_text(role2), i1.1, model_inv::ANSWER.len(), i1.0, e1.1, e1.0, i2.1, i2.0, e2.1, e2.0, dropped
     );
     if !pass {
         smp_gate_fail();

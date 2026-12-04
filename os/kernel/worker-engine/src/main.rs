@@ -18,12 +18,12 @@
 #![no_std]
 #![no_main]
 
-use conductor_engine_entry::{arena_need, engine_help, engine_infer_kept, engine_infer_kept_mate, InferArgs, Kept, Limits};
+use conductor_engine_entry::{arena_need, engine_help, engine_infer_kept, engine_infer_kept_mate, turn_feature, InferArgs, Kept, Limits};
 use core::arch::aarch64::*;
 use core::sync::atomic::{AtomicBool, AtomicU32};
 use heqk_worker::job::{op, path, status, EngineEntry, EngineEnv, EngineLoad, GemvParams, GEMV_MAX_COLS, GEMV_MAX_ROWS};
 use neuro_gguf::hnx::admit;
-use neuro_hnx::{scheme, target, Loader, Platform};
+use neuro_hnx::{feature, scheme, target, Loader, Platform, Refusal};
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -57,7 +57,9 @@ const ID_AT: usize = 32;
 /// (magic, length, kernel set, answer bound, in-place address, model id). Slot 0 is at the page's start; slot 1
 /// follows the `Kept` block. Slot 1 is always in place (a second copy would not leave room for the engine).
 const SLOT_AT: [usize; 2] = [0, 128];
-const _: () = assert!(KEPT_AT + core::mem::size_of::<Kept>() <= SLOT_AT[1] && ID_AT + 16 <= KEPT_AT && SLOT_AT[1] + ID_AT + 16 <= HDR);
+/// The role the slot's signed header states (`neuro_hnx::feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`, 0 = none), u32.
+const ROLE_AT: usize = 48;
+const _: () = assert!(KEPT_AT + core::mem::size_of::<Kept>() <= SLOT_AT[1] && ID_AT + 16 <= ROLE_AT && ROLE_AT + 4 <= KEPT_AT && SLOT_AT[1] + ROLE_AT + 4 <= HDR);
 
 /// # Safety
 /// Called only by the worker executive on a core with FP/SIMD enabled; every address in `env` lies in a region
@@ -84,8 +86,8 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
 // ------------------------------------------------------------------------------------------------ S2b/S2c: engine
 
 /// The trust policy for the gate's model: the key core 0 handed over, this build's target (QEMU, or the A76 with the
-/// `cm5` feature), AGPL weights.
-struct Trust([u8; 32]);
+/// `cm5` feature), AGPL weights; and the turn this load is for (the signed role bit it offers, see [`load`]).
+struct Trust([u8; 32], u32);
 impl Platform for Trust {
     fn target(&self) -> u8 {
         if cfg!(feature = "cm5") {
@@ -95,7 +97,7 @@ impl Platform for Trust {
         }
     }
     fn features(&self) -> u32 {
-        0
+        self.1
     }
     fn engine_abi(&self) -> u16 {
         1
@@ -162,8 +164,17 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     // The model's bytes are read-only for this worker: in the signed kernel image, or in the published model region.
     let prefix: &[u8] = unsafe { core::slice::from_raw_parts(p.prefix as usize as *const u8, p.prefix_len as usize) };
     let bundle: &[u8] = unsafe { core::slice::from_raw_parts(p.bundle as usize as *const u8, p.bundle_len as usize) };
-    let trust = Trust(p.pk);
-    let Ok(mut l) = Loader::open(prefix, &trust) else { return (LOAD_REFUSED | 2, 0) };
+    // The signed role (Conductor, `neuro_hnx::feature::TURN_*`): a slot is loaded for one turn and offers that turn's
+    // bit only. Slot 0 is ENGINE_INFER's (the explainer), slot 1 ENGINE_INVESTIGATE's. A model whose signed header
+    // requires the other turn is refused here by the loader (`Refusal::Features`), whatever volume it came from and
+    // whatever id core 0 named. A model that states no role loads in either slot, bound by its id alone, as before.
+    let trust = Trust(p.pk, turn_feature(if slot == 1 { op::ENGINE_INVESTIGATE } else { op::ENGINE_INFER }));
+    let mut l = match Loader::open(prefix, &trust) {
+        Ok(l) => l,
+        Err(Refusal::Features) => return (LOAD_REFUSED | 12, 0),
+        Err(_) => return (LOAD_REFUSED | 2, 0),
+    };
+    let role = l.header().manifest.required_features & feature::TURNS;
     // KR-6: the model core 0 named for this slot is the one whose signed header this is (`expect_id`: all zero =
     // not named, as before two models). The op -> slot binding rests on this check.
     let id = l.header().model_id;
@@ -182,12 +193,13 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
         if engine_at as u64 + need > env.arena_len {
             return (LOAD_REFUSED | 7, need);
         }
-        let head = &mut arena[at..at + ID_AT + 16];
+        let head = &mut arena[at..at + ROLE_AT + 4];
         head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
         head[16..20].copy_from_slice(&(if p.simd == 1 { path::SDOT } else { path::SCALAR }).to_le_bytes());
         head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
         head[MODEL_AT..MODEL_AT + 8].copy_from_slice(&p.bundle.to_le_bytes());
         head[ID_AT..ID_AT + 16].copy_from_slice(&id);
+        head[ROLE_AT..ROLE_AT + 4].copy_from_slice(&role.to_le_bytes());
         head[..8].copy_from_slice(&MODEL_MAGIC.to_le_bytes());
         return (status::OK, need);
     }
@@ -221,6 +233,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
     head[MODEL_AT..MODEL_AT + 8].fill(0); // 0 = the model follows the header (a copy)
     head[ID_AT..ID_AT + 16].copy_from_slice(&id);
+    head[ROLE_AT..ROLE_AT + 4].copy_from_slice(&role.to_le_bytes());
     head[..8].copy_from_slice(&MODEL_MAGIC.to_le_bytes());
     (status::OK, need)
 }
@@ -243,6 +256,12 @@ unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
     // on slot 0, each the model whose signed id core 0 named for that slot at the load. With one model (slot 1
     // empty) both ops run on it, as before.
     let at = if job_op == op::ENGINE_INVESTIGATE && word(SLOT_AT[1]) == MODEL_MAGIC { SLOT_AT[1] } else { SLOT_AT[0] };
+    // The signed role holds at the job too: with one model, ENGINE_INVESTIGATE falls back to slot 0 only when that
+    // model states no role. A model signed for the explainer's turn never answers an investigation (and the reverse).
+    let role = u32::from_le_bytes(head[at + ROLE_AT..at + ROLE_AT + 4].try_into().unwrap_or([0; 4]));
+    if role != 0 && role != turn_feature(job_op) {
+        return (status::UNSUPPORTED, 0);
+    }
     let model_len = word(at + 8) as usize;
     let kernels = u32::from_le_bytes(head[at + 16..at + 20].try_into().unwrap_or([0; 4]));
     let max_answer = u32::from_le_bytes(head[at + 20..at + 24].try_into().unwrap_or([0; 4]));
