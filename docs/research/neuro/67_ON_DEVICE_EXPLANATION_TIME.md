@@ -455,6 +455,11 @@ does that); the Conductor estimates about 1.6–1.7× with it, not yet measured 
 the two workers are no longer separated. Shipping it needs a reset path for both workers and a decision; the board
 then runs one explanation at a time instead of two. Until then, quote both rows: one core is what ships today.
 
+*Update 2026-12-04 (operator, relayed by HomePods and the Conductor): the two-core job ships. HomePods confirmed that
+both models plus one arena fit the 4 GiB CM5 (KR-6: 2,678 of 3,072 MiB) without sharing the embedding. The eMMC
+HS52 setting also ships, so loading a model drops from about 186 s to about 28 s; that is once per boot, not per
+explanation. The two-core row above is a measurement; a three-core estimate (about 100 s) is not yet measured.*
+
 **§3's levers on two cores** (passes × 1.585 s + 184 tokens × 0.158 s; the "now" row reproduces the measured 140.1 s):
 
 | | Golden window |
