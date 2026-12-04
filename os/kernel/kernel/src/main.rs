@@ -18554,14 +18554,26 @@ struct SmpDeferred {
 #[cfg(feature = "smpengine")]
 static mut SMP_DEFERRED: SmpDeferred = SmpDeferred { ports: [const { None }; arch_aarch64::smp::MAX_CORES], args: None };
 
-/// The two workers kept for the post-commit model gate (`smpengine`), if `[P-smp-worker]` deferred its probes.
+/// The two workers kept for the post-commit model gate (`smpengine`), if `[P-smp-worker]` deferred its probes: the two
+/// ARENA workers (lead first). Since M1.1 core 1 serves too and is the first port in order, so the pick is explicit.
 #[cfg(feature = "smpengine")]
 fn smp_deferred_ports() -> Option<(&'static mut arch_aarch64::smp::Port, &'static mut arch_aarch64::smp::Port)> {
     let st = unsafe { &mut *core::ptr::addr_of_mut!(SMP_DEFERRED) };
-    let (ai, bi, ..) = st.args?;
+    st.args?;
+    let (ai, bi) = (ARENA_WORKERS[0], ARENA_WORKERS[1]);
     let (lo, hi) = st.ports.split_at_mut(ai.max(bi));
     let (pa, pb) = if ai < bi { (lo[ai].as_mut()?, hi[0].as_mut()?) } else { (hi[0].as_mut()?, lo[bi].as_mut()?) };
     Some((pa, pb))
+}
+
+/// M1.2: one more kept port (`smpengine`), by core index, never one of the two `smp_deferred_ports` hands out.
+#[cfg(feature = "enginepair")]
+fn smp_deferred_port(idx: usize) -> Option<&'static mut arch_aarch64::smp::Port> {
+    if idx == 0 || idx >= arch_aarch64::smp::MAX_CORES || ARENA_WORKERS.contains(&idx) {
+        return None;
+    }
+    // SAFETY: a distinct element of the stash (core 0 only); the two arena workers' elements are never this one.
+    unsafe { (*core::ptr::addr_of_mut!(SMP_DEFERRED.ports[idx])).as_mut() }
 }
 
 /// Run `[P-smp-worker]`'s deferred fault probes (`smpengine`, after the model gate).
@@ -19510,7 +19522,13 @@ impl<'a> ModelRegion<'a> {
         self.gen = self.gen.wrapping_add(1);
     }
     fn verify(&mut self, p_off: usize, p_len: usize, b_off: usize, b_len: usize) -> bool {
+        let tick = || { let c: u64; unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) }; c };
+        let hz: u64; unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack)) };
+        let t0 = tick();
         let ok = verify_model(&self.bytes[p_off..p_off + p_len], &self.bytes[b_off..b_off + b_len]);
+        let ms = tick().wrapping_sub(t0) * 1000 / hz.max(1);
+        // M1.4 baseline (BCM2712 plan): the whole verify runs on core 0 today (signature + every Merkle leaf).
+        kprint!(" model-verify: {} B on core 0 in {} ms ({} KiB/s): {}\n", b_len, ms, (b_len as u64 / 1024) * 1000 / ms.max(1), if ok { "accepted" } else { "refused" });
         self.sealed = ok.then_some(self.gen);
         ok
     }
@@ -20035,7 +20053,15 @@ fn p_model_arenas(inv: Option<&boot_abi::fdt::Inventory>) {
     );
     #[cfg(feature = "enginepair")]
     match arch_aarch64::smp::pair_workers(ARENA_WORKERS[0], ARENA_WORKERS[1]) {
-        Ok(()) => kprint!(" model-pair: core {} helps core {}: its tables also map core {}'s stack and arena (KR-5, bench)\n", ARENA_WORKERS[1], ARENA_WORKERS[0], ARENA_WORKERS[0]),
+        Ok(()) => {
+            kprint!(" model-pair: core {} helps core {}: its tables also map core {}'s stack and arena (KR-5, bench)\n", ARENA_WORKERS[1], ARENA_WORKERS[0], ARENA_WORKERS[0]);
+            // M1.2 (conductor #1965: a lead with up to two helpers): core 1 joins the pool after its containment
+            // proof (M1.1), so it is the second helper, mapped the same way.
+            match arch_aarch64::smp::add_helper(1) {
+                Ok(()) => kprint!(" model-pair: core 1 is the second helper of core {} (M1.2: three cores on one job)\n", ARENA_WORKERS[0]),
+                Err(e) => kprint!(" model-pair: second helper refused ({:?}): two cores\n", e),
+            }
+        }
         Err(e) => {
             kprint!(" model-pair: pairing refused: {:?}\n", e);
             fail("the KR-5 pair could not be set");
@@ -20571,7 +20597,13 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     a.set_cancel(false);
     // KR-5 (bench `enginepair`): the helper core joins first (order does not matter to the engine).
     #[cfg(feature = "enginepair")]
+    let mut third = smp_deferred_port(arch_aarch64::smp::helpers()[1]);
+    #[cfg(feature = "enginepair")]
+    arch_aarch64::smp::mate_reset();
+    #[cfg(feature = "enginepair")]
     let paired = model_pair_start(a, helper);
+    #[cfg(feature = "enginepair")]
+    let paired3 = paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
     if !a.submit(job::Job { id: 950, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
         fail("job ring full");
     }
@@ -20615,6 +20647,13 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     a.set_cancel(false);
     #[cfg(feature = "enginepair")]
     let pair_line = model_pair_stop(helper, paired, freq);
+    #[cfg(feature = "enginepair")]
+    let pair_line3 = match third.as_deref_mut() {
+        Some(h3) if paired3 => model_pair_stop(h3, true, freq),
+        _ => (true, "no second helper"),
+    };
+    #[cfg(feature = "enginepair")]
+    let helper3 = if paired3 { third.as_ref().map_or(0, |h| h.idx) } else { 0 };
     if cancel_at.is_some() {
         kprint!(" [P-model-real] FAIL no answer in 30 min on core {}: cancelled (status {:#x}); no tokens/s figure\n", a.idx, d.status);
         smp_gate_fail();
@@ -20658,8 +20697,8 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     }
     #[cfg(feature = "enginepair")]
     kprint!(
-        " [P-model-pair] {} KR-5: core {} led, core {} helped ({}; {} halves run by the helper, ~49,800 expected for the reference job): answer {} (byte-identical: {}); total {} ms against the one-core figure of {} ms (#1921, same image otherwise): {}.{:02}x\n",
-        if identical && pair_line.0 { "PASS" } else { "FAIL" }, a.idx, helper.idx, pair_line.1, arch_aarch64::smp::pair_helped(), if identical { "the same bytes" } else { "DIFFERENT bytes" }, identical,
+        " [P-model-pair] {} KR-5/M1.2: core {} led, core {} helped ({}), second helper core {} ({}); {} pieces run by helpers (~56,700 expected with one helper, ~113,500 with two, conductor #1965): answer {} (byte-identical: {}); total {} ms against the one-core figure of {} ms (#1921, same image otherwise): {}.{:02}x\n",
+        if identical && pair_line.0 && pair_line3.0 { "PASS" } else { "FAIL" }, a.idx, helper.idx, pair_line.1, helper3, pair_line3.1, arch_aarch64::smp::pair_helped(), if identical { "the same bytes" } else { "DIFFERENT bytes" }, identical,
         total_ms, ONE_CORE_MS, ONE_CORE_MS * 100 / total_ms.max(1) / 100, ONE_CORE_MS * 100 / total_ms.max(1) % 100
     );
     if !identical {
@@ -20688,6 +20727,19 @@ fn model_pair_start(a: &arch_aarch64::smp::Port, h: &mut arch_aarch64::smp::Port
     h.set_cancel(false);
     if !h.submit(job::Job { id: 951, op: job::op::ENGINE_HELP, a: 0, b: 0 }) {
         kprint!(" model-pair: the helper's job ring is full: one core\n");
+        return false;
+    }
+    h.doorbell();
+    true
+}
+
+/// M1.2: put the second helper in ENGINE_HELP (the same entry; helpers have no index). False = two cores.
+#[cfg(feature = "enginepair")]
+fn model_helper_start(h: &mut arch_aarch64::smp::Port) -> bool {
+    use arch_aarch64::smp::worker::job;
+    h.set_cancel(false);
+    if !h.submit(job::Job { id: 951, op: job::op::ENGINE_HELP, a: 0, b: 0 }) {
+        kprint!(" model-pair: the second helper's job ring is full: two cores\n");
         return false;
     }
     h.doorbell();
