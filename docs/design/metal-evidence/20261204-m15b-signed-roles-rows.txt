@@ -1,0 +1,27 @@
+ [P-model-window2] PASS second model window 0xb0200000..0xf5200000 (1104 MiB, KR-6) inside one /memory range, clear of the reserved ranges, the kernel's ranges, the first window and the engine image's addresses; read-only in every worker's tables before any worker starts
+ model-verify: 1155217664 B on core 0 in 377 ms (2992419 KiB/s, SHA2 instructions): refused
+ model-verify: 1155217664 B on core 0 in 752 ms (1500188 KiB/s, SHA2 instructions): accepted
+ model-verify: 1155217664 B on core 0 in 377 ms (2992419 KiB/s, SHA2 instructions): refused
+ model-verify: 1155217664 B on core 0 in 752 ms (1500188 KiB/s, SHA2 instructions): accepted
+ [P-model-emmc] PASS after the commit (load started t=+12276 ms): model volume p3 at LBA 2097152 (half at 6291520, gen 2), 1155242240 B read by eMMC in 276 runs in 24659 ms (45750 KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused), published in the window at 0x40000000; core 2 admitted the REFERENCE model IN PLACE (NEON+DotProd kernels, arena_need 496586144 B); its answer is [P-model-real]'s
+ [P-model-real] PASS the REAL model (reference HNX, in place) on core 2 (NEON+DotProd kernels), one ENGINE_INFER from an empty cache: answer 586 B, BYTE-IDENTICAL to the build host's 586 B: yes; status 0x0; prompt 2826 B in 70 prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), 184 answer tokens in 183 answer passes (0 prompt tokens reused); total 93597 ms; prompt phase 65490 ms (935 ms per prefill pass), answer phase 28107 ms: 6.5 tok/s, 152 ms per answer token (answer phase); 1.9 tok/s over the whole job; measured on the A76 (metal); answer bound 320 tokens
+ [P-model-pair] PASS KR-5/M1.2: core 2 led, core 3 helped (ENGINE_HELP returned OK after the stop), second helper core 1 (ENGINE_HELP returned OK after the stop); 192550 pieces run by helpers (~96,200 expected with one helper, ~192,500 with two, conductor, engine of #1969): answer the same bytes (byte-identical: true); total 93597 ms against the one-core figure of 225000 ms (#1921, same image otherwise): 2.40x
+ model-verify: 1155217664 B on core 0 in 377 ms (2992419 KiB/s, SHA2 instructions): refused
+ model-verify: 1155217664 B on core 0 in 752 ms (1500188 KiB/s, SHA2 instructions): accepted
+ model-verify: 1155217664 B on core 0 in 752 ms (1500188 KiB/s, SHA2 instructions): accepted
+ [P-model-two] PASS KR-6: two models resident on the CM5, one 474 MiB arena on core 2: the explainer in window 1 (0x40000000) and the investigation model in window 2 (0xb0200000, 1155242240 B read from the second model volume in 24659 ms, kernel-verified, read-only for core 0 and the workers); slot 1 refused under the explainer's model_id; roles: model 1 signed for the explainer's turn, model 2 signed for the investigation turn; after [P-model-real]'s explanation: investigate 75232 ms (85 B, host's bytes: true), explain 93595 ms (true), investigate 75249 ms (true), explain 93597 ms (true); every job started from an empty cache (the model changed): true
+22:39:14 == rpiboot entry
+22:39:44 ok ROM
+22:40:13 disk /dev/sda
+stage: p3 at LBA 2097152, half A active (gen 1); writing 1155242240 B into half B at LBA 6291520, sha256 33ebe21caea74f514ede07c7d8abe35a8c268e70308dd35d4369d2ea189f3269
+STAGED: half B holds 1155242240 B sha256 33ebe21caea74f514ede07c7d8abe35a8c268e70308dd35d4369d2ea189f3269 (read back, cache dropped); the manifest still names half A; p1/p2/DataVolume unchanged. Next: --activate --expect-model-hash 33ebe21caea74f514ede07c7d8abe35a8c268e70308dd35d4369d2ea189f3269
+ACTIVATED: half B (gen 2, 1155242240 B, sha256 33ebe21caea74f514ede07c7d8abe35a8c268e70308dd35d4369d2ea189f3269); half A kept as the previous model
+22:42:51 ok vol1-ftfg staged + activated
+stage: p3 at LBA 12582912, half A active (gen 1); writing 1155242240 B into half B at LBA 16777280, sha256 70b4f8b21748330c3d00ecb91d77334805fc34ed36857df1c15a27839548a462
+STAGED: half B holds 1155242240 B sha256 70b4f8b21748330c3d00ecb91d77334805fc34ed36857df1c15a27839548a462 (read back, cache dropped); the manifest still names half A; p1/p2/DataVolume unchanged. Next: --activate --expect-model-hash 70b4f8b21748330c3d00ecb91d77334805fc34ed36857df1c15a27839548a462
+ACTIVATED: half B (gen 2, 1155242240 B, sha256 70b4f8b21748330c3d00ecb91d77334805fc34ed36857df1c15a27839548a462); half A kept as the previous model
+22:49:48 ok vol2-ftm staged + activated
+22:49:48 both volumes hold the role-signed models
+22:49:48 == normal boot
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10270 ms (watchdog budget 15 s)
+22:50:14 role stage DONE
