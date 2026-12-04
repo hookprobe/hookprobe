@@ -507,11 +507,19 @@ fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
         // The logits and the cache are those of the reference every time.
         let mate = neuro_kernels::pair::Mate::new();
         let two = Model { mate: Some(&mate), ..pm };
-        for helper in ["none", "steady", "in bursts"] {
+        for helper in ["none", "steady", "in bursts", "two"] {
             let stop = std::sync::atomic::AtomicBool::new(false);
             std::thread::scope(|sc| {
                 match helper {
                     "steady" => drop(sc.spawn(|| mate.serve(|| stop.load(std::sync::atomic::Ordering::Acquire)))),
+                    "two" => {
+                        for _ in 0..2 {
+                            sc.spawn(|| mate.serve(|| stop.load(std::sync::atomic::Ordering::Acquire)));
+                        }
+                        while mate.helpers() < 2 {
+                            std::thread::yield_now();
+                        }
+                    }
                     "in bursts" => drop(sc.spawn(|| {
                         while !stop.load(std::sync::atomic::Ordering::Acquire) {
                             let mut left = 50;

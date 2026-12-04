@@ -98,7 +98,7 @@ fn a_second_lead_on_a_busy_slot_runs_its_own_pieces() {
 /// The kernel hands the engine a zeroed page as the slot (`MATE_PAGE`): that must be an empty `Mate`.
 #[test]
 fn zeroed_memory_is_an_empty_mate() {
-    assert!(std::mem::size_of::<Mate>() <= 16);
+    assert_eq!(std::mem::size_of::<Mate>(), 32);
     #[repr(C, align(4096))]
     struct Page([u64; 512]);
     let page = Page([0; 512]);
@@ -108,7 +108,7 @@ fn zeroed_memory_is_an_empty_mate() {
     let fresh = Mate::new();
     // SAFETY: plain bytes of a live value; `Mate` is `repr(C)` and its padding, if any, was written as zero by
     // neither side, so only the fields' bytes are compared.
-    let bytes = |m: &Mate| unsafe { std::slice::from_raw_parts(m as *const Mate as *const u8, 12) }.to_vec();
+    let bytes = |m: &Mate| unsafe { std::slice::from_raw_parts(m as *const Mate as *const u8, 32) }.to_vec();
     assert_eq!(bytes(mate), bytes(&fresh), "Mate::new() is not all zero");
     assert_eq!(mate.helped(), 0);
     assert!(!mate.help(), "an empty slot has nothing to run");
@@ -126,7 +126,22 @@ fn zeroed_memory_is_an_empty_mate() {
     // SAFETY: an aligned `u32` inside the live page.
     let at8 = unsafe { std::ptr::read_volatile((page.0.as_ptr() as *const u8).add(8) as *const u32) };
     assert_eq!(at8, mate.helped(), "the helped count is not the u32 at offset 8");
-    assert_eq!(page.0[2..], [0u64; 510], "nothing beyond the slot is written");
+    // While a helper serves, the count of helpers is the `u32` at offset 12; it is 0 again afterwards.
+    // SAFETY: an aligned `u32` inside the live page.
+    let at12 = || unsafe { std::ptr::read_volatile((page.0.as_ptr() as *const u8).add(12) as *const u32) };
+    assert_eq!((at12(), mate.helpers()), (0, 0), "no helper is serving after the scope");
+    let stop2 = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| mate.serve(|| stop2.load(Ordering::Acquire)));
+        while mate.helpers() == 0 {
+            std::thread::yield_now();
+        }
+        assert_eq!(at12(), 1);
+        stop2.store(true, Ordering::Release);
+    });
+    assert_eq!(at12(), 0);
+    assert_eq!(page.0[4..], [0u64; 508], "nothing beyond the 32 bytes is written");
+    assert_eq!(page.0[3], 0, "the reserved word stays zero");
 }
 
 /// A helper that has started a piece and is slow (on a device: a helper core that stalls). The lead does not
@@ -169,4 +184,50 @@ fn the_lead_waits_for_a_piece_the_helper_has_started() {
     });
     assert_eq!(value, 7);
     assert_eq!(mate.helped(), 1, "the helper, not the lead, ran the second piece");
+}
+
+/// Three pieces: each runs exactly once with no helper, one helper and two helpers, and with two helpers all
+/// three cores take part.
+#[test]
+fn three_pieces_run_once_each_with_any_number_of_helpers() {
+    for helpers in 0..=3usize {
+        let mate = Mate::new();
+        let stop = AtomicBool::new(false);
+        let runs = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+        let mut sums = [0u64; 3];
+        std::thread::scope(|s| {
+            for _ in 0..helpers {
+                s.spawn(|| mate.serve(|| stop.load(Ordering::Acquire)));
+            }
+            while mate.helpers() < helpers.min(neuro_kernels::pair::MAX_HELPERS) {
+                std::thread::yield_now();
+            }
+            for i in 0..6000u64 {
+                let [a, b, c] = &mut sums;
+                mate.join3(
+                    || {
+                        runs[0].fetch_add(1, Ordering::Relaxed);
+                        *a = a.wrapping_add(work(i, 200 + (i % 3) * 400));
+                    },
+                    || {
+                        runs[1].fetch_add(1, Ordering::Relaxed);
+                        *b = b.wrapping_add(work(i ^ 1, 200 + (i % 5) * 300));
+                    },
+                    || {
+                        runs[2].fetch_add(1, Ordering::Relaxed);
+                        *c = c.wrapping_add(work(i ^ 2, 200 + (i % 7) * 200));
+                    },
+                );
+            }
+            stop.store(true, Ordering::Release);
+        });
+        let want = (0..6000u64).fold([0u64; 3], |[x, y, z], i| [x.wrapping_add(work(i, 200 + (i % 3) * 400)), y.wrapping_add(work(i ^ 1, 200 + (i % 5) * 300)), z.wrapping_add(work(i ^ 2, 200 + (i % 7) * 200))]);
+        assert_eq!(sums, want, "{helpers} helpers");
+        assert_eq!(runs.each_ref().map(|r| r.load(Ordering::Relaxed)), [6000; 3], "{helpers} helpers: every piece ran once");
+        assert_eq!(mate.helpers(), 0, "{helpers} helpers: none serving after the scope");
+        if helpers == 0 {
+            assert_eq!(mate.helped(), 0);
+        }
+        println!("{helpers} helpers ran {} of 12000 posted pieces", mate.helped());
+    }
 }

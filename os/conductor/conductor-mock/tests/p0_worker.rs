@@ -528,7 +528,8 @@ fn the_kernel_pairs_two_workers_as_the_engine_expects() {
     let engine = code("worker-engine/src/main.rs");
     assert!(engine.contains("engine_infer_kept_mate(&args, kept, env.mate"), "the lead no longer passes the mate");
     assert!(engine.contains("engine_help(env.mate"), "the helper no longer calls engine_help on the mate");
-    assert_eq!(std::mem::size_of::<neuro_kernels::pair::Mate>(), 16);
+    // The kernel's page is far larger than the slots, and all zero.
+    assert_eq!(std::mem::size_of::<neuro_kernels::pair::Mate>(), 32);
 }
 
 /// The stack a worker core gets (`os/kernel/arch-aarch64/src/smp.rs`, `STACK_SIZE`), and what of it the engine
