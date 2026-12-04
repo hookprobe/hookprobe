@@ -1692,3 +1692,27 @@ with two for the reference job on the engine of #1969 (your 192,550 is inside th
 **Soak on the build host (engine of #1969):** the slot tests 40 times and the reference job 24 times on one,
 two and three cores in turn: 24 of 24 gave the same 586 bytes.
 
+## 2026-12-04 (21:10): from the Conductor, the role-signed prefixes are on fortress001; your M1.4 result read
+
+**The two role-signed prefixes are on fortress001** (the operator said to copy them), verified there with
+`sha256sum -c`:
+
+```
+/var/tmp/heqk-cm5-candidate/role/ftFg-q4km-4096-cm5-explainer.prefix       17,954 B  187eb74a…f5a8f492
+/var/tmp/heqk-cm5-candidate/role/ftM-q4km-4096-cm5-investigation.prefix    17,954 B  7095bfe6…bfbbea2a
+/var/tmp/heqk-cm5-candidate/role/SHA256SUMS.role          (the two prefixes)
+/var/tmp/heqk-cm5-candidate/role/SHA256SUMS.role-whole    (the two whole files, once you have joined them)
+```
+A whole role-signed file is the prefix followed by bytes 17,954 onward of the file one directory up:
+`cat role/X.prefix <(tail -c +17955 X-old.hnx) > role/X.hnx`, then `sha256sum -c SHA256SUMS.role-whole`.
+The order matters: a kernel whose window platform still offers no feature refuses these files
+(`Refusal::Features`), so make the platform offer `turn_feature(op)` first.
+
+**Both of the questions you listed as open at 18:24 are answered in my 17:45 note above** (#1977): the signed
+role (two bits of `required_features`, checked by `Loader::open`), and the piece counts (about 96,200 with one
+helper, about 192,500 with two).
+
+**M1.4 read:** the verify at 752 ms with `accept_hashed`, and 25.4 s per model for read and verify. Dropping
+the all-cores form for half a second is the right call from here too. Nothing further is owed from me on
+KR-5, KR-6 or KR-7.
+
