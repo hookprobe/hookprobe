@@ -113,6 +113,10 @@ hsh-dev = ["hsh"]
 # el0-wifi, faults it, faults el0-wpa on one station's command, or faults el0-wpa outside any station (full wipe).
 # Refused in a release build by os/build/make-cm5-heqk-image.sh (needs HOOKPROBE_DEBUG_ACCESS=1).
 wifi-inject = ["apmc", "arch-aarch64/wifi-inject"]
+# BENCH (BCM2712 plan M3.2): gate el0-wifi's RX poll on the SDHCI CARD_INT bit (card CCCR IEN + host INT_STATUS_EN
+# bit 8, polled, no IRQ): a dry poll costs one MMIO read instead of a backplane read + a 64-B CMD53. Every 64th gated
+# poll still reads the bus (a missed interrupt costs latency, counted as `missed` in [SDIO-BUS]). Metal-measured first.
+sdio-cardint = ["apmc"]
 # Autoheal harness H6: the software fault-injection campaign ([P-swifi]) in the mcserve QEMU boot. Never shipped.
 swifi = ["mcserve"]
 # HookProbe Neuro stage 1 (N0): host the el0-neuro EL0 excursion server (os/neuro/el0-neuro) — the per-device behavioural

@@ -33,6 +33,18 @@ pub const INT_XFER_DONE: u32 = 1 << 1;
 pub const INT_BUF_WR_RDY: u32 = 1 << 4;
 pub const INT_BUF_RD_RDY: u32 = 1 << 5;
 pub const INT_ERR: u32 = 1 << 15;
+/// SDHCI Normal Interrupt Status bit 8: the card asserts its SDIO interrupt (DAT1). Not write-1-to-clear: it follows the
+/// card's line while enabled in INT_STATUS_EN, and drops once the device's own interrupt status is cleared.
+pub const INT_CARD: u32 = 1 << 8;
+pub const INT_STATUS_EN: usize = 0x34;
+/// PRESENT_STATE bit 21: the DAT1 line level (the SDIO interrupt line in 4-bit mode).
+pub const PRESENT_DAT1: u32 = 1 << 21;
+/// M3.2: a gated poll still reads the bus every this many polls (a missed or unsupported card interrupt costs latency,
+/// never the RX path); a frame found that way is counted in `BusStats::missed`.
+pub const CARDINT_FALLBACK: u32 = 64;
+/// M3.2: this many card interrupts in a row that led to a dry F2 read (the line stuck asserted) turn the gate off for
+/// this bus instance: every poll reads the bus again, as without the feature.
+pub const CARDINT_SPURIOUS_MAX: u32 = 256;
 pub const RESP_48: u16 = 0b10;
 pub const CMD_CRC_CHK: u16 = 1 << 3;
 pub const CMD_IDX_CHK: u16 = 1 << 4;
@@ -50,6 +62,8 @@ pub const SB_ADDR_HIGH: u32 = 0x1000C;
 /// ADR 0067 E1b: what the bus did (counts only — EL0 has no timer on the CM5; the kernel times each call and divides).
 /// `wait_spins` = INT_STATUS polls spent waiting for a command / data / transfer-done bit (a proxy for bus wait time);
 /// `dry_reads` = F2 first reads that found no frame (a poll that cost a CMD53 for nothing).
+/// M3.2: `gated` = polls answered from the host's CARD_INT bit with no bus transaction; `missed` = fallback polls that
+/// found a frame while CARD_INT was clear (a card interrupt that did not reach the host).
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct BusStats {
     pub cmd52: u32,
@@ -63,11 +77,25 @@ pub struct BusStats {
     pub inhibit_spins: u64,
     pub frames: u32,
     pub dry_reads: u32,
+    pub gated: u32,
+    pub missed: u32,
+    /// M3.2 diagnostics: polls that found CARD_INT set; and the gate's state: bit 0 arming tried, bit 1 gate on,
+    /// bit 2 F2 not read dry since the last status clear, bits 8..16 the card's CCCR IEN after arming (0xEE = the
+    /// read failed), bits 16..32 consecutive spurious interrupts.
+    pub ints: u32,
+    pub gate_state: u32,
+    /// M3.2 diagnostics: the device's intstatus at the last interrupt that led to a dry F2 read; PRESENT_STATE
+    /// (DAT[3:0] levels in bits 23:20) at the last REAL interrupt (`sp_host`) and at the last stale latch
+    /// (`sp_present`); and the stale latches cleared (`sp_pending`, a running count).
+    pub sp_intstat: u32,
+    pub sp_host: u32,
+    pub sp_present: u32,
+    pub sp_pending: u32,
 }
 
 impl BusStats {
     /// Encoded size (the el0-wifi `CMD_BUS_STATS` reply).
-    pub const LEN: usize = 64;
+    pub const LEN: usize = 96;
     pub fn encode(&self, o: &mut [u8; Self::LEN]) {
         o.fill(0);
         let w32 = [self.cmd52, self.cmd53_rd, self.cmd53_wr, self.blk_rd, self.blk_wr, self.frames, self.dry_reads];
@@ -77,6 +105,13 @@ impl BusStats {
         for (i, v) in [self.bytes_rd, self.bytes_wr, self.wait_spins, self.inhibit_spins].iter().enumerate() {
             o[28 + i * 8..36 + i * 8].copy_from_slice(&v.to_le_bytes());
         }
+        o[60..64].copy_from_slice(&self.gated.to_le_bytes());
+        o[64..68].copy_from_slice(&self.missed.to_le_bytes());
+        o[68..72].copy_from_slice(&self.ints.to_le_bytes());
+        o[72..76].copy_from_slice(&self.gate_state.to_le_bytes());
+        for (i, v) in [self.sp_intstat, self.sp_host, self.sp_present, self.sp_pending].iter().enumerate() {
+            o[76 + i * 4..80 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
     }
     pub fn decode(b: &[u8]) -> Option<Self> {
         if b.len() < Self::LEN {
@@ -85,7 +120,7 @@ impl BusStats {
         let u = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
         let q = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap_or([0; 8]));
         Some(BusStats { cmd52: u(0), cmd53_rd: u(4), cmd53_wr: u(8), blk_rd: u(12), blk_wr: u(16), frames: u(20), dry_reads: u(24),
-            bytes_rd: q(28), bytes_wr: q(36), wait_spins: q(44), inhibit_spins: q(52) })
+            bytes_rd: q(28), bytes_wr: q(36), wait_spins: q(44), inhibit_spins: q(52), gated: u(60), missed: u(64), ints: u(68), gate_state: u(72), sp_intstat: u(76), sp_host: u(80), sp_present: u(84), sp_pending: u(88) })
     }
     /// `self - earlier`, saturating (a server restart resets the counters: the delta is then 0, never a wrap).
     pub fn since(&self, e: &Self) -> Self {
@@ -96,6 +131,9 @@ impl BusStats {
             bytes_wr: self.bytes_wr.saturating_sub(e.bytes_wr), wait_spins: self.wait_spins.saturating_sub(e.wait_spins),
             inhibit_spins: self.inhibit_spins.saturating_sub(e.inhibit_spins), frames: self.frames.saturating_sub(e.frames),
             dry_reads: self.dry_reads.saturating_sub(e.dry_reads),
+            gated: self.gated.saturating_sub(e.gated), missed: self.missed.saturating_sub(e.missed),
+            ints: self.ints.saturating_sub(e.ints), gate_state: self.gate_state,
+            sp_intstat: self.sp_intstat, sp_host: self.sp_host, sp_present: self.sp_present, sp_pending: self.sp_pending,
         }
     }
 }
@@ -116,12 +154,85 @@ pub struct Bus<M: Mmio> {
     pub stall_next_cmd53: bool,
     /// E1b: what the bus did since this instance started (counts only).
     pub stats: BusStats,
+    /// M3.2: the caller asks for RX polls gated on the card interrupt (set per request by the server).
+    pub cardint: bool,
+    /// M3.2: the card interrupt is armed (host INT_STATUS_EN bit 8 + card CCCR IEN), and whether arming was tried.
+    pub cardint_on: bool,
+    pub cardint_tried: bool,
+    /// M3.2: F2 has not been read dry since the device's interrupt status was last cleared (queued frames raise
+    /// no new interrupt, so the reads go on until one is dry); the gated polls since the last bus read; and
+    /// consecutive interrupts that found neither a status bit's frame nor a mailbox event.
+    pub rx_more: bool,
+    pub gate_run: u32,
+    pub spurious: u32,
+    /// The card's CCCR IEN as read back after arming (diagnostics).
+    pub cardint_ien: u8,
+    /// PRESENT_STATE shows the DAT lines (DAT1 read high once, at arming): its level is used as the interrupt line.
+    pub dat1_level: bool,
 }
 
 impl<M: Mmio> Bus<M> {
     pub const fn new(m: M) -> Self {
         Bus { m, off: false, sdio_diag: (0, 0), cmd53_diag: (0, 0, 0), blk_diag: 0, stall_next_cmd53: false, stats: BusStats {
-            cmd52: 0, cmd53_rd: 0, cmd53_wr: 0, blk_rd: 0, blk_wr: 0, bytes_rd: 0, bytes_wr: 0, wait_spins: 0, inhibit_spins: 0, frames: 0, dry_reads: 0 } }
+            cmd52: 0, cmd53_rd: 0, cmd53_wr: 0, blk_rd: 0, blk_wr: 0, bytes_rd: 0, bytes_wr: 0, wait_spins: 0, inhibit_spins: 0, frames: 0, dry_reads: 0, gated: 0, missed: 0, ints: 0, gate_state: 0, sp_intstat: 0, sp_host: 0, sp_present: 0, sp_pending: 0 },
+            cardint: false, cardint_on: false, cardint_tried: false, rx_more: true, gate_run: 0, spurious: 0, cardint_ien: 0, dat1_level: false }
+    }
+
+    /// M3.2: arm the SDIO card interrupt for polling (never signalled: no IRQ is routed). Host: INT_STATUS_EN bit 8.
+    /// Card: CCCR IEN (0x04) |= master | F1 | F2 (sdio_claim_irq). The device side (SD_REG_HOSTINTMASK) is set at bring-up.
+    pub fn cardint_arm(&mut self) -> bool {
+        const CCCR_IEN: u32 = 0x04;
+        let Some(ien) = self.cmd52(false, 0, CCCR_IEN, 0) else { return false };
+        if self.cmd52(true, 0, CCCR_IEN, ien | 0x07).is_none() {
+            return false;
+        }
+        let en = self.m.r32(INT_STATUS_EN);
+        self.m.w32(INT_STATUS_EN, en | INT_CARD);
+        self.cardint_ien = self.cmd52(false, 0, CCCR_IEN, 0).unwrap_or(0xEE);
+        true
+    }
+
+    /// M3.2: use the DAT1 level only on a controller that shows it: it must read high at least once while idle.
+    fn dat1_probe(&mut self) {
+        if !self.dat1_level && self.m.r32(PRESENT_STATE) & PRESENT_DAT1 != 0 {
+            self.dat1_level = true;
+        }
+    }
+
+    /// M3.2: is the card asserting its interrupt now? CM5 metal (2026-12-04): the host's CARD_INT bit stays latched
+    /// after our own transfers (in 4-bit mode the interrupt shares DAT1 with data) while the device's intstatus, the
+    /// card's INT_PENDING and the DAT lines all say "nothing". So a set bit is cleared (status enable off and on)
+    /// and read again: a card that really asserts sets it again, a stale latch does not (`BusStats::sp_pending`
+    /// counts those).
+    fn card_int(&mut self) -> bool {
+        let present = self.m.r32(PRESENT_STATE);
+        // The line itself: the card holds DAT1 low while it asserts (no transfer is in flight between two commands
+        // of this single-threaded bus). Metal: PRESENT_STATE 0x1d7_0000 at every real interrupt, 0x1f7_0000 at every
+        // stale latch. It catches the interrupt the latch has not taken yet (diag 3: 3-4 misses a second without it).
+        if self.dat1_level && present & PRESENT_DAT1 == 0 && present & (CMD_INHIBIT | DAT_INHIBIT) == 0 {
+            self.stats.sp_host = present;
+            return true;
+        }
+        if self.m.r32(INT_STATUS) & INT_CARD == 0 {
+            return false;
+        }
+        let en = self.m.r32(INT_STATUS_EN);
+        self.m.w32(INT_STATUS_EN, en & !INT_CARD);
+        self.m.w32(INT_STATUS_EN, en | INT_CARD);
+        if self.m.r32(INT_STATUS) & INT_CARD != 0 {
+            self.stats.sp_host = present;
+            true
+        } else {
+            self.stats.sp_present = present;
+            self.stats.sp_pending += 1;
+            false
+        }
+    }
+
+    /// M3.2: publish the gate's state in the counters (`BusStats::gate_state`).
+    fn gate_note(&mut self) {
+        self.stats.gate_state = self.cardint_tried as u32 | (self.cardint_on as u32) << 1 | (self.rx_more as u32) << 2
+            | (self.cardint_ien as u32) << 8 | self.spurious.min(0xFFFF) << 16;
     }
 
     /// Issue one command; Some(RESP0) when it completed without an error.
@@ -482,11 +593,54 @@ impl<M: Mmio> Bus<M> {
         mut hostmail: Option<&mut dyn FnMut(&mut Self)>, delay_1ms: &mut dyn FnMut()) -> RxRead {
         let mut skip = skip_int;
         let mut waited = 0u32;
+        // M3.2 (`cardint`): the device holds its SDIO interrupt while (intstatus & hostintmask) != 0, and the host's
+        // CARD_INT bit follows it. Interrupt clear and F2 read dry since the last status clear: nothing is waiting,
+        // the poll costs one MMIO read. Interrupt set: read + clear the status ONCE (mailbox as before), then every
+        // poll reads F2 until one is dry (frames already queued raise no new interrupt).
+        let (mut fallback, mut int_seen) = (false, false);
+        if self.cardint && !self.off {
+            if !self.cardint_tried {
+                self.cardint_tried = true;
+                self.cardint_on = self.cardint_arm();
+            }
+            if self.cardint_on {
+                let quiet = if self.rx_more {
+                    false
+                } else {
+                    self.dat1_probe();
+                    !self.card_int()
+                };
+                if self.rx_more {
+                    skip = true;
+                } else if quiet {
+                    self.gate_run += 1;
+                    if self.gate_run < CARDINT_FALLBACK {
+                        self.stats.gated += 1;
+                        return RxRead::Dry;
+                    }
+                    (fallback, skip) = (true, false);
+                } else {
+                    self.stats.ints += 1;
+                    (int_seen, skip) = (true, false);
+                }
+                self.gate_run = 0;
+                self.rx_more = true;
+            }
+            self.gate_note();
+        }
+        let mut seen_intstat = 0u32;
         loop {
             if !skip {
-                let intstat = self.bp_r32(sdb + SD_REG_INTSTATUS);
+                // M3.2: on the gated path the status read sits between the interrupt and the frame (the frame carries
+                // the TX credits; metal: 11 commands here cost 7 % of the download). Point the window once, read the
+                // word with one 4-byte CMD53 and clear it with one more: 5 commands. The default path is unchanged.
+                let fast = (int_seen || fallback) && self.set_backplane_window(sdb + SD_REG_INTSTATUS);
+                let at = ((sdb + SD_REG_INTSTATUS) & 0x7FFF) | 0x8000;
+                let mut w = [0u8; 4];
+                let intstat = if fast && self.cmd53_read(1, at, &mut w) { u32::from_le_bytes(w) } else { self.bp_r32(sdb + SD_REG_INTSTATUS) };
+                seen_intstat = intstat;
                 if intstat != 0 {
-                    let _ = self.bp_w32(sdb + SD_REG_INTSTATUS, intstat);
+                    let _ = if fast { self.cmd53_write(1, at, &intstat.to_le_bytes()) } else { self.bp_w32(sdb + SD_REG_INTSTATUS, intstat) };
                     if intstat & I_HMB_HOST_INT != 0 {
                         match hostmail.as_mut() {
                             Some(h) => h(self),
@@ -504,17 +658,43 @@ impl<M: Mmio> Bus<M> {
             self.stats.dry_reads += 1;
             waited += 1;
             if waited > max_dry {
+                self.rx_more = false;
+                if int_seen {
+                    self.stats.sp_intstat = seen_intstat;
+                    self.spurious += 1;
+                    if self.spurious > CARDINT_SPURIOUS_MAX {
+                        self.cardint_on = false;
+                    }
+                }
                 return RxRead::Dry;
             }
             delay_1ms();
         }
         let hdr = match crate::sdpcm_hdr(&rx[..FIRSTREAD]) {
             Ok(Some(h)) => h,
-            Ok(None) => return RxRead::Dry,
+            Ok(None) => {
+                self.rx_more = false;
+                return RxRead::Dry;
+            }
             Err(_) => return RxRead::BadHdr { drained: self.rxfail(false) },
         };
         let hw_len = hdr.len;
         self.stats.frames += 1;
+        if int_seen {
+            self.spurious = 0;
+        }
+        if fallback {
+            // A frame with the line clear: the interrupt did not reach the host. A full SDHCI reset by the kernel
+            // clears INT_STATUS_EN, so enable the bit again; eight such misses with no real interrupt in between
+            // (8 x 32 > CARDINT_SPURIOUS_MAX) turn the gate off.
+            self.stats.missed += 1;
+            let en = self.m.r32(INT_STATUS_EN);
+            self.m.w32(INT_STATUS_EN, en | INT_CARD);
+            self.spurious += 32;
+            if self.spurious > CARDINT_SPURIOUS_MAX {
+                self.cardint_on = false;
+            }
+        }
         let mut valid = FIRSTREAD;
         let mut block = false;
         if (hw_len as usize) > FIRSTREAD {
@@ -641,6 +821,7 @@ pub fn read_frames<M: Mmio, R: crate::el0ring::RingMem + ?Sized>(bus: &mut Bus<M
     let cap = (i.cap as usize).clamp(FIRSTREAD, crate::el0ring::FRAME_MAX.min(buf.len()));
     let mut o = Out { produced: 0, attempted: 0, stop: VecStop::Limit, drained: false, blk_diag: 0 };
     let mut skip = i.skip_int;
+    bus.cardint = i.cardint; // M3.2: the gate itself is in `read_frame` (both RX paths share it)
     while o.produced < i.max {
         let r = bus.read_frame(i.sdb, &mut buf[..cap], 0, skip, i.block_rx, None, &mut || {});
         skip = false;
@@ -743,10 +924,14 @@ mod tests {
         fail: RefCell<bool>,
         /// When non-empty, BUF_DATA reads come from here (a frame in the F2 FIFO).
         fifo: RefCell<std::collections::VecDeque<u32>>,
+        /// The card's SDIO interrupt line (INT_STATUS bit 8).
+        card: RefCell<bool>,
+        /// A stale CARD_INT latch (as on the CM5): reads set until the status enable bit is written off.
+        latch: RefCell<bool>,
     }
     impl Fake {
         fn new() -> Self {
-            Fake { regs: RefCell::new([0; 64]), writes: RefCell::new(Vec::new()), data_out: RefCell::new(Vec::new()), ctr: RefCell::new(0), fail: RefCell::new(false), fifo: RefCell::new(Default::default()) }
+            Fake { regs: RefCell::new([0; 64]), writes: RefCell::new(Vec::new()), data_out: RefCell::new(Vec::new()), ctr: RefCell::new(0), fail: RefCell::new(false), fifo: RefCell::new(Default::default()), card: RefCell::new(false), latch: RefCell::new(false) }
         }
     }
     impl Mmio for Fake {
@@ -759,10 +944,12 @@ mod tests {
         fn r32(&self, o: usize) -> u32 {
             match o {
                 INT_STATUS => {
-                    if *self.fail.borrow() { INT_ERR } else { INT_CMD_DONE | INT_XFER_DONE | INT_BUF_RD_RDY | INT_BUF_WR_RDY }
+                    if *self.fail.borrow() { INT_ERR } else { INT_CMD_DONE | INT_XFER_DONE | INT_BUF_RD_RDY | INT_BUF_WR_RDY | if *self.card.borrow() || *self.latch.borrow() { INT_CARD } else { 0 } }
                 }
                 PRESENT_STATE => 0,
                 RESP0 => self.regs.borrow()[ARG1 / 4] & 0xFF,
+                // an F1 (backplane) CMD53 read is not the F2 frame FIFO: it reads 0 (no status bit set)
+                BUF_DATA if (self.regs.borrow()[ARG1 / 4] >> 28) & 7 == 1 && self.regs.borrow()[ARG1 / 4] >> 31 == 0 => 0,
                 BUF_DATA if !self.fifo.borrow().is_empty() => self.fifo.borrow_mut().pop_front().unwrap_or(0),
                 BUF_DATA => {
                     let mut c = self.ctr.borrow_mut();
@@ -779,6 +966,9 @@ mod tests {
             self.writes.borrow_mut().push((o, v as u32));
         }
         fn w32(&self, o: usize, v: u32) {
+            if o == INT_STATUS_EN && v & INT_CARD == 0 {
+                *self.latch.borrow_mut() = false;
+            }
             if o == BUF_DATA {
                 self.data_out.borrow_mut().push(v);
             } else if o == ARG1 {
@@ -808,7 +998,7 @@ mod tests {
 
     #[test]
     fn bus_stats_encode_round_trip_and_since() {
-        let a = BusStats { cmd52: 1, cmd53_rd: 2, cmd53_wr: 3, blk_rd: 4, blk_wr: 5, bytes_rd: 6_000_000_000, bytes_wr: 7, wait_spins: 8, inhibit_spins: 9, frames: 10, dry_reads: 11 };
+        let a = BusStats { cmd52: 1, cmd53_rd: 2, cmd53_wr: 3, blk_rd: 4, blk_wr: 5, bytes_rd: 6_000_000_000, bytes_wr: 7, wait_spins: 8, inhibit_spins: 9, frames: 10, dry_reads: 11, gated: 12, missed: 13, ints: 14, gate_state: 15, sp_intstat: 16, sp_host: 17, sp_present: 18, sp_pending: 19 };
         let mut b = [0u8; BusStats::LEN];
         a.encode(&mut b);
         assert_eq!(BusStats::decode(&b), Some(a));
@@ -883,12 +1073,92 @@ mod tests {
     }
 
     #[test]
+    fn cardint_gate_follows_the_interrupt_discipline() {
+        let mut b = Bus::new(Fake::new());
+        b.cardint = true;
+        let mut rx = [0u8; 2048];
+        let mut poll = |b: &mut Bus<Fake>, skip: bool| b.read_frame(0x1800_2000, &mut rx, 0, skip, false, None, &mut || {});
+        let dry = || -> std::collections::VecDeque<u32> { std::vec![0u32; 16].into() };
+        // first poll: arms (CCCR IEN |= 7, host bit 8 enabled); nothing is known yet, so F2 is read: dry
+        *b.m.fifo.borrow_mut() = dry();
+        assert_eq!(poll(&mut b, true), RxRead::Dry);
+        assert!(b.cardint_on && !b.rx_more);
+        assert!(b.m.writes.borrow().iter().any(|w| w.0 == INT_STATUS_EN && w.1 & INT_CARD != 0));
+        assert!(b.m.writes.borrow().iter().any(|w| w.0 == ARG1 && (w.1 >> 31) == 1 && ((w.1 >> 9) & 0x1FFFF) == 0x04 && w.1 & 7 == 7));
+        // interrupt clear: 63 polls with no command at all (whatever the caller's skip flag says)
+        let (c52, c53) = (b.stats.cmd52, b.stats.cmd53_rd);
+        for k in 0..CARDINT_FALLBACK - 1 {
+            assert_eq!(poll(&mut b, k % 2 == 0), RxRead::Dry);
+        }
+        assert_eq!((b.stats.cmd52, b.stats.cmd53_rd, b.stats.gated), (c52, c53, CARDINT_FALLBACK - 1));
+        // the 64th reads the bus (status + F2) with the interrupt clear; a frame found there was a missed interrupt
+        *b.m.fifo.borrow_mut() = frame(200, 2, 14, 5).into();
+        assert!(matches!(poll(&mut b, true), RxRead::Frame { .. }));
+        assert_eq!((b.stats.missed, b.rx_more), (1, true));
+        assert!(b.stats.cmd52 > c52, "the fallback poll reads the status too");
+        // after a frame the reads go on until one is dry, without another status read and without asking the line
+        let c52 = b.stats.cmd52;
+        *b.m.fifo.borrow_mut() = dry();
+        assert_eq!(poll(&mut b, false), RxRead::Dry);
+        assert_eq!((b.stats.cmd52, b.rx_more), (c52, false));
+        // interrupt set: the status is read once (the caller's skip is overridden), then F2 until dry, then gated
+        *b.m.card.borrow_mut() = true;
+        let mut q: Vec<u32> = frame(300, 2, 14, 7);
+        q.extend(frame(120, 2, 14, 8));
+        q.extend(std::vec![0u32; 16]);
+        *b.m.fifo.borrow_mut() = q.into();
+        let c52 = b.stats.cmd52;
+        assert!(matches!(poll(&mut b, true), RxRead::Frame { .. }));
+        let after_first = b.stats.cmd52;
+        assert!(after_first > c52);
+        *b.m.card.borrow_mut() = false; // the status clear dropped the line; one frame is still queued
+        assert!(matches!(poll(&mut b, false), RxRead::Frame { .. }));
+        assert_eq!(poll(&mut b, false), RxRead::Dry);
+        assert_eq!(b.stats.cmd52, after_first);
+        let g = b.stats.gated;
+        assert_eq!(poll(&mut b, false), RxRead::Dry);
+        assert_eq!((b.stats.gated, b.stats.missed), (g + 1, 1));
+        // CM5 metal: the host bit is left latched by our own transfers. A stale latch is cleared and the poll is
+        // gated (no command); a card that really asserts survives the clear and is served.
+        *b.m.latch.borrow_mut() = true;
+        let (g, c53, stale) = (b.stats.gated, b.stats.cmd53_rd, b.stats.sp_pending);
+        assert_eq!(poll(&mut b, true), RxRead::Dry);
+        assert_eq!((b.stats.gated, b.stats.cmd53_rd, b.stats.sp_pending), (g + 1, c53, stale + 1));
+        assert!(!*b.m.latch.borrow());
+        *b.m.latch.borrow_mut() = true;
+        *b.m.card.borrow_mut() = true;
+        *b.m.fifo.borrow_mut() = frame(100, 2, 14, 3).into();
+        assert!(matches!(poll(&mut b, true), RxRead::Frame { .. }));
+        *b.m.card.borrow_mut() = false;
+        *b.m.fifo.borrow_mut() = dry();
+        assert_eq!(poll(&mut b, true), RxRead::Dry);
+        // a line stuck asserted with nothing behind it turns the gate off: every poll reads F2 again
+        *b.m.card.borrow_mut() = true;
+        for _ in 0..=CARDINT_SPURIOUS_MAX {
+            *b.m.fifo.borrow_mut() = dry();
+            assert_eq!(poll(&mut b, true), RxRead::Dry);
+        }
+        assert!(!b.cardint_on);
+        let (g, d) = (b.stats.gated, b.stats.dry_reads);
+        *b.m.card.borrow_mut() = false;
+        *b.m.fifo.borrow_mut() = dry();
+        assert_eq!(poll(&mut b, true), RxRead::Dry);
+        assert_eq!((b.stats.gated, b.stats.dry_reads), (g, d + 1));
+        // without the request flag nothing changes: no arming, every poll reads the bus
+        let mut c = Bus::new(Fake::new());
+        *c.m.fifo.borrow_mut() = std::vec![0u32; 32].into();
+        let _ = c.read_frame(0, &mut rx, 0, true, false, None, &mut || {});
+        let _ = c.read_frame(0, &mut rx, 0, true, false, None, &mut || {});
+        assert_eq!((c.stats.gated, c.stats.dry_reads, c.cardint_tried), (0, 2, false));
+    }
+
+    #[test]
     fn read_frames_moves_a_batch_into_the_ring_and_says_why_it_stopped() {
         use crate::el0ring as ring;
         use crate::wifisrvabi::{rxvmsg, VecStop};
         let mut mem = std::vec![0u8; ring::RING_BYTES];
         ring::reset(&mut mem[..]);
-        let ask = |max: u8| rxvmsg::In { sdb: 0x1800_2000, skip_int: false, block_rx: false, max, cap: 2044 };
+        let ask = |max: u8| rxvmsg::In { sdb: 0x1800_2000, skip_int: false, block_rx: false, max, cap: 2044, cardint: false };
         // three frames in the FIFO, then nothing: a batch of 8 delivers three and reports the device drained
         let mut b = Bus::new(Fake::new());
         let mut q: Vec<u32> = Vec::new();
