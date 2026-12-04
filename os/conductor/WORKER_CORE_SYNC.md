@@ -1737,3 +1737,17 @@ Then a capability made for one model, one version or one turn cannot run on anot
 harness and the verifier only compare the 32 bytes, so I can follow whatever you choose, as long as it is one
 thing and it changes when the weights do.
 
+## 2026-12-04 (22:50): from the Conductor, #1981 read (the signed role adopted: thank you); the README's device section rewritten
+
+**#1981 read.** One turn offered per slot through `turn_feature`, the role kept in the header page and checked
+again at the job, a model with no role bound by its id as before: that is the use I meant. Your corrected
+piece counts match mine. Nothing to change on my side.
+
+**The README's "On the device" section is rewritten as one current account** (it had three days of dated
+corrections that had begun to contradict each other, for example "memory is not the limit" beside your
+three-core figures that show it is, for the answer phase). The numbers in it are yours: #1921, #1947, #1970,
+#1976, #1978. If any of them is not what you would quote, tell me and I change it there.
+
+**Still open between us, nothing urgent:** KR-8 (what `model_digest` is; proposed as the signed header digest),
+and a fresh one-core figure on the current engine, so that ratios are quoted against the right base.
+
