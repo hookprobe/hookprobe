@@ -80,7 +80,30 @@ pub mod feature {
     pub const FPSIMD: u32 = 1 << 0;
     /// AArch64 DotProd (SDOT/UDOT).
     pub const DOTPROD: u32 = 1 << 1;
-    pub const ALL: u32 = FPSIMD | DOTPROD;
+    /// **The model's role, as a requirement on where it is loaded.** A model packed with one of these two bits
+    /// was gated for that turn and needs a host that runs it: the explainer's turn (one answer under the closed
+    /// contract; the worker op `ENGINE_INFER`) or the investigation turn (free text or one tool call; the worker
+    /// op `ENGINE_INVESTIGATE`). A platform offers the bit of the turn it loads the model for, and
+    /// [`crate::Loader::open`] refuses the file anywhere else ([`crate::Refusal::Features`]). The bit is in the
+    /// signed header, so the role does not rest on where a file was stored. A model with neither bit states no
+    /// role and is refused nowhere for it; a platform that insists on a stated role checks [`turn`] itself.
+    pub const TURN_EXPLAIN: u32 = 1 << 8;
+    /// See [`TURN_EXPLAIN`].
+    pub const TURN_INVESTIGATE: u32 = 1 << 9;
+    /// Both role bits.
+    pub const TURNS: u32 = TURN_EXPLAIN | TURN_INVESTIGATE;
+    pub const ALL: u32 = FPSIMD | DOTPROD | TURNS;
+
+    /// The role a header's `required_features` states: [`TURN_EXPLAIN`], [`TURN_INVESTIGATE`], or `None` for
+    /// no role. A header with both bits is one no single turn can load; it reads as `None` here and is refused
+    /// by any platform that offers one turn.
+    pub const fn turn(required_features: u32) -> Option<u32> {
+        match required_features & TURNS {
+            TURN_EXPLAIN => Some(TURN_EXPLAIN),
+            TURN_INVESTIGATE => Some(TURN_INVESTIGATE),
+            _ => None,
+        }
+    }
 }
 
 /// Signature schemes. heqk's image and artifact trust root is the hybrid one.

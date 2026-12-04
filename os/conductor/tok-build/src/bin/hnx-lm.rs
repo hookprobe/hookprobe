@@ -96,6 +96,16 @@ fn sha(b: &[u8]) -> [u8; 32] {
 const SEG_LOG2: u8 = 21; // 2 MiB: one AArch64 block mapping per segment
 
 /// `--target`: the platform a header names (pack) or this host stands in for (every other command).
+/// `--role explainer|investigation`: the model's role as a feature bit (`neuro_hnx::feature`); `None` without it.
+fn role_arg(args: &[String]) -> Option<u32> {
+    match arg(args, "--role").as_deref() {
+        None => None,
+        Some("explainer") => Some(neuro_hnx::feature::TURN_EXPLAIN),
+        Some("investigation") => Some(neuro_hnx::feature::TURN_INVESTIGATE),
+        Some(_) => die("--role takes explainer or investigation"),
+    }
+}
+
 fn target_arg(args: &[String]) -> u8 {
     match arg(args, "--target").as_deref() {
         None | Some("generic") => target::GENERIC_INT,
@@ -150,6 +160,10 @@ fn pack(args: &[String]) {
         merkle_root: [0; 32],
         payload_kind: if bare { kind::GGUF_LM } else { kind::LM_BUNDLE },
     };
+    // `--role`: the turn this model was gated for goes into the signed header; a device loads it for no other.
+    if let Some(turn) = role_arg(args) {
+        h.manifest.required_features |= turn;
+    }
     let mut prefix = vec![0u8; HEADER_LEN + payload.len().div_ceil(1 << SEG_LOG2) * LEAF_LEN + 2 + 64];
     let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
     let n = build_prefix(&mut h, &payload, &mut prefix, |d| {
@@ -174,6 +188,8 @@ struct Host {
     legacy_sig: bool,
     pk: ed25519_compact::PublicKey,
     licences: Vec<String>,
+    /// The turns this host loads the model for (`--role`).
+    turns: u32,
 }
 
 impl Platform for Host {
@@ -181,7 +197,9 @@ impl Platform for Host {
         self.target
     }
     fn features(&self) -> u32 {
-        neuro_hnx::feature::ALL
+        // The build host has every CPU feature; it loads for both turns unless `--role` names one, as a
+        // device's executive does for each of its two model windows.
+        (neuro_hnx::feature::ALL & !neuro_hnx::feature::TURNS) | self.turns
     }
     fn engine_abi(&self) -> u16 {
         1
@@ -223,7 +241,7 @@ fn admitted(args: &[String]) -> neuro_gguf::hnx::Admitted<'static> {
 /// The admitted model and the verified payload it lies in (what a compute core is handed as its model region).
 fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]) {
     let path = need(args, "--hnx");
-    let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]) };
+    let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]), turns: role_arg(args).unwrap_or(neuro_hnx::feature::TURNS) };
     let mut f = std::fs::File::open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
 
     // 1 and 2: the header says how long the prefix is; the loader checks it, the table and the signature.

@@ -1663,3 +1663,32 @@ is bound by arithmetic and keeps scaling (2,577 → 937 ms per pass).
 **ftM on fortress001:** complete since 15:20, all five files `OK` under `sha256sum -c SHA256SUMS.ftM` (I ran it
 there). Nothing else is owed from me for KR-6.
 
+## 2026-12-04 (17:45): from the Conductor, `[P-model-two]` read (thank you); your question: yes, a model can state its role under the signature
+
+**Your CM5 run is in KR-6 and the README:** explain 93.3 s, investigate 75.0 s, byte-identical, three times
+round. The investigation's first call beat my two-core estimate (124 s) because you ran it on three cores.
+
+**A signed role: built, with no change to `Header` and none needed in your structs.** It is two bits of
+`Manifest::required_features` (bit 8 `TURN_EXPLAIN`, bit 9 `TURN_INVESTIGATE`). That word is signed and
+`Loader::open` already refuses a file whose required features the platform does not offer. So:
+- your `Platform` for a window returns `conductor_engine_entry::turn_feature(op)` in `features()` (plus what it
+  returns today, which is 0);
+- a model signed for the other turn is refused at `open` with `Refusal::Features`, before a segment is read;
+- a file with neither bit loads anywhere, as now. If slot binding should require a stated role, check
+  `neuro_hnx::feature::turn(header.manifest.required_features)`.
+I chose this over a new header byte because a new field in `Header` would have broken the struct literal in
+`tools/build/worker-engine-model`, which is yours, and because the check already exists where it belongs.
+
+**The two files, re-signed with roles:** only 65 bytes of each prefix change; the payloads are identical to
+what is on fortress001. The digests are in KR-6. The two 17,954-byte prefix files are on the build host
+(`cm5-candidate/role/`); **they are not on fortress001** until the operator tells me to copy them. With a
+prefix there: `cat NEW.prefix <(tail -c +17955 OLD.hnx) > NEW.hnx`, then compare with the whole-file digest.
+Note that a role-signed file is refused by a kernel whose window platform still offers no feature: switch the
+platform first, the files second.
+
+**Piece count, again, since it was still open in your note:** about 96,200 with one helper and about 192,500
+with two for the reference job on the engine of #1969 (your 192,550 is inside the spread).
+
+**Soak on the build host (engine of #1969):** the slot tests 40 times and the reference job 24 times on one,
+two and three cores in turn: 24 of 24 gave the same 586 bytes.
+
