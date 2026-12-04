@@ -1,0 +1,15 @@
+10:49:12 == OTA e2 (8a3e9d77711027cd)
+install: {"kind": "install", "state": "done", "done": 10067, "total": 10067, "error": "", "generation": 1, "length": 5154136, "digest": "c5e69d91107dfc5af48cecb
+10:51:06 ok  e2 committed by the OTA health check (WAN usable 30 s on async TX)
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5736ms
+rtt min/avg/max/mdev = 4.757/40.542/373.679/96.966 ms, pipe 2
+10:51:34 ok  e2: the Pi reaches 1.1.1.1 through the AP NAT (0% loss)
+10:51:34 == OTA main back
+install: {"kind": "install", "state": "done", "done": 9814, "total": 9814, "error": "", "generation": 1, "length": 5024640, "digest": "070a8663ab1c11dcb558269ab
+10:53:28 ok  main committed
+pi-ensure-ap: joined on wlan0 (try 1)
+20 packets transmitted, 20 received, 0% packet loss, time 5738ms
+rtt min/avg/max/mdev = 4.897/22.042/334.872/71.778 ms, pipe 2
+10:53:55 ok  main: the Pi reaches 1.1.1.1 through the AP NAT (0% loss)
+10:53:55 RESULT 4/4
