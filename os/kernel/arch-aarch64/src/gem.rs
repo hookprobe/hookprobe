@@ -2133,6 +2133,7 @@ pub mod txa {
     static mut TX_INFL: usize = 0;
     /// frames, completion polls, full-ring waits, kicks, resyncs, frames dropped by a resync
     static mut ST: [u32; 6] = [0; 6];
+    #[cfg(feature = "txasync-bench")]
     static mut BENCH_AT: u64 = 0;
 
     fn st(i: usize, d: u32) {
@@ -2144,6 +2145,7 @@ pub mod txa {
     pub fn on() -> bool {
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(ON)) }
     }
+    #[cfg(feature = "txasync-bench")]
     fn set_on(v: bool) {
         unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ON), v) };
     }
@@ -2293,6 +2295,7 @@ pub mod txa {
 
     /// Top of every WAN poll: reap, re-kick an idle transmitter with frames pending, resynchronise on errors.
     pub fn service() {
+        #[cfg(feature = "txasync-bench")]
         bench_tick();
         if infl() == 0 {
             return;
@@ -2311,6 +2314,7 @@ pub mod txa {
         }
     }
 
+    #[cfg(feature = "txasync-bench")]
     fn cnt() -> (u64, u64) {
         let (c, f): (u64, u64);
         unsafe {
@@ -2320,6 +2324,7 @@ pub mod txa {
         (c, f)
     }
 
+    #[cfg(feature = "txasync-bench")]
     fn burst(n: u32) -> (u32, u64) {
         let mut frame = [0u8; 60];
         frame[0..6].copy_from_slice(&[0xff; 6]);
@@ -2338,6 +2343,7 @@ pub mod txa {
         (ok, cnt().0 - t0)
     }
 
+    #[cfg(feature = "txasync-bench")]
     /// `[P-txasync]`: one synchronous and one asynchronous burst of the same inert frames, 150 s into the WAN loop.
     fn bench_tick() {
         let (now, f) = cnt();

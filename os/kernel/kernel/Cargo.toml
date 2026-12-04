@@ -90,8 +90,10 @@ wasmhost = []
 # resource-shed that burst can get end0's MAC rate-limited seconds before the DHCP lease.
 # Off by default; opt-in for GEM TX bench work only.
 txdiag = []
-# ADR 0067 E2, BENCH only: asynchronous GEM transmit + the [P-txasync] burst measurement (arch-aarch64 gem::txa).
+# ADR 0067 E2 (shipping since operator 2026-12-04): asynchronous GEM transmit (arch-aarch64 gem::txa).
 gem-async-tx = ["cm5", "arch-aarch64/gem-async-tx"]
+# BENCH only: the [P-txasync] sync-vs-async burst measurement.
+txasync-bench = ["gem-async-tx", "arch-aarch64/txasync-bench"]
 # PH6: compile the smoltcp net-service integration + its [PH6-net] QEMU gate.
 netsvc = ["dep:smoltcp"]
 # ADR 0047 D2 — heqk serves Mission Control itself (QEMU virt today): boots straight into the
