@@ -957,7 +957,9 @@ fn boot_confirm() {
             match arch_aarch64::emmc::Emmc::probe() {
                 Ok(_) => break,
                 Err((step, e)) => {
-                    kprint!(" [P-emmc-bus] probe attempt {} before the confirm failed at step {} ({:?})\n", attempt, step, e);
+                    let r = arch_aarch64::emmc::Emmc::dump_regs();
+                    kprint!(" [P-emmc-bus] probe attempt {} before the confirm failed at step {} ({:?}); mailbox clk_emmc2 {:?} Hz; CAPS {:#010x} PRESENT {:#010x} HOST_CTRL1 {:#010x} CLOCK_CTRL {:#010x} INT_STATUS {:#010x}\n",
+                        attempt, step, e, arch_aarch64::mailbox::get_clock_rate(arch_aarch64::mailbox::CLK_EMMC2), r[0], r[1], r[2], r[3], r[4]);
                     let (f, t0): (u64, u64);
                     unsafe {
                         core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack));
