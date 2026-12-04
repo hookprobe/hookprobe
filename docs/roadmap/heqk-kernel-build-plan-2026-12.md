@@ -39,7 +39,7 @@ step. **Inputs:** the post-soak gap assessment (PS-xx rows), ADRs 0060/0061/0072
 |---|---|---|
 | ARI rows M10+ / M10− / M9 / clients-active / M6 (two boots) on the bench image | architect (operator: IN1 between rows) | each row's evidence line, written to a metal-evidence doc |
 | p3 attended write (USB batch), then [P-model-emmc] + [P-model-ro] + the C3/C4 rows over OTA (smpengine) | operator at the bench, then architect | p3 `--verify` PASS; rows PASS; boot commit inside 15 s |
-| **PS-13**: the 33-row separation matrix (Gate-R) on the current image | architect | matrix re-run, every row as expected |
+| **PS-13**: the 33-row separation matrix (Gate-R) on the current image | architect | matrix re-run, every row as expected — **done 2026-12-03 (#1922, #1925, #1926):** `GATE-R[ap]: PASS`, 31/31 heqk-owned rows in one run, L5/L6 off-device; `docs/design/metal-evidence/20261203-gate-r-ap-full.md` |
 
 ## Phase 3: bench-only kernel work (QEMU first, no shipping bytes change)
 
@@ -57,13 +57,13 @@ These change shipping bytes. They go in as reviewed batches, with the shipping p
 |---|---|---|
 | Ingress-scoped "LAN" for `ja4::lan_src` and `behavioral::is_internal` (as done for rules 1/2/3) | PS-14 | architect |
 | KR-2 PR-4: the shipping flavour drops the embedded harness and engine (ADR 0074) | PS-22 | Conductor / architect |
-| ADR 0072 FP/SIMD grant behind a bench feature, then the metal gates | PS-23 | architect |
-| CM5 frame pool gets a free list (ADR 0061 M3), the prerequisite for model unload and ADR 0074 reload | PS-27 | architect |
+| ADR 0072 FP/SIMD grant behind a bench feature, then the metal gates | PS-23 | architect — **done 2026-12-03 (#1927, #1935):** every metal gate PASS in one boot; `docs/design/metal-evidence/20261203-fpgrant-metal.md` |
+| CM5 frame pool gets a free list (ADR 0061 M3), the prerequisite for model unload and ADR 0074 reload | PS-27 | architect — **done 2026-12-03 (#1854, #1928):** `[P-frame-free]` + `[P-asid-reclaim]` PASS on CM5 (bench `framefree`); `docs/design/metal-evidence/20261203-framefree-wdtest-metal.md` |
 | GPL-provenance class D drivers rewritten clean (`gem.rs` MSI-X, `rtl8111.rs`, `cyw43.rs` items) | PS-29 | architect |
-| BPF / BPF-JIT: `csdb` after bounds checks | PS-30 | architect |
+| BPF / BPF-JIT: `csdb` after bounds checks | PS-30 | architect — **done (#1924)** |
 | ARI: the 80→40→20 width step-down (M6 as specified); DFS opt-in as a runtime rule | PS-16 / PS-19 | ARI session |
-| eMMC 4/8-bit + HS52 (CMD6) with a provenance record | model note Q3 | architect |
-| Autoheal metal holes: the journal across a watchdog reset | PS-36 | architect |
+| eMMC 4/8-bit + HS52 (CMD6) with a provenance record | model note Q3 | architect — in progress: the bus ladder with a data-compare verify and a withheld confirm (#1937, #1942); the probe just before the confirm fails at CMD2 on metal, diagnosis open |
+| Autoheal metal holes: the journal across a watchdog reset | PS-36 | architect — **done 2026-12-03 (#1928):** watchdog reset recognised on CM5 (DTB rsts + planned record); `docs/design/metal-evidence/20261203-framefree-wdtest-metal.md` |
 | HBoot field-update path (needs the operator's decision first) | PS-12 | architect, after decision |
 | P-256 dudect on CM5; ADR 0067 E2/E5/E6 efficiency items | PS-31 / PS-41 | architect — **PS-31 done 2026-12-03 (#1938, metal PASS):** max\|t\| pwe_hnp 0.87, derive_pt 1.74, commit 1.04 (< 4.5), leaky control 76.08 (> 4.5); evidence `docs/design/metal-evidence/20261203-ct-sae-metal.md`. PS-41 open. |
 
