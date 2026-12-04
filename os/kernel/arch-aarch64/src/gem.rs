@@ -380,7 +380,12 @@ static mut RXRING: RxRing = RxRing {
 /// With NTX >= 2 the prefetch targets a DIFFERENT descriptor and cannot alias the active
 /// one. Note this is about ring GEOMETRY, not about pipelining depth: the TX path here is
 /// still fully synchronous (arm one, kick, poll to completion).
+#[cfg(not(feature = "gem-async-tx"))]
 const NTX: usize = 2;
+/// ADR 0067 E2 (bench `gem-async-tx`): 64 descriptors, so frames queue behind one another instead of each waiting
+/// for its own completion (see `txa`).
+#[cfg(feature = "gem-async-tx")]
+const NTX: usize = 64;
 const TXBUF: usize = 2048;
 
 /// TX ring + buffer, page-aligned, in kernel RAM (identity-mapped: VA == PA).
@@ -957,6 +962,10 @@ pub fn tx_init() {
 /// ONLY for frames whose BPF verdict is PASS; a DROP frame is simply never sent,
 /// so the verdict now acts on the wire instead of only being logged.
 pub fn tx_frame(bytes: &[u8]) -> Option<u32> {
+    #[cfg(feature = "gem-async-tx")]
+    if txa::on() {
+        return txa::send(bytes);
+    }
     let n = bytes.len().min(TXBUF);
     // Advance the slot BEFORE arming so consecutive frames use different descriptors —
     // the whole point of NTX>=2 (see the NTX doc comment).
@@ -2036,6 +2045,8 @@ pub struct El0TxPlan {
 pub static mut TX_FAIL_DIAG: [u32; 8] = [0; 8];
 
 pub fn tx_prep_el0(len: usize) -> El0TxPlan {
+    #[cfg(feature = "gem-async-tx")]
+    txa::drain(); // the EL0 path arms TX_SLOT synchronously: nothing of ours may be in flight
     let n = len.min(TXBUF);
     let slot = unsafe {
         let sl = core::ptr::read_volatile(core::ptr::addr_of!(TX_SLOT));
@@ -2097,5 +2108,268 @@ pub fn rx_stats() -> [u32; 11] {
         out[..10].copy_from_slice(acc);
         out[10] = r(GEM, RSR);
         out
+    }
+}
+
+/// ADR 0067 E2 (bench `gem-async-tx`): asynchronous GEM transmit. `send` arms the frame in the next slot, kicks the
+/// transmitter only when it is idle (TSR.TGO clear) and returns without waiting. Completions are reaped in order
+/// from `TX_TAIL` (descriptor USED set again by the GEM) at the next `send` and at the top of every WAN poll
+/// (`service`), which also re-issues a kick that the controller dropped or that arrived after it stopped on the
+/// unarmed slot (UBR). One slot always stays idle (USED=1), so the ring has a terminator and the GEM's queue pointer
+/// parks on the next slot software arms. Back-pressure: with the ring full `send` waits (bounded, the synchronous
+/// path's budget) for the oldest frame; a ring that makes no progress, or a halting TSR error, is resynchronised
+/// as the synchronous timeout path does (TE low, every descriptor idle, TBQP at slot 0, TE high) and the frames
+/// in flight are counted as dropped.
+///
+/// Bench measurement `[P-txasync]`: 150 s after the first WAN poll, one burst of inert 60-byte frames
+/// (EtherType 0x88B5) synchronous, then the same burst asynchronous; CNTPCT ticks per frame for both, plus the
+/// completion polls per frame (the work counter: <= 1 asynchronous).
+#[cfg(feature = "gem-async-tx")]
+pub mod txa {
+    use super::*;
+
+    static mut ON: bool = true;
+    static mut TX_TAIL: usize = 0;
+    static mut TX_INFL: usize = 0;
+    /// frames, completion polls, full-ring waits, kicks, resyncs, frames dropped by a resync
+    static mut ST: [u32; 6] = [0; 6];
+    static mut BENCH_AT: u64 = 0;
+
+    fn st(i: usize, d: u32) {
+        unsafe { (*core::ptr::addr_of_mut!(ST))[i] = (*core::ptr::addr_of!(ST))[i].wrapping_add(d) };
+    }
+    pub fn stats() -> [u32; 6] {
+        unsafe { *core::ptr::addr_of!(ST) }
+    }
+    pub fn on() -> bool {
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(ON)) }
+    }
+    fn set_on(v: bool) {
+        unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ON), v) };
+    }
+    fn head() -> usize {
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(TX_SLOT)) }
+    }
+    fn tail() -> usize {
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(TX_TAIL)) }
+    }
+    fn infl() -> usize {
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(TX_INFL)) }
+    }
+    fn set(h: usize, t: usize, n: usize) {
+        unsafe {
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(TX_SLOT), h);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(TX_TAIL), t);
+            core::ptr::write_volatile(core::ptr::addr_of_mut!(TX_INFL), n);
+        }
+    }
+    fn desc(i: usize) -> *mut u32 {
+        nc_desc(unsafe { core::ptr::addr_of!(TXRING.desc) as usize } + i * DESC_SZ)
+    }
+    fn kick() {
+        w(GEM, NCR, NCR_RE | NCR_TE | NCR_MPE | NCR_TSTART); // explicit write, never RMW (see tx_frame)
+        st(3, 1);
+    }
+
+    /// Reap completed frames in order; returns how many.
+    fn reap() -> usize {
+        let (mut t, mut n) = (tail(), infl());
+        let mut done = 0;
+        while n > 0 {
+            st(1, 1);
+            if unsafe { read_volatile(desc(t).add(1)) } & TXD_USED == 0 {
+                break;
+            }
+            t = (t + 1) % NTX;
+            n -= 1;
+            done += 1;
+        }
+        if done > 0 {
+            set(head(), t, n);
+            let ts = r(GEM, TSR);
+            if ts & (TSR_UBR | TSR_TXCOMP) != 0 {
+                w(GEM, TSR, ts & (TSR_UBR | TSR_TXCOMP)); // routine latches (queue drained / frame done)
+            }
+        }
+        done
+    }
+
+    /// The synchronous timeout path's resynchronisation; the frames in flight are lost.
+    fn resync(err: u32) {
+        unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(LAST_TX_ERR), if err == 0 { TSR_TGO } else { err }) };
+        st(4, 1);
+        st(5, infl() as u32);
+        w(GEM, NCR, NCR_RE | NCR_MPE); // TE low; RE stays up (the detection path keeps receiving)
+        unsafe {
+            core::arch::asm!("dsb sy");
+            for i in 0..NTX {
+                let wrap = if i == NTX - 1 { TXD_WRAP } else { 0 };
+                write_volatile(desc(i).add(1), TXD_USED | wrap);
+            }
+            core::arch::asm!("dsb sy");
+        }
+        let rb = unsafe { core::ptr::addr_of!(TXRING.desc) as u64 } + DMA_BUS_OFFSET;
+        w(GEM, TBQPH, (rb >> 32) as u32);
+        w(GEM, TBQP, rb as u32);
+        set(0, 0, 0);
+        let ts = r(GEM, TSR);
+        if ts & TSR_W1C != 0 {
+            w(GEM, TSR, ts & TSR_W1C);
+        }
+        w(GEM, NCR, NCR_RE | NCR_TE | NCR_MPE);
+    }
+
+    /// A halting error other than the routine UBR latched since the last look: resynchronise.
+    fn check_errors() {
+        let ts = r(GEM, TSR);
+        if ts & (TSR_HALTING & !TSR_UBR) != 0 {
+            resync(ts);
+        }
+    }
+
+    /// Wait (bounded) until `cond` holds, re-kicking an idle transmitter; false = no progress (resynchronised).
+    fn wait_for(cond: fn() -> bool) -> bool {
+        let mut spins = 0u32;
+        loop {
+            reap();
+            if cond() {
+                return true;
+            }
+            if spins.is_multiple_of(RETRIGGER_SPINS) && infl() > 0 && r(GEM, TSR) & TSR_TGO == 0 {
+                kick();
+            }
+            spins += 1;
+            if spins >= TX_POLL_BUDGET {
+                resync(r(GEM, TSR));
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    pub fn send(bytes: &[u8]) -> Option<u32> {
+        let n = bytes.len().min(TXBUF);
+        st(0, 1);
+        // Reap in batches: only once half the ring is in flight (each look at an unfinished descriptor is a wasted
+        // poll; metal 2026-12-04 run 1 reaped on every send: 2.00 polls per frame).
+        if infl() >= NTX / 2 {
+            reap();
+        }
+        if infl() >= NTX - 1 {
+            st(2, 1);
+            if !wait_for(|| infl() < NTX - 1) {
+                return None;
+            }
+        }
+        let slot = head();
+        let bufpa = unsafe { core::ptr::addr_of!(TXRING.buf[slot]) as usize };
+        let (write_va, bus) = (bufpa + NC_VA, bufpa as u64 + DMA_BUS_OFFSET);
+        unsafe {
+            let dst = write_va as *mut u8;
+            for (k, &b) in bytes[..n].iter().enumerate() {
+                core::ptr::write_volatile(dst.add(k), b);
+            }
+            core::arch::asm!("dsb sy"); // frame bytes visible before the descriptor is armed
+            let d = desc(slot);
+            let wrap = if slot == NTX - 1 { TXD_WRAP } else { 0 };
+            write_volatile(d.add(0), bus as u32);
+            write_volatile(d.add(2), (bus >> 32) as u32);
+            write_volatile(d.add(1), (n as u32 & RXD_FRMLEN) | TXD_LAST | wrap); // USED=0: hand it to the GEM
+            core::arch::asm!("dsb sy");
+        }
+        set((slot + 1) % NTX, tail(), infl() + 1);
+        // ONE TSR read per frame (an RP1 register: a PCIe round trip), after arming: a halting error since the last
+        // look resynchronises (this frame included, counted as dropped); otherwise kick an idle transmitter.
+        let ts = r(GEM, TSR);
+        if ts & (TSR_HALTING & !TSR_UBR) != 0 {
+            resync(ts);
+            return None;
+        }
+        if ts & TSR_TGO == 0 {
+            kick();
+        }
+        Some(TXD_LAST | n as u32) // queued (the synchronous path returns the completed status word)
+    }
+
+    /// Top of every WAN poll: reap, re-kick an idle transmitter with frames pending, resynchronise on errors.
+    pub fn service() {
+        bench_tick();
+        if infl() == 0 {
+            return;
+        }
+        check_errors();
+        reap();
+        if infl() > 0 && r(GEM, TSR) & TSR_TGO == 0 {
+            kick();
+        }
+    }
+
+    /// Every frame of ours completed (or resynchronised away).
+    pub fn drain() {
+        if infl() > 0 {
+            let _ = wait_for(|| infl() == 0);
+        }
+    }
+
+    fn cnt() -> (u64, u64) {
+        let (c, f): (u64, u64);
+        unsafe {
+            core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack));
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack));
+        }
+        (c, f)
+    }
+
+    fn burst(n: u32) -> (u32, u64) {
+        let mut frame = [0u8; 60];
+        frame[0..6].copy_from_slice(&[0xff; 6]);
+        frame[6..12].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x01]);
+        frame[12] = 0x88;
+        frame[13] = 0xb5;
+        let mut ok = 0;
+        let (t0, _) = cnt();
+        for i in 0..n {
+            frame[14] = i as u8;
+            if tx_frame(&frame).is_some() {
+                ok += 1;
+            }
+        }
+        drain();
+        (ok, cnt().0 - t0)
+    }
+
+    /// `[P-txasync]`: one synchronous and one asynchronous burst of the same inert frames, 150 s into the WAN loop.
+    fn bench_tick() {
+        let (now, f) = cnt();
+        let at = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(BENCH_AT)) };
+        if at == u64::MAX {
+            return;
+        }
+        if at == 0 {
+            unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(BENCH_AT), now + 150 * f) };
+            return;
+        }
+        if now < at {
+            return;
+        }
+        unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(BENCH_AT), u64::MAX) };
+        const N: u32 = 2000;
+        drain();
+        set_on(false);
+        let (ok_s, t_s) = burst(N);
+        set(head(), head(), 0); // the synchronous path advanced (or reset) TX_SLOT; nothing of ours in flight
+        set_on(true);
+        let s0 = stats();
+        let (ok_a, t_a) = burst(N);
+        let s1 = stats();
+        let ns = |t: u64| t * 1_000_000_000 / f.max(1) / N as u64;
+        let polls_x100 = (s1[1] - s0[1]) as u64 * 100 / N as u64;
+        let (nss, nsa) = (ns(t_s), ns(t_a));
+        let gain = (nsa * 100).checked_div(nss).map_or(0, |r| 100 - r as i64);
+        let pass = ok_s == N && ok_a == N && s1[4] == s0[4] && polls_x100 <= 100 + 10 && nsa * 10 <= nss * 7;
+        crate::_print(format_args!(
+            " [P-txasync] {} — ADR 0067 E2: {} inert 60 B frames per burst; synchronous {} ns/frame ({} sent), asynchronous {} ns/frame ({} sent): {}% less; completion polls per frame {}.{:02} (target <= 1.10: one per frame + one per batch reap), full-ring waits {}, kicks {}, resyncs {} (dropped {}); target >= 30% less\n",
+            if pass { "PASS" } else { "MEASURED" }, N, nss, ok_s, nsa, ok_a, gain, polls_x100 / 100, polls_x100 % 100,
+            s1[2] - s0[2], s1[3] - s0[3], s1[4] - s0[4], s1[5] - s0[5]));
     }
 }
