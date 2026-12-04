@@ -8,7 +8,7 @@ use conductor_core::crypto::{public_key, sign, verify};
 use conductor_engine_entry::{arena_need, op, run, Job, Limits, CANCELLED, HEADER};
 use conductor_p0::core_job::{status, Link};
 use neuro_gguf::hnx::{admit, manifest_for_bundle};
-use neuro_hnx::{build_prefix, kind, scheme, target, Header, Loader, Platform, HEADER_LEN, LEAF_LEN, MAX_SIG};
+use neuro_hnx::{build_prefix, feature, kind, scheme, target, Header, Loader, Platform, HEADER_LEN, LEAF_LEN, MAX_SIG};
 use neuro_kernels::Simd;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
@@ -38,7 +38,7 @@ impl Platform for Node {
         model_target()
     }
     fn features(&self) -> u32 {
-        0
+        feature::TURNS // this host builds models for both turns; the worker offers one turn per slot
     }
     fn engine_abi(&self) -> u16 {
         1
@@ -67,8 +67,9 @@ fn gguf_tokens() -> Vec<Vec<u8>> {
 }
 
 /// One signed gate model: the Conductor's tiny seeded model as an HNX bundle with the given weights seed and signed
-/// `model_id`, loaded and admitted on this host the way the worker engine will. Returns (prefix, bundle, region).
-fn signed_model(seed: u64, id: [u8; 16]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+/// `model_id`, loaded and admitted on this host the way the worker engine will. `role` is the signed role bit
+/// (`feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`), or 0 for a model that states none. Returns (prefix, bundle, region).
+fn signed_model(seed: u64, id: [u8; 16], role: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     // The signed bundle, exactly as the Conductor's test builds it (seeded weights: the answer depends on arithmetic).
     let file = tok_build::tiny_qwen3_gguf_seeded(&gguf_tokens(), CTX as u32, seed);
     let tok = tok_build::blob(&tok_build::Source { tokens: tokens(), merges: vec![], added: vec![256] }, &tok_build::unicode_ranges(), &tok_build::nfc_tables()).unwrap();
@@ -93,6 +94,7 @@ fn signed_model(seed: u64, id: [u8; 16]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         merkle_root: [0; 32],
         payload_kind: kind::LM_BUNDLE,
     };
+    h.manifest.required_features |= role;
     let mut prefix = vec![0u8; HEADER_LEN + bundle.len().div_ceil(1 << 16) * LEAF_LEN + 2 + 64];
     let n = build_prefix(&mut h, &bundle, &mut prefix, |d| {
         let mut o = [0u8; MAX_SIG];
@@ -119,7 +121,7 @@ fn main() {
     let out = std::env::args().nth(1).expect("usage: worker-engine-model <out_dir>");
     let out = std::path::Path::new(&out);
 
-    let (prefix, bundle, region) = signed_model(SEED, [9; 16]);
+    let (prefix, bundle, region) = signed_model(SEED, [9; 16], 0);
 
     // Answer through the Conductor's own entry (conductor_engine_entry::run, the safe form of the C entry the
     // worker calls), with scalar kernels on this host: the same code path the worker core runs.
@@ -172,7 +174,12 @@ fn main() {
 
     // KR-6 (`[P-model-two]`): a second model with other weights and another signed id. The gate loads it in the second
     // slot and requires ENGINE_INVESTIGATE to give THIS model's answer and ENGINE_INFER the first model's.
-    let (prefix2, bundle2, region2) = signed_model(SEED2, [10; 16]);
+    // It is signed for the investigation turn. `model3.prefix` is the FIRST model's bundle under another signed header
+    // (id [11; 16], the explainer's turn): the gate needs one model of each role to see both refusals.
+    let (prefix2, bundle2, region2) = signed_model(SEED2, [10; 16], feature::TURN_INVESTIGATE);
+    let (prefix3, bundle3, _) = signed_model(SEED, [11; 16], feature::TURN_EXPLAIN);
+    assert_eq!(bundle3, bundle, "the third header must cover the first model's bundle");
+    std::fs::write(out.join("model3.prefix"), &prefix3).unwrap();
     assert!(arena_need(&region2, limits).unwrap() <= need, "the second gate model needs a larger arena than the first");
     let (iprogress2, icancel2) = (AtomicU32::new(0), AtomicBool::new(false));
     let mut iresult2 = vec![0u8; HEADER + MAX_ANSWER * 4];
