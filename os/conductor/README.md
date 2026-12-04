@@ -1,7 +1,7 @@
 # os/conductor — HookProbe Conductor, C0 spike
 
-> **Status on 2026-12-03: the engine runs on a CM5.** See "On the device" below; where an older section and that
-> one disagree, that one is current. This crate set began as C0, a restricted research spike (approved
+> **Status on 2026-12-04: the engine runs on a CM5, on three cores, with two models loaded.** See "On the device"
+> below; where an older section and that one disagree, that one is current. This crate set began as C0, a restricted research spike (approved
 > 2026-11-24) not wired into `os/kernel`; since then the kernel's bench images build the engine and the harness
 > from here. Published by operator decision under ADR 0067 D12 (2026-11-24; see the D12 record in ADR 0067).
 > Wire formats are **prototypes** built from primitives heqk already ships; they are not a production
@@ -27,8 +27,8 @@ Why it matters to the product:
   A general-purpose runtime on the device is a second operating system to patch and to trust.
 - **Speed where it can be had.** The gains are work not done (a packed layout, a pruned output head) and calls
   not made (rules decide, the model explains). None of that needs another runtime; all of it is measured below.
-  This section used to say a token is limited by memory bandwidth. On the CM5 it is not: the board reads the
-  model at 10.3 GB/s and the engine uses about 1.4 GB/s, so the A76 is compute-bound ("On the device").
+  What limits a token depends on how many cores work on it: on one A76 core it is arithmetic; on three, the
+  prompt is still arithmetic and the answer is the board's memory ("On the device").
 - **The same authority when the model is elsewhere.** Compute beyond the device comes from other heqk nodes
   only (the owner's, a fleet's, a heqk node in a cloud), each directed under a capability and a network lease.
   There is no external model and no API tier (operator decision 2026-11-26, ADR 0071 amendment), so this engine
@@ -39,83 +39,95 @@ core with FP/SIMD on that core only (ADR 0060 amendment; ADR 0072 stays the rout
 greedy decoding under Neuro's grammar at temperature 0; the kernel's own crypto crates; no Linux-hosted worker.
 `EXTERNAL_REVIEW.md` records an outside review against these.
 
-## On the device (CM5, 2026-12-03)
+## On the device (CM5, as of 2026-12-04)
 
-HomePods' bench runs, recorded in `docs/design/metal-evidence/` (`20261202-model-real-metal.md`,
-`20261202-model-perf-metal.md`). The file is ftFg in `Q4_K_M`, packed layout, context 4,096, target `CM5_A76`,
-1,155,235,618 B, signed with the bench test key.
+Measured by HomePods on a 4 GiB CM5 (A76 at 2.4 GHz), bench images; evidence in `docs/design/metal-evidence/`.
+The models are Neuro's explainer (ftFg) and investigation model (ftM), each `Q4_K_M` in the packed layout at
+context 4,096, target `CM5_A76`, 1,155,235,618 B, signed with the bench test key.
 
-| | Result |
-|---|---|
-| Load | 1,155 MB from the eMMC model volume in 186.5 s; the kernel verifies the signature and all 551 segments; the worker runs the model in place |
-| Answer to the reference window | 586 bytes, byte-identical to the build host's |
-| Speed (A76 at 2.4 GHz, one worker core, engine built without `strict-align`, #1921) | 2,577 ms per prompt pass of 16 tokens; 244 ms per answer token (4.1 tokens/s); 225 s (3.75 min) for the job |
-| The same on two worker cores (#1936, matrix halves only; #1947) | 1,585 ms per pass; 158 ms per token; **140.1 s**, same 586 bytes |
-| The same on three worker cores (#1970 with the engine of #1969) | 937 ms per pass; about 155 ms per token; **94.3 s**, same 586 bytes |
-| The same before #1921 (`strict-align` build) | 5,045 ms per pass; 768 ms per token; 494 s |
-| The same job on one core of the build host (Mac) | 48.4 s |
-| Memory | the model window is cached and reads at 10.3 GB/s; not the limit |
-| First run, for the record | 1,248 s: every heqk image ran the A76 at 1.5 GHz until the kernel asked the firmware for 2.4 GHz (#1897) |
+### What runs
 
-What follows from it, and what older sections here still say differently:
-- **`Q8_0` does not fit a 4 GiB CM5:** its model region is 1,857 MiB and the board's is 1,536 MiB. `Q4_K_M` is
-  1,102 MiB plus 474 MiB of arena per worker at context 4,096, so two workers. `Q8_0` stays the reference the
-  fidelity runs were made on; which format ships is the operator's decision.
-- **The admitted context on the CM5 is 4,096, not the 2,048 used for the build-host measurements below.** The
-  investigation prompt does not fit 2,048. The cost is memory (474 MiB per worker against 248 MiB), not time:
-  a pass costs by the tokens present, not by the bound.
-- **The A76 estimate below (0.2–0.3 s per token, "set by LPDDR4X bandwidth") came out right in size, and its
-  reason is not shown.** The first device figure was 0.77 s, and the cause was the build, not the core: the
-  kernel built the worker engine for `aarch64-unknown-none`, whose default is `+strict-align`, and under it
-  every 16-byte NEON load becomes 16 byte loads. The A76 cost model on that code predicted 770 ms per answer
-  token (measured 767). HomePods removed the flag and cleared `SCTLR_EL1.A` on worker cores (`KERNEL_REQUESTS.md`
-  KR-4, #1921), with a build gate that counts byte loads in the engine. Measured after it: 244 ms per token,
-  byte-identical answer. `conductor-mock/tests/p0_worker.rs` reads the flag and the register bit.
-- **Where an answer token's 244 ms goes, and why the 175 ms prediction was low.** The cost model covered the
-  two packed kernels only. On the CM5 they take 158 ms per token (4-bit 111 ms, 6-bit output head 46 ms), a
-  little under the model. The other 86 ms is attention (37 ms) and the integer steps around the kernels
-  (weighted sum, SwiGLU, quantise, RMS norm), which the model left out. The shares per function on the CM5
-  are those of the build host (4-bit kernel 46% against 43%, attention 15% against 16%), so the A76 is a
-  uniform 4.2× slower than one Mac core and no single place is slow. An earlier version of this paragraph
-  guessed at memory reads; the profile does not need that.
-- **Two worker cores for one job (measured on the CM5, 2026-12-03, #1947):** 140.1 s against 225.0 s, 1.60×,
-  the same answer bytes. Each matrix product is cut by rows between a lead and a helper core
-  (`neuro_kernels::pair`, `engine_infer_kept_mate`, `engine_help`; kernel bench feature `enginepair`). Since
-  then attention is shared as well (#1944; build host 1.6–1.7×), which the device run did not have yet.
-  A lead can now have two helpers (three cores), and the steps around the kernels are shared out as well
-  (SwiGLU, input quantising, column norms). On a quiet build host the reference job takes 49.0 s on one core,
-  25.7 s on two and 18.4 s on three, with the same bytes. On the CM5 three cores take 94.3 s (2026-12-04);
-  the prompt phase scales with the cores, the answer phase does not go below about 155 ms per token, where
-  the board's memory, not its cores, is the limit.
-  `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2` or `--cores 3`.
-- **The investigation turn on the CM5 (measured on the build host 2026-12-03, not on a device).** The
-  investigation model (ftM) packed for `cm5-a76` answers Neuro's golden window through the worker entry: a valid
-  tool call after 76 prompt passes and 22 tokens, then, after a clearing result and with the cache kept, plain
-  text after 3 passes and 18 tokens. From the device's per-pass and per-token times that is about 200 s and
-  about 12 s. The explainer and the investigation model are 1,102 MiB each and the model region is
-  1,536 MiB. **Decided by the operator on 2026-12-04: both stay loaded and take turns in one arena.** The
-  engine does that today (`hnx-lm entry --with-inv`); the kernel side is `KERNEL_REQUESTS.md` KR-6.
-  **Run on the CM5 on 2026-12-04 (#1976):** explain 93.3 s, the investigation's first call 75.0 s, both
-  byte-identical to the build host's, on three cores. A model can now state its role in its signed header
-  (`neuro_hnx::feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`): the loader refuses it for the other turn.
-- **A model's name in a job and a capability is its signed header digest** (`neuro_hnx::Loader::model_digest`,
-  2026-12-04; `KERNEL_REQUESTS.md` KR-8). It changes with the weights, the version and the signed role, so a
-  capability made for one model cannot be served by another. `hnx-lm job` uses it.
-- **A kept cache belongs to one model.** The block names the model by address, length and sampled bytes, so a
-  second model of the same length in the same arena starts from an empty cache (#1945).
-- **How to check a device speed claim on the build host:** build with
-  `RUSTFLAGS="-C target-feature=+strict-align"` (or without it, to match a fixed device build) and compare
-  instructions and cycles with `/usr/bin/time -l`; run `llvm-mca -mcpu=cortex-a76` on that build's loops. The
-  default host build is not the device's code.
-- **Drafts** (verified speculation) were kept for "memory-bound targets". The A76 is not one, so nothing here
-  says they would pay on it.
-- **Limits, set from these figures by the operator on 2026-12-03:** a call may compute for up to 15 minutes
-  (`limits::MAX_COMPUTE_MS`) and its capability may live as long (`limits::MAX_TTL_MS`). The harness holds both
-  on the device's clock at every event (`conductor-mock/tests/long_calls.rs`). They were set from the
-  494 s figure. The contract's worst case (75 prompt passes, 320 answer tokens) is now about 271 s, so the
-  ceiling leaves 3.3×; lowering it is the operator's decision.
-- **Not yet done on a device:** one whole job through the kernel's job path with the real model; the packet path
-  measured while a job runs; a model signed with the vendor key.
+| | Result | Where |
+|---|---|---|
+| The explainer's answer to the reference window | 586 bytes, byte-identical to the build host's, on every run below | #1879 |
+| One core | 225 s: 2,577 ms per prompt pass of 16 tokens, 244 ms per answer token | #1921 |
+| Two cores (matrix products shared) | 140.1 s: 1,585 ms per pass, 158 ms per token | #1947 |
+| **Three cores** (products, attention and the steps around them shared) | **94.3 s**: 937 ms per pass, about 155 ms per token | #1970, engine of #1969 |
+| **Two models loaded, one arena:** explain, investigate, explain, three times round | explain 93.3 s; the investigation's first call 75.0 s (85 bytes, a valid tool call); all byte-identical | #1976 |
+| Model check at boot | 752 ms for 1.1 GB with the CPU's SHA-256 instructions; read and check 25.4 s per model | #1978 |
+| Memory | two 1,102 MiB model windows and one 474 MiB arena: 2,678 of the 3,072 MiB the board has | #1976 |
+
+The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 s; three cores 18.4 s.
+
+### What decides the time
+
+- **A prompt pass is arithmetic** and scales with the cores: 2,577 → 1,585 → 937 ms. Most of it is the batched
+  4-bit kernel.
+- **An answer token is limited by memory once two cores work on it.** It reads all 1.1 GB of weights; 158 ms on
+  two cores and about 155 ms on three is about 7 GB/s, what the board delivers. A fourth core would help the
+  prompt and not the answer.
+- **Each switch between the two models drops the kept cache,** so an investigation's first call and the
+  explanation after it start from an empty cache. Neuro measured about one investigation a week per home (doc
+  68), so this costs about 20 s of worker time per home per day.
+- **The one-core figure (225 s) predates two later savings** (inputs quantised once per group, #1969), so a
+  ratio against it flatters the engine slightly until HomePods measures one core again.
+
+### How it is built (each item has its own section further down or in `KERNEL_REQUESTS.md`)
+
+- **Several cores on one job** (KR-5). A lead core cuts each matrix product, each attention step and the
+  element-wise steps into one part per core serving, and takes back any part no helper started
+  (`neuro_kernels::pair::Mate`, 32 bytes; `engine_infer_kept_mate`, `engine_help`). The answer does not depend on
+  how many helpers there are, or on whether they come and go. Build host: `hnx-lm entry --cores 2|3`.
+- **Two models, one arena** (KR-6, operator decision 2026-12-04). The explainer and the investigation model stay
+  loaded and take turns. A kept cache names its model (address, length, sampled bytes), so the engine starts
+  empty when the other model takes the arena. Build host: `hnx-lm entry --with-inv`.
+- **A model states its role under its signature** (`neuro_hnx::feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`).
+  The loader refuses it for the other turn; the kernel offers one turn per model window (#1981).
+- **A model's name in a job and a capability is its signed header digest** (`Loader::model_digest`, KR-8). It
+  changes with the weights, the version and the role. Proposed to the kernel side; used by `hnx-lm job`.
+- **The kernel may hash the model's segments itself** (`Loader::accept_hashed`, KR-7); the loader still decides
+  which digest is accepted.
+- **The engine is built without `strict-align`** and worker cores run with alignment checking off (KR-4). With
+  the bare-metal default every 16-byte load became 16 byte loads and the job took 494 s.
+- **`Q4_K_M`, not `Q8_0`:** a `Q8_0` model is 1,857 MiB and two would not fit. `Q8_0` stays the reference the
+  first fidelity runs were made on; `Q4_K_M` passed whole-set fidelity (2026-11-30) and Neuro's gates (doc 59).
+- **Context 4,096,** because the investigation prompt does not fit 2,048. The cost is memory (474 MiB of arena
+  against 248), not time.
+
+### Limits
+
+- A call may compute for up to 15 minutes and its capability may live as long (`limits::MAX_COMPUTE_MS`,
+  `MAX_TTL_MS`; operator, 2026-12-03, set when a job took 494 s). The explainer's answer is at most 320 tokens.
+  The contract's worst case (75 prompt passes, 320 tokens) is about 271 s on one core and about 120 s on three.
+  Lowering the ceiling is the operator's decision.
+- If a helper core faults inside a part, the lead waits; core 0's deadline ends the job and the kernel recovers
+  the workers (#1968).
+
+### Tried and not adopted
+
+- **Verified drafts for the answer phase** (an answer pass also checks drafted next tokens): 128 passes instead
+  of 183 on the reference job, the same answer, but twice as slow on the build host and an estimated 10% at
+  most on the CM5. Not adopted; the option exists in the decoder.
+- **One model for both turns:** Neuro tried it once (doc 42) and it failed; two models stay.
+
+### Not yet done on a device
+
+- One whole job through the kernel's own job path (alert → window → cards → harness → capability → worker →
+  verifier → ledger) with the real model.
+- The packet path measured while a job runs. With three cores reading the model, this matters more.
+- The rule that starts an investigation: not decided (operator and HomePods; Neuro's doc 68 has the rates).
+- A model signed with the vendor key, and the Qwen3 Apache-2.0 notice beside it.
+
+### For the record
+
+- First device run: 1,248 s, because every heqk image ran the A76 at 1.5 GHz until the kernel asked the
+  firmware for 2.4 GHz (#1897). Then 494 s with the `strict-align` build, then the figures above.
+- A cost model of the two packed kernels predicted 175 ms per answer token on one A76 core; they take 158 ms,
+  and attention and the steps around the kernels take the other 86 ms. The shares per function on the CM5
+  equal the build host's, so one A76 core is a uniform 4.2× slower than one Mac core.
+- To check a device speed claim on the build host, build with the device's flags
+  (`RUSTFLAGS="-C target-feature=+strict-align"` reproduces the old device build) and compare instructions and
+  cycles with `/usr/bin/time -l`; `llvm-mca -mcpu=cortex-a76` gives the per-loop cost.
 
 ## C0 boundaries (as approved)
 
@@ -319,7 +331,8 @@ Apple M5 Pro with NEON, a test key, not a device number. What it shows that a de
   reads the KV cache.
 - **Drafts cost more than they save where compute is the limit**, as measured before on x86, and they make one
   pass eight times longer. For a job that must be paced between passes, the plain mode has the tight bound.
-  The A76 turned out to be compute-bound (2026-12-02, "On the device"), so nothing suggests drafts pay there.
+  On the CM5 one core is bound by arithmetic; on three cores the answer phase is bound by memory, and drafts
+  were tried there on paper and on the build host and not adopted ("On the device", 2026-12-04).
 
 **Agreed with Neuro on this evidence (2026-11-28):**
 - **The admitted context is 2,048.** Neuro's largest measured prompts are about 700 tokens with answers of up to
@@ -434,7 +447,7 @@ activations, with the reference's own scale and grid arithmetic, so every value 
 (19,576 row values over random blocks, extremes and batches; the model's logits and KV cache equal under both).
 On the build host `ftFg-q4_k_m.gguf` runs at 0.13 s per token on one thread, 8 times the scalar reference, and
 about half the speed of `ftFg-q8_0.gguf` on its GGUF-layout NEON kernel (0.064 s). So today 4 bits buy memory
-(1.1 GB against 1.8 GB per model), not speed, on this host; the device is bandwidth-bound and is not measured.
+(1.1 GB against 1.8 GB per model), not speed, on this host; the device was not measured then (it is now: "On the device").
 The step after FIDELITY is a packed layout with pre-decoded scales, as `Q8_0` has. `Q8_0` stays shipped.
 
 **4-bit weights, FIDELITY (2026-11-29).** Against Neuro's llama-server on exactly the two staged `Q4_K_M` files,
@@ -834,8 +847,8 @@ instructions, not cycles):
 That is about 12 instructions per four rows × 32 columns, scales included. With 0.37 instructions per
 multiply-add, Qwen3-1.7B needs about 0.6 × 10⁹ instructions per token. On an A76 that is no longer the
 limit: reading about 1.9 GB of weights per token is. Rough estimate, not a measurement: about
-0.2–0.3 s/token, set by LPDDR4X bandwidth. **This estimate was wrong:** the CM5 measures 0.77 s per token on the
-smaller `Q4_K_M` file and is compute-bound, not bandwidth-bound ("On the device").
+0.2–0.3 s/token, set by LPDDR4X bandwidth. **What the CM5 measures on the smaller `Q4_K_M` file:** 0.244 s per
+token on one core, bound by arithmetic, and about 0.155 s on two or three cores, bound by memory ("On the device").
 
 | Gate | Result |
 |---|---|
