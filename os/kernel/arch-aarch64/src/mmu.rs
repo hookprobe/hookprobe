@@ -87,10 +87,7 @@ fn align_up(x: usize, a: usize) -> usize {
 }
 
 #[cfg_attr(feature = "framefree", allow(dead_code))] fn zero_frame(pa: usize) {
-    let p = pa as *mut u64;
-    for i in 0..(PAGE / 8) {
-        unsafe { write_volatile(p.add(i), 0) };
-    }
+    crate::zero::zero(pa, PAGE); // ADR 0067 E5: DC ZVA when the MMU is on, the word loop before
 }
 
 fn block_desc(base: usize, attr: u64, sh: u64, ap: u64) -> u64 {
