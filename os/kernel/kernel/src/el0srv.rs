@@ -1148,6 +1148,9 @@ pub mod keyer {
         let s = bus_srv()?;
         let mut inp = [0u8; rxmsg::IN_LEN];
         rxmsg::encode_in(sdb, max_dry, skip, block, rx.len(), &mut inp);
+        if cfg!(feature = "sdio-cardint") {
+            rxmsg::set_cardint(&mut inp); // M3.2: the poll is gated on the host's CARD_INT bit
+        }
         let mut o = [0u8; OUT_MAX];
         let (c, n) = s.call_lean(CMD_RX_READ, &inp, &mut o);
         if !matches!(c, Call::Done(ST_OK, ..)) {
@@ -1185,7 +1188,7 @@ pub mod keyer {
             return Some((before.min(VEC_MAX), hal::wifisrvabi::VecStop::Limit as u8, false, 0));
         }
         let mut inp = [0u8; rxvmsg::IN_LEN];
-        rxvmsg::encode_in(&rxvmsg::In { sdb, skip_int: skip, block_rx: block, max, cap: hal::el0ring::FRAME_MAX as u16 }, &mut inp);
+        rxvmsg::encode_in(&rxvmsg::In { sdb, skip_int: skip, block_rx: block, max, cap: hal::el0ring::FRAME_MAX as u16, cardint: cfg!(feature = "sdio-cardint") }, &mut inp);
         let mut o = [0u8; rxvmsg::OUT_LEN];
         let (c, n) = s.call_lean(CMD_RX_READV, &inp, &mut o);
         if matches!(c, Call::Backoff) {
