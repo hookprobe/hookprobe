@@ -420,6 +420,10 @@ both on the kernel side.
 > were shared out too (SwiGLU, input quantising, column norms; 2026-12-04): one core 49.0 s, two cores 25.7 s
 > (1.9×), three cores 18.4 s (2.7×). If a helper is reset while inside `engine_help`, zero the mate page before the next job (its
 > "serving" count would stay one too high: answers stay right, the split becomes uneven).
+> **Measured on the CM5 with three cores (HomePods, 2026-12-04, #1970):** 101.5 s with the engine of #1965 and
+> **94.3 s** with the engine of #1969, against 225 s on one core and 140.1 s on two; the same 586 bytes each
+> time. Prompt phase 65.6 s (937 ms per pass), answer phase 28.6 s (6.4 tokens/s). The answer phase is the same
+> on two and three cores: it reads all 1.1 GB of weights per token and is bound by the board's memory.
 > **One thing this request got wrong:** item 2 below names the model region and the lead's arena. The helper
 > also needs the lead's **stack**, read-write: the posted closure, the matrix halves' descriptors and the
 > result flag it writes live in the lead's frames. HomePods saw that and map it.
@@ -550,6 +554,20 @@ this ran on a device.
 `[P-model-two]`: both windows admitted; the explainer's golden answer (586 B) and the investigation's first
 call (85 B: `<tool_call>` `lookup_reputation` on `R1`) byte-identical to the build host's, in that order and
 back again, in one arena.
+
+## KR-7 — The kernel hashes the model's segments itself (asked by HomePods for M1.4, 2026-12-04; done on the Conductor side)
+
+`neuro_hnx::Loader::accept_hashed(index, region_len, leaf)` is `accept_in_place` for a caller that computed the
+segment's leaf hash itself: SHA-256 over one zero byte and then the segment's bytes (RFC 6962, `leaf_hash`).
+The loader makes the same checks (a failed load, the region's size, the index, a duplicate), compares `leaf`
+with the table under the verified signature, and a mismatch fails the load for good. Which digest is accepted
+is still decided in the loader; only who runs SHA-256 over the bytes moves.
+
+- **The caller's promise:** `leaf` was computed from the bytes that are in the region now and stay there.
+- **Not offered, on purpose:** the table's leaves (`leaf_at`). With them `accept_hashed(i, len, leaf_at(i))`
+  would accept anything, and a mistake of that kind would not show in any gate.
+- **The zero byte matters:** plain SHA-256 of the segment is refused (tested).
+- Tests: `neuro-hnx/tests/hnx.rs`, `segments_hashed_by_the_caller_are_checked_against_the_signed_table`.
 
 ## Order and what needs no kernel change meanwhile
 

@@ -51,6 +51,7 @@ HomePods' bench runs, recorded in `docs/design/metal-evidence/` (`20261202-model
 | Answer to the reference window | 586 bytes, byte-identical to the build host's |
 | Speed (A76 at 2.4 GHz, one worker core, engine built without `strict-align`, #1921) | 2,577 ms per prompt pass of 16 tokens; 244 ms per answer token (4.1 tokens/s); 225 s (3.75 min) for the job |
 | The same on two worker cores (#1936, matrix halves only; #1947) | 1,585 ms per pass; 158 ms per token; **140.1 s**, same 586 bytes |
+| The same on three worker cores (#1970 with the engine of #1969) | 937 ms per pass; about 155 ms per token; **94.3 s**, same 586 bytes |
 | The same before #1921 (`strict-align` build) | 5,045 ms per pass; 768 ms per token; 494 s |
 | The same job on one core of the build host (Mac) | 48.4 s |
 | Memory | the model window is cached and reads at 10.3 GB/s; not the limit |
@@ -83,7 +84,9 @@ What follows from it, and what older sections here still say differently:
   then attention is shared as well (#1944; build host 1.6–1.7×), which the device run did not have yet.
   A lead can now have two helpers (three cores), and the steps around the kernels are shared out as well
   (SwiGLU, input quantising, column norms). On a quiet build host the reference job takes 49.0 s on one core,
-  25.7 s on two and 18.4 s on three, with the same bytes; the device has run only the first two-core form.
+  25.7 s on two and 18.4 s on three, with the same bytes. On the CM5 three cores take 94.3 s (2026-12-04);
+  the prompt phase scales with the cores, the answer phase does not go below about 155 ms per token, where
+  the board's memory, not its cores, is the limit.
   `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2` or `--cores 3`.
 - **The investigation turn on the CM5 (measured on the build host 2026-12-03, not on a device).** The
   investigation model (ftM) packed for `cm5-a76` answers Neuro's golden window through the worker entry: a valid
