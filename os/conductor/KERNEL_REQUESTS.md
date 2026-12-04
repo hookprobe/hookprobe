@@ -402,8 +402,9 @@ both on the kernel side.
 > the helper core, `engine_infer_kept_mate` on a lead whose environment carries a mate word, `smp::pair_workers`
 > before the workers start. The mate is one zeroed page, which `Mate` now promises is a valid empty slot
 > (`repr(C)`, `neuro-kernels/tests/pair.rs`). The helper's stop flag is its own cancel word, set by core 0 on
-> the lead's `Done`. **Not yet run on a CM5:** `[P-model-pair]` (byte identity and the time against 225 s) waits
-> for the bench, which is down after an unrelated eMMC test.
+> the lead's `Done`. **Run on a CM5 on 2026-12-03 (#1947): PASS, 140.1 s against 225.0 s on one core (1.60×),
+> the same 586 bytes, 49,667 halves run by the helper.** Per prompt pass 1,585 ms, per answer token 158 ms. That
+> image had the matrix halves only; attention sharing (#1944) is not measured on a device yet.
 > **Since 2026-12-03 evening attention is shared too** (half of the columns in a prompt pass, half of the heads
 > for one column). It needs nothing new from the kernel: the helper's scratch is a buffer of the lead's arena
 > that is idle during attention, and 512 bytes on the lead's stack. Build host: the same 586 bytes, 35–37 s
@@ -483,6 +484,63 @@ The host was under another user's load (load average 9 to 30), so the absolute t
 `neuro-kernels/tests/kqp.rs` (cut matrices equal the reference), `neuro-lm/tests/qwen3_kq.rs` (logits and
 cache, scalar and NEON, three kinds of helper), `neuro-gguf/tests/gguf.rs` (a session's tokens),
 `conductor-mock/tests/p0_worker.rs` (the two entries: same result block and kept cache, null pointers refused).
+
+## KR-6 — Two models resident, one arena (operator decision, 2026-12-04)
+
+**Decided by the operator on 2026-12-04:** on the 4 GiB CM5 the explainer (ftFg) and the investigation model
+(ftM) are both loaded, and they take turns in one arena. The alternatives (swapping the model per
+investigation, run-time adapters, investigation off the device, a larger board) are not the direction.
+
+### What the engine already does (nothing new is needed in it)
+
+Both models have the same dimensions, so the same arena size (473.6 MiB at context 4,096) and layout. One arena
+and one `Kept` block serve both: the block names the model its cache belongs to (address, length, sampled
+bytes; #1945), so the engine starts from an empty cache when the other model takes the arena, and reuses the
+cache when the same model comes back to it unchanged.
+
+Run on the build host with the two CM5 files (`hnx-lm entry --hnx <ftFg> --with-inv <ftM>`), one arena, one
+kept block; every answer equals the one that model gives alone from an empty cache:
+
+| Step | Model | Prompt passes | Prompt tokens not fed again | Answer tokens | CM5 estimate, one core / two cores |
+|---|---|---|---|---|---|
+| Explain | ftFg | 70 | 0 | 184 | 225 s / 140 s |
+| Investigate, call 1 | ftM | 76 | 0 (the arena held the other model's cache) | 22 | 201 s / 124 s |
+| Investigate, call 2, after the tool's result | ftM | 3 | 1,190 | 18 | 12 s / 8 s |
+| Explain the same window again | ftFg | 70 | 0 (dropped at the switch) | 184 | 225 s / 140 s |
+| Explain once more | ftFg | 1 | 1,114 | 184 | 47 s / 31 s |
+
+The estimates use your measured per-pass and per-token times (#1921 for one core, #1947 for two). None of
+this ran on a device.
+
+### What it needs from the kernel
+
+1. **Two model windows.** Two HNX files admitted and resident at once, each verified as today. Each is
+   1,155,242,240 B on the volume (1,102 MiB in memory). The model volume holds both, with A/B halves as you see fit.
+2. **Which model a job runs on.** The op can decide it: `ENGINE_INFER` (0x0100) on the explainer's window,
+   `ENGINE_INVESTIGATE` (0x0102) on the investigation model's. The engine does not check that pairing; a
+   wrong window gives a model's honest answer to a prompt it was not trained for, so the binding belongs in
+   the executive, from the two files' signed headers (their `model_id` differ).
+3. **One arena, one `Kept` block per worker.** Zero the block when a window is loaded or the arena is granted,
+   as today. Do **not** zero it between jobs on different models: the engine decides.
+4. **Memory.** 2 × 1,102 MiB + one 474 MiB arena = 2,678 MiB, against 1,536 + 2 × 474 = 2,484 MiB reserved
+   today: 194 MiB more. A window need not be physically contiguous; the engine reads one virtual range.
+   - If the 194 MiB are not there: both files have the same layout and the embedding lies at the same payload
+     offset, so with Neuro's ftM re-quantised from its `Q8_0` about 120 of the 551 two-MiB segments have equal
+     Merkle leaves in both files. One physical copy mapped into both windows brings the total to about
+     2,430 MiB. That form of ftM is not gated yet (Neuro: one run), so say so before relying on it.
+5. **With the pair (KR-5):** the helper maps both windows, read-only, at the lead's addresses.
+
+### What it costs
+
+- An investigation's first call always starts from an empty cache (about 200 s on one core, about 125 s on
+  two), and the explanation after an investigation starts from an empty cache too.
+- One job at a time on the board, as with KR-5.
+
+### Bench rows asked, when it exists
+
+`[P-model-two]`: both windows admitted; the explainer's golden answer (586 B) and the investigation's first
+call (85 B: `<tool_call>` `lookup_reputation` on `R1`) byte-identical to the build host's, in that order and
+back again, in one arena.
 
 ## Order and what needs no kernel change meanwhile
 
