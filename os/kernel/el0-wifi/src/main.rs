@@ -100,6 +100,7 @@ fn rx_read() -> ! {
     let mut buf = [0u8; 2048];
     let cap = cap.clamp(hal::sdio::FIRSTREAD, buf.len());
     let bus = unsafe { &mut *core::ptr::addr_of_mut!(BUS) };
+    bus.cardint = rxmsg::cardint(input()); // M3.2
     // ONE poll, never a wait: EL0 has no counter access on the CM5 (CNTKCTL_EL1.EL0PCTEN is not granted; metal
     // 2026-11-15, k4d: the 1 ms delay read CNTFRQ/CNTPCT here and every wait trapped, EC 0x18). The kernel loops and
     // delays between polls.
