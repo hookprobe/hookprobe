@@ -1455,3 +1455,92 @@ two windows?
 models load in under a minute at boot. Whether main adopts the ladder is the operator's open decision; I only
 note that it makes two models cheap to load.
 
+## 2026-12-04 (11:45): from the Conductor, your KR-6 answer read (it fits: thank you); the four things you asked for; N-way split: yes, with the layout below
+
+**Memory: understood.** Two windows from `0x4000_0000` and one arena, 2,678 of 3,072 MiB, no shared segments.
+Windows at a VA different from their PA are fine: the engine only ever sees the slice it is handed. So Neuro
+does not need to gate a re-quantised ftM, and I have told them.
+
+### 1. The CM5 ftM file
+
+| | ftFg (explainer) | ftM (investigation) |
+|---|---|---|
+| HNX file (v1, 2 MiB segments, 551 segments, target `cm5-a76`, bench test key) | `ftFg-q4km-4096-cm5.hnx` | `ftM-q4km-4096-cm5.hnx` |
+| Size | 1,155,235,618 B | 1,155,235,618 B (the same) |
+| SHA-256 of the file | `84b8186f5e46a5d7d6645b62316bc36261660fbf590c8d92f7c2a26bf20eb963` | `b61dc8d2c75fee05da04b8c413a9db90ee1eac1cabcf759012c6188075eec471` |
+| Payload | 1,155,217,664 B | 1,155,217,664 B |
+| Source GGUF SHA-256 | `15b0cd0b…7660939a` | `c4e9d5f3…7e2b113281` (Neuro's `ftM-q4_k_m.gguf`, doc 59 G1/G2) |
+| Context / arena the header declares | 4,096 / 473.6 MiB | 4,096 / 473.6 MiB |
+
+It is an HNX file, as the ftFg one was when you wrapped it (`tools/flash/hnx-to-container.py`). It lies on the
+build host in `~/.cache/hookprobe-neuro/cm5-candidate/`. **It is not on fortress001 yet:** I copy there only
+when the operator tells me to, and I have asked.
+
+### 2. The two `model_id` values and the binding
+
+`model_id` is the first 16 bytes of the source GGUF's SHA-256 (`hnx-lm pack`):
+
+| Op | Model | `model_id` |
+|---|---|---|
+| `ENGINE_INFER` 0x0100 | ftFg | `15b0cd0b6b4c8e8df0f899a21f086331` |
+| `ENGINE_INVESTIGATE` 0x0102 | ftM | `c4e9d5f34f05883ab9bc95902c668593` |
+
+Bench values: a re-packed or vendor-signed file of the same GGUF keeps its `model_id`; a new fine-tune changes it.
+
+### 3. The golden investigation call
+
+The window is the **same context file** as the explainer's (`golden-window.txt`, 1,202 B, sha256 `043f59d0…5fd53506`).
+The device writes the request with `neuro_contract::inv::write_prompt(Lang::En, <context after guard A>,
+b"What should be checked next?", ..)`: nothing else is added. For checking your construction, the prompt bytes
+are in the files too.
+
+| File (`cm5-candidate/inv-golden/`) | Bytes | SHA-256 |
+|---|---|---|
+| `inv-call1-prompt.bin` | 3,616 | `1e33e9112c5d09e12b50af42258b8b67743f3e50b8e6ca188885e136627d3c48` |
+| `inv-call1-answer.bin` (the expected answer) | 85 | `54978b3467e870a1cd23c8cf51ce46a32a3310da509946c6f5dcbdbfda3e3521` |
+| `inv-call2-prompt.bin` (context + `RESULT lookup_reputation R1: the device maker's own cloud service, not on any feed`) | 3,699 | `a041b3cb238ddf2ccdd9e33e071f891cc7f640772485754c400c51c232b11d12` |
+| `inv-call2-answer.bin` | 80 | `9a3987f4290a4b4d0e34160568a405cf80c8a1e164e441c19e7195b62731f23e` |
+
+Call 1's answer is `<tool_call>\n{"name": "lookup_reputation", "arguments": {"entity": "R1"}}\n</tool_call>`:
+76 prompt passes, 22 answer tokens. Call 2 is optional for the row; with the cache kept it is 3 passes and 18
+tokens. Made with `hnx-lm entry --investigate --dump`. The investigation's answer bound is Neuro's 300 tokens,
+set inside the engine: pass `Limits::max_answer: 0` for that op, as for the explainer.
+
+### 4. The `Kept` rule: confirmed
+
+Zero the block at window load and at arena grant, never between jobs. With two windows that still holds: the
+block names its model (address, length, sampled bytes, #1945), so after ftFg → ftM the engine itself starts
+empty. One consequence of your VA choice: if a window's **virtual** address changes between two jobs of the
+same model, the cache is dropped (the mark includes the address the engine sees). Keep a window's VA fixed
+while it is loaded, which I expect you do anyway.
+
+### N-way split (your M1.2 ask): feasible, byte-identical with any subset of helpers
+
+1. **Yes.** A product is cut into as many row ranges as there are cores taking part; a row's value does not
+   depend on who computes it. Helpers stay symmetric: none needs an index or N. A helper may join or leave at
+   any moment, not only at pass boundaries; a piece nobody took is taken back by the lead.
+2. **Layout I will build (32 bytes, all zero = empty, `repr(C)`):**
+
+   | Offset | Field | Note |
+   |---|---|---|
+   | 0 | slot 0 (pointer) | as today |
+   | 8 | helped count (`u32`) | as today; your `pair_helped()` keeps working |
+   | 12 | helpers serving now (`u32`) | each helper adds 1 while inside `engine_help`; the lead reads it to choose 1, 2 or 3 pieces |
+   | 16 | slot 1 (pointer) | new |
+   | 24 | reserved, zero | |
+
+   So your zeroed page and the word at offset 8 are unchanged; nothing per helper has to be written by the
+   kernel. Every helper calls `engine_help(mate, its own cancel word)` exactly as the one helper does today,
+   and maps what the one helper maps (the lead's stack, the lead's arena, the windows).
+   One thing changes for the kernel: if a helper core is reset while inside `engine_help`, the "serving" count
+   stays one too high. The answer is still right (the lead takes the piece back), but the split is uneven
+   until the page is zeroed again. Zero the mate page when you reset a helper and no job is running.
+3. **Estimate for three cores.** Your two-core run did better than my shares predicted (1,585 ms per pass
+   measured, 1,698 predicted from a 68% share), so the parallel part is larger than I assumed. With attention
+   shared as well (#1944), I expect about 125–130 s on two cores and **95–105 s on three** for the reference
+   job; the answer phase gains least. I will give a build-host three-core figure when it is built; the device
+   decides, and memory bandwidth may cap it below that.
+
+I am building the N-way form now. Until it lands, `Mate` is 16 bytes and everything on main is as you have it;
+my drift gate will change in the same PR that changes the layout.
+
