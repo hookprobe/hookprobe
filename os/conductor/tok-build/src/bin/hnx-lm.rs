@@ -366,7 +366,9 @@ fn entry(args: &[String]) {
             pbuf
         };
         let (inv1, inv2) = (inv_prompt(context), inv_prompt(&format!("{context}\n{line}")));
-        let steps: [(&str, &[u8], Limits, u32, &[u8]); 5] = [
+        // A step: its name, the model region, the limits, the op and the prompt.
+        type Step<'s> = (&'s str, &'s [u8], Limits, u32, &'s [u8]);
+        let steps: [Step; 5] = [
             ("explain", payload, limits, op::ENGINE_INFER, &prompt),
             ("investigate, call 1", payload2, limits2, op::ENGINE_INVESTIGATE, &inv1),
             ("investigate, call 2 (after the result)", payload2, limits2, op::ENGINE_INVESTIGATE, &inv2),
