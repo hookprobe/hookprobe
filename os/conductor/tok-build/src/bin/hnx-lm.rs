@@ -240,6 +240,12 @@ fn admitted(args: &[String]) -> neuro_gguf::hnx::Admitted<'static> {
 
 /// The admitted model and the verified payload it lies in (what a compute core is handed as its model region).
 fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]) {
+    let (ad, payload, _) = loaded_named(args);
+    (ad, payload)
+}
+
+/// [`loaded`], and the model's name in a job and a capability (`Loader::model_digest`).
+fn loaded_named(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8], [u8; 32]) {
     let path = need(args, "--hnx");
     let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]), turns: role_arg(args).unwrap_or(neuro_hnx::feature::TURNS) };
     let mut f = std::fs::File::open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
@@ -285,7 +291,14 @@ fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]
     let region: &'static [u8] = region.leak();
     let ad = admit(&loader, region).unwrap_or_else(|e| die(&format!("admission refused: {e:?}")));
     let payload = loader.finish_lm(region).unwrap_or_else(|e| die(&format!("payload: {e:?}")));
-    (ad, payload)
+    let name = loader.model_digest();
+    let role = match neuro_hnx::feature::turn(loader.header().manifest.required_features) {
+        Some(neuro_hnx::feature::TURN_EXPLAIN) => "explainer",
+        Some(_) => "investigation",
+        None => "none stated",
+    };
+    println!("model digest (its name in a job and a capability): {}; signed role: {role}", name.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    (ad, payload, name)
 }
 
 /// The engine job as a worker core will run it (`conductor_engine_entry`, ADR 0060 S2b): the verified payload as
@@ -870,7 +883,7 @@ fn job(args: &[String]) {
     use conductor_core::harness::{Harness, Outcome};
     use conductor_core::job::Verdict;
     use conductor_mock::disk::{Disk, Platter};
-    use conductor_mock::{env_with, policy_p1, Ev, JobBuilder, Kernel, Remote, DEVICE_SEED, MODEL, WORKER_SEED};
+    use conductor_mock::{env_with, policy_p1, Ev, JobBuilder, Kernel, Remote, DEVICE_SEED, WORKER_SEED};
     use conductor_p0::P0Executor;
     use conductor_worker::{Layout, ResultKey, Worker};
     use neuro_gguf::p0::{self, Mem, Session};
@@ -911,7 +924,9 @@ fn job(args: &[String]) {
     let n_jobs: u8 = arg(args, "--jobs").map_or(if n_ctx == 0 { 2 } else { n_ctx.min(255) as u8 }, |v| v.parse().unwrap_or_else(|_| die("--jobs")));
 
     // The node: verify, load, admit, open one session, serve one model.
-    let ad: &'static neuro_gguf::hnx::Admitted<'static> = Box::leak(Box::new(admitted(args)));
+    // The job and the node name the model by its signed header digest, not by a constant.
+    let (ad, _, model_name) = loaded_named(args);
+    let ad: &'static neuro_gguf::hnx::Admitted<'static> = Box::leak(Box::new(ad));
     if ad.bundle.is_none() {
         die("this container is a bare GGUF payload; a node needs the bundle");
     }
@@ -934,7 +949,7 @@ fn job(args: &[String]) {
     let session = Session::open(ad, sd, MAX_BATCH, mem).unwrap_or_else(|e| die(&format!("session: {e:?}")));
     let t0 = Instant::now();
     let clock: Box<dyn FnMut() -> u64> = Box::new(move || t0.elapsed().as_millis() as u64);
-    let exec = P0Executor::new(session, MODEL, vec![0u32; 1 << 17].leak(), vec![0u8; 1 << 17].leak(), clock);
+    let exec = P0Executor::new(session, model_name, vec![0u32; 1 << 17].leak(), vec![0u8; 1 << 17].leak(), clock);
     let layout = Layout { high_water_lo: 64, epoch_lo: 66 };
     let mut node = Node(Worker::boot(Disk::new(&Platter::default()), layout, Key(WORKER_SEED), exec, public_key(&DEVICE_SEED), Tier::P1).unwrap_or_else(|| die("the worker's store is unreadable")));
     println!("node: one session, {}, serving one model; worker key and store are this host's test doubles", sd.name());
@@ -943,7 +958,7 @@ fn job(args: &[String]) {
     let mut k = Kernel::new(policy_p1(), Tier::P1);
     for j in 0..n_jobs {
         let evidence: Vec<Ev> = facts.iter().enumerate().map(|(i, t)| Ev { id: i as u16 + 1, class: DataClass::Public, required: i == 0, text: t.clone() }).collect();
-        let mut b = JobBuilder { job_id: [j + 1; 16], tools: 0, l0: l0 as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, ..Default::default() };
+        let mut b = JobBuilder { job_id: [j + 1; 16], tools: 0, l0: l0 as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, model: model_name, ..Default::default() };
         // A window's context, as `neuro_contract::cards` writes it, in place of the facts. Which data class the
         // context has is the kernel's call; this host tool sends it as the test policy allows.
         let ctxs: Vec<String> = args.iter().enumerate().filter(|(_, a)| *a == "--context").filter_map(|(i, _)| args.get(i + 1).cloned()).collect();

@@ -466,6 +466,15 @@ impl<'a> Loader<'a> {
         Ok(Self { header: h, table, seen: [0; SEEN_WORDS], received: 0, failed: false })
     }
 
+    /// **The name of this exact signed model in a job and in a capability** (`model_digest`, 32 bytes): the
+    /// digest the signature was verified over ([`Header::signed_digest`]). It covers the whole header: the
+    /// model's id and version, its role, its manifest, the licence and the Merkle root of every payload byte.
+    /// So two files have the same name only if they are the same signed model, and a capability that carries
+    /// it cannot be served by another fine-tune, another version or a model signed for the other turn.
+    pub fn model_digest(&self) -> [u8; 32] {
+        self.header.signed_digest()
+    }
+
     pub fn header(&self) -> &Header {
         &self.header
     }

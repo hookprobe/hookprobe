@@ -481,6 +481,38 @@ fn a_model_signed_for_one_turn_loads_only_where_that_turn_runs() {
     assert_eq!(opens(&build(&payload, h, DEV_SEED).0, feature::TURNS), Err(Refusal::Features));
 }
 
+#[test]
+fn a_models_name_is_its_signed_header_digest() {
+    // `Loader::model_digest` is what a job and a capability carry as `model_digest`: the same for the same
+    // signed file, different for anything else that could be loaded in its place.
+    let payload = q4_payload(64, 512, 19);
+    let other_payload = q4_payload(64, 512, 20);
+    let name = |payload: &[u8], edit: &dyn Fn(&mut Header)| {
+        let mut h = header_for(payload, 12);
+        edit(&mut h);
+        let (prefix, built) = build(payload, h, DEV_SEED);
+        let l = Loader::open(&prefix, &dev()).unwrap();
+        assert_eq!(l.model_digest(), built.signed_digest(), "the digest the signature was made over");
+        l.model_digest()
+    };
+    let base = name(&payload, &|_| {});
+    assert_eq!(base, name(&payload, &|_| {}), "the same signed model has the same name");
+    let others = [
+        ("other weights", name(&other_payload, &|_| {})),
+        ("a later version", name(&payload, &|h| h.model_svn += 1)),
+        ("another model id", name(&payload, &|h| h.model_id[0] ^= 1)),
+        ("signed for the explainer's turn", name(&payload, &|h| h.manifest.required_features |= neuro_hnx::feature::TURN_EXPLAIN)),
+        ("signed for the investigation turn", name(&payload, &|h| h.manifest.required_features |= neuro_hnx::feature::TURN_INVESTIGATE)),
+        ("another evaluation report", name(&payload, &|h| h.eval_sha256[0] ^= 1)),
+    ];
+    for (i, (what, d)) in others.iter().enumerate() {
+        assert_ne!(*d, base, "{what}");
+        for (other_what, e) in &others[..i] {
+            assert_ne!(d, e, "{what} against {other_what}");
+        }
+    }
+}
+
 // ------------------------------------------------------------------ the one trust policy (`policy`)
 
 mod model_policy {

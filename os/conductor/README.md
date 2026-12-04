@@ -98,6 +98,9 @@ What follows from it, and what older sections here still say differently:
   **Run on the CM5 on 2026-12-04 (#1976):** explain 93.3 s, the investigation's first call 75.0 s, both
   byte-identical to the build host's, on three cores. A model can now state its role in its signed header
   (`neuro_hnx::feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`): the loader refuses it for the other turn.
+- **A model's name in a job and a capability is its signed header digest** (`neuro_hnx::Loader::model_digest`,
+  2026-12-04; `KERNEL_REQUESTS.md` KR-8). It changes with the weights, the version and the signed role, so a
+  capability made for one model cannot be served by another. `hnx-lm job` uses it.
 - **A kept cache belongs to one model.** The block names the model by address, length and sampled bytes, so a
   second model of the same length in the same arena starts from an empty cache (#1945).
 - **How to check a device speed claim on the build host:** build with

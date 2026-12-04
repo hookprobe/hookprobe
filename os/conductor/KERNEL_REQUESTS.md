@@ -608,6 +608,54 @@ is still decided in the loader; only who runs SHA-256 over the bytes moves.
 - **On the CM5 (HomePods, #1978):** the model verify went from 7,982 ms to 752 ms with the SHA2 instructions on
   core 0; a flipped byte is still refused. Read and verify are 25.4 s per model with the shipped eMMC mode.
 
+## KR-8 — What "the model" in a job and a capability is on a device (2026-12-04)
+
+**Found while checking the two-model path; nothing is broken today.** A job (`JobSpec::model_digest`) and every
+capability made for it (`Capability::model_digest`) name a model in 32 bytes, and a node refuses a model it does
+not serve (`conductor_p0::code::MODEL`; your `RingExecutor::serves`). What those 32 bytes are on a device was
+never written down: the gates use a recorded constant, and so did the build host's job path until today.
+
+### The definition
+
+`model_digest` is **`neuro_hnx::Loader::model_digest()`: the digest the model file's signature was verified
+over** (`Header::signed_digest`). It covers the whole signed header: model id, version, signed role, manifest,
+licence, evaluation report and the Merkle root of every payload byte. Two files share it only if they are the
+same signed model.
+
+What that buys, with two models on one board and model updates over time:
+- a capability made for the explainer cannot be served by the investigation model, or the reverse;
+- a capability made before a model update cannot be served by the model after it (the version and the Merkle
+  root are in the name), so a recorded call cannot be replayed onto new weights;
+- with a signed role, three things must agree for a call to run: the capability's op, the role bit of the
+  model in that window, and the capability's model name.
+
+### What it needs from the kernel
+
+1. `jobissue::issue(.., model, ..)` gets the name of the model the job's turn runs on: the explainer window's
+   for an explanation, the investigation window's for an investigation. The kernel has both: it is the digest
+   it already passed to its signature check when it opened each window.
+2. Each window's node serves exactly that name (`RingExecutor::serves`).
+3. Nothing in the engine entry changes: the entry does not see capabilities.
+
+### The names of the four CM5 files (bench test key)
+
+| File | Signed role | `model_digest` |
+|---|---|---|
+| `ftFg-q4km-4096-cm5.hnx` | none | `7b8a65b6d711666f8fac5e3aa170ce1b78e9d6254ec71a3b0df29cc6db1286a3` |
+| `ftFg-q4km-4096-cm5-explainer.hnx` | explainer | `c040558c714d56464da12e7b4d6e533529a33e089683e4b60ee7032219e2f785` |
+| `ftM-q4km-4096-cm5.hnx` | none | `e22ae2875994623856688e1bc71ec66c0b23253229bbc11c399e204d924cdb84` |
+| `ftM-q4km-4096-cm5-investigation.hnx` | investigation | `e4821cc5145a37acf6d76d7f493bbd8b06d9ba368f7d07cadd35eb3aced141e8` |
+
+`hnx-lm` prints the name when it loads a file. A file signed with the vendor key has another name than the
+same model under the bench key: the name is of the signed file, by design.
+
+### On the build host
+
+`hnx-lm job` now names the model this way in the job and in the node (it used a constant). One whole job on
+the role-signed explainer file: verifier `Valid`, 4 ledger records, lease opened and closed. Test:
+`neuro-hnx/tests/hnx.rs`, `a_models_name_is_its_signed_header_digest` (the same file gives the same name;
+other weights, a later version, another id, either role and another evaluation report each give another).
+
 ## Order and what needs no kernel change meanwhile
 
 1. R0 readouts: ID registers done (DotProd = 1, SVE = 0); control registers after the 72 h soak (one `t0inv` boot).
