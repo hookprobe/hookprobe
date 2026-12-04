@@ -63,6 +63,17 @@ pub mod path {
     pub const SDOT: u32 = 2;
 }
 
+/// The role bit (`neuro_hnx::feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`) a model must be loaded under to serve
+/// the worker op `job_op`; 0 for an op that is not an engine job. The executive that loads a model for an op
+/// offers this bit as its platform feature, so the loader refuses a model signed for the other turn.
+pub const fn turn_feature(job_op: u32) -> u32 {
+    match job_op {
+        op::ENGINE_INFER => neuro_gguf::hnx::feature::TURN_EXPLAIN,
+        op::ENGINE_INVESTIGATE => neuro_gguf::hnx::feature::TURN_INVESTIGATE,
+        _ => 0,
+    }
+}
+
 /// Prompt tokens fed per pass.
 pub const BATCH: usize = 16;
 /// Scratch for normalising a prompt: code points and bytes.

@@ -549,6 +549,43 @@ this ran on a device.
   two), and the explanation after an investigation starts from an empty cache too.
 - One job at a time on the board, as with KR-5.
 
+### Done on the CM5, and the role in the signed header (2026-12-04)
+
+**`[P-model-two]` PASS on the CM5 (HomePods, #1976, bench `modeltwo`):** ftFg in window 1, ftM in window 2, one
+474 MiB arena on core 2 with cores 3 and 1 helping. Explain 93.3 s (586 B), investigation first call 75.0 s
+(85 B), and back, three times; every answer byte-identical to the build host's.
+
+**A model can state its role in its signed header** (asked by HomePods, so that the binding does not rest on
+which volume a file was put in). Two bits of `Manifest::required_features`, which the signature covers and
+`Loader::open` already checks against the platform:
+
+| Bit | `neuro_hnx::feature` | The model was gated for | Worker op |
+|---|---|---|---|
+| 8 | `TURN_EXPLAIN` | the explainer's turn | `ENGINE_INFER` 0x0100 |
+| 9 | `TURN_INVESTIGATE` | the investigation turn | `ENGINE_INVESTIGATE` 0x0102 |
+
+- **How the kernel uses it:** the platform that opens a window for an op offers that op's bit
+  (`conductor_engine_entry::turn_feature(op)`) in `Platform::features()`. The loader then refuses a model signed
+  for the other turn with `Refusal::Features`, before any segment is read. No new header field, no new
+  refusal, no change to `Header`.
+- **A model with neither bit** states no role and loads anywhere, as every file did until today. A platform that
+  wants a stated role checks `neuro_hnx::feature::turn(manifest.required_features)`.
+- **Today's worker platform offers no feature (0),** so a role-signed file is refused by today's kernel until
+  the window's platform offers the bit. Nothing changes for the files on the board now.
+- **The two CM5 files re-signed with their roles** (bench test key, `hnx-lm pack --role explainer|investigation`):
+  the payload is byte-identical to the files you have; 65 bytes of the 17,954-byte prefix differ (the feature
+  word and the signature). So a role-signed file is the new prefix followed by bytes 17,954 onward of the file
+  on fortress001.
+
+  | Prefix (17,954 B) | SHA-256 | Whole file SHA-256 |
+  |---|---|---|
+  | `ftFg-q4km-4096-cm5-explainer.prefix` | `187eb74a7a31dbd94bb501718e38803f2964276b220a95094c0dc2d0f5a8f492` | `ce061ecbe965b12377898f3eb981b251eab48c6bf318a0b95919447c9a622810` |
+  | `ftM-q4km-4096-cm5-investigation.prefix` | `7095bfe6e90ec9e7448f736793c8ec90ed87b7686499fa9021bd8e3bbfbbea2a` | `698383c8537f84ccbfbccde2effabcdc75bc9c0ce0f9d7544cc11f7532afd4e8` |
+
+  On the build host each loads for its own turn and is refused for the other (`hnx-lm entry --role ...`).
+- Tests: `neuro-hnx/tests/hnx.rs`, `a_model_signed_for_one_turn_loads_only_where_that_turn_runs` (each window,
+  no window, no role, both roles, a forged role breaks the signature, an unknown bit is refused).
+
 ### Bench rows asked, when it exists
 
 `[P-model-two]`: both windows admitted; the explainer's golden answer (586 B) and the investigation's first

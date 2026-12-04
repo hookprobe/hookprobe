@@ -442,6 +442,45 @@ fn segments_hashed_by_the_caller_are_checked_against_the_signed_table() {
     assert!(l.finish(&region).is_ok());
 }
 
+#[test]
+fn a_model_signed_for_one_turn_loads_only_where_that_turn_runs() {
+    use neuro_hnx::feature::{self, TURN_EXPLAIN, TURN_INVESTIGATE};
+    let payload = q4_payload(64, 512, 17);
+    let with = |turns: u32| {
+        let mut h = header_for(&payload, 12);
+        h.manifest.required_features |= turns;
+        build(&payload, h, DEV_SEED).0
+    };
+    // A platform that loads for one turn (or for none), with every CPU feature.
+    let opens = |prefix: &[u8], slot: u32| Loader::open(prefix, &Dev { features: (feature::ALL & !feature::TURNS) | slot, ..dev() }).map(|_| ());
+    let (explainer, investigator, plain, both) = (with(TURN_EXPLAIN), with(TURN_INVESTIGATE), with(0), with(feature::TURNS));
+
+    assert_eq!(opens(&explainer, TURN_EXPLAIN), Ok(()));
+    assert_eq!(opens(&investigator, TURN_INVESTIGATE), Ok(()));
+    // The other turn's window, and a host that runs no turn at all, refuse it at the open.
+    assert_eq!(opens(&explainer, TURN_INVESTIGATE), Err(Refusal::Features));
+    assert_eq!(opens(&investigator, TURN_EXPLAIN), Err(Refusal::Features));
+    assert_eq!(opens(&explainer, 0), Err(Refusal::Features));
+    // A model that states no role is refused nowhere for it; one that claims both fits no single turn.
+    for slot in [0, TURN_EXPLAIN, TURN_INVESTIGATE] {
+        assert_eq!(opens(&plain, slot), Ok(()));
+        assert_eq!(opens(&both, slot), Err(Refusal::Features));
+    }
+    assert_eq!((feature::turn(TURN_EXPLAIN | feature::DOTPROD), feature::turn(TURN_INVESTIGATE), feature::turn(feature::FPSIMD), feature::turn(feature::TURNS)), (Some(TURN_EXPLAIN), Some(TURN_INVESTIGATE), None, None));
+
+    // The role is under the signature: turning the explainer's header into an investigator's breaks it.
+    // (The investigator's header with the explainer's table and signature: the two headers differ in that
+    // word only, since the payload is the same.)
+    let mut forged = explainer.clone();
+    forged[..neuro_hnx::HEADER_LEN].copy_from_slice(&investigator[..neuro_hnx::HEADER_LEN]);
+    assert_eq!(explainer.iter().zip(&forged).filter(|(a, b)| a != b).count(), 1, "one byte of the header differs");
+    assert_eq!(opens(&forged, TURN_INVESTIGATE), Err(Refusal::Signature));
+    // A role bit this build does not know is refused, whatever the platform offers.
+    let mut h = header_for(&payload, 12);
+    h.manifest.required_features |= 1 << 10;
+    assert_eq!(opens(&build(&payload, h, DEV_SEED).0, feature::TURNS), Err(Refusal::Features));
+}
+
 // ------------------------------------------------------------------ the one trust policy (`policy`)
 
 mod model_policy {
