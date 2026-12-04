@@ -112,6 +112,8 @@ pub struct JobBuilder {
     pub evidence: Vec<Ev>,
     /// A window's context in place of cards (`JobSpec::context`).
     pub context: Option<(DataClass, String)>,
+    /// The model the job is for (`JobSpec::model_digest`); [`MODEL`] by default.
+    pub model: [u8; 32],
 }
 
 impl Default for JobBuilder {
@@ -137,6 +139,7 @@ impl Default for JobBuilder {
                 Ev { id: 2, class: DataClass::AggregateReviewed, required: false, text: "42 connections to 203.0.113.9:443 in 10 min".into() },
             ],
             context: None,
+            model: MODEL,
         }
     }
 }
@@ -145,7 +148,7 @@ impl JobBuilder {
     pub fn encode(&self) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(&self.job_id);
-        b.extend_from_slice(&MODEL);
+        b.extend_from_slice(&self.model);
         b.extend_from_slice(&[self.tools, self.l0, self.steps, self.cache_scope, self.offload, self.energy]);
         b.extend_from_slice(&self.affinity);
         for v in [self.slo_ttft, self.slo_tpot, self.out_total, self.compute_total, self.per_call] {
