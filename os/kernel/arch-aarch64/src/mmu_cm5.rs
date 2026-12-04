@@ -502,13 +502,7 @@ const POOL_END: usize = 0x3800_0000; // 896 MiB (128 MiB of tables/frames)
     if f + 0x1000 > POOL_END {
         return 0;
     }
-    unsafe {
-        let p = f as *mut u64;
-        for i in 0..512 {
-            core::ptr::write_volatile(p.add(i), 0);
-        }
-        core::arch::asm!("dsb ish");
-    }
+    crate::zero::zero(f, 0x1000); // ADR 0067 E5 (DC ZVA; ends with dsb ish)
     f
 }
 
@@ -667,13 +661,7 @@ pub fn jit_alloc_frame() -> usize {
     if f + 0x1000 > (JITPOOL_BASE + M2) as usize {
         return 0;
     }
-    unsafe {
-        let p = f as *mut u64;
-        for i in 0..512 {
-            core::ptr::write_volatile(p.add(i), 0);
-        }
-        core::arch::asm!("dsb ish");
-    }
+    crate::zero::zero(f, 0x1000); // ADR 0067 E5 (DC ZVA; ends with dsb ish)
     f
 }
 

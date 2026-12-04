@@ -119,11 +119,7 @@ pub fn ready() -> bool {
 }
 
 fn zero(pa: usize, bytes: usize) {
-    let p = pa as *mut u64;
-    for i in 0..bytes / 8 {
-        unsafe { core::ptr::write_volatile(p.add(i), 0) };
-    }
-    unsafe { core::arch::asm!("dsb ish", options(nostack)) };
+    crate::zero::zero(pa, bytes); // ADR 0067 E5 (DC ZVA; ends with dsb ish)
 }
 
 /// Refuse (and count) a call from IRQ context or another core.
