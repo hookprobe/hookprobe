@@ -463,6 +463,12 @@ fn entry(args: &[String]) {
             if answer != &kept_result[HEADER..HEADER + k_len] {
                 die(&format!("call {}: the kept cache changed the answer", i + 1));
             }
+            // `--dump DIR`: the prompt as the device writes it and the answer, for a bench row's golden files.
+            if let Some(dir) = arg(args, "--dump") {
+                for (name, bytes) in [(format!("inv-call{}-prompt.bin", i + 1), &prompt[..]), (format!("inv-call{}-answer.bin", i + 1), answer)] {
+                    std::fs::write(std::path::Path::new(&dir).join(&name), bytes).unwrap_or_else(|e| die(&format!("write {name}: {e}")));
+                }
+            }
             let read = match inv::parse_answer(answer, ents) {
                 Ok(inv::Answer::NoTool) => "no tool call (free text)".to_string(),
                 Ok(inv::Answer::Call(c)) => format!("one valid call: {} on entity {}", c.name(), c.entity),
