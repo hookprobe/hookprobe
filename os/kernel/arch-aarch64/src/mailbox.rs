@@ -217,6 +217,9 @@ pub fn set_rtc_time(secs: u32) -> bool {
 /// any pending state (including the reboot flags) before the SoC resets. Linux issues
 /// this on EVERY reboot, flags or not (raspberrypi.c:222).
 pub fn notify_reboot() -> bool {
+    // A reboot follows: nothing may be left in the deferred console ring.
+    crate::console_defer::end();
+    crate::console_defer::flush();
     unsafe {
         let buf = core::ptr::addr_of_mut!(MBOX_BUF) as *mut u32;
         // Zero-length value buffer.
