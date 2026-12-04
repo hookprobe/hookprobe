@@ -621,6 +621,7 @@ pub fn grant_worker_arena(idx: usize, pa: u64, len: u64) -> Result<(), GrantRefu
     if overlaps_grant(pa, len)
         || model_window().is_some_and(|(b, l)| overlaps(b, l))
         || model_region().is_some_and(|(b, l)| overlaps(b, l))
+        || model_window2().is_some_and(|(b, l)| overlaps(b, l))
         || overlaps(ENGINE_VA as u64, ENGINE_MAX as u64)
         || overlaps(k0, k1 - k0)
         || overlaps(GICD as u64, PAGE as u64)
@@ -993,6 +994,69 @@ pub fn model_region() -> Option<(u64, u64)> {
     (len != 0).then(|| (MODEL_PA.load(Ordering::Relaxed), len))
 }
 
+/// KR-6 (two resident models, one arena): the SECOND model window and the region published in it. Same rules as the
+/// first: reserved before any worker starts, mapped read-only in every worker's tables from its start (so a pair's
+/// helpers see both models at the lead's addresses), published only after core 0 verified the model in it.
+static WINDOW2_PA: AtomicU64 = AtomicU64::new(0);
+static WINDOW2_LEN: AtomicU64 = AtomicU64::new(0);
+static MODEL2_PA: AtomicU64 = AtomicU64::new(0);
+static MODEL2_LEN: AtomicU64 = AtomicU64::new(0);
+
+/// KR-6: reserve the second model window `[pa, pa+len)` (2 MiB-aligned). Core 0 only, once, after the first window
+/// and before the first `start_core`. Refused when it overlaps the first window, a worker's arena, the kernel image
+/// or the engine image's VA range (the workers' maps are identity maps).
+pub fn reserve_model_window2(pa: u64, len: u64) -> bool {
+    let blk = BLOCK_2M as u64;
+    if WORKERS_STARTED.load(Ordering::Acquire) || WINDOW2_LEN.load(Ordering::Acquire) != 0 || pa == 0 || len == 0 || pa % blk != 0 {
+        return false;
+    }
+    let Some((w1, l1)) = model_window() else { return false };
+    let len = (len + blk - 1) & !(blk - 1);
+    let Some(end) = pa.checked_add(len) else { return false };
+    let overlaps = |b: u64, l: u64| l != 0 && pa < b.saturating_add(l) && b < end;
+    // SAFETY: only the addresses of the linker symbols are taken.
+    let (k0, k1) = unsafe { (core::ptr::addr_of!(__text_start) as u64, core::ptr::addr_of!(__bss_end) as u64) };
+    if overlaps(w1, l1) || overlaps_grant(pa, len) || overlaps(ENGINE_VA as u64, ENGINE_MAX as u64) || overlaps(k0, k1 - k0) || overlaps(GICD as u64, PAGE as u64) || overlaps(GICC as u64, PAGE as u64) {
+        return false;
+    }
+    WINDOW2_PA.store(pa, Ordering::Relaxed);
+    WINDOW2_LEN.store(len, Ordering::Release);
+    true
+}
+
+/// KR-6: the second model window (pa, len), if reserved.
+pub fn model_window2() -> Option<(u64, u64)> {
+    let len = WINDOW2_LEN.load(Ordering::Acquire);
+    (len != 0).then(|| (WINDOW2_PA.load(Ordering::Relaxed), len))
+}
+
+/// KR-6: publish the second model's region; only inside the second window.
+pub fn set_model_region2(pa: u64, len: u64) -> bool {
+    let blk = BLOCK_2M as u64;
+    if pa == 0 || len == 0 || pa % blk != 0 {
+        return false;
+    }
+    let len = (len + blk - 1) & !(blk - 1);
+    let Some((wpa, wlen)) = model_window2() else { return false };
+    if pa < wpa || pa.checked_add(len).is_none_or(|e| e > wpa + wlen) {
+        return false;
+    }
+    MODEL2_PA.store(pa, Ordering::Relaxed);
+    MODEL2_LEN.store(len, Ordering::Release);
+    true
+}
+
+/// KR-6: unpublish the second model's region.
+pub fn clear_model_region2() {
+    MODEL2_LEN.store(0, Ordering::Release);
+}
+
+/// KR-6: the second model's published region (pa, len), if any.
+pub fn model_region2() -> Option<(u64, u64)> {
+    let len = MODEL2_LEN.load(Ordering::Acquire);
+    (len != 0).then(|| (MODEL2_PA.load(Ordering::Relaxed), len))
+}
+
 /// Build worker `idx`'s private tables; returns its TTBR0 value (ASID 0).
 fn build_worker_tables(idx: usize) -> Option<u64> {
     let l1 = alloc_table()?;
@@ -1018,6 +1082,12 @@ fn build_worker_tables(idx: usize) -> Option<u64> {
         };
         if mlen != 0 && !map_blocks(l1, mpa, mlen, RODATA_BLOCK) {
             return None;
+        }
+        // KR-6: the second model window, read-only like the first.
+        if let Some((p2, l2)) = model_window2() {
+            if !map_blocks(l1, p2 as usize, l2 as usize, RODATA_BLOCK) {
+                return None;
+            }
         }
         // S2b: this worker's own arena + result region, read-write, mapped for no other core's tables.
         // Model phase 2: a GB3 grant takes the place of the .bss arena (2 MiB blocks); the result region stays.

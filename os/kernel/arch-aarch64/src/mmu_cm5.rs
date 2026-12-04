@@ -45,10 +45,10 @@ pub const NC_ALIAS_VA: usize = (NC_ALIAS_GB * GB) as usize;
 #[repr(align(4096))]
 struct Table([u64; 512]);
 static mut L1: Table = Table([0; 512]);
-/// C2b (bench): GB1 and GB2 (the model window's GBs) as L2 tables of 2 MiB blocks with the same attributes the 1 GiB
-/// blocks had, so the published window can be made read-only for core 0 too. GB3 stays one 1 GiB block.
+/// C2b (bench): GB1..GB3 (the model windows' GBs; KR-6's second window reaches into GB3) as L2 tables of 2 MiB blocks
+/// with the same attributes the 1 GiB blocks had, so a published window can be made read-only for core 0 too.
 #[cfg(feature = "c2b")]
-static mut L2_MODEL: [Table; 2] = [const { Table([0; 512]) }; 2];
+static mut L2_MODEL: [Table; 3] = [const { Table([0; 512]) }; 3];
 /// The address the C2b gate's single probe store may fault on (0 = no probe armed). Read by `sync_cur_c2b`.
 #[cfg(feature = "c2b")]
 #[no_mangle]
@@ -59,9 +59,9 @@ extern "C" {
 }
 /// C2b: the GBs that are split (the model window must lie inside them).
 #[cfg(feature = "c2b")]
-const MODEL_GBS: core::ops::Range<u64> = 1..3;
+const MODEL_GBS: core::ops::Range<u64> = 1..4;
 
-/// C2b: make `[pa, pa + len)` (2 MiB-aligned, inside GB1..2) read-only (`ro`) or read-write again for core 0, then
+/// C2b: make `[pa, pa + len)` (2 MiB-aligned, inside GB1..3) read-only (`ro`) or read-write again for core 0, then
 /// invalidate those VAs on every core (TLBI VAAE1IS) and synchronise. A permission-only change of a valid block needs
 /// no break-before-make. The caller issues it after its last write (publish) or after unpublishing (re-admission).
 #[cfg(feature = "c2b")]
@@ -381,7 +381,7 @@ pub fn enable_identity() {
             let desc = if i < NORMAL_GBS { normal_rw_block(pa) } else { device_block(pa) };
             core::ptr::write_volatile(l1.add(i as usize), desc);
         }
-        // C2b (bench): GB1..2 through 2 MiB blocks with the same attributes (before the MMU turns on: no BBM).
+        // C2b (bench): GB1..3 through 2 MiB blocks with the same attributes (before the MMU turns on: no BBM).
         #[cfg(feature = "c2b")]
         for gb in MODEL_GBS {
             let l2 = addr_of_mut!(L2_MODEL[(gb - MODEL_GBS.start) as usize].0) as *mut u64;
