@@ -411,6 +411,14 @@ both on the kernel side.
 > against 57–62 s for one core (1.6–1.7×; 1.4–1.5× with the matrix products alone). Estimate for the CM5:
 > about 1.6×, about 140 s for the reference job. The helper now runs about 56,700 pieces for that job, not
 > 49,800. The lead's stack use on the host rose by 720 bytes (entry: 10,408 of the 12,288 budget).
+> **Since 2026-12-04 a lead can have up to two helpers (the four-core plan's M1.2).** `Mate` is 32 bytes: slot 0
+> at offset 0, the helped count at 8 (unchanged), the count of helpers serving at 12, slot 1 at 16, a reserved
+> zero word at 24; all zero is still an empty `Mate`. The entries are unchanged: every helper calls
+> `engine_help(mate, its own cancel word)` and maps what the one helper mapped. Helpers have no index; the lead
+> cuts each product and each attention step into one part per core serving at that moment, and takes back
+> any part nobody started. Build host, reference job, same 586 bytes: one core 57–63 s, two cores 36 s, three
+> cores 28–30 s. If a helper is reset while inside `engine_help`, zero the mate page before the next job (its
+> "serving" count would stay one too high: answers stay right, the split becomes uneven).
 > **One thing this request got wrong:** item 2 below names the model region and the lead's arena. The helper
 > also needs the lead's **stack**, read-write: the posted closure, the matrix halves' descriptors and the
 > result flag it writes live in the lead's frames. HomePods saw that and map it.
