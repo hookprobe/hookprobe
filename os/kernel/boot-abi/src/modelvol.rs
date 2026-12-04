@@ -8,6 +8,9 @@
 
 /// MBR partition type of the model volume.
 pub const PTYPE_MODEL: u8 = 0xDB;
+/// KR-6 (two resident models): MBR partition type of the SECOND model volume (the investigation model), with the
+/// same layout as the first (HQMVOL1 manifest, two halves). Added by the same attended tool, after the first.
+pub const PTYPE_MODEL2: u8 = 0xDC;
 /// The keystore window ends here (LBA 2016..2047, outside every partition).
 pub const KEYSTORE_END: u64 = 2048;
 /// Manifest sectors at the start of p3 (two copies of the manifest, the rest reserved).
@@ -33,6 +36,19 @@ pub enum Refusal {
 
 /// p3's absolute `[lo, hi)` LBA range, if the MBR has exactly one model volume that may be read.
 pub fn find(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
+    find_type(mbr, sec_count, PTYPE_MODEL)
+}
+
+/// KR-6: the second model volume's absolute `[lo, hi)` LBA range, under the same rules.
+pub fn find2(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
+    find_type(mbr, sec_count, PTYPE_MODEL2)
+}
+
+/// The one volume of type `ptype` (a model volume type), if it may be read: it starts at or after the end of every
+/// entry that is not a model volume and of the keystore window, does not overlap the other model volume, and lies
+/// inside the device.
+fn find_type(mbr: &[u8; 512], sec_count: u64, ptype: u8) -> Result<(u64, u64), Refusal> {
+    let is_model = |t: u8| t == PTYPE_MODEL || t == PTYPE_MODEL2;
     if mbr[510] != 0x55 || mbr[511] != 0xAA {
         return Err(Refusal::NoSignature);
     }
@@ -45,7 +61,7 @@ pub fn find(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
     }
     let mut vol = None;
     for &(t, s, n) in &ents {
-        if t == PTYPE_MODEL && n != 0 {
+        if t == ptype && n != 0 {
             if vol.is_some() {
                 return Err(Refusal::Ambiguous);
             }
@@ -55,10 +71,14 @@ pub fn find(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
     let (lo, hi) = vol.ok_or(Refusal::NoVolume)?;
     let others_end = ents
         .iter()
-        .filter(|e| e.0 != 0 && e.0 != PTYPE_MODEL && e.2 != 0)
+        .filter(|e| e.0 != 0 && !is_model(e.0) && e.2 != 0)
         .map(|e| e.1 + e.2)
         .fold(KEYSTORE_END, u64::max);
     if lo < others_end {
+        return Err(Refusal::Overlap);
+    }
+    // The other model volume (KR-6) may lie before or after this one, never over it.
+    if ents.iter().any(|e| is_model(e.0) && e.0 != ptype && e.2 != 0 && lo < e.1 + e.2 && e.1 < hi) {
         return Err(Refusal::Overlap);
     }
     if hi > sec_count {
@@ -126,6 +146,23 @@ mod tests {
     const BENCH: u64 = 122_142_720;
     const P3: (u8, u32, u32) = (0xDB, 2_097_152, 8_388_672);
     const FACTORY: [(u8, u32, u32); 3] = [(0x0C, 8192, 131_072), (0xDA, 139_264, 909_312), P3];
+
+    /// KR-6: a second model volume after the first. Each is found by its own type, the first is still found with the
+    /// second present, and an overlap of the two refuses both.
+    #[test]
+    fn two_model_volumes() {
+        const P4: (u8, u32, u32) = (0xDC, 12_582_912, 8_388_672);
+        let m = mbr(&[FACTORY[0], FACTORY[1], P3, P4]);
+        assert_eq!(find(&m, BENCH), Ok((2_097_152, 2_097_152 + 8_388_672)));
+        assert_eq!(find2(&m, BENCH), Ok((12_582_912, 12_582_912 + 8_388_672)));
+        assert_eq!(find2(&mbr(&FACTORY), BENCH), Err(Refusal::NoVolume));
+        let over = mbr(&[FACTORY[0], FACTORY[1], P3, (0xDC, 4_194_304, 8_388_672)]);
+        assert_eq!(find(&over, BENCH), Err(Refusal::Overlap));
+        assert_eq!(find2(&over, BENCH), Err(Refusal::Overlap));
+        // The second volume may not start before a non-model entry ends, nor run past the device.
+        assert_eq!(find2(&mbr(&[FACTORY[0], FACTORY[1], (0xDC, 8192, 8_388_672)]), BENCH), Err(Refusal::Overlap));
+        assert_eq!(find2(&mbr(&[FACTORY[0], FACTORY[1], P3, (0xDC, 120_000_000, 8_388_672)]), BENCH), Err(Refusal::OutOfCapacity));
+    }
 
     fn man(half: u32, gen: u64, len: u64) -> [u8; 512] {
         let mut s = [0u8; 512];
