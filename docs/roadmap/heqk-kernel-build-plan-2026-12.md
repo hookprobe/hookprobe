@@ -62,10 +62,10 @@ These change shipping bytes. They go in as reviewed batches, with the shipping p
 | GPL-provenance class D drivers rewritten clean (`gem.rs` MSI-X, `rtl8111.rs`, `cyw43.rs` items) | PS-29 | architect |
 | BPF / BPF-JIT: `csdb` after bounds checks | PS-30 | architect — **done (#1924)** |
 | ARI: the 80→40→20 width step-down (M6 as specified); DFS opt-in as a runtime rule | PS-16 / PS-19 | ARI session |
-| eMMC 4/8-bit + HS52 (CMD6) with a provenance record | model note Q3 | architect — in progress: the bus ladder with a data-compare verify and a withheld confirm (#1937, #1942); the probe just before the confirm fails at CMD2 on metal, diagnosis open |
+| eMMC 4/8-bit + HS52 (CMD6) with a provenance record | model note Q3 | architect — in progress: the bus ladder with a data-compare verify and a withheld confirm (#1937, #1942); root cause fixed (#1949: SDHCI CAPS 8-bit base clock); 8-bit HS52 verified on metal, 41.6 MB/s; main's eMMC clock choice is the operator's |
 | Autoheal metal holes: the journal across a watchdog reset | PS-36 | architect — **done 2026-12-03 (#1928):** watchdog reset recognised on CM5 (DTB rsts + planned record); `docs/design/metal-evidence/20261203-framefree-wdtest-metal.md` |
 | HBoot field-update path (needs the operator's decision first) | PS-12 | architect, after decision |
-| P-256 dudect on CM5; ADR 0067 E2/E5/E6 efficiency items | PS-31 / PS-41 | architect — **PS-31 done 2026-12-03 (#1938, metal PASS):** max\|t\| pwe_hnp 0.87, derive_pt 1.74, commit 1.04 (< 4.5), leaky control 76.08 (> 4.5); evidence `docs/design/metal-evidence/20261203-ct-sae-metal.md`. PS-41 open. |
+| P-256 dudect on CM5; ADR 0067 E2/E5/E6 efficiency items | PS-31 / PS-41 | architect — **PS-31 done 2026-12-03 (#1938, metal PASS):** max\|t\| pwe_hnp 0.87, derive_pt 1.74, commit 1.04 (< 4.5), leaky control 76.08 (> 4.5); evidence `docs/design/metal-evidence/20261203-ct-sae-metal.md`. **PS-41 2026-12-04:** E5 done (#1953/#1955, metal 8/8); E2 done as bench `gem-async-tx` (#1956, metal 80 % less ns per frame); E6 already met on the AP image (512 RX, `gem-deep-rx`), the EL0 multi-page grant deferred with the sensor image. |
 
 ## Alignment checkpoints
 
