@@ -120,6 +120,7 @@ Citations give our file:line. Quotes are the comment's own words.
 | `arch-aarch64/src/pci.rs` | PCIe ECAM config access (cloud tier) | PCI configuration space layout | specification facts | — | A |
 | `arch-aarch64/src/perfctr.rs` | Work counters (ADR 0067 D1) | none | no external source cited | — | A |
 | `arch-aarch64/src/zero.rs` | Frame zeroing with DC ZVA (ADR 0067 E5) | Arm ARM (DC ZVA, DCZID_EL0, SCTLR_EL1.M) | written from the architecture reference; no external code | — | A |
+| `arch-aarch64/src/sha256hw.rs` | SHA-256 on the Armv8 SHA2 instructions (multicore plan M1.4): the block loop in assembly, CPACR_EL1.FPEN opened around it | FIPS 180-4 (constants, padding, test vectors); Arm ARM DDI0487 (SHA256H, SHA256H2, SHA256SU0, SHA256SU1, CPACR_EL1, ID_AA64ISAR0_EL1.SHA2) | written from the standard and the architecture reference; no external code | — | A |
 | `arch-aarch64/src/pppoe.rs` | PPPoE and PPP client | RFC 2516, 1661, 1334, 1994, 1332, 1877, 5072 (:1, :20); pppd option names (:57) | "as pppd's lcp-echo-interval / lcp-echo-failure" (:57) — configuration names, no code cited | — | A |
 | `arch-aarch64/src/reject.rs` | TCP RST / ICMP reject builder | RFC 9293, RFC 1812, RFC 4443 (:3–:7) | standards | — | A |
 | `arch-aarch64/src/rng200.rs` | BCM2712 TRNG (rng200), fail-closed | `drivers/char/hw_random/iproc-rng200.c` (:15–:16) | "shares the register map (transcribed from Linux ... same source HBoot used)" (:15) | GPL-2.0-only | D |
