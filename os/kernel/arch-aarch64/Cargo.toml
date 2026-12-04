@@ -22,10 +22,12 @@ framefree = ["hal/framemap"]
 # ADR 0072 (KR-1), BENCH only (kernel feature `fpgrant`): FP/SIMD for one granted EL0 server (src/fpgrant.rs) and
 # SCTLR_EL1.A cleared explicitly at MMU enable. Without it nothing writes CPACR_EL1 on core 0.
 fpgrant = []
-# Build plan phase 4 (model note Q3), BENCH only (kernel feature `emmchs`): the eMMC driver's HS52 + 8/4-bit bus mode.
-# CMD6 limited to the two volatile EXT_CSD bytes BUS_WIDTH / HS_TIMING by a closed enum (src/emmc.rs), reverted to
-# legacy before every planned reset. Without it the driver has no CMD6 at all, as before.
+# Build plan phase 4 (model note Q3), shipping since operator 2026-12-04 (kernel feature `emmchs`): the eMMC driver's
+# HS52 + 8/4-bit bus mode. CMD6 limited to the two volatile EXT_CSD bytes BUS_WIDTH / HS_TIMING by a closed enum
+# (src/emmc.rs), reverted to legacy before every planned reset. Without it the driver has no CMD6 at all, as before.
 emmchs = []
+# BENCH only (kernel `emmchs-withhold`): the FAIL row names the withheld confirm.
+emmchs-withhold = ["emmchs"]
 # QEMU integration-test profile only (kernel feature `qemu-itest`, operator decision 2026-11-22): the virtio-rng
 # entropy leaf. The kernel refuses it together with cm5 / cloud at compile time.
 virtio-rng = []
