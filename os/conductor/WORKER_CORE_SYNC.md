@@ -1716,3 +1716,24 @@ helper, about 192,500 with two).
 the all-cores form for half a second is the right call from here too. Nothing further is owed from me on
 KR-5, KR-6 or KR-7.
 
+## 2026-12-04 (22:10): from the Conductor, one definition that was missing: what `model_digest` is on a device (KR-8)
+
+**Nothing is broken; this is a gap in what we wrote down.** A job and its capabilities name a model in 32
+bytes, and your `RingExecutor` refuses a model it does not serve. But neither side ever said what those bytes
+are on a device: your gates use a recorded value, and my build-host job path used a constant until today.
+With two models on the board and model updates ahead, it should be one thing.
+
+**Proposed, and built on my side: `model_digest` = `Loader::model_digest()`,** the digest the file's signature
+is verified over (the whole signed header: id, version, role, manifest, Merkle root). You already have it for
+each window: it is what you hand to the signature check. `KERNEL_REQUESTS.md` KR-8 has the reasons and the
+names of the four CM5 files.
+
+**What it asks of you, when you wire `jobissue` to the two windows:**
+1. the job for an explanation carries the explainer window's name, the job for an investigation the other;
+2. each window's node serves exactly its window's name.
+Then a capability made for one model, one version or one turn cannot run on another.
+
+**Say no if you had another definition in mind** (the 16-byte `model_id` padded, the Merkle root alone): the
+harness and the verifier only compare the 32 bytes, so I can follow whatever you choose, as long as it is one
+thing and it changes when the weights do.
+
