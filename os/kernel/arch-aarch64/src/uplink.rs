@@ -1756,6 +1756,8 @@ pub enum WanEvent {
 /// refreshes `gw_mac` from any ARP the gateway sends, and hands every other frame back
 /// for the NAT inbound path.
 pub fn wan_poll(up: &mut UplinkResult, buf: &mut [u8]) -> WanEvent {
+    #[cfg(feature = "gem-async-tx")]
+    gem::txa::service(); // ADR 0067 E2: reap transmit completions, re-kick an idle transmitter
     if !up.dhcp.ack_rx {
         // Peer review COR-M2: the internet sub-interface is down, but end0 must still be read — the
         // management VLAN (its ARP / ping / replies of `route … via mgmt`, i.e. the failover path)
