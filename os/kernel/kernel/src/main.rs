@@ -8582,6 +8582,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = anchor::selftest();
         let _ = arch_aarch64::nat::index_selftest();
         let _ = arch_aarch64::zero::selftest();
+        p_sha256_hw();
         let _ = arch_aarch64::perfctr::report();
         let _ = rules::lateral6_selftest();
         let _ = devbase::selftest();
@@ -21269,3 +21270,53 @@ fn p_model_pcs(a: &arch_aarch64::smp::Port) {
     }
 }
 
+
+/// `[P-sha256-hw]` (multicore plan M1.4, first half): SHA-256 on the Armv8 SHA2 instructions gives the FIPS vectors
+/// and the software implementation's digest for every length across the padding cases, leaves `CPACR_EL1.FPEN` as it
+/// found it, and its rate against the software path is printed (the metal figure is the one that counts).
+#[cfg(feature = "securechannel-selftest")]
+fn p_sha256_hw() {
+    use arch_aarch64::sha256hw as hw;
+    const N: usize = 64 * 1024;
+    static mut BUF: [u8; N] = [0; N];
+    if !hw::available() {
+        kprint!(" [P-sha256-hw] SKIP - ID_AA64ISAR0_EL1.SHA2 = 0 on this CPU\n");
+        return;
+    }
+    let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    for b in buf.iter_mut() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *b = x as u8;
+    }
+    let fpen0 = hw::fpen();
+    let vectors = hw::selftest();
+    // Every length 0..=257 at an odd offset (unaligned data, both padding cases, the 1- and 2-block edges), one
+    // long odd length, and a split stream.
+    let mut equal = (0..=257usize).all(|n| hw::digest(&buf[3..3 + n]) == boot_abi::sha256::digest(&buf[3..3 + n]));
+    equal &= hw::digest(&buf[1..N - 16]) == boot_abi::sha256::digest(&buf[1..N - 16]);
+    let mut s = hw::Sha256::new();
+    for part in buf.chunks(1009) {
+        s.update(part);
+    }
+    equal &= s.finalize() == boot_abi::sha256::digest(buf);
+    let fpen_kept = hw::fpen() == fpen0;
+
+    let tick = || { let c: u64; unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) }; c };
+    let hz: u64; unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack)) };
+    const PASSES: u64 = 16;
+    let t0 = tick();
+    let mut acc = 0u8;
+    for _ in 0..PASSES { acc ^= hw::digest(buf)[0]; }
+    let t1 = tick();
+    for _ in 0..PASSES { acc ^= boot_abi::sha256::digest(buf)[0]; }
+    let t2 = tick();
+    let us = |d: u64| (d * 1_000_000 / hz.max(1)).max(1);
+    let (hw_us, sw_us) = (us(t1.wrapping_sub(t0)), us(t2.wrapping_sub(t1)));
+    let kib = PASSES * (N as u64) / 1024;
+    let pass = vectors && equal && fpen_kept && acc == 0;
+    kprint!(" [P-sha256-hw] {} - M1.4: SHA-256 on the SHA2 instructions: FIPS vectors={} equal to the software digest (lengths 0..=257 unaligned, {} B, split stream)={} CPACR_EL1.FPEN left as found ({})={} | {} KiB: instructions {} us ({} KiB/s), software {} us ({} KiB/s)\n",
+        if pass { "PASS" } else { "FAIL" }, vectors, N - 17, equal, fpen0, fpen_kept, kib, hw_us, kib * 1_000_000 / hw_us, sw_us, kib * 1_000_000 / sw_us);
+}
