@@ -81,7 +81,9 @@ What follows from it, and what older sections here still say differently:
   the same answer bytes. Each matrix product is cut by rows between a lead and a helper core
   (`neuro_kernels::pair`, `engine_infer_kept_mate`, `engine_help`; kernel bench feature `enginepair`). Since
   then attention is shared as well (#1944; build host 1.6–1.7×), which the device run did not have yet.
-  `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2`.
+  A lead can now have two helpers (three cores): on the build host the reference job takes 28–30 s against
+  36 s on two cores and 57–63 s on one, with the same bytes; not on a device yet.
+  `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2` or `--cores 3`.
 - **The investigation turn on the CM5 (measured on the build host 2026-12-03, not on a device).** The
   investigation model (ftM) packed for `cm5-a76` answers Neuro's golden window through the worker entry: a valid
   tool call after 76 prompt passes and 22 tokens, then, after a clearing result and with the cache kept, plain
