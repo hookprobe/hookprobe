@@ -335,6 +335,86 @@ fn entry(args: &[String]) {
     if args.iter().any(|a| a == "--reserve-only") {
         return;
     }
+    if let Some(inv_path) = arg(args, "--with-inv") {
+        // Two resident models taking turns in ONE arena with ONE kept block (the operator's decision of
+        // 2026-12-04 for a 4 GiB CM5): the explainer's job, the two calls of an investigation on the
+        // investigation model, the explainer again. Each answer must be the one that model gives alone, from
+        // an empty cache in an arena of its own.
+        use neuro_contract::inv;
+        let mut args2 = args.to_vec();
+        if let Some(i) = args2.iter().position(|a| a == "--hnx") {
+            if let Some(v) = args2.get_mut(i + 1) {
+                *v = inv_path;
+            }
+        }
+        let (ad2, payload2) = loaded(&args2);
+        let limits2 = Limits { max_ctx: u32::try_from(ad2.hparams.dims.max_ctx).unwrap_or_else(|_| die("context")), max_answer: 0 };
+        let need2 = ee::arena_need(payload2, limits2).unwrap_or_else(|s| die(&format!("arena_need refused: {s:#x}")));
+        let context = String::from_utf8(std::fs::read(&path).unwrap_or_else(|e| die(&format!("read {path}: {e}")))).unwrap_or_else(|_| die("the context is not UTF-8"));
+        let context = context.trim_end_matches('\n');
+        let line = arg(args, "--result").unwrap_or_else(|| "RESULT lookup_reputation R1: the device maker's own cloud service, not on any feed".into());
+        let inv_prompt = |context: &str| {
+            let mut shown = vec![0u8; context.len() * 4 + 256];
+            let mut o = Out::new(&mut shown);
+            guard::guard_a(context.as_bytes(), &mut o).unwrap_or_else(|e| die(&format!("guard A: {e:?}")));
+            let n_shown = o.n;
+            let mut pbuf = vec![0u8; 1 << 16];
+            let mut p = Out::new(&mut pbuf);
+            inv::write_prompt(Lang::En, &shown[..n_shown], b"What should be checked next?", &mut p).unwrap_or_else(|e| die(&format!("prompt: {e:?}")));
+            let n = p.n;
+            pbuf.truncate(n);
+            pbuf
+        };
+        let (inv1, inv2) = (inv_prompt(context), inv_prompt(&format!("{context}\n{line}")));
+        // A step: its name, the model region, the limits, the op and the prompt.
+        type Step<'s> = (&'s str, &'s [u8], Limits, u32, &'s [u8]);
+        let steps: [Step; 5] = [
+            ("explain", payload, limits, op::ENGINE_INFER, &prompt),
+            ("investigate, call 1", payload2, limits2, op::ENGINE_INVESTIGATE, &inv1),
+            ("investigate, call 2 (after the result)", payload2, limits2, op::ENGINE_INVESTIGATE, &inv2),
+            ("explain the same window again", payload, limits, op::ENGINE_INFER, &prompt),
+            ("explain once more (cache kept)", payload, limits, op::ENGINE_INFER, &prompt),
+        ];
+        let size = usize::try_from(need_bytes.max(need2)).unwrap_or_else(|_| die("arena"));
+        let (mut arena, mut alone) = (vec![0xEEu8; size], vec![0xEEu8; size]);
+        let mut kept = ee::Kept::EMPTY;
+        let (progress, cancel) = (AtomicU32::new(0), AtomicBool::new(false));
+        println!("\ntwo models, one arena of {:.1} MiB, one kept block ({}); both model regions {:.1} MiB", size as f64 / 1048576.0, sd.name(), (payload.len() + payload2.len()) as f64 / 1048576.0);
+        println!("device estimates: one core 2.577 s per prompt pass and 0.244 s per answer token (#1921); two cores 1.585 s and 0.158 s (#1947)");
+        let (mut one, mut two) = (0f64, 0f64);
+        for (name, model, lim, job_op, text) in steps {
+            let run = |arena: &mut [u8], kept: Option<&mut ee::Kept>| {
+                let mut result = vec![0u8; HEADER + 8192];
+                let job = ee::Job { model, arena, limits: lim, simd: sd, op: job_op, a: 0, b: text.len() as u64, link: Link { window: text, progress: &progress, cancel: &cancel }, result: &mut result };
+                let t = Instant::now();
+                let (st, value) = match kept {
+                    Some(k) => ee::run_kept(job, k),
+                    None => ee::run(job),
+                };
+                if st != status::OK {
+                    die(&format!("{name}: status {st:#x}"));
+                }
+                let at = |i: usize| u32::from_le_bytes(result[i * 4..i * 4 + 4].try_into().unwrap_or([0; 4]));
+                (t.elapsed().as_secs_f64(), result[HEADER..HEADER + value as usize].to_vec(), [at(0), at(1), at(3)])
+            };
+            let (secs, got, [tokens, passes, reused]) = run(&mut arena, Some(&mut kept));
+            let (_, want, [_, alone_passes, _]) = run(&mut alone, None);
+            if got != want {
+                die(&format!("{name}: the answer in the shared arena differs from the model's own"));
+            }
+            let est = |pass: f64, tok: f64| f64::from(passes) * pass + f64::from(tokens) * tok;
+            one += est(2.577, 0.244);
+            two += est(1.585, 0.158);
+            println!(
+                "{name}: {passes} prompt passes ({alone_passes} from an empty cache), {reused} prompt tokens not fed again, {tokens} answer tokens, {} bytes, the model's own answer; here {secs:.1} s; CM5 estimate {:.0} s on one core, {:.0} s on two",
+                got.len(),
+                est(2.577, 0.244),
+                est(1.585, 0.158)
+            );
+        }
+        println!("the whole sequence on a CM5: about {one:.0} s on one core, about {two:.0} s on two (estimates from measured per-pass and per-token times; not a device run)");
+        return;
+    }
     if args.iter().any(|a| a == "--investigate") {
         // The two calls of one investigation, as a worker core serves them: the first check, then the same
         // context with a tool's result line. Each from an empty cache, then the pair with the cache kept.

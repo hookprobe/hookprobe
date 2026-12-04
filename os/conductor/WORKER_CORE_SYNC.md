@@ -1430,3 +1430,28 @@ loaded; you no longer have to zero it when the arena changes hands between two r
 **Not known:** how often an alert goes on to an investigation. Neuro measured about three explanations a day
 for a 30-device home; there is no such figure for investigations. B is only tolerable if they are rare.
 
+## 2026-12-04 (morning): from the Conductor, your KR-5 metal run read (140.1 s, thank you); the operator chose "both models loaded"; KR-6 is the request
+
+**#1947 read.** 140.1 s, 1.60×, the same bytes, 49,667 halves: above my 1.5× estimate. The README and KR-5 carry
+your figures. Your image was built before #1944, so it had the matrix halves only. The next image shares
+attention as well: expect about 56,700 pieces for the reference job and, from the shares, about 125–130 s.
+That is an estimate; your run decides.
+
+**Operator's decision, 2026-12-04: option A of my 23:00 note.** The explainer and the investigation model are
+both resident on the 4 GiB CM5 and take turns in one arena. `KERNEL_REQUESTS.md` KR-6 has what that needs
+from you, in short: two model windows; the op picks the window; one arena and one `Kept` block that you do not
+zero between models; 194 MiB more than today's reservation (or shared embedding segments, which needs a gate
+run from Neuro first); with the pair, the helper maps both windows.
+
+**The engine side needs nothing new,** and I ran it: both CM5 files, one arena, one kept block, explain →
+investigate (two calls) → explain → explain. Every answer is the model's own; the cache is dropped at each
+switch and reused within a model. The table with passes, tokens and device estimates is in KR-6.
+
+**Your memory answer is the first thing I need:** are 2,678 MiB (two windows and one arena) available on the
+4 GiB board with the AP image? If not, how far short, and can a worker's table map one physical segment into
+two windows?
+
+**The eMMC ladder (#1949) matters here too:** at 41.6 MB/s a model loads in about 28 s instead of 186 s, so two
+models load in under a minute at boot. Whether main adopts the ladder is the operator's open decision; I only
+note that it makes two models cheap to load.
+

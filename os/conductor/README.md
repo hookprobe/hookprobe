@@ -50,6 +50,7 @@ HomePods' bench runs, recorded in `docs/design/metal-evidence/` (`20261202-model
 | Load | 1,155 MB from the eMMC model volume in 186.5 s; the kernel verifies the signature and all 551 segments; the worker runs the model in place |
 | Answer to the reference window | 586 bytes, byte-identical to the build host's |
 | Speed (A76 at 2.4 GHz, one worker core, engine built without `strict-align`, #1921) | 2,577 ms per prompt pass of 16 tokens; 244 ms per answer token (4.1 tokens/s); 225 s (3.75 min) for the job |
+| The same on two worker cores (#1936, matrix halves only; #1947) | 1,585 ms per pass; 158 ms per token; **140.1 s**, same 586 bytes |
 | The same before #1921 (`strict-align` build) | 5,045 ms per pass; 768 ms per token; 494 s |
 | The same job on one core of the build host (Mac) | 48.4 s |
 | Memory | the model window is cached and reads at 10.3 GB/s; not the limit |
@@ -76,20 +77,18 @@ What follows from it, and what older sections here still say differently:
   are those of the build host (4-bit kernel 46% against 43%, attention 15% against 16%), so the A76 is a
   uniform 4.2× slower than one Mac core and no single place is slow. An earlier version of this paragraph
   guessed at memory reads; the profile does not need that.
-- **Two worker cores for one job (engine and kernel side on main since 2026-12-03, kernel as bench feature
-  `enginepair`, #1936; not yet run on a device).** Each matrix product
-  is cut by rows between a lead and a helper core (`neuro_kernels::pair`, `engine_infer_kept_mate`,
-  `engine_help`); the answer bytes are those of one core, with or without the helper. Attention is shared as well (columns in a
-  prompt pass, heads for one column). Build host: 1.6–1.7×. Estimate for the CM5 from its shares: about
-  1.6× (about 140 s for the reference job). The request and what the kernel relies on are in
+- **Two worker cores for one job (measured on the CM5, 2026-12-03, #1947):** 140.1 s against 225.0 s, 1.60×,
+  the same answer bytes. Each matrix product is cut by rows between a lead and a helper core
+  (`neuro_kernels::pair`, `engine_infer_kept_mate`, `engine_help`; kernel bench feature `enginepair`). Since
+  then attention is shared as well (#1944; build host 1.6–1.7×), which the device run did not have yet.
   `KERNEL_REQUESTS.md` KR-5. On the build host: `hnx-lm entry --cores 2`.
 - **The investigation turn on the CM5 (measured on the build host 2026-12-03, not on a device).** The
   investigation model (ftM) packed for `cm5-a76` answers Neuro's golden window through the worker entry: a valid
   tool call after 76 prompt passes and 22 tokens, then, after a clearing result and with the cache kept, plain
   text after 3 passes and 18 tokens. From the device's per-pass and per-token times that is about 200 s and
-  about 12 s. **Open decision:** the explainer and the investigation model are 1,102 MiB each and the model
-  region is 1,536 MiB. The options (both resident with one arena, swapping, run-time adapters, off-device, a
-  larger board) are in `WORKER_CORE_SYNC.md`, 2026-12-03 23:00.
+  about 12 s. The explainer and the investigation model are 1,102 MiB each and the model region is
+  1,536 MiB. **Decided by the operator on 2026-12-04: both stay loaded and take turns in one arena.** The
+  engine does that today (`hnx-lm entry --with-inv`); the kernel side is `KERNEL_REQUESTS.md` KR-6.
 - **A kept cache belongs to one model.** The block names the model by address, length and sampled bytes, so a
   second model of the same length in the same arena starts from an empty cache (#1945).
 - **How to check a device speed claim on the build host:** build with
