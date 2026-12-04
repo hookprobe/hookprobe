@@ -188,3 +188,4 @@ Pwifiheal
 Pwriterate
 Pwx
 Pzerozva
+Psmprecover
