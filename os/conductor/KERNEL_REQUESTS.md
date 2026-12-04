@@ -605,6 +605,8 @@ is still decided in the loader; only who runs SHA-256 over the bytes moves.
   would accept anything, and a mistake of that kind would not show in any gate.
 - **The zero byte matters:** plain SHA-256 of the segment is refused (tested).
 - Tests: `neuro-hnx/tests/hnx.rs`, `segments_hashed_by_the_caller_are_checked_against_the_signed_table`.
+- **On the CM5 (HomePods, #1978):** the model verify went from 7,982 ms to 752 ms with the SHA2 instructions on
+  core 0; a flipped byte is still refused. Read and verify are 25.4 s per model with the shipped eMMC mode.
 
 ## Order and what needs no kernel change meanwhile
 
