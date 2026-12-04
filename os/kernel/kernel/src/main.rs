@@ -18149,6 +18149,22 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
                     if st == ST_FAULT && (esr >> 26) == 0x3c && (esr & 0xffff) == 0x5a {
                         contained = true;
                         kprint!(" smp: core {} brk contained on the worker (ESR {:#x}), parked\n", idx, esr);
+                        // M1.1 (BCM2712 plan): the probe core then joins the worker pool, restarted from its fault stub.
+                        if let Some(p) = Port::prepare(idx) {
+                            match smp::restart_worker(idx, p) {
+                                Ok(p) => {
+                                    kprint!(" smp: core {} restarted from its contained fault into the worker executive (M1.1)\n", idx);
+                                    alive += 1;
+                                    if let Some(slot) = ports.get_mut(idx) {
+                                        *slot = Some(p);
+                                    }
+                                }
+                                Err(_) => {
+                                    kprint!(" smp: core {} did not come back from its fault stub\n", idx);
+                                    ok = false;
+                                }
+                            }
+                        }
                     } else {
                         kprint!(" smp: core {} fault NOT contained (status {} ESR {:#x})\n", idx, st, esr);
                         ok = false;
@@ -18164,12 +18180,12 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
             }
         }
     }
-    let cores = 1 + alive + contained as u32;
+    let cores = 1 + alive; // core 1 counts once: contained, then restarted as a worker (M1.1)
     // ADR 0061 M8: cores now executing heqk code (core 0 + every started worker, the fault probe included).
     #[cfg(feature = "netsvc")]
     capabilities::set_cores_running(cores);
     if ok && contained && alive >= 1 {
-        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} serving workers at EL1 on private stage-1 tables, challenge answered, + core 1 whose deliberate brk was contained; stage-2 {})\n",
+        kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} serving workers at EL1 on private stage-1 tables, challenge answered; core 1's deliberate brk was contained, then it was restarted into the pool; stage-2 {})\n",
             cores, alive, if smp::hboot_gate() { "via HBoot hvc #4: VM+TSC and one VTTBR reported on every worker (regression check)" } else { "n/a (no HBoot)" });
         p_smp_worker(&mut ports, core0_cpacr, engine_bytes);
     } else {
