@@ -237,7 +237,13 @@ fpgrant = ["arch-aarch64/fpgrant"]
 # eMMC HS52 + 8-bit (else 4-bit) through a whitelisted CMD6 (BUS_WIDTH / HS_TIMING only), verified by an EXT_CSD
 # re-read, legacy fallback, reverted before every planned reset; [P-emmc-bus] with a 1 MiB read figure. CM5 only:
 #   FEATX=...,emmchs (bench AP image)
+# eMMC bus ladder (shipping since operator 2026-12-04): 8-bit HS52 / 8-bit / 4-bit HS52 / 4-bit through the whitelisted
+# CMD6, each rung verified by a data compare against the legacy reference; the full ladder once per boot, later probes
+# switch to the verified rung with a 64 KiB check; no rung = legacy at an in-spec clock. The confirm is never withheld.
 emmchs = ["arch-aarch64/emmchs"]
+# BENCH only: probe before the A/B confirm and withhold it unless a rung verified (the 2026-12-03 safety net for
+# bench storage images).
+emmchs-withhold = ["emmchs", "arch-aarch64/emmchs-withhold"]
 # KR-3 (1)+(2), ADR 0071 C1 (accepted 2026-12-01): DataVolume regions CondCtr (2058+2) / CondEpoch (2060+2) and the
 # g19ctr record with the Conductor's magics, gate [P-cond-ctr]. QEMU gate (via smpboot) and bench only: no shipping
 # change until the signer (KR-3 (3)+(4)) and its G46 review.

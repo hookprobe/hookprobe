@@ -149,8 +149,8 @@ pub fn bus_legacy() {
     }
 }
 
-/// Bench `emmchs`: the verdict of this boot's bus ladder: 0 = not run, 1 = a faster mode verified, 2 = none did
-/// (legacy kept). The kernel withholds the A/B confirm unless it is 1, so HBoot falls back to the committed slot.
+/// `emmchs`: the verdict of this boot's bus ladder: 0 = not run, 1 = a faster mode verified, 2 = none did (legacy
+/// kept, at an in-spec clock). Bench `emmchs-withhold` withholds the A/B confirm unless it is 1.
 #[cfg(feature = "emmchs")]
 static BUS_VERDICT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
@@ -159,6 +159,23 @@ static BUS_VERDICT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8:
 pub fn bus_verified() -> bool {
     BUS_VERDICT.load(core::sync::atomic::Ordering::SeqCst) == 1
 }
+
+/// The rung this boot's first ladder verified, packed: bits [7:0] bus width, bit 8 HS52, bits [31:16] the divisor
+/// (at the corrected base). 0 = none. Later probes of the same boot switch straight to it and check one 64 KiB CMD18
+/// against the boot's legacy reference (`LADDER_REF`) instead of re-running the whole ladder (each runtime consumer
+/// probes its own handle: evidence log, cfgd, ARI log, counters, ...).
+#[cfg(feature = "emmchs")]
+static RUNG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Its SDCLK in Hz, for the handle's `sdclk_hz`.
+#[cfg(feature = "emmchs")]
+static RUNG_HZ: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// When no rung verified: the legacy divisor at the corrected base (default timing within 26 MHz), 0 = keep the
+/// probe's own legacy divisor (the firmware base was right).
+#[cfg(feature = "emmchs")]
+static LEGACY_DIV: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Its SDCLK in Hz (on the corrected base).
+#[cfg(feature = "emmchs")]
+static LEGACY_HZ: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Sectors the ladder compares: LBA 0..REF_SECTORS, read one by one in legacy mode first (the reference).
 #[cfg(feature = "emmchs")]
@@ -419,8 +436,25 @@ impl Emmc {
         static mut REF: [u8; REF_SECTORS * 512] = [0; REF_SECTORS * 512];
         static mut GOT: [u8; REF_SECTORS * 512] = [0; REF_SECTORS * 512];
         static REPORTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-        let report = !REPORTED.swap(true, SeqCst);
         let (rf, got) = unsafe { (&mut *core::ptr::addr_of_mut!(REF), &mut *core::ptr::addr_of_mut!(GOT)) };
+        // Later probes of this boot: the first probe's verdict decides (the full ladder runs once per boot).
+        match BUS_VERDICT.load(SeqCst) {
+            1 => {
+                if self.rung_again(rf, got, legacy_div) {
+                    return;
+                }
+                BUS_VERDICT.store(2, SeqCst);
+                crate::_print(format_args!(" [P-emmc-bus] DEGRADED — the verified rung failed its 64 KiB check on a later probe: legacy 1-bit for the rest of this boot\n"));
+                self.legacy_in_spec();
+                return;
+            }
+            2 => {
+                self.legacy_in_spec();
+                return;
+            }
+            _ => {}
+        }
+        let report = !REPORTED.swap(true, SeqCst);
         let legacy_hz = self.sdclk_hz;
         // The reference: sector by sector in the legacy mode.
         for k in 0..REF_SECTORS {
@@ -491,6 +525,8 @@ impl Emmc {
                 self.bus = (bits, hs);
                 self.sdclk_hz = hz;
                 if self.timed_read(report) {
+                    RUNG.store(bits as u32 | (hs as u32) << 8 | (div as u32) << 16, SeqCst);
+                    RUNG_HZ.store(hz, SeqCst);
                     BUS_VERDICT.store(1, SeqCst);
                     return;
                 }
@@ -504,9 +540,64 @@ impl Emmc {
             BUS_FAST.store(false, SeqCst);
         }
         self.sdclk_hz = legacy_hz;
+        // Legacy at default timing within 26 MHz on the CORRECTED base (when the timed bound showed the firmware
+        // figure low, the probe's own legacy clock is above the default-timing limit).
+        if factor > 1 && def_div > legacy_div {
+            LEGACY_DIV.store(def_div as u32, SeqCst);
+            LEGACY_HZ.store(base_eff / (2 * def_div as u32), SeqCst);
+        }
         BUS_VERDICT.store(2, SeqCst);
+        self.legacy_in_spec();
         if report {
-            crate::_print(format_args!(" [P-emmc-bus] FAIL — bench emmchs: no faster mode verified; legacy 1-bit at {} Hz kept (the kernel withholds the A/B confirm)\n", legacy_hz));
+            crate::_print(format_args!(" [P-emmc-bus] FAIL — no faster mode verified; legacy 1-bit at {} Hz kept{}\n", self.sdclk_hz,
+                if cfg!(feature = "emmchs-withhold") { " (bench: the kernel withholds the A/B confirm)" } else { "" }));
+        }
+    }
+
+    /// A later probe of a boot whose first ladder verified a rung: switch to it and check one 64 KiB CMD18 against
+    /// the boot's legacy reference. False = back to legacy on both sides.
+    #[cfg(feature = "emmchs")]
+    fn rung_again(&mut self, rf: &[u8], got: &mut [u8], legacy_div: u16) -> bool {
+        use core::sync::atomic::Ordering::SeqCst;
+        let r = RUNG.load(SeqCst);
+        let (bits, hs, div) = ((r & 0xff) as u8, r & 0x100 != 0, (r >> 16) as u16);
+        let mut ok = !hs || switch(&self.host, BusSwitch::TimingHs);
+        if ok {
+            BUS_FAST.store(true, SeqCst);
+            self.host.set_bus(1, hs);
+            self.host.set_clock(div);
+            ok = bits == 1 || switch(&self.host, if bits == 8 { BusSwitch::Width8 } else { BusSwitch::Width4 });
+        }
+        if ok {
+            self.host.set_bus(bits, hs);
+            if !hs {
+                self.host.set_clock(div);
+            }
+            got.fill(0);
+            ok = self.read_multi(0, got).is_ok() && got[..] == rf[..];
+        }
+        if ok {
+            self.bus = (bits, hs);
+            self.sdclk_hz = RUNG_HZ.load(SeqCst);
+            return true;
+        }
+        let _ = switch(&self.host, BusSwitch::Width1);
+        let _ = switch(&self.host, BusSwitch::TimingLegacy);
+        self.host.set_bus(1, false);
+        self.host.set_clock(legacy_div);
+        BUS_FAST.store(false, SeqCst);
+        self.bus = (1, false);
+        false
+    }
+
+    /// Legacy 1-bit at the in-spec divisor recorded by the first ladder (if it found the firmware base low).
+    #[cfg(feature = "emmchs")]
+    fn legacy_in_spec(&mut self) {
+        use core::sync::atomic::Ordering::SeqCst;
+        let d = LEGACY_DIV.load(SeqCst) as u16;
+        if d != 0 {
+            self.host.set_clock(d);
+            self.sdclk_hz = LEGACY_HZ.load(SeqCst);
         }
     }
 
@@ -529,7 +620,7 @@ impl Emmc {
             return full;
         }
         if full {
-            crate::_print(format_args!(" [P-emmc-bus] PASS — bench emmchs: {}-bit {} at SDCLK {} Hz verified; 1 MiB CMD18 read in {} us = {} KiB/s\n",
+            crate::_print(format_args!(" [P-emmc-bus] PASS — {}-bit {} at SDCLK {} Hz verified; 1 MiB CMD18 read in {} us = {} KiB/s\n",
                 self.bus.0, if self.bus.1 { "HS52" } else { "default timing" }, self.sdclk_hz, us, (1024 * 1_000_000) / us.max(1)));
         } else {
             crate::_print(format_args!(" [P-emmc-bus] rung failed the 1 MiB timed read after {} us: back to legacy\n", us));
