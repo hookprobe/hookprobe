@@ -32,3 +32,24 @@ loader.
   all.
 - Enforcement (the engine takes fewer helper cores when the budget drops) is step b. The 1 h enclosure run is the
   operator's.
+
+## Step b: the engine takes its helpers from the budget (same day)
+
+`kernel/src/soctemp.rs` keeps the budget (one reading a second at most) and an engine job starts only the helpers
+it allows; the lead core always runs. Nothing heated the board, so the shed path was walked with a bench build that
+reports a fixed status word (`soctemp-fake`, `HEQK_SOCTEMP_FAKE_RAW=0x10698`, 84.8 C). Rows:
+`20261205-m24b-shed-rows.txt`.
+
+| Job (in order) | Budget | Cores used | Time | Answer |
+|---|---|---|---|---|
+| explain (`[P-model-real]`) | 3 -> 2 | lead + 1 helper | 117.6 s | golden bytes |
+| investigate | 2 -> 1 | lead only | 204.5 s | host's bytes |
+| explain | 1 | lead only | 223.6 s | golden bytes |
+| investigate | 1 | lead only | 204.5 s | host's bytes |
+| explain | 1 | lead only | 223.4 s | golden bytes |
+
+For comparison the same jobs with three cores take about 93 s (explain) and 75 s (investigate). `[P-model-real]`,
+`[P-model-pair]` and `[P-model-two]` PASS.
+
+Not shown: the way back up (the fake reading never cools; host tests cover it), a helper taken away in the middle
+of a job (helpers are chosen at job start only), and a real hot board.

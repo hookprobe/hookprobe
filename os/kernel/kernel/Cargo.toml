@@ -97,9 +97,12 @@ gem-async-tx = ["cm5", "arch-aarch64/gem-async-tx"]
 # and the loop writes it out a FIFO-full at a time without waiting. Order kept, nothing dropped; every other print and
 # every reset path writes the ring out first.
 conring = ["cm5"]
-# M2.4 (bench; metal rows first): read the SoC temperature sensor every status block and keep the worker-core budget
-# (`hal::thermal::Budget`). `[THERMAL]` line in the AP status block. The budget is reported, not yet enforced.
+# M2.4 (bench; metal rows first): read the SoC temperature sensor (once a second at most) and keep the worker-core
+# budget (`hal::thermal::Budget`). `[THERMAL]` line in the AP status block; an engine job starts only the helpers the
+# budget allows (never fewer than its lead core).
 soctemp = ["cm5"]
+# BENCH ONLY: the reading is the build-time status word HEQK_SOCTEMP_FAKE_RAW, to walk the shed path on a cool board.
+soctemp-fake = ["soctemp"]
 # BENCH only: the [P-txasync] sync-vs-async burst measurement.
 txasync-bench = ["gem-async-tx", "arch-aarch64/txasync-bench"]
 # PH6: compile the smoltcp net-service integration + its [PH6-net] QEMU gate.
