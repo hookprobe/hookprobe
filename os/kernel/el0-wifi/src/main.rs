@@ -59,6 +59,13 @@ static mut CUR_REQ: u32 = 0;
 fn hw(off: usize) -> &'static core::sync::atomic::AtomicU32 {
     unsafe { core::sync::atomic::AtomicU32::from_ptr((CTRL + off) as *mut u32) }
 }
+/// Add to a counter word this server alone writes (never an atomic add: see the beat in `stream_loop`).
+fn hw_add(off: usize, by: u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    if by != 0 {
+        hw(off).store(hw(off).load(Relaxed).wrapping_add(by), Relaxed);
+    }
+}
 fn raw_ring(off: usize) -> ring::RawRing {
     // SAFETY: the kernel maps RING_BYTES at each ring offset, page-aligned, for the server's whole life.
     unsafe { ring::RawRing::new((BASE + off) as *mut u8) }
@@ -73,8 +80,14 @@ static mut STREAM_BUS_STATE: hal::sdio::StreamBus = hal::sdio::StreamBus::new();
 extern "C" fn stream_loop() -> ! {
     use core::sync::atomic::Ordering::{Acquire, Relaxed};
     let (mut rx, mut tx) = (raw_ring(RX_OFF), raw_ring(TX_OFF));
+    /// Passes that moved nothing before the loop waits for an event between passes.
+    const QUIET_PASSES: u32 = 256;
+    let mut quiet = 0u32;
     loop {
-        hw(H_BEAT).fetch_add(1, Relaxed);
+        // One writer: a plain load and store. (An atomic add is an exclusive pair on this core, and a store-exclusive
+        // sets the event register: the `wfe` below would then return at once, every pass - metal 2026-12-05, the
+        // idle loop ran 25 million passes a second.)
+        hw(H_BEAT).store(hw(H_BEAT).load(Relaxed).wrapping_add(1), Relaxed);
         let req = hw(H_REQ).load(Acquire);
         if req != hw(H_ACK).load(Relaxed) {
             unsafe { CUR_REQ = req };
@@ -83,9 +96,9 @@ extern "C" fn stream_loop() -> ! {
         let moved = match rd32(H_STREAM) {
             STREAM_FAKE => {
                 let (r, t) = poll_with(&mut rx, &mut tx);
-                hw(H_STREAM_RX).fetch_add(r, Relaxed);
-                hw(H_STREAM_TXPOP).fetch_add(t, Relaxed);
-                hw(H_STREAM_TXSENT).fetch_add(t, Relaxed);
+                hw_add(H_STREAM_RX, r);
+                hw_add(H_STREAM_TXPOP, t);
+                hw_add(H_STREAM_TXSENT, t);
                 r + t
             }
             STREAM_BUS => {
@@ -101,14 +114,21 @@ extern "C" fn stream_loop() -> ! {
                 let ms = (hz / 1000).max(1);
                 let io = hal::sdio::StreamIo { sdb: rd32(H_STREAM_SDB), block_rx: flags & 1 != 0, cardint: flags & 2 != 0, cap: (flags >> 16) as u16, now, lease: 20 * ms, idle_gap: ms, int_gap: 2 * ms };
                 let m = hal::sdio::stream_pass(bus, &mut rx, &mut tx, st, &io);
-                hw(H_STREAM_RX).fetch_add(m.rx, Relaxed);
-                hw(H_STREAM_TXPOP).fetch_add(m.popped, Relaxed);
-                hw(H_STREAM_TXSENT).fetch_add(m.sent, Relaxed);
+                hw_add(H_STREAM_RX, m.rx);
+                hw_add(H_STREAM_TXPOP, m.popped);
+                hw_add(H_STREAM_TXSENT, m.sent);
                 m.rx + m.popped
             }
             _ => 0,
         };
-        if moved == 0 {
+        // Sleep only once the stream has been quiet for a while: between two frames of a busy stream the next poll
+        // must not wait for the event stream (about 150 us on the CM5).
+        if moved != 0 {
+            quiet = 0;
+        } else if quiet < QUIET_PASSES {
+            quiet += 1;
+            core::hint::spin_loop();
+        } else {
             unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
         }
     }
