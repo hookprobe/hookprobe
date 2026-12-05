@@ -92,7 +92,7 @@ wasmhost = []
 txdiag = []
 # ADR 0067 E2 (shipping since operator 2026-12-04): asynchronous GEM transmit (arch-aarch64 gem::txa).
 gem-async-tx = ["cm5", "arch-aarch64/gem-async-tx"]
-# ADR 0067 efficiency / multicore plan M2 (BENCH until the operator's shipping change): the AP loop's 5 s status block
+# ADR 0067 efficiency / multicore plan M2 (shipping since 2026-12-05, with `smp`): the AP loop's 5 s status block
 # (about 5 KB at 115200 baud) no longer holds core 0 for ~450 ms. Its text goes to a ring (arch_aarch64::console_defer)
 # and the loop writes it out a FIFO-full at a time without waiting. Order kept, nothing dropped; every other print and
 # every reset path writes the ring out first.
@@ -222,7 +222,7 @@ smpboot = ["smp-gates", "kr2", "kr3", "hal/model", "framefree", "fpgrant", "mode
 # Multicore plan M2.1 (BCM2712): the worker cores in a CM5 AP image WITHOUT the gates. HBoot starts cores 1..3 (S0b,
 # hvc #4) as worker cores on private stage-1 tables with the worker executive only: no engine, no probe ops, no test
 # key, no model. A core that does not start or does not answer is left out and the image runs on as before (degrade,
-# never a stop). `[SMP]` at boot and `[SMP beat]` in the AP status block. BENCH until the operator's shipping change.
+# never a stop). `[SMP]` at boot and `[SMP beat]` in the AP status block. Shipping since 2026-12-05 (with `conring`).
 smp = ["arch-aarch64/smp"]
 # The SMP gates both forms share (boot, worker executive, SIMD, timer, memory ordering) and the worker engine image.
 # Internal: enable through `smpboot` (QEMU) or `smpmetal` (CM5), never on its own.
