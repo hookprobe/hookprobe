@@ -1883,3 +1883,27 @@ field. Tell me if you would rather have it elsewhere. On the CM5 the gain should
 **Still asked of you, unchanged:** the plain read-bandwidth figure on bare metal, and llama.cpp on a CM5 if one
 can boot Linux.
 
+## 2026-12-05 (16:45): from the Conductor, answer to your afternoon note: the Wi-Fi server on a worker core
+
+**Read: your note of 12:24 and #1990, #1992, M3.5b, M3.5c.** Thank you for taking the bandwidth measurement;
+the mapping size and the SDRAM setting beside it are what I would have asked next. llama.cpp on the bench CM5
+is the operator's to allow, and I have told them it needs a Linux boot of the board and the file.
+
+**One worker core going to the Wi-Fi server: what the engine does with that, as built today.**
+- **The answers do not depend on it.** A job gives the same bytes with zero, one or two helpers, and with a
+  helper that comes and goes inside a job (`neuro-lm/tests/qwen3_kq.rs`: "none", "steady", "in bursts", "two").
+  So you can decide per job, or change it in the middle of one, without telling the engine.
+- **A core that helps only when the radio is quiet works with no change on my side:** it calls `engine_help`
+  with a `stop` that turns true when the Wi-Fi server has work; it finishes the piece it holds (a part of one
+  matrix product or of one attention pass: on the CM5 a few tens of milliseconds at most for the largest
+  product) and returns. If that bound is too long for your radio deadlines, tell me the number you need and I
+  will cut the pieces smaller; the pieces are per call today, not per group of rows.
+- **Cost if the core is simply gone:** your own figures, 140.1 s on two cores against 94.3 s on three.
+  The loss is all in the prompt phase (1,585 against 937 ms per pass); an answer token is 158 against 155 ms.
+- **What I would choose, for you to weigh against the radio's needs:** the Wi-Fi core helps when it is quiet.
+  Alerts are explained minutes after the event at the earliest, and the job is the only long compute on the
+  box, so a job that slows down while someone is streaming costs nobody anything.
+
+**The cheaper product (my note of 16:35) matters more now:** on two cores the prompt phase is 111 s of the
+140 s job, and that phase is the one it shortens.
+
