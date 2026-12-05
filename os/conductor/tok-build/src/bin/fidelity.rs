@@ -86,10 +86,12 @@ struct Args {
     guard_a: bool,
     /// Neuro's `inv_contract_gen.json` (the server's tool-call grammar) and, beside it, `inv_contract.json`.
     inv_gen: String,
+    /// The cheaper matrix product (`neuro_kernels::kqf`) instead of the exact one; needs `--packed`.
+    coarse: bool,
 }
 
 fn args() -> Args {
-    let mut a = Args { dir: String::new(), model: String::new(), set: String::new(), url: "http://127.0.0.1:8080".into(), limit: usize::MAX, shard: (0, 1), tie: 0.5, free_run: false, packed: false, scalar: false, out: None, max_tokens: 700, cases: vec![], guard_a: false, inv_gen: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tools/neuro-research/inv_contract_gen.json").into() };
+    let mut a = Args { dir: String::new(), model: String::new(), set: String::new(), url: "http://127.0.0.1:8080".into(), limit: usize::MAX, shard: (0, 1), tie: 0.5, free_run: false, packed: false, scalar: false, out: None, max_tokens: 700, cases: vec![], guard_a: false, coarse: false, inv_gen: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tools/neuro-research/inv_contract_gen.json").into() };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().unwrap_or_else(|| die(&format!("{k} needs a value")));
@@ -112,6 +114,7 @@ fn args() -> Args {
             "--guard-a" => a.guard_a = true,
             "--inv-gen" => a.inv_gen = v(),
             "--packed" => a.packed = true,
+            "--coarse" => a.coarse = true,
             "--scalar" => a.scalar = true,
             _ => die(&format!("unknown argument {k}; see the usage at the top of fidelity.rs")),
         }
@@ -381,10 +384,13 @@ fn main() {
     let model: Model<'static> = if a.packed {
         let pk = |m: &neuro_lm::qwen3::Mat<'static>| m.pack_into(vec![0u8; m.packed_bytes()].leak()).expect("pack");
         let pl: Vec<_> = layers.iter().map(|l| neuro_lm::qwen3::Layer { wq: pk(&l.wq), wk: pk(&l.wk), wv: pk(&l.wv), wo: pk(&l.wo), w_gate: pk(&l.w_gate), w_up: pk(&l.w_up), w_down: pk(&l.w_down), ..*l }).collect();
-        Model { embed: pk(&gm.embed), layers: pl.leak(), ..gm }
+        Model { embed: pk(&gm.embed), layers: pl.leak(), coarse: a.coarse, ..gm }
     } else {
         gm
     };
+    if a.coarse && !a.packed {
+        die("--coarse needs --packed: the cheaper product exists for the packed layout only");
+    }
     model.check().unwrap_or_else(|e| die(&format!("model check: {e:?}")));
     let tb = tok_build::blob(&tok_build::from_gguf(&g).expect("tokenizer"), &tok_build::unicode_ranges(), &tok_build::nfc_tables()).expect("blob");
     let tok = Tokenizer::new(&tb).expect("tokenizer");
@@ -392,7 +398,7 @@ fn main() {
     let preserved: Vec<u32> = inv::PRESERVED_TOKENS.iter().map(|t| tok.added_id(t.as_bytes()).unwrap_or_else(|| die(&format!("{t} is not an added token of this model")))).collect();
     let sd = simd(a.scalar);
     let d = model.dims;
-    eprintln!("engine ready in {:?}: {} layers, vocab {}, {} layout, {}", t0.elapsed(), d.n_layers, d.vocab, if a.packed { "packed" } else { "GGUF" }, sd.name());
+    eprintln!("engine ready in {:?}: {} layers, vocab {}, {} layout, {}", t0.elapsed(), d.n_layers, d.vocab, if a.coarse { "packed, cheaper product (kqf)" } else if a.packed { "packed" } else { "GGUF" }, sd.name());
 
     let (kvn, kvs) = d.kv_len();
     let (mut vals, mut shifts) = (vec![0i16; kvn], vec![0u8; kvs]);
@@ -643,7 +649,7 @@ fn main() {
     if is_inv || a.guard_a {
         rep += &format!("- context: shown after guard A ({} of {} contexts changed by it)\n", t.guarded, t.cases);
     }
-    rep += &format!("- engine: {} layout, {}; reference: llama-server at {} (greedy, {}, raw top-2)\n- near-tie threshold: llama.cpp top-2 log-prob gap < {}\n\n", if a.packed { "packed" } else { "GGUF" }, sd.name(), a.url, if is_inv { "the server's lazy tool-call grammar" } else { "closed schema" }, a.tie);
+    rep += &format!("- engine: {} layout, {}; reference: llama-server at {} (greedy, {}, raw top-2)\n- near-tie threshold: llama.cpp top-2 log-prob gap < {}\n\n", if a.coarse { "packed, cheaper product (kqf)" } else if a.packed { "packed" } else { "GGUF" }, sd.name(), a.url, if is_inv { "the server's lazy tool-call grammar" } else { "closed schema" }, a.tie);
     if a.shard.1 > 1 {
         rep += &format!("- shard: {} of {} (cases whose index among the checked task types is {} modulo {})\n\n", a.shard.0 + 1, a.shard.1, a.shard.0, a.shard.1);
     }
