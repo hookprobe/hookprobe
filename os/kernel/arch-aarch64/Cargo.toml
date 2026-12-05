@@ -131,4 +131,6 @@ wifi-bigrx = ["cm5"]
 wifi-vec = ["cm5"]
 # E1 vectored READ (opt-in, measured as no gain on 2026-11-20: 0.02 frames per read in a download, ~3 Mbps less)
 wifi-vec-rx = ["wifi-vec"]
+# M3.5d (bench): el0-wifi as a stream on a worker core of its own (the driver's hold / settle hooks)
+wifi-core = ["wifi-vec-rx"]
 wifi-bigtx = ["cm5", "wifi-bigrx"]

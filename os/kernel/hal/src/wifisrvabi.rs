@@ -152,6 +152,37 @@ pub const STREAM_BUS: u32 = 2;
 /// Frames per direction per pass of the loop (a command waits at most one pass).
 pub const STREAM_BATCH: u8 = 8;
 const _: () = assert!(H_STREAM_TXSENT + 4 <= IN_OFF);
+// M3.5d: the stream on the SDIO bus. The control page's header is full, so these words live in the RX ring's header
+// page (4 KiB, of which the ring uses 8 bytes). One writer per word; all u32.
+/// Kernel: advanced on every frame read or write the kernel asks for. The server touches the bus on its own only
+/// while this moved within its lease (a kernel that stops asking - a firmware reload, radio off - stops the loop).
+pub const SX_WANT: usize = 0x100;
+/// Kernel: non-zero = the kernel is about to use the bus itself: no bus work outside commands until it is 0 again.
+pub const SX_HOLD: usize = 0x104;
+/// Server: the SX_HOLD value it has seen (written between passes: no bus work of its own is in flight).
+pub const SX_HELD: usize = 0x108;
+/// Server: mailbox interrupts found (the kernel reads and acknowledges the mailbox).
+pub const SX_HOSTINT: usize = 0x10c;
+/// Server: read batches that ended on a bad header or a failed read (terminated in the device by the server).
+pub const SX_RXERR: usize = 0x110;
+/// Server: frames taken off the bus and not delivered.
+pub const SX_RXLOST: usize = 0x114;
+/// Server: write failures. After one the server sends nothing and discards the TX ring until SX_TXGO equals this
+/// (the frames behind a failed one carry sequence numbers that are no longer true).
+pub const SX_TXFAIL: usize = 0x118;
+/// Kernel: the SX_TXFAIL value it has accounted for (sequence rewound).
+pub const SX_TXGO: usize = 0x11c;
+/// Server: passes that read the bus.
+pub const SX_POLLS: usize = 0x120;
+/// Server: frames discarded from the TX ring after a failure.
+pub const SX_TXDROP: usize = 0x124;
+/// Server: the last read batch that ended badly: stop code << 24 | attempted << 16 | produced << 8 | drained.
+pub const SX_RXWHY: usize = 0x128;
+/// Server: superframes read and split by the server (their sub-frames go through the RX ring as frames).
+pub const SX_GLOMS: usize = 0x12c;
+/// Bytes of the stream's words, from [`SX_WANT`] (zeroed with the rings at every reset).
+pub const SX_LEN: usize = 0x40;
+const _: () = assert!(SX_GLOMS + 4 <= SX_WANT + SX_LEN && SX_WANT + SX_LEN <= crate::el0ring::HDR && SX_WANT >= 8);
 /// u32: bytes of output at OUT_OFF.
 pub const H_OUT_LEN: usize = 24;
 pub const IN_OFF: usize = 0x40;
@@ -887,6 +918,9 @@ pub enum VecStop {
     Ring = 5,
     /// TX: no flow-control credit for the next frame.
     NoCredit = 6,
+    /// RX: the last frame delivered is a superframe descriptor: the superframe is next on the bus and must be read
+    /// whole before any other frame read.
+    Glom = 7,
 }
 impl VecStop {
     pub fn from_u8(v: u8) -> Option<VecStop> {
@@ -898,6 +932,7 @@ impl VecStop {
             4 => VecStop::BusError,
             5 => VecStop::Ring,
             6 => VecStop::NoCredit,
+            7 => VecStop::Glom,
             _ => return None,
         })
     }
@@ -1149,7 +1184,7 @@ mod vec_tests {
         bad[1] = 18; // attempted > VEC_MAX + 1
         assert_eq!(rxvmsg::decode_out(&bad), None);
         bad = b;
-        bad[2] = 7; // unknown stop code
+        bad[2] = 8; // unknown stop code
         assert_eq!(rxvmsg::decode_out(&bad), None);
         bad = b;
         bad[3] = 2;

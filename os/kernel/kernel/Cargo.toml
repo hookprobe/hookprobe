@@ -412,6 +412,9 @@ wifi-bigrx = ["apmode", "arch-aarch64/wifi-bigrx"]
 wifi-vec = ["apmode", "arch-aarch64/wifi-vec"]
 # the vectored READ as well (opt-in: metal 2026-11-20, 0.02 frames per read in a download, no gain)
 wifi-vec-rx = ["wifi-vec", "arch-aarch64/wifi-vec-rx"]
+# M3.5d (bench; metal rows first): the bus server runs as a stream on the last worker core, which `smp` then leaves
+# to it (the engine has one core fewer). Falls back to excursions when the core or the stream does not start.
+wifi-core = ["smp", "wifi-vec-rx", "arch-aarch64/wifi-core"]
 # sepdiag — M2 Gate-R metal observability. Drains the per-rule event ring in the prod
 # heartbeat and prints {rule_id, verdict(PASS/DROP), src, sev} so a separation-matrix row's
 # verdict can be ATTRIBUTED on metal (prod exposes only aggregate counters otherwise). Also
