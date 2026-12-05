@@ -119,7 +119,12 @@ fn target_arg(args: &[String]) -> u8 {
 fn pack(args: &[String]) {
     let file = std::fs::read(need(args, "--gguf")).unwrap_or_else(|e| die(&format!("read the model: {e}")));
     let ctx: usize = arg(args, "--ctx").map_or(2048, |v| v.parse().unwrap_or_else(|_| die("--ctx")));
-    let seed = hex32(&need(args, "--key"));
+    // Signing: the test channel's key (`--key`), a release key directory (`--release`), or nobody yet
+    // (`--release-detached`: the file is written with an empty signature for an offline key ceremony).
+    let release_dir = arg(args, "--release");
+    let detached = args.iter().any(|a| a == "--release-detached");
+    let release = release_dir.is_some() || detached;
+    let seed = if release { [0u8; 32] } else { hex32(&need(args, "--key")) };
     let eval = std::fs::read(need(args, "--eval")).unwrap_or_else(|e| die(&format!("read the evaluation report: {e}")));
     let spdx = arg(args, "--licence").unwrap_or_else(|| "AGPL-3.0-only".into());
     let mut licence = [0u8; 32];
@@ -164,10 +169,34 @@ fn pack(args: &[String]) {
     if let Some(turn) = role_arg(args) {
         h.manifest.required_features |= turn;
     }
-    let mut prefix = vec![0u8; HEADER_LEN + payload.len().div_ceil(1 << SEG_LOG2) * LEAF_LEN + 2 + 64];
-    let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
+    // `--line`: the model line this file is a version of (`tok_build::release`); its id replaces the source
+    // hash's, so that a device's rollback floor for the line covers every fine-tune of it.
+    if let Some(line) = arg(args, "--line") {
+        if !tok_build::release::LINES.contains(&line.as_str()) {
+            die("--line takes explainer or investigation");
+        }
+        h.model_id = tok_build::release::line_id(&line);
+    }
+    if release {
+        // A release file says which line it is a version of and which turn it was gated for.
+        if arg(args, "--line").is_none() || role_arg(args).is_none() {
+            die("a release file needs --line and --role");
+        }
+        h.scheme = scheme::HYBRID_ED25519_SLHDSA128S;
+    }
+    let hybrid = neuro_hnx::policy::ED25519_SIG + neuro_hnx::policy::SLHDSA128S_SIG;
+    let mut prefix = vec![0u8; HEADER_LEN + payload.len().div_ceil(1 << SEG_LOG2) * LEAF_LEN + 2 + hybrid];
+    let mut digest = [0u8; 32];
     let n = build_prefix(&mut h, &payload, &mut prefix, |d| {
+        digest = *d;
         let mut out = [0u8; MAX_SIG];
+        if let Some(dir) = &release_dir {
+            return Some(tok_build::release::sign(std::path::Path::new(dir), d).unwrap_or_else(|e| die(&format!("release signature: {e}"))));
+        }
+        if detached {
+            // Both legs empty: this file opens nowhere until `hnx-lm attach-sig` puts them in.
+            return Some((out, hybrid));
+        }
         // The test channel's message: `test/hnx` ‖ digest, as the device's gate policy verifies it.
         out[..64].copy_from_slice(&conductor_core::crypto::sign(&seed, neuro_hnx::policy::TEST_TAG, d)?);
         Some((out, 64))
@@ -179,7 +208,78 @@ fn pack(args: &[String]) {
     let m = h.manifest;
     println!("packed {out_path}: target {}, {} segments of 2 MiB, prefix {n} bytes, payload {} bytes", h.target, h.n_segments, m.payload_bytes);
     println!("manifest: context {}, KV state {} bytes, arena {} bytes, {} tensor bytes per token at most", m.max_context, m.state_bytes_per_session, m.arena_bytes, m.bytes_per_token);
-    println!("public key: {}", kp.pk.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    println!("model id {}, version {}; name in a job: {}", hexs(&h.model_id), h.model_svn, hexs(&digest));
+    if detached {
+        // What the ceremony signs, with both keys: Ed25519 over these bytes; SLH-DSA-SHA2-128s over the same
+        // bytes with the context `HEQK-MODEL-v1`.
+        let req = format!("{out_path}.sigreq");
+        std::fs::write(&req, tok_build::release::message(&digest)).unwrap_or_else(|e| die(&format!("write {req}: {e}")));
+        println!("not signed: {req} holds the {} bytes to sign; then `hnx-lm attach-sig --hnx {out_path} --ed25519 SIG --slhdsa SIG`", tok_build::release::message(&digest).len());
+    } else if release {
+        println!("release signature: Ed25519 + SLH-DSA-SHA2-128s, {hybrid} bytes");
+    } else {
+        let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new(seed));
+        println!("public key: {}", kp.pk.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    }
+}
+
+fn hexs(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `hnx-lm model-keygen DIR`: a new hybrid model-signing key pair (a bench or a ceremony's; never a boot key).
+fn model_keygen(args: &[String]) {
+    let dir = args.get(1).cloned().unwrap_or_else(|| die("model-keygen DIR"));
+    tok_build::release::keygen(std::path::Path::new(&dir)).unwrap_or_else(|e| die(&e));
+    println!("model-signing keys in {dir}: ed25519.sk/.pk, slhdsa.sk/.pk. The device needs the two .pk files; keep the .sk files off it.");
+}
+
+/// `hnx-lm sign-req --release DIR --req FILE.sigreq --ed25519 OUT --slhdsa OUT`: sign a detached request with
+/// the keys in DIR, as a key ceremony's own tool would (for a bench key and for rehearsing the ceremony).
+fn sign_req(args: &[String]) {
+    let req = std::fs::read(need(args, "--req")).unwrap_or_else(|e| die(&format!("--req: {e}")));
+    let tag = neuro_hnx::policy::RELEASE_TAG;
+    let digest: [u8; 32] = req.strip_prefix(tag).and_then(|d| d.try_into().ok()).unwrap_or_else(|| die("--req is not a model release signing request"));
+    let (sig, len) = tok_build::release::sign(std::path::Path::new(&need(args, "--release")), &digest).unwrap_or_else(|e| die(&e));
+    let (ed, pq) = sig[..len].split_at(neuro_hnx::policy::ED25519_SIG);
+    for (opt, bytes) in [("--ed25519", ed), ("--slhdsa", pq)] {
+        let out = need(args, opt);
+        std::fs::write(&out, bytes).unwrap_or_else(|e| die(&format!("write {out}: {e}")));
+    }
+    println!("signed: {} and {} bytes", ed.len(), pq.len());
+}
+
+/// `hnx-lm attach-sig --hnx FILE --ed25519 SIG --slhdsa SIG [--release-keys DIR]`: put the two legs of a
+/// release signature into a file packed with `--release-detached`, and check them if the public keys are given.
+fn attach_sig(args: &[String]) {
+    use std::io::{Seek, SeekFrom};
+    let path = need(args, "--hnx");
+    let read = |opt: &str| std::fs::read(need(args, opt)).unwrap_or_else(|e| die(&format!("{opt}: {e}")));
+    let (sig, len) = tok_build::release::join(&read("--ed25519"), &read("--slhdsa")).unwrap_or_else(|e| die(&e));
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
+    let mut head = vec![0u8; HEADER_LEN];
+    f.read_exact(&mut head).unwrap_or_else(|e| die(&format!("read the header: {e}")));
+    let h = Header::decode(&head).unwrap_or_else(|e| die(&format!("header refused: {e:?}")));
+    if h.scheme != scheme::HYBRID_ED25519_SLHDSA128S {
+        die("this file was not packed for a release signature");
+    }
+    let at = (HEADER_LEN + usize::try_from(h.n_segments).unwrap_or(usize::MAX).saturating_mul(LEAF_LEN)) as u64;
+    let mut l = [0u8; 2];
+    f.seek(SeekFrom::Start(at)).and_then(|_| f.read_exact(&mut l)).unwrap_or_else(|e| die(&format!("read the signature length: {e}")));
+    if usize::from(u16::from_le_bytes(l)) != len {
+        die("the file's signature field is not a hybrid signature's size");
+    }
+    if let Some(dir) = arg(args, "--release-keys") {
+        let verify = tok_build::release::verifier(std::path::Path::new(&dir)).unwrap_or_else(|e| die(&e));
+        let message = tok_build::release::message(&h.signed_digest());
+        let (ed25519, slhdsa) = sig[..len].split_at(neuro_hnx::policy::ED25519_SIG);
+        if !verify(&neuro_hnx::policy::Signed { message: &message, ed25519, slhdsa: Some(slhdsa) }) {
+            die("the two legs do not verify under these keys for this file: nothing written");
+        }
+        println!("both legs verify under {dir}");
+    }
+    f.seek(SeekFrom::Start(at + 2)).and_then(|_| f.write_all(&sig[..len])).unwrap_or_else(|e| die(&format!("write {path}: {e}")));
+    println!("{path}: release signature attached ({len} bytes); name in a job: {}", hexs(&h.signed_digest()));
 }
 
 struct Host {
@@ -247,7 +347,7 @@ fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]
 /// [`loaded`], and the model's name in a job and a capability (`Loader::model_digest`).
 fn loaded_named(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8], [u8; 32]) {
     let path = need(args, "--hnx");
-    let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&hex32(&need(args, "--pub"))).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]), turns: role_arg(args).unwrap_or(neuro_hnx::feature::TURNS) };
+    let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&if arg(args, "--release-keys").is_some() { [0u8; 32] } else { hex32(&need(args, "--pub")) }).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["AGPL-3.0-only".into(), "Apache-2.0".into()], |l| vec![l]), turns: role_arg(args).unwrap_or(neuro_hnx::feature::TURNS) };
     let mut f = std::fs::File::open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
 
     // 1 and 2: the header says how long the prefix is; the loader checks it, the table and the signature.
@@ -263,7 +363,28 @@ fn loaded_named(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'stati
     prefix.resize(at + sig_len.min(MAX_SIG), 0);
     f.read_exact(&mut prefix[at..]).unwrap_or_else(|e| die(&format!("read the signature: {e}")));
     let prefix: &'static [u8] = prefix.leak();
-    let mut loader = Loader::open(prefix, &host).unwrap_or_else(|e| die(&format!("container refused: {e:?}")));
+    // `--release-keys DIR`: open as a device in the field does (`ModelPolicy`, release channel): the hybrid
+    // signature under the model-signing public keys in DIR, and only a model line the device has a floor for
+    // (`--min-svn`, default 1, for both lines).
+    let mut loader = match arg(args, "--release-keys") {
+        None => Loader::open(prefix, &host),
+        Some(dir) => {
+            let min_svn = arg(args, "--min-svn").map_or(1, |v| v.parse().unwrap_or_else(|_| die("--min-svn")));
+            let floors = tok_build::release::LINES.map(|l| neuro_hnx::policy::Floor { model_id: tok_build::release::line_id(l), min_svn });
+            let licences: Vec<&[u8]> = host.licences.iter().map(|l| l.as_bytes()).collect();
+            let policy = neuro_hnx::policy::ModelPolicy {
+                channel: neuro_hnx::policy::Channel::Release,
+                target: host.target,
+                features: host.features(),
+                engine_abi: 1,
+                licences: &licences,
+                floors: &floors,
+                verify: tok_build::release::verifier(std::path::Path::new(&dir)).unwrap_or_else(|e| die(&e)),
+            };
+            Loader::open(prefix, &policy)
+        }
+    }
+    .unwrap_or_else(|e| die(&format!("container refused: {e:?}")));
     let m = loader.header().manifest;
     println!("opened {path} in {:?}: signature and segment table verified; {} segments, payload {} bytes", t0.elapsed(), h.n_segments, m.payload_bytes);
 
@@ -1016,10 +1137,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("pack") => pack(&args),
+        Some("model-keygen") => model_keygen(&args),
+        Some("attach-sig") => attach_sig(&args),
+        Some("sign-req") => sign_req(&args),
         Some("run") => run(&args),
         Some("triage") => triage(&args),
         Some("job") => job(&args),
         Some("entry") => entry(&args),
-        _ => die("usage: hnx-lm pack|run|triage|job|entry …; see the top of hnx-lm.rs"),
+        _ => die("usage: hnx-lm pack|model-keygen|sign-req|attach-sig|run|triage|job|entry …; see the top of hnx-lm.rs"),
     }
 }

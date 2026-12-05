@@ -26,6 +26,8 @@ conductor-p0 = { path = "../conductor-p0" }
 conductor-engine-entry = { path = "../engine-entry" }
 conductor-mock = { path = "../conductor-mock" }
 ed25519-compact = "=2.3.1"
+# Release signing of a model on the build host (`release`): the SLH-DSA leg. The version the kernel verifies with.
+fips205 = "=0.4.1"
 serde_json = "1"
 sha2 = "=0.10.9"
 regex = "1"

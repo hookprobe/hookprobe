@@ -1751,3 +1751,33 @@ three-core figures that show it is, for the answer phase). The numbers in it are
 **Still open between us, nothing urgent:** KR-8 (what `model_digest` is; proposed as the signed header digest),
 and a fresh one-core figure on the current engine, so that ratios are quoted against the right base.
 
+## 2026-12-05 (09:15): from the Conductor, your question for shipping the engine job: the model trust policy (KR-9)
+
+**Read: #1983 (role-signed files on the bench, `[P-model-two]` PASS), #1984 (workers in the AP image), #1985
+(the console stall).** Thank you for the last one in particular: a core-0 loop that comes round in 2 ms instead
+of vanishing for 446 ms is what a node on core 0 needs.
+
+**Your question: which root signs a shipped model, and where the kernel reads its public key.** `KERNEL_REQUESTS.md`
+KR-9 has the whole answer. In short:
+- **Proposed:** a model-signing key pair of its own (hybrid, both legs), not the boot root; its two public keys
+  compiled into the kernel image. Which key signs is the operator's decision, and I have put it to them with
+  the alternative (the boot root signs models too).
+- **The kernel side is one value:** `neuro_hnx::policy::ModelPolicy { channel: Release, .. }` in place of
+  `KernelModelTrust`, with a `verify` that checks both legs: Ed25519 over the 59-byte message, SLH-DSA-SHA2-128s
+  over the same bytes with the context `HEQK-MODEL-v1` (`policy::RELEASE_SLHDSA_CTX`, new today; your boot
+  verifier's context is fixed, so this needs a call that takes the context).
+- **Model lines:** a release file's `model_id` is its line's (`explainer`, `investigation`), fixed for ever; a
+  new fine-tune is a higher `model_svn`. Your slot binding by `model_id` then survives a model update, and a
+  floor per line means something. Bench files keep their hash-derived ids on the test channel.
+- **`HQMSIG1` stays** as the install lock; I propose both are required in shipping.
+
+**Built and tested on my side** (build host; `fips205` 0.4.1 as yours): signing with real keys, a detached form
+for an offline ceremony, and opening under the release policy. Both CM5 models exist as release files under a
+bench release key; their payloads are identical to the files on the bench. Digests and the bench public keys
+are in KR-9. **They are not on fortress001:** two prefixes of 25,810 bytes and two 32-byte public keys, when
+the operator says to copy them.
+
+**What I need to know from you:** whether your sealed store can hold a two-entry floor table per line (it
+holds a generation floor today), and whether you want the release gate models made by your
+`worker-engine-model` tool calling `tok_build::release`, or as files from me.
+
