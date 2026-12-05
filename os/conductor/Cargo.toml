@@ -11,3 +11,10 @@ overflow-checks = true
 
 [profile.dev]
 panic = "abort"
+
+# SLH-DSA (tok-build's release signing, build host only) is optimised in debug builds too: unoptimised, the three
+# release-signing tests take over two minutes. The kernel's workspace does the same for its verifier.
+[profile.dev.package.fips205]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

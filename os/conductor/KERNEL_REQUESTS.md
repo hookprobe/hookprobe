@@ -656,6 +656,112 @@ the role-signed explainer file: verifier `Valid`, 4 ledger records, lease opened
 `neuro-hnx/tests/hnx.rs`, `a_models_name_is_its_signed_header_digest` (the same file gives the same name;
 other weights, a later version, another id, either role and another evaluation report each give another).
 
+## KR-9 — A shipped model: the trust policy that is not the test key (asked by HomePods, 2026-12-05)
+
+HomePods asked, for shipping the engine job: which root signs a shipped model, and where the kernel reads its
+public key. The policy exists in `neuro_hnx::policy` since 2026-12-01 and was never asked of the kernel; this is
+the request, with what was missing built (release signing with real keys, model lines) and with the parts that
+are the operator's decision marked as such.
+
+### The answers, as proposed
+
+1. **A shipped model is signed by a model-signing key pair of its own: hybrid, Ed25519 and SLH-DSA-SHA2-128s,
+   both legs.** Not the boot or image root. A model signer then cannot sign an image, and an image signer cannot
+   sign a model. *(Operator's decision; the alternative is below.)*
+2. **The kernel reads the two public keys from its own image** (32 + 32 bytes, compiled in). The image
+   signature covers them, so they are rooted in the boot chain and an OTA can rotate them. No key lies on the
+   model volume or in a model file.
+
+### What a release device checks, in one value
+
+`neuro_hnx::policy::ModelPolicy { channel: Channel::Release, .. }` as the `Platform` of `Loader::open`, in place
+of today's `KernelModelTrust`:
+
+| Field | A release kernel passes |
+|---|---|
+| `target`, `engine_abi` | as today |
+| `features` | the cores' features and the turn bit of the window (`turn_feature(op)`), as since #1981 |
+| `licences` | `OPEN_WEIGHT_LICENCES`, or the product's list |
+| `floors` | one `Floor { model_id, min_svn }` per model line, from the sealed store |
+| `verify` | a function that returns true only if **both** legs verify under the model-signing public keys |
+
+What the policy then enforces, with no further code in the kernel:
+- only the hybrid scheme; an Ed25519-only signature, however valid, is refused (`Refusal::Signature`);
+- the message is `RELEASE_TAG ‖ header digest` (`hookprobe/model-release/v1\0`); a signature made under the
+  test tag does not verify;
+- a model whose id is not one of the device's lines is refused (`Refusal::Rollback`), and so is a version
+  below the line's floor;
+- the role, the target and the licence, as on the test channel.
+
+**The `verify` function, exactly:** Ed25519 over `Signed::message` (59 bytes); SLH-DSA-SHA2-128s over the same
+59 bytes with the FIPS 205 context **`HEQK-MODEL-v1`** (`policy::RELEASE_SLHDSA_CTX`). That context is not the
+boot chain's `HEQK-BOOT-v1`: a boot signature does not verify as a model's even under the same key (tested).
+
+### Model lines (new, and needed for a rollback floor to mean anything)
+
+`hnx-lm pack` took a model's id from the source file's hash. Every fine-tune then had a new id at version 1,
+so a floor could never compare two versions of "the explainer". A release file now carries the id of its
+**line**; a new fine-tune is the same id at a higher `model_svn`.
+
+| Line | `model_id` (16 bytes; SHA-256 of `hookprobe/model-line/v1\0` ‖ name, first 16) |
+|---|---|
+| `explainer` | `08c0c54a4bdadb56f70c456c3cf676f0` |
+| `investigation` | `873574a76aef6fc205568986076132e2` |
+
+These two never change (a test pins them). After a newer version has answered one job on the device, the
+kernel raises that line's floor (`policy::raise`) and writes the table back; never before, so a bad update can
+still be replaced by the model before it. A model's name in a job (`model_digest`, KR-8) still changes with
+every version.
+
+### The install lock stays what it is
+
+`HQMSIG1` (`hal::modelsig`, `heqk-sign model`) is the boot root's signature over a model container for an
+upload: "this vendor authorises this generation on this volume". The release signature inside the file says
+"this is a HookProbe model of this line, version and role". They are independent, and I propose a shipped
+device requires both. *(Operator's decision.)*
+
+### Decisions for the operator
+
+| | Proposed | The alternative |
+|---|---|---|
+| Who signs a model | a model-signing key of its own, held apart from the boot root | the boot root signs models too: one key ceremony fewer, and one key that can sign everything |
+| Both locks in shipping | the file's release signature and `HQMSIG1` | `HQMSIG1` alone, with the file signed under any key: then the file's own signature decides nothing |
+| How the ceremony signs | offline, on the 59-byte request (`hnx-lm pack --release-detached`, then `attach-sig`), so the secret keys never meet the 1 GB file or the build host | `hnx-lm pack --release KEYDIR` on a host that holds the keys |
+
+### What is built on the Conductor side (build host only; no device crate changes but one constant)
+
+- `tok_build::release`: key generation, the two legs, the verifier, the line ids. The SLH-DSA implementation is
+  `fips205` 0.4.1, the version the kernel verifies with.
+- `hnx-lm model-keygen DIR`; `hnx-lm pack --line L --role R --svn N --release KEYDIR`; the detached form
+  (`--release-detached` writes `FILE.sigreq`, `sign-req` rehearses a ceremony, `attach-sig` checks both legs
+  before it writes); every host command takes `--release-keys DIR [--min-svn N]` and then opens a file exactly as
+  a release device would.
+- Tests, with real keys (`tok-build/tests/release.rs`): the line ids; a release file opens for its line and
+  turn and under nothing else (other turn, floor above it, another signer, an id that is no line); the test
+  tag, the boot context, the bare digest and an empty signature are refused; one good leg is not enough.
+- The two CM5 models as release files under a **bench release key** (not the vendor's), version 2 of their lines:
+
+  | File | Prefix (25,810 B) SHA-256 | Whole file SHA-256 | Name in a job |
+  |---|---|---|---|
+  | `explainer-v2.hnx` | `8274c187c4987dcf7679348c263f1a6757dd9314b4b1006073e541450f8a7537` | `ca7ea481aeede578bd5a549155a48d9254b0baac58ea66018c8da2358b83ba2e` | `fdc880d1…2fff7228` |
+  | `investigation-v2.hnx` (signed through the detached form) | `d8b75c587fb6c766a835e9ed760184ef5d0692fba3ceb767df358344ec72d771` | `940cacdd55bd6e18a0daa0a9330cf5bb4dbb9f4c94e7b00a358b92acfe8684b1` | `fe3e55c5…5da3969d` |
+
+  The payloads are byte-identical to the files on the bench (the prefix is longer: 25,810 bytes with the
+  7,920-byte hybrid signature, against 17,954). Bench release public keys: Ed25519
+  `4073f569acc01d209690fde2b1fd6f9f6fbc5dc16ef1f9587859e4cd3fb30278`, SLH-DSA-SHA2-128s
+  `b596d6588ff5a4fe2c6290eddd0604bab5e38bc8c6f06bd287ec97147dde1c01`.
+- Checked on the build host with those files: each opens for its own turn under the release policy; refused
+  for the other turn (`Features`), with the floor at version 3 (`Rollback`), under another model key
+  (`Signature`); a test-signed file is refused by the release policy and a release file by the test policy.
+
+### What it needs from the kernel
+
+1. A release flavour's model trust is `ModelPolicy { channel: Release }` with the `verify` above; the test
+   key and the test tag are compiled into bench and gate images only.
+2. The two public keys in the image, and a per-line floor table in the sealed store (two entries).
+3. A QEMU gate with a release-signed gate model of each line and the refusals above; the build-host tool can
+   make those files (`tools/build/worker-engine-model` would call `tok_build::release`, or use files I supply).
+
 ## Order and what needs no kernel change meanwhile
 
 1. R0 readouts: ID registers done (DotProd = 1, SVE = 0); control registers after the 72 h soak (one `t0inv` boot).
