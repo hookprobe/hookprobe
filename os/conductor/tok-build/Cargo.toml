@@ -23,7 +23,8 @@ neuro-hnx = { path = "../neuro-hnx" }
 conductor-core = { path = "../conductor-core" }
 conductor-worker = { path = "../conductor-worker" }
 conductor-p0 = { path = "../conductor-p0" }
-conductor-engine-entry = { path = "../engine-entry" }
+# The bench feature is on for the build host only: `hnx-lm entry --coarse` runs the entry under the cheaper product.
+conductor-engine-entry = { path = "../engine-entry", features = ["coarse-bench"] }
 conductor-mock = { path = "../conductor-mock" }
 ed25519-compact = "=2.3.1"
 # Release signing of a model on the build host (`release`): the SLH-DSA leg. The version the kernel verifies with.
