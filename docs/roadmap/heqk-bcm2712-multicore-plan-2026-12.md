@@ -63,6 +63,37 @@ offload is worth far less than this was; re-rank it after the event-line follow-
 | M3.4 | ADMA2 DMA for CMD53 data, through the NC alias, as the GEM rings do: the CPU stops copying words through the FIFO | descriptor tests | el0-wifi CPU at 96 Mbps: target ≤ 25 % of a core (from 61 %); Mbps median ≥ today |
 | M3.5 | With M2: el0-wifi on its own core | — | Mbps median and p95 |
 
+### M3.4 and M3.5 re-ranked (2026-12-05): M3.5 first, M3.4 needs a decision
+
+State after M2.1 and `conring` shipped (#1986): under the 96 Mbps load core 0 is 100 % busy (tx 27 %, wan_drain
+24-41 %, ap_poll 43-57 %, wfe 0 %), and about 61 % of a core is spent inside el0-wifi excursions (M3.1).
+
+**M3.4 (DMA) is not built as written.** ADR 0065 rests on "polled PIO, no host DMA": the Wi-Fi server holds one
+4 KiB register page and can reach nothing else. The CM5 has no IOMMU, and stage-2 bounds the CPU, not a bus-master
+device. A server that programs ADMA2 descriptors tells the controller which physical addresses to write, so one
+wrong descriptor writes anywhere in RAM, the kernel included. The CPU saved does not pay for that. Two things follow:
+
+- **To check on metal (not yet read):** whether the SDIO2 controller's capability register reports ADMA2 / SDMA.
+  If it does, a hostile server could switch DMA on today with the page it already holds; ADR 0065 then contains a
+  faulty server but not a hostile one, and the ADR should say so. This is a statement about the existing design,
+  not a new defect of this plan.
+- **Decision for the operator, after that reading:** accept DMA from EL0 with that limit stated (amend ADR 0065),
+  or keep PIO for good. Recommended: keep PIO, do M3.5.
+
+**M3.5 moves the same CPU off core 0 without DMA.** The server stays an EL0 task with the same mappings; only the
+core changes.
+
+| Step | Change | Gate |
+|---|---|---|
+| M3.5a | `hal::el0ring` safe for two cores: one producer and one consumer at the same time (slot first, index after, with the ordering Arm needs); every value from the other side still re-checked | host tests with two threads; the ring fuzz target |
+| M3.5b | A worker core hosts an EL0 task: private tables that hold the task's window only, entry at EL0, any exception from it (fault or svc) parks the core and is reported; core 0 restarts it. No kernel code runs on the worker (ADR 0060 W1 kept) | QEMU `[P-smp-el0]`: a test task runs, faults, is restarted |
+| M3.5c | el0-wifi "stream" mode: a loop of `read_frames` into the RX ring and `write_frames` from the TX ring, control calls through one request slot in the control page, idle wait on the timer event stream (no interrupt path) | QEMU with the fake device: frames both ways, a control call between bursts, a server fault mid-stream then restart |
+| M3.5d | CM5 behind feature `wifi-core` (bench): core 0's `ap_tx` / `ap_poll` become ring produce / consume. Degrade: no worker, or the stream does not start, means the synchronous excursions of today | metal: Mbps median and p95, loop max, core 0 busy share, 1 h, Gate-R, a forced server fault under load |
+
+Open before M3.5d: which worker core (the engine job uses up to three; the Wi-Fi server must not be a helper at
+the same time), and the supervision budget (today a budget overrun is seen by the excursion timer; a stream needs
+a heartbeat counter that core 0 reads).
+
 ## Track M4: flow sharding of the packet path (ADR 0060, E10), for wired 1 Gbps
 
 | Step | Change | Gate | Metal row |
@@ -77,7 +108,8 @@ Only after M2.1. The Wi-Fi AP does not need M4 (Wi-Fi saturates first). It is fo
 
 1. In flight, operator decisions of 2026-12-04: ship `gem-async-tx`, the eMMC 8-bit HS52 ladder in main, KR-5.
 2. M1.1 → M1.2 → M1.3 → M1.4 (the biggest gain, on KR-5's ground), then M1.5 when ftM arrives.
-3. M3.1 → M3.4 in parallel with M1 where the bench allows. Bench rows run one at a time, in a single runner.
+3. M3.1 → M3.3 in parallel with M1 where the bench allows; then M3.5 (a to d); M3.4 only after the operator's
+   decision above. Bench rows run one at a time, in a single runner.
 4. M2.1 → M2.4.
 5. M4.
 
