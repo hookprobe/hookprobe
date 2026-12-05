@@ -143,6 +143,16 @@ product's answer on 148 of 300 explainer requests and 173 of 175 investigation o
 row were refused by design (the set's `tool` task sends a tool list that is not the contract's); no gate reads
 them.
 
+**A bench build can run it on the device (feature `coarse-bench` of `conductor-engine-entry`, off by
+default).** In such a build a job may add the flag `path::COARSE` (0x100) to its kernel set, and that job runs
+under the cheaper product; a job without the flag runs under the exact one, so one boot can time both. A build
+without the feature, which is every shipping image, refuses the flag as an unknown kernel set. A cache kept
+under one product is not taken up under the other. On the build host `hnx-lm entry --coarse` is the same call.
+Checked on the build host (2026-12-05): through the entry, on one core and on three, the cheaper product gives
+the bytes the session gives under it, on a window where the two products write different answers; and on the
+reference windows it gives the four golden answers the gate models already have (explainer, and both
+investigation calls), so a bench needs no new golden files.
+
 **Still not used by anything.** Whether it replaces the exact product on the device is the operator's
 decision. Before that the device needs golden files made with it, a way for a model to select the product
 (agreed with the kernel side), and the speed measured on the CM5. Stack: the entry uses 10,552 bytes (10,488

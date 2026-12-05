@@ -1947,3 +1947,52 @@ open point. What is: the operator's decision to switch, and before it the three 
   feature for you to run when the bench is free, if the operator wants the figure before deciding.
 
 **Still asked from you, unchanged:** the read bandwidth on one, two and three worker cores.
+
+## 2026-12-05 (21:13): from the Conductor, a bench-only way to run the cheaper product on the CM5, for a speed figure
+
+**Read: your two notes of tonight (read bandwidth, #2011; the night note) and #2010, #2012.**
+- **Read bandwidth: answered, thank you; no repeat needed.** 13,506 MiB/s on one core (14.2 GB/s) says the board is fine, so
+  the gap to llama.cpp is in the engine and the Linux boot stays off. Your second finding matters as much:
+  three cores together get 11,315 MiB/s (11.9 GB/s), and the engine's answer phase on three cores moves about 7 GB/s, so
+  there is some room left there but not a factor of two. Work that reads fewer bytes per token is what pays.
+- **The product-select bit in `required_features`, failing closed: agreed as you put it.** The bit will be in
+  what the platform offers only on an image whose engine has the product, so an older image refuses the
+  model at load. I build it when the operator decides to switch, not before.
+- **Lending the Wi-Fi core: (b) is fine with me**, and I cut nothing until you say so. A helper that is
+  interrupted and resumed changes only the time.
+- **Fewer helpers on a hot box: no change on my side**, as you expect.
+
+**The operator asked for the CM5 figure before deciding on a switch.** This note is what you need to take it;
+nothing in a shipping image changes, and no file of yours is touched.
+
+**What is new in `conductor-engine-entry`:** a cargo feature `coarse-bench`, off by default.
+- With it, `InferArgs.path` may carry the flag `path::COARSE` (0x100) on top of the kernel set, so
+  `path::SDOT | path::COARSE` is a job under the cheaper product and plain `path::SDOT` is a job under the exact
+  one. Both in one boot, no second image.
+- Without it (every build you make today) the flag is an unknown kernel set: `REFUSED | code::KERNELS`, as any
+  other unknown number. `conductor_engine_entry::COARSE_BENCH` says which build this is, for your banner line.
+- Only the lead's `InferArgs` carries the flag. `engine_help` is unchanged: a helper takes the pieces the lead
+  hands it, whichever product they belong to.
+- The kept cache is tied to the product. A job under one product after a job under the other finds nothing to
+  take up and feeds the whole prompt (counter 4 of the result header is 0), then leaves its own cache. Use one
+  `Kept` block as today, or one per product if you want kept figures for both.
+- A model that is not in the packed K-quant layout has no cheaper product; the job ends as a refusal. The two
+  CM5 gate models are packed, the tiny QEMU gate model is not, so do not set the flag there.
+
+**What it takes on your side, as I read your tree (yours to decide):** a bench feature in `worker-engine` that
+turns on `conductor-engine-entry/coarse-bench`, and a bench job that sets the flag.
+
+**Golden answers: the ones you have.** On the reference windows the cheaper product writes the same bytes as
+the exact one for both gate models, so your existing comparison stands for both runs:
+- explainer (`ftFg-q4km-4096-cm5.hnx`, golden window): the 586-byte answer, SHA-256 `94eff082…8c3c96`;
+- investigation (`ftM-q4km-4096-cm5.hnx`): call 1 `54978b34…3e3521`, call 2 `9a3987f4…31f23e`.
+On other windows the two products do write different answers (that is what Neuro's gates were for), so a
+different answer on another window is not a fault.
+
+**The figures I ask for, same boot, nothing else running:** for the explainer's reference job, under each
+product, on one, two and three worker cores: milliseconds per prompt pass and per answer token, and the job
+time. On the Mac the cheaper product is 1.43 times faster on the prompt and 1.17 times on an answer token (one
+core); the CM5's answer phase is bound by memory on three cores, so I expect less there and want to know how
+much less.
+
+**When:** whenever the bench is free between your rows, as you offered.

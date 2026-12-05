@@ -31,7 +31,7 @@
 //!         the next `--result` typed by the next `--finding`, and the investigation's sequence is printed.
 //!         one job per file; the file is the window context Neuro's builder (or `conductor_core::window`) wrote.
 //!
-//!   hnx-lm entry --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--scalar] [--investigate [--result LINE]]
+//!   hnx-lm entry --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--scalar] [--coarse] [--investigate [--result LINE]]
 //!         the engine job as a worker core runs it: model region, one arena, a window; compared with the node's bytes.
 //!         With --reserve-only: print what the signed header alone says to set aside, check it covers the
 //!         loaded model's need, and stop.
@@ -461,6 +461,8 @@ fn entry(args: &[String]) {
     let paths: Vec<String> = args.iter().enumerate().filter(|(_, a)| *a == "--context").filter_map(|(i, _)| args.get(i + 1).cloned()).collect();
     let (ad, payload) = loaded(args);
     let sd = simd(args.iter().any(|a| a == "--scalar"));
+    // `--coarse`: the cheaper matrix product, as a bench build of the entry runs it (`path::COARSE`).
+    let coarse = args.iter().any(|a| a == "--coarse");
     let limits = Limits { max_ctx: u32::try_from(ad.hparams.dims.max_ctx).unwrap_or_else(|_| die("context")), max_answer: 0 };
 
     // The worker core's form.
@@ -539,10 +541,7 @@ fn entry(args: &[String]) {
                 let mut result = vec![0u8; HEADER + 8192];
                 let job = ee::Job { model, arena, limits: lim, simd: sd, op: job_op, a: 0, b: text.len() as u64, link: Link { window: text, progress: &progress, cancel: &cancel }, result: &mut result };
                 let t = Instant::now();
-                let (st, value) = match kept {
-                    Some(k) => ee::run_kept(job, k),
-                    None => ee::run(job),
-                };
+                let (st, value) = ee::run_bench(job, kept, None, coarse);
                 if st != status::OK {
                     die(&format!("{name}: status {st:#x}"));
                 }
@@ -599,10 +598,7 @@ fn entry(args: &[String]) {
             let once = |arena: &mut [u8], result: &mut [u8], kept: Option<&mut ee::Kept>| {
                 let job = ee::Job { model: payload, arena, limits, simd: sd, op: op::ENGINE_INVESTIGATE, a: 0, b: prompt.len() as u64, link: Link { window: prompt, progress: &progress, cancel: &cancel }, result };
                 let t = Instant::now();
-                let (st, value) = match kept {
-                    Some(k) => ee::run_kept(job, k),
-                    None => ee::run(job),
-                };
+                let (st, value) = ee::run_bench(job, kept, None, coarse);
                 if st != status::OK {
                     die(&format!("call {}: status {st:#x}", i + 1));
                 }
@@ -674,9 +670,9 @@ fn entry(args: &[String]) {
                 std::thread::yield_now();
             }
             let mut kept = ee::Kept::EMPTY;
-            ee::run_kept_with(job, &mut kept, &mate)
+            ee::run_bench(job, Some(&mut kept), Some(&mate), coarse)
         } else {
-            ee::run(job)
+            ee::run_bench(job, None, None, coarse)
         };
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         r
@@ -715,10 +711,7 @@ fn entry(args: &[String]) {
             let once = |arena: &mut [u8], result: &mut [u8], kept: Option<&mut ee::Kept>| {
                 let job = ee::Job { model: payload, arena, limits, simd: sd, op: op::ENGINE_INFER, a: 0, b: prompt.len() as u64, link: Link { window: &prompt, progress: &progress, cancel: &cancel }, result };
                 let t = Instant::now();
-                let (st, value) = match kept {
-                    Some(k) => ee::run_kept(job, k),
-                    None => ee::run(job),
-                };
+                let (st, value) = ee::run_bench(job, kept, None, coarse);
                 if st != status::OK {
                     die(&format!("window {}: status {st:#x}", i + 1));
                 }
@@ -763,7 +756,9 @@ fn entry(args: &[String]) {
         out: vec![0; conductor_p0::MAX_ANSWER_TOKENS].leak(),
     };
     let ad: &'static neuro_gguf::hnx::Admitted<'static> = Box::leak(Box::new(ad));
-    let session = Session::open(ad, sd, MAX_BATCH, mem).unwrap_or_else(|e| die(&format!("session: {e:?}")));
+    let mut session = Session::open(ad, sd, MAX_BATCH, mem).unwrap_or_else(|e| die(&format!("session: {e:?}")));
+    // The node's session runs under the same product, so the comparison below is like for like.
+    session.set_coarse(coarse);
     let mut node = P0Executor::new(session, [0; 32], vec![0u32; 1 << 16].leak(), vec![0u8; 1 << 16].leak(), || 0);
     let mut out = vec![0u8; 8192];
     let t = Instant::now();
