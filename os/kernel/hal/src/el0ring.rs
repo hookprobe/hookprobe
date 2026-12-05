@@ -3,8 +3,19 @@
 //!
 //! One page of header (`head` u32 at 0, `tail` u32 at 4) then `SLOTS` fixed slots of `SLOT_BYTES`
 //! (`len` u16 at 0, the frame at 4..). The producer writes slot `head % SLOTS` then advances `head`; the consumer
-//! reads slot `tail % SLOTS` then advances `tail`. Calls are synchronous (EL0 excursions), so the two sides never
-//! run at the same time.
+//! reads slot `tail % SLOTS` then advances `tail`.
+//!
+//! **One producer and one consumer may run at the same time, on two cores** (M3.5: the Wi-Fi server on a worker
+//! core). What makes that sound:
+//! - each index word has one writer (`head`: the producer, `tail`: the consumer) and is read and written as one
+//!   32-bit word through [`RingMem::load32`] / [`RingMem::store32`] (acquire / release on shared memory);
+//! - the producer writes the slot before it publishes `head`, and never writes a slot the consumer may still read
+//!   (`fill < SLOTS` against a `tail` that can only have moved forward since it was read);
+//! - the consumer reads `head` once, copies the slot, then publishes `tail`.
+//!
+//! [`reset`] is not part of that: it writes both words, so only the supervisor calls it, with the other side
+//! stopped. Memory that both cores touch at once must be a [`RawRing`] or the kernel's frame view; the `[u8]`
+//! view is for a ring one thread owns (the synchronous excursions, tests).
 //!
 //! Every value written by the OTHER side is untrusted: the consumer re-checks the fill (`head - tail <= SLOTS`) and
 //! each length (`<= FRAME_MAX` and the caller's buffer) and never reads outside a slot; a bad ring is resynced
@@ -26,6 +37,58 @@ pub const RING_BYTES: usize = HDR + SLOTS * SLOT_BYTES;
 pub trait RingMem {
     fn read(&self, off: usize, out: &mut [u8]);
     fn write(&mut self, off: usize, data: &[u8]);
+    /// One index word (`off` is 0 or 4). A view of memory another core writes must override both with a single
+    /// 32-bit access: acquire here, release in `store32`.
+    fn load32(&self, off: usize) -> u32 {
+        let mut b = [0u8; 4];
+        self.read(off, &mut b);
+        u32::from_le_bytes(b)
+    }
+    fn store32(&mut self, off: usize, v: u32) {
+        self.write(off, &v.to_le_bytes());
+    }
+}
+
+/// A ring in memory that another core may read and write at the same moment: reached through a raw pointer (no
+/// reference to the bytes ever exists), index words as atomics.
+pub struct RawRing {
+    base: *mut u8,
+}
+// One endpoint may move to another thread; the ring protocol (one producer, one consumer) is the caller's contract.
+unsafe impl Send for RawRing {}
+impl RawRing {
+    /// # Safety
+    /// `base` is 4-byte aligned and valid for reads and writes of [`RING_BYTES`] for as long as the value lives.
+    pub const unsafe fn new(base: *mut u8) -> Self {
+        Self { base }
+    }
+    fn word(&self, off: usize) -> &core::sync::atomic::AtomicU32 {
+        debug_assert!(off == 0 || off == 4);
+        // SAFETY: `new`'s contract (aligned, in bounds); an atomic may be shared with another core.
+        unsafe { core::sync::atomic::AtomicU32::from_ptr(self.base.add(off & 4).cast()) }
+    }
+}
+impl RingMem for RawRing {
+    fn read(&self, off: usize, out: &mut [u8]) {
+        let n = out.len().min(RING_BYTES.saturating_sub(off));
+        // SAFETY: bounded to the ring; volatile, because the other side may write these bytes meanwhile (what is
+        // read is re-checked by the caller, never trusted).
+        for (i, b) in out[..n].iter_mut().enumerate() {
+            *b = unsafe { core::ptr::read_volatile(self.base.add(off + i)) };
+        }
+    }
+    fn write(&mut self, off: usize, data: &[u8]) {
+        let n = data.len().min(RING_BYTES.saturating_sub(off));
+        for (i, b) in data[..n].iter().enumerate() {
+            unsafe { core::ptr::write_volatile(self.base.add(off + i), *b) };
+        }
+    }
+    fn load32(&self, off: usize) -> u32 {
+        u32::from_le(self.word(off).load(core::sync::atomic::Ordering::Acquire))
+    }
+    fn store32(&mut self, off: usize, v: u32) {
+        self.word(off).store(v.to_le(), core::sync::atomic::Ordering::Release);
+    }
 }
 
 /// A contiguous ring (the server's view; tests).
@@ -40,12 +103,10 @@ impl RingMem for [u8] {
 }
 
 fn rd32<M: RingMem + ?Sized>(m: &M, off: usize) -> u32 {
-    let mut b = [0u8; 4];
-    m.read(off, &mut b);
-    u32::from_le_bytes(b)
+    m.load32(off)
 }
 fn wr32<M: RingMem + ?Sized>(m: &mut M, off: usize, v: u32) {
-    m.write(off, &v.to_le_bytes());
+    m.store32(off, v);
 }
 
 /// What one `pop` found.
@@ -59,7 +120,7 @@ pub enum Pop {
     Bad,
 }
 
-/// Zero a ring (both indices and every slot's length word).
+/// Zero a ring (both indices and every slot's length word). Supervisor only, with the other side stopped.
 pub fn reset<M: RingMem + ?Sized>(m: &mut M) {
     wr32(m, 0, 0);
     wr32(m, 4, 0);
@@ -162,6 +223,49 @@ mod tests {
         assert_eq!(pending(&r[..]), 0);
         assert_eq!(pop(&mut r[..], &mut out), Pop::Bad);
         assert_eq!(pop(&mut r[..], &mut out), Pop::Empty);
+    }
+    /// M3.5a: a producer and a consumer on two threads, the ring far smaller than the traffic, so it runs full and
+    /// empty many times. Every frame arrives once, in order, whole.
+    #[test]
+    fn one_producer_and_one_consumer_at_the_same_time() {
+        const N: u32 = 200_000;
+        let mem: &'static mut [u32] = vec![0u32; RING_BYTES / 4].leak();
+        let base = mem.as_mut_ptr().cast::<u8>();
+        let (mut tx, mut rx) = unsafe { (RawRing::new(base), RawRing::new(base)) };
+        reset(&mut tx);
+        let frame = |i: u32, buf: &mut [u8; 1500]| -> usize {
+            let len = 4 + (i as usize * 37) % 1400;
+            buf[..4].copy_from_slice(&i.to_le_bytes());
+            for (k, b) in buf[4..len].iter_mut().enumerate() {
+                *b = (i as usize + k) as u8;
+            }
+            len
+        };
+        let producer = std::thread::spawn(move || {
+            let mut buf = [0u8; 1500];
+            for i in 0..N {
+                let len = frame(i, &mut buf);
+                while !push(&mut tx, &buf[..len]) {
+                    std::thread::yield_now();
+                }
+            }
+        });
+        let (mut out, mut want) = ([0u8; FRAME_MAX], [0u8; 1500]);
+        let mut i = 0u32;
+        while i < N {
+            match pop(&mut rx, &mut out) {
+                Pop::Frame(len) => {
+                    assert_eq!(len, frame(i, &mut want), "frame {i}: length");
+                    assert_eq!(&out[..len], &want[..len], "frame {i}: bytes");
+                    i += 1;
+                }
+                Pop::Empty => std::thread::yield_now(),
+                Pop::Bad => panic!("frame {i}: the ring was seen inconsistent"),
+            }
+        }
+        producer.join().unwrap();
+        assert_eq!(pop(&mut rx, &mut out), Pop::Empty);
+        assert_eq!(pending(&rx), 0);
     }
     #[test]
     fn a_hostile_consumer_cannot_make_the_producer_overwrite() {
