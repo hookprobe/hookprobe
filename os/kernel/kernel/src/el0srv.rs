@@ -536,6 +536,9 @@ mod imp {
             self.w32(H_CMD, CMD_STREAM);
             self.w32(H_STREAM_SDB, sdb);
             self.w32(H_STREAM_FLAGS, flags);
+            // M3.5e: on a worker that takes the core back, the server waits with the yield svc.
+            #[cfg(feature = "el0lend")]
+            let mode = mode | hal::wifisrvabi::STREAM_YIELD;
             self.w32(H_STREAM, mode);
             unsafe { core::arch::asm!("dsb ish", options(nostack)) };
             let Some(st) = self.stream.as_mut() else { return false };
@@ -690,6 +693,29 @@ mod imp {
         #[cfg(feature = "el0stream")]
         pub fn stream_stats(&self) -> (bool, u32, u32, u32, u32) {
             (self.stream.as_ref().is_some_and(|s| s.running), self.r32(H_BEAT), self.r32(H_STREAM_RX), self.r32(H_STREAM_TXPOP), self.r32(H_STREAM_TXSENT))
+        }
+        /// M3.5e: give the stream's core a job to run while the server waits. False: no stream, or its ring is full.
+        #[cfg(feature = "el0lend")]
+        pub fn lend_submit(&mut self, j: arch_aarch64::smp::worker::job::Job) -> bool {
+            let Some(st) = self.stream.as_mut().filter(|s| s.running) else { return false };
+            st.port.submit(j)
+        }
+        /// M3.5e: the finished job, if one finished.
+        #[cfg(feature = "el0lend")]
+        pub fn lend_poll(&mut self) -> Option<arch_aarch64::smp::worker::job::Done> {
+            self.stream.as_mut()?.port.poll()
+        }
+        /// M3.5e: interrupt the job on the stream's core: the server has work.
+        #[cfg(feature = "el0lend")]
+        pub fn lend_kick(&self) {
+            if let Some(st) = self.stream.as_ref() {
+                st.port.doorbell();
+            }
+        }
+        /// M3.5e: (times a job was interrupted for the server, times the server ran).
+        #[cfg(feature = "el0lend")]
+        pub fn lend_stats(&self) -> (u64, u64) {
+            self.stream.as_ref().map_or((0, 0), |s| s.port.lend_stats())
         }
         /// End the stream and hand the worker back (in its executive). The server is reset and serves excursions.
         #[cfg(feature = "el0stream")]
@@ -1059,6 +1085,35 @@ mod imp {
             && flow(&mut s, 20, 0x11);
         if !cmds {
             return fail("a command to the running stream was not answered as an excursion answers it");
+        }
+        // M3.5e: a job on the server's core. It runs while the server waits and is interrupted for it: frames keep
+        // crossing while the job spins, and the job ends by its own deadline with work done.
+        #[cfg(feature = "el0lend")]
+        {
+            let (t0, p0) = s.lend_stats();
+            if !s.lend_submit(Job { id: 0x1E4D, op: op::SPIN, a: u64::MAX, b: crate::clock::freq() / 4 }) {
+                return fail("the stream's core did not take a job");
+            }
+            s.lend_kick();
+            if !flow(&mut s, 40, 0x44) {
+                return fail("frames did not cross while a job ran on the server's core");
+            }
+            let mut d = None;
+            if !wait(&mut || {
+                d = s.lend_poll();
+                d.is_some()
+            }) || !d.is_some_and(|d| d.id == 0x1E4D && d.status == status::DEADLINE && d.value > 0)
+            {
+                return fail("the job on the server's core did not end by its deadline with work done");
+            }
+            let (t1, p1) = s.lend_stats();
+            if t1 == t0 || !s.stream_running() || !flow(&mut s, 20, 0x55) {
+                return fail("the job was never interrupted for the server, or the stream did not go on after it");
+            }
+            arch_aarch64::_print(format_args!(
+                " [P-el0srv-lend] PASS — a 250 ms SPIN job ran on the stream's core while 40 frames crossed each way: {} iterations done, the job interrupted {} times for the server, the server ran {} times; 20 more frames after it\n",
+                d.map_or(0, |d| d.value), t1 - t0, p1 - p0
+            ));
         }
         // A fault inside a command: counted, the server reset, the core recovered; after the hold-off it streams again.
         let again = |s: &mut Server| -> bool {
@@ -1779,6 +1834,54 @@ pub mod keyer {
         }
         fn sev() {
             unsafe { core::arch::asm!("sev", options(nomem, nostack)) };
+            // M3.5e: a job on the server's core does not see an event; the doorbell interrupts it.
+            #[cfg(feature = "wifi-lend")]
+            if unsafe { LEND.out } {
+                if let Some(s) = bus_srv() {
+                    s.lend_kick();
+                }
+            }
+        }
+        /// M3.5e bench: one timed SPIN job at a time on the server's core.
+        #[cfg(feature = "wifi-lend")]
+        struct Lend {
+            out: bool,
+            jobs: u32,
+            refused: u32,
+            last: u64,
+            last_status: u32,
+        }
+        #[cfg(feature = "wifi-lend")]
+        static mut LEND: Lend = Lend { out: false, jobs: 0, refused: 0, last: 0, last_status: 0 };
+        /// M3.5e bench: collect the finished job and start the next. Each job spins for one second of wall time
+        /// (status DEADLINE, value = iterations done), so the value is the share of the core the job got. Called
+        /// from the status block; the stream must run.
+        #[cfg(feature = "wifi-lend")]
+        fn lend_step(s: &mut Server) {
+            use arch_aarch64::smp::worker::job::{op, Job};
+            // SAFETY: core 0's AP loop is the only user.
+            let l = unsafe { &mut *core::ptr::addr_of_mut!(LEND) };
+            if l.out {
+                if let Some(d) = s.lend_poll() {
+                    (l.out, l.last, l.last_status) = (false, d.value, d.status);
+                    l.jobs += 1;
+                } else if !s.stream_running() {
+                    l.out = false; // the core went with a fault; its job is gone
+                }
+            }
+            if !l.out && s.stream_running() {
+                if s.lend_submit(Job { id: 0x1E4D, op: op::SPIN, a: u64::MAX, b: crate::clock::freq() }) {
+                    l.out = true;
+                    s.lend_kick();
+                } else {
+                    l.refused += 1;
+                }
+            }
+            let (ticks, passes) = s.lend_stats();
+            arch_aarch64::_print(format_args!(
+                "   [WIFI-LEND] jobs done={} (1 s SPIN each on the server core) last: status {:#x} iterations={} | job interrupted for the server={} server runs={} | outstanding={} refused={}\n",
+                l.jobs, l.last_status, l.last, ticks, passes, l.out, l.refused
+            ));
         }
         /// Spin until `done` or `ms` passed.
         fn within(ms: u64, mut done: impl FnMut() -> bool) -> bool {
@@ -1948,6 +2051,8 @@ pub mod keyer {
             if !k().active {
                 return;
             }
+            #[cfg(feature = "wifi-lend")]
+            lend_step(s);
             let (run, beat, rx, pop, sent) = s.stream_stats();
             let st = unsafe { STATS };
             arch_aarch64::_print(format_args!(

@@ -428,6 +428,16 @@ wifi-vec-rx = ["wifi-vec", "arch-aarch64/wifi-vec-rx"]
 # M3.5d (bench; metal rows first): the bus server runs as a stream on the last worker core, which `smp` then leaves
 # to it (the engine has one core fewer). Falls back to excursions when the core or the stream does not start.
 wifi-core = ["smp", "wifi-vec-rx", "arch-aarch64/wifi-core"]
+# M3.5e (bench; metal rows first): the Wi-Fi server's core runs jobs while the server waits. The server's idle `wfe`
+# traps to the worker; a running job is interrupted every millisecond, and at once when core 0 has work for the
+# server. The bench row keeps a timed SPIN job on that core and reports what share of it the job got.
+wifi-lend = ["wifi-core", "el0lend"]
+# M3.5e, internal: the lending code (worker vector table, yield wait, job submit to a stream's core). Enable through
+# `wifi-lend` (CM5 bench) or `smplend-gate` (QEMU), never on its own.
+el0lend = ["el0stream", "arch-aarch64/lend"]
+# M3.5e QEMU gate [P-el0srv-lend] (tools/mc-e2e.sh): the stream gate's build with lending on; a job runs on the
+# server's core while frames cross both ways. Gate builds only (shipping_guard).
+smplend-gate = ["smpstream-gate", "el0lend"]
 # sepdiag — M2 Gate-R metal observability. Drains the per-rule event ring in the prod
 # heartbeat and prints {rule_id, verdict(PASS/DROP), src, sev} so a separation-matrix row's
 # verdict can be ATTRIBUTED on metal (prod exposes only aggregate counters otherwise). Also
