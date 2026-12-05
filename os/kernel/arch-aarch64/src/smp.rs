@@ -634,9 +634,98 @@ pub fn grant_worker_arena(idx: usize, pa: u64, len: u64) -> Result<(), GrantRefu
     Ok(())
 }
 
-/// Whether `[pa, pa+len)` overlaps any worker's granted arena (LEN read with Acquire before its PA).
+// ------------------------------------------------------------------------------------------------
+// M3.5b: an EL0 task on a worker core. Core 0 grants a worker the task's pages before the workers start; they are
+// mapped in that worker's tables only, with EL0 permissions, at the task's own virtual addresses. Everything else in
+// a worker's tables is EL1-only, so the task reaches its own pages and nothing more. The worker enters it with the
+// EL0_ENTER job; any exception the task takes parks the core (`el0_exit`), and core 0 brings it back with
+// `recover_worker`.
+
+/// What a page of an EL0 task is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum El0Kind {
+    /// Read-only, executable at EL0 (never at EL1).
+    Text,
+    /// Read-only data.
+    Rodata,
+    /// Read-write data (never executable).
+    Data,
+    /// Read-write device registers.
+    Device,
+}
+const AP_EL0_RW: u64 = 0b01 << 6;
+const AP_EL0_RO: u64 = 0b11 << 6;
+const EL0_SEG_MAX: usize = 12;
+#[derive(Clone, Copy)]
+struct El0Seg {
+    idx: usize,
+    va: usize,
+    pa: usize,
+    len: usize,
+    kind: El0Kind,
+}
+static mut EL0_SEGS: [El0Seg; EL0_SEG_MAX] = [El0Seg { idx: 0, va: 0, pa: 0, len: 0, kind: El0Kind::Rodata }; EL0_SEG_MAX];
+static EL0_NSEGS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+fn el0_segs() -> &'static [El0Seg] {
+    // SAFETY: written by core 0 only, each entry before the count that publishes it (`grant_el0`).
+    unsafe { &(&(*core::ptr::addr_of!(EL0_SEGS)))[..EL0_NSEGS.load(Ordering::Acquire)] }
+}
+
+/// Grant worker `idx` one run of an EL0 task's pages: `[va, va+len)` mapped to `[pa, ..)` as `kind`, in that
+/// worker's tables only. Core 0 only, before the first `start_core`. The virtual range must be free in a worker's
+/// map (clear of the kernel image, the engine, the GIC, every arena and model window, and earlier EL0 grants).
+pub fn grant_el0(idx: usize, va: u64, pa: u64, len: u64, kind: El0Kind) -> Result<(), GrantRefusal> {
+    if WORKERS_STARTED.load(Ordering::Acquire) {
+        return Err(GrantRefusal::Started);
+    }
+    let n = EL0_NSEGS.load(Ordering::Acquire);
+    if idx == 0 || idx >= MAX_CORES || n >= EL0_SEG_MAX {
+        return Err(GrantRefusal::Worker);
+    }
+    let pg = PAGE as u64;
+    let (Some(end), Some(_)) = (va.checked_add(len), pa.checked_add(len)) else { return Err(GrantRefusal::Range) };
+    if len == 0 || va % pg != 0 || pa % pg != 0 || len % pg != 0 || va == 0 || end > 1 << 39 {
+        return Err(GrantRefusal::Range);
+    }
+    let overlaps = |b: u64, l: u64| l != 0 && va < b.saturating_add(l) && b < end;
+    // SAFETY: only the addresses of the linker symbols are taken.
+    let (k0, k1) = unsafe { (core::ptr::addr_of!(__text_start) as u64, core::ptr::addr_of!(__bss_end) as u64) };
+    if overlaps_grant(va, len)
+        || model_window().is_some_and(|(b, l)| overlaps(b, l))
+        || model_region().is_some_and(|(b, l)| overlaps(b, l))
+        || model_window2().is_some_and(|(b, l)| overlaps(b, l))
+        || overlaps(ENGINE_VA as u64, ENGINE_MAX as u64)
+        || overlaps(k0, k1 - k0)
+        || overlaps(GICD as u64, PAGE as u64)
+        || overlaps(GICC as u64, PAGE as u64)
+    {
+        return Err(GrantRefusal::Overlap);
+    }
+    // SAFETY: core 0 only, before any worker exists; the entry is written before the count publishes it.
+    unsafe { (*core::ptr::addr_of_mut!(EL0_SEGS))[n] = El0Seg { idx, va: va as usize, pa: pa as usize, len: len as usize, kind } };
+    EL0_NSEGS.store(n + 1, Ordering::Release);
+    Ok(())
+}
+
+/// The extents of worker `idx`'s EL0 task: ([lo, hi) of its executable pages, [lo, hi) of its writable pages).
+fn el0_extents(idx: usize) -> ((u64, u64), (u64, u64)) {
+    let ext = |want: El0Kind| {
+        el0_segs().iter().filter(|s| s.idx == idx && s.kind == want).fold((0u64, 0u64), |(lo, hi), s| {
+            let (a, b) = (s.va as u64, (s.va + s.len) as u64);
+            if hi == 0 { (a, b) } else { (lo.min(a), hi.max(b)) }
+        })
+    };
+    (ext(El0Kind::Text), ext(El0Kind::Data))
+}
+
+/// Whether `[pa, pa+len)` overlaps any worker's granted arena (LEN read with Acquire before its PA) or the virtual
+/// range of an EL0 task (a worker's map is identity for everything but those).
 fn overlaps_grant(pa: u64, len: u64) -> bool {
     let end = pa.saturating_add(len);
+    if el0_segs().iter().any(|s| pa < (s.va + s.len) as u64 && (s.va as u64) < end) {
+        return true;
+    }
     (0..ARENA_CORES).any(|k| {
         let l = GRANT_LEN[k].load(Ordering::Acquire);
         let b = GRANT_PA[k].load(Ordering::Relaxed);
@@ -1108,6 +1197,19 @@ fn build_worker_tables(idx: usize) -> Option<u64> {
         if !map_pair(l1, idx) {
             return None;
         }
+        // M3.5b: this worker's EL0 task, at its own addresses, with EL0 permissions. PXN on every page: EL1 never
+        // executes task memory.
+        for s in el0_segs().iter().filter(|s| s.idx == idx) {
+            let attrs = match s.kind {
+                El0Kind::Text => ATTR_NORMAL | SH_IS | AF | AP_EL0_RO | PXN,
+                El0Kind::Rodata => ATTR_NORMAL | SH_IS | AF | AP_EL0_RO | PXN | UXN,
+                El0Kind::Data => ATTR_NORMAL | SH_IS | AF | AP_EL0_RW | PXN | UXN,
+                El0Kind::Device => ATTR_DEVICE | AF | AP_EL0_RW | PXN | UXN,
+            };
+            if !map_to(l1, s.va, s.pa, s.len, attrs) {
+                return None;
+            }
+        }
         let ok = map_range(l1, text.0, text.1, TEXT)
             && map_range(l1, text.1, rodata_end, RODATA)
             && map_range(l1, area, area + core::mem::size_of::<CoreShared>(), RW_DATA)
@@ -1217,6 +1319,8 @@ impl Port {
                 litmus: core::ptr::addr_of!(CORES[idx].litmus) as u64,
                 pair_lead: pair_mate(idx).0,
                 pair_help: pair_mate(idx).1,
+                el0_text: el0_extents(idx).0,
+                el0_data: el0_extents(idx).1,
             }) as *mut Ctx
         };
         ctx
@@ -1295,6 +1399,14 @@ impl Port {
     pub fn litmus_area(&self) -> &'static heqk_worker::job::litmus::Area {
         // SAFETY: a static per-core area; accessed only by the litmus protocol.
         unsafe { &*core::ptr::addr_of!(CORES[self.idx].litmus) }
+    }
+
+    /// M3.5b: how this worker's EL0 task ended, once the core is parked: (ESR_EL1, FAR_EL1). `None` while it runs
+    /// (or while the worker serves jobs). An `svc` from the task is ESR class 0x15 with its immediate in the low
+    /// 16 bits; anything else is a fault the task took.
+    pub fn el0_exit(&self) -> Option<(u64, u64)> {
+        let b = block(self.idx);
+        (b.status.load(Ordering::Acquire) == ST_FAULT).then(|| (b.esr.load(Ordering::Relaxed), b.far.load(Ordering::Relaxed)))
     }
 
     pub fn served(&self) -> u64 {
