@@ -298,6 +298,10 @@ pcsample = ["modelreal", "arch-aarch64/pcsample"]
 # BENCH ONLY (conductor ask on #1815, 2026-12-05): [P-model-membw], sustained read bandwidth of the model window on
 # one, two and three worker cores at once. Adds a worker read job with no window check.
 membw = ["modelreal", "arch-aarch64/membw"]
+# BENCH ONLY (conductor note 2026-12-05 21:13; the operator asked for the CM5 figure): [P-model-coarse], the
+# explainer's reference job under the exact and the cheaper matrix product on one, two and three worker cores. The
+# engine image is built with `coarse-bench`; a shipping engine refuses the flag.
+coarse-bench = ["modeltwo", "arch-aarch64/coarse-bench"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]

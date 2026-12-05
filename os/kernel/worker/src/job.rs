@@ -55,6 +55,9 @@ pub mod op {
     /// ENGINE_INFER with the investigation's prompt in the window; the answer is free text or one tool call (at most
     /// 300 tokens). Reading, authorising and running a tool call stay with the harness on core 0.
     pub const ENGINE_INVESTIGATE: u32 = 0x0102;
+    /// `coarse-bench` feature only (bench, conductor note 2026-12-05 21:13): ENGINE_INFER under the engine's cheaper
+    /// matrix product (`conductor_engine_entry::path::COARSE`). Same arguments and result as ENGINE_INFER.
+    pub const ENGINE_INFER_COARSE: u32 = 0x0181;
     /// KR-5 (bench `enginepair`): the HELPER side of one engine job on two worker cores. The helper runs the
     /// Conductor's `engine_help` on the pair's mate word until core 0 sets this worker's cancel flag (after the
     /// lead's Done); the lead's ENGINE_INFER / ENGINE_INVESTIGATE then hands it the lower half of every matrix

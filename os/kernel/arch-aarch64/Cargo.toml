@@ -89,6 +89,8 @@ smp-probe = ["smp", "heqk-worker/mmu-probe"]
 pcsample = ["smp", "heqk-worker/pcsample"]
 # BENCH ONLY: the worker read-sum job without a window check, for [P-model-membw]
 membw = ["smp", "heqk-worker/membw"]
+# BENCH ONLY: the worker op for an engine job under the cheaper product
+coarse-bench = ["smp", "heqk-worker/coarse-bench"]
 # AP image (audit 2026-11-10): a 512-deep GEM RX ring (Linux macb's default) — 128 descriptors fill in
 # ~1.5 ms of a gigabit burst and 64 % of WAN frames hit res_err on the bench. The EL0 GEM stages (whose
 # scan stubs hardcode 128, syscall.s) never run in the AP image: its loop lives inside cm5_p10_probe.

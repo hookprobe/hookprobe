@@ -20404,7 +20404,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
+        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -22243,6 +22243,102 @@ fn p_model_membw(window: &[u8], freq: u64) {
         " [P-model-membw] INFO sustained read of the model window by worker cores at once, {} MiB each, disjoint spans, second pass (u64 sum, one add per word; stage 1 Normal WB, read-only): 1 core {} MiB/s ({} ms) | 2 cores {} MiB/s in total ({} ms) | 3 cores {} MiB/s in total ({} ms) | workers measured {}\n",
         span >> 20, row[0].0, row[0].1, row[1].0, row[1].1, row[2].0, row[2].1, n
     );
+}
+
+/// `[P-model-coarse]` (bench `coarse-bench`, CM5; the Conductor's note of 2026-12-05 21:13, the operator asked for the
+/// device figure): the explainer's reference job under the exact and under the cheaper matrix product, on three,
+/// two and one worker cores, in one boot. Runs after `[P-model-real]`, whose prompt is still at the start of the
+/// job window. The two products alternate, so no job finds a kept cache (a cache is tied to its product) and every
+/// job feeds the whole prompt; the "reused" count in each line shows it. Both products write the golden answer on
+/// this window (Conductor), so each job is compared with it.
+#[cfg(feature = "coarse-bench")]
+fn p_model_coarse(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::smp::{worker::job, RESULT_BYTES};
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    let golden = model_real::ANSWER;
+    let prompt_len = MODEL_REAL_PROMPT_LEN.load(core::sync::atomic::Ordering::Relaxed);
+    let Some(r) = a.result() else {
+        kprint!(" [P-model-coarse] SKIP no result region\n");
+        return;
+    };
+    if prompt_len == 0 {
+        kprint!(" [P-model-coarse] SKIP [P-model-real] left no prompt\n");
+        return;
+    }
+    let ms = |ticks: u64| ticks * 1000 / freq;
+    // (prompt ms per pass, ms per answer token, job ms, identical) by [cores - 1][0 exact, 1 cheaper]
+    let mut tab = [[(0u64, 0u64, 0u64, false); 2]; 3];
+    let mut all = true;
+    for cores in [3usize, 2, 1] {
+        for (pi, opn, name) in [(1usize, job::op::ENGINE_INFER_COARSE, "cheaper"), (0, job::op::ENGINE_INFER, "exact")] {
+            r.fill(0);
+            a.set_cancel(false);
+            let mut third = smp_deferred_port(arch_aarch64::smp::helpers()[1]);
+            arch_aarch64::smp::mate_reset();
+            let paired = cores >= 2 && model_pair_start(a, helper);
+            let paired3 = cores >= 3 && paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+            let got = 1 + usize::from(paired) + usize::from(paired3);
+            if !a.submit(job::Job { id: 960 + (cores * 2 + pi) as u32, op: opn, a: 0, b: prompt_len as u64 }) {
+                kprint!(" [P-model-coarse] SKIP job ring full\n");
+                return;
+            }
+            a.doorbell();
+            let t0 = now();
+            let (mut seen_zero, mut t_first, mut cancelled) = (false, None::<u64>, false);
+            let d = loop {
+                let prog = a.progress();
+                let t = now();
+                if prog == 0 {
+                    seen_zero = true;
+                } else if seen_zero && t_first.is_none() {
+                    t_first = Some(t);
+                }
+                if let Some(d) = a.poll() {
+                    break d;
+                }
+                if !cancelled && t.wrapping_sub(t0) > freq * 15 * 60 {
+                    a.set_cancel(true);
+                    cancelled = true;
+                }
+            };
+            let t_end = now();
+            a.set_cancel(false);
+            let stop = model_pair_stop(helper, paired, freq);
+            let stop3 = match third.as_deref_mut() {
+                Some(h3) if paired3 => model_pair_stop(h3, true, freq),
+                _ => (true, ""),
+            };
+            let word = |i: usize| u32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+            let (toks, prefill, reused) = (word(0), word(1), word(3));
+            let n = d.value as usize;
+            let ok = !cancelled && d.status == job::status::OK && n <= RESULT_BYTES - HEADER;
+            let identical = ok && &r[HEADER..HEADER + n] == golden;
+            let tf = t_first.unwrap_or(t_end);
+            let (pm, am, total) = (ms(tf.wrapping_sub(t0)), ms(t_end.wrapping_sub(tf)), ms(t_end.wrapping_sub(t0)));
+            let (per_pass, per_tok) = (pm / u64::from(prefill.max(1)), am / u64::from(toks.max(1)));
+            kprint!(
+                " model-coarse: {} product, {} core(s) asked, {} got: status {:#x}{}, answer {} B, the golden answer's bytes: {}; prompt phase {} ms in {} passes ({} ms per pass, {} prompt tokens reused), answer phase {} ms for {} tokens ({} ms per token), job {} ms; helpers stopped: {} {}\n",
+                name, cores, got, d.status, if cancelled { " (cancelled after 15 min)" } else { "" }, n, if identical { "yes" } else { "NO" },
+                pm, prefill, per_pass, reused, am, toks, per_tok, total, if paired { stop.1 } else { "none" }, stop3.1
+            );
+            if got == cores {
+                tab[cores - 1][pi] = (per_pass, per_tok, total, identical);
+            }
+            all = all && identical && got == cores && (!paired || stop.0) && stop3.0;
+        }
+    }
+    let x100 = |e: u64, c: u64| e * 100 / c.max(1);
+    kprint!(" [P-model-coarse] {} the explainer's reference job under both matrix products, same boot, nothing else running (ms per prompt pass / ms per answer token / job ms; exact then cheaper; speed-up x100 for prompt pass, answer token, job):", if all { "INFO" } else { "INFO (INCOMPLETE: see the lines above)" });
+    for cores in [1usize, 2, 3] {
+        let (e, c) = (tab[cores - 1][0], tab[cores - 1][1]);
+        kprint!(" | {} core(s): exact {} / {} / {} ; cheaper {} / {} / {} ; x{} x{} x{}", cores, e.0, e.1, e.2, c.0, c.1, c.2, x100(e.0, c.0), x100(e.1, c.1), x100(e.2, c.2));
+    }
+    kprint!(" | every answer byte-identical to the golden answer: {}\n", if all { "yes" } else { "no" });
 }
 
 /// BENCH (`pcsample`): worker PC samples per second during the [P-model-real] job.
