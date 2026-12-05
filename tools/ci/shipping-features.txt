@@ -15,5 +15,9 @@
 # Operator 2026-12-04: `gem-async-tx` = ADR 0067 E2 asynchronous WAN transmit (64-slot GEM TX ring, completions reaped at
 # the next send and every WAN poll; CM5 metal 5,887 -> 1,210 ns per frame, docs/design/metal-evidence/20261204-e2-*). The
 # bench-only measurement `txasync-bench` stays out.
+# 2026-12-05 (operator-merged): `smp` = multicore plan M2.1, the three worker cores started in the AP image (executive
+# only: no engine, no model, no test key; a core that does not start is left out). `conring` = the AP status block goes
+# through a console ring instead of holding core 0 for ~446 ms every 5 s. Combined CM5 metal: 102-104 Mbps vs 92-93,
+# longest loop iteration 2.2 ms vs 443 ms (docs/design/metal-evidence/20261205-ship-smp-conring-metal.md).
 # ONE flavour line only: readers join every non-comment line (two lines glued `emmchs` to `hboot`, #1959 + #1960).
-hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx,smp,conring
