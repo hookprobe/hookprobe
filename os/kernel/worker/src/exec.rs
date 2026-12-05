@@ -48,6 +48,53 @@ pub struct Ctx {
     pub pair_lead: u64,
     /// KR-5: the same word if this worker is the pair's HELPER (ENGINE_HELP), else 0. Never both on one worker.
     pub pair_help: u64,
+    /// M3.5b: the EL0 task core 0 mapped for this worker: [lo, hi) of its executable pages and of its writable
+    /// pages (all 0 = none). EL0_ENTER refuses an entry or a stack outside them.
+    pub el0_text: (u64, u64),
+    pub el0_data: (u64, u64),
+}
+
+/// M3.5b: whether an EL0_ENTER request names an entry and a stack top inside the task core 0 mapped.
+pub fn el0_request_ok(entry: u64, sp: u64, text: (u64, u64), data: (u64, u64)) -> bool {
+    text.1 > text.0 && data.1 > data.0 && entry % 4 == 0 && entry >= text.0 && entry < text.1 && sp % 16 == 0 && sp > data.0 && sp <= data.1
+}
+
+/// M3.5b: drop to EL0. Every general register is cleared (no EL1 value reaches the task), interrupts stay masked
+/// (SPSR = EL0t with D, A, I, F set), and this core's timer is switched off so that a pending expiry cannot keep
+/// waking a `wfe` in the task. The two register changes stay after the task ends: a recovered worker's executive
+/// does not depend on either. Never returns: the next entry to EL1 on this core is the fault stub.
+///
+/// # Safety
+/// `entry` and `sp` passed [`el0_request_ok`] against mappings core 0 built for this worker.
+#[cfg(target_arch = "aarch64")]
+unsafe fn enter_el0(entry: u64, sp: u64) -> ! {
+    unsafe {
+        core::arch::asm!(
+            "msr cntp_ctl_el0, xzr",
+            // This core only: the task may wait with wfe / wfi (SCTLR_EL1.nTWE, nTWI) and read the counters
+            // (CNTKCTL_EL1.EL0PCTEN, EL0VCTEN); the event stream (EVNTEN, counter bit 12: every 4096 ticks, 76 us
+            // at 54 MHz) ends a wfe, so a task with no interrupt path can still poll on a period.
+            "mrs x2, sctlr_el1",
+            "orr x2, x2, #(1 << 18)",
+            "orr x2, x2, #(1 << 16)",
+            "msr sctlr_el1, x2",
+            "mov x2, #0xc7",
+            "msr cntkctl_el1, x2",
+            "isb",
+            "msr elr_el1, x0",
+            "msr sp_el0, x1",
+            "mov x2, #0x3c0",
+            "msr spsr_el1, x2",
+            "mov x0, xzr", "mov x1, xzr", "mov x2, xzr", "mov x3, xzr", "mov x4, xzr", "mov x5, xzr", "mov x6, xzr",
+            "mov x7, xzr", "mov x8, xzr", "mov x9, xzr", "mov x10, xzr", "mov x11, xzr", "mov x12, xzr", "mov x13, xzr",
+            "mov x14, xzr", "mov x15, xzr", "mov x16, xzr", "mov x17, xzr", "mov x18, xzr", "mov x19, xzr", "mov x20, xzr",
+            "mov x21, xzr", "mov x22, xzr", "mov x23, xzr", "mov x24, xzr", "mov x25, xzr", "mov x26, xzr", "mov x27, xzr",
+            "mov x28, xzr", "mov x29, xzr", "mov x30, xzr",
+            "eret",
+            in("x0") entry, in("x1") sp,
+            options(noreturn),
+        )
+    }
 }
 
 /// Execute one job. Pure except for the deliberate fault and the reads inside the granted window.
@@ -56,6 +103,8 @@ pub struct Ctx {
 pub fn execute(j: &Job, window_base: u64, window_len: u64, engine: usize, clock: fn() -> u64, env: &job::EngineEnv) -> Done {
     let (st, value) = match j.op {
         op::ECHO => (status::OK, j.a ^ j.b),
+        // Reached only when `run` refused the request (or on a host): never entered.
+        op::EL0_ENTER => (status::OUT_OF_WINDOW, 0),
         op::SUM64 => {
             let Some(bytes) = j.b.checked_mul(8) else { return done(j, status::OUT_OF_WINDOW, 0) };
             if !job::in_window(j.a, bytes, 8, window_base, window_len) {
@@ -279,6 +328,10 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
     loop {
         while let Some(j) = ctx.jobs.pop() {
             ctx.busy_since.store(crate::timer::now().max(1), Ordering::Release);
+            if j.op == op::EL0_ENTER && el0_request_ok(j.a, j.b, ctx.el0_text, ctx.el0_data) {
+                // SAFETY: checked against the task core 0 mapped; busy_since stays set (core 0 reads "busy").
+                unsafe { enter_el0(j.a, j.b) }
+            }
             let env = job::EngineEnv {
                 window: ctx.window_base,
                 window_len: ctx.window_len,
@@ -321,6 +374,24 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
 mod tests {
     extern crate std;
     use super::*;
+
+    #[test]
+    fn an_el0_request_must_name_the_tasks_own_pages() {
+        let (text, data) = ((0x1000, 0x3000), (0x3000, 0x5000));
+        assert!(el0_request_ok(0x1000, 0x5000, text, data));
+        assert!(el0_request_ok(0x2ffc, 0x3010, text, data));
+        assert!(!el0_request_ok(0x3000, 0x5000, text, data), "entry past the code");
+        assert!(!el0_request_ok(0x0ffc, 0x5000, text, data), "entry before the code");
+        assert!(!el0_request_ok(0x1002, 0x5000, text, data), "entry not on an instruction");
+        assert!(!el0_request_ok(0x1000, 0x3000, text, data), "stack top at the bottom of the data");
+        assert!(!el0_request_ok(0x1000, 0x5010, text, data), "stack top past the data");
+        assert!(!el0_request_ok(0x1000, 0x4ff8, text, data), "stack not 16-byte aligned");
+        assert!(!el0_request_ok(0x1000, 0x5000, (0, 0), data), "no task");
+        assert!(!el0_request_ok(0x1000, 0x5000, text, (0, 0)), "no writable page");
+        // a host (and a worker that refused) answers the job, never enters
+        let d = execute(&Job { id: 9, op: op::EL0_ENTER, a: 0x1000, b: 0x5000 }, 0, 0, 0, fake_clock, &job::EngineEnv::default());
+        assert_eq!((d.id, d.status), (9, status::OUT_OF_WINDOW));
+    }
 
     static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// Advances by 1 on every read: a budget of N ticks lets about N*1024 rounds run.
