@@ -1,0 +1,57 @@
+01:08:41 == OTA con (694abcd8dcc36b22, 5174752 B)
+install: {"kind": "install", "state": "done", "done": 10107, "total": 10107, "error": "", "generation": 1, "length": 5174752, "digest": "e33051f96f0a6b39ba86296
+01:10:33 ok  con committed by the OTA health check
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10297 ms (watchdog budget 15 s)
+ [ID] image=- git=1b0ee60369 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [OTA] this boot: Trial(97) build=- — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)
+01:11:00 ok  con throughput run 1 >= 96 Mbps
+01:11:00 con run 1: THROUGHPUT: PASS — median 110.8 Mbps (floor 96)
+CONSOLE] deferred: 56885 B through the ring since boot, ring full 0x (each a wait, should stay 0)
+loop=266141x/4996ms(100%)/max1761us
+01:11:26 ok  con throughput run 2 >= 96 Mbps
+01:11:26 con run 2: THROUGHPUT: PASS — median 109.9 Mbps (floor 96)
+CONSOLE] deferred: 83712 B through the ring since boot, ring full 0x (each a wait, should stay 0)
+loop=246719x/4996ms(100%)/max161330us
+01:11:52 ok  con throughput run 3 >= 96 Mbps
+01:11:52 con run 3: THROUGHPUT: PASS — median 111.0 Mbps (floor 96)
+CONSOLE] deferred: 110462 B through the ring since boot, ring full 0x (each a wait, should stay 0)
+loop=265214x/4996ms(100%)/max1708us
+01:12:47 con idle:
+worst_loop_gap_ms=448
+CONSOLE] deferred: 168456 B through the ring since boot, ring full 0x (each a wait, should stay 0)
+loop=401275x/4993ms(100%)/max2173us
+worst_loop_gap_ms=448
+150 packets transmitted, 150 received, 0% packet loss, time 29880ms
+rtt min/avg/max/mdev = 20.946/25.726/227.610/16.585 ms, pipe 2
+01:13:18 ok  con idle ping to the AP 0% loss
+01:13:18 == OTA base (ee395f736f964778, 5166560 B)
+install: {"kind": "install", "state": "done", "done": 10091, "total": 10091, "error": "", "generation": 1, "length": 5166560, "digest": "94fbded08230f964d79253a
+01:15:08 ok  base committed by the OTA health check
+C [HBoot-AB] PASS — trial boot confirmed; EL2 watchdog disarmed, slot committed [BOOT-TIMING] t=+10302 ms (watchdog budget 15 s)
+ [ID] image=- git=b704b24fc1 svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [OTA] this boot: Trial(98) build=- — TRIAL of an update: commit once the AP serves AND the WAN is usable, both for 30 s, not during a DFS CAC (5 min limit + the CAC time, else reboot to the previous slot)
+01:15:39 ok  base throughput run 1 >= 96 Mbps
+01:15:39 base run 1: THROUGHPUT: PASS — median 96.9 Mbps (floor 96)
+loop=260508x/4995ms(100%)/max443926us
+loop=244118x/4961ms(100%)/max444593us
+01:16:09 BAD base throughput run 2 >= 96 Mbps
+01:16:09 base run 2: THROUGHPUT: FAIL — median 94.7 Mbps (floor 96)
+loop=230093x/4996ms(100%)/max445745us
+loop=238364x/4996ms(100%)/max446473us
+01:16:39 BAD base throughput run 3 >= 96 Mbps
+01:16:39 base run 3: THROUGHPUT: FAIL — median 95.4 Mbps (floor 96)
+loop=257494x/4997ms(100%)/max447515us
+loop=257563x/4997ms(100%)/max447876us
+01:17:34 base idle:
+loop=368665x/4995ms(100%)/max441144us
+worst_loop_gap_ms=519
+loop=368703x/4995ms(100%)/max441144us
+worst_loop_gap_ms=519
+150 packets transmitted, 150 received, 0% packet loss, time 29902ms
+rtt min/avg/max/mdev = 20.965/45.833/455.626/77.760 ms, pipe 3
+01:18:04 ok  base idle ping to the AP 0% loss
+01:18:05 RESULT 8/10
+--- con: [P11-AP3 prof] loop= per 5 s window after the commit
+loop=361252x/4994ms(100%)/max448823us loop=229579x/4995ms(100%)/max362515us loop=270895x/4996ms(100%)/max3403us loop=269010x/4995ms(100%)/max1861us loop=261844x/4995ms(100%)/max2557us loop=266141x/4996ms(100%)/max1761us loop=292912x/4995ms(100%)/max3034us loop=260892x/4996ms(100%)/max2038us loop=252875x/4996ms(100%)/max156178us loop=270265x/4995ms(100%)/max1915us loop=246719x/4996ms(100%)/max161330us loop=294546x/4995ms(100%)/max1814us loop=259434x/4997ms(100%)/max156687us loop=262689x/4996ms(100%)/max1694us loop=264263x/4995ms(100%)/max2521us loop=265214x/4996ms(100%)/max1708us loop=338471x/4996ms(100%)/max1696us loop=401389x/4993ms(100%)/max1121us loop=400971x/4993ms(100%)/max2237us loop=401415x/4993ms(100%)/max1117us loop=401323x/4993ms(100%)/max2198us loop=401353x/4993ms(100%)/max1128us loop=401203x/4993ms(100%)/max2205us loop=401493x/4993ms(100%)/max1103us loop=401165x/4993ms(100%)/max2208us loop=401407x/4993ms(100%)/max1103us loop=401275x/4993ms(100%)/max2173us loop=401359x/4993ms(100%)/max1116us loop=401224x/4993ms(100%)/max2181us loop=401296x/4993ms(100%)/max1115us loop=400799x/4993ms(100%)/max2224us loop=402759x/4993ms(100%)/max1109us loop=401242x/4993ms(100%)/max2185us 
+--- base: [P11-AP3 prof] loop= per 5 s window after the commit
+loop=366663x/4971ms(100%)/max432032us loop=368856x/5030ms(100%)/max474158us loop=227025x/4996ms(100%)/max431509us loop=261458x/4997ms(100%)/max443273us loop=261969x/4996ms(100%)/max442624us loop=260508x/4995ms(100%)/max443926us loop=244118x/4961ms(100%)/max444593us loop=284471x/5153ms(100%)/max641709us loop=244618x/4995ms(100%)/max445658us loop=245732x/4998ms(100%)/max447350us loop=250334x/4996ms(100%)/max446005us loop=230093x/4996ms(100%)/max445745us loop=238364x/4996ms(100%)/max446473us loop=256579x/4996ms(100%)/max519772us loop=253615x/4996ms(100%)/max446526us loop=261326x/4996ms(100%)/max446796us loop=251875x/4996ms(100%)/max446353us loop=257494x/4997ms(100%)/max447515us loop=257563x/4997ms(100%)/max447876us loop=269060x/4996ms(100%)/max475433us loop=368184x/4995ms(100%)/max446786us loop=368690x/4995ms(100%)/max441491us loop=368583x/4995ms(100%)/max441491us loop=368674x/4995ms(100%)/max441491us loop=368599x/4995ms(100%)/max441491us loop=365238x/4995ms(100%)/max484111us loop=368598x/4995ms(100%)/max441405us loop=368692x/4995ms(100%)/max441491us loop=368665x/4995ms(100%)/max441144us loop=368703x/4995ms(100%)/max441144us loop=368594x/4995ms(100%)/max441318us loop=366303x/4995ms(100%)/max469702us loop=368481x/4995ms(100%)/max442012us loop=368522x/4995ms(100%)/max442012us loop=368506x/4995ms(100%)/max442186us loop=368556x/4995ms(100%)/max442099us 

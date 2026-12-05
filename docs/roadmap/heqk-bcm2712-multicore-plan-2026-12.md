@@ -47,6 +47,12 @@ throughput cost and 55,840 B of payload headroom left; evidence `docs/design/met
 Gate-R 31/31 with the workers up and a 1 h run (721 of 721 beats, 93.3 to 98.7 Mbps) are in the same evidence note.
 The shipping change is the operator's.
 
+M2.0 (found while measuring for M2.2, 2026-12-05): core 0's longest stall was not a handshake but the console. The
+5 s status block (5.1 KB at 115200 baud) held the loop for about 446 ms. Feature `conring` defers it through a ring:
+longest iteration 444 ms -> 2.2 ms (median), 95 -> 110 Mbps, ping 46 -> 26 ms
+(`docs/design/metal-evidence/20261205-conring-metal.md`). Measured SAE cost is 4.6 ms per join, so M2.2's handshake
+offload is worth far less than this was; re-rank it after the event-line follow-up.
+
 ## Track M3: the Wi-Fi SDIO bus (ADR 0067 E1b), the AP's real throughput limit
 
 | Step | Change | Gate | Metal row |

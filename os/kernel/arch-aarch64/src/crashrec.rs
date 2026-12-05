@@ -397,6 +397,8 @@ pub fn heal_selftest() -> bool {
 /// gate (`hvc #0`, the panic path). The next boot reports it like a crash. QEMU: never called (no reset gate).
 #[cfg(feature = "cm5")]
 pub fn self_heal_reset(uptime_s: u64, why: fmt::Arguments) -> ! {
+    crate::console_defer::end();
+    crate::console_defer::flush();
     write(3, 0, 0, uptime_s, why);
     unsafe { core::arch::asm!("msr daifset, #0xf", options(nomem, nostack)) };
     for _ in 0..50_000_000u64 {

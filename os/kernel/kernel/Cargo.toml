@@ -92,6 +92,11 @@ wasmhost = []
 txdiag = []
 # ADR 0067 E2 (shipping since operator 2026-12-04): asynchronous GEM transmit (arch-aarch64 gem::txa).
 gem-async-tx = ["cm5", "arch-aarch64/gem-async-tx"]
+# ADR 0067 efficiency / multicore plan M2 (BENCH until the operator's shipping change): the AP loop's 5 s status block
+# (about 5 KB at 115200 baud) no longer holds core 0 for ~450 ms. Its text goes to a ring (arch_aarch64::console_defer)
+# and the loop writes it out a FIFO-full at a time without waiting. Order kept, nothing dropped; every other print and
+# every reset path writes the ring out first.
+conring = ["cm5"]
 # BENCH only: the [P-txasync] sync-vs-async burst measurement.
 txasync-bench = ["gem-async-tx", "arch-aarch64/txasync-bench"]
 # PH6: compile the smoltcp net-service integration + its [PH6-net] QEMU gate.
