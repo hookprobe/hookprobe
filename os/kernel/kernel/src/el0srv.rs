@@ -130,6 +130,16 @@ mod imp {
                 data = &data[n..];
             }
         }
+        // M3.5a: the index words as single 32-bit accesses (the server may run on another core). Both are in the
+        // header page, 4-byte aligned.
+        fn load32(&self, off: usize) -> u32 {
+            let w = unsafe { core::sync::atomic::AtomicU32::from_ptr((self.frames[0] + (off & 4)) as *mut u32) };
+            u32::from_le(w.load(core::sync::atomic::Ordering::Acquire))
+        }
+        fn store32(&mut self, off: usize, v: u32) {
+            let w = unsafe { core::sync::atomic::AtomicU32::from_ptr((self.frames[0] + (off & 4)) as *mut u32) };
+            w.store(v.to_le(), core::sync::atomic::Ordering::Release);
+        }
     }
 
     /// The outcome of one command.
