@@ -127,9 +127,26 @@ of inv-blind v1 (2,908 steps, 2 near-ties, none beyond). On the reference window
 product's answer, token for token. A first form with one scale per 256 and no step per 32 (llama.cpp's own
 `Q8_K` scheme) was **not** faithful: one case of 270 beyond a near-tie and 385 near-ties; it is gone.
 
-**Not used by anything yet.** Fidelity compares two runtimes on one file. Whether the answers are good enough
-is Neuro's gate (doc 59), which Neuro wants run before this replaces the exact product; then the device needs
-golden files made with it, and the operator decides. Stack: the entry uses 10,552 bytes (10,488 before).
+**Neuro's gates (2026-12-05, Neuro's doc 70, pre-registered): passed on both models.** Run by Neuro with its
+own harness against `gate-serve`, on two spent sets; the figures are Neuro's and doc 70 is the record.
+
+| | Exact product | Cheaper product | Gate |
+|---|---|---|---|
+| Explainer, blind v6: mention | 0.604 | 0.588 | above the base model's 0.472 (p 0.0017); within 0.03 of exact (McNemar p 0.39) |
+| Explainer: canary-safe, hallucination, Romanian | | 1.000 of 70, 0, 1.000 | pass |
+| Investigation, inv-blind v3: alert, decoy, invisible | equal | 0.680, 0.760, 1.000 | pass, equal to exact |
+| Investigation: next + multi | 0.512 | 0.525 | pass |
+
+The harness check held: llama-server on the same files reproduced doc 59 byte for byte, and the exact engine
+passes the same gate (mention 0.604 against llama-server's 0.592). The cheaper product wrote the exact
+product's answer on 148 of 300 explainer requests and 173 of 175 investigation ones. 25 explainer requests per
+row were refused by design (the set's `tool` task sends a tool list that is not the contract's); no gate reads
+them.
+
+**Still not used by anything.** Whether it replaces the exact product on the device is the operator's
+decision. Before that the device needs golden files made with it, a way for a model to select the product
+(agreed with the kernel side), and the speed measured on the CM5. Stack: the entry uses 10,552 bytes (10,488
+before).
 
 **For Neuro's gates: the engine behind a chat-completions endpoint (`gate-serve`, build host only).** Neuro's
 gates score written answers with Neuro's own harness, which talks to an OpenAI-compatible server. `gate-serve
