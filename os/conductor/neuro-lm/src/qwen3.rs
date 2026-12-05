@@ -18,6 +18,7 @@
 use crate::{Dims, LmError};
 use neuro_kernels::hp;
 use neuro_kernels::kq::{self, Kq};
+use neuro_kernels::kqf;
 use neuro_kernels::kqp;
 use neuro_kernels::pair::Mate;
 use neuro_kernels::q8::{self, Act};
@@ -114,7 +115,14 @@ impl<'a> Mat<'a> {
     }
 
     /// This matrix against each of `xs`: `sink(column, row, value)`.
-    fn apply(&self, simd: Simd, xs: &[Act], sink: impl FnMut(usize, usize, i64)) -> bool {
+    fn apply(&self, simd: Simd, coarse: bool, xs: &[Act], sink: impl FnMut(usize, usize, i64)) -> bool {
+        if coarse {
+            // The cheaper product exists for the packed K-quant layout only; its inputs are no other kernel's.
+            return match self.kq {
+                Some(kind) if self.packed => kqf::matvec_multi(simd, kind, self.w, self.rows, xs, self.wexp, sink),
+                _ => false,
+            };
+        }
         match self.kq {
             Some(kind) if self.packed => kqp::matvec_multi(simd, kind, self.w, self.rows, xs, self.wexp, sink),
             Some(kind) => kq::matvec_multi(simd, kind, self.w, self.rows, xs, self.wexp, sink),
@@ -149,7 +157,13 @@ impl<'a> Mat<'a> {
     }
 
     /// Only the rows in `list` (ascending) against `x`: `sink(row, value)`.
-    fn apply_rows(&self, simd: Simd, x: &Act, list: &[u32], sink: impl FnMut(usize, i64)) -> bool {
+    fn apply_rows(&self, simd: Simd, coarse: bool, x: &Act, list: &[u32], sink: impl FnMut(usize, i64)) -> bool {
+        if coarse {
+            return match self.kq {
+                Some(kind) if self.packed => kqf::matvec_rows(simd, kind, self.w, self.rows, x, self.wexp, list, sink),
+                _ => false,
+            };
+        }
         match self.kq {
             Some(kind) if self.packed => kqp::matvec_rows(simd, kind, self.w, self.rows, x, self.wexp, list, sink),
             Some(kind) => kq::matvec_rows(simd, kind, self.w, self.rows, x, self.wexp, list, sink),
@@ -199,6 +213,11 @@ pub struct Model<'a> {
     /// A second core for the matrix products (`neuro_kernels::pair`), if the job has one. The numbers do not
     /// depend on it: each product is cut by rows, and a row's value does not depend on who computes it.
     pub mate: Option<&'a Mate>,
+    /// Use the cheaper product (`neuro_kernels::kqf`: a scale per 256 inputs, one rounding per 256 columns)
+    /// instead of the exact one. Deterministic, and a different model output: every answer changes, so it has
+    /// golden files of its own. Only for a model whose matrices are all packed `Q4_K` / `Q6_K`; any other
+    /// matrix makes a pass fail with `LmError::Shape`.
+    pub coarse: bool,
 }
 
 /// Longest context the attention arithmetic is proven for (no i64 overflow).
@@ -362,14 +381,19 @@ fn fan<P: Send>(mate: Option<&Mate>, parts: [Option<P>; MAX_PARTS], f: impl Fn(P
 
 /// Quantise columns `0..n` of `x` (each `cols` long) into the activation buffers: block by block of 32, so the
 /// columns (or, for one column, runs of blocks) may be shared between cores.
-fn quantize_cols(mate: Option<&Mate>, x: &[i64], cols: usize, n: usize, xq: &mut [i8], xs: &mut [(i32, i32)]) -> Result<(), LmError> {
+fn quantize_cols(mate: Option<&Mate>, coarse: bool, x: &[i64], cols: usize, n: usize, xq: &mut [i8], xs: &mut [(i32, i32)]) -> Result<(), LmError> {
     let per = cols / q8::QK;
     let (x, q, s) = (x.get(..n * cols).ok_or(LmError::Work)?, xq.get_mut(..n * cols).ok_or(LmError::Work)?, xs.get_mut(..n * per).ok_or(LmError::Work)?);
     if cols == 0 || cols % q8::QK != 0 {
         return Err(LmError::Shape);
     }
     // Units: columns, or the blocks of the one column.
-    let (units, unit) = if n > 1 { (n, cols) } else { (per, q8::QK) };
+    // The cheaper product's inputs are quantised per 256, so one column is shared in runs of 256.
+    let ub = if coarse { kq::KB } else { q8::QK };
+    if cols % ub != 0 {
+        return Err(LmError::Shape);
+    }
+    let (units, unit) = if n > 1 { (n, cols) } else { (cols / ub, ub) };
     let (np, b1, b2) = bounds(mate, units);
     let (x0, xr) = x.split_at_checked(b1 * unit).ok_or(LmError::Work)?;
     let (x1, x2) = xr.split_at_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
@@ -380,7 +404,7 @@ fn quantize_cols(mate: Option<&Mate>, x: &[i64], cols: usize, n: usize, xq: &mut
     let parts = [Some((x0, q0, s0)), (np > 1).then_some((x1, q1, s1)), (np > 2).then_some((x2, q2, s2))];
     let ok = fan(mate.filter(|_| np > 1), parts, |(x, q, s): (&[i64], &mut [i8], &mut [(i32, i32)])| {
         // A part is whole columns, or a run of blocks of one column: either way `quantize` takes it column-sized or smaller.
-        x.chunks(cols).zip(q.chunks_mut(cols)).zip(s.chunks_mut(per)).all(|((a, b), c)| q8::quantize(a, b, c))
+        x.chunks(cols).zip(q.chunks_mut(cols)).zip(s.chunks_mut(per)).all(|((a, b), c)| if coarse { kqf::quantize(a, b, c) } else { q8::quantize(a, b, c) })
     });
     if ok {
         Ok(())
@@ -430,15 +454,15 @@ impl Put {
 /// Every column is bit-identical to a single-column pass; the matrix streams from memory once. With a `mate`,
 /// parts of the rows may be computed on other cores: the same values in the same places.
 #[allow(clippy::too_many_arguments)]
-fn gemm(simd: Simd, mate: Option<&Mate>, m: &Mat, x: &[i64], n: usize, xq: &mut [i8], xs: &mut [(i32, i32)], out: &mut [i64], stride: usize, put: Put) -> Result<(), LmError> {
-    quantize_cols(mate, x, m.cols, n, xq, xs)?;
-    product(simd, mate, m, xq, xs, n, out, stride, put)
+fn gemm(simd: Simd, coarse: bool, mate: Option<&Mate>, m: &Mat, x: &[i64], n: usize, xq: &mut [i8], xs: &mut [(i32, i32)], out: &mut [i64], stride: usize, put: Put) -> Result<(), LmError> {
+    quantize_cols(mate, coarse, x, m.cols, n, xq, xs)?;
+    product(simd, coarse, mate, m, xq, xs, n, out, stride, put)
 }
 
 /// `m` against `n` columns that are already quantised in `xq` and `xs` ([`quantize_cols`], each `m.cols`
 /// long): several matrices that read the same input share one quantisation. Otherwise as [`gemm`].
 #[allow(clippy::too_many_arguments)]
-fn product(simd: Simd, mate: Option<&Mate>, m: &Mat, xq: &[i8], xs: &[(i32, i32)], n: usize, out: &mut [i64], stride: usize, put: Put) -> Result<(), LmError> {
+fn product(simd: Simd, coarse: bool, mate: Option<&Mate>, m: &Mat, xq: &[i8], xs: &[(i32, i32)], n: usize, out: &mut [i64], stride: usize, put: Put) -> Result<(), LmError> {
     let acts = acts_of(xq, xs, m.cols, n)?;
     let xs_ref = acts.get(..n).ok_or(LmError::Work)?;
     // With helpers serving, the rows are cut into one part per core. Each column's rows become disjoint
@@ -468,9 +492,9 @@ fn product(simd: Simd, mate: Option<&Mate>, m: &Mat, xq: &[i8], xs: &[(i32, i32)
         let [p0, p1, p2] = &parts;
         let (mut k0, mut k1, mut k2) = (false, false, true);
         if np == 2 {
-            mate.join(|| k0 = p0.apply(simd, xs_ref, sink(o0, put)), || k1 = p1.apply(simd, xs_ref, sink(o1, put)));
+            mate.join(|| k0 = p0.apply(simd, coarse, xs_ref, sink(o0, put)), || k1 = p1.apply(simd, coarse, xs_ref, sink(o1, put)));
         } else {
-            mate.join3(|| k0 = p0.apply(simd, xs_ref, sink(o0, put)), || k1 = p1.apply(simd, xs_ref, sink(o1, put)), || k2 = p2.apply(simd, xs_ref, sink(o2, put)));
+            mate.join3(|| k0 = p0.apply(simd, coarse, xs_ref, sink(o0, put)), || k1 = p1.apply(simd, coarse, xs_ref, sink(o1, put)), || k2 = p2.apply(simd, coarse, xs_ref, sink(o2, put)));
         }
         return if k0 && k1 && k2 { Ok(()) } else { Err(LmError::Shape) };
     }
@@ -479,7 +503,7 @@ fn product(simd: Simd, mate: Option<&Mate>, m: &Mat, xq: &[i8], xs: &[(i32, i32)
             put.put(o, v);
         }
     };
-    if m.apply(simd, xs_ref, whole) {
+    if m.apply(simd, coarse, xs_ref, whole) {
         Ok(())
     } else {
         Err(LmError::Shape)
@@ -592,10 +616,10 @@ impl Model<'_> {
             norm_cols(self.mate, xs_n, d, l.attn_norm, self.eps)?;
             {
                 // Wq, Wk and Wv read the same input: it is quantised once.
-                quantize_cols(self.mate, xn, d, n, xq, xs)?;
-                product(simd, self.mate, &l.wq, xq, xs, n, q, qd, Put::Set)?;
-                product(simd, self.mate, &l.wk, xq, xs, n, k, kvd, Put::Set)?;
-                product(simd, self.mate, &l.wv, xq, xs, n, v, kvd, Put::Set)?;
+                quantize_cols(self.mate, self.coarse, xn, d, n, xq, xs)?;
+                product(simd, self.coarse, self.mate, &l.wq, xq, xs, n, q, qd, Put::Set)?;
+                product(simd, self.coarse, self.mate, &l.wk, xq, xs, n, k, kvd, Put::Set)?;
+                product(simd, self.coarse, self.mate, &l.wv, xq, xs, n, v, kvd, Put::Set)?;
             }
             // Norms, rotary position, cache writes: every column at its own position first, so that
             // column j then attends over exactly what a one-token pass at pos + j would see.
@@ -682,15 +706,15 @@ impl Model<'_> {
                 }
                 None => heads(0, n, 0, nh, all, qq, w)?,
             }
-            gemm(simd, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;
+            gemm(simd, self.coarse, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
             xs_n.copy_from_slice(rs);
             norm_cols(self.mate, xs_n, d, l.ffn_norm, self.eps)?;
             {
                 // Wgate and Wup read the same input: it is quantised once.
-                quantize_cols(self.mate, xn, d, n, xq, xs)?;
-                product(simd, self.mate, &l.w_gate, xq, xs, n, gate, ffn, Put::Set)?;
-                product(simd, self.mate, &l.w_up, xq, xs, n, up, ffn, Put::Set)?;
+                quantize_cols(self.mate, self.coarse, xn, d, n, xq, xs)?;
+                product(simd, self.coarse, self.mate, &l.w_gate, xq, xs, n, gate, ffn, Put::Set)?;
+                product(simd, self.coarse, self.mate, &l.w_up, xq, xs, n, up, ffn, Put::Set)?;
             }
             {
                 // SwiGLU is element by element: columns, or runs of the one column, go to the cores serving.
@@ -706,7 +730,7 @@ impl Model<'_> {
                     return Err(LmError::Shape);
                 }
             }
-            gemm(simd, self.mate, &l.w_down, gate, n, xq, xs, res, d, Put::Add)?;
+            gemm(simd, self.coarse, self.mate, &l.w_down, gate, n, xq, xs, res, d, Put::Add)?;
         }
         let hm = self.head.as_ref().unwrap_or(&self.embed);
         let vocab = dm.vocab;
@@ -724,7 +748,7 @@ impl Model<'_> {
             Head::Rows(list) => {
                 let lg = logits.get_mut(..vocab).ok_or(LmError::Work)?;
                 lg.fill(i64::MIN);
-                quantize_cols(self.mate, xn, d, 1, xq, xs)?;
+                quantize_cols(self.mate, self.coarse, xn, d, 1, xq, xs)?;
                 let acts = acts_of(xq, xs, d, 1)?;
                 let a = *acts.first().ok_or(LmError::Work)?;
                 let sink = |r: usize, val: i64| {
@@ -732,7 +756,7 @@ impl Model<'_> {
                         *o = val;
                     }
                 };
-                if !hm.apply_rows(simd, &a, list, sink) {
+                if !hm.apply_rows(simd, self.coarse, &a, list, sink) {
                     return Err(LmError::Shape);
                 }
             }
@@ -740,7 +764,7 @@ impl Model<'_> {
                 // Head::All writes column j at j; Head::Last writes its single column at n - 1.
                 let base = first * vocab;
                 let out = logits.get_mut(base..base + m * vocab).ok_or(LmError::Work)?;
-                gemm(simd, self.mate, hm, xn, m, xq, xs, out, vocab, Put::Set)?;
+                gemm(simd, self.coarse, self.mate, hm, xn, m, xq, xs, out, vocab, Put::Set)?;
             }
         }
         Ok(())

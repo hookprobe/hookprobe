@@ -65,7 +65,7 @@ impl Kq {
     }
 
     /// Grid headroom: 62 bits, less the size of one term, less one bit where a block gives two terms.
-    const fn l_base(self) -> i32 {
+    pub(crate) const fn l_base(self) -> i32 {
         match self {
             Kq::Q4K => 12,
             Kq::Q6K => 11,
