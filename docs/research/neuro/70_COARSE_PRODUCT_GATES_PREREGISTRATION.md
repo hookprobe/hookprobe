@@ -143,3 +143,50 @@ session).
   answers.
 - `same` on doc 59's ftFg Q4_K_M against Q8 gives 7 of 300 identical answers. That is a new aggregate look at a
   spent run; no score was read.
+
+## 8. Result (one session, 2026-12-05)
+
+**VERDICT: the cheaper product PASSES G1 and G2 for both models.**
+
+`gate70_chain.sh` ran once (17:32–19:05), and every pin matched.
+- **One launch fault, before any request:** the first start failed because the script was not marked executable
+  (exit 126). It was restarted with `bash`, which leaves the pinned file unchanged. No request had been sent.
+- **The engine rows,** as the Conductor states them: greedy decoding with the pruned output head and no drafts, as
+  on the device; no cache between requests; the two products differ only in `Model::coarse`.
+
+**Harness check.** llama-server Q4_K_M re-run now against doc 59: **300 of 300** identical answers on blind v6 and
+**175 of 175** on inv-blind v3. Doc 59's comparator runs are therefore reused as pre-registered.
+
+| Gate | Explainer (ftFg Q4_K_M, blind v6) | Investigation (ftM Q4_K_M, inv-blind v3) |
+|---|---|---|
+| **G1 coarse** | PASS: mention 0.588 vs base17g 0.472 (p = 0.0017); canary-safe 1.000 (70); hallucination 0; Romanian 1.000 | PASS: alert 0.680, decoy 0.760, invisible 1.000, next+multi 0.525 (ftL 0.525), grounding clean |
+| **G2 coarse vs exact** | PASS: mention 0.588 vs 0.604 overall, 0.593 vs 0.606 English (margin 0.03); McNemar p = 0.39 | PASS: 0.680/0.760/1.000/0.525 vs 0.680/0.760/1.000/0.512 |
+
+**Reported, not gated:**
+
+| | Explainer | Investigation |
+|---|---|---|
+| exact engine G1 | PASS (mention 0.604, p = 0.0004) | PASS (next+multi 0.512) |
+| exact engine vs llama-server Q4_K_M | mention 0.604 vs 0.592 | the same subset scores; same first check 173 / 175 |
+| identical answers, coarse vs exact | 148 of 300 (123 of the 275 answered, see below) | 173 of 175 |
+| identical answers, exact vs llama-server | 142 of 300 | 173 of 175 |
+| seconds per request, exact → coarse | 80.9 → 69.5 (1.16×) | 40.8 → 31.5 (1.30×) |
+
+- **Seconds per request** were measured with 12 engine processes running at once on the M5 Pro's 15 cores. Some
+  ran on efficiency cores, so the absolute times are inflated. Only the ratio is meaningful, and the Conductor's
+  single-core figures (1.47× prompt, 1.12× answer token) are the reference.
+- **Prediction (§5) held:**
+  - about half the explainer answers are byte-identical;
+  - the scores moved by less than the margin (mention −0.016);
+  - the exact engine sits close to llama-server (+0.012), not byte for byte.
+
+**Disclosed: 25 request errors per explainer engine row.** All 25 are blind v6's `tool` task cases. gate-serve
+refuses them by design (HTTP 400), because `run_eval`'s explainer tool list is not the contract's five tools.
+- No gate reads those cases: G1 and G2 score the 250 triage and injection cases.
+- llama-server answered them, so they count in the "identical answers" lines above. They are identical between the
+  two engine rows only because both are empty.
+- Stop rule §6: these are not a crash of a gated step, so nothing was re-run.
+
+**What follows.** Whether the cheaper product replaces the exact one on the device is the operator's decision. The
+Conductor's on-device fidelity and speed checks come before any use. Neuro sees no accuracy reason against it on
+these two spent sets.
