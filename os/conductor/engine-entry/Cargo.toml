@@ -9,6 +9,11 @@ license = "AGPL-3.0-only"
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Bench only, never in a shipping image: a job may ask for the cheaper matrix product (`path::COARSE`), so a
+# bench can time both products in one boot. Without it that flag is an unknown kernel set and is refused.
+coarse-bench = []
+
 [dependencies]
 conductor-p0 = { path = "../conductor-p0" }
 neuro-gguf = { path = "../neuro-gguf" }
