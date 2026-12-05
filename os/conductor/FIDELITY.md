@@ -235,3 +235,36 @@ the `Q8_0` engine does on its files (the guarded `Q8_0` run above: 154 equal, 11
 open the signed bundle. The bundle test in `neuro-gguf/tests/gguf.rs` shows a bundle's packed rows are the
 file's bytes, so the result carries to the bundle. It compares two runtimes on one file; whether a `Q4_K_M`
 answer is good enough is Neuro's gate (doc 59). inv-blind v2 was not run for `Q4_K_M`. No device was involved.
+
+## Result: the cheaper matrix product on the two `Q4_K_M` files, whole sets (2026-12-05, Neuro Mac)
+
+Run: as the 2026-11-30 run above (same files, same sets, `--packed --free-run`, near-tie threshold 0.5,
+`--guard-a` for dev v8, the tool grammar recorded from `ftM-q4_k_m.gguf`), with `--coarse`: the engine's
+second matrix product (`neuro_kernels::kqf`). Five shards for `ftFg`, three for `ftM`. The reference was
+Neuro's llama-server b12477 on the Metal backend (`-ngl 99 -c 8192 -np 1 --reasoning off`, and `--jinja` for
+`ftM`), started by Neuro for this run. Both sets are spent; only aggregates are recorded.
+
+| Check | `ftFg-q4_k_m`, dev v8 | `ftM-q4_k_m`, inv-blind v1 |
+|---|---|---|
+| Cases | 270 checked; 50 skipped | 150 |
+| Chat template and token ids equal llama-server's | 270 of 270 | 150 of 150 |
+| Raw top-1 agrees (teacher-forced) | 39,899 steps; 212 near-ties; **0 beyond** | 2,908 steps; 2 near-ties; **0 beyond** |
+| Constrained choice equals llama.cpp's token | 212 near-ties; **0 beyond** | 2 near-ties; **0 beyond** |
+| Top-2 margin where top-1 agrees (nats) | mean abs err 0.069 to 0.071 per shard, max 0.775 | 0.061 to 0.064 per shard, max 0.879 |
+| Free run equals llama.cpp's tokens | 125 equal, 145 diverge first at a near-tie, 0 otherwise | 148 equal, 2 at a near-tie, 0 otherwise |
+
+**Verdict: FAITHFUL on both**, a little further from llama.cpp than the exact product (187 near-ties and a
+margin error of 0.059 to 0.060 on dev v8; 1 near-tie and 0.050 to 0.054 on inv-blind v1).
+
+**The form that failed, the same day.** The first form of this product gave the inputs one scale per 256 and
+nothing finer, which is llama.cpp's CPU scheme for these matrices (`Q8_K`). The reference here computes in
+floating point on the GPU and does not quantise inputs at all. Result: `ftFg` **not faithful**, 1 case of 270
+with a disagreement beyond a near-tie, 385 near-ties, margin error 0.141 to 0.144, max 1.66; free run 80
+equal, 189 at a near-tie, 1 otherwise. `ftM` faithful (2 near-ties, margin error 0.112 to 0.118, max 1.52).
+A block of 256 inputs with one large value leaves the others a handful of levels. The second form adds a
+power-of-two step per 32 inputs and is the one above; the case that failed passes with it.
+
+**What this run is and is not.** As the run above: it compares two runtimes on one file, packed at load, on
+the build host. Whether an answer is good enough is Neuro's gate. No device was involved, and no device uses
+this product.
+

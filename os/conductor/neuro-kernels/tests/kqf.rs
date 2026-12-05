@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `neuro_kernels::kqf`: the cheaper product for packed `Q4_K` and `Q6_K` matrices (a scale per 256 inputs, one
-//! rounding per 256 columns).
+//! `neuro_kernels::kqf`: the cheaper product for packed `Q4_K` and `Q6_K` matrices (a scale mantissa per 256
+//! inputs, a power-of-two step per 32, one rounding per 256 columns).
 //! - The input quantiser: values, sums, scale, zero blocks, refusals.
 //! - NEON equals the scalar definition bit for bit: whole matrices, batches, listed rows, padding rows.
 //! - The definition is anchored to the exact product: on the same quantised input the two differ by no more
@@ -83,7 +83,7 @@ fn quantise(x: &[i64]) -> (Vec<i8>, Vec<(i32, i32)>) {
 
 /// The same quantised input as the exact product reads it: the block's scale in each of its eight entries.
 fn for_exact(side: &[(i32, i32)]) -> Vec<(i32, i32)> {
-    side.chunks_exact(8).flat_map(|b| [(b[0].1, b[1].1); 8]).collect()
+    side.chunks_exact(8).flat_map(|b| core::array::from_fn::<_, 8, _>(|i| (b[0].1, b[1].1 - ((b[2].1 >> (4 * i)) & 15)))).collect()
 }
 
 fn inputs(r: &mut Rng, cols: usize, case: usize, j: usize) -> Vec<i64> {
@@ -91,6 +91,12 @@ fn inputs(r: &mut Rng, cols: usize, case: usize, j: usize) -> Vec<i64> {
     let mut x: Vec<i64> = (0..cols).map(|_| (r.normal() * amag * 65536.0).round() as i64).collect();
     if case % 3 == 0 {
         x[(r.next() as usize) % cols] = (amag * 200.0 * 65536.0) as i64;
+    }
+    if case % 2 == 0 {
+        for (i, sub) in x.chunks_exact_mut(32).enumerate() {
+            let cut = ((r.next() >> 3) as usize + i) % 9;
+            sub.iter_mut().for_each(|v| *v >>= cut);
+        }
     }
     if case % 5 == 0 {
         x[..KB].fill(0);
@@ -104,10 +110,15 @@ fn inputs(r: &mut Rng, cols: usize, case: usize, j: usize) -> Vec<i64> {
 #[test]
 fn the_quantiser_gives_one_scale_and_eight_sums_per_256() {
     let mut r = Rng(0x71756b);
-    let mut blocks = 0usize;
+    let (mut blocks, mut steps_seen) = (0usize, [0usize; 6]);
     for case in 0..cases(400) {
         let cols = KB * (1 + (r.next() % 4) as usize);
         let mut x = inputs(&mut r, cols, case, 0);
+        // Sub-blocks of very different sizes, so every step occurs.
+        for (i, sub) in x.chunks_exact_mut(32).enumerate() {
+            let cut = ((r.next() >> 3) as usize + i) % 9;
+            sub.iter_mut().for_each(|v| *v >>= cut);
+        }
         if case % 11 == 0 {
             x[3] = i64::MIN;
         }
@@ -118,20 +129,33 @@ fn the_quantiser_gives_one_scale_and_eight_sums_per_256() {
         for ((xb, qb), sb) in x.chunks_exact(KB).zip(q.chunks_exact(KB)).zip(s.chunks_exact(8)) {
             let amax = xb.iter().map(|v| v.unsigned_abs()).max().unwrap();
             let (cm, e) = (sb[0].1, sb[1].1);
-            assert!(sb[2..].iter().all(|v| v.1 == 0), "case {case}: the unused fields are zero");
+            assert!(sb[3..].iter().all(|v| v.1 == 0), "case {case}: the unused fields are zero");
+            let step = |i: usize| (sb[2].1 >> (4 * i)) & 15;
             for (i, sub) in qb.chunks_exact(32).enumerate() {
                 assert_eq!(sb[i].0, sub.iter().map(|&v| i32::from(v)).sum::<i32>(), "case {case}: sum of sub-block {i}");
             }
             if amax == 0 {
-                assert!(qb.iter().all(|&v| v == 0) && (cm, e) == (0, 0));
+                assert!(qb.iter().all(|&v| v == 0) && (cm, e, sb[2].1) == (0, 0, 0));
                 continue;
             }
             assert!((1 << 14..1 << 16).contains(&cm), "case {case}: mantissa {cm}");
-            for (&v, &b) in xb.iter().zip(qb) {
-                // round(v · 127 / amax), half away from zero
-                let (num, a) = (i128::from(v) * 127, i128::from(amax));
-                let want = if num >= 0 { (num + a / 2) / a } else { -((-num + a / 2) / a) };
-                assert_eq!(i128::from(b), want, "case {case}: value");
+            for (i, (xs, qs)) in xb.chunks_exact(32).zip(qb.chunks_exact(32)).enumerate() {
+                // The step is the largest (up to 5) that keeps the sub-block's largest value within the block's.
+                let (sub, j) = (xs.iter().map(|v| v.unsigned_abs()).max().unwrap(), step(i));
+                assert!((0..=kqf::JMAX).contains(&j), "case {case}: step {j}");
+                if sub == 0 {
+                    assert_eq!(j, kqf::JMAX);
+                } else {
+                    assert!(u128::from(sub) << j <= u128::from(amax), "case {case}: step {j} overflows");
+                    assert!(j == kqf::JMAX || u128::from(sub) << (j + 1) > u128::from(amax), "case {case}: step {j} is not the largest");
+                    steps_seen[j as usize] += 1;
+                }
+                for (&v, &b) in xs.iter().zip(qs) {
+                    // round(v · 2^j · 127 / amax), half away from zero
+                    let (num, a) = ((i128::from(v) << j) * 127, i128::from(amax));
+                    let want = if num >= 0 { (num + a / 2) / a } else { -((-num + a / 2) / a) };
+                    assert_eq!(i128::from(b), want, "case {case}: value");
+                }
             }
             // cm · 2^e is amax / 127 to within 2^-14.
             let scale = f64::from(cm) * 2f64.powi(e);
@@ -143,7 +167,8 @@ fn the_quantiser_gives_one_scale_and_eight_sums_per_256() {
     let (mut q, mut s) = (vec![0i8; 256], vec![(0, 0); 8]);
     assert!(!kqf::quantize(&[0; 224], &mut q[..224], &mut s[..7]), "224 inputs are not whole super-blocks");
     assert!(!kqf::quantize(&[0; 256], &mut q, &mut s[..7]) && !kqf::quantize(&[0; 256], &mut q[..255], &mut s) && !kqf::quantize(&[], &mut [], &mut []));
-    println!("{blocks} super-blocks quantised: values, sums and scales as defined");
+    assert!(steps_seen.iter().all(|&n| n > 0), "not every step occurred: {steps_seen:?}");
+    println!("{blocks} super-blocks quantised: values, sums, scales and steps as defined (sub-blocks per step 0..=5: {steps_seen:?})");
 }
 
 #[test]

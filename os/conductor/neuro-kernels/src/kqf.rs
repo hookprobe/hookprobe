@@ -1,39 +1,53 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A second, cheaper product for packed `Q4_K` and `Q6_K` matrices ([`kqp`](crate::kqp)'s layout): the inputs
-//! carry one scale per 256 columns instead of one per 32, and a row's value is rounded once per 256 columns.
+//! carry one scale mantissa per 256 columns and a power-of-two step per 32, and a row's value is rounded once
+//! per 256 columns (`Q6_K`: per 128).
 //!
 //! It is integer only and deterministic, as the exact product is: the same inputs give the same bits on every
-//! machine. It is **not** the exact product's value. [`kqp`](crate::kqp) computes llama.cpp's `Q8_0`-style
-//! input quantisation (a scale per 32) and rounds every 32-column term; this module computes llama.cpp's
-//! K-quant input quantisation (a scale per 256, as its `Q8_K`), which is what its CPU path uses for these
-//! matrices. A model's answers under the two differ, and each has its own golden files.
+//! machine. It is **not** the exact product's value: [`kqp`](crate::kqp) gives every 32 inputs their own scale
+//! (`amax / 127`) and rounds every 32-column term. A model's answers under the two differ, and each has its own
+//! golden files.
 //!
 //! **Why it is cheaper.** In the exact product every 32-column sub-block of every row goes into a 64-bit
 //! accumulator with its own multiply and rounding shift, twice for `Q4_K` (scale and minimum): about twice the
-//! instructions of the dot products themselves. Here the sub-blocks of a super-block are summed in 32 bits
-//! (`Σ sc · dot`, below 2^25 for `Q4_K` and 2^28 for `Q6_K`; `Σ m · sum`, below 2^21), and the 64-bit step is
-//! done once per super-block. The sums of the inputs that the minimum needs are computed once when the input is
-//! quantised, not once per group of rows.
+//! instructions of the dot products themselves. Here the sub-blocks are summed in 32 bits, each shifted left
+//! by its step, and the 64-bit step is done once per super-block (`Q6_K`: once per half). The sums of the
+//! inputs that the minimum needs are computed once when the input is quantised, not once per group of rows.
 //!
-//! **Inputs** ([`quantize`]). `q` as in [`q8`](crate::q8): signed bytes in −127..=127. The side array has the
-//! exact product's shape (one pair per 32 columns), so the same buffers serve, with other contents. Per
-//! super-block of eight entries: entry `i`'s first field is the sum of sub-block `i`'s 32 bytes; entry 0's
-//! second field is the scale's mantissa `cm` (2^14 ≤ cm < 2^16, or 0 for an all-zero block) and entry 1's is its
-//! exponent `e`; `x ≈ q · cm · 2^e`. An input quantised for one product must not be given to the other: the
-//! result is defined (no memory is touched that should not be) and meaningless.
+//! **Why a step per 32.** A first form had one scale per 256 and nothing else (llama.cpp's `Q8_K`). Against
+//! llama.cpp's own floating-point reference it left twice the near-ties of the exact product and one case of
+//! 270 beyond a near-tie (2026-12-05): a block with one large input leaves the other 255 only a few levels.
+//! With a step per 32, a sub-block up to 32 times smaller than its block's largest input still uses at least
+//! half of the 127 levels.
 //!
-//! **One row** = `Σ_blocks round(S · md · cm · 2^(ed + e + K)) − round(M · mm · cm · 2^(em + e + K))`, on the
-//! same grid `2^-K` as the exact product (the terms are sums of its terms, so its overflow bound holds), then
-//! [`finish`](crate::q8::finish). `Q6_K` has no minimum term.
+//! **Inputs** ([`quantize`]). `q`: signed bytes in −127..=127. The side array has the exact product's shape
+//! (one pair per 32 columns), so the same buffers serve, with other contents. Per super-block of eight
+//! entries: entry `i`'s first field is the sum of sub-block `i`'s 32 bytes; entry 0's second field is the
+//! mantissa `cm` (2^14 ≤ cm < 2^16, or 0 for an all-zero block), entry 1's the exponent `e`, entry 2's the
+//! eight steps `j_i` (0..=[`JMAX`]), four bits each, sub-block 0 lowest; `x ≈ q · cm · 2^(e − j_i)`. An input
+//! quantised for one product must not be given to the other: the result is defined (no memory is touched that
+//! should not be) and meaningless.
+//!
+//! **One row** = `Σ_blocks round(S · md · cm · 2^(ed + e − JMAX + K)) − round(M · mm · cm · 2^(em + e − JMAX + K))`
+//! with `S = Σ_i (sc_i · dot_i) << (JMAX − j_i)` and `M = Σ_i (m_i · sum_i) << (JMAX − j_i)`, on the same grid
+//! `2^-K` as the exact product (the terms are sums of its terms, so its overflow bound holds), then
+//! [`finish`](crate::q8::finish). `Q6_K` has no minimum term and one `S` per half.
+//!
+//! **32-bit bounds, for any input.** `Q4_K`: `|sc · dot| ≤ 63 · 32 · 15 · 127 < 2^22`, times 2^5, eight
+//! sub-blocks: below 2^30; `|m · sum| ≤ 63 · 32 · 127 < 2^18`: below 2^26. `Q6_K`: a pair of 16s gives
+//! `|sc · dot| ≤ 128 · 32 · 32 · 127 < 2^24`, times 2^5, four pairs per half: 2,130,706,432, below 2^31.
 
 use crate::kq::{Kq, KB, SUBS};
 use crate::kqp::{group_bytes, packed_bytes, G4, G6};
 use crate::q8::{eb, finish, Act, MAX_BATCH, MAX_COLS, QK};
 use crate::Simd;
 
-/// Quantise `x` (any fixed-point unit) per super-block of 256 into `q` and the side array described in the
-/// module text. `x.len()` a multiple of 256, `q.len() == x.len()`, `side.len() == x.len() / 32`. Returns false
-/// (changing nothing) on a length mismatch.
+/// Largest step: a sub-block may be quantised up to `2^JMAX` times finer than its super-block's largest input.
+pub const JMAX: i32 = 5;
+
+/// Quantise `x` (any fixed-point unit) into `q` and the side array described in the module text. `x.len()` a
+/// multiple of 256, `q.len() == x.len()`, `side.len() == x.len() / 32`. Returns false (changing nothing) on a
+/// length mismatch.
 pub fn quantize(x: &[i64], q: &mut [i8], side: &mut [(i32, i32)]) -> bool {
     if x.is_empty() || x.len() % KB != 0 || x.len() > MAX_COLS || q.len() != x.len() || side.len() != x.len() / QK {
         return false;
@@ -46,17 +60,21 @@ pub fn quantize(x: &[i64], q: &mut [i8], side: &mut [(i32, i32)]) -> bool {
             continue;
         }
         let half = amax / 2;
-        if amax < 1 << 56 {
-            // |v| · 127 + half stays below 2^63.
-            for (o, &v) in qb.iter_mut().zip(xb) {
-                let r = ((v.unsigned_abs() * 127 + half) / amax) as i8; // ≤ 127, since |v| ≤ amax
+        let mut steps = 0i32;
+        for (i, ((xs, qs), s)) in xb.chunks_exact(QK).zip(qb.chunks_exact_mut(QK)).zip(sb.iter_mut()).enumerate() {
+            // The largest step that keeps every value of the sub-block within 127: |v| · 2^j ≤ amax.
+            let sub = xs.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+            let j = if sub == 0 { JMAX } else { ((sub.leading_zeros() as i32 - amax.leading_zeros() as i32) - i32::from(sub << (sub.leading_zeros() - amax.leading_zeros()) > amax)).clamp(0, JMAX) };
+            steps |= j << (4 * i);
+            let mut sum = 0i32;
+            for (o, &v) in qs.iter_mut().zip(xs) {
+                // round(|v| · 2^j · 127 / amax): at most 127, since |v| · 2^j ≤ amax.
+                let a = v.unsigned_abs();
+                let r = if amax < 1 << 56 { ((((a << j) * 127) + half) / amax) as i8 } else { (((u128::from(a) << j) * 127 + u128::from(half)) / u128::from(amax)) as i8 };
                 *o = if v < 0 { -r } else { r };
+                sum += i32::from(*o);
             }
-        } else {
-            for (o, &v) in qb.iter_mut().zip(xb) {
-                let r = ((u128::from(v.unsigned_abs()) * 127 + u128::from(half)) / u128::from(amax)) as i8;
-                *o = if v < 0 { -r } else { r };
-            }
+            s.0 = sum;
         }
         // scale = amax / 127 = cm · 2^-t with 2^14 ≤ cm < 2^16, as `q8::quantize` computes it.
         let t = 22 - (64 - amax.leading_zeros() as i32);
@@ -66,12 +84,10 @@ pub fn quantize(x: &[i64], q: &mut [i8], side: &mut [(i32, i32)]) -> bool {
             let den = 127u64 << (-t);
             ((amax + den / 2) / den) as i32
         };
-        for (s, qs) in sb.iter_mut().zip(qb.chunks_exact(QK)) {
-            s.0 = qs.iter().map(|&v| i32::from(v)).sum();
-        }
-        if let [a, b, ..] = sb {
+        if let [a, b, c, ..] = sb {
             a.1 = cm;
             b.1 = -t;
+            c.1 = steps;
         }
     }
     true
@@ -84,6 +100,13 @@ fn scale_of(sb: &[(i32, i32)]) -> (i32, i32) {
         [a, b, ..] => (a.1, b.1),
         _ => (0, 0),
     }
+}
+
+/// How far sub-block `i`'s partial sums are shifted left: `JMAX − j_i`, kept within 0..=JMAX whatever the
+/// side array holds.
+#[inline(always)]
+fn up(sb: &[(i32, i32)], i: usize) -> u32 {
+    (JMAX - ((sb.get(2).map_or(0, |v| v.1) >> (4 * i)) & 15)).clamp(0, JMAX) as u32
 }
 
 fn act_ok(x: &Act) -> bool {
@@ -134,7 +157,7 @@ fn at(b: &[u8], i: usize) -> u8 {
 /// One `Q4_K` record (608 bytes) against one super-block of inputs: the four rows' grid terms, added to `acc`.
 fn block_q4(rec: &[u8], xq: &[i8], sb: &[(i32, i32)], k: i32, acc: &mut [i64; 4]) {
     let (cm, e) = scale_of(sb);
-    let ek = eb(e, k);
+    let ek = eb(e - JMAX, k);
     for (r, a) in acc.iter_mut().enumerate() {
         let (mut s, mut m) = (0i32, 0i32);
         for pair in 0..4 {
@@ -142,8 +165,9 @@ fn block_q4(rec: &[u8], xq: &[i8], sb: &[(i32, i32)], k: i32, acc: &mut [i64; 4]
             for sub in 0..2 {
                 let (Some(row), Some(xb)) = (rec.get(q + 16 + 32 * r..q + 48 + 32 * r), xq.get(64 * pair + 32 * sub..64 * pair + 32 * sub + 32)) else { return };
                 let dot: i32 = row.iter().zip(xb).map(|(&b, &v)| i32::from(if sub == 0 { b & 15 } else { b >> 4 }) * i32::from(v)).sum();
-                s = s.wrapping_add(i32::from(at(rec, q + 4 * sub + r)).wrapping_mul(dot));
-                m = m.wrapping_add(i32::from(at(rec, q + 8 + 4 * sub + r)).wrapping_mul(sb.get(2 * pair + sub).map_or(0, |v| v.0)));
+                let sh = up(sb, 2 * pair + sub);
+                s = s.wrapping_add(i32::from(at(rec, q + 4 * sub + r)).wrapping_mul(dot).wrapping_shl(sh));
+                m = m.wrapping_add(i32::from(at(rec, q + 8 + 4 * sub + r)).wrapping_mul(sb.get(2 * pair + sub).map_or(0, |v| v.0)).wrapping_shl(sh));
             }
         }
         let scale = term(s, rd16(rec, 2 * r).wrapping_mul(cm), rd16(rec, 8 + 2 * r) + ek);
@@ -152,16 +176,17 @@ fn block_q4(rec: &[u8], xq: &[i8], sb: &[(i32, i32)], k: i32, acc: &mut [i64; 4]
     }
 }
 
-/// One `Q6_K` record (848 bytes) against one super-block of inputs.
+/// One `Q6_K` record (848 bytes) against one super-block of inputs: one term per half.
 fn block_q6(rec: &[u8], xq: &[i8], sb: &[(i32, i32)], k: i32, acc: &mut [i64; 4]) {
     let (cm, e) = scale_of(sb);
-    let ek = eb(e, k);
+    let ek = eb(e - JMAX, k);
     for (r, a) in acc.iter_mut().enumerate() {
-        let mut s = 0i32;
         for half in 0..2 {
+            let mut s = 0i32;
             let q = 16 + 416 * half;
             let Some(row) = rec.get(q + 32 + 96 * r..q + 128 + 96 * r) else { return };
             for part in 0..4 {
+                let mut pair = 0i32;
                 for sub in 0..2 {
                     let Some(xb) = xq.get(128 * half + 32 * part + 16 * sub..128 * half + 32 * part + 16 * sub + 16) else { return };
                     let mut dot = 0i32;
@@ -171,11 +196,12 @@ fn block_q6(rec: &[u8], xq: &[i8], sb: &[(i32, i32)], k: i32, acc: &mut [i64; 4]
                         let top = (at(row, 64 + 16 * sub + i) >> (2 * part)) & 3;
                         dot += (i32::from(nib | (top << 4)) - 32) * i32::from(v);
                     }
-                    s = s.wrapping_add(i32::from(at(rec, q + 8 * part + 4 * sub + r) as i8).wrapping_mul(dot));
+                    pair = pair.wrapping_add(i32::from(at(rec, q + 8 * part + 4 * sub + r) as i8).wrapping_mul(dot));
                 }
+                s = s.wrapping_add(pair.wrapping_shl(up(sb, 4 * half + part)));
             }
+            *a = a.wrapping_add(term(s, rd16(rec, 2 * r).wrapping_mul(cm), rd16(rec, 8 + 2 * r) + ek));
         }
-        *a = a.wrapping_add(term(s, rd16(rec, 2 * r).wrapping_mul(cm), rd16(rec, 8 + 2 * r) + ek));
     }
 }
 
@@ -290,7 +316,7 @@ const _: () = assert!(G4 == 608 && G6 == 848 && SUBS == 8);
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 mod neon {
-    use super::{eb, finish, Act, G4, G6, KB, MAX_BATCH, SUBS};
+    use super::{eb, finish, Act, G4, G6, JMAX, KB, MAX_BATCH, SUBS};
     use core::arch::aarch64::*;
 
     /// Two 64-bit accumulators (rows 0-1 and 2-3) plus `sign · round(a · b · 2^sh)` per row; `|a · b| < 2^62`.
@@ -369,16 +395,18 @@ mod neon {
                         *hi.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, h[0], xv[2]), h[1], xv[3]);
                     }
                     let sums = x.scale.as_ptr().add(SUBS * s + 2 * pair);
+                    let steps = (*x.scale.as_ptr().add(SUBS * s + 2)).1 >> (8 * pair);
+                    let (u0, u1) = ((JMAX - (steps & 15)).clamp(0, JMAX), (JMAX - ((steps >> 4) & 15)).clamp(0, JMAX));
                     let a = sa.get_unchecked_mut(j);
-                    *a = vmlaq_s32(vmlaq_s32(*a, per_row(lo), sc[0]), per_row(hi), sc[1]);
+                    *a = vaddq_s32(*a, vaddq_s32(vshlq_s32(vmulq_s32(per_row(lo), sc[0]), vdupq_n_s32(u0)), vshlq_s32(vmulq_s32(per_row(hi), sc[1]), vdupq_n_s32(u1))));
                     let b = ma.get_unchecked_mut(j);
-                    *b = vmlaq_n_s32(vmlaq_n_s32(*b, mn[0], (*sums).0), mn[1], (*sums.add(1)).0);
+                    *b = vmlaq_n_s32(vmlaq_n_s32(*b, mn[0], (*sums).0.wrapping_shl(u0 as u32)), mn[1], (*sums.add(1)).0.wrapping_shl(u1 as u32));
                 }
             }
             for j in 0..n {
                 let sb = xs.get_unchecked(j).scale.as_ptr().add(SUBS * s);
                 let (cm, e) = ((*sb).1, (*sb.add(1)).1);
-                let ek = vdupq_n_s32(eb(e, *ks.get_unchecked(j)));
+                let ek = vdupq_n_s32(eb(e - JMAX, *ks.get_unchecked(j)));
                 let a = acc.get_unchecked_mut(j);
                 add_terms(a, *sa.get_unchecked(j), vmulq_n_s32(md, cm), vaddq_s32(ed, ek), false);
                 add_terms(a, *ma.get_unchecked(j), vmulq_n_s32(mm, cm), vaddq_s32(em, ek), true);
@@ -407,7 +435,6 @@ mod neon {
         let mut p = g;
         for s in 0..cols / KB {
             let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
-            let mut sa = [zero; MAX_BATCH];
             for half in 0..2 {
                 let q = p.add(16 + 416 * half);
                 // vals[r][part][sub]: row r's two 16s of each of the half's four groups of 32.
@@ -426,24 +453,26 @@ mod neon {
                 let xoff = s * KB + 128 * half;
                 for j in 0..n {
                     let xp = xs.get_unchecked(j).q.as_ptr().add(xoff);
-                    let a = sa.get_unchecked_mut(j);
+                    let sb = xs.get_unchecked(j).scale.as_ptr().add(SUBS * s);
+                    let (cm, e, steps) = ((*sb).1, (*sb.add(1)).1, (*sb.add(2)).1 >> (16 * half));
+                    // Σ over the half's four groups of 32, each shifted by its step: one lane per row.
+                    let mut a = zero;
                     for part in 0..4 {
+                        let mut pair = zero;
                         for sub in 0..2 {
                             let xv = vld1q_s8(xp.add(32 * part + 16 * sub));
                             let mut d = [zero; 4];
                             for r in 0..4 {
                                 *d.get_unchecked_mut(r) = vdotq_s32(zero, *vals.get_unchecked(r).get_unchecked(part).get_unchecked(sub), xv);
                             }
-                            *a = vmlaq_s32(*a, per_row(d), i8x4(q.add(8 * part + 4 * sub)));
+                            pair = vmlaq_s32(pair, per_row(d), i8x4(q.add(8 * part + 4 * sub)));
                         }
+                        let u = (JMAX - ((steps >> (4 * part)) & 15)).clamp(0, JMAX);
+                        a = vaddq_s32(a, vshlq_s32(pair, vdupq_n_s32(u)));
                     }
+                    let ek = vdupq_n_s32(eb(e - JMAX, *ks.get_unchecked(j)));
+                    add_terms(acc.get_unchecked_mut(j), a, vmulq_n_s32(md, cm), vaddq_s32(ed, ek), false);
                 }
-            }
-            for j in 0..n {
-                let sb = xs.get_unchecked(j).scale.as_ptr().add(SUBS * s);
-                let (cm, e) = ((*sb).1, (*sb.add(1)).1);
-                let ek = vdupq_n_s32(eb(e, *ks.get_unchecked(j)));
-                add_terms(acc.get_unchecked_mut(j), *sa.get_unchecked(j), vmulq_n_s32(md, cm), vaddq_s32(ed, ek), false);
             }
             p = p.add(G6);
         }
