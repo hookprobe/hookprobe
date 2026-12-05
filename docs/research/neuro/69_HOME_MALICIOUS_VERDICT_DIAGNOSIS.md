@@ -176,3 +176,60 @@ Either would separate a broker pool from a scan. This is a hypothesis from a spe
    without a rule detection would remove the 30 isolate suggestions here. That is a policy choice, not Neuro's.
 
 The 12 homes stay evaluation-only. Any fix is checked on them only as a further disclosed evaluation.
+
+## 9. Check: did ftFg's training data ever show a calm host fan-out? (2026-12-05)
+
+This answers item 2 of §8. **It reads no home data**, only ftFg's synthetic training cases.
+
+**Rebuilding the lost case files.** ftFg's training files are gone, so the case files were regenerated with the
+generator versions and arguments used at the time. They were found in the session record.
+
+| File (mixF component) | Generator | Arguments | Check |
+|---|---|---|---|
+| contrast `t0v3c` | `gen_t0_v3.py` @ 4a82b97c | `--n 900 --seed 47 --fams f_contrast --id-prefix t0v3c` | **SHA-256 equals doc 26's record** (`78572160…`) |
+| main `t0v3` | `gen_t0_v3.py` @ c3c5ea44 | `--n 3000` (seed 31) | no hash recorded; byte-identical across c3c5ea44 and ae0f8ff7 |
+| injection `t0v3i` | `gen_t0_v3.py` @ ae0f8ff7 | `--n 700 --seed 37 --fams f_injection --id-prefix t0v3i` | no hash recorded |
+
+**Limits of the rebuild:**
+- Main and injection were regenerated without their forbid sets. A forbid set only drops a case that collides with
+  an evaluation set, so at most a few cases can differ.
+- The counts are **before the teacher filter**. mixF kept 4,448 of about 4,600 examples, so the shares hold to
+  within a few percent.
+- mixF's few T0 v2 injection examples are not counted. Their generator (`gen_t0.py`) has one host fan-out
+  family, SMB lateral movement, whose gold is malicious or suspicious only.
+
+**What the cases contain.** 1,163 of the 4,600 cases have a host fan-out line (`H->*:port`), and every one of
+those lines carries a detection.
+
+| Host fan-out cases | Count | Gold verdict | Gold next step | Owner note explaining it |
+|---|---|---|---|---|
+| **Calm** | **319** | benign (all) | observe (all) | **319 of 319** |
+| **Alarm** | **844** | malicious or suspicious (all) | isolate_review or investigate | 54 (injection cases, gold suspicious) |
+
+- **No host fan-out case has gold `insufficient_evidence`.**
+- **No host fan-out case without an owner note is calm.** All 790 such cases are malicious or suspicious, most
+  with `isolate_review`.
+- **Ports:**
+  - the calm ones are torrent, game and home-automation ports (80, 6881/6889/51413, 3074/3478/9308);
+  - the alarm ones are mostly 23, 443 and 445;
+  - **port 8883 never appears.**
+- **The contrast family** (doc 26, 171 host fan-out cases) is the same calm fan-outs with the owner note removed,
+  relabelled malicious. It taught exactly this rule.
+
+**Reading.** ftFg learned what its data taught: **a host fan-out with a detection and no owner note is malicious,
+isolate.** A real home card never has an owner note, and the S1 alert puts a detection on the fan-out line. So
+an IoT device reconnecting to its MQTT broker pool falls straight into that rule. §8's step 2 fits this too: deleting
+the word `fanout_hosts` left the `->*` shape, which is what the data keyed on.
+
+This explains the 5% at the data level. It is not a test of a fix.
+
+**What a fix needs (candidate, not started):**
+- **Training data:** calm host fan-outs **without** an owner note, labelled `insufficient_evidence` / `observe`.
+  Examples: IoT cloud reconnects to a broker pool, CDN or NTP pools, partial failures. Each needs a scan twin that
+  keeps `malicious`: high failure, telnet / SMB / RDP ports, hundreds of hosts, novel destinations.
+- **Developed and selected off the homes.** The 12 homes may be re-read once afterwards as a disclosed
+  evaluation.
+- **ftFg's case files are now rebuildable.** The contrast file is hash-verified. The teacher answers are not, so a
+  retrain needs a new teacher pass and its own pre-registration.
+- **Alternatively, card-side** (§8 item 1, with the Conductor): a baseline count on the fan-out line gives the model
+  a fact to be calm about. Without training data that uses it, the model has no reason to.
