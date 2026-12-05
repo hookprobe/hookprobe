@@ -223,10 +223,16 @@ smpboot = ["smp-gates", "kr2", "kr3", "hal/model", "framefree", "fpgrant", "mode
 # hvc #4) as worker cores on private stage-1 tables with the worker executive only: no engine, no probe ops, no test
 # key, no model. A core that does not start or does not answer is left out and the image runs on as before (degrade,
 # never a stop). `[SMP]` at boot and `[SMP beat]` in the AP status block. Shipping since 2026-12-05 (with `conring`).
-smp = ["arch-aarch64/smp"]
+smp = ["arch-aarch64/smp", "el0stream"]
+# M3.5c: a resident EL0 server may run as a stream on a worker core (kernel/src/el0srv.rs). Code only; nothing starts
+# a stream unless a caller does (the QEMU gate below; the CM5 behind `wifi-core`, M3.5d).
+el0stream = []
+# M3.5c QEMU gate [P-el0srv-stream] (tools/mc-e2e.sh, QEMU -smp 2): the Mission Control build has no worker cores,
+# so the gate starts core 1 itself. Gate builds only (shipping_guard).
+smpstream-gate = ["arch-aarch64/smp-noengine", "el0stream"]
 # The SMP gates both forms share (boot, worker executive, SIMD, timer, memory ordering) and the worker engine image.
 # Internal: enable through `smpboot` (QEMU) or `smpmetal` (CM5), never on its own.
-smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe"]
+smp-gates = ["arch-aarch64/smp", "arch-aarch64/smp-probe", "el0stream"]
 # ADR 0060 P1(c)/P3 — CM5 metal batch 1 (bench only, never shipped): HBoot starts cores 1..3 (S0b, hvc #4); the
 # shared SMP gates run on the A76 and print [P-smp-*] rows on the serial console. CPUs and RAM come from the firmware
 # device tree HBoot passes in BootInfo.   FEATURES=smpmetal os/build/make-cm5-heqk-image.sh
