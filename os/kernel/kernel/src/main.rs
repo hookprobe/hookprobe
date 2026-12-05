@@ -18124,6 +18124,8 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
             ncpus = smp::MAX_CORES - 1;
         }
     }
+    // M3.5b: core 1 also gets the EL0 probe task ([P-smp-el0]); a grant is only possible before the first start.
+    let el0_granted = el0probe::grant(1);
     for idx in 1..=ncpus {
         let mpidr = cpus[idx];
         let challenge = 0x5EED_0000_0000_0000 | (idx as u64) << 16 | 0x1234;
@@ -18209,10 +18211,228 @@ fn p_smp_boot(inv: Option<&boot_abi::fdt::Inventory>) {
     if ok && contained && alive >= 1 {
         kprint!(" [P-smp-boot] PASS cores={} (core 0 kernel + {} serving workers at EL1 on private stage-1 tables, challenge answered; core 1's deliberate brk was contained, then it was restarted into the pool; stage-2 {})\n",
             cores, alive, if smp::hboot_gate() { "via HBoot hvc #4: VM+TSC and one VTTBR reported on every worker (regression check)" } else { "n/a (no HBoot)" });
+        match ports.get_mut(1).and_then(|p| p.as_mut()) {
+            Some(p) if el0_granted => el0probe::gate(p),
+            _ => {
+                kprint!(" [P-smp-el0] FAIL the probe task was not granted to core 1 (granted {})\n", el0_granted);
+                smp_gate_fail();
+            }
+        }
         p_smp_worker(&mut ports, core0_cpacr, engine_bytes);
     } else {
         kprint!(" [P-smp-boot] FAIL cores={} alive={} contained={} (needs >= 3 cores: QEMU -smp >= 3, CM5 4)\n", cores, alive, contained);
         smp_gate_fail();
+    }
+}
+
+/// M3.5b gate `[P-smp-el0]` (BCM2712 plan): a worker core hosts an EL0 task. The task is 30 instructions in one page
+/// of the kernel image, mapped a second time, executable at EL0 only, at a virtual address nothing else in a worker's
+/// map uses; its data is one page. Core 0 sets a mode word, sends EL0_ENTER, and reads how the task ended from the
+/// worker's block. After every run the core is recovered and must serve jobs again.
+#[cfg(feature = "smp-gates")]
+mod el0probe {
+    use arch_aarch64::smp::{self, El0Kind, Port};
+    use arch_aarch64::smp::worker::job::{op, status, Job};
+
+    core::arch::global_asm!(
+        r#"
+.pushsection .text.el0probe, "ax"
+.balign 4096
+.global __smp_el0_probe
+__smp_el0_probe:
+    adr     x1, __smp_el0_probe
+    add     x1, x1, #0x1000         // the data page follows the code page in the task's map
+    ldr     x2, [x1]                // mode
+    ldr     x4, [x1, #16]           // rounds
+1:  ldr     x3, [x1, #8]
+    add     x3, x3, #1
+    str     x3, [x1, #8]
+    subs    x4, x4, #1
+    b.ne    1b
+    ldr     x5, [x1, #24]           // the address the mode uses
+    cmp     x2, #1
+    b.eq    10f
+    cmp     x2, #2
+    b.eq    20f
+    cmp     x2, #3
+    b.eq    30f
+    cmp     x2, #4
+    b.eq    10f
+    mrs     x6, cntpct_el0          // mode 0: the counter is readable, a wfe returns (event stream), then stop
+    str     x6, [x1, #40]
+    wfe
+    wfe
+    svc     #0x35
+10: str     x5, [x5]                // modes 1 and 4: write (an unmapped address / its own code page)
+    str     x5, [x1, #32]
+    svc     #0x36
+20: ldr     x6, [x5]                // mode 2: read EL1 memory of this core
+    str     x6, [x1, #32]
+    svc     #0x37
+30: mrs     x6, ttbr0_el1           // mode 3: an EL1 register
+    str     x6, [x1, #32]
+    svc     #0x38
+.balign 4096
+.popsection
+"#
+    );
+    extern "C" {
+        static __smp_el0_probe: u8;
+    }
+
+    #[repr(C, align(4096))]
+    struct Page(core::cell::UnsafeCell<[u64; 512]>);
+    // SAFETY: core 0 and the one worker that maps it follow the gate's protocol (core 0 writes only while the task
+    // is not running); accesses are volatile.
+    unsafe impl Sync for Page {}
+    static DATA: Page = Page(core::cell::UnsafeCell::new([0; 512]));
+
+    /// Above every RAM and device address of QEMU virt and the CM5, inside the 39-bit map.
+    const TEXT_VA: u64 = 0x20_0000_0000;
+    const DATA_VA: u64 = TEXT_VA + 0x1000;
+    const ROUNDS: u64 = 1000;
+
+    fn word(i: usize) -> *mut u64 {
+        unsafe { (DATA.0.get() as *mut u64).add(i) }
+    }
+    fn now() -> (u64, u64) {
+        let (c, hz): (u64, u64);
+        unsafe {
+            core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack));
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack));
+        }
+        (c, hz.max(1))
+    }
+
+    /// Before any worker starts: the two pages, for worker `idx` only. A third grant over the same addresses must be
+    /// refused.
+    pub fn grant(idx: usize) -> bool {
+        let text_pa = unsafe { core::ptr::addr_of!(__smp_el0_probe) as u64 };
+        let data_pa = DATA.0.get() as u64;
+        smp::grant_el0(idx, TEXT_VA, text_pa, 0x1000, El0Kind::Text).is_ok()
+            && smp::grant_el0(idx, DATA_VA, data_pa, 0x1000, El0Kind::Data).is_ok()
+            && smp::grant_el0(idx, DATA_VA, data_pa, 0x1000, El0Kind::Data) == Err(smp::GrantRefusal::Overlap)
+            && smp::grant_el0(idx, text_pa, text_pa, 0x1000, El0Kind::Text) == Err(smp::GrantRefusal::Overlap)
+    }
+
+    /// One answered job within 1 s.
+    fn answered(p: &mut Port, j: Job) -> Option<(u32, u64)> {
+        if !p.submit(j) {
+            return None;
+        }
+        // A restarted worker reports ALIVE before it has published its interrupt mask: ring once the mask is there.
+        let mut rung = p.doorbell();
+        let (t0, hz) = now();
+        loop {
+            if !rung {
+                rung = p.doorbell();
+            }
+            if let Some(d) = p.poll() {
+                return (d.id == j.id).then_some((d.status, d.value));
+            }
+            if now().0.wrapping_sub(t0) > hz {
+                return None;
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    /// Run the task in `mode` with `addr`; (ESR, FAR, rounds counted, the word a contained access must not write).
+    fn run(p: &mut Port, mode: u64, addr: u64) -> Option<(u64, u64, u64, u64)> {
+        unsafe {
+            word(0).write_volatile(mode);
+            word(1).write_volatile(0);
+            word(2).write_volatile(ROUNDS);
+            word(3).write_volatile(addr);
+            word(4).write_volatile(0);
+            word(5).write_volatile(0);
+        }
+        if !p.submit(Job { id: 0xE100 + mode as u32, op: op::EL0_ENTER, a: TEXT_VA, b: DATA_VA + 0x1000 }) {
+            return None;
+        }
+        let mut rung = p.doorbell();
+        let (t0, hz) = now();
+        let (esr, far) = loop {
+            if !rung {
+                rung = p.doorbell();
+            }
+            if let Some(e) = p.el0_exit() {
+                break e;
+            }
+            if now().0.wrapping_sub(t0) > hz {
+                return None;
+            }
+            core::hint::spin_loop();
+        };
+        let out = unsafe { (esr, far, word(1).read_volatile(), word(4).read_volatile()) };
+        // Back into the pool, and serving.
+        if smp::recover_worker(p).is_err() || answered(p, Job { id: 7, op: op::ECHO, a: 5, b: 9 }) != Some((status::OK, 5 ^ 9)) {
+            return None;
+        }
+        Some(out)
+    }
+
+    pub fn gate(p: &mut Port) {
+        let fail = |what: &str, r: Option<(u64, u64, u64, u64)>| -> ! {
+            match r {
+                Some((esr, far, n, w)) => kprint!(" [P-smp-el0] FAIL {}: ESR {:#x} FAR {:#x} rounds {} word {:#x}\n", what, esr, far, n, w),
+                None => kprint!(" [P-smp-el0] FAIL {}: the task did not end within 1 s, or the core did not come back\n", what),
+            }
+            super::smp_gate_fail();
+        };
+        // The distributor must be on for the doorbell (idempotent; [P-smp-worker] does the same after this gate).
+        hal::IrqController::init(&arch_aarch64::Gic);
+        // A request outside the task is answered and refused; the core stays in the executive.
+        for (a, b) in [(TEXT_VA + 0x1000, DATA_VA + 0x1000), (TEXT_VA, TEXT_VA + 0x1000), (TEXT_VA + 2, DATA_VA + 0x1000), (TEXT_VA, DATA_VA + 0x1008)] {
+            let got = answered(p, Job { id: 1, op: op::EL0_ENTER, a, b });
+            if got != Some((status::OUT_OF_WINDOW, 0)) {
+                kprint!(" [P-smp-el0] FAIL a request outside the task (entry {:#x} stack {:#x}) was not refused: {:?}\n", a, b, got);
+                let blk = smp::block(p.idx);
+                kprint!(
+                    " [P-smp-el0] core {} status {} ESR {:#x} FAR {:#x} mask {:#x} served {} heartbeat {:?}\n",
+                    p.idx,
+                    blk.status.load(core::sync::atomic::Ordering::Acquire),
+                    blk.esr.load(core::sync::atomic::Ordering::Relaxed),
+                    blk.far.load(core::sync::atomic::Ordering::Relaxed),
+                    p.cpu_mask(),
+                    p.served(),
+                    p.heartbeat()
+                );
+                super::smp_gate_fail();
+            }
+        }
+        let ec = |esr: u64| esr >> 26;
+        // 0: the task runs at EL0 and stops with svc.
+        let r = run(p, 0, 0);
+        if !matches!(r, Some((esr, _, ROUNDS, 0)) if ec(esr) == 0x15 && esr & 0xffff == 0x35) || unsafe { word(5).read_volatile() } == 0 {
+            fail("mode 0 (run, then svc)", r);
+        }
+        // 1: a write to an address nobody mapped: a translation fault from EL0, contained.
+        let nowhere = DATA_VA + 0x10_0000;
+        let r = run(p, 1, nowhere);
+        if !matches!(r, Some((esr, far, ROUNDS, 0)) if ec(esr) == 0x24 && far == nowhere && esr & 0x3c == 0x04) {
+            fail("mode 1 (write to an unmapped address)", r);
+        }
+        // 2: a read of this core's own EL1 block (mapped, EL1-only): a permission fault, nothing read.
+        let el1 = smp::block(p.idx) as *const _ as u64;
+        let r = run(p, 2, el1);
+        if !matches!(r, Some((esr, far, ROUNDS, 0)) if ec(esr) == 0x24 && far == el1 && esr & 0x3c == 0x0c) {
+            fail("mode 2 (read of EL1 memory)", r);
+        }
+        // 3: an EL1 system register: undefined at EL0.
+        let r = run(p, 3, 0);
+        if !matches!(r, Some((esr, _, ROUNDS, 0)) if ec(esr) == 0x00 || ec(esr) == 0x18) {
+            fail("mode 3 (an EL1 register)", r);
+        }
+        // 4: a write to its own code page: a permission fault (the page is read-only at EL0).
+        let r = run(p, 4, TEXT_VA);
+        if !matches!(r, Some((esr, far, ROUNDS, 0)) if ec(esr) == 0x24 && far == TEXT_VA && esr & 0x3c == 0x0c && esr & 0x40 != 0) {
+            fail("mode 4 (write to its own code)", r);
+        }
+        kprint!(
+            " [P-smp-el0] PASS core {} hosts an EL0 task on its own tables: {} rounds, the counter read, two wfe, then svc (ESR class 0x15); a write to an unmapped address, a read of the core's EL1 block, an EL1 register and a write to its own code each ended the task with the right fault and nothing written; a request outside the task's pages was refused 4 times; the core was recovered 5 times and served a job each time; a grant over taken addresses was refused\n",
+            p.idx, ROUNDS
+        );
     }
 }
 
