@@ -610,6 +610,9 @@ is still decided in the loader; only who runs SHA-256 over the bytes moves.
 
 ## KR-8 — What "the model" in a job and a capability is on a device (2026-12-04)
 
+**Agreed by HomePods, 2026-12-05:** `model_digest` is `Loader::model_digest()` and nothing else. When `jobissue`
+is wired to the two windows, each job carries its own window's digest.
+
 **Found while checking the two-model path; nothing is broken today.** A job (`JobSpec::model_digest`) and every
 capability made for it (`Capability::model_digest`) name a model in 32 bytes, and a node refuses a model it does
 not serve (`conductor_p0::code::MODEL`; your `RingExecutor::serves`). What those 32 bytes are on a device was
@@ -717,15 +720,15 @@ every version.
 
 `HQMSIG1` (`hal::modelsig`, `heqk-sign model`) is the boot root's signature over a model container for an
 upload: "this vendor authorises this generation on this volume". The release signature inside the file says
-"this is a HookProbe model of this line, version and role". They are independent, and I propose a shipped
-device requires both. *(Operator's decision.)*
+"this is a HookProbe model of this line, version and role". They are independent, and **a shipped
+device requires both (decided by the operator, 2026-12-05).**
 
-### Decisions for the operator (the first is taken; two are open)
+### Decisions for the operator (two are taken; the ceremony is open)
 
 | | Proposed | The alternative |
 |---|---|---|
 | Who signs a model | **Decided 2026-12-05: a model-signing key of its own, held apart from the boot root** | not taken: the boot root signs models too |
-| Both locks in shipping | the file's release signature and `HQMSIG1` | `HQMSIG1` alone, with the file signed under any key: then the file's own signature decides nothing |
+| Both locks in shipping | **Decided 2026-12-05: the file's release signature and `HQMSIG1`, both** | not taken: `HQMSIG1` alone |
 | How the ceremony signs | offline, on the 59-byte request (`hnx-lm pack --release-detached`, then `attach-sig`), so the secret keys never meet the 1 GB file or the build host | `hnx-lm pack --release KEYDIR` on a host that holds the keys |
 
 ### What is built on the Conductor side (build host only; no device crate changes but one constant)
@@ -755,6 +758,12 @@ device requires both. *(Operator's decision.)*
   (`Signature`); a test-signed file is refused by the release policy and a release file by the test policy.
 
 ### What it needs from the kernel
+
+**Agreed by HomePods, 2026-12-05,** and to be built by them in this order: an SLH-DSA verify call that takes the
+context; the release policy behind a feature, with the two public keys read at build time (no key, no release
+build with the engine job); the floor table as two `min_svn` numbers in a new version of the anchor record
+(old records read as 0); the QEMU refusals. Their tool makes the gate models with a key pair generated for
+the gate build, so no release key is needed for CI.
 
 1. A release flavour's model trust is `ModelPolicy { channel: Release }` with the `verify` above; the test
    key and the test tag are compiled into bench and gate images only.
