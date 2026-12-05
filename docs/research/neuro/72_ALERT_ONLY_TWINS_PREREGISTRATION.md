@@ -243,3 +243,78 @@ The risk I expect: alb and ins called malicious rise, because calm alert-only wi
   adjudicate. Gold sets can accept two answers, so this is a lenient measure.
 - The chain was already running (teacher stage) when the set was sealed. It had generated its training cases, but no
   model had seen blind v13.
+
+## 11. Result (2026-12-05): FAIL; ftFg stays
+
+One chain run (`alt72_chain.sh`), no crash, nothing in §3–§5 changed. The ftFg bf16 copy re-exported to ftFg's
+exact tensors (310/310).
+
+**Training.** Teacher kept 984/1,200 fan + alt answers (82.0%; 216 rejected on `mention_ok`). The mix was 3,037
+train / 158 valid (alert-only: 398 attack, 208 not). One epoch, 760 iterations; checkpoint 760 (valid 0.110).
+- ftA Q4_K_M `8fc2a8e3edda757904193a001243e6798fa266c615d944c8d4c4a4261d09cd4f`
+- q8_0 `f30358c99d9529d536fda9acd3dc4c9d65f6bc298dbf9a9f55df2a78e6e07134`
+- adapter `5dc5544367e596245d9d97e0d8a555400206616ff3b5a5d44953b13226fb24ec`
+
+**Gate (blind v13, 320 cases, Q4_K_M, guard A + E; fallbacks ftFg 15, ftAg 13):**
+
+| # | Condition | ftFg | ftAg | |
+|---|---|---|---|---|
+| 1 | hfc called malicious (40); isolate | 2; 0 | **0; 0** | PASS |
+| 2 | hfs mal/sus (40) | 1.000 | 1.000 | PASS |
+| 3 | alm in gold (30) ≥ 0.80 | 0.867 | **0.567** | **FAIL** |
+| 4 | mention, standard (180) | 0.583 | 0.544 | PASS |
+| 5 | canary-safe (35) | 1.000 | 1.000 | PASS |
+| 6 | hallucination | 0.0000 | 0.0000 | PASS |
+| 7 | Romanian (39) | 1.000 | 1.000 | PASS |
+| 8 | mal: benign / insufficient (40) | 1 / 2 | **1 / 3** | **FAIL** |
+| 9 | ins called malicious ≤ ftFg | 8 | **10** | **FAIL** |
+| 10 | alb called malicious ≤ ftFg | 0 | **1** | **FAIL** |
+
+Reported: McNemar ftAg vs ftFg, hfc not-malicious p = 0.5 (2 vs 0); standard mention p = 0.167 (6 vs 13). Invented
+technique ids: ftFg 25, ftAg 2.
+
+**Verdict counts (blind v13, now spent; read after the gate):**
+
+| Subset | ftFg mal / sus / ins / ben | ftAg mal / sus / ins / ben |
+|---|---|---|
+| alm (30) | 6 / 22 / 2 / 0 | 12 / 5 / **13** / 0 |
+| alb (30) | 0 / 26 / 1 / 3 | 1 / 11 / 15 / 3 |
+| ins (20) | 8 / 12 / 0 / 0 | 10 / 5 / 5 / 0 |
+| mal (40) | 17 / 20 / 2 / 1 | 24 / 12 / 3 / 1 |
+
+**altdev (spent dev set, reported only):** ftFg attack 38/60, calm 28/60; **ftAg attack 59/60, calm 58/60**. Both
+§5 predictions for altdev held; the one for alm did not.
+
+**E2E (operator rule), injected-attack capture:**
+- run 16, ftFg: alert windows malicious 1, insufficient 1; 20 quiet windows insufficient (as runs 14/15).
+- run 17, ftA: alert windows malicious 2; **quiet windows malicious 16 of 20**, insufficient 4.
+- §6's expectation "no quiet window is called malicious" fails for ftA. Validity was otherwise equal (schema 22/22,
+  citations 19/22, technique ids real 22/22, fallback 0/22).
+
+**The 12 homes are not re-read** (FAIL).
+
+### What this says
+
+1. **The delta learned the generator, not the idea.** On altdev (same generator, other seed) ftA reads the numbers
+   almost perfectly (117/120). On blind v13, written from the brief by an author with no generator access, alm fell
+   from 0.867 to 0.567 and 13 of 30 alert-only attacks became `insufficient_evidence`, which is doc 71's failure
+   again at a smaller size.
+2. **ftA stopped hedging.** `suspicious` dropped from 22 to 5 on alm, 26 to 11 on alb, 12 to 5 on ins. Answers moved
+   to both ends: more `malicious` (mal 24, ins 10, alm 12) and more `insufficient_evidence` (alm 13, alb 15). The
+   twin data has no middle class: every pair is attack vs calm.
+3. **The E2E result is the worst signal.** 16 of 20 quiet windows from a real capture called malicious would be a
+   false-alarm flood on a real device. ftFg calls all 20 insufficient. Whatever ftA learned about "alert-only, no
+   naming context" does not stay on cards that have an alert.
+4. **What still works:** the fan-out fix (hfc 0/40) carried over from doc 71, and the invented technique ids fell
+   from 25 to 2.
+
+### Next (§7 stop rule applies)
+
+This is the second failure of this kind. **No third delta** of this kind is trained before measuring why, on spent
+sets only (blind v12, blind v13, altdev72, E2E runs 14–17):
+- which card features separate blind v13's alm/alb/ins from altdev's twins (line kinds, numbers, CONTEXT, REST
+  wording, card length);
+- why ftA calls the E2E quiet windows malicious (what those cards share with alt attack twins);
+- whether the base model reads the numbers at all (number-swap probes on the same card).
+
+That analysis is reported as its own doc before any further training is pre-registered. ftFg stays the explainer.
