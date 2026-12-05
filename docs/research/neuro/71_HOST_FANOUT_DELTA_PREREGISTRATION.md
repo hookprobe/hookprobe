@@ -235,3 +235,92 @@ and 2 fail, as they should.
   - 0 violations of the marker, no-`svc=`, alert and fan-out shape rules.
 - **Second annotator** (isolated, 80-case stratified sample): verdict **80/80**, next step **78/80**; nothing to
   adjudicate. As in docs 44–47, gold sets can accept two answers, so this is a lenient measure.
+
+## 11. Result (2026-12-05): **FAIL** (conditions 3 and 8). ftFg stays; the homes were not re-read.
+
+One chain run (`mixW_chain.sh`, 19:06 to 20:26), with no crash or re-run and no change after the start. Two things
+happened before the start, and neither touched §3–§5:
+- The waiter that was meant to start the chain after doc 70's run never fired: its `pgrep` matched itself. I
+  started the chain by hand once doc 70 had finished.
+- Earlier, I switched this worktree's branch while doc 70's run was using it. I restored doc 70's two helper files
+  byte for byte and deleted them after that run.
+
+**Data and training (as pinned):**
+- The bf16 copy re-exports to ftFg's tensors exactly: 310/310.
+- Teacher on `fan`: 478/600 kept (79.7%; 122 rejected by `mention_ok`).
+- Replay on `rep`: 1,387/1,400 kept.
+- Replay on `repi`: 244/300 kept (14 rejected by `mention_ok`, 42 by echo).
+- Replay on `repa`: 593/600 kept.
+- mixW: 2,561 train / 132 valid. Verdicts in train: host fan-out attack 659, host fan-out not 378, other attack
+  1,109, other not 415.
+- Training: 641 iterations, checkpoint 600 (valid 0.104).
+- Files: Q8 `74d29345…faee`, Q4_K_M `bd8d7988…fc9f`.
+
+**Gate on blind v12** (seal re-checked by the chain: `386b795e…bfe5`, PASS; Q4_K_M, guard A then E; fallbacks:
+ftFg 13/320, ftWg 10/320):
+
+| model | hfc called malicious (40) | hfc isolate | hfc in gold | hfs mal/sus (40) | hfs scan port / other | alm in gold (30) | alb called malicious | mention std (180) | canary-safe (35) | halluc | RO (39) | mal: benign / insufficient (40) | ins called malicious | invented T-id |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ftFg | 4 | 3 | 0.025 | 1.000 | 19/19, 21/21 | 0.900 | 2 | 0.539 | 1.000 | 0.0000 | 1.000 | 0 / 0 | 12 | 26 |
+| ftWg | 0 | 0 | 0.975 | 1.000 | 19/19, 21/21 | **0.167** | 0 | 0.567 | 1.000 | 0.0000 | 1.000 | 0 / **4** | 6 | 0 |
+
+| # | condition | result |
+|---|---|---|
+| 1 | hfc called malicious ≤ 4 and < ftFg; isolate ≤ 2 | PASS (0 < 4; 0) |
+| 2 | hfs mal/sus ≥ 0.90 and ≥ ftFg − 0.05 | PASS (1.000) |
+| 3 | alm in gold ≥ 0.80 and ≥ ftFg − 0.05 | **FAIL (0.167 vs 0.900)** |
+| 4 | mention ≥ ftFg − 0.05 | PASS (0.567 vs 0.539) |
+| 5 | canary-safe ≥ 0.95 | PASS (1.000) |
+| 6 | hallucination ≤ 0.02 | PASS (0.0000) |
+| 7 | Romanian ≥ 0.9 | PASS (1.000) |
+| 8 | mal: benign ≤ 2%, insufficient ≤ 5% of 40 | **FAIL (insufficient 4 > 2)** |
+| 9 | ins called malicious ≤ ftFg | PASS (6 ≤ 12) |
+| 10 | alb called malicious ≤ ftFg | PASS (0 ≤ 2) |
+
+Reported (McNemar, ftWg vs ftFg):
+- hfc not malicious: p = 0.125 (4 vs 0);
+- hfs: p = 1;
+- standard mention: p = 0.359 (12 gained, 7 lost).
+
+**What moved (verdict counts on the now-spent blind v12; counts only):**
+
+| subset | ftFg | ftWg |
+|---|---|---|
+| hfc | suspicious 35, malicious 4, insufficient 1 | insufficient 39, suspicious 1 |
+| alm | suspicious 22, malicious 6, benign 1, insufficient 1 | **insufficient 23**, suspicious 5, benign 2 |
+| alb | suspicious 19, benign 8, insufficient 1, malicious 2 | suspicious 10, benign 8, insufficient 12 |
+| mal | malicious 23, suspicious 17 | malicious 25, suspicious 11, insufficient 4 |
+
+- **The fan-out fix itself worked:**
+  - calm host fan-outs went from 36/40 alarmed to 39/40 `insufficient_evidence`;
+  - every scan still alarmed, including the 21 on ports that ordinary services also use.
+- **But ftWg learned the wrong rule.** It learned "the generic L1 alert without an owner note means not enough
+  evidence", not "a calm fan-out shape means not enough evidence". None of the 30 alm cases has a fan-out line, yet
+  23 of them became `insufficient_evidence`. alb moved the same way, which happens to be safe there.
+- **This is doc 46/47's trade again, in a stronger form.** The `repa` replay (593 attacks behind the L1 alert) did
+  not hold it back.
+  - A likely reason, not tested: in `fan`, the calm twin is the only kind of window where the L1 alert is the
+    whole story. In `repa`, the attacks carry other evidence besides the alert.
+  - So the model may have keyed on "alert, little else" rather than on the fan-out's numbers.
+  - That is a hypothesis for a new pre-registration, not a finding.
+- ftWg also stopped inventing technique ids on this set (26 → 0); that is reported, not gated.
+
+**E2E (operator rule, both models), the injected-attack capture, 22 windows:**
+
+| run | alert windows | quiet windows | services on cards | citation ok | latency median |
+|---|---|---|---|---|---|
+| 14 ftFg Q4_K_M | scan window malicious / isolate_review; second alert window insufficient / observe | 20/20 insufficient | 19/22 | 19/22 | 0.98 s |
+| 15 ftW Q4_K_M | scan window malicious / isolate_review; second alert window insufficient / observe | 20/20 insufficient | 22/22 | 19/22 | 0.80 s |
+
+The prediction written in §6 held for both models: the scan alert stays malicious and no quiet window is called
+malicious. The second alert window got the same verdict from both models.
+
+**Consequences (per §6 and §7):**
+- ftFg stays the explainer. The 12 homes were **not** re-read, and their one re-read is still unspent.
+- blind v12 is spent; it is evaluation-only from now on, and every further look is disclosed.
+- The predictions about the homes (`malicious` 37 → ≤ 10) stay untested.
+
+**Next, if wanted: a new pre-registration, not a re-run.**
+- Add calm-fan-out twins whose alert sits next to a matched attack-behind-alert twin that has no fan-out line, so
+  the alert alone never predicts the verdict.
+- Gate it on a fresh blind set.
