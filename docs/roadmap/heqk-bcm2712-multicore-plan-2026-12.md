@@ -51,8 +51,9 @@ M2.4 status 2026-12-05: step a behind bench feature `soctemp`. The mailbox route
 allow-list entry and OTA refuses a changed boot loader), so the kernel reads the sensor itself
 (`avs-monitor@7d542000`). CM5: 53 of 53 readings valid, 42.4 to 45.7 C on the open bench, no throughput cost
 (`docs/design/metal-evidence/20261205-m24-soctemp-metal.md`). `hal::thermal::Budget` (shed one worker core at 80 C,
-give one back at 72 C) is host-tested and reported, not enforced. Step b: the engine takes fewer helpers when the
-budget drops. The enclosure run stays the operator's.
+give one back at 72 C) is host-tested. Step b (same day): an engine job starts only the helpers the budget allows,
+never fewer than its lead core; walked on the CM5 with a faked 84.8 C reading (three cores -> two -> one, every
+answer the same bytes). Open: taking a helper away in the middle of a job, and the enclosure run (the operator's).
 
 M2.0 (found while measuring for M2.2, 2026-12-05): core 0's longest stall was not a handshake but the console. The
 5 s status block (5.1 KB at 115200 baud) held the loop for about 446 ms. Feature `conring` defers it through a ring:

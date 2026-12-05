@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! M2.4: the SoC temperature budget, kept on core 0.
+//!
+//! One reading per second at most, from whoever asks: the AP status block, and the engine job start (which runs
+//! before the AP loop in the bench rows, so it cannot rely on the status block). `engine_cores` is what an engine
+//! job may use. It never goes below one: the lead core runs the job, the budget only takes helpers away. Below
+//! that the SoC's own throttle (85 C) is the limit.
+//!
+//! `soctemp-fake` (bench): the reading is the build-time `HEQK_SOCTEMP_FAKE_RAW` status word, to walk the shed path
+//! on a board nobody heated.
+
+use hal::thermal::{avs_millic, Budget};
+
+/// Worker cores on this board (cores 1..=3).
+const WORKERS: u8 = 3;
+const PERIOD_MS: u64 = 1000;
+
+struct State {
+    budget: Budget,
+    last_ms: u64,
+    raw: u32,
+    stepped: bool,
+}
+
+static mut STATE: State = State { budget: Budget::new(WORKERS), last_ms: 0, raw: 0, stepped: false };
+
+#[cfg(not(feature = "soctemp-fake"))]
+fn read() -> u32 {
+    arch_aarch64::soctemp::raw()
+}
+
+/// A decimal or 0x-prefixed word in the build environment; 0 (no valid reading) when absent or malformed.
+#[cfg(feature = "soctemp-fake")]
+const FAKE_RAW: u32 = {
+    match option_env!("HEQK_SOCTEMP_FAKE_RAW") {
+        Some(s) => {
+            let b = s.as_bytes();
+            let (mut i, radix) = if b.len() > 2 && b[0] == b'0' && b[1] == b'x' { (2, 16) } else { (0, 10) };
+            let mut v: u32 = 0;
+            while i < b.len() {
+                let d = match b[i] {
+                    c @ b'0'..=b'9' => (c - b'0') as u32,
+                    c @ b'a'..=b'f' if radix == 16 => (c - b'a') as u32 + 10,
+                    _ => panic!("HEQK_SOCTEMP_FAKE_RAW: not a number"),
+                };
+                v = v * radix + d;
+                i += 1;
+            }
+            v
+        }
+        None => 0,
+    }
+};
+
+#[cfg(feature = "soctemp-fake")]
+fn read() -> u32 {
+    FAKE_RAW
+}
+
+/// Take a reading if the last one is a second old (or there is none); returns (millidegrees C, raw word, budget).
+pub fn tick() -> (Option<i32>, u32, Budget) {
+    // SAFETY: core 0 only (the AP loop and the bench rows before it); no other borrow lives across this call.
+    let s = unsafe { &mut *core::ptr::addr_of_mut!(STATE) };
+    let now = crate::superv::now_ms();
+    if !s.stepped || now.wrapping_sub(s.last_ms) >= PERIOD_MS {
+        s.raw = read();
+        s.budget.step(avs_millic(s.raw));
+        s.last_ms = now;
+        s.stepped = true;
+    }
+    (avs_millic(s.raw), s.raw, s.budget)
+}
+
+/// Cores an engine job may use now (lead + helpers): 1..=3.
+pub fn engine_cores() -> u8 {
+    tick().2.allowed().max(1)
+}
+
+/// The `[THERMAL]` line of the AP status block.
+pub fn report() {
+    let (t, raw, b) = tick();
+    let fake = if cfg!(feature = "soctemp-fake") { " FAKE READING (bench)" } else { "" };
+    match t {
+        Some(mc) => arch_aarch64::_print(format_args!(
+            "   [THERMAL] soc={}.{} C (raw {:#x}){} peak={}.{} C | worker cores allowed={} of {} (shed at {} C, back at {} C; an engine job takes its helpers from this, never fewer than its lead core) sheds={} bad readings={}\n",
+            mc / 1000, (mc % 1000).abs() / 100, raw, fake, b.peak / 1000, (b.peak % 1000).abs() / 100, b.allowed(), WORKERS,
+            hal::thermal::HIGH_MC / 1000, hal::thermal::LOW_MC / 1000, b.sheds, b.bad
+        )),
+        None => arch_aarch64::_print(format_args!("   [THERMAL] no valid reading (raw {:#x}){} | worker cores allowed={} of {} sheds={} bad readings={}\n", raw, fake, b.allowed(), WORKERS, b.sheds, b.bad)),
+    }
+}
