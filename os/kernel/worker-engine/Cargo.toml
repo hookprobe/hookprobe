@@ -19,6 +19,8 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 [features]
 # The A76 HNX target for the gate model's admission (the kernel's CM5 builds pass it).
 cm5 = []
+# BENCH ONLY (kernel `coarse-bench`): the Conductor's cheaper matrix product, selected per job by ENGINE_INFER_COARSE.
+coarse-bench = ["conductor-engine-entry/coarse-bench", "heqk-worker/coarse-bench"]
 
 [[bin]]
 name = "worker-engine"
