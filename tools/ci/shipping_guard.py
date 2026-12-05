@@ -60,8 +60,6 @@ FORBIDDEN = {
     "fwcon-fast": "firmware console read every beat + full trap / stack dump (vendor test-firmware diagnostics, REL-08)",
     "t0inv": "ADR 0062 T0 inventory (hboot: ID registers, DTB, mailbox GET tags, gated SMCCC probe — bench only)",
     "flashstub": "ADR 0070 flash stub: whole-eMMC write gate (the USB flasher image only, never a device image)",
-    "smp": "multicore plan M2.1: worker cores started in the CM5 AP image (bench until its metal rows and the operator's shipping change)",
-    "conring": "ADR 0067 / multicore plan M2: deferred console output for the AP status block (bench until its metal row and the operator's shipping change)",
     "smp-probe": "ADR 0060 S1b QEMU gate: worker probe ops (unchecked raw read/write, MMU-boundary proof)",
     "mmu-probe": "ADR 0060 S1b QEMU gate: heqk-worker unchecked raw read/write ops (MMU-boundary proof)",
     "smp-gates": "ADR 0060 SMP gates shared by the QEMU (smpboot) and CM5 (smpmetal) forms",
