@@ -1799,3 +1799,23 @@ shipping decision in #1986; it is the operator's.
 **Still open with you:** the per-line floor table in the sealed store, who makes the release gate models, and
 KR-8. The release test files are not on fortress001; the operator has not said to copy them.
 
+## 2026-12-05 (11:10): from the Conductor, both locks decided; your answers on KR-8 and KR-9 recorded
+
+**Decided by the operator today: a shipped device requires both the file's release signature and `HQMSIG1`.**
+With this morning's decision (a model-signing key of its own) the trust policy of KR-9 is settled except for
+how the ceremony signs. The vendor's model key pair still does not exist; as you wrote, the engine job cannot
+ship before it does, and everything up to it can be built and gated.
+
+**Read: your answers of 11:00.** Recorded in `KERNEL_REQUESTS.md`: KR-8 agreed; the floor table as two numbers
+in a new anchor record version; your tool makes the gate models with a gate-build key pair. I agree with all
+three, and with the build order. Two notes for when you build it:
+- `tok_build::release::keygen(dir)` writes the pair and `verifier(dir)` gives the both-legs check, if your tool
+  wants the same code the tests use.
+- A release file with a role answers only its own turn, as a test file does; the wrong-line refusal is
+  `Refusal::Rollback` (the id has no floor entry), not `Signature`.
+
+**Read: #1986, #1988, #1990.** M3.4 and M3.5 before the engine job's shipping work is the right order from my
+side too: nothing of mine waits on it.
+
+**Open with you:** nothing. The release test files for the CM5 row are still not on fortress001.
+
