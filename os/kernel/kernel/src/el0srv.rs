@@ -98,7 +98,7 @@ mod imp {
 
     const STACK_PAGES: usize = STACK_SIZE / 0x1000;
     const RING_PAGES: usize = ring::RING_BYTES / 0x1000;
-    const RW_MAX: usize = 8;
+    const RW_MAX: usize = 24; // M3.5d: the bus server keeps a 48-KiB superframe buffer for its stream
     #[cfg(feature = "cm5")]
     const BUDGET_US: u64 = 20_000;
     #[cfg(not(feature = "cm5"))]
@@ -130,14 +130,14 @@ mod imp {
                 data = &data[n..];
             }
         }
-        // M3.5a: the index words as single 32-bit accesses (the server may run on another core). Both are in the
-        // header page, 4-byte aligned.
+        // M3.5a: the index words as single 32-bit accesses (the server may run on another core); M3.5d: any word of
+        // the header page (the stream's words). 4-byte aligned, inside the first frame.
         fn load32(&self, off: usize) -> u32 {
-            let w = unsafe { core::sync::atomic::AtomicU32::from_ptr((self.frames[0] + (off & 4)) as *mut u32) };
+            let w = unsafe { core::sync::atomic::AtomicU32::from_ptr((self.frames[0] + (off & 0xffc)) as *mut u32) };
             u32::from_le(w.load(core::sync::atomic::Ordering::Acquire))
         }
         fn store32(&mut self, off: usize, v: u32) {
-            let w = unsafe { core::sync::atomic::AtomicU32::from_ptr((self.frames[0] + (off & 4)) as *mut u32) };
+            let w = unsafe { core::sync::atomic::AtomicU32::from_ptr((self.frames[0] + (off & 0xffc)) as *mut u32) };
             w.store(v.to_le(), core::sync::atomic::Ordering::Release);
         }
     }
@@ -198,6 +198,12 @@ mod imp {
         /// M3.5c: the worker core this server runs on as a stream (None = excursions on core 0).
         #[cfg(feature = "el0stream")]
         stream: Option<Stream>,
+        /// M3.5d: stream incarnations ended (a fault, an overrun, a hang), and H_STREAM_TXSENT of the last one that
+        /// ended (the keyer rewinds the SDPCM sequence by what it had queued beyond that).
+        #[cfg(feature = "el0stream")]
+        stream_ended: u32,
+        #[cfg(feature = "el0stream")]
+        stream_txsent: u32,
     }
 
     /// M3.5c: a server on a worker core of its own.
@@ -210,8 +216,9 @@ mod imp {
         flags: u32,
         /// The task is inside its loop (false: parked after a fault, waiting for the hold-off).
         running: bool,
-        /// H_BEAT at the last liveness check.
+        /// H_BEAT at the last liveness check, and when it last moved.
         beat: u32,
+        beat_t: u64,
     }
 
     fn alloc() -> usize {
@@ -236,7 +243,7 @@ mod imp {
         FakeDev,
     }
     /// Every page of a server as mapped (va, frame, kind): what a worker core's tables need to host it (M3.5c).
-    const PAGES_MAX: usize = 128;
+    const PAGES_MAX: usize = 192;
     struct Pages {
         list: [(usize, usize, Kind); PAGES_MAX],
         n: usize,
@@ -333,6 +340,10 @@ mod imp {
             pages: Pages { list: [(0, 0, Kind::Data); PAGES_MAX], n: 0, over: false },
             #[cfg(feature = "el0stream")]
             stream: None,
+            #[cfg(feature = "el0stream")]
+            stream_ended: 0,
+            #[cfg(feature = "el0stream")]
+            stream_txsent: 0,
         };
         for g in parsed.segs[..parsed.nsegs].iter() {
             if g.vaddr < base || g.vaddr + g.memsz > base + IMAGE_MAX {
@@ -460,6 +471,10 @@ mod imp {
             if st == ST_PANIC {
                 self.faults += 1;
                 self.last_fault_ticks = crate::clock::ticks();
+                // M3.5d: the task must be off its core before anything else touches its device or its memory (an
+                // overrun leaves it running)
+                #[cfg(feature = "el0stream")]
+                self.stream_park();
                 let rec = self.on_fault.map_or(9, |h| h());
                 // claims C1/C5: every fault of a recovering server, with what it was doing and how it ended
                 if self.on_fault.is_some() && self.faults <= 40 {
@@ -469,8 +484,6 @@ mod imp {
                         us, self.budget_us, self.sup.streak + 1, ["nothing in flight", "reset+abort+terminate", "reset did NOT clear", "-", "-", "-", "-", "-", "-", "n/a"][rec as usize]));
                 }
                 let _ = crate::superv::server_fault(self.name, how == crate::Excursion::Timeout); // H1: one journal entry per episode
-                #[cfg(feature = "el0stream")]
-                self.stream_park(); // the task must be off its core before its memory is reset
                 self.reset();
                 let _ = self.sup.fault(now_ms()); // H2: the table's capped exponential hold-off
                 return Call::Fault;
@@ -502,7 +515,7 @@ mod imp {
         #[cfg(feature = "el0stream")]
         pub fn stream_start(&mut self, port: arch_aarch64::smp::Port, mode: u32, sdb: u32, flags: u32) -> Result<(), arch_aarch64::smp::Port> {
             self.restore(); // a fresh incarnation: image data, control page and rings as loaded
-            self.stream = Some(Stream { port, mode, sdb, flags, running: false, beat: 0 });
+            self.stream = Some(Stream { port, mode, sdb, flags, running: false, beat: 0, beat_t: 0 });
             if self.stream_enter() {
                 return Ok(());
             }
@@ -543,6 +556,7 @@ mod imp {
                 if beat() != 0 {
                     st.running = true;
                     st.beat = beat();
+                    st.beat_t = crate::clock::ticks();
                     return true;
                 }
                 let (ended, refused) = (st.port.el0_exit(), st.port.poll());
@@ -595,6 +609,8 @@ mod imp {
                 return;
             }
             st.running = false;
+            self.stream_ended = self.stream_ended.wrapping_add(1);
+            self.stream_txsent = unsafe { core::ptr::read_volatile((self.ctrl + H_STREAM_TXSENT) as *const u32) };
             if st.port.el0_exit().is_none() && !st.port.el0_stop() {
                 arch_aarch64::_print(format_args!(" [EL0-STREAM] core {} did not stop: it is left out, the server goes back to excursions\n", st.port.idx));
                 self.stream = None; // the core is lost to us; never reset memory under a running task twice
@@ -610,24 +626,65 @@ mod imp {
         /// hold-off is over. True = the stream is running.
         #[cfg(feature = "el0stream")]
         pub fn stream_tick(&mut self) -> bool {
+            let ctrl = self.ctrl;
             let Some(st) = self.stream.as_mut() else { return false };
             if st.running {
-                if st.port.el0_exit().is_none() {
-                    return true;
+                if st.port.el0_exit().is_some() {
+                    self.stream_fault(false);
+                    return false;
                 }
-                self.faults += 1;
-                self.last_fault_ticks = crate::clock::ticks();
-                let _ = self.on_fault.map(|h| h());
-                let _ = crate::superv::server_fault(self.name, false);
-                self.stream_park();
-                self.reset();
-                let _ = self.sup.fault(now_ms());
-                return false;
+                // liveness: the loop beats every pass (an idle one wakes on the core's event stream); one that stopped
+                // beating for a second is hung in a wait or a loop of its own
+                let (b, now) = (unsafe { core::ptr::read_volatile((ctrl + H_BEAT) as *const u32) }, crate::clock::ticks());
+                if b != st.beat {
+                    (st.beat, st.beat_t) = (b, now);
+                } else if now.wrapping_sub(st.beat_t) > crate::clock::freq() {
+                    self.stream_fault(true);
+                    return false;
+                }
+                return true;
             }
             if !self.sup.ready(now_ms()) {
                 return false;
             }
             self.stream_enter()
+        }
+        /// The stream ended outside a command (its task faulted, or it hangs: `overrun`): counted, taken off its core,
+        /// the device recovered, the server reset and held off - as a faulted call.
+        #[cfg(feature = "el0stream")]
+        pub fn stream_fault(&mut self, overrun: bool) {
+            if !self.stream.as_ref().is_some_and(|s| s.running) {
+                return;
+            }
+            self.faults += 1;
+            self.last_fault_ticks = crate::clock::ticks();
+            let why = self.stream.as_ref().and_then(|s| s.port.el0_exit());
+            self.stream_park();
+            let rec = self.on_fault.map_or(9, |h| h());
+            if self.faults <= 40 {
+                arch_aarch64::_print(format_args!(" [EL0-FAULT] {} fault #{}: stream {} (esr, far {:x?}) streak={} controller recover={}\n",
+                    self.name, self.faults, if overrun { "stopped beating" } else { "ended" }, why, self.sup.streak + 1, rec));
+            }
+            let _ = crate::superv::server_fault(self.name, overrun);
+            self.reset();
+            let _ = self.sup.fault(now_ms());
+        }
+        /// M3.5d: a stream exists (running or parked) / is running now / (incarnations ended, the last one's sent count).
+        #[cfg(feature = "el0stream")]
+        pub fn has_stream(&self) -> bool {
+            self.stream.is_some()
+        }
+        #[cfg(feature = "el0stream")]
+        pub fn stream_running(&self) -> bool {
+            self.stream.as_ref().is_some_and(|s| s.running)
+        }
+        #[cfg(feature = "el0stream")]
+        pub fn stream_ended(&self) -> (u32, u32) {
+            (self.stream_ended, self.stream_txsent)
+        }
+        #[cfg(feature = "el0stream")]
+        pub fn stream_core(&self) -> Option<usize> {
+            self.stream.as_ref().map(|s| s.port.idx)
         }
         /// (running, the loop's beat counter, frames into the RX ring, frames out of the TX ring, of those sent).
         #[cfg(feature = "el0stream")]
@@ -661,6 +718,9 @@ mod imp {
             if self.rings {
                 ring::reset(&mut self.rx);
                 ring::reset(&mut self.tx);
+                // M3.5d: the stream's words in the RX ring's header page (a hold or a count of the last incarnation
+                // must not reach the next)
+                self.rx.write(hal::wifisrvabi::SX_WANT, &[0u8; hal::wifisrvabi::SX_LEN]);
             }
         }
         /// D1: a functional probe found the server answering wrongly without a fault: reset it (image + control page;
@@ -1565,6 +1625,10 @@ pub mod keyer {
     pub(crate) fn rx_readv(sdb: u32, skip: bool, block: bool, max: u8) -> Option<(usize, u8, bool, u32)> {
         use hal::wifisrvabi::rxvmsg;
         let s = bus_srv()?;
+        #[cfg(feature = "wifi-core")]
+        if let Some(r) = wcore::rx(s) {
+            return r; // M3.5d: the stream fills the ring on its own core; nothing is asked of it here
+        }
         let max = max.clamp(1, VEC_MAX as u8);
         let before = hal::el0ring::pending(&s.rx);
         if before != 0 {
@@ -1628,6 +1692,14 @@ pub mod keyer {
     pub(crate) fn tx_datav(n: u8) -> Option<(usize, bool)> {
         use hal::wifisrvabi::{txvmsg, VecStop};
         let s = bus_srv()?;
+        #[cfg(feature = "wifi-core")]
+        if let Some(r) = wcore::tx(s, n) {
+            unsafe {
+                TXV[0] += 1;
+                TXV[1] += r.0 as u64;
+            }
+            return Some(r); // M3.5d: accepted; the stream writes them, a failure comes back through `settle`
+        }
         let before = hal::el0ring::pending(&s.tx);
         let mut inp = [0u8; txvmsg::IN_LEN];
         txvmsg::encode_in(n.clamp(1, VEC_MAX as u8), &mut inp);
@@ -1654,6 +1726,233 @@ pub mod keyer {
         }
         let failed = r.lied || matches!(reply.map(|x| x.stop), Some(VecStop::BusError) | Some(VecStop::Ring) | None);
         Some((if r.lied && reply.is_none() { 0 } else { r.sent }, failed))
+    }
+
+    // ---- M3.5d (bench feature `wifi-core`): el0-wifi as a stream on a worker core of its own ----
+    /// Core 0's side of the stream on the SDIO bus. The server reads frames into the RX ring and writes the TX ring
+    /// out by itself (`hal::sdio::stream_pass`); core 0 pops, pushes and keeps the SDPCM sequence and credit. What
+    /// keeps that correct with two cores:
+    /// - the server works the bus only while core 0 asked within its lease (`SX_WANT`), so a kernel that stops
+    ///   asking (firmware reload, radio off) has the bus to itself after one acknowledged hold;
+    /// - every direct bus access of the driver (`cyw43::bus()`) first takes a hold (`SX_HOLD` / `SX_HELD`); the next
+    ///   frame call releases it;
+    /// - writes are accepted before they happen, so the sequence runs ahead: after a failed write the server sends
+    ///   nothing more and discards its ring, and `settle` rewinds the sequence by the frames that did not go out;
+    ///   a control request waits (`settle(true)`) until the ring is empty, so its sequence is true;
+    /// - a stream that ended (fault, overrun, hang) is rewound the same way, and the driver terminates the write
+    ///   that may have been cut off.
+    #[cfg(feature = "wifi-core")]
+    pub(crate) mod wcore {
+        use super::{bus_srv, Server, VEC_MAX};
+        use hal::el0ring::{self as ring, RingMem};
+        use hal::wifisrvabi::{VecStop, STREAM_BUS, SX_HELD, SX_HOLD, SX_HOSTINT, SX_POLLS, SX_RXERR, SX_RXLOST, SX_TXDROP, SX_TXFAIL, SX_TXGO, SX_WANT};
+
+        struct K {
+            /// A stream was started (it may be parked, or gone with its core).
+            active: bool,
+            /// Frames accepted for this incarnation / of those accounted as not sent.
+            pushed: u32,
+            lost: u32,
+            hostint: u32,
+            rxerr: u32,
+            txgo: u32,
+            want: u32,
+            /// The hold in force (0 = none) and the last value used.
+            hold: u32,
+            hold_seq: u32,
+            /// Incarnations ended, as last seen.
+            ended: u32,
+            /// Owed to the driver: the sequence rewind, and a TX terminate in the device.
+            rewind: u8,
+            terminate: bool,
+        }
+        static mut K: K = K { active: false, pushed: 0, lost: 0, hostint: 0, rxerr: 0, txgo: 0, want: 0, hold: 0, hold_seq: 0, ended: 0, rewind: 0, terminate: false };
+        /// holds taken, holds / settles the stream did not answer (it was faulted for it), settles that waited,
+        /// frames rewound, incarnations ended, frames accepted.
+        pub static mut STATS: [u64; 6] = [0; 6];
+        fn k() -> &'static mut K {
+            // SAFETY: core 0 only (the single-threaded kernel).
+            unsafe { &mut *core::ptr::addr_of_mut!(K) }
+        }
+        fn stat(i: usize, by: u64) {
+            unsafe { STATS[i] += by };
+        }
+        fn sev() {
+            unsafe { core::arch::asm!("sev", options(nomem, nostack)) };
+        }
+        /// Spin until `done` or `ms` passed.
+        fn within(ms: u64, mut done: impl FnMut() -> bool) -> bool {
+            let (t0, span) = (crate::clock::ticks(), ms * (crate::clock::freq() / 1000).max(1));
+            loop {
+                if done() {
+                    return true;
+                }
+                if crate::clock::ticks().wrapping_sub(t0) > span {
+                    return false;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        /// An incarnation ended since the last look: what it had accepted and not sent goes back to the sequence, the
+        /// write it may have been inside is terminated by the driver, and the next incarnation starts from nothing.
+        fn sync(s: &Server) {
+            let k = k();
+            let (ended, txsent) = s.stream_ended();
+            if !k.active || ended == k.ended {
+                return;
+            }
+            k.ended = ended;
+            let lost = k.pushed.wrapping_sub(txsent).wrapping_sub(k.lost);
+            k.rewind = k.rewind.wrapping_add(lost as u8);
+            k.terminate = true;
+            (k.pushed, k.lost, k.hostint, k.rxerr, k.txgo, k.want, k.hold) = (0, 0, 0, 0, 0, 0, 0);
+            stat(3, (lost as u8) as u64);
+            stat(4, 1);
+        }
+        /// Core 0 asks for frames: renew the lease and release a hold.
+        fn touch(s: &mut Server) {
+            let k = k();
+            if k.hold != 0 {
+                s.rx.store32(SX_HOLD, 0);
+                k.hold = 0;
+            }
+            k.want = k.want.wrapping_add(1);
+            s.rx.store32(SX_WANT, k.want);
+        }
+        /// `rx_readv` with a stream: Some(answer). None = no stream (the excursion path serves).
+        pub(super) fn rx(s: &mut Server) -> Option<Option<(usize, u8, bool, u32)>> {
+            if !s.has_stream() {
+                return None;
+            }
+            let live = s.stream_tick();
+            sync(s);
+            if !live {
+                return Some(None); // parked (hold-off) or gone: the single-frame path decides (backoff -> in-kernel)
+            }
+            touch(s);
+            let pend = ring::pending(&s.rx);
+            if pend != 0 {
+                return Some(Some((pend.min(VEC_MAX), VecStop::Limit as u8, false, 0)));
+            }
+            let k = k();
+            let (h, e) = (s.rx.load32(SX_HOSTINT), s.rx.load32(SX_RXERR));
+            if h != k.hostint {
+                k.hostint = h;
+                return Some(Some((0, VecStop::HostInt as u8, false, 0)));
+            }
+            if e != k.rxerr {
+                k.rxerr = e;
+                return Some(Some((0, VecStop::BusError as u8, true, 0))); // terminated in the device by the server
+            }
+            Some(Some((0, VecStop::Drained as u8, false, 0)))
+        }
+        /// `tx_datav` with a running stream: the `n` frames just pushed are accepted.
+        pub(super) fn tx(s: &mut Server, n: u8) -> Option<(usize, bool)> {
+            if !s.stream_running() {
+                return None;
+            }
+            touch(s);
+            k().pushed = k().pushed.wrapping_add(n as u32);
+            stat(5, n as u64);
+            sev();
+            Some((n as usize, false))
+        }
+        /// The driver's hook before it reads its sequence: (frames to rewind it by, terminate a write in the device).
+        /// `wait` (a control request): first let the stream empty the TX ring, so the sequence is final.
+        pub fn settle(wait: bool) -> (u8, bool) {
+            let Some(s) = bus_srv() else { return (0, false) };
+            if !k().active {
+                return (0, false);
+            }
+            sync(s);
+            if s.stream_running() {
+                let popped = |s: &Server| s.stream_stats().3;
+                if wait && popped(s) != k().pushed {
+                    touch(s);
+                    sev();
+                    stat(2, 1);
+                    let (pushed, go) = (k().pushed, k().txgo);
+                    if !within(50, || popped(s) == pushed || s.rx.load32(SX_TXFAIL) != go) {
+                        stat(1, 1);
+                        s.stream_fault(true);
+                        sync(s);
+                    }
+                }
+                let f = s.rx.load32(SX_TXFAIL);
+                if s.stream_running() && f != k().txgo {
+                    // the server discards what is behind the failed frame (memory only: no lease needed)
+                    sev();
+                    if within(50, || ring::pending(&s.tx) == 0) {
+                        let k = k();
+                        let lost = k.pushed.wrapping_sub(s.stream_stats().4).wrapping_sub(k.lost);
+                        k.lost = k.lost.wrapping_add(lost);
+                        k.rewind = k.rewind.wrapping_add(lost as u8);
+                        k.txgo = f;
+                        s.rx.store32(SX_TXGO, f);
+                        stat(3, (lost as u8) as u64);
+                    } else {
+                        stat(1, 1);
+                        s.stream_fault(true);
+                        sync(s);
+                    }
+                }
+            }
+            let k = k();
+            (core::mem::take(&mut k.rewind), core::mem::take(&mut k.terminate))
+        }
+        /// The driver's hook before a bus access of its own: the stream stops working the bus and says so.
+        pub fn hold() {
+            let Some(s) = bus_srv() else { return };
+            if !s.stream_running() || k().hold != 0 {
+                return;
+            }
+            let k = k();
+            k.hold_seq = k.hold_seq.wrapping_add(1).max(1);
+            let h = k.hold_seq;
+            s.rx.store32(SX_HOLD, h);
+            sev();
+            if within(50, || s.rx.load32(SX_HELD) == h) {
+                k.hold = h;
+                stat(0, 1);
+            } else {
+                stat(1, 1);
+                s.stream_fault(true); // off its core: the bus is core 0's
+            }
+        }
+        /// Every page of the bus server to worker `idx` (before that core starts).
+        pub fn grant(idx: usize) -> bool {
+            bus_srv().is_some_and(|s| s.stream_grant(idx))
+        }
+        /// Run the bus server as a stream on the worker behind `port`. Err = refused: the port comes back and the
+        /// server stays on excursions (as without the feature).
+        pub fn start(port: arch_aarch64::smp::Port) -> Result<usize, arch_aarch64::smp::Port> {
+            let Some(s) = bus_srv() else { return Err(port) };
+            let idx = port.idx;
+            let flags = cfg!(feature = "wifi-bigrx") as u32 | (cfg!(feature = "sdio-cardint") as u32) << 1 | (ring::FRAME_MAX as u32) << 16;
+            s.stream_start(port, STREAM_BUS, arch_aarch64::cyw43::sdio_core(), flags)?;
+            *k() = K { active: true, pushed: 0, lost: 0, hostint: 0, rxerr: 0, txgo: 0, want: 0, hold: 0, hold_seq: 0, ended: s.stream_ended().0, rewind: 0, terminate: false };
+            unsafe { arch_aarch64::cyw43::EL0_STREAM = Some(arch_aarch64::cyw43::El0Stream { settle, hold, on }) };
+            Ok(idx)
+        }
+        /// The stream is serving now.
+        pub fn on() -> bool {
+            bus_srv().is_some_and(|s| s.stream_running())
+        }
+        /// The status block's line.
+        pub fn report() {
+            let Some(s) = bus_srv() else { return };
+            if !k().active {
+                return;
+            }
+            let (run, beat, rx, pop, sent) = s.stream_stats();
+            let st = unsafe { STATS };
+            arch_aarch64::_print(format_args!(
+                "   [EL0-WIFI-CORE] stream running={} core={:?} beat={} bus_reads={} rx_frames={} tx_popped={} tx_sent={} tx_failures={} tx_discarded={} mailbox_ints={} rx_errors={} rx_lost={} | core0: accepted={} rewound={} holds={} unanswered={} settles_waited={} incarnations_ended={}\n",
+                run, s.stream_core(), beat, s.rx.load32(SX_POLLS), rx, pop, sent, s.rx.load32(SX_TXFAIL), s.rx.load32(SX_TXDROP), s.rx.load32(SX_HOSTINT), s.rx.load32(SX_RXERR), s.rx.load32(SX_RXLOST),
+                st[5], st[3], st[0], st[1], st[2], st[4]
+            ));
+            arch_aarch64::_print(format_args!("   [EL0-WIFI-CORE] direct bus accesses by driver line (line, count): {:?} | last rx stop {:#x} | superframes read by the server={}\n", unsafe { arch_aarch64::cyw43::BUS_DIRECT }, s.rx.load32(hal::wifisrvabi::SX_RXWHY), s.rx.load32(hal::wifisrvabi::SX_GLOMS)));
+        }
     }
 
     /// `[P-el0wpa-contain]` (QEMU) — ADR 0065 step 4g S2, operator evidence items 4 and 5 in miniature: a fault in one

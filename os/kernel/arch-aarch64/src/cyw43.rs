@@ -173,7 +173,22 @@ impl hal::sdio::Mmio for KMmio {
     }
 }
 static mut BUS: hal::sdio::Bus<KMmio> = hal::sdio::Bus::new(KMmio);
+#[cfg_attr(feature = "wifi-core", track_caller)]
 fn bus() -> &'static mut hal::sdio::Bus<KMmio> {
+    // M3.5d: el0-wifi may be working this controller from another core: it stops and says so first
+    #[cfg(feature = "wifi-core")]
+    if let Some(h) = unsafe { *core::ptr::addr_of!(EL0_STREAM) } {
+        if (h.on)() {
+            // which driver line still works the bus itself while the stream serves (the status block prints it)
+            let line = core::panic::Location::caller().line();
+            let t = unsafe { &mut *core::ptr::addr_of_mut!(BUS_DIRECT) };
+            match t.iter_mut().find(|e| e.0 == line || e.0 == 0) {
+                Some(e) => *e = (line, e.1.wrapping_add(1)),
+                None => t[7].1 = t[7].1.wrapping_add(1),
+            }
+        }
+        (h.hold)();
+    }
     let b = unsafe { &mut *core::ptr::addr_of_mut!(BUS) };
     b.off = unsafe { RADIO_OFF };
     b
@@ -278,6 +293,7 @@ fn el0_reg(op: u8, fnum: u32, addr: u32, val: u32) -> Option<(bool, u32)> {
 
 /// CMD52 (IO_RW_DIRECT): single-byte register access on SDIO function `fnum`.
 /// `write`=true writes `val`; returns the read/echoed byte.
+#[cfg_attr(feature = "wifi-core", track_caller)]
 fn cmd52(write: bool, fnum: u32, addr: u32, val: u8) -> Option<u8> {
     use hal::wifisrvabi::{REG_CMD52_R, REG_CMD52_W};
     if let Some((ok, v)) = el0_reg(if write { REG_CMD52_W } else { REG_CMD52_R }, fnum, addr, val as u32) {
@@ -292,6 +308,7 @@ fn cmd52(write: bool, fnum: u32, addr: u32, val: u8) -> Option<u8> {
 
 /// CMD53 (IO_RW_EXTENDED) block/byte read into `out` from function `fnum` at
 /// `addr` (byte mode, incrementing). PIO via the buffer data port.
+#[cfg_attr(feature = "wifi-core", track_caller)]
 fn cmd53_read(fnum: u32, addr: u32, out: &mut [u8]) -> bool {
     let ok = bus().cmd53_read(fnum, addr, out);
     if !ok {
@@ -308,6 +325,7 @@ const SB_ADDR_MID: u32 = 0x1000B;
 const SB_ADDR_HIGH: u32 = 0x1000C;
 const SI_ENUM_BASE: u32 = 0x1800_0000; // chipcommon core — chip-ID at +0x00
 
+#[cfg_attr(feature = "wifi-core", track_caller)]
 fn set_backplane_window(addr: u32) -> bool {
     if let Some((ok, _)) = el0_reg(hal::wifisrvabi::REG_WINDOW, 1, addr, 0) {
         return ok;
@@ -960,6 +978,7 @@ pub fn clm_chunk(flag: u16, chunk: &[u8], out: &mut [u8]) -> usize {
 }
 
 // --- SDIO CMD53 write (byte mode) + backplane windowed write ------------------
+#[cfg_attr(feature = "wifi-core", track_caller)]
 fn cmd53_write(fnum: u32, addr: u32, data: &[u8]) -> bool {
     let ok = bus().cmd53_write(fnum, addr, data);
     if !ok {
@@ -1053,12 +1072,14 @@ fn backplane_write_kernel(mut addr: u32, data: &[u8]) -> bool {
 // Uses CMD52 BYTE access (offset 0..3, no 4-byte flag) — the proven path that read
 // the chip-ID in Stage A. CMD53 data-phase register reads returned failure here
 // (0xFFFFFFFF), so we do NOT rely on it for the EROM walk / AI reset registers.
+#[cfg_attr(feature = "wifi-core", track_caller)]
 fn bp_r32(addr: u32) -> u32 {
     if let Some((_, v)) = el0_reg(hal::wifisrvabi::REG_BP_R32, 1, addr, 0) {
         return v;
     }
     bus().bp_r32(addr)
 }
+#[cfg_attr(feature = "wifi-core", track_caller)]
 fn bp_w32(addr: u32, val: u32) -> bool {
     if let Some((ok, _)) = el0_reg(hal::wifisrvabi::REG_BP_W32, 1, addr, val) {
         return ok;
@@ -2310,6 +2331,12 @@ fn wlc_set_int(cmd: u32, val: u32) -> bool {
 /// a serve loop poll WiFi without paying `read_sdpcm_frame`'s ~1.5 s dry cost. Read-only:
 /// the bit is W1C'd by the read that follows.
 pub fn sdpcm_frame_pending() -> bool {
+    // M3.5d: with the stream serving, the frames are in the RX ring (a read is a look at memory) and the status
+    // register is the server's to read
+    #[cfg(feature = "wifi-core")]
+    if stream_on() {
+        return true;
+    }
     let sdb = sdio_core_base();
     bp_r32(sdb + SD_REG_INTSTATUS) & I_HMB_FRAME_IND != 0
 }
@@ -5207,6 +5234,43 @@ pub fn ap_sae_el0_sync(clear: bool) -> bool {
     ok
 }
 pub static mut EL0_KEYER: Option<El0Keyer> = None;
+/// M3.5d (bench feature `wifi-core`): el0-wifi runs as a stream on a core of its own. `settle(wait)` -> (frames to
+/// rewind the SDPCM sequence by, terminate a write in the device); `hold` before a bus access of the driver's own;
+/// `on` = the stream is serving now.
+#[cfg(feature = "wifi-core")]
+#[derive(Clone, Copy)]
+pub struct El0Stream {
+    pub settle: fn(bool) -> (u8, bool),
+    pub hold: fn(),
+    pub on: fn() -> bool,
+}
+#[cfg(feature = "wifi-core")]
+pub static mut EL0_STREAM: Option<El0Stream> = None;
+/// (driver line, direct bus accesses from it while the stream was serving); the last entry also counts the overflow.
+#[cfg(feature = "wifi-core")]
+pub static mut BUS_DIRECT: [(u32, u32); 8] = [(0, 0); 8];
+/// Make the sequence true before it is read: frames the stream accepted and did not send are taken back (and a write
+/// that may have been cut off is terminated in the device). `wait`: let it finish what is queued first.
+#[cfg(feature = "wifi-core")]
+fn tx_settle(wait: bool) {
+    let Some(h) = (unsafe { *core::ptr::addr_of!(EL0_STREAM) }) else { return };
+    let (rewind, terminate) = (h.settle)(wait);
+    unsafe { TX_SEQ = TX_SEQ.wrapping_sub(rewind) };
+    if terminate {
+        let _ = bus().txfail();
+        sync_diag();
+        unsafe { AP_DIAG[4] += 1 };
+    }
+}
+#[cfg(feature = "wifi-core")]
+fn stream_on() -> bool {
+    !unsafe { RADIO_OFF } && unsafe { *core::ptr::addr_of!(EL0_STREAM) }.is_some_and(|h| (h.on)())
+}
+/// The SDIO core's backplane base (the stream's read parameter).
+#[cfg(feature = "wifi-core")]
+pub fn sdio_core() -> u32 {
+    sdio_core_base()
+}
 /// Handshakes the driver started in EL0 and has not seen finish (so the loop does not cross into EL0 to tick an idle
 /// authenticator: metal k3b made ~30 k idle EL0 calls / s before this). Cleared when the server stops answering.
 static mut EL0_PENDING: u32 = 0;
@@ -5659,6 +5723,8 @@ pub fn txv_room() -> usize {
     if unsafe { RADIO_OFF } || el0().is_none() || unsafe { FC_MASK } != 0 {
         return 0;
     }
+    #[cfg(feature = "wifi-core")]
+    tx_settle(false);
     let d = credit_avail();
     if (d & 0x80) != 0 || d <= TXCTL_CREDITS {
         return 0;
@@ -5718,6 +5784,8 @@ pub fn tx_credit_ok() -> bool {
 /// pktcnts / sta_info — can still reach the firmware when data has exhausted the window.
 const TXCTL_CREDITS: u8 = 2;
 fn data_ok() -> bool {
+    #[cfg(feature = "wifi-core")]
+    tx_settle(false);
     let d = credit_avail();
     (d & 0x80) == 0 && d > TXCTL_CREDITS
 }
@@ -6857,6 +6925,12 @@ fn sdpcm_data_tx_inner(eth: &[u8]) -> bool {
         unsafe { AP_DIAG[16] += 1 };
         return false;
     }
+    // M3.5d: with the stream serving, a single frame goes through the ring as a batch of one (a command would wait
+    // for the stream's pass; the ring keeps the order with the batches around it)
+    #[cfg(feature = "wifi-core")]
+    if stream_on() && unsafe { TXV_QUEUED } == 0 {
+        return txv_push(eth) && txv_commit() == 1;
+    }
     let seq = unsafe { TX_SEQ };
     let ifidx = unsafe { CUR_IF } & 0x0f;
     let big = cfg!(feature = "wifi-bigtx");
@@ -7418,6 +7492,8 @@ fn credit_avail() -> u8 {
     unsafe { TX_MAX.wrapping_sub(TX_SEQ) }
 }
 fn txctl_ok() -> bool {
+    #[cfg(feature = "wifi-core")]
+    tx_settle(true); // a control request's sequence must be final: the stream empties its ring first
     let d = credit_avail();
     d != 0 && (d & 0x80) == 0
 }
