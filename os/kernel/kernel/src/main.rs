@@ -6074,7 +6074,15 @@ fn cm5_p10_probe() {
                                             }
                                         }
                                     }
+                                    #[cfg(feature = "conring")]
+                                    arch_aarch64::console_defer::drain(32); // one FIFO-full per iteration, never waits
                                     if t.wrapping_sub(last_beat) > 5 * freq {
+                                        #[cfg(feature = "conring")]
+                                        {
+                                            let (bytes, full) = arch_aarch64::console_defer::stats();
+                                            arch_aarch64::console_defer::begin();
+                                            kprint!("   [CONSOLE] deferred: {} B through the ring since boot, ring full {}x (each a wait, should stay 0)\n", bytes, full);
+                                        }
                                         {
                                             beat_n += 1;
                                             // HookProbe Neuro: release timed-out DNS queries, close the UTC hour when it is over
@@ -6389,6 +6397,8 @@ fn cm5_p10_probe() {
                                             nst.out_fwd, nst.in_fwd, nst.out_drop, nst.in_drop, nst.in_too_big, nst.mss_clamped, nst.table_alloc, nst.table_evict, nst.dns_redirect,
                                             fc.nat_tx_fail, nat_wifi_tx_fail, wan_retries, wan_renewals, ids_drop_out, ids_drop_in, bind_drop,
                                             lan_frames, lan_served, lan_tx_fail, dh.active(), cyw43::AP_LEASES);
+                                        #[cfg(feature = "conring")]
+                                        arch_aarch64::console_defer::end();
                                         last_beat = t;
                                     }
                                     if !rx_busy {
@@ -8593,6 +8603,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = arch_aarch64::nat::index_selftest();
         let _ = arch_aarch64::zero::selftest();
         p_sha256_hw();
+        p_console_defer();
         let _ = arch_aarch64::perfctr::report();
         let _ = rules::lateral6_selftest();
         let _ = devbase::selftest();
@@ -21880,6 +21891,49 @@ fn p_model_pcs(a: &arch_aarch64::smp::Port) {
 /// `[P-sha256-hw]` (multicore plan M1.4, first half): SHA-256 on the Armv8 SHA2 instructions gives the FIPS vectors
 /// and the software implementation's digest for every length across the padding cases, leaves `CPACR_EL1.FPEN` as it
 /// found it, and its rate against the software path is printed (the metal figure is the one that counts).
+#[cfg(feature = "securechannel-selftest")]
+fn p_console_defer() {
+    use arch_aarch64::console_defer as cd;
+    let mut bad: Option<&str> = None;
+    let mut fail = |why: &'static str| { if bad.is_none() { bad = Some(why); } };
+    let (bytes0, full0) = cd::stats();
+    // 1) Deferred text waits in the ring and reaches the wire only through drain.
+    cd::begin();
+    kprint!(" console-defer: line 1 (deferred)\n");
+    let held = cd::pending();
+    if held != " console-defer: line 1 (deferred)\n".len() + 1 { fail("a deferred line is not held in the ring with its CR"); }
+    cd::end();
+    let mut spins = 0u32;
+    while cd::pending() != 0 && spins < 100_000 { cd::drain(8); spins += 1; }
+    if cd::pending() != 0 { fail("drain did not empty the ring"); }
+    // 2) A direct write behind deferred text writes the ring out first (order kept).
+    cd::begin();
+    kprint!(" console-defer: line 2 (deferred)\n");
+    cd::end();
+    if cd::pending() == 0 { fail("the ring was emptied before any write asked for it"); }
+    kprint!(" console-defer: line 3 (direct, after line 2)\n");
+    if cd::pending() != 0 { fail("a direct write left deferred text behind it"); }
+    // 3) More than the ring's size in one deferred stretch: the ring is written out when full, nothing is dropped,
+    //    and the indices wrap.
+    cd::begin();
+    for k in 0..180u32 {
+        kprint!(" console-defer: fill {:03} of 180, about 100 bytes a line, to pass the ring's 16 KiB in one stretch ....\n", k);
+    }
+    cd::end();
+    cd::flush();
+    let (bytes, full) = cd::stats();
+    if full == full0 { fail("a stretch larger than the ring did not write it out"); }
+    if cd::pending() != 0 { fail("flush left bytes in the ring"); }
+    if let Some(why) = bad {
+        kprint!(" [P-console-defer] FAIL {}\n", why);
+        arch_aarch64::semihosting::exit(1);
+    }
+    kprint!(
+        " [P-console-defer] PASS deferred console output: text written between begin and end waits in a 16 KiB ring and goes out through drain without waiting; a direct write behind it writes the ring out first (lines 1, 2, 3 above in order); a stretch larger than the ring is written out when full ({} B through the ring, full {}x), nothing dropped\n",
+        bytes - bytes0, full - full0
+    );
+}
+
 #[cfg(feature = "securechannel-selftest")]
 fn p_sha256_hw() {
     use arch_aarch64::sha256hw as hw;

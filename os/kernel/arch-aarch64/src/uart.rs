@@ -90,6 +90,9 @@ impl Pl011 {
 
 impl hal::Console for Pl011 {
     fn putc(&self, byte: u8) {
+        if defer::pending() != 0 {
+            defer::flush(); // a direct byte stays in order behind deferred text
+        }
         self.put(byte);
     }
 }
@@ -97,6 +100,10 @@ impl hal::Console for Pl011 {
 // `core::fmt::Write` gives us `write!`/`writeln!` for formatted diagnostics.
 impl fmt::Write for Pl011 {
     fn write_str(&mut self, s: &str) -> fmt::Result {
+        // Deferred (see `defer`): the text goes to the ring and the caller does not wait for the wire.
+        if defer::take(s) {
+            return Ok(());
+        }
         for b in s.bytes() {
             if b == b'\n' {
                 self.put(b'\r');
@@ -104,5 +111,125 @@ impl fmt::Write for Pl011 {
             self.put(b);
         }
         Ok(())
+    }
+}
+
+/// Deferred console output (ADR 0067 efficiency, multicore plan M2: core 0's longest stall).
+///
+/// The console is a 115200 baud UART: 11.5 bytes per millisecond. The AP loop's status block is about 5 KB every 5 s,
+/// and written synchronously it held core 0 for about 450 ms each time (`loop max` in `[P11-AP3 prof]`): no packet
+/// moved meanwhile. Between [`begin`] and [`end`] the text goes into a ring instead, and the loop empties the ring
+/// with [`drain`], which never waits: it writes only while the UART's FIFO has room.
+///
+/// Order is kept and nothing is dropped: any console write outside a `begin`/`end` pair first writes out what the
+/// ring still holds (waiting for the wire, as before), and a full ring is emptied the same way. The paths that end
+/// in a reset (panic, fatal exception, self-heal) call [`end`] and [`flush`] first.
+///
+/// Core 0 only. Every ring access runs with IRQs masked, so a print from an interrupt handler cannot tear it.
+pub mod defer {
+    use super::{put_base, reg, FR_TXFF, R_DR, R_FR, UART0_BASE};
+
+    const N: usize = 16 * 1024;
+    static mut RING: [u8; N] = [0; N];
+    /// Bytes written into / taken out of the ring since boot (free-running; `head - tail` is what it holds).
+    static mut HEAD: usize = 0;
+    static mut TAIL: usize = 0;
+    static mut ON: bool = false;
+    /// Bytes that went through the ring, and the times a full ring had to be written out on the spot.
+    static mut DEFERRED: u64 = 0;
+    static mut FULL: u32 = 0;
+
+    #[inline]
+    fn masked<R>(f: impl FnOnce() -> R) -> R {
+        let daif: u64;
+        // SAFETY: saves PSTATE.DAIF, masks IRQs for the few instructions of `f`, restores it.
+        unsafe {
+            core::arch::asm!("mrs {}, daif", "msr daifset, #2", out(reg) daif, options(nomem, nostack));
+        }
+        let r = f();
+        unsafe { core::arch::asm!("msr daif, {}", in(reg) daif, options(nomem, nostack)) };
+        r
+    }
+
+    /// Console writes go to the ring from here on.
+    pub fn begin() {
+        masked(|| unsafe { ON = true });
+    }
+
+    /// Console writes are direct again (each first writes out what the ring still holds).
+    pub fn end() {
+        masked(|| unsafe { ON = false });
+    }
+
+    /// Bytes waiting in the ring.
+    pub fn pending() -> usize {
+        masked(|| unsafe { HEAD.wrapping_sub(TAIL) })
+    }
+
+    /// (bytes deferred since boot, times the ring was full).
+    pub fn stats() -> (u64, u32) {
+        masked(|| unsafe { (DEFERRED, FULL) })
+    }
+
+    /// Write out up to `max` waiting bytes, only while the UART takes them at once. Never waits. Returns the count.
+    pub fn drain(max: usize) -> usize {
+        masked(|| {
+            let mut n = 0;
+            // SAFETY: core 0, IRQs masked; the UART is the console's (mapped device memory).
+            unsafe {
+                while n < max && HEAD != TAIL && core::ptr::read_volatile(reg(UART0_BASE, R_FR)) & FR_TXFF == 0 {
+                    core::ptr::write_volatile((UART0_BASE + R_DR) as *mut u8, RING[TAIL % N]);
+                    TAIL = TAIL.wrapping_add(1);
+                    n += 1;
+                }
+            }
+            n
+        })
+    }
+
+    /// Write out everything waiting, waiting for the wire (bounded per byte, as every direct write is).
+    pub fn flush() {
+        loop {
+            let b = masked(|| unsafe {
+                if HEAD == TAIL {
+                    return None;
+                }
+                let b = RING[TAIL % N];
+                TAIL = TAIL.wrapping_add(1);
+                Some(b)
+            });
+            match b {
+                Some(b) => put_base(UART0_BASE, b),
+                None => return,
+            }
+        }
+    }
+
+    /// The writer's hook: true when `s` was taken into the ring. When not deferring, what the ring holds is written
+    /// out first so the caller's direct write stays in order.
+    pub(super) fn take(s: &str) -> bool {
+        if !masked(|| unsafe { ON }) {
+            if pending() != 0 {
+                flush();
+            }
+            return false;
+        }
+        for b in s.bytes() {
+            let n = if b == b'\n' { 2 } else { 1 };
+            if pending() + n > N {
+                masked(|| unsafe { FULL += 1 });
+                flush();
+            }
+            masked(|| unsafe {
+                if b == b'\n' {
+                    RING[HEAD % N] = b'\r';
+                    HEAD = HEAD.wrapping_add(1);
+                }
+                RING[HEAD % N] = b;
+                HEAD = HEAD.wrapping_add(1);
+                DEFERRED += n as u64;
+            });
+        }
+        true
     }
 }

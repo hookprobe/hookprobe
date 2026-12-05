@@ -15,6 +15,8 @@ const VEC_NAMES: [&str; 16] = [
 /// FAILURE code (never 0), so a crash can never masquerade as a clean run.
 #[no_mangle]
 pub extern "C" fn rust_exception(idx: u64, esr: u64, elr: u64, far: u64) -> ! {
+    crate::console_defer::end(); // the report must reach the wire before the reset
+    crate::console_defer::flush();
     let mut u = Pl011;
     let name = VEC_NAMES.get(idx as usize).copied().unwrap_or("?");
     let ec = (esr >> 26) & 0x3f; // Exception Class

@@ -116,6 +116,8 @@ pub use gic::Gic;
 pub use mmu::Mmu;
 pub use timer::GenericTimer;
 pub use uart::Pl011;
+/// Deferred console output for the AP loop's status block (see `uart::defer`).
+pub use uart::defer as console_defer;
 
 // _start (boot stub), __vectors / irq_entry / lower_sync_entry, and the EL0
 // entry/resume glue.
@@ -244,6 +246,8 @@ pub fn user_frame_desc(va: usize) -> u64 {
 
 /// Entry point for the kernel's `#[panic_handler]`.
 pub fn on_panic(info: &core::panic::PanicInfo) -> ! {
+    console_defer::end(); // a panic inside a deferred block: what the ring holds goes out first, then this
+    console_defer::flush();
     let mut u = Pl011;
     let _ = writeln!(u, "\n[PANIC] {}", info);
     crashrec::write(1, 0, 0, 0, format_args!("{}", info));
