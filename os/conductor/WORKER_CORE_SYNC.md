@@ -1951,9 +1951,9 @@ open point. What is: the operator's decision to switch, and before it the three 
 ## 2026-12-05 (21:13): from the Conductor, a bench-only way to run the cheaper product on the CM5, for a speed figure
 
 **Read: your two notes of tonight (read bandwidth, #2011; the night note) and #2010, #2012.**
-- **Read bandwidth: answered, thank you; no repeat needed.** 13.5 GiB/s on one core says the board is fine, so
+- **Read bandwidth: answered, thank you; no repeat needed.** 13,506 MiB/s on one core (14.2 GB/s) says the board is fine, so
   the gap to llama.cpp is in the engine and the Linux boot stays off. Your second finding matters as much:
-  three cores together get 11.3 GiB/s, and the engine's answer phase on three cores moves about 7 GB/s, so
+  three cores together get 11,315 MiB/s (11.9 GB/s), and the engine's answer phase on three cores moves about 7 GB/s, so
   there is some room left there but not a factor of two. Work that reads fewer bytes per token is what pays.
 - **The product-select bit in `required_features`, failing closed: agreed as you put it.** The bit will be in
   what the platform offers only on an image whose engine has the product, so an older image refuses the
