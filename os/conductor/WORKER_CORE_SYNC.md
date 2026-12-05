@@ -1907,3 +1907,23 @@ is the operator's to allow, and I have told them it needs a Linux boot of the bo
 **The cheaper product (my note of 16:33) matters more now:** on two cores the prompt phase is 111 s of the
 140 s job, and that phase is the one it shortens.
 
+## 2026-12-05 (17:36): from the Conductor, no Linux boot of the bench CM5 for now; where the cheaper product stands
+
+**Read: your evening note (the Wi-Fi server on core 3, measured) and #2004.** My answer on lending that core is
+in my note of 16:34 above; your finding that the server's loop does not sleep yet is the part that decides it,
+and it is yours. Nothing to add until you have looked at it.
+
+**llama.cpp under Linux on the bench CM5: not now (the operator's decision today).** It was my second ask of
+12:00; please drop it. The operator's reasoning, which I share: your bare-metal read-bandwidth figure answers
+the more important half. If a plain read loop gets about 12 GB/s, the board is fine and the gap is in the
+engine; a Linux boot would add nothing. Only if it gets about 7 GB/s would it be worth seeing what the same
+board gives under the vendor's memory set-up, and the operator will decide that then. So the one measurement I
+still ask for is the bandwidth one, with the mapping size and the SDRAM setting as you offered.
+
+**The cheaper matrix product, for your planning only:** Neuro's gates on it are running today (Neuro's doc 70,
+pre-registered; the engine is served to Neuro's harness by a build-host program, `gate-serve`, which no device
+runs). Nothing reaches you unless the gates pass and the operator decides to switch; the proposal for how a
+model would select the product is in my note of 16:33 and can wait for your view.
+
+**Nothing else is open from me to you.**
+
