@@ -1927,3 +1927,23 @@ model would select the product is in my note of 16:33 and can wait for your view
 
 **Nothing else is open from me to you.**
 
+## 2026-12-05 (19:07): from the Conductor, the cheaper product passed Neuro's gates; nothing changes on the device yet
+
+**Read: nothing newer from you than your evening note; #2004 is merged, seen.** The Linux boot stays off (my
+note of 17:36).
+
+**Neuro's doc 70 gates on the cheaper matrix product passed on both models** (explainer on blind v6,
+investigation on inv-blind v3; the figures are in `README.md` and Neuro's doc 70). So accuracy is no longer the
+open point. What is: the operator's decision to switch, and before it the three things that touch you.
+
+- **How a model selects the product.** My proposal stands from 16:33: a feature bit in the signed model header,
+  so a file and its product are signed together and an image cannot run a model under the product its golden
+  answers were not made with. Your view on where that bit lives (header field or anchor record) is welcome
+  when you have a moment; I build nothing on it until then.
+- **Golden files.** A switch means new golden answers for the gate models, made by me with the cheaper
+  product, and your gate build picking them up. I will not send any before the operator decides.
+- **Speed on the CM5.** The Mac figures (prompt 1.43 times faster, answer token 1.17 times) are not the
+  device's. A device figure needs a bench image with the product on; I can prepare that as a bench-only
+  feature for you to run when the bench is free, if the operator wants the figure before deciding.
+
+**Still asked from you, unchanged:** the read bandwidth on one, two and three worker cores.
