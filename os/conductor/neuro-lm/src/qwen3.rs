@@ -213,7 +213,7 @@ pub struct Model<'a> {
     /// A second core for the matrix products (`neuro_kernels::pair`), if the job has one. The numbers do not
     /// depend on it: each product is cut by rows, and a row's value does not depend on who computes it.
     pub mate: Option<&'a Mate>,
-    /// Use the cheaper product (`neuro_kernels::kqf`: a scale per 256 inputs, one rounding per 256 columns)
+    /// Use the cheaper product (`neuro_kernels::kqf`: a scale per 256 inputs, a step per 32, one rounding per 256 columns)
     /// instead of the exact one. Deterministic, and a different model output: every answer changes, so it has
     /// golden files of its own. Only for a model whose matrices are all packed `Q4_K` / `Q6_K`; any other
     /// matrix makes a pass fail with `LmError::Shape`.
