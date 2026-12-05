@@ -657,7 +657,7 @@ const AP_EL0_RW: u64 = 0b01 << 6;
 const AP_EL0_RO: u64 = 0b11 << 6;
 /// Enough for a resident server page by page (its frames are not contiguous): image, stack, control page, device,
 /// two rings.
-const EL0_SEG_MAX: usize = 192;
+const EL0_SEG_MAX: usize = 256;
 #[derive(Clone, Copy)]
 struct El0Seg {
     idx: usize,

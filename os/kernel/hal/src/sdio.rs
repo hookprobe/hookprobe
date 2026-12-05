@@ -816,6 +816,24 @@ impl<M: Mmio> Bus<M> {
 /// dry device, at the mailbox interrupt (the kernel's to handle), at a frame that could not be read whole, or when the
 /// ring is full — and says which. A frame taken off the bus and not delivered is `attempted - produced`.
 pub fn read_frames<M: Mmio, R: crate::el0ring::RingMem + ?Sized>(bus: &mut Bus<M>, ring: &mut R, i: &crate::wifisrvabi::rxvmsg::In) -> crate::wifisrvabi::rxvmsg::Out {
+    read_batch(bus, i, &mut |desc, f| match crate::el0ring::push(ring, f) {
+        // a superframe descriptor ends the batch: the superframe itself is next on the bus, and it is the caller's
+        // to read whole (reading on would take its first bytes for a frame header)
+        true if desc => Sink::Last,
+        true => Sink::Taken,
+        false => Sink::Full,
+    })
+}
+/// What the consumer of [`read_batch`] did with one frame.
+enum Sink {
+    Taken,
+    /// Taken, and the batch ends here ([`VecStop::Glom`](crate::wifisrvabi::VecStop)).
+    Last,
+    /// No room: the frame is lost and the batch ends.
+    Full,
+}
+/// The batch loop of [`read_frames`]: each frame read whole goes to `sink(is a superframe descriptor, bytes)`.
+fn read_batch<M: Mmio>(bus: &mut Bus<M>, i: &crate::wifisrvabi::rxvmsg::In, sink: &mut dyn FnMut(bool, &[u8]) -> Sink) -> crate::wifisrvabi::rxvmsg::Out {
     use crate::wifisrvabi::{rxvmsg::Out, VecStop};
     let mut buf = [0u8; 2048];
     let cap = (i.cap as usize).clamp(FIRSTREAD, crate::el0ring::FRAME_MAX.min(buf.len()));
@@ -846,14 +864,21 @@ pub fn read_frames<M: Mmio, R: crate::el0ring::RingMem + ?Sized>(bus: &mut Bus<M
                 o.drained = drained;
                 break;
             }
-            RxRead::Frame { len, .. } => {
+            RxRead::Frame { hdr, len, .. } => {
                 o.attempted += 1;
                 let n = (len as usize).max(FIRSTREAD).min(cap);
-                if crate::el0ring::push(ring, &buf[..n]) {
-                    o.produced += 1;
-                } else {
-                    o.stop = VecStop::Ring;
-                    break;
+                let desc = i.block_rx && hdr.chan == crate::SDPCM_GLOM_CHANNEL && buf[5] & 0x80 != 0;
+                match sink(desc, &buf[..n]) {
+                    Sink::Taken => o.produced += 1,
+                    Sink::Last => {
+                        o.produced += 1;
+                        o.stop = VecStop::Glom;
+                        break;
+                    }
+                    Sink::Full => {
+                        o.stop = VecStop::Ring;
+                        break;
+                    }
                 }
             }
         }
@@ -907,6 +932,201 @@ pub fn write_frames<M: Mmio, R: crate::el0ring::RingMem + ?Sized>(bus: &mut Bus<
     }
     o
 }
+/// M3.5d: what the stream keeps between passes (the server's own; zero at the start of an incarnation).
+pub struct StreamBus {
+    last_want: u32,
+    t_want: u64,
+    leased: bool,
+    tx_halt: bool,
+    dry: u32,
+    next_poll: u64,
+    t_int: u64,
+    /// A superframe read and split, its sub-frames not all delivered yet (`glom_next..glom_n`).
+    glom: [u8; STREAM_GLOM_BUF],
+    subs: [crate::GlomSub; crate::GLOM_MAX_SUBS],
+    glom_n: usize,
+    glom_next: usize,
+}
+/// The largest superframe the stream reads (as the kernel's own buffer: metal saw up to 23 KB).
+pub const STREAM_GLOM_BUF: usize = 48 * 1024;
+impl StreamBus {
+    pub const fn new() -> Self {
+        StreamBus {
+            last_want: 0, t_want: 0, leased: false, tx_halt: false, dry: 0, next_poll: 0, t_int: 0,
+            glom: [0; STREAM_GLOM_BUF], subs: [crate::GlomSub { start: 0, len: 0, chan: 0, doff: 0 }; crate::GLOM_MAX_SUBS], glom_n: 0, glom_next: 0,
+        }
+    }
+}
+impl Default for StreamBus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+/// One pass's parameters: the bus (as `rxvmsg::In`), the counter now, and three spans in counter ticks.
+pub struct StreamIo {
+    pub sdb: u32,
+    pub block_rx: bool,
+    pub cardint: bool,
+    pub cap: u16,
+    pub now: u64,
+    /// How long after the kernel last asked the loop keeps working the bus.
+    pub lease: u64,
+    /// The gap between bus reads once [`STREAM_IDLE_AFTER`] reads in a row were dry.
+    pub idle_gap: u64,
+    /// The shortest gap between two intstatus reads (as the kernel's `INT_POLL_MIN_US`).
+    pub int_gap: u64,
+}
+/// Dry reads in a row before the loop slows its polling to `idle_gap`.
+pub const STREAM_IDLE_AFTER: u32 = 64;
+/// What one pass moved: frames into the RX ring, frames out of the TX ring, of those written to the device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamMoved {
+    pub rx: u32,
+    pub popped: u32,
+    pub sent: u32,
+}
+
+/// M3.5d - one pass of the stream on the SDIO bus (el0-wifi on a core of its own). The rules that keep two cores off
+/// one controller and the SDPCM sequence true:
+/// - a hold (`SX_HOLD` != 0) is acknowledged and nothing touches the bus;
+/// - the bus is worked only while the kernel asked for frames within the lease;
+/// - a read batch is never larger than the RX ring's free slots (no frame is read to be dropped);
+/// - a superframe is read whole right behind its descriptor and its sub-frames are delivered as frames, as many as
+///   the ring has room for per pass; nothing else is read until all of them are in the ring;
+/// - after a failed or refused write nothing is sent: the TX ring is discarded until the kernel has rewound its
+///   sequence (`SX_TXGO` == `SX_TXFAIL`); a failed bus write is terminated in the device first.
+pub fn stream_pass<M: Mmio, R: crate::el0ring::RingMem + ?Sized>(bus: &mut Bus<M>, rx: &mut R, tx: &mut R, st: &mut StreamBus, io: &StreamIo) -> StreamMoved {
+    use crate::el0ring as ring;
+    use crate::wifisrvabi::{self as abi, rxvmsg, VecStop};
+    let mut m = StreamMoved::default();
+    let bump = |r: &mut R, off: usize, by: u32| {
+        let v = r.load32(off).wrapping_add(by);
+        r.store32(off, v);
+    };
+    // the discard is memory only: it runs under a hold and without a lease (the kernel waits for it)
+    if st.tx_halt {
+        if rx.load32(abi::SX_TXGO) == rx.load32(abi::SX_TXFAIL) {
+            st.tx_halt = false;
+        } else {
+            let mut slot = [0u8; ring::FRAME_MAX];
+            let mut n = 0u32;
+            while n < ring::SLOTS as u32 && !matches!(ring::pop(tx, &mut slot), ring::Pop::Empty) {
+                n += 1;
+            }
+            m.popped += n;
+            bump(rx, abi::SX_TXDROP, n);
+        }
+    }
+    let hold = rx.load32(abi::SX_HOLD);
+    if hold != 0 {
+        if rx.load32(abi::SX_HELD) != hold {
+            rx.store32(abi::SX_HELD, hold);
+        }
+        return m;
+    }
+    let want = rx.load32(abi::SX_WANT);
+    if want != st.last_want {
+        (st.last_want, st.t_want, st.leased) = (want, io.now, true);
+    }
+    if !st.leased || io.now.wrapping_sub(st.t_want) > io.lease {
+        st.leased = false;
+        return m;
+    }
+    // sub-frames of a superframe already read come first, in order
+    while st.glom_next < st.glom_n && ring::pending(rx) < ring::SLOTS {
+        let sb = st.subs[st.glom_next];
+        st.glom_next += 1;
+        let (at, n) = (sb.start as usize, (sb.len as usize).max(FIRSTREAD));
+        if at + n <= st.glom.len() && n <= ring::FRAME_MAX && ring::push(rx, &st.glom[at..at + n]) {
+            m.rx += 1;
+        } else {
+            bump(rx, abi::SX_RXLOST, 1);
+        }
+    }
+    let room = ring::SLOTS - ring::pending(rx).min(ring::SLOTS);
+    if st.glom_next >= st.glom_n && room > 0 && io.now >= st.next_poll {
+        let skip = io.now.wrapping_sub(st.t_int) < io.int_gap;
+        if !skip {
+            st.t_int = io.now;
+        }
+        let i = rxvmsg::In { sdb: io.sdb, skip_int: skip, block_rx: io.block_rx, max: (room as u8).min(abi::STREAM_BATCH), cap: io.cap, cardint: io.cardint };
+        let mut desc = [0u8; ring::FRAME_MAX];
+        let mut dlen = 0usize;
+        let r = read_batch(bus, &i, &mut |is_desc, f| {
+            if is_desc {
+                dlen = f.len().min(desc.len());
+                desc[..dlen].copy_from_slice(&f[..dlen]);
+                return Sink::Last;
+            }
+            if ring::push(rx, f) { Sink::Taken } else { Sink::Full }
+        });
+        bump(rx, abi::SX_POLLS, 1);
+        m.rx += r.produced as u32;
+        let bad = |rx: &mut R, stop: u32, drained: bool| {
+            let v = rx.load32(abi::SX_RXERR).wrapping_add(1);
+            rx.store32(abi::SX_RXERR, v);
+            rx.store32(abi::SX_RXWHY, stop << 24 | (r.attempted as u32) << 16 | (r.produced as u32) << 8 | drained as u32);
+        };
+        match r.stop {
+            VecStop::HostInt => bump(rx, abi::SX_HOSTINT, 1),
+            VecStop::BadFrame | VecStop::BusError => bad(rx, r.stop as u32, r.drained),
+            VecStop::Glom => {
+                // the descriptor is the server's (not a frame for the kernel): read the superframe it announces
+                m.rx -= 1;
+                let hw = u16::from_le_bytes([desc[0], desc[1]]) as usize;
+                let mut subl = [0u16; crate::GLOM_MAX_SUBS];
+                (st.glom_n, st.glom_next) = (0, 0);
+                // brcmfmac ignores a descriptor it cannot plan; one it can is read whole or terminated
+                if let Some((n, total)) = (hw >= crate::SDPCM_HDRLEN && hw <= dlen).then(|| crate::glom_plan(&desc[crate::SDPCM_HDRLEN..hw], 512, &mut subl)).flatten() {
+                    if total <= st.glom.len() && bus.cmd53_read_blocks(2, F2_ADDR, &mut st.glom[..total], (total / 512) as u32, 512) {
+                        match crate::glom_split(&st.glom[..total], &subl[..n], &mut st.subs) {
+                            Some(k) => {
+                                st.glom_n = k;
+                                bump(rx, abi::SX_GLOMS, 1);
+                            }
+                            None => {
+                                let d = bus.rxfail(true);
+                                bad(rx, 0x81, d);
+                            }
+                        }
+                    } else {
+                        let d = bus.rxfail(true);
+                        bad(rx, 0x80, d);
+                    }
+                } else {
+                    bad(rx, 0x82, false);
+                }
+            }
+            _ => {}
+        }
+        if r.attempted > r.produced {
+            bump(rx, abi::SX_RXLOST, (r.attempted - r.produced) as u32);
+        }
+        if r.produced == 0 && r.stop == VecStop::Drained {
+            st.dry = st.dry.saturating_add(1);
+            st.next_poll = if st.dry > STREAM_IDLE_AFTER { io.now.wrapping_add(io.idle_gap) } else { 0 };
+        } else {
+            (st.dry, st.next_poll) = (0, 0);
+        }
+    }
+    if !st.tx_halt {
+        let t = write_frames(bus, tx, abi::STREAM_BATCH);
+        m.popped += t.popped as u32;
+        m.sent = t.sent as u32;
+        if t.popped > t.sent {
+            if t.stop == VecStop::BusError {
+                let _ = bus.txfail();
+            }
+            st.tx_halt = true;
+            bump(rx, abi::SX_TXFAIL, 1);
+        }
+        if t.popped > 0 {
+            (st.dry, st.next_poll) = (0, 0); // traffic: replies follow, poll at full rate
+        }
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1294,6 +1514,147 @@ mod tests {
         assert!(ring::push(&mut mem[..], &[1, 0, 9, 0, 0xaa, 0xbb]));
         let o = write_frames(&mut Bus::new(Fake::new()), &mut mem[..], 8);
         assert_eq!((o.popped, o.sent, o.stop), (1, 0, VecStop::BadFrame));
+    }
+
+    #[test]
+    fn stream_pass_keeps_the_hold_the_lease_the_ring_room_and_the_tx_sequence() {
+        use crate::el0ring as ring;
+        use crate::wifisrvabi::{self as abi, txvmsg};
+        let (mut rx, mut tx) = (std::vec![0u8; ring::RING_BYTES], std::vec![0u8; ring::RING_BYTES]);
+        ring::reset(&mut rx[..]);
+        ring::reset(&mut tx[..]);
+        let io = |now: u64| StreamIo { sdb: 0x1800_2000, block_rx: false, cardint: false, cap: 2044, now, lease: 100, idle_gap: 50, int_gap: 0 };
+        let feed = |b: &mut Bus<Fake>, n: usize| {
+            let mut q: Vec<u32> = Vec::new();
+            for k in 0..n {
+                q.extend(frame(200, 2, 14, k as u8 + 1));
+            }
+            q.extend(std::vec![0u32; 16]);
+            *b.m.fifo.borrow_mut() = q.into();
+        };
+        let queue = |tx: &mut [u8], seqs: &[u8]| {
+            for &q in seqs {
+                let mut sl = [0u8; 2048];
+                let n = txvmsg::slot_encode(q, 0, false, &[q; 100], &mut sl).unwrap();
+                assert!(ring::push(tx, &sl[..n]));
+            }
+        };
+        let w = |m: &[u8], off: usize| u32::from_le_bytes([m[off], m[off + 1], m[off + 2], m[off + 3]]);
+        let set = |m: &mut [u8], off: usize, v: u32| m[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        let mut b = Bus::new(Fake::new());
+        let mut st = StreamBus::new();
+        // the kernel has asked for nothing yet: frames wait in the device and in the TX ring, the bus is not touched
+        feed(&mut b, 3);
+        queue(&mut tx[..], &[1]);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(10)), StreamMoved::default());
+        assert_eq!((b.stats.cmd53_rd, b.stats.cmd53_wr, w(&rx, abi::SX_POLLS)), (0, 0, 0));
+        // it asks: one pass moves both ways
+        set(&mut rx[..], abi::SX_WANT, 1);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(20)), StreamMoved { rx: 3, popped: 1, sent: 1 });
+        assert_eq!((ring::pending(&rx[..]), ring::pending(&tx[..])), (3, 0));
+        // a hold: acknowledged, nothing moves, however fresh the lease
+        feed(&mut b, 2);
+        set(&mut rx[..], abi::SX_HOLD, 7);
+        let rd = b.stats.cmd53_rd;
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(30)), StreamMoved::default());
+        assert_eq!((w(&rx, abi::SX_HELD), b.stats.cmd53_rd), (7, rd));
+        set(&mut rx[..], abi::SX_HOLD, 0);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(40)).rx, 2);
+        // the lease runs out when the kernel stops asking, and comes back when it asks again
+        feed(&mut b, 1);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(200)), StreamMoved::default());
+        set(&mut rx[..], abi::SX_WANT, 2);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(210)).rx, 1);
+        // a read batch is never larger than the ring's free slots: nothing is read to be dropped
+        let mut out = [0u8; 2048];
+        while ring::pending(&rx[..]) > 0 {
+            let _ = ring::pop(&mut rx[..], &mut out);
+        }
+        for _ in 0..ring::SLOTS - 2 {
+            assert!(ring::push(&mut rx[..], &[0u8; 64]));
+        }
+        feed(&mut b, 5);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(220)).rx, 2);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(230)).rx, 0, "a full ring: no read");
+        assert_eq!(w(&rx, abi::SX_RXLOST), 0);
+        while ring::pending(&rx[..]) > 0 {
+            let _ = ring::pop(&mut rx[..], &mut out);
+        }
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(240)).rx, 3, "the three that waited in the device");
+        // a failed write: nothing behind it is sent; the ring is discarded until the kernel has rewound its sequence
+        queue(&mut tx[..], &[5, 6, 7]);
+        *b.m.fail.borrow_mut() = true;
+        let m = stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(250));
+        assert_eq!((m.popped, m.sent, w(&rx, abi::SX_TXFAIL)), (1, 0, 1));
+        *b.m.fail.borrow_mut() = false;
+        let wr = b.stats.cmd53_wr;
+        let m = stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(260));
+        assert_eq!((m.popped, m.sent, w(&rx, abi::SX_TXDROP), ring::pending(&tx[..]), b.stats.cmd53_wr), (2, 0, 2, 0, wr));
+        queue(&mut tx[..], &[8]);
+        assert_eq!(stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(270)).sent, 0, "still halted: discarded");
+        set(&mut rx[..], abi::SX_TXGO, 1);
+        queue(&mut tx[..], &[5]);
+        let m = stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(280));
+        assert_eq!((m.popped, m.sent), (1, 1));
+        // idle: after STREAM_IDLE_AFTER dry reads in a row the bus is read once per idle gap
+        *b.m.fifo.borrow_mut() = std::vec![0u32; 64 * 256].into(); // a dry device for every poll below
+        let mut now = 300;
+        for _ in 0..=STREAM_IDLE_AFTER {
+            set(&mut rx[..], abi::SX_WANT, now as u32);
+            let _ = stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(now));
+            now += 1;
+        }
+        let polls = w(&rx, abi::SX_POLLS);
+        for k in 0..40u64 {
+            set(&mut rx[..], abi::SX_WANT, (now + k) as u32);
+            let _ = stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(now + k));
+        }
+        assert_eq!(w(&rx, abi::SX_POLLS), polls, "inside the idle gap: no read");
+        let _ = stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(now + 60));
+        assert_eq!(w(&rx, abi::SX_POLLS), polls + 1);
+    }
+
+    #[test]
+    fn stream_pass_reads_a_superframe_itself_and_delivers_its_sub_frames_in_order() {
+        use crate::el0ring as ring;
+        use crate::wifisrvabi as abi;
+        let (mut rx, mut tx) = (std::vec![0u8; ring::RING_BYTES], std::vec![0u8; ring::RING_BYTES]);
+        ring::reset(&mut rx[..]);
+        ring::reset(&mut tx[..]);
+        let io = |now: u64| StreamIo { sdb: 0x1800_2000, block_rx: true, cardint: false, cap: 2044, now, lease: 100, idle_gap: 50, int_gap: 0 };
+        let bytes = |w: Vec<u32>| -> Vec<u8> { w.iter().flat_map(|x| x.to_le_bytes()).collect() };
+        // a data frame, then a descriptor announcing two sub-frames (212 = superframe header 12 + sub-frame 200, 300),
+        // then the superframe (one 512-B block), then one more data frame
+        let mut q: Vec<u8> = bytes(frame(120, 2, 14, 0x11));
+        let mut d = bytes(frame(16, 0x83, 12, 0));
+        d[12..14].copy_from_slice(&212u16.to_le_bytes());
+        d[14..16].copy_from_slice(&300u16.to_le_bytes());
+        d.resize(FIRSTREAD, 0);
+        q.extend(d);
+        let mut sup = bytes(frame(512, 3, 12, 0));
+        sup.truncate(12);
+        sup.extend(bytes(frame(200, 2, 14, 0xa1)));
+        sup.extend(bytes(frame(300, 2, 14, 0xb2)));
+        assert_eq!(sup.len(), 512);
+        q.extend(sup);
+        q.extend(bytes(frame(90, 2, 14, 0x22)));
+        q.extend(std::vec![0u8; 64 * 64]);
+        let mut b = Bus::new(Fake::new());
+        *b.m.fifo.borrow_mut() = q.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let mut st = StreamBus::new();
+        rx[abi::SX_WANT..abi::SX_WANT + 4].copy_from_slice(&1u32.to_le_bytes());
+        let mut got: Vec<(usize, u8)> = Vec::new();
+        let mut out = [0u8; 2048];
+        for now in 1..6u64 {
+            let _ = stream_pass(&mut b, &mut rx[..], &mut tx[..], &mut st, &io(now));
+            while let ring::Pop::Frame(n) = ring::pop(&mut rx[..], &mut out) {
+                got.push((n, out[20]));
+            }
+        }
+        let w = |m: &[u8], off: usize| u32::from_le_bytes([m[off], m[off + 1], m[off + 2], m[off + 3]]);
+        // the descriptor never reaches the kernel; the sub-frames come as frames, between the frames around them
+        assert_eq!(got, std::vec![(120, 0x11), (200, 0xa1), (300, 0xb2), (90, 0x22)]);
+        assert_eq!((w(&rx, abi::SX_GLOMS), w(&rx, abi::SX_RXERR), w(&rx, abi::SX_RXLOST)), (1, 0, 0));
     }
 
     #[test]

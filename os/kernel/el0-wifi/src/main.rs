@@ -64,6 +64,9 @@ fn raw_ring(off: usize) -> ring::RawRing {
     unsafe { ring::RawRing::new((BASE + off) as *mut u8) }
 }
 
+/// M3.5d: the bus pass's state (in .bss: a reset starts it from nothing, without a lease).
+static mut STREAM_BUS_STATE: hal::sdio::StreamBus = hal::sdio::StreamBus::new();
+
 /// M3.5c: the stream. Each pass: one beat, a pending command if there is one (it comes back here through `leave`),
 /// then one batch each way. Nothing moved and nothing asked: wait for an event (the kernel's `sev` after a push or
 /// a request, or this core's event stream).
@@ -86,15 +89,22 @@ extern "C" fn stream_loop() -> ! {
                 r + t
             }
             STREAM_BUS => {
+                // M3.5d: the pass itself is `hal::sdio::stream_pass` (host-tested): hold, lease, ring room, TX halt
                 let flags = rd32(H_STREAM_FLAGS);
                 let bus = unsafe { &mut *core::ptr::addr_of_mut!(BUS) };
-                let i = rxvmsg::In { sdb: rd32(H_STREAM_SDB), skip_int: false, block_rx: flags & 1 != 0, max: STREAM_BATCH, cap: (flags >> 16) as u16, cardint: flags & 2 != 0 };
-                let r = hal::sdio::read_frames(bus, &mut rx, &i);
-                let t = hal::sdio::write_frames(bus, &mut tx, STREAM_BATCH);
-                hw(H_STREAM_RX).fetch_add(r.produced as u32, Relaxed);
-                hw(H_STREAM_TXPOP).fetch_add(t.popped as u32, Relaxed);
-                hw(H_STREAM_TXSENT).fetch_add(t.sent as u32, Relaxed);
-                r.produced as u32 + t.popped as u32
+                let st = unsafe { &mut *core::ptr::addr_of_mut!(STREAM_BUS_STATE) };
+                let (now, hz): (u64, u64);
+                unsafe {
+                    core::arch::asm!("mrs {}, cntvct_el0", out(reg) now, options(nomem, nostack));
+                    core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack));
+                }
+                let ms = (hz / 1000).max(1);
+                let io = hal::sdio::StreamIo { sdb: rd32(H_STREAM_SDB), block_rx: flags & 1 != 0, cardint: flags & 2 != 0, cap: (flags >> 16) as u16, now, lease: 20 * ms, idle_gap: ms, int_gap: 2 * ms };
+                let m = hal::sdio::stream_pass(bus, &mut rx, &mut tx, st, &io);
+                hw(H_STREAM_RX).fetch_add(m.rx, Relaxed);
+                hw(H_STREAM_TXPOP).fetch_add(m.popped, Relaxed);
+                hw(H_STREAM_TXSENT).fetch_add(m.sent, Relaxed);
+                m.rx + m.popped
             }
             _ => 0,
         };
