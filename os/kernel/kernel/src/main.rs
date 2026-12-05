@@ -20390,7 +20390,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
+        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -22153,6 +22153,82 @@ fn p_model_perf(window: &[u8], freq: u64) {
             want / 1_000_000, set / 1_000_000, fw2 / 1_000_000, hz2 / 1_000_000
         );
     }
+}
+
+/// `[P-model-membw]` (bench `modelreal`, CM5; the Conductor's ask on #1815, 2026-12-05): sustained read bandwidth of
+/// the model window on one, two and three worker cores at the same time. Each core sums its own span of the window
+/// as u64 words (job SUM64_BENCH: the worker's plain read loop, one add per word), nothing else running; the spans do not
+/// overlap, so no core reads what another just pulled into the shared L3. Run just before `[P-model-real]`.
+#[cfg(feature = "membw")]
+fn p_model_membw(window: &[u8], freq: u64) {
+    use arch_aarch64::smp::worker::job;
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    // SAFETY: core 0 only; no other borrow of the kept ports is in use while this runs.
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(SMP_DEFERRED) };
+    let mut ports: [Option<&mut arch_aarch64::smp::Port>; 3] = [None, None, None];
+    let mut n = 0;
+    for p in st.ports.iter_mut().flatten() {
+        if n < 3 {
+            ports[n] = Some(p);
+            n += 1;
+        }
+    }
+    let base = (window.as_ptr() as u64 + 7) & !7;
+    let span = (((window.len() as u64).saturating_sub(8) / 3).min(256 << 20)) & !0xfff;
+    if n == 0 || span < (1 << 20) {
+        kprint!(" [P-model-membw] SKIP workers {} span {} B\n", n, span);
+        return;
+    }
+    let mut row = [(0u64, 0u64); 3]; // (MiB/s in total, the slowest core's ms)
+    for k in 1..=n {
+        // two passes: the first also takes the page-table walks and any first touch; the second is the figure
+        for pass in 0..2 {
+            let t0 = now();
+            for (i, p) in ports[..k].iter_mut().enumerate() {
+                let p = p.as_mut().unwrap();
+                if !p.submit(job::Job { id: 0x4D42_0000 | (k as u32) << 8 | i as u32, op: job::op::SUM64_BENCH, a: base + i as u64 * span, b: span / 8 }) {
+                    kprint!(" [P-model-membw] SKIP core {} refused the job\n", p.idx);
+                    return;
+                }
+            }
+            for p in ports[..k].iter_mut() {
+                p.as_mut().unwrap().doorbell();
+            }
+            let (mut left, mut last) = (k, t0);
+            let mut done = [false; 3];
+            while left > 0 {
+                for (i, p) in ports[..k].iter_mut().enumerate() {
+                    if !done[i] {
+                        if let Some(d) = p.as_mut().unwrap().poll() {
+                            if d.status != job::status::OK {
+                                kprint!(" [P-model-membw] SKIP a read job ended with status {:#x} (the worker refused the span)\n", d.status);
+                                return;
+                            }
+                            done[i] = true;
+                            left -= 1;
+                            last = now();
+                        }
+                    }
+                }
+                if now().wrapping_sub(t0) > freq * 60 {
+                    kprint!(" [P-model-membw] SKIP a read job did not finish in 60 s\n");
+                    return;
+                }
+            }
+            if pass == 1 {
+                let dt = last.wrapping_sub(t0).max(1);
+                row[k - 1] = ((span * k as u64).saturating_mul(freq) / dt >> 20, dt * 1000 / freq);
+            }
+        }
+    }
+    kprint!(
+        " [P-model-membw] INFO sustained read of the model window by worker cores at once, {} MiB each, disjoint spans, second pass (u64 sum, one add per word; stage 1 Normal WB, read-only): 1 core {} MiB/s ({} ms) | 2 cores {} MiB/s in total ({} ms) | 3 cores {} MiB/s in total ({} ms) | workers measured {}\n",
+        span >> 20, row[0].0, row[0].1, row[1].0, row[1].1, row[2].0, row[2].1, n
+    );
 }
 
 /// BENCH (`pcsample`): worker PC samples per second during the [P-model-real] job.
