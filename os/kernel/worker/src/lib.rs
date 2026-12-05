@@ -33,3 +33,10 @@ extern "C" {
     pub fn heqk_pcs_begin() -> bool;
     pub fn heqk_pcs_end();
 }
+
+// M3.5e (`lend`): run the hosted EL0 task until it waits (`svc`). In `arch-aarch64/src/smp.rs` (assembly):
+// saves the caller's callee-saved registers, loads the task's frame, `eret`; the `svc` saves the frame and returns.
+#[cfg(all(feature = "lend", target_arch = "aarch64"))]
+extern "C" {
+    pub fn __smp_worker_el0_run(frame: *mut exec::El0Frame);
+}
