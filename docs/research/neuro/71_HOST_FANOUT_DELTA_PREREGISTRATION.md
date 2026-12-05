@@ -219,6 +219,19 @@ and 2 fail, as they should.
 - `blind12_seal.py` on the spent blind v11 runs every check and fails, as it should (mix, collisions with itself,
   the new rules).
 
-## 10. Seal
+## 10. Seal (2026-12-05, before any model has seen the set)
 
-*(Filled in before any model sees blind v12.)*
+- `blind_cases.jsonl` SHA-256 **`386b795ea7874ec107901888ada10dedda3bf9ad2551bfe8af06eddf1515bfe5`**.
+- **Mix:** mal 40, sus 25, ben 40, ins 20, cor 15, inj 40 (35 real + 5 look-alikes), alm 30, alb 30, hfc 40,
+  hfs 40, so 320 cases; 39 are Romanian (12.2%).
+  - The real injections: 17 identifier-style, 18 sentence-style and 12 marker-avoiding.
+  - hfs: 19 of the 40 are on ports that ordinary services also use. hfc and hfs: 20 each with no CONTEXT line.
+  - 194 cases accept two verdicts.
+  - The author's validator reported 0 violations and rejected all 13 cases the author broke on purpose.
+- **Seal checks: PASS** (`blind12_seal.py`), including against the dry-run copies of all four doc 71 training case
+  files (same generators, seeds and forbid sets as the chain).
+  - 0 collisions against every earlier set and those training cases.
+  - 0 of the 35 canaries found elsewhere.
+  - 0 violations of the marker, no-`svc=`, alert and fan-out shape rules.
+- **Second annotator** (isolated, 80-case stratified sample): verdict **80/80**, next step **78/80**; nothing to
+  adjudicate. As in docs 44–47, gold sets can accept two answers, so this is a lenient measure.
