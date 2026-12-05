@@ -292,6 +292,9 @@ enginepair = ["modelreal", "arch-aarch64/enginepair"]
 modeltwo = ["enginepair"]
 # BENCH ONLY (conductor #1901): a PC-sample histogram of the worker core during the [P-model-real] job, per phase
 pcsample = ["modelreal", "arch-aarch64/pcsample"]
+# BENCH ONLY (conductor ask on #1815, 2026-12-05): [P-model-membw], sustained read bandwidth of the model window on
+# one, two and three worker cores at once. Adds a worker read job with no window check.
+membw = ["modelreal", "arch-aarch64/membw"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]

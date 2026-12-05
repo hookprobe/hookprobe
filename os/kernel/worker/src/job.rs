@@ -38,6 +38,9 @@ pub mod op {
     /// S1c: a bounded busy job. `a` = iterations of a small integer loop, `b` = budget in counter ticks. value =
     /// the loop's checksum when it finishes in budget; status DEADLINE (value = iterations done) when it does not.
     pub const SPIN: u32 = 4;
+    /// `membw` feature only (bench): value = wrapping sum of `b` u64 words at address `a`, with NO window check.
+    /// The worker's private page tables decide what it can read (a fault parks the core). `[P-model-membw]`.
+    pub const SUM64_BENCH: u32 = 0xBAD2;
     /// S2: y = W·x over int8 (i32 accumulate). `a` = address of a [`GemvParams`](super::GemvParams) block in the
     /// granted window; W and x must lie in the window too. value = [`hash_i32`](super::hash_i32) of y.
     pub const GEMV_I8: u32 = 0x10;

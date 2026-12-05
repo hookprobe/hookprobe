@@ -136,6 +136,16 @@ pub fn execute(j: &Job, window_base: u64, window_len: u64, engine: usize, clock:
             };
             (status::UNKNOWN_OP, 0)
         }
+        #[cfg(all(feature = "membw", target_arch = "aarch64"))]
+        op::SUM64_BENCH => {
+            if j.a & 7 != 0 || j.b > (1 << 27) {
+                return done(j, status::OUT_OF_WINDOW, 0);
+            }
+            // SAFETY: deliberately not window-checked (bench); the worker's page tables decide, a fault parks
+            // this core. Aligned and bounded above.
+            let s = unsafe { core::slice::from_raw_parts(j.a as usize as *const u64, j.b as usize) };
+            (status::OK, job::sum64(s))
+        }
         #[cfg(all(feature = "mmu-probe", target_arch = "aarch64"))]
         op::PROBE_READ => {
             // SAFETY: deliberately unchecked; the worker's page tables decide (a fault parks this core).
