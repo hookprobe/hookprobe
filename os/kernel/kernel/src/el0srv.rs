@@ -194,6 +194,24 @@ mod imp {
         /// Run once after each fault / budget overrun, before the server's next call (the bus server: recover the SDHCI
         /// controller if the fault left a transfer in flight — ADR 0065 claims C1/C5).
         pub on_fault: Option<fn() -> u8>,
+        pages: Pages,
+        /// M3.5c: the worker core this server runs on as a stream (None = excursions on core 0).
+        #[cfg(feature = "el0stream")]
+        stream: Option<Stream>,
+    }
+
+    /// M3.5c: a server on a worker core of its own.
+    #[cfg(feature = "el0stream")]
+    struct Stream {
+        port: arch_aarch64::smp::Port,
+        /// What the loop moves (`STREAM_FAKE` / `STREAM_BUS` / 0), with the bus parameters.
+        mode: u32,
+        sdb: u32,
+        flags: u32,
+        /// The task is inside its loop (false: parked after a fault, waiting for the hold-off).
+        running: bool,
+        /// H_BEAT at the last liveness check.
+        beat: u32,
     }
 
     fn alloc() -> usize {
@@ -216,6 +234,24 @@ mod imp {
         Dev,
         /// Step 2's fake device: a RAM page, mapped as data.
         FakeDev,
+    }
+    /// Every page of a server as mapped (va, frame, kind): what a worker core's tables need to host it (M3.5c).
+    const PAGES_MAX: usize = 128;
+    struct Pages {
+        list: [(usize, usize, Kind); PAGES_MAX],
+        n: usize,
+        /// More pages than the list holds: the server runs as excursions, never as a stream.
+        over: bool,
+    }
+    /// `map`, recorded.
+    fn mapr(a: &crate::el0as::El0As, pg: &mut Pages, va: usize, pa: usize, k: Kind) -> bool {
+        if pg.n < PAGES_MAX {
+            pg.list[pg.n] = (va, pa, k);
+            pg.n += 1;
+        } else {
+            pg.over = true;
+        }
+        map(a, va, pa, k)
     }
     /// Map one page into THIS server's own address space (ADR 0065 S0).
     fn map(a: &crate::el0as::El0As, va: usize, pa: usize, k: Kind) -> bool {
@@ -265,6 +301,7 @@ mod imp {
         let base = sp.base;
         let parsed = crate::elf::parse(sp.elf).map_err(|_| "ELF parse")?;
         let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
+        let mut pages = Pages { list: [(0, 0, Kind::Data); PAGES_MAX], n: 0, over: false };
         let mut s = Server {
             name: sp.name,
             elf: sp.elf,
@@ -293,6 +330,9 @@ mod imp {
             sup: hal::superv::Sup::new(hal::superv::entry(sp.name).unwrap_or(&hal::superv::TABLE[0])),
             cid: hal::superv::component_id(sp.name),
             on_fault: None,
+            pages: Pages { list: [(0, 0, Kind::Data); PAGES_MAX], n: 0, over: false },
+            #[cfg(feature = "el0stream")]
+            stream: None,
         };
         for g in parsed.segs[..parsed.nsegs].iter() {
             if g.vaddr < base || g.vaddr + g.memsz > base + IMAGE_MAX {
@@ -324,19 +364,19 @@ mod imp {
                 } else {
                     Kind::DataRo
                 };
-                if !map(&aspace, g.vaddr + voff, f, k) {
+                if !mapr(&aspace, &mut pages, g.vaddr + voff, f, k) {
                     return Err("map image page refused");
                 }
             }
         }
         for p in 0..STACK_PAGES {
             let f = alloc();
-            if f == 0 || !map(&aspace, base + STACK_OFF + p * 0x1000, f, Kind::Data) {
+            if f == 0 || !mapr(&aspace, &mut pages, base + STACK_OFF + p * 0x1000, f, Kind::Data) {
                 return Err("map stack refused");
             }
         }
         let c = alloc();
-        if c == 0 || !map(&aspace, base + CTRL_OFF, c, Kind::Data) {
+        if c == 0 || !mapr(&aspace, &mut pages, base + CTRL_OFF, c, Kind::Data) {
             return Err("map control page refused");
         }
         zero(c);
@@ -344,12 +384,12 @@ mod imp {
         match grant {
             Grant::None => {}
             Grant::Fake(d) => {
-                if !map(&aspace, base + DEV_OFF, d, Kind::FakeDev) {
+                if !mapr(&aspace, &mut pages, base + DEV_OFF, d, Kind::FakeDev) {
                     return Err("map device refused");
                 }
             }
             Grant::Mmio(d) => {
-                if !map(&aspace, base + DEV_OFF, d, Kind::Dev) {
+                if !mapr(&aspace, &mut pages, base + DEV_OFF, d, Kind::Dev) {
                     return Err("map device refused");
                 }
             }
@@ -357,7 +397,7 @@ mod imp {
         for (off, r) in [(RX_OFF, &mut s.rx), (TX_OFF, &mut s.tx)].into_iter().filter(|_| sp.rings) {
             for p in 0..RING_PAGES {
                 let f = alloc();
-                if f == 0 || !map(&aspace, base + off + p * 0x1000, f, Kind::Data) {
+                if f == 0 || !mapr(&aspace, &mut pages, base + off + p * 0x1000, f, Kind::Data) {
                     return Err("map ring refused");
                 }
                 zero(f);
@@ -366,7 +406,7 @@ mod imp {
         }
         for p in 0..sp.state_pages.min(WPA_STATE_PAGES) {
             let f = alloc();
-            if f == 0 || !map(&aspace, base + sp.state_off + p * 0x1000, f, Kind::Data) {
+            if f == 0 || !mapr(&aspace, &mut pages, base + sp.state_off + p * 0x1000, f, Kind::Data) {
                 return Err("map state refused");
             }
             zero(f);
@@ -375,10 +415,11 @@ mod imp {
         }
         if let Some((off, writable)) = sp.keyx {
             let f = keyx_frame();
-            if f == 0 || !map(&aspace, base + off, f, if writable { Kind::Data } else { Kind::DataRo }) {
+            if f == 0 || !mapr(&aspace, &mut pages, base + off, f, if writable { Kind::Data } else { Kind::DataRo }) {
                 return Err("map key-transfer page refused");
             }
         }
+        s.pages = pages;
         crate::el0as::register(sp.name, s.entry, s.aspace);
         Ok(s)
     }
@@ -396,11 +437,23 @@ mod imp {
             if !self.sup.ready(t) || !crate::superv::cpu_admit_at(self.cid, t) {
                 return Call::Backoff;
             }
+            // M3.5c: a stream that is parked is sent back in first (it reads the entry command from the same header).
+            #[cfg(feature = "el0stream")]
+            if self.stream.is_some() && !self.stream_tick() {
+                return Call::Backoff;
+            }
             self.w32(H_MAGIC, self.magic);
             self.w32(H_CMD, cmd);
             self.w32(H_STATUS, ST_PANIC);
             self.calls += 1;
             let t0 = crate::clock::ticks();
+            #[cfg(feature = "el0stream")]
+            let how = if self.stream.is_some() {
+                self.remote()
+            } else {
+                crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, self.budget_us)
+            };
+            #[cfg(not(feature = "el0stream"))]
             let how = crate::el0as::excursion(&self.aspace, self.entry, self.sp_top, self.budget_us);
             crate::superv::cpu_charge(self.cid, t0); // H5
             let st = if how == crate::Excursion::Exited { self.r32(H_STATUS) } else { ST_PANIC };
@@ -416,6 +469,8 @@ mod imp {
                         us, self.budget_us, self.sup.streak + 1, ["nothing in flight", "reset+abort+terminate", "reset did NOT clear", "-", "-", "-", "-", "-", "-", "n/a"][rec as usize]));
                 }
                 let _ = crate::superv::server_fault(self.name, how == crate::Excursion::Timeout); // H1: one journal entry per episode
+                #[cfg(feature = "el0stream")]
+                self.stream_park(); // the task must be off its core before its memory is reset
                 self.reset();
                 let _ = self.sup.fault(now_ms()); // H2: the table's capped exponential hold-off
                 return Call::Fault;
@@ -424,6 +479,168 @@ mod imp {
                 crate::superv::server_ok(self.name); // H1: the first good call after a fault closes the entry
             }
             Call::Done(st, self.r32(H_R0), self.r32(H_SERVED))
+        }
+        /// M3.5c: grant every page of this server to worker `idx` (before that worker starts). False = refused (the
+        /// worker already runs, an address is taken, or the server has more pages than the list holds).
+        #[cfg(feature = "el0stream")]
+        pub fn stream_grant(&self, idx: usize) -> bool {
+            use arch_aarch64::smp::{grant_el0, El0Kind};
+            !self.pages.over
+                && self.pages.list[..self.pages.n].iter().all(|&(va, pa, k)| {
+                    let kind = match k {
+                        Kind::Code => El0Kind::Text,
+                        Kind::DataRo => El0Kind::Rodata,
+                        Kind::Data | Kind::FakeDev => El0Kind::Data,
+                        Kind::Dev => El0Kind::Device,
+                    };
+                    grant_el0(idx, va as u64, pa as u64, 0x1000, kind).is_ok()
+                })
+        }
+        /// M3.5c: run this server as a stream on the worker behind `port` (granted with [`Self::stream_grant`], in
+        /// its executive). `mode` is what its loop moves; `sdb` / `flags` are the bus parameters. On a refusal the
+        /// port comes back and the server stays on excursions.
+        #[cfg(feature = "el0stream")]
+        pub fn stream_start(&mut self, port: arch_aarch64::smp::Port, mode: u32, sdb: u32, flags: u32) -> Result<(), arch_aarch64::smp::Port> {
+            self.restore(); // a fresh incarnation: image data, control page and rings as loaded
+            self.stream = Some(Stream { port, mode, sdb, flags, running: false, beat: 0 });
+            if self.stream_enter() {
+                return Ok(());
+            }
+            let st = self.stream.take();
+            self.restore();
+            match st {
+                Some(st) => Err(st.port),
+                None => unreachable!(),
+            }
+        }
+        /// Write the entry command and send the worker into the task; true once its loop beats (within 1 s).
+        #[cfg(feature = "el0stream")]
+        fn stream_enter(&mut self) -> bool {
+            use arch_aarch64::smp::worker::job::{op, Job};
+            let (entry, sp, magic) = (self.entry as u64, self.sp_top as u64, self.magic);
+            let Some((mode, sdb, flags)) = self.stream.as_ref().map(|s| (s.mode, s.sdb, s.flags)) else { return false };
+            self.w32(H_MAGIC, magic);
+            self.w32(H_CMD, CMD_STREAM);
+            self.w32(H_STREAM_SDB, sdb);
+            self.w32(H_STREAM_FLAGS, flags);
+            self.w32(H_STREAM, mode);
+            unsafe { core::arch::asm!("dsb ish", options(nostack)) };
+            let Some(st) = self.stream.as_mut() else { return false };
+            if !st.port.submit(Job { id: 0x57F1, op: op::EL0_ENTER, a: entry, b: sp }) {
+                return false;
+            }
+            // one ring, once the worker has an interrupt mask: a second one would arrive inside the task and end it
+            let t0 = crate::clock::ticks();
+            while !st.port.doorbell() {
+                if crate::clock::ticks().wrapping_sub(t0) > crate::clock::freq() {
+                    return false;
+                }
+                core::hint::spin_loop();
+            }
+            let ctrl = self.ctrl;
+            let beat = || unsafe { core::ptr::read_volatile((ctrl + H_BEAT) as *const u32) };
+            loop {
+                if beat() != 0 {
+                    st.running = true;
+                    st.beat = beat();
+                    return true;
+                }
+                let (ended, refused) = (st.port.el0_exit(), st.port.poll());
+                if ended.is_some() || refused.is_some() || crate::clock::ticks().wrapping_sub(t0) > crate::clock::freq() {
+                    // Why, in one line: the task ended at once (ESR / FAR), the worker refused the request (its
+                    // answer), or neither within 1 s (then the task may be running without beating: stop it).
+                    arch_aarch64::_print(format_args!(
+                        " [EL0-STREAM] {} did not start on core {}: ended {:x?} refused {:?} entry {:#x} stack {:#x}\n",
+                        self.name, st.port.idx, ended, refused.map(|d| (d.status, d.value)), self.entry, self.sp_top
+                    ));
+                    if ended.is_none() && refused.is_none() {
+                        let _ = st.port.el0_stop();
+                    }
+                    if st.port.el0_exit().is_some() {
+                        let _ = arch_aarch64::smp::recover_worker(&mut st.port);
+                    }
+                    return false;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        /// One command to the running stream: advance H_REQ, wake the worker, wait for H_ACK within the budget.
+        #[cfg(feature = "el0stream")]
+        fn remote(&mut self) -> crate::Excursion {
+            let req = self.r32(H_REQ).wrapping_add(1);
+            let word = |off: usize| unsafe { core::sync::atomic::AtomicU32::from_ptr((self.ctrl + off) as *mut u32) };
+            word(H_REQ).store(req, core::sync::atomic::Ordering::Release);
+            unsafe { core::arch::asm!("sev", options(nomem, nostack)) };
+            let Some(st) = self.stream.as_ref() else { return crate::Excursion::Fault };
+            let (t0, budget) = (crate::clock::ticks(), self.budget_us.saturating_mul(crate::clock::freq() / 1_000_000));
+            loop {
+                if word(H_ACK).load(core::sync::atomic::Ordering::Acquire) == req {
+                    return crate::Excursion::Exited;
+                }
+                if st.port.el0_exit().is_some() {
+                    return crate::Excursion::Fault;
+                }
+                if crate::clock::ticks().wrapping_sub(t0) > budget {
+                    return crate::Excursion::Timeout;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        /// Take the task off its core (stopped from outside if it still runs) and bring the worker back into its
+        /// executive. After this the server's memory is core 0's alone.
+        #[cfg(feature = "el0stream")]
+        fn stream_park(&mut self) {
+            let Some(st) = self.stream.as_mut() else { return };
+            if !st.running {
+                return;
+            }
+            st.running = false;
+            if st.port.el0_exit().is_none() && !st.port.el0_stop() {
+                arch_aarch64::_print(format_args!(" [EL0-STREAM] core {} did not stop: it is left out, the server goes back to excursions\n", st.port.idx));
+                self.stream = None; // the core is lost to us; never reset memory under a running task twice
+                return;
+            }
+            if arch_aarch64::smp::recover_worker(&mut st.port).is_err() {
+                arch_aarch64::_print(format_args!(" [EL0-STREAM] core {} did not come back: the server goes back to excursions\n", st.port.idx));
+                self.stream = None;
+            }
+        }
+        /// The stream's supervision, from core 0's loop (and before every command). A task that ended on its own (a
+        /// fault outside a command) is counted and reset like a faulted call; a parked one is sent back in once the
+        /// hold-off is over. True = the stream is running.
+        #[cfg(feature = "el0stream")]
+        pub fn stream_tick(&mut self) -> bool {
+            let Some(st) = self.stream.as_mut() else { return false };
+            if st.running {
+                if st.port.el0_exit().is_none() {
+                    return true;
+                }
+                self.faults += 1;
+                self.last_fault_ticks = crate::clock::ticks();
+                let _ = self.on_fault.map(|h| h());
+                let _ = crate::superv::server_fault(self.name, false);
+                self.stream_park();
+                self.reset();
+                let _ = self.sup.fault(now_ms());
+                return false;
+            }
+            if !self.sup.ready(now_ms()) {
+                return false;
+            }
+            self.stream_enter()
+        }
+        /// (running, the loop's beat counter, frames into the RX ring, frames out of the TX ring, of those sent).
+        #[cfg(feature = "el0stream")]
+        pub fn stream_stats(&self) -> (bool, u32, u32, u32, u32) {
+            (self.stream.as_ref().is_some_and(|s| s.running), self.r32(H_BEAT), self.r32(H_STREAM_RX), self.r32(H_STREAM_TXPOP), self.r32(H_STREAM_TXSENT))
+        }
+        /// End the stream and hand the worker back (in its executive). The server is reset and serves excursions.
+        #[cfg(feature = "el0stream")]
+        pub fn stream_stop(&mut self) -> Option<arch_aarch64::smp::Port> {
+            self.stream_park();
+            let st = self.stream.take()?;
+            self.restore();
+            Some(st.port)
         }
         /// Restore the image's writable pages, zero the control page and both rings (nothing a crashed driver left
         /// behind is trusted by its next incarnation).
@@ -677,6 +894,163 @@ mod imp {
     }
 
     /// `[P-el0srv]` (QEMU): the resident substrate with the fake device.
+    /// M3.5c gate `[P-el0srv-stream]` (QEMU `-smp 2`, feature `smpstream-gate`): el0-wifi with the fake device runs
+    /// as a stream on core 1. Frames go both ways through the rings while both cores run; commands are served
+    /// between them; a fault inside a command, a command that never answers and a fault of the loop itself each end
+    /// in a reset and a restart on the same core; at the end the core is handed back and serves a job.
+    #[cfg(all(feature = "smpstream-gate", not(feature = "cm5")))]
+    pub fn stream_selftest() -> bool {
+        use arch_aarch64::smp::{self, worker::job::{op, status, Job}, Port, StartResult};
+        let fail = |why: &str| -> bool {
+            arch_aarch64::_print(format_args!(" [P-el0srv-stream] FAIL — {}\n", why));
+            false
+        };
+        let dev = alloc();
+        if dev == 0 {
+            return fail("no frame for the fake device");
+        }
+        zero(dev);
+        let mut s = match load(Grant::Fake(dev)) {
+            Ok(s) => s,
+            Err(why) => return fail(why),
+        };
+        s.budget_us = 200_000; // the spin case waits this long once
+        if !s.stream_grant(1) {
+            return fail("the server's pages were not granted to core 1");
+        }
+        hal::IrqController::init(&arch_aarch64::Gic);
+        let Some(port) = Port::prepare(1) else { return fail("core 1 has no port") };
+        // SAFETY: core 0, on the kernel's own tables, core 1 never started in this build.
+        let (r, port) = unsafe { smp::start_core(1, 1, 0x5EED_0000_0000_1234, false, Some(port)) };
+        let (StartResult::Up, Some(port)) = (r, port) else { return fail("core 1 did not start (QEMU needs -smp 2)") };
+        if s.stream_start(port, STREAM_FAKE, 0, 0).is_err() {
+            return fail("the stream did not start");
+        }
+        let d16 = |off: usize| unsafe { core::ptr::read_volatile((dev + off) as *const u16) };
+        let set16 = |off: usize, v: u16| unsafe {
+            core::ptr::write_volatile((dev + off) as *mut u16, v);
+            core::arch::asm!("dsb ish", "sev", options(nostack));
+        };
+        let wait = |cond: &mut dyn FnMut() -> bool| -> bool {
+            let t0 = crate::clock::ticks();
+            loop {
+                if cond() {
+                    return true;
+                }
+                if crate::clock::ticks().wrapping_sub(t0) > crate::clock::freq() {
+                    return false;
+                }
+                core::hint::spin_loop();
+            }
+        };
+        // Frames both ways, `n` each, lengths and bytes varying; the kernel pops and pushes while the server runs.
+        let mut flow = |s: &mut Server, n: u32, tag: u8| -> bool {
+            let mut out = [0u8; ring::FRAME_MAX];
+            for i in 0..n {
+                let len = 60 + (i as usize * 53) % 1400;
+                let byte = |k: usize| (i as usize + k) as u8 ^ tag;
+                // device -> RX ring -> kernel
+                for k in 0..len {
+                    unsafe { core::ptr::write_volatile((dev + FDEV_RX_DATA + k) as *mut u8, byte(k)) };
+                }
+                set16(FDEV_RX_LEN, len as u16);
+                let mut got = ring::Pop::Empty;
+                if !wait(&mut || {
+                    got = s.rx_pop(&mut out);
+                    got != ring::Pop::Empty
+                }) || got != ring::Pop::Frame(len)
+                    || !(0..len).all(|k| out[k] == byte(k))
+                {
+                    return false;
+                }
+                // kernel -> TX ring -> device
+                for (k, b) in out[..len].iter_mut().enumerate() {
+                    *b = !byte(k);
+                }
+                if !s.tx_push(&out[..len]) {
+                    return false;
+                }
+                unsafe { core::arch::asm!("sev", options(nomem, nostack)) };
+                if !wait(&mut || d16(FDEV_TX_LEN) as usize == len)
+                    || !(0..len).all(|k| unsafe { core::ptr::read_volatile((dev + FDEV_TX_DATA + k) as *const u8) } == !byte(k))
+                {
+                    return false;
+                }
+                set16(FDEV_TX_LEN, 0);
+            }
+            true
+        };
+        const N: u32 = 300;
+        if !flow(&mut s, N, 0x00) {
+            return fail("a frame did not cross whole and in order (first run)");
+        }
+        let (run, beat, rx, txp, txs) = s.stream_stats();
+        if !(run && beat > 0 && rx == N && txp == N && txs == N) {
+            return fail("the stream's counters do not match the frames moved");
+        }
+        // Commands between frames: served by the loop, with the same answers as an excursion.
+        let cmds = matches!(s.call(CMD_INIT), Call::Done(ST_OK, 0, 1))
+            && matches!(s.call(0x7777), Call::Done(ST_BAD_CMD, ..))
+            && matches!(s.call(CMD_STREAM), Call::Done(ST_BAD_CMD, ..))
+            && {
+                let mut o = [0u8; 16];
+                matches!(s.call_io(CMD_KEYX_PEEK, &[], &mut o), (Call::Done(ST_OK, ..), 16))
+            }
+            && flow(&mut s, 20, 0x11);
+        if !cmds {
+            return fail("a command to the running stream was not answered as an excursion answers it");
+        }
+        // A fault inside a command: counted, the server reset, the core recovered; after the hold-off it streams again.
+        let again = |s: &mut Server| -> bool {
+            let t0 = crate::clock::ticks();
+            while !s.stream_tick() {
+                if crate::clock::ticks().wrapping_sub(t0) > 2 * crate::clock::freq() {
+                    return false;
+                }
+                core::hint::spin_loop();
+            }
+            true
+        };
+        let f0 = s.faults;
+        if s.call(CMD_SELFTEST_FAULT) != Call::Fault || s.faults != f0 + 1 || s.call(CMD_INIT) != Call::Backoff {
+            return fail("a faulting command was not contained and counted");
+        }
+        if !again(&mut s) || s.stream_stats().2 != 0 || !flow(&mut s, 20, 0x22) || !matches!(s.call(CMD_INIT), Call::Done(ST_OK, 0, 1)) {
+            return fail("the stream did not come back clean after a faulting command");
+        }
+        // A command that never answers: the budget ends it, core 0 stops the task from outside.
+        if s.call(CMD_SELFTEST_SPIN) != Call::Fault || s.faults != f0 + 2 {
+            return fail("a command that never answers was not ended by the budget");
+        }
+        if !again(&mut s) || !flow(&mut s, 20, 0x33) {
+            return fail("the stream did not come back after a stopped command");
+        }
+        // A hostile producer index while the stream runs: the kernel refuses the ring and resyncs, as with excursions.
+        let bad0 = s.bad_rings;
+        s.rx.store32(0, 5000);
+        let mut out = [0u8; ring::FRAME_MAX];
+        if s.rx_pop(&mut out) != ring::Pop::Bad || s.bad_rings != bad0 + 1 {
+            return fail("a hostile RX index was not refused");
+        }
+        // Hand the core back: the task is stopped, the worker serves a job again.
+        let Some(mut port) = s.stream_stop() else { return fail("the stream did not stop") };
+        let echo = port.submit(Job { id: 3, op: op::ECHO, a: 6, b: 10 }) && port.doorbell() && {
+            let mut d = None;
+            wait(&mut || {
+                d = port.poll();
+                d.is_some()
+            }) && d.is_some_and(|d| d.id == 3 && d.status == status::OK && d.value == 6 ^ 10)
+        };
+        if !echo || !matches!(s.call(CMD_INIT), Call::Done(ST_OK, 0, 1)) {
+            return fail("after the stream ended the core did not serve a job, or the server did not serve an excursion");
+        }
+        arch_aarch64::_print(format_args!(
+            " [P-el0srv-stream] PASS — el0-wifi (fake device) ran as a stream on core 1, an EL0 task on that core's own tables: {} + 60 frames each way through the two rings with both cores running, every one whole and in order; commands served by the loop between frames (INIT, an unknown one, the entry command refused, a reply with data); a faulting command and a command that never answers each ended in a counted fault ({} in all), a reset and a restart on the same core after the hold-off; a hostile RX index was refused and resynced; the core was handed back and served a job, and the server answered an excursion again\n",
+            N, s.faults - f0
+        ));
+        true
+    }
+
     pub fn selftest() -> bool {
         let dev = alloc();
         if dev == 0 {

@@ -57,7 +57,7 @@ export CARGO_TARGET_DIR=target/mc
 # hsh: the shell's web carrier POST /api/hsh + [P-hsh-web] (R6 = D, owner-signed HQMGMT1 envelopes)
 # GET /api/system reports the build id; pin one so the assertion checks it is THIS build's
 export HEQK_BUILD_ID="${HEQK_BUILD_ID:-mc-e2e}"
-cargo build -p kernel --features mcserve,wpa3,hsh >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
+cargo build -p kernel --features mcserve,wpa3,hsh,smpstream-gate >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 KERNEL=target/mc/aarch64-unknown-none-softfloat/debug/kernel
 
 echo "[1b] boot disk with an owner key (ADR 0037 D3 (retired 2026-11-12; see in part 0051 / 0054 / 0058 / 0059): the device stores only a salted verifier)"
@@ -104,7 +104,7 @@ print(ps.mgmt_envelope(ps.load(sys.argv[5]), bytes.fromhex(e['device_id']), byte
 JAR=$(mktemp)
 
 echo "[2] boot heqk in QEMU (host :$HTTP→80, :$P4444→4444, :$P23→23)"
-qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \
+qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 2 -m 512M -nographic -serial mon:stdio -semihosting \
   -global virtio-mmio.force-legacy=false \
   -netdev user,id=n0,hostfwd=tcp:$HOST:$HTTP-:80,hostfwd=tcp:$HOST:$P4444-:4444,hostfwd=tcp:$HOST:$P23-:23 \
   -device virtio-net-device,netdev=n0 \
@@ -116,7 +116,9 @@ trap cleanup EXIT
 # first: smoltcp's DHCP socket reports Deconfigured on its first poll, so the node announces the fallback before the
 # lease. Breaking on any "serving" line raced that on slow CI runners (#1218: the lease landed a moment later and every
 # API check then passed through the 10.0.2.15 port forward).
-for _ in $(seq 1 90); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG" && break; sleep 1; done
+# 180 s: the boot self-tests before the node comes up take about 90 s under TCG on a slow host (the K1 key scan
+# walks all kernel memory); the loop ends at the lease line, so a fast host waits no longer than before.
+for _ in $(seq 1 180); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG" && break; sleep 1; done
 grep -a "\[MC\]" "$LOG" | sed 's/^/        /'
 grep -qa "serving on http://10.0.2.15:80 (DHCP lease)" "$LOG" && ok "address obtained by DHCP (10.0.2.15)" || bad "no DHCP lease (expected 10.0.2.15)"
 
@@ -150,6 +152,7 @@ grep -qa "\[P-el0srv\] PASS" "$LOG" && ok "ADR 0065 step 2: the resident EL0 dri
 grep -qa "\[P-el0srv-keyer\] PASS" "$LOG" && ok "ADR 0065 step 3b: the WPA 4-way authenticator in el0-wifi — full handshake vs a simulated station, no key left on the shared page, a fault forgets the handshake ([P-el0srv-keyer])" || bad "el0srv-keyer: $(grep -a 'P-el0srv-keyer' "$LOG" | head -2 | cut -c1-400)"
 grep -qa "\[P-el0srv-sae\] PASS" "$LOG" && ok "ADR 0065 steps 3c/3d: WPA3-SAE + PMKSA in el0-wifi vs a real SAE station — 4-way keyed from the server's own PMK, the kernel never holds it ([P-el0srv-sae])" || bad "el0srv-sae: $(grep -a 'P-el0srv-sae' "$LOG" | head -2 | cut -c1-500)"
 grep -qa "\[P-el0-as\] PASS" "$LOG" && ok "ADR 0065 S0: every resident EL0 server (el0-wifi, el0-hsh, el0-lansvc, el0-tlshost) in its own address space — no server can read another's pages, none is in the kernel's EL0 table ([P-el0-as])" || bad "el0-as: $(grep -a 'P-el0-as' "$LOG" | head -3 | cut -c1-400)"
+grep -qa "\[P-el0srv-stream\] PASS" "$LOG" && ok "M3.5c: el0-wifi as a stream on a worker core (QEMU -smp 2): frames both ways through the two rings with both cores running, commands served by the loop, a faulting command and a command that never answers each reset and restarted on the same core, the core handed back ([P-el0srv-stream])" || bad "el0srv-stream: $(grep -a 'P-el0srv-stream' "$LOG" | head -1)"
 grep -qa "\[P-el0srv-split\] PASS" "$LOG" && ok "ADR 0065 step 4g S1: the Wi-Fi bus server (el0-wifi) and the WPA security server (el0-wpa) are supervised apart — a bus fault never resets el0-wpa or touches its persistent state, the state survives el0-wpa's own restart, a full wipe zeroes it, the key-transfer page is RW in el0-wpa and read-only in el0-wifi ([P-el0srv-split])" || bad "el0srv-split: $(grep -a 'P-el0srv-split' "$LOG" | head -2 | cut -c1-500)"
 grep -qa "\[P-el0wpa-contain\] PASS" "$LOG" && ok "ADR 0065 step 4g S2: per-station fault containment in el0-wpa — a fault in one station's call forgets only that station (another station's handshake and the PMKSA cache survive the restart), a second fault in a row drops only its PMKSA entry, a fault outside any station call full-wipes ([P-el0wpa-contain])" || bad "el0wpa-contain: $(grep -a 'P-el0wpa-contain' "$LOG" | head -2 | cut -c1-600)"
 grep -qa "\[P-el0wpa-k1\] PASS" "$LOG" && ok "ADR 0065 step 4g S3d K1: after SAE + WPA2 joins and new group keys, the kernel's rodata/data/bss/heap hold none of the keys el0-wpa made (SAE PMK, TK, PSK PMK, GTK, IGTK) ([P-el0wpa-k1])" || bad "el0wpa-k1: $(grep -a 'P-el0wpa-k1' "$LOG" | head -2 | cut -c1-600)"
@@ -393,13 +396,13 @@ kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
 PART=$(mktemp); dd if="$DISK" of="$PART" bs=512 skip=2048 count=129024 status=none
 mcopy -i "$PART" "$TLSD/MCTLS.CRT" ::MCTLS.CRT && dd if="$PART" of="$DISK" bs=512 seek=2048 conv=notrunc status=none; rm -f "$PART"
 LOG2=$(mktemp /tmp/mc-e2e-qemu-tls.XXXX.log); HTTPS=$HTTPS_PORT; BS="https://heqk.local:$HTTPS"
-qemu-system-aarch64 -M virt -cpu cortex-a72 -m 512M -nographic -serial mon:stdio -semihosting \
+qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 2 -m 512M -nographic -serial mon:stdio -semihosting \
   -global virtio-mmio.force-legacy=false \
   -netdev user,id=n0,hostfwd=tcp:$HOST:$HTTP-:80,hostfwd=tcp:$HOST:$HTTPS-:443,hostfwd=tcp:$HOST:$P4444-:4444 \
   -device virtio-net-device,netdev=n0 \
   -drive file="$DISK",format=raw,if=none,id=hd0 -device virtio-blk-device,drive=hd0 -kernel "$KERNEL" >"$LOG2" 2>&1 &
 QPID=$!
-for _ in $(seq 1 90); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG2" && break; sleep 1; done
+for _ in $(seq 1 180); do grep -qa "\[MC\] heqk Mission Control serving on http://10.0.2.15" "$LOG2" && break; sleep 1; done
 C=(--cacert "$TLSD/ca/ca.pem" --resolve "heqk.local:$HTTPS:$HOST" -sS -m 30)
 grep -qa "HTTPS ready on :443" "$LOG2" && ok "device loaded MCTLS.CRT: HTTPS ready on :443 (EL0 TLS server)" || bad "HTTPS not ready after provisioning"
 HS=$(curl "${C[@]}" "$BS/api/health")

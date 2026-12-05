@@ -38,6 +38,33 @@ pub unsafe fn enable_doorbell(gicd: usize, gicc: usize, sgi: u32) -> u8 {
     }
 }
 
+/// M3.5c: the SGI core 0 sends to end a worker's EL0 task. Not the doorbell: a doorbell rung for a job may arrive
+/// late, and inside the task any signalled interrupt ends it.
+pub const SGI_STOP: u32 = 2;
+const GICD_ICENABLER0: usize = 0x180;
+const GICD_CPENDSGIR: usize = 0xF10;
+
+/// Before a worker drops to its EL0 task: of this CPU's SGIs and PPIs only [`SGI_STOP`] can be signalled, and a
+/// stop left pending from an earlier task is cleared. An SGI cannot be disabled on a GICv2 (its enable bit is
+/// read-as-one), so every other private interrupt gets a priority the CPU interface masks (0xF8 against PMR 0xF0;
+/// these bytes are banked per CPU). A doorbell that arrives meanwhile stays pending; the executive takes it after
+/// `enable_doorbell` has given it its priority back (on its restart).
+///
+/// # Safety
+/// `gicd` must be the device-mapped GICv2 distributor base; call on the worker core.
+pub unsafe fn only_stop(gicd: usize) {
+    unsafe {
+        write_volatile((gicd + GICD_ICENABLER0) as *mut u32, 0xFFFF_FFFF);
+        for id in 0..32 {
+            write_volatile((gicd + GICD_IPRIORITYR + id) as *mut u8, 0xF8);
+        }
+        write_volatile((gicd + GICD_CPENDSGIR + SGI_STOP as usize) as *mut u8, 0xFF);
+        write_volatile((gicd + GICD_IPRIORITYR + SGI_STOP as usize) as *mut u8, 0xA0);
+        write_volatile((gicd + GICD_ISENABLER0) as *mut u32, 1 << SGI_STOP);
+        core::arch::asm!("dsb sy", "isb", options(nostack));
+    }
+}
+
 /// Enable a private peripheral interrupt (PPI 16..31, e.g. this core's timer) in this CPU's banked distributor
 /// registers, with the same priority as the doorbell.
 ///
