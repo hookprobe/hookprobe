@@ -20,7 +20,7 @@ Classes (the worst class in a file wins: D > C > B > A):
 - **C** — cites GPL-2.0 code only as a behaviour or register-value reference ("as Linux does", "Linux uses X").
 - **D** — says it was transcribed, ported, mirrored or copied from GPL-2.0 code, or quotes its lines.
 
-Scope: every `.rs` file in `os/kernel/arch-aarch64/src` and `os/kernel/hboot/src` (62 files; `fwcfg.rs` and `virtio_rng.rs` added 2026-11-23, `smp.rs` 2026-11-27, `hboot/src/smp.rs` and `nvme.rs` 2026-11-29) and
+Scope: every `.rs` file in `os/kernel/arch-aarch64/src` and `os/kernel/hboot/src` (63 files; `fwcfg.rs` and `virtio_rng.rs` added 2026-11-23, `smp.rs` 2026-11-27, `soctemp.rs` 2026-12-05, `hboot/src/smp.rs` and `nvme.rs` 2026-11-29) and
 `os/kernel/flashstub/src` (8 files, ADR 0070 flash stub, added 2026-11-24; `tools/ci/provenance_check.py` checks it too), plus the
 files in `hal/src`, `sae/src`, `el0-wifi/src`, `el0-wpa/src` and `kernel/src` that cite an external code
 base (14 files). Paths are relative to `os/kernel`. "Linux" in a comment that means HookProbe's own
@@ -32,9 +32,9 @@ legacy Linux tier (parity notes, rule numbers, `legacy/linux-tier` ports) is not
 |---|---|---|---|---|---|
 | A | 34 | 9 | 8 | 1 | 52 |
 | B | 1 | 0 | 0 | 7 | 8 |
-| C | 9 | 2 | 0 | 6 | 17 |
+| C | 10 | 2 | 0 | 6 | 18 |
 | D | 4 | 2 | 0 | 0 | 6 |
-| Total | 48 | 13 | 8 | 14 | 83 |
+| Total | 49 | 13 | 8 | 14 | 84 |
 
 Class D files: six. They are the six entries of build-plan item L0.2 (`rng200.rs`, `hboot/src/rng.rs`, the
 `gem.rs` RP1 block, the `rtl8111.rs` outbound window and MDIO read, `hboot/src/watchdog.rs`, the SDHCI config
@@ -134,6 +134,7 @@ Citations give our file:line. Quotes are the comment's own words.
 | `arch-aarch64/src/semihosting.rs` | Arm semihosting exit (QEMU) | Arm semihosting; PSCI | specification facts | — | A |
 | `arch-aarch64/src/smccc.rs` | SMCCC over HVC: PSCI, TRNG (cloud tier) | Arm DEN0098 (:2); Linux `smccc_trng` (:3); Linux `psci_init_smccc` (:15) | "(the Linux `psci_init_smccc` procedure)" (:15) | `psci.c` GPL-2.0-only; `smccc.c` GPL-2.0-only | C |
 | `arch-aarch64/src/smp.rs` | Secondary-core start (PSCI `CPU_ON` over HVC), worker-core private stage-1 tables, GICv2 SGI doorbell glue, worker engine image load and mapping (ADR 0060 S0a/S1/S2) | Arm PSCI (DEN0022), Arm VMSAv8-64 descriptor formats, Arm GICv2 register layout | specification facts; no external code cited | — | A |
+| `arch-aarch64/src/soctemp.rs` | BCM2712 on-die temperature sensor, read-only status word (multicore plan M2.4) | device tree `avs-monitor@7d542000` and `cpu-thermal` coefficients (address, conversion); Linux `drivers/thermal/broadcom/bcm2711_thermal.c` (status word offset and field layout) | "the same offset Linux's `bcm2711_thermal` driver reads; register fact only, no code taken" | GPL-2.0+ (register-value reference) | C |
 | `hboot/src/smp.rs` (+ `hboot_secondary_entry` in `boot.s`) | ADR 0060 S0b: HBoot starts secondary cores (`hvc #4` from EL1, checked against the firmware DTB, PSCI `CPU_ON` over SMC to an EL2 trampoline that installs the boot core's stage-2) | Arm PSCI (DEN0022), Arm SMCCC (DEN0028), Arm ARM DDI0487 EL2 system registers (SCTLR/HCR/VTCR/VTTBR/CPTR/CNTHCTL/VPIDR/VMPIDR_EL2) | specification facts; no external code cited | — | A |
 | `arch-aarch64/src/nvme.rs` | ADR 0061 P2: polled NVMe over PCIe (one admin + one I/O queue pair, Identify, Create I/O CQ/SQ, NVM Read with PRP lists), DMA bounded to the model window; BAR0 sizing when no firmware assigned it | NVM Express Base Specification 2.0 (register map, admin and NVM command formats, PRP rules); PCI Local Bus / PCIe base specification (BAR sizing, class code 01:08:02) | specification facts; no external code cited | — | A |
 | `arch-aarch64/src/syscall.rs` | EL0 entry / kernel resume glue | none | no external source cited | — | A |

@@ -1072,6 +1072,8 @@ pub mod wpakeyer;
 pub mod ip6;
 /// ADR 0073 — Adaptive Radio Intelligence: the pure Wi-Fi channel / width decision core.
 pub mod ari;
+/// M2.4: SoC temperature conversion and the worker-core budget.
+pub mod thermal;
 /// G64 (b): the host-side DFS non-occupancy list (a firmware reload or a reboot loses the firmware's own NOP).
 pub mod nop;
 /// ADR 0074 D1: the HQW1 signed workload package (parse, validate, signed digest, header encoder). Behind the
