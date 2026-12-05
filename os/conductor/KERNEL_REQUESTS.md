@@ -667,7 +667,7 @@ are the operator's decision marked as such.
 
 1. **A shipped model is signed by a model-signing key pair of its own: hybrid, Ed25519 and SLH-DSA-SHA2-128s,
    both legs.** Not the boot or image root. A model signer then cannot sign an image, and an image signer cannot
-   sign a model. *(Operator's decision; the alternative is below.)*
+   sign a model. **Decided by the operator, 2026-12-05.**
 2. **The kernel reads the two public keys from its own image** (32 + 32 bytes, compiled in). The image
    signature covers them, so they are rooted in the boot chain and an OTA can rotate them. No key lies on the
    model volume or in a model file.
@@ -720,11 +720,11 @@ upload: "this vendor authorises this generation on this volume". The release sig
 "this is a HookProbe model of this line, version and role". They are independent, and I propose a shipped
 device requires both. *(Operator's decision.)*
 
-### Decisions for the operator
+### Decisions for the operator (the first is taken; two are open)
 
 | | Proposed | The alternative |
 |---|---|---|
-| Who signs a model | a model-signing key of its own, held apart from the boot root | the boot root signs models too: one key ceremony fewer, and one key that can sign everything |
+| Who signs a model | **Decided 2026-12-05: a model-signing key of its own, held apart from the boot root** | not taken: the boot root signs models too |
 | Both locks in shipping | the file's release signature and `HQMSIG1` | `HQMSIG1` alone, with the file signed under any key: then the file's own signature decides nothing |
 | How the ceremony signs | offline, on the 59-byte request (`hnx-lm pack --release-detached`, then `attach-sig`), so the secret keys never meet the 1 GB file or the build host | `hnx-lm pack --release KEYDIR` on a host that holds the keys |
 
