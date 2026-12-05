@@ -27,6 +27,9 @@ use crate::{scheme, Platform};
 
 /// Domain separation of a release model signature. A signature made for anything else does not verify here.
 pub const RELEASE_TAG: &[u8] = b"hookprobe/model-release/v1\0";
+/// The SLH-DSA context string (FIPS 205) of a release model signature. It is not the boot chain's: a signature
+/// made with a boot or image key's context does not verify as a model's even if the key were the same.
+pub const RELEASE_SLHDSA_CTX: &[u8] = b"HEQK-MODEL-v1";
 /// The gates' tag. A release policy never builds a message with it.
 pub const TEST_TAG: &[u8] = b"test/hnx";
 pub const ED25519_SIG: usize = 64;

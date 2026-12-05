@@ -85,6 +85,10 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
   The loader refuses it for the other turn; the kernel offers one turn per model window (#1981).
 - **A model's name in a job and a capability is its signed header digest** (`Loader::model_digest`, KR-8). It
   changes with the weights, the version and the role. Proposed to the kernel side; used by `hnx-lm job`.
+- **A shipped model is release-signed** (KR-9, proposed 2026-12-05): hybrid Ed25519 + SLH-DSA under a
+  model-signing key of its own, as a version of a fixed model line (`explainer`, `investigation`), opened under
+  `neuro_hnx::policy::ModelPolicy` with `Channel::Release`. Build host: `hnx-lm pack --release | --release-detached`,
+  `--release-keys`. The kernel still uses the test key; which key signs is the operator's decision.
 - **The kernel may hash the model's segments itself** (`Loader::accept_hashed`, KR-7); the loader still decides
   which digest is accepted.
 - **The engine is built without `strict-align`** and worker cores run with alignment checking off (KR-4). With
@@ -116,7 +120,8 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
   verifier → ledger) with the real model.
 - The packet path measured while a job runs. With three cores reading the model, this matters more.
 - The rule that starts an investigation: not decided (operator and HomePods; Neuro's doc 68 has the rates).
-- A model signed with the vendor key, and the Qwen3 Apache-2.0 notice beside it.
+- A model signed with the vendor's model-signing key (the tooling and the policy exist, KR-9; the key and the
+  ceremony are the operator's), and the Qwen3 Apache-2.0 notice beside it.
 
 ### For the record
 
