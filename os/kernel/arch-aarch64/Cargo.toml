@@ -77,6 +77,9 @@ smccc = []
 # kernel code. QEMU / OCI A1 only; on CM5 HBoot starts cores (S0b). Deliberately NOT `smccc`: that feature turns
 # the semihosting exit into PSCI reset/off (the cloud tier's behaviour) and would change every QEMU gate's exit code.
 smp = ["dep:heqk-worker"]
+# Worker cores with no model engine: the per-worker arenas and the engine image shrink to one page each (18 MiB of
+# .bss otherwise). Only for a gate build that starts a worker for something else (kernel `smpstream-gate`).
+smp-noengine = ["smp"]
 # KR-5 (BENCH only, kernel feature `enginepair`): one engine job on two worker cores. The helper's tables also map the
 # lead's CoreShared (stack) and arena read-write, plus one shared mate page (src/smp.rs `pair_workers`).
 enginepair = ["smp"]

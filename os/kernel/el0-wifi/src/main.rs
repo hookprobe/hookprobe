@@ -34,7 +34,74 @@ fn exit(status: u32, r0: u32) -> ! {
     wr32(H_R0, r0);
     // nothing the kernel sent (a PMK, the key data) stays on the shared page once the command is done
     hal::wpaauth::wipe(io(IN_OFF, IN_MAX));
+    leave()
+}
+
+/// The end of one command: back to the kernel (an excursion), or back to the stream loop (M3.5c).
+fn leave() -> ! {
+    if unsafe { STREAM } {
+        // The answer is in place: publish it, then start the loop again on a fresh stack (a command is still one
+        // bounded run, as an excursion is).
+        hw(H_ACK).store(unsafe { CUR_REQ }, core::sync::atomic::Ordering::Release);
+        unsafe {
+            core::arch::asm!("mov sp, {top}", "b {f}", top = in(reg) BASE + STACK_OFF + STACK_SIZE, f = sym stream_loop, options(noreturn))
+        }
+    }
     unsafe { core::arch::asm!("svc #0", in("x8") SYS_EXIT_USER, options(noreturn)) }
+}
+
+/// M3.5c: this incarnation runs as a stream (set once, by the entry command; in .bss, so a reset clears it).
+static mut STREAM: bool = false;
+/// The H_REQ value of the command in hand.
+static mut CUR_REQ: u32 = 0;
+
+/// A control-page word the other core reads or writes while this one runs.
+fn hw(off: usize) -> &'static core::sync::atomic::AtomicU32 {
+    unsafe { core::sync::atomic::AtomicU32::from_ptr((CTRL + off) as *mut u32) }
+}
+fn raw_ring(off: usize) -> ring::RawRing {
+    // SAFETY: the kernel maps RING_BYTES at each ring offset, page-aligned, for the server's whole life.
+    unsafe { ring::RawRing::new((BASE + off) as *mut u8) }
+}
+
+/// M3.5c: the stream. Each pass: one beat, a pending command if there is one (it comes back here through `leave`),
+/// then one batch each way. Nothing moved and nothing asked: wait for an event (the kernel's `sev` after a push or
+/// a request, or this core's event stream).
+extern "C" fn stream_loop() -> ! {
+    use core::sync::atomic::Ordering::{Acquire, Relaxed};
+    let (mut rx, mut tx) = (raw_ring(RX_OFF), raw_ring(TX_OFF));
+    loop {
+        hw(H_BEAT).fetch_add(1, Relaxed);
+        let req = hw(H_REQ).load(Acquire);
+        if req != hw(H_ACK).load(Relaxed) {
+            unsafe { CUR_REQ = req };
+            dispatch()
+        }
+        let moved = match rd32(H_STREAM) {
+            STREAM_FAKE => {
+                let (r, t) = poll_with(&mut rx, &mut tx);
+                hw(H_STREAM_RX).fetch_add(r, Relaxed);
+                hw(H_STREAM_TXPOP).fetch_add(t, Relaxed);
+                hw(H_STREAM_TXSENT).fetch_add(t, Relaxed);
+                r + t
+            }
+            STREAM_BUS => {
+                let flags = rd32(H_STREAM_FLAGS);
+                let bus = unsafe { &mut *core::ptr::addr_of_mut!(BUS) };
+                let i = rxvmsg::In { sdb: rd32(H_STREAM_SDB), skip_int: false, block_rx: flags & 1 != 0, max: STREAM_BATCH, cap: (flags >> 16) as u16, cardint: flags & 2 != 0 };
+                let r = hal::sdio::read_frames(bus, &mut rx, &i);
+                let t = hal::sdio::write_frames(bus, &mut tx, STREAM_BATCH);
+                hw(H_STREAM_RX).fetch_add(r.produced as u32, Relaxed);
+                hw(H_STREAM_TXPOP).fetch_add(t.popped as u32, Relaxed);
+                hw(H_STREAM_TXSENT).fetch_add(t.sent as u32, Relaxed);
+                r.produced as u32 + t.popped as u32
+            }
+            _ => 0,
+        };
+        if moved == 0 {
+            unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
+        }
+    }
 }
 
 #[panic_handler]
@@ -147,7 +214,7 @@ fn exit_lean(r0: u32) -> ! {
     io(IN_OFF, n).fill(0);
     wr32(H_STATUS, ST_OK);
     wr32(H_R0, r0);
-    unsafe { core::arch::asm!("svc #0", in("x8") SYS_EXIT_USER, options(noreturn)) }
+    leave()
 }
 
 /// Step 4c: build ONE SDPCM data frame with the sequence the kernel assigned and write it to F2 (the kernel keeps
@@ -179,19 +246,28 @@ fn dev(off: usize, n: usize) -> &'static mut [u8] {
 
 /// One poll of the fake device: its received frame (if any) into the RX ring; one TX-ring frame (if any) out to it.
 fn poll() -> u32 {
-    let mut moved = 0u32;
+    let (r, t) = poll_with(ring_at(RX_OFF), ring_at(TX_OFF));
+    r + t
+}
+/// The same over any view of the rings: (frames into the RX ring, frames out of the TX ring). In a stream the fake
+/// device holds one frame each way, so a frame goes out only once the last one was taken (`FDEV_TX_LEN` back to 0).
+fn poll_with<R: ring::RingMem + ?Sized>(rx: &mut R, tx: &mut R) -> (u32, u32) {
+    let (mut r, mut t) = (0u32, 0u32);
     let n = dev16(FDEV_RX_LEN) as usize;
-    if n > 0 && n <= FDEV_FRAME_MAX && ring::push(ring_at(RX_OFF), &dev(FDEV_RX_DATA, n)[..]) {
+    if n > 0 && n <= FDEV_FRAME_MAX && ring::push(rx, &dev(FDEV_RX_DATA, n)[..]) {
         set_dev16(FDEV_RX_LEN, 0);
-        moved += 1;
+        r = 1;
+    }
+    if unsafe { STREAM } && dev16(FDEV_TX_LEN) != 0 {
+        return (r, t);
     }
     let mut buf = [0u8; FDEV_FRAME_MAX];
-    if let ring::Pop::Frame(k) = ring::pop(ring_at(TX_OFF), &mut buf) {
+    if let ring::Pop::Frame(k) = ring::pop(tx, &mut buf) {
         dev(FDEV_TX_DATA, k).copy_from_slice(&buf[..k]);
         set_dev16(FDEV_TX_LEN, k as u16);
-        moved += 1;
+        t = 1;
     }
-    moved
+    (r, t)
 }
 
 /// Step 4d: build ONE control request with the kernel's sequence and request id and write it to F2 — one byte-mode
@@ -280,6 +356,16 @@ pub extern "C" fn _start() -> ! {
     if rd32(H_MAGIC) != MAGIC {
         exit(ST_BAD_CMD, 0);
     }
+    // M3.5c: the entry command of a stream. The loop owns the core from here.
+    if rd32(H_CMD) == CMD_STREAM {
+        unsafe { STREAM = true };
+        stream_loop()
+    }
+    dispatch()
+}
+
+/// One command (an excursion's whole run, or one request of a stream).
+fn dispatch() -> ! {
     let served = unsafe {
         SERVED += 1;
         SERVED
@@ -336,6 +422,9 @@ pub extern "C" fn _start() -> ! {
         CMD_INJECT_CMD53_STALL => unsafe {
             (*core::ptr::addr_of_mut!(BUS)).stall_next_cmd53 = true;
             exit(ST_OK, 0)
+        },
+        CMD_SELFTEST_SPIN => loop {
+            core::hint::spin_loop();
         },
         CMD_SELFTEST_FAULT => unsafe {
             write_volatile(0x8 as *mut u32, 1);

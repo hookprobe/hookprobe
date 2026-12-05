@@ -570,7 +570,7 @@ unsafe fn map_to(l1: *mut u64, va: usize, pa: usize, len: usize, attrs: u64) -> 
 /// S2b: per-worker memory for the engine (model copy, session, executor state) and its answers. Only the first
 /// ARENA_CORES cores get one (the QEMU gate uses cores 2 and 3).
 const ARENA_CORES: usize = 4;
-pub const ARENA_BYTES: usize = 4 * 1024 * 1024;
+pub const ARENA_BYTES: usize = if cfg!(feature = "smp-noengine") { 4096 } else { 4 * 1024 * 1024 };
 pub const RESULT_BYTES: usize = 64 * 1024;
 #[repr(C, align(4096))]
 struct Arena {
@@ -655,7 +655,9 @@ pub enum El0Kind {
 }
 const AP_EL0_RW: u64 = 0b01 << 6;
 const AP_EL0_RO: u64 = 0b11 << 6;
-const EL0_SEG_MAX: usize = 12;
+/// Enough for a resident server page by page (its frames are not contiguous): image, stack, control page, device,
+/// two rings.
+const EL0_SEG_MAX: usize = 192;
 #[derive(Clone, Copy)]
 struct El0Seg {
     idx: usize,
@@ -673,15 +675,17 @@ fn el0_segs() -> &'static [El0Seg] {
 }
 
 /// Grant worker `idx` one run of an EL0 task's pages: `[va, va+len)` mapped to `[pa, ..)` as `kind`, in that
-/// worker's tables only. Core 0 only, before the first `start_core`. The virtual range must be free in a worker's
-/// map (clear of the kernel image, the engine, the GIC, every arena and model window, and earlier EL0 grants).
+/// worker's tables only. Core 0 only, before THAT worker is started (its tables are built at its start and never
+/// changed; other workers may already run: no grant of theirs can be made any more, so nothing of theirs can come
+/// to overlap this one). The virtual range must be free in a worker's map (clear of the kernel image, the engine,
+/// the GIC, every arena and model window, and earlier EL0 grants).
 pub fn grant_el0(idx: usize, va: u64, pa: u64, len: u64, kind: El0Kind) -> Result<(), GrantRefusal> {
-    if WORKERS_STARTED.load(Ordering::Acquire) {
-        return Err(GrantRefusal::Started);
-    }
     let n = EL0_NSEGS.load(Ordering::Acquire);
     if idx == 0 || idx >= MAX_CORES || n >= EL0_SEG_MAX {
         return Err(GrantRefusal::Worker);
+    }
+    if block(idx).status.load(Ordering::Acquire) != ST_OFF {
+        return Err(GrantRefusal::Started);
     }
     let pg = PAGE as u64;
     let (Some(end), Some(_)) = (va.checked_add(len), pa.checked_add(len)) else { return Err(GrantRefusal::Range) };
@@ -702,21 +706,50 @@ pub fn grant_el0(idx: usize, va: u64, pa: u64, len: u64, kind: El0Kind) -> Resul
     {
         return Err(GrantRefusal::Overlap);
     }
-    // SAFETY: core 0 only, before any worker exists; the entry is written before the count publishes it.
+    // SAFETY: core 0 only; no running worker reads the list (a worker's tables and context are built from it on
+    // core 0); the entry is written before the count publishes it.
     unsafe { (*core::ptr::addr_of_mut!(EL0_SEGS))[n] = El0Seg { idx, va: va as usize, pa: pa as usize, len: len as usize, kind } };
     EL0_NSEGS.store(n + 1, Ordering::Release);
+    // The worker checks an entry and a stack against at most EL0_RUNS runs of each kind: a grant that would need
+    // more is taken back.
+    if el0_runs(idx, kind).is_none() {
+        EL0_NSEGS.store(n, Ordering::Release);
+        return Err(GrantRefusal::Range);
+    }
     Ok(())
 }
 
-/// The extents of worker `idx`'s EL0 task: ([lo, hi) of its executable pages, [lo, hi) of its writable pages).
-fn el0_extents(idx: usize) -> ((u64, u64), (u64, u64)) {
-    let ext = |want: El0Kind| {
-        el0_segs().iter().filter(|s| s.idx == idx && s.kind == want).fold((0u64, 0u64), |(lo, hi), s| {
-            let (a, b) = (s.va as u64, (s.va + s.len) as u64);
-            if hi == 0 { (a, b) } else { (lo.min(a), hi.max(b)) }
-        })
-    };
-    (ext(El0Kind::Text), ext(El0Kind::Data))
+use heqk_worker::exec::EL0_RUNS;
+/// Worker `idx`'s pages of `kind` as runs of adjacent addresses, `[lo, hi)` each (unused entries are (0, 0)). `None`
+/// when they do not fit EL0_RUNS runs.
+fn el0_runs(idx: usize, kind: El0Kind) -> Option<[(u64, u64); EL0_RUNS]> {
+    let mut runs = [(0u64, 0u64); EL0_RUNS];
+    let mut n = 0usize;
+    for s in el0_segs().iter().filter(|s| s.idx == idx && s.kind == kind) {
+        let (a, b) = (s.va as u64, (s.va + s.len) as u64);
+        if let Some(r) = runs[..n].iter_mut().find(|r| r.1 == a || r.0 == b) {
+            *r = if r.1 == a { (r.0, b) } else { (a, r.1) };
+        } else if n < EL0_RUNS {
+            runs[n] = (a, b);
+            n += 1;
+        } else {
+            return None;
+        }
+        // two runs the new pages joined become one
+        let mut i = 0;
+        while i < n {
+            if let Some(j) = (0..n).find(|&j| j != i && runs[j].0 == runs[i].1) {
+                runs[i].1 = runs[j].1;
+                runs[j] = runs[n - 1];
+                runs[n - 1] = (0, 0);
+                n -= 1;
+                i = 0;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    Some(runs)
 }
 
 /// Whether `[pa, pa+len)` overlaps any worker's granted arena (LEN read with Acquire before its PA) or the virtual
@@ -910,7 +943,7 @@ unsafe fn map_pair(l1: *mut u64, idx: usize) -> bool {
 
 /// Link VA of the engine image (see `os/kernel/worker-engine/link.ld`).
 pub const ENGINE_VA: usize = 0xB000_0000;
-pub const ENGINE_MAX: usize = 2 * 1024 * 1024;
+pub const ENGINE_MAX: usize = if cfg!(feature = "smp-noengine") { 4096 } else { 2 * 1024 * 1024 };
 const ENGINE_MAX_SEGS: usize = 8;
 
 #[repr(C, align(4096))]
@@ -1319,8 +1352,8 @@ impl Port {
                 litmus: core::ptr::addr_of!(CORES[idx].litmus) as u64,
                 pair_lead: pair_mate(idx).0,
                 pair_help: pair_mate(idx).1,
-                el0_text: el0_extents(idx).0,
-                el0_data: el0_extents(idx).1,
+                el0_text: el0_runs(idx, El0Kind::Text).unwrap_or([(0, 0); EL0_RUNS]),
+                el0_data: el0_runs(idx, El0Kind::Data).unwrap_or([(0, 0); EL0_RUNS]),
             }) as *mut Ctx
         };
         ctx
@@ -1407,6 +1440,36 @@ impl Port {
     pub fn el0_exit(&self) -> Option<(u64, u64)> {
         let b = block(self.idx);
         (b.status.load(Ordering::Acquire) == ST_FAULT).then(|| (b.esr.load(Ordering::Relaxed), b.far.load(Ordering::Relaxed)))
+    }
+
+    /// M3.5c: stop this worker's EL0 task from outside (a task that overran its budget). The task runs with IRQs
+    /// open and has no handler: the stop SGI (not the job doorbell) takes it to the worker's fault stub, which
+    /// parks the core like any exception. True once the core is parked (within 100 ms); the ESR / FAR of `el0_exit`
+    /// are then stale. The SGI stays pending and is acknowledged by the executive after `recover_worker`; sent to a
+    /// worker that is not in a task it is one spurious wake-up.
+    pub fn el0_stop(&self) -> bool {
+        let m = self.cpu_mask();
+        if m == 0 {
+            return false;
+        }
+        // SAFETY: the GICv2 distributor, device-mapped by core 0's tables.
+        unsafe { heqk_worker::gic::send_sgi(GICD, m, heqk_worker::gic::SGI_STOP) };
+        let (freq, t0): (u64, u64);
+        unsafe {
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) freq, options(nomem, nostack));
+            core::arch::asm!("mrs {}, cntpct_el0", out(reg) t0, options(nomem, nostack));
+        }
+        loop {
+            if block(self.idx).status.load(Ordering::Acquire) == ST_FAULT {
+                return true;
+            }
+            let now: u64;
+            unsafe { core::arch::asm!("mrs {}, cntpct_el0", out(reg) now, options(nomem, nostack)) };
+            if now.wrapping_sub(t0) > freq / 10 {
+                return false;
+            }
+            core::hint::spin_loop();
+        }
     }
 
     pub fn served(&self) -> u64 {

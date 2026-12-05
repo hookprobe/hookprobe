@@ -18258,6 +18258,8 @@ __smp_el0_probe:
     b.eq    30f
     cmp     x2, #4
     b.eq    10f
+    cmp     x2, #5
+    b.eq    50f
     mrs     x6, cntpct_el0          // mode 0: the counter is readable, a wfe returns (event stream), then stop
     str     x6, [x1, #40]
     wfe
@@ -18272,6 +18274,7 @@ __smp_el0_probe:
 30: mrs     x6, ttbr0_el1           // mode 3: an EL1 register
     str     x6, [x1, #32]
     svc     #0x38
+50: b       50b                     // mode 5: never ends on its own
 .balign 4096
 .popsection
 "#
@@ -18359,6 +18362,13 @@ __smp_el0_probe:
             if let Some(e) = p.el0_exit() {
                 break e;
             }
+            // mode 5: after 20 ms inside the task and still running, core 0 stops it from outside
+            if mode == 5 && rung && now().0.wrapping_sub(t0) > hz / 50 {
+                if unsafe { word(1).read_volatile() } != ROUNDS || !p.el0_stop() {
+                    return None;
+                }
+                break (0, 0);
+            }
             if now().0.wrapping_sub(t0) > hz {
                 return None;
             }
@@ -18429,8 +18439,13 @@ __smp_el0_probe:
         if !matches!(r, Some((esr, far, ROUNDS, 0)) if ec(esr) == 0x24 && far == TEXT_VA && esr & 0x3c == 0x0c && esr & 0x40 != 0) {
             fail("mode 4 (write to its own code)", r);
         }
+        // 5: a task that never ends is stopped by core 0's stop interrupt (it runs with IRQs open and has no handler).
+        let r = run(p, 5, 0);
+        if !matches!(r, Some((0, 0, ROUNDS, 0))) {
+            fail("mode 5 (a task that never ends, stopped from outside)", r);
+        }
         kprint!(
-            " [P-smp-el0] PASS core {} hosts an EL0 task on its own tables: {} rounds, the counter read, two wfe, then svc (ESR class 0x15); a write to an unmapped address, a read of the core's EL1 block, an EL1 register and a write to its own code each ended the task with the right fault and nothing written; a request outside the task's pages was refused 4 times; the core was recovered 5 times and served a job each time; a grant over taken addresses was refused\n",
+            " [P-smp-el0] PASS core {} hosts an EL0 task on its own tables: {} rounds, the counter read, two wfe, then svc (ESR class 0x15); a write to an unmapped address, a read of the core's EL1 block, an EL1 register and a write to its own code each ended the task with the right fault and nothing written; a task that never ends was stopped by core 0's stop interrupt; a request outside the task's pages was refused 4 times; the core was recovered 6 times and served a job each time; a grant over taken addresses was refused\n",
             p.idx, ROUNDS
         );
     }
