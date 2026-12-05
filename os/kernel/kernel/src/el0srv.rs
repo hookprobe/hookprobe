@@ -1931,12 +1931,16 @@ pub mod keyer {
             let flags = cfg!(feature = "wifi-bigrx") as u32 | (cfg!(feature = "sdio-cardint") as u32) << 1 | (ring::FRAME_MAX as u32) << 16;
             s.stream_start(port, STREAM_BUS, arch_aarch64::cyw43::sdio_core(), flags)?;
             *k() = K { active: true, pushed: 0, lost: 0, hostint: 0, rxerr: 0, txgo: 0, want: 0, hold: 0, hold_seq: 0, ended: s.stream_ended().0, rewind: 0, terminate: false };
-            unsafe { arch_aarch64::cyw43::EL0_STREAM = Some(arch_aarch64::cyw43::El0Stream { settle, hold, on }) };
+            unsafe { arch_aarch64::cyw43::EL0_STREAM = Some(arch_aarch64::cyw43::El0Stream { settle, hold, on, room }) };
             Ok(idx)
         }
         /// The stream is serving now.
         pub fn on() -> bool {
             bus_srv().is_some_and(|s| s.stream_running())
+        }
+        /// Free slots in the TX ring.
+        pub fn room() -> usize {
+            bus_srv().map_or(0, |s| ring::SLOTS - ring::pending(&s.tx).min(ring::SLOTS))
         }
         /// The status block's line.
         pub fn report() {
