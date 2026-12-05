@@ -61,6 +61,11 @@ pub mod op {
     /// ([`super::litmus`]), with barriers when `a & 0x100`, on the area at `b` (in this worker's own read-write
     /// memory: a worker has no writable statics). value = rounds completed.
     pub const LITMUS: u32 = 0x20;
+    /// M3.5b: leave the executive for the EL0 task core 0 mapped in this worker's tables. `a` = entry (inside the
+    /// task's executable pages), `b` = stack top (inside its writable pages). There is no result: the core runs the
+    /// task at EL0 with interrupts masked until the task takes any exception (a fault, or `svc` to stop), which
+    /// parks the core like every worker fault. A refused request is answered (OUT_OF_WINDOW / UNSUPPORTED).
+    pub const EL0_ENTER: u32 = 0x30;
 }
 
 /// P1(a): litmus tests between core 0 and a worker core (ARM ARM, "Litmus tests"). The shared words live in the
