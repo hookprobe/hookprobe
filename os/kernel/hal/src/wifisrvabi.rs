@@ -94,6 +94,9 @@ pub fn bp_reg_decode(i: &[u8]) -> Option<(u8, u8, u32, u32)> {
 }
 /// Test only: WRITE the key-transfer page — it is read-only here, so this must fault.
 pub const CMD_SELFTEST_KEYX_WRITE: u32 = 97;
+/// Selftest / gate: never answer (the kernel's budget must end it: an excursion by the watchdog, a stream by the
+/// stop interrupt).
+pub const CMD_SELFTEST_SPIN: u32 = 94;
 /// Test only: fault on purpose (the supervisor's restart path).
 pub const CMD_SELFTEST_FAULT: u32 = 99;
 /// Bench fault injection (ADR 0065 S4, kernel feature `wifi-inject` only): the next CMD53 read this server issues
@@ -120,6 +123,35 @@ pub const FDEV_FRAME_MAX: usize = 0x7f0;
 // ---- step 3b: the control page's message areas + the authenticator commands ----
 /// u32: bytes of input at IN_OFF.
 pub const H_IN_LEN: usize = 20;
+// M3.5c: the stream (the server on a worker core of its own). Entered once with `H_CMD = CMD_STREAM`, the server
+// never returns: it loops, moving frames between the device and the two rings on its own, and serves a command
+// whenever `H_REQ != H_ACK` (the kernel fills H_CMD / IN, then advances H_REQ; the server answers in H_STATUS / H_R0
+// / OUT, then sets H_ACK = H_REQ). One writer per word.
+/// u32, kernel: advanced once per command.
+pub const H_REQ: usize = 28;
+/// u32, server: set to H_REQ when that command's answer is in place.
+pub const H_ACK: usize = 32;
+/// u32, server: advanced every pass of the loop (the kernel's liveness check).
+pub const H_BEAT: usize = 36;
+/// u32, kernel: what the loop moves. 0 = nothing (commands only), [`STREAM_FAKE`], [`STREAM_BUS`].
+pub const H_STREAM: usize = 40;
+/// u32, kernel ([`STREAM_BUS`]): the SDIO core base, as `rxvmsg::In::sdb`.
+pub const H_STREAM_SDB: usize = 44;
+/// u32, kernel ([`STREAM_BUS`]): bit 0 block-mode RX, bit 1 CARD_INT gate, bits 16..32 the kernel's frame buffer size.
+pub const H_STREAM_FLAGS: usize = 48;
+/// u32 each, server: frames pushed to the RX ring / popped from the TX ring / of those written to the device.
+pub const H_STREAM_RX: usize = 52;
+pub const H_STREAM_TXPOP: usize = 56;
+pub const H_STREAM_TXSENT: usize = 60;
+/// The entry command of the stream (only as the first command of an incarnation; refused inside a stream).
+pub const CMD_STREAM: u32 = 50;
+/// Step 2's fake device, one frame each way per pass.
+pub const STREAM_FAKE: u32 = 1;
+/// The SDIO bus: `read_frames` into the RX ring, `write_frames` from the TX ring.
+pub const STREAM_BUS: u32 = 2;
+/// Frames per direction per pass of the loop (a command waits at most one pass).
+pub const STREAM_BATCH: u8 = 8;
+const _: () = assert!(H_STREAM_TXSENT + 4 <= IN_OFF);
 /// u32: bytes of output at OUT_OFF.
 pub const H_OUT_LEN: usize = 24;
 pub const IN_OFF: usize = 0x40;

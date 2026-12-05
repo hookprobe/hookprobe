@@ -778,6 +778,8 @@ pub fn run() -> ! {
     let _ = crate::tlshost::probe_selftest(); // autoheal harness H4b: the functional probe of el0-tlshost
     let _ = crate::lansvc::selftest(); // ADR 0050 D4 step 2 (loads the EL0 LAN-services server)
     let _ = crate::el0srv::selftest(); // ADR 0065 step 2: the resident EL0 driver substrate (el0-wifi + a fake device)
+    #[cfg(all(feature = "smpstream-gate", not(feature = "cm5")))]
+    let _ = crate::el0srv::stream_selftest(); // M3.5c: el0-wifi as a stream on a worker core (QEMU -smp 2)
     let _ = crate::el0srv::split_selftest(); // ADR 0065 step 4g S1: bus server + WPA security server, supervised apart
     let _ = crate::el0srv::keyer::selftest(); // ADR 0065 step 3b: the WPA 4-way in el0-wifi
     let _ = crate::lansvc::excursion_cost(200); // out-of-kernel Wi-Fi driver ADR, step 1 (QEMU: path only, times are not metal)

@@ -48,20 +48,26 @@ pub struct Ctx {
     pub pair_lead: u64,
     /// KR-5: the same word if this worker is the pair's HELPER (ENGINE_HELP), else 0. Never both on one worker.
     pub pair_help: u64,
-    /// M3.5b: the EL0 task core 0 mapped for this worker: [lo, hi) of its executable pages and of its writable
-    /// pages (all 0 = none). EL0_ENTER refuses an entry or a stack outside them.
-    pub el0_text: (u64, u64),
-    pub el0_data: (u64, u64),
+    /// M3.5b: the EL0 task core 0 mapped for this worker: its executable pages and its writable pages, as runs of
+    /// adjacent addresses, [lo, hi) each ((0, 0) = unused; all unused = no task). EL0_ENTER refuses an entry or a
+    /// stack outside them.
+    pub el0_text: [(u64, u64); EL0_RUNS],
+    pub el0_data: [(u64, u64); EL0_RUNS],
 }
 
-/// M3.5b: whether an EL0_ENTER request names an entry and a stack top inside the task core 0 mapped.
-pub fn el0_request_ok(entry: u64, sp: u64, text: (u64, u64), data: (u64, u64)) -> bool {
-    text.1 > text.0 && data.1 > data.0 && entry % 4 == 0 && entry >= text.0 && entry < text.1 && sp % 16 == 0 && sp > data.0 && sp <= data.1
+/// Runs of adjacent pages per kind a worker checks an EL0_ENTER request against.
+pub const EL0_RUNS: usize = 8;
+
+/// M3.5b: whether an EL0_ENTER request names an entry inside one run of the task's code and a stack top inside (or
+/// at the end of) one run of its writable pages.
+pub fn el0_request_ok(entry: u64, sp: u64, text: &[(u64, u64)], data: &[(u64, u64)]) -> bool {
+    entry % 4 == 0 && sp % 16 == 0 && text.iter().any(|r| r.1 > r.0 && entry >= r.0 && entry < r.1) && data.iter().any(|r| r.1 > r.0 && sp > r.0 && sp <= r.1)
 }
 
-/// M3.5b: drop to EL0. Every general register is cleared (no EL1 value reaches the task), interrupts stay masked
-/// (SPSR = EL0t with D, A, I, F set), and this core's timer is switched off so that a pending expiry cannot keep
-/// waking a `wfe` in the task. The two register changes stay after the task ends: a recovered worker's executive
+/// M3.5b: drop to EL0. Every general register is cleared (no EL1 value reaches the task). SPSR = EL0t with D, A
+/// and F masked and IRQs open: the task has no interrupt handler, so the one interrupt left enabled, core 0's stop
+/// SGI (`gic::only_stop`), ends it like any exception (M3.5c: core 0's way to stop a task that overran). This core's timer is
+/// switched off: an expiry would end the task the same way. The two register changes stay after the task ends: a recovered worker's executive
 /// does not depend on either. Never returns: the next entry to EL1 on this core is the fault stub.
 ///
 /// # Safety
@@ -83,7 +89,7 @@ unsafe fn enter_el0(entry: u64, sp: u64) -> ! {
             "isb",
             "msr elr_el1, x0",
             "msr sp_el0, x1",
-            "mov x2, #0x3c0",
+            "mov x2, #0x340",
             "msr spsr_el1, x2",
             "mov x0, xzr", "mov x1, xzr", "mov x2, xzr", "mov x3, xzr", "mov x4, xzr", "mov x5, xzr", "mov x6, xzr",
             "mov x7, xzr", "mov x8, xzr", "mov x9, xzr", "mov x10, xzr", "mov x11, xzr", "mov x12, xzr", "mov x13, xzr",
@@ -328,9 +334,13 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
     loop {
         while let Some(j) = ctx.jobs.pop() {
             ctx.busy_since.store(crate::timer::now().max(1), Ordering::Release);
-            if j.op == op::EL0_ENTER && el0_request_ok(j.a, j.b, ctx.el0_text, ctx.el0_data) {
-                // SAFETY: checked against the task core 0 mapped; busy_since stays set (core 0 reads "busy").
-                unsafe { enter_el0(j.a, j.b) }
+            if j.op == op::EL0_ENTER && el0_request_ok(j.a, j.b, &ctx.el0_text, &ctx.el0_data) {
+                // SAFETY: checked against the task core 0 mapped; busy_since stays set (core 0 reads "busy"). Only the
+                // stop interrupt can reach the task.
+                unsafe {
+                    crate::gic::only_stop(ctx.gicd);
+                    enter_el0(j.a, j.b)
+                }
             }
             let env = job::EngineEnv {
                 window: ctx.window_base,
@@ -377,17 +387,20 @@ mod tests {
 
     #[test]
     fn an_el0_request_must_name_the_tasks_own_pages() {
-        let (text, data) = ((0x1000, 0x3000), (0x3000, 0x5000));
+        let (text, data) = (&[(0x1000u64, 0x3000u64), (0, 0)][..], &[(0x3000u64, 0x5000u64), (0x9000, 0xa000)][..]);
         assert!(el0_request_ok(0x1000, 0x5000, text, data));
         assert!(el0_request_ok(0x2ffc, 0x3010, text, data));
+        assert!(el0_request_ok(0x1000, 0xa000, text, data), "a second run of writable pages");
+        assert!(!el0_request_ok(0x1000, 0x8000, text, data), "between two runs");
         assert!(!el0_request_ok(0x3000, 0x5000, text, data), "entry past the code");
         assert!(!el0_request_ok(0x0ffc, 0x5000, text, data), "entry before the code");
         assert!(!el0_request_ok(0x1002, 0x5000, text, data), "entry not on an instruction");
         assert!(!el0_request_ok(0x1000, 0x3000, text, data), "stack top at the bottom of the data");
         assert!(!el0_request_ok(0x1000, 0x5010, text, data), "stack top past the data");
         assert!(!el0_request_ok(0x1000, 0x4ff8, text, data), "stack not 16-byte aligned");
-        assert!(!el0_request_ok(0x1000, 0x5000, (0, 0), data), "no task");
-        assert!(!el0_request_ok(0x1000, 0x5000, text, (0, 0)), "no writable page");
+        assert!(!el0_request_ok(0x1000, 0x5000, &[(0, 0)], data), "no task");
+        assert!(!el0_request_ok(0x0, 0x5000, &[(0, 0)], data), "an unused run is not address 0");
+        assert!(!el0_request_ok(0x1000, 0x5000, text, &[(0, 0)]), "no writable page");
         // a host (and a worker that refused) answers the job, never enters
         let d = execute(&Job { id: 9, op: op::EL0_ENTER, a: 0x1000, b: 0x5000 }, 0, 0, 0, fake_clock, &job::EngineEnv::default());
         assert_eq!((d.id, d.status), (9, status::OUT_OF_WINDOW));

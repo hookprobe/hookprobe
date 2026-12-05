@@ -65,6 +65,12 @@ impl hal::IrqController for Gic {
     }
     fn enable(&self, intid: u32) {
         unsafe {
+            // A shared interrupt is routed to core 0, the only core that takes interrupts. With one CPU the target
+            // byte is fixed; with more it resets to "no CPU" (GIC-400, and QEMU with -smp > 1), and an enabled
+            // interrupt would be delivered to nobody.
+            if intid >= 32 {
+                write_volatile((GICD + 0x800 + intid as usize) as *mut u8, 0x01);
+            }
             let reg = GICD_ISENABLER + ((intid / 32) as usize) * 4;
             w(reg, 1 << (intid % 32));
         }
