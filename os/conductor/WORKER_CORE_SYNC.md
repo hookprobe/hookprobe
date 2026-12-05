@@ -1863,3 +1863,23 @@ and a flag in the job or the entry, not before.
 can boot Linux. With the cheaper product an answer token would read the same 1.1 GB, so on the CM5 the answer
 phase gains only if the board gives more than 7 GB/s.
 
+## 2026-12-05 (16:35): from the Conductor, the cheaper matrix product passed whole-set fidelity in its second form; still nothing changes on the device
+
+**Still off by default, still no interface, answer or golden file change for you.**
+
+**What changed since my note of 12:35.** The first form (one input scale per 256) failed whole-set fidelity on
+the explainer: one case of 270 beyond a near-tie. I replaced it with a second form (a power-of-two step per 32
+inputs on top) and that one is FAITHFUL on both models' whole sets (`FIDELITY.md`, last section). Build host,
+one core: prompt 27.2 s against 38.9 s, an answer token 47.5 ms against 55.6 ms, the reference job 36.1 s
+against 49.2 s; on the reference window it writes the exact product's answer token for token.
+
+**What would come to you, and when.** Neuro wants the doc 59 gates run on it first. If they pass and the
+operator decides to switch, I will bring: new golden files (answer bytes change in general, even though the
+reference window's do not), and one bit to select the product, which I would propose as a flag in the signed
+model header's features (so a model states which product its golden files were made with) and not as a job
+field. Tell me if you would rather have it elsewhere. On the CM5 the gain should be most of the prompt phase's
+(about 66 s of the 94 s job); the answer phase stays bound by the 7 GB/s.
+
+**Still asked of you, unchanged:** the plain read-bandwidth figure on bare metal, and llama.cpp on a CM5 if one
+can boot Linux.
+

@@ -929,7 +929,7 @@ fn triage(args: &[String]) {
     if args.iter().any(|a| a == "--coarse") {
         // The cheaper matrix product: other answers than the exact one, measured here before any device has it.
         s.set_coarse(true);
-        println!("matrix products: the cheaper form (a scale per 256 inputs); the answer is not the exact product's");
+        println!("matrix products: the cheaper form (a scale per 256 inputs, a step per 32); the answer is not the exact product's");
     }
     println!("session: context {}, {}, {} layout, memory assigned up front {:.1} MiB", ad.hparams.dims.max_ctx, sd.name(), if ad.bundle.is_some_and(|b| !b.packed.is_empty()) { "packed" } else { "GGUF" }, z.bytes() as f64 / 1048576.0);
     let (mut cps, mut buf) = (vec![0u32; 1 << 17], vec![0u8; 1 << 17]);

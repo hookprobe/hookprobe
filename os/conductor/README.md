@@ -102,28 +102,34 @@ the same answer bits are not, since any cheaper scaling changes the rounding. A 
 golden files and Neuro's gates again.
 
 **A second, cheaper product, built and off by default (`neuro_kernels::kqf`, `Model::coarse`,
-`Session::set_coarse`; build host: `hnx-lm triage --coarse`).** Still integers only and still deterministic:
-the same answer from the scalar and the NEON kernels, one token at a time or in batches, on one core or three
-(tested). The inputs carry one scale per 256 instead of one per 32, which is what llama.cpp does for these
-matrices, and a row is rounded once per 256 columns; the sums the 4-bit minimum needs are made once when the
-input is quantised. On the same quantised input it stays within the rounding steps of the exact product
-(tested on 23,009 rows); on a model its logits are other logits, so **its answers are other answers**.
+`Session::set_coarse`; build host: `hnx-lm triage --coarse`, `fidelity --packed --coarse`).** Still integers
+only and still deterministic: the same answer from the scalar and the NEON kernels, one token at a time or in
+batches, on one core or three (tested). The inputs carry one scale mantissa per 256 and a power-of-two step per
+32; the sub-blocks are summed in 32 bits and a row is rounded once per 256 columns; the sums the 4-bit minimum
+needs are made once when the input is quantised. On the same quantised input it stays within the rounding
+steps of the exact product (tested on 23,105 rows); on a model its logits are other logits, so **its answers
+are other answers**.
 
 | One core, same job | Exact product | Cheaper product | llama.cpp |
 |---|---|---|---|
-| Prompt, 1,115 tokens | 38.9 s (28.7 tokens/s) | **26.4 s (42.2 tokens/s)** | 20.1 s (55.4) |
-| One answer token | 55.6 ms | **49.8 ms** | 28.0 ms |
+| Prompt, 1,115 tokens | 38.9 s (28.7 tokens/s) | **27.2 s (41.0 tokens/s)** | 20.1 s (55.4) |
+| One answer token | 55.6 ms | **47.5 ms** | 28.0 ms |
+| The reference job | 49.2 s | **36.1 s** | about 25 s |
 
-So the prompt is 1.47 times faster and an answer token 1.12 times; llama.cpp is still 1.3 and 1.8 times ahead.
-What is left in an answer token is no longer one kernel: 35 % the `Q4_K` product, 29 % the `Q6_K` product
-(the output head), 19 % attention, 8 % the weighted sums, 4 % SwiGLU. Those last three are this engine's exact
-fixed-point forms and are the next place to look.
+So the prompt is 1.43 times faster and an answer token 1.17 times; llama.cpp is still 1.35 and 1.7 times
+ahead. What is left in an answer token is no longer one kernel: about a third the `Q4_K` product, a third the
+`Q6_K` product (the output head), a fifth attention, then the weighted sums and SwiGLU. Those last three are
+this engine's exact fixed-point forms and are the next place to look.
 
-On four windows (the reference and three cut from it) both products gave a valid answer with the same verdict,
-severity, evidence and next step; the wording differed in three and one confidence was 85 against 75. In one
-summary the cheaper product wrote one stray CJK character inside an English word. Four windows are not an
-evaluation: nothing uses this product until it has passed the whole-set fidelity run and Neuro's gates, and
-then the device needs golden files made with it. Stack: the entry uses 10,552 bytes (10,488 before).
+**Whole-set fidelity (2026-12-05, `FIDELITY.md`): FAITHFUL on both models.** `ftFg-q4_k_m` on all 270 cases
+of dev v8 (39,899 steps, 212 near-ties, none beyond; the exact product had 187) and `ftM-q4_k_m` on all 150
+of inv-blind v1 (2,908 steps, 2 near-ties, none beyond). On the reference window it writes the exact
+product's answer, token for token. A first form with one scale per 256 and no step per 32 (llama.cpp's own
+`Q8_K` scheme) was **not** faithful: one case of 270 beyond a near-tie and 385 near-ties; it is gone.
+
+**Not used by anything yet.** Fidelity compares two runtimes on one file. Whether the answers are good enough
+is Neuro's gate (doc 59), which Neuro wants run before this replaces the exact product; then the device needs
+golden files made with it, and the operator decides. Stack: the entry uses 10,552 bytes (10,488 before).
 
 **What this does not say** is how far the engine is behind on the CM5. The Mac core is 4.6 times faster than
 the A76 on this engine; llama.cpp's own ratio between the two cores is not measured. Published figures for a
