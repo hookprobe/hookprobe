@@ -1,0 +1,12 @@
+ model-pair: the temperature budget allows 2 core(s): no second helper
+ [P-model-real] PASS the REAL model (reference HNX, in place) on core 2 (NEON+DotProd kernels), one ENGINE_INFER from an empty cache: answer 586 B, BYTE-IDENTICAL to the build host's 586 B: yes; status 0x0; prompt 2826 B in 70 prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), 184 answer tokens in 183 answer passes (0 prompt tokens reused); total 117617 ms; prompt phase 92703 ms (132
+ [P-model-pair] PASS KR-5/M1.2: core 2 led, core 3 helped (ENGINE_HELP returned OK after the stop), second helper core 0 (no second helper); 96275 pieces run by helpers (~96,200 expected with one helper, ~192,500 with two, conductor, engine of #1969): answer the same bytes (byte-identical: true); total 117617 ms against the one-core figure of 225000 ms (#1921, same image otherwise): 1.91x
+ model-pair: the temperature budget allows 1 core(s): no helper, one core
+ model-two: investigate (model 2): status 0x0, answer 85 B (host 85 B), byte-identical true, 22 answer tokens, 0 prompt tokens not fed again, 204545 ms, helpers stopped cleanly true
+ model-pair: the temperature budget allows 1 core(s): no helper, one core
+ model-two: explain (model 1): status 0x0, answer 586 B (host 586 B), byte-identical true, 184 answer tokens, 0 prompt tokens not fed again, 223611 ms, helpers stopped cleanly true
+ model-pair: the temperature budget allows 1 core(s): no helper, one core
+ model-two: investigate again (model 2): status 0x0, answer 85 B (host 85 B), byte-identical true, 22 answer tokens, 0 prompt tokens not fed again, 204485 ms, helpers stopped cleanly true
+ model-pair: the temperature budget allows 1 core(s): no helper, one core
+ model-two: explain again (model 1): status 0x0, answer 586 B (host 586 B), byte-identical true, 184 answer tokens, 0 prompt tokens not fed again, 223445 ms, helpers stopped cleanly true
+ [P-model-two] PASS KR-6: two models resident on the CM5, one 474 MiB arena on core 2: the explainer in window 1 (0x40000000) and the investigation model in window 2 (0xb0200000, 1155242240 B read from the second model volume in 24657 ms, kernel-verified, read-only for core 0 and the workers); slot 1 refused under the explainer's model_id; roles: model 1 signed for the explainer's turn, model 2 signed for the investi

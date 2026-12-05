@@ -108,6 +108,9 @@ mod wifidiag;
 // autoheal harness H1: the recovery journal (every EL0 server restart, every Wi-Fi heal rung) -> /api/recoveries
 #[allow(dead_code)]
 mod superv;
+// M2.4: the SoC temperature budget (bench)
+#[cfg(feature = "soctemp")]
+mod soctemp;
 // ADR 0059 step 4a: the management ABI + the EL0 native shell
 #[cfg(feature = "mcserve")]
 mod mgmtabi;
@@ -6348,19 +6351,7 @@ fn cm5_p10_probe() {
                                                         v[0], v[1], (v[1] * 100).checked_div(v[0]).unwrap_or(0), v[2], v[3], unsafe { arch_aarch64::cyw43::RXV_REFUSED });
                                                 }
                                                 #[cfg(feature = "soctemp")]
-                                                {
-                                                    static mut BUDGET: hal::thermal::Budget = hal::thermal::Budget::new(3);
-                                                    let raw = arch_aarch64::soctemp::raw();
-                                                    let t = hal::thermal::avs_millic(raw);
-                                                    // SAFETY: core 0's AP loop is the only user of this static.
-                                                    let b = unsafe { &mut *core::ptr::addr_of_mut!(BUDGET) };
-                                                    let allowed = b.step(t);
-                                                    match t {
-                                                        Some(mc) => kprint!("   [THERMAL] soc={}.{} C (raw {:#x}) peak={}.{} C | worker cores allowed={} of 3 (shed at {} C, back at {} C; reported, not enforced) sheds={} bad readings={}\n",
-                                                            mc / 1000, (mc % 1000).abs() / 100, raw, b.peak / 1000, (b.peak % 1000).abs() / 100, allowed, hal::thermal::HIGH_MC / 1000, hal::thermal::LOW_MC / 1000, b.sheds, b.bad),
-                                                        None => kprint!("   [THERMAL] no valid reading (raw {:#x}) | worker cores allowed={} of 3 sheds={} bad readings={}\n", raw, allowed, b.sheds, b.bad),
-                                                    }
-                                                }
+                                                crate::soctemp::report();
                                                 #[cfg(feature = "wifi-core")]
                                                 crate::el0srv::keyer::wcore::report();
                                                 kprint!("   [EL0-WIFI] calls={} faults={} restarts={} handshakes_in_el0={} rx_frames_read_in_el0={} rx_replies_refused={} tx_frames_written_in_el0={} tx_calls_lost={} ctl_requests_in_el0={} ctl_calls_lost={} fw_bytes_written_in_el0={} fw_slices_lost={} reload_reg_ops_in_el0={} reload_reg_ops_lost={}\n", c, f, r, h, rxe, rxr, txe, txl, cte, ctl,
@@ -21607,6 +21598,10 @@ fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, 
             }
         };
         let total = ms(now().wrapping_sub(t0));
+        // M2.4: a helper the temperature budget withheld is not a helper that failed to stop.
+        #[cfg(feature = "soctemp")]
+        let stop = if !paired && crate::soctemp::engine_cores() < 2 { (true, "no helper: temperature budget") } else { model_pair_stop(helper, paired, freq) };
+        #[cfg(not(feature = "soctemp"))]
         let stop = model_pair_stop(helper, paired, freq);
         let stop3 = match third.as_deref_mut() {
             Some(h3) if paired3 => model_pair_stop(h3, true, freq),
@@ -21659,6 +21654,11 @@ fn model_pair_start(a: &arch_aarch64::smp::Port, h: &mut arch_aarch64::smp::Port
         kprint!(" model-pair: the pair is {:?}, not (lead {}, helper {}): one core\n", arch_aarch64::smp::pair(), a.idx, h.idx);
         return false;
     }
+    #[cfg(feature = "soctemp")]
+    if crate::soctemp::engine_cores() < 2 {
+        kprint!(" model-pair: the temperature budget allows {} core(s): no helper, one core\n", crate::soctemp::engine_cores());
+        return false;
+    }
     h.set_cancel(false);
     if !h.submit(job::Job { id: 951, op: job::op::ENGINE_HELP, a: 0, b: 0 }) {
         kprint!(" model-pair: the helper's job ring is full: one core\n");
@@ -21672,6 +21672,11 @@ fn model_pair_start(a: &arch_aarch64::smp::Port, h: &mut arch_aarch64::smp::Port
 #[cfg(feature = "enginepair")]
 fn model_helper_start(h: &mut arch_aarch64::smp::Port) -> bool {
     use arch_aarch64::smp::worker::job;
+    #[cfg(feature = "soctemp")]
+    if crate::soctemp::engine_cores() < 3 {
+        kprint!(" model-pair: the temperature budget allows {} core(s): no second helper\n", crate::soctemp::engine_cores());
+        return false;
+    }
     h.set_cancel(false);
     if !h.submit(job::Job { id: 951, op: job::op::ENGINE_HELP, a: 0, b: 0 }) {
         kprint!(" model-pair: the second helper's job ring is full: two cores\n");
