@@ -131,6 +131,16 @@ product's answer, token for token. A first form with one scale per 256 and no st
 is Neuro's gate (doc 59), which Neuro wants run before this replaces the exact product; then the device needs
 golden files made with it, and the operator decides. Stack: the entry uses 10,552 bytes (10,488 before).
 
+**For Neuro's gates: the engine behind a chat-completions endpoint (`gate-serve`, build host only).** Neuro's
+gates score written answers with Neuro's own harness, which talks to an OpenAI-compatible server. `gate-serve
+--dir DIR --model FILE.gguf --port PORT [--coarse]` serves `POST /v1/chat/completions` on 127.0.0.1 with one
+model and one product per process: one system and one user message, temperature 0, the closed schema of the
+context (`response_format`) or the contract's five tools (`tools`, answered with `tool_calls`), or free
+decoding. A schema or tool list it does not decode under is refused, never approximated; it applies no guard.
+Checked on the reference window (2026-12-05): both products return the device's golden answer byte for byte
+(1,115 prompt tokens, 184 answer tokens), and the investigation model returns the golden tool call.
+`gate-serve --request CONTEXT.txt [--tools] [--guard-a]` prints the request the contract implies, for `curl`.
+
 **What this does not say** is how far the engine is behind on the CM5. The Mac core is 4.6 times faster than
 the A76 on this engine; llama.cpp's own ratio between the two cores is not measured. Published figures for a
 smaller model on a Pi 5, scaled by size, would put llama.cpp at about four times this engine's prompt speed
