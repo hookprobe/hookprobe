@@ -203,6 +203,13 @@ impl<'a> Session<'a> {
         self.model.mate = mate;
     }
 
+    /// Switch the session to the cheaper matrix product (`neuro_kernels::kqf`) or back to the exact one. The
+    /// answers differ between the two; a kept cache made under one is not valid under the other, so switch
+    /// only on an empty session.
+    pub fn set_coarse(&mut self, coarse: bool) {
+        self.model.coarse = coarse;
+    }
+
     pub fn model(&self) -> &Model<'a> {
         &self.model
     }

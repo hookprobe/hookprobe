@@ -101,6 +101,30 @@ answers, the kept cache and any later re-execution check rest on. Floating point
 the same answer bits are not, since any cheaper scaling changes the rounding. A faster kernel is therefore new
 golden files and Neuro's gates again.
 
+**A second, cheaper product, built and off by default (`neuro_kernels::kqf`, `Model::coarse`,
+`Session::set_coarse`; build host: `hnx-lm triage --coarse`).** Still integers only and still deterministic:
+the same answer from the scalar and the NEON kernels, one token at a time or in batches, on one core or three
+(tested). The inputs carry one scale per 256 instead of one per 32, which is what llama.cpp does for these
+matrices, and a row is rounded once per 256 columns; the sums the 4-bit minimum needs are made once when the
+input is quantised. On the same quantised input it stays within the rounding steps of the exact product
+(tested on 23,009 rows); on a model its logits are other logits, so **its answers are other answers**.
+
+| One core, same job | Exact product | Cheaper product | llama.cpp |
+|---|---|---|---|
+| Prompt, 1,115 tokens | 38.9 s (28.7 tokens/s) | **26.4 s (42.2 tokens/s)** | 20.1 s (55.4) |
+| One answer token | 55.6 ms | **49.8 ms** | 28.0 ms |
+
+So the prompt is 1.47 times faster and an answer token 1.12 times; llama.cpp is still 1.3 and 1.8 times ahead.
+What is left in an answer token is no longer one kernel: 35 % the `Q4_K` product, 29 % the `Q6_K` product
+(the output head), 19 % attention, 8 % the weighted sums, 4 % SwiGLU. Those last three are this engine's exact
+fixed-point forms and are the next place to look.
+
+On four windows (the reference and three cut from it) both products gave a valid answer with the same verdict,
+severity, evidence and next step; the wording differed in three and one confidence was 85 against 75. In one
+summary the cheaper product wrote one stray CJK character inside an English word. Four windows are not an
+evaluation: nothing uses this product until it has passed the whole-set fidelity run and Neuro's gates, and
+then the device needs golden files made with it. Stack: the entry uses 10,552 bytes (10,488 before).
+
 **What this does not say** is how far the engine is behind on the CM5. The Mac core is 4.6 times faster than
 the A76 on this engine; llama.cpp's own ratio between the two cores is not measured. Published figures for a
 smaller model on a Pi 5, scaled by size, would put llama.cpp at about four times this engine's prompt speed

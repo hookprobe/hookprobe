@@ -172,7 +172,7 @@ fn layers(b: &Bytes) -> Vec<Layer<'_>> {
 }
 
 fn model<'a>(b: &'a Bytes, layers: &'a [Layer<'a>], rope: &'a [(i32, i32)]) -> Model<'a> {
-    Model { dims: D, embed: b.embed.mat(), layers, final_norm: &b.final_norm, head: None, rope, eps: 1e-6f32.to_bits(), kq_scale: (1.0f32 / (D.head_dim as f32).sqrt()).to_bits(), mate: None }
+    Model { dims: D, embed: b.embed.mat(), layers, final_norm: &b.final_norm, head: None, rope, eps: 1e-6f32.to_bits(), kq_scale: (1.0f32 / (D.head_dim as f32).sqrt()).to_bits(), mate: None, coarse: false }
 }
 
 /// The f64 runtime: the same decoded weights, every activation in f64.
@@ -566,4 +566,108 @@ fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
         }
         println!("{}: two cores gave the reference; the helper ran {} matrix halves", simd.name(), mate.helped());
     }
+}
+
+/// The cheaper product (`Model::coarse`, `neuro_kernels::kqf`): one answer whatever computes it (scalar or NEON,
+/// one token at a time or in batches, one core or three, full head or listed rows), a different answer from
+/// the exact product's and near it, and refused for a model that is not in the packed layout.
+#[test]
+fn the_cheaper_product_gives_one_answer_however_it_is_computed_and_stays_near_the_exact_one() {
+    #[allow(unused_mut)]
+    let mut sets = vec![Simd::SCALAR];
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if std::arch::is_aarch64_feature_detected!("dotprod") {
+        // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
+        sets.push(unsafe { Simd::neon_dot() });
+    }
+    let rope = build::rope_neox_table(D.max_ctx, D.head_dim, THETA);
+    let b = build_model(41);
+    let ls = layers(&b);
+    let m = model(&b, &ls, &rope);
+    let pk = |x: &Mat| -> Mat<'static> { x.pack_into(vec![0u8; x.packed_bytes()].leak()).unwrap() };
+    let pls: Vec<Layer> = ls.iter().map(|l| Layer { wq: pk(&l.wq), wk: pk(&l.wk), wv: pk(&l.wv), wo: pk(&l.wo), w_gate: pk(&l.w_gate), w_up: pk(&l.w_up), w_down: pk(&l.w_down), ..*l }).collect();
+    let pm = Model { embed: pk(&m.embed), layers: &pls, ..m };
+    let coarse = Model { coarse: true, ..pm };
+    coarse.check().unwrap();
+    let toks: Vec<usize> = (0..11).map(|i| (i * 53 + 7) % D.vocab).collect();
+    // The definition: the scalar kernels, one token at a time.
+    let mut one = Mem::new(1);
+    let (mut kv1, mut w1) = one.split(1);
+    let mut singles: Vec<Vec<i64>> = vec![];
+    for (pos, &t) in toks.iter().enumerate() {
+        coarse.forward(Simd::SCALAR, &[t], pos, &mut kv1, &mut w1, Head::All).unwrap();
+        singles.push(w1.logits_of(0, D.vocab).to_vec());
+    }
+    let (ref_vals, ref_shifts) = (kv1.vals.to_vec(), kv1.shifts.to_vec());
+    // Near the exact product, and not it.
+    let mut ex = Mem::new(1);
+    let (mut kve, mut we) = ex.split(1);
+    let (mut same_top, mut differ, mut err, mut spread) = (0usize, 0usize, 0f64, 0f64);
+    for (pos, &t) in toks.iter().enumerate() {
+        pm.forward(Simd::SCALAR, &[t], pos, &mut kve, &mut we, Head::All).unwrap();
+        let (e, c) = (we.logits_of(0, D.vocab), &singles[pos]);
+        let top = |v: &[i64]| v.iter().enumerate().max_by_key(|p| *p.1).map(|p| p.0);
+        same_top += usize::from(top(e) == top(c));
+        differ += usize::from(e != &c[..]);
+        let mean = e.iter().map(|&v| v as f64).sum::<f64>() / e.len() as f64;
+        spread += (e.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / e.len() as f64).sqrt();
+        err += e.iter().zip(c).map(|(&a, &b)| (a as f64 - b as f64).abs()).sum::<f64>() / e.len() as f64;
+    }
+    println!("against the exact product over {} positions: same top token at {same_top}, logits differ at {differ}, mean |difference| {:.4} of the logits' spread", toks.len(), err / spread);
+    assert_eq!(differ, toks.len(), "the cheaper product is a different computation: its logits are not the exact product's");
+    assert!(err / spread < 0.05, "the cheaper product is far from the exact one: {:.4} of the spread", err / spread);
+    assert!(same_top + 2 >= toks.len(), "the top token changed at {} of {} positions", toks.len() - same_top, toks.len());
+    let list: Vec<u32> = vec![0, 3, 77, 200, 319];
+    let last = toks.len() - 1;
+    for simd in sets {
+        // Batches of 4, 4 and 3.
+        let mut four = Mem::new(4);
+        let (mut kv4, mut w4) = four.split(4);
+        for (c, chunk) in toks.chunks(4).enumerate() {
+            coarse.forward(simd, chunk, 4 * c, &mut kv4, &mut w4, Head::All).unwrap();
+            for j in 0..chunk.len() {
+                assert!(w4.logits_of(j, D.vocab) == &singles[4 * c + j][..], "{}: batch column {j} of chunk {c}", simd.name());
+            }
+        }
+        assert!(kv4.vals == ref_vals && kv4.shifts == ref_shifts, "{}: the caches differ", simd.name());
+        // Listed rows at the last position.
+        coarse.forward(simd, &[toks[last]], last, &mut kv4, &mut w4, Head::Rows(&list)).unwrap();
+        for (r, &v) in w4.logits_of(0, D.vocab).iter().enumerate() {
+            assert_eq!(v, if list.contains(&(r as u32)) { singles[last][r] } else { i64::MIN }, "{}: listed row {r}", simd.name());
+        }
+        // Three cores, in batches and one column at a time.
+        let mate = neuro_kernels::pair::Mate::new();
+        let three = Model { mate: Some(&mate), ..coarse };
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|sc| {
+            for _ in 0..2 {
+                sc.spawn(|| mate.serve(|| stop.load(std::sync::atomic::Ordering::Acquire)));
+            }
+            while mate.helpers() < 2 {
+                std::thread::yield_now();
+            }
+            for _ in 0..3 {
+                let mut mem = Mem::new(4);
+                let (mut kv, mut w) = mem.split(4);
+                for (c, chunk) in toks[..8].chunks(4).enumerate() {
+                    three.forward(simd, chunk, 4 * c, &mut kv, &mut w, Head::All).unwrap();
+                    for j in 0..chunk.len() {
+                        assert!(w.logits_of(j, D.vocab) == &singles[4 * c + j][..], "{} three cores: batch column {j} of chunk {c}", simd.name());
+                    }
+                }
+                for pos in 8..toks.len() {
+                    three.forward(simd, &[toks[pos]], pos, &mut kv, &mut w, Head::All).unwrap();
+                    assert!(w.logits_of(0, D.vocab) == &singles[pos][..], "{} three cores: one column at {pos}", simd.name());
+                }
+                assert!(kv.vals == ref_vals && kv.shifts == ref_shifts, "{} three cores: the caches differ", simd.name());
+            }
+            stop.store(true, std::sync::atomic::Ordering::Release);
+        });
+        println!("{}: batches, listed rows and three cores (the helpers ran {} pieces) gave the one-token scalar answer", simd.name(), mate.helped());
+    }
+    // The GGUF layout has no cheaper product: a pass fails, it does not fall back to other numbers.
+    let unpacked = Model { coarse: true, ..m };
+    let mut mem = Mem::new(1);
+    let (mut kv, mut w) = mem.split(1);
+    assert!(unpacked.forward(Simd::SCALAR, &[1], 0, &mut kv, &mut w, Head::All).is_err());
 }
