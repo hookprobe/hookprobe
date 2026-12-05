@@ -4362,6 +4362,9 @@ fn cm5_p10_probe() {
                                 crate::lansvc::install_dhcp(); // D4 step 2b: the DHCP server parses client frames in el0-lansvc
                                 #[cfg(feature = "mctls")]
                                 let el0_keys_ok = crate::el0srv::keyer::install(); // ADR 0065 step 4g: the bus server + el0-wpa (every Wi-Fi key)
+                                // M3.5d: from here the bus server works the SDIO bus from a core of its own
+                                #[cfg(feature = "wifi-core")]
+                                smpship::wifi_core_start();
                                 // S3d: no in-kernel keying fallback here — a WPA BSS that el0-wpa cannot key must not beacon
                                 #[cfg(all(feature = "apmc", feature = "wpa3"))]
                                 if !el0_keys_ok.1 {
@@ -6344,6 +6347,8 @@ fn cm5_p10_probe() {
                                                     kprint!("   [EL0-WIFI-VEC] vectored reads={} frames delivered={} (x100 per read: {}) lost in el0-wifi={} replies refused={} frames refused by the kernel={}\n",
                                                         v[0], v[1], (v[1] * 100).checked_div(v[0]).unwrap_or(0), v[2], v[3], unsafe { arch_aarch64::cyw43::RXV_REFUSED });
                                                 }
+                                                #[cfg(feature = "wifi-core")]
+                                                crate::el0srv::keyer::wcore::report();
                                                 kprint!("   [EL0-WIFI] calls={} faults={} restarts={} handshakes_in_el0={} rx_frames_read_in_el0={} rx_replies_refused={} tx_frames_written_in_el0={} tx_calls_lost={} ctl_requests_in_el0={} ctl_calls_lost={} fw_bytes_written_in_el0={} fw_slices_lost={} reload_reg_ops_in_el0={} reload_reg_ops_lost={}\n", c, f, r, h, rxe, rxr, txe, txl, cte, ctl,
                                                     unsafe { crate::el0srv::keyer::BP_EL0_BYTES }, unsafe { crate::el0srv::keyer::BP_LOST },
                                                     unsafe { crate::el0srv::keyer::REG_EL0_OPS }, unsafe { crate::el0srv::keyer::REG_LOST });
@@ -19539,6 +19544,77 @@ mod smpship {
         }
     }
 
+    /// The stage-2 base the first worker reported (every worker must report the same).
+    static mut VTTBR_SEEN: Option<u64> = None;
+    /// M3.5d: the worker core kept for the Wi-Fi bus server (index, MPIDR).
+    #[cfg(feature = "wifi-core")]
+    static mut WIFI_CORE: Option<(usize, u64)> = None;
+
+    /// Start worker `idx` and check what it reports (EL, MPIDR, challenge, stage-2 as HBoot sets it, one job
+    /// answered). Ok = its port, serving.
+    fn bring(idx: usize, mpidr: u64) -> (StartResult, Result<Port, &'static str>) {
+        let Some(port) = Port::prepare(idx) else { return (StartResult::Refused(0), Err("no port")) };
+        let challenge = 0x5EED_0000_0000_0000 | (idx as u64) << 16 | 0x4D21;
+        // SAFETY: core 0, on the kernel's own tables (no EL0 task is running: excursions have returned); each index
+        // is started once.
+        let (r, back) = unsafe { smp::start_core(idx, mpidr, challenge, false, Some(port)) };
+        let why = match (r, back) {
+            (StartResult::Up, Some(mut p)) => {
+                let b = smp::block(idx);
+                let (vttbr, hcr) = (b.s2_vttbr.load(Relaxed), b.s2_hcr.load(Relaxed));
+                // SAFETY: core 0 only.
+                let first = *unsafe { &mut *core::ptr::addr_of_mut!(VTTBR_SEEN) }.get_or_insert(vttbr);
+                if b.status.load(core::sync::atomic::Ordering::Acquire) != ST_ALIVE {
+                    "faulted at start"
+                } else if b.el.load(Relaxed) != 1 || b.mpidr.load(Relaxed) != mpidr || b.response.load(Relaxed) != smp::expected_response(challenge, mpidr) {
+                    "wrong report (EL, MPIDR or challenge)"
+                } else if vttbr == 0 || hcr & 1 == 0 || hcr & (1 << 19) == 0 || vttbr != first {
+                    "stage-2 not as HBoot sets it"
+                } else if !echo(&mut p, 0x4D21_0000 | idx as u32) {
+                    "no answer to its first job"
+                } else {
+                    return (r, Ok(p));
+                }
+            }
+            (StartResult::Refused(_), _) => "CPU_ON refused",
+            _ => "started but never reported",
+        };
+        (r, Err(why))
+    }
+
+    /// M3.5d: start the kept core with the bus server's pages in its tables and send it into the server's stream.
+    /// Every refusal leaves the server on excursions (as without the feature); a core that came up and was not
+    /// taken by the stream joins the workers.
+    #[cfg(feature = "wifi-core")]
+    pub fn wifi_core_start() {
+        use crate::el0srv::keyer::wcore;
+        // SAFETY: core 0 only.
+        let Some((idx, mpidr)) = (unsafe { (*core::ptr::addr_of_mut!(WIFI_CORE)).take() }) else {
+            kprint!(" [WIFI-CORE] DEGRADED no core was kept (SMP degraded or fewer than two workers): the bus server stays on core 0\n");
+            return;
+        };
+        let (t0, hz) = now();
+        if !wcore::grant(idx) {
+            kprint!(" [WIFI-CORE] DEGRADED core {}: the bus server's pages were refused for its tables (or no bus server): excursions on core 0\n", idx);
+            return;
+        }
+        let port = match bring(idx, mpidr).1 {
+            Ok(p) => p,
+            Err(why) => {
+                kprint!(" [WIFI-CORE] DEGRADED core {} (mpidr {:#x}) left out: {}: excursions on core 0\n", idx, mpidr, why);
+                return;
+            }
+        };
+        match wcore::start(port) {
+            Ok(_) => kprint!(" [WIFI-CORE] PASS el0-wifi runs as a stream on core {} (EL0 on that core's own tables; frames through the two rings, commands through the request word) in {} ms\n", idx, now().0.wrapping_sub(t0) * 1000 / hz),
+            Err(p) => {
+                kprint!(" [WIFI-CORE] DEGRADED the stream did not start on core {}: excursions on core 0; the core joins the workers\n", idx);
+                // SAFETY: core 0 only (see POOL).
+                unsafe { (*core::ptr::addr_of_mut!(POOL))[idx] = Some(p) };
+            }
+        }
+    }
+
     pub fn start(dtb_pa: u64) {
         let (t0, hz) = now();
         const MAPPED_END: u64 = 4 << 30; // GB0..3: the kernel's Normal identity map (mmu_cm5)
@@ -19564,42 +19640,34 @@ mod smpship {
             m & 0xff_00ff_ffff
         };
         let (mut up, mut found, mut idx) = (0u32, 0u32, 0usize);
-        let mut vttbr_seen: Option<u64> = None;
-        for c in inv.cpus[..inv.ncpus].iter().filter(|c| c.enabled && c.method == boot_abi::fdt::EnableMethod::Psci) {
+        let is_worker = |c: &&boot_abi::fdt::Cpu| c.enabled && c.method == boot_abi::fdt::EnableMethod::Psci && c.mpidr & 0xff_00ff_ffff != me;
+        // M3.5d: the last worker core is left off here; it starts later, with the bus server's pages in its tables
+        #[cfg(feature = "wifi-core")]
+        let reserved = inv.cpus[..inv.ncpus].iter().filter(is_worker).count().min(smp::MAX_CORES - 1);
+        for c in inv.cpus[..inv.ncpus].iter().filter(is_worker) {
             let mpidr = c.mpidr & 0xff_00ff_ffff;
-            if mpidr == me || idx + 1 >= smp::MAX_CORES {
+            if idx + 1 >= smp::MAX_CORES {
                 continue;
             }
             idx += 1;
+            #[cfg(feature = "wifi-core")]
+            if idx == reserved && reserved > 1 {
+                // SAFETY: core 0 only.
+                unsafe { WIFI_CORE = Some((idx, mpidr)) };
+                kprint!(" smp: core {} (mpidr {:#x}) is kept for the Wi-Fi bus server (wifi-core): it starts when the server is loaded\n", idx, mpidr);
+                continue;
+            }
             found += 1;
-            let Some(port) = Port::prepare(idx) else { continue };
-            let challenge = 0x5EED_0000_0000_0000 | (idx as u64) << 16 | 0x4D21;
-            // SAFETY: core 0, on the kernel's own tables, before any EL0 task; each index is started once.
-            let (r, back) = unsafe { smp::start_core(idx, mpidr, challenge, false, Some(port)) };
-            let why = match (r, back) {
-                (StartResult::Up, Some(mut p)) => {
-                    let b = smp::block(idx);
-                    let (vttbr, hcr) = (b.s2_vttbr.load(Relaxed), b.s2_hcr.load(Relaxed));
-                    let first = *vttbr_seen.get_or_insert(vttbr);
-                    if b.status.load(core::sync::atomic::Ordering::Acquire) != ST_ALIVE {
-                        "faulted at start"
-                    } else if b.el.load(Relaxed) != 1 || b.mpidr.load(Relaxed) != mpidr || b.response.load(Relaxed) != smp::expected_response(challenge, mpidr) {
-                        "wrong report (EL, MPIDR or challenge)"
-                    } else if vttbr == 0 || hcr & 1 == 0 || hcr & (1 << 19) == 0 || vttbr != first {
-                        "stage-2 not as HBoot sets it"
-                    } else if !echo(&mut p, 0x4D21_0000 | idx as u32) {
-                        "no answer to its first job"
-                    } else {
-                        // SAFETY: core 0 only (see POOL).
-                        unsafe { (*core::ptr::addr_of_mut!(POOL))[idx] = Some(p) };
-                        up += 1;
-                        continue;
-                    }
+            let (r, port) = bring(idx, mpidr);
+            match port {
+                Ok(p) => {
+                    // SAFETY: core 0 only (see POOL).
+                    unsafe { (*core::ptr::addr_of_mut!(POOL))[idx] = Some(p) };
+                    up += 1;
+                    continue;
                 }
-                (StartResult::Refused(_), _) => "CPU_ON refused",
-                _ => "started but never reported",
-            };
-            kprint!(" smp: core {} (mpidr {:#x}) left out: {}\n", idx, mpidr, why);
+                Err(why) => kprint!(" smp: core {} (mpidr {:#x}) left out: {}\n", idx, mpidr, why),
+            }
             // A core that never reported cost start_core's 2 s wait. This runs before the A/B confirm (15 s budget,
             // about 10 s used): one such wait fits, three would not, so no further core is tried in this boot.
             if matches!(r, StartResult::Timeout) {

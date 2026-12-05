@@ -63,9 +63,10 @@ impl RawRing {
         Self { base }
     }
     fn word(&self, off: usize) -> &core::sync::atomic::AtomicU32 {
-        debug_assert!(off == 0 || off == 4);
-        // SAFETY: `new`'s contract (aligned, in bounds); an atomic may be shared with another core.
-        unsafe { core::sync::atomic::AtomicU32::from_ptr(self.base.add(off & 4).cast()) }
+        debug_assert!(off < HDR && off.is_multiple_of(4));
+        // SAFETY: `new`'s contract (aligned, in bounds: the mask keeps the word inside the header page); an atomic
+        // may be shared with another core.
+        unsafe { core::sync::atomic::AtomicU32::from_ptr(self.base.add(off & (HDR - 4)).cast()) }
     }
 }
 impl RingMem for RawRing {
