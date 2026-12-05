@@ -18,3 +18,5 @@ mmu-probe = []
 pcsample = []
 # BENCH ONLY (kernel `membw`): SUM64_BENCH, a read-sum job with no window check (the worker tables decide).
 membw = []
+# BENCH ONLY (kernel `coarse-bench`): op ENGINE_INFER_COARSE, the explainer job under the Conductor's cheaper product.
+coarse-bench = []

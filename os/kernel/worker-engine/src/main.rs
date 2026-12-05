@@ -71,8 +71,10 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
     let (st, v) = match opc {
         op::GEMV_I8 => (unsafe { gemv(a, env) }, 0),
         op::ENGINE_LOAD => unsafe { load(a, env) },
-        op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env) },
-        op::ENGINE_INVESTIGATE => unsafe { infer(op::ENGINE_INVESTIGATE, a, b, env) },
+        op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env, 0) },
+        #[cfg(feature = "coarse-bench")]
+        op::ENGINE_INFER_COARSE => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::COARSE) },
+        op::ENGINE_INVESTIGATE => unsafe { infer(op::ENGINE_INVESTIGATE, a, b, env, 0) },
         // SAFETY: the executive passes ENGINE_HELP only on the pair's helper, whose tables map the lead's stack and
         // arena at the lead's addresses and the mate page (the kernel's `smp::pair_workers`); `cancel` is this
         // worker's own flag, which core 0 sets after the lead's Done.
@@ -240,7 +242,8 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
 
 /// ENGINE_INFER / ENGINE_INVESTIGATE: the Conductor's C entry over the admitted model and the rest of the arena; the
 /// op names the turn (`InferArgs::op`).
-unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
+/// `product` is 0, or the bench build's `path::COARSE` flag (added to the model's kernel set).
+unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv, product: u32) -> (u32, u64) {
     let arena = env.arena as usize as *mut u8;
     if (env.arena_len as usize) < HDR {
         return (status::UNSUPPORTED, 0);
@@ -285,7 +288,7 @@ unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv) -> (u32, u64) {
         b,
         limits: Limits { max_ctx: MAX_CTX, max_answer },
         op: job_op,
-        path: kernels,
+        path: kernels | product,
     };
     // SAFETY: model, arena (after the model), window and result are distinct regions mapped for this worker;
     // progress/cancel are the worker's words; with SDOT this core has DotProd and FP/SIMD on (checked at load). The

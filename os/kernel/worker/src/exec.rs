@@ -167,6 +167,8 @@ pub fn execute(j: &Job, window_base: u64, window_len: u64, engine: usize, clock:
         // The prompt's range is an offset/length INSIDE the window; the engine bounds it (core_job::run).
         op::ENGINE_INFER => call_engine(engine, op::ENGINE_INFER, j.a, j.b, env),
         op::ENGINE_INVESTIGATE => call_engine(engine, op::ENGINE_INVESTIGATE, j.a, j.b, env),
+        #[cfg(feature = "coarse-bench")]
+        op::ENGINE_INFER_COARSE => call_engine(engine, op::ENGINE_INFER_COARSE, j.a, j.b, env),
         // KR-5: only the pair's helper, which core 0 mapped the lead's memory for (the mate word is set on no other).
         op::ENGINE_HELP if env.mate != 0 => call_engine(engine, op::ENGINE_HELP, 0, 0, env),
         op::ENGINE_HELP => (status::UNSUPPORTED, 0),
