@@ -72,6 +72,41 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
 - **The one-core figure (225 s) predates two later savings** (inputs quantised once per group, #1969), so a
   ratio against it flatters the engine slightly until HomePods measures one core again.
 
+### Against llama.cpp on the same model (build host, 2026-12-05; not a device number)
+
+The first like-for-like reference for this engine. Same file contents (ftFg `Q4_K_M`), same job shape (1,115
+prompt tokens, 183 answer tokens), one Mac, CPU only. llama.cpp (`llama-bench`, commit 054a1ba) was built with
+`-march=armv8.2-a+dotprod+fp16`, the CM5 core's instruction set, with no GPU and no BLAS, prompt batches of 16.
+
+| One core | This engine (`hnx-lm triage`) | llama.cpp | |
+|---|---|---|---|
+| Prompt | 39.3 s (28.4 tokens/s) | 55.4 tokens/s (20.1 s) | llama.cpp 2.0 times faster |
+| Answer | 57.4 ms per token (17.4 tokens/s) | 35.7 tokens/s (5.1 s for 183) | 2.1 times |
+| Whole job | 50.1 s | about 25 s | 2.0 times |
+
+Two threads: llama.cpp 99 prompt and 59 answer tokens/s (about 14 s for the job, against 25.7 s here); three:
+129 and 80 (about 11 s, against 18.4 s). The ratio holds at about 1.8 to 2 with the cores.
+
+**Where the time goes here.** In the answer phase 56 % of the samples are in the `Q4_K` kernel
+(`kqp::neon::group_q4k`), 14 % in attention, 13 % in the `Q6_K` kernel. Per 64 weights of four rows that kernel
+does 16 dot-product instructions and then about twice as many again to scale the result: every 32-weight
+sub-block is carried into a 64-bit accumulator with its own rounding shift, because both the weight's scale and
+the input's scale (one per 32 inputs) are applied exactly, in integers. llama.cpp quantises the input with one
+scale per 256, sums sub-blocks in 32 bits and converts to floating point once per 256. That is the gap as far
+as this measurement can place it; it is read from the code and the profile, not yet proved by changing the
+kernel.
+
+**What the exactness buys** is that the build host and the device give the same bytes, which the golden
+answers, the kept cache and any later re-execution check rest on. Floating point is not needed to be faster:
+the same answer bits are not, since any cheaper scaling changes the rounding. A faster kernel is therefore new
+golden files and Neuro's gates again.
+
+**What this does not say** is how far the engine is behind on the CM5. The Mac core is 4.6 times faster than
+the A76 on this engine; llama.cpp's own ratio between the two cores is not measured. Published figures for a
+smaller model on a Pi 5, scaled by size, would put llama.cpp at about four times this engine's prompt speed
+there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduce the reference with
+`llama-bench -m ftFg-q4_k_m.gguf -ngl 0 -p 1115 -n 236 -t 1,2,3 -b 16 -ub 16`.
+
 ### How it is built (each item has its own section further down or in `KERNEL_REQUESTS.md`)
 
 - **Several cores on one job** (KR-5). A lead core cuts each matrix product, each attention step and the
