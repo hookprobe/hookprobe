@@ -169,3 +169,17 @@ suggestion that is wrong on about one alert in 20 is a wording risk, the same di
 work. It stays a candidate item; nothing is tuned on this set.
 
 **Limitations (§7) stand.** Only S1 alerts are modelled; the kernel's rule detections would add to the stream.
+
+## 10. Update: the cost with the measured device figures (2026-12-05)
+
+§9 used estimates for the investigation call. HomePods have since measured it on the CM5 (#1976, doc 67 §14). With
+both models loaded on three cores, the explanation takes 93.3 s and the investigation's first call takes 75.0 s,
+each from an empty cache.
+- **What one investigation costs:**
+  - its first call, 75 s;
+  - its later calls, a few seconds each (not measured on the device);
+  - the reused prompt start that the next explanation loses, about 16 passes × 0.937 s ≈ 15 s.
+- **That is about 95 s of worker time per investigation.** Under R1 (0.14 per home-day) it is about
+  **13 s per home per day**; under R2 (0.19) about 18 s.
+
+The reading in §9 is unchanged: the cache loss from taking turns is small.

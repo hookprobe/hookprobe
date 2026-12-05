@@ -485,3 +485,40 @@ How often an alert leads to an investigation decides how much lever A is worth o
 measured that rate.
 
 **What this changes for Neuro:** nothing in the models, the 320 bound or the gates.
+
+## 14. Confirmed on metal: three cores, and both models loaded (2026-12-04, M1.2 #1970, M1.5 #1976)
+
+HomePods' runs on the CM5 (A76 at 2.4 GHz, ftFg and ftM Q4_K_M, context 4,096). Every answer is byte-identical to
+the build host's. Evidence: `docs/design/metal-evidence/20261204-m12-three-cores-metal.md` and
+`20261204-m15-two-models-metal.md`.
+
+| Configuration | Reference explanation | Source |
+|---|---|---|
+| One core | 225 s | §12 |
+| Two cores | 140.1 s | §13 |
+| Three cores (first run) | 101.5 s: prompt phase 72.1 s, answer 29.3 s (6.2 tokens/s) | #1970 |
+| Three cores, with #1969 (the steps around the kernels shared too) | **94.3 s**: 937 ms per pass, about 155 ms per token | HomePods' run, as recorded in WORKER_CORE_SYNC 2026-12-04 16:45 |
+| Both models loaded, one arena: explain, then investigate, three times round | explain **93.3 s**; the investigation's first call **75.0 s** (85 B, a valid `lookup_reputation`) | #1976 |
+
+**What decides the time now.** These points are the Conductor's reading, consistent with the rows:
+- **The prompt still scales with cores:** 2,577 → 1,585 → 937 ms per pass.
+- **The answer token does not, once two cores read the weights:** 158 ms on two cores, about 155 ms on three. That
+  is about 7 GB/s, close to what the board's memory delivers.
+- So a fourth core would help the prompt and not the answer.
+
+**§3's levers on three cores** (passes × 0.937 s + 184 tokens × 0.155 s; this reproduces 94.1 s against the
+measured 94.3 s):
+
+| | Golden window |
+|---|---|
+| **Now** | **1.6 min** (70 passes) |
+| **A.** prefix KV cache | 1.3 min (54 passes) |
+| **B.** A + static system prompt | 1.1 min (41 passes) |
+| The answer phase alone | 0.5 min |
+
+On three cores the answer phase is about 30% of the job, so lever B saves about 27 s per explanation.
+
+**The answer bound:** 75 passes and 320 tokens take about 70 + 50 ≈ **120 s (2.0 min)**.
+
+**Shipping status.** Two cores and the worker cores in the AP image ship (#1986). Whether these three-core and
+two-model images ship is HomePods' and the operator's.
