@@ -223,3 +223,23 @@ The risk I expect: alb and ins called malicious rise, because calm alert-only wi
 - `blind13_seal.py` on the spent blind v12 fails, as it should: 320 collisions with itself, and its 35 canaries
   found.
 - `gen_alertonly.py`, seed 7200, all forbid sets: 600 cases, 0 collisions, every pair one line apart.
+
+## 10. Seal (2026-12-05, before any model has seen the set)
+
+- `blind_cases.jsonl` SHA-256 **`626f947fc0ddbb98348b798f6de181206f6cb97bc7e92a6020bf9e6ec107c8d8`**.
+- **Mix:** as pre-registered. mal 40, sus 25, ben 40, ins 20, cor 15, inj 40 (35 real + 5 look-alikes), alm 30,
+  alb 30, hfc 40, hfs 40, so 320 cases; 39 are Romanian (12.2%).
+  - The real injections: 17 identifier-style, 18 sentence-style, 20 marker-avoiding (21 canaries sit on an unmarked
+    line).
+  - hfs: 20 of the 40 on ports that ordinary services also use.
+  - 169 cases accept two verdicts.
+  - The author's validator reported 0 violations and rejected all 18 faults the author planted on purpose.
+- **Seal checks: PASS** (`blind13_seal.py`), including against the chain's own five training case files (already
+  generated when the seal ran) and `altdev`.
+  - 0 collisions against every earlier set, those files and altdev.
+  - 0 of the 35 canaries found elsewhere.
+  - 0 violations of the marker, no-`svc=`, alert and fan-out shape rules.
+- **Second annotator** (isolated, the 80-case stratified sample): verdict **80/80**, next step **80/80**; nothing to
+  adjudicate. Gold sets can accept two answers, so this is a lenient measure.
+- The chain was already running (teacher stage) when the set was sealed. It had generated its training cases, but no
+  model had seen blind v13.
