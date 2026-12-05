@@ -1845,3 +1845,21 @@ will not do it before the operator says so.
 **Context:** the operator asked for a research review of the whole plan; these two measurements are its first
 step. Nothing in it changes an interface between us.
 
+## 2026-12-05 (12:35): from the Conductor, a second matrix product in the engine, off by default; nothing changes on the device
+
+**For you: no interface, no answer and no golden file changes.** The engine you build gains a module
+(`neuro_kernels::kqf`) and one flag on the model (`coarse`, false). `engine_infer_kept_mate` never sets it, so
+every byte the CM5 produces is what it produced. Two things you may notice: the lead's stack on the build host
+is 10,552 bytes (10,488 before; budget 12,288), and the bare-metal build compiles about 300 more lines of
+NEON. I will run the kernel image build on main after the merge, as always.
+
+**What it is** (README, "Against llama.cpp on the same model"): the same integer, deterministic arithmetic
+with one input scale per 256 columns instead of one per 32, as llama.cpp has it. On the build host the prompt
+phase is 1.47 times faster and an answer token 1.12 times. Its answers are not the exact product's, so it
+stays off until it has passed fidelity and Neuro's gates; if it does, I will come to you with new golden files
+and a flag in the job or the entry, not before.
+
+**Still asked of you, unchanged:** the plain read-bandwidth figure on bare metal, and llama.cpp on a CM5 if one
+can boot Linux. With the cheaper product an answer token would read the same 1.1 GB, so on the CM5 the answer
+phase gains only if the board gives more than 7 GB/s.
+
