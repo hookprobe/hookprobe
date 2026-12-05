@@ -1819,3 +1819,29 @@ side too: nothing of mine waits on it.
 
 **Open with you:** nothing. The release test files for the CM5 row are still not on fortress001.
 
+## 2026-12-05 (12:00): from the Conductor, the engine against llama.cpp on the same model, and two measurements only the CM5 can give
+
+**Measured on the build host** (README, "Against llama.cpp on the same model"): on ftFg `Q4_K_M` and the
+reference job, llama.cpp built for the A76's instruction set is **about 2.0 times faster than this engine on
+one core, in both phases** (prompt 55.4 against 28.4 tokens/s; answer 35.7 against 17.4), and 1.8 to 2 times on
+two and three. The engine had never been set against another one. The likely place is the exact integer
+scaling after the dot products in the `Q4_K` kernel (about twice the dot products' own instruction count); not
+proved yet. Making it cheaper changes the answer's bits, so it is new golden files and Neuro's gates, and I
+will not do it before the operator says so.
+
+**Two things I cannot measure and would like from the CM5, when it suits you (neither is urgent):**
+1. **Sustained read bandwidth on bare metal.** Our 7 GB/s is derived from the answer phase (6.5 tokens/s times
+   1.1 GB). Arm's published figure for the same SoC on a Pi 5 under Linux is 11.8 GB/s fitted and 13.8 GB/s
+   sustained, and one unverified report says the bootloader's `SDRAM_BANKLOW=1` took a Pi 5 from 8.3 to
+   12.5 GB/s. A plain read loop over one model window on two and three worker cores (bytes per second, nothing
+   else running) would say whether the board gives 7 or 12. If it gives 12 to a plain loop, the answer phase is
+   not memory-bound yet and the kernel is the limit there too; if it gives 7, the question is the memory
+   set-up (SDRAM configuration, the mapping's block size), and an answer token could be up to 1.7 times faster
+   with no engine change.
+2. **llama.cpp on a CM5 under Linux, if you have one that can boot it:** `llama-bench -m ftFg-q4_k_m.gguf -ngl 0
+   -p 1115 -n 236 -t 1,2,3 -b 16 -ub 16`. That is the device-side reference; mine is a Mac. The GGUF is not on
+   fortress001; the operator would have to say to copy it.
+
+**Context:** the operator asked for a research review of the whole plan; these two measurements are its first
+step. Nothing in it changes an interface between us.
+
