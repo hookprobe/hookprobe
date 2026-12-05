@@ -47,6 +47,13 @@ throughput cost and 55,840 B of payload headroom left; evidence `docs/design/met
 Gate-R 31/31 with the workers up and a 1 h run (721 of 721 beats, 93.3 to 98.7 Mbps) are in the same evidence note.
 The shipping change is the operator's.
 
+M2.4 status 2026-12-05: step a behind bench feature `soctemp`. The mailbox route is closed (the tag needs an HBoot
+allow-list entry and OTA refuses a changed boot loader), so the kernel reads the sensor itself
+(`avs-monitor@7d542000`). CM5: 53 of 53 readings valid, 42.4 to 45.7 C on the open bench, no throughput cost
+(`docs/design/metal-evidence/20261205-m24-soctemp-metal.md`). `hal::thermal::Budget` (shed one worker core at 80 C,
+give one back at 72 C) is host-tested and reported, not enforced. Step b: the engine takes fewer helpers when the
+budget drops. The enclosure run stays the operator's.
+
 M2.0 (found while measuring for M2.2, 2026-12-05): core 0's longest stall was not a handshake but the console. The
 5 s status block (5.1 KB at 115200 baud) held the loop for about 446 ms. Feature `conring` defers it through a ring:
 longest iteration 444 ms -> 2.2 ms (median), 95 -> 110 Mbps, ping 46 -> 26 ms
@@ -89,6 +96,16 @@ core changes.
 | M3.5b | A worker core hosts an EL0 task: private tables that hold the task's window only, entry at EL0, any exception from it (fault or svc) parks the core and is reported; core 0 restarts it. No kernel code runs on the worker (ADR 0060 W1 kept) | QEMU `[P-smp-el0]`: a test task runs, faults, is restarted |
 | M3.5c | el0-wifi "stream" mode: a loop of `read_frames` into the RX ring and `write_frames` from the TX ring, control calls through one request slot in the control page, idle wait on the timer event stream (no interrupt path) | QEMU with the fake device: frames both ways, a control call between bursts, a server fault mid-stream then restart |
 | M3.5d | CM5 behind feature `wifi-core` (bench): core 0's `ap_tx` / `ap_poll` become ring produce / consume. Degrade: no worker, or the stream does not start, means the synchronous excursions of today | metal: Mbps median and p95, loop max, core 0 busy share, 1 h, Gate-R, a forced server fault under load |
+
+M3.5d status 2026-12-05 (#2004, follow-up #2010): on the CM5 `wifi-core` gives 102.8 / 104.4 / 103.5 Mbps against
+102.9 / 101.9 / 105.1 for the baseline in the same session (the link is the limit), core 0's Wi-Fi share of the AP
+loop falls from about 84 % to about 5 %, idle ping mdev 1.7 ms against 12.9 ms, and the server core sleeps when idle.
+Owed before any shipping discussion: Gate-R with the feature, a forced server fault under load, a 1 h row with the
+follow-up build, and the image size (about 11 KB over the 5 MiB HBoot limit together with `neuro`). The engine has
+two worker cores, not three, while the feature is on: the operator's trade.
+
+Memory bandwidth (Conductor ask, #2011): one worker core reads the model window at 13.5 GiB/s; two and three cores
+together reach 10.8 and 11.3 GiB/s. Streaming the weights is bound by the memory, not by the core count.
 
 Open before M3.5d: which worker core (the engine job uses up to three; the Wi-Fi server must not be a helper at
 the same time), and the supervision budget (today a budget overrun is seen by the excursion timer; a stream needs

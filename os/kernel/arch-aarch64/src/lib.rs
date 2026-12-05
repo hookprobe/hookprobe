@@ -78,6 +78,8 @@ pub use hal::aes;
 #[cfg(feature = "cm5")]
 pub mod rng200;
 #[cfg(feature = "cm5")]
+pub mod soctemp;
+#[cfg(feature = "cm5")]
 pub mod cyw43;
 // P15 — eMMC block storage: base-parameterized SDHCI + read-only eMMC driver.
 #[cfg(feature = "cm5")]

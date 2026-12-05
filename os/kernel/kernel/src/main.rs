@@ -6347,6 +6347,20 @@ fn cm5_p10_probe() {
                                                     kprint!("   [EL0-WIFI-VEC] vectored reads={} frames delivered={} (x100 per read: {}) lost in el0-wifi={} replies refused={} frames refused by the kernel={}\n",
                                                         v[0], v[1], (v[1] * 100).checked_div(v[0]).unwrap_or(0), v[2], v[3], unsafe { arch_aarch64::cyw43::RXV_REFUSED });
                                                 }
+                                                #[cfg(feature = "soctemp")]
+                                                {
+                                                    static mut BUDGET: hal::thermal::Budget = hal::thermal::Budget::new(3);
+                                                    let raw = arch_aarch64::soctemp::raw();
+                                                    let t = hal::thermal::avs_millic(raw);
+                                                    // SAFETY: core 0's AP loop is the only user of this static.
+                                                    let b = unsafe { &mut *core::ptr::addr_of_mut!(BUDGET) };
+                                                    let allowed = b.step(t);
+                                                    match t {
+                                                        Some(mc) => kprint!("   [THERMAL] soc={}.{} C (raw {:#x}) peak={}.{} C | worker cores allowed={} of 3 (shed at {} C, back at {} C; reported, not enforced) sheds={} bad readings={}\n",
+                                                            mc / 1000, (mc % 1000).abs() / 100, raw, b.peak / 1000, (b.peak % 1000).abs() / 100, allowed, hal::thermal::HIGH_MC / 1000, hal::thermal::LOW_MC / 1000, b.sheds, b.bad),
+                                                        None => kprint!("   [THERMAL] no valid reading (raw {:#x}) | worker cores allowed={} of 3 sheds={} bad readings={}\n", raw, allowed, b.sheds, b.bad),
+                                                    }
+                                                }
                                                 #[cfg(feature = "wifi-core")]
                                                 crate::el0srv::keyer::wcore::report();
                                                 kprint!("   [EL0-WIFI] calls={} faults={} restarts={} handshakes_in_el0={} rx_frames_read_in_el0={} rx_replies_refused={} tx_frames_written_in_el0={} tx_calls_lost={} ctl_requests_in_el0={} ctl_calls_lost={} fw_bytes_written_in_el0={} fw_slices_lost={} reload_reg_ops_in_el0={} reload_reg_ops_lost={}\n", c, f, r, h, rxe, rxr, txe, txl, cte, ctl,
