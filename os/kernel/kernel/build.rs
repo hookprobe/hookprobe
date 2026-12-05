@@ -67,7 +67,13 @@ fn main() {
     // The engine image serves every SMP gate (`smp-gates`: QEMU `smpboot` and CM5 `smpmetal`); the signed gate model
     // only the QEMU engine gate.
     if std::env::var("CARGO_FEATURE_SMP_GATES").is_ok() {
-        let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+        let cm5 = std::env::var("CARGO_FEATURE_CM5").is_ok();
+        // bench `coarse-bench` (CM5 only): the engine image understands the cheaper-product flag
+        let feat = match (cm5, std::env::var("CARGO_FEATURE_COARSE_BENCH").is_ok()) {
+            (true, true) => Some("cm5,coarse-bench"),
+            (true, false) => Some("cm5"),
+            _ => None,
+        };
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", feat, "worker_engine.elf");
         engine_byte_load_gate(&std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("worker_engine.elf"));
     }
