@@ -677,7 +677,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
                 bi.kernel_pa, bi.kernel_size, bi.dtb_pa, bi.el2_gate);
             rtwdog::note_fw_rsts(bi.dtb_pa); // PS-36: the bootloader's PM_RSTS, read before the DTB memory is reused
             // ADR 0060 S0b: behind HBoot's gate a core is started only through `hvc #4` (there `hvc #0` = reboot).
-            #[cfg(feature = "smp-gates")]
+            #[cfg(any(feature = "smp-gates", feature = "smp"))]
             arch_aarch64::smp::set_hboot_gate(bi.el2_gate != 0);
             kprint!(" hboot: svn={} (anti-rollback floor {}), verify_flags={:#x}\n",
                 bi.svn, bi.svn_floor, bi.verify_flags);
@@ -779,6 +779,14 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
         #[cfg(feature = "smpengine")]
         { p_model_window(inv.as_ref()); p_model_arenas(inv.as_ref()); } // one line: shipping panic locations stay put
         p_smp_boot(inv.as_ref());
+    }
+
+    // --- Multicore plan M2.1 (feature `smp`): the worker cores of an AP image, started here for the same reasons (the
+    // kernel's own tables, no EL0 task yet, IRQs off). No gates: a core that does not come up is left out.
+    #[cfg(all(feature = "smp", not(feature = "smp-gates")))]
+    {
+        let bi = unsafe { &*(bootinfo_pa as *const boot_abi::BootInfo) };
+        smpship::start(if bi.magic == boot_abi::BOOTINFO_MAGIC { bi.dtb_pa } else { 0 });
     }
 
     // --- P7b: GIC-400 + generic timer + preemptive scheduler on metal ------
@@ -6361,6 +6369,8 @@ fn cm5_p10_probe() {
                                             let (rq, ra, rn) = unsafe { uplink::RENEW_STATS };
                                             kprint!("   [WAN renew] in-loop DHCP renewal: requests={} acks={} naks={} (full re-bring-ups counted in renewals=)\n", rq, ra, rn);
                                             kprint!("   [EVENTS] detection ring overruns={} (evidence lost before the drain; should stay 0)\n", events::overruns());
+                                            #[cfg(all(feature = "smp", not(feature = "smp-gates")))]
+                                            smpship::beat();
                                         }
                                         {
                                             let (q, b, by) = shield::totals();
@@ -19232,6 +19242,148 @@ fn p_mem_discover() -> Option<boot_abi::fdt::Inventory> {
         if inv.truncated { " (TRUNCATED: lower bound)" } else { "" }
     );
     Some(inv)
+}
+
+/// Multicore plan M2.1 (feature `smp`, CM5): the worker cores of an AP image. Core 0 starts every other enabled PSCI
+/// CPU of the firmware tree through HBoot (`hvc #4`) as a worker on private stage-1 tables, checks what each reports
+/// (EL1, its MPIDR, the challenge, stage-2 on with `smc` trapped under one VTTBR) and has it serve one job before it
+/// joins the pool. Nothing here can stop the boot: a core that fails a check is left out, and with no worker at all
+/// the image runs on core 0 exactly as it did without the feature.
+#[cfg(all(feature = "smp", feature = "cm5", not(feature = "smp-gates")))]
+mod smpship {
+    use arch_aarch64::smp::{self, Port, StartResult, ST_ALIVE};
+    use core::sync::atomic::Ordering::Relaxed;
+    use arch_aarch64::smp::worker::job::{op, status, Job};
+
+    /// Core 0's ports on the serving workers (single-threaded kernel: core 0 is the only reader and writer).
+    static mut POOL: [Option<Port>; smp::MAX_CORES] = [const { None }; smp::MAX_CORES];
+    /// Idle ticks per worker at the last beat (a worker that serves nothing must still tick).
+    static mut LAST_TICKS: [u64; smp::MAX_CORES] = [0; smp::MAX_CORES];
+
+    fn now() -> (u64, u64) {
+        let (c, hz): (u64, u64);
+        unsafe {
+            core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack));
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack));
+        }
+        (c, hz.max(1))
+    }
+
+    /// One ECHO job, answered within 100 ms.
+    fn echo(p: &mut Port, id: u32) -> bool {
+        let (a, b) = (0x5A5A_0000_0000_0000 | id as u64, 0x0F0F_F0F0_1234_5678);
+        if !p.submit(Job { id, op: op::ECHO, a, b }) {
+            return false;
+        }
+        // A worker reports ALIVE before it has published its interrupt mask: until then there is no doorbell to ring,
+        // and it takes the job when it enters its loop. So the doorbell is rung once the mask is there.
+        let mut rung = p.doorbell();
+        let (t0, hz) = now();
+        loop {
+            if !rung {
+                rung = p.doorbell();
+            }
+            if let Some(d) = p.poll() {
+                return d.id == id && d.status == status::OK && d.value == a ^ b;
+            }
+            if now().0.wrapping_sub(t0) > hz / 10 {
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    pub fn start(dtb_pa: u64) {
+        let (t0, hz) = now();
+        const MAPPED_END: u64 = 4 << 30; // GB0..3: the kernel's Normal identity map (mmu_cm5)
+        if !smp::hboot_gate() || dtb_pa == 0 || !dtb_pa.is_multiple_of(8) || dtb_pa.saturating_add(40) > MAPPED_END {
+            kprint!(" [SMP] DEGRADED no HBoot gate or no device tree (dtb {:#x}): core 0 only, as without the feature\n", dtb_pa);
+            return;
+        }
+        let hdr = unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, 8) };
+        let total = u32::from_be_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as u64;
+        let len = total.min(boot_abi::fdt::MAX_BLOB as u64).min(MAPPED_END - dtb_pa) as usize;
+        let inv = match boot_abi::fdt::parse(unsafe { core::slice::from_raw_parts(dtb_pa as *const u8, len.max(40)) }) {
+            Ok(i) => i,
+            Err(e) => {
+                kprint!(" [SMP] DEGRADED the device tree was refused ({:?}): core 0 only\n", e);
+                return;
+            }
+        };
+        #[cfg(feature = "netsvc")]
+        crate::capabilities::set_hardware(inv.mem_total(), inv.ncpus as u32, inv.truncated);
+        let me = {
+            let m: u64;
+            unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) m, options(nomem, nostack)) };
+            m & 0xff_00ff_ffff
+        };
+        let (mut up, mut found, mut idx) = (0u32, 0u32, 0usize);
+        let mut vttbr_seen: Option<u64> = None;
+        for c in inv.cpus[..inv.ncpus].iter().filter(|c| c.enabled && c.method == boot_abi::fdt::EnableMethod::Psci) {
+            let mpidr = c.mpidr & 0xff_00ff_ffff;
+            if mpidr == me || idx + 1 >= smp::MAX_CORES {
+                continue;
+            }
+            idx += 1;
+            found += 1;
+            let Some(port) = Port::prepare(idx) else { continue };
+            let challenge = 0x5EED_0000_0000_0000 | (idx as u64) << 16 | 0x4D21;
+            // SAFETY: core 0, on the kernel's own tables, before any EL0 task; each index is started once.
+            let (r, back) = unsafe { smp::start_core(idx, mpidr, challenge, false, Some(port)) };
+            let why = match (r, back) {
+                (StartResult::Up, Some(mut p)) => {
+                    let b = smp::block(idx);
+                    let (vttbr, hcr) = (b.s2_vttbr.load(Relaxed), b.s2_hcr.load(Relaxed));
+                    let first = *vttbr_seen.get_or_insert(vttbr);
+                    if b.status.load(core::sync::atomic::Ordering::Acquire) != ST_ALIVE {
+                        "faulted at start"
+                    } else if b.el.load(Relaxed) != 1 || b.mpidr.load(Relaxed) != mpidr || b.response.load(Relaxed) != smp::expected_response(challenge, mpidr) {
+                        "wrong report (EL, MPIDR or challenge)"
+                    } else if vttbr == 0 || hcr & 1 == 0 || hcr & (1 << 19) == 0 || vttbr != first {
+                        "stage-2 not as HBoot sets it"
+                    } else if !echo(&mut p, 0x4D21_0000 | idx as u32) {
+                        "no answer to its first job"
+                    } else {
+                        // SAFETY: core 0 only (see POOL).
+                        unsafe { (*core::ptr::addr_of_mut!(POOL))[idx] = Some(p) };
+                        up += 1;
+                        continue;
+                    }
+                }
+                (StartResult::Refused(_), _) => "CPU_ON refused",
+                _ => "started but never reported",
+            };
+            kprint!(" smp: core {} (mpidr {:#x}) left out: {}\n", idx, mpidr, why);
+            // A core that never reported cost start_core's 2 s wait. This runs before the A/B confirm (15 s budget,
+            // about 10 s used): one such wait fits, three would not, so no further core is tried in this boot.
+            if matches!(r, StartResult::Timeout) {
+                kprint!(" smp: no further core is started in this boot (the confirm budget comes first)\n");
+                break;
+            }
+        }
+        #[cfg(feature = "netsvc")]
+        crate::capabilities::set_cores_running(1 + up);
+        kprint!(
+            " [SMP] {} cores={} (core 0 kernel + {} of {} worker cores serving: EL1 on private stage-1 tables, stage-2 on and smc trapped under one VTTBR, one job answered each) in {} ms\n",
+            if up == found && up > 0 { "PASS" } else { "DEGRADED" }, 1 + up, up, found, now().0.wrapping_sub(t0) * 1000 / hz
+        );
+    }
+
+    /// The AP status block's line: per worker, one job answered now and the idle ticks since the last beat.
+    pub fn beat() {
+        // SAFETY: core 0 only (see POOL).
+        let (pool, last) = unsafe { (&mut *core::ptr::addr_of_mut!(POOL), &mut *core::ptr::addr_of_mut!(LAST_TICKS)) };
+        let (mut n, mut ok, mut ticks) = (0u32, 0u32, 0u64);
+        for p in pool.iter_mut().flatten() {
+            n += 1;
+            let t = p.heartbeat().0;
+            ticks += t.wrapping_sub(last[p.idx]);
+            last[p.idx] = t;
+            let id = 0x4D21_8000 | p.idx as u32;
+            ok += echo(p, id) as u32;
+        }
+        kprint!("   [SMP beat] workers={} answering={} idle_ticks={} served={}\n", n, ok, ticks, pool.iter().flatten().map(|p| p.served()).sum::<u64>());
+    }
 }
 
 /// The SMP gates' failure exit. QEMU: end the run (validate.sh reads the exit code). CM5 metal (`smpmetal`): there is
