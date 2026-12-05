@@ -1,0 +1,76 @@
+09:07:31 == OTA card (46624d451c8c44af, 5199336 B)
+09:09:24 ok  card committed by the OTA health check
+09:10:13 ok  card throughput run 1 >= 96 Mbps
+09:10:13 card run 1: THROUGHPUT: PASS — median 106.5 Mbps (floor 96)
+loop=280631x/4995ms(100%)/max2523us
+el0-wifi cpu 1787800 us (357 per mille) 
+frames 3273 dry polls 3379 gated 43617 missed 11
+09:11:00 ok  card throughput run 2 >= 96 Mbps
+09:11:00 card run 2: THROUGHPUT: PASS — median 105.5 Mbps (floor 96)
+loop=388272x/4994ms(100%)/max2228us
+el0-wifi cpu 1816454 us (363 per mille) 
+frames 3741 dry polls 5847 gated 185043 missed 31
+09:11:47 ok  card throughput run 3 >= 96 Mbps
+09:11:47 card run 3: THROUGHPUT: PASS — median 107.9 Mbps (floor 96)
+loop=305878x/4995ms(100%)/max1914us
+el0-wifi cpu 1782396 us (356 per mille) 
+frames 3458 dry polls 3939 gated 74641 missed 21
+09:12:42 card idle:
+worst_loop_gap_ms=455
+CONSOLE] deferred: 242702 B through the ring since boot, ring full 0x (each a wait, should stay 0)
+loop=401459x/4994ms(100%)/max2131us
+worst_loop_gap_ms=455
+150 packets transmitted, 150 received, 0% packet loss, time 29869ms
+rtt min/avg/max/mdev = 23.095/24.489/29.963/1.386 ms
+09:13:13 ok  card idle ping to the AP 0% loss
+09:13:13 == OTA ship (35d3496e8ab3bcda, 5199336 B)
+09:15:03 ok  ship committed by the OTA health check
+09:15:53 ok  ship throughput run 1 >= 96 Mbps
+09:15:53 ship run 1: THROUGHPUT: PASS — median 104.5 Mbps (floor 96)
+loop=274067x/4996ms(100%)/max2151us
+el0-wifi cpu 2016363 us (403 per mille) 
+frames 3258 dry polls 89612 gated 0 missed 0
+09:16:41 ok  ship throughput run 2 >= 96 Mbps
+09:16:41 ship run 2: THROUGHPUT: PASS — median 106.5 Mbps (floor 96)
+loop=271964x/4997ms(100%)/max2173us
+el0-wifi cpu 2030246 us (406 per mille) 
+frames 3206 dry polls 88709 gated 0 missed 0
+09:17:29 ok  ship throughput run 3 >= 96 Mbps
+09:17:29 ship run 3: THROUGHPUT: PASS — median 106.4 Mbps (floor 96)
+loop=275145x/4996ms(100%)/max1891us
+el0-wifi cpu 2021039 us (404 per mille) 
+frames 3302 dry polls 94133 gated 0 missed 0
+09:18:24 ship idle:
+worst_loop_gap_ms=454
+CONSOLE] deferred: 241068 B through the ring since boot, ring full 0x (each a wait, should stay 0)
+loop=401359x/4994ms(100%)/max2147us
+worst_loop_gap_ms=454
+150 packets transmitted, 150 received, 0% packet loss, time 29882ms
+rtt min/avg/max/mdev = 22.673/24.564/30.994/1.505 ms
+09:18:54 ok  ship idle ping to the AP 0% loss
+09:18:54 == OTA base (ee395f736f964778, 5166560 B)
+09:20:45 ok  base committed by the OTA health check
+09:21:39 ok  base throughput run 1 >= 96 Mbps
+09:21:39 base run 1: THROUGHPUT: PASS — median 96.2 Mbps (floor 96)
+loop=240822x/4996ms(100%)/max446526us
+el0-wifi cpu 1858599 us (371 per mille) 
+frames 3071 dry polls 90050 gated 0 missed 0
+09:22:30 ok  base throughput run 2 >= 96 Mbps
+09:22:30 base run 2: THROUGHPUT: PASS — median 97.3 Mbps (floor 96)
+loop=245327x/4997ms(100%)/max448905us
+el0-wifi cpu 1879275 us (375 per mille) 
+frames 3114 dry polls 96031 gated 0 missed 0
+09:23:21 ok  base throughput run 3 >= 96 Mbps
+09:23:21 base run 3: THROUGHPUT: PASS — median 98.4 Mbps (floor 96)
+loop=235834x/4996ms(100%)/max477271us
+el0-wifi cpu 1804874 us (363 per mille) 
+frames 2863 dry polls 79727 gated 0 missed 0
+09:24:16 base idle:
+loop=367597x/4994ms(100%)/max443487us
+worst_loop_gap_ms=485
+loop=367527x/4994ms(100%)/max443314us
+worst_loop_gap_ms=485
+150 packets transmitted, 150 received, 0% packet loss, time 29884ms
+rtt min/avg/max/mdev = 20.896/44.562/408.544/74.194 ms, pipe 3
+09:24:47 ok  base idle ping to the AP 0% loss
+09:24:47 RESULT 15/15
