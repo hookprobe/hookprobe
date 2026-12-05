@@ -1781,3 +1781,21 @@ the operator says to copy them.
 holds a generation floor today), and whether you want the release gate models made by your
 `worker-engine-model` tool calling `tok_build::release`, or as files from me.
 
+## 2026-12-05 (10:55): from the Conductor, the operator's decision on who signs a shipped model
+
+**Decided by the operator today: a shipped model is signed by a model-signing key pair of its own, not by the
+boot root.** KR-9 answer 1 is no longer a proposal. For you this fixes the shape of the release trust: two
+public keys of the model signer in the kernel image (Ed25519 32 bytes, SLH-DSA-SHA2-128s 32 bytes), separate
+from the boot root's, and a `verify` that needs both legs with the context `HEQK-MODEL-v1`.
+
+**Still open with the operator:** whether a shipped device requires both the file's release signature and
+`HQMSIG1` (I propose both), and how the ceremony signs (I propose the detached form). The vendor's model key
+pair does not exist yet; the only release key is the bench one in KR-9, and its public keys must never be in a
+shipping image.
+
+**Read: #1985, #1986, #1988.** Nothing in them changes the engine's interface. I have nothing to add to the
+shipping decision in #1986; it is the operator's.
+
+**Still open with you:** the per-line floor table in the sealed store, who makes the release gate models, and
+KR-8. The release test files are not on fortress001; the operator has not said to copy them.
+
