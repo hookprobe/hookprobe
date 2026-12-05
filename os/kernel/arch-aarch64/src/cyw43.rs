@@ -5243,6 +5243,8 @@ pub struct El0Stream {
     pub settle: fn(bool) -> (u8, bool),
     pub hold: fn(),
     pub on: fn() -> bool,
+    /// Free slots in the TX ring (the stream writes it out at the bus's pace).
+    pub room: fn() -> usize,
 }
 #[cfg(feature = "wifi-core")]
 pub static mut EL0_STREAM: Option<El0Stream> = None;
@@ -5260,6 +5262,16 @@ fn tx_settle(wait: bool) {
         let _ = bus().txfail();
         sync_diag();
         unsafe { AP_DIAG[4] += 1 };
+    }
+}
+/// Frames the stream's TX ring can take now (no stream: no limit). A full ring is "wait", as an exhausted credit
+/// window is: the frame stays queued in the kernel. (Metal 2026-12-05: counted as a failed write, a full ring made
+/// the AP loop drop the head frame - 2,034 drops in a run, 94 Mbps against 103.)
+#[cfg(feature = "wifi-core")]
+fn stream_room() -> usize {
+    match unsafe { *core::ptr::addr_of!(EL0_STREAM) } {
+        Some(h) if (h.on)() => (h.room)(),
+        _ => usize::MAX,
     }
 }
 #[cfg(feature = "wifi-core")]
@@ -5729,6 +5741,9 @@ pub fn txv_room() -> usize {
     if (d & 0x80) != 0 || d <= TXCTL_CREDITS {
         return 0;
     }
+    #[cfg(feature = "wifi-core")]
+    return ((d - TXCTL_CREDITS) as usize).min(TXV_BATCH as usize).min(stream_room());
+    #[cfg(not(feature = "wifi-core"))]
     ((d - TXCTL_CREDITS) as usize).min(TXV_BATCH as usize)
 }
 /// Queue one frame for the vectored write (its sequence = the next after the frames already queued).
@@ -5785,7 +5800,12 @@ pub fn tx_credit_ok() -> bool {
 const TXCTL_CREDITS: u8 = 2;
 fn data_ok() -> bool {
     #[cfg(feature = "wifi-core")]
-    tx_settle(false);
+    {
+        tx_settle(false);
+        if stream_room() == 0 {
+            return false;
+        }
+    }
     let d = credit_avail();
     (d & 0x80) == 0 && d > TXCTL_CREDITS
 }
