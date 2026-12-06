@@ -1,0 +1,101 @@
+# idle-tick rows (worker tick 1000 Hz / 10 Hz / 1000 Hz)
+16:51:05 == OTA a1000-1 (f43451fdbfdf5a56, 5152184 B)
+17:06:00 a1000-1 THERMAL n=120 min=41.9 median=43.5 max=45.2
+   [SMP beat] workers=3 answering=3 idle_ticks=15000 served=489
+17:06:00 == OTA b10-121 (7e4d01eca4396076, 5152184 B)
+17:20:56 b10-121 THERMAL n=120 min=41.9 median=43.5 max=45.2
+   [SMP beat] workers=3 answering=3 idle_ticks=150 served=489
+17:20:56 == OTA a1000-121 (f43451fdbfdf5a56, 5152184 B)
+17:35:51 a1000-121 THERMAL n=120 min=41.9 median=43.5 max=44.6
+   [SMP beat] workers=3 answering=3 idle_ticks=15000 served=489
+17:35:51 == OTA return (368a6bcd573ad7d4, 5205392 B)
+# idle-deep rows, first build (waits from the first quiet pass)
+17:43:34 == OTA deep-1 (7cadefa0fde244b9, 5152184 B)
+17:58:30 deep-1 THERMAL n=120 min=40.2 median=41.3 max=43.0
+17:58:30 == OTA a1000-121 (f43451fdbfdf5a56, 5152184 B)
+18:13:25 a1000-121 THERMAL n=120 min=40.8 median=43.0 max=44.1
+18:13:25 == OTA deep-121 (7cadefa0fde244b9, 5152184 B)
+18:28:21 deep-121 THERMAL n=120 min=39.7 median=41.3 max=43.0
+19:17:35 == OTA deep-1 (193405e2bc9d062c, 5152184 B)
+19:33:00 == OTA return (368a6bcd573ad7d4, 5205392 B)
+# throughput rows (temp = idle-deep, lend = baseline tick1000 image, return = main)
+18:28:21 == OTA temp (7cadefa0fde244b9, 5152184 B)
+18:44:26 temp run 1: THROUGHPUT: PASS — median 105.6 Mbps (floor 96)
+loop=121439x/4999ms(100%)/max2508us
+loop=120368x/4997ms(100%)/max1919us
+18:45:14 temp run 2: THROUGHPUT: PASS — median 106.1 Mbps (floor 96)
+loop=107619x/4998ms(100%)/max1690us
+loop=115665x/4997ms(100%)/max155617us
+18:46:01 temp run 3: THROUGHPUT: PASS — median 107.7 Mbps (floor 96)
+loop=128628x/4997ms(100%)/max8442us
+loop=112200x/4998ms(100%)/max154845us
+loop=33047x/4999ms(100%)/max7775us
+150 packets transmitted, 150 received, 0% packet loss, time 29888ms
+rtt min/avg/max/mdev = 21.002/24.538/29.929/1.373 ms
+18:47:27 == OTA lend (f43451fdbfdf5a56, 5152184 B)
+18:50:10 lend run 1: THROUGHPUT: PASS — median 108.2 Mbps (floor 96)
+loop=278514x/4995ms(100%)/max1793us
+loop=276986x/4997ms(100%)/max1901us
+18:50:56 lend run 2: THROUGHPUT: PASS — median 109.4 Mbps (floor 96)
+loop=264549x/4996ms(100%)/max1983us
+loop=267447x/4995ms(100%)/max2260us
+18:51:43 lend run 3: THROUGHPUT: PASS — median 109.4 Mbps (floor 96)
+loop=266380x/4996ms(100%)/max154951us
+loop=254612x/4996ms(100%)/max155724us
+loop=400750x/4993ms(100%)/max2147us
+150 packets transmitted, 150 received, 0% packet loss, time 29885ms
+rtt min/avg/max/mdev = 20.983/24.200/29.442/0.777 ms
+18:53:09 == OTA return (368a6bcd573ad7d4, 5205392 B)
+18:55:55 return run 1: THROUGHPUT: PASS — median 104.3 Mbps (floor 96)
+loop=273310x/4996ms(100%)/max154947us
+loop=279554x/4995ms(100%)/max2517us
+18:56:44 return run 2: THROUGHPUT: PASS — median 102.1 Mbps (floor 96)
+loop=279495x/4997ms(100%)/max3599us
+loop=277020x/4995ms(100%)/max1921us
+18:57:32 return run 3: THROUGHPUT: PASS — median 102.2 Mbps (floor 96)
+loop=274651x/4997ms(100%)/max3036us
+loop=269764x/4996ms(100%)/max1656us
+loop=401707x/4994ms(100%)/max2146us
+150 packets transmitted, 150 received, 0% packet loss, time 29874ms
+rtt min/avg/max/mdev = 23.315/24.693/29.881/1.588 ms
+19:00:11 == OTA temp (193405e2bc9d062c, 5152184 B)
+19:02:57 temp run 1: THROUGHPUT: PASS — median 104.4 Mbps (floor 96)
+loop=128107x/4999ms(100%)/max1767us
+loop=112258x/4998ms(100%)/max156340us
+19:03:46 temp run 2: THROUGHPUT: PASS — median 101.8 Mbps (floor 96)
+loop=113372x/4998ms(100%)/max157190us
+loop=118825x/4998ms(100%)/max2530us
+19:04:35 temp run 3: THROUGHPUT: PASS — median 102.1 Mbps (floor 96)
+loop=123595x/4997ms(100%)/max3320us
+loop=129529x/4999ms(100%)/max155744us
+loop=32968x/5000ms(100%)/max2275us
+150 packets transmitted, 150 received, 0% packet loss, time 29894ms
+rtt min/avg/max/mdev = 23.295/24.708/29.884/1.468 ms
+19:06:01 == OTA lend (f43451fdbfdf5a56, 5152184 B)
+19:08:47 lend run 1: THROUGHPUT: PASS — median 101.3 Mbps (floor 96)
+loop=280153x/4995ms(100%)/max3586us
+loop=277264x/4997ms(100%)/max2505us
+19:09:35 lend run 2: THROUGHPUT: PASS — median 104.2 Mbps (floor 96)
+loop=256633x/4996ms(100%)/max157343us
+loop=279180x/4996ms(100%)/max1897us
+19:10:23 lend run 3: THROUGHPUT: PASS — median 105.1 Mbps (floor 96)
+loop=251994x/4996ms(100%)/max153861us
+loop=268046x/4996ms(100%)/max2214us
+loop=401474x/4994ms(100%)/max1107us
+loop=401393x/4994ms(100%)/max2144us
+150 packets transmitted, 150 received, 0% packet loss, time 29885ms
+rtt min/avg/max/mdev = 21.014/24.558/30.448/1.545 ms
+19:11:49 == OTA temp (193405e2bc9d062c, 5152184 B)
+19:14:34 temp run 1: THROUGHPUT: PASS — median 104.1 Mbps (floor 96)
+loop=147643x/4999ms(100%)/max157748us
+loop=136228x/4998ms(100%)/max1916us
+19:15:21 temp run 2: THROUGHPUT: PASS — median 105.9 Mbps (floor 96)
+loop=127710x/4997ms(100%)/max2899us
+loop=136548x/4999ms(100%)/max1724us
+19:16:10 temp run 3: THROUGHPUT: PASS — median 105.2 Mbps (floor 96)
+loop=114663x/4998ms(100%)/max156237us
+loop=126633x/4998ms(100%)/max2137us
+loop=32975x/5000ms(100%)/max1213us
+150 packets transmitted, 150 received, 0% packet loss, time 29890ms
+rtt min/avg/max/mdev = 23.222/25.380/159.599/11.057 ms
+# final build, last 10 min idle before the return: n=120 min=40.2 median=41.9 max=43.0

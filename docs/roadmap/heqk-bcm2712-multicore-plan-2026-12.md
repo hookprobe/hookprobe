@@ -55,6 +55,12 @@ give one back at 72 C) is host-tested. Step b (same day): an engine job starts o
 never fewer than its lead core; walked on the CM5 with a faked 84.8 C reading (three cores -> two -> one, every
 answer the same bytes). Open: taking a helper away in the middle of a job, and the enclosure run (the operator's).
 
+M2.4 idle, 2026-12-06: the worker cores' 1 kHz idle tick costs nothing measurable (43.5 C at 1,000 and at 10 wakes
+a second). Core 0 was the cost: the AP loop's `wfe` returned at once on every pass (the exception return from the
+Wi-Fi server's excursion leaves the event register set), so core 0 was 100 % busy at idle. Bench feature `idle-deep`
+waits for real after a quiet streak: core 0 waits 91 % of the idle time, SoC about 2 C cooler on the open bench,
+throughput level (`docs/design/metal-evidence/20261206-m24-idle-deep-metal.md`). Shipping it is the operator's change.
+
 M2.0 (found while measuring for M2.2, 2026-12-05): core 0's longest stall was not a handshake but the console. The
 5 s status block (5.1 KB at 115200 baud) held the loop for about 446 ms. Feature `conring` defers it through a ring:
 longest iteration 444 ms -> 2.2 ms (median), 95 -> 110 Mbps, ping 46 -> 26 ms
