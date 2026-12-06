@@ -54,6 +54,9 @@ pub mod code {
     pub const LIMITS: u16 = 0x0304;
     /// A null pointer where a region is required.
     pub const NULL: u16 = 0x0305;
+    /// A helper core was reported gone during the job ([`super::engine_helper_lost`]). There is no answer and
+    /// the kept cache is empty; the same job may be run again.
+    pub const HELPER: u16 = 0x0306;
 }
 
 /// Kernel sets, numbered as `heqk_worker::job::path`.
@@ -427,13 +430,23 @@ fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>,
     session.set_coarse(coarse);
     // No clock on a compute core: the times in a result are core 0's to measure.
     let mut engine = P0Executor::new(session, [0; 32], cps, buf, || 0).with_max_answer(answer).with_mate(mate);
+    if let Some(m) = mate {
+        m.begin();
+    }
+    // A helper core reported gone may have left a piece unfinished: whatever the job says, it has no answer.
+    let lost = || mate.is_some_and(Mate::lost);
     let Some(kept) = kept else {
-        return core_job::run(&mut engine, job_op, a, b, link, result);
+        let done = core_job::run(&mut engine, job_op, a, b, link, result);
+        return if lost() { (refused(code::HELPER), 0) } else { done };
     };
     engine.resume(kept.matching(key.0, key.1, key.2, key.3));
     // Nothing is kept while the job writes the cache.
     *kept = Kept::EMPTY;
     let done = core_job::run(&mut engine, job_op, a, b, link, result);
+    if lost() {
+        // The cache may hold a half-written block: nothing of it is kept.
+        return (refused(code::HELPER), 0);
+    }
     *kept = Kept::of(engine.suspend(), key.0, key.1, key.2, key.3);
     done
 }
@@ -548,6 +561,23 @@ pub unsafe extern "C" fn engine_help(mate: *const Mate, stop: *const AtomicBool)
     }
     // SAFETY: both are non-null and, by the caller's promise, live for the call.
     unsafe { help(&*mate, &*stop) };
+    status::OK
+}
+
+/// Core 0's word for a helper core that is gone ([`Mate::mark_lost`]): the lead of the job these slots serve
+/// stops waiting for a piece that core took, and its job ends as `REFUSED | code::HELPER` with an empty kept
+/// cache. Writing a non-zero `u32` at offset 24 of the slots is the same. Returns [`status::OK`].
+///
+/// # Safety
+/// `mate` points to a live [`Mate`]. From this call until the lead's job has returned, no core runs a piece
+/// of that job: the core that is gone does not resume the piece it held, and every other helper has returned
+/// from [`engine_help`] (set its stop flag and wait for it first; it finishes the piece it has).
+pub unsafe extern "C" fn engine_helper_lost(mate: *const Mate) -> u32 {
+    if mate.is_null() {
+        return refused(code::NULL);
+    }
+    // SAFETY: non-null and live by the caller's promise, which is also `mark_lost`'s.
+    unsafe { (*mate).mark_lost() };
     status::OK
 }
 
