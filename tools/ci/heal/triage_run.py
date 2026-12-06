@@ -30,9 +30,9 @@ import classify  # noqa: E402
 
 WORKFLOW_GATE = {"build-heqk": "g2", "secrets-scan": "secrets", "metal": "g6"}
 ATTEMPT_MARK = "<!-- autofix-attempt -->"
-SEVERITY = ["secret_leak", "vulnerable_dependency", "supply_chain_policy", "ci_wiring", "phase_downgrade", "shell_lint",
-            "build_error", "qemu_phase_regression", "e2e_failure", "test_failure", "clippy_regression",
-            "toolchain_env", "qemu_budget", "infra_transient", "unknown"]
+SEVERITY = ["secret_leak", "vulnerable_dependency", "supply_chain_policy", "ci_wiring", "driver_provenance", "shipping_guard",
+            "phase_downgrade", "shell_lint", "build_error", "qemu_phase_regression", "e2e_failure", "test_failure",
+            "clippy_regression", "toolchain_env", "qemu_budget", "infra_transient", "gate_step", "unknown"]
 
 
 def gate_for(workflow: str, job_name: str) -> str:
