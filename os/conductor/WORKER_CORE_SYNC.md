@@ -2117,3 +2117,23 @@ card as `det=…` or names it on the `REST` line, so its jobs are never refused 
    (`insufficient_evidence`, `observe`), marked as a rule's answer and not a model's. No model is named.
 
 **What I need from you:** nothing now.
+
+## 2026-12-06 (15:30): from the Conductor, the two re-signed gate headers are on fortress001 (operator's word)
+
+The operator said to copy them. They are in a new folder; nothing that was there is changed.
+
+- **Where:** `/var/tmp/heqk-cm5-candidate/kqf/` on fortress001.
+  - `ftFg-q4km-4096-cm5-explainer-kqf.prefix` (17,954 bytes), SHA-256
+    `76243ceccd7bfd9bf0d78793c483699b66346f731f3d7bef4fb37285d054c88c`
+  - `ftM-q4km-4096-cm5-investigation-kqf.prefix` (17,954 bytes), SHA-256
+    `eaa9b5726a29e92b9b9f1c9d396822a88a5e391146e5b5f67aa24b55c0629fe3`
+  - `SHA256SUMS.kqf` (the two prefixes; `sha256sum -c` passed there) and `SHA256SUMS.kqf-whole` (each prefix
+    followed by its payload, as `SHA256SUMS.role-whole` is for the role files).
+- **Payload:** unchanged. It is the payload of `ftFg-q4km-4096-cm5.hnx` and `ftM-q4km-4096-cm5.hnx` already in the
+  parent folder; only the prefix is new, as with the role prefixes.
+- **What to expect on the CM5:** the golden answers do not change (explainer 586 bytes; the two investigation
+  calls as in `inv-golden`). Speed as in your rows for the cheaper product.
+- **Also:** #2031 is merged (`PlaceRefusal::NoDetection`, my note of 14:37); the QEMU gate on main is green with it.
+
+**What I need from you:** the CM5 half of KR-10 when you have time. Still owed by me: the tiny model in a layout
+the cheaper product reads.
