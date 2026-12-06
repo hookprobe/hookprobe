@@ -134,6 +134,24 @@ fn rmsnorm_as(x: &mut [i64], gains: &[u8], eps: u32, wide: bool) -> bool {
     // `inv` is at most 2^62, so it is one 64-bit factor; the wide form is kept for a value that is not.
     let inv64 = if wide { None } else { i64::try_from(inv).ok() };
     for (i, v) in x.iter_mut().enumerate() {
+        // The usual case in unsigned arithmetic, signs applied at the end: the same numbers as below.
+        // `|v| < 2^30` and `inv ≤ 2^62` keep `|y| < 2^62`; the gain's mantissa is below 2^24, so `|y · gm|`
+        // is below 2^86 and exact in 128 bits; the rounding shift is the reference's on a magnitude.
+        if let Some(f) = inv64.filter(|_| v.unsigned_abs() < (1 << 30)) {
+            let (gm, gs) = single_parts(single_at(gains, i));
+            if (1..=126).contains(&(gs + 16)) {
+                let my = ((u128::from(v.unsigned_abs()) * u128::from(f.unsigned_abs()) + (1 << 29)) >> 30) as u64;
+                let r = (u128::from(my) * u128::from(gm.unsigned_abs()) + (1u128 << (gs + 15))) >> (gs + 16);
+                let neg = (*v < 0) != (gm < 0);
+                *v = match i64::try_from(r) {
+                    Ok(r) if neg => -r,
+                    Ok(r) => r,
+                    Err(_) if neg => i64::MIN,
+                    Err(_) => i64::MAX,
+                };
+                continue;
+            }
+        }
         // x / rms in Q32 (16 guard bits), then one rounding after the gain.
         let y = match inv64 {
             Some(f) => rsr(i128::from(*v) * i128::from(f), 30),
@@ -215,21 +233,29 @@ pub fn exp_neg(x: i64) -> i64 {
     if x >= 0 {
         return 1 << EXP_FRAC;
     }
-    // y = -x · log2(e) in Q24.
-    let y = rsr(i128::from(x.unsigned_abs().min(1 << 40)) * i128::from(LOG2E_Q40), 32);
+    exp_neg_abs(x.unsigned_abs().min(1 << 40)) as i64
+}
+
+/// `exp(-a)` for `a` in Q16, `0 < a ≤ 2^40`, in Q30: [`exp_neg`]'s arithmetic on the magnitude. Everything is
+/// non-negative, so the rounding shifts need no sign and the whole of it is unsigned 64-bit work around one
+/// 64 × 64 → 128-bit product.
+#[inline]
+fn exp_neg_abs(ax: u64) -> u64 {
+    // y = a · log2(e) in Q24, below 2^50.
+    let y = ((u128::from(ax) * LOG2E_Q40 as u128 + (1 << 31)) >> 32) as u64;
     let n = (y >> 24) as u32; // integer part
     if n >= 31 {
         return 0;
     }
-    let frac = (y & 0xff_ffff) as u32;
     // 2^-y = 2^-n · 2^-frac = 2^-(n+1) · 2^(1-frac)
-    let g = (1u32 << 24) - frac; // 1 - frac in Q24, in (0, 2^24]
+    let g = (1u64 << 24) - (y & 0xff_ffff); // 1 - frac in Q24, in (0, 2^24]
     let k = (g >> 16) as usize;
-    let rem = i64::from(g & 0xffff);
-    let lo = i64::from(POW2_TABLE.get(k).copied().unwrap_or(0));
-    let hi = i64::from(POW2_TABLE.get(k + 1).copied().unwrap_or(1 << 31));
-    let v = lo + (((hi - lo) * rem + (1 << 15)) >> 16); // 2^(1-frac) in Q30, in [2^30, 2^31]
-    (v + (1i64 << n)) >> (n + 1)
+    let rem = g & 0xffff;
+    let lo = u64::from(POW2_TABLE.get(k).copied().unwrap_or(0));
+    let hi = POW2_TABLE.get(k + 1).map_or(1 << 31, |v| u64::from(*v));
+    // 2^(1-frac) in Q30, in [2^30, 2^31]. The table rises, so `hi - lo` is not negative.
+    let v = lo + ((hi.saturating_sub(lo) * rem + (1 << 15)) >> 16);
+    (v + (1u64 << n)) >> (n + 1)
 }
 
 /// SiLU gate: `g ← g · sigmoid(g) · u` (SwiGLU), Q16 in and out.
@@ -282,23 +308,7 @@ fn swiglu_small(a: i64, b: i64) -> i64 {
     let (ax, bx) = (a.unsigned_abs(), b.unsigned_abs());
     let one = 1u64 << EXP_FRAC;
     // e^-|a| in Q30, as `exp_neg(-|a|)`.
-    let e = if ax == 0 {
-        one
-    } else {
-        let y = ((u128::from(ax) * LOG2E_Q40 as u128 + (1 << 31)) >> 32) as u64; // Q24, below 2^40
-        let n = (y >> 24) as u32;
-        if n >= 31 {
-            0
-        } else {
-            let gq = (1u64 << 24) - (y & 0xff_ffff);
-            let k = (gq >> 16) as usize;
-            let rem = gq & 0xffff;
-            let lo = u64::from(POW2_TABLE.get(k).copied().unwrap_or(0));
-            let hi = POW2_TABLE.get(k + 1).map_or(1 << 31, |v| u64::from(*v));
-            let v = lo + (((hi - lo) * rem + (1 << 15)) >> 16);
-            (v + (1u64 << n)) >> (n + 1)
-        }
-    };
+    let e = if ax == 0 { one } else { exp_neg_abs(ax) };
     let den = one + e;
     let pos = (one << EXP_FRAC) / den;
     let neg = ((e << EXP_FRAC) + den / 2) / den;
