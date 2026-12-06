@@ -205,6 +205,18 @@ An image from before KR-10 refuses the re-signed files, as designed. The QEMU ro
 answers under each product with `tok_build::tiny_qwen3_gguf_kq_seeded` (one bundle under two headers). This is
 the bench device and the gate models (bench key); the release files get the bit when the vendor key exists.
 
+**Where a prompt pass goes, and one thing tried and not taken (build host, 2026-12-06).** A sampling profile
+of the reference job's prompt phase under the cheaper product: the two K-quant products 55 % (`Q4_K` 46,
+`Q6_K` 9), attention 24 % (scores and bookkeeping 17, the weighted sum of V 7), SwiGLU 8, input quantising 4,
+RMS norm 4. The pass size is already the kernels' maximum (16). Tried: dropping every cached position whose
+attention weight is below 2^-16 of the sum, which the exact code makes cheap because a zero weight is not read.
+It keeps 35 % of the positions (10 % at 2^-12) and the prompt pass takes the same time (381 ms against 381,
+372 at 2^-12, on a busy host), because the cost of attention is the scores, which every position needs. It
+also changes the reference answer (832 bytes against the golden 586). Not taken, and not worth a gate. What
+would shorten attention is scores at 15 bits in place of 31 (four to eight products an instruction in place of
+two); that changes the numbers, so it would be a third product with fidelity and Neuro's gates, for at most
+about a tenth of the prompt phase. Not started.
+
 **For Neuro's gates: the engine behind a chat-completions endpoint (`gate-serve`, build host only).** Neuro's
 gates score written answers with Neuro's own harness, which talks to an OpenAI-compatible server. `gate-serve
 --dir DIR --model FILE.gguf --port PORT [--coarse]` serves `POST /v1/chat/completions` on 127.0.0.1 with one
