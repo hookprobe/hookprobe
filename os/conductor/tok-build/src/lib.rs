@@ -417,16 +417,35 @@ pub fn bundle_as(parts: [&[u8]; 4], fourth: u32) -> Option<Vec<u8>> {
 /// from the same list with [`blob`]). It computes nothing meaningful; it exercises every code path a real
 /// model does.
 pub fn tiny_qwen3_gguf(tokens: &[Vec<u8>], train_ctx: u32) -> Vec<u8> {
-    tiny_qwen3(tokens, train_ctx, None)
+    tiny_qwen3(tokens, train_ctx, None, false)
 }
 
 /// The same file with weights drawn from `seed` instead of all equal: still meaningless, but tokens now score
 /// differently, so an answer depends on every pass of the arithmetic. For tests of exact agreement.
 pub fn tiny_qwen3_gguf_seeded(tokens: &[Vec<u8>], train_ctx: u32, seed: u64) -> Vec<u8> {
-    tiny_qwen3(tokens, train_ctx, Some(seed))
+    tiny_qwen3(tokens, train_ctx, Some(seed), false)
 }
 
-fn tiny_qwen3(tokens: &[Vec<u8>], train_ctx: u32, seed: Option<u64>) -> Vec<u8> {
+/// A tiny seeded model whose matrices are `Q4_K` and `Q6_K`, as a `Q4_K_M` file has them: one block, width 256
+/// (a K-quant row is whole 256-value blocks), eight heads of 32. Packed with [`packed_bundle`] it is in the one
+/// layout the cheaper matrix product (`neuro_kernels::kqf`) reads, so a test or a gate can compare an answer
+/// under each product. As meaningless as [`tiny_qwen3_gguf_seeded`]; the RoPE table has the same 16 pairs a row.
+pub fn tiny_qwen3_gguf_kq_seeded(tokens: &[Vec<u8>], train_ctx: u32, seed: u64) -> Vec<u8> {
+    tiny_qwen3(tokens, train_ctx, Some(seed), true)
+}
+
+/// A bundle of `file` with its matrices in the packed layout ([`packed_section`]), the tokenizer tables and the
+/// RoPE pairs given. `ctx` is the context the bundle is admitted at.
+pub fn packed_bundle(file: &[u8], tok: &[u8], rope: &[u8], ctx: usize) -> Result<Vec<u8>, String> {
+    let g = neuro_gguf::Gguf::open(file).map_err(|e| format!("GGUF: {e:?}"))?;
+    let h = neuro_gguf::qwen3::hparams(&g, ctx).map_err(|e| format!("not a model the engine binds: {e:?}"))?;
+    let (fourth, packed, model_file) = packed_section(&g, &h)?;
+    bundle_as([&model_file, tok, rope, &packed], fourth).ok_or_else(|| "bundle layout".into())
+}
+
+fn tiny_qwen3(tokens: &[Vec<u8>], train_ctx: u32, seed: Option<u64>, kq: bool) -> Vec<u8> {
+    // Width and heads: 32 and one head, or 256 and eight heads of 32 for K-quant matrices.
+    let (w, heads): (usize, u32) = if kq { (256, 8) } else { (32, 1) };
     fn s(v: &mut Vec<u8>, x: &[u8]) {
         v.extend_from_slice(&(x.len() as u64).to_le_bytes());
         v.extend_from_slice(x);
@@ -443,7 +462,7 @@ fn tiny_qwen3(tokens: &[Vec<u8>], train_ctx: u32, seed: Option<u64>) -> Vec<u8> 
     let mut arch = vec![];
     s(&mut arch, b"qwen3");
     put("general.architecture", strt, &arch);
-    for (k, v) in [("qwen3.block_count", 1u32), ("qwen3.context_length", train_ctx), ("qwen3.embedding_length", 32), ("qwen3.feed_forward_length", 32), ("qwen3.attention.head_count", 1), ("qwen3.attention.head_count_kv", 1), ("qwen3.attention.key_length", 32)] {
+    for (k, v) in [("qwen3.block_count", 1u32), ("qwen3.context_length", train_ctx), ("qwen3.embedding_length", w as u32), ("qwen3.feed_forward_length", w as u32), ("qwen3.attention.head_count", heads), ("qwen3.attention.head_count_kv", heads), ("qwen3.attention.key_length", 32)] {
         put(k, u32t, &v.to_le_bytes());
     }
     put("qwen3.rope.freq_base", f32t, &1e6f32.to_bits().to_le_bytes());
@@ -469,7 +488,31 @@ fn tiny_qwen3(tokens: &[Vec<u8>], train_ctx: u32, seed: Option<u64>) -> Vec<u8> 
         }
         v
     };
-    let ones: Vec<u8> = 1.0f32.to_bits().to_le_bytes().repeat(32);
+    // K-quant rows of 256 values: one block a row. The scales are fixed small powers of two (f16), so every
+    // weight is finite and within about one; everything else is drawn from the seed. `Q4_K`: d, dmin, 12 bytes
+    // of 6-bit scales, 128 bytes of 4-bit values. `Q6_K`: 128 + 64 bytes of 6-bit values, 16 scales, d.
+    let mut k_state = seed.unwrap_or(0) ^ 0x9e37_79b9_7f4a_7c15;
+    let mut draw = |n: usize, v: &mut Vec<u8>| {
+        v.extend((0..n).map(|_| {
+            k_state = k_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (k_state >> 56) as u8
+        }))
+    };
+    let mut kq_rows = |six: bool, rows: usize| -> Vec<u8> {
+        let mut v = vec![];
+        for _ in 0..rows {
+            if six {
+                draw(128 + 64 + 16, &mut v);
+                v.extend_from_slice(&0x0c00u16.to_le_bytes()); // d = 2^-12
+            } else {
+                v.extend_from_slice(&0x1400u16.to_le_bytes()); // d = 2^-10
+                v.extend_from_slice(&0x2000u16.to_le_bytes()); // dmin = 2^-7
+                draw(12 + 128, &mut v);
+            }
+        }
+        v
+    };
+    let ones: Vec<u8> = 1.0f32.to_bits().to_le_bytes().repeat(w);
     let (mut ti, mut data, mut n_t) = (vec![], vec![], 0u64);
     let mut tensor = |name: &str, ty: u32, dims: &[u64], bytes: &[u8]| {
         while !data.len().is_multiple_of(32) {
@@ -486,13 +529,26 @@ fn tiny_qwen3(tokens: &[Vec<u8>], train_ctx: u32, seed: Option<u64>) -> Vec<u8> 
         n_t += 1;
     };
     let (f32_tensor, q8_tensor) = (0u32, 8u32);
-    tensor("token_embd.weight", q8_tensor, &[32, vocab as u64], &q8(vocab));
-    tensor("output_norm.weight", f32_tensor, &[32], &ones);
+    let (q4k_tensor, q6k_tensor) = (12u32, 14u32);
+    let wd = w as u64;
+    if kq {
+        tensor("token_embd.weight", q6k_tensor, &[wd, vocab as u64], &kq_rows(true, vocab));
+    } else {
+        tensor("token_embd.weight", q8_tensor, &[32, vocab as u64], &q8(vocab));
+    }
+    tensor("output_norm.weight", f32_tensor, &[wd], &ones);
     for n in ["attn_norm", "attn_q_norm", "attn_k_norm", "ffn_norm"] {
-        tensor(&format!("blk.0.{n}.weight"), f32_tensor, &[32], &ones);
+        // The query and key norms are over one head (32); the others over the width.
+        let len = if n == "attn_q_norm" || n == "attn_k_norm" { 32 } else { w };
+        tensor(&format!("blk.0.{n}.weight"), f32_tensor, &[len as u64], &ones[..len * 4]);
     }
     for n in ["attn_q", "attn_k", "attn_v", "attn_output", "ffn_gate", "ffn_up", "ffn_down"] {
-        tensor(&format!("blk.0.{n}.weight"), q8_tensor, &[32, 32], &q8(32));
+        match (kq, n) {
+            (false, _) => tensor(&format!("blk.0.{n}.weight"), q8_tensor, &[32, 32], &q8(32)),
+            // As a `Q4_K_M` file: the value and down projections are `Q6_K`, the rest `Q4_K`.
+            (true, "attn_v" | "ffn_down") => tensor(&format!("blk.0.{n}.weight"), q6k_tensor, &[wd, wd], &kq_rows(true, w)),
+            (true, _) => tensor(&format!("blk.0.{n}.weight"), q4k_tensor, &[wd, wd], &kq_rows(false, w)),
+        }
     }
     let mut f = b"GGUF".to_vec();
     f.extend_from_slice(&3u32.to_le_bytes());
