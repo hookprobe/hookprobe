@@ -153,6 +153,23 @@ with guard A on, all 20 harmless look-alikes (odd but innocent device names) are
 without guards), none malicious. Proposed to Neuro, not agreed or built: a neutral placeholder for values the
 detector does not mark as instruction-like, measured before any change.
 
+**G2 measured (Neuro doc 81, 2026-12-07): generation stays, and an untrained small model is no
+investigator.** One home-scale comparison of the investigation step, share of steps right:
+
+| Arm | Steps right |
+|---|---|
+| the deployed investigator, generating its tool call | 0.669 |
+| the same model, made to pick from the closed list | 0.331 |
+| always answering "nothing more to check" (baseline) | 0.40 |
+| Qwen3 0.6B, either way | about the baseline |
+| Qwen3 1.7B base | below the baseline |
+
+Made to pick from a list, the deployed model never picks "nothing": 0 of 55 where nothing was the right
+answer. On which tool to call first it matches generation (0.778 against 0.800) and it is better on steps
+with several calls (0.17 against 0.06). Nothing changes on the contract path. For G1, a smaller investigator
+would have to be fine-tuned; prompting one is not enough. Under study by Neuro, from stored answers: "whether
+to call" from generation or a stop rule, "which tool" from the closed list.
+
 **A finding for any later explainer gate (Neuro docs 76 and 77).** A constant answer passed the conditions that
 count malicious verdicts. A later gate should also score the verdict on calm windows against gold, and keep a
 constant-answer baseline next to every candidate.
