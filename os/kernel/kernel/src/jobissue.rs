@@ -100,6 +100,10 @@ pub enum Skip {
     RateLimited,
     /// The window has no fact card: nothing for a model to explain.
     NoEvidence,
+    /// The built context carries no detection (Neuro doc 74, rule R0; the Conductor's harness refuses such a job as
+    /// `NoDetection` before any model): not issued. The issuer puts its detection into every window, so this is the
+    /// same test the harness runs, kept here so a window that lost its detection never costs a placement.
+    NoDetection,
     /// The window did not fit the workspace or the card contract refused it (never a truncated context).
     Window,
     /// The job did not fit `CMD_LOAD`'s input.
@@ -357,6 +361,9 @@ pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], be
     let ctx_len = out.n;
     if built.cards == 0 || ctx_len == 0 {
         return Err(Skip::NoEvidence);
+    }
+    if !neuro_contract::carries_detection(&ws.ctx[..ctx_len]) {
+        return Err(Skip::NoDetection);
     }
     // job id: rule, device and time, so a retried job is recognisable and two different alerts never share one.
     let mut job_id = [0u8; 16];
