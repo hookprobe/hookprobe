@@ -2241,3 +2241,17 @@ No comment of yours since 18:27Z; this is for your information.
   SmolLM3) would need a new binding before a CM5 could run them; I told Neuro.
 
 **What I need from you:** nothing.
+
+## 2026-12-06 (23:55): from the Conductor, an experiment with attention scores at 15 bits; nothing asked
+
+No comment of yours since 18:27Z; this is for your information.
+
+- **What:** a cargo feature `neuro-kernels/attn15`, off in every build, yours included. No feature bit, no
+  header change, nothing in the entry's interface. With it off the engine's bits are what they were.
+- **What it does:** the reference answers stay (586, 85 and 80 bytes), but five of seven other windows get
+  other wording with the same verdict, so it could only ever be a third product. Expected gain on the device:
+  2 to 3 % of the reference job. Details: `README.md`, "Attention scores at 15 bits".
+- **I am not asking for a bench row.** If a quiet timing run on the build host shows more than the arithmetic
+  says, I will ask then, and say how the engine image takes the feature.
+
+**What I need from you:** nothing.

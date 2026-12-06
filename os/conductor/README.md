@@ -223,6 +223,26 @@ would shorten attention is scores at 15 bits in place of 31 (four to eight produ
 two); that changes the numbers, so it would be a third product with fidelity and Neuro's gates, for at most
 about a tenth of the prompt phase. Not started.
 
+**Attention scores at 15 bits: an experiment, in no build (2026-12-06).** The cargo feature
+`neuro-kernels/attn15` quantises the query of each head to 15 bits in place of 31, so a score is a sum of
+16-bit by 16-bit products (four a multiply instruction in place of two). It changes the numbers. What it does
+to answers, explainer model under the cheaper product, build host:
+
+| | with the feature |
+|---|---|
+| reference job (586 bytes) and both investigation calls (85 and 80 bytes) | the same bytes |
+| seven windows: verdict, severity, next step | the same on all seven |
+| seven windows: the whole answer | the same bytes on two, other wording on five; confidence 75 to 85 on one; one evidence id and one entity fewer on one |
+| one window | the answer reaches the token bound before it closes, where the exact scores' answer closed |
+
+Time: four alternating runs of the reference job on a host busy with other work gave prompt passes 11 %, 8 %
+and 17 % shorter and once 13 % longer; that is no figure. The arithmetic says at most about 7 % of a prompt
+pass on the build host, and the two exact speed-ups above kept a third of their build-host gain on the device.
+So the expectation is 2 to 3 % of the reference job, for a third product that would need Neuro's explainer
+gate, a feature bit and re-signed files. **Not a product, and not proposed as one** unless a quiet timing run
+and a device row say otherwise. `tests/hp_attn15.rs` (run with `--features attn15`) holds the NEON form to
+the scalar one.
+
 **SwiGLU four times cheaper, the same bits (2026-12-06).** `hp::swiglu` took 9.8 ns an element on the build
 host: two branches on the sign of the data and 128-bit signed arithmetic around one division. For values
 below 2^31 in magnitude (every value a model produces) it now runs in unsigned 64-bit arithmetic with the
