@@ -90,3 +90,39 @@ inv-blind v8 with ftM, as a plumbing check. Both ran and scored; the figures are
 - **The author flagged one thing:** its validator's check for a stray `!instr-like` marker (a marker without a
   trigger word) never ran. The other direction did run. I ran that check by script over the whole set: 0 marker-rule
   violations in either direction.
+
+## 9. Result (2026-12-07): D1 GEN-STAYS, D2 SMALL-NOT-YET
+
+The pre-registration was pushed (#2060) before the run, 00:20 to 00:26. The seal re-check passed. Outputs are in
+`~/.cache/hookprobe-neuro/g2-81/GATE.md`.
+
+| Arm | step_ok | next | multi | clears | decoy | invisible | alert | stop_ok |
+|---|---|---|---|---|---|---|---|---|
+| **GEN-ftM** (deployed) | **0.669** | 0.800 | 0.057 | 0.833 | 0.880 | 1.000 | 0.680 | 1.000 |
+| CLS-ftM | 0.331 | 0.778 | 0.171 | **0.000** | **0.000** | 0.067 | 0.640 | 1.000 |
+| GEN-0.6b | 0.394 | 0.000 | 0.000 | 0.967 | 1.000 | 1.000 | 0.000 | 0.982 |
+| CLS-0.6b | 0.406 | 0.000 | 0.057 | 0.933 | 1.000 | 1.000 | 0.040 | 0.964 |
+| GEN-1.7b | 0.194 | 0.200 | 0.000 | 0.267 | 0.360 | 0.400 | 0.080 | 1.000 |
+| CLS-1.7b | 0.206 | 0.222 | 0.200 | 0.400 | 0.040 | 0.133 | 0.160 | 1.000 |
+| always-none | 0.400 | 0 | 0 | 1.000 | 1.000 | 1.000 | 0 | 1.000 |
+
+**D1, GEN-STAYS:** CLS-ftM step_ok 0.331 < 0.639. **D2, SMALL-NOT-YET:** CLS-0.6b 0.406 < 0.619. McNemar against
+GEN-ftM is p < 1e-8 for every arm.
+
+**What happened:**
+- **Forced to pick, ftM never picks `none`.** On the first check it matches generation (next 0.778 against 0.800, alert
+  0.640 against 0.680), and it does better on multi (0.171 against 0.057). But it scores 0 on clears and decoy, and
+  0.067 on invisible: every case that needs no call gets a read-only look. That is why stop_ok stays 1.000 (a look is
+  allowed there), while step_ok halves. The loss is the stop class only.
+- **Untrained bases are not investigators in either mode.** The 0.6B answers almost like "always none" (0.394 and 0.406
+  against the baseline's 0.400). The 1.7B base is below that baseline in both modes.
+
+**Observed, not decided (an idea for a later pre-registration):** the closed set holds on the first check and loses
+only the stop class. So a split could hold: generation, or a stop rule, decides *whether* to call; a closed set
+decides *which* call. That was not tested here, and was not pre-registered.
+
+**For EXTERNAL_REVIEW G2:** one comparison on a home-scale benchmark exists now. Classification over the closed set
+does not replace generation for ftM as built, and an untrained 0.6B is no investigator. G1's lever for the second
+model would need a fine-tuned small model, which would need its own doc.
+
+**Spent now:** inv-blind v9.
