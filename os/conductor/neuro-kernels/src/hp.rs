@@ -365,13 +365,28 @@ pub fn attend_with(simd: crate::Simd, q: &[i64], k: &[i16], ks: &[u8], v: &[i16]
     if d == 0 || d > 4096 || t == 0 || k.len() < cells || v.len() < cells || ks.len() < t || vs.len() < t || qq.len() != d || w.len() < t || out.len() != d {
         return false;
     }
-    let Some(qs) = q_quant(q, qq) else { return false };
+    // The experiment `attn15`: the query at 15 bits, for heads up to `NARROW_MAX` long.
+    #[cfg(feature = "attn15")]
+    let mut narrow = [0i16; NARROW_MAX];
+    #[cfg(feature = "attn15")]
+    let narrow_q: Option<(&[i16], u8)> = narrow.get_mut(..d).and_then(|n| q_quant15(q, n).map(|s| (&*n, s)));
+    #[cfg(not(feature = "attn15"))]
+    let narrow_q: Option<(&[i16], u8)> = None;
+    let Some(qs) = (match narrow_q {
+        Some((_, s)) => Some(s),
+        None => q_quant(q, qq),
+    }) else {
+        return false;
+    };
     let sc = single_parts(scale);
     let Some(w) = w.get_mut(..t) else { return false };
     // Scores in Q16: Σ qq·kq · 2^(qs + ks_j) is the dot product in Q32.
     let mut max = i64::MIN;
     for ((s, kj), &kshift) in w.iter_mut().zip(k.chunks_exact(d)).zip(ks) {
-        let dot = dot_wide(simd, qq, kj);
+        let dot = match narrow_q {
+            Some((n, _)) => dot_narrow(simd, n, kj),
+            None => dot_wide(simd, qq, kj),
+        };
         let sh = i32::from(qs) + i32::from(kshift) - FRAC as i32;
         let dq16 = if sh >= 0 { shl_sat(i128::from(dot), sh as u32) } else { rsr(i128::from(dot), (-sh) as u32) };
         *s = mul_parts(sat(dq16), sc);
@@ -430,6 +445,36 @@ pub fn attend_with(simd: crate::Simd, q: &[i64], k: &[i16], ks: &[u8], v: &[i16]
     true
 }
 
+/// The longest head the `attn15` experiment covers (its query is on the stack).
+#[cfg(feature = "attn15")]
+const NARROW_MAX: usize = 256;
+
+/// Quantise the query to 15 significant bits: `x ≈ q · 2^shift`.
+#[cfg(feature = "attn15")]
+fn q_quant15(x: &[i64], q: &mut [i16]) -> Option<u8> {
+    if q.len() != x.len() {
+        return None;
+    }
+    let amax = x.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+    let s = (64 - amax.leading_zeros()).saturating_sub(15);
+    for (o, &v) in q.iter_mut().zip(x) {
+        *o = rsr(i128::from(v), s).clamp(-(i16::MAX as i128), i16::MAX as i128) as i16;
+    }
+    u8::try_from(s).ok()
+}
+
+/// `Σ a_i · b_i` of 16-bit values, exact in `i64`. The NEON form is the same sum in another order.
+#[inline]
+fn dot_narrow(simd: crate::Simd, a: &[i16], b: &[i16]) -> i64 {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if simd.is_neon() && a.len() == b.len() {
+        // SAFETY: `simd` is the caller's promise of NEON with FP/SIMD enabled; the lengths are equal.
+        return unsafe { neon::dot16(a, b) };
+    }
+    let _ = simd;
+    a.iter().zip(b).map(|(&x, &y)| i64::from(x) * i64::from(y)).sum()
+}
+
 /// `Σ a_i · b_i` in `i64` (the caller's bound keeps it inside: `attend`).
 #[inline]
 fn dot_wide(simd: crate::Simd, a: &[i32], b: &[i16]) -> i64 {
@@ -468,6 +513,36 @@ mod neon {
             let mut sum = vaddvq_s64(vaddq_s64(s0, s1));
             while i < n {
                 sum = sum.wrapping_add(i64::from(*ap.add(i)) * i64::from(*bp.add(i)));
+                i += 1;
+            }
+            sum
+        }
+    }
+
+    /// `Σ a_i · b_i` of 16-bit values in `i64`. Two products are added in 32 bits before widening: with
+    /// `|a| ≤ 2^15 - 1` (the quantised query is clamped to it) a product is below `2^30` in magnitude, so the
+    /// pair fits.
+    ///
+    /// # Safety
+    /// `a.len() == b.len()`, and the CPU has NEON with FP/SIMD enabled.
+    #[target_feature(enable = "neon")]
+    pub unsafe fn dot16(a: &[i16], b: &[i16]) -> i64 {
+        let n = a.len();
+        let (ap, bp) = (a.as_ptr(), b.as_ptr());
+        let (mut s0, mut s1) = (vdupq_n_s64(0), vdupq_n_s64(0));
+        let mut i = 0;
+        // SAFETY (for the block): every read is at an index below `n`, inside both slices.
+        unsafe {
+            while i + 16 <= n {
+                let (x0, y0) = (vld1q_s16(ap.add(i)), vld1q_s16(bp.add(i)));
+                let (x1, y1) = (vld1q_s16(ap.add(i + 8)), vld1q_s16(bp.add(i + 8)));
+                s0 = vpadalq_s32(s0, vaddq_s32(vmull_s16(vget_low_s16(x0), vget_low_s16(y0)), vmull_high_s16(x0, y0)));
+                s1 = vpadalq_s32(s1, vaddq_s32(vmull_s16(vget_low_s16(x1), vget_low_s16(y1)), vmull_high_s16(x1, y1)));
+                i += 16;
+            }
+            let mut sum = vaddvq_s64(vaddq_s64(s0, s1));
+            while i < n {
+                sum += i64::from(*ap.add(i)) * i64::from(*bp.add(i));
                 i += 1;
             }
             sum
