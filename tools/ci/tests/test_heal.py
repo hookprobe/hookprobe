@@ -120,6 +120,47 @@ class Classifier(unittest.TestCase):
         d = classify.classify_text("something odd happened\nexit 1")
         self.assertEqual((d["category"], d["action"]), ("unknown", "human"))
 
+    # #1962 / #1964 (2026-12-04): real lines. Triage quoted only the checkout's post-job cleanup and said `unknown`.
+    CLEANUP = ("g1\tPost Run actions/checkout\t2026-12-04T09:36:10.1Z Post job cleanup.\n"
+               "g1\tPost Run actions/checkout\t2026-12-04T09:36:10.2Z [command]/usr/bin/git config --local --get-all "
+               "includeif.gitdir:/home/runner/work/hookprobe/hookprobe/.git/worktrees/*.path\n"
+               "g1\tPost Run actions/checkout\t2026-12-04T09:36:10.3Z /home/runner/work/_temp/git-credentials-bc07.config\n")
+    SHIP = ("g1\tRun tools/ci/gates.sh g1\t2026-12-04T09:35:59.9463157Z shipping-guard: ERROR cargo tree failed (101): error: "
+            "the package 'kernel' does not contain this feature: emmchshboot\n"
+            "g1\tRun tools/ci/gates.sh g1\t2026-12-04T09:35:59.9506617Z   [FAIL] shipping-flavour guard (no dev/bench features)\n")
+
+    def test_shipping_guard_failure_is_named(self):
+        d = classify.classify_text(self.SHIP + self.CLEANUP, "g1")
+        self.assertEqual((d["category"], d["action"], d["gate"]), ("shipping_guard", "human", "g1"))
+        self.assertTrue(any("shipping-flavour guard" in e for e in d["evidence"]), d["evidence"])
+
+    def test_shipping_guard_in_the_qemu_gate_workflow_step(self):
+        # build-heqk runs the guard directly (no gates.sh [FAIL] line) — #1964
+        d = classify.classify_text(self.SHIP.splitlines()[0] + "\n" + self.CLEANUP, "g2")
+        self.assertEqual((d["category"], d["gate"]), ("shipping_guard", "g2"))
+
+    def test_guard_self_test_output_alone_is_not_a_guard_failure(self):
+        # g0's CI self-tests print shipping-guard FAIL lines on success; only the gates.sh [FAIL] step line counts
+        d = classify.classify_text("g0\tRun\t2026-12-04T09:30:00.0Z shipping-guard: FAIL arch-aarch64 feature \"flashstub\" "
+                                   "is active in the shipping flavour\n" + self.CLEANUP)
+        self.assertNotEqual(d["category"], "shipping_guard")
+
+    def test_any_failed_gate_step_is_named(self):
+        d = classify.classify_text("g1\tRun\t2026-12-04T09:35:59.9Z   [FAIL] host tests: heqk Conductor (os/conductor)\n" + self.CLEANUP)
+        self.assertEqual((d["category"], d["action"]), ("gate_step", "human"))
+        a = classify.classify_text("g1\tRun\t2026-12-05T01:00:00.0Z   [FAIL] host tests: heqk Conductor (os/conductor)\n")
+        self.assertEqual(d["signature"], a["signature"], "one issue per failing step, whatever the timestamps")
+
+    def test_unknown_evidence_skips_checkout_cleanup(self):
+        d = classify.classify_text("g2\tRun\t2026-12-04T09:00:00.0Z the real last words\n" + self.CLEANUP)
+        self.assertEqual(d["category"], "unknown")
+        self.assertEqual(d["evidence"], ["the real last words"])
+
+    def test_new_categories_rank_in_triage(self):
+        for c in ("shipping_guard", "gate_step", "driver_provenance"):
+            self.assertIn(c, triage_run.SEVERITY)
+        self.assertLess(triage_run.SEVERITY.index("gate_step"), triage_run.SEVERITY.index("unknown"))
+
 
 DIFF_OK = """diff --git a/os/kernel/tlsprov/src/lib.rs b/os/kernel/tlsprov/src/lib.rs
 --- a/os/kernel/tlsprov/src/lib.rs
