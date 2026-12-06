@@ -217,6 +217,15 @@ would shorten attention is scores at 15 bits in place of 31 (four to eight produ
 two); that changes the numbers, so it would be a third product with fidelity and Neuro's gates, for at most
 about a tenth of the prompt phase. Not started.
 
+**SwiGLU four times cheaper, the same bits (2026-12-06).** `hp::swiglu` took 9.8 ns an element on the build
+host: two branches on the sign of the data and 128-bit signed arithmetic around one division. For values
+below 2^31 in magnitude (every value a model produces) it now runs in unsigned 64-bit arithmetic with the
+signs applied at the end: 2.4 ns, and `hp::swiglu_reference` keeps the defining form, which a test compares
+bit for bit over a dense sweep, random values and the hand-over bound. The reference job gives the golden
+bytes; old and new alternated three times on a busy host gave 495, 567, 484 ms a prompt pass against 412, 522,
+417. The reference also no longer overflows 128 bits on values no model produces (`|a · b|` above 2^96): it
+saturates.
+
 **For Neuro's gates: the engine behind a chat-completions endpoint (`gate-serve`, build host only).** Neuro's
 gates score written answers with Neuro's own harness, which talks to an OpenAI-compatible server. `gate-serve
 --dir DIR --model FILE.gguf --port PORT [--coarse]` serves `POST /v1/chat/completions` on 127.0.0.1 with one
