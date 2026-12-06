@@ -141,7 +141,69 @@ fn zeroed_memory_is_an_empty_mate() {
     });
     assert_eq!(at12(), 0);
     assert_eq!(page.0[4..], [0u64; 508], "nothing beyond the 32 bytes is written");
-    assert_eq!(page.0[3], 0, "the reserved word stays zero");
+    assert_eq!(page.0[3], 0, "the last word stays zero");
+    // The word for a helper core that is gone is the `u32` at offset 24: core 0 may write it there.
+    // SAFETY: an aligned `u32` inside the live page; nothing else uses the page now.
+    unsafe { std::ptr::write_volatile((page.0.as_ptr() as *mut u8).add(24) as *mut u32, 1) };
+    assert!(mate.lost());
+    mate.begin();
+    assert!(!mate.lost());
+    assert_eq!(page.0[3], 0);
+}
+
+/// A helper core that dies inside a piece: it took the piece and never finishes it. The lead waits until the
+/// supervisor marks the slots lost, then returns with the piece unfinished and says so; the slots serve the
+/// next job as new ones.
+#[test]
+fn a_lead_gives_up_a_piece_of_a_helper_reported_gone() {
+    let mate = Mate::new();
+    let (died, release) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (mut a, mut b) = (0u64, 0u64);
+    std::thread::scope(|s| {
+        // The helper: takes one piece and "dies" in it (the closure blocks until the test ends, and by then
+        // writes nothing: on a device the core never resumes it).
+        s.spawn(|| {
+            while !mate.help() {
+                std::thread::yield_now();
+            }
+        });
+        // The supervisor: once the helper is inside the piece, mark the slots lost.
+        s.spawn(|| {
+            while !died.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            // SAFETY: the only helper is blocked inside its piece and touches nothing of the lead's from here on.
+            unsafe { mate.mark_lost() };
+        });
+        mate.begin();
+        mate.join(
+            // The lead's own piece lasts until the helper is inside the other one, so that one is not taken back.
+            || {
+                while !died.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                a = 1;
+            },
+            || {
+                died.store(true, Ordering::Release);
+                while !release.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            },
+        );
+        // The lead is back although the helper never finished.
+        assert!(mate.lost());
+        release.store(true, Ordering::Release);
+    });
+    assert_eq!(a, 1);
+    // The next job starts clean: nothing is lost, and with no helper the lead runs both pieces itself. (Here
+    // the test's helper did return in the end and left its mark in the slot, which a core that is gone never
+    // does; the lead then simply does not post there.)
+    mate.begin();
+    assert!(!mate.lost());
+    mate.join(|| a = 2, || b = 3);
+    assert_eq!((a, b), (2, 3));
+    assert!(!mate.lost());
 }
 
 /// A helper that has started a piece and is slow (on a device: a helper core that stalls). The lead does not

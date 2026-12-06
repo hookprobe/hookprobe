@@ -14,10 +14,12 @@
 //! No allocation, no lock, no kernel call: two atomic words and two counters. Waiting is a spin
 //! (`core::hint::spin_loop`); the pieces of work this is for are whole matrix products.
 //!
-//! Limit: once a helper has started a piece, the lead waits for it without a bound. A helper core that dies
-//! inside a piece leaves the lead waiting; core 0 ends such a job by its deadline, as it does a job that hangs
-//! for any other reason.
-use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
+//! Once a helper has started a piece, the lead waits for it without a bound of its own. A helper core that
+//! dies inside a piece would leave the lead waiting; whoever knows that the core is gone (core 0) says so with
+//! [`Mate::mark_lost`], and the lead then gives the piece up: the call returns with that piece unfinished and
+//! [`Mate::lost`] true, and the lead's caller must discard everything the job computed. Without that word,
+//! core 0 ends such a job by its deadline, as it does a job that hangs for any other reason.
+use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 /// A posted piece of work: one of the lead's closures, its lifetime erased. Lives in the lead's frame.
 struct Task {
@@ -40,8 +42,8 @@ pub const MAX_HELPERS: usize = 2;
 /// **Layout promise (the kernel relies on it, `os/kernel/arch-aarch64/src/smp.rs`, `MATE_PAGE`):** memory that is
 /// all zero and aligned for a pointer is a valid, empty `Mate`, equal to [`Mate::new`]; a `Mate` is 32 bytes;
 /// the count of pieces helpers ran ([`Mate::helped`]) is the `u32` at offset 8, which the kernel reads for its
-/// bench line (`smp::pair_helped`); the count of helpers serving is the `u32` at offset 12. `tests/pair.rs`
-/// holds all of it.
+/// bench line (`smp::pair_helped`); the count of helpers serving is the `u32` at offset 12; the word that says
+/// a helper core is gone ([`Mate::mark_lost`]) is the `u32` at offset 24. `tests/pair.rs` holds all of it.
 #[repr(C)]
 pub struct Mate {
     /// Null: empty. A `Task` address: posted. [`taken`]: a helper runs it. [`done`]: the helper finished it.
@@ -52,8 +54,11 @@ pub struct Mate {
     serving: AtomicU32,
     /// The second slot, as the first.
     slot1: AtomicPtr<Task>,
+    /// Not 0: a helper core is gone and will not finish a piece it took ([`Mate::mark_lost`]). The `u32` at
+    /// offset 24.
+    lost: AtomicU32,
     /// Zero.
-    reserved: AtomicU64,
+    reserved: AtomicU32,
 }
 
 const _: () = assert!(core::mem::size_of::<Mate>() == 32 && core::mem::align_of::<Mate>() <= 8);
@@ -74,6 +79,8 @@ impl Default for Mate {
 /// earlier closure in a hosted test: the frame that owns the task must not end while a helper can still reach it.
 struct Posted<'m> {
     slot: &'m AtomicPtr<Task>,
+    /// The slots' word for a helper core that is gone.
+    lost: &'m AtomicU32,
     /// The task while it is in the slot (posted or taken by a helper); null once settled or if never posted.
     task: *mut Task,
 }
@@ -95,12 +102,18 @@ impl Posted<'_> {
         false
     }
 
-    /// Wait until the helper that took the task has finished it, and clear the slot.
+    /// Wait until the helper that took the task has finished it, and clear the slot. If the slots are marked
+    /// lost while the task is still unfinished, give it up: by [`Mate::mark_lost`]'s promise no core runs it
+    /// any more, so the frame that owns it may end.
     fn wait(&mut self) {
         if self.task.is_null() {
             return;
         }
         while self.slot.load(Ordering::Acquire) != done() {
+            // The slot is read again after the word: a piece finished just before the mark counts as done.
+            if self.lost.load(Ordering::Acquire) != 0 && self.slot.load(Ordering::Acquire) != done() {
+                break;
+            }
             core::hint::spin_loop();
         }
         self.slot.store(core::ptr::null_mut(), Ordering::Release);
@@ -129,7 +142,7 @@ unsafe fn task_of<'f>(f: &'f mut (dyn FnMut() + Send + 'f)) -> Task {
 
 impl Mate {
     pub const fn new() -> Self {
-        Self { slot0: AtomicPtr::new(core::ptr::null_mut()), helped: AtomicU32::new(0), serving: AtomicU32::new(0), slot1: AtomicPtr::new(core::ptr::null_mut()), reserved: AtomicU64::new(0) }
+        Self { slot0: AtomicPtr::new(core::ptr::null_mut()), helped: AtomicU32::new(0), serving: AtomicU32::new(0), slot1: AtomicPtr::new(core::ptr::null_mut()), lost: AtomicU32::new(0), reserved: AtomicU32::new(0) }
     }
 
     /// Pieces of work helpers have run since these slots were made.
@@ -143,11 +156,36 @@ impl Mate {
         (self.serving.load(Ordering::Relaxed) as usize).min(MAX_HELPERS)
     }
 
+    /// Whether a helper core was reported gone ([`Mate::mark_lost`]) since the last [`Mate::begin`]. If so, a
+    /// piece may have been given up unfinished: what the lead computed since then is not to be used.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire) != 0
+    }
+
+    /// The lead, before a job: forget an earlier [`Mate::mark_lost`]. Call it only while no piece is posted.
+    pub fn begin(&self) {
+        self.lost.store(0, Ordering::Release);
+    }
+
+    /// Say that a helper core is gone: a lead waiting for a piece a helper took stops waiting for it, and
+    /// [`Mate::lost`] is true until the lead's next [`Mate::begin`]. For the core that supervises the others
+    /// (core 0); writing a non-zero `u32` at offset 24 is the same.
+    ///
+    /// # Safety
+    /// From this call until the lead's current call into these slots has returned, no core runs a piece taken
+    /// from them: the helper that is gone never resumes the piece it held, and every other helper has left
+    /// [`Mate::serve`] (a helper that is still inside finishes its piece first; stop it and wait for
+    /// [`Mate::helpers`] to drop before marking). A piece that ran after the mark would write through
+    /// references whose owner may be gone.
+    pub unsafe fn mark_lost(&self) {
+        self.lost.store(1, Ordering::Release);
+    }
+
     /// Post `task` in `slot`. If the slot is in use (a second lead), the task is not posted and the caller
     /// runs it itself: the bool says so.
-    fn post<'m>(slot: &'m AtomicPtr<Task>, task: *mut Task) -> (Posted<'m>, bool) {
+    fn post<'m>(&'m self, slot: &'m AtomicPtr<Task>, task: *mut Task) -> (Posted<'m>, bool) {
         let posted = slot.compare_exchange(core::ptr::null_mut(), task, Ordering::AcqRel, Ordering::Acquire).is_ok();
-        (Posted { slot, task: if posted { task } else { core::ptr::null_mut() } }, !posted)
+        (Posted { slot, lost: &self.lost, task: if posted { task } else { core::ptr::null_mut() } }, !posted)
     }
 
     /// Run `a` and `b`, each exactly once; `b` on a helper core if one takes it while `a` runs.
@@ -155,7 +193,7 @@ impl Mate {
         // SAFETY: the task is run by a helper only between winning the slot and storing `done`, or by this
         // core after taking it back; `Posted` keeps this frame (and so `b`) alive until one of the two.
         let mut tb = unsafe { task_of(&mut b) };
-        let (mut pb, never_b) = Self::post(&self.slot0, &mut tb);
+        let (mut pb, never_b) = self.post(&self.slot0, &mut tb);
         a();
         if pb.take_back(never_b) {
             // SAFETY: never posted or taken back unstarted: no helper holds the pointer, and it is the only
@@ -169,8 +207,8 @@ impl Mate {
     pub fn join3<A: FnOnce(), B: FnMut() + Send, C: FnMut() + Send>(&self, a: A, mut b: B, mut c: C) {
         // SAFETY: as in `join`, for each of the two tasks.
         let (mut tb, mut tc) = unsafe { (task_of(&mut b), task_of(&mut c)) };
-        let (mut pb, never_b) = Self::post(&self.slot0, &mut tb);
-        let (mut pc, never_c) = Self::post(&self.slot1, &mut tc);
+        let (mut pb, never_b) = self.post(&self.slot0, &mut tb);
+        let (mut pc, never_c) = self.post(&self.slot1, &mut tc);
         a();
         // The piece taken back first is run first; a helper may still take the other one meanwhile.
         if pc.take_back(never_c) {

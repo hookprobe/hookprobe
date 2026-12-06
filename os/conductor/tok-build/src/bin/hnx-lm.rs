@@ -649,6 +649,8 @@ fn entry(args: &[String]) {
     };
     let two_cores = helpers > 0;
     let mate = neuro_kernels::pair::Mate::new();
+    let lose_after: Option<u64> = arg(args, "--lose-helpers-after-ms").map(|v| v.parse().unwrap_or_else(|_| die("--lose-helpers-after-ms")));
+    let mut kept = ee::Kept::EMPTY;
     let (st, value) = std::thread::scope(|sc| {
         sc.spawn(|| {
             while !done.load(std::sync::atomic::Ordering::Relaxed) {
@@ -669,8 +671,25 @@ fn entry(args: &[String]) {
             while mate.helpers() < helpers {
                 std::thread::yield_now();
             }
-            let mut kept = ee::Kept::EMPTY;
-            ee::run_bench(job, Some(&mut kept), Some(&mate), coarse)
+            // `--lose-helpers-after-ms N`: what core 0 does when a helper's core is gone. The helpers are
+            // stopped and have left, then the slots are marked lost; the job must end as a refusal.
+            if let Some(ms) = lose_after {
+                let (mate, done) = (&mate, &done);
+                sc.spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    done.store(true, std::sync::atomic::Ordering::Release);
+                    while mate.helpers() > 0 {
+                        std::thread::yield_now();
+                    }
+                    // SAFETY: the slots are live for the scope, and every helper has left `help`.
+                    unsafe { ee::engine_helper_lost(mate) };
+                });
+            }
+            let r = ee::run_bench(job, Some(&mut kept), Some(&mate), coarse);
+            if lose_after.is_some() {
+                println!("after the helpers were reported gone: status {:#x} ({}), value {}, kept cache {}, {:.1} s", r.0, if r.0 == status::REFUSED | u32::from(ee::code::HELPER) { "the helper refusal" } else { "NOT the helper refusal" }, r.1, if kept == ee::Kept::EMPTY { "empty" } else { "NOT empty" }, t.elapsed().as_secs_f64());
+            }
+            r
         } else {
             ee::run_bench(job, None, None, coarse)
         };

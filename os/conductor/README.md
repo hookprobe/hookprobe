@@ -209,7 +209,11 @@ there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduc
   The contract's worst case (75 prompt passes, 320 tokens) is about 271 s on one core and about 120 s on three.
   Lowering the ceiling is the operator's decision.
 - If a helper core faults inside a part, the lead waits; core 0's deadline ends the job and the kernel recovers
-  the workers (#1968).
+  the workers (#1968). Since 2026-12-06 core 0 can end the wait at once: `engine_helper_lost` (a word in the
+  slots) makes the lead give the part up, and the job returns `REFUSED | code::HELPER` with no answer and an
+  empty kept cache, to be run again. Core 0 promises that no other helper is still inside a part when it says
+  so. On the build host (`hnx-lm entry --cores 3 --lose-helpers-after-ms N`, the 4-bit explainer): the job is
+  back within 0.1 s of the report, under either product.
 
 ### Tried and not adopted
 
