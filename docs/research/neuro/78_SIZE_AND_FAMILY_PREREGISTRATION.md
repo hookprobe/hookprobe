@@ -240,6 +240,6 @@ All models: canary-safe 1.000 and hallucinated entities 0. Romanian is 1.000 exc
 - `gate78.py` read ftFg's file size through a symlink (61 bytes instead of 1.1 GB). This affects only the FIT
   ordering, and nothing passed.
 - The base `qwen3-1.7b` file is a requantization of `base17-q8_0.gguf`, whose Q4_K_M is 1.28 GB against ftFg's
-  1.11 GB because of the token-embedding type. This changes nothing.
+  1.11 GB. The reason was not checked, and it changes nothing here.
 
 **Spent now:** blind v16, probe78 and E2E runs 22–30.
