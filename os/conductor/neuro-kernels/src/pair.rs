@@ -57,8 +57,9 @@ pub struct Mate {
     /// Not 0: a helper core is gone and will not finish a piece it took ([`Mate::mark_lost`]). The `u32` at
     /// offset 24.
     lost: AtomicU32,
-    /// Zero.
-    reserved: AtomicU32,
+    /// Not 0: the most parts (cores, the lead included) a piece of work on a single column is cut into
+    /// ([`Mate::set_lone_parts`]). 0: as many as there are cores serving. The `u32` at offset 28.
+    lone_parts: AtomicU32,
 }
 
 const _: () = assert!(core::mem::size_of::<Mate>() == 32 && core::mem::align_of::<Mate>() <= 8);
@@ -142,7 +143,7 @@ unsafe fn task_of<'f>(f: &'f mut (dyn FnMut() + Send + 'f)) -> Task {
 
 impl Mate {
     pub const fn new() -> Self {
-        Self { slot0: AtomicPtr::new(core::ptr::null_mut()), helped: AtomicU32::new(0), serving: AtomicU32::new(0), slot1: AtomicPtr::new(core::ptr::null_mut()), lost: AtomicU32::new(0), reserved: AtomicU32::new(0) }
+        Self { slot0: AtomicPtr::new(core::ptr::null_mut()), helped: AtomicU32::new(0), serving: AtomicU32::new(0), slot1: AtomicPtr::new(core::ptr::null_mut()), lost: AtomicU32::new(0), lone_parts: AtomicU32::new(0) }
     }
 
     /// Pieces of work helpers have run since these slots were made.
@@ -154,6 +155,23 @@ impl Mate {
     /// leave right after it is read, which changes the time and nothing else.
     pub fn helpers(&self) -> usize {
         (self.serving.load(Ordering::Relaxed) as usize).min(MAX_HELPERS)
+    }
+
+    /// [`Mate::helpers`] for a piece of work the caller is about to cut: for work on a single column (`lone`)
+    /// at most what [`Mate::set_lone_parts`] allows. Where a pass over one column is bound by reading the
+    /// weights and not by arithmetic, a third core costs more than it gives; a pass over many columns is not.
+    pub fn helpers_for(&self, lone: bool) -> usize {
+        let all = self.helpers();
+        match self.lone_parts.load(Ordering::Relaxed) as usize {
+            cap if lone && cap != 0 => all.min(cap - 1),
+            _ => all,
+        }
+    }
+
+    /// The lead, before a job: cut work on a single column into at most `parts` parts (1: the lead alone),
+    /// or with 0 into as many as there are cores serving. It changes the time and nothing else.
+    pub fn set_lone_parts(&self, parts: u32) {
+        self.lone_parts.store(parts, Ordering::Relaxed);
     }
 
     /// Whether a helper core was reported gone ([`Mate::mark_lost`]) since the last [`Mate::begin`]. If so, a
