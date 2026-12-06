@@ -21742,6 +21742,9 @@ fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, 
         arch_aarch64::smp::mate_reset();
         let paired = model_pair_start(a, helper);
         let paired3 = paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+        // Conductor, 2026-12-06 19:06: the two-part flag changes only the time, for a job of either turn, so every
+        // job carries it when two helpers serve.
+        let opc = opc | if paired3 { job::op::LONE2 } else { 0 };
         if !a.submit(job::Job { id, op: opc, a: off as u64, b: n as u64 }) {
             fail("job ring full");
         }
