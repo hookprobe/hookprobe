@@ -477,8 +477,39 @@ fn a_model_signed_for_one_turn_loads_only_where_that_turn_runs() {
     assert_eq!(opens(&forged, TURN_INVESTIGATE), Err(Refusal::Signature));
     // A role bit this build does not know is refused, whatever the platform offers.
     let mut h = header_for(&payload, 12);
-    h.manifest.required_features |= 1 << 10;
+    h.manifest.required_features |= 1 << 11;
     assert_eq!(opens(&build(&payload, h, DEV_SEED).0, feature::TURNS), Err(Refusal::Features));
+}
+
+/// The matrix product a model's answers were made with is in its signed header. A platform whose engine has
+/// the cheaper product offers the bit; one that does not (an older image, which does not know the bit at all,
+/// offers the same word without it) refuses the file. It never opens it to run under the other product.
+#[test]
+fn a_model_signed_for_the_cheaper_product_loads_only_where_the_engine_has_it() {
+    use neuro_hnx::feature::{self, PRODUCT_KQF, TURN_EXPLAIN};
+    let payload = q4_payload(64, 512, 17);
+    let with = |bits: u32| {
+        let mut h = header_for(&payload, 12);
+        h.manifest.required_features |= bits;
+        build(&payload, h, DEV_SEED).0
+    };
+    let cpu = feature::FPSIMD | feature::DOTPROD;
+    let opens = |prefix: &[u8], offered: u32| Loader::open(prefix, &Dev { features: offered, ..dev() }).map(|l| l.header().manifest.required_features & PRODUCT_KQF);
+    let (exact, cheaper) = (with(TURN_EXPLAIN), with(TURN_EXPLAIN | PRODUCT_KQF));
+    // An engine with the product: both files open, and the header says which product each is for.
+    assert_eq!(opens(&exact, cpu | TURN_EXPLAIN | PRODUCT_KQF), Ok(0));
+    assert_eq!(opens(&cheaper, cpu | TURN_EXPLAIN | PRODUCT_KQF), Ok(PRODUCT_KQF));
+    // An engine without it: the exact file opens as before, the other is refused.
+    assert_eq!(opens(&exact, cpu | TURN_EXPLAIN), Ok(0));
+    assert_eq!(opens(&cheaper, cpu | TURN_EXPLAIN), Err(Refusal::Features));
+    // The bit is under the signature: the exact file's header made to claim the product does not verify.
+    let mut forged = exact.clone();
+    forged[..neuro_hnx::HEADER_LEN].copy_from_slice(&cheaper[..neuro_hnx::HEADER_LEN]);
+    assert_eq!(exact.iter().zip(&forged).filter(|(a, b)| a != b).count(), 1, "one byte of the header differs");
+    assert_eq!(opens(&forged, cpu | TURN_EXPLAIN | PRODUCT_KQF), Err(Refusal::Signature));
+    // And the two files have different names in a job and a capability.
+    let name = |p: &[u8]| Loader::open(p, &Dev { features: feature::ALL & !feature::TURN_INVESTIGATE, ..dev() }).map(|l| l.model_digest());
+    assert_ne!(name(&exact), name(&cheaper));
 }
 
 #[test]

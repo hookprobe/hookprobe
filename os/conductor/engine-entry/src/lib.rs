@@ -65,17 +65,36 @@ pub mod path {
     /// NEON with the dot-product extension. The caller has checked that the core has it.
     pub const SDOT: u32 = 2;
     /// A flag, added to a kernel set: the cheaper matrix product (`neuro_kernels::kqf`), whose answers are
-    /// not the exact product's. Understood only by a build with the feature `coarse-bench`
-    /// ([`super::COARSE_BENCH`]); any other build refuses it as an unknown kernel set ([`super::code::KERNELS`]).
-    /// It is for a bench: which product a shipped model runs under is not a caller's choice.
+    /// not the exact product's. **Which product a model runs under is the model's, not the caller's:** the
+    /// executive sets this flag exactly when the model's signed header carries
+    /// `neuro_hnx::feature::PRODUCT_KQF`, and [`super::product_path`] is how. (A bench that times both
+    /// products on one file sets it by hand.)
     pub const COARSE: u32 = 0x100;
-    /// A flag, added to a kernel set, understood as [`COARSE`] is (a `coarse-bench` build only): a pass over
-    /// a single column, which is every answer token, is cut into at most two parts, however many helpers
-    /// serve. The answers do not depend on it; it is for a bench to time.
+    /// A flag, added to a kernel set: a pass over a single column, which is every answer token, is cut into
+    /// at most two parts, however many helpers serve. The answers do not depend on it, so it is the caller's
+    /// to set: on the CM5 an answer token on three cores costs 152 ms without it and 131 to 136 ms with it.
     pub const LONE2: u32 = 0x200;
 }
 
-/// Whether this build understands [`path::COARSE`] (feature `coarse-bench`). False in a shipping image.
+/// The feature bits of a signed header that say something about the matrix product, which this engine can
+/// serve: what an executive adds to the features it offers a model at load
+/// (`neuro_hnx::Platform::features`), next to the turn's bit ([`turn_feature`]). An engine build from before
+/// the cheaper product has no such constant and offers nothing, so it refuses a model that carries the bit.
+pub const PRODUCT_FEATURES: u32 = neuro_gguf::hnx::feature::PRODUCT_KQF;
+
+/// The flags to add to a job's kernel set for a model whose signed header has `required_features`:
+/// [`path::COARSE`] if the model was made for the cheaper product, nothing otherwise. The executive that
+/// loaded the model calls this with the header it verified; the engine sees only the payload and cannot.
+pub const fn product_path(required_features: u32) -> u32 {
+    if required_features & neuro_gguf::hnx::feature::PRODUCT_KQF != 0 {
+        path::COARSE
+    } else {
+        0
+    }
+}
+
+/// Whether this build has the feature `coarse-bench`. Since 2026-12-06 the flags of [`path`] are understood
+/// in every build, so this says nothing about them any more; it is kept for a bench line that prints it.
 pub const COARSE_BENCH: bool = cfg!(feature = "coarse-bench");
 
 /// The role bit (`neuro_hnx::feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`) a model must be loaded under to serve
@@ -371,12 +390,11 @@ pub fn run_kept_with<'a>(job: Job<'a, '_>, kept: &mut Kept, mate: &'a Mate) -> (
     run_on(job, Some(kept), Some(mate), false, 0)
 }
 
-/// Bench only (feature `coarse-bench`): [`run`], [`run_kept`] or [`run_kept_with`] by what is given, under the
-/// exact matrix product or, with `coarse`, the cheaper one; `lone_parts` is [`Mate::set_lone_parts`] for the
-/// job (0: no cap). A cache kept under one product is not taken up
-/// under the other. A model that is not in the packed `Q4_K` / `Q6_K` layout has no cheaper product: the job
-/// then ends as the engine's own refusal.
-#[cfg(feature = "coarse-bench")]
+/// [`run`], [`run_kept`] or [`run_kept_with`] by what is given, under the exact matrix product or, with
+/// `coarse`, the cheaper one (what [`path::COARSE`] asks of [`engine_infer`]); `lone_parts` is
+/// [`Mate::set_lone_parts`] for the job (0: no cap). A cache kept under one product is not taken up under the
+/// other. A model that is not in the packed `Q4_K` / `Q6_K` layout has no cheaper product: the job then ends
+/// as the engine's own refusal.
 pub fn run_bench<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>, coarse: bool, lone_parts: u32) -> (u32, u64) {
     run_on(job, kept, mate, coarse, lone_parts)
 }
@@ -594,10 +612,10 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Ma
     let (Some(model_len), Some(arena_len), Some(window_len), Some(result_len)) = (len(g.model_len), len(g.arena_len), len(g.window_len), len(g.result_len)) else {
         return (refused(code::LIMITS), 0);
     };
-    // The flag is taken off only in a bench build; elsewhere it leaves a number that is no kernel set.
-    let bench = if COARSE_BENCH { g.path & (path::COARSE | path::LONE2) } else { 0 };
-    let (coarse, lone_parts) = (bench & path::COARSE != 0, if bench & path::LONE2 != 0 { 2 } else { 0 });
-    let simd = match g.path & !bench {
+    // The two flags are taken off; what is left must be a kernel set.
+    let flags = g.path & (path::COARSE | path::LONE2);
+    let (coarse, lone_parts) = (flags & path::COARSE != 0, if flags & path::LONE2 != 0 { 2 } else { 0 });
+    let simd = match g.path & !flags {
         path::SCALAR => Simd::SCALAR,
         // SAFETY: the caller's last promise.
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))] // as neuro_kernels gates Simd::neon_dot: a softfloat aarch64 build has no SIMD path
@@ -642,10 +660,15 @@ mod tests {
         }
     }
 
-    /// The flag for the cheaper product is an unknown kernel set unless the build is a bench build; in a bench
-    /// build it is taken off and the job goes on (here to the next refusal: these regions hold no model).
+    /// The two flags are taken off the kernel set and the job goes on (here to the next refusal: these regions
+    /// hold no model); any other bit is an unknown kernel set. The flag for the cheaper product is what a
+    /// header with the product bit asks for, and only that.
     #[test]
-    fn the_cheaper_product_is_a_bench_builds_only() {
+    fn the_flags_of_a_kernel_set() {
+        use neuro_gguf::hnx::feature;
+        assert_eq!(product_path(feature::PRODUCT_KQF | feature::TURN_EXPLAIN), path::COARSE);
+        assert_eq!(product_path(feature::ALL & !feature::PRODUCT_KQF), 0);
+        assert_eq!(PRODUCT_FEATURES & feature::ALL, feature::PRODUCT_KQF);
         let (model, window) = ([0u8; 64], [0u8; 8]);
         let (mut arena, mut result) = ([0u8; 64], [0u8; 64]);
         let (progress, cancel) = (AtomicU32::new(0), AtomicBool::new(false));
@@ -671,13 +694,13 @@ mod tests {
         // SAFETY: every region is live for its length, the words are live, and the scalar kernels need no SIMD.
         let st = unsafe { engine_infer(&args) };
         assert_eq!(value, 0);
-        assert_eq!(st, refused(if COARSE_BENCH { code::MODEL } else { code::KERNELS }));
+        assert_eq!(st, refused(code::MODEL));
         // A flag that is not this one is refused in every build.
         let other = InferArgs { path: path::SCALAR | 0x400, ..args };
         // The second bench flag is as the first.
         let lone = InferArgs { path: path::SCALAR | path::LONE2, ..args };
         // SAFETY: as above.
-        assert_eq!(unsafe { engine_infer(&lone) }, refused(if COARSE_BENCH { code::MODEL } else { code::KERNELS }));
+        assert_eq!(unsafe { engine_infer(&lone) }, refused(code::MODEL));
         // SAFETY: as above.
         assert_eq!(unsafe { engine_infer(&other) }, refused(code::KERNELS));
     }
