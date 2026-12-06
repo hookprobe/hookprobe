@@ -847,6 +847,19 @@ pub fn parse(text: &[u8], facts: &IdList, entities: &IdList) -> Result<Answer, C
 
 /// The explainer's chat wrapping: Qwen3's ChatML template as llama-server renders it with reasoning off
 /// (`enable_thinking = false`), ending where the assistant's answer begins.
+/// What a window with no detection is answered with, without a model (Neuro doc 74, rule R0): verdict and next
+/// step, both of the enums above. It is a rule's answer; whoever shows it says so.
+pub const NO_DETECTION: (&str, &str) = ("insufficient_evidence", "observe");
+
+/// A window's context (as [`cards::build_window`] writes it) carries a detection: a `det=` field anywhere in it,
+/// or a `REST` line that says omitted cards carry some. Neuro measured R0 as "no `det=` in the context"; this
+/// also counts detections that only the `REST` line names, so a model is asked in every case R0 as measured asks
+/// one. Text that only looks like a detection makes the answer `true`: the model is asked, as before R0.
+pub fn carries_detection(context: &[u8]) -> bool {
+    let has = |needle: &[u8]| context.windows(needle.len()).any(|w| w == needle);
+    has(b"det=") || has(b"; omitted cards carry detections: ")
+}
+
 pub const CHAT_SYSTEM: &str = "<|im_start|>system\n";
 pub const CHAT_USER: &str = "<|im_end|>\n<|im_start|>user\n";
 pub const CHAT_ASSISTANT: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";

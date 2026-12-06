@@ -11,7 +11,7 @@ use conductor_core::limits::{MAX_CONTEXT, MAX_INTENT};
 use conductor_core::tools::bit;
 use conductor_mock::*;
 
-const CTX: &str = "F1 H1=192.168.50.220->R1=198.51.100.17:443 n=8 novel\nF2 H1 dns D1=bad.test n=250 novel\nREST 0 more cards omitted";
+const CTX: &str = "F1 H1=192.168.50.220->R1=198.51.100.17:443 n=8 novel det=behaviour_change[T1071,sev3,Device behaviour change: a new destination pattern]\nF2 H1 dns D1=bad.test n=250 novel\nREST 0 more cards omitted";
 const ANSWER: &str = r#"{"verdict":"suspicious","severity":"medium","summary":"ok","evidence":["F1"],"entities":[],"next_step":"investigate","confidence":50}"#;
 
 fn window_job(tools: u8) -> JobBuilder {

@@ -15,7 +15,7 @@ use conductor_core::verify::{Finding, Status};
 use conductor_core::window::{self, Bufs, WindowError, NONE};
 use conductor_mock::*;
 use neuro_contract::cards::{Alias, Behaviour, Card, Detection, Dns, Fan, Flow, Scratch};
-use neuro_contract::{guard, ContractError, Out, USER_HEAD, USER_MID};
+use neuro_contract::{carries_detection, guard, ContractError, Out, NO_DETECTION, USER_HEAD, USER_MID};
 
 #[allow(dead_code)]
 #[path = "../../neuro-contract/tests/data/card_vectors.rs"]
@@ -179,9 +179,10 @@ fn a_kernel_window_becomes_neuros_context() {
 
 #[test]
 fn the_provider_is_shown_exactly_the_window_context() {
-    // Every vector context that has a card, at its largest budget, through the harness to the worker.
+    // Every vector context that has a card and a detection, at its largest budget, through the harness to the
+    // worker.
     let mut shown = 0;
-    for w in windows().iter().filter(|w| w.wants[0].1.starts_with("F1 ")).take(40) {
+    for w in windows().iter().filter(|w| w.wants[0].1.starts_with("F1 ") && carries_detection(w.wants[0].1.as_bytes())).take(40) {
         let ctx = &w.wants[0].1;
         let (r, wk) = run(&job(0, ctx), &mut Kernel::new(policy_p1(), Tier::P1), vec![answer("\"F1\"", "")]);
         let Some(Outcome::Verified(v)) = r.outcome else { panic!("{:?}\n{ctx}", r.outcome) };
@@ -196,7 +197,7 @@ fn the_provider_is_shown_exactly_the_window_context() {
 #[test]
 fn answers_are_closed_over_the_context() {
     let ws = windows();
-    let ctx = &ws.iter().find(|w| w.wants[0].1.lines().filter(|l| l.starts_with('F')).count() >= 3).unwrap().wants[0].1;
+    let ctx = &ws.iter().find(|w| w.wants[0].1.lines().filter(|l| l.starts_with('F')).count() >= 3 && carries_detection(w.wants[0].1.as_bytes())).unwrap().wants[0].1;
     let k = || Kernel::new(policy_p1(), Tier::P1);
     // Facts and aliases of the context are accepted; anything else cannot be written.
     let (r, _) = run(&job(0, ctx), &mut k(), vec![answer("\"F1\",\"F3\"", "\"H1\"")]);
@@ -240,6 +241,31 @@ fn a_window_with_no_fact_card_is_not_sent_to_a_model() {
     let (r, w) = run(&j, &mut Kernel::new(policy_p1(), Tier::P1), vec!["none".into()]);
     assert!(matches!(r.outcome, Some(Outcome::Refused(_))), "{:?}", r.outcome);
     assert!(w.prompts.is_empty());
+}
+
+/// Neuro doc 74, rule R0: the explainer explains a detection. A window with cards but no detection is answered
+/// by the rule (`NO_DETECTION`), and no model is asked.
+#[test]
+fn a_window_with_no_detection_is_not_explained_by_a_model() {
+    let quiet = "F1 H1=192.168.1.9->R1=203.0.113.1:443 n=40 novel\nF2 H1 dns D1=cdn.test n=250 novel\nREST 3 more cards omitted; omitted cards carry no detections";
+    let det = "F1 H1=192.168.1.9->R1=203.0.113.1:443 n=40 novel det=scan[T1046,sev2,port scan]\nREST 0 more cards omitted";
+    let only_omitted = "F1 H1=192.168.1.9->R1=203.0.113.1:443 n=40 novel\nREST 3 more cards omitted; omitted cards carry detections: scan x2";
+    assert!(!carries_detection(quiet.as_bytes()) && carries_detection(det.as_bytes()) && carries_detection(only_omitted.as_bytes()));
+    assert_eq!(NO_DETECTION, ("insufficient_evidence", "observe"));
+    let k = || Kernel::new(policy_p1(), Tier::P1);
+    let (r, w) = run(&job(0, quiet), &mut k(), vec![answer("\"F1\"", "")]);
+    assert_eq!(r.outcome, Some(Outcome::Refused(PlaceRefusal::NoDetection)));
+    assert!(w.prompts.is_empty() && r.sessions_opened.is_empty() && r.sign_requests.is_empty());
+    // With a detection on a card, or only among the omitted cards, the model is asked as before.
+    for ctx in [det, only_omitted] {
+        let (r, w) = run(&job(0, ctx), &mut k(), vec![answer("\"F1\"", "")]);
+        assert!(matches!(r.outcome, Some(Outcome::Verified(v)) if v.status == Status::Valid), "{:?}\n{ctx}", r.outcome);
+        assert_eq!(w.prompts.len(), 1);
+    }
+    // The rule is the explainer's. An investigation turn follows a verdict already given and is not refused by it.
+    let (r, w) = run(&job(bit::INV_ALL, quiet), &mut k(), vec!["none".into()]);
+    assert!(!matches!(r.outcome, Some(Outcome::Refused(_))), "{:?}", r.outcome);
+    assert_eq!(w.prompts.len(), 1);
 }
 
 #[test]
