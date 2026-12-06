@@ -106,6 +106,30 @@ the time, not more. A shorter context would shrink the cache (224 MiB at 2,048) 
 needs 4,096. The engine side is tested for the shape only (`tiny_qwen3_gguf_kq_grouped_seeded`); no 0.6B file
 has been through it. Whether a 0.6B answers well enough is doc 78's question.
 
+**G1 measured for prompted models (Neuro doc 78, 2026-12-07): size does not help.** Nine models as `Q4_K_M`
+on a fresh sealed set, 16 absolute bars, none fine-tuned but the deployed one:
+
+| Model | Bars passed of 16 | Calm windows read right (hfc / alb) | Attacks behind the generic alert (alm) |
+|---|---|---|---|
+| rules and templates (baseline) | 12 | 0.000 / 0.000 | 1.000 |
+| the deployed explainer (fine-tuned 1.7B) | 10 | **0.925 / 0.900** | 0.233 |
+| Qwen3 0.6B | 4 | 0.275 / 0.500 | 0.533 |
+| Qwen3 1.7B base | 11 | 0.000 / 0.000 | 1.000 |
+| Qwen3 4B, 8B, 14B | 7, 12, 12 | at most 0.175 / 0.067 | 0.967 to 1.000 |
+| granite-3.3 2B and 8B, SmolLM3 3B | 11, 10, 8 | at most 0.025 / 0.067 | 1.000 |
+
+No model passes. Every prompted model from 1.7B up answers "suspicious" on almost every window with an alert,
+which is the rules' constant answer; the 14B is no better than the 1.7B (0.008 on the registered score). So:
+- **a 0.6B does not fit**, and the engine's test for its shape stays a test;
+- **a larger prompted model off-device would not fix what the device's explainer gets wrong;**
+- the deployed explainer stays. It is the only one that reads calm windows, and it misses attacks that carry
+  only the generic alert;
+- what the curve does not show: a fine-tune at another size (not run; the operator's call), and whether the
+  cards could carry the difference (the prompted models never used the numbers at all).
+
+Open after doc 78, proposed to Neuro and not agreed or built: let a deterministic rule raise, and never lower,
+the explainer's verdict from the card's counts, scored first from stored answers.
+
 **A finding for any later explainer gate (Neuro docs 76 and 77).** A constant answer passed the conditions that
 count malicious verdicts. A later gate should also score the verdict on calm windows against gold, and keep a
 constant-answer baseline next to every candidate.
