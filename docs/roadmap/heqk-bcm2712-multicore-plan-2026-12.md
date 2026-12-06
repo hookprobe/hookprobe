@@ -124,6 +124,12 @@ helper killed inside a piece of a three-core job, the lead back with `REFUSED | 
 recovered, the same job again golden in 93.4 s. Same note: with an answer token cut into two parts at most
 (Conductor's `LONE2`, bench) three cores give 136 / 131 ms per answer token instead of 152, the job 3 to 4 s shorter.
 
+Helper on a lent core, status 2026-12-06 (`docs/design/metal-evidence/20261206-lend-helper-metal.md`, bench
+`lendhelp`): `[P-model-lend]` puts the second helper on a core that hosts an EL0 task which always yields. The
+three-core job costs the same as without the task (80.24 s against 80.25 s cheaper, 93.58 s against 93.63 s
+exact), golden answers, the helper interrupted once a millisecond. Left for the Wi-Fi core: the same with the real
+server, in the image that has both the access point and an engine job (KR-5 dispatch).
+
 Memory bandwidth (Conductor ask, #2011): one worker core reads the model window at 13.5 GiB/s; two and three cores
 together reach 10.8 and 11.3 GiB/s. Streaming the weights is bound by the memory, not by the core count.
 

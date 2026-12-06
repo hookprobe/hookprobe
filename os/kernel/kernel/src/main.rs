@@ -18270,6 +18270,8 @@ __smp_el0_probe:
     b.eq    10f
     cmp     x2, #5
     b.eq    50f
+    cmp     x2, #6
+    b.eq    60f
     mrs     x6, cntpct_el0          // mode 0: the counter is readable, a wfe returns (event stream), then stop
     str     x6, [x1, #40]
     wfe
@@ -18285,6 +18287,8 @@ __smp_el0_probe:
     str     x6, [x1, #32]
     svc     #0x38
 50: b       50b                     // mode 5: never ends on its own
+60: svc     #0x4c                   // mode 6 (`lend`): give the core to the worker, again and again
+    b       60b
 .balign 4096
 .popsection
 "#
@@ -18348,6 +18352,33 @@ __smp_el0_probe:
             }
             core::hint::spin_loop();
         }
+    }
+
+    /// Bench `lendhelp`: start the task in mode 6 on its core. It yields at once and for ever, so the worker runs
+    /// jobs on that core and comes back to the task every millisecond (and on a doorbell). True once the task has
+    /// yielded for the first time. Ended with `Port::el0_stop` and `recover_worker`.
+    #[cfg(feature = "lendhelp")]
+    pub fn lend_start(p: &mut Port) -> bool {
+        unsafe {
+            word(0).write_volatile(6);
+            word(1).write_volatile(0);
+            word(2).write_volatile(1);
+        }
+        if !p.submit(Job { id: 0xE106, op: op::EL0_ENTER, a: TEXT_VA, b: DATA_VA + 0x1000 }) {
+            return false;
+        }
+        let mut rung = p.doorbell();
+        let (t0, hz) = now();
+        while p.lend_stats().1 == 0 {
+            if !rung {
+                rung = p.doorbell();
+            }
+            if now().0.wrapping_sub(t0) > hz {
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+        true
     }
 
     /// Run the task in `mode` with `addr`; (ESR, FAR, rounds counted, the word a contained access must not write).
@@ -20395,7 +20426,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
+        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -21867,6 +21898,110 @@ fn p_model_lost(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
         prefill, reused, toks, ms(t2.wrapping_sub(t1)), stop.1, stop3.1
     );
     if !ok {
+        smp_gate_fail();
+    }
+}
+
+/// `[P-model-lend]` (bench `lendhelp`, CM5; multicore plan M3.5): an engine helper on a core that also hosts an EL0
+/// task, which is what the Wi-Fi server's lent core will be. Core 1 (the second helper) enters the probe task in its
+/// yield mode; from then on every job on that core is interrupted each millisecond for a round trip to EL0 and
+/// back. The explainer's reference job then runs on three cores with that core as a helper (FP/SIMD state crossing
+/// thousands of interrupts and EL0 visits) under each matrix product, must write the golden answer, and its times
+/// stand next to the plain three-core rows of `[P-model-coarse]` in the same boot (the row runs right after it, so
+/// both jobs feed the whole prompt). Afterwards the task is stopped and the core recovered.
+#[cfg(feature = "lendhelp")]
+fn p_model_lend(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::smp::{self, worker::job, RESULT_BYTES};
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    let golden = model_real::ANSWER;
+    let prompt_len = MODEL_REAL_PROMPT_LEN.load(core::sync::atomic::Ordering::Relaxed);
+    let ms = |ticks: u64| ticks * 1000 / freq;
+    let (Some(r), Some(third)) = (a.result(), smp_deferred_port(smp::helpers()[1])) else {
+        kprint!(" [P-model-lend] SKIP needs a result region and a second helper\n");
+        return;
+    };
+    if prompt_len == 0 || third.idx != 1 {
+        kprint!(" [P-model-lend] SKIP needs the prompt of [P-model-real] and core 1 (the probe task's core) as the second helper\n");
+        return;
+    }
+    if !el0probe::lend_start(third) {
+        kprint!(" [P-model-lend] FAIL the task on core {} did not start yielding within 1 s\n", third.idx);
+        smp_gate_fail();
+    }
+    let mut all = true;
+    // The cheaper product first: the job before this row ran the exact one, so neither job here finds a kept cache
+    // and both feed the whole prompt.
+    for (opn, name) in [(job::op::ENGINE_INFER_COARSE, "cheaper"), (job::op::ENGINE_INFER, "exact")] {
+        r.fill(0);
+        a.set_cancel(false);
+        smp::mate_reset();
+        let paired = model_pair_start(a, helper);
+        let paired3 = paired && model_helper_start(third);
+        let (k0, p0) = third.lend_stats();
+        if !paired3 {
+            if paired {
+                let _ = model_pair_stop(helper, true, freq);
+            }
+            let _ = third.el0_stop();
+            let _ = smp::recover_worker(third);
+            kprint!(" [P-model-lend] SKIP the job did not get two helpers (temperature budget or a full ring)\n");
+            return;
+        }
+        if !a.submit(job::Job { id: 985, op: opn, a: 0, b: prompt_len as u64 }) {
+            kprint!(" [P-model-lend] FAIL job ring full\n");
+            smp_gate_fail();
+        }
+        a.doorbell();
+        let t0 = now();
+        let (mut seen_zero, mut t_first, mut cancelled) = (false, None::<u64>, false);
+        let d = loop {
+            let prog = a.progress();
+            let t = now();
+            if prog == 0 {
+                seen_zero = true;
+            } else if seen_zero && t_first.is_none() {
+                t_first = Some(t);
+            }
+            if let Some(d) = a.poll() {
+                break d;
+            }
+            if !cancelled && t.wrapping_sub(t0) > freq * 15 * 60 {
+                a.set_cancel(true);
+                cancelled = true;
+            }
+        };
+        let t_end = now();
+        a.set_cancel(false);
+        let stop = model_pair_stop(helper, true, freq);
+        let stop3 = model_pair_stop(third, true, freq);
+        let (k1, p1) = third.lend_stats();
+        let word = |i: usize| u32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+        let (toks, prefill, reused) = (word(0), word(1), word(3));
+        let n = d.value as usize;
+        let identical = !cancelled && d.status == job::status::OK && n <= RESULT_BYTES - HEADER && &r[HEADER..HEADER + n] == golden;
+        let tf = t_first.unwrap_or(t_end);
+        let (pm, am, total) = (ms(tf.wrapping_sub(t0)), ms(t_end.wrapping_sub(tf)), ms(t_end.wrapping_sub(t0)));
+        all = all && identical && reused == 0 && stop.0 && stop3.0 && k1 > k0;
+        kprint!(
+            " model-lend: {} product, three cores, the second helper on core {} under an EL0 task: status {:#x}, answer {} B, the golden answer's bytes: {}; prompt phase {} ms in {} passes ({} ms per pass, {} prompt tokens reused), answer phase {} ms for {} tokens ({} ms per token), job {} ms; the helper was interrupted {} times and the task ran {} times during the job; helpers after it: {}; {}\n",
+            name, third.idx, d.status, n, if identical { "yes" } else { "NO" }, pm, prefill, pm / u64::from(prefill.max(1)), reused, am, toks,
+            am / u64::from(toks.max(1)), total, k1 - k0, p1 - p0, stop.1, stop3.1
+        );
+    }
+    // The task off the core, the core back in its executive.
+    let stopped = third.el0_stop();
+    let recovered = smp::recover_worker(third);
+    all = all && stopped && recovered.is_ok();
+    kprint!(
+        " [P-model-lend] {} an engine helper on a core that hosts an EL0 task (core {}; the task yields, the helper is interrupted for it every millisecond): both jobs wrote the golden answer from a whole prompt: {}; task stopped: {}, core recovered: {:?}. Compare with the three-core rows of [P-model-coarse] in this boot.\n",
+        if all { "PASS" } else { "FAIL" }, third.idx, if all { "yes" } else { "see the lines above" }, stopped, recovered
+    );
+    if !all {
         smp_gate_fail();
     }
 }

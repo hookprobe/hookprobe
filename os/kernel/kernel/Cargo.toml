@@ -309,6 +309,9 @@ coarse-bench = ["modeltwo", "arch-aarch64/coarse-bench"]
 # the lead's arena out of its tables). Core 0 stops the other helper, sets the lost word, the lead's job comes back
 # REFUSED|HELPER, the core is recovered and the same job run again must give the golden answer.
 helplost = ["modeltwo", "arch-aarch64/helplost"]
+# BENCH ONLY (multicore plan M3.5): [P-model-lend], an engine helper on a core that also hosts an EL0 task (the probe
+# task in a yield loop): the helper is interrupted every millisecond for the task, as on the Wi-Fi server's lent core.
+lendhelp = ["coarse-bench", "arch-aarch64/lend"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]
