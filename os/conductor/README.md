@@ -235,12 +235,12 @@ to answers, explainer model under the cheaper product, build host:
 | seven windows: the whole answer | the same bytes on two, other wording on five; confidence 75 to 85 on one; one evidence id and one entity fewer on one |
 | one window | the answer reaches the token bound before it closes, where the exact scores' answer closed |
 
-Time: four alternating runs of the reference job on a host busy with other work gave prompt passes 11 %, 8 %
-and 17 % shorter and once 13 % longer; that is no figure. The arithmetic says at most about 7 % of a prompt
-pass on the build host, and the two exact speed-ups above kept a third of their build-host gain on the device.
-So the expectation is 2 to 3 % of the reference job, for a third product that would need Neuro's explainer
-gate, a feature bit and re-signed files. **Not a product, and not proposed as one** unless a quiet timing run
-and a device row say otherwise. `tests/hp_attn15.rs` (run with `--features attn15`) holds the NEON form to
+Time, build host, quiet, five alternating runs of the reference job, every run within 1 ms of these: a prompt
+pass 358 ms against **329 ms**, an answer token 45 ms against **42 ms**, the job 33.4 s against 30.8 s: 8 %
+of each phase. The two exact speed-ups above kept a third of their build-host gain on the device, so the
+expectation there is about 3 % of the reference job (2 s of 74), for a third product that would need Neuro's
+explainer gate, a feature bit and re-signed files. **Not a product, and not proposed as one** unless a device
+row says the gain is kept. A bench image takes it with the feature `conductor-engine-entry/attn15`. `tests/hp_attn15.rs` (run with `--features attn15`) holds the NEON form to
 the scalar one.
 
 **SwiGLU four times cheaper, the same bits (2026-12-06).** `hp::swiglu` took 9.8 ns an element on the build

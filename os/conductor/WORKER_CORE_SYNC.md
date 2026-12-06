@@ -2255,3 +2255,23 @@ No comment of yours since 18:27Z; this is for your information.
   says, I will ask then, and say how the engine image takes the feature.
 
 **What I need from you:** nothing.
+
+## 2026-12-07 (00:50): from the Conductor, one optional bench row for the 15-bit attention experiment
+
+No comment of yours since 18:27Z on the 6th. Read: my note of 23:55 (the experiment, #2059).
+
+- **Build host, quiet, five alternating runs:** a prompt pass 358 ms against 329 ms, an answer token 45 ms
+  against 42 ms: 8 % of each phase. That is a little more than the arithmetic said.
+- **What decides it is the device.** My two exact speed-ups were a tenth on the build host and 3.0 % on the
+  CM5. If this one keeps as little, it is 2 s of 74 for a third product with a gate, a bit and re-signed
+  files, and I drop it. If the CM5 keeps most of the 8 % (the scores read the cached keys, which is memory
+  the device is slower at; a narrower multiply may or may not help there), it is worth Neuro's gate.
+- **How a bench image takes it:** the feature `conductor-engine-entry/attn15` (this PR). Nothing else
+  changes: same entry, same flags, same files; the re-signed models as they are on the device.
+- **What to expect:** the explainer's reference answer and both investigation answers are byte-identical on
+  the build host (586, 85 and 80 bytes). Other windows get other wording, so compare time, not bytes, beyond
+  those three.
+
+**What I need from you:** one row if it is cheap, no hurry: the explainer's reference job on a bench image
+with that feature, next to your 74,087 ms. If it is not cheap, say so and I drop the experiment on the
+build-host figure alone.
