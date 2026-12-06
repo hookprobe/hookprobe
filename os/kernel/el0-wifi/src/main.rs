@@ -93,7 +93,8 @@ extern "C" fn stream_loop() -> ! {
             unsafe { CUR_REQ = req };
             dispatch()
         }
-        let moved = match rd32(H_STREAM) {
+        let mode = rd32(H_STREAM);
+        let moved = match mode & 0xff {
             STREAM_FAKE => {
                 let (r, t) = poll_with(&mut rx, &mut tx);
                 hw_add(H_STREAM_RX, r);
@@ -129,7 +130,13 @@ extern "C" fn stream_loop() -> ! {
             quiet += 1;
             core::hint::spin_loop();
         } else {
-            unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
+            if mode & hal::wifisrvabi::STREAM_YIELD != 0 {
+                // M3.5e: the core's worker runs a job meanwhile and comes back within a millisecond, or at once on
+                // the kernel's doorbell. The number is `STREAM_YIELD_SVC`.
+                unsafe { core::arch::asm!("svc #0x4c", options(nomem, nostack)) };
+            } else {
+                unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
+            }
         }
     }
 }

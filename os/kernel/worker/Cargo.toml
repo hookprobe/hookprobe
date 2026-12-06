@@ -20,3 +20,5 @@ pcsample = []
 membw = []
 # BENCH ONLY (kernel `coarse-bench`): op ENGINE_INFER_COARSE, the explainer job under the Conductor's cheaper product.
 coarse-bench = []
+# BENCH (kernel `wifi-lend`, M3.5e): a worker that hosts an EL0 task runs jobs while the task waits.
+lend = []

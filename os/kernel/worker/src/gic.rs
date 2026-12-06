@@ -65,6 +65,52 @@ pub unsafe fn only_stop(gicd: usize) {
     }
 }
 
+/// M3.5e (`lend`): [`only_stop`] without clearing a pending stop. For every return to a hosted task after the first:
+/// a stop core 0 sent while the worker had the core must still end the task.
+///
+/// # Safety
+/// As [`only_stop`].
+pub unsafe fn only_stop_keep(gicd: usize) {
+    unsafe {
+        write_volatile((gicd + GICD_ICENABLER0) as *mut u32, 0xFFFF_FFFF);
+        for id in 0..32 {
+            write_volatile((gicd + GICD_IPRIORITYR + id) as *mut u8, 0xF8);
+        }
+        write_volatile((gicd + GICD_IPRIORITYR + SGI_STOP as usize) as *mut u8, 0xA0);
+        write_volatile((gicd + GICD_ISENABLER0) as *mut u32, 1 << SGI_STOP);
+        core::arch::asm!("dsb sy", "isb", options(nostack));
+    }
+}
+
+/// M3.5e (`lend`): acknowledge the highest pending interrupt (the raw IAR; INTID in bits 9:0, 1023 = none).
+///
+/// # Safety
+/// `gicc` must be the device-mapped GICv2 CPU interface base; call on the worker core.
+pub unsafe fn ack(gicc: usize) -> u32 {
+    unsafe { read_volatile((gicc + GICC_IAR) as *const u32) }
+}
+
+/// M3.5e (`lend`): end of interrupt for an [`ack`]ed IAR value.
+///
+/// # Safety
+/// As [`ack`].
+pub unsafe fn eoi(gicc: usize, iar: u32) {
+    unsafe { write_volatile((gicc + GICC_EOIR) as *mut u32, iar) }
+}
+
+/// M3.5e (`lend`): undo [`only_stop`] for the doorbell and the timer PPI after the EL0 task gave the core back.
+///
+/// # Safety
+/// As [`only_stop`].
+pub unsafe fn after_el0(gicd: usize, sgi: u32, ppi: u32) {
+    unsafe {
+        write_volatile((gicd + GICD_IPRIORITYR + (sgi & 0xF) as usize) as *mut u8, 0xA0);
+        write_volatile((gicd + GICD_IPRIORITYR + (ppi & 0x1F) as usize) as *mut u8, 0xA0);
+        write_volatile((gicd + GICD_ISENABLER0) as *mut u32, 1 << (ppi & 0x1F));
+        core::arch::asm!("dsb sy", "isb", options(nostack));
+    }
+}
+
 /// Enable a private peripheral interrupt (PPI 16..31, e.g. this core's timer) in this CPU's banked distributor
 /// registers, with the same priority as the doorbell.
 ///

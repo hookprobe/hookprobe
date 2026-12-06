@@ -65,6 +65,9 @@ pub struct BootBlock {
     /// M1.1 (BCM2712 plan): core 0 -> a FAULTED worker: `*mut heqk_worker::exec::Ctx` to restart into, 0 = stay
     /// parked. The fault stub waits on it, then re-enters the executive on a fresh stack (`restart_worker`).
     pub restart: AtomicU64, // 136
+    /// M3.5e (`wifi-lend`): the worker's stack pointer inside `__smp_worker_el0_run` while its EL0 task runs, else 0.
+    /// Worker only (assembly).
+    pub lend_sp: u64, // 144
 }
 
 const ZERO_BLOCK: BootBlock = BootBlock {
@@ -86,6 +89,7 @@ const ZERO_BLOCK: BootBlock = BootBlock {
     s2_vttbr: AtomicU64::new(0),
     s2_hcr: AtomicU64::new(0),
     restart: AtomicU64::new(0),
+    lend_sp: 0,
 };
 
 /// Everything one worker core may write, in one page-aligned, page-multiple area (S1b): its boot
@@ -131,6 +135,7 @@ __smp_worker_vectors:
 
 // Any exception on a worker core: record ESR_EL1 and FAULT in its own block (TPIDR_EL1),
 // then park with everything masked. Never returns, never touches kernel state.
+.global __smp_worker_fault
 __smp_worker_fault:
     msr     daifset, #0xf
     mrs     x0, tpidr_el1
@@ -237,6 +242,7 @@ extern "C" fn __smp_worker_restart_rust(block: *mut BootBlock) -> ! {
     b.esr.store(0, Ordering::Relaxed);
     b.far.store(0, Ordering::Relaxed);
     b.restart.store(0, Ordering::Relaxed);
+    b.lend_sp = 0;
     b.status.store(ST_ALIVE, Ordering::Release);
     unsafe { core::arch::asm!("dsb ish", "sev", options(nomem, nostack)) };
     // SAFETY: core 0 built this context for this core only (`restart_worker`).
@@ -419,7 +425,7 @@ pub unsafe fn start_core(idx: usize, mpidr: u64, challenge: u64, fault_test: boo
     // KR-4: alignment checking OFF on every worker, explicitly (core 0's value is copied, and nothing else sets A):
     // the engine is built without strict-align and makes unaligned NEON loads, legal on Normal memory with A clear
     b.sctlr = sctlr & !SCTLR_A;
-    b.vbar = core::ptr::addr_of!(__smp_worker_vectors) as u64; #[cfg(feature = "pcsample")] { b.vbar = pcs::vectors(); }
+    b.vbar = core::ptr::addr_of!(__smp_worker_vectors) as u64; #[cfg(feature = "pcsample")] { b.vbar = pcs::vectors(); } #[cfg(feature = "lend")] { b.vbar = lend::vectors(); }
     b.challenge = challenge;
     b.fault_test = fault_test as u64;
     b.worker = worker.as_ref().map_or(0, |p| p.ctx as u64);
@@ -1354,6 +1360,16 @@ impl Port {
                 pair_help: pair_mate(idx).1,
                 el0_text: el0_runs(idx, El0Kind::Text).unwrap_or([(0, 0); EL0_RUNS]),
                 el0_data: el0_runs(idx, El0Kind::Data).unwrap_or([(0, 0); EL0_RUNS]),
+                #[cfg(feature = "lend")]
+                lend_frame: heqk_worker::exec::El0Frame::new(),
+                #[cfg(feature = "lend")]
+                lend_live: false,
+                #[cfg(feature = "lend")]
+                lend_period: (lend::freq() / 1000).max(1),
+                #[cfg(feature = "lend")]
+                lend_ticks: AtomicU64::new(0),
+                #[cfg(feature = "lend")]
+                lend_passes: AtomicU64::new(0),
             }) as *mut Ctx
         };
         ctx
@@ -1475,6 +1491,199 @@ impl Port {
     pub fn served(&self) -> u64 {
         // SAFETY: as above.
         unsafe { (*core::ptr::addr_of!((*self.ctx).served)).load(Ordering::Relaxed) }
+    }
+
+    /// M3.5e (`wifi-lend`): (times a job was interrupted for the hosted task, times the task ran).
+    #[cfg(feature = "lend")]
+    pub fn lend_stats(&self) -> (u64, u64) {
+        // SAFETY: atomics in the worker's context; core 0 only reads them.
+        unsafe { ((*core::ptr::addr_of!((*self.ctx).lend_ticks)).load(Ordering::Relaxed), (*core::ptr::addr_of!((*self.ctx).lend_passes)).load(Ordering::Relaxed)) }
+    }
+}
+
+/// M3.5e (bench `wifi-lend`, QEMU gate `smplend-gate`): a worker that hosts an EL0 task (the Wi-Fi bus server) runs jobs while the task waits.
+/// - **Vectors:** a third table, used only in `lend` builds. Two entries differ from `__smp_worker_vectors`:
+///   a synchronous exception from EL0 that is the task's wait (`svc #0x4c`) gives the core back to the worker
+///   (`__smp_worker_lend_sync`), and an IRQ taken at EL1 goes to `heqk_worker::exec::lend_tick`. Everything else parks
+///   the core as before. The shipping table is untouched.
+/// - **The task waits:** the kernel sets `STREAM_YIELD` in the stream mode and the server waits with that `svc`
+///   where it would `wfe`. Its registers go to the frame in the worker's context and `__smp_worker_el0_run` returns.
+/// - **A job runs:** IRQs are open only then. Every millisecond, or at once on a doorbell, the job is interrupted on
+///   its own stack and the task runs until it waits again. FP/SIMD traps at EL0 (CPACR_EL1.FPEN = 01) while the task
+///   runs, so a job's vector registers need no saving.
+#[cfg(feature = "lend")]
+pub mod lend {
+    core::arch::global_asm!(
+        r#"
+.section .text
+.balign 2048
+.global __smp_worker_vectors_lend
+__smp_worker_vectors_lend:
+    .rept 5
+    .balign 0x80
+    b       __smp_worker_fault
+    .endr
+    .balign 0x80
+    b       __smp_worker_lend_irq       // current EL, SPx, IRQ
+    .rept 2
+    .balign 0x80
+    b       __smp_worker_fault
+    .endr
+    .balign 0x80
+    b       __smp_worker_lend_sync      // lower EL (AArch64), synchronous
+    .rept 7
+    .balign 0x80
+    b       __smp_worker_fault
+    .endr
+
+// extern "C" fn(frame: *mut El0Frame). Returns when the task waits (svc #0x4c).
+.global __smp_worker_el0_run
+__smp_worker_el0_run:
+    sub     sp, sp, #112
+    stp     x19, x20, [sp, #0]
+    stp     x21, x22, [sp, #16]
+    stp     x23, x24, [sp, #32]
+    stp     x25, x26, [sp, #48]
+    stp     x27, x28, [sp, #64]
+    stp     x29, x30, [sp, #80]
+    str     x0, [sp, #96]
+    mrs     x1, tpidr_el1
+    mov     x2, sp
+    str     x2, [x1, #144]
+    mrs     x2, cpacr_el1
+    bic     x2, x2, #(3 << 20)
+    orr     x2, x2, #(1 << 20)
+    msr     cpacr_el1, x2
+    ldp     x1, x2, [x0, #248]
+    msr     elr_el1, x1
+    msr     spsr_el1, x2
+    ldr     x1, [x0, #264]
+    msr     sp_el0, x1
+    isb
+    ldp     x2, x3, [x0, #16]
+    ldp     x4, x5, [x0, #32]
+    ldp     x6, x7, [x0, #48]
+    ldp     x8, x9, [x0, #64]
+    ldp     x10, x11, [x0, #80]
+    ldp     x12, x13, [x0, #96]
+    ldp     x14, x15, [x0, #112]
+    ldp     x16, x17, [x0, #128]
+    ldp     x18, x19, [x0, #144]
+    ldp     x20, x21, [x0, #160]
+    ldp     x22, x23, [x0, #176]
+    ldp     x24, x25, [x0, #192]
+    ldp     x26, x27, [x0, #208]
+    ldp     x28, x29, [x0, #224]
+    ldr     x30, [x0, #240]
+    ldp     x0, x1, [x0, #0]
+    eret
+
+// Synchronous exception from the task. `svc #0x4c` (hal::wifisrvabi::STREAM_YIELD_SVC) while the worker is inside
+// __smp_worker_el0_run: save the task's registers (it resumes after the svc) and return to the worker.
+// Anything else parks the core.
+__smp_worker_lend_sync:
+    stp     x0, x1, [sp, #-16]!
+    mrs     x0, esr_el1
+    lsr     x1, x0, #26
+    cmp     x1, #0x15
+    b.ne    9f
+    and     x0, x0, #0xffff
+    cmp     x0, #0x4c
+    b.ne    9f
+    mrs     x1, tpidr_el1
+    ldr     x1, [x1, #144]
+    cbz     x1, 9f
+    ldr     x1, [x1, #96]
+    stp     x2, x3, [x1, #16]
+    stp     x4, x5, [x1, #32]
+    stp     x6, x7, [x1, #48]
+    stp     x8, x9, [x1, #64]
+    stp     x10, x11, [x1, #80]
+    stp     x12, x13, [x1, #96]
+    stp     x14, x15, [x1, #112]
+    stp     x16, x17, [x1, #128]
+    stp     x18, x19, [x1, #144]
+    stp     x20, x21, [x1, #160]
+    stp     x22, x23, [x1, #176]
+    stp     x24, x25, [x1, #192]
+    stp     x26, x27, [x1, #208]
+    stp     x28, x29, [x1, #224]
+    str     x30, [x1, #240]
+    ldp     x2, x3, [sp], #16
+    stp     x2, x3, [x1, #0]
+    mrs     x2, elr_el1
+    mrs     x3, spsr_el1
+    stp     x2, x3, [x1, #248]
+    mrs     x2, sp_el0
+    str     x2, [x1, #264]
+    mrs     x2, cpacr_el1
+    orr     x2, x2, #(3 << 20)
+    msr     cpacr_el1, x2
+    isb
+    mrs     x1, tpidr_el1
+    str     xzr, [x1, #144]
+    ldp     x19, x20, [sp, #0]
+    ldp     x21, x22, [sp, #16]
+    ldp     x23, x24, [sp, #32]
+    ldp     x25, x26, [sp, #48]
+    ldp     x27, x28, [sp, #64]
+    ldp     x29, x30, [sp, #80]
+    add     sp, sp, #112
+    ret
+9:  add     sp, sp, #16
+    b       __smp_worker_fault
+
+// IRQ while a job runs at EL1 on a core that hosts a task: save the caller-saved registers and the return state
+// (the task's run in between overwrites ELR_EL1 and SPSR_EL1), let lend_tick run the task, resume the job.
+__smp_worker_lend_irq:
+    sub     sp, sp, #192
+    stp     x0, x1, [sp, #0]
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x16, x17, [sp, #128]
+    stp     x18, x29, [sp, #144]
+    mrs     x0, elr_el1
+    mrs     x1, spsr_el1
+    stp     x30, x0, [sp, #160]
+    str     x1, [sp, #176]
+    bl      {tick}
+    ldr     x1, [sp, #176]
+    ldp     x30, x0, [sp, #160]
+    msr     spsr_el1, x1
+    msr     elr_el1, x0
+    ldp     x18, x29, [sp, #144]
+    ldp     x16, x17, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp, #0]
+    add     sp, sp, #192
+    eret
+"#,
+        tick = sym heqk_worker::exec::lend_tick,
+    );
+
+    extern "C" {
+        static __smp_worker_vectors_lend: u8;
+    }
+    pub fn vectors() -> u64 {
+        // SAFETY: only the address of the linker symbol is taken.
+        unsafe { core::ptr::addr_of!(__smp_worker_vectors_lend) as u64 }
+    }
+    pub fn freq() -> u64 {
+        let f: u64;
+        // SAFETY: reading the counter frequency has no side effect.
+        unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack)) };
+        f
     }
 }
 

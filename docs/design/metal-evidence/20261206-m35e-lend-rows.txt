@@ -1,0 +1,76 @@
+# wifi-lend image (second build), [WIFI-LEND] lines of the run
+   [WIFI-LEND] jobs done=0 (1 s SPIN each on the server core) last: status 0x0 iterations=0 | job interrupted for the server=0 server runs=36375 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=1 (1 s SPIN each on the server core) last: status 0x5 iterations=374592512 | job interrupted for the server=999 server runs=63699 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=2 (1 s SPIN each on the server core) last: status 0x5 iterations=373728256 | job interrupted for the server=1996 server runs=91051 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=3 (1 s SPIN each on the server core) last: status 0x5 iterations=374595584 | job interrupted for the server=2994 server runs=118437 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=4 (1 s SPIN each on the server core) last: status 0x5 iterations=376321024 | job interrupted for the server=3993 server runs=145829 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=5 (1 s SPIN each on the server core) last: status 0x5 iterations=374589440 | job interrupted for the server=4992 server runs=173218 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=6 (1 s SPIN each on the server core) last: status 0x5 iterations=374769664 | job interrupted for the server=5991 server runs=200678 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=7 (1 s SPIN each on the server core) last: status 0x5 iterations=372752384 | job interrupted for the server=6988 server runs=216952 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=8 (1 s SPIN each on the server core) last: status 0x5 iterations=194067456 | job interrupted for the server=7668 server runs=232869 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=9 (1 s SPIN each on the server core) last: status 0x5 iterations=178304000 | job interrupted for the server=8346 server runs=248982 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=10 (1 s SPIN each on the server core) last: status 0x5 iterations=192417792 | job interrupted for the server=9035 server runs=264773 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=11 (1 s SPIN each on the server core) last: status 0x5 iterations=192175104 | job interrupted for the server=9735 server runs=280900 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=12 (1 s SPIN each on the server core) last: status 0x5 iterations=183714816 | job interrupted for the server=10419 server runs=297091 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=13 (1 s SPIN each on the server core) last: status 0x5 iterations=189052928 | job interrupted for the server=11104 server runs=312747 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=14 (1 s SPIN each on the server core) last: status 0x5 iterations=199425024 | job interrupted for the server=11789 server runs=328582 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=15 (1 s SPIN each on the server core) last: status 0x5 iterations=194273280 | job interrupted for the server=12478 server runs=344380 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=16 (1 s SPIN each on the server core) last: status 0x5 iterations=188010496 | job interrupted for the server=13155 server runs=363185 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=17 (1 s SPIN each on the server core) last: status 0x5 iterations=189148160 | job interrupted for the server=13840 server runs=378951 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=18 (1 s SPIN each on the server core) last: status 0x5 iterations=195266560 | job interrupted for the server=14528 server runs=394790 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=19 (1 s SPIN each on the server core) last: status 0x5 iterations=183591936 | job interrupted for the server=15204 server runs=411695 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=20 (1 s SPIN each on the server core) last: status 0x5 iterations=192272384 | job interrupted for the server=15896 server runs=427239 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=21 (1 s SPIN each on the server core) last: status 0x5 iterations=198252544 | job interrupted for the server=16594 server runs=443100 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=22 (1 s SPIN each on the server core) last: status 0x5 iterations=197720064 | job interrupted for the server=17280 server runs=458931 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=23 (1 s SPIN each on the server core) last: status 0x5 iterations=196777984 | job interrupted for the server=17982 server runs=474714 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=24 (1 s SPIN each on the server core) last: status 0x5 iterations=195835904 | job interrupted for the server=18684 server runs=490333 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=25 (1 s SPIN each on the server core) last: status 0x5 iterations=199185408 | job interrupted for the server=19390 server runs=505825 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=26 (1 s SPIN each on the server core) last: status 0x5 iterations=371592192 | job interrupted for the server=20388 server runs=520785 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=27 (1 s SPIN each on the server core) last: status 0x5 iterations=237647872 | job interrupted for the server=21139 server runs=535706 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=28 (1 s SPIN each on the server core) last: status 0x5 iterations=217957376 | job interrupted for the server=21876 server runs=550993 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=29 (1 s SPIN each on the server core) last: status 0x5 iterations=207529984 | job interrupted for the server=22578 server runs=566529 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=30 (1 s SPIN each on the server core) last: status 0x5 iterations=193245184 | job interrupted for the server=23243 server runs=582147 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=31 (1 s SPIN each on the server core) last: status 0x5 iterations=197453824 | job interrupted for the server=23935 server runs=597784 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=32 (1 s SPIN each on the server core) last: status 0x5 iterations=189574144 | job interrupted for the server=24624 server runs=613469 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=33 (1 s SPIN each on the server core) last: status 0x5 iterations=185986048 | job interrupted for the server=25306 server runs=629127 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=34 (1 s SPIN each on the server core) last: status 0x5 iterations=220038144 | job interrupted for the server=26031 server runs=644975 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=35 (1 s SPIN each on the server core) last: status 0x5 iterations=195055616 | job interrupted for the server=26729 server runs=670176 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=36 (1 s SPIN each on the server core) last: status 0x5 iterations=374769664 | job interrupted for the server=27728 server runs=697559 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=37 (1 s SPIN each on the server core) last: status 0x5 iterations=374768640 | job interrupted for the server=28727 server runs=724948 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=38 (1 s SPIN each on the server core) last: status 0x5 iterations=374767616 | job interrupted for the server=29726 server runs=752346 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=39 (1 s SPIN each on the server core) last: status 0x5 iterations=374772736 | job interrupted for the server=30725 server runs=779744 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=40 (1 s SPIN each on the server core) last: status 0x5 iterations=374765568 | job interrupted for the server=31725 server runs=807144 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=41 (1 s SPIN each on the server core) last: status 0x5 iterations=374769664 | job interrupted for the server=32724 server runs=834540 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=42 (1 s SPIN each on the server core) last: status 0x5 iterations=374766592 | job interrupted for the server=33723 server runs=861939 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=43 (1 s SPIN each on the server core) last: status 0x5 iterations=374770688 | job interrupted for the server=34722 server runs=889334 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=44 (1 s SPIN each on the server core) last: status 0x5 iterations=374769664 | job interrupted for the server=35721 server runs=916731 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=45 (1 s SPIN each on the server core) last: status 0x5 iterations=374769664 | job interrupted for the server=36720 server runs=944126 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=46 (1 s SPIN each on the server core) last: status 0x5 iterations=374766592 | job interrupted for the server=37719 server runs=971475 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=47 (1 s SPIN each on the server core) last: status 0x5 iterations=373512192 | job interrupted for the server=38714 server runs=998806 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=48 (1 s SPIN each on the server core) last: status 0x5 iterations=373462016 | job interrupted for the server=39709 server runs=1026110 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=49 (1 s SPIN each on the server core) last: status 0x5 iterations=373519360 | job interrupted for the server=40701 server runs=1053419 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=50 (1 s SPIN each on the server core) last: status 0x5 iterations=373588992 | job interrupted for the server=41696 server runs=1080740 | outstanding=true refused=0
+   [WIFI-LEND] jobs done=51 (1 s SPIN each on the server core) last: status 0x5 iterations=373522432 | job interrupted for the server=42691 server runs=1108061 | outstanding=true refused=0
+# throughput
+00:51:57 lend run 1: THROUGHPUT: PASS — median 107.9 Mbps (floor 96)
+00:52:44 lend run 2: THROUGHPUT: PASS — median 107.2 Mbps (floor 96)
+00:53:31 lend run 3: THROUGHPUT: PASS — median 107.9 Mbps (floor 96)
+rtt min/avg/max/mdev = 21.344/24.702/30.341/1.159 ms
+# 1 h row, wifi-core + soctemp (main 0c6570d89), run.txt
+23:28:38 run 1: THROUGHPUT: PASS — median 107.0 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+23:33:37 run 2: THROUGHPUT: PASS — median 103.1 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+23:38:36 run 3: THROUGHPUT: PASS — median 98.8 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+23:43:33 run 4: THROUGHPUT: PASS — median 105.1 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+23:48:32 run 5: THROUGHPUT: PASS — median 99.6 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+23:53:32 run 6: THROUGHPUT: PASS — median 99.9 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+23:58:31 run 7: THROUGHPUT: PASS — median 97.9 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+00:03:29 run 8: THROUGHPUT: PASS — median 102.0 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+00:08:27 run 9: THROUGHPUT: PASS — median 107.1 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+00:13:24 run 10: THROUGHPUT: PASS — median 107.0 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+00:18:22 run 11: THROUGHPUT: PASS — median 105.7 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+00:23:19 run 12: THROUGHPUT: PASS — median 106.1 Mbps (floor 96) | running=true tx_failures=0 rx_errors=0 rx_lost=0 rewound=0 unanswered=0 incarnations_ended=0 
+00:27:49 status blocks 716, with the stream running 716
+smp beats not 2 of 2: 0
+   [EL0-WIFI-CORE] stream running=true core=Some(3) beat=51529368 bus_reads=12678151 rx_frames=372098 tx_popped=3846596 tx_sent=3846596 tx_failures=0 tx_discarded=0 mailbox_ints=0 rx_errors=0 rx_lost=0 | core0: accepted=3846596 rewound=0 holds=38434 unanswered=0 settles_waited=166 incarnations_ended=0
+   [EL0-WIFI-CORE] direct bus accesses by driver line (line, count): [(7423, 38369), (7444, 38369), (2456, 2470), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)] | last rx stop 0x0 | superframes read by the server=51022
+00:27:49 1 h DONE
