@@ -11,7 +11,7 @@ Wiring (2-channel USB relay module):
 Backends (stdlib only, no pip):
   lcus  CH340 serial modules (LCUS-1/LCUS-2, 9600 8N1): frame A0 <ch> <0|1> <sum>.
         Device: /dev/ttyUSB* — pass --dev (use /dev/serial/by-id/... so the debug
-        console on /dev/ttyUSB2 is never written to by mistake).
+        console is never written to by mistake; the console and the modem are refused by USB identity).
   hid   USBRelay2 / dcttech HID modules (16c0:05df): feature report FF/FD <ch>.
         Device: /dev/hidrawN (needs a udev rule granting the user access).
   nano  Arduino Nano v3 running cm5-relay-nano/ (115200 8N1, line protocol with read-back,
@@ -43,7 +43,6 @@ import time
 
 POWER, RPIBOOT = 1, 2
 BOOTROM_IDS = {("0a5c", "2712"), ("0a5c", "2711")}  # BCM2712 (CM5) / BCM2711 (CM4)
-CONSOLE_GUARD = "/dev/ttyUSB2"  # the CM5 serial console on this bench — never a relay
 # Never write to these either: the console (FTDI) and the LTE modem behind wwan0 (Sierra).
 FORBIDDEN_IDS = ("FTDI_FT232R_USB_UART_AB0OHO28", "Sierra_Wireless")
 
@@ -83,9 +82,9 @@ class Hid:
 
 
 def forbidden(dev):
+    # The protected devices are known by their USB identity, never by a ttyUSB number: the numbers move at a
+    # reboot (2026-12-06: the Nano came up as ttyUSB2, the console's old number, and every relay step was refused).
     real = os.path.realpath(dev)
-    if real == os.path.realpath(CONSOLE_GUARD):
-        return "the CM5 serial console"
     for link in glob.glob("/dev/serial/by-id/*"):
         if os.path.realpath(link) == real and any(f in link for f in FORBIDDEN_IDS):
             return f"a protected device ({os.path.basename(link)})"
