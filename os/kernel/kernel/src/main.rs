@@ -19132,6 +19132,13 @@ mod engine_gate {
     // The first gate model's bundle under a third signed header: model_id [11; 16], signed for the explainer's turn.
     #[cfg(feature = "smpboot")]
     pub static PREFIX3: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model3.prefix"));
+    // KR-10: the first gate model's bundle under a fourth signed header (model_id [12; 16], the explainer's turn) that
+    // names the cheaper matrix product, and the status the build host's engine gives the gate prompt under that
+    // product: a refusal, since the tiny gate model has no layout the cheaper product can read.
+    #[cfg(feature = "smpboot")]
+    pub static PREFIX4: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model4.prefix"));
+    #[cfg(feature = "smpboot")]
+    pub static KQF_STATUS: &[u8; 4] = include_bytes!(concat!(env!("OUT_DIR"), "/kqf_status.bin"));
     #[cfg(feature = "smpboot")]
     pub static INV2_GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv2_golden.bin"));
     pub static NODE_INFER_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_infer_tx.bin"));
@@ -19317,6 +19324,21 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         };
         let mk2 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX2, engine_gate::BUNDLE2), id, in_place, slot);
         let mk3 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX3, engine_gate::BUNDLE), id, in_place, slot);
+        let mk4 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX4, engine_gate::BUNDLE), id, in_place, slot);
+        // KR-10, failing closed: core 0's own loader takes the header that names the cheaper product only when the
+        // platform offers that product. Without the offer (an image from before KR-10) it is refused for its
+        // features, and for nothing else: the same platform takes the same bundle's header without the bit.
+        {
+            use neuro_hnx::{feature, Loader, Refusal};
+            let with = Loader::open(engine_gate::PREFIX4, &KernelModelTrust::of(feature::TURN_EXPLAIN)).is_ok();
+            let without = matches!(Loader::open(engine_gate::PREFIX4, &KernelModelTrust(feature::TURN_EXPLAIN)), Err(Refusal::Features));
+            let plain = Loader::open(engine_gate::PREFIX3, &KernelModelTrust(feature::TURN_EXPLAIN)).is_ok();
+            if !(with && without && plain) {
+                kprint!(" [P-model-product] FAIL the loader did not fail closed on the product bit: offered {} not offered refused {} plain header {}\n", with, without, plain);
+                smp_gate_fail();
+            }
+        }
+        let kqf_status = u32::from_le_bytes(*engine_gate::KQF_STATUS);
         let two_fail = |why: &str| -> ! {
             kprint!(" [P-model-two] FAIL {}\n", why);
             smp_gate_fail();
@@ -19380,11 +19402,38 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
             if call(p, id0 + 16, job::op::ENGINE_INVESTIGATE, inv_off as u64, inv.len() as u64, freq).0.status != job::status::UNSUPPORTED {
                 two_fail("a lone model signed for the explainer's turn answered an investigation");
             }
+            // KR-10: the model whose signed header names the cheaper product loads (the worker engine offers it), and
+            // its jobs run under that product with nothing in the job saying so. On this tiny gate model that shows
+            // as the engine's refusal (the cheaper product cannot read its layout), the same status as on the build
+            // host; the SAME bundle under the header without the bit answers with the golden bytes right before and
+            // right after. The two-part flag changes neither.
+            let id4 = [12u8; 16];
+            if load(p, id0 + 17, mk4(id4, 1, 0)) != job::status::OK {
+                two_fail("KR-10: a model whose signed header names the cheaper product was not admitted");
+            }
+            let st4 = call(p, id0 + 18, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq).0.status;
+            let st4l = call(p, 0x4000 + id0, job::op::ENGINE_INFER | job::op::LONE2, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq).0.status;
+            if st4 != kqf_status || st4l != kqf_status || kqf_status == job::status::OK {
+                kprint!(" model-product: core {} status {:#x} / {:#x} with the two-part flag, the build host's {:#x}\n", p.idx, st4, st4l, kqf_status);
+                two_fail("KR-10: a job of the model signed for the cheaper product did not run under that product");
+            }
+            let l3 = load(p, id0 + 19, mk3(id3, 1, 0));
+            let (dl, _, _) = call(p, 0x4100 + id0, job::op::ENGINE_INFER | job::op::LONE2, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq);
+            let rl = p.result().unwrap_or_else(|| two_fail("no result region"));
+            let flagged = dl.status == job::status::OK && dl.value as usize == golden.len() && &rl[HEADER..HEADER + golden.len()] == golden;
+            if l3 != job::status::OK || !flagged || !answer(p, 0x4200 + id0, job::op::ENGINE_INFER, golden).0 {
+                kprint!(" model-product: core {} load {:#x}, the flagged job status {:#x} value {}\n", p.idx, l3, dl.status, dl.value);
+                two_fail("KR-10: after it, a model without the bit did not answer under the exact product (with and without the two-part flag)");
+            }
             // A load into slot 0 empties slot 1: one model again, as the rest of this gate expects.
             if load(p, id0 + 10, mk_from(engine_gate::PK, simd, from_high)) != job::status::OK || !answer(p, id0 + 11, job::op::ENGINE_INVESTIGATE, engine_gate::INV_GOLDEN).0 {
                 two_fail("a load into slot 0 did not leave one model");
             }
         }
+        kprint!(
+            " [P-model-product] PASS KR-10: a model whose signed header names the cheaper matrix product is taken by core 0's loader only when the platform offers that product (refused for its features without the offer; the same bundle's header without the bit is taken); on cores {} and {} the worker engine admits it and runs its jobs under that product with nothing in the job naming it: on this gate model that is the engine's refusal {:#x}, the build host's status (the cheaper product cannot read the tiny model's layout), while the same bundle under the header without the bit answers with the golden bytes before and after; the two-part flag (LONE2) changes neither\n",
+            a.idx, b.idx, kqf_status
+        );
         kprint!(
             " [P-model-two] PASS (QEMU half) KR-6: two signed models resident on one worker, one arena and one kept block: the second model ({} B, in place) takes slot 1 only under its own signed model_id (the first model's id, a slot-1 copy and a third slot refused); signed roles hold (the investigation model refused in slot 0, an explainer-signed model refused in slot 1 and for ENGINE_INVESTIGATE); ENGINE_INVESTIGATE answers with the second model's bytes and ENGINE_INFER with the first's, in that order and back again, on core {} (first model in place) and core {} (first model a copy); the kept cache is dropped at each change of model and reused within one; a load into slot 0 empties slot 1; explain after a switch {} / {} ms\n",
             engine_gate::BUNDLE2.len(), a.idx, b.idx, switch_ms[0], switch_ms[1]
@@ -19971,7 +20020,7 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
             arch_aarch64::semihosting::exit(1);
         }
         let prefix = unsafe { core::slice::from_raw_parts((VERIFY_VA + hp_off as usize) as *const u8, hp_len as usize) };
-        let Ok(l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust(neuro_hnx::feature::TURN_EXPLAIN)) else {
+        let Ok(l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust::of(neuro_hnx::feature::TURN_EXPLAIN)) else {
             kprint!(" [P-mem-model] FAIL the model header's signature did not verify: payload NOT read\n");
             arch_aarch64::semihosting::exit(1);
         };
@@ -20464,6 +20513,15 @@ fn p_model_emmc() {
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
 struct KernelModelTrust(u32);
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
+impl KernelModelTrust {
+    /// What core 0 offers a model at its own verification: the turn's bit and (KR-10) the matrix products the worker
+    /// engine of this image serves. A header that asks for more is refused (`Refusal::Features`); the bare
+    /// `KernelModelTrust(turn)` offers no product and is what an image from before KR-10 was.
+    fn of(turn: u32) -> Self {
+        Self(turn | neuro_hnx::feature::PRODUCT_KQF)
+    }
+}
+#[cfg(any(feature = "smpboot", feature = "smpengine"))]
 impl neuro_hnx::Platform for KernelModelTrust {
     fn target(&self) -> u8 {
         if cfg!(feature = "cm5") {
@@ -20502,7 +20560,7 @@ impl neuro_hnx::Platform for KernelModelTrust {
 /// the gate model, 2 MiB for `hnx-lm pack`), never a constant; the bundle must be exactly the declared payload.
 #[cfg(any(feature = "smpboot", feature = "smpengine"))]
 fn verify_model(prefix: &[u8], bundle: &[u8], turn: u32) -> bool {
-    let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust(turn)) else { return false };
+    let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust::of(turn)) else { return false };
     let h = *l.header();
     if model_segments(&h).is_err() || bundle.len() as u64 != h.manifest.payload_bytes {
         return false;
@@ -21208,7 +21266,7 @@ mod model_real {
 /// the reference payload exactly. Anything else (the gate model, another model) is a SKIP, with what the header says.
 #[cfg(feature = "modelreal")]
 fn model_real_is_reference(prefix: &[u8], container_len: u64) -> bool {
-    let geometry = match neuro_hnx::Loader::open(prefix, &KernelModelTrust(neuro_hnx::feature::TURN_EXPLAIN)) {
+    let geometry = match neuro_hnx::Loader::open(prefix, &KernelModelTrust::of(neuro_hnx::feature::TURN_EXPLAIN)) {
         Ok(l) => {
             let h = *l.header();
             (h.target, h.n_segments, h.segment_size(), h.manifest.payload_bytes)
@@ -21312,7 +21370,15 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     let paired = model_pair_start(a, helper);
     #[cfg(feature = "enginepair")]
     let paired3 = paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
-    if !a.submit(job::Job { id: 950, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
+    // KR-10 point 6: with two helpers serving, an answer token is cut into two parts at most (time only, no byte).
+    #[cfg(feature = "enginepair")]
+    let real_op = job::op::ENGINE_INFER | if paired3 { job::op::LONE2 } else { 0 };
+    #[cfg(not(feature = "enginepair"))]
+    let real_op = job::op::ENGINE_INFER;
+    if real_op & job::op::LONE2 != 0 {
+        kprint!(" model-real: two helpers serve: the job carries the two-part flag (LONE2)\n");
+    }
+    if !a.submit(job::Job { id: 950, op: real_op, a: 0, b: prompt_len as u64 }) {
         fail("job ring full");
     }
     #[cfg(feature = "pcsample")] a.pcs_arm(PCS_HZ); a.doorbell();
@@ -21536,7 +21602,7 @@ fn p_model_two(dev: &arch_aarch64::emmc::Emmc, a: &mut arch_aarch64::smp::Port, 
     let w2 = unsafe { core::slice::from_raw_parts(w2pa as *const u8, p_off + p_len) };
     //    Each opens only under its own turn; `role` is what the signed header states (None: the model states no
     //    role and is bound by its id alone).
-    let id_of = |prefix: &[u8], turn: u32| neuro_hnx::Loader::open(prefix, &KernelModelTrust(turn)).ok().map(|l| (l.header().model_id, neuro_hnx::feature::turn(l.header().manifest.required_features)));
+    let id_of = |prefix: &[u8], turn: u32| neuro_hnx::Loader::open(prefix, &KernelModelTrust::of(turn)).ok().map(|l| (l.header().model_id, neuro_hnx::feature::turn(l.header().manifest.required_features)));
     let (Some((id1, role1)), Some((id2, role2))) = (id_of(&w1[p1_off..], neuro_hnx::feature::TURN_EXPLAIN), id_of(&w2[p_off..], neuro_hnx::feature::TURN_INVESTIGATE)) else { fail("a model prefix did not open under the kernel's trust for its turn") };
     let role_text = |r: Option<u32>| match r { Some(neuro_hnx::feature::TURN_EXPLAIN) => "signed for the explainer's turn", Some(_) => "signed for the investigation turn", None => "no signed role (bound by its model_id alone)" };
     if id1 == id2 {
@@ -22583,8 +22649,8 @@ fn p_model_coarse(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::sm
         for (pi, opn, name) in [
             (1usize, job::op::ENGINE_INFER_COARSE, "cheaper"),
             (0, job::op::ENGINE_INFER, "exact"),
-            (3, job::op::ENGINE_INFER_COARSE_LONE2, "cheaper, answer token in two parts"),
-            (2, job::op::ENGINE_INFER_LONE2, "exact, answer token in two parts"),
+            (3, job::op::ENGINE_INFER_COARSE | job::op::LONE2, "cheaper, answer token in two parts"),
+            (2, job::op::ENGINE_INFER | job::op::LONE2, "exact, answer token in two parts"),
         ] {
             if pi >= 2 && cores != 3 {
                 continue;

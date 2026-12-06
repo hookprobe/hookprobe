@@ -38,7 +38,7 @@ impl Platform for Node {
         model_target()
     }
     fn features(&self) -> u32 {
-        feature::TURNS // this host builds models for both turns; the worker offers one turn per slot
+        feature::TURNS | feature::PRODUCT_KQF // this host builds models for both turns and both products
     }
     fn engine_abi(&self) -> u16 {
         1
@@ -180,6 +180,37 @@ fn main() {
     let (prefix3, bundle3, _) = signed_model(SEED, [11; 16], feature::TURN_EXPLAIN);
     assert_eq!(bundle3, bundle, "the third header must cover the first model's bundle");
     std::fs::write(out.join("model3.prefix"), &prefix3).unwrap();
+    // KR-10: the first model's bundle under a fourth signed header (id [12; 16], the explainer's turn) that also
+    // names the cheaper matrix product (`feature::PRODUCT_KQF`). The cheaper product exists for the packed K-quant
+    // layout only, which this tiny model does not have: under it the engine refuses the job. That refusal is what
+    // the gate looks for: it shows the job ran under the product the header names, with nothing in the job saying
+    // so. `kqf_status.bin` is the status this host's engine gives; the worker's must be the same.
+    let (prefix4, bundle4, region4) = signed_model(SEED, [12; 16], feature::TURN_EXPLAIN | feature::PRODUCT_KQF);
+    assert_eq!(bundle4, bundle, "the fourth header must cover the first model's bundle");
+    std::fs::write(out.join("model4.prefix"), &prefix4).unwrap();
+    {
+        let (kprogress, kcancel) = (AtomicU32::new(0), AtomicBool::new(false));
+        let mut kresult = vec![0u8; HEADER + MAX_ANSWER * 4];
+        let (st, _) = conductor_engine_entry::run_bench(
+            Job {
+                model: &region4,
+                arena: &mut arena,
+                limits,
+                simd: Simd::SCALAR,
+                op: op::ENGINE_INFER,
+                a: 0,
+                b: prompt.len() as u64,
+                link: Link { window: prompt.as_bytes(), progress: &kprogress, cancel: &kcancel },
+                result: &mut kresult,
+            },
+            None,
+            None,
+            true,
+            0,
+        );
+        assert_ne!(st, status::OK, "the tiny gate model answers under the cheaper product now: the gate must compare the answer instead (golden under that product)");
+        std::fs::write(out.join("kqf_status.bin"), st.to_le_bytes()).unwrap();
+    }
     assert!(arena_need(&region2, limits).unwrap() <= need, "the second gate model needs a larger arena than the first");
     let (iprogress2, icancel2) = (AtomicU32::new(0), AtomicBool::new(false));
     let mut iresult2 = vec![0u8; HEADER + MAX_ANSWER * 4];
