@@ -13,6 +13,9 @@ path = "src/lib.rs"
 # Kept for builds that name it (the kernel's bench feature). It changes nothing since 2026-12-06: the flags
 # `path::COARSE` and `path::LONE2` are understood in every build.
 coarse-bench = []
+# An experiment for a bench image only, in no shipped build: attention scores from a query at 15 bits
+# (`neuro-kernels/attn15`). It changes the numbers of both products. See the README.
+attn15 = ["neuro-kernels/attn15"]
 
 [dependencies]
 conductor-p0 = { path = "../conductor-p0" }
