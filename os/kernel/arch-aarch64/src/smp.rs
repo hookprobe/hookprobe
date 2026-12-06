@@ -892,6 +892,58 @@ pub fn mate_reset() {
     unsafe { core::arch::asm!("dsb ish", options(nomem, nostack)) };
 }
 
+/// Conductor #2021: tell the lead that a helper core is gone inside a piece (`Mate`'s `u32` at offset 24, the same
+/// as `engine_helper_lost`). The lead gives the piece up and its job returns `REFUSED | HELPER` with an empty kept
+/// cache; the lead clears the word itself at its next job. Core 0 only, and ONLY when (the Conductor's condition)
+/// no core runs a piece of that job from now until the lead's job has returned: the lost core is parked in its
+/// fault stub, and every other helper has returned from ENGINE_HELP (stop it and collect its Done first).
+#[cfg(feature = "enginepair")]
+pub fn pair_lost() {
+    // SAFETY: an aligned u32 inside the mate page; the engine reads it atomically.
+    unsafe { core::ptr::write_volatile((core::ptr::addr_of_mut!(MATE_PAGE) as *mut u8).add(24) as *mut u32, 1) };
+    unsafe { core::arch::asm!("dsb ish", options(nomem, nostack)) };
+}
+
+/// Whether worker `idx` is parked in its fault stub.
+pub fn worker_faulted(idx: usize) -> bool {
+    idx != 0 && idx < MAX_CORES && block(idx).status.load(Ordering::Acquire) == ST_FAULT
+}
+
+/// Bench `helplost` (`[P-model-lost]`): take the lead's granted arena out of helper `idx`'s tables (`cut`), or put
+/// it back. With the arena gone the helper takes a translation fault inside the piece it is running and parks:
+/// the one way core 0 can make a helper die in the middle of a piece. This breaks, for the bench row only, the
+/// rule that worker tables never change after start; the broadcast invalidate reaches the helper because every
+/// core runs under VMID 0 (HBoot stage 2). False: not a helper, or the lead has no granted arena.
+#[cfg(feature = "helplost")]
+pub fn bench_cut_helper(idx: usize, cut: bool) -> bool {
+    let Some((lead, _)) = pair() else { return false };
+    if !is_helper(idx) {
+        return false;
+    }
+    let (pa, len) = (GRANT_PA[lead].load(Ordering::Relaxed) as usize, GRANT_LEN[lead].load(Ordering::Acquire) as usize);
+    let l1 = (block(idx).ttbr0 & ADDR) as usize as *mut u64;
+    if len == 0 || l1.is_null() {
+        return false;
+    }
+    let mut off = 0;
+    while off < len {
+        let v = pa + off;
+        // SAFETY: core 0 built these tables (`build_worker_tables`); the L2 slots of the granted arena hold blocks
+        // written by `map_blocks`, and only those slots are touched.
+        unsafe {
+            let e1 = core::ptr::read_volatile(l1.add((v >> 30) & 511));
+            if e1 & DESC != DESC {
+                return false;
+            }
+            let slot = ((e1 & ADDR) as usize as *mut u64).add((v >> 21) & 511);
+            core::ptr::write_volatile(slot, if cut { 0 } else { (v as u64 & ADDR) | RW_BLOCK | 0b01 });
+        }
+        off += BLOCK_2M;
+    }
+    unsafe { core::arch::asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", options(nomem, nostack)) };
+    true
+}
+
 /// The pair (lead, helper), if one was set.
 #[cfg(feature = "enginepair")]
 pub fn pair() -> Option<(usize, usize)> {

@@ -305,6 +305,10 @@ membw = ["modelreal", "arch-aarch64/membw"]
 # explainer's reference job under the exact and the cheaper matrix product on one, two and three worker cores. The
 # engine image is built with `coarse-bench`; a shipping engine refuses the flag.
 coarse-bench = ["modeltwo", "arch-aarch64/coarse-bench"]
+# BENCH ONLY (conductor #2021): [P-model-lost], a helper core dies inside a piece of a three-core job (core 0 takes
+# the lead's arena out of its tables). Core 0 stops the other helper, sets the lost word, the lead's job comes back
+# REFUSED|HELPER, the core is recovered and the same job run again must give the golden answer.
+helplost = ["modeltwo", "arch-aarch64/helplost"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]
