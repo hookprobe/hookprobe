@@ -101,6 +101,9 @@ conring = ["cm5"]
 # budget (`hal::thermal::Budget`). `[THERMAL]` line in the AP status block; an engine job starts only the helpers the
 # budget allows (never fewer than its lead core).
 soctemp = ["cm5"]
+# Bench (2026-12-06): core 0 really waits when the AP loop has nothing to do (two `wfe`, then a longer wait after a quiet
+# streak). Not in a shipping image until the operator's shipping change (shipping_guard).
+idle-deep = ["cm5"]
 # BENCH ONLY: the reading is the build-time status word HEQK_SOCTEMP_FAKE_RAW, to walk the shed path on a cool board.
 soctemp-fake = ["soctemp"]
 # BENCH only: the [P-txasync] sync-vs-async burst measurement.
