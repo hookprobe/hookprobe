@@ -53,6 +53,106 @@ pub struct Ctx {
     /// stack outside them.
     pub el0_text: [(u64, u64); EL0_RUNS],
     pub el0_data: [(u64, u64); EL0_RUNS],
+    /// M3.5e (`lend`): the hosted EL0 task's registers while the worker has the core.
+    #[cfg(feature = "lend")]
+    pub lend_frame: El0Frame,
+    /// M3.5e: an EL0 task is hosted (set by EL0_ENTER).
+    #[cfg(feature = "lend")]
+    pub lend_live: bool,
+    /// M3.5e: counter ticks between two looks at the task while a job runs (1 ms).
+    #[cfg(feature = "lend")]
+    pub lend_period: u64,
+    /// M3.5e: times a running job was interrupted for the task (diagnostics).
+    #[cfg(feature = "lend")]
+    pub lend_ticks: AtomicU64,
+    /// M3.5e: times the task ran (diagnostics).
+    #[cfg(feature = "lend")]
+    pub lend_passes: AtomicU64,
+}
+
+/// M3.5e (`lend`): an EL0 task's registers. The assembly in `arch-aarch64/src/smp.rs` uses the offsets: x0..x30 at
+/// 0..=240, ELR at 248, SPSR at 256, SP_EL0 at 264.
+#[cfg(feature = "lend")]
+#[repr(C)]
+pub struct El0Frame {
+    pub x: [u64; 31],
+    pub elr: u64,
+    pub spsr: u64,
+    pub sp: u64,
+}
+#[cfg(feature = "lend")]
+impl El0Frame {
+    pub const fn new() -> Self {
+        El0Frame { x: [0; 31], elr: 0, spsr: 0, sp: 0 }
+    }
+}
+
+/// M3.5e (`lend`): let the hosted task run until it waits. Of this core's interrupts only the stop can reach it.
+///
+/// # Safety
+/// On the worker core, IRQs masked, `ctx` this core's context with a live task.
+#[cfg(all(feature = "lend", target_arch = "aarch64"))]
+unsafe fn el0_pass(ctx: *mut Ctx) {
+    unsafe {
+        let (gicd, sgi) = ((*ctx).gicd, (*ctx).sgi);
+        crate::gic::only_stop_keep(gicd);
+        crate::__smp_worker_el0_run(core::ptr::addr_of_mut!((*ctx).lend_frame));
+        crate::gic::after_el0(gicd, sgi, crate::timer::INTID);
+        (*ctx).lend_passes.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// M3.5e (`lend`): an interrupt taken while a job runs on a core that hosts an EL0 task (the 1 ms timer, or core 0's
+/// doorbell when it has work for the task). The job waits on its own stack; the task runs until it waits again.
+/// A stop ends the core like any fault. Called from the IRQ entry of the lend vector table with the caller-saved
+/// registers saved; this code and the task use no FP/SIMD register (the task's access traps), so a job's stay intact.
+///
+/// # Safety
+/// Only from that vector entry.
+#[cfg(all(feature = "lend", target_arch = "aarch64"))]
+pub unsafe extern "C" fn lend_tick() {
+    unsafe {
+        let block: usize;
+        core::arch::asm!("mrs {}, tpidr_el1", out(reg) block, options(nomem, nostack));
+        // BootBlock.worker (offset 104): this core's context.
+        let ctx = core::ptr::read_volatile((block + 104) as *const u64) as usize as *mut Ctx;
+        let gicc = (*ctx).gicc;
+        let iar = crate::gic::ack(gicc);
+        let id = iar & 0x3FF;
+        if id >= 1020 {
+            return;
+        }
+        if id == crate::timer::INTID {
+            core::arch::asm!("msr cntp_ctl_el0, xzr", "isb", options(nomem, nostack));
+        }
+        crate::gic::eoi(gicc, iar);
+        if id == crate::gic::SGI_STOP {
+            core::arch::asm!("brk #0x35e", options(nomem, nostack)); // parks through the fault entry
+        }
+        (*ctx).lend_ticks.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        el0_pass(ctx);
+        crate::timer::arm((*ctx).lend_period);
+    }
+}
+
+/// M3.5e (`lend`): this core's settings for a hosted task, as `enter_el0` makes them: `wfe` / `wfi` allowed at EL0,
+/// the counters readable, and the event stream ending a `wfe` (the worker's own, here) every 4096 counter ticks.
+#[cfg(all(feature = "lend", target_arch = "aarch64"))]
+unsafe fn lend_setup() {
+    unsafe {
+        core::arch::asm!(
+            "msr cntp_ctl_el0, xzr",
+            "mrs {t}, sctlr_el1",
+            "orr {t}, {t}, #(1 << 16)",
+            "orr {t}, {t}, #(1 << 18)",
+            "msr sctlr_el1, {t}",
+            "mov {t}, #0xc7",
+            "msr cntkctl_el1, {t}",
+            "isb",
+            t = out(reg) _,
+            options(nostack),
+        )
+    }
 }
 
 /// Runs of adjacent pages per kind a worker checks an EL0_ENTER request against.
@@ -344,8 +444,28 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
     }
     ctx.cpu_mask.store(mask, Ordering::Release);
     loop {
+        // M3.5e: the hosted task first, until it waits. Under load it never waits, and no job starts.
+        #[cfg(feature = "lend")]
+        if ctx.lend_live {
+            // SAFETY: this core's context, IRQs masked.
+            unsafe { el0_pass(ctx) };
+        }
         while let Some(j) = ctx.jobs.pop() {
             ctx.busy_since.store(crate::timer::now().max(1), Ordering::Release);
+            #[cfg(feature = "lend")]
+            if j.op == op::EL0_ENTER && !ctx.lend_live && el0_request_ok(j.a, j.b, &ctx.el0_text, &ctx.el0_data) {
+                ctx.lend_frame = El0Frame::new();
+                (ctx.lend_frame.elr, ctx.lend_frame.sp, ctx.lend_frame.spsr) = (j.a, j.b, 0x340);
+                // SAFETY: this core's system registers and banked GIC bytes; a stop left from an earlier task is
+                // cleared here, once.
+                unsafe {
+                    crate::gic::only_stop(ctx.gicd);
+                    lend_setup();
+                }
+                ctx.lend_live = true;
+                break; // to the task; busy_since stays set (core 0 reads "busy")
+            }
+            #[cfg(not(feature = "lend"))]
             if j.op == op::EL0_ENTER && el0_request_ok(j.a, j.b, &ctx.el0_text, &ctx.el0_data) {
                 // SAFETY: checked against the task core 0 mapped; busy_since stays set (core 0 reads "busy"). Only the
                 // stop interrupt can reach the task.
@@ -367,7 +487,22 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
                 cancel: &ctx.cancel as *const _ as u64,
                 mate: if j.op == op::ENGINE_HELP { ctx.pair_help } else { ctx.pair_lead },
             };
+            // M3.5e: while a job runs on a core that hosts a task, the timer and the doorbell interrupt it (`lend_tick`).
+            #[cfg(feature = "lend")]
+            if ctx.lend_live {
+                crate::timer::arm(ctx.lend_period);
+                // SAFETY: this core; the lend vector table takes the IRQ.
+                unsafe { core::arch::asm!("msr daifclr, #2", options(nomem, nostack)) };
+            }
             #[cfg(feature = "pcsample")] let pcs = j.op == op::ENGINE_INFER && unsafe { crate::heqk_pcs_begin() }; let d = execute(&j, ctx.window_base, ctx.window_len, ctx.engine, crate::timer::now, &env); #[cfg(feature = "pcsample")] if pcs { unsafe { crate::heqk_pcs_end() } }
+            #[cfg(feature = "lend")]
+            if ctx.lend_live {
+                // SAFETY: this core; the job is over.
+                unsafe { core::arch::asm!("msr daifset, #2", "msr cntp_ctl_el0, xzr", "isb", options(nomem, nostack)) };
+            }
+            #[cfg(feature = "lend")]
+            ctx.busy_since.store(if ctx.lend_live { crate::timer::now().max(1) } else { 0 }, Ordering::Release);
+            #[cfg(not(feature = "lend"))]
             ctx.busy_since.store(0, Ordering::Release);
             while !ctx.done.push(d) {
                 core::hint::spin_loop(); // core 0 drains results; the ring is sized for a burst
@@ -375,6 +510,16 @@ pub unsafe fn run(ctx: &mut Ctx) -> ! {
             ctx.served.fetch_add(1, Ordering::Relaxed);
             // SAFETY: plain event signal for a core 0 waiting in wfe.
             unsafe { core::arch::asm!("sev", options(nomem, nostack)) };
+        }
+        // M3.5e: with a task hosted, wait as the task would have (an event, or the event stream) and go round.
+        #[cfg(feature = "lend")]
+        if ctx.lend_live {
+            // The first `wfe` only takes the event the exception return from the task left (metal 2026-12-06: with
+            // one `wfe` the core went round 3.2 million times a second); the second waits. An event core 0 sent in
+            // between is taken with it: the event stream bounds that wait at 4096 counter ticks (76 us at 54 MHz).
+            // SAFETY: plain waits.
+            unsafe { core::arch::asm!("wfe", "wfe", options(nomem, nostack)) };
+            continue;
         }
         // SAFETY: after enable_doorbell on this core. A doorbell rung while we were draining is
         // still pending, so this returns at once: no lost wake-up.

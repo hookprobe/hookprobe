@@ -149,6 +149,11 @@ pub const CMD_STREAM: u32 = 50;
 pub const STREAM_FAKE: u32 = 1;
 /// The SDIO bus: `read_frames` into the RX ring, `write_frames` from the TX ring.
 pub const STREAM_BUS: u32 = 2;
+/// M3.5e: a bit on top of the mode in [`H_STREAM`]: the server's core takes the core back while the server waits.
+/// The loop then waits with `svc #STREAM_YIELD_SVC` and not with `wfe` (QEMU does not trap a `wfe`).
+pub const STREAM_YIELD: u32 = 0x100;
+/// The `svc` number of that wait.
+pub const STREAM_YIELD_SVC: u16 = 0x4c;
 /// Frames per direction per pass of the loop (a command waits at most one pass).
 pub const STREAM_BATCH: u8 = 8;
 const _: () = assert!(H_STREAM_TXSENT + 4 <= IN_OFF);
