@@ -15,4 +15,9 @@ license = "AGPL-3.0-only"
 [lib]
 path = "src/lib.rs"
 
+[features]
+# An experiment, in no build: attention scores from a query at 15 bits in place of 31, so the product against a
+# cached key is 16 bits by 16 bits. It changes the numbers. See the README ("Attention scores at 15 bits").
+attn15 = []
+
 [dependencies]
