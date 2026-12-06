@@ -20395,7 +20395,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
+        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -21708,6 +21708,169 @@ fn model_pair_stop(h: &mut arch_aarch64::smp::Port, started: bool, freq: u64) ->
     }
 }
 
+/// Conductor #2021: a helper core is gone (parked in its fault stub) while the lead's job runs. Core 0 gets the
+/// other helper out of ENGINE_HELP first (it finishes the piece it has), and only then sets the lost word: from the
+/// word until the lead's Done no core may run a piece of that job. (ok, what happened). Not ok = the other helper
+/// did not leave, and the word was NOT set (the lead then ends by its own deadline, as before #2021).
+#[cfg(feature = "enginepair")]
+fn model_pair_lost(lost: usize, other: Option<&mut arch_aarch64::smp::Port>, freq: u64) -> (bool, &'static str) {
+    if !arch_aarch64::smp::worker_faulted(lost) {
+        return (false, "the helper is not parked: the word was not set");
+    }
+    if let Some(h) = other {
+        if arch_aarch64::smp::worker_faulted(h.idx) {
+            // parked too: it runs nothing
+        } else if !model_pair_stop(h, true, freq).0 {
+            return (false, "the other helper did not leave ENGINE_HELP: the word was not set");
+        }
+    }
+    arch_aarch64::smp::pair_lost();
+    (true, "the other helper left, then the lost word was set")
+}
+
+/// `[P-model-lost]` (bench `helplost`, CM5; conductor #2021): a helper core dies inside a piece. The explainer's
+/// reference job runs on three cores; 5 s in, core 0 takes the lead's arena out of the first helper's tables, so
+/// that helper faults in the piece it is running and parks. Core 0 then follows the Conductor's rule
+/// (`model_pair_lost`), the lead's job must come back `REFUSED | HELPER` (0x10306), the parked core is recovered,
+/// and the same job run again on three cores must write the golden answer from a whole prompt.
+#[cfg(feature = "helplost")]
+fn p_model_lost(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::smp::{self, worker::job, RESULT_BYTES};
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    const REFUSED_HELPER: u32 = 0x0001_0306;
+    let golden = model_real::ANSWER;
+    let prompt_len = MODEL_REAL_PROMPT_LEN.load(core::sync::atomic::Ordering::Relaxed);
+    let ms = |ticks: u64| ticks * 1000 / freq;
+    let Some(r) = a.result() else {
+        kprint!(" [P-model-lost] SKIP no result region\n");
+        return;
+    };
+    let mut third = smp_deferred_port(smp::helpers()[1]);
+    if prompt_len == 0 || third.is_none() {
+        kprint!(" [P-model-lost] SKIP needs the prompt of [P-model-real] and two helpers\n");
+        return;
+    }
+    // 1) The job on three cores, and the fault 5 s in.
+    r.fill(0);
+    a.set_cancel(false);
+    smp::mate_reset();
+    let paired = model_pair_start(a, helper);
+    let paired3 = paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+    if !paired3 {
+        if paired {
+            let _ = model_pair_stop(helper, true, freq);
+        }
+        kprint!(" [P-model-lost] SKIP the job did not get two helpers (temperature budget or a full ring)\n");
+        return;
+    }
+    if !a.submit(job::Job { id: 980, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
+        kprint!(" [P-model-lost] FAIL job ring full\n");
+        smp_gate_fail();
+    }
+    a.doorbell();
+    let t0 = now();
+    let early = loop {
+        if let Some(d) = a.poll() {
+            break Some(d);
+        }
+        if now().wrapping_sub(t0) > freq * 5 {
+            break None;
+        }
+    };
+    if let Some(d) = early {
+        kprint!(" [P-model-lost] FAIL the job ended within 5 s (status {:#x})\n", d.status);
+        smp_gate_fail();
+    }
+    let helped_before = smp::pair_helped();
+    if !smp::bench_cut_helper(helper.idx, true) {
+        kprint!(" [P-model-lost] FAIL the helper's tables could not be changed (no granted arena?)\n");
+        smp_gate_fail();
+    }
+    let t_cut = now();
+    while !smp::worker_faulted(helper.idx) && now().wrapping_sub(t_cut) < freq * 5 {
+        core::hint::spin_loop();
+    }
+    let t_fault = now();
+    let fault = helper.el0_exit();
+    if !smp::worker_faulted(helper.idx) {
+        kprint!(" [P-model-lost] FAIL the helper did not fault within 5 s of losing the arena\n");
+        smp_gate_fail();
+    }
+    // 2) The Conductor's rule, then the lead's Done.
+    let serving_at_fault = smp::pair_serving();
+    let (rule_ok, rule) = model_pair_lost(helper.idx, third.as_deref_mut(), freq);
+    let t_word = now();
+    let serving_at_word = smp::pair_serving();
+    let d = loop {
+        if let Some(d) = a.poll() {
+            break Some(d);
+        }
+        if now().wrapping_sub(t_word) > freq * 30 {
+            break None;
+        }
+    };
+    let t_done = now();
+    let Some(d) = d else {
+        kprint!(" [P-model-lost] FAIL the lead did not return within 30 s of the lost word ({}); both workers are lost\n", rule);
+        smp_gate_fail();
+    };
+    let refused = d.status == REFUSED_HELPER && d.value == 0;
+    kprint!(
+        " model-lost: helper core {} faulted {} ms after its arena went (esr/far {:x?}; {} pieces helped before); {} ({} serving at the fault, {} when the word was set, {} ms after the fault); the lead returned {} ms after the word: status {:#x} value {} ({})\n",
+        helper.idx, ms(t_fault.wrapping_sub(t_cut)), fault, helped_before, rule, serving_at_fault, serving_at_word, ms(t_word.wrapping_sub(t_fault)),
+        ms(t_done.wrapping_sub(t_word)), d.status, d.value, if refused { "REFUSED | HELPER" } else { "NOT the refusal" }
+    );
+    // 3) The core back, and the same job again.
+    let restored = smp::bench_cut_helper(helper.idx, false);
+    let recovered = smp::recover_worker(helper);
+    r.fill(0);
+    a.set_cancel(false);
+    smp::mate_reset();
+    let paired = restored && recovered.is_ok() && model_pair_start(a, helper);
+    let paired3 = paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+    if !a.submit(job::Job { id: 981, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
+        kprint!(" [P-model-lost] FAIL job ring full for the second run\n");
+        smp_gate_fail();
+    }
+    a.doorbell();
+    let t1 = now();
+    let mut cancelled = false;
+    let d2 = loop {
+        if let Some(d) = a.poll() {
+            break d;
+        }
+        if !cancelled && now().wrapping_sub(t1) > freq * 15 * 60 {
+            a.set_cancel(true);
+            cancelled = true;
+        }
+    };
+    let t2 = now();
+    a.set_cancel(false);
+    let stop = if paired { model_pair_stop(helper, true, freq) } else { (false, "not started") };
+    let stop3 = match third.as_deref_mut() {
+        Some(h3) if paired3 => model_pair_stop(h3, true, freq),
+        _ => (false, "not started"),
+    };
+    let word = |i: usize| u32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+    let (toks, prefill, reused) = (word(0), word(1), word(3));
+    let n = d2.value as usize;
+    let identical = !cancelled && d2.status == job::status::OK && n <= RESULT_BYTES - HEADER && &r[HEADER..HEADER + n] == golden;
+    let ok = rule_ok && refused && restored && recovered.is_ok() && identical && reused == 0 && stop.0 && stop3.0;
+    kprint!(
+        " [P-model-lost] {} conductor #2021: a helper core that dies inside a piece costs one job run, not a hang. The lead gave the job up {} ms after the lost word (status {:#x}); helper core {} recovered: {:?}; the same job again on three cores: status {:#x}, answer {} B, the golden answer's bytes: {}, {} prompt passes with {} prompt tokens reused (0 expected), {} answer tokens, {} ms; helpers after it: {}; {}\n",
+        if ok { "PASS" } else { "FAIL" }, ms(t_done.wrapping_sub(t_word)), d.status, helper.idx, recovered, d2.status, n, if identical { "yes" } else { "NO" },
+        prefill, reused, toks, ms(t2.wrapping_sub(t1)), stop.1, stop3.1
+    );
+    if !ok {
+        smp_gate_fail();
+    }
+}
+
 // M2 Gate-R metal attribution (the [SEPDIAG] line), prod `sepdiag` + the AP bench flavour `apsepdiag` (PS-13). Declared
 // last so the shipping build's line numbers do not move.
 #[cfg(any(feature = "sepdiag", feature = "apsepdiag"))]
@@ -22277,10 +22440,20 @@ fn p_model_coarse(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::sm
     }
     let ms = |ticks: u64| ticks * 1000 / freq;
     // (prompt ms per pass, ms per answer token, job ms, identical) by [cores - 1][0 exact, 1 cheaper]
-    let mut tab = [[(0u64, 0u64, 0u64, false); 2]; 3];
+    // [2] and [3] (three cores only, conductor #2022): the same two products with an answer token cut into two
+    // parts at most (`path::LONE2`).
+    let mut tab = [[(0u64, 0u64, 0u64, false); 4]; 3];
     let mut all = true;
     for cores in [3usize, 2, 1] {
-        for (pi, opn, name) in [(1usize, job::op::ENGINE_INFER_COARSE, "cheaper"), (0, job::op::ENGINE_INFER, "exact")] {
+        for (pi, opn, name) in [
+            (1usize, job::op::ENGINE_INFER_COARSE, "cheaper"),
+            (0, job::op::ENGINE_INFER, "exact"),
+            (3, job::op::ENGINE_INFER_COARSE_LONE2, "cheaper, answer token in two parts"),
+            (2, job::op::ENGINE_INFER_LONE2, "exact, answer token in two parts"),
+        ] {
+            if pi >= 2 && cores != 3 {
+                continue;
+            }
             r.fill(0);
             a.set_cancel(false);
             let mut third = smp_deferred_port(arch_aarch64::smp::helpers()[1]);
@@ -22288,7 +22461,7 @@ fn p_model_coarse(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::sm
             let paired = cores >= 2 && model_pair_start(a, helper);
             let paired3 = cores >= 3 && paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
             let got = 1 + usize::from(paired) + usize::from(paired3);
-            if !a.submit(job::Job { id: 960 + (cores * 2 + pi) as u32, op: opn, a: 0, b: prompt_len as u64 }) {
+            if !a.submit(job::Job { id: 960 + (cores * 4 + pi) as u32, op: opn, a: 0, b: prompt_len as u64 }) {
                 kprint!(" [P-model-coarse] SKIP job ring full\n");
                 return;
             }
@@ -22343,6 +22516,8 @@ fn p_model_coarse(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::sm
         let (e, c) = (tab[cores - 1][0], tab[cores - 1][1]);
         kprint!(" | {} core(s): exact {} / {} / {} ; cheaper {} / {} / {} ; x{} x{} x{}", cores, e.0, e.1, e.2, c.0, c.1, c.2, x100(e.0, c.0), x100(e.1, c.1), x100(e.2, c.2));
     }
+    let (e, c) = (tab[2][2], tab[2][3]);
+    kprint!(" | 3 cores, an answer token in two parts at most (conductor #2022): exact {} / {} / {} ; cheaper {} / {} / {}", e.0, e.1, e.2, c.0, c.1, c.2);
     kprint!(" | every answer byte-identical to the golden answer: {}\n", if all { "yes" } else { "no" });
 }
 

@@ -74,6 +74,10 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
         op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env, 0) },
         #[cfg(feature = "coarse-bench")]
         op::ENGINE_INFER_COARSE => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::COARSE) },
+        #[cfg(feature = "coarse-bench")]
+        op::ENGINE_INFER_LONE2 => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::LONE2) },
+        #[cfg(feature = "coarse-bench")]
+        op::ENGINE_INFER_COARSE_LONE2 => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::COARSE | conductor_engine_entry::path::LONE2) },
         op::ENGINE_INVESTIGATE => unsafe { infer(op::ENGINE_INVESTIGATE, a, b, env, 0) },
         // SAFETY: the executive passes ENGINE_HELP only on the pair's helper, whose tables map the lead's stack and
         // arena at the lead's addresses and the mate page (the kernel's `smp::pair_workers`); `cancel` is this
@@ -242,7 +246,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
 
 /// ENGINE_INFER / ENGINE_INVESTIGATE: the Conductor's C entry over the admitted model and the rest of the arena; the
 /// op names the turn (`InferArgs::op`).
-/// `product` is 0, or the bench build's `path::COARSE` flag (added to the model's kernel set).
+/// `product` is 0, or the bench build's `path::COARSE` / `path::LONE2` flags (added to the model's kernel set).
 unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv, product: u32) -> (u32, u64) {
     let arena = env.arena as usize as *mut u8;
     if (env.arena_len as usize) < HDR {

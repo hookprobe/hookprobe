@@ -58,6 +58,10 @@ pub mod op {
     /// `coarse-bench` feature only (bench, conductor note 2026-12-05 21:13): ENGINE_INFER under the engine's cheaper
     /// matrix product (`conductor_engine_entry::path::COARSE`). Same arguments and result as ENGINE_INFER.
     pub const ENGINE_INFER_COARSE: u32 = 0x0181;
+    /// `coarse-bench` only (conductor #2022): ENGINE_INFER with `path::LONE2`: a single-column pass (every answer
+    /// token) is cut into two parts at most. Under the exact product, and under the cheaper one.
+    pub const ENGINE_INFER_LONE2: u32 = 0x0182;
+    pub const ENGINE_INFER_COARSE_LONE2: u32 = 0x0183;
     /// KR-5 (bench `enginepair`): the HELPER side of one engine job on two worker cores. The helper runs the
     /// Conductor's `engine_help` on the pair's mate word until core 0 sets this worker's cancel flag (after the
     /// lead's Done); the lead's ENGINE_INFER / ENGINE_INVESTIGATE then hands it the lower half of every matrix
