@@ -92,6 +92,12 @@ The
 report's remaining proposals (board choice, VPN, access policy from device profiles, Matter and Thread, NAS,
 the EU Cyber Resilience Act) are outside the Conductor and are not tracked here.
 
+**Why the memory items weigh more than their speed (operator, 2026-12-06).** The N100 and the NanoPi M5 take
+an M.2 drive (the N100 also SATA), and one box with a single 2 TB SSD is meant to serve as a home NAS, without
+RAID. A NAS wants memory for its block cache and shares the memory bus with inference. So G1 (resident model
+memory) and G6 (inference against the other functions on one bus) are product requirements for those boards,
+not only speed work. The storage stack itself is `os/kernel` work and is not tracked here.
+
 ## Not relevant to this design
 
 The review's section on how another vendor could use the architecture, and its closing self-assessment, change
