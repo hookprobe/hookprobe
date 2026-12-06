@@ -127,8 +127,17 @@ which is the rules' constant answer; the 14B is no better than the 1.7B (0.008 o
 - what the curve does not show: a fine-tune at another size (not run; the operator's call), and whether the
   cards could carry the difference (the prompted models never used the numbers at all).
 
-Open after doc 78, proposed to Neuro and not agreed or built: let a deterministic rule raise, and never lower,
-the explainer's verdict from the card's counts, scored first from stored answers.
+**A rule that only raises the verdict (Neuro doc 82, 2026-12-07): dropped as registered, one piece worth a
+fresh set.** Proposed by the Conductor after doc 78: keep the explainer's answer and let a fixed rule raise it
+to "suspicious", never lower it, when a card without a named detection is in a band fixed beforehand (1,000 or
+more login flows; fan-out with most failed; 10 GB or more out; 100 or more distinct ports; names that look
+generated) and the window carries a detection. Scored on the deployed explainer's stored answers, no model run:
+- attacks behind the generic alert 0.233 to 0.600; the login probe 7 to 20 of 20 with no wrong raise; calm
+  windows with many flows unchanged (0.925); calm windows with an alert 0.900 to 0.833 (two large uploads);
+- it fails the bar of 0.80 on attacks behind the generic alert: beacons, proxying, mining and uploads under
+  10 GB are in no band. The bands were not widened after the look;
+- a floor cannot lower the explainer's own false alarms, so the low-count probe stays where it was.
+Not built. The login band alone is the clean piece; registering it on a fresh set is the operator's decision.
 
 **A finding for any later explainer gate (Neuro docs 76 and 77).** A constant answer passed the conditions that
 count malicious verdicts. A later gate should also score the verdict on calm windows against gold, and keep a
