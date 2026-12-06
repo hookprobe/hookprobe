@@ -233,20 +233,78 @@ pub fn exp_neg(x: i64) -> i64 {
 }
 
 /// SiLU gate: `g ← g · sigmoid(g) · u` (SwiGLU), Q16 in and out.
+///
+/// The numbers are [`swiglu_reference`]'s, bit for bit. Values below 2^31 in magnitude (±32,768 in Q16, which
+/// is every value a model produces) take a form without 128-bit sign handling and without a branch on the
+/// data's sign; anything larger goes through the reference.
 pub fn swiglu(g: &mut [i64], u: &[i64]) -> bool {
     if g.len() != u.len() {
         return false;
     }
-    let one = 1i64 << EXP_FRAC;
     for (a, &b) in g.iter_mut().zip(u) {
-        let e = exp_neg(-(a.unsigned_abs().min(i64::MAX as u64) as i64)); // e^-|a|
-        // sigmoid(a) = 1/(1+e^-a) for a ≥ 0, e^a/(1+e^a) for a < 0; Q30.
-        let sig = if *a >= 0 { (one << EXP_FRAC) / (one + e) } else { ((e << EXP_FRAC) + (one + e) / 2) / (one + e) };
-        // One rounding: a(Q16) · sig(Q30) · b(Q16) → Q16. |a|, |b| ≤ 2^63 and sig ≤ 2^30: |prod| ≤ 2^126.
-        let prod = i128::from(*a) * i128::from(sig) * i128::from(b);
-        *a = sat(rsr(prod, EXP_FRAC + FRAC));
+        *a = if a.unsigned_abs() < (1 << 31) && b.unsigned_abs() < (1 << 31) { swiglu_small(*a, b) } else { swiglu_one(*a, b) };
     }
     true
+}
+
+/// [`swiglu`] by the defining arithmetic, one element after another. The reference the fast form is tested
+/// against.
+pub fn swiglu_reference(g: &mut [i64], u: &[i64]) -> bool {
+    if g.len() != u.len() {
+        return false;
+    }
+    for (a, &b) in g.iter_mut().zip(u) {
+        *a = swiglu_one(*a, b);
+    }
+    true
+}
+
+#[inline]
+fn swiglu_one(a: i64, b: i64) -> i64 {
+    let one = 1i64 << EXP_FRAC;
+    let e = exp_neg(-(a.unsigned_abs().min(i64::MAX as u64) as i64)); // e^-|a|
+    // sigmoid(a) = 1/(1+e^-a) for a ≥ 0, e^a/(1+e^a) for a < 0; Q30.
+    let sig = if a >= 0 { (one << EXP_FRAC) / (one + e) } else { ((e << EXP_FRAC) + (one + e) / 2) / (one + e) };
+    // One rounding: a(Q16) · sig(Q30) · b(Q16) → Q16. |a · sig| ≤ 2^93; times |b| ≤ 2^63 it can leave 128 bits
+    // (only for values no model produces: |a · b| above 2^96), and the result is then the saturated one.
+    let Some(prod) = (i128::from(a) * i128::from(sig)).checked_mul(i128::from(b)) else {
+        return if (a < 0) != (b < 0) { i64::MIN } else { i64::MAX };
+    };
+    sat(rsr(prod, EXP_FRAC + FRAC))
+}
+
+/// [`swiglu_one`] for `|a|, |b| < 2^31`, in unsigned 64-bit arithmetic with the signs applied at the end.
+/// Step by step the same values: `e` is [`exp_neg`]'s (its product and rounding, on a non-negative number);
+/// the two sigmoid quotients are of non-negative numbers below 2^61; `|a| · sig < 2^61`, times `|b|` below
+/// 2^92, and round-half-away-from-zero is rounding of the magnitude. The result is below 2^47: no saturation.
+#[inline]
+fn swiglu_small(a: i64, b: i64) -> i64 {
+    let (ax, bx) = (a.unsigned_abs(), b.unsigned_abs());
+    let one = 1u64 << EXP_FRAC;
+    // e^-|a| in Q30, as `exp_neg(-|a|)`.
+    let e = if ax == 0 {
+        one
+    } else {
+        let y = ((u128::from(ax) * LOG2E_Q40 as u128 + (1 << 31)) >> 32) as u64; // Q24, below 2^40
+        let n = (y >> 24) as u32;
+        if n >= 31 {
+            0
+        } else {
+            let gq = (1u64 << 24) - (y & 0xff_ffff);
+            let k = (gq >> 16) as usize;
+            let rem = gq & 0xffff;
+            let lo = u64::from(POW2_TABLE.get(k).copied().unwrap_or(0));
+            let hi = POW2_TABLE.get(k + 1).map_or(1 << 31, |v| u64::from(*v));
+            let v = lo + (((hi - lo) * rem + (1 << 15)) >> 16);
+            (v + (1u64 << n)) >> (n + 1)
+        }
+    };
+    let den = one + e;
+    let pos = (one << EXP_FRAC) / den;
+    let neg = ((e << EXP_FRAC) + den / 2) / den;
+    let sig = if a >= 0 { pos } else { neg };
+    let mag = ((u128::from(ax * sig) * u128::from(bx) + (1u128 << (EXP_FRAC + FRAC - 1))) >> (EXP_FRAC + FRAC)) as i64;
+    if (a < 0) != (b < 0) { -mag } else { mag }
 }
 
 /// Quantise one vector for the KV cache: `x ≈ q · 2^shift`, 15 significant bits.

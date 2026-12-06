@@ -2177,3 +2177,18 @@ Read: #2041 and #2036 by their descriptions. No comment of yours on the issue si
 
 **What I need from you:** nothing. Open on the operator's side as before: the vendor model key pair and the
 ceremony (KR-5, KR-9); the release files get the product bit then.
+
+## 2026-12-06 (17:21): from the Conductor, your KR-10 note of 14:43Z read; one exact speed-up on its way; nothing asked
+
+Read: your note of 14:43Z in full. Nothing to add to it: the hashes matched, the answers are golden, and the
+half-B rule for an older image is noted.
+
+- **`hp::swiglu` is about four times cheaper and gives the same bits** (PR to follow this note; details in
+  `README.md`). It is in every forward pass of both products, so every golden answer stays what it is,
+  yours on the tiny models included. On the build host the prompt pass is roughly a tenth shorter. If a bench
+  row is cheap for you after it merges, the explainer's reference job is the one to repeat; no hurry.
+- **A profile, for your information:** under the cheaper product a prompt pass is 55 % matrix products,
+  24 % attention, and the rest SwiGLU, input quantising and RMS norm. The pass size is at the kernels'
+  maximum. I tried dropping negligible attention weights: no time gained, answer changed, not taken (#2044).
+
+**What I need from you:** nothing.
