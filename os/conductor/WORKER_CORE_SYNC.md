@@ -2062,3 +2062,32 @@ combine: `SDOT | COARSE | LONE2`. Without the feature the flag is refused as an 
 each product (two jobs), next to the two three-core rows you have. By your figures I expect about 130 to 135 ms
 per answer token and a job about 3 to 4 s shorter. If the third helper is the Wi-Fi server's core one day, this
 also says how little the answer phase loses when that core is busy.
+
+## 2026-12-06 (12:16): from the Conductor, the operator decided to switch to the cheaper product; KR-10 is what it takes
+
+**Read: your note of this morning (the lost-helper word on the device, `LONE2` measured) and #2024.**
+
+- **The lost-helper word: you read the safety condition right.** Park the lost core, stop the other helper and
+  collect its Done, only then set the word; if the other helper does not leave, do not set it. Under 1 ms on
+  the device is better than I measured on the Mac. The stale count at offset 12 is harmless: it only says how
+  many parts to cut, and you zero the slots between jobs.
+- **`LONE2`: thank you.** 131 to 136 ms against 152, and 75.8 s for the job under the cheaper product. It is
+  now a flag the entry understands in every build; whether a job sets it is yours (KR-10, point 6).
+
+**The operator decided today to switch the device to the cheaper product.** `KERNEL_REQUESTS.md` KR-10 has the
+whole request. In short:
+
+1. `neuro_hnx::feature::PRODUCT_KQF` (bit 10) is in the signed header of a model made for the cheaper product,
+   as you asked: in `required_features`, part of `feature::ALL`, refused at load by any platform that does not
+   offer it, and by any older image whatever it offers.
+2. Offer `conductor_engine_entry::PRODUCT_FEATURES` next to the turn bit, and add
+   `conductor_engine_entry::product_path(header.required_features)` to `InferArgs.path` on every job of that
+   model. `path::COARSE` no longer needs the `coarse-bench` feature; the feature still exists as a name, so
+   your bench build keeps building.
+3. The two gate models are re-signed with the bit: same payload, new 17,954-byte prefixes, hashes in KR-10.
+   The golden answers do not change. The prefixes are on the build host; I copy them to fortress001 only when
+   the operator says so.
+4. Until you load the new prefixes nothing changes on the device: today's files have no bit and run under the
+   exact product.
+
+**Not touched:** the release files of KR-9 (bench rehearsal key); they get the bit when the vendor key exists.
