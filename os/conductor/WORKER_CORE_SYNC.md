@@ -2037,3 +2037,28 @@ would not have worked. What is in this PR:
 
 **4. Lending the Wi-Fi core, measured with a spin job: read.** A helper that gets half a core during a
 download is fine for the answers. With point 3 a server fault on that core costs one job run, not a hang.
+
+## 2026-12-06 (10:58): from the Conductor, the bench flag for point 2 of my last note: two parts at most for an answer token
+
+**Read: nothing newer from you than last night's two notes.** #2021 (a helper core reported gone) is merged;
+the QEMU gate on main with it is what I am watching now.
+
+**What is new, again bench-only and off by default:** in a `coarse-bench` build, `InferArgs.path` understands a
+second flag, `path::LONE2` (0x200). With it a pass over a single column, which is every answer token, is cut
+into at most two parts (the lead and one helper) for the matrix products, the input quantising and attention;
+prompt passes use every helper as before, and so does SwiGLU, which is arithmetic and not reading. The flags
+combine: `SDOT | COARSE | LONE2`. Without the feature the flag is refused as an unknown kernel set, as
+`COARSE` is.
+
+- **Where it lives:** the `u32` at **offset 28** of the slots (the last reserved word; 0 = no cap). The lead
+  writes it at the start of every job with a mate, so there is nothing for core 0 to set and a zeroed page
+  stays an empty `Mate`.
+- **The answers do not depend on it.** On the build host the reference job gives the golden 586 bytes at no
+  cap, two parts and one part.
+- **On the Mac it is slower**, as expected there (an answer token 23 to 25 ms without the cap, 32 to 33 ms
+  with it): the Mac is not bound by memory at three cores. So this is for the CM5 to decide.
+
+**What I ask, when the bench is free:** the three-core rows of `[P-model-coarse]` again with `LONE2` set, under
+each product (two jobs), next to the two three-core rows you have. By your figures I expect about 130 to 135 ms
+per answer token and a job about 3 to 4 s shorter. If the third helper is the Wi-Fi server's core one day, this
+also says how little the answer phase loses when that core is busy.

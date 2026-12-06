@@ -463,6 +463,8 @@ fn entry(args: &[String]) {
     let sd = simd(args.iter().any(|a| a == "--scalar"));
     // `--coarse`: the cheaper matrix product, as a bench build of the entry runs it (`path::COARSE`).
     let coarse = args.iter().any(|a| a == "--coarse");
+    // `--lone-parts N`: a pass over a single column is cut into at most N parts (`path::LONE2` is N = 2).
+    let lone_parts: u32 = arg(args, "--lone-parts").map_or(0, |v| v.parse().unwrap_or_else(|_| die("--lone-parts")));
     let limits = Limits { max_ctx: u32::try_from(ad.hparams.dims.max_ctx).unwrap_or_else(|_| die("context")), max_answer: 0 };
 
     // The worker core's form.
@@ -541,7 +543,7 @@ fn entry(args: &[String]) {
                 let mut result = vec![0u8; HEADER + 8192];
                 let job = ee::Job { model, arena, limits: lim, simd: sd, op: job_op, a: 0, b: text.len() as u64, link: Link { window: text, progress: &progress, cancel: &cancel }, result: &mut result };
                 let t = Instant::now();
-                let (st, value) = ee::run_bench(job, kept, None, coarse);
+                let (st, value) = ee::run_bench(job, kept, None, coarse, 0);
                 if st != status::OK {
                     die(&format!("{name}: status {st:#x}"));
                 }
@@ -598,7 +600,7 @@ fn entry(args: &[String]) {
             let once = |arena: &mut [u8], result: &mut [u8], kept: Option<&mut ee::Kept>| {
                 let job = ee::Job { model: payload, arena, limits, simd: sd, op: op::ENGINE_INVESTIGATE, a: 0, b: prompt.len() as u64, link: Link { window: prompt, progress: &progress, cancel: &cancel }, result };
                 let t = Instant::now();
-                let (st, value) = ee::run_bench(job, kept, None, coarse);
+                let (st, value) = ee::run_bench(job, kept, None, coarse, 0);
                 if st != status::OK {
                     die(&format!("call {}: status {st:#x}", i + 1));
                 }
@@ -685,13 +687,13 @@ fn entry(args: &[String]) {
                     unsafe { ee::engine_helper_lost(mate) };
                 });
             }
-            let r = ee::run_bench(job, Some(&mut kept), Some(&mate), coarse);
+            let r = ee::run_bench(job, Some(&mut kept), Some(&mate), coarse, lone_parts);
             if lose_after.is_some() {
                 println!("after the helpers were reported gone: status {:#x} ({}), value {}, kept cache {}, {:.1} s", r.0, if r.0 == status::REFUSED | u32::from(ee::code::HELPER) { "the helper refusal" } else { "NOT the helper refusal" }, r.1, if kept == ee::Kept::EMPTY { "empty" } else { "NOT empty" }, t.elapsed().as_secs_f64());
             }
             r
         } else {
-            ee::run_bench(job, None, None, coarse)
+            ee::run_bench(job, None, None, coarse, 0)
         };
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         r
@@ -730,7 +732,7 @@ fn entry(args: &[String]) {
             let once = |arena: &mut [u8], result: &mut [u8], kept: Option<&mut ee::Kept>| {
                 let job = ee::Job { model: payload, arena, limits, simd: sd, op: op::ENGINE_INFER, a: 0, b: prompt.len() as u64, link: Link { window: &prompt, progress: &progress, cancel: &cancel }, result };
                 let t = Instant::now();
-                let (st, value) = ee::run_bench(job, kept, None, coarse);
+                let (st, value) = ee::run_bench(job, kept, None, coarse, 0);
                 if st != status::OK {
                     die(&format!("window {}: status {st:#x}", i + 1));
                 }

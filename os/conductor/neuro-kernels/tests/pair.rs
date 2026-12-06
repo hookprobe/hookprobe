@@ -149,6 +149,26 @@ fn zeroed_memory_is_an_empty_mate() {
     mate.begin();
     assert!(!mate.lost());
     assert_eq!(page.0[3], 0);
+    // The cap on parts for work on a single column is the `u32` at offset 28; 0 is no cap.
+    let stop3 = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| mate.serve(|| stop3.load(Ordering::Acquire)));
+        }
+        while mate.helpers() < 2 {
+            std::thread::yield_now();
+        }
+        assert_eq!((mate.helpers_for(false), mate.helpers_for(true)), (2, 2));
+        mate.set_lone_parts(2);
+        // SAFETY: an aligned `u32` inside the live page.
+        assert_eq!(unsafe { std::ptr::read_volatile((page.0.as_ptr() as *const u8).add(28) as *const u32) }, 2);
+        assert_eq!((mate.helpers_for(false), mate.helpers_for(true)), (2, 1));
+        mate.set_lone_parts(1);
+        assert_eq!((mate.helpers_for(false), mate.helpers_for(true)), (2, 0));
+        mate.set_lone_parts(0);
+        assert_eq!(mate.helpers_for(true), 2);
+        stop3.store(true, Ordering::Release);
+    });
 }
 
 /// A helper core that dies inside a piece: it took the piece and never finishes it. The lead waits until the

@@ -69,6 +69,10 @@ pub mod path {
     /// ([`super::COARSE_BENCH`]); any other build refuses it as an unknown kernel set ([`super::code::KERNELS`]).
     /// It is for a bench: which product a shipped model runs under is not a caller's choice.
     pub const COARSE: u32 = 0x100;
+    /// A flag, added to a kernel set, understood as [`COARSE`] is (a `coarse-bench` build only): a pass over
+    /// a single column, which is every answer token, is cut into at most two parts, however many helpers
+    /// serve. The answers do not depend on it; it is for a bench to time.
+    pub const LONE2: u32 = 0x200;
 }
 
 /// Whether this build understands [`path::COARSE`] (feature `coarse-bench`). False in a shipping image.
@@ -350,30 +354,31 @@ pub struct Job<'a, 'l> {
 /// Run one job. Returns `(status, value)` for the executive's `Done`: on `OK`, `value` is the answer's length
 /// after the 16-byte header in `result`.
 pub fn run(job: Job<'_, '_>) -> (u32, u64) {
-    run_on(job, None, None, false)
+    run_on(job, None, None, false, 0)
 }
 
 /// [`run`], taking up the cache the last job left in `job.arena` and leaving this job's for the next. The
 /// answer is the one [`run`] gives; the fourth counter of the result header says how many prompt tokens were
 /// not fed again. See [`Kept`] for what the caller promises.
 pub fn run_kept(job: Job<'_, '_>, kept: &mut Kept) -> (u32, u64) {
-    run_on(job, Some(kept), None, false)
+    run_on(job, Some(kept), None, false, 0)
 }
 
 /// [`run_kept`] with a second core for the matrix products: while this job runs, another core may call
 /// [`help`] on the same `mate`. The answer and the counters are those of [`run_kept`]; a helper that never
 /// comes, or leaves, changes only the time.
 pub fn run_kept_with<'a>(job: Job<'a, '_>, kept: &mut Kept, mate: &'a Mate) -> (u32, u64) {
-    run_on(job, Some(kept), Some(mate), false)
+    run_on(job, Some(kept), Some(mate), false, 0)
 }
 
 /// Bench only (feature `coarse-bench`): [`run`], [`run_kept`] or [`run_kept_with`] by what is given, under the
-/// exact matrix product or, with `coarse`, the cheaper one. A cache kept under one product is not taken up
+/// exact matrix product or, with `coarse`, the cheaper one; `lone_parts` is [`Mate::set_lone_parts`] for the
+/// job (0: no cap). A cache kept under one product is not taken up
 /// under the other. A model that is not in the packed `Q4_K` / `Q6_K` layout has no cheaper product: the job
 /// then ends as the engine's own refusal.
 #[cfg(feature = "coarse-bench")]
-pub fn run_bench<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>, coarse: bool) -> (u32, u64) {
-    run_on(job, kept, mate, coarse)
+pub fn run_bench<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>, coarse: bool, lone_parts: u32) -> (u32, u64) {
+    run_on(job, kept, mate, coarse, lone_parts)
 }
 
 /// The second core's side of [`run_kept_with`]: take matrix halves from `mate` until `stop` is set. Uses no
@@ -385,7 +390,7 @@ pub fn help(mate: &Mate, stop: &AtomicBool) {
     mate.serve(|| stop.load(core::sync::atomic::Ordering::Acquire));
 }
 
-fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>, coarse: bool) -> (u32, u64) {
+fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>, coarse: bool, lone_parts: u32) -> (u32, u64) {
     let Job { model, arena, limits, simd, op: job_op, a, b, link, result } = job;
     if !matches!(job_op, op::ENGINE_INFER | op::ENGINE_INVESTIGATE) {
         return (status::UNKNOWN_OP, 0);
@@ -432,6 +437,7 @@ fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>,
     let mut engine = P0Executor::new(session, [0; 32], cps, buf, || 0).with_max_answer(answer).with_mate(mate);
     if let Some(m) = mate {
         m.begin();
+        m.set_lone_parts(lone_parts);
     }
     // A helper core reported gone may have left a piece unfinished: whatever the job says, it has no answer.
     let lost = || mate.is_some_and(Mate::lost);
@@ -589,8 +595,9 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Ma
         return (refused(code::LIMITS), 0);
     };
     // The flag is taken off only in a bench build; elsewhere it leaves a number that is no kernel set.
-    let coarse = COARSE_BENCH && g.path & path::COARSE != 0;
-    let simd = match if coarse { g.path & !path::COARSE } else { g.path } {
+    let bench = if COARSE_BENCH { g.path & (path::COARSE | path::LONE2) } else { 0 };
+    let (coarse, lone_parts) = (bench & path::COARSE != 0, if bench & path::LONE2 != 0 { 2 } else { 0 });
+    let simd = match g.path & !bench {
         path::SCALAR => Simd::SCALAR,
         // SAFETY: the caller's last promise.
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))] // as neuro_kernels gates Simd::neon_dot: a softfloat aarch64 build has no SIMD path
@@ -614,6 +621,7 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Ma
             kept,
             mate,
             coarse,
+            lone_parts,
         )
     }
 }
@@ -665,7 +673,11 @@ mod tests {
         assert_eq!(value, 0);
         assert_eq!(st, refused(if COARSE_BENCH { code::MODEL } else { code::KERNELS }));
         // A flag that is not this one is refused in every build.
-        let other = InferArgs { path: path::SCALAR | 0x200, ..args };
+        let other = InferArgs { path: path::SCALAR | 0x400, ..args };
+        // The second bench flag is as the first.
+        let lone = InferArgs { path: path::SCALAR | path::LONE2, ..args };
+        // SAFETY: as above.
+        assert_eq!(unsafe { engine_infer(&lone) }, refused(if COARSE_BENCH { code::MODEL } else { code::KERNELS }));
         // SAFETY: as above.
         assert_eq!(unsafe { engine_infer(&other) }, refused(code::KERNELS));
     }

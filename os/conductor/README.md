@@ -153,6 +153,30 @@ the bytes the session gives under it, on a window where the two products write d
 reference windows it gives the four golden answers the gate models already have (explainer, and both
 investigation calls), so a bench needs no new golden files.
 
+**On the CM5 (HomePods, 2026-12-05, bench row `[P-model-coarse]`, one run, the reference job, same boot):**
+
+| Worker cores | Product | ms per prompt pass | ms per answer token | Job |
+|---|---|---|---|---|
+| 1 | exact | 2,591 | 247 | 226.9 s |
+| 1 | cheaper | 2,009 | 238 | 184.5 s |
+| 2 | exact | 1,330 | 135 | 118.1 s |
+| 2 | cheaper | 1,034 | 130 | 96.5 s |
+| 3 | exact | 932 | 152 | 93.3 s |
+| 3 | cheaper | 739 | 152 | 79.8 s |
+
+All six answers are the golden bytes. The prompt pass is 1.26 to 1.28 times faster (1.43 on the Mac), an
+answer token is not faster, the job is 1.16 to 1.22 times faster. HomePods' read-bandwidth row explains the
+answer phase: one worker core reads the model at 13,506 MiB/s and three together at 11,315 MiB/s, so a pass
+over one column is bound by reading the weights, and the cheaper product reads the same bytes.
+
+**An answer token costs more on three cores than on two on the CM5** (152 ms against 130 to 135), for the
+same reason. A bench build can therefore cap the parts of a single-column pass: the flag `path::LONE2` (0x200,
+as `path::COARSE`) cuts the products, the input quantising and attention of such a pass into at most two
+parts, while prompt passes and SwiGLU still use every core serving (`Mate::set_lone_parts`; build host:
+`hnx-lm entry --cores 3 --lone-parts N`). The answers do not depend on it (the golden answer at caps 0, 2 and
+1, build host). On the Mac the cap makes an answer token slower (23 to 25 ms without it, 32 to 33 ms at two
+parts), so it is not a default: whether it pays is the device's to show.
+
 **Still not used by anything.** Whether it replaces the exact product on the device is the operator's
 decision. Before that the device needs golden files made with it, a way for a model to select the product
 (agreed with the kernel side), and the speed measured on the CM5. Stack: the entry uses 10,552 bytes (10,488
