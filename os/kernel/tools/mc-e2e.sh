@@ -57,7 +57,7 @@ export CARGO_TARGET_DIR=target/mc
 # hsh: the shell's web carrier POST /api/hsh + [P-hsh-web] (R6 = D, owner-signed HQMGMT1 envelopes)
 # GET /api/system reports the build id; pin one so the assertion checks it is THIS build's
 export HEQK_BUILD_ID="${HEQK_BUILD_ID:-mc-e2e}"
-cargo build -p kernel --features mcserve,wpa3,hsh,smpstream-gate >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
+cargo build -p kernel --features mcserve,wpa3,hsh,smplend-gate >"$RUN/build.log" 2>&1 || { tail -20 "$RUN/build.log"; exit 2; }
 KERNEL=target/mc/aarch64-unknown-none-softfloat/debug/kernel
 
 echo "[1b] boot disk with an owner key (ADR 0037 D3 (retired 2026-11-12; see in part 0051 / 0054 / 0058 / 0059): the device stores only a salted verifier)"
@@ -153,6 +153,7 @@ grep -qa "\[P-el0srv-keyer\] PASS" "$LOG" && ok "ADR 0065 step 3b: the WPA 4-way
 grep -qa "\[P-el0srv-sae\] PASS" "$LOG" && ok "ADR 0065 steps 3c/3d: WPA3-SAE + PMKSA in el0-wifi vs a real SAE station — 4-way keyed from the server's own PMK, the kernel never holds it ([P-el0srv-sae])" || bad "el0srv-sae: $(grep -a 'P-el0srv-sae' "$LOG" | head -2 | cut -c1-500)"
 grep -qa "\[P-el0-as\] PASS" "$LOG" && ok "ADR 0065 S0: every resident EL0 server (el0-wifi, el0-hsh, el0-lansvc, el0-tlshost) in its own address space — no server can read another's pages, none is in the kernel's EL0 table ([P-el0-as])" || bad "el0-as: $(grep -a 'P-el0-as' "$LOG" | head -3 | cut -c1-400)"
 grep -qa "\[P-el0srv-stream\] PASS" "$LOG" && ok "M3.5c: el0-wifi as a stream on a worker core (QEMU -smp 2): frames both ways through the two rings with both cores running, commands served by the loop, a faulting command and a command that never answers each reset and restarted on the same core, the core handed back ([P-el0srv-stream])" || bad "el0srv-stream: $(grep -a 'P-el0srv-stream' "$LOG" | head -1)"
+grep -qa "\[P-el0srv-lend\] PASS" "$LOG" && ok "M3.5e: a job ran on the stream's core while frames crossed both ways, interrupted for the server ([P-el0srv-lend])" || bad "el0srv-lend: $(grep -a 'P-el0srv-lend' "$LOG" | head -1)"
 grep -qa "\[P-el0srv-split\] PASS" "$LOG" && ok "ADR 0065 step 4g S1: the Wi-Fi bus server (el0-wifi) and the WPA security server (el0-wpa) are supervised apart — a bus fault never resets el0-wpa or touches its persistent state, the state survives el0-wpa's own restart, a full wipe zeroes it, the key-transfer page is RW in el0-wpa and read-only in el0-wifi ([P-el0srv-split])" || bad "el0srv-split: $(grep -a 'P-el0srv-split' "$LOG" | head -2 | cut -c1-500)"
 grep -qa "\[P-el0wpa-contain\] PASS" "$LOG" && ok "ADR 0065 step 4g S2: per-station fault containment in el0-wpa — a fault in one station's call forgets only that station (another station's handshake and the PMKSA cache survive the restart), a second fault in a row drops only its PMKSA entry, a fault outside any station call full-wipes ([P-el0wpa-contain])" || bad "el0wpa-contain: $(grep -a 'P-el0wpa-contain' "$LOG" | head -2 | cut -c1-600)"
 grep -qa "\[P-el0wpa-k1\] PASS" "$LOG" && ok "ADR 0065 step 4g S3d K1: after SAE + WPA2 joins and new group keys, the kernel's rodata/data/bss/heap hold none of the keys el0-wpa made (SAE PMK, TK, PSK PMK, GTK, IGTK) ([P-el0wpa-k1])" || bad "el0wpa-k1: $(grep -a 'P-el0wpa-k1' "$LOG" | head -2 | cut -c1-600)"

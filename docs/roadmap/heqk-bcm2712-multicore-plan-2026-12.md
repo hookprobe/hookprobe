@@ -105,6 +105,14 @@ Owed before any shipping discussion: Gate-R with the feature, a forced server fa
 follow-up build, and the image size (about 11 KB over the 5 MiB HBoot limit together with `neuro`). The engine has
 two worker cores, not three, while the feature is on: the operator's trade.
 
+M3.5e status 2026-12-06 (bench feature `wifi-lend`, QEMU gate `[P-el0srv-lend]`): the server's core runs jobs
+while the server waits. The server yields with an `svc`; a running job is interrupted every millisecond, and at
+once on core 0's doorbell. CM5: throughput and ping as with `wifi-core` alone, no faults; a 1 s SPIN job gets the
+whole core with the radio idle and about half of it during a full download
+(`docs/design/metal-evidence/20261206-m35e-lend-metal.md`). The 1 h row for `wifi-core` is in the same note (12 of
+12 runs, 716 of 716 blocks with the stream running, no faults). Open: an engine helper on the lent core (needs an
+image with the AP and an engine job), Gate-R and a forced fault with the feature, the image size with `neuro`.
+
 Memory bandwidth (Conductor ask, #2011): one worker core reads the model window at 13.5 GiB/s; two and three cores
 together reach 10.8 and 11.3 GiB/s. Streaming the weights is bound by the memory, not by the core count.
 
