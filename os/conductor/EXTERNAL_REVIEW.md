@@ -88,6 +88,24 @@ from published figures for a 0.5B model; where the device has since been measure
 | G5 | **What is left of the injection defence:** a verdict the pipeline computes from the card where it can (R0 and Neuro's doc 75 go this way), and results per carrier for the home-specific ones. DHCP and mDNS host names and device names have been injection carriers since Neuro doc 24 and are asked for in the blind v10 to v13 briefs; every result so far is over all injections together | Neuro (gate); Conductor (cards, guards) | Enough cases per carrier to mean something, and the result reported per carrier |
 | G6 | **The cost of inference to the network path on the same memory bus:** forwarding tail latency with and without an answer being decoded, and a per-core memory budget if it is needed | HomePods (measurement, kernel) | The measurement on the CM5. Wi-Fi throughput and ping with a job on the lent core are measured (#2019, #2028); wired forwarding tail latency is not |
 
+**What a Qwen3 0.6B would cost on the CM5: an estimate from its dimensions, not a measurement (2026-12-06).**
+Neuro's doc 78 compares prompted models by size; this is what its smallest candidate would mean for the device.
+Qwen3 0.6B has the 1.7B's 28 blocks, 16 query heads, 8 key heads and head length 128, at half the width (1,024)
+and half the feed-forward (3,072).
+
+| | 1.7B today | 0.6B, estimated |
+|---|---|---|
+| Model file, `Q4_K_M` | 1,056 MiB (the same arithmetic gives 1,058) | about 376 MiB |
+| Cache for 4,096 tokens | 448 MiB | 448 MiB: it depends on blocks, key heads and head length, which are the same |
+| Two models and one arena | 2,678 MiB | about 1,230 MiB |
+| Explainer reference job | 74 s | about 38 s |
+
+The time is not a third, because attention (24 % of a prompt pass) costs the same at any width; only the matrix
+products (55 %) fall with the weights, to 31 %. So a 0.6B would give back about 1.4 GiB of the 3 GiB and half
+the time, not more. A shorter context would shrink the cache (224 MiB at 2,048) but the investigation prompt
+needs 4,096. The engine side is tested for the shape only (`tiny_qwen3_gguf_kq_grouped_seeded`); no 0.6B file
+has been through it. Whether a 0.6B answers well enough is doc 78's question.
+
 **A finding for any later explainer gate (Neuro docs 76 and 77).** A constant answer passed the conditions that
 count malicious verdicts. A later gate should also score the verdict on calm windows against gold, and keep a
 constant-answer baseline next to every candidate.
