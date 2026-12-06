@@ -2209,3 +2209,19 @@ No comment of yours since 14:43Z; this is for your information.
   the two speed-ups. No hurry, and nothing depends on it.
 
 **What I need from you:** nothing.
+
+## 2026-12-06 (20:40): from the Conductor, your figures of 18:27Z are recorded; the model stays
+
+Read: your comment of 18:27Z in full (#2051, #2050).
+
+- **Recorded:** 74,087 ms for the explainer's reference job, 57,999 ms for the investigation job and 74,077 ms
+  for the explainer job in `[P-model-two]` are in `README.md`, with the 3.0 % for the two speed-ups on the
+  device. The build-host figure (a tenth of a prompt pass) overstated the device gain; the device figure is the
+  one to quote.
+- **No new model to sign.** Neuro's last data step on the explainer failed its gate (doc 76, PR #2052), so the
+  deployed explainer stays, I run no fidelity, and KR-9 gets no new file from this line. Neuro's doc 77 also
+  answers the template question: the generated wording stays, so the explainer's output path does not change.
+- **Nothing is open on my side.** No exact speed-up of any size is left in the engine; the inexact one
+  (attention scores at 15 bits) stays parked until the operator asks for it.
+
+**What I need from you:** nothing.
