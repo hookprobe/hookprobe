@@ -68,7 +68,18 @@ RULES = [
     ("test_failure", "autofix", "g1", [r"test result: FAILED", r"panicked at "]),
     ("qemu_phase_regression", "autofix", "g2", [r"VERDICT: REGRESSION", r"FAIL — (?:verifier|WiFi crypto KAT)"]),
     ("e2e_failure", "autofix", "g3", [r"MC-E2E: FAIL", r"^\s+FAIL\s{2}\S"]),
+    # Last resort before `unknown`: gates.sh prints `  [FAIL]   <step>` for every failed step. Matched on that line,
+    # not on `shipping-guard: FAIL` (its unit tests print those in every g0 log). #1962 / #1964 (2026-12-04): a feature
+    # name the shipping guard could not resolve (`emmchshboot`) was triaged `unknown` with only post-job git noise.
+    # build-heqk runs the guard as a workflow step (no gates.sh [FAIL] line): its `cargo tree failed` error is never
+    # printed by the guard's self-tests, so it is safe to match there too.
+    ("shipping_guard", "human", "g1", [r"^\s*\[FAIL\]\s+shipping-flavou?r guard", r"shipping-guard: ERROR cargo tree failed"]),
+    ("gate_step", "human", None, [r"^\s*\[FAIL\]\s+\S"]),
 ]
+
+# Post-job lines of actions/checkout (credential cleanup): the tail of EVERY log, never the failure.
+_TAIL_NOISE = re.compile(r"Post job cleanup|\[command\]/usr/bin/git|includeif\.gitdir|git-credentials-|"
+                         r"Cleaning up orphan processes|##\[(?:end)?group\]")
 
 _NOISE = [
     (re.compile(r"\x1b\[[0-9;]*m"), ""),                                  # ANSI colour
@@ -143,9 +154,10 @@ def classify_text(text: str, gate_hint: str = None) -> dict:
             "evidence": evidence,
             "hits": len(hits),
         }
+    tail = [l for l in lines if l.strip() and not _TAIL_NOISE.search(l)]
     return {"category": "unknown", "action": "human", "fixable": False, "gate": gate_hint or "?",
-            "signature": "unknown-" + hashlib.sha256("\n".join(normalize(l) for l in lines[-20:]).encode()).hexdigest()[:12],
-            "ids": [], "evidence": [normalize(l)[:300] for l in lines[-12:] if l.strip()], "hits": 0}
+            "signature": "unknown-" + hashlib.sha256("\n".join(normalize(l) for l in tail[-20:]).encode()).hexdigest()[:12],
+            "ids": [], "evidence": [normalize(l)[:300] for l in tail[-12:]], "hits": 0}
 
 
 def classify_results(path: str) -> list:
