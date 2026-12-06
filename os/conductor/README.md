@@ -226,6 +226,16 @@ bytes; old and new alternated three times on a busy host gave 495, 567, 484 ms a
 417. The reference also no longer overflows 128 bits on values no model produces (`|a · b|` above 2^96): it
 saturates.
 
+**RMS norm, the same way; attention's bookkeeping, tried and not kept (2026-12-06).** `hp::rmsnorm` has the
+same unsigned form for values below 2^30: 5.0 ns to 2.9 ns an element on the build host, compared bit for bit
+with `hp::rmsnorm_reference` over vectors, gains and epsilons of every size (`tests/hp_rmsnorm.rs`).
+`hp::exp_neg` and SwiGLU now share one definition of the exponential on a magnitude (`tests/hp_exp.rs` against
+the defining arithmetic). On the whole job this is within the noise of a busy host (about 1 %). The same
+treatment of the per-position arithmetic in attention (the score's rounding shifts, the weight's) measured no
+gain at all, 30 µs for one head over 1,200 positions before and after, and was not kept: attention's time is
+its two long loops, the scores and the weighted sum of V. Input quantising for the cheaper product is 1.1 ns
+an element and was left alone.
+
 **For Neuro's gates: the engine behind a chat-completions endpoint (`gate-serve`, build host only).** Neuro's
 gates score written answers with Neuro's own harness, which talks to an OpenAI-compatible server. `gate-serve
 --dir DIR --model FILE.gguf --port PORT [--coarse]` serves `POST /v1/chat/completions` on 127.0.0.1 with one
