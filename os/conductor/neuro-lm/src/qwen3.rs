@@ -331,8 +331,8 @@ fn gains_ok(g: &[u8], n: usize) -> bool {
 
 /// How a piece of work of `units` equal units is shared out: the number of parts (one per core serving, at
 /// most [`MAX_PARTS`] and at most `units`) and where the second and third part start.
-fn bounds(mate: Option<&Mate>, units: usize) -> (usize, usize, usize) {
-    let np = mate.map_or(1, |m| 1 + m.helpers()).min(units).clamp(1, MAX_PARTS);
+fn bounds(mate: Option<&Mate>, lone: bool, units: usize) -> (usize, usize, usize) {
+    let np = mate.map_or(1, |m| 1 + m.helpers_for(lone)).min(units).clamp(1, MAX_PARTS);
     let b1 = units / np;
     (np, b1, if np == 3 { b1 + (units - b1) / 2 } else { units })
 }
@@ -394,7 +394,7 @@ fn quantize_cols(mate: Option<&Mate>, coarse: bool, x: &[i64], cols: usize, n: u
         return Err(LmError::Shape);
     }
     let (units, unit) = if n > 1 { (n, cols) } else { (cols / ub, ub) };
-    let (np, b1, b2) = bounds(mate, units);
+    let (np, b1, b2) = bounds(mate, n == 1, units);
     let (x0, xr) = x.split_at_checked(b1 * unit).ok_or(LmError::Work)?;
     let (x1, x2) = xr.split_at_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
     let (q0, qr) = q.split_at_mut_checked(b1 * unit).ok_or(LmError::Work)?;
@@ -468,7 +468,7 @@ fn product(simd: Simd, coarse: bool, mate: Option<&Mate>, m: &Mat, xq: &[i8], xs
     // With helpers serving, the rows are cut into one part per core. Each column's rows become disjoint
     // pieces, one per part, so every part writes where the whole product would.
     let (parts, np) = match mate {
-        Some(mate) if mate.helpers() > 0 && m.rows <= stride && stride != 0 && out.len() >= n * stride => m.parts(1 + mate.helpers()),
+        Some(mate) if mate.helpers_for(n == 1) > 0 && m.rows <= stride && stride != 0 && out.len() >= n * stride => m.parts(1 + mate.helpers_for(n == 1)),
         _ => ([*m; MAX_PARTS], 1),
     };
     if let (Some(mate), true) = (mate, np > 1) {
@@ -516,7 +516,7 @@ fn norm_cols(mate: Option<&Mate>, x: &mut [i64], d: usize, gain: &[u8], eps: u32
     if d == 0 || x.len() % d != 0 {
         return Err(LmError::Work);
     }
-    let (np, b1, b2) = bounds(mate, x.len() / d);
+    let (np, b1, b2) = bounds(mate, x.len() / d == 1, x.len() / d);
     let (x0, xr) = x.split_at_mut_checked(b1 * d).ok_or(LmError::Work)?;
     let (x1, x2) = xr.split_at_mut_checked((b2 - b1) * d).ok_or(LmError::Work)?;
     let parts = [Some(x0), (np > 1).then_some(x1), (np > 2).then_some(x2)];
@@ -685,7 +685,7 @@ impl Model<'_> {
             // the feed-forward block, and a quantised query on the stack of whichever core runs the part.
             let (units, unit) = if n > 1 { (n, qd) } else { (nh, hd) };
             let scratch = hd <= SPLIT_HEAD_DIM && up.len() >= ctx && gate.len() >= ctx;
-            let np = self.mate.filter(|_| scratch).map_or(1, |m| 1 + m.helpers()).min(units).min(MAX_PARTS);
+            let np = self.mate.filter(|_| scratch).map_or(1, |m| 1 + m.helpers_for(n == 1)).min(units).min(MAX_PARTS);
             let b1 = units / np;
             let b2 = if np == 3 { b1 + (units - b1) / 2 } else { units };
             // Units `u0..u1` as columns and heads.
@@ -724,7 +724,9 @@ impl Model<'_> {
                 // SwiGLU is element by element: columns, or runs of the one column, go to the cores serving.
                 let (g, u) = (gate.get_mut(..n * ffn).ok_or(LmError::Work)?, up.get(..n * ffn).ok_or(LmError::Work)?);
                 let (units, unit) = if n > 1 { (n, ffn) } else { (ffn, 1) };
-                let (np, b1, b2) = bounds(self.mate, units);
+                // Arithmetic on what is already in the cache of each core: every core serving pays here, also for
+                // one column, so the cap on single-column work does not apply.
+                let (np, b1, b2) = bounds(self.mate, false, units);
                 let (g0, gr) = g.split_at_mut_checked(b1 * unit).ok_or(LmError::Work)?;
                 let (g1, g2) = gr.split_at_mut_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
                 let (u0, ur) = u.split_at_checked(b1 * unit).ok_or(LmError::Work)?;
