@@ -75,3 +75,34 @@ stay the model's.
 
 **Disclosed:** before this doc, one smoke test ran on a hand-written context, a login pair with 2,762 flows next to
 a generic alert. It fired band L.
+
+## 7. Result (2026-12-07, exploratory): DROP
+
+The pre-registration was committed and pushed (#2063) before R1 touched any answer. One scoring run, CPU only, on
+ftFg's stored answers. Outputs are in `~/.cache/hookprobe-neuro/r1-82/`.
+
+| Set | Arm | S | Passed | hfc in gold | alb mal / in gold | alm | probe n2500/n35/rst90/rst0 | Failed |
+|---|---|---|---|---|---|---|---|---|
+| v16 + probe78 (decides) | ftFg | 0.633 | 10/16 | 0.925 | 0 / 0.900 | 0.233 | 7/8/15/0 | 3, 4, 8, 9, 12, 13 |
+| | **ftFg+R1** | **0.790** | 10/16 | 0.925 | 0 / 0.833 | **0.600** | **20**/8/18/10 | 3, 4, 8, 9, 12, 13 |
+| v15 + probe76 (reported) | ftFg | 0.567 | 10/16 | 0.675 | 0 / 0.900 | 0.167 | 7/6/13/0 | 1, 3, 8, 9, 12, 13 |
+| | ftFg+R1 | 0.715 | 11/16 | 0.675 | 0 / 0.800 | 0.533 | 20/6/16/10 | 1, 3, 8, 9, 13 |
+
+**Decision, as registered:** CONFIRM needed conditions 3, 12, 15 and 16 plus S +0.10. On v16, S rose 0.157 and 15/16
+held, but condition 3 failed (alm 0.600 < 0.80) and so did condition 12. On the probe, n35 stayed at ftFg's own 8 > 6,
+and |rst90 − rst0| = 8. → **DROP.** No doc 83.
+
+**What R1 did:**
+- Raises on v16: 13 (L 6, O 4, V 2, D 1). On v15: 14 (L 9, O 5). On probe78: 13, all band L. The E2E runs: 0.
+- **Right raises:** v16 11 (all alm), v15 11 (all alm). **Wrong raises:** v16 2, v15 3, all alb windows with a large
+  upload (band O, e.g. a backup).
+- Precision is about 80%. R1 never touched hfc, ben or nod, and changed nothing in E2E.
+- The alm windows it misses are outside every band: beacons, proxy-like or mining shapes, and uploads under 10 GB.
+  Widening the bands to reach them would be fitting to these spent sets, so that is not done here.
+- The probe's n35 cells are ftFg's own false alarms, which R1 cannot lower. A one-way floor cannot fix condition 12
+  while ftFg alarms at n = 35.
+
+**For the Conductor:** a one-way floor on band L is the strongest single result in these docs on the alert axis.
+Probe n2500 goes from 7/20 to 20/20 with no false raise on the probe. It is still not a pass under the gate. Whether
+a narrower R1 (band L only) is worth a fresh pre-registration is the operator's and the Conductor's call. It would
+need a fresh set, because these are spent.
