@@ -34,3 +34,18 @@ the two strengths.
 
 - `tools/neuro-research/split84.py`: `ecad12089f28650f02f72df5956a5f9bdaa6b509248964633dcfc919ae3131b9`
 - `tools/neuro-research/inv_eval.py`: `342192c374f9480361478ff8197b6430afb58e48d99152ba5adb5b9fbbfa57e2`
+
+## 6. Result (2026-12-07, exploratory): SPLIT-NO
+
+The pre-registration was committed and pushed before the split was computed.
+
+| Arm | step_ok | next | multi | clears | decoy | invisible | alert | stop_ok |
+|---|---|---|---|---|---|---|---|---|
+| GEN-ftM | 0.669 | 0.800 | 0.057 | 0.833 | 0.880 | 1.000 | 0.680 | 1.000 |
+| SPLIT | 0.651 | 0.756 | 0.057 | 0.833 | 0.880 | 1.000 | 0.640 | 1.000 |
+
+- SPLIT step_ok 0.651 < 0.699 → **SPLIT-NO.** The idea is dropped.
+- **Why:** CLS-ftM's gain on multi (0.171) came from cases where generation made no call. The split hands those back to
+  generation's "no call", so the gain vanishes. Where both models call, the closed set's pick was slightly worse on
+  next and alert.
+- **For G2:** generation stays, as doc 81 decided.
