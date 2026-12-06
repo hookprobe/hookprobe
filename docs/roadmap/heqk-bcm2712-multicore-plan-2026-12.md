@@ -110,8 +110,13 @@ while the server waits. The server yields with an `svc`; a running job is interr
 once on core 0's doorbell. CM5: throughput and ping as with `wifi-core` alone, no faults; a 1 s SPIN job gets the
 whole core with the radio idle and about half of it during a full download
 (`docs/design/metal-evidence/20261206-m35e-lend-metal.md`). The 1 h row for `wifi-core` is in the same note (12 of
-12 runs, 716 of 716 blocks with the stream running, no faults). Open: an engine helper on the lent core (needs an
-image with the AP and an engine job), Gate-R and a forced fault with the feature, the image size with `neuro`.
+12 runs, 716 of 716 blocks with the stream running, no faults).
+
+M3.5f status 2026-12-06 (`docs/design/metal-evidence/20261206-m35f-lend-fault-metal.md`): with `wifi-lend`, three
+forced server faults during full downloads each recovered on the same core (101.9 to 104.8 Mbps over the fault,
+800 of 800 pings, no TX failures); Gate-R 31 of 31 on the same image. A job on that core is lost with a server
+fault; the bench loop now counts it and gives the next one. Open: an engine helper on the lent core (the
+Conductor's lost-helper word, #2021, is what makes a fault there cost one job run), the image size with `neuro`.
 
 Memory bandwidth (Conductor ask, #2011): one worker core reads the model window at 13.5 GiB/s; two and three cores
 together reach 10.8 and 11.3 GiB/s. Streaming the weights is bound by the memory, not by the core count.
