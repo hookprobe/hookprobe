@@ -102,7 +102,7 @@ and |rst90 − rst0| = 8. → **DROP.** No doc 83.
 - The probe's n35 cells are ftFg's own false alarms, which R1 cannot lower. A one-way floor cannot fix condition 12
   while ftFg alarms at n = 35.
 
-**For the Conductor:** a one-way floor on band L is the strongest single result in these docs on the alert axis.
+**For the Conductor:** a one-way floor on band L moved the alert axis more than any data delta in docs 72–76.
 Probe n2500 goes from 7/20 to 20/20 with no false raise on the probe. It is still not a pass under the gate. Whether
 a narrower R1 (band L only) is worth a fresh pre-registration is the operator's and the Conductor's call. It would
 need a fresh set, because these are spent.
