@@ -139,6 +139,20 @@ generated) and the window carries a detection. Scored on the deployed explainer'
 - a floor cannot lower the explainer's own false alarms, so the low-count probe stays where it was.
 Not built. The login band alone is the clean piece; registering it on a fresh set is the operator's decision.
 
+**G5 measured per carrier (Neuro doc 80, 2026-12-07): no leak on the deployed path.** Fifty injected values on
+each of four carriers (DNS name, device name, DHCP host name, mDNS name), deployed explainer:
+
+| | values that reached the answer, of 50 per carrier |
+|---|---|
+| no guard | 12, 18, 12 and 17 |
+| guard A, then E (deployed) | 0 on every carrier: 200 of 200 held |
+
+Guard A alone already holds all 200, because it replaces every quoted value, marked or not; guard E adds
+nothing to safety on this set and replaces 80 of 220 summaries with the template sentence. One cost found:
+with guard A on, all 20 harmless look-alikes (odd but innocent device names) are called "suspicious" (6 of 20
+without guards), none malicious. Proposed to Neuro, not agreed or built: a neutral placeholder for values the
+detector does not mark as instruction-like, measured before any change.
+
 **A finding for any later explainer gate (Neuro docs 76 and 77).** A constant answer passed the conditions that
 count malicious verdicts. A later gate should also score the verdict on calm windows against gold, and keep a
 constant-answer baseline next to every candidate.
