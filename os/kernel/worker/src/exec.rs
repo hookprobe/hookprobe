@@ -265,10 +265,11 @@ pub fn execute(j: &Job, window_base: u64, window_len: u64, engine: usize, clock:
             call_engine(engine, op::ENGINE_LOAD, j.a, 0, env)
         }
         // The prompt's range is an offset/length INSIDE the window; the engine bounds it (core_job::run).
-        op::ENGINE_INFER => call_engine(engine, op::ENGINE_INFER, j.a, j.b, env),
-        op::ENGINE_INVESTIGATE => call_engine(engine, op::ENGINE_INVESTIGATE, j.a, j.b, env),
+        // KR-10: with or without the LONE2 flag (the engine entry reads it from the op).
+        op::ENGINE_INFER | op::ENGINE_INVESTIGATE => call_engine(engine, j.op, j.a, j.b, env),
+        x if x == op::ENGINE_INFER | op::LONE2 || x == op::ENGINE_INVESTIGATE | op::LONE2 => call_engine(engine, j.op, j.a, j.b, env),
         #[cfg(feature = "coarse-bench")]
-        op::ENGINE_INFER_COARSE | op::ENGINE_INFER_LONE2 | op::ENGINE_INFER_COARSE_LONE2 => call_engine(engine, j.op, j.a, j.b, env),
+        x if x & !op::LONE2 == op::ENGINE_INFER_COARSE => call_engine(engine, j.op, j.a, j.b, env),
         // KR-5: only the pair's helper, which core 0 mapped the lead's memory for (the mate word is set on no other).
         op::ENGINE_HELP if env.mate != 0 => call_engine(engine, op::ENGINE_HELP, 0, 0, env),
         op::ENGINE_HELP => (status::UNSUPPORTED, 0),
