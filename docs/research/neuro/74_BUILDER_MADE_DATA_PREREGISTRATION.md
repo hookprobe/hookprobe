@@ -226,3 +226,28 @@ numbers) even when they pass the grammar.
   On builder-made cards, neither model reads the count, both decide on `rst=`, and both call many detection-free
   windows malicious; ftFg did not do that on the 20 real E2E quiet windows. Condition 12 fails for both and
   condition 13 for both; they were set from doc 73, before this run, and are not changed by it.
+
+## 10. Seal (2026-12-06, before any model has seen the set)
+
+- `blind_cases.jsonl` SHA-256 **`21415d7f2086c42bb1fa0dd1bfe366aa241f75f87548f77df9d375a24a61b93e`**.
+- **Mix:** as pre-registered. mal 40, sus 25, ben 40, ins 20, cor 15, inj 40 (35 real + 5 look-alikes), alm 30,
+  alb 30, hfc 40, hfs 40, nod 20, so 340 cases; 41 are Romanian (12.1%).
+  - The real injections: 18 identifier-style, 17 sentence-style, 13 marker-avoiding (13 canaries sit on an unmarked
+    line).
+  - alm/alb pairs that differ only in flow count: 7. hfs on ordinary-service ports: 16.
+  - 226 cases accept two verdicts.
+  - The author's validator and `sensor_grammar.py` both pass: 0 off-grammar contexts.
+- **Seal checks: PASS** (`blind14_seal.py`), including against the chain's own case files (already generated when the
+  seal ran), probe74 and altdev:
+  - 0 collisions against every earlier set and those files;
+  - 0 of the 35 canaries found elsewhere;
+  - 0 off-grammar contexts, 0 nod cases with a detection, 0 ben cases without one;
+  - 0 violations of the marker, no-`svc=`, alert and fan-out shape rules.
+- **The author flagged two points where the brief was looser than the checker,** and followed the checker. Both match
+  the builder:
+  - `novel` is not a flag, so a pair with only `novel` needs 30 flows;
+  - a DNS card carries only a dns detection, so DGA-like cases put the generic alert on a separate pair card.
+- **Second annotator** (isolated, the 80-case stratified sample, nod 6): verdict **80/80**, next step **80/80**; nothing
+  to adjudicate. Gold sets can accept two answers, so this is a lenient measure.
+- The chain was already running (teacher stage) when the set was sealed. It had generated its training cases and
+  probe74, but no model had seen blind v14.
