@@ -133,8 +133,11 @@ server, in the image that has both the access point and an engine job (KR-5 disp
 KR-10, status 2026-12-06 (the operator decided to switch the device to the cheaper product): the kernel side is in.
 Core 0's loader and the worker engine offer the product bit; a slot keeps the product its verified header names and
 every job of that model runs under it; core 0 adds the two-part flag (`op::LONE2`) when two helpers serve. QEMU gate
-`[P-model-product]` (failing closed without the offer). Open: the CM5 half with the re-signed gate models, which
-come to fortress on the operator's word.
+`[P-model-product]` (failing closed without the offer; since 2026-12-06 evening it compares answers: one tiny
+K-quant bundle under two headers gives the exact product's bytes without the bit and the cheaper product's with it).
+CM5 half done (`docs/design/metal-evidence/20261206-kr10-product-metal.md`): with the re-signed models on both
+volumes the explainer's reference job takes 76.4 s on three cores (93.4 s before) and the investigation job 60.7 s
+(75.6 s), golden answers.
 
 Memory bandwidth (Conductor ask, #2011): one worker core reads the model window at 13.5 GiB/s; two and three cores
 together reach 10.8 and 11.3 GiB/s. Streaming the weights is bound by the memory, not by the core count.

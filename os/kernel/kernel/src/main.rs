@@ -19132,13 +19132,19 @@ mod engine_gate {
     // The first gate model's bundle under a third signed header: model_id [11; 16], signed for the explainer's turn.
     #[cfg(feature = "smpboot")]
     pub static PREFIX3: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model3.prefix"));
-    // KR-10: the first gate model's bundle under a fourth signed header (model_id [12; 16], the explainer's turn) that
-    // names the cheaper matrix product, and the status the build host's engine gives the gate prompt under that
-    // product: a refusal, since the tiny gate model has no layout the cheaper product can read.
+    // KR-10 (`[P-model-product]`): the Conductor's tiny K-quant model, which both matrix products read, as ONE bundle
+    // under two signed headers: PREFIX5 (model_id [13; 16]) without the product bit, PREFIX6 ([14; 16]) with it; and
+    // the build host's answers to the gate prompt under the exact and under the cheaper product (they differ).
     #[cfg(feature = "smpboot")]
-    pub static PREFIX4: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model4.prefix"));
+    pub static PREFIX5: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model5.prefix"));
     #[cfg(feature = "smpboot")]
-    pub static KQF_STATUS: &[u8; 4] = include_bytes!(concat!(env!("OUT_DIR"), "/kqf_status.bin"));
+    pub static PREFIX6: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model6.prefix"));
+    #[cfg(feature = "smpboot")]
+    pub static BUNDLE_KQ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_kq.bundle"));
+    #[cfg(feature = "smpboot")]
+    pub static GOLDEN_KQ_EXACT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/golden_kq_exact.bin"));
+    #[cfg(feature = "smpboot")]
+    pub static GOLDEN_KQ_CHEAP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/golden_kq_cheap.bin"));
     #[cfg(feature = "smpboot")]
     pub static INV2_GOLDEN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inv2_golden.bin"));
     pub static NODE_INFER_TX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/node_infer_tx.bin"));
@@ -19324,21 +19330,27 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         };
         let mk2 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX2, engine_gate::BUNDLE2), id, in_place, slot);
         let mk3 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX3, engine_gate::BUNDLE), id, in_place, slot);
-        let mk4 = |id: [u8; 16], in_place: u32, slot: u32| mk23((engine_gate::PREFIX4, engine_gate::BUNDLE), id, in_place, slot);
+        // The K-quant gate model answers with at most 96 tokens (the two products first differ at byte 70) (the build host's bound for its two golden answers).
+        const KQ_MAX_ANSWER: u32 = 96;
+        let mk5 = |id: [u8; 16], in_place: u32, slot: u32| job::EngineLoad { max_answer: KQ_MAX_ANSWER, ..mk23((engine_gate::PREFIX5, engine_gate::BUNDLE_KQ), id, in_place, slot) };
+        let mk6 = |id: [u8; 16], in_place: u32, slot: u32| job::EngineLoad { max_answer: KQ_MAX_ANSWER, ..mk23((engine_gate::PREFIX6, engine_gate::BUNDLE_KQ), id, in_place, slot) };
         // KR-10, failing closed: core 0's own loader takes the header that names the cheaper product only when the
         // platform offers that product. Without the offer (an image from before KR-10) it is refused for its
         // features, and for nothing else: the same platform takes the same bundle's header without the bit.
         {
             use neuro_hnx::{feature, Loader, Refusal};
-            let with = Loader::open(engine_gate::PREFIX4, &KernelModelTrust::of(feature::TURN_EXPLAIN)).is_ok();
-            let without = matches!(Loader::open(engine_gate::PREFIX4, &KernelModelTrust(feature::TURN_EXPLAIN)), Err(Refusal::Features));
-            let plain = Loader::open(engine_gate::PREFIX3, &KernelModelTrust(feature::TURN_EXPLAIN)).is_ok();
+            let with = Loader::open(engine_gate::PREFIX6, &KernelModelTrust::of(feature::TURN_EXPLAIN)).is_ok();
+            let without = matches!(Loader::open(engine_gate::PREFIX6, &KernelModelTrust(feature::TURN_EXPLAIN)), Err(Refusal::Features));
+            let plain = Loader::open(engine_gate::PREFIX5, &KernelModelTrust(feature::TURN_EXPLAIN)).is_ok();
             if !(with && without && plain) {
                 kprint!(" [P-model-product] FAIL the loader did not fail closed on the product bit: offered {} not offered refused {} plain header {}\n", with, without, plain);
                 smp_gate_fail();
             }
         }
-        let kqf_status = u32::from_le_bytes(*engine_gate::KQF_STATUS);
+        if engine_gate::GOLDEN_KQ_EXACT == engine_gate::GOLDEN_KQ_CHEAP {
+            kprint!(" [P-model-product] FAIL the build host's answers under the two products are the same bytes: the row could not tell them apart\n");
+            smp_gate_fail();
+        }
         let two_fail = |why: &str| -> ! {
             kprint!(" [P-model-two] FAIL {}\n", why);
             smp_gate_fail();
@@ -19402,20 +19414,33 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
             if call(p, id0 + 16, job::op::ENGINE_INVESTIGATE, inv_off as u64, inv.len() as u64, freq).0.status != job::status::UNSUPPORTED {
                 two_fail("a lone model signed for the explainer's turn answered an investigation");
             }
-            // KR-10: the model whose signed header names the cheaper product loads (the worker engine offers it), and
-            // its jobs run under that product with nothing in the job saying so. On this tiny gate model that shows
-            // as the engine's refusal (the cheaper product cannot read its layout), the same status as on the build
-            // host; the SAME bundle under the header without the bit answers with the golden bytes right before and
-            // right after. The two-part flag changes neither.
-            let id4 = [12u8; 16];
-            if load(p, id0 + 17, mk4(id4, 1, 0)) != job::status::OK {
-                two_fail("KR-10: a model whose signed header names the cheaper product was not admitted");
+            // KR-10: one bundle (the tiny K-quant model, which both products read) under two signed headers. Under
+            // the header without the product bit the job gives the build host's bytes for the exact product; under
+            // the header with it, the bytes for the cheaper product; the two differ, and nothing in a job names a
+            // product. The two-part flag (LONE2) changes no byte under either.
+            let kq = |p: &mut Port, id: u32, opc: u32, want: &[u8]| -> bool {
+                let (d, _, _) = call(p, id, opc, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq);
+                let r = p.result().unwrap_or_else(|| two_fail("no result region"));
+                let n = d.value as usize;
+                let ok = d.status == job::status::OK && n == want.len() && &r[HEADER..HEADER + n] == want;
+                if !ok {
+                    kprint!(" model-product: core {} job {:#x}: status {:#x}, {} B (want {} B)\n", p.idx, id, d.status, n, want.len());
+                }
+                ok
+            };
+            let l5 = load(p, id0 + 17, mk5([13u8; 16], 1, 0));
+            if l5 != job::status::OK {
+                kprint!(" model-product: core {} load status {:#x}\n", p.idx, l5);
+                two_fail("KR-10: the K-quant gate model (header without the product bit) was not admitted");
             }
-            let st4 = call(p, id0 + 18, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq).0.status;
-            let st4l = call(p, 0x4000 + id0, job::op::ENGINE_INFER | job::op::LONE2, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq).0.status;
-            if st4 != kqf_status || st4l != kqf_status || kqf_status == job::status::OK {
-                kprint!(" model-product: core {} status {:#x} / {:#x} with the two-part flag, the build host's {:#x}\n", p.idx, st4, st4l, kqf_status);
-                two_fail("KR-10: a job of the model signed for the cheaper product did not run under that product");
+            if !kq(p, 0x4000 + id0, job::op::ENGINE_INFER, engine_gate::GOLDEN_KQ_EXACT) || !kq(p, 0x4001 + id0, job::op::ENGINE_INFER | job::op::LONE2, engine_gate::GOLDEN_KQ_EXACT) {
+                two_fail("KR-10: a model without the product bit did not answer with the exact product's bytes");
+            }
+            if load(p, id0 + 18, mk6([14u8; 16], 1, 0)) != job::status::OK {
+                two_fail("KR-10: the same bundle under the header that names the cheaper product was not admitted");
+            }
+            if !kq(p, 0x4002 + id0, job::op::ENGINE_INFER, engine_gate::GOLDEN_KQ_CHEAP) || !kq(p, 0x4003 + id0, job::op::ENGINE_INFER | job::op::LONE2, engine_gate::GOLDEN_KQ_CHEAP) {
+                two_fail("KR-10: the model signed for the cheaper product did not answer with that product's bytes");
             }
             let l3 = load(p, id0 + 19, mk3(id3, 1, 0));
             let (dl, _, _) = call(p, 0x4100 + id0, job::op::ENGINE_INFER | job::op::LONE2, prompt_off as u64, engine_gate::PROMPT.len() as u64, freq);
@@ -19431,8 +19456,8 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
             }
         }
         kprint!(
-            " [P-model-product] PASS KR-10: a model whose signed header names the cheaper matrix product is taken by core 0's loader only when the platform offers that product (refused for its features without the offer; the same bundle's header without the bit is taken); on cores {} and {} the worker engine admits it and runs its jobs under that product with nothing in the job naming it: on this gate model that is the engine's refusal {:#x}, the build host's status (the cheaper product cannot read the tiny model's layout), while the same bundle under the header without the bit answers with the golden bytes before and after; the two-part flag (LONE2) changes neither\n",
-            a.idx, b.idx, kqf_status
+            " [P-model-product] PASS KR-10: a model whose signed header names the cheaper matrix product is taken by core 0's loader only when the platform offers that product (refused for its features without the offer; the same bundle's header without the bit is taken); on cores {} and {} one bundle ({} B, the tiny K-quant model) under two signed headers answers with the build host's bytes for the product its header names: {} B under the exact product (no bit), {} B under the cheaper one (the bit), the two answers differ, nothing in the job names a product; the two-part flag (LONE2) changes no byte under either\n",
+            a.idx, b.idx, engine_gate::BUNDLE_KQ.len(), engine_gate::GOLDEN_KQ_EXACT.len(), engine_gate::GOLDEN_KQ_CHEAP.len()
         );
         kprint!(
             " [P-model-two] PASS (QEMU half) KR-6: two signed models resident on one worker, one arena and one kept block: the second model ({} B, in place) takes slot 1 only under its own signed model_id (the first model's id, a slot-1 copy and a third slot refused); signed roles hold (the investigation model refused in slot 0, an explainer-signed model refused in slot 1 and for ENGINE_INVESTIGATE); ENGINE_INVESTIGATE answers with the second model's bytes and ENGINE_INFER with the first's, in that order and back again, on core {} (first model in place) and core {} (first model a copy); the kept cache is dropped at each change of model and reused within one; a load into slot 0 empties slot 1; explain after a switch {} / {} ms\n",
