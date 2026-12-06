@@ -89,6 +89,8 @@ smp-probe = ["smp", "heqk-worker/mmu-probe"]
 pcsample = ["smp", "heqk-worker/pcsample"]
 # BENCH ONLY: the worker read-sum job without a window check, for [P-model-membw]
 membw = ["smp", "heqk-worker/membw"]
+# BENCH ONLY: [P-model-lost] takes the lead's arena out of a running helper's tables (the helper faults in a piece)
+helplost = ["enginepair"]
 # BENCH ONLY: the worker op for an engine job under the cheaper product
 coarse-bench = ["smp", "heqk-worker/coarse-bench"]
 # M3.5e (bench and QEMU gate): a worker that hosts an EL0 task runs jobs while the task waits (own vector table)
