@@ -188,8 +188,22 @@ that model; an image that does not know the bit refuses the file at load, it nev
 product (tested: refused without the offer, and the bit is under the signature). The two CM5 gate models are
 re-signed with it: the payload is byte for byte the one a device already holds, only the 17,954-byte prefix is
 new, and through the entry both give the golden answers they gave before (explainer, and both investigation
-calls). What is left is on the kernel side: offer the bit, pass the flag, load the new prefixes. Stack: the
-entry uses 10,552 bytes (10,488 before the cheaper product).
+calls). Stack: the entry uses 10,552 bytes (10,488 before the cheaper product).
+
+**On the CM5 (HomePods, 2026-12-06, #2029 and #2041, one run, three worker cores).** The kernel offers the bit,
+keeps `product_path` with the model slot from the header it verified, and adds the two-part flag itself. With
+the re-signed files and nothing in a job naming a product:
+
+| | role-signed files (exact product) | re-signed files (cheaper product) |
+|---|---|---|
+| explainer reference job | 93.4 s | **76.4 s** |
+| ms per prompt pass / per answer token | 934 / 152 | 743 / 132 |
+| investigation job | 75.6 s | **60.7 s** |
+| answers | golden | golden (586 and 85 bytes, byte-identical) |
+
+An image from before KR-10 refuses the re-signed files, as designed. The QEMU row `[P-model-product]` compares
+answers under each product with `tok_build::tiny_qwen3_gguf_kq_seeded` (one bundle under two headers). This is
+the bench device and the gate models (bench key); the release files get the bit when the vendor key exists.
 
 **For Neuro's gates: the engine behind a chat-completions endpoint (`gate-serve`, build host only).** Neuro's
 gates score written answers with Neuro's own harness, which talks to an OpenAI-compatible server. `gate-serve
