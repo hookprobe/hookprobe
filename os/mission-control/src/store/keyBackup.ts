@@ -89,9 +89,50 @@ export async function unwrapPkcs8(text: string, pass: string): Promise<Uint8Arra
   if (!prf || !eq(children(prf[1])[0][1], OID.hmacSha256)) throw new Error('Unsupported PRF (expected HMAC-SHA256).');
   const [[, encOid], [, iv]] = children(enc);
   if (!eq(encOid, OID.aes256cbc)) throw new Error('Unsupported cipher (expected AES-256-CBC).');
+  let der: Uint8Array;
   try {
-    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: new Uint8Array(iv) }, await derive(pass, salt, iter), new Uint8Array(ct)));
+    der = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: new Uint8Array(iv) }, await derive(pass, salt, iter), new Uint8Array(ct)));
   } catch {
-    throw new Error('Wrong passphrase, or the backup is damaged.');
+    throw new Error(WRONG_PASS);
   }
+  // A wrong key ends in valid CBC padding about 1 time in 256: decrypt "succeeds" with garbage, which used to surface
+  // later as a raw importKey error. Only a well-formed PKCS#8 structure counts as a right passphrase (#2007).
+  if (!isPkcs8Der(der)) {
+    der.fill(0);
+    throw new Error(WRONG_PASS);
+  }
+  return der;
+}
+
+const WRONG_PASS = 'Wrong passphrase, or the backup is damaged.';
+
+/** PKCS#8 PrivateKeyInfo shape: one SEQUENCE spanning the whole buffer, holding INTEGER version (0 or 1), the
+ *  algorithm SEQUENCE and the key OCTET STRING. Random bytes essentially never pass (tag + exact length + three typed
+ *  children). */
+export function isPkcs8Der(der: Uint8Array): boolean {
+  // Strict TLV walk: every claimed length must fit exactly (read() clips its subarray but reports the claimed end).
+  const tlv = (d: Uint8Array, o: number): [number, Uint8Array, number] | null => {
+    if (o + 2 > d.length) return null;
+    let l = d[o + 1], p = o + 2;
+    if (l & 0x80) {
+      const n = l & 0x7f;
+      if (n === 0 || n > 3 || p + n > d.length) return null;
+      l = 0;
+      for (let i = 0; i < n; i++) l = l * 256 + d[p++];
+    }
+    return p + l <= d.length ? [d[o], d.subarray(p, p + l), p + l] : null;
+  };
+  if (der.length < 16) return false;
+  const top = tlv(der, 0);
+  if (!top || top[0] !== 0x30 || top[2] !== der.length) return false;
+  const kids: [number, Uint8Array][] = [];
+  for (let o = 0; o < top[1].length;) {
+    const k = tlv(top[1], o);
+    if (!k) return false;
+    kids.push([k[0], k[1]]);
+    o = k[2];
+  }
+  if (kids.length < 3) return false;
+  const [[vt, v], [at], [kt]] = kids;
+  return vt === 0x02 && v.length === 1 && (v[0] === 0 || v[0] === 1) && at === 0x30 && kt === 0x04;
 }
