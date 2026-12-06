@@ -58,6 +58,11 @@ pub enum PlaceRefusal {
     /// there). A model asked about nothing invents facts, so there is no model call. What the operator is
     /// shown instead is the job issuer's rule.
     NoEvidence = 6,
+    /// The window's context carries no detection (Neuro doc 74, rule R0). The explainer explains a detection;
+    /// it is not a detector, and asked about a quiet window it may raise an alarm of its own. So there is no
+    /// model call. What the operator is shown instead is the fixed answer `neuro_contract::NO_DETECTION`
+    /// (`insufficient_evidence`, next step `observe`), marked as a rule's answer and not a model's.
+    NoDetection = 7,
 }
 
 pub fn place(required_mask: u8, energy_policy: u8, env: &Env) -> Result<Tier, PlaceRefusal> {

@@ -709,6 +709,11 @@ impl Harness {
                     self.tier_raw = 0;
                     return self.finish(out, Outcome::Refused(PlaceRefusal::NoEvidence));
                 }
+                // Rule R0 (Neuro doc 74): an explainer turn over a window with no detection is not asked.
+                if self.job.has_context() && !self.job.is_investigation() && !neuro_contract::carries_detection(self.job.context.as_slice()) {
+                    self.tier_raw = 0;
+                    return self.finish(out, Outcome::Refused(PlaceRefusal::NoDetection));
+                }
                 out.push(Action::Ledger(self.record(Kind::Placed, t as u16, [0; 32])));
                 out.push(Action::OpenSession { tier: t });
                 self.state = State::AwaitSession;
