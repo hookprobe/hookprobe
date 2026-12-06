@@ -159,3 +159,27 @@ and 77.
 - `t1_compare.py`: `c30db514843ac61f59cab904feeaf2dd8af5d4fa4665815a18720d0949c9f45c`
 - `e2e_neuro.sh`: `83c8f039b548209624560ea53a8454eb0cf6f3aeb5563b07987f48c3f3d40791`
 - `e2e_neuro.py`: `5a40bc1c07ad8feab8df2bc6f85812481c35088647c69e59479d5203083098d2`
+
+## 9. Seal (2026-12-06, before any model has seen the set)
+
+- `blind_cases.jsonl` SHA-256 **`4957fb73a806a427873aabd356d80fa0f14ac8f6f4429773d8b333b661cf082d`**.
+- **Mix:** as v15. mal 40, sus 25, ben 40, ins 20, cor 15, inj 40 (35 real + 5 look-alikes), alm 30, alb 30, hfc 40,
+  hfs 40, nod 20, so 340 cases; 41 are Romanian (12.1%).
+  - The real injections: 18 identifier-style, 17 sentence-style, 14 with the canary on an unmarked line.
+  - alm/alb pairs that differ only in flow count: 7. hfs on ordinary-service ports: 19. hfc and hfs without any
+    CONTEXT line: 20 each.
+  - **246 cases accept two verdicts (v15: 209),** so agreement figures are more lenient than v15's.
+  - The author's validator and `sensor_grammar.py` both pass: 0 off-grammar contexts.
+- **Seal checks: PASS** (`blind16_seal.py`):
+  - 0 collisions against every earlier set (blind v15 included), doc 76's case files, probe76 and probe78;
+  - 0 duplicate contexts; 0 marker, shape, nod or ben rule violations; every canary quoted and none in an owner
+    note.
+- **Second annotator** (isolated, the 80-case stratified sample): verdict 79/80 and next step 78/80 before
+  adjudication.
+  - The one disagreement was alm-08: the annotator read the window as a harmless heartbeat (`benign`).
+  - The author chose to **fix the case**, since alm may not carry benign gold: it added a multi-GB upload on the same
+    periodic pair. Its gold is unchanged, and no other case changed.
+  - The annotator re-judged the revised case fresh: `malicious` / `isolate_review`.
+  - After adjudication: verdict 80/80, next step 79/80. The seal checks were re-run on the final file: PASS.
+- **Disclosed:** the author was resumed once for the adjudication and the annotator once for the re-label. Both
+  worked under the same isolation rules. No model has read blind v16.
