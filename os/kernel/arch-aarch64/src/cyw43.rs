@@ -7689,7 +7689,13 @@ impl Drop for KeyingWait {
 pub static mut DCMD_DEADLINE_HITS: u32 = 0;
 
 /// The no-reply kick (task 117): after this long with no frame at all, `bcdc_wait` writes one control frame.
+#[cfg(not(feature = "ctl-kick-fast"))]
 const CTL_KICK_MS: u64 = 150;
+/// Bench (metal 2026-12-06, 1 h on main and on `idle-deep`): 38 kicks in the hour, 40 of 41 replies came right after
+/// the kick, and each of those waits held core 0's AP loop for the full 150 ms (30-38 windows an hour with a loop
+/// gap of ~145 ms). A reply the firmware does not hold comes within a few ms, so the kick goes out after 20 ms.
+#[cfg(feature = "ctl-kick-fast")]
+const CTL_KICK_MS: u64 = 20;
 /// Kicks written; replies that came after a kick.
 pub static mut CTL_KICKS: u32 = 0;
 pub static mut CTL_KICK_SAVED: u32 = 0;
