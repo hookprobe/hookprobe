@@ -57,6 +57,41 @@ fixed memory, memory bandwidth as the limit. The differences are below.
 | Clock before SNTP | Stated in the design: only the device lease counts before SNTP. Kernel side for the lease; nothing to add here |
 | The 128 MiB pool against a 2 GiB model | ADR 0061, proposed. The design already says so in its table of what is missing |
 
+## Research report "HEQK dedicated edge AI gaps" (2026-12-05): what is tracked
+
+A literature review of the plan (running small dedicated models on bare metal on the CM5, with offload) made
+18 proposals. Most are done, measured or under way; this section records the state on 2026-12-06 so they are
+not re-argued, and tracks the six that had no place in any plan. The report's speed estimates were scaled
+from published figures for a 0.5B model; where the device has since been measured, the measurement wins.
+
+**Closed or under way since the report**
+
+| Report's proposal | State |
+|---|---|
+| Memory set-up is the cause of the decode gap (SDRAM configuration) | Closed. The CM5 reads 13,506 MiB/s on one worker core (HomePods, #2011), the published Pi 5 figure. The gap to open software is in the engine |
+| Close the prompt-kernel gap | Under way: the cheaper matrix product (1.29× on the prompt on the CM5), which the device switches to (KR-10). Passes larger than 16 tokens are not tried |
+| Run prompts on all workers and answers on two | Done (`LONE2`, #2022) |
+| Cache the fixed part of the prompt across jobs | Done (the kept cache of the engine entry) |
+| Keep attacker-chosen strings from the model | Mostly done: aliases, guard A, guard E, answers closed over the context's ids; Neuro's blind sets carry an injection subset. See G5 for what is left |
+| Tool choice: greedy, grammar-constrained, single-turn over typed state, a hard stop rule | Done (`neuro_contract::inv`, the typed findings and the stop rule of the harness) |
+| Offload as whole jobs under a static signed data-class policy; no split inference, no learned router | The design as built (`place.rs`, HP-EXEC). Remote execution is off by default |
+| A like-for-like reference under Linux on the CM5 | Not done: the operator decided against a Linux boot of the bench CM5 (2026-12-05). llama.cpp is measured on the build host only |
+
+**Tracked: in no plan before this section**
+
+| Id | Gap | Whose | What would close it |
+|---|---|---|---|
+| G1 | **One small dedicated model in place of two general 1.7B ones.** Bytes read per answer token, the prompt arithmetic and about 2 GiB of resident memory all scale with model size. The report's estimate of 10 to 25 times fewer bytes at 150M to 350M and 2 bits is unmeasured for this task | Neuro (training, gates); Conductor (engine support for the layout, fidelity) | A measured size against quality curve for the explainer on spent sets, then a decision by the operator. Not before Neuro's stop rule allows a new model line |
+| G2 | **Tool choice as a classification over a closed set**, with a rule-backed stop class, measured against the generative investigator. It is what lets G1 shrink the investigator: generated tool calling falls sharply below 1.7B in published figures | Neuro (model, benchmark); Conductor (the contract path) | A home-scale tool-choice benchmark and one comparison on it |
+| G3 | **A public append-only log of every signed model hash**, so a model signed with a stolen key for one device is detectable | Operator and HomePods (it belongs with the signing ceremony and KR-9) | Decided with the ceremony: where the log lives and who checks it |
+| G4 | **A template answer against the generated one, with owners.** A template filled from the card costs milliseconds and cannot be injected; no measurement shows the generated explanation helps an owner more | Operator (it needs people); Neuro (the comparison set) | One comparison of comprehension and action. Rule R0 already answers the detection-free windows without a model |
+| G5 | **What is left of the injection defence:** a verdict the pipeline computes from the card where it can (R0 and Neuro's doc 75 go this way), and a red-team gate on home-specific carriers (DHCP host names, mDNS names) | Neuro (gate); Conductor (cards, guards) | The carriers added to an injection subset; the result reported per carrier |
+| G6 | **The cost of inference to the network path on the same memory bus:** forwarding tail latency with and without an answer being decoded, and a per-core memory budget if it is needed | HomePods (measurement, kernel) | The measurement on the CM5. Wi-Fi throughput and ping with a job on the lent core are measured (#2019, #2028); wired forwarding tail latency is not |
+
+The
+report's remaining proposals (board choice, VPN, access policy from device profiles, Matter and Thread, NAS,
+the EU Cyber Resilience Act) are outside the Conductor and are not tracked here.
+
 ## Not relevant to this design
 
 The review's section on how another vendor could use the architecture, and its closing self-assessment, change
