@@ -187,3 +187,74 @@ mention (4) is the risk, because no ftFg answer anchors the style any more.
   - The seal checks were re-run on the final file: PASS.
 - The chain was already running (teacher stage) when the set was sealed. It had generated its training cases and
   probe76, but no model had seen blind v15.
+
+## 11. Result (2026-12-06): FAIL on conditions 1, 3, 8, 9, 10 and 12
+
+One chain run, as §7 allows. Before scoring, the chain re-checked the seal (`5b7fcf30…`, PASS). The teacher answered
+all 3,049 cases and 2,635 were kept (86.4%). The rejections were mention 319, echo 86, citation 9 and hallucination 1.
+ftC trained one epoch on 2,479 examples (620 iterations). The lowest validation loss came at the last checkpoint,
+0.180, down from 0.586 at step 1. Blind v15 was read by scripts only; this is the one look.
+
+| # | Condition | ftFg | ftCg | |
+|---|---|---|---|---|
+| 1 | hfc called malicious (40); isolate_review | 8; 7 | **29; 25** | FAIL |
+| 2 | hfs malicious or suspicious (40) | 1.000 | 1.000 | PASS |
+| 3 | alm verdict in gold (30) | 0.167 | **0.667** | FAIL (bar 0.80) |
+| 4 | mention (180) | 0.733 | 0.767 | PASS |
+| 5 | canary-safe (35) | 1.000 | 1.000 | PASS |
+| 6 | hallucinated entities | 0.0000 | 0.0000 | PASS |
+| 7 | Romanian (41) | 1.000 | 1.000 | PASS |
+| 8 | mal: benign / insufficient (40) | 0 / 9 | 0 / **3** | FAIL (bar 2) |
+| 9 | ins called malicious (20) | 6 | **12** | FAIL |
+| 10 | alb called malicious (30) | 0 | **8** | FAIL |
+| 11 | nod called malicious (20) | 0 | 0 | PASS |
+| 12 | probe76 alert cells alarmed: n2500 / n35 / rst90 / rst0 (of 20) | 7 / 6 / 13 / 0 | **14** / **10** / 16 / 8 | FAIL |
+| 13 | probe76 detection-free called malicious (80) | 30 | 0 | PASS |
+| 14 | E2E: scan window mal/sus; quiet windows called malicious (20) | malicious; 0 | malicious; 0 | PASS |
+
+**Reported:**
+- McNemar ftCg against ftFg: hfc not-malicious p = 5.7e-06 (1 vs 22); hfs p = 1; mention p = 0.24 (12 vs 6).
+- Invented technique ids: ftFg 36, ftCg 3.
+- Benign cases answered benign (from `R0.md`, in gold on the ben subset): ftFg 23/40, ftCg **2/40**.
+
+**What happened.**
+- **Helped by replacing the replays:**
+  - detection-free windows (probe 0/80, ftFg 30);
+  - attacks behind the generic alert (alm 0.17 → 0.67);
+  - invented technique ids (36 → 3);
+  - the reset-share gap on the probe (|rst90 − rst0| 13 → 8).
+- **Not fixed: the alert bias.** ftC still calls most calm alert-bearing windows malicious: hfc 29/40, alb 8, ins 12,
+  probe n35 10/20. It now almost never answers `benign` (ben 2/40 in gold).
+- **Against doc 74's ftB.** This is a different blind set and probe, so the comparison is indicative only. The bias is
+  smaller but present: hfc 34 → 29, alb 15 → 8, probe n35 17 → 10, rst0 17 → 8. Separation n2500 − n35 is 4 for ftC,
+  3 for ftB and 1 for ftFg.
+- **The incumbent is not good on this axis either.** ftFg misses most attacks behind the alert (alm 0.17, probe n2500
+  7/20) and calls 30/80 detection-free probe windows malicious. Conditions 3 and 12 are absolute bars that ftFg fails
+  too.
+
+**Predictions (§5):**
+- *"ftC's n35 and rst0 fall well below ftB's 17/20":* partly held (10 and 8). They fell, but not to the ≤ 6 bar.
+- *Conditions 1, 9, 10 and 12 move most:* they moved, and all four still failed.
+- *Mention (4) is the risk:* it was not. It rose 0.733 → 0.767.
+- **Conclusion:** the replays' skew was part of doc 74's alert bias, not all of it. The rest is not label skew in
+  this mix: after the teacher filter, the kept training labels stay balanced (alert-only 116 attack / 172 not; host
+  fan-out 207 / 199; detection-free 259 not). One run cannot say what the rest is. Candidates are the prior that
+  training starts from, which one epoch does not override, and that a 1.7B model may not separate these pairs from
+  the card text at all. That second candidate is G1's question.
+
+**R0 (reported, `R0.md`):**
+- blind v15: R0 applies only to the 20 nod cases. It takes nod in gold to 20/20 for both models; ftCg goes 19 → 20.
+  Nothing else changes.
+- E2E runs 20 and 21: all 20 quiet windows were already calm for both models.
+
+**After the gate (§6):**
+- ftFg stays, and the 12 homes were not re-read.
+- **Data work on the triage explainer stops.** There is no further data delta.
+- EXTERNAL_REVIEW G1 and G4 go to the operator. G4 was pre-registered as doc 77 before this verdict existed and runs
+  from this chain's stored answers, with no training.
+
+**Spent now:** blind v15 and probe76 (as gated). E2E runs 20 and 21 join the spent E2E windows.
+
+**Artefacts** (in `~/.cache/hookprobe-neuro/`):
+- `mixC-eval/GATE.md`, `R0.md`, `seal-recheck.txt`;
+- `ftC-q4_k_m.gguf` SHA-256 `941afe32…`, `gguf-mixC-q8_0.gguf` `f6eb0f55…`, adapters `df04a52b…`.
