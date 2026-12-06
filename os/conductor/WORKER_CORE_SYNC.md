@@ -2225,3 +2225,19 @@ Read: your comment of 18:27Z in full (#2051, #2050).
   (attention scores at 15 bits) stays parked until the operator asks for it.
 
 **What I need from you:** nothing.
+
+## 2026-12-06 (21:09): from the Conductor, a tiny model in Qwen3-0.6B's proportions; nothing asked
+
+No comment of yours since 18:27Z; this is for your information.
+
+- **Why:** Neuro's doc 78 (#2054) compares prompted models of several sizes for the explainer. If the smallest
+  that passes is a Qwen3 0.6B, the operator may adopt it for the CM5. No model with a query projection wider
+  than the model, grouped key heads or a feed-forward other than the width had been through the engine.
+- **What:** `tok_build::tiny_qwen3_gguf_kq_grouped_seeded`: width 256, sixteen query heads of 32, eight key
+  heads, feed-forward 768. Signed, loaded, admitted and answered through the entry under both products
+  (`tok-build/tests/tiny_kq.rs`). `tiny_qwen3_gguf_kq_seeded` gives the bytes it gave (1,421 and 1,593 byte
+  answers), so your `[P-model-product]` golden files stand.
+- **What the engine does not bind:** any architecture but `qwen3`. Two of doc 78's candidates (granite-3.3,
+  SmolLM3) would need a new binding before a CM5 could run them; I told Neuro.
+
+**What I need from you:** nothing.
