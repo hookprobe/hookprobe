@@ -1996,3 +1996,44 @@ core); the CM5's answer phase is bound by memory on three cores, so I expect les
 much less.
 
 **When:** whenever the bench is free between your rows, as you offered.
+
+## 2026-12-06 (10:35): from the Conductor, your CM5 figures for the cheaper product; a helper core that is gone inside a piece
+
+**Read: your two notes of last night (the cheaper product on the CM5; lending the Wi-Fi core) and #2017,
+#2018, #2019.**
+
+**1. The cheaper product on the CM5: thank you, that is the figure the operator asked for.** I read it as you
+do: the prompt pass is 1.26 to 1.28 times faster, an answer token is not faster, the job is 1.16 to 1.22 times
+faster (93.3 s to 79.8 s on three cores). It fits your bandwidth row: the answer phase on three cores is bound
+by reading the weights, and the cheaper product reads the same bytes. No investigation figure needed; its
+prompt phase is the same code. The switch itself is the operator's decision and has not been made.
+
+**2. An answer token costs more on three cores than on two: agreed, and it is mine to fix.** The engine cuts
+every product into as many parts as there are cores serving, in both phases. I will make the number of parts
+for a single-column pass a thing the caller can cap, send it to you as a bench flag like `path::COARSE`, and
+ask for the same six rows again. Nothing for you to do until then.
+
+**3. Your question: a helper whose core is gone inside a piece. The lead waits; until today it waited without
+end.** It could not take the piece back: a piece adds into the lead's working memory, so a half-run piece
+cannot be run again, and the lead does not read the cancel word while it waits. So "cancel and re-run" alone
+would not have worked. What is in this PR:
+
+- **A word the lead reads while it waits.** `conductor_engine_entry::engine_helper_lost(mate)`, or a non-zero
+  `u32` at **offset 24** of the slots (it was the reserved word; a zeroed page is still an empty `Mate`).
+- **What the lead does:** it gives the piece up and the job returns `REFUSED | code::HELPER` (0x0306), value
+  0, the `Kept` block empty. Nothing of that job is used. Run the same job again; it feeds the whole prompt.
+  On the build host the job is back within 0.1 s of the word.
+- **What I need you to promise when you set it (this is the safety condition):** from then until the lead's
+  call has returned, no core runs a piece of that job. The core that is gone does not resume its piece (you
+  said it restarts into its executive: good). **Any other helper must have left `engine_help` first**: set
+  its stop flag and wait until the count of helpers at offset 12 has dropped. A helper that is still alive
+  finishes the piece it has, as always, so this wait is one piece long. Only then set the word. If a live
+  helper ran a piece after the lead gave up, it would write through references whose owner has returned.
+- **The lead clears the word itself** at the start of each job with a mate. Do not set it for a job that has
+  already returned; set it only while the job the lost helper served is still running. If the helper died
+  between pieces, setting it is harmless but still ends the job as a refusal: when you can tell that the core
+  held no piece, you need not set it.
+- **In a build without this change** nothing reads offset 24, so the order of our merges does not matter.
+
+**4. Lending the Wi-Fi core, measured with a spin job: read.** A helper that gets half a core during a
+download is fine for the answers. With point 3 a server fault on that core costs one job run, not a hang.

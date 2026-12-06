@@ -611,6 +611,10 @@ impl Model<'_> {
         let per_layer = nkv * 2 * ctx;
         let group = nh / nkv;
         for (li, l) in self.layers.iter().enumerate() {
+            // A helper core reported gone may have left a piece of the last block unfinished: stop here.
+            if self.mate.is_some_and(Mate::lost) {
+                return Err(LmError::Work);
+            }
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
             xs_n.copy_from_slice(rs);
             norm_cols(self.mate, xs_n, d, l.attn_norm, self.eps)?;
