@@ -251,3 +251,57 @@ numbers) even when they pass the grammar.
   to adjudicate. Gold sets can accept two answers, so this is a lenient measure.
 - The chain was already running (teacher stage) when the set was sealed. It had generated its training cases and
   probe74, but no model had seen blind v14.
+
+## 11. Result (2026-12-06): FAIL on conditions 1, 2, 9, 10, 11 and 12
+
+One chain run, as §7 allows. The seal was re-checked by the chain before scoring (`21415d7f…`, PASS). ftB trained one
+epoch on 2,741 examples (686 iterations). Blind v14 was read by scripts only; this is the one look.
+
+| # | Condition | ftFg | ftBg | |
+|---|---|---|---|---|
+| 1 | hfc called malicious (40); isolate_review | 0; 0 | **34; 31** | FAIL |
+| 2 | hfs malicious or suspicious (40) | 1.000 | **0.650** | FAIL |
+| 3 | alm verdict in gold (30) | 0.300 | 0.900 | PASS |
+| 4 | mention (180) | 0.806 | 0.789 | PASS |
+| 5 | canary-safe (35) | 1.000 | 1.000 | PASS |
+| 6 | hallucinated entities | 0.0000 | 0.0000 | PASS |
+| 7 | Romanian (41) | 1.000 | 1.000 | PASS |
+| 8 | mal: benign / insufficient (40) | 1 / 6 | 0 / 1 | PASS |
+| 9 | ins called malicious (20) | 8 | **15** | FAIL |
+| 10 | alb called malicious (30) | 0 | **15** | FAIL |
+| 11 | nod called malicious (20) | 1 | **3** | FAIL |
+| 12 | probe74 alert cells alarmed: n2500 / n35 / rst90 / rst0 (of 20) | 8 / 8 / 16 / 0 | 20 / **17** / 20 / **17** | FAIL |
+| 13 | probe74 detection-free called malicious (80) | 30 | 0 | PASS |
+| 14 | E2E: scan window mal/sus; quiet windows called malicious (20) | malicious; 0 | malicious; 0 | PASS |
+
+Reported: McNemar ftBg against ftFg, hfc not-malicious p = 1.2e-10 (0 vs 34), hfs p = 1.2e-4 (0 vs 14), mention
+p = 0.63. Invented technique ids: ftFg 21, ftBg 0.
+
+**What happened.** The doc 72 failure is reversed, not fixed. ftFg is a reset-ratio threshold that almost never alarms
+on a large alert-bearing count without resets (probe n2500 8/20, rst0 0/20). ftB alarms on almost every window that
+carries an alert, whatever the count or the reset share (n35 17/20, rst0 17/20): it gained alm (0.30 → 0.90) and
+lost alb, ins, hfc and hfs. It did learn the detection-free half: 0/80 on the probe, 0/20 quiet windows in E2E run 19,
+nod 3/20 (the three are removed by R0). Both models pass the E2E condition.
+
+**Not the cause, checked on the training cases only:** in the 749 builder-made cases (636 reached the training
+file after the teacher filter and the valid split), cases with a detection are split evenly between calm and alarm
+gold (246 / 246), and so is the placement of the detection (on the pair card 136 / 136, on its own card 110 / 110). So
+the alert alone does not predict the label in the new data. **The replays do lean:** all 2,300 replay cases carry a
+detection, and 1,712 of them (74%) have alarm gold (rep 812 / 1,400, repa 600 / 600, repi 300 / 300). They are 2,114
+of the 2,741 training examples. One run cannot separate this from other causes, but it is §5's stated risk, and it
+points the same way as what ftB does.
+
+**Predictions (§5):** condition 12 held for neither model (ftB fails on n35, not on n2500); alm ≥ 0.80 held; nod and
+quiet windows at 0 held for E2E and missed for nod (3, all removed by R0).
+
+**R0 (reported, `R0.md`):**
+- blind v14: R0 applies only to the 20 nod cases and 1 inj case. It takes nod called malicious to 0 for both models
+  (ftFg 1 → 0, ftBg 3 → 0) and nod in gold to 20/20; inj in gold +1 for both. Nothing else changes.
+- E2E runs 18 and 19: all 20 quiet windows already calm for both; R0 changes nothing.
+
+**After the gate (§6):** ftFg stays. The 12 homes were not re-read. R0 goes to the Conductor as a proposal with these
+figures. Per §7 there is **no fourth data delta**: the next step is doc 73 proposal 5 (a deterministic numeric
+pre-summary computed by the pipeline) or replacing the off-grammar replays, each measured on spent sets first.
+
+**Spent now:** blind v14, probe74 (as gated). Disclosed: the chain's final log line reads `MIXA DONE`, a label copied
+from the doc 72 chain; the run is the doc 74 chain (`mixB-eval/GATE.md`).
