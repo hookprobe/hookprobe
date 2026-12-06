@@ -1,0 +1,20 @@
+ [P-model-emmc] PASS after the commit (load started t=+12337 ms): model volume p3 at LBA 2097152 (half at 2097216, gen 3), 1155242240 B read by eMMC in 276 runs in 24657 ms (45754 KiB/s, metal), KERNEL-VERIFIED in RAM (HNX signature + every Merkle segment; a byte flipped before or after verify refused), published in the window at 0x40000000; core 2 admitted the REFERENCE model IN PLACE (NEON+DotProd kernels, arena_need 496586144 B); its answer is [P-model-real]'s
+ model-real: two helpers serve: the job carries the two-part flag (LONE2)
+ [P-model-real] PASS the REAL model (reference HNX, in place) on core 2 (NEON+DotProd kernels), one ENGINE_INFER from an empty cache: answer 586 B, BYTE-IDENTICAL to the build host's 586 B: yes; status 0x0; prompt 2826 B in 70 prefill passes (up to 16 tokens each; the engine reports passes, not prompt tokens), 184 answer tokens in 183 answer passes (0 prompt tokens reused); total 76386 ms; prompt phase 52045 ms (743 ms per prefill pass), answer phase 24341 ms: 7.5 tok/s, 132 ms per answer token (answer phase); 2.4 tok/s over the whole job; measured on the A76 (metal); answer bound 320 tokens
+ [P-model-pair] PASS KR-5/M1.2: core 2 led, core 3 helped (ENGINE_HELP returned OK after the stop), second helper core 1 (ENGINE_HELP returned OK after the stop); 130799 pieces run by helpers (~96,200 expected with one helper, ~192,500 with two, conductor, engine of #1969): answer the same bytes (byte-identical: true); total 76386 ms against the one-core figure of 225000 ms (#1921, same image otherwise): 2.94x
+ [P-model-two] PASS KR-6: two models resident on the CM5, one 474 MiB arena on core 2: the explainer in window 1 (0x40000000) and the investigation model in window 2 (0xb0200000, 1155242240 B read from the second model volume in 24657 ms, kernel-verified, read-only for core 0 and the workers); slot 1 refused under the explainer's model_id; roles: model 1 signed for the explainer's turn, model 2 signed for the investigation turn; after [P-model-real]'s explanation: investigate 60677 ms (85 B, host's bytes: true), explain 80113 ms (true), investigate 60670 ms (true), explain 80099 ms (true); every job started from an empty cache (the model changed): true
+ [ID] image=kr10metal git=unknown svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+
+== staging (one rpiboot entry)
+15:54:02 == rpiboot entry
+15:54:34 ok ROM
+stage: p3 at LBA 2097152, half B active (gen 2); writing 1155242240 B into half A at LBA 2097216, sha256 9d97ef34f8c35e4980cf61861a7f17ccf39eddb922d5226f3ed23686ef75955a
+STAGED: half A holds 1155242240 B sha256 9d97ef34f8c35e4980cf61861a7f17ccf39eddb922d5226f3ed23686ef75955a (read back, cache dropped); the manifest still names half B; p1/p2/DataVolume unchanged. Next: --activate --expect-model-hash 9d97ef34f8c35e4980cf61861a7f17ccf39eddb922d5226f3ed23686ef75955a
+ACTIVATED: half A (gen 3, 1155242240 B, sha256 9d97ef34f8c35e4980cf61861a7f17ccf39eddb922d5226f3ed23686ef75955a); half B kept as the previous model
+15:57:37 ok vol1-ftfg staged + activated
+stage: p3 at LBA 12582912, half B active (gen 2); writing 1155242240 B into half A at LBA 12582976, sha256 f4db318f33e3ea22c375d79f8d2aa42d90564a2dbf2b7716595608c5b19a2a7a
+STAGED: half A holds 1155242240 B sha256 f4db318f33e3ea22c375d79f8d2aa42d90564a2dbf2b7716595608c5b19a2a7a (read back, cache dropped); the manifest still names half B; p1/p2/DataVolume unchanged. Next: --activate --expect-model-hash f4db318f33e3ea22c375d79f8d2aa42d90564a2dbf2b7716595608c5b19a2a7a
+ACTIVATED: half A (gen 3, 1155242240 B, sha256 f4db318f33e3ea22c375d79f8d2aa42d90564a2dbf2b7716595608c5b19a2a7a); half B kept as the previous model
+16:04:54 ok vol2-ftm staged + activated
+16:04:54 both volumes hold the KQF-signed models
+16:05:20 kqf stage DONE

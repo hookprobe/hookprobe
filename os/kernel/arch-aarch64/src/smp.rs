@@ -576,7 +576,15 @@ unsafe fn map_to(l1: *mut u64, va: usize, pa: usize, len: usize, attrs: u64) -> 
 /// S2b: per-worker memory for the engine (model copy, session, executor state) and its answers. Only the first
 /// ARENA_CORES cores get one (the QEMU gate uses cores 2 and 3).
 const ARENA_CORES: usize = 4;
-pub const ARENA_BYTES: usize = if cfg!(feature = "smp-noengine") { 4096 } else { 4 * 1024 * 1024 };
+/// 8 MiB with `arena-kq` (the QEMU gate build): the K-quant gate model of `[P-model-product]` is 256 wide and needs
+/// 5.5 MiB for the engine.
+pub const ARENA_BYTES: usize = if cfg!(feature = "smp-noengine") {
+    4096
+} else if cfg!(feature = "arena-kq") {
+    8 * 1024 * 1024
+} else {
+    4 * 1024 * 1024
+};
 pub const RESULT_BYTES: usize = 64 * 1024;
 #[repr(C, align(4096))]
 struct Arena {

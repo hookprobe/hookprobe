@@ -70,13 +70,19 @@ fn gguf_tokens() -> Vec<Vec<u8>> {
 /// `model_id`, loaded and admitted on this host the way the worker engine will. `role` is the signed role bit
 /// (`feature::TURN_EXPLAIN` / `TURN_INVESTIGATE`), or 0 for a model that states none. Returns (prefix, bundle, region).
 fn signed_model(seed: u64, id: [u8; 16], role: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    signed_model_of(seed, id, role, false)
+}
+
+/// As [`signed_model`]; with `kq` the Conductor's tiny K-quant model (`Q4_K` / `Q6_K` matrices, width 256) in the
+/// packed layout, which both matrix products read (conductor note 2026-12-06 15:40).
+fn signed_model_of(seed: u64, id: [u8; 16], role: u32, kq: bool) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     // The signed bundle, exactly as the Conductor's test builds it (seeded weights: the answer depends on arithmetic).
-    let file = tok_build::tiny_qwen3_gguf_seeded(&gguf_tokens(), CTX as u32, seed);
+    let file = if kq { tok_build::tiny_qwen3_gguf_kq_seeded(&gguf_tokens(), CTX as u32, seed) } else { tok_build::tiny_qwen3_gguf_seeded(&gguf_tokens(), CTX as u32, seed) };
     let tok = tok_build::blob(&tok_build::Source { tokens: tokens(), merges: vec![], added: vec![256] }, &tok_build::unicode_ranges(), &tok_build::nfc_tables()).unwrap();
     let rope: Vec<u8> = (0..CTX * 16)
         .flat_map(|i| if i % 3 == 0 { [0i32.to_le_bytes(), (1i32 << 30).to_le_bytes()].concat() } else { [(1i32 << 30).to_le_bytes(), 0i32.to_le_bytes()].concat() })
         .collect();
-    let bundle: Vec<u8> = tok_build::bundle([&file, &tok, &rope, &[]]).unwrap();
+    let bundle: Vec<u8> = if kq { tok_build::packed_bundle(&file, &tok, &rope, CTX).unwrap() } else { tok_build::bundle([&file, &tok, &rope, &[]]).unwrap() };
     let mut licence = [0u8; 32];
     licence[..13].copy_from_slice(b"AGPL-3.0-only");
     let mut h = Header {
@@ -180,37 +186,52 @@ fn main() {
     let (prefix3, bundle3, _) = signed_model(SEED, [11; 16], feature::TURN_EXPLAIN);
     assert_eq!(bundle3, bundle, "the third header must cover the first model's bundle");
     std::fs::write(out.join("model3.prefix"), &prefix3).unwrap();
-    // KR-10: the first model's bundle under a fourth signed header (id [12; 16], the explainer's turn) that also
-    // names the cheaper matrix product (`feature::PRODUCT_KQF`). The cheaper product exists for the packed K-quant
-    // layout only, which this tiny model does not have: under it the engine refuses the job. That refusal is what
-    // the gate looks for: it shows the job ran under the product the header names, with nothing in the job saying
-    // so. `kqf_status.bin` is the status this host's engine gives; the worker's must be the same.
-    let (prefix4, bundle4, region4) = signed_model(SEED, [12; 16], feature::TURN_EXPLAIN | feature::PRODUCT_KQF);
-    assert_eq!(bundle4, bundle, "the fourth header must cover the first model's bundle");
-    std::fs::write(out.join("model4.prefix"), &prefix4).unwrap();
+    // KR-10 (`[P-model-product]`): the Conductor's tiny K-quant model, which both matrix products read, under two
+    // signed headers over ONE bundle: id [13; 16] without the product bit, id [14; 16] with `feature::PRODUCT_KQF`.
+    // The two products give different answers on it, so the gate compares bytes: the header without the bit must
+    // give `golden_kq_exact.bin`, the header with it `golden_kq_cheap.bin`, with nothing in the job naming a product.
+    let (prefix5, bundle5, region5) = signed_model_of(SEED, [13; 16], feature::TURN_EXPLAIN, true);
+    let (prefix6, bundle6, _) = signed_model_of(SEED, [14; 16], feature::TURN_EXPLAIN | feature::PRODUCT_KQF, true);
+    assert_eq!(bundle5, bundle6, "the two headers must cover one bundle");
+    // A short answer bound for this model (the gate's `KQ_MAX_ANSWER`): it is 256 wide, and the gate runs it eight
+    // times under an emulator.
+    let limits_kq = Limits { max_ctx: CTX as u32, max_answer: 96 };
+    let need_kq = arena_need(&region5, limits_kq).unwrap();
     {
-        let (kprogress, kcancel) = (AtomicU32::new(0), AtomicBool::new(false));
-        let mut kresult = vec![0u8; HEADER + MAX_ANSWER * 4];
-        let (st, _) = conductor_engine_entry::run_bench(
-            Job {
-                model: &region4,
-                arena: &mut arena,
-                limits,
-                simd: Simd::SCALAR,
-                op: op::ENGINE_INFER,
-                a: 0,
-                b: prompt.len() as u64,
-                link: Link { window: prompt.as_bytes(), progress: &kprogress, cancel: &kcancel },
-                result: &mut kresult,
-            },
-            None,
-            None,
-            true,
-            0,
-        );
-        assert_ne!(st, status::OK, "the tiny gate model answers under the cheaper product now: the gate must compare the answer instead (golden under that product)");
-        std::fs::write(out.join("kqf_status.bin"), st.to_le_bytes()).unwrap();
+        let mut arena_kq = vec![0u8; need_kq as usize];
+        let mut answer = |coarse: bool| {
+            let (kprogress, kcancel) = (AtomicU32::new(0), AtomicBool::new(false));
+            let mut kresult = vec![0u8; HEADER + MAX_ANSWER * 4];
+            let (st, kvalue) = conductor_engine_entry::run_bench(
+                Job {
+                    model: &region5,
+                    arena: &mut arena_kq,
+                    limits: limits_kq,
+                    simd: Simd::SCALAR,
+                    op: op::ENGINE_INFER,
+                    a: 0,
+                    b: prompt.len() as u64,
+                    link: Link { window: prompt.as_bytes(), progress: &kprogress, cancel: &kcancel },
+                    result: &mut kresult,
+                },
+                None,
+                None,
+                coarse,
+                0,
+            );
+            assert_eq!(st, status::OK, "the host could not answer on the K-quant gate model (cheaper product: {coarse}): {st:#x}");
+            kresult[HEADER..HEADER + kvalue as usize].to_vec()
+        };
+        let (exact, cheap) = (answer(false), answer(true));
+        assert_ne!(exact, cheap, "the two products answer alike on the K-quant gate model: the gate could not tell them apart");
+        eprintln!("worker-engine-model: K-quant gate model {} B, arena_need {} B (first gate model {} B); answers {} B exact, {} B cheaper", bundle5.len(), need_kq, need, exact.len(), cheap.len());
+        std::fs::write(out.join("golden_kq_exact.bin"), &exact).unwrap();
+        std::fs::write(out.join("golden_kq_cheap.bin"), &cheap).unwrap();
     }
+    std::fs::write(out.join("model5.prefix"), &prefix5).unwrap();
+    std::fs::write(out.join("model6.prefix"), &prefix6).unwrap();
+    std::fs::write(out.join("model_kq.bundle"), &bundle5).unwrap();
+    std::fs::write(out.join("kq_need.bin"), need_kq.to_le_bytes()).unwrap();
     assert!(arena_need(&region2, limits).unwrap() <= need, "the second gate model needs a larger arena than the first");
     let (iprogress2, icancel2) = (AtomicU32::new(0), AtomicBool::new(false));
     let mut iresult2 = vec![0u8; HEADER + MAX_ANSWER * 4];
