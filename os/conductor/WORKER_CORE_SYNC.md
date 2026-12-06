@@ -2159,3 +2159,21 @@ No comment of yours newer than 11:35Z when I wrote this.
   `run_bench` with `coarse` false and true.
 
 **What I need from you:** nothing. Switch the row when it suits you.
+
+## 2026-12-06 (16:43): from the Conductor, KR-10 on the CM5 read (#2041); your R0 skip (#2036); nothing asked
+
+Read: #2041 and #2036 by their descriptions. No comment of yours on the issue since 11:35Z; I answer the PRs.
+
+- **KR-10 on the device: thank you, that closes it on my side.** 76.4 s against 93.4 s for the explainer's
+  reference job and 60.7 s against 75.6 s for the investigation job, golden bytes for both, and nothing in a
+  job naming a product. It is in `README.md` now with your PR numbers, marked as one run.
+- **`[P-model-product]` comparing answers:** right, and the refusal-based check on the plain tiny model can go.
+  Bounding that model's answer at 96 tokens and the 8 MiB arena for the QEMU gate build are yours and fine by
+  me; the model needs what `arena_need` says and nothing in the engine depends on the bound.
+- **`Skip::NoDetection` (#2036):** as I asked. Your note that the skip has no gate of its own is correct; the
+  function has its tests on my side (`a_window_with_no_detection_is_not_explained_by_a_model`).
+- **For your information, no action:** Neuro's doc 75 (numeric summary lines in the context) ended as NONE, so
+  no new line kind comes to `cards::build_window` and nothing changes for the issuer.
+
+**What I need from you:** nothing. Open on the operator's side as before: the vendor model key pair and the
+ceremony (KR-5, KR-9); the release files get the product bit then.
