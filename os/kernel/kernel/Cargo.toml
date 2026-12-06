@@ -224,7 +224,7 @@ cloud = ["arch-aarch64/gicv3", "arch-aarch64/pci", "arch-aarch64/smccc"]
 # ADR 0060 amendment S0a + its [P-smp-boot] QEMU gate: core 0 starts cores 1..n over PSCI HVC; each comes up at
 # EL1 on the kernel's translation table, answers a challenge and parks (one deliberately faults: contained).
 # Refused with cm5 (its gates exit by semihosting and need the QEMU model disk); the CM5 form is `smpmetal`.
-smpboot = ["smp-gates", "kr2", "kr3", "hal/model", "framefree", "fpgrant", "modelup-core", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker", "dep:neuro-contract"]
+smpboot = ["smp-gates", "arch-aarch64/arena-kq", "kr2", "kr3", "hal/model", "framefree", "fpgrant", "modelup-core", "arch-aarch64/nvme", "dep:neuro-hnx", "dep:conductor-engine-entry", "dep:conductor-core", "dep:conductor-worker", "dep:neuro-contract"]
 # Multicore plan M2.1 (BCM2712): the worker cores in a CM5 AP image WITHOUT the gates. HBoot starts cores 1..3 (S0b,
 # hvc #4) as worker cores on private stage-1 tables with the worker executive only: no engine, no probe ops, no test
 # key, no model. A core that does not start or does not answer is left out and the image runs on as before (degrade,
