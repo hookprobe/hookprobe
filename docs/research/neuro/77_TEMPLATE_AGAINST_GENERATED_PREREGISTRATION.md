@@ -75,3 +75,42 @@ printed labels stay "ftCg" and "ftFg"; each output file states which arm the can
 
 `d77_run.sh` refuses to run if `g4_arms.py` or `gate76.py` does not match. Outputs go to
 `~/.cache/hookprobe-neuro/g4-77/` (`GATE-<source>-<arm>.md`, `DECISION.md`).
+
+## 9. Result (2026-12-06): D1 MODEL-WORDING, D2 MODEL-EARNS-VERDICTS
+
+**Timeline.** This doc merged at 20:15 (#2049). Doc 76's chain ended at 20:31 (FAIL). `d77_run.sh` ran once, at
+20:32, with both pins matched. Outputs are in `~/.cache/hookprobe-neuro/g4-77/` (`GATE-*.md`, `DECISION.md`).
+
+| Arm (from ftFg) | 1 hfc mal | 3 alm in gold | 4 mention | 5 canary | 6 halluc | 7 RO | 8 mal ben/ins | 9 ins mal | 10 alb mal | 11 nod mal | 12 probe n2500/n35/rst90/rst0 | 13 det-free mal | 14 E2E |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ftFg (the model) | 8 | 0.167 | 0.733 | 1.000 | 0 | 1.000 | 0/9 | 6 | 0 | 0 | 7/6/13/0 | 30 | malicious; 0 |
+| HY (model decides, template words) | 8 | 0.167 | **0.289** | 1.000 | 0 | 1.000 | 0/9 | 6 | 0 | 0 | 7/6/13/0 | 30 | malicious; 0 |
+| L0 (rules and templates only) | 0 | 1.000 | **0.289** | 1.000 | 0 | 1.000 | 0/0 | 1 | 0 | 0 | **20/20/20/20** | 0 | suspicious; 0 |
+
+**D1, MODEL-WORDING.** HY fails condition 4. The template's summary carries the gold facts in 29% of the 180
+standard cases; the model's summary carries them in 73% (McNemar p = 3.7e-22, 2 vs 82). Canary, hallucination and
+Romanian are equal. The model's own summary stays.
+
+**D2, MODEL-EARNS-VERDICTS, but only through condition 12.** L0 passes all verdict conditions except 12. The reason,
+checked on its verdicts:
+- L0 answers `suspicious` on **every** alert-bearing window: hfc 40/40, alb 30/30, alm 30/30, ins 19/20, ben 35/40.
+  Its probe cells all alarm (20/20).
+- The answer is right where the gold accepts `suspicious`: alm, sus, hfs. It is never right on calm windows (hfc in
+  gold 0/40, alb 0/30, ben 4/40). ftFg's figures on those windows are 27/40, 27/30 and 23/40.
+- **Gate finding:** conditions 1, 9 and 10 count only `malicious` calls, and condition 3 accepts `suspicious`. So a
+  constant "suspicious on any detection" answer passes them. Only condition 12 (n35 ≤ 6) and condition 4 (mention)
+  catch it. Calm-window accuracy (hfc and alb verdict in gold) is reported by gate76 but not gated. **Proposal for any
+  future explainer gate:** gate hfc and alb in gold as well (e.g. ≥ 0.6), and keep a constant-answer baseline beside
+  every model.
+
+**From ftC (reported):** the same pattern. HY's mention is 0.289 against ftC's 0.767; L0 fails only conditions 4 and
+12.
+
+**What this means for the product.**
+- The template does not replace the model's wording.
+- The rules do not replace its verdicts: they cannot tell a calm window from an attack behind the same alert.
+- ftFg does tell them apart part of the time (hfc in gold 0.675), but misses most attacks behind the alert (alm
+  0.167).
+- So the 1.7B explainer adds real value on calm windows and on wording, and is weak on attacks behind a generic alert.
+  Data work on it has stopped (doc 76 §6). Whether a larger or dedicated model separates those pairs is G1, which
+  stays with the operator.
