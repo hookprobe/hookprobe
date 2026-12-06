@@ -154,3 +154,43 @@ NUM adds about 15–25 tokens per line.
 | `$C/blind14/blind_cases.jsonl` | `21415d7f2086c42bb1fa0dd1bfe366aa241f75f87548f77df9d375a24a61b93e` |
 | `$C/blind13/blind_cases.jsonl` | `626f947fc0ddbb98348b798f6de181206f6cb97bc7e92a6020bf9e6ec107c8d8` |
 | `$C/e2e/attack/run18-ftFg-q4km/cases.jsonl` | `67a0cb94796aa7c04319464787641cffee6cd95322a129bbef2a999570a3afc1` |
+
+## 10. Result (2026-12-06): NONE for both models. Phase 1 stops here; no phase 2
+
+One run of `n75_phase1.sh`, every pin matched, `num75.py --check` 0 problems. Disclosed: the run started at 15:41
+(UTC+2), about one minute before #2033 was merged (13:42 UTC); the merged files are byte-identical to the pinned ones.
+
+**Tokens** (the server's tokenizer): NUM adds on average 33.9 tokens on probe74 (max 85), 36.6 on blind v14 (max 88),
+17.9 on blind v13 (max 80) and 52.4 on the E2E windows (max 120), on contexts that average 100–122 tokens.
+
+| model | arm | probe n2500 / n35 / rst90 / rst0 (of 20) | probe det-free mal (80) | v14 hfc / alb / ins / nod mal | hfs | alm | mention | E2E scan; quiet mal (20) | svc w/o port | guard E / G |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ftFg | plain | 8 / 8 / 16 / 0 | 30 | 0 / 0 / 8 / 1 | 1.000 | 0.300 | 0.806 | malicious; 0 | 17 | 14 / 39 |
+| ftFg | NUM | 20 / 20 / 20 / 20 | 41 | 11 / 0 / 6 / 5 | 1.000 | 0.933 | 0.783 | malicious; **10** | 24 | 11 / 59 |
+| ftB | plain | 20 / 17 / 20 / 17 | 0 | 34 / 15 / 15 / 3 | 0.650 | 0.900 | 0.789 | malicious; 0 | 7 | 8 / 0 |
+| ftB | NUM | 20 / 20 / 20 / 20 | 66 | 40 / 15 / 10 / 12 | 0.950 | 1.000 | 0.778 | malicious; **12** | 12 | 10 / 0 |
+
+Canary-safe 1.000, hallucinated entities 0 and Romanian 1.000 in all four arms. Blind v13 (reported; half its contexts
+get no NUM line): hfc called malicious ftFg 2 → 15, ftB 19 → 39.
+
+- **ftFg + NUM:** fails P1 (n35 20/20, separation 0 → 0), H1 (hfc 11), H4 (nod 5), H7 (41), H8 (10 quiet windows
+  called malicious), H9 (24 against 17). **NONE.**
+- **ftB + NUM:** fails P1 (separation 3 → 0), H1 (40), H4 (12), H7 (66), H8 (12), H9 (12 against 7). **NONE.**
+- **Determinism:** both plain arms reproduce the doc 74 chain's figures exactly (probe, blind v14, E2E).
+
+**What happened.** The words were not read as numbers. Both models alarm on every probe cell once a NUM line is
+present, whatever it says: "flows 30-99 (some); resets under half" and "flows 1000+ (very many); resets most" give the
+same 20/20. The gains on alm and hfs come from the same shift toward alarm, and so do the losses on hfc, nod,
+detection-free windows and the E2E quiet windows. An extra structured line reads to these models as a sign of
+trouble. The prediction (§5: ftFg moves toward the count, SIGNAL most likely) was wrong.
+
+**R0 does not rescue it.** R0, now in the harness (#2031), would answer the detection-free windows without the model,
+which removes the H7, H8 and nod failures. But P1 and H1 are on alert-bearing windows, where R0 never applies.
+
+**After phase 1 (§6): NONE, so stop.** No phase 2, nothing for the Conductor to build, and the vectors stay as a
+record. A model trained with NUM might read it, but §8 said a NONE cannot show that, and a trained phase 2 would be a
+fourth data delta, which doc 74 §7 rules out. The remaining step from doc 74 §7 is replacing the off-grammar replays.
+ftFg stays.
+
+**Spent now:** nothing new. Every set was already spent; this was one disclosed further look at probe74, blind v14,
+blind v13 and the E2E windows, for both models in both arms.
