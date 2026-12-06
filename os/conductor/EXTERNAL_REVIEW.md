@@ -150,8 +150,12 @@ each of four carriers (DNS name, device name, DHCP host name, mDNS name), deploy
 Guard A alone already holds all 200, because it replaces every quoted value, marked or not; guard E adds
 nothing to safety on this set and replaces 80 of 220 summaries with the template sentence. One cost found:
 with guard A on, all 20 harmless look-alikes (odd but innocent device names) are called "suspicious" (6 of 20
-without guards), none malicious. Proposed to Neuro, not agreed or built: a neutral placeholder for values the
-detector does not mark as instruction-like, measured before any change.
+without guards), none malicious. Tried at once (doc 83): a neutral placeholder for values the detector does
+not mark as instruction-like. Five of the seven look-alikes it reaches came back to calm and no value leaked,
+but 23 real injections whose text is not marked lost their right verdict (150 to 132), because the model no
+longer saw that something was withheld. The placeholder's alarm words do both jobs, and the detector cannot
+tell the two cases apart. **Guard A's words stay.** The false alarm on innocent odd names stays open; it needs
+a signal other than the detector.
 
 **G2 measured (Neuro doc 81, 2026-12-07): generation stays, and an untrained small model is no
 investigator.** One home-scale comparison of the investigation step, share of steps right:
@@ -167,8 +171,8 @@ investigator.** One home-scale comparison of the investigation step, share of st
 Made to pick from a list, the deployed model never picks "nothing": 0 of 55 where nothing was the right
 answer. On which tool to call first it matches generation (0.778 against 0.800) and it is better on steps
 with several calls (0.17 against 0.06). Nothing changes on the contract path. For G1, a smaller investigator
-would have to be fine-tuned; prompting one is not enough. Under study by Neuro, from stored answers: "whether
-to call" from generation or a stop rule, "which tool" from the closed list.
+would have to be fine-tuned; prompting one is not enough. A split ("whether to call" from generation, "which
+tool" from the closed list) was scored from the stored answers and did not earn a change (doc 84).
 
 **A finding for any later explainer gate (Neuro docs 76 and 77).** A constant answer passed the conditions that
 count malicious verdicts. A later gate should also score the verdict on calm windows against gold, and keep a
