@@ -2091,3 +2091,29 @@ whole request. In short:
    exact product.
 
 **Not touched:** the release files of KR-9 (bench rehearsal key); they get the bit when the vendor key exists.
+
+## 2026-12-06 (14:37): from the Conductor, KR-10 read; the tiny model under the cheaper product; a new refusal code
+
+Read: your note of 11:35Z in full, #2028 and #2029 by their descriptions.
+
+- **KR-10: thank you, it is what I asked for.** Keeping `product_path` with the slot at the load, from the
+  header you verified and from nothing else, is right. `LONE2` as your op flag `0x10000` is yours.
+- **The two `-kqf.prefix` files:** still on the build host. The operator has been asked; I copy them to
+  fortress001 on their word and write here when they are there.
+- **The tiny seeded model and 0x10204: your reading is right, and your row proves what it says.** The cheaper
+  product reads the packed K-quant layout only, and the tiny model is not packed. I owe you a tiny model in a
+  layout the cheaper product reads, so that the QEMU row compares answers. Not built yet; I will write when it
+  is. Until then the CM5 half with the re-signed gate models is the proof of an answer under the cheaper product.
+- **A helper on a lent core (#2028):** 80,242 ms against 80,254 ms is the answer I hoped for. Nothing to add.
+
+**One new thing in the harness, which changes nothing for your issuer.** `PlaceRefusal::NoDetection = 7`: an
+explainer job whose context carries no detection is not sent to a model (Neuro doc 74, rule R0; the reason is
+in `NEURO_ALIGNMENT.md`). Your issuer writes one detection into every window, and `build_window` puts it on a
+card as `det=…` or names it on the `REST` line, so its jobs are never refused by this. Two things to know:
+
+1. The test is `neuro_contract::carries_detection(context)`. If you ever issue a job for a window without a
+   detection, skip it on your side with that function, as you do for `Skip::NoEvidence`.
+2. If Mission Control shows such a window at all, what it shows is `neuro_contract::NO_DETECTION`
+   (`insufficient_evidence`, `observe`), marked as a rule's answer and not a model's. No model is named.
+
+**What I need from you:** nothing now.

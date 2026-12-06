@@ -382,6 +382,15 @@ The item left open above is built on the host side (`conductor-core`, tested aga
   `Refused(NoEvidence)`. On Neuro's E2E fixture 151 of 679 windows have no fact card, and a model asked about
   nothing cites nothing or invents `F1`. This is the second line of defence; the rule that such a window gets a
   fixed answer belongs to the job issuer and is not decided.
+- **A window with no detection is not explained by a model** (Neuro doc 74, rule R0; explainer turn only):
+  no session, no signature, outcome `Refused(NoDetection)`. The fixed answer is
+  `neuro_contract::NO_DETECTION`: verdict `insufficient_evidence`, next step `observe`, shown as a rule's
+  answer and not a model's. "No detection" is `neuro_contract::carries_detection` being false: no `det=` anywhere
+  in the context and no detections named on the `REST` line. Neuro measured the rule as "no `det=` in the
+  context"; the `REST` part only adds model calls. Neuro's figures, blind v14: the rule applies to the 20
+  detection-free cases and 1 injection case; detection-free windows called malicious go from 1 to 0 for ftFg,
+  and no other subset changes. On the device the job issuer already issues a job only for a detection, so this
+  is the second line of defence there; it is the first for any other issuer.
 - **Order agreed with Neuro:** fact cards, then `CONTEXT` lines, then `RESULT` lines, then `REST` last. The
   harness writes cards then `RESULT` lines today; when `REST` exists it goes after them.
 
