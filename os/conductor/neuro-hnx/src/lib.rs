@@ -92,7 +92,14 @@ pub mod feature {
     pub const TURN_INVESTIGATE: u32 = 1 << 9;
     /// Both role bits.
     pub const TURNS: u32 = TURN_EXPLAIN | TURN_INVESTIGATE;
-    pub const ALL: u32 = FPSIMD | DOTPROD | TURNS;
+    /// **The matrix product the model's answers were made with.** A model packed with this bit was gated, and
+    /// its golden answers written, under the engine's cheaper product (`neuro_kernels::kqf`); without it,
+    /// under the exact product. The two give different answers, so the choice is the file's and is signed
+    /// with it. A platform offers the bit only if its engine has that product and it runs a model that
+    /// carries the bit under it; an image that does not know the bit refuses the file
+    /// ([`crate::Refusal::Features`]), it never runs it under the other product.
+    pub const PRODUCT_KQF: u32 = 1 << 10;
+    pub const ALL: u32 = FPSIMD | DOTPROD | TURNS | PRODUCT_KQF;
 
     /// The role a header's `required_features` states: [`TURN_EXPLAIN`], [`TURN_INVESTIGATE`], or `None` for
     /// no role. A header with both bits is one no single turn can load; it reads as `None` here and is refused

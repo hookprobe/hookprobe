@@ -143,11 +143,11 @@ product's answer on 148 of 300 explainer requests and 173 of 175 investigation o
 row were refused by design (the set's `tool` task sends a tool list that is not the contract's); no gate reads
 them.
 
-**A bench build can run it on the device (feature `coarse-bench` of `conductor-engine-entry`, off by
-default).** In such a build a job may add the flag `path::COARSE` (0x100) to its kernel set, and that job runs
-under the cheaper product; a job without the flag runs under the exact one, so one boot can time both. A build
-without the feature, which is every shipping image, refuses the flag as an unknown kernel set. A cache kept
-under one product is not taken up under the other. On the build host `hnx-lm entry --coarse` is the same call.
+**How a job comes to run under it.** The entry understands two flags on a job's kernel set: `path::COARSE`
+(0x100), the cheaper product, and `path::LONE2` (0x200, below). A job without `COARSE` runs under the exact
+product. A cache kept under one product is not taken up under the other. On the build host `hnx-lm entry
+--coarse` is the same call. (Until 2026-12-06 the flags needed a bench build, feature `coarse-bench`; the
+feature is kept as a name and changes nothing.)
 Checked on the build host (2026-12-05): through the entry, on one core and on three, the cheaper product gives
 the bytes the session gives under it, on a window where the two products write different answers; and on the
 reference windows it gives the four golden answers the gate models already have (explainer, and both
@@ -170,17 +170,26 @@ answer phase: one worker core reads the model at 13,506 MiB/s and three together
 over one column is bound by reading the weights, and the cheaper product reads the same bytes.
 
 **An answer token costs more on three cores than on two on the CM5** (152 ms against 130 to 135), for the
-same reason. A bench build can therefore cap the parts of a single-column pass: the flag `path::LONE2` (0x200,
-as `path::COARSE`) cuts the products, the input quantising and attention of such a pass into at most two
+same reason. The entry can therefore cap the parts of a single-column pass: the flag `path::LONE2` (0x200) cuts the products, the input quantising and attention of such a pass into at most two
 parts, while prompt passes and SwiGLU still use every core serving (`Mate::set_lone_parts`; build host:
 `hnx-lm entry --cores 3 --lone-parts N`). The answers do not depend on it (the golden answer at caps 0, 2 and
 1, build host). On the Mac the cap makes an answer token slower (23 to 25 ms without it, 32 to 33 ms at two
-parts), so it is not a default: whether it pays is the device's to show.
+parts), so it is not a default: whether it pays is the device's to show. **It pays on the CM5** (HomePods,
+2026-12-06, three cores, one run): an answer token 136 ms against 152 under the exact product and 131 against
+152 under the cheaper one; the job 90.4 s against 93.5 s, and **75.8 s against 79.7 s**. The answers do not
+depend on the flag, so setting it is the caller's choice and needs no signature.
 
-**Still not used by anything.** Whether it replaces the exact product on the device is the operator's
-decision. Before that the device needs golden files made with it, a way for a model to select the product
-(agreed with the kernel side), and the speed measured on the CM5. Stack: the entry uses 10,552 bytes (10,488
-before).
+**The device switches to it by the model's signed header (operator's decision, 2026-12-06; `KERNEL_REQUESTS.md`
+KR-10).** Which product a model runs under is the model's: `neuro_hnx::feature::PRODUCT_KQF` in
+`required_features` says its answers were gated, and its golden files written, under the cheaper product.
+`hnx-lm pack --packed --product kqf` writes the bit. A platform offers it only if its engine has the product
+(`conductor_engine_entry::PRODUCT_FEATURES`) and then adds `product_path(required_features)` to every job of
+that model; an image that does not know the bit refuses the file at load, it never runs it under the other
+product (tested: refused without the offer, and the bit is under the signature). The two CM5 gate models are
+re-signed with it: the payload is byte for byte the one a device already holds, only the 17,954-byte prefix is
+new, and through the entry both give the golden answers they gave before (explainer, and both investigation
+calls). What is left is on the kernel side: offer the bit, pass the flag, load the new prefixes. Stack: the
+entry uses 10,552 bytes (10,488 before the cheaper product).
 
 **For Neuro's gates: the engine behind a chat-completions endpoint (`gate-serve`, build host only).** Neuro's
 gates score written answers with Neuro's own harness, which talks to an OpenAI-compatible server. `gate-serve

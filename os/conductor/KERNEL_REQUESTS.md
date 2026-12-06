@@ -784,3 +784,51 @@ Until then, already possible on today's kernel with no change beyond adding an E
 `kernel/build.rs` behind a feature: the Conductor harness (`el0-harness`: `.text` 90,736 B, `.data` 0,
 `.bss` 52,408 B, stack bound 10,912 B, zero FP/SIMD instructions, no imports, one syscall) and Runtime
 Proof 001's pipeline with the integer specialist.
+
+## KR-10 — The device runs a model under the product its header names (operator's decision, 2026-12-06)
+
+The operator decided on 2026-12-06 to switch the device to the engine's cheaper matrix product: Neuro's doc 70
+gates passed on both models, and on the CM5 the reference job on three cores takes 79.7 s under it against
+93.5 s (75.8 s with `LONE2`). The selector is the one HomePods agreed to on 2026-12-05: a bit in the signed
+header's `required_features`, failing closed.
+
+### What exists on the Conductor side (this change)
+
+- `neuro_hnx::feature::PRODUCT_KQF` (bit 10), part of `feature::ALL`. `Loader::open` refuses a header that
+  carries it unless the platform offers it, as for a role bit. An image built before this change does not have
+  the bit in `feature::ALL` and refuses such a file whatever it offers.
+- `conductor_engine_entry::PRODUCT_FEATURES`: the product bits this engine can serve, for the platform's offer.
+- `conductor_engine_entry::product_path(required_features) -> u32`: `path::COARSE` if the header has the bit,
+  else 0. The engine sees only the payload, so the executive that verified the header passes this on.
+- `path::COARSE` and `path::LONE2` are understood in every build now, not only with `coarse-bench`.
+
+### What it needs from the kernel
+
+1. **Offer the bit at load:** `features()` of the platform given to `Loader::open` becomes the cores' features,
+   the window's turn bit, and `conductor_engine_entry::PRODUCT_FEATURES`.
+2. **Pass the product on every job of that model:** `InferArgs.path = kernels | product_path(header's
+   required_features)`, for the explainer's and the investigation turn alike. Never from anything but the
+   header the loader verified: a model without the bit runs under the exact product, as today.
+3. **Load the re-signed gate models.** Same payload as the role files of 2026-12-04, new prefix only
+   (17,954 bytes each, the header's feature byte and the signature differ):
+
+   ```
+   76243ceccd7bfd9bf0d78793c483699b66346f731f3d7bef4fb37285d054c88c  ftFg-q4km-4096-cm5-explainer-kqf.prefix
+   eaa9b5726a29e92b9b9f1c9d396822a88a5e391146e5b5f67aa24b55c0629fe3  ftM-q4km-4096-cm5-investigation-kqf.prefix
+   ```
+
+   They are on the build host; putting them on fortress001 waits for the operator's word.
+4. **Golden answers: unchanged.** On the gate windows both models write the same bytes under either product
+   (explainer `94eff082…`, investigation calls `54978b34…` and `9a3987f4…`), checked through the entry with the
+   re-signed files. A model's name (`Loader::model_digest`) does change with the header, so anything that
+   pins the name of a gate model needs the new one.
+5. **A gate row for failing closed** (HomePods offered it): a header with the bit, on a platform that does not
+   offer it, is refused at load.
+6. **`LONE2` on three worker cores is the kernel's to set** (it changes the time only). By the rows of
+   2026-12-06 it is worth setting whenever two helpers serve.
+
+### Not part of this
+
+The release files (`explainer-v2`, `investigation-v2`, KR-9) are not re-signed here: they are signed with the
+bench's rehearsal key, and the real ones wait for the vendor model key pair. When that ceremony happens the
+release files are packed with `--product kqf` too.
