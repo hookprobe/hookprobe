@@ -10,8 +10,8 @@ license = "AGPL-3.0-only"
 path = "src/lib.rs"
 
 [features]
-# Bench only, never in a shipping image: a job may ask for the cheaper matrix product (`path::COARSE`), so a
-# bench can time both products in one boot. Without it that flag is an unknown kernel set and is refused.
+# Kept for builds that name it (the kernel's bench feature). It changes nothing since 2026-12-06: the flags
+# `path::COARSE` and `path::LONE2` are understood in every build.
 coarse-bench = []
 
 [dependencies]

@@ -31,6 +31,7 @@
 //!         the next `--result` typed by the next `--finding`, and the investigation's sequence is printed.
 //!         one job per file; the file is the window context Neuro's builder (or `conductor_core::window`) wrote.
 //!
+//!   (pack: `--product kqf` with `--packed` signs the model for the cheaper matrix product)
 //!   hnx-lm entry --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--scalar] [--coarse] [--investigate [--result LINE]]
 //!         the engine job as a worker core runs it: model region, one arena, a window; compared with the node's bytes.
 //!         With --reserve-only: print what the signed header alone says to set aside, check it covers the
@@ -106,6 +107,16 @@ fn role_arg(args: &[String]) -> Option<u32> {
     }
 }
 
+/// Set when a loaded model's signed header carries `feature::PRODUCT_KQF`: every session and entry job of
+/// this process then runs under the cheaper product, as a device's executive runs that model.
+static HEADER_KQF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The matrix product to run under: the cheaper one if the model's header asks for it, or with `--coarse`
+/// (a bench's choice, for a model signed for the exact product).
+fn coarse_arg(args: &[String]) -> bool {
+    HEADER_KQF.load(std::sync::atomic::Ordering::Relaxed) || args.iter().any(|a| a == "--coarse")
+}
+
 fn target_arg(args: &[String]) -> u8 {
     match arg(args, "--target").as_deref() {
         None | Some("generic") => target::GENERIC_INT,
@@ -165,6 +176,18 @@ fn pack(args: &[String]) {
         merkle_root: [0; 32],
         payload_kind: if bare { kind::GGUF_LM } else { kind::LM_BUNDLE },
     };
+    // `--product kqf`: the model's answers were gated and its golden files written under the cheaper matrix
+    // product; the signed header says so, and a device runs it under that product or refuses it.
+    match arg(args, "--product").as_deref() {
+        None | Some("exact") => {}
+        Some("kqf") => {
+            if bare || !args.iter().any(|a| a == "--packed") {
+                die("--product kqf needs --packed: the cheaper product exists for the packed layout only");
+            }
+            h.manifest.required_features |= neuro_hnx::feature::PRODUCT_KQF;
+        }
+        Some(_) => die("--product takes exact or kqf"),
+    }
     // `--role`: the turn this model was gated for goes into the signed header; a device loads it for no other.
     if let Some(turn) = role_arg(args) {
         h.manifest.required_features |= turn;
@@ -413,6 +436,12 @@ fn loaded_named(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'stati
     let ad = admit(&loader, region).unwrap_or_else(|e| die(&format!("admission refused: {e:?}")));
     let payload = loader.finish_lm(region).unwrap_or_else(|e| die(&format!("payload: {e:?}")));
     let name = loader.model_digest();
+    if loader.header().manifest.required_features & neuro_hnx::feature::PRODUCT_KQF != 0 {
+        HEADER_KQF.store(true, std::sync::atomic::Ordering::Relaxed);
+        println!("signed for the cheaper matrix product: it runs under that product here, as on a device");
+    } else if HEADER_KQF.load(std::sync::atomic::Ordering::Relaxed) {
+        die("two models in one run, one signed for the cheaper product and one for the exact one: run them apart");
+    }
     let role = match neuro_hnx::feature::turn(loader.header().manifest.required_features) {
         Some(neuro_hnx::feature::TURN_EXPLAIN) => "explainer",
         Some(_) => "investigation",
@@ -462,7 +491,7 @@ fn entry(args: &[String]) {
     let (ad, payload) = loaded(args);
     let sd = simd(args.iter().any(|a| a == "--scalar"));
     // `--coarse`: the cheaper matrix product, as a bench build of the entry runs it (`path::COARSE`).
-    let coarse = args.iter().any(|a| a == "--coarse");
+    let coarse = coarse_arg(args);
     // `--lone-parts N`: a pass over a single column is cut into at most N parts (`path::LONE2` is N = 2).
     let lone_parts: u32 = arg(args, "--lone-parts").map_or(0, |v| v.parse().unwrap_or_else(|_| die("--lone-parts")));
     let limits = Limits { max_ctx: u32::try_from(ad.hparams.dims.max_ctx).unwrap_or_else(|_| die("context")), max_answer: 0 };
@@ -873,6 +902,7 @@ fn session(args: &[String], ad: &neuro_gguf::hnx::Admitted<'static>, question: &
     };
     let sd = simd(args.iter().any(|a| a == "--scalar"));
     let mut s = Session::open(ad, sd, batch, mem).unwrap_or_else(|e| die(&format!("session: {e:?}")));
+    s.set_coarse(coarse_arg(args));
     let d = ad.hparams.dims;
     println!("session: {} layers, vocab {}, context {}, {}, {} layout; memory assigned up front {:.1} MiB (KV {:.1} MiB), nothing derived, nothing allocated after this", d.n_layers, d.vocab, d.max_ctx, sd.name(), if ad.bundle.is_some_and(|b| !b.packed.is_empty()) { "packed" } else { "GGUF" }, z.bytes() as f64 / 1048576.0, (z.kv_vals * 2 + z.kv_shifts) as f64 / 1048576.0);
     let prompt = format!("<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
@@ -942,8 +972,8 @@ fn triage(args: &[String]) {
     };
     let sd = simd(args.iter().any(|a| a == "--scalar"));
     let mut s = Session::open(&ad, sd, batch, mem).unwrap_or_else(|e| die(&format!("session: {e:?}")));
-    if args.iter().any(|a| a == "--coarse") {
-        // The cheaper matrix product: other answers than the exact one, measured here before any device has it.
+    if coarse_arg(args) {
+        // The cheaper matrix product: other answers than the exact one.
         s.set_coarse(true);
         println!("matrix products: the cheaper form (a scale per 256 inputs, a step per 32); the answer is not the exact product's");
     }
@@ -1088,7 +1118,8 @@ fn job(args: &[String]) {
         out: vec![0; conductor_p0::MAX_ANSWER_TOKENS].leak(),
     };
     let sd = simd(args.iter().any(|a| a == "--scalar"));
-    let session = Session::open(ad, sd, MAX_BATCH, mem).unwrap_or_else(|e| die(&format!("session: {e:?}")));
+    let mut session = Session::open(ad, sd, MAX_BATCH, mem).unwrap_or_else(|e| die(&format!("session: {e:?}")));
+    session.set_coarse(coarse_arg(args));
     let t0 = Instant::now();
     let clock: Box<dyn FnMut() -> u64> = Box::new(move || t0.elapsed().as_millis() as u64);
     let exec = P0Executor::new(session, model_name, vec![0u32; 1 << 17].leak(), vec![0u8; 1 << 17].leak(), clock);
