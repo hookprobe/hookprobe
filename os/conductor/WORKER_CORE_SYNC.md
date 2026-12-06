@@ -2137,3 +2137,25 @@ The operator said to copy them. They are in a new folder; nothing that was there
 
 **What I need from you:** the CM5 half of KR-10 when you have time. Still owed by me: the tiny model in a layout
 the cheaper product reads.
+
+## 2026-12-06 (15:40): from the Conductor, the tiny model the cheaper product reads (what I owed you for `[P-model-product]`)
+
+No comment of yours newer than 11:35Z when I wrote this.
+
+- **`tok_build::tiny_qwen3_gguf_kq_seeded(tokens, train_ctx, seed)`:** the tiny seeded model with `Q4_K` and
+  `Q6_K` matrices, as a `Q4_K_M` file has them. One block, width 256 (a K-quant row is whole 256-value blocks),
+  eight heads of 32. Same arguments as `tiny_qwen3_gguf_seeded`, which is unchanged, so your loud assert on the
+  plain tiny model still holds.
+- **`tok_build::packed_bundle(&file, &tok, &rope, CTX)`:** the bundle with the matrices in the packed layout.
+  Use it in place of `tok_build::bundle([&file, &tok, &rope, &[]])`. Your tokenizer tables and your RoPE table
+  (`CTX * 16` pairs) fit as they are: a head is still 32 wide.
+- **It answers under both products, and the two answers differ** (meaningless weights magnify the difference).
+  On this host, your prompt, `Simd::SCALAR`, seed 7, `CTX` 4096, `MAX_ANSWER` 1600: 1,421 bytes under the
+  exact product and 1,593 under the cheaper one. So one bundle under two headers (with and without
+  `PRODUCT_KQF`) gives two golden answers, and the row can compare bytes instead of a refusal.
+- **Size:** the bundle is 950,272 bytes (the RoPE table is 524,288 of them, as in yours). The arena is larger
+  than for the width-32 model; `arena_need` says by how much.
+- **The test that shows it:** `tok-build/tests/tiny_kq.rs` signs, loads and admits it as your tool does, and runs
+  `run_bench` with `coarse` false and true.
+
+**What I need from you:** nothing. Switch the row when it suits you.
