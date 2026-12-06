@@ -87,7 +87,14 @@ State after M2.1 and `conring` shipped (#1986): under the 96 Mbps load core 0 is
 device. A server that programs ADMA2 descriptors tells the controller which physical addresses to write, so one
 wrong descriptor writes anywhere in RAM, the kernel included. The CPU saved does not pay for that. Two things follow:
 
-- **To check on metal (not yet read):** whether the SDIO2 controller's capability register reports ADMA2 / SDMA.
+- **Read on metal (2026-12-06, from the boot line `[EL0-WIFI] step 4a bus probe`, every boot):** capabilities
+  `0x15eac832 / 0x8000a577`, host version `0x1002` (SDHCI 3.0). Bit 19 (ADMA2), bit 22 (SDMA) and bit 28 (64-bit
+  addresses) are set; base clock 200 MHz; SDR50, SDR104 and DDR50 reported. So the controller can master the bus,
+  and the consequence below holds: with the register page it already has, a hostile Wi-Fi server could program a
+  DMA transfer to any physical address. The kernel can see it afterwards (the DMA-enable bit of the transfer mode,
+  the DMA select of host control 1) but cannot prevent it without trapping every register access. ADR 0065
+  contains a faulty server, not a hostile one; the ADR should say so (the operator's amendment).
+- **The question that was open:** whether the SDIO2 controller's capability register reports ADMA2 / SDMA.
   If it does, a hostile server could switch DMA on today with the page it already holds; ADR 0065 then contains a
   faulty server but not a hostile one, and the ADR should say so. This is a statement about the existing design,
   not a new defect of this plan.
@@ -161,6 +168,17 @@ a heartbeat counter that core 0 reads).
 | M4.3 | Gate-R on sharded traffic | 33 rows | Gate-R 31/31 |
 
 Only after M2.1. The Wi-Fi AP does not need M4 (Wi-Fi saturates first). It is for a wired 1 Gbps product or eth1 LAN.
+
+**M4 sized, 2026-12-06 (an estimate from rows already measured, not a wired run):** per packet on the CM5, the
+detection tiers cost 321 ns (`perf-metal.json`, `ids.mix`), an asynchronous GEM transmit 1,210 ns (E2), the NAT
+rewrite is a 22-byte checksum update; the GEM receive is not measured on its own and is taken as no more than the
+transmit. That is about 3 us a packet, 5 us with a wide margin. 1 Gbps of full-size frames is 83,000 packets a
+second: 25 % to 42 % of ONE core. The RP1 GEM is the board's only 1 Gbps port and has one RX queue. So on this board
+one core carries a wired gigabit with room, and sharding flows over three more cores buys nothing for ordinary
+traffic. The case it would help is a flood of minimum-size frames (1.49 M packets a second, more than one core at
+3 us), where the answer is the cheap early drop the policy already has, not more cores. Recommendation: M4 stays
+parked for the CM5; it comes back with a board that has a faster port or several. What would overturn this: a wired
+LAN-to-WAN row showing more than ~10 us a packet on core 0 (the bench has no wired LAN traffic source today).
 
 ## Order
 
