@@ -205,6 +205,12 @@ An image from before KR-10 refuses the re-signed files, as designed. The QEMU ro
 answers under each product with `tok_build::tiny_qwen3_gguf_kq_seeded` (one bundle under two headers). This is
 the bench device and the gate models (bench key); the release files get the bit when the vendor key exists.
 
+**With the two exact speed-ups below, and the two-part flag on every job (HomePods, 2026-12-06, #2051, CM5 at
+2.4 GHz, one run a row, every answer golden).** The explainer's reference job: 76,399 ms before, **74,087 ms**
+with both (716 ms a prompt pass, 129 ms an answer token): 3.0 % on the device, against about a tenth of a
+prompt pass on the build host. Core 0 now adds the two-part flag to every job when two helpers serve: the
+investigation job 60,677 to **57,999 ms**, the explainer job inside `[P-model-two]` 80,113 to **74,077 ms**.
+
 **Where a prompt pass goes, and one thing tried and not taken (build host, 2026-12-06).** A sampling profile
 of the reference job's prompt phase under the cheaper product: the two K-quant products 55 % (`Q4_K` 46,
 `Q6_K` 9), attention 24 % (scores and bookkeeping 17, the weighted sum of V 7), SwiGLU 8, input quantising 4,
