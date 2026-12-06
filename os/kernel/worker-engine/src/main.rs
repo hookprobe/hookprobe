@@ -68,17 +68,16 @@ const _: () = assert!(KEPT_AT + core::mem::size_of::<Kept>() <= SLOT_AT[1] && ID
 #[link_section = ".text.engine_entry"]
 pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const EngineEnv, value: *mut u64) -> u32 {
     let env = unsafe { &*env };
-    let (st, v) = match opc {
+    // KR-10 point 6: core 0's LONE2 flag on an inference op becomes the engine's `path::LONE2` (the executive lets
+    // the flag through on those ops only).
+    let lone = if opc & op::LONE2 != 0 { conductor_engine_entry::path::LONE2 } else { 0 };
+    let (st, v) = match opc & !op::LONE2 {
         op::GEMV_I8 => (unsafe { gemv(a, env) }, 0),
         op::ENGINE_LOAD => unsafe { load(a, env) },
-        op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env, 0) },
+        op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env, lone) },
         #[cfg(feature = "coarse-bench")]
-        op::ENGINE_INFER_COARSE => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::COARSE) },
-        #[cfg(feature = "coarse-bench")]
-        op::ENGINE_INFER_LONE2 => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::LONE2) },
-        #[cfg(feature = "coarse-bench")]
-        op::ENGINE_INFER_COARSE_LONE2 => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::COARSE | conductor_engine_entry::path::LONE2) },
-        op::ENGINE_INVESTIGATE => unsafe { infer(op::ENGINE_INVESTIGATE, a, b, env, 0) },
+        op::ENGINE_INFER_COARSE => unsafe { infer(op::ENGINE_INFER, a, b, env, conductor_engine_entry::path::COARSE | lone) },
+        op::ENGINE_INVESTIGATE => unsafe { infer(op::ENGINE_INVESTIGATE, a, b, env, lone) },
         // SAFETY: the executive passes ENGINE_HELP only on the pair's helper, whose tables map the lead's stack and
         // arena at the lead's addresses and the mate page (the kernel's `smp::pair_workers`); `cancel` is this
         // worker's own flag, which core 0 sets after the lead's Done.
@@ -174,13 +173,18 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
     // bit only. Slot 0 is ENGINE_INFER's (the explainer), slot 1 ENGINE_INVESTIGATE's. A model whose signed header
     // requires the other turn is refused here by the loader (`Refusal::Features`), whatever volume it came from and
     // whatever id core 0 named. A model that states no role loads in either slot, bound by its id alone, as before.
-    let trust = Trust(p.pk, turn_feature(if slot == 1 { op::ENGINE_INVESTIGATE } else { op::ENGINE_INFER }));
+    // KR-10: next to the turn's bit this engine offers the matrix products it can serve (`PRODUCT_FEATURES`). A model
+    // whose signed header asks for the cheaper product loads here, and is refused by an image from before KR-10.
+    let trust = Trust(p.pk, turn_feature(if slot == 1 { op::ENGINE_INVESTIGATE } else { op::ENGINE_INFER }) | conductor_engine_entry::PRODUCT_FEATURES);
     let mut l = match Loader::open(prefix, &trust) {
         Ok(l) => l,
         Err(Refusal::Features) => return (LOAD_REFUSED | 12, 0),
         Err(_) => return (LOAD_REFUSED | 2, 0),
     };
     let role = l.header().manifest.required_features & feature::TURNS;
+    // KR-10: the product is the verified header's and nothing else's; it is kept with the slot's kernel set, so every
+    // job of this model (either turn) runs under it. A header without the bit gives 0: the exact product, as before.
+    let product = conductor_engine_entry::product_path(l.header().manifest.required_features);
     // KR-6: the model core 0 named for this slot is the one whose signed header this is (`expect_id`: all zero =
     // not named, as before two models). The op -> slot binding rests on this check.
     let id = l.header().model_id;
@@ -201,7 +205,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
         }
         let head = &mut arena[at..at + ROLE_AT + 4];
         head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
-        head[16..20].copy_from_slice(&(if p.simd == 1 { path::SDOT } else { path::SCALAR }).to_le_bytes());
+        head[16..20].copy_from_slice(&((if p.simd == 1 { path::SDOT } else { path::SCALAR }) | product).to_le_bytes());
         head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
         head[MODEL_AT..MODEL_AT + 8].copy_from_slice(&p.bundle.to_le_bytes());
         head[ID_AT..ID_AT + 16].copy_from_slice(&id);
@@ -235,7 +239,7 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
         return (LOAD_REFUSED | 7, need);
     }
     head[8..16].copy_from_slice(&(bundle.len() as u64).to_le_bytes());
-    head[16..20].copy_from_slice(&(if p.simd == 1 { path::SDOT } else { path::SCALAR }).to_le_bytes());
+    head[16..20].copy_from_slice(&((if p.simd == 1 { path::SDOT } else { path::SCALAR }) | product).to_le_bytes());
     head[20..24].copy_from_slice(&p.max_answer.to_le_bytes());
     head[MODEL_AT..MODEL_AT + 8].fill(0); // 0 = the model follows the header (a copy)
     head[ID_AT..ID_AT + 16].copy_from_slice(&id);
@@ -246,7 +250,8 @@ unsafe fn load(params: u64, env: &EngineEnv) -> (u32, u64) {
 
 /// ENGINE_INFER / ENGINE_INVESTIGATE: the Conductor's C entry over the admitted model and the rest of the arena; the
 /// op names the turn (`InferArgs::op`).
-/// `product` is 0, or the bench build's `path::COARSE` / `path::LONE2` flags (added to the model's kernel set).
+/// `product` is 0, `path::LONE2` (core 0's flag), or with it the bench build's `path::COARSE` (added to the
+/// slot's kernel set, which already holds the product the model's signed header names).
 unsafe fn infer(job_op: u32, a: u64, b: u64, env: &EngineEnv, product: u32) -> (u32, u64) {
     let arena = env.arena as usize as *mut u8;
     if (env.arena_len as usize) < HDR {
