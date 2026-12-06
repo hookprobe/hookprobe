@@ -40,11 +40,16 @@ impl Platform for Node {
 
 /// The tiny K-quant model as a signed, loaded and admitted region. The tokens are the kernel gate tool's.
 fn region(seed: u64) -> Vec<u8> {
+    region_of(seed, false)
+}
+
+/// `grouped`: the model in Qwen3-0.6B's proportions (`tiny_qwen3_gguf_kq_grouped_seeded`).
+fn region_of(seed: u64, grouped: bool) -> Vec<u8> {
     let mut gguf_tokens: Vec<Vec<u8>> = (0..=255u8).map(|b| char::from(b).to_string().into_bytes()).collect();
     gguf_tokens.push(b"<|im_end|>".to_vec());
     let mut tokens: Vec<Vec<u8>> = (0..=255u8).map(|b| vec![b]).collect();
     tokens.push(b"<|im_end|>".to_vec());
-    let file = tok_build::tiny_qwen3_gguf_kq_seeded(&gguf_tokens, CTX as u32, seed);
+    let file = if grouped { tok_build::tiny_qwen3_gguf_kq_grouped_seeded(&gguf_tokens, CTX as u32, seed) } else { tok_build::tiny_qwen3_gguf_kq_seeded(&gguf_tokens, CTX as u32, seed) };
     let tok = tok_build::blob(&tok_build::Source { tokens, merges: vec![], added: vec![256] }, &tok_build::unicode_ranges(), &tok_build::nfc_tables()).unwrap();
     let rope: Vec<u8> = (0..CTX * 16).flat_map(|i| if i % 3 == 0 { [0i32.to_le_bytes(), (1i32 << 30).to_le_bytes()].concat() } else { [(1i32 << 30).to_le_bytes(), 0i32.to_le_bytes()].concat() }).collect();
     let bundle = tok_build::packed_bundle(&file, &tok, &rope, CTX).unwrap();
@@ -111,4 +116,19 @@ fn the_tiny_k_quant_model_answers_under_both_products() {
     println!("exact {} bytes, cheaper {} bytes, the same bytes: {}", exact.len(), cheaper.len(), exact == cheaper);
     println!("exact:   {}", String::from_utf8_lossy(&exact));
     println!("cheaper: {}", String::from_utf8_lossy(&cheaper));
+}
+
+/// Qwen3-0.6B's proportions: a query projection twice the width, two query heads to a key head, a feed-forward
+/// of three times the width. The engine binds it, admits it and answers under both products, the same bytes
+/// every time, and not the bytes of the model with eight heads.
+#[test]
+fn a_model_in_the_proportions_of_qwen3_0_6b_answers_under_both_products() {
+    let r = region_of(7, true);
+    let (exact, cheaper) = (answer(&r, false), answer(&r, true));
+    assert!(!exact.is_empty() && !cheaper.is_empty());
+    assert_eq!(answer(&r, false), exact);
+    assert_eq!(answer(&r, true), cheaper);
+    assert_ne!(answer(&region_of(11, true), false), exact);
+    assert_ne!(answer(&region(7), false), exact);
+    println!("grouped: exact {} bytes, cheaper {} bytes, the same bytes: {}", exact.len(), cheaper.len(), exact == cheaper);
 }
