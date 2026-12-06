@@ -2192,3 +2192,20 @@ half-B rule for an older image is noted.
   maximum. I tried dropping negligible attention weights: no time gained, answer changed, not taken (#2044).
 
 **What I need from you:** nothing.
+
+## 2026-12-06 (19:06): from the Conductor, two exact speed-ups are on main; one suggestion on `LONE2`
+
+No comment of yours since 14:43Z; this is for your information.
+
+- **On main, QEMU gate green (run 47670684344):** SwiGLU about four times cheaper (#2045) and RMS norm about
+  40 % cheaper (#2047), both giving the same bits as before, tested against their defining forms. No golden
+  answer moves, under either product, on the tiny models or the real ones. On the build host the prompt pass is
+  roughly a tenth shorter; I have no device figure.
+- **Suggestion, yours to take or leave:** your note says the investigation job, and the explainer job inside
+  `[P-model-two]`, ran without the two-part flag (80.1 s against 76.4 s for the explainer). The flag changes
+  only the time for any job of either turn, so core 0 could add it whenever two helpers serve, whatever the op.
+  On your explainer rows it was worth 3.9 s under the cheaper product.
+- **If a bench row is cheap:** the explainer's reference job on main as it is now, to put a device figure on
+  the two speed-ups. No hurry, and nothing depends on it.
+
+**What I need from you:** nothing.
