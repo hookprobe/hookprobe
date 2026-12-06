@@ -5785,6 +5785,8 @@ fn cm5_p10_probe() {
                                     // the GEM ring (another 128 slots) instead of being head-dropped from wq (metal 2026-11-05:
                                     // 7,158 wq drops after the drain fix).
                                     let twan = cyw43::ticks();
+                                    #[cfg(feature = "idle-deep")]
+                                    let mut wan_seen = false;
                                     // ...but NEVER zero (peer review COR-M1): a full Wi-Fi queue (firmware TX stall) used to
                                     // stop end0 entirely — PPPoE LCP echoes unanswered (session dropped), WAN ARP, eth1
                                     // clients and the management VLAN all starved. At least 4 per loop; Wi-Fi-bound frames
@@ -5794,6 +5796,10 @@ fn cm5_p10_probe() {
                                         uplink::WanEvent::ArpReplied => wan_arp += 1,
                                         uplink::WanEvent::GwRefreshed => wan_gw_refresh += 1,
                                         uplink::WanEvent::Frame(n) => {
+                                            #[cfg(feature = "idle-deep")]
+                                            {
+                                                wan_seen = true;
+                                            }
                                             // G19: the PoP's handshake / tunnel datagrams; a DATA packet comes back rewritten
                                             // as an ordinary WAN frame and continues through the usual path below.
                                             #[cfg(all(feature = "securechannel", feature = "hboot"))]
@@ -6411,10 +6417,45 @@ fn cm5_p10_probe() {
                                         arch_aarch64::console_defer::end();
                                         last_beat = t;
                                     }
+                                    #[cfg(not(feature = "idle-deep"))]
                                     if !rx_busy {
                                         let twfe = cyw43::ticks();
                                         unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
                                         cyw43::prof_add(6, twfe);
+                                    }
+                                    // Core 0 at idle (metal 2026-12-06): the single `wfe` above never waits. Every pass
+                                    // makes an excursion to the Wi-Fi server, and the exception return leaves the event
+                                    // register set, so the loop went round 80,000 times a second with core 0 100 % busy.
+                                    // Here the first `wfe` takes that event and the second waits for the event stream
+                                    // (19 us). A pass is quiet with no Wi-Fi event, no WAN frame and nothing queued for
+                                    // the radio. The first `IDLE_DEEP_FIRST` quiet passes do not wait (the gaps between
+                                    // frames of a loaded link: waiting in them cost 2-3 Mbps of 109 on the first metal
+                                    // row); after `IDLE_DEEP_AFTER` the wait is `IDLE_DEEP_EVENTS` events long.
+                                    #[cfg(feature = "idle-deep")]
+                                    {
+                                        static mut QUIET: u32 = 0;
+                                        const IDLE_DEEP_FIRST: u32 = 16;
+                                        const IDLE_DEEP_AFTER: u32 = 64;
+                                        const IDLE_DEEP_EVENTS: u32 = 4;
+                                        // SAFETY: core 0's AP loop is the only user of this counter.
+                                        let quiet = unsafe { &mut *core::ptr::addr_of_mut!(QUIET) };
+                                        if rx_busy || wan_seen || wq_n != 0 {
+                                            *quiet = 0;
+                                        } else {
+                                            *quiet = quiet.saturating_add(1);
+                                        }
+                                        if *quiet > IDLE_DEEP_FIRST {
+                                            let twfe = cyw43::ticks();
+                                            // SAFETY: plain waits; the event stream bounds each one.
+                                            unsafe { core::arch::asm!("wfe", "wfe", options(nomem, nostack)) };
+                                            if *quiet > IDLE_DEEP_AFTER {
+                                                for _ in 1..IDLE_DEEP_EVENTS {
+                                                    // SAFETY: as above.
+                                                    unsafe { core::arch::asm!("wfe", options(nomem, nostack)) };
+                                                }
+                                            }
+                                            cyw43::prof_add(6, twfe);
+                                        }
                                     }
                                     if loop_t0 != 0 {
                                         cyw43::prof_add(7, loop_t0);
