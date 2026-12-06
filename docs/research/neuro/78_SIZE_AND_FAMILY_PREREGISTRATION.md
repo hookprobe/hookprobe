@@ -87,9 +87,15 @@ and 77.
 
 - **FIT.** The smallest candidate, by Q4_K_M file size, that passes all 16 is the fit.
   - It goes to the operator with its memory and speed on the Mac.
-  - A fit of 2 GB or less is a CM5 candidate. The Conductor reruns fidelity, then doc 59's G2, then HomePods signs
-    (KR-9), as doc 72 §6.
-  - A larger fit is a candidate for the N100 / NAS tier or off-device (ADR 0044 D3), which is the operator's call.
+  - **CM5 candidates are Qwen3 0.6B and 1.7B only.** The Conductor reruns fidelity, then doc 59's G2, then HomePods
+    signs (KR-9), as doc 72 §6. The on-device engine binds one architecture (`qwen3`). On the CM5 the limits are
+    resident memory and time, not file size. A 4B is roughly 2.4× the 1.7B's 74 s reference job, and it does not fit
+    beside the investigation model in 4 GiB. (Conductor, 2026-12-06, before any look.)
+  - A Qwen3 4B or larger fit is a candidate for the N100 / NAS tier or off-device (ADR 0044 D3), which is the
+    operator's call.
+  - A **granite or SmolLM3 fit** goes to the N100 / NAS tier or off-device. On-device it would need a new engine
+    binding, tokenizer tables and chat template, then fidelity from zero. That is weeks of Conductor work, not a
+    re-sign, and is stated beside any such fit.
 - **NO-FIT, SIZE-HELPS.** No candidate passes, and S(qwen3-14b) − S(qwen3-1.7b) ≥ 0.10.
   - Doc 79 is pre-registered next, without asking: the **top two candidates by S** (ties go to the smaller) are
     fine-tuned on doc 76's frozen training set (`w/mixC/mixC`, 2,479 examples), with no new data.
