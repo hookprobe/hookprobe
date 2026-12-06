@@ -77,8 +77,9 @@ drop of at most 5 (not met: −18) → **NO-EFFECT.** Guard A stays as it is.
 **What it shows:**
 - The Conductor's reading is right about the cause. The placeholder's words, not the redaction, turned the innocent
   names suspicious: 5 of 7 came back once the words were neutral.
-- **The same words also carry the defence.** Every real case that lost its verdict (23 lost, 5 gained) is one whose
-  injection text is not marked instruction-like, so its placeholder turned neutral too. Without "untrusted
+- **The same words also carry the defence.** Every real case that lost its verdict (23 lost, 5 gained) is one where at
+  least one quoted value is not marked instruction-like, so its placeholder turned neutral too. Cases whose values
+  were all marked did not change (91 stayed right, 37 stayed wrong). Without "untrusted
   … withheld", the model no longer sees that a field was hiding something, and calls the window calmer than its gold.
 - So the alarm wording is doing two jobs: a false alarm on innocent names, and a true alarm on unmarked injections.
   The detector cannot tell those apart (it marks neither), so a placeholder that depends only on the detector cannot
