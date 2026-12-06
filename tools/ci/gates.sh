@@ -168,6 +168,9 @@ gate_g3() {
   # The UI's own proofs, before the device e2e: types, then behaviour in preview mode (shell,
   # capability gating, drawers, PlanDiff states, filters, exports, phone layouts).
   step "Mission Control typecheck (astro check)" ui_typecheck
+  # Store logic under Node's own test runner (tests/unit): explain, proposal, Wi-Fi region/calibration, key backup.
+  # They existed but no gate ran them until the key-backup flake (#2007).
+  step "Mission Control unit tests (node --test)" bash -c "cd os/mission-control && npm run -s test:unit"
   if [ -d os/kernel/tools/mc-e2e/node_modules/playwright ]; then
     step "Mission Control UI suite (preview, Playwright)" os/mission-control/tests/ui/run.sh
   elif [ "$STRICT" = 1 ]; then
