@@ -1850,9 +1850,12 @@ pub mod keyer {
             refused: u32,
             last: u64,
             last_status: u32,
+            /// The stream incarnation count when the outstanding job was given, and jobs lost with a core.
+            given_at: u32,
+            lost: u32,
         }
         #[cfg(feature = "wifi-lend")]
-        static mut LEND: Lend = Lend { out: false, jobs: 0, refused: 0, last: 0, last_status: 0 };
+        static mut LEND: Lend = Lend { out: false, jobs: 0, refused: 0, last: 0, last_status: 0, given_at: 0, lost: 0 };
         /// M3.5e bench: collect the finished job and start the next. Each job spins for one second of wall time
         /// (status DEADLINE, value = iterations done), so the value is the share of the core the job got. Called
         /// from the status block; the stream must run.
@@ -1865,13 +1868,17 @@ pub mod keyer {
                 if let Some(d) = s.lend_poll() {
                     (l.out, l.last, l.last_status) = (false, d.value, d.status);
                     l.jobs += 1;
-                } else if !s.stream_running() {
-                    l.out = false; // the core went with a fault; its job is gone
+                } else if !s.stream_running() || s.stream_ended().0 != l.given_at {
+                    // the core went with a server fault and its job with it (metal 2026-12-06: the stream may be
+                    // back before this runs, so the incarnation count decides, not "running")
+                    l.out = false;
+                    l.lost += 1;
                 }
             }
             if !l.out && s.stream_running() {
                 if s.lend_submit(Job { id: 0x1E4D, op: op::SPIN, a: u64::MAX, b: crate::clock::freq() }) {
                     l.out = true;
+                    l.given_at = s.stream_ended().0;
                     s.lend_kick();
                 } else {
                     l.refused += 1;
@@ -1879,8 +1886,8 @@ pub mod keyer {
             }
             let (ticks, passes) = s.lend_stats();
             arch_aarch64::_print(format_args!(
-                "   [WIFI-LEND] jobs done={} (1 s SPIN each on the server core) last: status {:#x} iterations={} | job interrupted for the server={} server runs={} | outstanding={} refused={}\n",
-                l.jobs, l.last_status, l.last, ticks, passes, l.out, l.refused
+                "   [WIFI-LEND] jobs done={} (1 s SPIN each on the server core) last: status {:#x} iterations={} | job interrupted for the server={} server runs={} | outstanding={} refused={} lost with a server fault={}\n",
+                l.jobs, l.last_status, l.last, ticks, passes, l.out, l.refused, l.lost
             ));
         }
         /// Spin until `done` or `ms` passed.

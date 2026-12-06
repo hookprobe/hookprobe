@@ -1,0 +1,55 @@
+10:49:11 == OTA lendfault (3d30dc43164d86a2)
+install: {"kind": "install", "state": "done", "done": 10163, "total": 10163, "error": "", "generation": 1, "length": 5203392, "digest": "3a121f8cabdd0972afb7523
+ [ID] image=lendfault git=d7bcc6ec2c svn=1 mac=76:0d:02:f8:d2:da fp=941ec1e589b046a5 pk=4a464f2f67b2888b4641a38e625366ae6e13476d3bd330d1c3af91f3a975dd99
+ [WIFI-CORE] PASS el0-wifi runs as a stream on core 3 (EL0 on that core's own tables; frames through the two rings, commands through the request word) in 0 ms
+10:51:22 == bus-fault under load
+10:51:34 inject: {"ok":true,"done":"the bus server faulted (restart pending)"}
+10:52:12 throughput over the fault: THROUGHPUT: PASS — median 101.9 Mbps (floor 96)
+10:52:12 ping: --- 10.99.0.1 ping statistics --- 800 packets transmitted, 800 received, 0% packet loss, time 40474ms rtt min/avg/max/mdev = 20.870/37.067/261.669/20.056 ms, pipe 5 
+ [EL0-FAULT] el0-wifi fault #1: cmd=99 kind=exception after 5 us (budget 20000 us) streak=1 controller recover=nothing in flight
+running=true tx_failures=0 rx_errors=0 incarnations_ended=1 
+   [WIFI-LEND] jobs done=20 (1 s SPIN each on the server core) last: status 0x5 iterations=374673408 | job interrupted for the server=6803 server runs=162563 | outstanding=true refused=0 lost with a server fault=1
+10:53:09 throughput after: THROUGHPUT: PASS — median 104.3 Mbps (floor 96)
+10:53:09 == cmd53-stall under load
+10:53:21 inject: {"ok":true,"done":"armed: the bus server's next CMD53 read stalls"}
+10:53:59 throughput over the fault: THROUGHPUT: PASS — median 102.8 Mbps (floor 96)
+10:53:59 ping: --- 10.99.0.1 ping statistics --- 800 packets transmitted, 800 received, 0% packet loss, time 40410ms rtt min/avg/max/mdev = 20.853/36.817/188.773/12.285 ms, pipe 4 
+ [EL0-FAULT] el0-wifi fault #2: stream stopped beating (esr, far None) streak=1 controller recover=1
+running=true tx_failures=0 rx_errors=0 incarnations_ended=2 
+   [WIFI-LEND] jobs done=40 (1 s SPIN each on the server core) last: status 0x5 iterations=374672384 | job interrupted for the server=5885 server runs=155635 | outstanding=true refused=0 lost with a server fault=2
+10:54:55 throughput after: THROUGHPUT: PASS — median 104.1 Mbps (floor 96)
+10:54:55 == bus-fault under load
+10:55:08 inject: {"ok":true,"done":"the bus server faulted (restart pending)"}
+10:55:44 throughput over the fault: THROUGHPUT: PASS — median 104.8 Mbps (floor 96)
+10:55:44 ping: --- 10.99.0.1 ping statistics --- 800 packets transmitted, 800 received, 0% packet loss, time 40320ms rtt min/avg/max/mdev = 20.867/34.860/63.261/6.290 ms, pipe 2 
+ [EL0-FAULT] el0-wifi fault #3: cmd=99 kind=exception after 156 us (budget 20000 us) streak=1 controller recover=nothing in flight
+running=true tx_failures=0 rx_errors=0 incarnations_ended=3 
+   [WIFI-LEND] jobs done=60 (1 s SPIN each on the server core) last: status 0x5 iterations=374676480 | job interrupted for the server=5900 server runs=148917 | outstanding=true refused=0 lost with a server fault=3
+10:56:40 throughput after: THROUGHPUT: PASS — median 106.5 Mbps (floor 96)
+10:56:40 FAULT ROWS DONE (bench stays on lendfault for Gate-R)
+
+== Gate-R on the same image
+10:56:52 == Gate-R on the running image (boot at serial offset 2153783053)
+   [SEPDIAG-SHED] A7 sat-shed=true L9(under-wall)=false L9(not-top)=false | A8 psi-shed=true A8(legit)=false A8(revert)=
+   [SEPDIAG-A1A2] table Access=true Uplink=true | A1 access-macflood-DROP=true | A2 uplink-fired=true uplink-drop=false 
+   [SEPDIAG-STRUCT] F4 truncated-DROP=true | F7 oversize-DROP=true | L1 mDNS-200x-exempt(no-fire)=true => PASS
+   [SEPDIAG-RAGUARD] is-RA=true | A9 rogue-RA-access-DROP=true | L4 legit-RA-uplink-Observe=true => PASS
+   [SEPDIAG-CORR] attacker corroborated=true wire-PASS=true | legit-ops corroborated=true wire-PASS=true | mgmt-floor=tr
+   [SEPDIAG-SEG] reach-matrix(Full/InternetOnly/Quarantine x LAN/WAN/infra + mgmt-floor + fail-open)=true | armed-after=
+   [SEPDIAG-SCAN] NULL(201)-fires=true FIN(202)-fires=true XMAS(203)-fires=true | legit-SYN-quiet=true => PASS
+10:56:52 AP WAN lease 10.100.0.135
+pi-ensure-ap: joined on wlan0 (try 1)
+10:57:23 Pi on wlan0 10.99.0.10, AP LAN MAC 76:0d:02:f8:d2:da
+10:57:23 == WAN rows (fortress enp4s0, VLAN 100)
+10:59:06 wan matrix RC=0
+10:59:21 == LAN rows (Pi wlan0)
+11:01:58 lan matrix RC=0
+11:02:08 gate-r-run RC=0
+GATE-R[ap]: PASS (31/31 heqk-owned rows proven (6 of them on the LAN side: F1, F5, F8, F9, F10, L3); 2 off-device: L5/L6)
+11:02:08 == OTA main AP image back (368a6bcd573ad7d4)
+11:04:04 ok  main committed
+pi-ensure-ap: joined on wlan0 (try 1)
+  rows: 33 total | 2 off-device | 31 heqk-owned
+        31 PASS | 0 FAIL | 0 MISSING | 0 SHARED-indeterminate
+
+GATE-R[ap]: PASS (31/31 heqk-owned rows proven (6 of them on the LAN side: F1, F5, F8, F9, F10, L3); 2 off-device: L5/L6)

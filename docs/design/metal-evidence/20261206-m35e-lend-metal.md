@@ -54,4 +54,5 @@ sent, 51,022 superframes read by the server, SoC 43.5 to 47.4 C (median 45.7).
   core, and the helper with it). Asked of the Conductor.
 - The server's worst-case wait for the core. By construction it is the 1 ms timer period, or the doorbell's
   latency for work from core 0; it was not measured per frame.
-- Gate-R and a forced server fault under load with the feature.
+- Gate-R and a forced server fault under load with the feature: done since, see
+  `20261206-m35f-lend-fault-metal.md`.
