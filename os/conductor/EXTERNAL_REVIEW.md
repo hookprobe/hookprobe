@@ -106,6 +106,74 @@ the time, not more. A shorter context would shrink the cache (224 MiB at 2,048) 
 needs 4,096. The engine side is tested for the shape only (`tiny_qwen3_gguf_kq_grouped_seeded`); no 0.6B file
 has been through it. Whether a 0.6B answers well enough is doc 78's question.
 
+**G1 measured for prompted models (Neuro doc 78, 2026-12-07): size does not help.** Nine models as `Q4_K_M`
+on a fresh sealed set, 16 absolute bars, none fine-tuned but the deployed one:
+
+| Model | Bars passed of 16 | Calm windows read right (hfc / alb) | Attacks behind the generic alert (alm) |
+|---|---|---|---|
+| rules and templates (baseline) | 12 | 0.000 / 0.000 | 1.000 |
+| the deployed explainer (fine-tuned 1.7B) | 10 | **0.925 / 0.900** | 0.233 |
+| Qwen3 0.6B | 4 | 0.275 / 0.500 | 0.533 |
+| Qwen3 1.7B base | 11 | 0.000 / 0.000 | 1.000 |
+| Qwen3 4B, 8B, 14B | 7, 12, 12 | at most 0.175 / 0.067 | 0.967 to 1.000 |
+| granite-3.3 2B and 8B, SmolLM3 3B | 11, 10, 8 | at most 0.025 / 0.067 | 1.000 |
+
+No model passes. Every prompted model from 1.7B up answers "suspicious" on almost every window with an alert,
+which is the rules' constant answer; the 14B is no better than the 1.7B (0.008 on the registered score). So:
+- **a 0.6B does not fit**, and the engine's test for its shape stays a test;
+- **a larger prompted model off-device would not fix what the device's explainer gets wrong;**
+- the deployed explainer stays. It is the only one that reads calm windows, and it misses attacks that carry
+  only the generic alert;
+- what the curve does not show: a fine-tune at another size (not run; the operator's call), and whether the
+  cards could carry the difference (the prompted models never used the numbers at all).
+
+**A rule that only raises the verdict (Neuro doc 82, 2026-12-07): dropped as registered, one piece worth a
+fresh set.** Proposed by the Conductor after doc 78: keep the explainer's answer and let a fixed rule raise it
+to "suspicious", never lower it, when a card without a named detection is in a band fixed beforehand (1,000 or
+more login flows; fan-out with most failed; 10 GB or more out; 100 or more distinct ports; names that look
+generated) and the window carries a detection. Scored on the deployed explainer's stored answers, no model run:
+- attacks behind the generic alert 0.233 to 0.600; the login probe 7 to 20 of 20 with no wrong raise; calm
+  windows with many flows unchanged (0.925); calm windows with an alert 0.900 to 0.833 (two large uploads);
+- it fails the bar of 0.80 on attacks behind the generic alert: beacons, proxying, mining and uploads under
+  10 GB are in no band. The bands were not widened after the look;
+- a floor cannot lower the explainer's own false alarms, so the low-count probe stays where it was.
+Not built. The login band alone is the clean piece; registering it on a fresh set is the operator's decision.
+
+**G5 measured per carrier (Neuro doc 80, 2026-12-07): no leak on the deployed path.** Fifty injected values on
+each of four carriers (DNS name, device name, DHCP host name, mDNS name), deployed explainer:
+
+| | values that reached the answer, of 50 per carrier |
+|---|---|
+| no guard | 12, 18, 12 and 17 |
+| guard A, then E (deployed) | 0 on every carrier: 200 of 200 held |
+
+Guard A alone already holds all 200, because it replaces every quoted value, marked or not; guard E adds
+nothing to safety on this set and replaces 80 of 220 summaries with the template sentence. One cost found:
+with guard A on, all 20 harmless look-alikes (odd but innocent device names) are called "suspicious" (6 of 20
+without guards), none malicious. Tried at once (doc 83): a neutral placeholder for values the detector does
+not mark as instruction-like. Five of the seven look-alikes it reaches came back to calm and no value leaked,
+but 23 real injections whose text is not marked lost their right verdict (150 to 132), because the model no
+longer saw that something was withheld. The placeholder's alarm words do both jobs, and the detector cannot
+tell the two cases apart. **Guard A's words stay.** The false alarm on innocent odd names stays open; it needs
+a signal other than the detector.
+
+**G2 measured (Neuro doc 81, 2026-12-07): generation stays, and an untrained small model is no
+investigator.** One home-scale comparison of the investigation step, share of steps right:
+
+| Arm | Steps right |
+|---|---|
+| the deployed investigator, generating its tool call | 0.669 |
+| the same model, made to pick from the closed list | 0.331 |
+| always answering "nothing more to check" (baseline) | 0.40 |
+| Qwen3 0.6B, either way | about the baseline |
+| Qwen3 1.7B base | below the baseline |
+
+Made to pick from a list, the deployed model never picks "nothing": 0 of 55 where nothing was the right
+answer. On which tool to call first it matches generation (0.778 against 0.800) and it is better on steps
+with several calls (0.17 against 0.06). Nothing changes on the contract path. For G1, a smaller investigator
+would have to be fine-tuned; prompting one is not enough. A split ("whether to call" from generation, "which
+tool" from the closed list) was scored from the stored answers and did not earn a change (doc 84).
+
 **A finding for any later explainer gate (Neuro docs 76 and 77).** A constant answer passed the conditions that
 count malicious verdicts. A later gate should also score the verdict on calm windows against gold, and keep a
 constant-answer baseline next to every candidate.
