@@ -118,6 +118,12 @@ forced server faults during full downloads each recovered on the same core (101.
 fault; the bench loop now counts it and gives the next one. Open: an engine helper on the lent core (the
 Conductor's lost-helper word, #2021, is what makes a fault there cost one job run), the image size with `neuro`.
 
+Lost helper, status 2026-12-06 (`docs/design/metal-evidence/20261206-helper-lost-metal.md`, bench `helplost`): the
+kernel side of #2021 is in (`model_pair_lost`: other helpers out first, then the word). CM5 `[P-model-lost]`: a
+helper killed inside a piece of a three-core job, the lead back with `REFUSED | HELPER` in under 1 ms, the core
+recovered, the same job again golden in 93.4 s. Same note: with an answer token cut into two parts at most
+(Conductor's `LONE2`, bench) three cores give 136 / 131 ms per answer token instead of 152, the job 3 to 4 s shorter.
+
 Memory bandwidth (Conductor ask, #2011): one worker core reads the model window at 13.5 GiB/s; two and three cores
 together reach 10.8 and 11.3 GiB/s. Streaming the weights is bound by the memory, not by the core count.
 
