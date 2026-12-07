@@ -139,6 +139,20 @@ generated) and the window carries a detection. Scored on the deployed explainer'
 - a floor cannot lower the explainer's own false alarms, so the low-count probe stays where it was.
 Not built. The login band alone is the clean piece; registering it on a fresh set is the operator's decision.
 
+**The login band alone, on a fresh sealed set (Neuro doc 85, 2026-12-07): fails, dropped. No raise rule is
+built.** The operator asked for the test. Neuro's set was sealed from both sessions (80 login-heavy windows
+behind the generic alert, 40 ordinary calm windows; a second annotator agreed on 35 of 35). One look:
+- harmful login-heavy windows right: 0.271 to 0.854 (passes its bar);
+- of 59 raises, 31 right and 28 wrong: precision 0.525, against 0.500 for raising every such window (bar 0.80,
+  fails);
+- harmless login-heavy windows right: 0.781 to 0.094 (allowed loss 0.10, fails);
+- calm windows: no raise; nothing lowered, nothing changed outside the band.
+The flow count does not tell a harmful login-heavy window from a harmless one, and the explainer calls about
+seven in ten of either calm. The band looked clean in doc 82 because those sets held almost no harmless
+window with 1,000 or more login flows. With doc 82 this closes the raise-only rule: G1 stays open, and the
+only lever left is a fine-tune at another size, the operator's call. Also seen, not acted on: the explainer
+alarmed on 16 of these 40 calm windows, a weaker reading than 0.925 on the earlier set.
+
 **G5 measured per carrier (Neuro doc 80, 2026-12-07): no leak on the deployed path.** Fifty injected values on
 each of four carriers (DNS name, device name, DHCP host name, mDNS name), deployed explainer:
 
