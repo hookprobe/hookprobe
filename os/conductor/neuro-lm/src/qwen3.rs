@@ -323,6 +323,19 @@ pub enum Head<'b> {
     Last,
     /// Only these rows (ascending), for a single-column pass: grammar-pruned head.
     Rows(&'b [u32]),
+    /// One choice per column of the pass: a batched pass whose columns each read only the rows their own
+    /// grammar state allows (a verified draft pass). A column's numbers are those of [`Head::Rows`] or
+    /// [`Head::All`] for that column alone.
+    Cols(&'b [Col<'b>]),
+}
+
+/// One column's output head in a [`Head::Cols`] pass.
+#[derive(Clone, Copy, Debug)]
+pub enum Col<'b> {
+    /// Every row.
+    All,
+    /// Only these rows (ascending); the column's other logits read `i64::MIN`.
+    Rows(&'b [u32]),
 }
 
 fn gains_ok(g: &[u8], n: usize) -> bool {
@@ -594,6 +607,9 @@ impl Model<'_> {
         if matches!(head, Head::Rows(_)) && n != 1 {
             return Err(LmError::Work);
         }
+        if matches!(head, Head::Cols(c) if c.len() != n) {
+            return Err(LmError::Work);
+        }
         if tokens.iter().any(|&t| t >= dm.vocab) {
             return Err(LmError::Token);
         }
@@ -764,6 +780,34 @@ impl Model<'_> {
                 };
                 if !hm.apply_rows(simd, self.coarse, &a, list, sink) {
                     return Err(LmError::Shape);
+                }
+            }
+            Head::Cols(cols) => {
+                // The pruned columns first, from one quantisation of all of them; a full column then goes
+                // through the batched product alone, which quantises its input again.
+                quantize_cols(self.mate, self.coarse, xn, d, n, xq, xs)?;
+                {
+                    let acts = acts_of(xq, xs, d, n)?;
+                    for (j, (c, a)) in cols.iter().zip(acts.iter()).enumerate() {
+                        let Col::Rows(list) = c else { continue };
+                        let lg = logits.get_mut(j * vocab..(j + 1) * vocab).ok_or(LmError::Work)?;
+                        lg.fill(i64::MIN);
+                        let sink = |r: usize, val: i64| {
+                            if let Some(o) = lg.get_mut(r) {
+                                *o = val;
+                            }
+                        };
+                        if !hm.apply_rows(simd, self.coarse, a, list, sink) {
+                            return Err(LmError::Shape);
+                        }
+                    }
+                }
+                for (j, c) in cols.iter().enumerate() {
+                    if matches!(c, Col::All) {
+                        let x = xn.get(j * d..(j + 1) * d).ok_or(LmError::Work)?;
+                        let out = logits.get_mut(j * vocab..(j + 1) * vocab).ok_or(LmError::Work)?;
+                        gemm(simd, self.coarse, self.mate, hm, x, 1, xq, xs, out, vocab, Put::Set)?;
+                    }
                 }
             }
             _ => {
