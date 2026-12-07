@@ -148,3 +148,32 @@ ftO is compared with ftM, both Q4_K_M, with the same protocol.
 - The gate was dry-run on four hand-written cases.
 - Typed facts of the clears cases in spent v10–v12 were read to find the patterns in §2.
 - No model ran.
+
+## 8. Seal (2026-12-07, before any model has seen v14 or v15)
+
+**Set A, inv-blind v14 (typed, with the rulings):** `d0ba4361fa86d544aea633a2b578c2be8cf396c1ec7fbc5e6606effe2a83b1b4`.
+- **Seal checks: PASS.**
+  - 120 cases: multi 60, clears 60, 14 Romanian.
+  - 134 RESULT lines: reputation 60, flows 33, dns 21, exposure 20.
+  - Collisions: 0 against inv-blind v1–v13 and ftO's training cases.
+- **The author's own basis for its 60 clears cases:** R1 12, R2 11, R3 10, R4 10, another specific explanation 17.
+  The author's first validator run failed on a bug in its own alias regex; no case changed for it.
+- **Device outcomes (render87, no model):** clears 22, none 50, supports 62. Most clears now depend on the model
+  stopping by itself, as intended.
+
+**Set B, inv-blind v15 (v9's brief with the rulings):** `edd933064c77d28ce2b562c9919c7ae4665a6e77f998c0078c1a0b4ed151561e`.
+- **The first seal check failed** on one address: a version string inside a quoted user agent had four dotted parts.
+  The author rewrote that one value, the meaning and gold unchanged, and added the checker's exact rule to its own
+  validator. I did not open the case.
+- **Seal checks on the fixed file: PASS.** 175 cases in v9's mix, 21 Romanian. Collisions: 0 against inv-blind v1–v14
+  and ftO's training cases.
+- **The author's basis for its 30 clears:** R1 6, R2 6, R3 5, R4 5, another specific explanation 8.
+
+**R2 cases** (11 in A, 6 in B) **are expected to count against every model** (§2).
+
+**ftO's training** started at 19:51 EET, before either set existed.
+- `cases.jsonl`: `d5c9f972…63d1`.
+- `train.jsonl`: `f0654030…999c`.
+- 1,356 training and 71 validation rows, 678 iterations.
+
+**Second annotators:** in progress. Their agreement goes in §9. I have not opened any case text.
