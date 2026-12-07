@@ -184,10 +184,10 @@ fn executor_on(model: [u8; 32], simd: Simd, seed: Option<u64>) -> Exec {
     P0Executor::new(session, model, vec![0u32; 1 << 15].leak(), vec![0u8; 1 << 15].leak(), clock).with_max_answer(MAX_ANSWER)
 }
 
-struct Real(Worker<Disk, SeedKey, Exec>);
+struct Real(Worker<Disk, SeedKey, Exec>, Tier);
 impl Remote for Real {
     fn tier(&self) -> Tier {
-        Tier::P1
+        self.1
     }
     fn receive(&mut self, tx: &[u8], session: &[u8; 32], now_ms: u64) -> Vec<Vec<u8>> {
         let mut v = vec![];
@@ -197,7 +197,11 @@ impl Remote for Real {
 }
 
 fn node(model: [u8; 32]) -> Real {
-    Real(Worker::boot(Disk::new(&Platter::default()), LAYOUT, SeedKey(WORKER_SEED), executor(model), public_key(&DEVICE_SEED), Tier::P1).expect("store readable"))
+    node_as(model, Tier::P1)
+}
+
+fn node_as(model: [u8; 32], tier: Tier) -> Real {
+    Real(Worker::boot(Disk::new(&Platter::default()), LAYOUT, SeedKey(WORKER_SEED), executor(model), public_key(&DEVICE_SEED), tier).expect("store readable"), tier)
 }
 
 /// One device (its capability counter goes on from job to job) and one node.
@@ -236,6 +240,47 @@ fn a_job_runs_on_the_native_engine_through_the_whole_protocol() {
     assert!(w.0.executor().last_reused() > 100, "reused {}", w.0.executor().last_reused());
     assert!(w.0.executor().last_stats().prefill_passes < st.prefill_passes);
     assert_eq!(w.0.high_water(), 2);
+}
+
+/// KR-11: the same job on the device's own worker core (P0) under the default owner policy, remote execution
+/// off. The engine, the capability, the worker's gate, the signed result and the verifier are the ones of the
+/// test above; what differs is that nothing is leased and nobody was paired. The answer is the LAN node's, byte
+/// for byte, because the provider's number is not part of the prompt.
+#[test]
+fn the_same_job_runs_on_the_devices_own_worker_with_remote_execution_off() {
+    let evidence = vec![Ev { id: 1, class: DataClass::Public, required: false, text: "42 connections to 203.0.113.9:443 in 10 min".into() }];
+    let job = JobBuilder { tools: 0, l0: Verdict::Benign as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, ..Default::default() };
+    // Through the owner's LAN node, for comparison.
+    let (r_lan, lan_summary) = run(&mut device(), &mut node(MODEL), &job);
+    assert!(matches!(r_lan.outcome, Some(HOutcome::Verified(v)) if v.status == Status::Valid));
+    // On the device itself.
+    let policy = conductor_core::class::OwnerPolicy::default();
+    assert!(!policy.remote_enabled);
+    let mut k = Kernel::new(policy, Tier::P0);
+    let mut w = node_as(MODEL, Tier::P0);
+    let mut h = Box::new(Harness::new());
+    let r = k.run(&mut h, &job.encode(), env_with(policy, public_key(&WORKER_SEED), Tier::P0), &mut w);
+    let Some(HOutcome::Verified(v)) = r.outcome else { panic!("expected a verified answer, got {:?}", r.outcome) };
+    assert_eq!((v.status, v.model_verdict, v.l0_decided), (Status::Valid, Some(Verdict::Benign), true));
+    assert_eq!(String::from_utf8_lossy(h.summary()), lan_summary, "the device's own worker gives the LAN node's answer");
+    assert_eq!((r.leases_started, r.leases_ended, r.sessions_opened.as_slice()), (0, 0, &[Tier::P0][..]));
+    assert_eq!(r.sign_requests[0].tier, Tier::P0 as u8);
+    assert_eq!(w.0.high_water(), 1, "the worker's replay mark moved: its gate accepted the capability");
+    assert!(w.0.executor().last_stats().passes > 100, "the engine ran");
+    // What the host is handed at the end renders as the owner's view, naming the model.
+    let fin = r.fin.expect("the host saw the job end");
+    let shown = conductor_core::abi::decode_shown(&r.fin_payload).expect("the shown answer");
+    let mut out = vec![0u8; conductor_core::view::RENDER_MAX];
+    let n = conductor_core::view::render(&fin, Some(&shown), None, &MODEL, &mut out).expect("renders");
+    let json = String::from_utf8_lossy(&out[..n]).into_owned();
+    assert!(json.contains("\"verdict\":\"benign\"") && json.contains("\"decided_by\":\"rule\"") && json.contains("heqk-engine::"), "{json}");
+    // A LAN-tier worker with the same key does not serve the device's capability.
+    let mut wrong = node(MODEL);
+    wrong.1 = Tier::P0; // the mock routes by this; the worker's own gate still serves P1
+    let mut h = Box::new(Harness::new());
+    let r = k.run(&mut h, &JobBuilder { job_id: [9; 16], ..job.clone() }.encode(), env_with(policy, public_key(&WORKER_SEED), Tier::P0), &mut wrong);
+    assert!(!matches!(r.outcome, Some(HOutcome::Verified(_))), "{:?}", r.outcome);
+    assert_eq!(wrong.0.high_water(), 0, "nothing ran on the wrong worker");
 }
 
 /// The investigation turn through the whole protocol on the native engine: the device's harness asks the node

@@ -5,7 +5,8 @@
 //! explanation changes nothing.
 //!
 //! The host calls [`render`] with what the harness told it and nothing else: the `Finished` action, the
-//! shown-answer payload if there was one ([`crate::abi::decode_shown`]) and the model's signed header digest.
+//! shown-answer payload if there was one ([`crate::abi::decode_shown`]), an investigation's steps if there were
+//! any ([`crate::abi::decode_steps`]) and the model's signed header digest.
 //! Every sentence that is not the model's summary is fixed text from this file, so the page can say which
 //! words are a model's and which are the device's. No outcome is rendered as an answer it did not produce: a
 //! refusal says it is a refusal, a rule's answer says it is a rule's.
@@ -14,7 +15,8 @@
 //! reading is `model_verdict`, and `decided_by` is `rule` or `nobody`, never the model.
 //!
 //! Extra fields (`outcome`, `verdict`, `model_verdict`, `decided_by`, `status`, `severity`, `next_step`, `evidence`,
-//! `entities`) carry the same facts as typed values for a page that wants them.
+//! `entities`) carry the same facts as typed values for a page that wants them. `steps` is what an investigation
+//! did, one entry per model call (`abi::decode_steps`).
 
 use crate::abi::HostShown;
 use crate::wire::Writer;
@@ -25,6 +27,10 @@ use crate::wire::Writer;
 pub const SHOWN_V1: u8 = 1;
 /// Longest alias the host accepts in a shown answer (`H1`, `R12`, `D3`: a letter and digits).
 pub const SHOWN_ALIAS_MAX: usize = 8;
+/// Version byte of the steps payload after an investigation's end (`abi::decode_steps`).
+pub const STEPS_V1: u8 = 2;
+/// Most bytes of steps text: `MAX_STEPS` lines of at most 128 bytes.
+pub const STEPS_MAX: usize = crate::limits::MAX_STEPS as usize * 128;
 
 /// `Finished` as the host decoded it (`abi::HostAction::Finished`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +179,7 @@ pub fn shows_model_text(fin: &Fin, shown: Option<&HostShown>) -> bool {
 
 /// Write the JSON object; returns its length, or `None` if `out` is too small (nothing shown, never a cut
 /// object). `model` is the signed header digest of the model the job named (`Loader::model_digest`).
-pub fn render(fin: &Fin, shown: Option<&HostShown>, model: &[u8; 32], out: &mut [u8]) -> Option<usize> {
+pub fn render(fin: &Fin, shown: Option<&HostShown>, steps: Option<&[u8]>, model: &[u8; 32], out: &mut [u8]) -> Option<usize> {
     let mut w = Writer::new(out);
     let mut j = J(&mut w);
     let model_text = shows_model_text(fin, shown);
@@ -371,9 +377,21 @@ pub fn render(fin: &Fin, shown: Option<&HostShown>, model: &[u8; 32], out: &mut 
             j.raw("\"")?;
         }
     }
+    j.raw("],")?;
+    // What an investigation did, one entry per model call, in the harness's fixed words: tools and aliases
+    // only. Empty for every other ending.
+    j.key("steps")?;
+    j.raw("[")?;
+    if let (5, Some(text)) = (fin.kind, steps) {
+        for (i, line) in text.split(|&c| c == b'\n').filter(|l| !l.is_empty()).enumerate() {
+            j.raw(if i == 0 { "\"" } else { ",\"" })?;
+            j.text(line)?;
+            j.raw("\"")?;
+        }
+    }
     j.raw("]}")?;
     Some(w.len())
 }
 
 /// The largest object [`render`] writes: every summary byte escaped to six, plus the fixed parts.
-pub const RENDER_MAX: usize = crate::limits::MAX_SUMMARY * 6 + 1536;
+pub const RENDER_MAX: usize = crate::limits::MAX_SUMMARY * 6 + 1536 + STEPS_MAX * 6;
