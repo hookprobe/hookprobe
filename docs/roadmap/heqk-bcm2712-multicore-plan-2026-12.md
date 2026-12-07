@@ -168,6 +168,13 @@ Open before M3.5d: which worker core (the engine job uses up to three; the Wi-Fi
 the same time), and the supervision budget (today a budget overrun is seen by the excursion timer; a stream needs
 a heartbeat counter that core 0 reads).
 
+**Wi-Fi server placement, direction (operator, 2026-12-07):** `wifi-lend` is the target architecture, subject to
+its remaining integration gates; it is not promoted now. The shipping line is unchanged by this: today it carries
+neither `wifi-core` nor `wifi-lend` (the server runs on core 0), and both are bench features in the shipping guard.
+Gates still owed for `wifi-lend`: the image size with the full shipping line, a 1 h row and Gate-R on the image
+that would ship, and the AP-plus-engine rows of the next section. Done already: an engine helper with FP/SIMD on
+the lent core (#2028) and the lost-helper recovery (#2024).
+
 ### One image for the AP and the engine: blocked on size (2026-12-07)
 
 Every engine measurement so far is on a bench image without the AP, and every AP measurement on an image
@@ -210,6 +217,10 @@ traffic. The case it would help is a flood of minimum-size frames (1.49 M packet
 3 us), where the answer is the cheap early drop the policy already has, not more cores. Recommendation: M4 stays
 parked for the CM5; it comes back with a board that has a faster port or several. What would overturn this: a wired
 LAN-to-WAN row showing more than ~10 us a packet on core 0 (the bench has no wired LAN traffic source today).
+
+**M4 decision (operator, 2026-12-07): parked on the CM5.** M4.1 to M4.3 stay written above and are not built for
+this board. Reopen with a board that has a faster port or several, or if a wired LAN-to-WAN row shows more than
+about 10 us a packet on core 0. The sizing above is still an estimate: no wired run exists.
 
 ## Order
 
