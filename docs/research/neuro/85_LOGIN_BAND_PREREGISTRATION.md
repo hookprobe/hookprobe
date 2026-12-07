@@ -125,3 +125,18 @@ it.
 
 **Disclosed:** before this doc, the scripts were smoke-tested on blind v16 (spent), with its alm/alb/hfc/mal ids
 renamed. R1-L raised 6 answers, matching doc 82's band-L count. No figure from that test is used.
+
+## 8. Seal (2026-12-07, before any model has seen lb1)
+
+- `lb1/blind_cases.jsonl`: `eea8159b6a7a2df1adc2c46fdf2d562066fce148cec90551a62bb9b8706284fb`
+- **Seal checks: PASS.** The set has 140 cases: lbw 80, lbn 20, gcl 40, of which 14 are Romanian.
+  - In lbw, 48 cases are harmful and 32 harmless; 3 of the harmless cases also accept suspicious. Every lbw case has
+    a band-L line.
+  - No lbn or gcl case has a band-L line.
+  - 62 cases carry an owner note.
+  - Off-grammar 0, other detections 0, marker violations 0, address violations 0, duplicates 0.
+  - Collisions: 0 against 32 earlier files.
+- **The author's stated lbw proportion is 60% harmful.** The author judged that 75–80% would be more typical of real
+  gateways, and kept about 40% harmless so that the port alone would not decide the verdict. By the author's own
+  estimate, then, C2 is measured on a harder mix than real gateways see.
+- I have not opened any case text. The figures above are the seal script's counts and the author's report.
