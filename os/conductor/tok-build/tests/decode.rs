@@ -7,7 +7,7 @@
 use neuro_contract::{context_ids, parse, Allowed, IdList, Machine};
 use neuro_kernels::Simd;
 use neuro_lm::decode::{generate_closed, Options, Stats};
-use neuro_lm::qwen3::{Head, Kv, Layer, Mat, Model, Work, MAX_BATCH};
+use neuro_lm::qwen3::{Col, Head, Kv, Layer, Mat, Model, Work, MAX_BATCH};
 use neuro_lm::tok::Tokenizer;
 use neuro_lm::Dims;
 use tok_build::*;
@@ -208,8 +208,41 @@ fn batched_forward_equals_single_steps() {
             let want = if rows.contains(&(r as u32)) { seq[toks.len() - 1][r] } else { i64::MIN };
             assert_eq!(w3.logits_of(0, vocab)[r], want);
         }
+        // A head chosen per column: each column has the full head's numbers on its own rows and nothing
+        // elsewhere, a full column among them has all of them, and a wrong count of columns is refused.
+        for simd in [Simd::SCALAR] {
+            let n = 5usize.min(toks.len());
+            let at = toks.len() - n;
+            let mut s4 = buffers(&d, 8);
+            let mut kv4 = Kv { vals: &mut s4.vals, shifts: &mut s4.shifts };
+            let mut w4 = Work::new(&d, 8, &mut s4.a, &mut s4.b, &mut s4.c, &mut s4.e).unwrap();
+            if at > 0 {
+                let mut p = 0usize;
+                while p < at {
+                    let k = 8.min(at - p);
+                    m.forward(simd, &toks[p..p + k], p, &mut kv4, &mut w4, Head::Skip).unwrap();
+                    p += k;
+                }
+            }
+            let lists: Vec<Vec<u32>> = (0..n).map(|j| (0..vocab as u32).filter(|r| (*r as usize + j) % (3 + j) == 0).collect()).collect();
+            let empty: Vec<u32> = Vec::new();
+            for full in [usize::MAX, 0, 2, n - 1] {
+                let cols: Vec<Col> = (0..n).map(|j| if j == full { Col::All } else if j == 1 && full == 2 { Col::Rows(&empty) } else { Col::Rows(&lists[j]) }).collect();
+                m.forward(simd, &toks[at..], at, &mut kv4, &mut w4, Head::Cols(&cols)).unwrap();
+                for (j, c) in cols.iter().enumerate() {
+                    for r in 0..vocab {
+                        let want = match c {
+                            Col::All => seq[at + j][r],
+                            Col::Rows(l) => if l.contains(&(r as u32)) { seq[at + j][r] } else { i64::MIN },
+                        };
+                        assert_eq!(w4.logits_of(j, vocab)[r], want, "pack {pack} full {full} column {j} row {r}");
+                    }
+                }
+                assert!(m.forward(simd, &toks[at..], at, &mut kv4, &mut w4, Head::Cols(&cols[..n - 1])).is_err());
+            }
+        }
     }
-    println!("batched forward == single steps for batch 3, 8, {MAX_BATCH} in both layouts; pruned head == full head on its rows");
+    println!("batched forward == single steps for batch 3, 8, {MAX_BATCH} in both layouts; pruned head == full head on its rows; a head per column == the full head on each column's rows");
 }
 
 fn decode(m: &Model, tok: &Tokenizer, prompt: &[u32], ctx: &str, opts: Options, batch: usize) -> (Vec<u32>, Stats) {
@@ -300,6 +333,7 @@ fn constrained_decoding_is_valid_and_exactly_the_same_with_speed_ups() {
     let vocab = tok.vocab();
     let rope = neuro_build::rope_neox_table(1024, 16, 1e6);
     let eog = tok.added_id(b"<|im_end|>").unwrap();
+    let (mut pruned_cols, mut both_passes) = (0u32, 0u32);
     let (mut sum_plain, mut sum_spec, mut sum_tokens, mut accepted, mut drafted, mut pruned_rows, mut pruned_passes) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u64, 0u32);
     for seed in 0..6u64 {
         let bytes = build(vocab, 100 + seed);
@@ -314,7 +348,9 @@ fn constrained_decoding_is_valid_and_exactly_the_same_with_speed_ups() {
             let (plain, st0) = decode(&m, &tok, prompt, ctx, base, 1);
             let (pruned, st1) = decode(&m, &tok, prompt, ctx, Options { prune_max: 4096, ..base }, 1);
             let (spec, st2) = decode(&m, &tok, prompt, ctx, Options { draft_max: 7, ..base }, 8);
-            let (both, _) = decode(&m, &tok, prompt, ctx, Options { prune_max: 4096, draft_max: 7, ..base }, 8);
+            let (both, st3) = decode(&m, &tok, prompt, ctx, Options { prune_max: 4096, draft_max: 7, ..base }, 8);
+            pruned_cols += st3.pruned_cols;
+            both_passes += st3.passes;
             assert_eq!(plain, pruned, "pruning changed the output (seed {seed}, pack {pack})");
             assert_eq!(plain, spec, "speculation changed the output (seed {seed}, pack {pack})");
             assert_eq!(plain, both);
@@ -344,5 +380,8 @@ fn constrained_decoding_is_valid_and_exactly_the_same_with_speed_ups() {
         sum_spec as f64 / sum_tokens as f64,
         pruned_rows as f64 / pruned_passes.max(1) as f64
     );
+    println!("with both: {pruned_cols} columns of draft passes computed a pruned head, in {both_passes} passes");
+    // Draft passes verify most columns against a few rows, not a full head.
+    assert!(pruned_cols > 0);
     assert!(sum_spec < sum_plain);
 }

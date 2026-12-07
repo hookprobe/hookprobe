@@ -1088,7 +1088,7 @@ fn triage(args: &[String]) {
         passes.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let pct = |v: &[f64], q: usize| v.get(v.len().saturating_sub(1) * q / 100).copied().unwrap_or(0.0);
         let prompt_s = prefill.iter().sum::<f64>() / 1000.0;
-        println!("prompt: {} passes, {prompt_s:.1} s; answer: {} tokens in {} passes ({} with a pruned head, {} of {} drafts accepted)", prefill.len(), st.tokens, st.passes, st.pruned_passes, st.accepted, st.drafted);
+        println!("prompt: {} passes, {prompt_s:.1} s; answer: {} tokens in {} passes ({} with a pruned head, {} of {} drafts accepted, {} of {} of them from forced text, {} draft-pass columns with a pruned head)", prefill.len(), st.tokens, st.passes, st.pruned_passes, st.accepted, st.drafted, st.forced_accepted, st.forced_drafted, st.pruned_cols);
         println!("per answer pass: median {:.1} ms, p99 {:.1} ms, max {:.1} ms; whole job {secs:.1} s (build host, not a device number)", pct(&passes, 50), pct(&passes, 99), passes.last().copied().unwrap_or(0.0));
     }
 }
