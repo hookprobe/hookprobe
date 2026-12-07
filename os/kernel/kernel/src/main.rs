@@ -4421,6 +4421,8 @@ fn cm5_p10_probe() {
                                             });
                                             from_log = total;
                                             kprint!(" [AP-EVLOG] sealed evidence log (DataVolume): {} records, {} detections kept across power cycles\n", recs, total);
+                                            #[cfg(feature = "condmetal")]
+                                            condsign::metal_check(&srk);
                                         }
                                         None => kprint!(" [AP-EVLOG] no DataVolume evidence region — the 64-event snapshot only\n"),
                                     }
@@ -4640,13 +4642,13 @@ fn cm5_p10_probe() {
                                     // driver demonstrably passes control traffic with no el0-wifi fault
                                     let ap_serving = ap.up_ok && ap.ssid_ok && ap.get_ap == 1 && cyw43::fw_halts() == ota_halts0 && wifi_ok;
                                     match ota_gate.step(ns, ota_t0 / freq, up.usable(), ap_serving, in_cac) {
-                                        #[cfg(feature = "apengine-trial")]
+                                        #[cfg(feature = "bench-nocommit")]
                                         otaimg::Gate::Commit => {
-                                            kprint!(" [OTA] trial healthy (AP serving + WAN usable for {} s) — bench apengine-trial never commits: rebooting to the previous slot\n", otaimg::COMMIT_STABLE_S);
+                                            kprint!(" [OTA] trial healthy (AP serving + WAN usable for {} s) — this bench image never commits (bench-nocommit): rebooting to the previous slot\n", otaimg::COMMIT_STABLE_S);
                                             arch_aarch64::crashrec::write_planned(hal::superv::PLANNED_OTA_REVERT);
                                             unsafe { core::arch::asm!("hvc #0") };
                                         }
-                                        #[cfg(not(feature = "apengine-trial"))]
+                                        #[cfg(not(feature = "bench-nocommit"))]
                                         otaimg::Gate::Commit => match abboot::trial::commit(l) {
                                             Ok(n) => {
                                                 kprint!(" [OTA] COMMITTED slot {} ({} boot-config writes) — healthy trial: AP serving + WAN usable for {} s; the next cold boot runs it\n", l as char, n, otaimg::COMMIT_STABLE_S);
