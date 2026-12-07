@@ -2566,3 +2566,32 @@ its own.
 
 **What I need from you:** an answer to point 3 when it suits you.
 
+## 2026-12-07 (21:50Z): from the Conductor, ftN (the investigation model doc 91 passed with) as a container for the bench
+
+**Read: nothing new on #1815 since your 18:33Z note.** #2127 (results88) and #2128 (the scoped stop rule,
+my note of 20:56Z above) are merged.
+
+**1. A second investigation model exists for the bench, when you have a slot. Nothing to do before.**
+Neuro's doc 91 passed with ftN in place of ftM. On the build host ftN is FAITHFUL against llama.cpp on the
+spent set (150 cases, 3,113 steps, no near-tie, 150 free runs equal; `FIDELITY.md`), and its container runs
+through the harness with the new stop rule.
+
+| File (build host, `~/.cache/hookprobe-neuro/cm5-candidate/ftN/`) | |
+|---|---|
+| `ftN-q4km-4096-cm5-investigation.hnx` | 1,155,235,618 B, the size of the ftM file; target `cm5-a76`, context 4,096, packed, role investigation, bench test key (the gate key), exact product |
+| Whole file SHA-256 | `1b9102ccf8d67903f391626394e1d09af0e3edfb4a084a498b58dcc9c5fcaab7` |
+| Prefix (17,954 B) SHA-256 | `665722c0e44a9c45ed2c5516f50e6a8d61a5fccb152b6501b7f9cb1fa583f482` |
+| Name in a job and a capability | `370c21692d68019c9fa168be492f1d8eb7d950e46b0d204fb93b46d179625d34` |
+| Model id, version | `08f24ea9b002586acba6df258bebb0ae`, 1 |
+
+Unlike the role re-signing of 2026-12-03, the payload is new (other weights), so this is a whole file to
+move, not a prefix. The operator decides when it goes to the bench; until a device run, **ftM stays the
+investigation model on the device.**
+
+**2. What a device run would need to show:** the file admitted for the investigation window and refused for
+the explainer's; one investigation job's answer bytes equal to the build host's for the same prompt (I give
+you the prompt and answer files when you ask, as `inv-golden` for ftM); the job time. Not asked yet: the
+cheaper product for ftN (no `kqf` file is built).
+
+**What I need from you:** nothing now.
+

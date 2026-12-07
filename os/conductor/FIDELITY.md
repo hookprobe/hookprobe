@@ -268,3 +268,32 @@ power-of-two step per 32 inputs and is the one above; the case that failed passe
 the build host. Whether an answer is good enough is Neuro's gate. No device was involved, and no device uses
 this product.
 
+## Result: `ftN-q4_k_m` on inv-blind v1, packed layout (2026-12-07, Neuro Mac)
+
+ftN is the investigation model Neuro's doc 91 passed with (the stop rule scoped by sign and the results88
+tables). Run: `ftN-q4_k_m.gguf` (SHA-256 `08f24ea9…3a4b`) on inv-blind v1 (`c49f06c9…`, spent; Neuro confirms
+no inv-blind case is in ftN's training data), `--packed --free-run`, three shards, near-tie threshold 0.5,
+contexts after guard A. The reference was Neuro's llama-server b12477 on the Metal backend
+(`-ngl 99 -c 8192 -np 1 --reasoning off --jinja --verbose`), started by Neuro for this run. The tool grammar
+was recorded from that server for this file (`inv_contract_export.py gen`) and is the one recorded for ftM:
+grammar, trigger, preserved tokens and the lazy flag are equal. Only aggregates are recorded.
+
+| Check | `ftN-q4_k_m`, inv-blind v1 |
+|---|---|
+| Cases | 150 |
+| Contexts changed by guard A | 22 |
+| Chat template equals llama-server's | 150 of 150 |
+| Token ids equal llama-server's | 150 of 150 |
+| Raw top-1 agrees (teacher-forced) | 3,113 steps; 0 near-ties; **0 beyond** |
+| Constrained choice equals llama.cpp's token | 0 near-ties; **0 beyond** |
+| Top-2 margin where top-1 agrees (nats) | mean abs err 0.064 to 0.067 per shard, max 0.659 |
+| Free run equals llama.cpp's tokens | 150 equal, 0 at a near-tie, 0 otherwise |
+
+**Verdict: FAITHFUL.** Each shard's report says so.
+
+**What this run is and is not.** It compares two runtimes on one file with the exact matrix product; the
+cheaper product (`--coarse`) was not run for ftN. inv-blind v1 holds first calls only: no case there has a
+`RESULT` line in its context, which is where ftN differs most from ftM, so the calls after a result are not
+covered by this run. The signed container for the CM5 (bench key, investigation role, built from this file)
+loads for its role on the build host and runs through the harness; no device was involved.
+
