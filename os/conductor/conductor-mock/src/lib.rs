@@ -420,6 +420,10 @@ pub struct Report {
     /// directly; a device's host could not send them).
     pub events_through_bytes: usize,
     pub events_too_large: usize,
+    /// The job's end as the device's host reads it from the IO page: the `Finished` fields and the payload
+    /// that came with it (the shown answer after a verified job, else empty).
+    pub fin: Option<conductor_core::view::Fin>,
+    pub fin_payload: Vec<u8>,
 }
 
 impl Kernel {
@@ -509,7 +513,10 @@ impl Kernel {
                     rep.events_too_large += 1;
                 }
             }
-            host_reads_back(&out, h);
+            if let Some((f, p)) = host_reads_back(&out, h) {
+                rep.fin = Some(f);
+                rep.fin_payload = p;
+            }
             let mut session = [0u8; 32];
             for a in out.iter().copied() {
                 rep.actions.push(a);
@@ -594,8 +601,9 @@ impl Kernel {
 /// What the device's host sees of one step: the actions through the IO page's bytes (`abi::encode_output`, then
 /// `abi::decode_output`). Every field must be what the harness emitted, and the payload must be the sign request
 /// (as an HP-EXEC body) after a Sign, or the bytes to send after a Send.
-fn host_reads_back(acts: &Actions, h: &Harness) {
+fn host_reads_back(acts: &Actions, h: &Harness) -> Option<(conductor_core::view::Fin, Vec<u8>)> {
     use abi::{HostAction, HostCall};
+    let mut fin = None;
     let mut buf = vec![0u8; abi::OUT_MAX];
     let n = abi::encode_output(acts, h, &mut buf).expect("the actions fit the OUT window");
     let o = abi::decode_output(&buf[..n]).expect("the host decodes the harness's output");
@@ -637,8 +645,9 @@ fn host_reads_back(acts: &Actions, h: &Harness) {
                     Outcome::Aborted(a) => (4, a as u16),
                     Outcome::Investigated(i) => (5, i as u16),
                 };
-                let HostAction::Finished { kind, code, .. } = got else { panic!("a Finished reads back as {got:?}") };
+                let HostAction::Finished { kind, code, status, shown, l0, model } = got else { panic!("a Finished reads back as {got:?}") };
                 assert_eq!((kind, code), (want_kind, want_code));
+                fin = Some(conductor_core::view::Fin { kind, code, status, shown, l0, model });
             }
         }
     }
@@ -649,9 +658,19 @@ fn host_reads_back(acts: &Actions, h: &Harness) {
         assert_eq!(&body.req, h.sign_request().expect("sign request"));
     } else if send {
         assert_eq!(o.payload, h.tx());
+    } else if matches!(fin, Some(f) if f.kind == 1) {
+        // A verified job's end carries the shown answer: what the harness holds, field by field.
+        let got = abi::decode_shown(o.payload).expect("the payload is a shown answer");
+        let want = h.shown().expect("a verified job has a shown answer");
+        assert_eq!((got.severity, got.next_step, got.confidence), (want.severity, want.next_step, want.confidence));
+        assert_eq!(got.cites(), want.cites());
+        let aliases: Vec<&[u8]> = want.entities().iter().map(|&e| h.entity(e).expect("alias")).collect();
+        assert_eq!(got.entities(), &aliases[..]);
+        assert_eq!(got.summary, h.summary());
     } else {
         assert!(o.payload.is_empty());
     }
+    fin.map(|f| (f, o.payload.to_vec()))
 }
 
 thread_local! {

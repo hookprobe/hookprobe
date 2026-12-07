@@ -39,6 +39,8 @@ pub struct Answer {
     pub next_step: u8,
     pub confidence: u8,
     pub n_entities: u8,
+    /// Indices into the context's alias list, in the order the answer names them.
+    pub entities: [u8; neuro_contract::LIST_MAX as usize],
     pub cites: [u16; MAX_CITES],
     pub n_cites: usize,
     /// Bytes of the decoded summary (the text itself is written to the caller's buffer).
@@ -65,7 +67,7 @@ fn fact_number(id: &[u8]) -> Option<u16> {
 /// The explainer's answer, through the contract.
 fn answer(b: &[u8], facts: &IdList, ents: &IdList, summary: &mut Buf<MAX_SUMMARY>) -> R<Answer> {
     let c = neuro_contract::parse(b, facts, ents).map_err(|_| JsonError::Schema)?;
-    let mut a = Answer { verdict: None, severity: c.severity, next_step: c.next_step, confidence: c.confidence, n_entities: u8::try_from(c.entities().len()).unwrap_or(u8::MAX), cites: [0; MAX_CITES], n_cites: 0, summary_len: 0 };
+    let mut a = Answer { verdict: None, severity: c.severity, next_step: c.next_step, confidence: c.confidence, n_entities: u8::try_from(c.entities().len()).unwrap_or(u8::MAX), entities: c.entities, cites: [0; MAX_CITES], n_cites: 0, summary_len: 0 };
     a.verdict = Some(Verdict::parse_name(c.verdict_name().as_bytes()).ok_or(JsonError::Schema)?);
     for &i in c.evidence() {
         let id = facts.get(usize::from(i)).and_then(fact_number).ok_or(JsonError::Schema)?;
