@@ -168,7 +168,7 @@ enum Conn {
     Sse { last_change: u64, last_ping_ms: u64 },
 }
 
-static mut STORAGE: [SocketStorage<'static>; ALL + 2] = [SocketStorage::EMPTY; ALL + 2]; // + SNTP + the alert webhook client
+static mut STORAGE: core::mem::MaybeUninit<[SocketStorage<'static>; ALL + 2]> = core::mem::MaybeUninit::zeroed(); // written empty in `new` (an initialiser here would be stored in the image); // + SNTP + the alert webhook client
 // The SNTP client's one UDP socket (the +1 storage slot): two packets of 48 B each way.
 static mut NTP_RX_META: [udp::PacketMetadata; 2] = [udp::PacketMetadata::EMPTY; 2];
 static mut NTP_RX_BUF: [u8; 128] = [0; 128];
@@ -349,7 +349,15 @@ impl McNode {
         if let Some(g) = gw {
             let _ = iface.routes_mut().add_default_ipv4_route(Ipv4Address::new(g[0], g[1], g[2], g[3]));
         }
-        let mut sockets = SocketSet::new(unsafe { &mut STORAGE[..] });
+        // SAFETY: core 0, once per node; every element is written before the array is used.
+        let storage: &'static mut [SocketStorage<'static>; ALL + 2] = unsafe {
+            let p = core::ptr::addr_of_mut!(STORAGE).cast::<SocketStorage<'static>>();
+            for i in 0..ALL + 2 {
+                p.add(i).write(SocketStorage::EMPTY);
+            }
+            &mut *p.cast()
+        };
+        let mut sockets = SocketSet::new(&mut storage[..]);
         let mut handles: [Option<SocketHandle>; ALL] = [None; ALL];
         // Reserve one slot of the pool for the DHCP socket in DHCP mode.
         let tcp_slots = if matches!(mode, NetMode::Dhcp) { CONNS - 1 } else { CONNS };
