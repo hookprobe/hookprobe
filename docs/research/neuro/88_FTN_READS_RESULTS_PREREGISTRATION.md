@@ -194,3 +194,67 @@ ftN's training started at 19:13 EET, before either set existed. Its data hashes 
 - 1,166 training and 61 validation rows, 583 iterations.
 
 I have not opened any case text.
+
+## 9. Result (2026-12-07): FAIL on G2; ftM stays
+
+The seals were pushed before any model ran on v12 or v13.
+- **Agreement:** set A 30/30 = 1.000, set B 43/44 = 0.977. The set B disagreement was not adjudicated, because the file
+  was sealed.
+- **ftN's training:** 583 iterations. The checkpoint at step 400 was kept, with validation loss 0.007; it started at
+  0.391 at step 50.
+  - Adapter: `c38a0548f451049dc0cc7dfacc3322178056fe6ae6071f34fecfab22ec13a15c`.
+  - `ftN-q4_k_m.gguf`: `08f24ea9b002586acba6df258bebb0aef05e840c03c6bcc6a53960bce3cb3a4b`.
+- **The run:** each model ran once per set, 19:35–19:36 EET. Outputs are in `~/.cache/hookprobe-neuro/inv88/`.
+
+**Set A, inv-blind v12:** device sentences, device outcomes, stop rule.
+
+| Model | All 120 | multi | clears |
+|---|---|---|---|
+| ftM | 0.533 | 0.267 | 0.800 |
+| **ftN** | **0.700** | **0.717** | **0.683** |
+| always none | 0.500 | 0.000 | 1.000 |
+
+On multi: 27 cases right only with ftN, 0 only with ftM; McNemar p < 0.0001. The device stopped 2 multi cases.
+
+**Set B, inv-blind v13:** no stop rule.
+
+| Model | next | alert | next+alert | decoy | invisible | decoy+invisible | multi* | clears* |
+|---|---|---|---|---|---|---|---|---|
+| ftM | 0.800 | 0.720 | 0.771 | 0.040 | 0.600 | 0.250 | 0.200 | 0.667 |
+| ftN | 0.800 | 0.680 | 0.757 | 0.360 | 0.933 | 0.575 | 0.571 | 0.000 |
+
+\* Reported only: author sentences, no typed outcomes.
+
+**Decision, as registered:**
+
+| | Condition | Result |
+|---|---|---|
+| G1 | multi +0.15, p < 0.05 | **pass:** +0.450 |
+| G2 | clears ≥ −0.05 | **FAIL:** −0.117 |
+| G3 | all 120 ≥ ftM | pass: +0.167 |
+| G4 | next+alert ≥ −0.05 | pass: −0.014 |
+| G5 | decoy+invisible ≥ −0.05 | pass: +0.325 |
+| G6 | no unreturned CVE id | pass |
+
+**So the decision is FAIL, and ftM stays.** Nothing is tuned on v12 or v13.
+
+**Why G2 failed** (diagnosis after the gate, in aggregates; disclosed, not used to change anything):
+- **ftN never stops on its own after a result.** Of v12's 60 clears cases, the device's outcomes stopped 41. On the
+  other 19, ftM answered "no call" 7 times and ftN 0 times.
+  - Those 19 are author-written explanations that the device's tables do not type `clears`: reputation 8, DNS 6,
+    exposure 4, exposure plus reputation 1. Exposure never clears by rule.
+  - On set B's clears (author sentences, no stop rule), ftN called a tool in all 30; ftM stopped in 20.
+- **The cause is the training data.** Every training `clears` case carried a sentence that results87 itself types
+  `clears`, which the stop rule ends anyway. So ftN learned "after a result, call the next tool". It never saw an
+  explanation that it had to recognise by itself.
+
+**What the result shows beyond the gate:**
+- **ftN reads results.** On multi it gains 0.45 on device sentences and 0.37 on author sentences. That is the first
+  investigator to clearly beat "never call a tool" on result cases: 0.700 against 0.500 on set A.
+- **The first check is held:** next+alert −0.014.
+- **The quiet cases improve:** decoy 0.36 against 0.04, invisible 0.93 against 0.60.
+- **The one weakness is stopping without a typed `clears`.** It is exactly measured here, and a fix would need a fresh
+  pre-registration and fresh sets: training clears cases whose explanation the device does not type, and an operator
+  ruling on which explanations count.
+
+**Spent:** inv-blind v12 and v13.
