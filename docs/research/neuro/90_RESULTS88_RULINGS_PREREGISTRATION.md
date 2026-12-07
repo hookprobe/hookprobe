@@ -176,3 +176,68 @@ There is no training and there are about six evaluation runs.
 **R4 cases** (12 in A, 5 in B) are typed `none` by both tables and **count against ftN unless it stops by itself** (§2).
 
 I have not opened any case text. No model has run.
+
+## 9. Result (2026-12-07, one look): FAIL on G7
+
+Annotator agreement: A 0.967, B 1.000, so the run counts.
+
+**Set A, inv-blind v16, under the stop rule (120 cases):**
+
+| System | all | multi | clears |
+|---|---|---|---|
+| BASE: ftM + results87 (the device now) | 0.450 | 0.117 | 0.783 |
+| **NEW: ftN + results88** | **0.667** | **0.533** | **0.800** |
+| ftM + results88 | 0.500 | 0.100 | 0.900 |
+| ftN + results87 | 0.400 | 0.567 | 0.233 |
+| always none | 0.500 | 0.000 | 1.000 |
+
+- multi: NEW-only right 26, BASE-only right 1, McNemar p < 0.0001.
+- Clears cases the tables stop alone: results87 14, results88 48.
+- **False stops** (multi cases ended by a typed `clears`): results87 3, **results88 8**. G7 allows at most 4.
+
+**Set B, inv-blind v17, no stop rule (175 cases):**
+
+| Model | next | alert | next+alert | decoy | invisible | decoy+invisible | multi | clears |
+|---|---|---|---|---|---|---|---|---|
+| ftM | 0.756 | 0.760 | 0.757 | 0.520 | 0.467 | 0.500 | 0.114 | 0.800 |
+| ftN | 0.711 | 0.800 | 0.743 | 0.440 | 0.733 | 0.550 | 0.343 | 0.067 |
+
+Unreturned CVE ids in ftN answers: 0.
+
+| | Condition | Result |
+|---|---|---|
+| G1 | multi +0.15, p < 0.05 | pass (0.533 vs 0.117) |
+| G2 | clears ≥ BASE − 0.05 | pass (0.800 vs 0.783) |
+| G3 | all ≥ BASE | pass (0.667 vs 0.450) |
+| G4 | next+alert ≥ ftM − 0.05 | pass (0.743 vs 0.757) |
+| G5 | decoy+invisible ≥ ftM − 0.05 | pass (0.550 vs 0.500) |
+| G6 | no unreturned CVE id | pass (0) |
+| G7 | false stops ≤ results87 + 1 | **FAIL (8 vs 3)** |
+
+**Decision: FAIL. ftM and results87 stay; the Conductor does not mirror results88.**
+
+**Why G7 failed (after the gate, from typed facts and outcomes only, no case text).** The 5 new false stops:
+
+| Rule | Cases |
+|---|---|
+| R1 background scanning | 1 |
+| R2 vendor random names | 2 |
+| R3 ISP network | 2 |
+
+- Each is a multi case with one RESULT line that a ruling explains, where the author's gold still moves on. The author
+  reported building 8 such cases on purpose: "results hold a clearing fact but another sign moves them on".
+- **The rulings are not wrong; the stop rule is too coarse.** It ends the whole investigation on any typed `clears`,
+  even when the result explains only one of the card's signs.
+- **The fix is scope, not new rulings:** a `clears` should end the investigation only when it covers every sign on the
+  card. Otherwise it should end only that line of inquiry. That needs the card's signs, and which sign each result
+  answers, to be typed. This is a device change for the Conductor and a new pre-registration, on fresh sets.
+
+**What doc 90 does show:**
+- With the tables, ftN passes every other condition. It is the first candidate to beat the device on multi (+0.42),
+  clears and all at once, while keeping the first step and the quiet windows.
+- **results88 helps ftM too** (clears 0.783 → 0.900), with the same early-stop risk.
+- **On set B, ftN almost never stops by itself** (clears 0.067), as in doc 88. Under the stop rule this only works
+  where the device types the explanation. R4 stays the model's job.
+
+**Disclosed:** v16 is now spent. Its typed facts and the per-case outcomes were read after the gate to find the rules
+behind the false stops.
