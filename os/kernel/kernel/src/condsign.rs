@@ -1534,6 +1534,29 @@ pub fn selftest() -> bool {
     pass
 }
 
+/// Gate only (`[P-join]`): the signer as `[P-cond-sign]` sets it up (the gate's RAM device, a test device key, a
+/// test owner anchor, no pairing and the default owner policy: remote execution off) for the time of `f`, which gets
+/// the delegation public key. Everything is put back. `None` when a key or Conductor state is installed (never
+/// clobbers a real device key).
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+pub fn with_gate_signer<R>(f: impl FnOnce([u8; 32]) -> R) -> Option<R> {
+    if !(KEYS.with(|k| !k.present).unwrap_or(false) && journal_count() == 0) {
+        return None;
+    }
+    let saved_owner = (crate::anchor::owner(), crate::anchor::owner_gen());
+    crate::anchor::install_owner(Some(conductor_core::crypto::public_key(&[0x6d; 32])), 1);
+    FAULT.store(0, Ordering::Relaxed);
+    let _ = swap_test(Some(test_ram()));
+    install_keys(Some(&[0x5c; 32]));
+    let r = delegation_public_key().map(f);
+    set_local(None);
+    install_keys(None);
+    journal_reset();
+    let _ = swap_test(None);
+    crate::anchor::install_owner(saved_owner.0, saved_owner.1);
+    r
+}
+
 // ------------------------------------------------------------------ [P-cond-durable] (H2)
 
 /// `[P-cond-durable]` (QEMU two-boot, validate.sh: a p15-write + kr3 build, one file-backed disk whose MBR carries the
