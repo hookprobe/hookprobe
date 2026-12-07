@@ -358,23 +358,70 @@ fn only_clears_stops_and_an_unknown_finding_is_none() {
 }
 
 #[test]
-fn a_clear_after_a_supporting_result_stops_and_is_counted() {
-    // One tool supports, a later one clears: not in Neuro's test. It stops, as designed, and the ledger says so.
+fn a_clear_after_a_supporting_result_does_not_stop() {
+    // One tool supports, a later one clears. The rule before doc 91 stopped here and flagged the record;
+    // the scoped rule never stops once a result supports the alert, so the model is asked again.
     let mut k = kernel();
     typed(&mut k, Finding::Supports, "listed on two threat feeds as malware infrastructure");
     typed(&mut k, Finding::Clears, "the flows are the owner's nightly backup job");
     let replies = vec![call("lookup_reputation", ASK_R1), call("query_flows", ASK_H1), "It is malicious.".into()];
     let (r, w) = run(&job(bit::INV_ALL, &[CARD]), &mut k, replies);
-    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::Cleared)));
-    assert_eq!(w.calls, 2);
-    assert_eq!(r.ledger.iter().find(|l| l.kind == Kind::StoppedCleared).map(|l| l.code), Some(1), "the mixed case is flagged");
+    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::NoCheck)));
+    assert_eq!(w.calls, 3);
+    assert!(!kinds(&r).contains(&Kind::StoppedCleared));
+    assert!(w.prompts[2].contains("RESULT query_flows H1: the flows are the owner's nightly backup job"), "the clearing result that ended nothing went to the next call");
     assert_eq!(
         r.sequence_text,
-        "call 1: lookup_reputation R1 -> ran -> finding supports -> next call\ncall 2 after-result: query_flows H1 -> ran -> finding clears -> stop: cleared by the tool\n"
+        "call 1: lookup_reputation R1 -> ran -> finding supports -> next call\ncall 2 after-result: query_flows H1 -> ran -> finding clears -> next call\ncall 3 after-result: no check asked -> stop: nothing more asked\n"
     );
-    assert_eq!(r.sequence.len(), 2);
-    assert_eq!(r.sequence[1], Step { call: 2, after_result: true, tool: tool("query_flows"), entity: 0, did: Did::Ran, finding: Finding::Clears, then: Then::StopCleared, code: 0 });
-    assert_eq!(r.sequence[1].encode(), [2, 1, tool("query_flows"), 0, Did::Ran as u8, Finding::Clears as u8, Then::StopCleared as u8, 0]);
+    assert_eq!(r.sequence[1], Step { call: 2, after_result: true, tool: tool("query_flows"), entity: 0, did: Did::Ran, finding: Finding::Clears, then: Then::Next, code: 0 });
+}
+
+const CARD2: &str = "H1=192.168.50.220->R2=203.0.113.9:22 n=40 fail=100% det=brute_force[T1110,sev3,PASS, observe]";
+const ASK_R2: &str = r#"{"entity": "R2"}"#;
+
+#[test]
+fn the_stop_is_scoped_by_sign() {
+    // Two cards. Clearing the first card's remote explains one sign of two: the investigation goes on and
+    // the model sees that result. Clearing the second card's remote as well explains both: it stops there,
+    // and no model sees the second result.
+    let mut k = kernel();
+    typed(&mut k, Finding::Clears, "R1 is the device vendor's own update service");
+    typed(&mut k, Finding::Clears, "R2 is part of the owner's internet provider's network, not on any feed");
+    let replies = vec![call("lookup_reputation", ASK_R1), call("lookup_reputation", ASK_R2), "It is malicious.".into()];
+    let (r, w) = run(&job(bit::INV_ALL, &[CARD, CARD2]), &mut k, replies);
+    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::Cleared)));
+    assert_eq!(w.calls, 2, "the third reply was never asked for");
+    assert!(w.prompts[1].contains("RESULT lookup_reputation R1: R1 is the device vendor's own update service"));
+    assert!(w.prompts.iter().all(|p| !p.contains("internet provider")), "no model saw the result that ended it");
+    let stop = r.ledger.iter().find(|l| l.kind == Kind::StoppedCleared).expect("a StoppedCleared record");
+    assert_eq!(stop.code, 0);
+    assert_eq!(
+        r.sequence_text,
+        "call 1: lookup_reputation R1 -> ran -> finding clears -> next call\ncall 2 after-result: lookup_reputation R2 -> ran -> finding clears -> stop: cleared by the tool\n"
+    );
+
+    // One clearing result of two cards and then nothing more asked: checked, not cleared.
+    let mut k = kernel();
+    typed(&mut k, Finding::Clears, "R1 is the device vendor's own update service");
+    let (r, _) = run(&job(bit::INV_ALL, &[CARD, CARD2]), &mut k, vec![call("lookup_reputation", ASK_R1), "No further check is needed.".into()]);
+    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::NoCheck)));
+    assert!(!kinds(&r).contains(&Kind::StoppedCleared));
+
+    // The inside host is on both cards: its flows, explained, account for both signs at once.
+    let mut k = kernel();
+    typed(&mut k, Finding::Clears, "the traffic matches a job the owner registered for this device");
+    let (r, w) = run(&job(bit::INV_ALL, &[CARD, CARD2]), &mut k, vec![call("query_flows", ASK_H1), "It is malicious.".into()]);
+    assert_eq!((r.outcome, w.calls), (Some(Outcome::Investigated(Investigation::Cleared)), 1));
+
+    // The wrong tool for the card, or a tool that explains nothing, clears no sign: the investigation goes on.
+    for (name, ask) in [("query_dns", ASK_H1), ("lookup_exposure", ASK_H1), ("lookup_reputation", ASK_H1)] {
+        let mut k = kernel();
+        typed(&mut k, Finding::Clears, "a sentence the tool typed as clearing");
+        let (r, w) = run(&job(bit::INV_ALL, &[CARD]), &mut k, vec![call(name, ask), "No further check is needed.".into()]);
+        assert_eq!((r.outcome, w.calls), (Some(Outcome::Investigated(Investigation::NoCheck)), 2), "{name}");
+        assert!(!kinds(&r).contains(&Kind::StoppedCleared), "{name}");
+    }
 }
 
 #[test]

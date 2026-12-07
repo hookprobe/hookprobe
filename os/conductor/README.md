@@ -480,6 +480,30 @@ typed outcome from the host as before; these functions are what the host calls t
 stands: the investigation model after a result is weak (about 0.18 on lines that need a further step), and
 the system beats "always none" by 0.058, through the stop rule.
 
+**The stop rule is scoped by sign since 2026-12-07 (Neuro's doc 91, `neuro_contract::stop`).** Before, the
+first tool result typed `clears` ended an investigation, whatever it was about. Now each evidence card of the
+job is one sign, and a clearing result explains a card only when its alias stands on that card outside quoted
+text and its tool fits the card: reputation of a remote or a domain, or the flows of an inside host, for a
+connection or fan-out card; the DNS of the host, or the reputation of the domain, for a DNS card; exposure
+explains nothing. The investigation stops, with no further model call, only when no result supports the
+alert, every card is explained and no card was left out of the window. A clearing result that does not end
+it goes into the next call like any other. On Neuro's fresh set the old rule with the new tables stopped 27
+windows of several cards wrongly; this one stopped 1.
+
+- The harness applies it in `inv_result` before anything else is decided about a result
+  (`Harness::stops_cleared`), over the cards the model was shown and every result so far.
+- **Drift gate** (`neuro-contract/tests/stop91.rs`): all 130 vectors of
+  `docs/research/neuro/data/stop91-vectors.jsonl`, each step by step (the cards read with kind and aliases,
+  the omitted count, the cards explained, the decision); the reference's patterns are read from `stop91.py`.
+- **Stricter than the reference in one place, on purpose:** the reference reads with Unicode classes, this
+  reads ASCII (all the card builder writes outside quotes). A card or `REST` line with a non-ASCII byte
+  outside quotes makes the context unreadable, and an unreadable context never stops.
+- **Changed with it:** a clearing result after a supporting one no longer stops (it did, flagged "mixed" in
+  the ledger; the `StoppedCleared` record's code is now always 0).
+- **Not done:** "mixed" (some results clear, the investigation did not stop) as an outcome of its own in the
+  ledger and the owner's view. It needs a value in `conductor_core::abi`, which the kernel mirrors, so it is
+  asked of HomePods first (`WORKER_CORE_SYNC.md`). Nothing on a device fills a tool result yet.
+
 ## C0 boundaries (as approved)
 
 No change to `os/kernel` · no x86 dependency · no cloud deployment · no change to packet enforcement · no new
