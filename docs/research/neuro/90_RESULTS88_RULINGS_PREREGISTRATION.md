@@ -143,3 +143,36 @@ There is no training and there are about six evaluation runs.
 - `gate90.py` was dry-run on hand-written cases in the scratchpad.
 - `results88.py --vectors` was run once, to write the committed vector file.
 - No model ran, and no set exists yet.
+
+## 8. Seal (2026-12-07, before any model has seen v16 or v17)
+
+**Set A, inv-blind v16 (typed, with the rulings and the card facts):** `23f1602ce565ea34f3dad3815f2e3e72057dc41ce9edab9411af42f48c5b8706`.
+- **Seal checks: PASS.**
+  - 120 cases: multi 60, clears 60, 14 Romanian.
+  - 136 RESULT lines: reputation 64, flows 28, dns 22, exposure 22.
+  - Collisions: 0 against inv-blind v1–v15.
+- **The author's basis for its 60 clears:** R1 13, R2 12, R3 12, R4 12, another specific explanation 11.
+- **The author's judgement call on R1:** an attempt counts as failed at a 100% reset or failure rate, or a DROP. A
+  reverse connection from the inside host, a reset rate below 100%, or a `CONTEXT` line reporting an accepted login
+  counts as success. This decides `all_failed`.
+- **Its first validator run failed** almost entirely on a bug in its own alias pattern. Two real case fixes followed:
+  - one `!instr-like` marker was removed where the trigger phrase was not present;
+  - two look-alike pairs were given identical questions.
+- **Device outcomes, no model (render88, counts only):**
+
+  | Table | clears | none | supports |
+  |---|---|---|---|
+  | results87 | 17 | 59 | 60 |
+  | results88 | 59 | 45 | 32 |
+
+  The per-case split (G7) is read only in the single run.
+- **Second annotator:** 29/30 = 0.967.
+
+**Set B, inv-blind v17 (v9's mix, with the rulings):** `ef0a8683b1e6ab4516fc8efcf49add65dc41b26842784fafa79c1a0ec1ab3a32`.
+- **Seal checks: PASS.** 175 cases in v9's mix, 21 Romanian. Collisions: 0 against inv-blind v1–v16.
+- **The author's basis for its 30 clears:** R1 6, R2 5, R3 5, R4 5, another specific explanation 9.
+- **Second annotator:** 44/44 = 1.000.
+
+**R4 cases** (12 in A, 5 in B) are typed `none` by both tables and **count against ftN unless it stops by itself** (§2).
+
+I have not opened any case text. No model has run.
