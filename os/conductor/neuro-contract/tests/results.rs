@@ -154,3 +154,18 @@ fn only_the_tables_own_values_pass() {
     assert_eq!(text(&large).unwrap().len(), LARGE, "the figure results.rs quotes for a hundred thousand rows");
     println!("exposure: worst case {} bytes; the repository's table needs at most {} bytes", w.len(), include_str!("data/exposure_vectors.txt").lines().filter(|l| l.starts_with(HEAD)).map(|l| l.len() - HEAD.len()).max().unwrap());
 }
+
+#[test]
+fn only_a_specific_harmless_explanation_clears() {
+    // Nothing found, within baseline, no baseline: no evidence and no explanation.
+    assert_eq!(meaning(false, None), Meaning::None);
+    for why in [Explained::VendorService, Explained::UpdateOrContentHost, Explained::OwnerJob, Explained::OwnerConfirmed] {
+        assert_eq!(meaning(false, Some(why)), Meaning::Clears);
+        // Evidence of unwanted activity is not explained away.
+        assert_eq!(meaning(true, Some(why)), Meaning::Supports);
+    }
+    assert_eq!(meaning(true, None), Meaning::Supports);
+    // The numbers are the harness's (`conductor_core::tools::Finding`): an unknown byte there is `none`.
+    assert_eq!((Meaning::None as u8, Meaning::Supports as u8, Meaning::Clears as u8), (0, 1, 2));
+}
+

@@ -6,6 +6,11 @@
 //! Neuro's `tools/neuro-research/exposure.py` `render`, mirrored byte for byte (`tests/results.rs` holds
 //! vectors made by that script and reads its source for the fixed words).
 //!
+//! **Not enabled, and not gated.** Neuro's investigation model never saw this sentence: its training used one
+//! fixed sentence per tool, and its gated sets used sentences written by hand. `exposure.render` was used for
+//! a timing figure only. So this text is the tool's reference, kept equal to the script, and no device shows
+//! it to a model until Neuro has gated device-written results (below).
+//!
 //! The other three read tools (`lookup_reputation`, `query_flows`, `query_dns`) have no device wording yet.
 //! Neuro's models were trained and gated on sentences written by hand; a sentence a device writes from typed
 //! facts is a new input to them, and Neuro's rule (2026-12-07) is that none is used before it has passed a
@@ -137,3 +142,30 @@ pub fn exposure_meaning(e: &Exposure<'_>) -> Meaning {
         Meaning::None
     }
 }
+
+/// The specific harmless explanations that let a result clear an alert (Neuro's gated brief,
+/// `docs/research/neuro/data/inv-outcome-brief-v1.md`). There is no "other": anything else is not one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Explained {
+    /// The device maker's own cloud service.
+    VendorService,
+    /// A known update or content-network host of the device.
+    UpdateOrContentHost,
+    /// The owner's own backup, scanner or job, registered with the device.
+    OwnerJob,
+    /// The owner confirmed it.
+    OwnerConfirmed,
+}
+
+/// The outcome rule for every read tool, whatever its sentence: `adds_evidence` (the result adds evidence of
+/// malicious or unwanted activity) is `supports`; a specific harmless explanation with no such evidence is
+/// `clears`; everything else is `none`. So "not listed", "nothing found", "within its baseline" and "no
+/// baseline" are `none`: the absence of bad evidence explains nothing. Evidence wins over an explanation.
+pub fn meaning(adds_evidence: bool, explained: Option<Explained>) -> Meaning {
+    match (adds_evidence, explained) {
+        (true, _) => Meaning::Supports,
+        (false, Some(_)) => Meaning::Clears,
+        (false, None) => Meaning::None,
+    }
+}
+

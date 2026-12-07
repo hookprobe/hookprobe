@@ -354,13 +354,18 @@ An investigation's read tools are answered by the device (`RunTool`). The harnes
 call and writes `RESULT <tool> <alias>: <text>` into the next call's context; until now nothing said what
 `<text>` is, and the mock answered.
 
-- **`lookup_exposure` is defined** (`neuro_contract::results::exposure_text`, `no_std`): Neuro's
+- **`lookup_exposure` has its reference text, not yet enabled** (`neuro_contract::results::exposure_text`,
+  `no_std`). Neuro's investigation model never saw this sentence (the script was used for a timing figure), so
+  it is gated with the others before any device shows it to a model. It is Neuro's
   `exposure.py` `render`, byte for byte. Twenty-one vectors written by that script on the repository's table
   are reproduced (every device class, the unknown class, five product matches); a drift gate reads the
   script's fixed words. Only the table's own values pass: an id that is not an ATT&CK id or a CVE id, or more
   entries than the reference writes, is refused, and a class the table does not know is the unknown class.
 - **What it means** (`exposure_meaning`): a product match supports going on; a class alone and the unknown
   class mean nothing either way. It never clears an alert.
+- **One outcome rule for every read tool** (`results::meaning`, from Neuro's gated brief): a result that adds
+  evidence supports; one with a specific harmless explanation and no such evidence clears; everything else,
+  "nothing found" and "no baseline" included, is none.
 - **The other three read tools have no device wording, on purpose.** Neuro's models were trained and gated on
   sentences written by hand. Neuro's rule (2026-12-07): no sentence a device writes from typed facts is used
   before it has passed a pre-registered run, and `clears` needs a specific harmless explanation (the device
