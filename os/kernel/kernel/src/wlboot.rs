@@ -729,6 +729,85 @@ pub fn boot_engine_qemu(builtin: &'static [u8]) {
     let _ = admit_engine(&*qemu::store(), !builtin.is_empty() && !cfg!(feature = "kr2-degrade"));
 }
 
+/// CM5 (bench `wlmetal`): the eMMC with its DataVolume bounds set, or the step that failed. Before P10 the eMMC host's
+/// clock is not set yet (it shares `clk-emmc2` with the Wi-Fi SDHCI); set it as `p_model_emmc` does, three tries.
+#[cfg(feature = "wlmetal")]
+fn metal_dev() -> Result<arch_aarch64::emmc::Emmc, &'static str> {
+    let _ = arch_aarch64::mailbox::set_clock_rate(arch_aarch64::mailbox::CLK_EMMC2, 100_000_000);
+    let mut probed = arch_aarch64::emmc::Emmc::probe();
+    for _ in 0..2 {
+        if probed.is_ok() {
+            break;
+        }
+        let t = now();
+        while now().wrapping_sub(t) < freq() / 20 {} // 50 ms
+        probed = arch_aarch64::emmc::Emmc::probe();
+    }
+    let mut dev = probed.map_err(|_| "eMMC probe failed")?;
+    let mut mbr = [0u8; 512];
+    dev.read_block(0, &mut mbr).map_err(|_| "MBR read failed")?;
+    let dv = crate::datavol::DataVol::from_mbr(&mbr).ok_or("no DataVolume")?;
+    let (lo, hi) = dv.bounds();
+    dev.set_data_volume(lo, hi);
+    Ok(dev)
+}
+
+/// CM5 boot, kind 2 (bench `wlmetal`): decided once from the real artifact store, before the first `start_core`. The
+/// read is polled and the verify runs on core 0, both inside HBoot's trial window (K3 prints the two times). A store
+/// that cannot be read is K4: the built-in when the image has one, else no engine; never a stop.
+#[cfg(feature = "wlmetal")]
+pub fn boot_engine_metal(builtin: &'static [u8]) {
+    unsafe { BUILTIN_ENGINE = builtin };
+    let t0 = now();
+    match metal_dev() {
+        Ok(dev) => {
+            let d = admit_engine(&dev, !builtin.is_empty());
+            kprint!(" [WL] engine decision on metal: {} in {} ms (probe + read + verify), built-in in this image: {}\n",
+                match d.src { Src::Store => "store", Src::Builtin => "built-in", Src::None => "none" }, us(now().wrapping_sub(t0)) / 1000, !builtin.is_empty());
+        }
+        Err(why) => {
+            let d = Decision { decided: true, src: if builtin.is_empty() { Src::None } else { Src::Builtin }, why: Some(Why::Io), ..D0 };
+            set(Ty::WlEngine, d);
+            kprint!(" [WL] engine store not readable on metal ({}):\n", why);
+            report(Ty::WlEngine, &d);
+        }
+    }
+}
+
+/// CM5, after the `[HBoot-AB]` confirm (bench `wlmetal`): the slot is committed, so the engine's floor may advance to
+/// the svn admitted from the store this boot (K2). Only the two floor sectors are opened for writing.
+#[cfg(feature = "wlmetal")]
+pub fn on_confirm_metal(committed: bool) {
+    let dec = unsafe { *core::ptr::addr_of!(DEC) };
+    if !dec.iter().any(|d| d.decided && d.src == Src::Store) {
+        return;
+    }
+    if !committed {
+        kprint!(" [WL] the boot is not committed: svn floors stay\n");
+        return;
+    }
+    let mut dev = match metal_dev() {
+        Ok(d) => d,
+        Err(why) => {
+            kprint!(" [WL] boot committed but the store is not readable ({}): floors unchanged\n", why);
+            return;
+        }
+    };
+    let Some(store) = artstore::store_region(&dev) else {
+        kprint!(" [WL] boot committed but there is no store region: floors unchanged\n");
+        return;
+    };
+    let win = (store.0 + FLOOR_SECT, store.0 + FLOOR_SECT + 2);
+    if dev.arm_write_window(win.0, win.1) != win {
+        kprint!(" [WL] boot committed but the floor sectors could not be opened for writing: floors unchanged\n");
+        return;
+    }
+    match commit_with(&mut dev, &dec) {
+        Some(f) => kprint!(" [WL] boot committed: svn floors el0-harness {} engine {} (K2: advanced only after admission + commit)\n", f[0], f[1]),
+        None => kprint!(" [WL] boot committed but the floor table write failed: floors unchanged\n"),
+    }
+}
+
 /// QEMU boot, the `[HBoot-AB]` confirm: the slot is committed, so the floors may advance (K2).
 #[cfg(feature = "smpboot")]
 pub fn on_confirm() {
@@ -795,10 +874,16 @@ fn p_wl_load() {
     let floors = read_floors(&*d).1 == [1, 1];
     // the PR-2 store verifier (upload / activate) accepts the same dev-key packages
     let pr2 = [Ty::WlHarness, Ty::WlEngine].iter().all(|&t| artstore::entry(&*d, t).is_some_and(|e| artstore::verify_half(&*d, t, e.half, &[0; 32]).is_some_and(|(g, _, _)| g == 1)));
-    let pass = engine && harness && harness_gate && floors && pr2;
+    // CM5 2026-12-07: the boot's seal-at-rest migration must leave a workload alone. With a seal key present it copied
+    // the 345 KB engine package through a 64 KiB buffer and panicked on every boot of an AP image.
+    artstore::set_cfg_seal(Some([0x5a; 32]), 1);
+    let _ = artstore::migrate(d, false);
+    artstore::clear_cfg_seal();
+    let plain = [Ty::WlHarness, Ty::WlEngine].iter().all(|&t| artstore::entry(&*d, t).is_some_and(|e| e.sealed == 0 && artstore::verify_half(&*d, t, e.half, &[0; 32]).is_some_and(|(g, _, _)| g == 1)));
+    let pass = engine && harness && harness_gate && floors && pr2 && plain;
     kprint!(
-        " [P-wl-load] {} — ADR 0074 D3: the dev-key engine (kind 2, {} B ELF) admitted from the store before the first start_core, decided once, engine_load'ed, and [P-smp-simd] / [P-smp-engine] answered with it={} | el0-harness (kind 1, {} B ELF) admitted from the store, loaded through harness::load_from into a fresh address space + supervisor entry, [P-harness] PASS with it={}/{} | K2 floors after the [HBoot-AB] commit = 1/1={} | the PR-2 store verifier accepts both={} ([WL-TIMING] lines above: K3)\n",
-        if pass { "PASS" } else { "FAIL" }, en.elf_end.saturating_sub(en.elf_off), engine, he.elf_end.saturating_sub(he.elf_off), harness, harness_gate, floors, pr2
+        " [P-wl-load] {} — ADR 0074 D3: the dev-key engine (kind 2, {} B ELF) admitted from the store before the first start_core, decided once, engine_load'ed, and [P-smp-simd] / [P-smp-engine] answered with it={} | el0-harness (kind 1, {} B ELF) admitted from the store, loaded through harness::load_from into a fresh address space + supervisor entry, [P-harness] PASS with it={}/{} | K2 floors after the [HBoot-AB] commit = 1/1={} | the PR-2 store verifier accepts both={} ([WL-TIMING] lines above: K3) | the seal-at-rest migration (a seal key present) leaves both packages plaintext and verifiable={}\n",
+        if pass { "PASS" } else { "FAIL" }, en.elf_end.saturating_sub(en.elf_off), engine, he.elf_end.saturating_sub(he.elf_off), harness, harness_gate, floors, pr2, plain
     );
 }
 

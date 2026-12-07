@@ -254,6 +254,11 @@ kr2 = ["hal/workload", "boot-abi/otaverify"]
 # BENCH ONLY (QEMU gate [P-wl-degrade-boot], never shipped): smpboot's store holds a wrong-key engine package and no
 # harness package and the built-ins are not used, so the real boot path runs K4 (workers without an engine, no stop).
 kr2-degrade = ["smpboot"]
+# BENCH ONLY (CM5, never shipped): ADR 0074 kind 2 on metal. The engine is admitted from the real artifact store before
+# the worker cores start, and its svn floor advances after the committed boot. `wl-nobuiltin` leaves the engine out of
+# the image, so the store package is the only engine (what PR-4 does for the shipping flavour).
+wlmetal = ["kr2", "smpengine", "p15-write", "netsvc"]
+wl-nobuiltin = ["wlmetal"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
