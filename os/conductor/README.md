@@ -388,7 +388,22 @@ What the rendering keeps honest:
 - `"`, `\`, control characters, `<` and `>` are escaped, so the text cannot leave its string or start markup.
 - Too small a buffer gives nothing, never a cut object (`view::RENDER_MAX` is always enough).
 
-Tests: `conductor-mock/tests/answer_view.rs` (7), including a drift gate that reads the UI's type file and the
+**An investigation's steps leave the harness too (same day).** After an investigation's end the payload is
+its steps (`view::STEPS_V1`): the text `Harness::write_sequence` writes, one line per model call, tools and
+aliases only. `abi::decode_steps` takes it only if it is what that function can write (printable ASCII, every
+line beginning `call` and a number, at most eight lines), and the rendered object lists it as `steps`. No tool
+result and no free text of the model is in it.
+
+**Fuzzed.** The two payload readers and the renderer run in the decoder fuzz (`tests/fuzz.rs`, 200,000 inputs
+by default): nothing panics, every ending renders within `RENDER_MAX`, and whatever is rendered is one object
+with no raw control character and no `<` or `>`.
+
+**The engine behind the device's own worker** (`tests/p0_worker.rs`): the tiny model through harness,
+capability, worker, engine and verifier on `Tier::P0` with remote execution off gives the LAN node's answer
+byte for byte, asks for no lease, and its end renders with the model's name. It is the build-host form of the
+gate row KR-11 step 6 asks for.
+
+Tests: `conductor-mock/tests/answer_view.rs` (9), including a drift gate that reads the UI's type file and the
 route it calls. The mock kernel now checks the shown answer of every verified job in every test against what
 the harness holds.
 
