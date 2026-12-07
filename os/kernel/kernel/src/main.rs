@@ -20541,7 +20541,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
+        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "shedmid")] p_model_shed(a, helper, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -21892,6 +21892,158 @@ fn model_pair_lost(lost: usize, other: Option<&mut arch_aarch64::smp::Port>, fre
     }
     arch_aarch64::smp::pair_lost();
     (true, "the other helper left, then the lost word was set")
+}
+
+/// M2.4 step c: while a job runs, its helpers follow the temperature budget. One change per call: a helper too many
+/// is stopped (the second one first), a helper the budget allows again is started. The engine's rule (Conductor,
+/// sync note on N helpers): a cancel word may be set at any time; "a helper that arrives mid-job is used from the
+/// next product on; one that leaves costs nothing but time". `on` = (first helper running, second helper running).
+/// Returns what it did: -1 stopped one, +1 started one, 0 nothing, and whether a stop was clean.
+/// Bench-only until a shipping job dispatcher exists (KR-5): that dispatcher's wait loop is where this belongs.
+#[cfg(feature = "shedmid")]
+fn model_helpers_follow(a: &arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, third: Option<&mut arch_aarch64::smp::Port>, on: &mut (bool, bool), freq: u64) -> (i8, bool) {
+    let allowed = crate::soctemp::engine_cores() as usize;
+    let have = 1 + usize::from(on.0) + usize::from(on.1);
+    if allowed < have {
+        if on.1 {
+            on.1 = false;
+            return (-1, third.is_some_and(|h3| model_pair_stop(h3, true, freq).0));
+        }
+        on.0 = false;
+        return (-1, model_pair_stop(helper, true, freq).0);
+    }
+    if allowed > have {
+        if !on.0 {
+            on.0 = model_pair_start(a, helper);
+            return (i8::from(on.0), true);
+        }
+        if !on.1 {
+            on.1 = third.is_some_and(|h3| model_helper_start(h3));
+            return (i8::from(on.1), true);
+        }
+    }
+    (0, true)
+}
+
+/// `[P-model-shed]` (bench `shedmid`, CM5; multicore plan M2.4 step c): the board gets hot in the middle of a job.
+/// The explainer's reference job starts on three cores; 5 s in the faked reading goes to 85 C, the budget sheds a
+/// core a second and `model_helpers_follow` stops the helpers one by one; 12 s in the reading goes to 45 C and they
+/// come back. The lead never stops. The answer must be the golden one, every stop clean, and the job must have run
+/// on one core and on three again before it ended. The job follows `[P-model-real]`, so the engine does not feed
+/// the kept prompt again (metal: 26.8 s, all of it the answer phase): the helpers leave and return between answer
+/// tokens. The prompt phase is not exercised by this row.
+#[cfg(feature = "shedmid")]
+fn p_model_shed(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::smp::{self, worker::job, RESULT_BYTES};
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    const HOT_AT_S: u64 = 5;
+    const COOL_AT_S: u64 = 12;
+    let golden = model_real::ANSWER;
+    let prompt_len = MODEL_REAL_PROMPT_LEN.load(core::sync::atomic::Ordering::Relaxed);
+    let ms = |ticks: u64| ticks * 1000 / freq;
+    let Some(r) = a.result() else {
+        kprint!(" [P-model-shed] SKIP no result region\n");
+        return;
+    };
+    let mut third = smp_deferred_port(smp::helpers()[1]);
+    if prompt_len == 0 || third.is_none() {
+        kprint!(" [P-model-shed] SKIP needs the prompt of [P-model-real] and two helpers\n");
+        return;
+    }
+    // A cool board first: the budget back at three cores (a reading a second gives one core back).
+    crate::soctemp::fake_set(Some(45_000));
+    let t = now();
+    while crate::soctemp::engine_cores() < 3 && now().wrapping_sub(t) < freq * 10 {
+        core::hint::spin_loop();
+    }
+    r.fill(0);
+    a.set_cancel(false);
+    smp::mate_reset();
+    let mut on = (model_pair_start(a, helper), false);
+    on.1 = on.0 && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+    if !on.1 {
+        if on.0 {
+            let _ = model_pair_stop(helper, true, freq);
+        }
+        crate::soctemp::fake_set(None);
+        kprint!(" [P-model-shed] SKIP the job did not get two helpers\n");
+        return;
+    }
+    if !a.submit(job::Job { id: 985, op: job::op::ENGINE_INFER | job::op::LONE2, a: 0, b: prompt_len as u64 }) {
+        kprint!(" [P-model-shed] FAIL job ring full\n");
+        smp_gate_fail();
+    }
+    a.doorbell();
+    let t0 = now();
+    let (mut stops, mut starts, mut clean, mut min_cores, mut back_at, mut one_since, mut one_ms) = (0u32, 0u32, true, 3usize, None::<u64>, None::<u64>, 0u64);
+    let (mut hot, mut cool, mut cancelled) = (false, false, false);
+    let d = loop {
+        if let Some(d) = a.poll() {
+            break d;
+        }
+        let t = now();
+        let s = t.wrapping_sub(t0) / freq;
+        if !hot && s >= HOT_AT_S {
+            hot = true;
+            crate::soctemp::fake_set(Some(85_000));
+            kprint!(" model-shed: t=+{} s: the reading goes to 85 C ({} answer tokens so far)\n", s, a.progress());
+        }
+        if !cool && s >= COOL_AT_S {
+            cool = true;
+            crate::soctemp::fake_set(Some(45_000));
+            kprint!(" model-shed: t=+{} s: the reading goes to 45 C ({} answer tokens so far)\n", s, a.progress());
+        }
+        let (did, ok) = model_helpers_follow(a, helper, third.as_deref_mut(), &mut on, freq);
+        if did != 0 {
+            let cores = 1 + usize::from(on.0) + usize::from(on.1);
+            clean &= ok;
+            if did < 0 { stops += 1 } else { starts += 1 }
+            min_cores = min_cores.min(cores);
+            let t = now();
+            if cores == 1 {
+                one_since = Some(t);
+            } else if let Some(t1) = one_since.take() {
+                one_ms += ms(t.wrapping_sub(t1));
+            }
+            if cores == 3 && cool && back_at.is_none() {
+                back_at = Some(t);
+            }
+            kprint!(
+                " model-shed: t=+{} ms: budget {} core(s): a helper {} ({}); the job runs on {} core(s)\n",
+                ms(t.wrapping_sub(t0)), crate::soctemp::engine_cores(), if did < 0 { "stopped" } else { "started" }, if ok { "clean" } else { "NOT clean" }, cores
+            );
+        }
+        if !cancelled && t.wrapping_sub(t0) > freq * 15 * 60 {
+            a.set_cancel(true);
+            cancelled = true;
+        }
+    };
+    let t_end = now();
+    a.set_cancel(false);
+    let stop = if on.0 { model_pair_stop(helper, true, freq) } else { (true, "not running at the end") };
+    let stop3 = match third.as_deref_mut() {
+        Some(h3) if on.1 => model_pair_stop(h3, true, freq),
+        _ => (true, "not running at the end"),
+    };
+    crate::soctemp::fake_set(None);
+    let word = |i: usize| u32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+    let (toks, reused) = (word(0), word(3));
+    let n = d.value as usize;
+    let identical = !cancelled && d.status == job::status::OK && n <= RESULT_BYTES - HEADER && &r[HEADER..HEADER + n] == golden;
+    let ok = identical && clean && min_cores == 1 && stops == 2 && starts == 2 && back_at.is_some() && stop.0 && stop3.0;
+    kprint!(
+        " [P-model-shed] {} M2.4 step c: the temperature budget takes helpers away in the middle of a job and gives them back. Faked 85 C from +{} s, 45 C from +{} s: {} helper stops (all clean: {}), {} starts, fewest cores {}, {} ms on one core, three cores again at +{} ms; the lead never stopped: status {:#x}, answer {} B BYTE-IDENTICAL to the golden one: {}, {} answer tokens, {} prompt tokens not fed again; total {} ms (the same job on three cores throughout: [P-model-real] above); helpers at the end: {}; {}\n",
+        if ok { "PASS" } else { "FAIL" }, HOT_AT_S, COOL_AT_S, stops, clean, starts, min_cores, one_ms, back_at.map_or(0, |t| ms(t.wrapping_sub(t0))),
+        d.status, n, if identical { "yes" } else { "NO" }, toks, reused, ms(t_end.wrapping_sub(t0)), stop.1, stop3.1
+    );
+    if !ok {
+        smp_gate_fail();
+    }
 }
 
 /// `[P-model-lost]` (bench `helplost`, CM5; conductor #2021): a helper core dies inside a piece. The explainer's

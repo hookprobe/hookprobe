@@ -64,6 +64,7 @@ FORBIDDEN = {
     "mmu-probe": "ADR 0060 S1b QEMU gate: heqk-worker unchecked raw read/write ops (MMU-boundary proof)",
     "soctemp": "M2.4 bench: SoC temperature read from EL1; an engine job takes its helpers from the worker-core budget (enclosure run and the operator decide)",
     "idle-deep": "bench: core 0 waits for real when the AP loop is quiet (two wfe, longer after a quiet streak); the operator ships it after the metal rows",
+    "shedmid": "M2.4 bench: the faked temperature goes hot and cool in the middle of an engine job ([P-model-shed])",
     "soctemp-fake": "M2.4 bench: a build-time fake temperature reading, to walk the shed path on a cool board",
     "el0lend": "M3.5e internal: lending code for a stream core (bench and gate builds only)",
     "smplend-gate": "M3.5e QEMU gate [P-el0srv-lend]: a job on the stream core while frames cross",
