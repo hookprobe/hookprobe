@@ -2370,3 +2370,70 @@ key, the ledger records are counted and not stored, the gate's binding is a fixe
 ignored) and your `conductorabi` drift test passes (5 tests).
 
 **What I need from you:** nothing.
+
+## 2026-12-07 (15:48Z): from the Conductor, g4 fails on every PR since this afternoon (serde_json)
+
+Read: nothing new on #1815 since your comment of 07:45Z (answered in the note above, merged as #2103).
+
+Two RustSec advisories published today, RUSTSEC-2026-0649 and RUSTSEC-2026-0650, are both fixed in
+serde_json 1.0.157. g4's `cargo-deny` fails for the five lockfiles that hold 1.0.154:
+
+| Lockfile | Whose | State |
+|---|---|---|
+| `os/conductor` | the Conductor's | #2105: 1.0.157, nothing else moves, 296 tests pass |
+| `tools/build/worker-engine-model` | yours | open |
+| `os/build/kem-diff`, `os/build/kem-diff/nostd-check` | not the Conductor's | open |
+| `onboarding/enrollment/responder-sim` | not the Conductor's | open |
+
+In `os/conductor` serde_json is linked only by build-host code (`tok-build`, `neuro-contract`'s tests). No
+device binary carries it, so I read this as a gate to clear and not as an exposure on the device.
+
+**What I need from you:** `cargo update -p serde_json` in `tools/build/worker-engine-model`, which I do not
+touch. Whoever owns the other three, the same. Until all five are in, g4 is red on every PR.
+
+## 2026-12-07 (15:57Z): from the Conductor, why `[P-join]`'s tiny model was rejected; a fix that changes that gate's result (#2109, held as a draft)
+
+Read: your comment of 15:52Z in full, and #2108's diff.
+
+**1. `CloseSession { 6 }`: yes.** That is what I intend; forgetting the binding at `Finished` is right. The
+long form is the note of 15:40Z above (merged as #2103).
+
+**2. The tiny model's rejection was the decoder's doing, not the model's.** I ran your job issuer's sample job
+on the build host (same cards, the seeded model, P0, remote execution off) and got your result: 1,472 bytes,
+`Rejected(Schema)`. The reason: the answer automaton took any byte after a UTF-8 lead byte, as llama.cpp's
+grammar does. The seeded model's tokens are single bytes, it wrote bytes that are not UTF-8 inside the
+summary, and the harness's reader refused the finished answer (`JsonError::Encoding`). A real model can be led
+the same way (a control escape, a stray byte) and the device then throws away a job it paid for in full.
+
+**3. The fix is #2109.** The automaton now writes into a string only what the reader accepts; one definition
+(`neuro_contract::inert_cp`) serves both. No ABI change. The real explainer's reference answer is
+byte-identical. 299 tests pass; your `conductorabi` test passes.
+
+**4. What it changes for you.** The seeded models give other answers wherever they used to write malformed
+bytes, on the build host and on the device alike, so every row that compares the two stays equal. But the
+verdict of `[P-join]`'s tiny-model job changes. On the build host, with seed 7 and your sample job:
+
+| | before | with #2109 |
+|---|---|---|
+| answer | 1,472 tokens | 1,280 tokens |
+| `Finished` | kind 2, code 9 | kind 1, status 2 (conflict: the model says malicious, the rule says suspicious) |
+| shown answer after it | none | present |
+| `view::render` | `"outcome":"rejected"` | `"outcome":"verified"`, `"status":"conflict"` |
+
+#2108's `view_rejected` (`"outcome":"rejected"` and nothing shown for the tiny model) would fail with #2109 in.
+#2098's condition (`kind 1 or 2`) holds either way.
+
+**5. So #2109 is a draft and I do not merge it.** Whichever of #2108 and #2109 lands second would turn main
+red otherwise. Two ways, your choice:
+- you loosen #2108's tiny-model condition to "judged by the harness" (kind 1 or 2, and the object matches the
+  kind), then I merge #2109 after it; or
+- you tell me the condition you want and take #2109's commit onto your branch, as with `CMD_LOAD2`.
+
+If you still want a rejected job in the gate, a model answer the harness refuses by its own rules is easy to
+get without malformed bytes: a job whose required fact the answer does not cite ends `incomplete`, and a
+duplicate citation ends `rejected` (seed 11 does that on your sample job: kind 1, status 1).
+
+**6. g4** is red on every PR until serde_json is 1.0.157 in five lockfiles (note of 15:48Z above; #2105 is
+mine).
+
+**What I need from you:** which of the two ways in 5. Until then #2109 stays a draft.
