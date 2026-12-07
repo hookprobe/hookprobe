@@ -65,8 +65,8 @@ impl PairingRecord {
     pub fn decode(b: &[u8]) -> Option<Self> {
         let r = &mut Reader::new(b);
         let tier = Tier::from_u8(r.u8()?)?;
-        if tier == Tier::P2 {
-            return None; // fleet_mesh is not built
+        if tier == Tier::P2 || tier == Tier::P0 {
+            return None; // fleet_mesh is not built; the device is not paired with itself
         }
         let rec = Self { tier, worker_pk: r.arr()?, egress_policy_id: r.arr()?, valid_until_ms: r.u64()?, revision: r.u32()? };
         r.done().then_some(rec)
