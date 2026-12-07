@@ -458,6 +458,11 @@ pub struct Joined {
     pub events: u32,
     /// `Finished { kind, code, status, shown }`.
     pub finished: Option<(u8, u16, u8, u8)>,
+    /// What the owner is shown (ADR 0071 C4): the Conductor's `view::render` of the job's end, one JSON object in
+    /// Mission Control's planner shape. Empty when the job never finished. The caller keeps it for the incident.
+    pub view: Vec<u8>,
+    /// The verified job's shown-answer payload decoded (the model's summary is in `view` only then).
+    pub shown: bool,
 }
 
 /// KR-11 step 5 (`os/conductor/KERNEL_REQUESTS.md`): one job the whole way on this device. The harness (EL0) decides
@@ -468,7 +473,7 @@ pub struct Joined {
 /// signer already records every signature and refusal (KR-3 (6)); the harness's own records have no store yet.
 /// `clock`: the device's monotonic milliseconds, read before every event.
 #[cfg(all(feature = "kr3", feature = "netsvc"))]
-pub fn join<D: BlockDev, K: ResultKey, X: Executor>(s: &mut crate::harness::Server, w: &mut Worker<D, K, X>, env: &conductor_core::place::Env, job: &[u8], binding: [u8; 32], clock: &mut dyn FnMut() -> u64) -> Joined {
+pub fn join<D: BlockDev, K: ResultKey, X: Executor>(s: &mut crate::harness::Server, w: &mut Worker<D, K, X>, env: &conductor_core::place::Env, job: &[u8], model: &[u8; 32], binding: [u8; 32], clock: &mut dyn FnMut() -> u64) -> Joined {
     use alloc::collections::VecDeque;
     use conductor_core::abi::{HostAction, OUT_MAX};
     use conductor_core::harness::Event;
@@ -568,7 +573,19 @@ pub fn join<D: BlockDev, K: ResultKey, X: Executor>(s: &mut crate::harness::Serv
                 HostAction::Propose(c) => crate::harness::stage(now, c),
                 HostAction::Ledger(_) => j.ledger += 1,
                 HostAction::StartLease { .. } | HostAction::EndLease { .. } => j.leases += 1,
-                HostAction::Finished { kind, code, status, shown, .. } => j.finished = Some((*kind, *code, *status, *shown)),
+                HostAction::Finished { kind, code, status, shown, l0, model: mv } => {
+                    j.finished = Some((*kind, *code, *status, *shown));
+                    // the payload after a Finished: a verified job's shown answer, an investigation's steps
+                    let fin = conductor_core::view::Fin { kind: *kind, code: *code, status: *status, shown: *shown, l0: *l0, model: *mv };
+                    let sh = if *kind == 1 { conductor_core::abi::decode_shown(o.payload) } else { None };
+                    let steps = if *kind == 5 { conductor_core::abi::decode_steps(o.payload) } else { None };
+                    j.shown = sh.is_some();
+                    let mut buf = alloc::vec![0u8; conductor_core::view::RENDER_MAX];
+                    if let Some(n) = conductor_core::view::render(&fin, sh.as_ref(), steps, model, &mut buf) {
+                        buf.truncate(n);
+                        j.view = buf;
+                    }
+                }
             }
         }
         if j.finished.is_some() {
@@ -576,6 +593,27 @@ pub fn join<D: BlockDev, K: ResultKey, X: Executor>(s: &mut crate::harness::Serv
         }
     }
     j
+}
+
+/// Gate only: the summary of [`Scripted`]'s answer.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+const SCRIPT_SUMMARY: &[u8] = b"A new destination pattern on one device.";
+
+/// Gate only: compute that answers every call with one fixed answer in the explainer's schema (the tiny gate model
+/// cannot). It stands in for the real model so the verified end of a job is exercised in QEMU.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+struct Scripted;
+
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl Executor for Scripted {
+    fn run(&mut self, _op: u8, _model: &[u8; 32], _prompt: &[u8], out: &mut [u8]) -> Result<Run, u16> {
+        let t: &[u8] = br#"{"verdict":"insufficient_evidence","severity":"medium","summary":"A new destination pattern on one device.","evidence":["F1"],"entities":[],"next_step":"investigate","confidence":50}"#;
+        out.get_mut(..t.len()).ok_or(code::OUTPUT)?.copy_from_slice(t);
+        Ok(Run { len: t.len(), compute_ms: 1, ttft_ms: 1 })
+    }
+    fn quote(&self, _q: &frame::QuoteRequest) -> (bool, u32, u32, u8) {
+        (true, 0, 0, 0)
+    }
 }
 
 /// `[P-join]` (QEMU): KR-11 steps 5 and 6. A standalone device (remote execution off, no pairing) explains its own
@@ -618,20 +656,27 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
         let exec = RingExecutor { port: &mut *port, serves: model, jobs: 0, corrupt: false };
         let mut w = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, dpk, Tier::P0)?;
         // 1. no key stated: the harness asks, the signer refuses, the node is never asked
-        let a = join(&mut s, &mut w, &env, job, [0x71; 32], &mut clock);
+        let a = join(&mut s, &mut w, &env, job, &model, [0x71; 32], &mut clock);
         // 2. the key stated: the whole way
         crate::condsign::set_local(Some(pk));
-        let b = join(&mut s, &mut w, &env, job, [0x72; 32], &mut clock);
+        let b = join(&mut s, &mut w, &env, job, &model, [0x72; 32], &mut clock);
         crate::condsign::set_local(None);
         let jobs = w.executor().jobs;
+        drop(w);
+        // 2b. a node whose compute answers as an explainer does (a scripted answer in the contract's schema, citing
+        //     the window's first flow): the harness verifies it and the owner's object carries the model's summary
+        let mut w3 = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), Scripted, dpk, Tier::P0)?;
+        crate::condsign::set_local(Some(pk));
+        let v = join(&mut s, &mut w3, &env, job, &model, [0x73; 32], &mut clock);
+        crate::condsign::set_local(None);
         // 3. the same job through CMD_LOAD's environment: no local worker in it, remote execution off
         let c = s.load_job(&env, job).then(|| {
             let mut out = [0u8; conductor_core::abi::OUT_MAX];
             s.event(clock(), &conductor_core::harness::Event::Start, &mut out).map(|o| crate::harness::absorb(0, &o))
         });
-        Some((a, b, c.flatten(), jobs, dpk))
+        Some((a, b, c.flatten(), jobs, dpk, v))
     });
-    let Some(Some((a, b, c, jobs, dpk))) = r else {
+    let Some(Some((a, b, c, jobs, dpk, v))) = r else {
         kprint!(" [P-join] FAIL the gate's signer or node could not be set up\n");
         return false;
     };
@@ -642,13 +687,19 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
     // the harness judged the model's answer itself: verified (1) or rejected (2), never refused / aborted
     let judged = b.finished.is_some_and(|f| f.0 == 1 || f.0 == 2);
     let old_env = c.is_some_and(|st| st.open_session.is_none() && st.finished.is_some_and(|f| f.0 == 3));
-    let pass = refused && whole && judged && old_env;
+    // the owner's object (view::render): the tiny model's is a rejection in the device's words; the scripted node's
+    // is verified and carries the summary and the model's digest
+    let has = |h: &[u8], n: &[u8]| h.windows(n.len()).any(|w| w == n);
+    let view_rejected = has(&b.view, b"\"outcome\":\"rejected\"") && !b.shown && !has(&b.view, SCRIPT_SUMMARY);
+    let view_verified = v.finished.is_some_and(|f| f.0 == 1) && v.shown && has(&v.view, SCRIPT_SUMMARY) && has(&v.view, conductor_core::view::MODEL_PREFIX.as_bytes()) && has(&v.view, b"\"outcome\":\"verified\"") && v.view.first() == Some(&b'{') && v.view.last() == Some(&b'}');
+    let pass = refused && whole && judged && old_env && view_rejected && view_verified;
     let ms = now().wrapping_sub(t0) * 1000 / freq();
     kprint!(
-        " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | {} ms, {} worker jobs\n",
-        if pass { "PASS" } else { "FAIL" }, cap_ok, jobs, b.frames.len(), final_ok, text.len(), b.finished, b.events, b.ledger, b.closed, b.leases == 0, a.sign_refused, refused, old_env, ms, port.served() - served0
+        " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | the owner's object (view::render): rejected in the device's words, {} B, no model text={}; a node answering in the contract's schema -> Finished {:?}, verified, {} B with the model's summary and digest={} | {} ms, {} worker jobs\n",
+        if pass { "PASS" } else { "FAIL" }, cap_ok, jobs, b.frames.len(), final_ok, text.len(), b.finished, b.events, b.ledger, b.closed, b.leases == 0, a.sign_refused, refused, old_env, b.view.len(), view_rejected, v.finished, v.view.len(), view_verified, ms, port.served() - served0
     );
     if !pass {
+        kprint!("   [P-join] scripted run: lost {} opened {:?} signed {} refused {:?} sends {} node {}/{} finished {:?} shown {} view {}\n", v.lost, v.opened, v.signed, v.sign_refused, v.sends, v.node_done, v.node_other, v.finished, v.shown, core::str::from_utf8(&v.view).unwrap_or("?"));
         kprint!("   [P-join] no-key run: lost {} opened {:?} signed {} sends {} finished {:?} | key run: lost {} opened {:?} signed {} refused {:?} sends {} node done/other {}/{} err {:?} tools {} | old env {:?}\n", a.lost, a.opened, a.signed, a.sends, a.finished, b.lost, b.opened, b.signed, b.sign_refused, b.sends, b.node_done, b.node_other, err, b.tools, c);
     }
     pass
