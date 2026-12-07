@@ -3,30 +3,37 @@
 //!
 //! The harness writes `RESULT <tool> <alias>: <text>` into the next call's context and types what the result
 //! means (`supports`, `clears`, `none`; doc 56). This module writes the text and the meaning for the four read
-//! tools, from fixed tables. It mirrors Neuro's reference byte for byte: `tools/neuro-research/results87.py`
-//! (which is `results86.py` with one changed rule) and, for `lookup_exposure`, `exposure.py`'s `render`.
+//! tools, from fixed tables. It mirrors Neuro's reference byte for byte: `tools/neuro-research/results88.py`
+//! (`results87.py`, itself `results86.py` with one changed rule, plus the operator's rulings of 2026-12-07 as
+//! typed outcomes) and, for `lookup_exposure`, `exposure.py`'s `render`.
 //!
-//! **Gated.** Neuro's doc 87 (2026-12-07) ran the investigation model on these sentences and outcomes on a
-//! fresh sealed set and passed its five criteria. Doc 86 had failed on the same tables with one rule the other
-//! way round: there, the shape of the traffic (a large upload, reaching local devices) counted as evidence even
-//! when the owner's registered job explained it.
+//! **Gated.** Neuro's doc 91 (2026-12-07) passed its five criteria on a fresh sealed set with these tables,
+//! the investigation model ftN and the stop rule scoped by sign. The tables are not safe with the older stop
+//! rule (any first result typed `clears` ends the investigation): doc 90 failed on exactly that, with more
+//! investigations stopped wrongly on windows of several cards. The history before: doc 87 passed with
+//! results87; doc 86 failed with one flows rule the other way round.
 //!
-//! **Drift gate.** `tests/results87.rs` reproduces every vector of
-//! `docs/research/neuro/data/results87-vectors.jsonl` (the line and the outcome; invalid facts must be
-//! refused) and reads the two scripts for the fixed words.
+//! **Drift gate.** `tests/results88.rs` reproduces every vector of
+//! `docs/research/neuro/data/results88-vectors.jsonl` (the line and the outcome; invalid facts must be
+//! refused) and reads the three scripts for the fixed words.
 //!
 //! **The rules, per tool** (they differ, so there is no one rule above them):
-//! - `lookup_reputation`: listed on a feed is `supports`, whatever else the address is. Not listed and the
-//!   device maker's cloud, an update service or a content network is `clears`. Not listed and the owner's
-//!   internet provider, a hosting provider or nothing is `none`. (The provider's network clearing is reported
-//!   by Neuro for the operator's ruling and is **not** used here.)
+//! - `lookup_reputation`: listed on a feed is `supports`, whatever else the address is, with one exception
+//!   (ruling R1): a scanner or a source of password guessing whose traffic is inbound, was blocked on the wire
+//!   and failed in every attempt is `clears`, and the sentence says so. Not listed and the device maker's
+//!   cloud, an update service, a content network or the owner's internet provider (ruling R3) is `clears`.
+//!   Not listed and a hosting provider or nothing is `none`. The three facts about the inbound traffic come
+//!   from the job's own alert card, not from a feed.
 //! - `query_flows`: explained by the owner's registered job or by the device's own vendor endpoints is
 //!   `clears`, whatever the shape; the shape is then stated as plain facts. Unexplained with a shape (local
 //!   scan, ten or more new hosts, three times the usual volume, new periodic connections) is `supports`.
 //!   Anything else is `none`.
-//! - `query_dns`: random-looking names, long subdomains or mostly failed lookups are `supports`, also for a
-//!   device that otherwise asks only for its vendor's names. Only the vendor's names is `clears`. Else `none`.
-//! - `lookup_exposure`: a known-exploited weakness that matches the product is `supports`. It never clears.
+//! - `query_dns`: a device that asks only for its vendor's names and sends no long subdomains is `clears`
+//!   (ruling R2), also when the names look random or most lookups fail; random-looking names are then stated
+//!   as the vendor's. Otherwise random-looking names, long subdomains or mostly failed lookups are `supports`,
+//!   else `none`. Long subdomains stay evidence for every device.
+//! - `lookup_exposure`: a known-exploited weakness that matches the product is `supports`. It never clears
+//!   (ruling R4 is a stop without `clears` and is not typed here).
 //!
 //! Invalid facts are refused (`ContractError::Invalid`); the harness then writes no `RESULT` line and types
 //! `none`. Nothing here takes text from outside: every word is this module's, the numbers are the caller's.
@@ -157,7 +164,7 @@ pub fn exposure_meaning(e: &Exposure<'_>) -> Meaning {
     }
 }
 
-// ---- lookup_reputation, query_flows, query_dns: results87.py ----
+// ---- lookup_reputation, query_flows, query_dns: results88.py ----
 
 /// `results86.NUM`: a count up to ten is written as a word.
 const NUM: [&str; 11] = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -276,6 +283,13 @@ pub struct Reputation {
     pub category: Option<Category>,
     /// [`infra`] bits, at most two.
     pub infra: u8,
+    /// The job's alert card shows inbound traffic from this address toward an inside host.
+    pub inbound: bool,
+    /// The wire dropped or rate-limited that inbound traffic. Only with `inbound`.
+    pub blocked: bool,
+    /// Every inbound attempt failed and nothing shows the address reaching the inside host. Only with
+    /// `inbound`.
+    pub all_failed: bool,
 }
 
 /// Why a device's flows are no surprise (`query_flows`' `explained`).
@@ -348,7 +362,7 @@ pub const FAILED_LOOKUPS_MIN: u32 = 20;
 pub const FAILED_PCT_SUPPORT: u32 = 50;
 
 fn reputation(f: &Reputation, out: &mut (impl Sink + ?Sized)) -> Result<Meaning, ContractError> {
-    if (f.feeds == 0) != f.category.is_none() || f.infra & !infra::ALL != 0 || f.infra.count_ones() > infra::MAX {
+    if (f.feeds == 0) != f.category.is_none() || f.infra & !infra::ALL != 0 || f.infra.count_ones() > infra::MAX || ((f.blocked || f.all_failed) && !f.inbound) {
         return Err(ContractError::Invalid);
     }
     let what = |out: &mut dyn Sink| -> Result<(), ContractError> {
@@ -373,12 +387,18 @@ fn reputation(f: &Reputation, out: &mut (impl Sink + ?Sized)) -> Result<Meaning,
             out.put(b"; the address is ")?;
             what(&mut Dyn(out))?;
         }
+        // Ruling R1 (results88): background scanning that was blocked and failed.
+        if matches!(cat, Category::Scanner | Category::Bruteforce) && f.inbound && f.blocked && f.all_failed {
+            out.put(b"; the inbound attempts were blocked and all failed")?;
+            return Ok(Meaning::Clears);
+        }
         return Ok(Meaning::Supports);
     }
     if f.infra != 0 {
         what(&mut Dyn(out))?;
         out.put(b", not on any feed")?;
-        return Ok(if f.infra & infra::CLEARS != 0 { Meaning::Clears } else { Meaning::None });
+        // Ruling R3 (results88): the owner's internet provider clears as the other three do.
+        return Ok(if f.infra & (infra::CLEARS | infra::ISP) != 0 { Meaning::Clears } else { Meaning::None });
     }
     out.put(b"not on any feed; no other record")?;
     Ok(Meaning::None)
@@ -464,6 +484,16 @@ fn dns(f: &Dns, out: &mut (impl Sink + ?Sized)) -> Result<Meaning, ContractError
     if f.failed_pct > 100 || f.generated > f.lookups || (f.generated_contacted && f.generated == 0) {
         return Err(ContractError::Invalid);
     }
+    // Ruling R2 (results88): only the vendor's names and no long subdomains clears, whatever else.
+    if f.vendor_only && !f.long_subdomains {
+        if f.generated >= GENERATED_SUPPORT {
+            out.dec(f.generated)?;
+            out.put(b" random-looking names, all of them the vendor's own, an update service's or a content network's")?;
+        } else {
+            out.put(b"only the vendor's own update and telemetry names")?;
+        }
+        return Ok(Meaning::Clears);
+    }
     let mut parts = Parts(false);
     if f.generated >= GENERATED_SUPPORT {
         parts.next(out)?;
@@ -484,10 +514,6 @@ fn dns(f: &Dns, out: &mut (impl Sink + ?Sized)) -> Result<Meaning, ContractError
     }
     if parts.0 {
         return Ok(Meaning::Supports);
-    }
-    if f.vendor_only {
-        out.put(b"only the vendor's own update and telemetry names")?;
-        return Ok(Meaning::Clears);
     }
     out.dec(f.lookups)?;
     out.put(b" lookups, ")?;
