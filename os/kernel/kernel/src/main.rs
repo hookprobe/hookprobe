@@ -992,6 +992,8 @@ fn boot_confirm() {
             return;
         }
     }
+    #[cfg(feature = "apengine")]
+    smpship::engine_check();
     if armed {
         // hvc #1 -> the EL2 gate disarms the PM watchdog and erets back to EL1.
         unsafe { core::arch::asm!("hvc #1") };
@@ -1000,7 +1002,7 @@ fn boot_confirm() {
             boot_ms(), bi.watchdog_secs);
     } else {
         kprint!(" [HBoot-AB] PASS — no trial watchdog in handoff; nothing to confirm\n");
-    } #[cfg(feature = "wlmetal")] wlboot::on_confirm_metal(true); // K2: the floors advance only on a committed boot (a withheld confirm returned above)
+    } #[cfg(any(feature = "wlmetal", feature = "apengine"))] wlboot::on_confirm_metal(true); // K2: the floors advance only on a committed boot (a withheld confirm returned above)
 }
 
 /// Milliseconds since the ARM generic counter started (SoC power-on on the CM5) — the clock the
@@ -4638,6 +4640,13 @@ fn cm5_p10_probe() {
                                     // driver demonstrably passes control traffic with no el0-wifi fault
                                     let ap_serving = ap.up_ok && ap.ssid_ok && ap.get_ap == 1 && cyw43::fw_halts() == ota_halts0 && wifi_ok;
                                     match ota_gate.step(ns, ota_t0 / freq, up.usable(), ap_serving, in_cac) {
+                                        #[cfg(feature = "apengine-trial")]
+                                        otaimg::Gate::Commit => {
+                                            kprint!(" [OTA] trial healthy (AP serving + WAN usable for {} s) — bench apengine-trial never commits: rebooting to the previous slot\n", otaimg::COMMIT_STABLE_S);
+                                            arch_aarch64::crashrec::write_planned(hal::superv::PLANNED_OTA_REVERT);
+                                            unsafe { core::arch::asm!("hvc #0") };
+                                        }
+                                        #[cfg(not(feature = "apengine-trial"))]
                                         otaimg::Gate::Commit => match abboot::trial::commit(l) {
                                             Ok(n) => {
                                                 kprint!(" [OTA] COMMITTED slot {} ({} boot-config writes) — healthy trial: AP serving + WAN usable for {} s; the next cold boot runs it\n", l as char, n, otaimg::COMMIT_STABLE_S);
@@ -19781,6 +19790,109 @@ mod smpship {
         }
     }
 
+    /// Bench `apengine`: the engine admitted from the artifact store (ADR 0074 kind 2; this image carries none),
+    /// handed to `engine_load` before the first worker starts. 0 = no engine (K4 Degrade: the workers serve
+    /// without one, as without the feature).
+    #[cfg(feature = "apengine")]
+    fn engine() -> usize {
+        use arch_aarch64::smp::{engine_load, EngineSeg, ENGINE_MAX, ENGINE_VA};
+        crate::wlboot::boot_engine_metal(&[]);
+        let Some(img) = crate::wlboot::engine_image(&[]) else { return 0 };
+        let parsed = match crate::elf::parse_in(img, ENGINE_VA, ENGINE_VA + ENGINE_MAX) {
+            Ok(p) => p,
+            Err(_) => {
+                kprint!(" [SMP-ENGINE] DEGRADED the admitted engine was refused by the ELF parser: no engine\n");
+                return 0;
+            }
+        };
+        let mut list: [EngineSeg<'_>; crate::elf::MAX_SEGMENTS] = core::array::from_fn(|_| EngineSeg { vaddr: 0, bytes: &[], memsz: 0, exec: false, write: false });
+        for (k, g) in parsed.segs.iter().take(parsed.nsegs).enumerate() {
+            let Some(bytes) = img.get(g.offset..g.offset + g.filesz) else {
+                kprint!(" [SMP-ENGINE] DEGRADED a segment of the admitted engine is past the file: no engine\n");
+                return 0;
+            };
+            list[k] = EngineSeg { vaddr: g.vaddr, bytes, memsz: g.memsz, exec: g.executable(), write: g.writable() };
+        }
+        // SAFETY: core 0, before any worker is started (the caller's order).
+        match unsafe { engine_load(&list[..parsed.nsegs], parsed.entry) } {
+            Ok(n) => n,
+            Err(e) => {
+                kprint!(" [SMP-ENGINE] DEGRADED engine_load refused the admitted engine ({}): no engine\n", e);
+                0
+            }
+        }
+    }
+
+    /// Bench `apengine`: every serving worker runs one int8 GEMV through the engine's NEON path; the result must
+    /// equal core 0's own scalar reference (the proof that the store engine is mapped and runs on that core).
+    #[cfg(feature = "apengine")]
+    static mut ENGINE: (usize, u64) = (0, 0);
+
+    /// Called before the A/B confirm, when interrupts are up: a worker that has gone idle takes a job only on its
+    /// doorbell interrupt, which core 0 cannot send before its GIC is initialised (found on metal 2026-12-07: at
+    /// start time only each worker's first job is answered).
+    #[cfg(feature = "apengine")]
+    pub fn engine_check() {
+        // SAFETY: core 0 only.
+        let (bytes, t_load) = unsafe { ENGINE };
+        use arch_aarch64::smp::worker::job;
+        use arch_aarch64::smp::{WINDOW, WINDOW_WORDS};
+        if bytes == 0 {
+            kprint!(" [SMP-ENGINE] DEGRADED no engine admitted from the store (see [WL]): the workers serve without one\n");
+            return;
+        }
+        // SAFETY: core 0 only; the window is written by core 0 between jobs and read-only for the workers.
+        let (pool, win) = unsafe { (&mut *core::ptr::addr_of_mut!(POOL), &mut *core::ptr::addr_of_mut!(WINDOW)) };
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        for w in win.0.iter_mut() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *w = x;
+        }
+        let base = win.0.as_ptr() as u64;
+        let data = unsafe { core::slice::from_raw_parts(base as *const i8, WINDOW_WORDS * 8) };
+        let (rows, cols) = (128usize, 256usize);
+        let (w_off, x_off, p_off) = (0usize, 49_152usize, WINDOW_WORDS * 8 - 64);
+        let mut y = [0i32; 128];
+        job::gemv_i8_scalar(&data[w_off..w_off + rows * cols], &data[x_off..x_off + cols], rows, cols, &mut y);
+        let want = job::hash_i32(&y);
+        let prm = job::GemvParams { w: base + w_off as u64, x: base + x_off as u64, rows: rows as u32, cols: cols as u32, path: job::path::NEON, _pad: 0 };
+        unsafe { core::ptr::write_volatile((base as usize + p_off) as *mut job::GemvParams, prm) };
+        let (mut n, mut ok) = (0u32, 0u32);
+        let (t0, hz) = now();
+        for p in pool.iter_mut().flatten() {
+            n += 1;
+            let id = 0x4D21_4000 | p.idx as u32;
+            if !p.submit(Job { id, op: op::GEMV_I8, a: base + p_off as u64, b: 0 }) {
+                continue;
+            }
+            p.doorbell();
+            let t = now().0;
+            let d = loop {
+                if let Some(d) = p.poll() {
+                    break Some(d);
+                }
+                if now().0.wrapping_sub(t) > hz / 2 {
+                    break None;
+                }
+                core::hint::spin_loop();
+            };
+            match d {
+                Some(d) if d.id == id && d.status == status::OK && d.value == want => ok += 1,
+                Some(d) => kprint!(" smp-engine: core {} answered status {} hash {:#x}, core 0 has {:#x}\n", p.idx, d.status, d.value, want),
+                None => {
+                    let b = smp::block(p.idx);
+                    kprint!(" smp-engine: core {} did not answer the engine job in 500 ms: status {} ESR {:#x} FAR {:#x} cpacr {:#x}\n", p.idx, b.status.load(Relaxed), b.esr.load(Relaxed), b.far.load(Relaxed), p.cpacr_isar0().0);
+                }
+            }
+        }
+        kprint!(
+            " [SMP-ENGINE] {} the store engine ({} B mapped in the worker tables, decision + load {} ms) ran one NEON GEMV 128x256 on {} of {} workers, each equal to core 0's scalar reference, in {} us\n",
+            if n > 0 && ok == n { "PASS" } else { "DEGRADED" }, bytes, t_load, ok, n, now().0.wrapping_sub(t0) * 1_000_000 / hz
+        );
+    }
+
     pub fn start(dtb_pa: u64) {
         let (t0, hz) = now();
         const MAPPED_END: u64 = 4 << 30; // GB0..3: the kernel's Normal identity map (mmu_cm5)
@@ -19804,6 +19916,11 @@ mod smpship {
             let m: u64;
             unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) m, options(nomem, nostack)) };
             m & 0xff_00ff_ffff
+        };
+        #[cfg(feature = "apengine")]
+        let (engine_bytes, engine_ms) = {
+            let t = now().0;
+            (engine(), now().0.wrapping_sub(t) * 1000 / hz)
         };
         let (mut up, mut found, mut idx) = (0u32, 0u32, 0usize);
         let is_worker = |c: &&boot_abi::fdt::Cpu| c.enabled && c.method == boot_abi::fdt::EnableMethod::Psci && c.mpidr & 0xff_00ff_ffff != me;
@@ -19843,6 +19960,11 @@ mod smpship {
         }
         #[cfg(feature = "netsvc")]
         crate::capabilities::set_cores_running(1 + up);
+        #[cfg(feature = "apengine")]
+        // SAFETY: core 0 only.
+        unsafe {
+            ENGINE = (engine_bytes, engine_ms);
+        }
         kprint!(
             " [SMP] {} cores={} (core 0 kernel + {} of {} worker cores serving: EL1 on private stage-1 tables, stage-2 on and smc trapped under one VTTBR, one job answered each) in {} ms\n",
             if up == found && up > 0 { "PASS" } else { "DEGRADED" }, 1 + up, up, found, now().0.wrapping_sub(t0) * 1000 / hz

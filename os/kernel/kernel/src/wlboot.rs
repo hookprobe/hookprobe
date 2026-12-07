@@ -731,7 +731,7 @@ pub fn boot_engine_qemu(builtin: &'static [u8]) {
 
 /// CM5 (bench `wlmetal`): the eMMC with its DataVolume bounds set, or the step that failed. Before P10 the eMMC host's
 /// clock is not set yet (it shares `clk-emmc2` with the Wi-Fi SDHCI); set it as `p_model_emmc` does, three tries.
-#[cfg(feature = "wlmetal")]
+#[cfg(any(feature = "wlmetal", feature = "apengine"))]
 fn metal_dev() -> Result<arch_aarch64::emmc::Emmc, &'static str> {
     let _ = arch_aarch64::mailbox::set_clock_rate(arch_aarch64::mailbox::CLK_EMMC2, 100_000_000);
     let mut probed = arch_aarch64::emmc::Emmc::probe();
@@ -755,7 +755,7 @@ fn metal_dev() -> Result<arch_aarch64::emmc::Emmc, &'static str> {
 /// CM5 boot, kind 2 (bench `wlmetal`): decided once from the real artifact store, before the first `start_core`. The
 /// read is polled and the verify runs on core 0, both inside HBoot's trial window (K3 prints the two times). A store
 /// that cannot be read is K4: the built-in when the image has one, else no engine; never a stop.
-#[cfg(feature = "wlmetal")]
+#[cfg(any(feature = "wlmetal", feature = "apengine"))]
 pub fn boot_engine_metal(builtin: &'static [u8]) {
     unsafe { BUILTIN_ENGINE = builtin };
     let t0 = now();
@@ -776,7 +776,7 @@ pub fn boot_engine_metal(builtin: &'static [u8]) {
 
 /// CM5, after the `[HBoot-AB]` confirm (bench `wlmetal`): the slot is committed, so the engine's floor may advance to
 /// the svn admitted from the store this boot (K2). Only the two floor sectors are opened for writing.
-#[cfg(feature = "wlmetal")]
+#[cfg(any(feature = "wlmetal", feature = "apengine"))]
 pub fn on_confirm_metal(committed: bool) {
     let dec = unsafe { *core::ptr::addr_of!(DEC) };
     if !dec.iter().any(|d| d.decided && d.src == Src::Store) {
