@@ -1605,7 +1605,8 @@ pub fn metal_check(srk: &[u8; 32]) {
         ledger_load(d, g, led, &k);
         Some((led.loaded, led.broken.is_none(), led.entries, led.head.seq))
     });
-    let kept = matches!(scan, Some((a, b)) if a == b) && matches!(again, Ok(Some((true, true, n, _))) if n >= 1);
+    // the head must agree; the record count may differ after `condreset` erased a slot in this boot
+    let kept = matches!(scan, Some((a, b)) if a.0 == b.0 && a.1 <= b.1) && matches!(again, Ok(Some((true, true, n, _))) if n >= 1);
     kprint!(
         " [COND-METAL] reboot view {} a fresh mount of the evidence ring finds (next_seq, records) {:?}, mounted {:?}; the ledger's boot check again: (loaded, chain ok, entries, head) {:?}\n",
         if kept { "PASS" } else { "FAIL" }, scan.map(|s| s.0), scan.map(|s| s.1), again.ok().flatten()
