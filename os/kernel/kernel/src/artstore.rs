@@ -324,7 +324,7 @@ pub fn from_store<D: BlockDev>(dev: &D, p1: u64, t: Ty) -> bool {
 
 // ---- verification (each module's OWN verifier — ADR 0056 D4: no second verifier) ----------------------
 
-static mut VBUF: [u8; 65536] = [0; 65536];
+static mut VBUF: [u8; VBUF_LEN] = [0; VBUF_LEN]; const VBUF_LEN: usize = 65536;
 
 /// Verify a pack whose signature sector is `sig` and whose bytes start at `data_lba` (at most `cap`
 /// bytes readable). Ok((generation, length)).
@@ -1092,7 +1092,7 @@ fn migrate_one<D: BlockDev + ?Sized>(dev: &mut D, store: (u64, u64), t: Ty, e: E
     dev.read_block(sl, &mut sig).map_err(|_| ActErr::Io)?;
     // its own verifier first (a copy that does not verify is left to the normal boot fallback)
     let (g, l) = verify(&*dev, t, &sig, dl, &key).map_err(|_| ActErr::NothingToRollBack)?;
-    let n = l.max(e.len).min(t.info().cap) as usize;
+    let n = l.max(e.len).min(t.info().cap) as usize; if 512 + n.div_ceil(512) * 512 > VBUF_LEN { return Err(ActErr::NothingToRollBack); } // a refusal, never an index panic
     let other = if e.half == 1 { 2 } else { 1 };
     let buf = unsafe { &mut *core::ptr::addr_of_mut!(VBUF) };
     buf[..512].copy_from_slice(&sig);
@@ -1182,7 +1182,7 @@ pub fn migrate<D: BlockDev + ?Sized>(dev: &mut D, log: bool) -> AtRest {
     let mut n = 0u8;
     if let Some(store) = store_region(&*dev) {
         let key = cfg_seal_available();
-        for t in ALL[G1_FIRST..].iter().copied() {
+        for t in ALL[G1_FIRST..].iter().copied() { #[cfg(feature = "kr2")] if t.workload() { continue; } // a workload is public signed code, read as plaintext at boot and up to 1 MiB: never sealed, never through VBUF (CM5 2026-12-07: a 345 KB engine package panicked migrate_one on every boot)
             let e = read_manifest(&*dev, store).e[t as usize];
             if key && e.half != 0 && e.sealed == 0 && e.state == STATE_ACTIVE {
                 match migrate_one(dev, store, t, e) {
