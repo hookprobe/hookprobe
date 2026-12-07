@@ -451,12 +451,25 @@ and the mock answered.
   lines. `neuro_contract::results::result` and `result_line` now write the sentence and the outcome for
   `lookup_reputation`, `query_flows` and `query_dns` from typed facts, and call the exposure text for the
   fourth tool. The rules differ per tool and are listed in the module's header.
-- **Drift gate** (`neuro-contract/tests/results87.rs`): all 569 vectors of
-  `docs/research/neuro/data/results87-vectors.jsonl` are reproduced, 494 lines and outcomes byte for byte and
-  75 invalid facts refused; the fixed words and thresholds are read from `results86.py` and `results87.py`.
-  The longest text is 384 bytes, and the largest numbers the types hold stay under the harness's 512.
-- **The owner's internet provider does not clear.** Neuro reports what would change if it did, for the
-  operator's ruling; the gate ran without it, so the module types it `none`.
+- **The operator's rulings are in the tables since 2026-12-07 (Neuro's results88, gated by doc 91).** Three
+  outcomes changed, each a ruling of the operator:
+  - a scanner or a source of password guessing whose inbound traffic was blocked and failed every time
+    clears, and the sentence says so (three typed facts from the job's own alert card: `inbound`, `blocked`,
+    `all_failed`);
+  - a device that asks only for its vendor's names and sends no long subdomains clears, also when the names
+    look random or most lookups fail;
+  - an address in the owner's internet provider's network that no feed lists clears.
+  A product with no known weakness is not typed as clearing: that ruling is a stop, not an outcome.
+- **These tables need the stop rule scoped by sign.** With today's rule (the first result typed `clears`
+  ends the investigation) they stop more investigations wrongly: Neuro's doc 90 failed on that, and on doc
+  91's set the old rule with these tables stopped 27 windows of several cards wrongly against 1 with the
+  scoped rule. The scoped rule is Neuro's `stop91.py` (#2125); its mirror in `harness::inv_result` is the
+  next change here, and **no host may fill these facts before it is in.** Nothing does today.
+- **Drift gate** (`neuro-contract/tests/results88.rs`): all 1,639 vectors of
+  `docs/research/neuro/data/results88-vectors.jsonl` are reproduced, 982 lines and outcomes byte for byte and
+  657 invalid facts refused; the fixed words and thresholds are read from `results86.py`, `results87.py` and
+  `results88.py`. The longest text is 384 bytes, and the largest numbers the types hold stay under the
+  harness's 512.
 
 Not done: nothing on a device fills the facts. The reputation lists, the flow baseline and the owner's
 registered jobs, the DNS log's counts, the exposure table with the device's class and product are kernel
