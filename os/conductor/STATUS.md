@@ -42,37 +42,33 @@ emulation with no metal row yet.
 
 | Piece | State | Whose |
 |---|---|---|
-| **One whole job through the kernel's own path** (detection → window → cards → harness → capability → worker → verifier → ledger) | each piece passes alone; they are not joined. The kernel's harness host answers `OpenSession` and `Send` with `SessionFailed`; the worker-node row is fed bytes recorded on the build host; the job issuer is called only by its self-test | HomePods. The Conductor can supply a reference for the join (section 4, item B) |
+| **One whole job through the kernel's own path** (detection → window → cards → harness → capability → worker → verifier → ledger) | each piece passes alone; they are not joined yet. Agreed on 2026-12-07 how they join (KR-11): the device's own worker core is provider P0, and the calls are a table. Kernel steps done the same day: the mirror of `CMD_LOAD2` and the host accepting provider 6 (#2096), the worker node and the signer's local key (#2098). Open: the host sending `CMD_LOAD2` and the join itself (step 5), a gate row (step 6). On the CM5 it stops at `Sign` until the event log has its lock | HomePods |
 | **A shipping job dispatcher** (who starts a job, takes cores from the budget, follows the temperature) | bench only | HomePods |
-| **The answer shown to the owner** (ADR 0071 C4) | the kernel serves no route for it; Mission Control calls `POST /api/planner/incidents/:id/explain`, which answers nothing; an incident's `model` is null | nobody named. The Conductor can supply the answer's rendering (section 4, item A) |
-| **The investigation tools** (`RunTool`: reputation, flows, DNS, exposure) | the harness parses and authorises the call; nothing answers it on the device | kernel data, HomePods; the result text is a contract with Neuro (section 4, item C) |
+| **The answer shown to the owner** (ADR 0071 C4) | the bytes exist since 2026-12-07: the answer and an investigation's steps leave the harness with the job's end, and `conductor_core::view::render` writes the object the UI's contract reads (`hnx-lm job` prints it for a real model). Still missing: the kernel keeping it for the incident and serving the route Mission Control calls (`POST /api/planner/incidents/:id/explain`), and the page | nobody named for the route and the page |
+| **The investigation tools** (`RunTool`: reputation, flows, DNS, exposure) | the harness parses and authorises the call; nothing answers it on the device. Device-written results were tested and failed (Neuro doc 86, 2026-12-07): no wording is enabled; the exposure text exists as a reference only. The same run showed the investigation model choosing the right next step in about one case in five after any result | Neuro for a fresh test (operator's go); kernel data, HomePods |
 | **The rule that starts an investigation** | not decided; Neuro doc 68 has the rates | operator and HomePods |
 | **Network leases for a remote worker** (KR-3 item 5) | the filter is a tested library; the kernel ignores `StartLease` / `EndLease`; ADR 0071 has leases "not decided" | operator, then HomePods |
 | **A remote heqk worker node** (C2 on metal) | worker library and its compute binding exist; no node wiring, block device or key | after KR-3 item 5 |
 | **Model transparency log** (G3) | nothing | operator and HomePods |
 | **`CONTEXT` lines** (a device's role, an owner's note) | Neuro's card builder writes none and the job has no place for them | not planned; needs a source of truth on the device first |
-| **Qwen3 Apache-2.0 notice beside a shipped model** | named in two places with no owner | Conductor (section 4, item D) |
+| **Qwen3 Apache-2.0 notice beside a shipped model** | built 2026-12-07: the packer writes `FILE.NOTICE` and keeps no release file without a complete one. The licence text itself is supplied at the ceremony | operator, at the ceremony |
 | **Engine job in a shipping flavour** | every model feature is bench-only in the shipping guard; no plan row takes one into a shipping image | operator and HomePods |
 
-## 4. What the Conductor builds next, with no kernel change
+## 4. What the Conductor built after this audit (2026-12-07), and what is left on its side
 
-In this order. Each is a library or a build-host tool with tests; the kernel wires it when it chooses.
+All four items this section first listed are built and merged, with what they turned up:
 
-- **A. The answer's rendering.** One `no_std` function from a finished job (outcome, the verified answer, the
-  model's digest, the ledger sequence) to the JSON Mission Control's planner contract already reads
-  (`answer`, `explanation { why, confidence, model }`, `change: null`, `warnings`), with a drift gate against
-  the UI's type file. Rule R0's fixed answer and every refusal get an honest rendering too, never an invented
-  one.
-- **B. Built 2026-12-07, and it found a gap: the device's own model had no provider number.** `Tier::P0`,
-  placement, signer and harness for it, and the join as a table: `KERNEL_REQUESTS.md` KR-11. As planned: A host test that plays the kernel's part using only the byte
-  interfaces the kernel has today (the harness ABI's `CMD_LOAD` / `CMD_EVENT`, the signer call, the worker's
-  frame in and frame out, the ledger append), with the real engine behind the worker, and writes the order of
-  calls as a table for `KERNEL_REQUESTS.md` (KR-11).
-- **C. Built 2026-12-07 as a reference only** (`lookup_exposure`'s text; `README.md`, "A tool's result as
-  text"). Neuro tested device-written results for all four tools the same day and they failed (doc 86), so
-  none is enabled. As planned: For each of Neuro's investigation tools, the typed result and its exact
-  `RESULT` text, so the kernel's lookups have one definition to fill.
-- **D. The licence notice.** `hnx-lm pack --release` writes the base model's notice beside the file.
+| Item | Built | What it found |
+|---|---|---|
+| A. The answer's rendering | `conductor_core::view::render`, `abi::decode_shown`, `abi::decode_steps`; fuzzed; `hnx-lm job` prints the object for the real models (#2080, #2095, #2097) | neither the answer nor an investigation's steps left the harness at all; an investigation cut short lost its steps |
+| B. A reference for the whole job | `Tier::P0`, its policy, placement and signer rule; `CMD_LOAD2`; the engine on P0 in a test; KR-11 with the join as a table (#2083, #2094, #2095) | the device's own model had no provider number: a standalone device could run no job through the capability path |
+| C. Tool results as a contract | `neuro_contract::results::exposure_text`, byte-equal to Neuro's script (#2093) | Neuro's model never saw that sentence; device-written results fail its gate (doc 86) |
+| D. The licence notice | `tok_build::notice`, `hnx-lm pack` and `attach-sig` (#2081) | nothing |
+
+Left on the Conductor's side, none of it startable today:
+- Mirror Neuro's result tables in Rust **if** a later gated run passes.
+- Whatever steps 5 and 6 of KR-11 show when the kernel runs the join.
+- Release files, once the vendor key exists (the tooling is ready).
 
 ## 5. Decisions that wait for the operator
 
@@ -81,7 +77,9 @@ In this order. Each is a library or a build-host tool with tests; the kernel wir
 3. The rule that starts an investigation.
 4. Whether network leases are part of C1 or follow it.
 5. Three engine cores against the Wi-Fi server on a core of its own.
-6. Who owns the answer in Mission Control (item A gives the bytes; a route and a view are still needed).
+6. Who owns the answer in Mission Control (the bytes exist; a route and a page are still needed).
+7. Whether Neuro runs a fresh test of device-written tool results with "a stated explanation wins" (doc 86
+   failed with the opposite), and whether the owner's ISP clears a reputation result.
 
 ## 6. Corrections this audit made to other files
 
