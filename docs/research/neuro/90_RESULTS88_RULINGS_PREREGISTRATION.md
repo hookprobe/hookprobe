@@ -241,3 +241,13 @@ Unreturned CVE ids in ftN answers: 0.
 
 **Disclosed:** v16 is now spent. Its typed facts and the per-case outcomes were read after the gate to find the rules
 behind the false stops.
+
+**Addendum (after the result, counts only).** At the Conductor's request, a script counted the evidence cards (`F<n>`
+lines, and those with `det=`) in v16's cases. No case text was read; only counts were printed.
+- Of the 5 new false stops, 4 are two-card windows with 2 detections. One (an R3 case) is a single card. The 3
+  results87 false stops are all single-card.
+- **The Conductor's cheap variant** stops on `clears` only in a one-card, one-detection window. On v16:
+  - false stops 8 → 4;
+  - clears cases stopped by the tables 48 → 43.
+- The sign-scoped variant (type which sign each result answers) would be needed for the rest. Either one needs its own
+  pre-registration on fresh sets.
