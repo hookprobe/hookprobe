@@ -289,7 +289,7 @@ impl Server {
 
     /// `CMD_EVENT`: one event; on success the output is copied into `out` and decoded (every field checked by the
     /// Conductor's decoder), then checked here for what `decode_output` leaves to the host (Conductor's review of
-    /// #1759, 2026-11-30): every tier is 1..=3, and one output never carries both a Sign and a Send (its single
+    /// #1759, 2026-11-30): a session's tier is 1..=3 or 6 (this device, KR-11), a lease's tier is 1..=3, and one output never carries both a Sign and a Send (its single
     /// payload would be ambiguous). A failed check is a protocol complaint (server reset). An event too large for the
     /// IO page is never cut: the host delivers `SessionFailed` in its place (counted in `too_large`).
     pub fn event<'o>(&mut self, now_ms: u64, ev: &Event, out: &'o mut [u8; OUT_MAX]) -> Option<HostOutput<'o>> {
@@ -317,11 +317,15 @@ impl Server {
 
 /// The checks `decode_output` leaves to the host: tiers in range, never Sign and Send in one output.
 pub fn host_checks(o: &HostOutput) -> bool {
-    let tier_ok = |t: u8| (1..=3).contains(&t);
+    // KR-11 step 3 (2026-12-07): tier 6 is this device's own worker core (`Tier::P0`). A session with it may be
+    // opened and closed; it has no network lease, so a lease for it is a protocol error like any other bad tier.
+    let remote_ok = |t: u8| (1..=3).contains(&t);
+    let session_ok = |t: u8| remote_ok(t) || t == conductor_core::class::Tier::P0 as u8;
     let (mut sign, mut send) = (false, false);
     for a in o.actions[..o.n].iter() {
         match a {
-            Some(HostAction::OpenSession { tier } | HostAction::CloseSession { tier } | HostAction::StartLease { tier, .. } | HostAction::EndLease { tier }) if !tier_ok(*tier) => return false,
+            Some(HostAction::OpenSession { tier } | HostAction::CloseSession { tier }) if !session_ok(*tier) => return false,
+            Some(HostAction::StartLease { tier, .. } | HostAction::EndLease { tier }) if !remote_ok(*tier) => return false,
             Some(HostAction::Sign) => sign = true,
             Some(HostAction::Send) => send = true,
             None => return false,
@@ -449,7 +453,7 @@ pub fn selftest() -> bool {
     let _ = absorb(3_000, &HostOutput { actions: { let mut a = [None; conductor_core::harness::MAX_ACTIONS]; a[0] = Some(HostAction::Propose(HostCall::FlowCount { ev: 1, hours: 2 })); a }, n: 1, payload: &[] });
     let staged = staged_count() == before + 1;
 
-    // 7. the host's own checks on a decoded output: a tier out of 1..=3, or Sign and Send together, is refused
+    // 7. the host's own checks on a decoded output: a bad tier (sessions 1..=3 or 6, leases 1..=3), or Sign and Send together, is refused
     let mk = |a: HostAction<'static>, b: Option<HostAction<'static>>| {
         let mut x = [None; conductor_core::harness::MAX_ACTIONS];
         x[0] = Some(a);
@@ -459,6 +463,11 @@ pub fn selftest() -> bool {
     let checks = host_checks(&mk(HostAction::OpenSession { tier: 1 }, None))
         && !host_checks(&mk(HostAction::OpenSession { tier: 0 }, None))
         && !host_checks(&mk(HostAction::StartLease { tier: 4, until_ms: 1, egress_policy_id: [0; 16] }, None))
+        && host_checks(&mk(HostAction::OpenSession { tier: 6 }, Some(HostAction::CloseSession { tier: 6 })))
+        && !host_checks(&mk(HostAction::OpenSession { tier: 5 }, None))
+        && !host_checks(&mk(HostAction::OpenSession { tier: 7 }, None))
+        && !host_checks(&mk(HostAction::StartLease { tier: 6, until_ms: 1, egress_policy_id: [0; 16] }, None))
+        && !host_checks(&mk(HostAction::EndLease { tier: 6 }, None))
         && !host_checks(&mk(HostAction::Sign, Some(HostAction::Send)))
         && host_checks(&mk(HostAction::Sign, None));
     // 8. an event larger than the IO page is never cut: SessionFailed goes in its place and the job ends cleanly
