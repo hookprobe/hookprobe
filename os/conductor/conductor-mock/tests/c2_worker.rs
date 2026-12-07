@@ -7,6 +7,8 @@
 //! - the kill switch survives the WORKER's reboot too;
 //! - the worker enforces the output budget itself, and runs `infer`, `embed` and `classify`;
 //! - quotes are signed by the worker key; an unreadable store serves nothing.
+//! - a call in two parts (`begin`, the compute elsewhere, `finish`) gives the frames of `handle`, byte for byte;
+//!   one call is pending at a time; a reboot in between spends the capability and gives no result.
 use conductor_core::cap::{self, SignRequest};
 use conductor_core::class::Tier;
 use conductor_core::crypto::{public_key, sha256, sign};
@@ -17,7 +19,7 @@ use conductor_core::verify::Status;
 use conductor_core::worker::Refuse;
 use conductor_mock::disk::{Disk, Platter, TORN};
 use conductor_mock::*;
-use conductor_worker::{code, Executor, Layout, Outcome, ResultKey, Run, Worker};
+use conductor_worker::{code, Begun, Executor, Layout, Outcome, Pending, ResultKey, Run, Worker};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -306,4 +308,146 @@ fn quotes_store_faults_and_refusals() {
     let mut other = Worker::boot(Disk::new(&Platter::default()), LAYOUT, SeedKey(OTHER_SEED), Script { out: vec![], runs: runs.clone(), ops: vec![], lie_len: false }, public_key(&DEVICE_SEED), Tier::P1).unwrap();
     assert_eq!(frames(&mut other, &t).0, Outcome::Refused(Refuse::WrongWorker));
     assert_eq!(runs.get(), 0);
+}
+
+// ------------------------------------------------------------------ a call in two parts
+
+fn begin(w: &mut W, t: &[u8]) -> (Begun, Vec<Vec<u8>>) {
+    let mut v = vec![];
+    let b = w.begin(t, &[5; 32], 2_000, &mut |f| v.push(f.to_vec()));
+    (b, v)
+}
+
+fn finish(w: &mut W, p: Pending, r: Result<Run, u16>, out: &[u8]) -> (Outcome, Vec<Vec<u8>>) {
+    let mut v = vec![];
+    let o = w.finish(p, r, out, &mut |f| v.push(f.to_vec()));
+    (o, v)
+}
+
+/// The compute as the caller of `begin` runs it: its own executor, its own buffer of `out_limit` bytes.
+fn compute(e: &mut Script, p: &Pending, t: &[u8]) -> (Result<Run, u16>, Vec<u8>) {
+    let mut out = vec![0u8; p.out_limit];
+    let r = e.run(p.op, &p.model, p.prompt(t).expect("the prompt is in tx"), &mut out);
+    (r, out)
+}
+
+fn script(out: &str, lie_len: bool) -> Script {
+    Script { out: out.as_bytes().to_vec(), runs: Rc::new(Cell::new(0)), ops: vec![], lie_len }
+}
+
+#[test]
+fn a_call_in_two_parts_gives_the_frames_of_one_call() {
+    let long = "x".repeat(2_500);
+    // (operation, prompt, output units, response bytes, the executor lies about its length)
+    let cases: [(u8, &[u8], u32, u32, bool); 6] = [
+        (cap::op::INFER, b"explain", 1000, 4000, false),  // three chunks and a FINAL
+        (cap::op::EMBED, b"0123456789abcdef", 100, 400, false),
+        (cap::op::CLASSIFY, b"0123456789abcdef", 100, 400, false),
+        (cap::op::INFER, b"long", 10, 4000, false),       // over the unit budget: an ERROR
+        (cap::op::INFER, b"lie", 100, 40, true),          // a length beyond the buffer: an ERROR
+        (cap::op::INFER, b"", 1000, 4000, false),         // an empty prompt
+    ];
+    for (i, (op, prompt, units, bytes, lie)) in cases.into_iter().enumerate() {
+        // The same message to two nodes with the same keys and fresh stores.
+        let t = tx(&mut device(), op, prompt, units, bytes);
+        let mk = || Worker::boot(Disk::new(&Platter::default()), LAYOUT, SeedKey(WORKER_SEED), script(&long, lie), public_key(&DEVICE_SEED), Tier::P1).unwrap();
+        let (mut one, mut two) = (mk(), mk());
+        let (want, want_frames) = frames(&mut one, &t);
+
+        let (b, early) = begin(&mut two, &t);
+        let Begun::Run(p) = b else { panic!("case {i}: {b:?}") };
+        assert!(early.is_empty(), "case {i}: nothing is sent before the compute");
+        assert_eq!((p.op, p.model, p.prompt(&t), p.counter()), (op, MODEL, Some(prompt), one.high_water()), "case {i}");
+        assert_eq!(p.out_limit, (bytes as usize).min(conductor_core::limits::MAX_OUTPUT));
+        assert_eq!((two.high_water(), two.pending()), (one.high_water(), Some(p)), "case {i}: spent before the compute");
+        let (r, out) = compute(&mut script(&long, lie), &p, &t);
+        let (got, got_frames) = finish(&mut two, p, r, &out);
+        assert_eq!((got, &got_frames), (want, &want_frames), "case {i}");
+        assert!(two.pending().is_none());
+        assert!(!want_frames.is_empty());
+    }
+    println!("two parts: {} cases, outcome and frames byte for byte those of handle (FINAL signature included)", 6);
+}
+
+#[test]
+fn one_call_is_pending_and_only_its_own_finish_ends_it() {
+    let runs = Rc::new(Cell::new(0));
+    let p = Platter::default();
+    let mut dev = device();
+    let mut w = boot(Disk::new(&p), &runs, "ok");
+    let (t1, t2) = (tx(&mut dev, cap::op::INFER, b"first", 100, 400), tx(&mut dev, cap::op::INFER, b"second", 100, 400));
+
+    // Nothing pending: a finish is refused and sends nothing. (A value from another node stands in.)
+    let mut elsewhere = boot(Disk::new(&Platter::default()), &runs, "ok");
+    let Begun::Run(foreign) = begin(&mut elsewhere, &t1).0 else { panic!() };
+    assert_eq!(finish(&mut w, foreign, Ok(Run { len: 2, compute_ms: 1, ttft_ms: 1 }), b"ok"), (Outcome::NoCall, vec![]));
+
+    // A refusal in `begin` leaves nothing pending and spends nothing.
+    let mut wrong_session = vec![];
+    assert!(matches!(w.begin(&t1, &[6; 32], 2_000, &mut |f| wrong_session.push(f.to_vec())), Begun::Finished(Outcome::Refused(_))));
+    assert!(wrong_session.is_empty() && w.pending().is_none() && w.high_water() == 0);
+
+    let Begun::Run(p1) = begin(&mut w, &t1).0 else { panic!() };
+    assert_eq!(w.high_water(), p1.counter());
+    // A second call meanwhile: busy, not checked, its capability not spent.
+    assert_eq!(begin(&mut w, &t2), (Begun::Finished(Outcome::Busy), vec![]));
+    assert_eq!(w.high_water(), p1.counter());
+    // `handle` is `begin` first, so it is busy too and runs nothing.
+    assert_eq!(frames(&mut w, &t2), (Outcome::Busy, vec![]));
+    // A quote is answered while the call is pending.
+    let q = QuoteRequest { job_id: [3; 16], model_digest: MODEL, in_units: 10, max_out_units: 10, slo_ttft_ms: 500, slo_tpot_ms: 0, offload_hints: 0, energy_policy: 0, nonce: [8; 16] };
+    let mut b = [0u8; fr::QREQ_LEN];
+    let n = q.encode(&mut b).unwrap();
+    let (o, fs) = begin(&mut w, &b[..n]);
+    assert_eq!(o, Begun::Finished(Outcome::Quoted));
+    assert!(fr::Quote::open(&fs[0], &public_key(&WORKER_SEED)).is_some());
+    assert_eq!(w.pending(), Some(p1));
+
+    // Not the value `begin` handed out: refused, and the call stays pending.
+    let edit = |f: &dyn Fn(&mut Pending)| {
+        let mut x = p1;
+        f(&mut x);
+        x
+    };
+    for forged in [edit(&|x| x.op = cap::op::EMBED), edit(&|x| x.out_limit += 1), edit(&|x| x.prompt_len = 0), edit(&|x| x.model = [0; 32]), foreign] {
+        if forged != p1 {
+            assert_eq!(finish(&mut w, forged, Ok(Run { len: 2, compute_ms: 1, ttft_ms: 1 }), b"ok"), (Outcome::NoCall, vec![]));
+        }
+    }
+    assert_eq!(w.pending(), Some(p1));
+
+    // A compute that was lost is finished with its error: one ERROR frame, and the node is free again.
+    let (o, fs) = finish(&mut w, p1, Err(0x0300), &[]);
+    assert_eq!(o, Outcome::Failed { counter: p1.counter(), code: 0x0300 });
+    assert_eq!((fs.len(), final_of(&fs).body), (1, Body::Error(0x0300)));
+    // Finished once: a second finish is refused.
+    assert_eq!(finish(&mut w, p1, Ok(Run { len: 2, compute_ms: 1, ttft_ms: 1 }), b"ok"), (Outcome::NoCall, vec![]));
+    // The spent capability does not run again; the one that was turned away as busy still does.
+    assert_eq!(begin(&mut w, &t1).0, Begun::Finished(Outcome::Refused(Refuse::Replay)));
+    let Begun::Run(p2) = begin(&mut w, &t2).0 else { panic!() };
+    // A result longer than the buffer it came in is an ERROR, never a read out of bounds.
+    let (o, fs) = finish(&mut w, p2, Ok(Run { len: 3, compute_ms: 1, ttft_ms: 1 }), b"ok");
+    assert!(matches!(o, Outcome::Failed { code: code::EXECUTOR, .. }));
+    assert_eq!(final_of(&fs).body, Body::Error(code::EXECUTOR));
+    assert_eq!(runs.get(), 0, "the worker's own executor never ran: the compute was the caller's");
+}
+
+#[test]
+fn a_reboot_between_the_two_parts_spends_the_capability_and_gives_no_result() {
+    let runs = Rc::new(Cell::new(0));
+    let p = Platter::default();
+    let mut dev = device();
+    let t = tx(&mut dev, cap::op::INFER, b"explain", 100, 400);
+    let mut w = boot(Disk::new(&p), &runs, "ok");
+    let Begun::Run(pending) = begin(&mut w, &t).0 else { panic!() };
+    drop(w);
+    // Power loss while the model runs. The node comes back with the capability spent and nothing pending.
+    let mut w = boot(Disk::new(&p), &runs, "ok");
+    assert_eq!((w.high_water(), w.pending()), (pending.counter(), None));
+    assert_eq!(finish(&mut w, pending, Ok(Run { len: 2, compute_ms: 1, ttft_ms: 1 }), b"ok"), (Outcome::NoCall, vec![]));
+    assert_eq!(frames(&mut w, &t), (Outcome::Refused(Refuse::Replay), vec![]));
+    assert_eq!(runs.get(), 0);
+    // The next capability is served.
+    let t2 = tx(&mut dev, cap::op::INFER, b"again", 100, 400);
+    assert!(matches!(frames(&mut w, &t2).0, Outcome::Done { .. }));
 }

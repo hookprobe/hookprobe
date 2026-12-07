@@ -1330,6 +1330,14 @@ The metal half of the C2 gate (ADR 0071) needs KR-3 item 5 (the lease filter in 
 - the 33-row separation matrix unchanged;
 - the main-loop impact measured.
 
+**A call in two parts (2026-12-07).** `Worker::handle` waits for the executor, which on the device is a model
+running for most of a minute on other cores. `Worker::begin` does everything before the compute (the gate,
+the durable replay record; a quote is answered there) and returns a `Pending`; the caller runs the model;
+`Worker::finish` does everything after (budgets, frames, the signed FINAL). `handle` is the three together,
+so the frames are the same either way, which a test checks byte for byte. One call is pending per node; a
+second is `Busy` and keeps its capability; a `finish` that is not the pending call's is refused; a reboot in
+between spends the capability and gives no result. Details in `KERNEL_REQUESTS.md`, KR-11.
+
 ## Measurements
 
 EL0 binary (`el0-harness`, release, opt-level "s", ed25519-compact at "z"):
