@@ -5481,10 +5481,17 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                     if act == b'K' {
+                                        // Metal 2026-12-06 (1 h): a lease line printed directly while the status block was
+                                        // still in the console ring wrote the ring out first and held the loop 300-480 ms
+                                        // (3 of the hour's 5 long gaps). A lease is routine: it goes through the ring too.
+                                        #[cfg(feature = "conring")]
+                                        arch_aarch64::console_defer::begin();
                                         kprint!(" [P11-AP3] PASS — client {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} leased {}.{}.{}.{} (DORA {}/{}/{}/{}, leases={}, arp_replies={}) — WPA2 AP live\n",
                                             dh.client_mac[0], dh.client_mac[1], dh.client_mac[2], dh.client_mac[3], dh.client_mac[4], dh.client_mac[5],
                                             dh.leased_ip[0], dh.leased_ip[1], dh.leased_ip[2], dh.leased_ip[3],
                                             dh.discovers, dh.offers_tx, dh.requests, dh.acks_tx, dh.active(), dh.arp_replies);
+                                        #[cfg(feature = "conring")]
+                                        arch_aarch64::console_defer::end();
                                     } else if act == 0 && apcore::station_relay(frame, &dh, cyw43::now_secs(), &mut |f: &[u8]| wifi_send!(f)) {
                                         // G10 station-to-station (discovery relay / IPv6 relay / proxy-ARP): G0 step 3c
                                         // L-02: an mDNS question for the device's own names is answered here (the relay above
