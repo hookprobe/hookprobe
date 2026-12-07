@@ -14,6 +14,12 @@
 //! enforces the capability's output budget itself, and signs every result with a [`ResultKey`] the node's
 //! kernel holds. The key never enters this library.
 //!
+//! **One call or two.** [`Worker::handle`] does everything and waits for the executor. A node whose compute
+//! runs elsewhere (the device's own worker cores, while core 0 keeps serving the network) uses the two parts
+//! instead: [`Worker::begin`] does everything before the compute and hands back a [`Pending`];
+//! the caller runs the model; [`Worker::finish`] does everything after. `handle` is `begin`, the executor,
+//! `finish`, so both ways give the same frames.
+//!
 //! Sans-IO: frames in, frames out through a callback. No allocation, no unsafe, no float.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -26,7 +32,7 @@
     clippy::cast_possible_truncation
 )]
 
-use conductor_core::cap::{self, HpExec};
+use conductor_core::cap;
 use conductor_core::class::Tier;
 use conductor_core::crypto::{sha256, TAG_QUOTE, TAG_RESULT};
 use conductor_core::durable::{self, BlockDev, MAGIC_WORKER_EPOCH, MAGIC_WORKER_HWM};
@@ -85,6 +91,49 @@ pub enum Outcome {
     Unknown,
     /// The key refused to sign. Nothing (more) emitted.
     KeyFailed,
+    /// [`Worker::begin`] while another call is pending: nothing was checked, nothing spent, nothing emitted.
+    Busy,
+    /// [`Worker::finish`] with no pending call, or not the one [`Worker::begin`] handed out (also after a
+    /// reboot in between). Nothing emitted.
+    NoCall,
+}
+
+/// A call [`Worker::begin`] accepted and made durable, waiting for its compute. The caller runs `op` of
+/// `model` on the prompt and gives the result to [`Worker::finish`] with this value, unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pending {
+    /// Exactly one bit of `cap::op`.
+    pub op: u8,
+    pub model: [u8; 32],
+    /// Where the prompt is in the `tx` given to `begin`: `tx[prompt_at..prompt_at + prompt_len]`.
+    pub prompt_at: usize,
+    pub prompt_len: usize,
+    /// The most bytes the compute may write (the capability's response bound, and the frame's).
+    pub out_limit: usize,
+    counter: u64,
+    capability_id: [u8; 16],
+    request_hash: [u8; 32],
+    max_output_units: u32,
+}
+
+impl Pending {
+    /// The device's counter of this call's capability.
+    pub fn counter(&self) -> u64 {
+        self.counter
+    }
+    /// The prompt, from the same `tx` that was given to `begin`.
+    pub fn prompt<'a>(&self, tx: &'a [u8]) -> Option<&'a [u8]> {
+        tx.get(self.prompt_at..self.prompt_at.checked_add(self.prompt_len)?)
+    }
+}
+
+/// What [`Worker::begin`] did with an inbound message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Begun {
+    /// Answered or refused without any compute (a quote, a refusal, an unreadable frame).
+    Finished(Outcome),
+    /// Accepted; the capability is spent. Run it and call [`Worker::finish`].
+    Run(Pending),
 }
 
 /// Where the worker's state lives on its block device (two sectors each, ADR 0069 record).
@@ -101,6 +150,9 @@ pub struct Worker<D: BlockDev, K: ResultKey, E: Executor> {
     key: K,
     exec: E,
     out: [u8; limits::MAX_OUTPUT],
+    /// The one call between `begin` and `finish`. Not durable: after a reboot the capability is spent and
+    /// there is no result, as after a crash inside `handle`.
+    pending: Option<Pending>,
 }
 
 impl<D: BlockDev, K: ResultKey, E: Executor> Worker<D, K, E> {
@@ -110,7 +162,7 @@ impl<D: BlockDev, K: ResultKey, E: Executor> Worker<D, K, E> {
         let high_water = durable::load(&dev, MAGIC_WORKER_HWM, layout.high_water_lo).ok()?;
         let min_epoch = u32::try_from(durable::load(&dev, MAGIC_WORKER_EPOCH, layout.epoch_lo).ok()?).ok()?;
         let gate = WorkerGate { my_pk: key.public_key(), device_pk, tier, high_water, min_epoch };
-        Some(Self { gate, dev, layout, key, exec, out: [0; limits::MAX_OUTPUT] })
+        Some(Self { gate, dev, layout, key, exec, out: [0; limits::MAX_OUTPUT], pending: None })
     }
 
     pub fn high_water(&self) -> u64 {
@@ -139,36 +191,93 @@ impl<D: BlockDev, K: ResultKey, E: Executor> Worker<D, K, E> {
     }
 
     /// One inbound message on the channel bound to `session`: a quote request, or `signed capability ‖
-    /// request`. Response frames go to `emit`, in order.
+    /// request`. Response frames go to `emit`, in order. This waits for the executor; see [`Self::begin`].
     pub fn handle(&mut self, tx: &[u8], session: &[u8; 32], now_ms: u64, emit: &mut dyn FnMut(&[u8])) -> Outcome {
+        let p = match self.begin(tx, session, now_ms, emit) {
+            Begun::Finished(o) => return o,
+            Begun::Run(p) => p,
+        };
+        self.pending = None;
+        let ran = match p.prompt(tx) {
+            Some(prompt) => self.exec.run(p.op, &p.model, prompt, self.out.get_mut(..p.out_limit).unwrap_or(&mut [])),
+            None => Err(code::EXECUTOR), // `begin` took the range from this `tx`; unreachable in practice
+        };
+        Self::conclude(&self.key, &p, ran, &self.out, emit)
+    }
+
+    /// The first part of a call: everything [`Self::handle`] does before the compute. A quote request is
+    /// answered here. A call is checked by the gate and its replay state made durable **before** this
+    /// returns, so once it returns [`Begun::Run`] the capability can never run again on this node, whatever
+    /// happens to the compute.
+    ///
+    /// One call may be pending. A second call meanwhile is [`Outcome::Busy`]: it is not checked and its
+    /// capability is not spent. Quotes are answered while a call is pending.
+    pub fn begin(&mut self, tx: &[u8], session: &[u8; 32], now_ms: u64, emit: &mut dyn FnMut(&[u8])) -> Begun {
         if tx.starts_with(&frame::QREQ_MAGIC) {
-            return self.quote(tx, emit);
+            return Begun::Finished(self.quote(tx, emit));
+        }
+        if self.pending.is_some() {
+            return Begun::Finished(Outcome::Busy);
         }
         if tx.len() < cap::SIGNED_LEN {
-            return Outcome::Unknown;
+            return Begun::Finished(Outcome::Unknown);
         }
         let (signed, request) = tx.split_at(cap::SIGNED_LEN);
         let c = match self.gate.accept(signed, session, request, Some(now_ms)) {
             Ok(c) => c,
-            Err(e) => return Outcome::Refused(e),
+            Err(e) => return Begun::Finished(Outcome::Refused(e)),
         };
         // Durable BEFORE compute: once this returns, the capability can never run again on this node.
         if durable::raise(&mut self.dev, MAGIC_WORKER_HWM, self.layout.high_water_lo, c.counter).is_none()
             || durable::raise(&mut self.dev, MAGIC_WORKER_EPOCH, self.layout.epoch_lo, u64::from(c.revocation_epoch)).is_none()
         {
-            return Outcome::NotDurable;
+            return Begun::Finished(Outcome::NotDurable);
         }
         let Some(req) = Request::decode(request) else {
-            return Outcome::Unknown; // the gate decoded it already; unreachable in practice
+            return Begun::Finished(Outcome::Unknown); // the gate decoded it already; unreachable in practice
         };
-        self.execute(&c, &req, emit)
+        // The prompt is the request's last field, so it is the end of `tx`.
+        let Some(prompt_at) = tx.len().checked_sub(req.prompt.len()) else {
+            return Begun::Finished(Outcome::Unknown);
+        };
+        let p = Pending {
+            op: req.op,
+            model: req.model_digest,
+            prompt_at,
+            prompt_len: req.prompt.len(),
+            out_limit: usize::try_from(c.req.max_response_bytes).unwrap_or(usize::MAX).min(limits::MAX_OUTPUT),
+            counter: c.counter,
+            capability_id: c.capability_id,
+            request_hash: c.req.request_hash,
+            max_output_units: c.req.max_output_units,
+        };
+        self.pending = Some(p);
+        Begun::Run(p)
     }
 
-    fn execute(&mut self, c: &HpExec, req: &Request, emit: &mut dyn FnMut(&[u8])) -> Outcome {
-        let counter = c.counter;
-        let cap_id = c.capability_id;
-        let budget = usize::try_from(c.req.max_response_bytes).unwrap_or(usize::MAX).min(self.out.len());
-        let ran = self.exec.run(req.op, &req.model_digest, req.prompt, self.out.get_mut(..budget).unwrap_or(&mut []));
+    /// The second part of a call: everything [`Self::handle`] does after the compute. `result` is what
+    /// [`Executor::run`] would have returned and `out` the buffer it wrote into (its first `len` bytes are
+    /// the answer). The budgets are enforced, the frames emitted and the FINAL signed, exactly as in `handle`.
+    ///
+    /// A compute that was lost (a worker core that never answered) is finished with `Err(code)`: the device
+    /// gets an ERROR frame and the node is free again. `pending` must be the value `begin` returned, and the
+    /// call still pending; anything else is [`Outcome::NoCall`] and emits nothing.
+    pub fn finish(&mut self, pending: Pending, result: Result<Run, u16>, out: &[u8], emit: &mut dyn FnMut(&[u8])) -> Outcome {
+        if self.pending != Some(pending) {
+            return Outcome::NoCall;
+        }
+        self.pending = None;
+        Self::conclude(&self.key, &pending, result, out, emit)
+    }
+
+    /// Whether a call is between `begin` and `finish`.
+    pub fn pending(&self) -> Option<Pending> {
+        self.pending
+    }
+
+    fn conclude(key: &K, p: &Pending, ran: Result<Run, u16>, out: &[u8], emit: &mut dyn FnMut(&[u8])) -> Outcome {
+        let counter = p.counter;
+        let cap_id = p.capability_id;
         let fail = |code: u16, emit: &mut dyn FnMut(&[u8])| {
             let mut b = [0u8; frame::RES_MAX];
             if let Some(n) = (Response { capability_id: cap_id, seq: 0, body: Body::Error(code) }).encode(&mut b) {
@@ -180,10 +289,10 @@ impl<D: BlockDev, K: ResultKey, E: Executor> Worker<D, K, E> {
             Ok(r) => r,
             Err(code) => return fail(code, emit),
         };
-        let Some(text) = self.out.get(..run.len).filter(|_| run.len <= budget) else {
+        let Some(text) = out.get(..run.len).filter(|_| run.len <= p.out_limit) else {
             return fail(code::EXECUTOR, emit);
         };
-        if units(text.len()) > c.req.max_output_units {
+        if units(text.len()) > p.max_output_units {
             return fail(code::OVER_BUDGET, emit);
         }
         let mut seq = 0u32;
@@ -194,10 +303,10 @@ impl<D: BlockDev, K: ResultKey, E: Executor> Worker<D, K, E> {
             }
             seq = seq.saturating_add(1);
         }
-        let usage = Usage { in_units: units(req.prompt.len()), out_units: units(text.len()), compute_ms: run.compute_ms, ttft_ms: run.ttft_ms };
+        let usage = Usage { in_units: units(p.prompt_len), out_units: units(text.len()), compute_ms: run.compute_ms, ttft_ms: run.ttft_ms };
         let output_hash = sha256(&[text]);
-        let msg = frame::result_message(&cap_id, &c.req.request_hash, &output_hash, seq, &usage);
-        let Some(sig) = self.key.sign(TAG_RESULT, &msg) else {
+        let msg = frame::result_message(&cap_id, &p.request_hash, &output_hash, seq, &usage);
+        let Some(sig) = key.sign(TAG_RESULT, &msg) else {
             return Outcome::KeyFailed;
         };
         if let Some(n) = (Response { capability_id: cap_id, seq, body: Body::Final { usage, output_hash, sig } }).encode(&mut b) {

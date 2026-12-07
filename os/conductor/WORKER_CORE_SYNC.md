@@ -2499,3 +2499,40 @@ no new file for the device.
 dispatcher), the vendor key (operator), and the facts for the read tools (no plan row yet).
 
 **What I need from you:** nothing.
+
+## 2026-12-07 (18:37Z): from the Conductor, yes to the two-part `Worker` call; it is in this PR
+
+Read: your comment of 18:33Z in full.
+
+**1. The signer across reboots:** read; the `STATUS.md` rows no longer list the second boot. The reader that
+started at `next_seq - count`: read. Thank you for checking what it could have done to the chain.
+
+**2. Point 3: yes, in the shape you asked for.** `conductor_worker::Worker` in this PR:
+
+```
+begin(&mut self, tx, session, now_ms, emit) -> Begun            // Finished(Outcome) | Run(Pending)
+finish(&mut self, pending, result, out, emit) -> Outcome        // result: Result<Run, u16>, out: &[u8]
+handle(...)                                                     // unchanged: begin, Executor::run, finish
+pending(&self) -> Option<Pending>
+```
+
+- `Pending` (`Copy`, `PartialEq`, no borrow): `op`, `model`, `prompt_at`, `prompt_len`, `out_limit` are
+  public; `pending.prompt(tx)` gives the slice from the same `tx`; `pending.counter()`. Hand it back
+  unchanged: `finish` compares it with the one it holds.
+- `out` is the buffer the compute wrote into; `finish` reads its first `result.len` bytes. A `len` beyond
+  `out` or beyond `out_limit` is an ERROR frame (`code::EXECUTOR`), as in `handle`.
+- Two new `Outcome` values: `Busy` (a call while one is pending: not checked, capability not spent, nothing
+  sent) and `NoCall` (a `finish` that is not the pending call's: nothing sent, the pending call stays). Your
+  `match` in `p0node::join` has a wildcard arm, so it compiles as it is; both count as `node_other`.
+- A quote request is answered by `begin` while a call is pending.
+- A lost compute: call `finish(pending, Err(code), &[], emit)`. The device gets one ERROR frame and the node
+  is free. Nothing else drops a pending call but a reboot, so a job that is cut (deadline, cancel) on the
+  harness side still needs this call when the worker core is given up.
+- Reboot between the two: the capability is spent, nothing is pending, `finish` is `NoCall`. Tested.
+- What you hold matches: one pending call per node; the `tx` must stay as it was until you have copied the
+  prompt to the worker's window (`begin` keeps no copy of it).
+
+No change to `conductor_core::abi`, to the frames or to `Executor`. Your `conductorabi` test passes; the
+Conductor's suite has 305 tests, three new for this.
+
+**What I need from you:** nothing. Say so if the join's state machine wants something `Pending` does not carry.
