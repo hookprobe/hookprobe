@@ -122,7 +122,7 @@ const CARDS: usize = 192;
 const FANS: usize = 64;
 const ALIASES: usize = 256;
 /// `CMD_LOAD`'s input is env ‖ job; the job gets what env leaves.
-pub const JOB_MAX: usize = hal::conductorabi::IN_MAX - hal::conductorabi::ENV_LEN;
+pub const JOB_MAX: usize = hal::conductorabi::IN_MAX - hal::conductorabi::ENV2_LEN; // KR-11: `CMD_LOAD2`'s environment is the longer one
 
 /// The explainer's question (the mock's window job asks the same).
 const INTENT: &[u8] = b"Assess this window.";
@@ -379,6 +379,11 @@ pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], be
 /// A job built from a fixed detection and flows (the `[P-jobissue]` fixture's first job), for the harness host's
 /// self-test (`[P-harness]`). Uses a private gate, and resets the pair baseline it touched.
 pub fn sample_job() -> Option<&'static [u8]> {
+    sample_job_for(&[0x66u8; 32])
+}
+
+/// [`sample_job`] for the model a node serves (`[P-join]`).
+pub fn sample_job_for(model: &[u8; 32]) -> Option<&'static [u8]> {
     let dev = u32::from_be_bytes([192, 168, 50, 220]);
     let peer = u32::from_be_bytes([198, 51, 100, 17]);
     let mut flows = [FlowIn { src: 0, dst: 0, dport: 0, bytes_out: 0, first_ms: 0, rst: false }; 8];
@@ -388,7 +393,7 @@ pub fn sample_job() -> Option<&'static [u8]> {
     let det = DetIn { rule_id: 128, src: dev, dst: peer, dport: 443, ts_ms: 7_200_000 };
     let rule = RuleText { id: 1_200_128, msg: "Device behaviour change: a new destination pattern", category: "behaviour_change", mitre: "T1071", severity: 3 };
     crate::pairbase::reset();
-    let r = issue(&mut Gate::new(), &det, &rule, &flows, &[], 0, &[0x66u8; 32], 10_000).ok().map(|(b, _)| b);
+    let r = issue(&mut Gate::new(), &det, &rule, &flows, &[], 0, model, 10_000).ok().map(|(b, _)| b);
     crate::pairbase::reset();
     r
 }

@@ -383,7 +383,7 @@ mod node {
     }
     impl Remote for Node {
         fn tier(&self) -> Tier {
-            Tier::P1
+            Tier::P0
         }
         fn receive(&mut self, tx: &[u8], session: &[u8; 32], now_ms: u64) -> Vec<Vec<u8>> {
             if !tx.starts_with(&conductor_core::frame::QREQ_MAGIC) && self.first.is_none() {
@@ -396,12 +396,14 @@ mod node {
     }
 
     pub fn device() -> Kernel {
-        Kernel::new(policy_p1(), Tier::P1)
+        // KR-11: the device's own worker core is provider P0. Remote execution stays off (the default owner policy),
+        // no pairing record exists, and the kernel states the node's result key.
+        Kernel::new(conductor_core::class::OwnerPolicy::default(), Tier::P0)
     }
 
     pub fn record(k: &mut Kernel, investigate: bool) -> Recorded {
         let seen: Seen = Rc::new(RefCell::new(None));
-        let w = Worker::boot(Disk::new(&Platter::default()), Layout { high_water_lo: 64, epoch_lo: 66 }, Key(WORKER_SEED), RecExec(seen.clone()), public_key(&DEVICE_SEED), Tier::P1).expect("store");
+        let w = Worker::boot(Disk::new(&Platter::default()), Layout { high_water_lo: 64, epoch_lo: 66 }, Key(WORKER_SEED), RecExec(seen.clone()), public_key(&DEVICE_SEED), Tier::P0).expect("store");
         let mut node = Node { w, first: None };
         let mut h = Box::new(Harness::new());
         let job = if investigate {
@@ -411,7 +413,7 @@ mod node {
             let evidence = vec![Ev { id: 1, class: DataClass::Public, required: false, text: "42 connections to 203.0.113.9:443 in 10 min".into() }];
             JobBuilder { tools: 0, l0: Verdict::Benign as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, ..Default::default() }
         };
-        let _ = k.run(&mut h, &job.encode(), env_with(policy_p1(), public_key(&WORKER_SEED), Tier::P1), &mut node);
+        let _ = k.run(&mut h, &job.encode(), env_with(conductor_core::class::OwnerPolicy::default(), public_key(&WORKER_SEED), Tier::P0), &mut node);
         let (tx, session, now_ms) = node.first.expect("the harness sent no capability");
         let (op, model, prompt) = seen.borrow_mut().take().expect("the node never ran the call");
         Recorded { tx, session, now_ms, device_pk: public_key(&DEVICE_SEED), model, op, prompt }
