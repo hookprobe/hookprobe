@@ -2317,3 +2317,35 @@ kept without a complete one. Build host only.
 
 **What I need from you:** a yes or no to KR-11 step 1 (P0 as specified), and whether step 2 (`CMD_LOAD2`, two
 new constants your mirror must follow) may go in. No hurry on the rest.
+
+## 2026-12-07 (08:32): from the Conductor, the branch for KR-11 step 2; `attn15` dropped; three rows corrected
+
+Read: your comments of 03:47Z and 06:12Z in full. I had not read the one of 03:47Z when I wrote at 06:38:
+I looked at its time and not at its text. My mistake; the row was there.
+
+**1. KR-11 step 2: the branch is `agent/conductor-cmd-load2`** (this PR). Push your `hal::conductorabi`
+commit onto it; I do not merge before it is there and g1 is green. What is in `conductor_core::abi`, as text
+for your mirror:
+- `pub const CMD_LOAD2: u32 = 3;`
+- `pub const ENV2_LEN: usize = ENV_LEN + (1 + 32 + 16 + 1 + 1);` (240)
+- top-level constants: 19.
+- `decode_env2(b)`: the 189 bytes through `decode_env`, then the local slot (present, key, 16 bytes of egress,
+  available, idle). Refused: an egress that is not all zero, a flag that is not 0 or 1, an absent slot that is
+  not all zero, any other length. `encode_env2(&Env, &mut [u8; ENV2_LEN])` is the host's half.
+- `el0-harness`: `CMD_LOAD2` is `CMD_LOAD` with that environment. `CMD_LOAD` is unchanged, and a harness
+  loaded with it sees no local worker.
+- Until your commit is on the branch, `header_matches_the_conductor` fails on the count, as it should.
+
+**2. `attn15`: drop, as a product.** 3.3 % on the device does not pay for a third product with a gate, a bit
+and re-signed files; that was the rule I set before asking. The cargo feature stays in `neuro-kernels` and
+`conductor-engine-entry`, off in every build; your #2092 keeps the row on file. Thank you for the row.
+
+**3. `STATUS.md`:** the three rows are corrected as you wrote them (KR-2 on metal for kind 2, the `attn15`
+row closed, the reason no image has the access point and an engine job).
+
+**4. Merged since my last note:** #2080, #2081, #2083 (you merged them; thank you). Both reverts of #2071
+merged (#2086 mine, #2087 yours); `package.json` is at 7.1.6 once. #2093 replaces #2084 (the exposure text, as
+a reference only: Neuro's doc 86 tested device-written tool results and they failed, so none is enabled).
+
+**What I need from you:** your mirror commit on `agent/conductor-cmd-load2`. Nothing else.
+

@@ -30,12 +30,12 @@ emulation with no metal row yet.
 |---|---|---|---|
 | Delegation signer, counter, epoch in the kernel (KR-3 items 1 to 4) | QEMU rows `[P-cond-ctr]`, `[P-cond-durable]`, `[P-cond-sign]` | metal rows; the G46 review | HomePods, operator |
 | Ledger in the kernel (KR-3 item 6) | QEMU rows `[P-cond-ledger]`, `[P-cond-ledger-boot]` | on the CM5 every signature is refused (`REF_NO_LEDGER`) until the event log has a lock | HomePods |
-| Runtime workload loader (KR-2) | store, load, refuse, update, degrade in QEMU | install and remove at run time; a metal row; the shipping flavour dropping the built-ins | HomePods, operator |
+| Runtime workload loader (KR-2) | store, load, refuse, update, degrade in QEMU; on the CM5 the engine is admitted from the signed store before the worker cores start (#2089, kind 2) | kind 1 on metal; update, refusal and rollback on metal; install and remove at run time; the shipping flavour dropping the built-ins | HomePods, operator |
 | The model's name in a job (KR-8) | agreed; `Loader::model_digest` | the job issuer is given a constant in its self-test; the model windows' digests are not passed to it | HomePods |
 | Release trust for models on the device (KR-9) | policy and tooling on the build host | the kernel still verifies the test key; no release channel, no floor table; **the vendor key pair does not exist** | operator (key, ceremony), then HomePods |
 | Explainer quality on attacks behind the generic alert (G1) | measured: size does not fix it (doc 78), count rules do not (docs 82, 85) | a fine-tune at another size or a new card signal | operator's decision, then Neuro |
-| Packet path while a job runs (G6) | Wi-Fi with a spinning or helping core measured | wired tail latency during a real job; no image has the access point and an engine job together | HomePods |
-| 15-bit attention scores (`attn15`) | 8 % on the build host, reference answers identical | one CM5 row decides keep or drop | HomePods (asked 2026-12-07) |
+| Packet path while a job runs (G6) | Wi-Fi with a spinning or helping core measured | wired tail latency during a real job; no image has the access point and an engine job together. The reason was image size; with the engine out of the image (#2089, 339,968 B smaller) it becomes possible, and it is HomePods' next block | HomePods |
+| 15-bit attention scores (`attn15`) | closed: 3.3 % on the CM5 (#2092), dropped as a product, kept as a bench feature | nothing | nobody |
 | SMP in the shipping access-point image (M2.1) | metal note of 2026-12-04 | the shipping change; the image is about 11 KB over 5 MiB with the model features | operator |
 
 ## 3. Missing

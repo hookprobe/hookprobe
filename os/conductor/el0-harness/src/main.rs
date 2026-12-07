@@ -76,6 +76,17 @@ pub extern "C" fn _start() -> ! {
                 Err(_) => exit(ST_BAD_INPUT, 0),
             }
         }
+        CMD_LOAD2 => {
+            if inb.len() < ENV2_LEN {
+                exit(ST_BAD_INPUT, 0);
+            }
+            let (env, job) = inb.split_at(ENV2_LEN);
+            let Some(env) = decode_env2(env) else { exit(ST_BAD_INPUT, 0) };
+            match h.load(job, env) {
+                Ok(()) => exit(ST_OK, 0),
+                Err(_) => exit(ST_BAD_INPUT, 0),
+            }
+        }
         CMD_EVENT => {
             let Some((now, ev)) = decode_event(inb) else { exit(ST_BAD_INPUT, 0) };
             let mut out = Actions::new();
