@@ -45,7 +45,7 @@ emulation with no metal row yet.
 | **One whole job through the kernel's own path** (detection → window → cards → harness → capability → worker → verifier → ledger) | joined under emulation on 2026-12-07 (KR-11, #2096 and #2098, gate row `[P-join]`): remote execution off, no pairing, `CMD_LOAD2`, session for provider 6, the signer's capability, one worker job on a worker core, three frames, `Finished`. The gate's tiny model is not an explainer, so the verdict there is rejected (schema), as expected. Still missing: a verified answer with the real model on the CM5 (it stops at `Sign` until the event log has its lock); a device image that calls the join and states the key (needs the dispatcher); the harness's ledger records are counted, not stored; the gate's session binding is a fixed test value | HomePods |
 | **A shipping job dispatcher** (who starts a job, takes cores from the budget, follows the temperature) | bench only | HomePods |
 | **The answer shown to the owner** (ADR 0071 C4) | the bytes exist since 2026-12-07: the answer and an investigation's steps leave the harness with the job's end, and `conductor_core::view::render` writes the object the UI's contract reads (`hnx-lm job` prints it for a real model). Still missing: the kernel keeping it for the incident and serving the route Mission Control calls (`POST /api/planner/incidents/:id/explain`), and the page | nobody named for the route and the page |
-| **The investigation tools** (`RunTool`: reputation, flows, DNS, exposure) | the harness parses and authorises the call; nothing answers it on the device. Device-written results were tested and failed (Neuro doc 86, 2026-12-07): no wording is enabled; the exposure text exists as a reference only. The same run showed the investigation model choosing the right next step in about one case in five after any result | Neuro for a fresh test (operator's go); kernel data, HomePods |
+| **The investigation tools** (`RunTool`: reputation, flows, DNS, exposure) | the harness parses and authorises the call; nothing answers it on the device. The wording and the typed outcome exist since 2026-12-07: Neuro's doc 87 passed on device-written results (doc 86 had failed with one rule the other way), and `neuro_contract::results` mirrors its tables with a drift gate on 569 vectors. Missing: the facts themselves (reputation lists, flow baseline and the owner's registered jobs, DNS counts, the exposure table with the device's class and product) and the host answering `RunTool` with them. The investigation model is still weak after a result (Neuro's caveat) | kernel data and the host's `RunTool`, HomePods |
 | **The rule that starts an investigation** | not decided; Neuro doc 68 has the rates | operator and HomePods |
 | **Network leases for a remote worker** (KR-3 item 5) | the filter is a tested library; the kernel ignores `StartLease` / `EndLease`; ADR 0071 has leases "not decided" | operator, then HomePods |
 | **A remote heqk worker node** (C2 on metal) | worker library and its compute binding exist; no node wiring, block device or key | after KR-3 item 5 |
@@ -66,7 +66,10 @@ All four items this section first listed are built and merged, with what they tu
 | D. The licence notice | `tok_build::notice`, `hnx-lm pack` and `attach-sig` (#2081) | nothing |
 
 Left on the Conductor's side, none of it startable today:
-- Mirror Neuro's result tables in Rust **if** a later gated run passes.
+- Neuro's result tables are mirrored (doc 87 passed): `neuro_contract::results`, 569 vectors. Nothing more
+  here until the kernel has the facts.
+- The answer decoder writes only what the reader accepts (#2109, merged; the kernel's `[P-join]` takes the
+  test model's verdict either way since #2110).
 - KR-11 steps 5 and 6 ran in the kernel (#2098). They showed one error in the Conductor's table: it listed a
   `CloseSession` at the job's end, which the harness never sends. Corrected in `KERNEL_REQUESTS.md`; no code change.
 - Release files, once the vendor key exists (the tooling is ready).
@@ -79,8 +82,8 @@ Left on the Conductor's side, none of it startable today:
 4. Whether network leases are part of C1 or follow it.
 5. Three engine cores against the Wi-Fi server on a core of its own.
 6. Who owns the answer in Mission Control (the bytes exist; a route and a page are still needed).
-7. Whether Neuro runs a fresh test of device-written tool results with "a stated explanation wins" (doc 86
-   failed with the opposite), and whether the owner's ISP clears a reputation result.
+7. Whether the owner's internet provider clears a reputation result. Neuro's doc 87 passed without it and
+   reports what would change with it; the device types it `none` until you rule.
 
 ## 6. Corrections this audit made to other files
 
