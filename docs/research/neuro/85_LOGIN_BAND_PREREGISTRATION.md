@@ -140,3 +140,46 @@ renamed. R1-L raised 6 answers, matching doc 82's band-L count. No figure from t
   gateways, and kept about 40% harmless so that the port alone would not decide the verdict. By the author's own
   estimate, then, C2 is measured on a harder mix than real gateways see.
 - I have not opened any case text. The figures above are the seal script's counts and the author's report.
+
+## 9. Result (2026-12-07): FAIL on C2 and C3, R1-L is dropped
+
+The seal was pushed (#2076) and the annotator agreed on 35/35 verdicts before ftFg ran. ftFg ran once, at 06:00–06:07
+EET, with 0 fallbacks in 140 answers. Outputs are in `~/.cache/hookprobe-neuro/lb85/`.
+
+| Measure | ftFg | ftFg+R1-L |
+|---|---|---|
+| lbw harmful (48), verdict in gold | 0.271 | **0.854** |
+| lbw harmless (32), verdict in gold | 0.781 | **0.094** |
+| gcl (40), verdict in gold | 0.600 | 0.600 |
+| lbn (20), verdict in gold (reported) | 0.450 | 0.450 |
+
+**R1-L's raises.**
+- On lbw: 59 raises, 31 right and 28 wrong, so **precision is 0.525**. Raising every lbw window would score 0.500.
+- On gcl and lbn: no raises.
+- Validity holds: no change outside band-L windows and no verdict lowered.
+- 57 of the 59 raised answers keep a calm word in their summary.
+
+**Decision, as registered:**
+- C1 passes: 0.854 ≥ 0.80, and +0.583 over ftFg alone.
+- C2 fails: precision 0.525 < 0.80.
+- C3 fails: harmless lbw drops 0.688, against an allowed 0.10.
+- C4 passes: no wrong raise on gcl.
+- **So the decision is FAIL, and R1-L is dropped.** No re-try and no band tuning on lb1.
+
+**What it shows:**
+- **The count can't tell attacks from harmless traffic.** Band L raises whatever ftFg calls calm. On this set ftFg
+  called 34 of the 48 harmful and 25 of the 32 harmless lbw windows calm (benign or insufficient), so the floor
+  raised about 71% and 78% of them. Its precision barely beats raising everything.
+- **Doc 82's clean band-L record came from the sets.** Blind v15/v16 and probe78 had almost no harmless windows with
+  1000+ login flows, so that record does not hold here.
+- **ftFg itself reads login-heavy windows poorly in both directions.** It called 34 of 48 harmful windows benign or
+  insufficient, and it alarmed on 16 of the 40 calm gcl windows (2 of them malicious). The cards limit it here, as
+  doc 78 found.
+- **The mix sensitivity also fails C3.** At the 75–80% harmful mix the author judged realistic, the same per-class
+  raise rates give a precision of about 0.76, still below 0.80. C3 does not depend on the mix and fails in every
+  case. This is arithmetic on the measured rates, not a second look.
+
+**For the Conductor:** do not add R1-L to the harness. Record it in EXTERNAL_REVIEW.md as dropped (doc 85). Any
+future help on login windows needs a signal that separates harmful from harmless traffic, not a louder count.
+
+**Spent:** lb1. Its cases stay in the cache, evaluation-only, as with the earlier sealed sets.
