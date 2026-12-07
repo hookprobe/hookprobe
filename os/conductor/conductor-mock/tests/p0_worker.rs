@@ -1106,3 +1106,45 @@ mod entry {
         }
     }
 }
+
+/// The context the kernel's job issuer builds for its sample detection (`jobissue::sample_job_for`: one device,
+/// eight flows a minute apart to one peer, one behaviour-change detection), through the same card builder.
+fn kernel_sample_context() -> String {
+    use neuro_contract::cards::{build_window, Alias, Card, Detection, Fan, Flow, Scratch, Window, BUDGET};
+    let (dev, peer) = ("192.168.50.220", "198.51.100.17");
+    let mut flows: Vec<Flow> = (0..8u64).rev().map(|i| Flow::new((3_600_000 + 60_000 * i) as u32, dev, peer, 443, 1200 + i, false)).collect();
+    let dets = [Detection { id: "1200128", src: dev, dst: peer, port: 443, category: "behaviour_change", mitre: "T1071", severity: 3, rule_msg: "Device behaviour change: a new destination pattern" }];
+    let (mut cards, mut fans, mut aliases) = (vec![Card::EMPTY; 4096], vec![Fan::EMPTY; 256], vec![Alias::EMPTY; 8192]);
+    let mut scratch = Scratch { cards: &mut cards, fans: &mut fans, aliases: &mut aliases };
+    let mut buf = vec![0u8; 1 << 16];
+    let mut o = neuro_contract::Out::new(&mut buf);
+    let win = Window { flows: &mut flows, dns: &mut [], detections: &dets, behaviour: &[], baseline_pairs: &[], baseline_suffixes: &[] };
+    build_window(win, BUDGET, &mut scratch, &mut o).expect("the window builds");
+    String::from_utf8(o.buf[..o.n].to_vec()).unwrap()
+}
+
+/// The kernel's `[P-join]` job on the build host: the job issuer's sample job, the device's own worker (P0,
+/// remote execution off), the gate's seeded tiny model. On 2026-12-07 this job ended REJECTED in the kernel's
+/// gate and here alike: the seeded model's tokens are single bytes, the answer automaton took bytes that are
+/// not UTF-8 inside the summary, and the harness's reader refused the finished answer. The automaton now writes
+/// only what the reader accepts, so the harness reads the answer and judges it. The model means nothing, so the
+/// verdict is whatever its weights give; what is pinned is that the job is read, not lost.
+#[test]
+fn the_kernels_sample_job_with_the_gates_seeded_model_is_read_not_rejected() {
+    let ctx = kernel_sample_context();
+    assert!(ctx.starts_with("F1 H1=192.168.50.220->R1=198.51.100.17:443 n=8 periodic=60s"), "{ctx}");
+    let policy = conductor_core::class::OwnerPolicy::default();
+    for seed in [None, Some(7u64), Some(11)] {
+        let job = JobBuilder { tools: 0, l0: Verdict::Suspicious as u8, steps: 1, out_total: 4096, compute_total: 900_000, per_call: 900_000, intent: "Assess this window.".into(), evidence: vec![], context: Some((DataClass::Address, ctx.clone())), ..Default::default() };
+        let mut k = Kernel::new(policy, Tier::P0);
+        let exec = executor_on(MODEL, Simd::SCALAR, seed);
+        let mut w = Real(Worker::boot(Disk::new(&Platter::default()), LAYOUT, SeedKey(WORKER_SEED), exec, public_key(&DEVICE_SEED), Tier::P0).expect("store readable"), Tier::P0);
+        let mut h = Box::new(Harness::new());
+        let r = k.run(&mut h, &job.encode(), env_with(policy, public_key(&WORKER_SEED), Tier::P0), &mut w);
+        let st = w.0.executor().last_stats();
+        assert!(matches!(r.outcome, Some(HOutcome::Verified(_))), "seed {seed:?}: {:?} after {st:?}", r.outcome);
+        assert!((st.tokens as usize) < MAX_ANSWER, "seed {seed:?}: the answer closed before the bound: {st:?}");
+        assert!(conductor_core::job::inert_text(h.summary()));
+        println!("seed {seed:?}: {:?}; {} tokens", r.outcome, st.tokens);
+    }
+}
