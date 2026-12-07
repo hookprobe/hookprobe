@@ -50,6 +50,8 @@ fn corpus() -> Vec<Vec<u8>> {
     let mut e = vec![0u8; abi::ENV_LEN];
     e[32] = 1;
     c.push(e);
+    c.push(r.fin_payload.clone());
+    c.push([&[conductor_core::view::STEPS_V1][..], b"call 1: lookup_reputation R1 -> ran -> finding none -> next call\ncall 2 after-result: no check asked -> stop: nothing more asked\n"].concat());
     let mut fb = vec![0u8; 256];
     let n = frame::Request { op: cap::op::INFER, model_digest: MODEL, prompt: b"hi" }.encode(&mut fb).unwrap();
     c.push(fb[..n].to_vec());
@@ -72,6 +74,8 @@ fn decoders_never_panic() {
     let dpk = public_key(&DEVICE_SEED);
     let mut job = Box::new(JobSpec::EMPTY);
     let n = iters(200_000);
+    let mut render_out = vec![0u8; conductor_core::view::RENDER_MAX];
+    let (mut rendered, mut accepted) = (0usize, 0usize);
     for i in 0..n {
         let mut b = if i % 10 == 0 {
             let len = rng.below(600);
@@ -89,10 +93,24 @@ fn decoders_never_panic() {
         let _ = json::parse(&b, &fuzz_facts, &fuzz_ents, &mut fuzz_summary);
         let _ = job.decode_into(&b);
         let _ = abi::decode_env(&b);
+        // What the host reads when a job ends, and what it renders from it: nothing here may panic, and
+        // whatever is rendered is one JSON object whose strings cannot be left.
+        let shown = abi::decode_shown(&b);
+        let steps = abi::decode_steps(&b);
+        let fin = conductor_core::view::Fin { kind: (i % 7) as u8, code: (rng.below(14)) as u16, status: (rng.below(7)) as u8, shown: (rng.below(6)) as u8, l0: (i % 2) as u8, model: (rng.below(6)) as u8 };
+        if let Some(n) = conductor_core::view::render(&fin, shown.as_ref(), steps, &[7; 32], &mut render_out) {
+            rendered += 1;
+            let text = std::str::from_utf8(&render_out[..n]).expect("the rendered object is UTF-8");
+            assert!(text.starts_with('{') && text.ends_with('}') && !text.contains('<') && !text.contains('>') && !text.bytes().any(|c| c < 0x20), "{text}");
+            accepted += usize::from(shown.is_some() || steps.is_some());
+        }
         let _ = abi::decode_event(&b);
         let _ = frame::QuoteRequest::decode(&b);
         let _ = frame::Quote::open(&b, &dpk);
     }
+    assert_eq!(rendered, n, "every ending renders in a buffer of RENDER_MAX");
+    assert!(accepted > n / 200, "the corpus reaches the accepting paths of the two payload readers ({accepted} of {n})");
+    println!("fuzz: {n} inputs, {rendered} rendered, {accepted} with an accepted answer or steps payload");
 }
 
 #[test]
