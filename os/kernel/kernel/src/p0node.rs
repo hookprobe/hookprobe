@@ -214,7 +214,7 @@ fn replay_survives(port: &mut Port, r: &Recorded<'_>, seed: &[u8; 32]) -> bool {
     let mut boot = |vol: &mut RamVol, port: &mut Port| -> (Outcome, u64) {
         let dev = RegionDev { dev: vol, lo, len };
         let exec = RingExecutor { port, serves: r.model, jobs: 0, corrupt: false };
-        let Some(mut w) = Worker::boot(dev, LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P1) else {
+        let Some(mut w) = Worker::boot(dev, LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P0) else {
             return (Outcome::NotDurable, 0);
         };
         let o = w.handle(r.tx, &r.session, r.now_ms, &mut |_| {});
@@ -287,7 +287,7 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
     let t0 = now();
     let ok = {
         let exec = RingExecutor { port: &mut *port, serves: ri.model, jobs: 0, corrupt: false };
-        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
+        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P0) else {
             kprint!(" [P-smp-node] FAIL the node's replay record could not be read\n");
             return false;
         };
@@ -330,7 +330,7 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
     // 4) A node that serves another model: an ERROR frame, and the worker core is not asked anything.
     let served_mid = port.served();
     let exec = RingExecutor { port: &mut *port, serves: [0x99; 32], jobs: 0, corrupt: false };
-    let Some(mut w2) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
+    let Some(mut w2) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P0) else {
         kprint!("\n [P-smp-node] FAIL second node\n");
         return false;
     };
@@ -389,7 +389,7 @@ pub fn quorum_gate(a: &mut Port, b: &mut Port, tx_a: &[u8], tx_b: &[u8], seed_a:
     let (pk_a, pk_b) = (public_key(seed_a), public_key(seed_b));
     let ask = |port: &mut Port, r: &Recorded<'_>, seed: &[u8; 32], corrupt: bool| -> (Outcome, Vec<Vec<u8>>) {
         let exec = RingExecutor { port, serves: r.model, jobs: 0, corrupt };
-        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P1) else {
+        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P0) else {
             return (Outcome::NotDurable, Vec::new());
         };
         let mut frames: Vec<Vec<u8>> = Vec::new();
@@ -431,4 +431,225 @@ pub fn quorum_gate(a: &mut Port, b: &mut Port, tx_a: &[u8], tx_b: &[u8], seed_a:
         kprint!(" [P-fleet-exact] FAIL agree {:?} {:?} dup {:?}; conflict {:?} named {}\n", first, agreed, dup.is_err(), out.is_ok(), named.len());
         false
     }
+}
+
+// ------------------------------------------------------------------ KR-11 step 5: the join
+
+/// What one joined job did, for the caller (and `[P-join]`).
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[derive(Default)]
+pub struct Joined {
+    /// The load or an event was refused or failed (the server was reset): the job is gone.
+    pub lost: bool,
+    pub opened: Option<u8>,
+    pub closed: Option<u8>,
+    pub leases: u8,
+    pub signed: u8,
+    pub sign_refused: Option<u16>,
+    pub sends: u8,
+    /// Calls the node ran to a signed FINAL / every other outcome.
+    pub node_done: u8,
+    pub node_other: u8,
+    /// The last call sent to the node (capability ‖ request) and the frames it answered with.
+    pub tx: Vec<u8>,
+    pub frames: Vec<Vec<u8>>,
+    pub ledger: u32,
+    pub tools: u8,
+    pub events: u32,
+    /// `Finished { kind, code, status, shown }`.
+    pub finished: Option<(u8, u16, u8, u8)>,
+}
+
+/// KR-11 step 5 (`os/conductor/KERNEL_REQUESTS.md`): one job the whole way on this device. The harness (EL0) decides
+/// every step; the host does what it asks and answers with the event the table names: `OpenSession { 6 }` -> the
+/// caller's `binding`; `Sign` -> `condsign::conductor_sign`; `Send` -> the node's `Worker::handle` (its executor runs
+/// the call on a worker core), each frame back in order; `RunTool` -> `ToolFailed` (no tools are built); a session
+/// with any other tier -> `SessionFailed` (no transport is built). `Ledger` records are counted, not stored: the
+/// signer already records every signature and refusal (KR-3 (6)); the harness's own records have no store yet.
+/// `clock`: the device's monotonic milliseconds, read before every event.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+pub fn join<D: BlockDev, K: ResultKey, X: Executor>(s: &mut crate::harness::Server, w: &mut Worker<D, K, X>, env: &conductor_core::place::Env, job: &[u8], binding: [u8; 32], clock: &mut dyn FnMut() -> u64) -> Joined {
+    use alloc::collections::VecDeque;
+    use conductor_core::abi::{HostAction, OUT_MAX};
+    use conductor_core::harness::Event;
+    enum Q {
+        Start,
+        Opened(u8),
+        Failed,
+        Signed([u8; cap::SIGNED_LEN]),
+        Refused(u16),
+        Frame(usize),
+        ToolFailed,
+        Tick,
+    }
+    let mut j = Joined::default();
+    if !s.load_job2(env, job) {
+        j.lost = true;
+        return j;
+    }
+    let mut q: VecDeque<Q> = VecDeque::new();
+    q.push_back(Q::Start);
+    let mut out = [0u8; OUT_MAX];
+    let mut session: Option<[u8; 32]> = None;
+    // a harness that never finishes is cut here (it has its own deadline; this is the host's bound on events)
+    for _ in 0..512 {
+        let now = clock();
+        let ev = q.pop_front().unwrap_or(Q::Tick);
+        let frames = core::mem::take(&mut j.frames);
+        let event = match &ev {
+            Q::Start => Event::Start,
+            Q::Opened(t) => Event::SessionOpened { tier: *t, binding },
+            Q::Failed => Event::SessionFailed,
+            Q::Signed(b) => Event::Signed(b),
+            Q::Refused(c) => Event::SignRefused(*c),
+            Q::Frame(i) => match frames.get(*i) {
+                Some(f) => Event::Frame(f),
+                None => Event::SessionFailed,
+            },
+            Q::ToolFailed => Event::ToolFailed,
+            Q::Tick => Event::Tick,
+        };
+        let o = s.event(now, &event, &mut out);
+        j.frames = frames;
+        let Some(o) = o else {
+            j.lost = true;
+            break;
+        };
+        j.events += 1;
+        for a in o.actions[..o.n].iter().flatten() {
+            match a {
+                HostAction::OpenSession { tier } => {
+                    j.opened = Some(*tier);
+                    if *tier == Tier::P0 as u8 {
+                        session = Some(binding);
+                        q.push_back(Q::Opened(*tier));
+                    } else {
+                        q.push_back(Q::Failed);
+                    }
+                }
+                HostAction::CloseSession { tier } => {
+                    j.closed = Some(*tier);
+                    session = None;
+                }
+                HostAction::Sign => match crate::condsign::conductor_sign(o.payload, now) {
+                    Ok(b) => {
+                        j.signed += 1;
+                        q.push_back(Q::Signed(b));
+                    }
+                    Err(c) => {
+                        j.sign_refused = Some(c);
+                        q.push_back(Q::Refused(c));
+                    }
+                },
+                HostAction::Send => match session {
+                    Some(b) => {
+                        j.sends += 1;
+                        j.tx = o.payload.to_vec();
+                        j.frames.clear();
+                        let mut got: Vec<Vec<u8>> = Vec::new();
+                        match w.handle(o.payload, &b, now, &mut |f| got.push(f.to_vec())) {
+                            Outcome::Done { .. } | Outcome::Quoted => j.node_done += 1,
+                            _ => j.node_other += 1,
+                        }
+                        if got.is_empty() {
+                            q.push_back(Q::Failed);
+                        }
+                        for i in 0..got.len() {
+                            q.push_back(Q::Frame(i));
+                        }
+                        j.frames = got;
+                    }
+                    None => q.push_back(Q::Failed),
+                },
+                HostAction::RunTool(_) => {
+                    j.tools += 1;
+                    q.push_back(Q::ToolFailed);
+                }
+                HostAction::Propose(c) => crate::harness::stage(now, c),
+                HostAction::Ledger(_) => j.ledger += 1,
+                HostAction::StartLease { .. } | HostAction::EndLease { .. } => j.leases += 1,
+                HostAction::Finished { kind, code, status, shown, .. } => j.finished = Some((*kind, *code, *status, *shown)),
+            }
+        }
+        if j.finished.is_some() {
+            break;
+        }
+    }
+    j
+}
+
+/// `[P-join]` (QEMU): KR-11 steps 5 and 6. A standalone device (remote execution off, no pairing) explains its own
+/// alert through the authority path: the kernel's job issuer -> the real el0-harness loaded with `CMD_LOAD2` -> a
+/// session with tier 6 -> the kernel signer (the local key stated with `set_local`) -> this node's Worker on core 0,
+/// the call on a worker core -> the frames back -> the harness's own verdict. Then the same job with no key stated
+/// (the signer refuses, nothing runs) and through `CMD_LOAD`'s environment (no provider: remote execution is off).
+/// `recorded`: a recorded call, for the model digest the worker serves.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
+    use conductor_core::class::OwnerPolicy;
+    use conductor_core::place::{Env, WorkerInfo};
+    let Some(model) = parse(recorded).map(|r| r.model) else {
+        kprint!(" [P-join] FAIL the recorded call could not be read\n");
+        return false;
+    };
+    let Some(job) = crate::jobissue::sample_job_for(&model) else {
+        kprint!(" [P-join] FAIL the job issuer gave no job\n");
+        return false;
+    };
+    #[cfg(feature = "kr2")]
+    let loaded = crate::harness::load_admitted();
+    #[cfg(not(feature = "kr2"))]
+    let loaded = crate::harness::load();
+    let Ok(mut s) = loaded else {
+        kprint!(" [P-join] FAIL el0-harness did not load\n");
+        return false;
+    };
+    let pk = public_key(seed);
+    let served0 = port.served();
+    let t0 = now();
+    let r = crate::condsign::with_gate_signer(|dpk| {
+        let local = WorkerInfo { present: true, public_key: pk, egress_policy_id: [0; 16], available: true, idle: true };
+        let env = Env { device_pk: dpk, policy: OwnerPolicy::default(), workers: [local, WorkerInfo::EMPTY, WorkerInfo::EMPTY, WorkerInfo::EMPTY] };
+        let mut ms = 50_000u64;
+        let mut clock = || {
+            ms += 10;
+            ms
+        };
+        let exec = RingExecutor { port: &mut *port, serves: model, jobs: 0, corrupt: false };
+        let mut w = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, dpk, Tier::P0)?;
+        // 1. no key stated: the harness asks, the signer refuses, the node is never asked
+        let a = join(&mut s, &mut w, &env, job, [0x71; 32], &mut clock);
+        // 2. the key stated: the whole way
+        crate::condsign::set_local(Some(pk));
+        let b = join(&mut s, &mut w, &env, job, [0x72; 32], &mut clock);
+        crate::condsign::set_local(None);
+        let jobs = w.executor().jobs;
+        // 3. the same job through CMD_LOAD's environment: no local worker in it, remote execution off
+        let c = s.load_job(&env, job).then(|| {
+            let mut out = [0u8; conductor_core::abi::OUT_MAX];
+            s.event(clock(), &conductor_core::harness::Event::Start, &mut out).map(|o| crate::harness::absorb(0, &o))
+        });
+        Some((a, b, c.flatten(), jobs, dpk))
+    });
+    let Some(Some((a, b, c, jobs, dpk))) = r else {
+        kprint!(" [P-join] FAIL the gate's signer or node could not be set up\n");
+        return false;
+    };
+    let cap_ok = cap::open(b.tx.get(..cap::SIGNED_LEN).unwrap_or(&[]), &dpk).is_ok_and(|c| c.req.tier == Tier::P0 as u8 && c.req.worker_public_key == pk && c.req.egress_policy_id == [0; 16] && c.req.model_digest == model);
+    let (text, final_ok, err) = read_frames(&b.frames, &b.tx, &pk);
+    let refused = !a.lost && a.opened == Some(6) && a.signed == 0 && a.sign_refused == Some(2) && a.sends == 0 && a.finished.is_some_and(|f| f.0 != 1);
+    let whole = !b.lost && b.opened == Some(6) && b.leases == 0 && b.signed == 1 && b.sign_refused.is_none() && b.sends >= 1 && b.node_other == 0 && cap_ok && final_ok && err.is_none() && !text.is_empty() && jobs == 1 && b.tools == 0;
+    // the harness judged the model's answer itself: verified (1) or rejected (2), never refused / aborted
+    let judged = b.finished.is_some_and(|f| f.0 == 1 || f.0 == 2);
+    let old_env = c.is_some_and(|st| st.open_session.is_none() && st.finished.is_some_and(|f| f.0 == 3));
+    let pass = refused && whole && judged && old_env;
+    let ms = now().wrapping_sub(t0) * 1000 / freq();
+    kprint!(
+        " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | {} ms, {} worker jobs\n",
+        if pass { "PASS" } else { "FAIL" }, cap_ok, jobs, b.frames.len(), final_ok, text.len(), b.finished, b.events, b.ledger, b.closed, b.leases == 0, a.sign_refused, refused, old_env, ms, port.served() - served0
+    );
+    if !pass {
+        kprint!("   [P-join] no-key run: lost {} opened {:?} signed {} sends {} finished {:?} | key run: lost {} opened {:?} signed {} refused {:?} sends {} node done/other {}/{} err {:?} tools {} | old env {:?}\n", a.lost, a.opened, a.signed, a.sends, a.finished, b.lost, b.opened, b.signed, b.sign_refused, b.sends, b.node_done, b.node_other, err, b.tools, c);
+    }
+    pass
 }
