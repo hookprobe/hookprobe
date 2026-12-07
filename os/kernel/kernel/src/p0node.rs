@@ -214,7 +214,7 @@ fn replay_survives(port: &mut Port, r: &Recorded<'_>, seed: &[u8; 32]) -> bool {
     let mut boot = |vol: &mut RamVol, port: &mut Port| -> (Outcome, u64) {
         let dev = RegionDev { dev: vol, lo, len };
         let exec = RingExecutor { port, serves: r.model, jobs: 0, corrupt: false };
-        let Some(mut w) = Worker::boot(dev, LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P1) else {
+        let Some(mut w) = Worker::boot(dev, LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P0) else {
             return (Outcome::NotDurable, 0);
         };
         let o = w.handle(r.tx, &r.session, r.now_ms, &mut |_| {});
@@ -287,7 +287,7 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
     let t0 = now();
     let ok = {
         let exec = RingExecutor { port: &mut *port, serves: ri.model, jobs: 0, corrupt: false };
-        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
+        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P0) else {
             kprint!(" [P-smp-node] FAIL the node's replay record could not be read\n");
             return false;
         };
@@ -330,7 +330,7 @@ pub fn gate(port: &mut Port, infer_tx: &[u8], infer_answer: &[u8], inv_tx: &[u8]
     // 4) A node that serves another model: an ERROR frame, and the worker core is not asked anything.
     let served_mid = port.served();
     let exec = RingExecutor { port: &mut *port, serves: [0x99; 32], jobs: 0, corrupt: false };
-    let Some(mut w2) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P1) else {
+    let Some(mut w2) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, ri.device_pk, Tier::P0) else {
         kprint!("\n [P-smp-node] FAIL second node\n");
         return false;
     };
@@ -389,7 +389,7 @@ pub fn quorum_gate(a: &mut Port, b: &mut Port, tx_a: &[u8], tx_b: &[u8], seed_a:
     let (pk_a, pk_b) = (public_key(seed_a), public_key(seed_b));
     let ask = |port: &mut Port, r: &Recorded<'_>, seed: &[u8; 32], corrupt: bool| -> (Outcome, Vec<Vec<u8>>) {
         let exec = RingExecutor { port, serves: r.model, jobs: 0, corrupt };
-        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P1) else {
+        let Some(mut w) = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), exec, r.device_pk, Tier::P0) else {
             return (Outcome::NotDurable, Vec::new());
         };
         let mut frames: Vec<Vec<u8>> = Vec::new();
