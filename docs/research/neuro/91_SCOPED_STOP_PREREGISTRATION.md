@@ -129,3 +129,41 @@ passed first step and quiet windows against ftM twice (v13 in doc 88, v17 in doc
 - `gate91.py` was dry-run on two hand-written cases in the scratchpad.
 - The design was chosen after doc 90's card counts on spent v16 (doc 90 §9 addendum). No rule variant was tried on v16.
 - No model ran.
+
+## 8. Seal (2026-12-07, before any model has seen v18)
+
+**inv-blind v18 (typed):** `4ca28d011d062212179ffeded41d080adaf9c2e2bb603fe280a816b2efd57e71`.
+- **Seal checks: PASS.**
+  - 120 cases: multi 60, clears 60, 14 Romanian.
+  - 144 RESULT lines: reputation 75, flows 24, dns 25, exposure 20; 96 cases with one result, 24 with two.
+  - Collisions: 0 against inv-blind v1–v17.
+- **Multi-card windows (the author's count):**
+  - multi 34, of which 30 have one card explained and another open;
+  - clears 18, every card explained.
+- **The author's basis for its 60 clears:**
+
+  | Basis | Cases |
+  |---|---|
+  | R1 background scanning | 18 |
+  | R2 vendor random names | 12 |
+  | R3 ISP network | 12 |
+  | R4 no known weakness | 11 |
+  | owner job | 6 |
+  | vendor endpoints | 4 |
+  | vendor cloud | 3 |
+  | update host | 2 |
+
+  Some cases rest on two rulings. 46 rest on rulings alone.
+- **The author's judgement call on R1:** "failed" means dropped, `rst=100%`, `fail=100%`, or a note that all attempts
+  failed. An outbound card to the remote, or a note of a successful login, is success.
+- **Device outcomes per RESULT line, no model (render88, counts only):**
+
+  | Table | clears | none | supports |
+  |---|---|---|---|
+  | results87 | 24 | 50 | 70 |
+  | results88 | 90 | 33 | 21 |
+
+  The per-case stops (G5) are read only in the single run.
+- **Second annotator:** 30/30 = 1.000.
+
+I have not opened any case text. No model has run.
