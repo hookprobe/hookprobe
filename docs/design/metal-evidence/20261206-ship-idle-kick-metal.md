@@ -12,6 +12,19 @@ idle-deep,ctl-kick-fast` (the line this change ships). Boot set 5,213,584 B: 29,
 | worker cores | 3 of 3 answering; Neuro host running (28 events, 434 ns average excursion) |
 | faults, fallbacks, panics | none |
 
-The longer rows were run per feature, on the flavour without `neuro`:
+## One hour and Gate-R on the combined line (2026-12-07, added after the PR opened)
+
+| row | result |
+|---|---|
+| one hour, a throughput run every 5 minutes | 12 of 12 at 96 Mbps or more (104.4 - 111.2) |
+| worker cores in that hour | 3 of 3 answering in 714 of 714 beats; Neuro host running (69 events) |
+| loop gaps of 100 ms or more in that hour | 3 of 714 windows (320 - 421 ms: the lease line of #2067, which this image does not have) |
+| control replies | 37 kicks, 37 replies right after; 2 requests with no reply |
+| Gate-R (the same line plus `apsepdiag`) | 31 of 31 heqk-owned rows |
+| faults, fallbacks, panics | none |
+
+Still not run: the enclosure and power at the wall (the operator's).
+
+The per-feature rows, on the flavour without `neuro`:
 `20261206-m24-idle-deep-metal.md` (idle temperature, throughput A/B) and `20261206-m20-ctl-kick-metal.md` (one hour
-each, Gate-R 31 of 31 with `idle-deep`). Not run on the combined line: one hour, Gate-R, the enclosure.
+each, Gate-R 31 of 31 with `idle-deep`).
