@@ -140,13 +140,15 @@ fn put_call(w: &mut Writer, c: ToolCall, h: &Harness) -> Option<()> {
 
 /// OUT of CMD_EVENT: n u8, then each action (tag u8 + fields), then the payload the actions refer to:
 /// after a Sign, the sign request as an HP-EXEC body with zero authority fields and expiry = ttl; after a
-/// Send, the bytes to send; after a verified Finished, the shown answer ([`decode_shown`]). `payload_len u16` precedes it (0 = none).
+/// Send, the bytes to send; after a verified Finished, the shown answer ([`decode_shown`]); after an
+/// investigation's Finished, its steps ([`decode_steps`]). `payload_len u16` precedes it (0 = none).
 pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usize> {
     let mut w = Writer::new(out);
     w.u8(u8::try_from(acts.len()).ok()?)?;
     let mut sign = false;
     let mut send = false;
     let mut shown = false;
+    let mut steps = false;
     for a in acts.iter() {
         match *a {
             Action::OpenSession { tier } => {
@@ -203,6 +205,7 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
                 w.u16(code)?;
                 w.put(&[st, shown_v, l0, model])?;
                 shown = kind == 1;
+                steps = kind == 5;
             }
         }
     }
@@ -234,10 +237,43 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
         put_shown(&mut w, sh, h)?;
         let len = u16::try_from(w.len().checked_sub(at)?.checked_sub(2)?).ok()?;
         w.patch_u16(at, len)?;
+    } else if steps && !h.sequence().is_empty() {
+        // After an investigation's end: its steps, in the fixed words of `Harness::write_sequence`.
+        let at = w.len();
+        w.u16(0)?;
+        w.u8(crate::view::STEPS_V1)?;
+        let mut text = [0u8; crate::view::STEPS_MAX];
+        let n = h.write_sequence(&mut text)?;
+        w.put(text.get(..n)?)?;
+        let len = u16::try_from(w.len().checked_sub(at)?.checked_sub(2)?).ok()?;
+        w.patch_u16(at, len)?;
     } else {
         w.u16(0)?;
     }
     Some(w.len())
+}
+
+/// Read the payload of an investigation's `Finished` (kind 5): the steps as text, one line per model call
+/// (`Harness::write_sequence`). It came from EL0, so it is taken only if it is what that function can write:
+/// printable ASCII, every line beginning `call ` and a digit, at most `MAX_STEPS` lines, nothing after the
+/// last newline. Anything else is `None` and the host shows the ending without its steps.
+pub fn decode_steps(b: &[u8]) -> Option<&[u8]> {
+    let (&v, text) = b.split_first()?;
+    if v != crate::view::STEPS_V1 || text.is_empty() || text.len() > crate::view::STEPS_MAX || text.last() != Some(&b'\n') {
+        return None;
+    }
+    let mut lines = 0usize;
+    for line in text.split(|&c| c == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        lines = lines.checked_add(1)?;
+        let rest = line.strip_prefix(b"call ")?;
+        if !rest.first()?.is_ascii_digit() || !line.iter().all(|&c| (0x20..0x7f).contains(&c)) || line.contains(&b'"') || line.contains(&b'\\') {
+            return None;
+        }
+    }
+    (lines >= 1 && lines <= usize::from(crate::limits::MAX_STEPS) && text.iter().filter(|&&c| c == b'\n').count() == lines).then_some(text)
 }
 
 /// The payload after a `Finished` of kind 1 (verified): what the owner may be shown of the answer.
