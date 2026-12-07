@@ -382,7 +382,7 @@ pub fn render(fin: &Fin, shown: Option<&HostShown>, steps: Option<&[u8]>, model:
     // only. Empty for every other ending.
     j.key("steps")?;
     j.raw("[")?;
-    if let (5, Some(text)) = (fin.kind, steps) {
+    if let (4 | 5, Some(text)) = (fin.kind, steps) {
         for (i, line) in text.split(|&c| c == b'\n').filter(|l| !l.is_empty()).enumerate() {
             j.raw(if i == 0 { "\"" } else { ",\"" })?;
             j.text(line)?;

@@ -403,6 +403,13 @@ capability, worker, engine and verifier on `Tier::P0` with remote execution off 
 byte for byte, asks for no lease, and its end renders with the model's name. It is the build-host form of the
 gate row KR-11 step 6 asks for.
 
+**On the build host, with the real models** (`hnx-lm job`, any form): each job ends with the line "the owner
+is shown" and the rendered object, made from what the host is handed at the job's end and nothing else. With
+`--local` and the device's files (2026-12-07): the explainer's reference window gives the 586-byte answer as
+`answer`, `verdict` "suspicious" decided by the rule, severity, next step, eight facts and eight entities,
+confidence 75 and the model's name; an investigation that is cut short (a lookup that gives nothing) says so
+and still lists its steps.
+
 Tests: `conductor-mock/tests/answer_view.rs` (9), including a drift gate that reads the UI's type file and the
 route it calls. The mock kernel now checks the shown answer of every verified job in every test against what
 the harness holds.
