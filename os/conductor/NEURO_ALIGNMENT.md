@@ -148,6 +148,8 @@ unchanged, so the contract still holds (the drift gate passes).
   it adopted the contract. That means a `no_std` mirror reading the same `attack-ids.json`, plus a drift gate.
   The finding would be "answer names an unknown technique" → REJECTED or UNVERIFIED, Neuro to say which. Not
   built; it needs Neuro's call on severity.
+  **Built since** (`neuro_contract::grounding`, with Neuro's severities: REJECTED for an invented technique or
+  a CVE no tool returned, UNVERIFIED for a service named without its port). Checked with Neuro on 2026-12-07.
 
 **HomePods.**
 - **ADR 0070 is now the WebUSB flasher.** The Conductor ADR, planned as 0070, becomes **0071** (next free).
