@@ -70,6 +70,12 @@ impl<'a> Writer<'a> {
     pub fn u64(&mut self, v: u64) -> Option<()> {
         self.put(&v.to_le_bytes())
     }
+    /// Overwrite two bytes already written (a length known only after its field).
+    pub fn patch_u16(&mut self, at: usize, v: u16) -> Option<()> {
+        let end = at.checked_add(2).filter(|&e| e <= self.pos)?;
+        self.b.get_mut(at..end)?.copy_from_slice(&v.to_le_bytes());
+        Some(())
+    }
     pub fn len(&self) -> usize {
         self.pos
     }

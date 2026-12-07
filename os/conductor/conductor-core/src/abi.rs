@@ -140,12 +140,13 @@ fn put_call(w: &mut Writer, c: ToolCall, h: &Harness) -> Option<()> {
 
 /// OUT of CMD_EVENT: n u8, then each action (tag u8 + fields), then the payload the actions refer to:
 /// after a Sign, the sign request as an HP-EXEC body with zero authority fields and expiry = ttl; after a
-/// Send, the bytes to send. `payload_len u16` precedes it (0 = none).
+/// Send, the bytes to send; after a verified Finished, the shown answer ([`decode_shown`]). `payload_len u16` precedes it (0 = none).
 pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usize> {
     let mut w = Writer::new(out);
     w.u8(u8::try_from(acts.len()).ok()?)?;
     let mut sign = false;
     let mut send = false;
+    let mut shown = false;
     for a in acts.iter() {
         match *a {
             Action::OpenSession { tier } => {
@@ -191,7 +192,7 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
             }
             Action::Finished(o) => {
                 w.u8(8)?;
-                let (kind, code, st, shown, l0, model) = match o {
+                let (kind, code, st, shown_v, l0, model) = match o {
                     Outcome::Verified(v) => (1u8, v.finding as u16, v.status as u8, v.shown_verdict.map_or(0, |x| x as u8), u8::from(v.l0_decided), v.model_verdict.map_or(0, |x| x as u8)),
                     Outcome::Rejected(v) => (2, v as u16, 1, 0, 0, 0),
                     Outcome::Refused(r) => (3, r as u16, 0, 0, 0, 0),
@@ -200,7 +201,8 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
                 };
                 w.u8(kind)?;
                 w.u16(code)?;
-                w.put(&[st, shown, l0, model])?;
+                w.put(&[st, shown_v, l0, model])?;
+                shown = kind == 1;
             }
         }
     }
@@ -226,10 +228,102 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
         let tx = h.tx();
         w.u16(u16::try_from(tx.len()).ok()?)?;
         w.put(tx)?;
+    } else if let (true, Some(sh)) = (shown, h.shown()) {
+        let at = w.len();
+        w.u16(0)?;
+        put_shown(&mut w, sh, h)?;
+        let len = u16::try_from(w.len().checked_sub(at)?.checked_sub(2)?).ok()?;
+        w.patch_u16(at, len)?;
     } else {
         w.u16(0)?;
     }
     Some(w.len())
+}
+
+/// Version byte of the shown-answer payload.
+pub const SHOWN_V1: u8 = 1;
+
+/// The payload after a `Finished` of kind 1 (verified): what the owner may be shown of the answer.
+/// `SHOWN_V1, severity, next_step, confidence, n_cites, cites u16 each, n_entities, (len u8, alias) each,
+/// summary_len u16, summary`. The summary is the text after guards E and G; the aliases are the request's own.
+fn put_shown(w: &mut Writer, sh: &crate::harness::Shown, h: &Harness) -> Option<()> {
+    w.u8(SHOWN_V1)?;
+    w.put(&[sh.severity, sh.next_step, sh.confidence])?;
+    w.u8(sh.n_cites)?;
+    for &c in sh.cites() {
+        w.u16(c)?;
+    }
+    w.u8(sh.n_entities)?;
+    for &e in sh.entities() {
+        let alias = h.entity(e)?;
+        w.u8(u8::try_from(alias.len()).ok()?)?;
+        w.put(alias)?;
+    }
+    let s = h.summary();
+    w.u16(u16::try_from(s.len()).ok()?)?;
+    w.put(s)
+}
+
+/// The shown-answer payload as the host reads it ([`decode_shown`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostShown<'a> {
+    pub severity: u8,
+    pub next_step: u8,
+    pub confidence: u8,
+    pub cites: [u16; crate::limits::MAX_CITES],
+    pub n_cites: usize,
+    pub entities: [&'a [u8]; neuro_contract::LIST_MAX as usize],
+    pub n_entities: usize,
+    pub summary: &'a [u8],
+}
+
+impl<'a> HostShown<'a> {
+    pub fn cites(&self) -> &[u16] {
+        self.cites.get(..self.n_cites).unwrap_or(&[])
+    }
+    pub fn entities(&self) -> &[&'a [u8]] {
+        self.entities.get(..self.n_entities).unwrap_or(&[])
+    }
+}
+
+/// Longest alias the host accepts in a shown answer (`H1`, `R12`, `D3`: a letter and digits).
+pub const SHOWN_ALIAS_MAX: usize = 8;
+
+/// Read the payload of a verified `Finished`. It came from EL0: every index is a member of the contract's
+/// enums, the confidence is at most 100, every alias is a capital letter followed by digits, the summary is
+/// inert text (`job::inert_text`), and nothing is left over. Anything else is `None`, and the host shows the
+/// verdict without the answer.
+pub fn decode_shown(b: &[u8]) -> Option<HostShown<'_>> {
+    let r = &mut Reader::new(b);
+    if r.u8()? != SHOWN_V1 {
+        return None;
+    }
+    let [severity, next_step, confidence]: [u8; 3] = r.arr()?;
+    if usize::from(severity) >= neuro_contract::SEVERITIES.len() || usize::from(next_step) >= neuro_contract::NEXT_STEPS.len() || confidence > 100 {
+        return None;
+    }
+    let mut out = HostShown { severity, next_step, confidence, cites: [0; crate::limits::MAX_CITES], n_cites: usize::from(r.u8()?), entities: [&[]; neuro_contract::LIST_MAX as usize], n_entities: 0, summary: &[] };
+    let n_cites = out.n_cites;
+    for slot in out.cites.get_mut(..n_cites)? {
+        *slot = r.u16()?;
+    }
+    out.n_entities = usize::from(r.u8()?);
+    let n_entities = out.n_entities;
+    for slot in out.entities.get_mut(..n_entities)? {
+        let n = usize::from(r.u8()?);
+        let alias = r.take(n)?;
+        let (head, digits) = alias.split_first()?;
+        if n > SHOWN_ALIAS_MAX || !head.is_ascii_uppercase() || digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        *slot = alias;
+    }
+    let n = usize::from(r.u16()?);
+    out.summary = r.take(n)?;
+    if n > crate::limits::MAX_SUMMARY || !crate::job::inert_text(out.summary) || !r.done() {
+        return None;
+    }
+    Some(out)
 }
 
 // ------------------------------------------------------------------ the host side (the kernel)

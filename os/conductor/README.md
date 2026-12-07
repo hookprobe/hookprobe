@@ -346,6 +346,42 @@ there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduc
   (`RUSTFLAGS="-C target-feature=+strict-align"` reproduces the old device build) and compare instructions and
   cycles with `/usr/bin/time -l`; `llvm-mca -mcpu=cortex-a76` gives the per-loop cost.
 
+## What the owner is shown when a job ends (2026-12-07)
+
+Until this change the harness told its host how a job ended (verdict, status, codes) but not the answer: the
+summary, severity, next step, confidence, cited facts and entities never left EL0. Two pieces close that.
+
+- **The shown answer rides with the job's end.** After a verified `Finished`, the output's payload is the
+  shown answer (`abi::SHOWN_V1`): severity, next step, confidence, the cited fact numbers, the aliases and the
+  summary as it stands after guards E and G. The host reads it with `abi::decode_shown`, which refuses
+  anything outside the contract's enums, a confidence over 100, an alias that is not a capital and digits,
+  text that is not inert, and leftover bytes. Every other ending has an empty payload, as before.
+- **One renderer** (`conductor_core::view::render`, `no_std`, no allocation): from the `Finished` fields, the
+  shown answer and the model's signed header digest to the JSON object Mission Control's planner contract
+  already reads (`answer`, `explanation { why, confidence, model }`, `change: null`, `warnings`), plus typed
+  fields (`outcome`, `verdict`, `model_verdict`, `decided_by`, `status`, `severity`, `next_step`, `evidence`,
+  `entities`).
+
+What the rendering keeps honest:
+- `verdict` is the one the verifier lets a page show: the device's rule's, where it has one. A model's own
+  reading is `model_verdict`; `decided_by` is `rule` or `nobody`, never the model.
+- A rejected answer shows no model text, and neither does a payload the host could not read.
+- A refusal, an abort, a protocol violation and each investigation ending have one fixed sentence each, in the
+  device's words. Rule R0's answer says a rule answered and names no model.
+- `explanation.model` is `heqk-engine::` and 16 hex digits of the model's digest when a model answered, and
+  says that the device answered when none did.
+- `"`, `\`, control characters, `<` and `>` are escaped, so the text cannot leave its string or start markup.
+- Too small a buffer gives nothing, never a cut object (`view::RENDER_MAX` is always enough).
+
+Tests: `conductor-mock/tests/answer_view.rs` (7), including a drift gate that reads the UI's type file and the
+route it calls. The mock kernel now checks the shown answer of every verified job in every test against what
+the harness holds.
+
+Not done, and not the Conductor's: the route itself (`POST /api/planner/incidents/:id/explain` answers
+nothing on a device today), keeping a finished job's rendering for the incident it belongs to, and the page.
+One thing for whoever builds the page: `InvestigateApp.tsx` multiplies a confidence of 1 or less by 100, so a
+confidence of exactly 1 % would be shown as 100 %. The renderer writes 0 to 100.
+
 ## C0 boundaries (as approved)
 
 No change to `os/kernel` · no x86 dependency · no cloud deployment · no change to packet enforcement · no new
