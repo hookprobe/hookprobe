@@ -4,6 +4,7 @@
 //! Input today is HF `tokenizer.json` (byte-level BPE, as Qwen2/Qwen3 ship it). The converter will feed the
 //! same [`Source`] from GGUF metadata (`tokenizer.ggml.tokens` / `merges`), so the device tokenizer is
 //! built from the exact file Neuro validated.
+pub mod notice;
 pub mod release;
 
 use neuro_lm::tok::{LETTER, MAGIC, NFC_MAYBE, NFC_NO, NUMBER, SPACE};

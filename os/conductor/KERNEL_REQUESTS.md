@@ -757,6 +757,12 @@ device requires both (decided by the operator, 2026-12-05).**
   for the other turn (`Features`), with the floor at version 3 (`Rollback`), under another model key
   (`Signature`); a test-signed file is refused by the release policy and a release file by the test policy.
 
+### The notice beside a release file (2026-12-07, build host only)
+
+`hnx-lm pack` writes `FILE.NOTICE`; `tok_build::notice::check` is what a release checker runs on it. The
+device does not read it and it adds no trust. Whoever copies a model onto a device's model volume copies the
+notice with it; whether the volume keeps it or the image's notices page shows it is release engineering's.
+
 ### What it needs from the kernel
 
 **Agreed by HomePods, 2026-12-05,** and to be built by them in this order: an SLH-DSA verify call that takes the
