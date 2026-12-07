@@ -102,9 +102,11 @@ card kinds the fixture vectors do not cover (DNS, behaviour records, verbatim de
 - **What changes in the interface:**
   - Only `clears` drives a decision. Rules 2–3 of Rule P, and the playbook ids they need (R10), are **not** needed
     for this step.
-  - `clears` means a **specific benign explanation**: the device vendor's own cloud, a known update host, the owner's
-    own job or scanner. "Not listed", "nothing found", and shared hosting, CDN or sinkhole ranges are `none`. That
-    rule is in the labeller brief, [`data/inv-outcome-brief-v1.md`](data/inv-outcome-brief-v1.md).
+  - `clears` means a **specific benign explanation**: the device vendor's own cloud, a known update host or content
+    network (CDN), the owner's own job or scanner. "Not listed", "nothing found", and shared hosting or sinkhole
+    ranges are `none`. That rule is in the labeller brief, [`data/inv-outcome-brief-v1.md`](data/inv-outcome-brief-v1.md),
+    and in the device tables of docs 86–87. (Corrected 2026-12-07: this line said CDN was `none`, which contradicted the
+    brief that doc 56 passed with.)
   - Fail closed: a missing or unknown outcome is `none`. The outcome comes from the tool only, never from a model or a
     worker.
 - **What it costs (Conductor):**
