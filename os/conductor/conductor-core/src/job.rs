@@ -181,16 +181,7 @@ fn context_shape(ctx: &[u8]) -> bool {
 /// model's summary.
 pub fn inert_text(b: &[u8]) -> bool {
     let Ok(s) = core::str::from_utf8(b) else { return false };
-    s.chars().all(|c| {
-        let cp = c as u32;
-        !(cp < 0x20 && c != '\n'
-            || cp == 0x7f
-            || (0x80..0xa0).contains(&cp)
-            || (0x202a..=0x202e).contains(&cp)
-            || (0x2066..=0x2069).contains(&cp)
-            || cp == 0x200e
-            || cp == 0x200f)
-    })
+    s.chars().all(|c| neuro_contract::inert_cp(c as u32))
 }
 
 impl JobSpec {

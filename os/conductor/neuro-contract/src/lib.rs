@@ -386,6 +386,14 @@ pub enum Event {
     Int(u8),
 }
 
+/// One character of inert text: no control character except newline, no DEL, no C1 control, no bidirectional
+/// override, isolate or mark (they let text render differently from what it is). The one definition for the
+/// answer automaton, which writes nothing else into a string, and for the device's reader
+/// (`conductor_core::job::inert_text`), which accepts nothing else.
+pub const fn inert_cp(cp: u32) -> bool {
+    !((cp < 0x20 && cp != 0x0a) || cp == 0x7f || (cp >= 0x80 && cp < 0xa0) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0x200e || cp == 0x200f)
+}
+
 /// The answer language as a byte automaton. `Copy`, a few dozen bytes: the decoder clones it per candidate
 /// token.
 #[derive(Clone, Copy, Debug)]
@@ -401,6 +409,11 @@ pub struct Machine<'a> {
     chars: u16,
     esc: u8,
     utf8_left: u8,
+    /// The range the next continuation byte must be in (the first one after some lead bytes is narrower).
+    utf8_lo: u8,
+    utf8_hi: u8,
+    /// The code point being read: of a multi-byte character, or of a `\u` escape.
+    cp: u32,
     num: u8,
     digits: u8,
 }
@@ -424,7 +437,7 @@ fn enum_list(field: u8) -> &'static [&'static str] {
 
 impl<'a> Machine<'a> {
     pub fn new(allowed: Allowed<'a>) -> Self {
-        Self { allowed, ph: Ph::Open, ws: Ws::Off, field: 0, pos: 0, cand: 0, items: 0, chars: 0, esc: 0, utf8_left: 0, num: 0, digits: 0 }
+        Self { allowed, ph: Ph::Open, ws: Ws::Off, field: 0, pos: 0, cand: 0, items: 0, chars: 0, esc: 0, utf8_left: 0, utf8_lo: 0x80, utf8_hi: 0xbf, cp: 0, num: 0, digits: 0 }
     }
 
     /// True inside a free-text string (the summary, or an id in open mode): nearly every token is allowed,
@@ -689,36 +702,65 @@ impl<'a> Machine<'a> {
         self.chars = 0;
         self.esc = 0;
         self.utf8_left = 0;
+        (self.utf8_lo, self.utf8_hi) = (0x80, 0xbf);
+        self.cp = 0;
         self.ph = Ph::Str;
     }
 
     fn str_byte(&mut self, b: u8) -> Option<Event> {
         let field = self.field;
         let max = if field == F_SUMMARY { Some(SUMMARY_MAX_CHARS) } else { None };
-        // Continuation bytes of a multi-byte character: any byte (llama.cpp masks them, it does not check).
+        // Continuation bytes of a multi-byte character. llama.cpp's grammar takes any byte here; the device's
+        // reader takes only inert text (`inert_cp`), so the automaton writes nothing else: well-formed UTF-8
+        // (no overlong form, no surrogate, nothing above U+10FFFF) and no character the reader refuses. Every
+        // refusal leaves another byte allowed, so a decoder is never left without a token.
         if self.utf8_left > 0 {
+            if b < self.utf8_lo || b > self.utf8_hi {
+                return None;
+            }
+            let cp = (self.cp << 6) | u32::from(b & 0x3f);
+            if self.utf8_left == 1 && !inert_cp(cp) {
+                return None;
+            }
+            self.cp = cp;
             self.utf8_left -= 1;
+            (self.utf8_lo, self.utf8_hi) = (0x80, 0xbf);
             return Some(Event::StrByte { field, byte: b });
         }
         match self.esc {
             1 => {
                 // After a backslash.
                 return match b {
-                    b'"' | b'\\' | b'b' | b'f' | b'n' | b'r' | b't' => {
+                    // `\b`, `\f`, `\r` and `\t` are JSON, and controls the reader refuses: not written.
+                    b'"' | b'\\' | b'n' => {
                         self.esc = 0;
                         Some(Event::StrByte { field, byte: b })
                     }
                     b'u' => {
                         self.esc = 2;
+                        self.cp = 0;
                         Some(Event::StrByte { field, byte: b })
                     }
                     _ => None,
                 };
             }
             2..=5 => {
-                if !b.is_ascii_hexdigit() {
+                let d = char::from(b).to_digit(16)?;
+                let cp = (self.cp << 4) | d;
+                // Refused as early as the digits decide it, so some digit is always allowed: a surrogate
+                // (a model writes such a character as UTF-8, never as a pair of escapes) after two digits,
+                // the control ranges U+0010..U+001F and U+0080..U+009F after three, any other character the
+                // reader refuses after four.
+                let refused = match self.esc {
+                    3 => (0xd8..=0xdf).contains(&cp),
+                    4 => matches!(cp, 0x001 | 0x008 | 0x009),
+                    5 => !inert_cp(cp),
+                    _ => false,
+                };
+                if refused {
                     return None;
                 }
+                self.cp = cp;
                 self.esc = if self.esc == 5 { 0 } else { self.esc + 1 };
                 return Some(Event::StrByte { field, byte: b });
             }
@@ -739,18 +781,23 @@ impl<'a> Machine<'a> {
         if b == b'\\' {
             self.esc = 1;
         } else {
-            // First byte: llama.cpp's length table; a continuation byte here, DEL and controls are refused.
-            let len = match b >> 4 {
-                0..=7 => 1,
-                12 | 13 => 2,
-                14 => 3,
-                15 => 4,
+            // First byte: a continuation byte here, DEL, controls and the lead bytes no UTF-8 text has
+            // (0xC0, 0xC1, 0xF5 and above) are refused. The first continuation byte's range rules out
+            // overlong forms, surrogates and code points above U+10FFFF.
+            let (len, lo, hi, bits) = match b {
+                0x20..=0x7e => (1, 0x80, 0xbf, 0),
+                0xc2..=0xdf => (2, 0x80, 0xbf, b & 0x1f),
+                0xe0 => (3, 0xa0, 0xbf, 0),
+                0xed => (3, 0x80, 0x9f, b & 0x0f),
+                0xe1..=0xef => (3, 0x80, 0xbf, b & 0x0f),
+                0xf0 => (4, 0x90, 0xbf, 0),
+                0xf1..=0xf3 => (4, 0x80, 0xbf, b & 0x07),
+                0xf4 => (4, 0x80, 0x8f, b & 0x07),
                 _ => return None,
             };
-            if b < 0x20 || b == 0x7f {
-                return None;
-            }
             self.utf8_left = len - 1;
+            (self.utf8_lo, self.utf8_hi) = (lo, hi);
+            self.cp = u32::from(bits);
         }
         self.chars = self.chars.saturating_add(1);
         Some(Event::StrByte { field, byte: b })
