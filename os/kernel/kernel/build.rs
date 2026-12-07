@@ -69,9 +69,12 @@ fn main() {
     if std::env::var("CARGO_FEATURE_SMP_GATES").is_ok() {
         let cm5 = std::env::var("CARGO_FEATURE_CM5").is_ok();
         // bench `coarse-bench` (CM5 only): the engine image understands the cheaper-product flag
-        let feat = match (cm5, std::env::var("CARGO_FEATURE_COARSE_BENCH").is_ok()) {
-            (true, true) => Some("cm5,coarse-bench"),
-            (true, false) => Some("cm5"),
+        // bench `attn15` (CM5 only): the Conductor's 15-bit attention scores, an experiment
+        let feat = match (cm5, std::env::var("CARGO_FEATURE_COARSE_BENCH").is_ok(), std::env::var("CARGO_FEATURE_ATTN15").is_ok()) {
+            (true, true, true) => Some("cm5,coarse-bench,attn15"),
+            (true, false, true) => Some("cm5,attn15"),
+            (true, true, false) => Some("cm5,coarse-bench"),
+            (true, false, false) => Some("cm5"),
             _ => None,
         };
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", feat, "worker_engine.elf");
@@ -360,6 +363,9 @@ fn build_worker_engine_model(kernel_manifest_dir: &str, out_dir: &str) {
     let target = Path::new(out_dir).join("wem-target");
     let mut cmd = Command::new("cargo");
     cmd.arg("build").arg("--release").arg("--manifest-path").arg(tool.join("Cargo.toml")).arg("--target-dir").arg(&target).current_dir(&tool);
+    if std::env::var("CARGO_FEATURE_ATTN15").is_ok() {
+        cmd.arg("--features").arg("attn15");
+    }
     for (k, _) in std::env::vars() {
         if k == "RUSTFLAGS"
             || k == "CARGO_ENCODED_RUSTFLAGS"

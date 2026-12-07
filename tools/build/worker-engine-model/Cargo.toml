@@ -30,3 +30,7 @@ tok-build = { path = "../../../os/conductor/tok-build" }
 
 [profile.release]
 opt-level = 3
+
+[features]
+# BENCH ONLY (kernel `attn15`): the golden answers are computed with the Conductor's 15-bit attention scores.
+attn15 = ["neuro-kernels/attn15"]
