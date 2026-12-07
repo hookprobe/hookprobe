@@ -12,6 +12,8 @@ remote workers only compute. C0 is the device-side core: the protocol, the HP-EX
 typed tools, the verifier, placement and a sans-IO harness state machine, tested against a mock kernel and a
 scripted, misbehaving mock worker.
 
+**What is done, partial and missing, with owners: `STATUS.md` (audit of 2026-12-07).**
+
 ## The direction
 
 One sentence, and everything here follows it: **a model runs on any heqk device from one signed file, through one
@@ -1288,8 +1290,8 @@ Doc 42 failed ftKg, so **ftFg stays the explainer**: one shot, no tools. Neuro v
 decoding**: a per-request JSON schema whose `evidence` and `entities` enums are exactly the fact ids and aliases
 in the context, compiled by llama-server into a grammar. Temperature is 0 and reasoning is off. To claim fidelity
 with that configuration, the engine needs the same constraint: a fixed-shape schema automaton that masks logits
-before the argmax, integer only, with no regex engine. Not built yet. Details and the updated questions are in
-`NEURO_ALIGNMENT.md`.
+before the argmax, integer only, with no regex engine. Built: the next section. Details and the questions of
+that time are in `NEURO_ALIGNMENT.md`.
 
 ## Evidence-closed decoding, from one contract
 
