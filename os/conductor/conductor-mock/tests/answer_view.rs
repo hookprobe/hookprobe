@@ -307,7 +307,7 @@ fn an_investigations_steps_are_shown() {
     assert_eq!(cut.outcome, Some(Outcome::Aborted(Abort::ToolFailed)));
     let kc = top_level(&shown(&cut.fin.expect("ended"), &cut.fin_payload));
     assert_eq!(field(&kc, "steps"), r#"["call 1: lookup_reputation R1 -> ran -> stop: tool failed"]"#.replace('>', "\\u003e"));
-    assert_eq!(field(&kc, "answer"), r#""The explanation did not finish: a lookup failed.""#);
+    assert_eq!(field(&kc, "answer"), r#""The job did not finish: a lookup failed.""#);
     // Every other ending has no steps, whatever payload is offered with it.
     let other = Fin { kind: 3, code: 7, status: 0, shown: 0, l0: 0, model: 0 };
     assert_eq!(field(&top_level(&shown(&other, &r.fin_payload)), "steps"), "[]");

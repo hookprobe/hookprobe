@@ -200,7 +200,7 @@ pub fn render(fin: &Fin, shown: Option<&HostShown>, steps: Option<&[u8]>, model:
         }
         (3, _) => j.text(pick(&REFUSALS, usize::from(fin.code)).as_bytes())?,
         (4, _) => {
-            j.text(b"The explanation did not finish: ")?;
+            j.text(b"The job did not finish: ")?;
             j.text(pick(&ABORTS, usize::from(fin.code)).as_bytes())?;
             j.text(b".")?;
         }
