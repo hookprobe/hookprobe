@@ -30,6 +30,7 @@ pub mod grounding;
 pub mod guard;
 pub mod inv;
 pub mod results;
+pub mod stop;
 
 pub const VERDICTS: [&str; 4] = ["malicious", "suspicious", "benign", "insufficient_evidence"];
 pub const SEVERITIES: [&str; 5] = ["info", "low", "medium", "high", "critical"];
