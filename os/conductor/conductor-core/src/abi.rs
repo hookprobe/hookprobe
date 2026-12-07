@@ -210,7 +210,8 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
                 w.u16(code)?;
                 w.put(&[st, shown_v, l0, model])?;
                 shown = kind == 1;
-                steps = kind == 5;
+                // An investigation that was cut short (a lookup failed, the deadline) still did what it did.
+                steps = kind == 5 || kind == 4;
             }
         }
     }
@@ -258,7 +259,7 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
     Some(w.len())
 }
 
-/// Read the payload of an investigation's `Finished` (kind 5): the steps as text, one line per model call
+/// Read the payload of an investigation's `Finished` (kind 5, or kind 4 when it was cut short): the steps as text, one line per model call
 /// (`Harness::write_sequence`). It came from EL0, so it is taken only if it is what that function can write:
 /// printable ASCII, every line beginning `call ` and a digit, at most `MAX_STEPS` lines, nothing after the
 /// last newline. Anything else is `None` and the host shows the ending without its steps.

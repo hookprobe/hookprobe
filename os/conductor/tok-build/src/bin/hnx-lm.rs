@@ -1214,12 +1214,22 @@ fn job(args: &[String]) {
         let mut h = Box::new(Harness::new());
         let t = Instant::now();
         let r = k.run(&mut h, &b.encode(), env_with(policy, public_key(&WORKER_SEED), tier), &mut node);
+        // What the owner is shown: the object a device renders from what its host is handed at the job's end
+        // (`conductor_core::view`), from nothing else.
+        let owner_view = r.fin.and_then(|fin| {
+            let shown = conductor_core::abi::decode_shown(&r.fin_payload);
+            let steps = conductor_core::abi::decode_steps(&r.fin_payload);
+            let mut out = vec![0u8; conductor_core::view::RENDER_MAX];
+            let n = conductor_core::view::render(&fin, shown.as_ref(), steps, &model_name, &mut out)?;
+            Some(String::from_utf8_lossy(out.get(..n)?).into_owned())
+        });
         if investigate {
             println!("\ninvestigation {}: {:.1} s; {} model calls; outcome {:?}", j + 1, t.elapsed().as_secs_f64(), r.sends, r.outcome);
             println!("  tools the device ran: {}; proposals staged for the owner: {}", r.tool_calls.len(), r.proposals.len());
             println!("  last call: prompt {} bytes, {} prompt tokens not fed again, {} answer tokens", h.prompt().len(), node.0.executor().last_reused(), node.0.executor().last_stats().tokens);
             println!("  sequence:\n    {}", r.sequence_text.trim_end().replace('\n', "\n    "));
             println!("  ledger records: {}; leases started/ended: {}/{}", r.ledger.len(), r.leases_started, r.leases_ended);
+            println!("  the owner is shown: {}", owner_view.as_deref().unwrap_or("(nothing: the job's end could not be rendered)"));
             continue;
         }
         let st = node.0.executor().last_stats();
@@ -1230,6 +1240,7 @@ fn job(args: &[String]) {
         }
         println!("  summary shown: {}", String::from_utf8_lossy(h.summary()));
         println!("  ledger records: {}; leases started/ended: {}/{}; worker high-water mark: {}", r.ledger.len(), r.leases_started, r.leases_ended, node.0.high_water());
+        println!("  the owner is shown: {}", owner_view.as_deref().unwrap_or("(nothing: the job's end could not be rendered)"));
     }
 }
 

@@ -673,7 +673,7 @@ fn host_reads_back(acts: &Actions, h: &Harness) -> Option<(conductor_core::view:
         let aliases: Vec<&[u8]> = want.entities().iter().map(|&e| h.entity(e).expect("alias")).collect();
         assert_eq!(got.entities(), &aliases[..]);
         assert_eq!(got.summary, h.summary());
-    } else if matches!(fin, Some(f) if f.kind == 5) && !h.sequence().is_empty() {
+    } else if matches!(fin, Some(f) if f.kind == 5 || f.kind == 4) && !h.sequence().is_empty() {
         // An investigation's end carries its steps: the text the harness writes, line for line.
         let got = abi::decode_steps(o.payload).expect("the payload is the investigation's steps");
         let mut want = vec![0u8; 2048];

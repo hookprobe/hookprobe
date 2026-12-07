@@ -200,7 +200,7 @@ pub fn render(fin: &Fin, shown: Option<&HostShown>, steps: Option<&[u8]>, model:
         }
         (3, _) => j.text(pick(&REFUSALS, usize::from(fin.code)).as_bytes())?,
         (4, _) => {
-            j.text(b"The explanation did not finish: ")?;
+            j.text(b"The job did not finish: ")?;
             j.text(pick(&ABORTS, usize::from(fin.code)).as_bytes())?;
             j.text(b".")?;
         }
@@ -382,7 +382,7 @@ pub fn render(fin: &Fin, shown: Option<&HostShown>, steps: Option<&[u8]>, model:
     // only. Empty for every other ending.
     j.key("steps")?;
     j.raw("[")?;
-    if let (5, Some(text)) = (fin.kind, steps) {
+    if let (4 | 5, Some(text)) = (fin.kind, steps) {
         for (i, line) in text.split(|&c| c == b'\n').filter(|l| !l.is_empty()).enumerate() {
             j.raw(if i == 0 { "\"" } else { ",\"" })?;
             j.text(line)?;

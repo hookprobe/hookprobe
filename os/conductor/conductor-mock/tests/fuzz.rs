@@ -50,6 +50,10 @@ fn corpus() -> Vec<Vec<u8>> {
     let mut e = vec![0u8; abi::ENV_LEN];
     e[32] = 1;
     c.push(e);
+    let mut e2 = vec![0u8; abi::ENV2_LEN];
+    e2[abi::ENV_LEN] = 1;
+    e2[abi::ENV2_LEN - 2] = 1;
+    c.push(e2);
     c.push(r.fin_payload.clone());
     c.push([&[conductor_core::view::STEPS_V1][..], b"call 1: lookup_reputation R1 -> ran -> finding none -> next call\ncall 2 after-result: no check asked -> stop: nothing more asked\n"].concat());
     let mut fb = vec![0u8; 256];
@@ -93,6 +97,7 @@ fn decoders_never_panic() {
         let _ = json::parse(&b, &fuzz_facts, &fuzz_ents, &mut fuzz_summary);
         let _ = job.decode_into(&b);
         let _ = abi::decode_env(&b);
+        let _ = abi::decode_env2(&b);
         // What the host reads when a job ends, and what it renders from it: nothing here may panic, and
         // whatever is rendered is one JSON object whose strings cannot be left.
         let shown = abi::decode_shown(&b);
