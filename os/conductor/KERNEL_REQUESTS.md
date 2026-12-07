@@ -838,3 +838,89 @@ header's `required_features`, failing closed.
 The release files (`explainer-v2`, `investigation-v2`, KR-9) are not re-signed here: they are signed with the
 bench's rehearsal key, and the real ones wait for the vendor model key pair. When that ceremony happens the
 release files are packed with `--product kqf` too.
+
+## KR-11 — The device's own model is a provider of its own (P0), and one job goes the whole way (2026-12-07)
+
+Found by the status audit (`STATUS.md`). Two things, and the first is a correction of mine.
+
+### What was wrong
+
+The harness, the signer and the capability knew three providers, all remote (P1, P2, P3). The device's own
+worker core had no number, so everything that ran the device's model through the authority path did it by
+calling the worker core a paired LAN node: the bench rows boot `conductor_worker::Worker` with `Tier::P1`,
+the harness row loads an environment with remote execution on and a P1 worker, and `hnx-lm job` did the same.
+On a device as it ships that cannot work:
+
+- remote execution is off by default, and then the harness refuses every job (`RemoteDisabled`) and the signer
+  signs for no tier;
+- a P1 signature needs an owner-signed pairing record, and nobody pairs a device with itself;
+- a window's context is address-class data, which may go to P1 only with the owner's opt-in.
+
+So a standalone device, the default product, could not explain its own alerts through the path that carries
+the capability and the ledger. Nothing on a device was wrong yet, because no shipping image runs a job.
+
+### What the Conductor side has now (this change; no kernel file touched)
+
+- **`Tier::P0`, number 6** (not 0: an all-zero capability must not name a provider). Its table slot is 0
+  (`Tier::slot`), the slot that was unused.
+- **Policy** (`class::allowed`, `OwnerPolicy::tier_enabled`): P0 needs no owner switch. Raw bytes and secrets
+  reach no model, the device's own included; every other class may be shown to it.
+- **Placement** (`place`): P0 first when `Env.workers[0]` is present and available, then P1, then P3. With no
+  local worker, placement and every refusal are what they were.
+- **Signer** (`Signer::set_local`): the kernel states the result key of its own worker node. A P0 request is
+  signed only for that key and only with an all-zero egress policy; an owner pairing record for P0 does not
+  decode.
+- **Harness**: no `StartLease` / `EndLease` for P0. Everything else is the one path: session, signed
+  capability, the worker's gate, signed result, verifier, ledger.
+- **Worker**: `Worker::boot(..., Tier::P0)`; a capability for P1 does not open it, nor the reverse
+  (`Refuse::WrongTier`).
+- Tests: `conductor-mock/tests/local_tier.rs` (6). Build host, the device's explainer file:
+  `hnx-lm job --hnx ftFg-q4km-4096-cm5-explainer-kqf.hnx --context golden-window.txt --local` ends Verified /
+  Valid with the 184-token answer, remote execution off, 4 ledger records, no lease.
+
+**What does not change for the kernel today.** `abi::encode_env` still carries the three remote slots in 189
+bytes, so `hal::conductorabi` is untouched and its drift test passes; a harness on a device never sees a local
+worker until the step below. `Tier::P1` behaves as before, so every existing row is unaffected. One thing to
+know: `OwnerPolicy::tier_enabled(Tier::P0)` is `true`, so the pre-check in `condsign.rs` (`tier_enabled` and a
+non-empty class mask) lets a tier-6 request through to `Signer::sign`, which refuses it (`NotPaired`) until
+`set_local` is called. Fail-closed stays.
+
+### What it needs from the kernel, in the order I would do it
+
+1. **Say yes or no to P0 as specified.** If the number, the slot or the policy should be otherwise, say so
+   before anything of yours uses it; nothing on a device does yet.
+2. **The environment carries the local worker.** Proposal: a second load command, `CMD_LOAD2 = 3`, whose
+   input is a 240-byte environment (the 189 bytes, then the local slot: present, key, 16 zero bytes,
+   available, idle) and the job. `CMD_LOAD` stays as it is. This adds two constants to `conductor_core::abi`,
+   which your mirror counts, so I add them only when you say the mirror moves with them.
+3. **The harness host accepts tier 6** (`host_checks` allows 1..=3 today) for `OpenSession` and
+   `CloseSession`, and still refuses it for `StartLease`.
+4. **`p0node` boots its worker as `Tier::P0`**, and `condsign` calls `Signer::set_local` with that node's
+   result key when a model is loaded and withdraws it when none is.
+5. **The join.** One job, the calls in order. Everything in the right column exists in your tree today:
+
+   | The harness asks | The kernel does | The kernel answers with |
+   |---|---|---|
+   | (a detection) | `jobissue::issue` with the loaded explainer's `model_digest` (KR-8) → job bytes; `CMD_LOAD2` | `Event::Start` |
+   | `OpenSession { tier: 6 }` | nothing to open; a binding: 32 fresh random bytes for this job | `Event::SessionOpened { tier: 6, binding }` |
+   | `Sign` (payload: the request as an HP-EXEC body) | `conductor_sign` | `Event::Signed(blob)` or `Event::SignRefused(code)` |
+   | `Ledger(record)` | append (KR-3 item 6) | none |
+   | `Send` (payload: capability ‖ request) | `p0node`'s `Worker::handle(tx, binding, now)` on core 0; its `RingExecutor` runs the call on the worker cores | each frame the worker emits, as `Event::Frame`, in order |
+   | (while the call runs) | the dispatcher's wait loop: helpers follow the budget (M2.4 step c) | `Event::Tick` at least once a second, so the deadline holds |
+   | `RunTool` | not built: `Event::ToolFailed` (the explainer turn is issued with no tools) | |
+   | `Finished { … }` and, after a verified job, the shown answer | `view::render` with the model's digest; keep the object for the incident | none |
+   | `CloseSession { tier: 6 }` | forget the binding | none |
+
+   A job that ends any other way ends in the harness too (`Finished` with the reason); the host never has to
+   invent an outcome. The reference for this table is `conductor_mock::Kernel::run_multi`, which drives every
+   step through the IO page's bytes, and `hnx-lm job --local`, which does it with the real model.
+6. **A gate row** when 2 to 5 exist: the row `[P-harness]` has today, continued past `SessionFailed` to a
+   verified job on the tiny model, with remote execution off in the environment.
+
+### What it does not settle
+
+- The dispatcher itself (who may start a job, the queue, cores from the budget): yours, KR-5.
+- The ledger on the CM5 (`REF_NO_LEDGER` until the event log has a lock): until then step 5 ends at `Sign`.
+- Where the rendered answer is kept and which route serves it: `README.md`, "What the owner is shown when a
+  job ends".
+

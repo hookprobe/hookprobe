@@ -183,7 +183,8 @@ pub fn policy_p1() -> OwnerPolicy {
 
 pub fn env_with(policy: OwnerPolicy, worker_pk: [u8; 32], tier: Tier) -> Env {
     let mut workers = [WorkerInfo::EMPTY; Tier::SLOTS];
-    workers[tier as usize] = WorkerInfo { present: true, public_key: worker_pk, egress_policy_id: EGRESS, available: true, idle: true };
+    // The device's own worker core has no way out of the device, so no egress policy.
+    workers[tier.slot()] = WorkerInfo { present: true, public_key: worker_pk, egress_policy_id: if tier == Tier::P0 { [0; 16] } else { EGRESS }, available: true, idle: true };
     Env { device_pk: public_key(&DEVICE_SEED), policy, workers }
 }
 
@@ -429,8 +430,13 @@ pub struct Report {
 impl Kernel {
     pub fn new(policy: OwnerPolicy, tier: Tier) -> Self {
         let mut signer = Signer::new(DEVICE_SEED, SALT_KEY, public_key(&OWNER_SEED), policy, MemCounter::new());
-        let (rec, sig) = owner_pairing(tier, public_key(&WORKER_SEED), u64::MAX, 1);
-        signer.install_pairing(&rec, &sig).expect("owner-signed pairing");
+        if tier == Tier::P0 {
+            // The device's own worker node: the kernel states its key; no owner record exists for it.
+            signer.set_local(Some(public_key(&WORKER_SEED)));
+        } else {
+            let (rec, sig) = owner_pairing(tier, public_key(&WORKER_SEED), u64::MAX, 1);
+            signer.install_pairing(&rec, &sig).expect("owner-signed pairing");
+        }
         Self { signer, rng: Rng(0x9e3779b97f4a7c15), now: 1_000, tool_data: vec![], inv_results: Default::default(), inv_findings: Default::default(), max_ticks: 3, cancel_after_sends: None, corrupt_signature: false, frame_mutator: None, mutated: false, latency_ms: 0, call_ms: 0, tick_ms: 0 }
     }
 

@@ -29,6 +29,8 @@
 //!
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex [--l0 benign|suspicious|malicious] [--fact "TEXT"]... [--jobs 2]
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--context WINDOW2.txt]...
+//!         `--local` (any `job` form): the node is the device's own worker core (P0) under the default owner
+//!         policy, remote execution off; no network lease is asked for.
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt --investigate [--result "TEXT" --finding supports|clears|none]...
 //!         The investigation turn through the device harness, the capability protocol and the worker: the
 //!         model's tool calls are read and authorised by the harness, this host answers each read tool with
@@ -1112,10 +1114,10 @@ fn job(args: &[String]) {
         }
     }
     type Exec = P0Executor<'static, Box<dyn FnMut() -> u64>>;
-    struct Node(Worker<Disk, Key, Exec>);
+    struct Node(Worker<Disk, Key, Exec>, Tier);
     impl Remote for Node {
         fn tier(&self) -> Tier {
-            Tier::P1
+            self.1
         }
         fn receive(&mut self, tx: &[u8], session: &[u8; 32], now_ms: u64) -> Vec<Vec<u8>> {
             let mut v = vec![];
@@ -1167,11 +1169,14 @@ fn job(args: &[String]) {
     let clock: Box<dyn FnMut() -> u64> = Box::new(move || t0.elapsed().as_millis() as u64);
     let exec = P0Executor::new(session, model_name, vec![0u32; 1 << 17].leak(), vec![0u8; 1 << 17].leak(), clock);
     let layout = Layout { high_water_lo: 64, epoch_lo: 66 };
-    let mut node = Node(Worker::boot(Disk::new(&Platter::default()), layout, Key(WORKER_SEED), exec, public_key(&DEVICE_SEED), Tier::P1).unwrap_or_else(|| die("the worker's store is unreadable")));
-    println!("node: one session, {}, serving one model; worker key and store are this host's test doubles", sd.name());
+    // `--local`: the node is the device's own worker core (P0) and the owner's policy is the default, remote
+    // execution off. Without it the node is the owner's paired LAN node (P1) with remote execution on.
+    let (tier, policy) = if args.iter().any(|a| a == "--local") { (Tier::P0, conductor_core::class::OwnerPolicy::default()) } else { (Tier::P1, policy_p1()) };
+    let mut node = Node(Worker::boot(Disk::new(&Platter::default()), layout, Key(WORKER_SEED), exec, public_key(&DEVICE_SEED), tier).unwrap_or_else(|| die("the worker's store is unreadable")), tier);
+    println!("node: one session, {}, serving one model as {tier:?} (remote execution {}); worker key and store are this host's test doubles", sd.name(), if policy.remote_enabled { "on" } else { "off" });
 
     // The device: one kernel (its capability counter goes on from job to job), one harness per job.
-    let mut k = Kernel::new(policy_p1(), Tier::P1);
+    let mut k = Kernel::new(policy, tier);
     for j in 0..n_jobs {
         let evidence: Vec<Ev> = facts.iter().enumerate().map(|(i, t)| Ev { id: i as u16 + 1, class: DataClass::Public, required: i == 0, text: t.clone() }).collect();
         let mut b = JobBuilder { job_id: [j + 1; 16], tools: 0, l0: l0 as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, model: model_name, ..Default::default() };
@@ -1208,7 +1213,7 @@ fn job(args: &[String]) {
         }
         let mut h = Box::new(Harness::new());
         let t = Instant::now();
-        let r = k.run(&mut h, &b.encode(), env_with(policy_p1(), public_key(&WORKER_SEED), Tier::P1), &mut node);
+        let r = k.run(&mut h, &b.encode(), env_with(policy, public_key(&WORKER_SEED), tier), &mut node);
         if investigate {
             println!("\ninvestigation {}: {:.1} s; {} model calls; outcome {:?}", j + 1, t.elapsed().as_secs_f64(), r.sends, r.outcome);
             println!("  tools the device ran: {}; proposals staged for the owner: {}", r.tool_calls.len(), r.proposals.len());

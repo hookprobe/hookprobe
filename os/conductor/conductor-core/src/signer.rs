@@ -62,6 +62,8 @@ pub struct Signer<S: CounterStore> {
     pub policy: OwnerPolicy,
     /// Installed only through owner-signed records ([`Signer::install_pairing`]).
     pairings: [Option<PairingRecord>; MAX_PAIRINGS],
+    /// The result key of this device's own worker node ([`Signer::set_local`]), if it has one.
+    local: Option<[u8; 32]>,
     owner_pk: [u8; 32],
     store: S,
 }
@@ -78,7 +80,7 @@ impl<S: CounterStore> Signer<S> {
     /// `seed`: the delegation key (purpose: Conductor delegation only). `salt_key`: the cache-salt key.
     /// Both are distinct from the Noise static key and every other heqk key (key separation, v2 §03).
     pub fn new(seed: [u8; 32], salt_key: [u8; 32], owner_pk: [u8; 32], policy: OwnerPolicy, store: S) -> Self {
-        Self { pk: public_key(&seed), seed, salt_key, policy, pairings: [None; MAX_PAIRINGS], owner_pk, store }
+        Self { pk: public_key(&seed), seed, salt_key, policy, pairings: [None; MAX_PAIRINGS], local: None, owner_pk, store }
     }
 
     /// Install or replace a pairing from an owner-signed record. A record for the same worker and tier
@@ -135,20 +137,37 @@ impl<S: CounterStore> Signer<S> {
         self.store.epoch()
     }
 
+    /// State (or withdraw) the result key of this device's own worker node. Only the kernel can call this:
+    /// it made that key, so no owner-signed record is needed, and none is accepted for P0
+    /// (`PairingRecord::decode`). Without it every P0 request is refused as `NotPaired`.
+    pub fn set_local(&mut self, worker_pk: Option<[u8; 32]>) {
+        self.local = worker_pk;
+    }
+
     pub fn sign(&mut self, r: &SignRequest, now_ms: u64, entropy: &mut dyn FnMut(&mut [u8])) -> Result<[u8; SIGNED_LEN], SignRefusal> {
         check_request(r).map_err(SignRefusal::Invalid)?;
         let tier = Tier::from_u8(r.tier).ok_or(SignRefusal::Invalid(CapError::Tier))?;
-        let pairing = self
-            .pairings
-            .iter()
-            .flatten()
-            .find(|p| p.tier == tier && p.worker_pk == r.worker_public_key)
-            .ok_or(SignRefusal::NotPaired)?;
-        if now_ms >= pairing.valid_until_ms {
-            return Err(SignRefusal::PairingExpired);
-        }
-        if pairing.egress_policy_id != r.egress_policy_id {
-            return Err(SignRefusal::EgressMismatch);
+        if tier == Tier::P0 {
+            // The device's own worker: the key the kernel stated, and no way out of the device.
+            if self.local != Some(r.worker_public_key) {
+                return Err(SignRefusal::NotPaired);
+            }
+            if r.egress_policy_id != [0; 16] {
+                return Err(SignRefusal::EgressMismatch);
+            }
+        } else {
+            let pairing = self
+                .pairings
+                .iter()
+                .flatten()
+                .find(|p| p.tier == tier && p.worker_pk == r.worker_public_key)
+                .ok_or(SignRefusal::NotPaired)?;
+            if now_ms >= pairing.valid_until_ms {
+                return Err(SignRefusal::PairingExpired);
+            }
+            if pairing.egress_policy_id != r.egress_policy_id {
+                return Err(SignRefusal::EgressMismatch);
+            }
         }
         // The tier itself must be on. `mask_allowed` checks it per class, so an empty mask would pass it.
         if !self.policy.tier_enabled(tier) || !mask_allowed(r.data_classes, tier, &self.policy) {

@@ -286,6 +286,11 @@ there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduc
   element-wise steps into one part per core serving, and takes back any part no helper started
   (`neuro_kernels::pair::Mate`, 32 bytes; `engine_infer_kept_mate`, `engine_help`). The answer does not depend on
   how many helpers there are, or on whether they come and go. Build host: `hnx-lm entry --cores 2|3`.
+- **The device's own worker core is a provider of its own, P0** (KR-11, 2026-12-07). It needs no owner switch
+  and no pairing, asks for no network lease, and may be shown every data class a model may see at all; the
+  capability, the worker's gate, the signed result and the ledger are the same as for any other provider.
+  Before this, a job could reach the device's own model only by calling its worker core a paired LAN node
+  with remote execution on, which a standalone device does not have. Build host: `hnx-lm job --local`.
 - **Two models, one arena** (KR-6, operator decision 2026-12-04). The explainer and the investigation model stay
   loaded and take turns. A kept cache names its model (address, length, sampled bytes), so the engine starts
   empty when the other model takes the arena. Build host: `hnx-lm entry --with-inv`.
