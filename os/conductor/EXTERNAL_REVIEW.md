@@ -13,7 +13,7 @@ fixed memory, memory bandwidth as the limit. The differences are below.
 | Point | What was done |
 |---|---|
 | Load model segments without a staging copy (read straight into the region, verify there) | `neuro_hnx::Loader::accept_in_place` (measured on the 1.83 GB model: 3.2 s to read and verify in place on the build host): a segment the storage driver read into its place is hashed there. No copy; the load needs no memory beyond the region and the loader. Same refusals as `feed`; a mismatch fails the load and `abort` wipes the region. `neuro-hnx/tests/hnx.rs` |
-| The evidence-card builder is missing on the device | Built the same day: `neuro_contract::cards` (hookprobe/hookprobe#1617), byte-equal to Neuro's builder. `CONTEXT` lines and who calls it are still open (`NEURO_ALIGNMENT.md`) |
+| The evidence-card builder is missing on the device | Built the same day: `neuro_contract::cards` (hookprobe/hookprobe#1617), byte-equal to Neuro's builder. The caller is the kernel's job issuer (`kernel/src/jobissue.rs`, at EL1). `CONTEXT` lines are still not built (`STATUS.md`) |
 | A job with nothing to ground on must not reach a model | `Refused(NoEvidence)` in the harness (hookprobe/hookprobe#1615) |
 | A model must not be asked to judge a window in which nothing was detected | `Refused(NoDetection)` in the harness (Neuro doc 74, rule R0) |
 | Measure on real CM5 hardware, not only `qemu -icount`: packet latency alone, load throughput, decode slice time, then all three together | Agreed and already the stated limit of every engine number in `README.md`. The four experiments are a good shape for the metal gate. They need KR-1 and a board; nothing here can run them |
