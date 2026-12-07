@@ -217,3 +217,19 @@ multi: NEW-only right 16, BASE-only right 2, McNemar p = 0.0013.
 - R4 is still the model's job, and ftN rarely stops by itself.
 - The device must compute the cards' kinds and aliases exactly as `stop91.cards()` does: one line at a time, quoted
   values blanked as guard A does, with no escapes.
+
+## 10. Mirror vectors (after the result)
+
+`data/stop91-vectors.jsonl` holds 130 synthetic vectors, written by `stop91_vectors.py` with `stop91.py` unchanged:
+stopped_cleared 16, mixed 41, open 73.
+- Each line carries the context, the results, the cards (`id`, `kind` `conn`/`dns`, aliases), `rest`, the
+  explained card ids, `stop` and the outcome, so a drift gate can name the step that differs.
+- **Outcomes:**
+  - `stopped_cleared`: the rule stops;
+  - `mixed`: at least one result is typed `clears` and the rule does not stop (a `supports`, an unexplained card or
+    an omitted card remains);
+  - `open`: no result is typed `clears`.
+- A backslash is not an escape: in `"a\"R2 b"` the quoted value ends at the second quote, so `R2` is on the card,
+  as guard A reads it.
+
+SHA-256: `5903f536eba05d7ea3265e7906635bf331d37f500be52adddc1e5c9d881446e9`.
