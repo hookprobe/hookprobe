@@ -1,0 +1,41 @@
+# ctl-kick-fast 1 h row
+22:07:53 run 1: THROUGHPUT: PASS — median 103.2 Mbps (floor 96) | 
+22:12:50 run 2: THROUGHPUT: PASS — median 106.6 Mbps (floor 96) | 
+22:17:47 run 3: THROUGHPUT: PASS — median 105.4 Mbps (floor 96) | 
+22:22:46 run 4: THROUGHPUT: PASS — median 101.3 Mbps (floor 96) | 
+22:27:44 run 5: THROUGHPUT: PASS — median 104.1 Mbps (floor 96) | 
+22:32:41 run 6: THROUGHPUT: PASS — median 105.3 Mbps (floor 96) | 
+22:37:38 run 7: THROUGHPUT: PASS — median 106.3 Mbps (floor 96) | 
+22:42:35 run 8: THROUGHPUT: PASS — median 107.0 Mbps (floor 96) | 
+22:47:33 run 9: THROUGHPUT: PASS — median 104.6 Mbps (floor 96) | 
+22:52:30 run 10: THROUGHPUT: PASS — median 106.8 Mbps (floor 96) | 
+22:57:27 run 11: THROUGHPUT: PASS — median 105.4 Mbps (floor 96) | 
+23:02:25 run 12: THROUGHPUT: PASS — median 104.1 Mbps (floor 96) | 
+23:06:55 status blocks 0, with the stream running 0
+smp beats not 3 of 3: 0
+23:06:55 1 h DONE
+# idle-deep 1 h row
+20:43:05 run 1: THROUGHPUT: PASS — median 97.6 Mbps (floor 96) | 
+20:48:03 run 2: THROUGHPUT: PASS — median 105.6 Mbps (floor 96) | 
+20:52:59 run 3: THROUGHPUT: PASS — median 111.6 Mbps (floor 96) | 
+20:57:56 run 4: THROUGHPUT: PASS — median 104.4 Mbps (floor 96) | 
+21:02:55 run 5: THROUGHPUT: PASS — median 101.9 Mbps (floor 96) | 
+21:07:52 run 6: THROUGHPUT: PASS — median 104.4 Mbps (floor 96) | 
+21:12:50 run 7: THROUGHPUT: PASS — median 103.4 Mbps (floor 96) | 
+21:17:48 run 8: THROUGHPUT: PASS — median 103.9 Mbps (floor 96) | 
+21:22:46 run 9: THROUGHPUT: PASS — median 104.2 Mbps (floor 96) | 
+21:27:46 run 10: THROUGHPUT: FAIL — median 95.6 Mbps (floor 96) | 
+21:32:42 run 11: THROUGHPUT: PASS — median 108.8 Mbps (floor 96) | 
+21:37:41 run 12: THROUGHPUT: PASS — median 105.8 Mbps (floor 96) | 
+21:42:11 status blocks 0, with the stream running 0
+smp beats not 3 of 3: 0
+21:42:11 1 h DONE
+# idle-deep Gate-R
+GATE-R[ap]: PASS (31/31 heqk-owned rows proven (6 of them on the LAN side: F1, F5, F8, F9, F10, L3); 2 off-device: L5/L6)
+   [SEPDIAG-SHED] A7 sat-shed=true L9(under-wall)=false L9(not-top)=false | A8 psi-shed=true A8(legit)=false A8(revert)=
+   [SEPDIAG-A1A2] table Access=true Uplink=true | A1 access-macflood-DROP=true | A2 uplink-fired=true uplink-drop=false 
+   [SEPDIAG-STRUCT] F4 truncated-DROP=true | F7 oversize-DROP=true | L1 mDNS-200x-exempt(no-fire)=true => PASS
+   [SEPDIAG-RAGUARD] is-RA=true | A9 rogue-RA-access-DROP=true | L4 legit-RA-uplink-Observe=true => PASS
+   [SEPDIAG-CORR] attacker corroborated=true wire-PASS=true | legit-ops corroborated=true wire-PASS=true | mgmt-floor=tr
+   [SEPDIAG-SEG] reach-matrix(Full/InternetOnly/Quarantine x LAN/WAN/infra + mgmt-floor + fail-open)=true | armed-after=
+   [SEPDIAG-SCAN] NULL(201)-fires=true FIN(202)-fires=true XMAS(203)-fires=true | legit-SYN-quiet=true => PASS
