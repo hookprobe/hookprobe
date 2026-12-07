@@ -240,14 +240,11 @@ pub fn encode_output(acts: &Actions, h: &Harness, out: &mut [u8]) -> Option<usiz
     Some(w.len())
 }
 
-/// Version byte of the shown-answer payload.
-pub const SHOWN_V1: u8 = 1;
-
 /// The payload after a `Finished` of kind 1 (verified): what the owner may be shown of the answer.
-/// `SHOWN_V1, severity, next_step, confidence, n_cites, cites u16 each, n_entities, (len u8, alias) each,
+/// `view::SHOWN_V1, severity, next_step, confidence, n_cites, cites u16 each, n_entities, (len u8, alias) each,
 /// summary_len u16, summary`. The summary is the text after guards E and G; the aliases are the request's own.
 fn put_shown(w: &mut Writer, sh: &crate::harness::Shown, h: &Harness) -> Option<()> {
-    w.u8(SHOWN_V1)?;
+    w.u8(crate::view::SHOWN_V1)?;
     w.put(&[sh.severity, sh.next_step, sh.confidence])?;
     w.u8(sh.n_cites)?;
     for &c in sh.cites() {
@@ -286,16 +283,13 @@ impl<'a> HostShown<'a> {
     }
 }
 
-/// Longest alias the host accepts in a shown answer (`H1`, `R12`, `D3`: a letter and digits).
-pub const SHOWN_ALIAS_MAX: usize = 8;
-
 /// Read the payload of a verified `Finished`. It came from EL0: every index is a member of the contract's
 /// enums, the confidence is at most 100, every alias is a capital letter followed by digits, the summary is
 /// inert text (`job::inert_text`), and nothing is left over. Anything else is `None`, and the host shows the
 /// verdict without the answer.
 pub fn decode_shown(b: &[u8]) -> Option<HostShown<'_>> {
     let r = &mut Reader::new(b);
-    if r.u8()? != SHOWN_V1 {
+    if r.u8()? != crate::view::SHOWN_V1 {
         return None;
     }
     let [severity, next_step, confidence]: [u8; 3] = r.arr()?;
@@ -313,7 +307,7 @@ pub fn decode_shown(b: &[u8]) -> Option<HostShown<'_>> {
         let n = usize::from(r.u8()?);
         let alias = r.take(n)?;
         let (head, digits) = alias.split_first()?;
-        if n > SHOWN_ALIAS_MAX || !head.is_ascii_uppercase() || digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        if n > crate::view::SHOWN_ALIAS_MAX || !head.is_ascii_uppercase() || digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
             return None;
         }
         *slot = alias;

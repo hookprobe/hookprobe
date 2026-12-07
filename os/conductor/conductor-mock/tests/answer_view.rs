@@ -10,11 +10,11 @@
 //! - text that would break out of a JSON string or start markup is escaped;
 //! - a payload from a faulty EL0 server is refused field by field;
 //! - the field names are the ones the UI's type file declares (drift gate).
-use conductor_core::abi::{decode_shown, SHOWN_V1};
+use conductor_core::abi::decode_shown;
 use conductor_core::harness::{Abort, Investigation, Outcome, Violation};
 use conductor_core::job::Verdict;
 use conductor_core::place::PlaceRefusal;
-use conductor_core::view::{render, shows_model_text, Fin, MODEL_NONE, MODEL_PREFIX, RENDER_MAX};
+use conductor_core::view::{render, shows_model_text, Fin, MODEL_NONE, MODEL_PREFIX, RENDER_MAX, SHOWN_V1};
 use conductor_mock::*;
 
 const DIGEST: [u8; 32] = [0xab; 32];

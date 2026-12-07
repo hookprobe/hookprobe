@@ -352,7 +352,7 @@ Until this change the harness told its host how a job ended (verdict, status, co
 summary, severity, next step, confidence, cited facts and entities never left EL0. Two pieces close that.
 
 - **The shown answer rides with the job's end.** After a verified `Finished`, the output's payload is the
-  shown answer (`abi::SHOWN_V1`): severity, next step, confidence, the cited fact numbers, the aliases and the
+  shown answer (`view::SHOWN_V1`): severity, next step, confidence, the cited fact numbers, the aliases and the
   summary as it stands after guards E and G. The host reads it with `abi::decode_shown`, which refuses
   anything outside the contract's enums, a confidence over 100, an alias that is not a capital and digits,
   text that is not inert, and leftover bytes. Every other ending has an empty payload, as before.

@@ -19,6 +19,13 @@
 use crate::abi::HostShown;
 use crate::wire::Writer;
 
+/// Version byte of the shown-answer payload (`abi::decode_shown`). It lives here and not in `abi` because the
+/// kernel mirrors every top-level constant of `abi` (`hal::conductorabi`), and this one is not part of the
+/// IO page's layout: the host reads the payload only through `decode_shown`.
+pub const SHOWN_V1: u8 = 1;
+/// Longest alias the host accepts in a shown answer (`H1`, `R12`, `D3`: a letter and digits).
+pub const SHOWN_ALIAS_MAX: usize = 8;
+
 /// `Finished` as the host decoded it (`abi::HostAction::Finished`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fin {
