@@ -91,6 +91,8 @@ offload is worth far less than this was; re-rank it after the event-line follow-
 State after M2.1 and `conring` shipped (#1986): under the 96 Mbps load core 0 is 100 % busy (tx 27 %, wan_drain
 24-41 %, ap_poll 43-57 %, wfe 0 %), and about 61 % of a core is spent inside el0-wifi excursions (M3.1).
 
+**M3.4 decision (operator, 2026-12-07, ADR 0065 D8 option (a)): DMA is not built; the driver stays polled PIO.**
+
 **M3.4 (DMA) is not built as written.** ADR 0065 rests on "polled PIO, no host DMA": the Wi-Fi server holds one
 4 KiB register page and can reach nothing else. The CM5 has no IOMMU, and stage-2 bounds the CPU, not a bus-master
 device. A server that programs ADMA2 descriptors tells the controller which physical addresses to write, so one
