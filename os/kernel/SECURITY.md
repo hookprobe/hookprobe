@@ -224,8 +224,9 @@ Additional Information:
 
 **Not yet built (known gaps — do not assume these protections)**
 - Noise and the small fixed-format reply handlers (SNTP, WAN/mgmt ARP, ICMP echo) stay in EL1 **by operator
-  decision 2026-11-11** (identity-key custody), not as a gap. Still in EL1 and open: the WPA2/WPA3
-  authenticator state machine, which moves with the CYW43455 driver (ADR 0044 D4 #7). **[not built]**
+  decision 2026-11-11** (identity-key custody), not as a gap. The WPA2/WPA3 authenticator state machine is no
+  longer in EL1: it runs in the EL0 security server `el0-wpa`, and the CYW43455 bus driver in `el0-wifi`
+  (ADR 0065 D6, implementation status table there). **[metal]**
 - Owner-journal truncation / rollback by someone with the eMMC in hand is not detectable without a monotonic
   counter outside the medium. RPMB anchoring is prepared (not an active guarantee until transport + key; the
   key write is a manufacturing operation). **[blocked (operator / manufacturing decision — release gate TC-04)]**
@@ -597,6 +598,24 @@ HookProbe security is built on:
 - [ ] Provision customer OTP at the factory (decision record 2026-11-10) — a blank-OTP unit fails closed (no
       HTTPS key, no persistence, no setup credential).
 - [ ] Watch the heartbeat counters (`faults`, `rx_lost`, stalls, policy drops) and `/api/health`.
+
+---
+
+## Accepted limit: the Wi-Fi driver server is contained when faulty, not when hostile (ADR 0065 D8)
+
+Operator decision 2026-12-07. The CYW43455 driver runs outside the kernel in the EL0 server `el0-wifi`. A driver
+bug, a crash, a stuck transfer or a bad state caused by hostile frames is contained to that server and it is
+restarted; the WPA keys live in a second server (`el0-wpa`) that a bus fault does not reset.
+
+This is **not** a claim that a driver which has been taken over is contained. `el0-wifi` holds the register page
+of the SDIO controller. That controller can do DMA (capabilities `0x15eac832 / 0x8000a577`: ADMA2, SDMA, 64-bit
+addressing), and the CM5 has no IOMMU. Code running in the server could therefore program the controller to
+write any physical memory, the kernel's included. Our driver uses polled PIO only and never enables DMA, but
+nothing in the kernel prevents hostile code in the server from doing so. No proof-of-concept has been run; the
+limit is stated from the hardware's capabilities.
+
+What would change it: a kernel check of the controller's DMA bits after each excursion (detects, does not
+prevent), trapping the register page (prevents, costs throughput), or hardware with an IOMMU.
 
 ---
 
