@@ -2452,12 +2452,14 @@ Neuro's doc 87 passed on device-written results (doc 86 had failed), and this PR
 drift gate on its 569 vectors. For the host that answers `RunTool`, one call:
 
 ```
-results::result_line(alias, &Facts::…, out) -> Result<Meaning, ContractError>
+results::result(&Facts::…, out) -> Result<Meaning, ContractError>
 ```
 
-It writes `RESULT <tool> <alias>: <text>` (at most 512 bytes of text) and returns what the result means
-(0 none, 1 supports, 2 clears: the numbers `Event::ToolResult` already carries). `Err` means the facts are
-not valid: answer `ToolFailed`, or a result typed none with no line.
+It writes the result's text (at most 512 bytes; `result_line` writes the whole line for a test or a log) and
+returns what the result means
+(0 none, 1 supports, 2 clears: the `finding` byte of `Event::ToolOutcome`). The harness adds the `RESULT`
+prefix itself, so the event's `data` is the text after the colon (`results::result`). `Err` means the facts
+are not valid: answer `ToolFailed`.
 
 **3. The facts each tool needs from the kernel.** Nothing of this exists yet, and nothing here asks for it
 today; this is the list for when the investigation turn gets a plan row.
