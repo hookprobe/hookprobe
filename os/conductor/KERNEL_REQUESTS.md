@@ -911,7 +911,11 @@ non-empty class mask) lets a tier-6 request through to `Signer::sign`, which ref
    | (while the call runs) | the dispatcher's wait loop: helpers follow the budget (M2.4 step c) | `Event::Tick` at least once a second, so the deadline holds |
    | `RunTool` | not built: `Event::ToolFailed` (the explainer turn is issued with no tools) | |
    | `Finished { … }` and, after a verified job, the shown answer | `view::render` with the model's digest; keep the object for the incident | none |
-   | `CloseSession { tier: 6 }` | forget the binding | none |
+   | `CloseSession { tier: 6 }` (only when a quote is declined, before the next provider is tried) | forget the binding | none |
+
+   Corrected 2026-12-07 after HomePods ran the join: the harness sends no `CloseSession` when a job ends.
+   `Finished` ends the job's session for every provider, so the host forgets the binding at `Finished` as
+   well as at `CloseSession`. The row above read as if a close always followed; it does not.
 
    A job that ends any other way ends in the harness too (`Finished` with the reason); the host never has to
    invent an outcome. The reference for this table is `conductor_mock::Kernel::run_multi`, which drives every
@@ -925,7 +929,8 @@ Yes to step 1 as specified, and yes to step 2. Steps 3 to 6 are the kernel's, in
 host accepts tier 6 for a session and refuses it for a lease) is written. Two things the kernel holds on its
 side: it states a local worker only while a model is loaded and verified and a worker core is free, and calls
 `set_local` for exactly that time (an owner switch for the local model, if one is ever wanted, goes there);
-the session binding for tier 6 is 32 fresh bytes per job, forgotten at `CloseSession`. On the CM5 step 5
+the session binding for tier 6 is 32 fresh bytes per job, forgotten at `CloseSession` (and, since the join
+ran, at `Finished`: see the correction under the table). On the CM5 step 5
 stops at `Sign` until the event log has its lock; under emulation the whole table can run earlier.
 
 ### What it does not settle

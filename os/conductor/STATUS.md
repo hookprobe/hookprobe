@@ -42,7 +42,7 @@ emulation with no metal row yet.
 
 | Piece | State | Whose |
 |---|---|---|
-| **One whole job through the kernel's own path** (detection → window → cards → harness → capability → worker → verifier → ledger) | each piece passes alone; they are not joined yet. Agreed on 2026-12-07 how they join (KR-11): the device's own worker core is provider P0, and the calls are a table. Kernel steps done the same day: the mirror of `CMD_LOAD2` and the host accepting provider 6 (#2096), the worker node and the signer's local key (#2098). Open: the host sending `CMD_LOAD2` and the join itself (step 5), a gate row (step 6). On the CM5 it stops at `Sign` until the event log has its lock | HomePods |
+| **One whole job through the kernel's own path** (detection → window → cards → harness → capability → worker → verifier → ledger) | joined under emulation on 2026-12-07 (KR-11, #2096 and #2098, gate row `[P-join]`): remote execution off, no pairing, `CMD_LOAD2`, session for provider 6, the signer's capability, one worker job on a worker core, three frames, `Finished`. The gate's tiny model is not an explainer, so the verdict there is rejected (schema), as expected. Still missing: a verified answer with the real model on the CM5 (it stops at `Sign` until the event log has its lock); a device image that calls the join and states the key (needs the dispatcher); the harness's ledger records are counted, not stored; the gate's session binding is a fixed test value | HomePods |
 | **A shipping job dispatcher** (who starts a job, takes cores from the budget, follows the temperature) | bench only | HomePods |
 | **The answer shown to the owner** (ADR 0071 C4) | the bytes exist since 2026-12-07: the answer and an investigation's steps leave the harness with the job's end, and `conductor_core::view::render` writes the object the UI's contract reads (`hnx-lm job` prints it for a real model). Still missing: the kernel keeping it for the incident and serving the route Mission Control calls (`POST /api/planner/incidents/:id/explain`), and the page | nobody named for the route and the page |
 | **The investigation tools** (`RunTool`: reputation, flows, DNS, exposure) | the harness parses and authorises the call; nothing answers it on the device. Device-written results were tested and failed (Neuro doc 86, 2026-12-07): no wording is enabled; the exposure text exists as a reference only. The same run showed the investigation model choosing the right next step in about one case in five after any result | Neuro for a fresh test (operator's go); kernel data, HomePods |
@@ -67,7 +67,8 @@ All four items this section first listed are built and merged, with what they tu
 
 Left on the Conductor's side, none of it startable today:
 - Mirror Neuro's result tables in Rust **if** a later gated run passes.
-- Whatever steps 5 and 6 of KR-11 show when the kernel runs the join.
+- KR-11 steps 5 and 6 ran in the kernel (#2098). They showed one error in the Conductor's table: it listed a
+  `CloseSession` at the job's end, which the harness never sends. Corrected in `KERNEL_REQUESTS.md`; no code change.
 - Release files, once the vendor key exists (the tooling is ready).
 
 ## 5. Decisions that wait for the operator
