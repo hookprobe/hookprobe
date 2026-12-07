@@ -2,7 +2,8 @@
 
 **Status:** 🟡 **Proposed (2026-11-14).** **D3 approved by the operator (2026-11-15).** **D6 (two-server split) and D7
 (D-a, D-c, D-d, PMKSA recovery) decided by the operator (2026-11-15 / 2026-11-16) — amendment below.** The split is
-**not complete**: see *Implementation status*. Direction set by the operator on 2026-11-14: an out-of-kernel (user-space)
+**implemented on the CM5 except one item the firmware does not support** (reconciliation of 2026-12-07): see
+*Implementation status*. The ADR stays Proposed until this amendment is reviewed and merged. Direction set by the operator on 2026-11-14: an out-of-kernel (user-space)
 Wi-Fi driver, with only the raw bus and interrupt plumbing inside the heqk kernel. D3 (where the keys live) and
 the go / no-go at each step's metal gate are the operator's. Clauses are tagged **[realized]**, **[partial]** or
 **[vision]** (the ADR 0043/0044/0047 discipline).
@@ -75,7 +76,7 @@ stateless calls (`el0-lansvc`) or own no hardware (`el0-tlshost`).
 - *Superseded in part by D6 (2026-11-15): the keys live in `el0-wpa`, not `el0-wifi`; "holds no other service" now
   applies to `el0-wpa`.*
 
-### D4 — Order, each step gated on metal **[partial]**
+### D4 — Order, each step gated on metal **[realized — steps 1–4, see Implementation status]**
 
 1. **Measure** the EL0 round-trip cost on the CM5, for 0 / 64 / 1514-B payloads, against an in-kernel copy
    (`lansvc::excursion_cost`, printed as `[EL0-COST]` at boot). **[realized, metal 2026-11-14]**
@@ -110,7 +111,7 @@ stateless calls (`el0-lansvc`) or own no hardware (`el0-tlshost`).
 - A server fault forgets only that server's state: stations re-join, and the AP's security mode never changes.
 - The EL1 copy is deleted only after the step's gate.
 
-### D6 — Two servers: bus and security — **decided by the operator 2026-11-15** **[partial]**
+### D6 — Two servers: bus and security — **decided by the operator 2026-11-15** **[realized]**
 
 > The Wi-Fi driver is TWO resident EL0 servers. `el0-wifi` (bus: SDHCI/SDIO, SDPCM, firmware I/O) is stateless across
 > a restart and may be restarted at any time. `el0-wpa` (4-way, SAE, PMKSA, GTK/IGTK, PSK PMK) keeps transactional
@@ -122,7 +123,7 @@ Design: `docs/design/wifi-el0-split.md` (IPC, supervision and restart, timeouts,
 A fault in one station's handshake may make that station retry; it never affects another station or the PMKSA
 cache. A security-server fault outside a station call wipes every secret and forces full re-authentication.
 
-### D7 — Operator decisions of 2026-11-16 **[partial]**
+### D7 — Operator decisions of 2026-11-16 **[realized; status-53 rejection deferred, a firmware limitation]**
 
 - **D-a — the AP passphrase stays in EL1 custody** (from the sealed configuration). The kernel may hand it to
   `el0-wpa` when (re)provisioning needs it; temporary copies are wiped. `el0-wpa` derives and owns the PSK PMK and
@@ -140,7 +141,7 @@ cache. A security-server fault outside a station call wipes every secret and for
   reboot, clients with and without cached PMKIDs, full SAE fallback, no unnecessary failed retry, no regression to
   normal WPA3 reconnects.
 
-## Implementation status (2026-11-17 — source and CM5 metal; QEMU evidence alone marks nothing)
+## Implementation status (2026-11-17, reconciled 2026-12-07 — source and CM5 metal; QEMU evidence alone marks nothing)
 
 | Clause | Status | Evidence |
 |---|---|---|
@@ -148,7 +149,7 @@ cache. A security-server fault outside a station call wipes every secret and for
 | D4.2 substrate | **[realized]** | #1208 (rings, grant, supervision, backoff) |
 | D4.3 control plane in EL0 | **[realized]** → moved to `el0-wpa` by D6 | #1209 #1211 #1212; S2 #1232 |
 | D4.4 bus in EL0: frame RX / TX / control requests | **[realized]** | 4a #1219, 4b-1 #1220, 4b-2 #1222 #1223, 4c #1224, 4d #1226; metal 98–106 Mbps |
-| D4.4 bus bring-up, firmware download, wifiheal reload | **[vision]** | still EL1 — the `SECURITY.md` honesty floor stands |
+| D4.4 firmware download, wifiheal reload, first-boot bring-up | **[realized]** | 4e-1 #1251 (firmware / NVRAM download writes in `el0-wifi`: 611,193 B per reload, 0 lost), 4e-2 #1267 (a reload's register operations: 693 in EL0, 0 in-kernel), 4e-3b #1296 (a reload's SDHCI host setup: 2,742 operations in EL0, 0 in EL1, reload 832 ms), 4e-4 #1319 (first-boot bring-up through `el0-wifi`, CM5 6/6) |
 | D6 per-server address spaces (ASIDs) | **[realized]** | S0 #1229; metal `[P-el0-as] PASS` over 5 servers |
 | D6 `el0-wpa` + independent supervision | **[realized]** | S1 #1231, S2 #1232; `/api/health` `wifi_driver` #1230 |
 | D6 keys via the key-transfer page only; GTK/IGTK/PSK PMK in `el0-wpa` | **[realized]** | S3a/b/c #1233; metal WPA3 7/7, IPv6 SLAAC over the el0-wpa GTK |
@@ -157,9 +158,62 @@ cache. A security-server fault outside a station call wipes every secret and for
 | D7 D-a | **[realized]** | passphrase handed to `el0-wpa` on (re)provisioning; temporary-copy audit in #1242: the sealed-config custody copy is the only kernel copy, transfer buffers and the shared page are wiped, the in-kernel SAE stack copy is compiled out (S3d) |
 | D7 D-c | **[realized]** | #1242: SP 800-90A HMAC-DRBG in `el0-wpa` state pages, seeded by the kernel TRNG at load, reseeded hourly, `ST_NEED_SEED` fail-closed (strict TRNG); metal `dc-0f726481`: `drbg seeds=1` at load, survives a contained restart, reseeded after a full wipe, `seed_fails=0` |
 | D7 D-d | **[realized]** | #1237: validate.sh QEMU timeout 600 s; the overall CI job timeout is kept separately |
-| D7 PMKSA status-53 recovery | **[not supported by this firmware — current behaviour retained]** | CM5 experiment (2026-11-16): after a full wipe the firmware never rejects a stale PMKID with status 53, whether or not its PMKSA list is kept in sync. Per the decision, no deny-list and no workaround; the existing recovery stands. Related fix #1244: the keying decision follows the station's PMKID list (50/50 soak, 0 unkeyed handshakes) |
+| D7 PMKSA status-53 recovery | **[deferred: a firmware limitation, not outstanding engineering — current behaviour retained]** | CM5 experiment (2026-11-16): after a full wipe the firmware never rejects a stale PMKID with status 53, whether or not its PMKSA list is kept in sync. Per the decision, no deny-list and no workaround; the existing recovery stands. Related fix #1244: the keying decision follows the station's PMKID list (50/50 soak, 0 unkeyed handshakes) |
 
-The split is complete only when every row above is **[realized]** with CM5 evidence.
+The split is complete only when every row above is **[realized]** with CM5 evidence. As of the 2026-12-07
+reconciliation every row is **[realized]** except status-53 recovery, which is closed as a firmware limitation.
+
+## Amendment 2026-12-07 — implementation reconciliation
+
+**Status of this amendment:** proposed; the operator decisions it restates are already recorded above (D3, D6, D7).
+It changes no decision. It brings the text in line with what is merged and proven on the CM5.
+
+- **D4.4** now covers the whole bus: frame RX / TX / control requests, the firmware reload and the first-boot
+  bring-up all run in `el0-wifi`, each with CM5 evidence (table above).
+- **D6** as built: the split designed in PR #1225 (`docs/design/wifi-el0-split.md`, merged as 25bfde99734e) —
+  two independently supervised EL0 servers.
+  - `el0-wifi`, the bus server, does SDIO / SDHCI, SDPCM, firmware I/O and radio bus operations. It keeps no
+    state across a restart and may be restarted at any time.
+  - `el0-wpa`, the security server, is stateful. It owns the WPA2 four-way handshake (the authenticator state
+    machine with its EAPOL replay counters, `hal::wpaauth` / `hal::wpakeyer`), WPA3-SAE, the PMKSA cache, GTK /
+    IGTK, the PSK PMK and every derived key.
+  - A bus-server fault or restart does not reset the security server and does not erase its committed PMKSA
+    state.
+  - The kernel brokers bounded, validated records between the two and exposes no key: the key-transfer page is
+    writable only by `el0-wpa` and readable by `el0-wifi`, and the kernel zeroes it without reading it.
+- **D7** as built: the AP passphrase stays in EL1 custody from the sealed configuration, temporary provisioning
+  copies are wiped, and the kernel keeps no derived session key and no handshake state. The hardware TRNG stays
+  kernel-controlled; `el0-wpa` uses a kernel-seeded HMAC-DRBG with reseeding and fails closed; it has no RNG MMIO
+  access. `validate.sh` keeps its 600 s per-boot QEMU timeout, separate from the overall CI timeout.
+- **Stale-PMKSA recovery** (a client offers a PMKID the security server no longer holds, after a full wipe or a
+  reboot): the targeted rejection with status 53 is deferred because the firmware does not do it. What runs
+  instead is the tested recovery: the association completes at the firmware, `el0-wpa` finds no PMKSA for the
+  offered PMKID and refuses the handshake, the client's connection manager fails that attempt, drops its stale
+  PMKSA and comes back with a full SAE exchange. The keying decision follows the station's own PMKID list
+  (#1244). No generic MAC deny-list and no other workaround is permitted, so a valid client is never blocked.
+
+Evidence: D4.4 #1219–#1226, #1251, #1267, #1296, #1319; D6 #1229–#1246; D7 #1237, #1242, #1244; metal evidence
+in `docs/design/heqk-gate-status.md`; fault-isolation design in `docs/design/wifi-el0-split.md`.
+
+### D8 — Limit of the containment claim: the SDIO controller can master the bus **[proposed by the kernel architect 2026-12-07; NOT decided]**
+
+Found while sizing multicore plan M3.4 (`docs/roadmap/heqk-bcm2712-multicore-plan-2026-12.md`). It is a property
+of the design above, not a defect introduced since.
+
+- The SDIO2 controller's capability register on the CM5 reads `0x15eac832 / 0x8000a577` (boot line
+  `[EL0-WIFI] step 4a bus probe`): ADMA2, SDMA and 64-bit addressing are present.
+- `el0-wifi` holds that controller's register page. The CM5 has no IOMMU, and stage-2 bounds the CPU, not a
+  bus-mastering device.
+- So a server that is **hostile** (not merely faulty) could program a DMA transfer to any physical address,
+  the kernel included. The kernel can see it afterwards (the transfer mode's DMA-enable bit, host control 1's DMA
+  select) but cannot prevent it without trapping every register access.
+- What the ADR may therefore claim: a **faulty** driver, or one driven wrong by hostile frames into a crash or a
+  bad state, is contained and restarted. It may not claim containment of a driver that has been taken over and
+  made to execute an attacker's code.
+
+For the operator to decide: (a) state this limit in the Consequences and in `SECURITY.md` and keep polled PIO
+(recommended; M3.4 DMA stays unbuilt); (b) add a kernel check of the two DMA bits after every excursion, which
+detects but does not prevent; or (c) trap the register page, which costs the throughput step 4 was measured for.
 
 ## Consequences
 

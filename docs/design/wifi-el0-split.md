@@ -1,8 +1,11 @@
 # Wi-Fi fault isolation: separate EL0 bus server and WPA security server (ADR 0065 step 4g)
 
-**Status:** design for the operator decision of 2026-11-15 ("approve fault isolation with a mandatory separation
-between the Wi-Fi bus driver and the WPA security control plane"). Nothing below is built yet. ADR 0065 is not
-changed by this document. The amendment text in §10 goes to the operator as a separate `docs/adr` PR.
+**Status:** built. This is the design for the operator decision of 2026-11-15 ("approve fault isolation with a
+mandatory separation between the Wi-Fi bus driver and the WPA security control plane"), merged as PR #1225. Its
+increments S0–S4 are merged and proven on the CM5 (#1229–#1246), and the amendment text of §10 is in ADR 0065 as
+D6. The live status, with evidence per row, is the table "Implementation status" in
+`docs/adr/0065-heqk-wifi-driver-out-of-kernel.md`. The text below is kept as written at design time: "today"
+means 2026-11-15, before the split.
 
 ## 1. The rule being implemented
 
