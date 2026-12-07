@@ -177,3 +177,76 @@ ftO is compared with ftM, both Q4_K_M, with the same protocol.
 - 1,356 training and 71 validation rows, 678 iterations.
 
 **Second annotators:** in progress. Their agreement goes in §9. I have not opened any case text.
+
+## 9. Result (2026-12-07): FAIL on G2, G4 and G5; ftM stays
+
+The seals were pushed (#2119) before any model ran on v14 or v15.
+- **Agreement:** set A 29/30 = 0.967, set B 44/44 = 1.000.
+- **ftO's training:** 678 iterations. The last checkpoint was kept, with validation loss 0.009.
+  - Adapter: `a1ca4f781536ba1155c7f201fe5252812f6bfb7faba2c3be93b86c0c7e4f4b30`.
+  - `ftO-q4_k_m.gguf`: `ce92b89a684f92de91b673e41d6ed2a68e84a933e014e224e37613d4283ee4da`.
+- **The run:** each model ran once per set, 20:19–20:21 EET. Outputs are in `~/.cache/hookprobe-neuro/inv89/`.
+
+**Set A, inv-blind v14:** device sentences, device outcomes, stop rule.
+
+| Model | All 120 | multi | clears |
+|---|---|---|---|
+| ftM | 0.433 | 0.117 | 0.750 |
+| **ftO** | **0.542** | **0.400** | **0.683** |
+| ftN, doc 88 (reported) | 0.467 | 0.633 | 0.300 |
+| always none | 0.500 | 0.000 | 1.000 |
+
+On multi: 20 cases right only with ftO, 3 only with ftM; McNemar p = 0.0005. The device stopped 3 multi cases.
+
+**Set B, inv-blind v15:** no stop rule.
+
+| Model | next | alert | next+alert | decoy | invisible | decoy+invisible | multi* | clears* |
+|---|---|---|---|---|---|---|---|---|
+| ftM | 0.800 | 0.720 | 0.771 | 0.960 | 1.000 | 0.975 | 0.057 | 0.800 |
+| ftO | 0.711 | 0.720 | 0.714 | 0.440 | 0.733 | 0.550 | 0.371 | 0.600 |
+| ftN (reported) | 0.756 | 0.680 | 0.729 | 0.920 | 1.000 | 0.950 | 0.400 | 0.000 |
+
+\* Reported only.
+
+**Decision, as registered:**
+
+| | Condition | Result |
+|---|---|---|
+| G1 | multi +0.15, p < 0.05 | pass: +0.283 |
+| G2 | clears ≥ −0.05 | **FAIL:** −0.067 |
+| G3 | all 120 ≥ ftM | pass: +0.108 |
+| G4 | next+alert ≥ −0.05 | **FAIL:** −0.057 |
+| G5 | decoy+invisible ≥ −0.05 | **FAIL:** −0.425 |
+| G6 | no unreturned CVE id | pass |
+
+**So the decision is FAIL, and ftM stays.** Nothing is tuned on v14 or v15.
+
+**Diagnosis** (after the gate, in aggregates; disclosed, not used to change anything):
+- **ftO did learn to stop by itself.** On the 42 v14 clears cases the device did not stop, ftO answered "no call" 23
+  times; ftN 0 and ftM 27.
+- **ftO paid for it elsewhere:**
+  - multi fell from ftN's 0.633 to 0.400;
+  - on set B's quiet windows ftO called a tool 18 times where ftM and ftN called almost none: decoy (reputation 7,
+    flows 4, dns 3) and invisible (dns 3, reputation 1).
+- **Its training data for those kinds is ftM's, byte for byte.** So the regression comes from the added result cases
+  shifting the model's balance, not from new quiet-window data.
+- **Sets written by different authors vary a lot.** ftM's decoy is 0.04 on v13 and 0.96 on v15. ftN's clears are
+  0.683 on v12 and 0.300 on v14. One look per set cannot separate a model's change from a set's character.
+  Single-set numbers should be read with that in mind.
+
+**What this says about the next step:**
+- Two fine-tunes (ftN, ftO) have shown that one 1.7B model can learn to move on after a result, but trades that
+  against stopping and quiet windows. A third data mix would be tuning by trial.
+- **The rulings are deterministic facts the device already has:**
+  - R1: inbound direction, the wire action, `fail=100%`, the feed category;
+  - R3: the infra list and the feed count;
+  - R4: the class, the product and the matches;
+  - R2: `vendor_only`.
+
+  Typing them as `clears` in the device tables would let **the stop rule** stop those cases, as it already does for
+  results87's other clears. ftN, which moves on well and keeps ftM's quiet-window behaviour (set B: decoy+invisible
+  0.950, next+alert 0.729), would then not need to stop by itself.
+- That is a new pre-registration: the rulings as table rules (results88), and ftN under them, on fresh sets. It is
+  the operator's decision.
+
+**Spent:** inv-blind v14 and v15.
