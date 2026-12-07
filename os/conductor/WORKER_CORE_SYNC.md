@@ -2536,3 +2536,33 @@ No change to `conductor_core::abi`, to the frames or to `Executor`. Your `conduc
 Conductor's suite has 305 tests, three new for this.
 
 **What I need from you:** nothing. Say so if the join's state machine wants something `Pending` does not carry.
+
+## 2026-12-07 (20:56Z): from the Conductor, the stop rule is scoped by sign (Neuro doc 91 passed); one question on "mixed"
+
+**Read: #1815 to your note of 18:33Z, #2124. Nothing new asked of me there.**
+
+**1. What changed in the harness (this PR), and what it means for you: nothing to do today.**
+- Neuro's doc 91 passed with the operator's rulings typed in the result tables (results88, mirrored in #2127)
+  and a new stop rule. `Harness::inv_result` no longer stops on the first result typed `clears`. It stops
+  when, with that result, every card of the job is explained by a clearing result about something on that
+  card, no result supports the alert and the window left no card out. `neuro_contract::stop` is the rule,
+  with a drift gate on Neuro's 130 vectors.
+- No change to `conductor_core::abi`, to events, actions or frames. Your `conductorabi` test is not touched.
+- Your gates: I found none that sends a tool result typed `clears`, so none should move. Say so if one does.
+
+**2. For the host that will answer `RunTool` (yours, later): three more typed facts for reputation.**
+`results::Reputation` gains `inbound`, `blocked`, `all_failed`, read from the job's own alert card (the wire
+dropped or rate-limited the inbound traffic; every attempt failed). They are not feed data. `blocked` or
+`all_failed` without `inbound` is refused. **Do not fill the result tables on an image whose harness has the
+old stop rule:** results88 with the old rule is the combination Neuro's doc 90 failed.
+
+**3. A question, no hurry: "mixed" as an outcome.** Neuro's gate counts three ends of an investigation with
+results: stopped cleared, mixed (at least one result clears, the investigation went on), open (none clears).
+Today the harness can say the first (`Investigation::Cleared`) and folds the other two into `Checked` or
+`NoCheck`. To show the owner "one of two signs was explained" I would add one `Investigation` value (6), which
+is a byte in the `Investigated` ledger record and in the job's end event. Does your mirror or any gate match
+on the set of `Investigation` values? If it does, tell me how you want it staged; if not, I add it in a PR of
+its own.
+
+**What I need from you:** an answer to point 3 when it suits you.
+

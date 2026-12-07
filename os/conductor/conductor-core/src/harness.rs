@@ -105,8 +105,9 @@ pub enum Investigation {
     Proposed = 3,
     /// The call was well formed but not permitted for this job (see the `ToolRefused` record).
     Refused = 4,
-    /// A read tool's result was typed `clears`: the investigation stopped there. No model saw the result and
-    /// no model text is shown. The earlier verdict stands; the owner is shown the clearing tool's sentence
+    /// The stop rule: with a read tool's result typed `clears`, every card of the job was explained and
+    /// nothing supported the alert, so the investigation stopped there. No model saw that result and no
+    /// model text is shown. The earlier verdict stands; the owner is shown the clearing tool's sentence
     /// ([`Harness::cleared_by`]).
     Cleared = 5,
 }
@@ -186,7 +187,7 @@ pub enum Then {
     Open = 0,
     /// The result went into the next call's context.
     Next = 1,
-    /// The stop rule: the result was typed `clears`.
+    /// The stop rule: the result was typed `clears` and with it every card of the job is explained.
     StopCleared = 2,
     /// The model asked for nothing more.
     StopNoCheck = 3,
@@ -1161,9 +1162,13 @@ impl Harness {
     /// result's hash, not its content. The result goes into the next call's context only if its class may
     /// reach this provider and a step is left; otherwise the job ends with the check done.
     ///
-    /// The stop rule (Neuro doc 56, the operator's decision of 2026-11-29 on R13): a result the tool typed
-    /// `clears` ends the investigation here. It is checked before anything else is decided about the result,
-    /// so no model sees a clearing result and none can argue with it. The earlier verdict stands.
+    /// The stop rule, scoped by sign (Neuro doc 91, the operator's choice of 2026-12-07; before it, doc 56
+    /// and R13: any result typed `clears` stopped). A result the tool typed `clears` ends the investigation
+    /// here when, with it, every card of the job is explained by a clearing result about something on that
+    /// card, no result supports the alert and no card was left out ([`Harness::stops_cleared`]). It is
+    /// checked before anything else is decided about the result, so no model sees the result that ends an
+    /// investigation and none can argue with it; the earlier verdict stands. A clearing result that does not
+    /// end it goes into the next call's context like any other.
     fn inv_result(&mut self, call: ToolCall, class: u8, finding: Finding, data: &[u8], out: &mut Actions) {
         let (Some(class), Some(tier)) = (DataClass::from_u8(class), self.tier()) else {
             return self.finish(out, Outcome::Aborted(Abort::HostProtocol));
@@ -1174,10 +1179,11 @@ impl Harness {
         }
         let digest = sha256(&[data]);
         out.push(Action::Ledger(self.record(Kind::ToolRun, u16::from(call.bit()) | (finding as u16) << 8, digest)));
-        if finding == Finding::Clears {
-            let mixed = self.sequence().iter().any(|s| s.finding == Finding::Supports);
+        if finding == Finding::Clears && self.stops_cleared() {
             self.conclude(finding, Then::StopCleared);
-            out.push(Action::Ledger(self.record(Kind::StoppedCleared, u16::from(mixed), digest)));
+            // The record's code was 1 when an earlier result had supported the alert. The rule no longer
+            // stops then, so it is 0 in every record written from here on.
+            out.push(Action::Ledger(self.record(Kind::StoppedCleared, 0, digest)));
             return self.finish(out, Outcome::Investigated(Investigation::Cleared));
         }
         if !allowed(class, tier, &self.env.policy) {
@@ -1207,6 +1213,37 @@ impl Harness {
         }
         self.prompt_classes |= class.bit();
         self.begin_call(out);
+    }
+
+    /// `neuro_contract::stop` over this job: the cards as the model was shown them with the window's `REST`
+    /// line, and every tool result so far, the one that just came back (typed `clears`) included. A job
+    /// whose evidence is cards of which some were not shown has signs no result explained, and does not stop.
+    fn stops_cleared(&self) -> bool {
+        use neuro_contract::results::Meaning;
+        use neuro_contract::stop::{scoped_stop_in, Res, Tool};
+        if !self.job.has_context() && self.job.evidence().iter().enumerate().any(|(i, _)| !self.included.get(i).copied().unwrap_or(false)) {
+            return false;
+        }
+        let seq = self.sequence();
+        let mut res = [Res { tool: Tool::Exposure, alias: &[], meaning: Meaning::None }; crate::limits::MAX_STEPS as usize];
+        let mut n = 0usize;
+        for (i, s) in seq.iter().enumerate() {
+            if s.did != Did::Ran {
+                continue;
+            }
+            // The step whose tool just answered is the last one and is not concluded yet.
+            let meaning = match if i + 1 == seq.len() { Finding::Clears } else { s.finding } {
+                Finding::None => Meaning::None,
+                Finding::Supports => Meaning::Supports,
+                Finding::Clears => Meaning::Clears,
+            };
+            // A tool the rule does not know explains nothing, but a result of it that supports still counts.
+            let tool = inv::TOOLS.get(usize::from(s.tool)).and_then(|t| Tool::from_name(t.name.as_bytes()));
+            let (Some(alias), Some(slot)) = (self.ents.get(usize::from(s.entity)), res.get_mut(n)) else { return false };
+            *slot = Res { tool: tool.unwrap_or(Tool::Exposure), alias, meaning };
+            n += 1;
+        }
+        scoped_stop_in(&[self.cards.as_slice(), self.job.context_parts().1], res.get(..n).unwrap_or(&[]))
     }
 
     fn refuse_tool(&mut self, call: ToolCall, why: ToolRefusal, out: &mut Actions) {
