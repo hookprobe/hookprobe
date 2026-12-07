@@ -59,6 +59,11 @@ both helpers stopped within 2 s, the lead finished alone and then with them agai
 (`docs/design/metal-evidence/20261207-m24c-shed-midjob-metal.md`). It is called from a shipping wait loop once the
 job dispatcher exists (KR-5).
 
+M2.4 step d, 2026-12-07 (`docs/design/metal-evidence/20261207-m24d-heat-metal.md`, bench `heatrow`): 12 minutes of
+back-to-back explainer jobs on three cores, real sensor, open board. 52 C at the start, peak 64.4 C, still rising by
+about 0.5 C a minute at the end; no shed, 30 of 30 jobs golden, job time within 13 ms. Not a steady state and not
+the enclosure: the operator's enclosure run still decides the limits.
+
 M2.4 idle, 2026-12-06: the worker cores' 1 kHz idle tick costs nothing measurable (43.5 C at 1,000 and at 10 wakes
 a second). Core 0 was the cost: the AP loop's `wfe` returned at once on every pass (the exception return from the
 Wi-Fi server's excursion leaves the event register set), so core 0 was 100 % busy at idle. Bench feature `idle-deep`
@@ -163,6 +168,35 @@ Open before M3.5d: which worker core (the engine job uses up to three; the Wi-Fi
 the same time), and the supervision budget (today a budget overrun is seen by the excursion timer; a stream needs
 a heartbeat counter that core 0 reads).
 
+**Wi-Fi server placement, direction (operator, 2026-12-07):** `wifi-lend` is the target architecture, subject to
+its remaining integration gates; it is not promoted now. The shipping line is unchanged by this: today it carries
+neither `wifi-core` nor `wifi-lend` (the server runs on core 0), and both are bench features in the shipping guard.
+Gates still owed for `wifi-lend`: the image size with the full shipping line, a 1 h row and Gate-R on the image
+that would ship, and the AP-plus-engine rows of the next section. Done already: an engine helper with FP/SIMD on
+the lent core (#2028) and the lost-helper recovery (#2024).
+
+### One image for the AP and the engine: blocked on size (2026-12-07)
+
+Every engine measurement so far is on a bench image without the AP, and every AP measurement on an image
+without the engine. Putting both in the shipping image needs room that is not there:
+
+- The shipping boot set is 5,213,584 B, 29,296 B under HBoot's 5 MiB limit.
+- The engine ELF alone is 320,656 to 337,056 B, before the loader, the model-window code and the verify path.
+- The models are not the problem. They are read from the eMMC model volume and never sit in the image.
+
+Two ways to make the room. Both are already decided in principle; neither is proven on the CM5 for this use:
+
+| Route | Frees | State |
+|---|---|---|
+| ADR 0074 (`kr2`): the engine is a signed workload in the A/B artifact store, verified under the boot trust root and admitted once before the worker cores start | the whole engine: nothing is added to the image | accepted 2026-11-30. Store types and boot admission are merged behind `kr2` with QEMU gates (`[P-artstore]`, `[P-wl-degrade-boot]`). Open: the CM5 boot path does not call the admission yet (only the QEMU boot does), so there is no `[WL-TIMING]` line from metal; and PR-4, where the shipping flavour drops the embedded copies (gap PS-22, after the soak, G46 review, the workload key of gate TC-08) |
+| `fwfiles`: the vendor Wi-Fi firmware leaves the image for a pinned file on the boot volume (#1367) | about 610 KB (firmware 609,309 B, CLM, NVRAM) | merged, bench only. Every unit needs one full flash over rpiboot to get the file; batch B1 on metal is not finished; another session's track |
+
+Recommendation: ADR 0074 is the route for the engine. It is the accepted design, it costs the image nothing, and
+it gives the engine its own rollback floor. `fwfiles` is worth having for its own reasons but is not needed for
+this. Next kernel step: the CM5 row for `kr2` with the AP image (engine admitted from the store, `[WL-TIMING]`
+inside HBoot's 15 s trial window, then a model job while the AP serves). Until then the bench feature rows stand
+in for the AP-plus-engine measurements.
+
 ## Track M4: flow sharding of the packet path (ADR 0060, E10), for wired 1 Gbps
 
 | Step | Change | Gate | Metal row |
@@ -183,6 +217,10 @@ traffic. The case it would help is a flood of minimum-size frames (1.49 M packet
 3 us), where the answer is the cheap early drop the policy already has, not more cores. Recommendation: M4 stays
 parked for the CM5; it comes back with a board that has a faster port or several. What would overturn this: a wired
 LAN-to-WAN row showing more than ~10 us a packet on core 0 (the bench has no wired LAN traffic source today).
+
+**M4 decision (operator, 2026-12-07): parked on the CM5.** M4.1 to M4.3 stay written above and are not built for
+this board. Reopen with a board that has a faster port or several, or if a wired LAN-to-WAN row shows more than
+about 10 us a packet on core 0. The sizing above is still an estimate: no wired run exists.
 
 ## Order
 
