@@ -165,3 +165,32 @@ It is the same architecture, size and quantization as ftM.
   not used.
 - The gate was dry-run on four hand-written cases to check its arithmetic.
 - No model ran.
+
+## 8. Seal (2026-12-07, before any model has seen v12 or v13)
+
+**Set A, inv-blind v12 (typed):** `f1a7cb7bf61328bb8f44ffe9eaec25f420ac13e158798cb5d03618f899f85976`.
+- The author reported hand-writing every case in its own directory, with no repo access and no network. Its
+  validator's first run failed once, on a marker the author had placed on a quoted value without a trigger word. The
+  author removed the marker.
+- **Seal checks: PASS.**
+  - 120 cases: multi 60, clears 60, 14 Romanian.
+  - 157 RESULT lines: reputation 59, flows 49, exposure 27, dns 22.
+  - 83 cases have one result and 37 have two.
+- **Collisions: 0** against inv-blind v1–v11 and ftN's training cases (`w/mixN/cases.jsonl`).
+- **Device outcomes (render87, no model):** clears 51, none 51, supports 55.
+- **The author typed 14 clears results as exposure.** The device never types exposure as `clears` (doc 86's rule), so
+  those cases depend on the model's own answer. This is disclosed, not changed.
+- **Second annotator:** 30/30 = 1.000.
+
+**Set B, inv-blind v13 (v9's brief):** `0125e51441549ce3b39bdecf49b5fa96ed9104b4f6f770d4c6634173e722616e`.
+- The author reported hand-writing every case, with no repo access and no network. The validator passed.
+- **Seal checks: PASS.** 175 cases: next 45, multi 35, clears 30, decoy 25, invisible 15, alert 25; 21 Romanian.
+- **Collisions: 0** against inv-blind v1–v12 and ftN's training cases.
+- **Second annotator:** a 44-case sample, in progress. Its agreement goes in §9. Below 0.75 voids the run.
+
+ftN's training started at 19:13 EET, before either set existed. Its data hashes are in the chain log:
+- `cases.jsonl`: `09ee6488…0a88`;
+- `train.jsonl`: `8cd7bf46…d9d3`;
+- 1,166 training and 61 validation rows, 583 iterations.
+
+I have not opened any case text.
