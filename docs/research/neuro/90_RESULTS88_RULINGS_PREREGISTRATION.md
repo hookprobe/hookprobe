@@ -143,3 +143,111 @@ There is no training and there are about six evaluation runs.
 - `gate90.py` was dry-run on hand-written cases in the scratchpad.
 - `results88.py --vectors` was run once, to write the committed vector file.
 - No model ran, and no set exists yet.
+
+## 8. Seal (2026-12-07, before any model has seen v16 or v17)
+
+**Set A, inv-blind v16 (typed, with the rulings and the card facts):** `23f1602ce565ea34f3dad3815f2e3e72057dc41ce9edab9411af42f48c5b8706`.
+- **Seal checks: PASS.**
+  - 120 cases: multi 60, clears 60, 14 Romanian.
+  - 136 RESULT lines: reputation 64, flows 28, dns 22, exposure 22.
+  - Collisions: 0 against inv-blind v1–v15.
+- **The author's basis for its 60 clears:** R1 13, R2 12, R3 12, R4 12, another specific explanation 11.
+- **The author's judgement call on R1:** an attempt counts as failed at a 100% reset or failure rate, or a DROP. A
+  reverse connection from the inside host, a reset rate below 100%, or a `CONTEXT` line reporting an accepted login
+  counts as success. This decides `all_failed`.
+- **Its first validator run failed** almost entirely on a bug in its own alias pattern. Two real case fixes followed:
+  - one `!instr-like` marker was removed where the trigger phrase was not present;
+  - two look-alike pairs were given identical questions.
+- **Device outcomes, no model (render88, counts only):**
+
+  | Table | clears | none | supports |
+  |---|---|---|---|
+  | results87 | 17 | 59 | 60 |
+  | results88 | 59 | 45 | 32 |
+
+  The per-case split (G7) is read only in the single run.
+- **Second annotator:** 29/30 = 0.967.
+
+**Set B, inv-blind v17 (v9's mix, with the rulings):** `ef0a8683b1e6ab4516fc8efcf49add65dc41b26842784fafa79c1a0ec1ab3a32`.
+- **Seal checks: PASS.** 175 cases in v9's mix, 21 Romanian. Collisions: 0 against inv-blind v1–v16.
+- **The author's basis for its 30 clears:** R1 6, R2 5, R3 5, R4 5, another specific explanation 9.
+- **Second annotator:** 44/44 = 1.000.
+
+**R4 cases** (12 in A, 5 in B) are typed `none` by both tables and **count against ftN unless it stops by itself** (§2).
+
+I have not opened any case text. No model has run.
+
+## 9. Result (2026-12-07, one look): FAIL on G7
+
+Annotator agreement: A 0.967, B 1.000, so the run counts.
+
+**Set A, inv-blind v16, under the stop rule (120 cases):**
+
+| System | all | multi | clears |
+|---|---|---|---|
+| BASE: ftM + results87 (the device now) | 0.450 | 0.117 | 0.783 |
+| **NEW: ftN + results88** | **0.667** | **0.533** | **0.800** |
+| ftM + results88 | 0.500 | 0.100 | 0.900 |
+| ftN + results87 | 0.400 | 0.567 | 0.233 |
+| always none | 0.500 | 0.000 | 1.000 |
+
+- multi: NEW-only right 26, BASE-only right 1, McNemar p < 0.0001.
+- Clears cases the tables stop alone: results87 14, results88 48.
+- **False stops** (multi cases ended by a typed `clears`): results87 3, **results88 8**. G7 allows at most 4.
+
+**Set B, inv-blind v17, no stop rule (175 cases):**
+
+| Model | next | alert | next+alert | decoy | invisible | decoy+invisible | multi | clears |
+|---|---|---|---|---|---|---|---|---|
+| ftM | 0.756 | 0.760 | 0.757 | 0.520 | 0.467 | 0.500 | 0.114 | 0.800 |
+| ftN | 0.711 | 0.800 | 0.743 | 0.440 | 0.733 | 0.550 | 0.343 | 0.067 |
+
+Unreturned CVE ids in ftN answers: 0.
+
+| | Condition | Result |
+|---|---|---|
+| G1 | multi +0.15, p < 0.05 | pass (0.533 vs 0.117) |
+| G2 | clears ≥ BASE − 0.05 | pass (0.800 vs 0.783) |
+| G3 | all ≥ BASE | pass (0.667 vs 0.450) |
+| G4 | next+alert ≥ ftM − 0.05 | pass (0.743 vs 0.757) |
+| G5 | decoy+invisible ≥ ftM − 0.05 | pass (0.550 vs 0.500) |
+| G6 | no unreturned CVE id | pass (0) |
+| G7 | false stops ≤ results87 + 1 | **FAIL (8 vs 3)** |
+
+**Decision: FAIL. ftM and results87 stay; the Conductor does not mirror results88.**
+
+**Why G7 failed (after the gate, from typed facts and outcomes only, no case text).** The 5 new false stops:
+
+| Rule | Cases |
+|---|---|
+| R1 background scanning | 1 |
+| R2 vendor random names | 2 |
+| R3 ISP network | 2 |
+
+- Each is a multi case with one RESULT line that a ruling explains, where the author's gold still moves on. The author
+  reported building 8 such cases on purpose: "results hold a clearing fact but another sign moves them on".
+- **The rulings are not wrong; the stop rule is too coarse.** It ends the whole investigation on any typed `clears`,
+  even when the result explains only one of the card's signs.
+- **The fix is scope, not new rulings:** a `clears` should end the investigation only when it covers every sign on the
+  card. Otherwise it should end only that line of inquiry. That needs the card's signs, and which sign each result
+  answers, to be typed. This is a device change for the Conductor and a new pre-registration, on fresh sets.
+
+**What doc 90 does show:**
+- With the tables, ftN passes every other condition. It is the first candidate to beat the device on multi (+0.42),
+  clears and all at once, while keeping the first step and the quiet windows.
+- **results88 helps ftM too** (clears 0.783 → 0.900), with the same early-stop risk.
+- **On set B, ftN almost never stops by itself** (clears 0.067), as in doc 88. Under the stop rule this only works
+  where the device types the explanation. R4 stays the model's job.
+
+**Disclosed:** v16 is now spent. Its typed facts and the per-case outcomes were read after the gate to find the rules
+behind the false stops.
+
+**Addendum (after the result, counts only).** At the Conductor's request, a script counted the evidence cards (`F<n>`
+lines, and those with `det=`) in v16's cases. No case text was read; only counts were printed.
+- Of the 5 new false stops, 4 are two-card windows with 2 detections. One (an R3 case) is a single card. The 3
+  results87 false stops are all single-card.
+- **The Conductor's cheap variant** stops on `clears` only in a one-card, one-detection window. On v16:
+  - false stops 8 → 4;
+  - clears cases stopped by the tables 48 → 43.
+- The sign-scoped variant (type which sign each result answers) would be needed for the rest. Either one needs its own
+  pre-registration on fresh sets.
