@@ -52,9 +52,26 @@ const FAKE_RAW: u32 = {
     }
 };
 
+/// Bench: a reading set at run time (`fake_set`) stands in for the build-time word, so a row can heat and cool the
+/// board in the middle of a job.
+#[cfg(feature = "soctemp-fake")]
+static mut FAKE_NOW: Option<u32> = None;
+
 #[cfg(feature = "soctemp-fake")]
 fn read() -> u32 {
-    FAKE_RAW
+    // SAFETY: core 0 only, as `STATE`.
+    unsafe { FAKE_NOW }.unwrap_or(FAKE_RAW)
+}
+
+/// Bench: from now on the reading is `millic` (rounded to the sensor's step), or the build-time word again (`None`).
+#[cfg(feature = "soctemp-fake")]
+pub fn fake_set(millic: Option<i32>) {
+    let word = millic.map(|t| {
+        let code = ((hal::thermal::AVS_OFFSET - t) / -hal::thermal::AVS_SLOPE).clamp(0, hal::thermal::AVS_CODE_MASK as i32);
+        hal::thermal::AVS_VALID | code as u32
+    });
+    // SAFETY: core 0 only, as `STATE`.
+    unsafe { FAKE_NOW = word };
 }
 
 /// Take a reading if the last one is a second old (or there is none); returns (millidegrees C, raw word, budget).
