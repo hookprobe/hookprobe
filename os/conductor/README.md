@@ -65,9 +65,11 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
 
 - **A prompt pass is arithmetic** and scales with the cores: 2,577 → 1,585 → 937 ms. Most of it is the batched
   4-bit kernel.
-- **An answer token is limited by memory once two cores work on it.** It reads all 1.1 GB of weights; 158 ms on
-  two cores and about 155 ms on three is about 7 GB/s, what the board delivers. A fourth core would help the
-  prompt and not the answer.
+- **An answer token is limited by memory once two cores work on it.** It reads all 1.1 GB of weights; 130 to
+  135 ms on two cores is about 8.1 to 8.5 GB/s and 152 ms on three about 7.2 GB/s. That is not all the board
+  gives: HomePods measured a plain read loop on the CM5 at 14.2 GB/s on one worker core and 11.9 GB/s on three
+  together (#2011, 2 MiB blocks), so the engine reaches about 70 % of it on an answer token and up to 1.4 times
+  is left there, in the engine and not in the board. A fourth core would help the prompt and not the answer.
 - **Each switch between the two models drops the kept cache,** so an investigation's first call and the
   explanation after it start from an empty cache. Neuro measured about one investigation a week per home (doc
   68), so this costs about 20 s of worker time per home per day.
@@ -665,8 +667,20 @@ Apple M5 Pro with NEON, a test key, not a device number. What it shows that a de
   prompt is Neuro's, because the prompt is what was measured.
 - **A pass costs more as the context fills** (67 ms at 24 tokens of context, 140 ms at about 1,200): attention
   reads the KV cache.
+- **Drafts were made cheaper on 2026-12-07 and still do not pay; they stay off.** A draft pass used to compute
+  a full output head for each of its columns. Now each column computes only the rows its own grammar state
+  allows (`qwen3::Head::Cols`), a pass carries at most one full-head column, and a draft copied from earlier
+  text starts at one token and grows by two only after a draft that held. The answers are the same bytes
+  (tested; three windows with ftFg). Build host, one core, the window above: the answer phase takes 9.8 s with
+  no drafts, took 15.2 s with drafts checked against full heads and takes 11.9 s with the new ones. The reason is in the counters
+  the run now prints: over three windows 70 % of the drafts from grammar-forced text are accepted (49 of 71),
+  but forced text is only about a tenth of an answer's tokens; of the drafts copied from earlier text few are
+  accepted (61 of 161, 38 %). On three CM5 cores, where one more column costs about 82 ms of arithmetic and a saved
+  pass 152 ms, drafts need more than about half accepted to break even (an estimate from HomePods' figures,
+  not a device run). The limit is how well the next token can be guessed without the model, not the cost of
+  checking the guess.
 - **Drafts cost more than they save where compute is the limit**, as measured before on x86, and they make one
-  pass eight times longer. For a job that must be paced between passes, the plain mode has the tight bound.
+  pass several times longer. For a job that must be paced between passes, the plain mode has the tight bound.
   On the CM5 one core is bound by arithmetic; on three cores the answer phase is bound by memory, and drafts
   were tried there on paper and on the build host and not adopted ("On the device", 2026-12-04).
 

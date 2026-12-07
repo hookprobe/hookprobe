@@ -16,7 +16,7 @@
 //! is kept only if it is the masked greedy choice. The output is therefore exactly the sequential output;
 //! only the number of passes over the weights goes down.
 
-use crate::qwen3::{Head, Kv, Model, Work, MAX_BATCH};
+use crate::qwen3::{Col, Head, Kv, Model, Work, MAX_BATCH};
 use crate::tok::Tokenizer;
 use crate::LmError;
 use neuro_contract::inv::ToolMachine;
@@ -42,6 +42,12 @@ pub struct Stats {
     /// Passes that computed a pruned head, and the head rows they computed in total.
     pub pruned_passes: u32,
     pub pruned_rows: u64,
+    /// Columns of draft passes that computed a pruned head (their rows are counted in `pruned_rows`).
+    pub pruned_cols: u32,
+    /// Of `drafted` and `accepted`, those drafted from text the grammar forces (the rest are copies of
+    /// earlier text).
+    pub forced_drafted: u32,
+    pub forced_accepted: u32,
     /// Draft tokens proposed, and accepted by verification.
     pub drafted: u32,
     pub accepted: u32,
@@ -136,10 +142,10 @@ fn forced_bytes(m: &Machine, out: &mut [u8]) -> usize {
 /// Draft up to `max` tokens: grammar-forced text first, else the tokens that followed the most recent
 /// earlier occurrence of the last 3 (or 2) tokens in `history`. Drafts are trimmed where the grammar
 /// would refuse them.
-fn draft(m: &Machine, tok: &Tokenizer, eog: &[u32], history: &[u32], max: usize, out: &mut [u32]) -> usize {
+fn draft(m: &Machine, tok: &Tokenizer, eog: &[u32], history: &[u32], max: usize, out: &mut [u32]) -> (usize, bool) {
     let max = max.min(out.len());
     if max == 0 {
-        return 0;
+        return (0, false);
     }
     let mut n = 0usize;
     let mut fb = [0u8; 48];
@@ -153,6 +159,7 @@ fn draft(m: &Machine, tok: &Tokenizer, eog: &[u32], history: &[u32], max: usize,
             }
         }
     }
+    let forced = n > 0;
     if n == 0 {
         'ngram: for g in [3usize, 2] {
             if history.len() <= g {
@@ -182,7 +189,7 @@ fn draft(m: &Machine, tok: &Tokenizer, eog: &[u32], history: &[u32], max: usize,
         }
         k += 1;
     }
-    k
+    (k, forced)
 }
 
 /// What one [`ClosedRun::advance`] did.
@@ -210,6 +217,9 @@ pub struct ClosedRun<'m> {
     n: usize,
     prefilled: bool,
     done: bool,
+    /// How many tokens a draft copied from earlier text may have: one after a refused draft, two more after
+    /// each draft that held to its end. Text the grammar forces is drafted whole.
+    copy_len: usize,
 }
 
 impl<'m> ClosedRun<'m> {
@@ -219,7 +229,7 @@ impl<'m> ClosedRun<'m> {
             return Err(LmError::Work);
         }
         history.get_mut(..prompt.len()).ok_or(LmError::Work)?.copy_from_slice(prompt);
-        Ok(Self { machine, opts, st: Stats::default(), n_prompt: prompt.len(), pos: 0, hlen: prompt.len(), next: 0, n: 0, prefilled: false, done: false })
+        Ok(Self { machine, opts, st: Stats::default(), n_prompt: prompt.len(), pos: 0, hlen: prompt.len(), next: 0, n: 0, prefilled: false, done: false, copy_len: 1 })
     }
 
     /// As [`ClosedRun::new`] when the prompt is already the first `n_prompt` entries of `history`, and the KV
@@ -229,7 +239,7 @@ impl<'m> ClosedRun<'m> {
         if n_prompt == 0 || skip >= n_prompt || history.len() < n_prompt.saturating_add(opts.max_new) {
             return Err(LmError::Work);
         }
-        Ok(Self { machine, opts, st: Stats::default(), n_prompt, pos: skip, hlen: n_prompt, next: 0, n: 0, prefilled: false, done: false })
+        Ok(Self { machine, opts, st: Stats::default(), n_prompt, pos: skip, hlen: n_prompt, next: 0, n: 0, prefilled: false, done: false, copy_len: 1 })
     }
 
     /// Positions the KV cache holds for this run: `history[..fed()]` is what was fed.
@@ -306,24 +316,99 @@ impl<'m> ClosedRun<'m> {
         let draft_max = self.opts.draft_max.min(b.saturating_sub(1)).min(MAX_BATCH - 1);
         // Drafts, verified in one batched pass.
         let mut d = [0u32; MAX_BATCH];
-        let nd = if draft_max > 0 { draft(&self.machine, tok, eog, history.get(..self.hlen).unwrap_or(&[]), draft_max.min(self.opts.max_new - self.n).min(model.dims.max_ctx - self.pos - 1), &mut d) } else { 0 };
+        let (mut nd, forced) = if draft_max > 0 { draft(&self.machine, tok, eog, history.get(..self.hlen).unwrap_or(&[]), draft_max.min(self.opts.max_new - self.n).min(model.dims.max_ctx - self.pos - 1), &mut d) } else { (0, false) };
+        // Column j of a draft pass predicts the token after `next` and the first j drafts; if those drafts
+        // hold, the grammar is in the state they lead to, so the column needs only the rows that state allows.
+        // A column whose state allows too many (free text) needs every row, 18 % of the model's bytes each:
+        // with pruning on, a pass carries at most one such column and the drafts end before a second one.
+        let mut spans: [Option<(usize, usize)>; MAX_BATCH] = [None; MAX_BATCH];
+        let mut full = 0usize;
+        if nd > 0 {
+            let mut used = 0usize;
+            let mut m = self.machine;
+            let mut j = 0usize;
+            while j <= nd {
+                let mut span = None;
+                if self.opts.prune_max > 0 && !m.in_free_text() {
+                    let cap = (list.len() - used).min(self.opts.prune_max);
+                    let count = list_allowed(&m, tok, eog, vocab, list.get_mut(used..used + cap).ok_or(LmError::Work)?);
+                    if count <= cap {
+                        span = Some((used, count));
+                        used += count;
+                    }
+                }
+                if span.is_none() {
+                    if self.opts.prune_max > 0 && full == 1 {
+                        // A second full column: the pass ends with the column before it.
+                        nd = j - 1;
+                        break;
+                    }
+                    full += 1;
+                }
+                if let Some(s) = spans.get_mut(j) {
+                    *s = span;
+                }
+                if let Some(&t) = d.get(j).filter(|_| j < nd) {
+                    if !m.feed(tok.bytes(t as usize).ok_or(LmError::Token)?) {
+                        return Err(LmError::Token);
+                    }
+                }
+                j += 1;
+            }
+        }
+        if nd > 0 && !forced {
+            nd = nd.min(self.copy_len);
+        }
         if nd > 0 {
             let mut toks = [0usize; MAX_BATCH];
             toks[0] = next as usize;
             for (t, &x) in toks.iter_mut().skip(1).zip(d.iter().take(nd)) {
                 *t = x as usize;
             }
-            model.forward(simd, toks.get(..=nd).ok_or(LmError::Work)?, self.pos, kv, work, Head::All)?;
+            let by_col = full <= 1;
+            let rows_of = |j: usize| -> Option<&[u32]> { spans.get(j).copied().flatten().filter(|_| by_col).and_then(|(at, len)| list.get(at..at + len)) };
+            if by_col {
+                let mut cols = [Col::All; MAX_BATCH];
+                for (j, c) in cols.iter_mut().enumerate().take(nd + 1) {
+                    if let Some(rows) = rows_of(j) {
+                        *c = Col::Rows(rows);
+                        self.st.pruned_cols += 1;
+                        self.st.pruned_rows += rows.len() as u64;
+                    }
+                }
+                model.forward(simd, toks.get(..=nd).ok_or(LmError::Work)?, self.pos, kv, work, Head::Cols(cols.get(..=nd).ok_or(LmError::Work)?))?;
+            } else {
+                model.forward(simd, toks.get(..=nd).ok_or(LmError::Work)?, self.pos, kv, work, Head::All)?;
+            }
             self.st.passes += 1;
             self.st.drafted += nd as u32;
-            // Column j predicts the token after toks[..=j].
+            if forced {
+                self.st.forced_drafted += nd as u32;
+            }
             let mut m = self.machine;
             let mut j = 0usize;
             loop {
-                let p = pick(work.logits_of(j, model.dims.vocab).get(..vocab).ok_or(LmError::Work)?, &m, tok, eog).ok_or(LmError::Token)?;
+                let lg = work.logits_of(j, model.dims.vocab);
+                let p = match rows_of(j) {
+                    // The highest logit among the allowed rows, lowest id on ties: what `pick` gives on a full head.
+                    Some(rows) => {
+                        let mut best: Option<(u32, i64)> = None;
+                        for &id in rows {
+                            let v = lg.get(id as usize).copied().unwrap_or(i64::MIN);
+                            if best.is_none_or(|(_, bv)| v > bv) {
+                                best = Some((id, v));
+                            }
+                        }
+                        best.ok_or(LmError::Token)?.0
+                    }
+                    None => pick(lg.get(..vocab).ok_or(LmError::Work)?, &m, tok, eog).ok_or(LmError::Token)?,
+                };
                 if j < nd && Some(&p) == d.get(j) {
                     // Draft confirmed: commit it and continue with the next column.
                     self.st.accepted += 1;
+                    if forced {
+                        self.st.forced_accepted += 1;
+                    }
                     self.commit(p, history, out)?;
                     committed += 1;
                     if !m.feed(tok.bytes(p as usize).ok_or(LmError::Token)?) {
@@ -337,6 +422,9 @@ impl<'m> ClosedRun<'m> {
                     continue;
                 }
                 // First disagreement (or drafts used up): p is the next token after toks[..=j].
+                if !forced {
+                    self.copy_len = if j == nd { (self.copy_len + 2).min(MAX_BATCH - 1) } else { 1 };
+                }
                 self.machine = m;
                 self.pos += j + 1;
                 self.next = p;
