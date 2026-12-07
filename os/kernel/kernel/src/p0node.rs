@@ -687,15 +687,21 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
     // the harness judged the model's answer itself: verified (1) or rejected (2), never refused / aborted
     let judged = b.finished.is_some_and(|f| f.0 == 1 || f.0 == 2);
     let old_env = c.is_some_and(|st| st.open_session.is_none() && st.finished.is_some_and(|f| f.0 == 3));
-    // the owner's object (view::render): the tiny model's is a rejection in the device's words; the scripted node's
+    // the owner's object (view::render): the tiny model's says what Finished said; the scripted node's
     // is verified and carries the summary and the model's digest
     let has = |h: &[u8], n: &[u8]| h.windows(n.len()).any(|w| w == n);
-    let view_rejected = has(&b.view, b"\"outcome\":\"rejected\"") && !b.shown && !has(&b.view, SCRIPT_SUMMARY);
+    // the tiny model's job is judged by the harness (verified or rejected, whichever its answer earns: #2109 changed
+    // which); the object must say the same outcome as `Finished`, and carry no model text unless the job is verified
+    let view_rejected = match b.finished {
+        Some((1, ..)) => has(&b.view, b"\"outcome\":\"verified\""),
+        Some((2, ..)) => has(&b.view, b"\"outcome\":\"rejected\"") && !b.shown,
+        _ => false,
+    } && !has(&b.view, SCRIPT_SUMMARY) && b.view.first() == Some(&b'{') && b.view.last() == Some(&b'}');
     let view_verified = v.finished.is_some_and(|f| f.0 == 1) && v.shown && has(&v.view, SCRIPT_SUMMARY) && has(&v.view, conductor_core::view::MODEL_PREFIX.as_bytes()) && has(&v.view, b"\"outcome\":\"verified\"") && v.view.first() == Some(&b'{') && v.view.last() == Some(&b'}');
     let pass = refused && whole && judged && old_env && view_rejected && view_verified;
     let ms = now().wrapping_sub(t0) * 1000 / freq();
     kprint!(
-        " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | the owner's object (view::render): rejected in the device's words, {} B, no model text={}; a node answering in the contract's schema -> Finished {:?}, verified, {} B with the model's summary and digest={} | {} ms, {} worker jobs\n",
+        " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer, either is the harness's own judgement) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | the owner's object (view::render) for that job: {} B, the same outcome as Finished={}; a node answering in the contract's schema -> Finished {:?}, verified, {} B with the model's summary and digest={} | {} ms, {} worker jobs\n",
         if pass { "PASS" } else { "FAIL" }, cap_ok, jobs, b.frames.len(), final_ok, text.len(), b.finished, b.events, b.ledger, b.closed, b.leases == 0, a.sign_refused, refused, old_env, b.view.len(), view_rejected, v.finished, v.view.len(), view_verified, ms, port.served() - served0
     );
     if !pass {
