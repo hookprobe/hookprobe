@@ -299,6 +299,15 @@ fn an_investigations_steps_are_shown() {
     assert_eq!(field(&k, "steps"), want, "{json}");
     assert!(!json.contains("SECRET"), "neither a tool's result nor the model's free text is shown: {json}");
     assert_eq!(field(&k, "outcome"), r#""investigated""#);
+    // An investigation cut short by a failed lookup still shows what it did up to there.
+    let mut kn = Kernel::new(policy_p1(), Tier::P1);
+    let mut w = MockWorker::new(Tier::P1, vec!["<tool_call>\n{\"name\": \"lookup_reputation\", \"arguments\": {\"entity\": \"R1\"}}\n</tool_call>".to_string()]);
+    let mut h = Box::new(Harness::new());
+    let cut = kn.run(&mut h, &job.encode(), env_with(policy_p1(), public_key(&WORKER_SEED), Tier::P1), &mut w);
+    assert_eq!(cut.outcome, Some(Outcome::Aborted(Abort::ToolFailed)));
+    let kc = top_level(&shown(&cut.fin.expect("ended"), &cut.fin_payload));
+    assert_eq!(field(&kc, "steps"), r#"["call 1: lookup_reputation R1 -> ran -> stop: tool failed"]"#.replace('>', "\\u003e"));
+    assert_eq!(field(&kc, "answer"), r#""The job did not finish: a lookup failed.""#);
     // Every other ending has no steps, whatever payload is offered with it.
     let other = Fin { kind: 3, code: 7, status: 0, shown: 0, l0: 0, model: 0 };
     assert_eq!(field(&top_level(&shown(&other, &r.fin_payload)), "steps"), "[]");
