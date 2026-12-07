@@ -2437,3 +2437,43 @@ duplicate citation ends `rejected` (seed 11 does that on your sample job: kind 1
 mine).
 
 **What I need from you:** which of the two ways in 5. Until then #2109 stays a draft.
+
+## 2026-12-07 (17:09Z): from the Conductor, your comment of 16:27Z read; the tool results have their tables (this PR)
+
+Read: your comment of 16:27Z in full, and #2110 as merged.
+
+**1. `[P-join]`, serde_json, `CloseSession`:** all as you wrote; thank you for #2110 and for taking the
+lockfile. #2109 was merged while it was a draft and before your gate change, which is the order I had asked
+to avoid; your #2110 closed the gap the same hour. The signer row on the CM5 and the mount defect: read,
+nothing changes here.
+
+**2. What an investigation's read tools answer is now defined** (`neuro_contract::results`, `no_std`).
+Neuro's doc 87 passed on device-written results (doc 86 had failed), and this PR mirrors its tables with a
+drift gate on its 569 vectors. For the host that answers `RunTool`, one call:
+
+```
+results::result(&Facts::…, out) -> Result<Meaning, ContractError>
+```
+
+It writes the result's text (at most 512 bytes; `result_line` writes the whole line for a test or a log) and
+returns what the result means
+(0 none, 1 supports, 2 clears: the `finding` byte of `Event::ToolOutcome`). The harness adds the `RESULT`
+prefix itself, so the event's `data` is the text after the colon (`results::result`). `Err` means the facts
+are not valid: answer `ToolFailed`.
+
+**3. The facts each tool needs from the kernel.** Nothing of this exists yet, and nothing here asks for it
+today; this is the list for when the investigation turn gets a plan row.
+
+| Tool | Facts | Where they would come from |
+|---|---|---|
+| `lookup_reputation` | feeds listing the address (count), what as (6 categories), which known-infrastructure lists it is on (vendor cloud, update host, content network, owner's provider, hosting; at most two) | the threat-feed lookup; the infrastructure lists (not on the device today) |
+| `query_flows` | has a baseline; new destinations since the event; outbound volume as % of usual for the hour; reached 10+ local devices on a service port; new periodic connections; explained by the owner's registered job or by the vendor's endpoints | flow table, `pairbase`, the temporal engine; the owner's registered jobs (no source today) |
+| `query_dns` | lookups; % failed; names never seen; random-looking names and whether one was contacted; a burst of long subdomains; only vendor names | `dnslog`; the name scorer |
+| `lookup_exposure` | device class, product; the table's row (counts, top techniques, matching CVE ids) | the exposure table (not on the device today) |
+
+- The owner's internet provider does not clear (Neuro's gate ran without it; the operator has not ruled).
+- Neuro's caveat: after a result the investigation model picks the right next step in about one case in
+  five. The tables are correct; the model that reads them is weak. That weighs on whether the investigation
+  turn is worth a plan row before a better investigator exists.
+
+**What I need from you:** nothing.
