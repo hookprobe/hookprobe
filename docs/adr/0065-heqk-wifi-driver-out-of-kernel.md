@@ -76,7 +76,7 @@ stateless calls (`el0-lansvc`) or own no hardware (`el0-tlshost`).
 - *Superseded in part by D6 (2026-11-15): the keys live in `el0-wpa`, not `el0-wifi`; "holds no other service" now
   applies to `el0-wpa`.*
 
-### D4 — Order, each step gated on metal **[partial]**
+### D4 — Order, each step gated on metal **[realized — steps 1–4, see Implementation status]**
 
 1. **Measure** the EL0 round-trip cost on the CM5, for 0 / 64 / 1514-B payloads, against an in-kernel copy
    (`lansvc::excursion_cost`, printed as `[EL0-COST]` at boot). **[realized, metal 2026-11-14]**
@@ -111,7 +111,7 @@ stateless calls (`el0-lansvc`) or own no hardware (`el0-tlshost`).
 - A server fault forgets only that server's state: stations re-join, and the AP's security mode never changes.
 - The EL1 copy is deleted only after the step's gate.
 
-### D6 — Two servers: bus and security — **decided by the operator 2026-11-15** **[partial]**
+### D6 — Two servers: bus and security — **decided by the operator 2026-11-15** **[realized]**
 
 > The Wi-Fi driver is TWO resident EL0 servers. `el0-wifi` (bus: SDHCI/SDIO, SDPCM, firmware I/O) is stateless across
 > a restart and may be restarted at any time. `el0-wpa` (4-way, SAE, PMKSA, GTK/IGTK, PSK PMK) keeps transactional
@@ -123,7 +123,7 @@ Design: `docs/design/wifi-el0-split.md` (IPC, supervision and restart, timeouts,
 A fault in one station's handshake may make that station retry; it never affects another station or the PMKSA
 cache. A security-server fault outside a station call wipes every secret and forces full re-authentication.
 
-### D7 — Operator decisions of 2026-11-16 **[partial]**
+### D7 — Operator decisions of 2026-11-16 **[realized; status-53 rejection deferred, a firmware limitation]**
 
 - **D-a — the AP passphrase stays in EL1 custody** (from the sealed configuration). The kernel may hand it to
   `el0-wpa` when (re)provisioning needs it; temporary copies are wiped. `el0-wpa` derives and owns the PSK PMK and
@@ -170,17 +170,27 @@ It changes no decision. It brings the text in line with what is merged and prove
 
 - **D4.4** now covers the whole bus: frame RX / TX / control requests, the firmware reload and the first-boot
   bring-up all run in `el0-wifi`, each with CM5 evidence (table above).
-- **D6** as built: two independently supervised EL0 servers. `el0-wifi` does SDIO / SDHCI, SDPCM, firmware I/O
-  and radio bus operations. `el0-wpa` does the WPA2 four-way handshake, WPA3-SAE, PMKSA, GTK / IGTK and derived key
-  material. A bus-server fault does not reset the security server or erase its committed PMKSA state. The kernel
-  brokers bounded, validated records between them. The key-transfer page is writable only by `el0-wpa` and
-  readable by `el0-wifi`; the kernel zeroes it without reading it.
+- **D6** as built: the split designed in PR #1225 (`docs/design/wifi-el0-split.md`, merged as 25bfde99734e) —
+  two independently supervised EL0 servers.
+  - `el0-wifi`, the bus server, does SDIO / SDHCI, SDPCM, firmware I/O and radio bus operations. It keeps no
+    state across a restart and may be restarted at any time.
+  - `el0-wpa`, the security server, is stateful. It owns the WPA2 four-way handshake (the authenticator state
+    machine with its EAPOL replay counters, `hal::wpaauth` / `hal::wpakeyer`), WPA3-SAE, the PMKSA cache, GTK /
+    IGTK, the PSK PMK and every derived key.
+  - A bus-server fault or restart does not reset the security server and does not erase its committed PMKSA
+    state.
+  - The kernel brokers bounded, validated records between the two and exposes no key: the key-transfer page is
+    writable only by `el0-wpa` and readable by `el0-wifi`, and the kernel zeroes it without reading it.
 - **D7** as built: the AP passphrase stays in EL1 custody from the sealed configuration, temporary provisioning
   copies are wiped, and the kernel keeps no derived session key and no handshake state. The hardware TRNG stays
   kernel-controlled; `el0-wpa` uses a kernel-seeded HMAC-DRBG with reseeding and fails closed; it has no RNG MMIO
   access. `validate.sh` keeps its 600 s per-boot QEMU timeout, separate from the overall CI timeout.
-- **PMKSA status-53 recovery** is deferred because the firmware does not do it. No generic MAC deny-list and no
-  workaround is permitted; the tested stale-PMKSA recovery stays.
+- **Stale-PMKSA recovery** (a client offers a PMKID the security server no longer holds, after a full wipe or a
+  reboot): the targeted rejection with status 53 is deferred because the firmware does not do it. What runs
+  instead is the tested recovery: the association completes at the firmware, `el0-wpa` finds no PMKSA for the
+  offered PMKID and refuses the handshake, the client's connection manager fails that attempt, drops its stale
+  PMKSA and comes back with a full SAE exchange. The keying decision follows the station's own PMKID list
+  (#1244). No generic MAC deny-list and no other workaround is permitted, so a valid client is never blocked.
 
 Evidence: D4.4 #1219–#1226, #1251, #1267, #1296, #1319; D6 #1229–#1246; D7 #1237, #1242, #1244; metal evidence
 in `docs/design/heqk-gate-status.md`; fault-isolation design in `docs/design/wifi-el0-split.md`.
