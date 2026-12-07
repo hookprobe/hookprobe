@@ -18,7 +18,7 @@ use conductor_core::class::Tier;
 use conductor_core::crypto::{public_key, sign, verify, TAG_RESULT};
 use conductor_core::durable::{BlockDev, IoError};
 use conductor_core::frame::{self, Body, Response};
-use conductor_worker::{Executor, Layout, Outcome, ResultKey, Run, Worker};
+use conductor_worker::{Begun, Executor, Layout, Outcome, Pending, ResultKey, Run, Worker};
 
 /// The window slot the node's prompts use (below the engine gate's slots at 32 KiB and 56 KiB).
 const SLOT: (usize, usize) = (8_192, 32_768);
@@ -60,8 +60,16 @@ pub struct RingExecutor<'a> {
     pub corrupt: bool,
 }
 
-impl Executor for RingExecutor<'_> {
-    fn run(&mut self, op: u8, model: &[u8; 32], prompt: &[u8], out: &mut [u8]) -> Result<Run, u16> {
+/// A call that is running on the worker core (`RingExecutor::start`): when it started and when its first progress
+/// was seen.
+pub struct Started {
+    t0: u64,
+    first: u64,
+}
+
+impl RingExecutor<'_> {
+    /// Hand the call to the worker core and return at once. `Err` is the executor's error code.
+    pub fn start(&mut self, op: u8, model: &[u8; 32], prompt: &[u8]) -> Result<Started, u16> {
         if *model != self.serves {
             return Err(code::MODEL);
         }
@@ -83,34 +91,46 @@ impl Executor for RingExecutor<'_> {
             return Err(code::WORKER);
         }
         self.port.doorbell();
-        let (t0, f) = (now(), freq());
-        let mut first = 0u64;
-        let d = loop {
-            if first == 0 && self.port.progress() >= 1 {
-                first = now();
-            }
-            if let Some(d) = self.port.poll() {
-                break d;
-            }
-            if now().wrapping_sub(t0) > f * 240 {
-                return Err(code::WORKER);
-            }
+        Ok(Started { t0: now(), first: 0 })
+    }
+
+    /// One look at the running call, without waiting. None = still running. The 240 s bound is the executor's own.
+    pub fn poll(&mut self, st: &mut Started, out: &mut [u8]) -> Option<Result<Run, u16>> {
+        let f = freq();
+        if st.first == 0 && self.port.progress() >= 1 {
+            st.first = now();
+        }
+        let Some(d) = self.port.poll() else {
+            return if now().wrapping_sub(st.t0) > f * 240 { Some(Err(code::WORKER)) } else { None };
         };
-        if d.status != job::status::OK {
-            return Err(code::WORKER | (d.status as u16 & 0xff));
-        }
-        let r = self.port.result().ok_or(code::WORKER)?;
-        let n = d.value as usize;
-        let ans = r.get(RESULT_HEADER..RESULT_HEADER + n).ok_or(code::WORKER)?;
-        let dst = out.get_mut(..n).ok_or(code::OUTPUT)?;
-        dst.copy_from_slice(ans);
-        if self.corrupt {
-            if let Some(b) = dst.first_mut() {
-                *b ^= 1;
+        Some((|| {
+            if d.status != job::status::OK {
+                return Err(code::WORKER | (d.status as u16 & 0xff));
+            }
+            let r = self.port.result().ok_or(code::WORKER)?;
+            let n = d.value as usize;
+            let ans = r.get(RESULT_HEADER..RESULT_HEADER + n).ok_or(code::WORKER)?;
+            let dst = out.get_mut(..n).ok_or(code::OUTPUT)?;
+            dst.copy_from_slice(ans);
+            if self.corrupt {
+                if let Some(b) = dst.first_mut() {
+                    *b ^= 1;
+                }
+            }
+            let ms = |t: u64| (t.wrapping_sub(st.t0).saturating_mul(1000) / f) as u32;
+            Ok(Run { len: n, compute_ms: ms(now()), ttft_ms: if st.first == 0 { 0 } else { ms(st.first) } })
+        })())
+    }
+}
+
+impl Executor for RingExecutor<'_> {
+    fn run(&mut self, op: u8, model: &[u8; 32], prompt: &[u8], out: &mut [u8]) -> Result<Run, u16> {
+        let mut st = self.start(op, model, prompt)?;
+        loop {
+            if let Some(r) = self.poll(&mut st, out) {
+                return r;
             }
         }
-        let ms = |t: u64| (t.wrapping_sub(t0).saturating_mul(1000) / f) as u32;
-        Ok(Run { len: n, compute_ms: ms(now()), ttft_ms: if first == 0 { 0 } else { ms(first) } })
     }
 
     fn quote(&self, _q: &frame::QuoteRequest) -> (bool, u32, u32, u8) {
@@ -474,33 +494,185 @@ pub struct Joined {
 /// `clock`: the device's monotonic milliseconds, read before every event.
 #[cfg(all(feature = "kr3", feature = "netsvc"))]
 pub fn join<D: BlockDev, K: ResultKey, X: Executor>(s: &mut crate::harness::Server, w: &mut Worker<D, K, X>, env: &conductor_core::place::Env, job: &[u8], model: &[u8; 32], binding: [u8; 32], clock: &mut dyn FnMut() -> u64) -> Joined {
-    use alloc::collections::VecDeque;
-    use conductor_core::abi::{HostAction, OUT_MAX};
-    use conductor_core::harness::Event;
-    enum Q {
-        Start,
-        Opened(u8),
-        Failed,
-        Signed([u8; cap::SIGNED_LEN]),
-        Refused(u16),
-        Frame(usize),
-        ToolFailed,
-        Tick,
+    let mut jn = Join::start(s, env, job, model, binding);
+    while !jn.step(s, w, clock()) {}
+    jn.end()
+}
+
+/// What a node answered to one `Send`: its frames and whether the call ran to a signed FINAL or a quote.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+pub type Answer = (Vec<Vec<u8>>, bool);
+
+/// The node as the join sees it. `send` may answer at once, or keep the call and answer through `poll`: on a device
+/// the model runs for tens of seconds on the worker cores, and core 0 (the access point loop) must not wait for it.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+pub trait Node {
+    /// One `Send` from the harness (capability ‖ request). None = the call is running; ask `poll`.
+    fn send(&mut self, tx: &[u8], session: &[u8; 32], now: u64) -> Option<Answer>;
+    /// The running call. None = still running.
+    fn poll(&mut self, now: u64) -> Option<Answer>;
+}
+
+/// The Conductor's `Worker` as it is today: `handle` returns when the call is over.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl<D: BlockDev, K: ResultKey, X: Executor> Node for Worker<D, K, X> {
+    fn send(&mut self, tx: &[u8], session: &[u8; 32], now: u64) -> Option<Answer> {
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        let ok = matches!(self.handle(tx, session, now, &mut |f| got.push(f.to_vec())), Outcome::Done { .. } | Outcome::Quoted);
+        Some((got, ok))
     }
-    let mut j = Joined::default();
-    if !s.load_job2(env, job) {
-        j.lost = true;
-        return j;
+    fn poll(&mut self, _now: u64) -> Option<Answer> {
+        None
     }
-    let mut q: VecDeque<Q> = VecDeque::new();
-    q.push_back(Q::Start);
-    let mut out = [0u8; OUT_MAX];
-    let mut session: Option<[u8; 32]> = None;
-    // a harness that never finishes is cut here (it has its own deadline; this is the host's bound on events)
-    for _ in 0..512 {
-        let now = clock();
-        let ev = q.pop_front().unwrap_or(Q::Tick);
-        let frames = core::mem::take(&mut j.frames);
+}
+
+/// The Worker's executor on a device node: it only answers quotes. The compute is started and polled by
+/// [`RingNode`] between `Worker::begin` and `Worker::finish`, so `run` is never reached (it refuses if it is).
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+pub struct QuoteOnly;
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl Executor for QuoteOnly {
+    fn run(&mut self, _op: u8, _model: &[u8; 32], _prompt: &[u8], _out: &mut [u8]) -> Result<Run, u16> {
+        Err(code::WORKER)
+    }
+    fn quote(&self, _q: &frame::QuoteRequest) -> (bool, u32, u32, u8) {
+        (true, 0, 0, 0)
+    }
+}
+
+/// The device's node for the dispatcher: the Conductor's Worker with its call in two parts (`begin` / `finish`,
+/// `os/conductor/KERNEL_REQUESTS.md`), and the compute on a worker core in between. `send` returns as soon as the
+/// worker core has the job; `poll` looks once. Core 0 never waits for the model.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+pub struct RingNode<'a, D: BlockDev, K: ResultKey> {
+    pub w: Worker<D, K, QuoteOnly>,
+    pub ring: RingExecutor<'a>,
+    run: Option<(Pending, Started, Vec<u8>)>,
+}
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl<'a, D: BlockDev, K: ResultKey> RingNode<'a, D, K> {
+    pub fn new(w: Worker<D, K, QuoteOnly>, ring: RingExecutor<'a>) -> Self {
+        RingNode { w, ring, run: None }
+    }
+}
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl<D: BlockDev, K: ResultKey> Node for RingNode<'_, D, K> {
+    fn send(&mut self, tx: &[u8], session: &[u8; 32], now: u64) -> Option<Answer> {
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        let done = |o: Outcome| matches!(o, Outcome::Done { .. } | Outcome::Quoted);
+        let p = match self.w.begin(tx, session, now, &mut |f| got.push(f.to_vec())) {
+            Begun::Finished(o) => return Some((got, done(o))),
+            Begun::Run(p) => p,
+        };
+        // the prompt goes to the worker's window now: `begin` keeps no copy of `tx`
+        let started = match p.prompt(tx) {
+            Some(prompt) => self.ring.start(p.op, &p.model, prompt),
+            None => Err(code::PROMPT),
+        };
+        match started {
+            Ok(st) => {
+                self.run = Some((p, st, alloc::vec![0u8; p.out_limit]));
+                None
+            }
+            Err(c) => {
+                let o = self.w.finish(p, Err(c), &[], &mut |f| got.push(f.to_vec()));
+                Some((got, done(o)))
+            }
+        }
+    }
+    fn poll(&mut self, _now: u64) -> Option<Answer> {
+        let (p, st, out) = self.run.as_mut()?;
+        let r = self.ring.poll(st, out)?;
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        let o = self.w.finish(*p, r, out, &mut |f| got.push(f.to_vec()));
+        self.run = None;
+        Some((got, matches!(o, Outcome::Done { .. } | Outcome::Quoted)))
+    }
+}
+
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+enum Q {
+    Start,
+    Opened(u8),
+    Failed,
+    Signed([u8; cap::SIGNED_LEN]),
+    Refused(u16),
+    Frame(usize),
+    ToolFailed,
+    Tick,
+}
+
+/// One job being joined, a step at a time (the dispatcher's unit: one `step` is one harness event and what it asks
+/// for, or one look at a call the node is still running). `join` is `start`, `step` until done, `end`.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+pub struct Join {
+    j: Joined,
+    q: alloc::collections::VecDeque<Q>,
+    session: Option<[u8; 32]>,
+    binding: [u8; 32],
+    model: [u8; 32],
+    /// Events left: a harness that never finishes is cut (it has its own deadline; this is the host's bound).
+    left: u32,
+    /// The node is running a call: no event goes to the harness until it answers.
+    waiting: bool,
+}
+
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl Join {
+    pub fn start(s: &mut crate::harness::Server, env: &conductor_core::place::Env, job: &[u8], model: &[u8; 32], binding: [u8; 32]) -> Join {
+        let mut jn = Join { j: Joined::default(), q: alloc::collections::VecDeque::new(), session: None, binding, model: *model, left: 512, waiting: false };
+        if s.load_job2(env, job) {
+            jn.q.push_back(Q::Start);
+        } else {
+            jn.j.lost = true;
+        }
+        jn
+    }
+    pub fn done(&self) -> bool {
+        self.j.lost || self.j.finished.is_some() || self.left == 0
+    }
+    /// Is the node running a call (the model is working; nothing for core 0 to do but look again later)?
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+    pub fn end(self) -> Joined {
+        self.j
+    }
+    fn answered(&mut self, (got, ok): Answer) {
+        if ok {
+            self.j.node_done += 1;
+        } else {
+            self.j.node_other += 1;
+        }
+        if got.is_empty() {
+            self.q.push_back(Q::Failed);
+        }
+        for i in 0..got.len() {
+            self.q.push_back(Q::Frame(i));
+        }
+        self.j.frames = got;
+    }
+    /// One step. True = the job is over (`end` has the result).
+    pub fn step<N: Node>(&mut self, s: &mut crate::harness::Server, node: &mut N, now: u64) -> bool {
+        use conductor_core::abi::{HostAction, OUT_MAX};
+        use conductor_core::harness::Event;
+        if self.done() {
+            return true;
+        }
+        if self.waiting {
+            match node.poll(now) {
+                Some(a) => {
+                    self.waiting = false;
+                    self.answered(a);
+                }
+                None => return false,
+            }
+        }
+        self.left -= 1;
+        let binding = self.binding;
+        let mut out = [0u8; OUT_MAX];
+        let ev = self.q.pop_front().unwrap_or(Q::Tick);
+        let frames = core::mem::take(&mut self.j.frames);
         let event = match &ev {
             Q::Start => Event::Start,
             Q::Opened(t) => Event::SessionOpened { tier: *t, binding },
@@ -515,84 +687,99 @@ pub fn join<D: BlockDev, K: ResultKey, X: Executor>(s: &mut crate::harness::Serv
             Q::Tick => Event::Tick,
         };
         let o = s.event(now, &event, &mut out);
-        j.frames = frames;
+        self.j.frames = frames;
         let Some(o) = o else {
-            j.lost = true;
-            break;
+            self.j.lost = true;
+            return true;
         };
-        j.events += 1;
+        self.j.events += 1;
         for a in o.actions[..o.n].iter().flatten() {
             match a {
                 HostAction::OpenSession { tier } => {
-                    j.opened = Some(*tier);
+                    self.j.opened = Some(*tier);
                     if *tier == Tier::P0 as u8 {
-                        session = Some(binding);
-                        q.push_back(Q::Opened(*tier));
+                        self.session = Some(binding);
+                        self.q.push_back(Q::Opened(*tier));
                     } else {
-                        q.push_back(Q::Failed);
+                        self.q.push_back(Q::Failed);
                     }
                 }
                 HostAction::CloseSession { tier } => {
-                    j.closed = Some(*tier);
-                    session = None;
+                    self.j.closed = Some(*tier);
+                    self.session = None;
                 }
                 HostAction::Sign => match crate::condsign::conductor_sign(o.payload, now) {
                     Ok(b) => {
-                        j.signed += 1;
-                        q.push_back(Q::Signed(b));
+                        self.j.signed += 1;
+                        self.q.push_back(Q::Signed(b));
                     }
                     Err(c) => {
-                        j.sign_refused = Some(c);
-                        q.push_back(Q::Refused(c));
+                        self.j.sign_refused = Some(c);
+                        self.q.push_back(Q::Refused(c));
                     }
                 },
-                HostAction::Send => match session {
+                HostAction::Send => match self.session {
                     Some(b) => {
-                        j.sends += 1;
-                        j.tx = o.payload.to_vec();
-                        j.frames.clear();
-                        let mut got: Vec<Vec<u8>> = Vec::new();
-                        match w.handle(o.payload, &b, now, &mut |f| got.push(f.to_vec())) {
-                            Outcome::Done { .. } | Outcome::Quoted => j.node_done += 1,
-                            _ => j.node_other += 1,
+                        self.j.sends += 1;
+                        self.j.tx = o.payload.to_vec();
+                        self.j.frames.clear();
+                        match node.send(o.payload, &b, now) {
+                            Some(a) => self.answered(a),
+                            None => self.waiting = true,
                         }
-                        if got.is_empty() {
-                            q.push_back(Q::Failed);
-                        }
-                        for i in 0..got.len() {
-                            q.push_back(Q::Frame(i));
-                        }
-                        j.frames = got;
                     }
-                    None => q.push_back(Q::Failed),
+                    None => self.q.push_back(Q::Failed),
                 },
                 HostAction::RunTool(_) => {
-                    j.tools += 1;
-                    q.push_back(Q::ToolFailed);
+                    self.j.tools += 1;
+                    self.q.push_back(Q::ToolFailed);
                 }
                 HostAction::Propose(c) => crate::harness::stage(now, c),
-                HostAction::Ledger(_) => j.ledger += 1,
-                HostAction::StartLease { .. } | HostAction::EndLease { .. } => j.leases += 1,
+                HostAction::Ledger(_) => self.j.ledger += 1,
+                HostAction::StartLease { .. } | HostAction::EndLease { .. } => self.j.leases += 1,
                 HostAction::Finished { kind, code, status, shown, l0, model: mv } => {
-                    j.finished = Some((*kind, *code, *status, *shown));
+                    self.j.finished = Some((*kind, *code, *status, *shown));
                     // the payload after a Finished: a verified job's shown answer, an investigation's steps
                     let fin = conductor_core::view::Fin { kind: *kind, code: *code, status: *status, shown: *shown, l0: *l0, model: *mv };
                     let sh = if *kind == 1 { conductor_core::abi::decode_shown(o.payload) } else { None };
                     let steps = if *kind == 5 { conductor_core::abi::decode_steps(o.payload) } else { None };
-                    j.shown = sh.is_some();
+                    self.j.shown = sh.is_some();
                     let mut buf = alloc::vec![0u8; conductor_core::view::RENDER_MAX];
-                    if let Some(n) = conductor_core::view::render(&fin, sh.as_ref(), steps, model, &mut buf) {
+                    if let Some(n) = conductor_core::view::render(&fin, sh.as_ref(), steps, &self.model, &mut buf) {
                         buf.truncate(n);
-                        j.view = buf;
+                        self.j.view = buf;
                     }
                 }
             }
         }
-        if j.finished.is_some() {
-            break;
-        }
+        self.done()
     }
-    j
+}
+
+/// Gate only: a node that keeps every call and answers `wait` looks later, as a device's node will while the model
+/// runs on the worker cores.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+struct Held<'a, N: Node> {
+    inner: &'a mut N,
+    kept: Option<Answer>,
+    looks: u32,
+    wait: u32,
+}
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl<N: Node> Node for Held<'_, N> {
+    fn send(&mut self, tx: &[u8], session: &[u8; 32], now: u64) -> Option<Answer> {
+        self.kept = self.inner.send(tx, session, now);
+        self.wait = 5;
+        None
+    }
+    fn poll(&mut self, _now: u64) -> Option<Answer> {
+        self.looks += 1;
+        if self.wait > 1 {
+            self.wait -= 1;
+            return None;
+        }
+        self.kept.take()
+    }
 }
 
 /// Gate only: the summary of [`Scripted`]'s answer.
@@ -663,20 +850,63 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
         crate::condsign::set_local(None);
         let jobs = w.executor().jobs;
         drop(w);
+        // 2d. the device's form of the node: Worker::begin, the call started on the worker core, the join stepped
+        //     while it runs, Worker::finish. The same job as 2: the same verdict and object, one more engine job,
+        //     and core 0 came back from every step while the worker core was computing
+        let ring = RingExecutor { port: &mut *port, serves: model, jobs: 0, corrupt: false };
+        let mut rn = RingNode::new(Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), QuoteOnly, dpk, Tier::P0)?, ring);
+        crate::condsign::set_local(Some(pk));
+        let mut jn = Join::start(&mut s, &env, job, &model, [0x75; 32]);
+        let (mut rsteps, mut ridle) = (0u32, 0u32);
+        // the gate's clock moves 10 ms per reading; a look at the running call must not age the job (on a device
+        // the clock is the real one), so it is read only for a step that delivers an event
+        let mut t = clock();
+        loop {
+            if !jn.waiting() {
+                t = clock();
+            }
+            if jn.step(&mut s, &mut rn, t) {
+                break;
+            }
+            rsteps += 1;
+            ridle += u32::from(jn.waiting());
+            if rsteps > 400_000_000 {
+                break;
+            }
+        }
+        crate::condsign::set_local(None);
+        let ringed = (jn.end(), rsteps, ridle, rn.ring.jobs, rn.w.pending().is_none());
+        drop(rn);
         // 2b. a node whose compute answers as an explainer does (a scripted answer in the contract's schema, citing
         //     the window's first flow): the harness verifies it and the owner's object carries the model's summary
         let mut w3 = Worker::boot(RamDev::new(), LAYOUT, SeedKey(*seed), Scripted, dpk, Tier::P0)?;
         crate::condsign::set_local(Some(pk));
         let v = join(&mut s, &mut w3, &env, job, &model, [0x73; 32], &mut clock);
+        // 2c. the same node, but it keeps the call and answers 5 looks later (as a device's node will while the
+        //     model runs): the join is stepped, no event reaches the harness while the call runs, and the job ends
+        //     as 2b did
+        let mut held = Held { inner: &mut w3, kept: None, looks: 0, wait: 5 };
+        let mut jn = Join::start(&mut s, &env, job, &model, [0x74; 32]);
+        let (mut steps, mut idle) = (0u32, 0u32);
+        while !jn.step(&mut s, &mut held, clock()) {
+            steps += 1;
+            idle += u32::from(jn.waiting());
+            if steps > 4096 {
+                break;
+            }
+        }
+        let looks = held.looks;
+        let d = jn.end();
+        let stepped = (d, steps, idle, looks);
         crate::condsign::set_local(None);
         // 3. the same job through CMD_LOAD's environment: no local worker in it, remote execution off
         let c = s.load_job(&env, job).then(|| {
             let mut out = [0u8; conductor_core::abi::OUT_MAX];
             s.event(clock(), &conductor_core::harness::Event::Start, &mut out).map(|o| crate::harness::absorb(0, &o))
         });
-        Some((a, b, c.flatten(), jobs, dpk, v))
+        Some((a, b, c.flatten(), jobs, dpk, v, stepped, ringed))
     });
-    let Some(Some((a, b, c, jobs, dpk, v))) = r else {
+    let Some(Some((a, b, c, jobs, dpk, v, (d, steps, idle, looks), (e, rsteps, ridle, rjobs, rfree)))) = r else {
         kprint!(" [P-join] FAIL the gate's signer or node could not be set up\n");
         return false;
     };
@@ -698,12 +928,21 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
         _ => false,
     } && !has(&b.view, SCRIPT_SUMMARY) && b.view.first() == Some(&b'{') && b.view.last() == Some(&b'}');
     let view_verified = v.finished.is_some_and(|f| f.0 == 1) && v.shown && has(&v.view, SCRIPT_SUMMARY) && has(&v.view, conductor_core::view::MODEL_PREFIX.as_bytes()) && has(&v.view, b"\"outcome\":\"verified\"") && v.view.first() == Some(&b'{') && v.view.last() == Some(&b'}');
-    let pass = refused && whole && judged && old_env && view_rejected && view_verified;
+    // the stepped join with a node that holds its call: the same end and the same object as the blocking one, the
+    // same number of harness events, and the looks at the node were steps in which no event was delivered
+    // (steps that returned "not over": every event but the last, plus the 4 looks that found the call running)
+    let stepped = !d.lost && d.finished == v.finished && d.finished.is_some() && d.view == v.view && d.events == v.events && d.signed == v.signed && d.sends == v.sends && d.node_done == v.node_done && d.sends == 1 && looks == 5 && idle == looks && steps + 2 == d.events + looks;
+    // the two-part node on a real worker core: the same end and object as the blocking run of the same job, one
+    // engine job, nothing left pending, and steps that found the model still running (core 0 was free meanwhile)
+    let ringed = !e.lost && e.finished == b.finished && e.finished.is_some() && e.view == b.view && e.events == b.events && e.signed == 1 && e.sends == b.sends && e.node_done == b.node_done && e.node_other == 0 && rjobs == 1 && rfree && ridle >= 1;
+    let pass = refused && whole && judged && old_env && view_rejected && view_verified && stepped && ringed;
     let ms = now().wrapping_sub(t0) * 1000 / freq();
     kprint!(
         " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer, either is the harness's own judgement) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | the owner's object (view::render) for that job: {} B, the same outcome as Finished={}; a node answering in the contract's schema -> Finished {:?}, verified, {} B with the model's summary and digest={} | {} ms, {} worker jobs\n",
         if pass { "PASS" } else { "FAIL" }, cap_ok, jobs, b.frames.len(), final_ok, text.len(), b.finished, b.events, b.ledger, b.closed, b.leases == 0, a.sign_refused, refused, old_env, b.view.len(), view_rejected, v.finished, v.view.len(), view_verified, ms, port.served() - served0
     );
+    kprint!("   stepped (the dispatcher's form: Join::start / step / end, the node keeps each call for 5 looks): {} steps, {} of them waiting on the node with no harness event, {} events, Finished={:?}, the owner's object identical to the blocking join's={} -> {}\n", steps, idle, d.events, d.finished, d.view == v.view, stepped);
+    kprint!("   two-part node (Worker::begin -> the call on a worker core, the join stepped meanwhile -> Worker::finish): {} steps, {} of them found the model still running, {} engine job, Finished={:?}, the same object as the blocking run={}, nothing pending={} -> {}\n", rsteps, ridle, rjobs, e.finished, e.view == b.view, rfree, ringed);
     if !pass {
         kprint!("   [P-join] scripted run: lost {} opened {:?} signed {} refused {:?} sends {} node {}/{} finished {:?} shown {} view {}\n", v.lost, v.opened, v.signed, v.sign_refused, v.sends, v.node_done, v.node_other, v.finished, v.shown, core::str::from_utf8(&v.view).unwrap_or("?"));
         kprint!("   [P-join] no-key run: lost {} opened {:?} signed {} sends {} finished {:?} | key run: lost {} opened {:?} signed {} refused {:?} sends {} node done/other {}/{} err {:?} tools {} | old env {:?}\n", a.lost, a.opened, a.signed, a.sends, a.finished, b.lost, b.opened, b.signed, b.sign_refused, b.sends, b.node_done, b.node_other, err, b.tools, c);
