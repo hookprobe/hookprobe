@@ -1403,9 +1403,30 @@ side that defines the explainer's answer. It mirrors Neuro's `tools/neuro-resear
 - the closed-mode schema text, byte for byte as Python's `json.dumps` prints it;
 - the Qwen3 ChatML wrapping with reasoning off;
 - **one byte automaton** for the answer language. It mirrors what llama.cpp's grammar for that schema
-  accepts, including its whitespace rule, its lenient UTF-8 and integers without leading zeros.
+  accepts, including its whitespace rule and integers without leading zeros. Inside a string it is stricter
+  than that grammar since 2026-12-07: it writes only what the device's reader accepts (well-formed UTF-8, no
+  control character but an escaped newline, no bidirectional mark, no surrogate escape). See "The decoder
+  writes only what the reader accepts" below.
 
 The same automaton masks tokens in the engine (`neuro-lm::decode`) and parses replies in Conductor's verifier.
+
+**The decoder writes only what the reader accepts (2026-12-07).** The harness reads a finished answer with
+`conductor_core::json::parse` and ends the job as REJECTED if the summary is not inert text
+(`job::inert_text`). The automaton used to take, as llama.cpp's grammar does, any byte after a UTF-8 lead
+byte, the escapes for tab, carriage return, backspace and form feed, and any four hex digits after a
+backslash and `u`. So a model could be led by its own decoder into an answer the device then threw away,
+after the whole job had been paid for. It was found in the kernel's `[P-join]` gate: the seeded test model,
+whose tokens are single bytes, wrote bytes that are not UTF-8 and the job ended rejected (schema).
+- `neuro_contract::inert_cp` is now the one definition of an allowed character, used by the automaton and by
+  `inert_text`.
+- The automaton refuses, at the first byte that decides it, everything the reader refuses. Each refusal
+  leaves another byte allowed, so the decoder always has a token.
+- An answer that was well-formed before is decoded exactly as before: the explainer's reference answer on
+  the build host is byte-identical (same SHA-256 as the stored one).
+- Tests: `conductor-mock/tests/closed_answer_reads.rs` walks the automaton with random bytes 4,000 times and
+  reads every finished answer; `p0_worker.rs` runs the kernel's sample job with the gate's seeded models.
+- Not covered: the investigation answer's automaton (`inv::ToolMachine`) was not examined for the same kind
+  of gap and was not changed.
 Conductor's own invented answer shape (`{"answer":{"cites":["ev:N"],…}}`) is gone, and the harness now builds
 Neuro's prompt from the contract.
 
