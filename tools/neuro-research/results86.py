@@ -18,8 +18,8 @@ Wording rules (fixed before any model run):
 
 Typed facts (all keys required; ints >= 0):
   lookup_reputation: feeds (int: threat feeds listing it), category (malware_c2|botnet|scanner|phishing|bruteforce|spam|
-                     none; none iff feeds == 0), infra (vendor_cloud|update_host|cdn|isp|hosting|none: known-infrastructure
-                     list the address or name is on)
+                     none; none iff feeds == 0), infra (list of 1-2 distinct values from vendor_cloud|update_host|cdn|isp|hosting,
+                     or ["none"] alone: the known-infrastructure lists the address or name is on, written in this order)
   query_flows:       baseline (bool), new_dests (int: destinations the device never contacted before, since the event),
                      out_pct (int: outbound volume as % of its usual for this hour; 0 if no baseline), local_scan (bool:
                      reached 10+ local devices on a service port), periodic_new (bool: new periodic connections started),
@@ -42,7 +42,7 @@ INFRA = {"vendor_cloud": "the device maker's own cloud service", "update_host": 
          "cdn": "a large content network", "isp": "part of the owner's internet provider's network",
          "hosting": "a shared hosting provider"}
 CLEARS_INFRA = {"vendor_cloud", "update_host", "cdn"}
-SPEC = {"lookup_reputation": {"feeds": int, "category": str, "infra": str},
+SPEC = {"lookup_reputation": {"feeds": int, "category": str, "infra": list},
         "query_flows": {"baseline": bool, "new_dests": int, "out_pct": int, "local_scan": bool, "periodic_new": bool, "explained": str},
         "query_dns": {"lookups": int, "failed_pct": int, "new_names": int, "generated": int, "generated_contacted": bool,
                       "long_subdomains": bool, "vendor_only": bool},
@@ -65,7 +65,9 @@ def validate(tool, f):
         if type(f[k]) is not t or (t is int and f[k] < 0):
             raise ValueError(k)
     if tool == "lookup_reputation":
-        if f["category"] not in list(CAT) + ["none"] or f["infra"] not in list(INFRA) + ["none"]:
+        inf = f["infra"]
+        if f["category"] not in list(CAT) + ["none"] or not (inf == ["none"] or (1 <= len(inf) <= 2 and len(set(inf)) == len(inf)
+                                                                                 and all(x in INFRA for x in inf))):
             raise ValueError("enum")
         if (f["feeds"] == 0) != (f["category"] == "none"):
             raise ValueError("category iff feeds")
@@ -80,13 +82,15 @@ def validate(tool, f):
 
 
 def reputation(f):
+    inf = [x for x in INFRA if x in f["infra"]]          # fixed order, whatever order the facts list them in
+    what = " and ".join(INFRA[x] for x in inf)
     if f["feeds"]:
         s = "listed on %s as %s" % (plural(f["feeds"], "threat feed"), CAT[f["category"]])
-        if f["infra"] != "none":
-            s += "; the address is %s" % INFRA[f["infra"]]
+        if inf:
+            s += "; the address is %s" % what
         return s, "supports"
-    if f["infra"] != "none":
-        return "%s, not on any feed" % INFRA[f["infra"]], "clears" if f["infra"] in CLEARS_INFRA else "none"
+    if inf:
+        return "%s, not on any feed" % what, "clears" if set(inf) & CLEARS_INFRA else "none"
     return "not on any feed; no other record", "none"
 
 
@@ -144,10 +148,10 @@ def result(tool, alias, f):
 
 
 def check():
-    v = [("lookup_reputation", dict(feeds=2, category="malware_c2", infra="none"), "listed on two threat feeds as malware infrastructure", "supports"),
-         ("lookup_reputation", dict(feeds=0, category="none", infra="vendor_cloud"), "the device maker's own cloud service, not on any feed", "clears"),
-         ("lookup_reputation", dict(feeds=0, category="none", infra="hosting"), "a shared hosting provider, not on any feed", "none"),
-         ("lookup_reputation", dict(feeds=0, category="none", infra="none"), "not on any feed; no other record", "none"),
+    v = [("lookup_reputation", dict(feeds=2, category="malware_c2", infra=["none"]), "listed on two threat feeds as malware infrastructure", "supports"),
+         ("lookup_reputation", dict(feeds=0, category="none", infra=["vendor_cloud"]), "the device maker's own cloud service, not on any feed", "clears"),
+         ("lookup_reputation", dict(feeds=0, category="none", infra=["hosting"]), "a shared hosting provider, not on any feed", "none"),
+         ("lookup_reputation", dict(feeds=0, category="none", infra=["none"]), "not on any feed; no other record", "none"),
          ("query_flows", dict(baseline=True, new_dests=0, out_pct=95, local_scan=False, periodic_new=False, explained="vendor_endpoints"),
           "only the device's known update and cloud endpoints appear", "clears"),
          ("query_flows", dict(baseline=True, new_dests=1, out_pct=100, local_scan=False, periodic_new=False, explained="none"),
@@ -163,12 +167,16 @@ def check():
         line, oo = result(t, "R1", f)
         if line != "RESULT %s R1: %s" % (t, s) or oo != o:
             bad += 1; print("MISMATCH", t, line, oo)
-    for t, f in [("lookup_reputation", dict(feeds=0, category="botnet", infra="none")), ("query_dns", dict(lookups=1))]:
+    line, oo = result("lookup_reputation", "R1", dict(feeds=0, category="none", infra=["isp", "cdn"]))
+    if line != "RESULT lookup_reputation R1: a large content network and part of the owner's internet provider's network, not on any feed" or oo != "clears":
+        bad += 1; print("MISMATCH two infra", line, oo)
+    for t, f in [("lookup_reputation", dict(feeds=0, category="botnet", infra=["none"])), ("lookup_reputation", dict(feeds=0, category="none", infra="cdn")),
+                 ("lookup_reputation", dict(feeds=0, category="none", infra=["none", "cdn"])), ("query_dns", dict(lookups=1))]:
         try:
             result(t, "R1", f); bad += 1; print("ACCEPTED invalid", t)
         except ValueError:
             pass
-    print("results86 check: %d vectors, %d problems" % (len(v) + 2, bad))
+    print("results86 check: %d vectors, %d problems" % (len(v) + 5, bad))
     return bad == 0
 
 

@@ -120,7 +120,7 @@ The set's SHA-256 is added here before ftM runs. I open no case text before the 
 
 ## 7. Pinned (SHA-256)
 
-- `tools/neuro-research/results86.py`: `ed6e6ba44ea2bd6a621bab474551394861ace3bbeddf1af1468fd37caf75807c`
+- `tools/neuro-research/results86.py`: `ef00736513768198cf928f0cd3b6fb1f3723399a649abd1153b704b43bf4d182`
 - `tools/neuro-research/render86.py`: `fd1da4f351555962ef7eeee1c3add860f17e5a5ade72315ff362f45b4147b484`
 - `tools/neuro-research/gate86.py`: `c36849ac6af99e644646b6b0b3e8900b2ff54a8bd6b4aeae9ba836110c7ceca1`
 - `tools/neuro-research/inv10_seal.py`: `b4f70d102da4f688e82602eff043241abe8bca1d9959b6d378357ca0a1954a3f`
@@ -139,3 +139,29 @@ The set's SHA-256 is added here before ftM runs. I open no case text before the 
 
 **Disclosed:** the scripts were dry-run on two hand-written cases (not from any set) to check rendering and the gate's
 arithmetic. No model ran.
+
+## 8. Amendment and seal (2026-12-07, before any model has seen v10)
+
+**Amendment: `infra` is a list.** The brief described `infra` as "a list of known infrastructure it is on, one of
+…", which is ambiguous. The author wrote it as a list in every reputation result: 60 with one entry, 3 with two.
+That was my brief's error, so `results86.py` now takes a list. Only the field's type was read to find this; no case
+text was opened.
+- `infra` is 1–2 distinct values, or `["none"]` alone.
+- Two values are written in the table's fixed order, joined by "and".
+- The outcome is `clears` if either value is a clearing one (no listing, and vendor cloud, update host or content
+  network).
+- Nothing else changed. The self-test now has 14 vectors.
+- The pin above was updated from `ed6e6ba44ea2bd6a621bab474551394861ace3bbeddf1af1468fd37caf75807c` to `ef00736513768198cf928f0cd3b6fb1f3723399a649abd1153b704b43bf4d182`.
+
+**Seal.**
+- inv-blind v10, typed file: `b4ad5da740e5d5b73ad0a3511505fa6f9187ac1b3356dcd9eaa1a84d1b967d05`.
+- **Seal checks: PASS** (typed checks and inv_seal on the AUTH form).
+  - 120 cases: multi 60, clears 60, of which 14 are Romanian.
+  - 158 RESULT lines: reputation 63, flows 48, dns 22, exposure 25.
+  - 82 cases have one result and 38 have two.
+  - Collisions: 0 against inv-blind v1–v9.
+- **Device outcomes, as counted by `render86` (no model):** clears 35, none 64, supports 59.
+- **Disclosed: the author's own README counts the owner's ISP network as a clearing explanation.** The device types
+  `isp` as `none`, per inv-outcome-brief-v1. Where a case clears only through `isp`, the device does not stop, and
+  ftM must answer from the sentence. This is the kind of disagreement the gate measures; nothing was changed for it.
+- I have not opened any case text.
