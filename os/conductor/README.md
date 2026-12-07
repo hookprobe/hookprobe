@@ -462,11 +462,11 @@ and the mock answered.
     look random or most lookups fail;
   - an address in the owner's internet provider's network that no feed lists clears.
   A product with no known weakness is not typed as clearing: that ruling is a stop, not an outcome.
-- **These tables need the stop rule scoped by sign.** With today's rule (the first result typed `clears`
-  ends the investigation) they stop more investigations wrongly: Neuro's doc 90 failed on that, and on doc
+- **These tables need the stop rule scoped by sign.** With the earlier rule (the first result typed `clears`
+  ended the investigation) they stop more investigations wrongly: Neuro's doc 90 failed on that, and on doc
   91's set the old rule with these tables stopped 27 windows of several cards wrongly against 1 with the
-  scoped rule. The scoped rule is Neuro's `stop91.py` (#2125); its mirror in `harness::inv_result` is the
-  next change here, and **no host may fill these facts before it is in.** Nothing does today.
+  scoped rule. The scoped rule is in the harness since #2128 (below); **a host must not fill these facts on
+  an image whose harness is older than that.** Nothing fills them today.
 - **Drift gate** (`neuro-contract/tests/results88.rs`): all 1,639 vectors of
   `docs/research/neuro/data/results88-vectors.jsonl` are reproduced, 982 lines and outcomes byte for byte and
   657 invalid facts refused; the fixed words and thresholds are read from `results86.py`, `results87.py` and
