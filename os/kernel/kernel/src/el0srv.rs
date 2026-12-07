@@ -1311,10 +1311,10 @@ pub mod keyer {
     use hal::wifisrvabi::{keymsg, saemsg, *};
     use hal::wpakeyer::{Out, Start};
 
-    pub static mut WIFI: Option<Server> = None;
+    pub static mut WIFI: crate::slot::Slot<Server> = crate::slot::Slot::empty();
     /// ADR 0065 step 4g (S1): the WPA security server, loaded beside el0-wifi in its own address space (S2 moves the
     /// authenticator, SAE and PMKSA into it).
-    pub static mut WPA: Option<Server> = None;
+    pub static mut WPA: crate::slot::Slot<Server> = crate::slot::Slot::empty();
     /// Handshakes started in el0-wifi (the metal proof that the EL0 path, not the in-kernel copy, served them).
     pub static mut EL0_STARTS: u64 = 0;
 
@@ -2190,7 +2190,7 @@ pub mod keyer {
                     s.on_fault = Some(arch_aarch64::cyw43::bus_recover_after_el0_fault);
                 }
                 let ok = matches!(s.call(CMD_INIT), Call::Done(ST_OK, ..));
-                unsafe { WIFI = Some(s) };
+                unsafe { (*core::ptr::addr_of_mut!(WIFI)).put(s) };
                 arch_aarch64::_print(format_args!(" [EL0-WIFI] el0-wifi (the bus server: SDIO / SDPCM / firmware I/O, no keys) loaded at {:#x} init={}\n", super::imp::BASE, ok));
                 ok
             }
@@ -2228,7 +2228,7 @@ pub mod keyer {
                 // D-c: the DRBG is seeded with fresh TRNG bytes before anything can draw from it (fail closed if not)
                 let seeded = ok && seed_with(&mut p);
                 arch_aarch64::_print(format_args!(" [EL0-WPA] el0-wpa loaded at {:#x} in its own address space: the WPA 4-way, SAE and the PMKSA cache run here, supervised apart from the bus server (ADR 0065 step 4g S2) init={} DRBG seeded from the kernel TRNG={}\n", p.base(), ok, seeded));
-                unsafe { WPA = Some(p) };
+                unsafe { (*core::ptr::addr_of_mut!(WPA)).put(p) };
                 ok
             }
             Err(why) => {
@@ -2662,7 +2662,7 @@ pub mod keyer {
         match super::imp::load_wpa() {
             Ok(mut s) => {
                 let ok = matches!(s.call(hal::wpasrvabi::CMD_INIT), Call::Done(ST_OK, ..));
-                unsafe { WPA = Some(s) };
+                unsafe { (*core::ptr::addr_of_mut!(WPA)).put(s) };
                 ok
             }
             Err(_) => false,
@@ -2671,7 +2671,7 @@ pub mod keyer {
     #[cfg(feature = "swifi")]
     pub fn swifi_teardown() {
         swifi_restore();
-        unsafe { WPA = None };
+        unsafe { (*core::ptr::addr_of_mut!(WPA)).clear() };
     }
     #[cfg(feature = "swifi")]
     pub fn swifi_stats() -> (u64, u64) {
@@ -2817,7 +2817,7 @@ pub mod keyer {
             Err(_) => return false,
         };
         let _ = s.call(hal::wpasrvabi::CMD_INIT);
-        unsafe { WPA = Some(s) };
+        unsafe { (*core::ptr::addr_of_mut!(WPA)).put(s) };
         let sta = [2, 0x5a, 0, 0, 0, 9];
         let aa = [2, 0xaa, 0, 0, 0, 1];
         let mut rsne = [0u8; 40];
@@ -2868,7 +2868,7 @@ pub mod keyer {
         let faulted = matches!(wpa_call(CMD_SELFTEST_FAULT, &[], &mut [], None), Some((Call::Fault, _)))
             && matches!(wpa_call(hal::wpasrvabi::CMD_PMKSA_COUNT, &[], &mut [], None), Some((Call::Backoff, _)));
         let forgotten = expect(&sta) == Some(None);
-        unsafe { WPA = None };
+        unsafe { (*core::ptr::addr_of_mut!(WPA)).clear() };
         let pass = m1 && clean1 && m3 && keyed && clean2 && gone && faulted && forgotten;
         arch_aarch64::_print(format_args!(
             " [P-el0srv-keyer] {} — ADR 0065 step 3b / 4g S2: the WPA 4-way in el0-wpa against a simulated station: M1 sent, M2 expected={} no key on the shared page after a call={} a verified M2 -> M3, M4 expected={} a verified M4 -> keyed: the kernel's copy has a zero TK, the station's TK is in key-transfer slot 0={} and no key left on the page={} the handshake ended={} a fault outside any station call -> full wipe, a non-station call refused during the backoff={} a station call waits it out and the new incarnation has forgotten the station={}\n",
@@ -2892,7 +2892,7 @@ pub fn sae_selftest() -> bool {
     // D-c (operator 2026-11-16): a fresh el0-wpa has an unseeded DRBG and must refuse to generate (fail closed) —
     // asked directly, bypassing the kernel's seed-and-retry; then seeding it makes the same call succeed
     let unseeded_refuses = matches!(s.call_io(hal::wpasrvabi::CMD_GROUP_NEW, &[0u8; 33], &mut []).0, Call::Done(st, ..) if st == hal::wpasrvabi::ST_NEED_SEED);
-    unsafe { WPA = Some(s) };
+    unsafe { (*core::ptr::addr_of_mut!(WPA)).put(s) };
     let seeded_works = keyer::group_new(false);
     imp::keyx_zero();
     if !(unseeded_refuses && seeded_works) {
@@ -3099,7 +3099,7 @@ pub fn sae_selftest() -> bool {
     let _ = keyer::state_selftest(); // autoheal harness H7: a corrupted saved state is wiped, never reused
     #[cfg(not(feature = "cm5"))]
     let _ = keyer::probe_selftest(); // D1: the functional probe of el0-wpa
-    unsafe { WPA = None };
+    unsafe { (*core::ptr::addr_of_mut!(WPA)).clear() };
     let pass = setup && committed && ok_peer && accepted && clean1 && fresh && m1 && m3 && keyed && clean2 && cached && nosae && psk_own && group_own && k1 && unseeded_refuses && seeded_works;
     arch_aarch64::_print(format_args!(
         " [P-el0srv-sae] {} — ADR 0065 steps 3c/3d + 4g S2: WPA3 in el0-wpa against a real SAE station: setup (PT derived in EL0)={} its commit answered with ours={} our commit verifies at the station={} confirm -> Accepted, PMKID = the station's, our confirm verifies={} no secret on the shared page={} keying decided in EL0 (SaeFresh)={} 4-way started from the server's own PMK (the kernel passed none)={} M2 -> M3={} M4 -> keyed with the station's SAE-derived TK={} page clean={} after the station left: PMKSA-caching reconnect -> SaeCached={} no PMKID -> SaeNoSae={} S3a: a WPA2-PSK station keyed from el0-wpa's own PMK (the kernel passed none)={} S3b: group keys generated in el0-wpa, its GTK the one in M3={} D-c: an unseeded DRBG refuses to generate={} seeded from the kernel TRNG it works={}\n",
