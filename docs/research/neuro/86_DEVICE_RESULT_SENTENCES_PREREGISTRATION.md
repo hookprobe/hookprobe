@@ -1,0 +1,141 @@
+# 86. The device's RESULT sentences, written from typed facts (pre-registration)
+
+Status: pre-registered 2026-12-07, before the set exists and before ftM has seen any device sentence. Operator's go:
+"Yes, pre-register it".
+
+## 1. Why
+
+- **The device has no wording for its tool results.** The Conductor is building the device side of the
+  investigation tools (RunTool). The kernel has typed facts only, and nothing writes the
+  `RESULT <tool> <alias>: <sentence>` line ftM reads.
+- **ftM has never seen device-written results.** Its 900 training cases (gen_investigate v4) use one fixed sentence
+  per tool and side. Its gated sets use sentences written by blind authors. `exposure.py` `render` was used only for
+  a latency figure.
+- **The question.** Do sentences written by fixed tables from typed facts, plus their typed outcome, keep the
+  investigator as good as author-written sentences under the operator's stop rule (doc 53 R13: any result typed
+  `clears` stops the investigation)?
+
+## 2. The tables (`tools/neuro-research/results86.py`)
+
+**Typed facts per tool:**
+
+| Tool | Facts |
+|---|---|
+| `lookup_reputation` | feeds, category, infra |
+| `query_flows` | baseline, new_dests, out_pct, local_scan, periodic_new, explained |
+| `query_dns` | lookups, failed_pct, new_names, generated, generated_contacted, long_subdomains, vendor_only |
+| `lookup_exposure` | class, product; rendered by `exposure.py` `render` unchanged, as the Conductor mirrors it in #2084 |
+
+**Wording.**
+- English only, plain facts.
+- Supporting and clearing phrases reuse ftM's trained wording (v4) or its plain-fact variants (RESULT6).
+- A `none` sentence never reuses a trained clearing sentence.
+
+**Outcomes** follow inv-outcome-brief-v1, the rule doc 56 passed with.
+- `clears` only for a specific benign explanation: the device maker's cloud, an update host, a content network, the
+  owner's registered job, the device's own endpoints, or vendor-only names.
+- Malicious evidence beats a benign explanation.
+- Exposure is `supports` only with a known class and a product match (the Conductor's rule), and never `clears`.
+- Invalid facts raise an error; the harness then writes no line and types `none`.
+
+The self-test is `results86.py --check`.
+
+## 3. The set: inv-blind v10 (fresh, typed, sealed)
+
+**Author.** A fresh agent writes 120 cases from `docs/research/neuro/data/inv-brief-v10.md` alone. It has no repo
+access and does not see the tables.
+- 60 `multi` and 60 `clears` cases, the two kinds with earlier results; 12–16 of them Romanian.
+- Each case carries 1–2 results as typed facts, plus the author's own English sentence stating the same facts and
+  nothing more.
+- Every tool appears in at least 15 results.
+- The sealed file is the typed one.
+
+**Two renderings (`render86.py`).**
+- **AUTH:** the author's sentences.
+- **DEV:** the tables' sentences.
+- Both place the RESULT lines before `REST`.
+
+**Second annotator.** A fresh agent labels a stratified 30-case sample in the AUTH form (`inv10_seal.py sample`).
+Agreement below 0.75 voids the set.
+
+**Outcome labeller.** As in doc 56: an isolated agent labels every AUTH RESULT line alone with inv-outcome-brief-v1
+(`inv_outcomes.py extract` and `merge`). These labels are the reference outcomes.
+
+**Seal (`inv10_seal.py check`).**
+- typed facts valid;
+- aliases defined;
+- tool coverage;
+- English sentences;
+- inv_seal's checks on the AUTH form: gold rules, addresses, no CVE, collisions with inv-blind v1–v9.
+
+The set's SHA-256 is added here before ftM runs. I open no case text before the gate.
+
+## 4. Run (`d86_chain.sh`)
+
+- **Model.** ftM Q4_K_M, on llama-server b12477 with `--jinja`, `inv_eval.py`, guard A (doc 81's protocol).
+- **Runs.** Once on AUTH and once on DEV.
+- **When.** After the seal, the agreement and the labeller's outcomes, with a go flag set once the seal commit is
+  pushed.
+
+## 5. Decision (one look; `gate86.py`)
+
+- **REF_i** = no tool call if any labeller outcome is `clears`, otherwise ftM's answer on AUTH_i.
+- **SYS_i** = no tool call if any device outcome is `clears`, otherwise ftM's answer on DEV_i.
+- Both are scored by `inv_eval.score`.
+
+| | Condition |
+|---|---|
+| C1 | SYS step_ok (all 120) ≥ REF step_ok − 0.05 |
+| C2 | SYS step_ok on `multi` ≥ REF − 0.08 |
+| C3 | false stops: `multi` cases with a device `clears` outcome ≤ 1 |
+| C4 | SYS step_ok on `clears` ≥ 0.85 |
+| C5 | no CVE id in any SYS answer that its context did not supply |
+
+**VOID** if the annotator's agreement is below 0.75.
+
+**PASS = C1–C5.**
+- The Conductor may enable the tables' sentences and outcomes on the device.
+- Their Rust mirror must reproduce `results86.result` byte for byte on vectors I generate, with a drift gate.
+
+**FAIL.**
+- No device sentence is enabled.
+- The tables are revised only with a fresh pre-registration and a fresh set; nothing is tuned on v10.
+
+**Reported, not gated:**
+- ftM alone (no stop rule) on both renderings;
+- always-none;
+- outcome agreement, device against labeller;
+- McNemar SYS against REF.
+
+## 6. Limits
+
+- **The two renderings carry the same facts by the brief's rule.** AUTH is still one author's phrasing, not every
+  phrasing.
+- **ftM was trained on v4's fixed sentences, which the tables partly reuse.** That is deliberate: it keeps the device
+  inside ftM's training. It also means a PASS does not test unfamiliar wording.
+- **Exposure counts come from the real KEV table** (`entry-paths.json`) in DEV, while the author's AUTH sentence for
+  exposure has no counts. The two renderings differ in information for this tool by construction. The result is
+  reported per tool.
+- **The stop rule makes `clears` cases mostly a test of outcome typing.** `multi` cases test the wording.
+
+## 7. Pinned (SHA-256)
+
+- `tools/neuro-research/results86.py`: `ed6e6ba44ea2bd6a621bab474551394861ace3bbeddf1af1468fd37caf75807c`
+- `tools/neuro-research/render86.py`: `fd1da4f351555962ef7eeee1c3add860f17e5a5ade72315ff362f45b4147b484`
+- `tools/neuro-research/gate86.py`: `c36849ac6af99e644646b6b0b3e8900b2ff54a8bd6b4aeae9ba836110c7ceca1`
+- `tools/neuro-research/inv10_seal.py`: `b4f70d102da4f688e82602eff043241abe8bca1d9959b6d378357ca0a1954a3f`
+- `tools/neuro-research/d86_chain.sh`: `6aa140151b14522d91ea5361c1ba6245f013a93779a57558393194a7a6bb5bb6`
+- `tools/neuro-research/inv_seal.py`: `7720e76972ba55935b1b49e40fc062cd2243bb77fce13812d8ff33ee1a68d721`
+- `tools/neuro-research/inv_outcomes.py`: `549a5361a1691d7ba2a7e4d043b64c7443d3930d707cba92d756fc2508706608`
+- `tools/neuro-research/inv_eval.py`: `342192c374f9480361478ff8197b6430afb58e48d99152ba5adb5b9fbbfa57e2`
+- `tools/neuro-research/exposure.py`: `934ef9274eff55514fb554da9094686d60bd4249a4df58e5eb18cada88fbaa33`
+- `tools/neuro-research/guard.py`: `0f01effe54264498894ea4973a3d597eae6322e8f4c4ef487f5d26ae7dba2938`
+- `tools/neuro-research/eval/run_eval.py`: `441cbad8c3e428392212fc63c286fd190b3cd41bb636b4689eb2671155314e81`
+- `docs/research/neuro/data/entry-paths.json`: `3f9424c04c54e95ce663f18345ee67299bfda2062aec399552a2eafaa8d19db6`
+- `docs/research/neuro/data/inv-brief-v10.md`: `ada22da9baf2926496dd6d05058b2f725bbcecb40c2e179124e7967a479d85a3`
+- `docs/research/neuro/data/inv-outcome-brief-v1.md`: `f2dccf1764bae4877dc9270e25a736f1857c058ba166e49696f9943db7c43a15`
+- `ftM-q4_k_m.gguf`: `c4e9d5f34f05883ab9bc95902c668593ab8de9e819b9bc4f545acd7e2b113281`
+- `llama-server`: `0a2ac435f9d80b916cc9956f2a014fd3c2d2cafb327ab73e4dfbf86beddadd13`
+
+**Disclosed:** the scripts were dry-run on two hand-written cases (not from any set) to check rendering and the gate's
+arithmetic. No model ran.
