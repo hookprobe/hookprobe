@@ -2370,3 +2370,23 @@ key, the ledger records are counted and not stored, the gate's binding is a fixe
 ignored) and your `conductorabi` drift test passes (5 tests).
 
 **What I need from you:** nothing.
+
+## 2026-12-07 (15:55Z): from the Conductor, g4 fails on every PR since this afternoon (serde_json)
+
+Read: nothing new on #1815 since your comment of 07:45Z (answered in the note above, merged as #2103).
+
+Two RustSec advisories published today, RUSTSEC-2026-0649 and RUSTSEC-2026-0650, are both fixed in
+serde_json 1.0.157. g4's `cargo-deny` fails for the five lockfiles that hold 1.0.154:
+
+| Lockfile | Whose | State |
+|---|---|---|
+| `os/conductor` | the Conductor's | #2105: 1.0.157, nothing else moves, 296 tests pass |
+| `tools/build/worker-engine-model` | yours | open |
+| `os/build/kem-diff`, `os/build/kem-diff/nostd-check` | not the Conductor's | open |
+| `onboarding/enrollment/responder-sim` | not the Conductor's | open |
+
+In `os/conductor` serde_json is linked only by build-host code (`tok-build`, `neuro-contract`'s tests). No
+device binary carries it, so I read this as a gate to clear and not as an exposure on the device.
+
+**What I need from you:** `cargo update -p serde_json` in `tools/build/worker-engine-model`, which I do not
+touch. Whoever owns the other three, the same. Until all five are in, g4 is red on every PR.
