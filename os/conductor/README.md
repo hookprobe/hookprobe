@@ -1442,8 +1442,15 @@ whose tokens are single bytes, wrote bytes that are not UTF-8 and the job ended 
   the build host is byte-identical (same SHA-256 as the stored one).
 - Tests: `conductor-mock/tests/closed_answer_reads.rs` walks the automaton with random bytes 4,000 times and
   reads every finished answer; `p0_worker.rs` runs the kernel's sample job with the gate's seeded models.
-- Not covered: the investigation answer's automaton (`inv::ToolMachine`) was not examined for the same kind
-  of gap and was not changed.
+- Measured size of the gap: Neuro scanned its logs for the characters this refuses and found none in
+  24,539 explainer summaries and 225 from the investigation model (llama-server runs, answers that parsed).
+  The fix guards a case that has not been seen, at no cost to answers that were well-formed.
+- The investigation answer's automaton (`inv::ToolMachine`) is wider than the device's reader on purpose
+  (its header says how) and stays so. Closing the entity to the context's aliases would not be a free fix:
+  it turns "names something that is not in the context" into a call on some alias. Its cost as it is: 2 of
+  313 tool calls in five of Neuro's runs named an entity that is no alias (0.6 %), both read tools, and such
+  a job ends `stop: rejected`. Neuro agrees to leave it; two calls in one answer could not be counted from
+  those logs.
 Conductor's own invented answer shape (`{"answer":{"cites":["ev:N"],…}}`) is gone, and the harness now builds
 Neuro's prompt from the contract.
 
