@@ -335,7 +335,12 @@ there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduc
 - The packet path measured while a job runs. With three cores reading the model, this matters more.
 - The rule that starts an investigation: not decided (operator and HomePods; Neuro's doc 68 has the rates).
 - A model signed with the vendor's model-signing key (the tooling and the policy exist, KR-9; the key and the
-  ceremony are the operator's), and the Qwen3 Apache-2.0 notice beside it.
+  ceremony are the operator's). The notice that ships beside it is written by the packer (2026-12-07):
+  `hnx-lm pack` writes `FILE.NOTICE` (`tok_build::notice`) with the file's name in a job, line, version and
+  hash, the weights' licence, the base model and its licence, and the base licence's text. A release file is
+  not kept on disk without a complete one (`--base`, `--base-licence`, `--base-licence-text`); a bench file's
+  notice says it is not for distribution; `attach-sig` puts the final hash in. The operator supplies the
+  Apache-2.0 text and Qwen's NOTICE, if upstream has one, at the ceremony: neither is in this repository.
 
 ### For the record
 
