@@ -419,7 +419,7 @@ nothing on a device today), keeping a finished job's rendering for the incident 
 One thing for whoever builds the page: `InvestigateApp.tsx` multiplies a confidence of 1 or less by 100, so a
 confidence of exactly 1 % would be shown as 100 %. The renderer writes 0 to 100.
 
-## A tool's result as text: the exposure lookup (2026-12-07)
+## A tool's result as text (2026-12-07)
 
 An investigation's read tools are answered by the device (`RunTool`). The harness parses and authorises the
 call and writes `RESULT <tool> <alias>: <text>` into the next call's context; nothing said what `<text>` is,
@@ -439,14 +439,31 @@ and the mock answered.
   set, once on the authors' sentences and once on the device's: 0.517 against 0.458 overall, and the device
   cleared 35 results where the labeller cleared 62. Most of the missing ones are flows where a shape fact (a
   large upload, a local scan) overrode a stated harmless explanation (the owner's backup, the owner's
-  scanner). **No device sentence and no outcome table is enabled.** `results::meaning` has the same
-  precedence and is marked as not settled.
+  scanner). That rule (`results::meaning`) is removed.
 - **A wider finding of that run:** after any tool result, in any wording, the investigation model picks the
   right next step in about one case in five. An investigation beats "do nothing more" only through the stop
   rule. That weighs on the still-open decision of which rule starts an investigation.
 
-Not done: the lookup itself (the table on the device, the device's class and product) is kernel data. A fresh
-test with "a stated explanation wins" is Neuro's to run, if the operator wants it.
+- **The fresh test passed (Neuro doc 87, #2104 and #2107), and the tables are mirrored.** One rule changed:
+  flows explained by the owner's registered job or by the device's own vendor endpoints clear, whatever
+  their shape. On a new sealed set the device's sentences scored 0.558 against the authors' 0.550 and cleared
+  0.933 of the lines that should clear; the device and the labeller typed the same outcome on 129 of 144
+  lines. `neuro_contract::results::result` and `result_line` now write the sentence and the outcome for
+  `lookup_reputation`, `query_flows` and `query_dns` from typed facts, and call the exposure text for the
+  fourth tool. The rules differ per tool and are listed in the module's header.
+- **Drift gate** (`neuro-contract/tests/results87.rs`): all 569 vectors of
+  `docs/research/neuro/data/results87-vectors.jsonl` are reproduced, 494 lines and outcomes byte for byte and
+  75 invalid facts refused; the fixed words and thresholds are read from `results86.py` and `results87.py`.
+  The longest text is 384 bytes, and the largest numbers the types hold stay under the harness's 512.
+- **The owner's internet provider does not clear.** Neuro reports what would change if it did, for the
+  operator's ruling; the gate ran without it, so the module types it `none`.
+
+Not done: nothing on a device fills the facts. The reputation lists, the flow baseline and the owner's
+registered jobs, the DNS log's counts, the exposure table with the device's class and product are kernel
+data, and the host answers `RunTool` with `ToolFailed` today. The harness takes the result's text and its
+typed outcome from the host as before; these functions are what the host calls to make them. Neuro's caveat
+stands: the investigation model after a result is weak (about 0.18 on lines that need a further step), and
+the system beats "always none" by 0.058, through the stop rule.
 
 ## C0 boundaries (as approved)
 
