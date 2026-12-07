@@ -394,6 +394,35 @@ nothing on a device today), keeping a finished job's rendering for the incident 
 One thing for whoever builds the page: `InvestigateApp.tsx` multiplies a confidence of 1 or less by 100, so a
 confidence of exactly 1 % would be shown as 100 %. The renderer writes 0 to 100.
 
+## A tool's result as text: the exposure lookup (2026-12-07)
+
+An investigation's read tools are answered by the device (`RunTool`). The harness parses and authorises the
+call and writes `RESULT <tool> <alias>: <text>` into the next call's context; nothing said what `<text>` is,
+and the mock answered.
+
+- **`lookup_exposure` has its reference text, not enabled** (`neuro_contract::results::exposure_text`,
+  `no_std`): Neuro's `exposure.py` `render`, byte for byte. Twenty-one vectors written by that script on the
+  repository's table are reproduced (every device class, the unknown class, five product matches); a drift
+  gate reads the script's fixed words. Only the table's own values pass: an id that is not an ATT&CK id or a
+  CVE id, or more entries than the reference writes, is refused, and a class the table does not know is the
+  unknown class. Neuro's investigation model never saw this sentence (the script was used for a timing
+  figure), so no device shows it to a model before it is gated.
+- **What it means** (`exposure_meaning`, agreed with Neuro): a product match supports going on; a class alone
+  and the unknown class mean nothing either way. It never clears an alert.
+- **Device-written results were tested the same day and failed (Neuro doc 86, #2090).** Neuro wrote sentence
+  and outcome tables from typed facts for all four tools and ran its investigation model on a fresh sealed
+  set, once on the authors' sentences and once on the device's: 0.517 against 0.458 overall, and the device
+  cleared 35 results where the labeller cleared 62. Most of the missing ones are flows where a shape fact (a
+  large upload, a local scan) overrode a stated harmless explanation (the owner's backup, the owner's
+  scanner). **No device sentence and no outcome table is enabled.** `results::meaning` has the same
+  precedence and is marked as not settled.
+- **A wider finding of that run:** after any tool result, in any wording, the investigation model picks the
+  right next step in about one case in five. An investigation beats "do nothing more" only through the stop
+  rule. That weighs on the still-open decision of which rule starts an investigation.
+
+Not done: the lookup itself (the table on the device, the device's class and product) is kernel data. A fresh
+test with "a stated explanation wins" is Neuro's to run, if the operator wants it.
+
 ## C0 boundaries (as approved)
 
 No change to `os/kernel` · no x86 dependency · no cloud deployment · no change to packet enforcement · no new
