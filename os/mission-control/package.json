@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@astrojs/solid-js": "7.1.6",
-    "astro": "7.4.13",
+    "astro": "7.4.14",
     "solid-js": "1.9.20"
   },
   "devDependencies": {
