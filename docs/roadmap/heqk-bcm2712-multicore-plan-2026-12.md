@@ -59,6 +59,11 @@ both helpers stopped within 2 s, the lead finished alone and then with them agai
 (`docs/design/metal-evidence/20261207-m24c-shed-midjob-metal.md`). It is called from a shipping wait loop once the
 job dispatcher exists (KR-5).
 
+M2.4 step d, 2026-12-07 (`docs/design/metal-evidence/20261207-m24d-heat-metal.md`, bench `heatrow`): 12 minutes of
+back-to-back explainer jobs on three cores, real sensor, open board. 52 C at the start, peak 64.4 C, still rising by
+about 0.5 C a minute at the end; no shed, 30 of 30 jobs golden, job time within 13 ms. Not a steady state and not
+the enclosure: the operator's enclosure run still decides the limits.
+
 M2.4 idle, 2026-12-06: the worker cores' 1 kHz idle tick costs nothing measurable (43.5 C at 1,000 and at 10 wakes
 a second). Core 0 was the cost: the AP loop's `wfe` returned at once on every pass (the exception return from the
 Wi-Fi server's excursion leaves the event register set), so core 0 was 100 % busy at idle. Bench feature `idle-deep`
@@ -162,6 +167,28 @@ together reach 10.8 and 11.3 GiB/s. Streaming the weights is bound by the memory
 Open before M3.5d: which worker core (the engine job uses up to three; the Wi-Fi server must not be a helper at
 the same time), and the supervision budget (today a budget overrun is seen by the excursion timer; a stream needs
 a heartbeat counter that core 0 reads).
+
+### One image for the AP and the engine: blocked on size (2026-12-07)
+
+Every engine measurement so far is on a bench image without the AP, and every AP measurement on an image
+without the engine. Putting both in the shipping image needs room that is not there:
+
+- The shipping boot set is 5,213,584 B, 29,296 B under HBoot's 5 MiB limit.
+- The engine ELF alone is 320,656 to 337,056 B, before the loader, the model-window code and the verify path.
+- The models are not the problem. They are read from the eMMC model volume and never sit in the image.
+
+Two ways to make the room. Both are already decided in principle; neither is proven on the CM5 for this use:
+
+| Route | Frees | State |
+|---|---|---|
+| ADR 0074 (`kr2`): the engine is a signed workload in the A/B artifact store, verified under the boot trust root and admitted once before the worker cores start | the whole engine: nothing is added to the image | accepted 2026-11-30. Store types and boot admission are merged behind `kr2` with QEMU gates (`[P-artstore]`, `[P-wl-degrade-boot]`). Open: the CM5 boot path does not call the admission yet (only the QEMU boot does), so there is no `[WL-TIMING]` line from metal; and PR-4, where the shipping flavour drops the embedded copies (gap PS-22, after the soak, G46 review, the workload key of gate TC-08) |
+| `fwfiles`: the vendor Wi-Fi firmware leaves the image for a pinned file on the boot volume (#1367) | about 610 KB (firmware 609,309 B, CLM, NVRAM) | merged, bench only. Every unit needs one full flash over rpiboot to get the file; batch B1 on metal is not finished; another session's track |
+
+Recommendation: ADR 0074 is the route for the engine. It is the accepted design, it costs the image nothing, and
+it gives the engine its own rollback floor. `fwfiles` is worth having for its own reasons but is not needed for
+this. Next kernel step: the CM5 row for `kr2` with the AP image (engine admitted from the store, `[WL-TIMING]`
+inside HBoot's 15 s trial window, then a model job while the AP serves). Until then the bench feature rows stand
+in for the AP-plus-engine measurements.
 
 ## Track M4: flow sharding of the packet path (ADR 0060, E10), for wired 1 Gbps
 
