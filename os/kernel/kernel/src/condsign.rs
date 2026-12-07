@@ -318,6 +318,16 @@ impl JState {
 }
 static JS: Cell<JState> = Cell(UnsafeCell::new(JState { pairs: [None; MAX_PAIRINGS], policy: None, gen: 0 }));
 
+/// KR-11 step 4: the result key of this device's own worker node (`Tier::P0`), while it can serve. Not journaled and
+/// not the owner's to set: the kernel made that key and states it only while a model is loaded and verified. `None`
+/// (the boot state) refuses every tier-6 request as `REF_NOT_PAIRED`.
+static LOCAL: Cell<Option<[u8; 32]>> = Cell(UnsafeCell::new(None));
+
+/// State (`Some`) or withdraw (`None`) the local worker node's result key. Core 0 only, like every signer entry.
+pub fn set_local(worker_pk: Option<[u8; 32]>) {
+    LOCAL.with(|l| *l = worker_pk);
+}
+
 fn policy_of(b: [u8; 4]) -> Option<OwnerPolicy> {
     let f = |v: u8| match v {
         0 => Some(false),
@@ -1032,6 +1042,8 @@ fn sign_in(req: &[u8], now_ms: u64) -> Result<([u8; SIGNED_LEN], u64), u16> {
         // every record was just re-verified under the anchor (`prune`); install_pairing verifies it again
         let _ = signer.install_pairing(&p.rec, &p.sig);
     }
+    // KR-11: the device's own worker node, if the kernel has stated one (no owner record exists for tier 6)
+    signer.set_local(LOCAL.with(|l| *l).flatten());
     let mut short = false;
     let r = {
         let mut at = 0usize;
@@ -1441,6 +1453,19 @@ pub fn selftest() -> bool {
     let inner = NESTED.with(|n| n.1).flatten();
     let next = counter_of(conductor_sign(&body(base), T0 + 72));
     let preempted = inner.is_some_and(|r| r.is_err()) && after.is_some() && outer == after.map(|x| x + 1) && next == after.map(|x| x + 2);
+    // 7b. KR-11 step 4: the device's own worker node (tier 6). No owner record and no owner switch: only the key
+    //     the kernel states, and no way out of the device (an all-zero egress policy).
+    const LOCAL_PK: [u8; 32] = [0x60; 32];
+    let p0 = |pk: [u8; 32], egress: [u8; 16]| body(SignRequest { tier: Tier::P0 as u8, worker_public_key: pk, egress_policy_id: egress, ..base });
+    let p0_unstated = conductor_sign(&p0(LOCAL_PK, [0; 16]), T0 + 72) == Err(REF_NOT_PAIRED);
+    set_local(Some(LOCAL_PK));
+    let p0_signed = conductor_sign(&p0(LOCAL_PK, [0; 16]), T0 + 72).ok().and_then(|b| cap::open(&b, &dpk).ok()).is_some_and(|c| c.req.tier == Tier::P0 as u8 && c.req.worker_public_key == LOCAL_PK && Some(c.counter) == next.map(|x| x + 1));
+    let p0_other_key = conductor_sign(&p0([0x61; 32], [0; 16]), T0 + 72) == Err(REF_NOT_PAIRED);
+    let p0_egress = conductor_sign(&p0(LOCAL_PK, [0xee; 16]), T0 + 72) == Err(REF_EGRESS);
+    let p0_paired_key_as_local = conductor_sign(&p0(base.worker_public_key, [0; 16]), T0 + 72) == Err(REF_NOT_PAIRED);
+    set_local(None);
+    let p0_withdrawn = conductor_sign(&p0(LOCAL_PK, [0; 16]), T0 + 72) == Err(REF_NOT_PAIRED);
+    let p0_ok = p0_unstated && p0_signed && p0_other_key && p0_egress && p0_paired_key_as_local && p0_withdrawn;
     let _ = HOOK.with(|h| *h = Some(revoke_test_worker as fn()));
     let withheld = conductor_sign(&body(base), T0 + 73) == Err(REF_REVOKED);
     let _ = HOOK.with(|h| *h = None);
@@ -1501,10 +1526,10 @@ pub fn selftest() -> bool {
     crate::mgmtenv::test_reset();
     crate::anchor::install_owner(saved_owner.0, saved_owner.1);
 
-    let pass = fresh && key_match && derive_ok && no_key && bad_reauth && wrong_digest && no_owner && bad_rsig && roundtrip && replayed_env && stale && p2 && expired && other_key && compacted && anchor_drop && e2e && verifies && unpaired && no_store && mask0 && p3 && class && remote_off && epoch_moves && egress && authority && length && refusals_hold_counter && increasing && no_reuse && preempted && check_then_use && ledger_revoked && unpaired_now && unpair_epoch && revoked_all && el0_blind;
+    let pass = p0_ok && fresh && key_match && derive_ok && no_key && bad_reauth && wrong_digest && no_owner && bad_rsig && roundtrip && replayed_env && stale && p2 && expired && other_key && compacted && anchor_drop && e2e && verifies && unpaired && no_store && mask0 && p3 && class && remote_off && epoch_moves && egress && authority && length && refusals_hold_counter && increasing && no_reuse && preempted && check_then_use && ledger_revoked && unpaired_now && unpair_epoch && revoked_all && el0_blind;
     kprint!(
-        " [P-cond-sign] {} — KR-3 (3)+(4), ADR 0071 D2 C1 (sealed counter/epoch on the DataVolume, durability in [P-cond-durable]; this boot has none, so the logic rows run on the gate's own RAM device; RPMB pre-G46): keys HKDF(SRK, HQ-conductor-delegation-v1 / -salt-v1) deterministic, label- and SRK-separated, not the owner journal key={} | no SRK -> every request refused, counter unmoved={} | pairing = K_own-signed record in an HQMGMT1 envelope (msg {}, digest = SHA-256(record||sig)) + owner re-auth: bad re-auth refused={} wrong digest refused={} unenrolled owner refused={} record-sig not K_own's refused, nothing written={} round-trip through journal append + replay={} replayed envelope refused={} stale revision refused={} P2 refused={} lapsed valid_until refused={} compaction carries them={} another device key reads nothing={} anchor changed -> boot drops it loudly (1), old anchor restores (0)={} | the real el0-harness: Start -> OpenSession(P1) -> Sign -> conductor_sign -> Signed (397 B) -> the harness accepted it and Sends={} verifies with the delegation key (counter = sealed + 1), not another={} | refused: unpaired worker={} no DataVolume (store absent, valid request refused, no RAM fallback)={} empty class mask={} tier not enabled (P3)={} disallowed class after the owner narrowed the policy={} remote off (any mask)={} narrowing moves the revocation epoch, widening does not ({} -> {} -> {})={} wrong egress={} harness-set authority field={} length 332 / 334={} none moves the counter={} | counter strictly increasing ({:?} -> {:?} -> {:?})={} refused / torn / unreadable counter write -> no signature, next = last durable + 1={} a request preempting the counter I/O gets nothing, no shared counter={} a revocation landing mid-sign withholds the capability={} a revocation landing during the ledger write (after the signature) withholds it too, its Signed record kept (KR-3 (6))={} | owner unpair -> refused={} and the epoch moves={} revoke-all clears + moves the epoch={} | AT S1E0R: key cell EL0-readable in 0 of {} address spaces (readable pages {}), AT S1E1R maps it in each={} own probe pages translate={} servers registered {} (no overflow)={}\n",
-        if pass { "PASS" } else { "FAIL" }, derive_ok && key_match, no_key, m::COND_PAIR, bad_reauth, wrong_digest, no_owner, bad_rsig, roundtrip, replayed_env, stale, p2, expired, compacted, other_key, anchor_drop, e2e, verifies, unpaired, no_store, mask0, p3, class, remote_off, e0, e1, e2, epoch_moves, egress, authority, length, refusals_hold_counter, c1, s1, s2, increasing, no_reuse, preempted, check_then_use, ledger_revoked, unpaired_now, unpair_epoch, revoked_all, reach.spaces, reach.el0_readable, reach.el1_mapped_all, reach.own_probe_live, reach.registered, !reach.overflow
+        " [P-cond-sign] {} — KR-3 (3)+(4), ADR 0071 D2 C1 (sealed counter/epoch on the DataVolume, durability in [P-cond-durable]; this boot has none, so the logic rows run on the gate's own RAM device; RPMB pre-G46): keys HKDF(SRK, HQ-conductor-delegation-v1 / -salt-v1) deterministic, label- and SRK-separated, not the owner journal key={} | no SRK -> every request refused, counter unmoved={} | pairing = K_own-signed record in an HQMGMT1 envelope (msg {}, digest = SHA-256(record||sig)) + owner re-auth: bad re-auth refused={} wrong digest refused={} unenrolled owner refused={} record-sig not K_own's refused, nothing written={} round-trip through journal append + replay={} replayed envelope refused={} stale revision refused={} P2 refused={} lapsed valid_until refused={} compaction carries them={} another device key reads nothing={} anchor changed -> boot drops it loudly (1), old anchor restores (0)={} | the real el0-harness: Start -> OpenSession(P1) -> Sign -> conductor_sign -> Signed (397 B) -> the harness accepted it and Sends={} verifies with the delegation key (counter = sealed + 1), not another={} | refused: unpaired worker={} no DataVolume (store absent, valid request refused, no RAM fallback)={} empty class mask={} tier not enabled (P3)={} disallowed class after the owner narrowed the policy={} remote off (any mask)={} narrowing moves the revocation epoch, widening does not ({} -> {} -> {})={} wrong egress={} harness-set authority field={} length 332 / 334={} none moves the counter={} | counter strictly increasing ({:?} -> {:?} -> {:?})={} refused / torn / unreadable counter write -> no signature, next = last durable + 1={} a request preempting the counter I/O gets nothing, no shared counter={} a revocation landing mid-sign withholds the capability={} a revocation landing during the ledger write (after the signature) withholds it too, its Signed record kept (KR-3 (6))={} | owner unpair -> refused={} and the epoch moves={} revoke-all clears + moves the epoch={} | AT S1E0R: key cell EL0-readable in 0 of {} address spaces (readable pages {}), AT S1E1R maps it in each={} own probe pages translate={} servers registered {} (no overflow)={} | KR-11 step 4, the device's own worker node (tier 6): refused until the kernel states its key, signed for that key with an all-zero egress (counter + 1), refused for another key / a non-zero egress / the paired P1 key / after the key is withdrawn={}\n",
+        if pass { "PASS" } else { "FAIL" }, derive_ok && key_match, no_key, m::COND_PAIR, bad_reauth, wrong_digest, no_owner, bad_rsig, roundtrip, replayed_env, stale, p2, expired, compacted, other_key, anchor_drop, e2e, verifies, unpaired, no_store, mask0, p3, class, remote_off, e0, e1, e2, epoch_moves, egress, authority, length, refusals_hold_counter, c1, s1, s2, increasing, no_reuse, preempted, check_then_use, ledger_revoked, unpaired_now, unpair_epoch, revoked_all, reach.spaces, reach.el0_readable, reach.el1_mapped_all, reach.own_probe_live, reach.registered, !reach.overflow, p0_ok
     );
     pass
 }
