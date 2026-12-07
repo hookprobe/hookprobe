@@ -132,6 +132,33 @@ pub struct Step {
     pub code: u8,
 }
 
+/// The fields of a verified explainer answer that an owner is shown, besides the verdict ([`Verification`]) and
+/// the summary ([`Harness::summary`]). They are the provider's, checked by the contract's automaton and the
+/// verifier; the summary has been through guards E and G.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// Indices into `neuro_contract::SEVERITIES` / `NEXT_STEPS`.
+    pub severity: u8,
+    pub next_step: u8,
+    /// 0..=100.
+    pub confidence: u8,
+    pub cites: [u16; crate::limits::MAX_CITES],
+    pub n_cites: u8,
+    /// Indices of the aliases ([`Harness::entity`]).
+    pub entities: [u8; neuro_contract::LIST_MAX as usize],
+    pub n_entities: u8,
+}
+
+impl Shown {
+    pub const EMPTY: Self = Self { severity: 0, next_step: 0, confidence: 0, cites: [0; crate::limits::MAX_CITES], n_cites: 0, entities: [0; neuro_contract::LIST_MAX as usize], n_entities: 0 };
+    pub fn cites(&self) -> &[u16] {
+        self.cites.get(..usize::from(self.n_cites)).unwrap_or(&[])
+    }
+    pub fn entities(&self) -> &[u8] {
+        self.entities.get(..usize::from(self.n_entities)).unwrap_or(&[])
+    }
+}
+
 /// What the model's answer was taken as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -315,6 +342,9 @@ pub struct Harness {
     ents: IdList,
     /// The decoded summary of the last answer (static memory, not stack).
     summary: Buf<MAX_SUMMARY>,
+    /// The other shown fields of the last verified explainer answer ([`Harness::shown`]).
+    shown: Shown,
+    has_shown: bool,
     /// Classes in the prompt: included cards plus tool results already added.
     prompt_classes: u8,
     /// Tool results and refusal notes, carried into the next call's prompt.
@@ -384,6 +414,8 @@ impl Harness {
             facts: IdList::new(),
             ents: IdList::new(),
             summary: Buf::new(),
+            shown: Shown::EMPTY,
+            has_shown: false,
             prompt_classes: 0,
             transcript: Buf::new(),
             prompt: Buf::new(),
@@ -437,6 +469,9 @@ impl Harness {
         self.compute_ms_total = 0;
         self.session = [0; 32];
         self.included = [false; MAX_EVIDENCE];
+        self.summary.clear();
+        self.shown = Shown::EMPTY;
+        self.has_shown = false;
         self.prompt_classes = 0;
         self.transcript.clear();
         self.results_raw.clear();
@@ -491,6 +526,11 @@ impl Harness {
     /// The decoded summary of the last answer, after guard G.
     pub fn summary(&self) -> &[u8] {
         self.summary.as_slice()
+    }
+    /// The shown fields of this job's verified explainer answer; `None` until the job ends as
+    /// [`Outcome::Verified`], and for every other outcome.
+    pub fn shown(&self) -> Option<&Shown> {
+        self.has_shown.then_some(&self.shown)
     }
     /// Alias `i` of the context the provider was shown: the `entity` of an investigation call. The kernel
     /// wrote the cards, so it alone can map an alias back to a device.
@@ -1046,6 +1086,16 @@ impl Harness {
                     services_without_port: grounding::services_without_port(s, &ctx),
                 };
                 let v = if self.job.has_context() { verify_context(&a, &self.job, found) } else { verify_grounded(&a, &self.job, &self.included, found) };
+                self.shown = Shown {
+                    severity: a.severity,
+                    next_step: a.next_step,
+                    confidence: a.confidence,
+                    cites: a.cites,
+                    n_cites: u8::try_from(a.n_cites).unwrap_or(0),
+                    entities: a.entities,
+                    n_entities: a.n_entities.min(neuro_contract::LIST_MAX),
+                };
+                self.has_shown = true;
                 self.finish(out, Outcome::Verified(v));
             }
             Ok(ModelOutput::Tool(call)) => match authorize(&call, &self.job, &self.included) {
