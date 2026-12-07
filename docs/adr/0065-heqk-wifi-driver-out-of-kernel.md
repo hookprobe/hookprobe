@@ -3,7 +3,7 @@
 **Status:** 🟡 **Proposed (2026-11-14).** **D3 approved by the operator (2026-11-15).** **D6 (two-server split) and D7
 (D-a, D-c, D-d, PMKSA recovery) decided by the operator (2026-11-15 / 2026-11-16) — amendment below.** The split is
 **implemented on the CM5 except one item the firmware does not support** (reconciliation of 2026-12-07): see
-*Implementation status*. The ADR stays Proposed until this amendment is reviewed and merged. Direction set by the operator on 2026-11-14: an out-of-kernel (user-space)
+*Implementation status*. **D8 (limit of the containment claim) decided by the operator 2026-12-07: option (a).** The reconciliation amendment is merged (#2077); whether the ADR as a whole moves from Proposed to Accepted is the operator's to say. Direction set by the operator on 2026-11-14: an out-of-kernel (user-space)
 Wi-Fi driver, with only the raw bus and interrupt plumbing inside the heqk kernel. D3 (where the keys live) and
 the go / no-go at each step's metal gate are the operator's. Clauses are tagged **[realized]**, **[partial]** or
 **[vision]** (the ADR 0043/0044/0047 discipline).
@@ -195,7 +195,16 @@ It changes no decision. It brings the text in line with what is merged and prove
 Evidence: D4.4 #1219–#1226, #1251, #1267, #1296, #1319; D6 #1229–#1246; D7 #1237, #1242, #1244; metal evidence
 in `docs/design/heqk-gate-status.md`; fault-isolation design in `docs/design/wifi-el0-split.md`.
 
-### D8 — Limit of the containment claim: the SDIO controller can master the bus **[proposed by the kernel architect 2026-12-07; NOT decided]**
+### D8 — Limit of the containment claim: the SDIO controller can master the bus — **decided by the operator 2026-12-07: option (a)** **[realized: a statement of limit; nothing to build]**
+
+> ADR 0065 contains a faulty Wi-Fi driver, not a hostile one. A driver that has been taken over can program the
+> SDIO controller to write any physical memory; this is an accepted limit on the CM5, stated in the Consequences
+> and in `os/kernel/SECURITY.md`. The driver stays polled PIO; multicore plan M3.4 (DMA) is not built.
+
+What the decision rests on, and what it does not: the evidence table below. The reach of a DMA write into kernel
+memory is inferred from the controller's capabilities and the absence of an IOMMU; it was not demonstrated, and
+the decision does not ask for a demonstration. Options (b) and (c) are not taken; (b) stays available as a later
+detection step and would need its own gate and throughput row.
 
 Found while sizing multicore plan M3.4 (`docs/roadmap/heqk-bcm2712-multicore-plan-2026-12.md`). It is a property
 of the design above, not a defect introduced since.
@@ -215,8 +224,8 @@ For the operator to decide: (a) state this limit in the Consequences and in `SEC
 (recommended; M3.4 DMA stays unbuilt); (b) add a kernel check of the two DMA bits after every excursion, which
 detects but does not prevent; or (c) trap the register page, which costs the throughput step 4 was measured for.
 
-**What closing D8 needs (operator, 2026-12-07: "needs its exact decision and evidence recorded before closure").**
-D8 stays open until both parts below are filled in and merged.
+**Record for the closure (operator, 2026-12-07: "needs its exact decision and evidence recorded before
+closure"; then, the same day: "Choose (a)").**
 
 *Evidence on file:*
 
@@ -228,7 +237,7 @@ D8 stays open until both parts below are filled in and merged.
 | Detection (option b) works | A kernel read of the two DMA bits after each excursion | **not built, not measured** |
 | Cost of trapping (option c) | One stage-2 or EL1 fault per register access | **not measured**; step 4's 1.2 us per frame was measured without it |
 
-*The decision, in the exact words to record (one of):*
+*The three options as they were put to the operator ((a) was chosen):*
 
 - **(a)** "ADR 0065 contains a faulty Wi-Fi driver, not a hostile one. A driver that has been taken over can
   program the SDIO controller to write any physical memory; this is an accepted limit on the CM5, stated in the
@@ -239,12 +248,16 @@ D8 stays open until both parts below are filled in and merged.
 - **(c)** "The kernel traps `el0-wifi`'s writes to the controller's register page and refuses the DMA bits."
   Owed before closure: the trap, the CM5 throughput row against D5's floor, Gate-R.
 
-The architect recommends (a), with (b) as a cheap follow-up if the operator wants the detection.
 
 ## Consequences
 
 - **TCB:** at the end, the kernel holds no Wi-Fi protocol code. A bug in the driver, or a firmware that feeds it
   hostile frames, is contained to `el0-wifi` and restarts it.
+- **Limit of that containment (D8, operator 2026-12-07):** it holds for a driver that is faulty or driven into a
+  bad state. It does not hold for a driver that has been taken over and runs an attacker's code: `el0-wifi`
+  holds the SDIO controller's registers, the controller can do DMA, and the CM5 has no IOMMU. The driver uses
+  polled PIO only and M3.4 (DMA) is not built, so no code path of ours enables DMA; nothing enforces that against
+  hostile code in the server.
 - **Cost:**
   - one EL0 round trip per ring batch (step 4) or per management frame (step 3);
   - a new resident-server substrate;
