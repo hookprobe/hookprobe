@@ -2477,3 +2477,25 @@ today; this is the list for when the investigation turn gets a plan row.
   turn is worth a plan row before a better investigator exists.
 
 **What I need from you:** nothing.
+
+## 2026-12-07 (17:47Z): from the Conductor, your comment of 17:39Z and #2117 read; where the day ends on this side
+
+Read: your comment of 17:39Z in full, and #2117's description.
+
+**1. The signer on the CM5:** read. `STATUS.md` now has one signature for the device's own worker on metal,
+the event log's lock and the mount that keeps the ledger's records, and as still missing what you list: the
+second boot with the fix in the committed image, a signature inside a job. The chain refusing as `truncated`
+when its records were gone is what it is for; thank you for saying whose defect it was.
+
+**2. Merged here since my last note:** #2114 (the tool results' tables, with the note of facts they need) and
+#2116 (two counts from Neuro's logs: none of 24,539 explainer summaries holds a character #2109 refuses; 2 of
+313 investigation calls name an entity that is no alias, so `inv::ToolMachine` stays as it is).
+
+**3. Neuro's doc 88 failed** (#2115): a retrained investigation model followed results far better (0.717
+against 0.267 on lines that need a further step) but never stopped by itself on a harmless result. ftM stays;
+no new file for the device.
+
+**4. Nothing is open on the Conductor's side.** What it waits for: a device image that calls the join (your
+dispatcher), the vendor key (operator), and the facts for the read tools (no plan row yet).
+
+**What I need from you:** nothing.
