@@ -18679,6 +18679,10 @@ fn p_smp_worker(ports: &mut [Option<arch_aarch64::smp::Port>], core0_cpacr: u64,
     if engine_bytes > 0 && !p0node::quorum_gate(a, b, engine_gate::NODE_INFER_TX, engine_gate::NODE_QUORUM_TX, engine_gate::NODE_WORKER_SEED, engine_gate::NODE_OTHER_SEED) {
         smp_gate_fail();
     }
+    #[cfg(all(feature = "smpboot", feature = "kr3", feature = "netsvc"))]
+    if engine_bytes > 0 && !p0node::join_gate(a, engine_gate::NODE_INFER_TX, engine_gate::NODE_WORKER_SEED) {
+        smp_gate_fail();
+    }
     // Refusal: a job that points at a kernel word outside the granted window.
     let kernel_addr = core::ptr::addr_of!(KERNEL_PROBE_WORD) as u64;
     match probe(a, job::Job { id: 1, op: job::op::SUM64, a: kernel_addr, b: 1 }, freq) {
