@@ -241,8 +241,11 @@ Time, build host, quiet, five alternating runs of the reference job, every run w
 pass 358 ms against **329 ms**, an answer token 45 ms against **42 ms**, the job 33.4 s against 30.8 s: 8 %
 of each phase. The two exact speed-ups above kept a third of their build-host gain on the device, so the
 expectation there is about 3 % of the reference job (2 s of 74), for a third product that would need Neuro's
-explainer gate, a feature bit and re-signed files. **Not a product, and not proposed as one** unless a device
-row says the gain is kept. A bench image takes it with the feature `conductor-engine-entry/attn15`. `tests/hp_attn15.rs` (run with `--features attn15`) holds the NEON form to
+explainer gate, a feature bit and re-signed files. **Not a product, and dropped as one (2026-12-07).** The CM5
+row (HomePods, #2092): 71,659 ms against 74,087 ms for the reference job, 3.3 % (3.6 % of the prompt phase,
+2.3 % of the answer phase), the answer byte-identical. The build host had said 8 %; as with the two exact
+speed-ups the device keeps under half. 2.4 s of 74 does not pay for a third product. It stays a bench
+feature and nothing more (the operator's word the same day). A bench image takes it with the feature `conductor-engine-entry/attn15`. `tests/hp_attn15.rs` (run with `--features attn15`) holds the NEON form to
 the scalar one.
 
 **SwiGLU four times cheaper, the same bits (2026-12-06).** `hp::swiglu` took 9.8 ns an element on the build
