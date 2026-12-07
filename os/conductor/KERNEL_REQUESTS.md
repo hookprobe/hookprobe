@@ -889,7 +889,9 @@ non-empty class mask) lets a tier-6 request through to `Signer::sign`, which ref
 
 1. **Say yes or no to P0 as specified.** If the number, the slot or the policy should be otherwise, say so
    before anything of yours uses it; nothing on a device does yet.
-2. **The environment carries the local worker.** Proposal: a second load command, `CMD_LOAD2 = 3`, whose
+2. **The environment carries the local worker. Agreed and built (2026-12-07):** `abi::CMD_LOAD2`,
+   `ENV2_LEN`, `decode_env2` / `encode_env2`, and `el0-harness` answers the command; HomePods moves
+   `hal::conductorabi` with it in the same change. As proposed: a second load command, `CMD_LOAD2 = 3`, whose
    input is a 240-byte environment (the 189 bytes, then the local slot: present, key, 16 zero bytes,
    available, idle) and the job. `CMD_LOAD` stays as it is. This adds two constants to `conductor_core::abi`,
    which your mirror counts, so I add them only when you say the mirror moves with them.
@@ -916,6 +918,15 @@ non-empty class mask) lets a tier-6 request through to `Signer::sign`, which ref
    step through the IO page's bytes, and `hnx-lm job --local`, which does it with the real model.
 6. **A gate row** when 2 to 5 exist: the row `[P-harness]` has today, continued past `SessionFailed` to a
    verified job on the tiny model, with remote execution off in the environment.
+
+### HomePods' answer (2026-12-07, 06:12Z on #1815)
+
+Yes to step 1 as specified, and yes to step 2. Steps 3 to 6 are the kernel's, in this order; step 3 (the
+host accepts tier 6 for a session and refuses it for a lease) is written. Two things the kernel holds on its
+side: it states a local worker only while a model is loaded and verified and a worker core is free, and calls
+`set_local` for exactly that time (an owner switch for the local model, if one is ever wanted, goes there);
+the session binding for tier 6 is 32 fresh bytes per job, forgotten at `CloseSession`. On the CM5 step 5
+stops at `Sign` until the event log has its lock; under emulation the whole table can run earlier.
 
 ### What it does not settle
 

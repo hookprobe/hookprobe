@@ -177,3 +177,64 @@ fn a_whole_job_runs_through_the_bytes() {
     assert!(r.events_through_bytes >= 4, "{}", r.events_through_bytes);
     assert_eq!(r.events_too_large, 0);
 }
+
+/// `CMD_LOAD2`'s environment (KR-11): the 189 bytes of `CMD_LOAD`, then this device's own worker core. It
+/// round-trips; the old environment is its prefix, unchanged; a local worker with a way out of the device, a
+/// flag that is not 0 or 1, an absent slot that is not empty and a wrong length are refused.
+#[test]
+fn the_second_environment_carries_the_devices_own_worker() {
+    assert_eq!((ENV_LEN, ENV2_LEN, CMD_LOAD, CMD_EVENT, CMD_LOAD2), (189, 240, 1, 2, 3));
+    let pk = public_key(&WORKER_SEED);
+    let mut env = env_with(policy_p1(), pk, Tier::P1);
+    env.workers[0] = env_with(Default::default(), pk, Tier::P0).workers[0];
+    let mut b = [0u8; ENV2_LEN];
+    encode_env2(&env, &mut b).expect("encodes");
+    assert_eq!(decode_env2(&b), Some(env));
+    // The first 189 bytes are CMD_LOAD's environment: a harness loaded that way sees no local worker.
+    let mut old = [0u8; ENV_LEN];
+    encode_env(&env, &mut old).unwrap();
+    assert_eq!(&b[..ENV_LEN], &old[..]);
+    assert!(decode_env(&old).is_some_and(|e| !e.workers[0].present && e.workers[1..] == env.workers[1..]));
+    // No local worker: the slot is all zero.
+    let none = env_with(policy_p1(), pk, Tier::P1);
+    let mut z = [0u8; ENV2_LEN];
+    encode_env2(&none, &mut z).unwrap();
+    assert!(z[ENV_LEN..].iter().all(|&x| x == 0));
+    assert_eq!(decode_env2(&z), Some(none));
+    // Refusals.
+    let bad = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut v = b.to_vec();
+        f(&mut v);
+        assert!(decode_env2(&v).is_none(), "{:?}", &v[ENV_LEN..]);
+    };
+    bad(&|v| v[ENV_LEN + 33] = 1); // an egress policy for the local worker
+    bad(&|v| v[ENV_LEN] = 2); // present is not a flag
+    bad(&|v| v[ENV2_LEN - 1] = 7); // idle is not a flag
+    bad(&|v| v[ENV_LEN] = 0); // absent, but a key and flags are there
+    bad(&|v| v.push(0));
+    bad(&|v| v.truncate(ENV2_LEN - 1));
+    bad(&|v| v.truncate(ENV_LEN));
+    bad(&|v| v[32] = 2); // the remote part is still checked
+}
+
+/// A standalone device's whole job with the environment taken through `CMD_LOAD2`'s bytes: remote execution
+/// off, the device's own worker, a verified answer and no lease.
+#[test]
+fn a_standalone_job_runs_from_the_second_environment() {
+    let policy = conductor_core::class::OwnerPolicy::default();
+    let mut b = [0u8; ENV2_LEN];
+    encode_env2(&env_with(policy, public_key(&WORKER_SEED), Tier::P0), &mut b).unwrap();
+    let env = decode_env2(&b).expect("the harness decodes what the host wrote");
+    let mut k = Kernel::new(policy, Tier::P0);
+    let mut w = MockWorker::new(Tier::P0, vec![r#"{"verdict":"insufficient_evidence","severity":"medium","summary":"ok","evidence":["F1"],"entities":[],"next_step":"investigate","confidence":50}"#.to_string()]);
+    let mut h = Box::new(Harness::new());
+    let r = k.run(&mut h, &JobBuilder::default().encode(), env, &mut w);
+    assert!(matches!(r.outcome, Some(conductor_core::harness::Outcome::Verified(_))), "{:?}", r.outcome);
+    assert_eq!((w.calls, r.leases_started, r.sessions_opened.as_slice()), (1, 0, &[Tier::P0][..]));
+    // The same job loaded through CMD_LOAD's environment has no provider: remote execution is off.
+    let mut old = [0u8; ENV_LEN];
+    old.copy_from_slice(&b[..ENV_LEN]);
+    let mut h = Box::new(Harness::new());
+    let r = k.run(&mut h, &JobBuilder::default().encode(), decode_env(&old).unwrap(), &mut w);
+    assert_eq!(r.outcome, Some(conductor_core::harness::Outcome::Refused(conductor_core::place::PlaceRefusal::RemoteDisabled)));
+}
