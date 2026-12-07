@@ -348,6 +348,28 @@ there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduc
   (`RUSTFLAGS="-C target-feature=+strict-align"` reproduces the old device build) and compare instructions and
   cycles with `/usr/bin/time -l`; `llvm-mca -mcpu=cortex-a76` gives the per-loop cost.
 
+## A tool's result as text: the exposure lookup (2026-12-07)
+
+An investigation's read tools are answered by the device (`RunTool`). The harness parses and authorises the
+call and writes `RESULT <tool> <alias>: <text>` into the next call's context; until now nothing said what
+`<text>` is, and the mock answered.
+
+- **`lookup_exposure` is defined** (`neuro_contract::results::exposure_text`, `no_std`): Neuro's
+  `exposure.py` `render`, byte for byte. Twenty-one vectors written by that script on the repository's table
+  are reproduced (every device class, the unknown class, five product matches); a drift gate reads the
+  script's fixed words. Only the table's own values pass: an id that is not an ATT&CK id or a CVE id, or more
+  entries than the reference writes, is refused, and a class the table does not know is the unknown class.
+- **What it means** (`exposure_meaning`): a product match supports going on; a class alone and the unknown
+  class mean nothing either way. It never clears an alert.
+- **The other three read tools have no device wording, on purpose.** Neuro's models were trained and gated on
+  sentences written by hand. Neuro's rule (2026-12-07): no sentence a device writes from typed facts is used
+  before it has passed a pre-registered run, and `clears` needs a specific harmless explanation (the device
+  maker's own service, a known update or content host, the owner's own job); "within its baseline" and
+  "nothing found" are `none`. Neuro would write those tables and run that test; it needs the operator's go.
+
+Not done, and not the Conductor's: the lookup itself (the table on the device, the device's class and product),
+which is kernel data.
+
 ## C0 boundaries (as approved)
 
 No change to `os/kernel` · no x86 dependency · no cloud deployment · no change to packet enforcement · no new

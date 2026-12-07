@@ -67,7 +67,8 @@ In this order. Each is a library or a build-host tool with tests; the kernel wir
   interfaces the kernel has today (the harness ABI's `CMD_LOAD` / `CMD_EVENT`, the signer call, the worker's
   frame in and frame out, the ledger append), with the real engine behind the worker, and writes the order of
   calls as a table for `KERNEL_REQUESTS.md` (KR-11).
-- **C. Tool results as a contract.** For each of Neuro's investigation tools, the typed result and its exact
+- **C. Built 2026-12-07 for the one tool that has a reference** (`lookup_exposure`; `README.md`, "A tool's
+  result as text"). The other three wait for Neuro's sentence tables and a gated run (operator's go). As planned: For each of Neuro's investigation tools, the typed result and its exact
   `RESULT` text, so the kernel's lookups have one definition to fill.
 - **D. The licence notice.** `hnx-lm pack --release` writes the base model's notice beside the file.
 
