@@ -170,10 +170,12 @@ fn p3_gets_public_only_and_only_heqk_tiers_exist() {
     assert!(!conductor_core::class::allowed(DataClass::Fingerprint, Tier::P3, &p));
     assert!(!conductor_core::class::allowed(DataClass::Fingerprint, Tier::P2, &p), "fleet_mesh not built");
     // ADR 0071 amendment A1: the GPU confidential VM (4) and the external API (5) are not providers.
-    for gone in [0u8, 4, 5, 6, 255] {
+    // 0 names no provider (an all-zero capability is for nobody); 6 is this device's own worker core.
+    for gone in [0u8, 4, 5, 7, 255] {
         assert_eq!(Tier::from_u8(gone), None, "tier {gone}");
     }
-    assert_eq!(Tier::PREFERENCE, [Tier::P1, Tier::P3]);
+    assert_eq!(Tier::from_u8(6), Some(Tier::P0));
+    assert_eq!(Tier::PREFERENCE, [Tier::P0, Tier::P1, Tier::P3]);
     // A capability for a removed tier is not signed, and an environment that enables one does not decode.
     for gone in [4u8, 5] {
         let mut k = Kernel::new(policy_p1(), Tier::P1);

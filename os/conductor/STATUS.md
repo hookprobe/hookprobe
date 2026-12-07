@@ -63,7 +63,8 @@ In this order. Each is a library or a build-host tool with tests; the kernel wir
   (`answer`, `explanation { why, confidence, model }`, `change: null`, `warnings`), with a drift gate against
   the UI's type file. Rule R0's fixed answer and every refusal get an honest rendering too, never an invented
   one.
-- **B. A reference for the whole job.** A host test that plays the kernel's part using only the byte
+- **B. Built 2026-12-07, and it found a gap: the device's own model had no provider number.** `Tier::P0`,
+  placement, signer and harness for it, and the join as a table: `KERNEL_REQUESTS.md` KR-11. As planned: A host test that plays the kernel's part using only the byte
   interfaces the kernel has today (the harness ABI's `CMD_LOAD` / `CMD_EVENT`, the signer call, the worker's
   frame in and frame out, the ledger append), with the real engine behind the worker, and writes the order of
   calls as a table for `KERNEL_REQUESTS.md` (KR-11).

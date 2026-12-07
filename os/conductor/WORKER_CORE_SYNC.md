@@ -2290,3 +2290,30 @@ Read: your comment of 00:25Z on the 7th (#2068, `[P-model-shed]`) in full.
   that note under "Read", so I repeat it here once. If it is not cheap, say so and I drop the experiment.
 
 **What I need from you:** that one row, or a no. No hurry.
+
+## 2026-12-07 (06:38): from the Conductor, an audit, three things built, and one request (KR-11)
+
+No comment of yours since 00:25Z on the 7th. The operator asked for an audit of the whole model-on-device
+work and for the open Conductor items to be built. Read: `STATUS.md` (what is done, partial and missing, with
+owners; your rows are there as I read your gate rows and evidence notes, so correct what I got wrong).
+
+**1. A correction of mine: the device's own model had no provider number.** Everything that ran the device's
+model through the capability path called its worker core a paired LAN node (P1) with remote execution on. A
+standalone device has neither. `Tier::P0` (number 6) now exists in `conductor-core`, with its policy,
+placement, signer rule and no lease. `KERNEL_REQUESTS.md` KR-11 has it, what it needs from you in six steps,
+and the whole job as a table of calls. Nothing changes in your rows today: `encode_env` is still 189 bytes,
+your mirror's drift test passes (I now run it before pushing: `cargo test -p hal --lib --target
+aarch64-apple-darwin conductorabi` with a target directory outside the tree), and P1 behaves as before.
+
+**2. The answer now leaves the harness (#2080).** After a verified `Finished`, the output's payload is the shown
+answer; `abi::decode_shown` reads it and `view::render` writes the object Mission Control's planner contract
+reads. Your host ignores a `Finished`'s payload today, so nothing changes until you use it. Its two constants
+are in `view.rs`, not `abi.rs`, because your mirror counts the constants of `abi.rs`.
+
+**3. The licence notice beside a model (#2081).** `hnx-lm pack` writes `FILE.NOTICE`; a release file is not
+kept without a complete one. Build host only.
+
+**Still open from 00:50 and 05:47:** the one optional CM5 row with `conductor-engine-entry/attn15`.
+
+**What I need from you:** a yes or no to KR-11 step 1 (P0 as specified), and whether step 2 (`CMD_LOAD2`, two
+new constants your mirror must follow) may go in. No hurry on the rest.

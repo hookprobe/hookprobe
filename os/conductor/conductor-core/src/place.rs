@@ -27,13 +27,13 @@ pub struct Env {
     /// The device's delegation PUBLIC key (the harness verifies what the signer returns).
     pub device_pk: [u8; 32],
     pub policy: OwnerPolicy,
-    /// Indexed by tier number (1..=3); index 0 unused.
+    /// Indexed by [`Tier::slot`]: 0 is this device's own worker core, 1..=3 the remote tiers.
     pub workers: [WorkerInfo; Tier::SLOTS],
 }
 
 impl Env {
     pub fn worker(&self, t: Tier) -> Option<&WorkerInfo> {
-        self.workers.get(usize::from(t as u8)).filter(|w| w.present)
+        self.workers.get(t.slot()).filter(|w| w.present)
     }
 }
 
@@ -71,12 +71,17 @@ pub fn place(required_mask: u8, energy_policy: u8, env: &Env) -> Result<Tier, Pl
 
 /// As [`place`], skipping tiers in `exclude` (tiers whose worker already declined this job's SLO).
 pub fn place_excluding(required_mask: u8, energy_policy: u8, env: &Env, exclude: u8) -> Result<Tier, PlaceRefusal> {
-    if !env.policy.remote_enabled {
+    let local = env.worker(Tier::P0).is_some();
+    if !env.policy.remote_enabled && !local {
         return Err(PlaceRefusal::RemoteDisabled);
     }
     let mut data_ok = false;
     let mut busy = false;
     for t in Tier::PREFERENCE {
+        // A device with no model of its own is placed exactly as before P0 existed.
+        if t == Tier::P0 && !local {
+            continue;
+        }
         if !env.policy.tier_enabled(t) || !mask_allowed(required_mask, t, &env.policy) {
             continue;
         }
