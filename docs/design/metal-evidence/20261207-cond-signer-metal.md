@@ -39,3 +39,27 @@ dropped.
 - One signature per run. No job, no dispatcher, no worker involved: the signer is called from the AP loop once.
 - `condreset` erases this bench's ledger records and zeroes its counter, epoch and anchor. Operator-approved for the
   bench (2026-12-07). It is forbidden in a shipping image.
+
+## Addendum, the same evening: the second boot, and a reader defect it exposed
+
+Main with the mount fix (e3710ef0c) was committed on the bench (`COMMITTED slot a`), then two never-committing
+trials. Logs: `serial-m2117.txt`, `serial-cond4r.txt`, `serial-cond4m.txt`.
+
+| run | image | result |
+|---|---|---|
+| 4 | `condreset` | `[COND-RESET] PASS`: one stale ledger record (ring seq 161, left by run 3) erased, six sectors zeroed; signed, counter 0 -> 1; ledger `chain=ok entries=2`. |
+| | main, cold boot after it | 164 records in the ring: the two ledger records are kept by main's mount. |
+| 5 | `condmetal`, no reset | at first use `[cond-ledger] chain=ok entries=2 window=1..2 tokens_left=63/64`: the chain written in run 4 read back after two reboots; signed again, counter 1 -> 2, 71 ms; ledger `entries=3`, tokens 62/64; `reboot view PASS`. |
+
+So the second boot holds: the counter, the anchor and the ledger's records survive reboots through the committed
+image, and the next signature continues the chain.
+
+**The reader defect (older than this work, fixed in this PR).** After run 4 erased one slot, the boot line showed
+345 detections where 346 were on disk. `LogStore::for_each` / `for_each_sealed` started at `next_seq - count`;
+when the mount drops a record (torn, tampered, erased) `count` is one less than the window, so the reader skipped the
+OLDEST record instead. Nothing was lost on disk. The readers now walk the whole live window (`next_seq - nslots`),
+and `[P-evlog]`'s tamper case checks that the oldest record is still delivered. Run 4's `reboot view FAIL` was my
+check comparing record counts across that erase; it now compares the head.
+
+Not shown: this reader fix on the device (the bench's ring still has the hole at seq 161, so the first boot of an
+image with the fix should read one detection more).

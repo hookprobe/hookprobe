@@ -360,7 +360,10 @@ impl LogStore {
         if self.count == 0 {
             return Ok(());
         }
-        let start = self.next_seq.saturating_sub(self.count);
+        // The whole live window, not the last `count` slots: when the mount dropped a record (torn, tampered, or
+        // erased) `count` is smaller than the window, and counting back from the head would hide the OLDEST
+        // records instead (found on the CM5, 2026-12-07). An empty or foreign slot fails the checks below.
+        let start = self.next_seq.saturating_sub(self.nslots);
         for seq in start..self.next_seq {
             let mut sec = [0u8; SEC];
             store.read_sector(self.slot_lba(seq), &mut sec)?;
@@ -390,7 +393,10 @@ impl LogStore {
         if self.count == 0 {
             return Ok(());
         }
-        let start = self.next_seq.saturating_sub(self.count);
+        // The whole live window, not the last `count` slots: when the mount dropped a record (torn, tampered, or
+        // erased) `count` is smaller than the window, and counting back from the head would hide the OLDEST
+        // records instead (found on the CM5, 2026-12-07). An empty or foreign slot fails the checks below.
+        let start = self.next_seq.saturating_sub(self.nslots);
         for seq in start..self.next_seq {
             let mut sec = [0u8; SEC];
             store.read_sector(self.slot_lba(seq), &mut sec)?;
