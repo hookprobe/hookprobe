@@ -21,6 +21,8 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 cm5 = []
 # BENCH ONLY (kernel `coarse-bench`): the Conductor's cheaper matrix product, selected per job by ENGINE_INFER_COARSE.
 coarse-bench = ["conductor-engine-entry/coarse-bench", "heqk-worker/coarse-bench"]
+# BENCH ONLY (kernel `attn15`): the Conductor's experiment, attention scores at 15 bits (changes the numbers).
+attn15 = ["conductor-engine-entry/attn15"]
 
 [[bin]]
 name = "worker-engine"
