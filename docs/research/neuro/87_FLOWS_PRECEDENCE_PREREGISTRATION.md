@@ -122,3 +122,20 @@ The conditions are doc 86's, unchanged:
 
 **Disclosed:** the scripts were dry-run on two hand-written cases, not from any set, to check the rendering and the
 gate's arithmetic. No model ran.
+
+## 8. Seal (2026-12-07, before any model has seen v11)
+
+- **inv-blind v11, typed file:** `ecc6c7161533592ebc65d591b2df8fb0f61998ade5345336379d7cfdbb91b31a`.
+- **The author** reported writing every case by hand in its own directory, with no repo access and no network. Its
+  validator failed once, on a bug in the validator itself: a domain-alias pattern cut at the first hyphen. Once the
+  pattern was fixed, it passed. No case changed.
+- **Seal checks: PASS** (typed checks, and inv_seal on the AUTH form).
+  - 120 cases: multi 60, clears 60, of which 14 are Romanian.
+  - 144 RESULT lines: reputation 58, flows 45, exposure 22, dns 19.
+  - 96 cases have one result and 24 have two.
+  - Collisions with inv-blind v1–v10: 0.
+- **Device outcomes, counted by `render87` (no model):** clears 54, none 51, supports 39. The reported-only reading
+  in which `isp` clears gives clears 60.
+- **The second annotator's sample** (30 cases) and **the labeller's input** (144 lines, shuffled, keyed) were prepared
+  by the scripts.
+- I have not opened any case text.
