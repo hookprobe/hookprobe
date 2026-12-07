@@ -139,3 +139,55 @@ gate's arithmetic. No model ran.
 - **The second annotator's sample** (30 cases) and **the labeller's input** (144 lines, shuffled, keyed) were prepared
   by the scripts.
 - I have not opened any case text.
+
+## 9. Result (2026-12-07): PASS, C1–C5 all hold
+
+The seal was pushed (#2107) before ftM ran.
+- **Annotator agreement:** 29/30 = 0.967.
+- **Labeller outcomes:** supports 52, clears 53, none 39. SHA-256 of `outcomes.json`:
+  `6f202870480ef3145456ae8a53f9c732901bdd93ce961111222aea0bcd02c7d5`.
+- **ftM ran once per rendering,** 17:48–17:50 EET. Outputs are in `~/.cache/hookprobe-neuro/inv87/`.
+
+| Arm | step_ok, all 120 | multi | clears |
+|---|---|---|---|
+| REF: author sentences, labeller outcomes, stop rule | 0.550 | 0.200 | 0.900 |
+| **SYS: device sentences, device outcomes, stop rule** | **0.558** | **0.183** | **0.933** |
+| SYS-isp (reported only) | 0.558 | 0.183 | 0.933 |
+| ftM on AUTH, no stop rule | 0.492 | 0.200 | 0.783 |
+| ftM on DEV, no stop rule | 0.467 | 0.183 | 0.750 |
+| always none | 0.500 | 0.000 | 1.000 |
+
+**Decision, as registered: PASS.**
+
+| | Result |
+|---|---|
+| C1 | +0.008 |
+| C2 | −0.017 |
+| C3 | 1 false stop; the labeller also typed that line `clears` |
+| C4 | 0.933 |
+| C5 | no unreturned CVE id |
+
+- **SYS against REF:** 4 cases right only under SYS, 3 only under REF; McNemar p = 1.0.
+- **Outcome agreement, device against labeller:** 129/144 lines.
+  - Clears: device 54, labeller 53, both 52.
+  - In doc 86 the device had 35 against 62.
+- **SYS-isp is identical to SYS on v11:** the 6 lines `isp` would clear did not change any case's score. So v11 gives
+  no data for or against the operator's `isp` ruling. The gated rule `isp` → `none` stands.
+
+**What the PASS means, and what it does not:**
+- **The device's tables now type outcomes as well as an independent labeller does,** and under the stop rule they lose
+  nothing against author-written sentences. That is the question doc 87 asked.
+- **The investigator is still weak after a result whatever the wording.** Multi is 0.183 (SYS) and 0.200 (REF). The
+  whole system beats always-none (0.500) by 0.058, through the stop rule. That is doc 86's finding, unchanged. The next
+  gain has to come from ftM reading results, not from the tables.
+
+**For the Conductor:**
+- Results87's sentences and outcomes may be enabled on the device, with `isp` → `none`.
+- The Rust mirror must reproduce `results87.result` byte for byte on
+  `docs/research/neuro/data/results87-vectors.jsonl`.
+  - 569 vectors, 75 of them invalid facts that must raise; generated with seed 87.
+  - Each vector gives the line, the outcome and the `isp`-clears outcome.
+  - SHA-256 `b10ba7b3779338dc3cc44fed4e73e9ab5f592e4c471a46d4540440cad469ed45`.
+  - A drift gate is required.
+
+**Spent:** inv-blind v11.
