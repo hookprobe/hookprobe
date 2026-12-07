@@ -189,7 +189,7 @@ static mut NET: mcstate::NetInfo = mcstate::NET0;
 static mut POLICY_STATE: (u8, u64) = (0, 0);
 /// The AP's IPv6 LAN router + stateful firewall (module level so the BSS bounce paths can reach it).
 #[cfg(feature = "cm5")]
-static mut V6: arch_aarch64::ip6lan::V6Lan = arch_aarch64::ip6lan::V6Lan::new();
+static mut V6: slot::Late<arch_aarch64::ip6lan::V6Lan> = slot::Late::new();
 
 /// Live-apply follow-up (IPv6 at an AP restart): the BSS was bounced (a live Wi-Fi apply / revert; the Wi-Fi self-heal
 /// bounce / firmware reload) — every station re-associates, so its SAVI bindings, neighbour entries and IPv6 pinholes are
@@ -227,6 +227,7 @@ mod mcserve;
 // ADR 0051 — the EL0 TLS server loader + bounded-excursion driver.
 #[cfg(feature = "mctls")]
 mod tlshost;
+mod slot;
 #[cfg(feature = "netsvc")]
 mod netcfg;
 // M4.2a — PQC secure-channel crypto PRIMITIVES + KATs (framing-agnostic). Behind
@@ -6291,7 +6292,7 @@ fn cm5_p10_probe() {
                                             }
                                             st.set_leases(&dh);
                                             // Parity G15: new detections -> the signed POLICY.TXT `export syslog` collector.
-                                            if let Some(ex) = unsafe { (*core::ptr::addr_of!(POLICY)).export } {
+                                            if let Some(ex) = unsafe { (&*core::ptr::addr_of!(POLICY)).export } {
                                                 // G0 step 5b: apcore::siem_export (RFC 5424 / OCSF over UDP, 32 per beat, via WAN or mgmt)
                                                 let mut hw = ApHw { up: &up, wh: &whealth };
                                                 let mut ss = apcore::SiemStats { sent: siem_sent, lost: siem_lost, unrouted: siem_unrouted };
@@ -16052,7 +16053,7 @@ fn alloc_free_hex(v: u16) -> u16 {
 pub const WAN_8_3: &[u8; 11] = b"WAN     TXT";
 pub const POLICY_8_3: &[u8; 11] = b"POLICY  TXT";
 /// The operator's WAN policy (POLICY.TXT): interface-attached ACLs + prefix lists, routes (task #26).
-pub static mut POLICY: hal::policy::Policy = hal::policy::Policy::new();
+pub static mut POLICY: slot::Late<hal::policy::Policy> = slot::Late::new();
 
 /// WAN.TXT link keys (VLAN / QinQ / management sub-interface).
 fn load_wan_link<D: hal::BlockDev>(dev: &D) -> Option<Result<hal::WanLink, hal::WanCfgErr>> {
