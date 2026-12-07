@@ -101,11 +101,10 @@ conring = ["cm5"]
 # budget (`hal::thermal::Budget`). `[THERMAL]` line in the AP status block; an engine job starts only the helpers the
 # budget allows (never fewer than its lead core).
 soctemp = ["cm5"]
-# Bench (2026-12-06): core 0 really waits when the AP loop has nothing to do (two `wfe`, then a longer wait after a quiet
-# streak). Not in a shipping image until the operator's shipping change (shipping_guard).
+# Shipping (operator 2026-12-06): core 0 really waits when the AP loop has nothing to do (two `wfe`, then a longer wait
+# after a quiet streak).
 idle-deep = ["cm5"]
-# Bench (2026-12-06): a control reply the firmware holds is kicked loose after 20 ms, not 150 ms (core 0's loop gap).
-# Not in a shipping image until the metal rows and the operator's shipping change (shipping_guard).
+# Shipping (operator 2026-12-06): a control reply the firmware holds is kicked loose after 20 ms, not 150 ms.
 ctl-kick-fast = ["apmc", "arch-aarch64/ctl-kick-fast"]
 # BENCH ONLY: the reading is the build-time status word HEQK_SOCTEMP_FAKE_RAW, to walk the shed path on a cool board.
 soctemp-fake = ["soctemp"]
