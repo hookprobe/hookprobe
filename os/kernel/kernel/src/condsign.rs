@@ -944,7 +944,7 @@ impl CounterStore for Store {
 }
 
 /// The durable delegation counter (0 = never used).
-#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5"))))]
+#[cfg(any(all(feature = "smpboot", feature = "netsvc"), all(feature = "p15-write", not(feature = "cm5")), feature = "condmetal"))]
 fn counter_now() -> Option<u64> {
     with_store(|d, c, _| load(d, c, crate::g19ctr::MAGIC_COND_CTR))
 }
@@ -1557,6 +1557,102 @@ pub fn with_gate_signer<R>(f: impl FnOnce([u8; 32]) -> R) -> Option<R> {
     r
 }
 
+/// Bench `condmetal` (CM5): the signer on the device, once at boot after the evidence log is open. The delegation
+/// keys are derived from the device key and stay installed. Then one check: a tier-6 request is refused with no local
+/// key stated, signed with one (the capability verifies under the delegation key and carries the next counter), and
+/// refused again after the key is withdrawn. The signature and both refusals leave ledger records in the evidence ring.
+#[cfg(feature = "condmetal")]
+pub fn metal_check(srk: &[u8; 32]) {
+    use conductor_core::cap::{self, SignRequest};
+    macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
+    let t0 = crate::clock::ticks();
+    if !install_keys(Some(srk)) {
+        kprint!(" [COND-METAL] FAIL the delegation keys could not be installed\n");
+        return;
+    }
+    let Some(dpk) = delegation_public_key() else {
+        kprint!(" [COND-METAL] FAIL no delegation key after install\n");
+        return;
+    };
+    #[cfg(feature = "condreset")]
+    metal_reset();
+    const LOCAL: [u8; 32] = [0x60; 32];
+    let mut body = [0u8; BODY_LEN];
+    let enc = HpExec { version: VERSION, req: SignRequest { tier: Tier::P0 as u8, operations: 1, max_input_units: 1, max_output_units: 1, max_compute_ms: 1, max_response_bytes: 1, ttl_ms: 1000, data_classes: 1, worker_public_key: LOCAL, ..SignRequest::ZERO }, expiry_ms: 1, ..HpExec::ZERO }.encode(&mut body).is_some();
+    let now = uptime_ms();
+    let c0 = counter_now();
+    let unstated = conductor_sign(&body, now);
+    set_local(Some(LOCAL));
+    let signed = conductor_sign(&body, now);
+    set_local(None);
+    let withdrawn = conductor_sign(&body, now);
+    let c1 = counter_now();
+    let opened = signed.as_ref().ok().and_then(|b| cap::open(b, &dpk).ok());
+    let ok = enc && unstated == Err(REF_NOT_PAIRED) && withdrawn == Err(REF_NOT_PAIRED) && opened.is_some_and(|c| c.req.tier == Tier::P0 as u8 && c.req.worker_public_key == LOCAL && Some(c.counter) == c0.map(|x| x + 1)) && c1 == c0.map(|x| x + 1);
+    let ms = u128::from(crate::clock::ticks().wrapping_sub(t0)) * 1000 / u128::from(crate::clock::freq().max(1));
+    kprint!(
+        " [COND-METAL] {} the Conductor signer on this device: keys from the device key; tier 6 with no local key -> {:?}; with the key stated -> {} (capability verifies under the delegation key, counter {:?} -> {:?}, epoch {:?}); after the key is withdrawn -> {:?}; evidence log entries refused while in use {}; {} ms\n",
+        if ok { "PASS" } else { "FAIL" }, unstated.err(), match &signed { Ok(_) => "signed", Err(_) => "REFUSED" }, c0, c1, opened.map(|c| c.revocation_epoch), withdrawn.err(), crate::evlog::refused(), ms
+    );
+    if let Err(c) = signed {
+        kprint!("   [COND-METAL] sign refused with code {:#x}\n", c);
+    }
+    // What the next boot will find: the ring mounted again from the disk, then the ledger's boot check again.
+    let mut scan = None;
+    crate::evlog::with(&mut |l, s| scan = l.rescan(s));
+    let again = claimed_all(|d, g, led| {
+        let k = lkeys()?;
+        ledger_load(d, g, led, &k);
+        Some((led.loaded, led.broken.is_none(), led.entries, led.head.seq))
+    });
+    let kept = matches!(scan, Some((a, b)) if a == b) && matches!(again, Ok(Some((true, true, n, _))) if n >= 1);
+    kprint!(
+        " [COND-METAL] reboot view {} a fresh mount of the evidence ring finds (next_seq, records) {:?}, mounted {:?}; the ledger's boot check again: (loaded, chain ok, entries, head) {:?}\n",
+        if kept { "PASS" } else { "FAIL" }, scan.map(|s| s.0), scan.map(|s| s.1), again.ok().flatten()
+    );
+}
+
+/// Bench only, operator-approved (2026-12-07): this device's Conductor state back to "never signed". The ledger's
+/// records leave the evidence ring (their slots are zeroed; detection records are not touched), then the six
+/// sectors of CondCtr / CondEpoch / CondAnchor are zeroed. Runs before the ledger is first used in this boot.
+#[cfg(feature = "condreset")]
+fn metal_reset() {
+    macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
+    let Some(k) = lkeys() else {
+        kprint!(" [COND-RESET] FAIL no ledger keys\n");
+        return;
+    };
+    let (mut seqs, mut n) = ([0u64; 16], 0usize);
+    let (mut before, mut erased, mut after) = (None, 0usize, None);
+    crate::evlog::with(&mut |l, s| {
+        before = l.rescan(s).map(|r| r.0);
+        l.for_each_rt(s, &k.lseal, RT_COND_LEDGER, &mut |f, _| {
+            if n < seqs.len() {
+                seqs[n] = f;
+            }
+            n += 1;
+        });
+        for f in &seqs[..n.min(seqs.len())] {
+            erased += usize::from(l.erase(s, *f));
+        }
+        after = l.rescan(s).map(|r| r.0);
+    });
+    let zeroed = claimed_all(|d, g, led| {
+        led.loaded = false; // the boot check runs again, on the zeroed state
+        let mut ok = true;
+        for lba in [g.ctr, g.ctr + 1, g.epo, g.epo + 1, g.anc, g.anc + 1] {
+            let mut back = [0xffu8; 512];
+            ok &= d.write_block(lba, &[0u8; 512]).is_ok() && d.read_block(lba, &mut back).is_ok() && back == [0u8; 512];
+        }
+        Some(ok)
+    });
+    let ok = n <= seqs.len() && erased == n && zeroed == Ok(Some(true));
+    kprint!(
+        " [COND-RESET] {} bench reset of the Conductor state: ledger records in the evidence ring {} at {:?}, erased {}; ring (next_seq, records) {:?} -> {:?}; six sectors zeroed and read back: {:?}\n",
+        if ok { "PASS" } else { "FAIL" }, n, &seqs[..n.min(seqs.len())], erased, before, after, zeroed
+    );
+}
+
 // ------------------------------------------------------------------ [P-cond-durable] (H2)
 
 /// `[P-cond-durable]` (QEMU two-boot, validate.sh: a p15-write + kr3 build, one file-backed disk whose MBR carries the
@@ -1781,7 +1877,7 @@ const ANCHOR_TAG: &[u8] = b"hookprobe/conductor/ledger-anchor/v1\0";
 const ANCHOR_BODY: usize = 104;
 /// CM5: the shared evidence ring is not wired until `evlog::with` has a lock (pre-G46): every Sign is refused.
 #[cfg(all(feature = "cm5", feature = "appersist"))]
-const CM5_LEDGER_WIRED: bool = false;
+const CM5_LEDGER_WIRED: bool = cfg!(feature = "condmetal"); // bench only (operator 2026-12-07): `evlog::with` has its lock
 
 /// Why the ledger stopped (boot check or a failed write this boot).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

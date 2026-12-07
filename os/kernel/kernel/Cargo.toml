@@ -266,7 +266,17 @@ wl-nobuiltin = ["wlmetal"]
 # healthy (the point where an image commits) it reboots to the previous slot instead, so the whole boot, the store's
 # boot pass included, runs once on a bench before any image with this path can commit.
 apengine = ["smp", "kr2"]
-apengine-trial = ["apengine"]
+apengine-trial = ["apengine", "bench-nocommit"]
+# BENCH ONLY: an image that confirms HBoot's trial watchdog, runs the whole boot, and reboots to the previous slot at the
+# point where a healthy trial would commit. Nothing with a new boot-time storage path commits before it ran once.
+bench-nocommit = []
+# BENCH ONLY (CM5, operator's go 2026-12-07): the Conductor signer on the device. The delegation keys are derived from
+# the device key at boot, the ledger uses the evidence log's ring (KR-3 (6)), and one tier-6 capability is signed as a
+# check ([COND-METAL]). Writes durable state: CondCtr / CondEpoch / CondAnchor and ledger records in the evidence ring.
+condmetal = ["kr3", "bench-nocommit"]
+# Bench only, operator-approved 2026-12-07: zero this device's Conductor state (CondCtr / CondEpoch / CondAnchor)
+# and erase its ledger records from the evidence ring before the signer check. Never in a shipping image.
+condreset = ["condmetal"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
