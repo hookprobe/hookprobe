@@ -53,6 +53,13 @@ pub const ST_PANIC: u32 = 0xdead;
 /// env = device_pk[32] policy[4] then, for tiers 1..=3: present u8, pk[32], egress[16], available u8, idle u8.
 pub const ENV_LEN: usize = 32 + 4 + 3 * (1 + 32 + 16 + 1 + 1);
 
+/// IN = env2 ‖ job bytes: as [`CMD_LOAD`], with an environment that also states this device's own worker core
+/// (`Tier::P0`, Conductor KR-11 step 2, agreed 2026-12-07). Resets the harness.
+pub const CMD_LOAD2: u32 = 3;
+/// The environment of [`CMD_LOAD2`]: the [`ENV_LEN`] bytes, then the local slot in the same form (present u8,
+/// pk[32], egress[16] all zero, available u8, idle u8).
+pub const ENV2_LEN: usize = ENV_LEN + (1 + 32 + 16 + 1 + 1);
+
 /// Event tags (first byte of a CMD_EVENT input).
 pub mod ev {
     pub const START: u8 = 1;
@@ -125,12 +132,14 @@ mod tests {
             "pub const ST_BAD_INPUT: u32 = 1;",
             "pub const ST_PANIC: u32 = 0xdead;",
             "pub const ENV_LEN: usize = 32 + 4 + 3 * (1 + 32 + 16 + 1 + 1);",
+            "pub const CMD_LOAD2: u32 = 3;",
+            "pub const ENV2_LEN: usize = ENV_LEN + (1 + 32 + 16 + 1 + 1);",
         ] {
             assert!(has(line), "conductor_core::abi no longer has `{line}`: update hal::conductorabi with it");
         }
         // Every `pub const` there is one here (a new constant must be mirrored).
         let n = SRC.lines().filter(|l| l.starts_with("pub const ")).count();
-        assert_eq!(n, 17, "conductor_core::abi has {n} top-level constants; hal::conductorabi mirrors 17");
+        assert_eq!(n, 19, "conductor_core::abi has {n} top-level constants; hal::conductorabi mirrors 19");
     }
 
     #[test]
@@ -179,5 +188,9 @@ mod tests {
         assert!(H_OUT_LEN + 4 <= IN_OFF);
         assert_eq!(IO_SIZE, 0x40 + 2 * 0x2800);
         assert_eq!(ENV_LEN, 189);
+        assert_eq!(ENV2_LEN, 240);
+        assert_eq!(ENV2_LEN - ENV_LEN, (ENV_LEN - 36) / 3, "the local slot has the form of one remote slot");
+        assert!(ENV2_LEN <= IN_MAX);
+        assert!(CMD_LOAD2 != CMD_LOAD && CMD_LOAD2 != CMD_EVENT);
     }
 }
