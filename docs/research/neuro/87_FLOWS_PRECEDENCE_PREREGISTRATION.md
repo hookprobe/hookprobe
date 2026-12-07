@@ -1,0 +1,124 @@
+# 87. Device RESULT tables with the flows precedence fixed (pre-registration)
+
+Status: pre-registered 2026-12-07, before inv-blind v11 exists and before any model has seen a results87 sentence.
+The operator's go was "Yes, pre-register it", in answer to "Should I pre-register a fixed flows table on a fresh set?".
+
+## 1. Why
+
+Doc 86 failed on C1, C3 and C4. Its diagnosis was made after the gate and changed nothing on v10:
+- **20 of the 27 lines the device missed as `clears` came from one precedence rule.** In `query_flows`, shape facts
+  overrode an explicit `owner_job` or `vendor_endpoints` explanation. The shapes were: outbound at least 3 times usual,
+  a local scan, new periodic connections.
+- **6 lines were reputation `isp`.** The device types `isp` as `none`; the v10 author and the labeller treated it as
+  clearing.
+
+**Doc 87 asks one question.** With only the flows precedence fixed, do the device tables pass doc 86's gate, unchanged,
+on a fresh set?
+
+## 2. The one change (`tools/neuro-research/results87.py`)
+
+- **The tables are results86, unchanged except for `query_flows`.**
+- **`explained` is `owner_job` or `vendor_endpoints`:** the outcome is `clears`. The sentence states the explanation
+  first, then any shape facts as plain facts (local devices reached, new destinations, outbound multiple, new periodic
+  connections).
+- **`explained` is `none`:** exactly results86. Shapes give `supports`, otherwise `none`.
+- **`isp`, the gated rule:** unchanged, `none`. inv-outcome-brief-v1, the rule doc 56 passed with, does not list it,
+  and the rule fails closed.
+- **`isp`, a reported-only reading:** `isp` clears when no feed lists the address. The sentence is identical; only the
+  outcome differs (`result(..., isp_clears=True)`).
+- **DNS is not changed.** v10 had 1 missed line from `vendor_only` with long subdomains. Long subdomains stay malicious
+  evidence.
+
+The self-test is `results87.py --check`: 11 vectors, plus results86's 14.
+
+**Known risk, accepted.** An explained flow now clears whatever its shape. Malware that hides inside the owner's
+registered job's traffic, or inside the vendor's endpoints, would be cleared by this tool. The flows tool cannot see
+that difference. The other tools (reputation, DNS) and the sensor's detections still can.
+
+## 3. The set: inv-blind v11 (fresh, typed, sealed)
+
+- **Author brief.** `docs/research/neuro/data/inv-brief-v11.md` is v10's brief with only the title changed. The mix is
+  the same: 60 `multi`, 60 `clears`, 12–16 Romanian, every tool in at least 15 results. The brief is kept as v10's so
+  that only the table changes between doc 86 and doc 87; that includes v10's wording of `isp`.
+- **Author.** A fresh agent with the brief alone: no repo, no tables, no earlier sets.
+- **Second annotator.** A fresh agent labels a stratified 30-case sample in the AUTH form, with v10's annotator brief.
+  Agreement below 0.75 voids the set.
+- **Outcome labeller.** A fresh agent labels every AUTH RESULT line alone, with inv-outcome-brief-v1, as in doc 56
+  and doc 86.
+- **Seal (`inv11_seal.py check`).** Doc 86's checks, plus collisions against inv-blind v1–v10. The set's SHA-256 is
+  added here before ftM runs. I open no case text before the gate.
+
+## 4. Run (`d87_chain.sh`)
+
+Doc 86's protocol, unchanged:
+- ftM Q4_K_M on llama-server b12477 with `--jinja`;
+- `inv_eval.py` with guard A;
+- one run on AUTH and one on DEV, after the seal, the agreement, the labeller's outcomes and a go flag. The go flag is
+  set once the seal commit is pushed.
+
+## 5. Decision (one look; `gate87.py`)
+
+The conditions are doc 86's, unchanged:
+- **REF_i** = no tool call if any labeller outcome is `clears`, otherwise ftM on AUTH_i.
+- **SYS_i** = no tool call if any results87 outcome (with `isp` → `none`) is `clears`, otherwise ftM on DEV_i.
+
+| | Condition |
+|---|---|
+| C1 | SYS step_ok (all 120) ≥ REF − 0.05 |
+| C2 | SYS step_ok on `multi` ≥ REF − 0.08 |
+| C3 | false stops (`multi` cases with a device `clears`) ≤ 1 |
+| C4 | SYS step_ok on `clears` ≥ 0.85 |
+| C5 | no CVE id in any SYS answer that its context did not supply |
+
+**VOID** if the annotator's agreement is below 0.75.
+
+**PASS = C1–C5 for SYS.**
+- The Conductor may enable results87's sentences and outcomes, with `isp` → `none`.
+- The Rust mirror must reproduce `results87.result` byte for byte on vectors I generate, with a drift gate.
+
+**FAIL.**
+- No device sentence is enabled.
+- No further table revision without a new pre-registration and a fresh set.
+
+**Reported, not gated:**
+- **SYS-isp**, the same arm with `isp` clearing, with its own C1–C5 line. It decides nothing. It is data for the
+  operator's `isp` ruling. If only SYS-isp passes, the result is still FAIL. Adopting the `isp` reading would need the
+  operator's ruling and a fresh set.
+- The labeller's false stops (REF).
+- ftM alone, with no stop rule, on both renderings.
+- always-none.
+- Outcome agreement, device against labeller.
+- McNemar, SYS against REF.
+
+## 6. Limits
+
+- **The diagnosis that motivates the fix came from v10.** v10 stays spent and is not re-scored with results87.
+- **C3 counts device false stops absolutely.** Doc 86's 2 false stops were lines that the labeller also typed `clears`,
+  so a stop-rule false stop is not only a table property. The gate is kept unchanged so that the change is the table
+  alone, and REF's false stops are reported beside it.
+- **ftM is weak after results whatever the wording** (doc 86: multi 0.167 / 0.200). That limits C2 for both arms, and
+  this doc does not address it.
+- **The other doc 86 limits apply unchanged:** one author's phrasing, and exposure counts present only in DEV.
+
+## 7. Pinned (SHA-256)
+
+- `tools/neuro-research/results86.py`: `ef00736513768198cf928f0cd3b6fb1f3723399a649abd1153b704b43bf4d182`
+- `tools/neuro-research/results87.py`: `a068d448e3ee24b1067d3873b7e8510cdd46ab9d5a48f2bf9c8438e054c19cd7`
+- `tools/neuro-research/render87.py`: `9f3ce1e4c341573c04de5dc4fddb8cbf14e535dd19d9364613b374f26e2c990a`
+- `tools/neuro-research/gate87.py`: `8c89b24e73cb520d71d0e4d1b44aeb444771f848ec89db10232579aa1defe805`
+- `tools/neuro-research/inv11_seal.py`: `510d2be58d665e8254764814037729acb6039ff9cc3e87a6a71a257c3fac6d6b`
+- `tools/neuro-research/d87_chain.sh`: `42989825c9e88f82a245977fed8ac1d0403c246c161b8b5d5f23118a1c9056fe`
+- `tools/neuro-research/inv_seal.py`: `7720e76972ba55935b1b49e40fc062cd2243bb77fce13812d8ff33ee1a68d721`
+- `tools/neuro-research/inv_outcomes.py`: `549a5361a1691d7ba2a7e4d043b64c7443d3930d707cba92d756fc2508706608`
+- `tools/neuro-research/inv_eval.py`: `342192c374f9480361478ff8197b6430afb58e48d99152ba5adb5b9fbbfa57e2`
+- `tools/neuro-research/exposure.py`: `934ef9274eff55514fb554da9094686d60bd4249a4df58e5eb18cada88fbaa33`
+- `tools/neuro-research/guard.py`: `0f01effe54264498894ea4973a3d597eae6322e8f4c4ef487f5d26ae7dba2938`
+- `tools/neuro-research/eval/run_eval.py`: `441cbad8c3e428392212fc63c286fd190b3cd41bb636b4689eb2671155314e81`
+- `docs/research/neuro/data/entry-paths.json`: `3f9424c04c54e95ce663f18345ee67299bfda2062aec399552a2eafaa8d19db6`
+- `docs/research/neuro/data/inv-brief-v11.md`: `026ff3a05097a2558007ecad8be52407b2044214180fab940aa6b34b724726e2`
+- `docs/research/neuro/data/inv-outcome-brief-v1.md`: `f2dccf1764bae4877dc9270e25a736f1857c058ba166e49696f9943db7c43a15`
+- `ftM-q4_k_m.gguf`: `c4e9d5f34f05883ab9bc95902c668593ab8de9e819b9bc4f545acd7e2b113281`
+- `llama-server`: `0a2ac435f9d80b916cc9956f2a014fd3c2d2cafb327ab73e4dfbf86beddadd13`
+
+**Disclosed:** the scripts were dry-run on two hand-written cases, not from any set, to check the rendering and the
+gate's arithmetic. No model ran.
