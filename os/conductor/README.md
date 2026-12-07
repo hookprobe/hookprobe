@@ -286,6 +286,11 @@ there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduc
   element-wise steps into one part per core serving, and takes back any part no helper started
   (`neuro_kernels::pair::Mate`, 32 bytes; `engine_infer_kept_mate`, `engine_help`). The answer does not depend on
   how many helpers there are, or on whether they come and go. Build host: `hnx-lm entry --cores 2|3`.
+- **The device's own worker core is a provider of its own, P0** (KR-11, 2026-12-07). It needs no owner switch
+  and no pairing, asks for no network lease, and may be shown every data class a model may see at all; the
+  capability, the worker's gate, the signed result and the ledger are the same as for any other provider.
+  Before this, a job could reach the device's own model only by calling its worker core a paired LAN node
+  with remote execution on, which a standalone device does not have. Build host: `hnx-lm job --local`.
 - **Two models, one arena** (KR-6, operator decision 2026-12-04). The explainer and the investigation model stay
   loaded and take turns. A kept cache names its model (address, length, sampled bytes), so the engine starts
   empty when the other model takes the arena. Build host: `hnx-lm entry --with-inv`.
@@ -335,7 +340,12 @@ there, and that is an estimate. Only llama.cpp run on a CM5 settles it. Reproduc
 - The packet path measured while a job runs. With three cores reading the model, this matters more.
 - The rule that starts an investigation: not decided (operator and HomePods; Neuro's doc 68 has the rates).
 - A model signed with the vendor's model-signing key (the tooling and the policy exist, KR-9; the key and the
-  ceremony are the operator's), and the Qwen3 Apache-2.0 notice beside it.
+  ceremony are the operator's). The notice that ships beside it is written by the packer (2026-12-07):
+  `hnx-lm pack` writes `FILE.NOTICE` (`tok_build::notice`) with the file's name in a job, line, version and
+  hash, the weights' licence, the base model and its licence, and the base licence's text. A release file is
+  not kept on disk without a complete one (`--base`, `--base-licence`, `--base-licence-text`); a bench file's
+  notice says it is not for distribution; `attach-sig` puts the final hash in. The operator supplies the
+  Apache-2.0 text and Qwen's NOTICE, if upstream has one, at the ceremony: neither is in this repository.
 
 ### For the record
 
@@ -374,6 +384,41 @@ call and writes `RESULT <tool> <alias>: <text>` into the next call's context; un
 
 Not done, and not the Conductor's: the lookup itself (the table on the device, the device's class and product),
 which is kernel data.
+## What the owner is shown when a job ends (2026-12-07)
+
+Until this change the harness told its host how a job ended (verdict, status, codes) but not the answer: the
+summary, severity, next step, confidence, cited facts and entities never left EL0. Two pieces close that.
+
+- **The shown answer rides with the job's end.** After a verified `Finished`, the output's payload is the
+  shown answer (`view::SHOWN_V1`): severity, next step, confidence, the cited fact numbers, the aliases and the
+  summary as it stands after guards E and G. The host reads it with `abi::decode_shown`, which refuses
+  anything outside the contract's enums, a confidence over 100, an alias that is not a capital and digits,
+  text that is not inert, and leftover bytes. Every other ending has an empty payload, as before.
+- **One renderer** (`conductor_core::view::render`, `no_std`, no allocation): from the `Finished` fields, the
+  shown answer and the model's signed header digest to the JSON object Mission Control's planner contract
+  already reads (`answer`, `explanation { why, confidence, model }`, `change: null`, `warnings`), plus typed
+  fields (`outcome`, `verdict`, `model_verdict`, `decided_by`, `status`, `severity`, `next_step`, `evidence`,
+  `entities`).
+
+What the rendering keeps honest:
+- `verdict` is the one the verifier lets a page show: the device's rule's, where it has one. A model's own
+  reading is `model_verdict`; `decided_by` is `rule` or `nobody`, never the model.
+- A rejected answer shows no model text, and neither does a payload the host could not read.
+- A refusal, an abort, a protocol violation and each investigation ending have one fixed sentence each, in the
+  device's words. Rule R0's answer says a rule answered and names no model.
+- `explanation.model` is `heqk-engine::` and 16 hex digits of the model's digest when a model answered, and
+  says that the device answered when none did.
+- `"`, `\`, control characters, `<` and `>` are escaped, so the text cannot leave its string or start markup.
+- Too small a buffer gives nothing, never a cut object (`view::RENDER_MAX` is always enough).
+
+Tests: `conductor-mock/tests/answer_view.rs` (7), including a drift gate that reads the UI's type file and the
+route it calls. The mock kernel now checks the shown answer of every verified job in every test against what
+the harness holds.
+
+Not done, and not the Conductor's: the route itself (`POST /api/planner/incidents/:id/explain` answers
+nothing on a device today), keeping a finished job's rendering for the incident it belongs to, and the page.
+One thing for whoever builds the page: `InvestigateApp.tsx` multiplies a confidence of 1 or less by 100, so a
+confidence of exactly 1 % would be shown as 100 %. The renderer writes 0 to 100.
 
 ## C0 boundaries (as approved)
 

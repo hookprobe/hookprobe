@@ -254,6 +254,11 @@ kr2 = ["hal/workload", "boot-abi/otaverify"]
 # BENCH ONLY (QEMU gate [P-wl-degrade-boot], never shipped): smpboot's store holds a wrong-key engine package and no
 # harness package and the built-ins are not used, so the real boot path runs K4 (workers without an engine, no stop).
 kr2-degrade = ["smpboot"]
+# BENCH ONLY (CM5, never shipped): ADR 0074 kind 2 on metal. The engine is admitted from the real artifact store before
+# the worker cores start, and its svn floor advances after the committed boot. `wl-nobuiltin` leaves the engine out of
+# the image, so the store package is the only engine (what PR-4 does for the shipping flavour).
+wlmetal = ["kr2", "smpengine", "p15-write", "netsvc"]
+wl-nobuiltin = ["wlmetal"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
@@ -317,6 +322,9 @@ helplost = ["modeltwo", "arch-aarch64/helplost"]
 # BENCH ONLY (multicore plan M2.4 step c): [P-model-shed], the faked reading goes hot and cool in the middle of the
 # reference job; the helpers are stopped one by one and come back, the lead never stops, the answer is the golden one.
 shedmid = ["modeltwo", "soctemp-fake"]
+# BENCH ONLY (multicore plan M2.4): [P-model-heat], back-to-back engine jobs on three cores with the REAL SoC sensor
+# read every 10 s; the helpers follow the budget. Do not combine with `soctemp-fake`.
+heatrow = ["modeltwo", "soctemp"]
 # BENCH ONLY (multicore plan M3.5): [P-model-lend], an engine helper on a core that also hosts an EL0 task (the probe
 # task in a yield loop): the helper is interrupted every millisecond for the task, as on the Wi-Fi server's lent core.
 lendhelp = ["coarse-bench", "arch-aarch64/lend"]

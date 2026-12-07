@@ -20,11 +20,17 @@
 //!         its own target, so a file for the CM5 is packed with `--target cm5-a76`. The commands below take the same
 //!         option (default `generic`), so this host can check the very file a device will load.
 //!         `--packed` stores the matrices in the packed layout (the form a device runs fastest, with no packing at load).
+//!         `--base NAME --base-licence SPDX [--base-licence-text FILE]`: what the weights were fine-tuned from. `pack`
+//!         writes `MODEL.hnx.NOTICE` beside the file (`tok_build::notice`). A release file needs all of them when the
+//!         base licence asks for its text to accompany copies (Apache-2.0 does); a bench file's notice says it is not
+//!         for distribution.
 //!   hnx-lm run  --hnx MODEL.hnx --pub PUBKEY.hex --ask "question" [--max-new 64] [--scalar] [--packed] [--batch 16]
 //!   hnx-lm triage --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--then WINDOW2.txt]... [--max-new 320] [--drafts] [--no-reuse]
 //!
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex [--l0 benign|suspicious|malicious] [--fact "TEXT"]... [--jobs 2]
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--context WINDOW2.txt]...
+//!         `--local` (any `job` form): the node is the device's own worker core (P0) under the default owner
+//!         policy, remote execution off; no network lease is asked for.
 //!   hnx-lm job --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt --investigate [--result "TEXT" --finding supports|clears|none]...
 //!         The investigation turn through the device harness, the capability protocol and the worker: the
 //!         model's tool calls are read and authorised by the harness, this host answers each read tool with
@@ -228,6 +234,33 @@ fn pack(args: &[String]) {
     let out_path = need(args, "--out");
     let mut out = std::fs::File::create(&out_path).unwrap_or_else(|e| die(&format!("create {out_path}: {e}")));
     out.write_all(&prefix[..n]).and_then(|()| out.write_all(&payload)).unwrap_or_else(|e| die(&format!("write {out_path}: {e}")));
+    drop(out);
+    // The notice beside the file (`tok_build::notice`). A release file is not left on disk without a complete one.
+    let base_text = arg(args, "--base-licence-text").map(|p| std::fs::read_to_string(&p).unwrap_or_else(|e| die(&format!("--base-licence-text {p}: {e}"))));
+    let (base, base_licence, line) = (arg(args, "--base"), arg(args, "--base-licence"), arg(args, "--line"));
+    let whole = if detached { None } else { Some(sha(&std::fs::read(&out_path).unwrap_or_else(|e| die(&format!("read back {out_path}: {e}"))))) };
+    let notice = tok_build::notice::text(
+        &tok_build::notice::Notice {
+            file: std::path::Path::new(&out_path).file_name().and_then(|f| f.to_str()).unwrap_or_else(|| die("--out: a file name")),
+            file_sha256: whole,
+            name_in_a_job: digest,
+            line: line.as_deref(),
+            version: h.model_svn,
+            weights_licence: &spdx,
+            source_sha256: source,
+            base: base.as_deref(),
+            base_licence: base_licence.as_deref(),
+            base_licence_text: base_text.as_deref(),
+        },
+        release,
+    )
+    .unwrap_or_else(|e| {
+        let _ = std::fs::remove_file(&out_path);
+        die(&format!("notice: {e} ({out_path} was not kept)"))
+    });
+    let notice_path = format!("{out_path}.NOTICE");
+    std::fs::write(&notice_path, notice).unwrap_or_else(|e| die(&format!("write {notice_path}: {e}")));
+    println!("notice: {notice_path}");
     let m = h.manifest;
     println!("packed {out_path}: target {}, {} segments of 2 MiB, prefix {n} bytes, payload {} bytes", h.target, h.n_segments, m.payload_bytes);
     println!("manifest: context {}, KV state {} bytes, arena {} bytes, {} tensor bytes per token at most", m.max_context, m.state_bytes_per_session, m.arena_bytes, m.bytes_per_token);
@@ -303,6 +336,18 @@ fn attach_sig(args: &[String]) {
     }
     f.seek(SeekFrom::Start(at + 2)).and_then(|_| f.write_all(&sig[..len])).unwrap_or_else(|e| die(&format!("write {path}: {e}")));
     println!("{path}: release signature attached ({len} bytes); name in a job: {}", hexs(&h.signed_digest()));
+    // The file is final now: its notice can say its hash.
+    drop(f);
+    let notice_path = format!("{path}.NOTICE");
+    match std::fs::read_to_string(&notice_path) {
+        Ok(n) => {
+            tok_build::notice::check(&n, &h.signed_digest()).unwrap_or_else(|e| die(&format!("{notice_path}: {e}")));
+            let whole = sha(&std::fs::read(&path).unwrap_or_else(|e| die(&format!("read back {path}: {e}"))));
+            std::fs::write(&notice_path, tok_build::notice::finalise(&n, &whole)).unwrap_or_else(|e| die(&format!("write {notice_path}: {e}")));
+            println!("notice: {notice_path} now carries the file's hash");
+        }
+        Err(_) => println!("WARNING: no {notice_path}; a release file ships with its notice (written by `hnx-lm pack`)"),
+    }
 }
 
 struct Host {
@@ -1069,10 +1114,10 @@ fn job(args: &[String]) {
         }
     }
     type Exec = P0Executor<'static, Box<dyn FnMut() -> u64>>;
-    struct Node(Worker<Disk, Key, Exec>);
+    struct Node(Worker<Disk, Key, Exec>, Tier);
     impl Remote for Node {
         fn tier(&self) -> Tier {
-            Tier::P1
+            self.1
         }
         fn receive(&mut self, tx: &[u8], session: &[u8; 32], now_ms: u64) -> Vec<Vec<u8>> {
             let mut v = vec![];
@@ -1124,11 +1169,14 @@ fn job(args: &[String]) {
     let clock: Box<dyn FnMut() -> u64> = Box::new(move || t0.elapsed().as_millis() as u64);
     let exec = P0Executor::new(session, model_name, vec![0u32; 1 << 17].leak(), vec![0u8; 1 << 17].leak(), clock);
     let layout = Layout { high_water_lo: 64, epoch_lo: 66 };
-    let mut node = Node(Worker::boot(Disk::new(&Platter::default()), layout, Key(WORKER_SEED), exec, public_key(&DEVICE_SEED), Tier::P1).unwrap_or_else(|| die("the worker's store is unreadable")));
-    println!("node: one session, {}, serving one model; worker key and store are this host's test doubles", sd.name());
+    // `--local`: the node is the device's own worker core (P0) and the owner's policy is the default, remote
+    // execution off. Without it the node is the owner's paired LAN node (P1) with remote execution on.
+    let (tier, policy) = if args.iter().any(|a| a == "--local") { (Tier::P0, conductor_core::class::OwnerPolicy::default()) } else { (Tier::P1, policy_p1()) };
+    let mut node = Node(Worker::boot(Disk::new(&Platter::default()), layout, Key(WORKER_SEED), exec, public_key(&DEVICE_SEED), tier).unwrap_or_else(|| die("the worker's store is unreadable")), tier);
+    println!("node: one session, {}, serving one model as {tier:?} (remote execution {}); worker key and store are this host's test doubles", sd.name(), if policy.remote_enabled { "on" } else { "off" });
 
     // The device: one kernel (its capability counter goes on from job to job), one harness per job.
-    let mut k = Kernel::new(policy_p1(), Tier::P1);
+    let mut k = Kernel::new(policy, tier);
     for j in 0..n_jobs {
         let evidence: Vec<Ev> = facts.iter().enumerate().map(|(i, t)| Ev { id: i as u16 + 1, class: DataClass::Public, required: i == 0, text: t.clone() }).collect();
         let mut b = JobBuilder { job_id: [j + 1; 16], tools: 0, l0: l0 as u8, out_total: 4096, compute_total: 600_000, per_call: 120_000, evidence, model: model_name, ..Default::default() };
@@ -1165,7 +1213,7 @@ fn job(args: &[String]) {
         }
         let mut h = Box::new(Harness::new());
         let t = Instant::now();
-        let r = k.run(&mut h, &b.encode(), env_with(policy_p1(), public_key(&WORKER_SEED), Tier::P1), &mut node);
+        let r = k.run(&mut h, &b.encode(), env_with(policy, public_key(&WORKER_SEED), tier), &mut node);
         if investigate {
             println!("\ninvestigation {}: {:.1} s; {} model calls; outcome {:?}", j + 1, t.elapsed().as_secs_f64(), r.sends, r.outcome);
             println!("  tools the device ran: {}; proposals staged for the owner: {}", r.tool_calls.len(), r.proposals.len());

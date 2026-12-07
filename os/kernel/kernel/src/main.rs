@@ -781,6 +781,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
         // P4: the model window is reserved (read-only in every worker), then model phase 2's GB3 worker arenas, BEFORE the workers start.
         #[cfg(feature = "smpengine")]
         { p_model_window(inv.as_ref()); p_model_arenas(inv.as_ref()); } // one line: shipping panic locations stay put
+        #[cfg(feature = "wlmetal")] wlboot::boot_engine_metal(WORKER_ENGINE_ELF); // ADR 0074 kind 2 on metal: decided once, before the first start_core
         p_smp_boot(inv.as_ref());
     }
 
@@ -999,7 +1000,7 @@ fn boot_confirm() {
             boot_ms(), bi.watchdog_secs);
     } else {
         kprint!(" [HBoot-AB] PASS — no trial watchdog in handoff; nothing to confirm\n");
-    }
+    } #[cfg(feature = "wlmetal")] wlboot::on_confirm_metal(true); // K2: the floors advance only on a committed boot (a withheld confirm returned above)
 }
 
 /// Milliseconds since the ARM generic counter started (SoC power-on on the CM5) — the clock the
@@ -18937,8 +18938,11 @@ fn smp_worker_faults_deferred() {
 static KERNEL_PROBE_WORD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0x5EC_2E7);
 
 /// The hard-float worker engine image (ADR 0060 S2), built by build.rs from `os/kernel/worker-engine`.
-#[cfg(feature = "smp-gates")]
+#[cfg(all(feature = "smp-gates", not(feature = "wl-nobuiltin")))]
 static WORKER_ENGINE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/worker_engine.elf"));
+/// Bench `wl-nobuiltin`: the image carries no engine; the only engine is the signed package in the store (ADR 0074).
+#[cfg(all(feature = "smp-gates", feature = "wl-nobuiltin"))]
+static WORKER_ENGINE_ELF: &[u8] = &[];
 
 #[cfg(feature = "smp-gates")]
 fn cpacr_el1() -> u64 {
@@ -20548,7 +20552,7 @@ fn p_model_emmc() {
             t_start, vol.0, lba, gen, len, runs, load_ms, len * 1000 / 1024 / load_ms.max(1), wpa, a.idx, if dotprod { "NEON+DotProd" } else { "scalar" }, need
         );
         kprint!(" [P-model-ro] SKIP the C2b store probe re-checks the gate prompt's answer (the gate model's); not run for the reference model\n");
-        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "shedmid")] p_model_shed(a, helper, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
+        p_model_perf(window, freq); #[cfg(feature = "membw")] p_model_membw(window, freq); p_model_real(a, helper, bytes, dotprod, freq); #[cfg(feature = "helplost")] p_model_lost(a, helper, freq); #[cfg(feature = "shedmid")] p_model_shed(a, helper, freq); #[cfg(feature = "heatrow")] p_model_heat(a, helper, freq); #[cfg(feature = "coarse-bench")] p_model_coarse(a, helper, freq); #[cfg(feature = "lendhelp")] p_model_lend(a, helper, freq); #[cfg(feature = "modeltwo")] p_model_two(&dev, a, helper, bytes, (wpa, p_off, p_len, b_off, b_len), dotprod, freq); return;
     }
     let (d, dt) = call(a, 901, job::op::ENGINE_INFER, prompt_off as u64, engine_gate::PROMPT.len() as u64);
     let golden = engine_gate::GOLDEN;
@@ -21907,7 +21911,7 @@ fn model_pair_lost(lost: usize, other: Option<&mut arch_aarch64::smp::Port>, fre
 /// next product on; one that leaves costs nothing but time". `on` = (first helper running, second helper running).
 /// Returns what it did: -1 stopped one, +1 started one, 0 nothing, and whether a stop was clean.
 /// Bench-only until a shipping job dispatcher exists (KR-5): that dispatcher's wait loop is where this belongs.
-#[cfg(feature = "shedmid")]
+#[cfg(any(feature = "shedmid", feature = "heatrow"))]
 fn model_helpers_follow(a: &arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, third: Option<&mut arch_aarch64::smp::Port>, on: &mut (bool, bool), freq: u64) -> (i8, bool) {
     let allowed = crate::soctemp::engine_cores() as usize;
     let have = 1 + usize::from(on.0) + usize::from(on.1);
@@ -22047,6 +22051,106 @@ fn p_model_shed(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
         " [P-model-shed] {} M2.4 step c: the temperature budget takes helpers away in the middle of a job and gives them back. Faked 85 C from +{} s, 45 C from +{} s: {} helper stops (all clean: {}), {} starts, fewest cores {}, {} ms on one core, three cores again at +{} ms; the lead never stopped: status {:#x}, answer {} B BYTE-IDENTICAL to the golden one: {}, {} answer tokens, {} prompt tokens not fed again; total {} ms (the same job on three cores throughout: [P-model-real] above); helpers at the end: {}; {}\n",
         if ok { "PASS" } else { "FAIL" }, HOT_AT_S, COOL_AT_S, stops, clean, starts, min_cores, one_ms, back_at.map_or(0, |t| ms(t.wrapping_sub(t0))),
         d.status, n, if identical { "yes" } else { "NO" }, toks, reused, ms(t_end.wrapping_sub(t0)), stop.1, stop3.1
+    );
+    if !ok {
+        smp_gate_fail();
+    }
+}
+
+/// `[P-model-heat]` (bench `heatrow`, CM5; multicore plan M2.4): the SoC temperature under engine load, from the real
+/// sensor. The explainer's reference job runs on three cores again and again for `HEAT_MIN` minutes (after
+/// `[P-model-real]` the engine does not feed the kept prompt again, so each job is the answer phase: three cores
+/// flat out, about 27 s). A reading every 10 s; the helpers follow the budget (`model_helpers_follow`), so a shed
+/// at 80 C is real here. Every answer must be the golden one.
+#[cfg(feature = "heatrow")]
+fn p_model_heat(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
+    use arch_aarch64::smp::{self, worker::job, RESULT_BYTES};
+    fn now() -> u64 {
+        let c: u64;
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack)) };
+        c
+    }
+    const HEADER: usize = 16;
+    const HEAT_MIN: u64 = 12;
+    let golden = model_real::ANSWER;
+    let prompt_len = MODEL_REAL_PROMPT_LEN.load(core::sync::atomic::Ordering::Relaxed);
+    let Some(r) = a.result() else {
+        kprint!(" [P-model-heat] SKIP no result region\n");
+        return;
+    };
+    let mut third = smp_deferred_port(smp::helpers()[1]);
+    if prompt_len == 0 || third.is_none() {
+        kprint!(" [P-model-heat] SKIP needs the prompt of [P-model-real] and two helpers\n");
+        return;
+    }
+    let mc = |t: Option<i32>| t.unwrap_or(-1);
+    let start_mc = mc(crate::soctemp::tick().0);
+    let t0 = now();
+    let (mut jobs, mut golden_n, mut stops, mut starts, mut clean, mut peak, mut last_line, mut min_cores) = (0u32, 0u32, 0u32, 0u32, true, start_mc, t0, 3usize);
+    let (mut job_ms_min, mut job_ms_max) = (u64::MAX, 0u64);
+    kprint!(" model-heat: start {}.{} C; {} min of back-to-back jobs on three cores, a reading every 10 s\n", start_mc / 1000, (start_mc % 1000).abs() / 100, HEAT_MIN);
+    while now().wrapping_sub(t0) < freq * 60 * HEAT_MIN {
+        r.fill(0);
+        a.set_cancel(false);
+        smp::mate_reset();
+        let mut on = (model_pair_start(a, helper), false);
+        on.1 = on.0 && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
+        min_cores = min_cores.min(1 + usize::from(on.0) + usize::from(on.1));
+        if !a.submit(job::Job { id: 990 + (jobs & 7), op: job::op::ENGINE_INFER | if on.1 { job::op::LONE2 } else { 0 }, a: 0, b: prompt_len as u64 }) {
+            kprint!(" [P-model-heat] FAIL job ring full\n");
+            smp_gate_fail();
+        }
+        a.doorbell();
+        let tj = now();
+        let d = loop {
+            if let Some(d) = a.poll() {
+                break d;
+            }
+            let (did, ok) = model_helpers_follow(a, helper, third.as_deref_mut(), &mut on, freq);
+            if did != 0 {
+                clean &= ok;
+                if did < 0 { stops += 1 } else { starts += 1 }
+                min_cores = min_cores.min(1 + usize::from(on.0) + usize::from(on.1));
+            }
+            let t = now();
+            if t.wrapping_sub(last_line) >= freq * 10 {
+                last_line = t;
+                let (temp, _, b) = crate::soctemp::tick();
+                let c = mc(temp);
+                peak = peak.max(c);
+                kprint!(
+                    " model-heat: t=+{} s soc={}.{} C budget {} core(s), job {} on {} core(s)\n",
+                    t.wrapping_sub(t0) / freq, c / 1000, (c % 1000).abs() / 100, b.allowed(), jobs + 1, 1 + usize::from(on.0) + usize::from(on.1)
+                );
+            }
+            if t.wrapping_sub(tj) > freq * 15 * 60 {
+                a.set_cancel(true);
+            }
+        };
+        let j_ms = now().wrapping_sub(tj) * 1000 / freq;
+        a.set_cancel(false);
+        if on.0 {
+            clean &= model_pair_stop(helper, true, freq).0;
+        }
+        if on.1 {
+            clean &= third.as_deref_mut().is_some_and(|h3| model_pair_stop(h3, true, freq).0);
+        }
+        jobs += 1;
+        let n = d.value as usize;
+        if d.status == job::status::OK && n <= RESULT_BYTES - HEADER && &r[HEADER..HEADER + n] == golden {
+            golden_n += 1;
+        }
+        job_ms_min = job_ms_min.min(j_ms);
+        job_ms_max = job_ms_max.max(j_ms);
+    }
+    let end_mc = mc(crate::soctemp::tick().0);
+    peak = peak.max(end_mc);
+    let b = crate::soctemp::tick().2;
+    let ok = jobs > 0 && golden_n == jobs && clean;
+    kprint!(
+        " [P-model-heat] {} M2.4: {} min of engine jobs on three cores, real SoC sensor, open bench: {} C at the start, peak {}.{} C, {}.{} C at the end; budget sheds {} (shed at {} C), helper stops {} and starts {} mid-job (all clean: {}), fewest cores {}; {} jobs, {} golden; job time {} - {} ms\n",
+        if ok { "PASS" } else { "FAIL" }, HEAT_MIN, start_mc / 1000, peak / 1000, (peak % 1000).abs() / 100, end_mc / 1000, (end_mc % 1000).abs() / 100,
+        b.sheds, hal::thermal::HIGH_MC / 1000, stops, starts, clean, min_cores, jobs, golden_n, job_ms_min, job_ms_max
     );
     if !ok {
         smp_gate_fail();
