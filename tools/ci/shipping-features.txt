@@ -19,5 +19,9 @@
 # only: no engine, no model, no test key; a core that does not start is left out). `conring` = the AP status block goes
 # through a console ring instead of holding core 0 for ~446 ms every 5 s. Combined CM5 metal: 102-104 Mbps vs 92-93,
 # longest loop iteration 2.2 ms vs 443 ms (docs/design/metal-evidence/20261205-ship-smp-conring-metal.md).
+# 2026-12-06 (operator-merged): `idle-deep` = core 0 waits for real when the AP loop is quiet (its `wfe` returned at once
+# before: 100 % busy at idle; now 91 % waiting, SoC about 2 C cooler, throughput level). `ctl-kick-fast` = a control reply
+# the firmware holds is kicked loose after 20 ms, not 150 ms (loop gaps of 100 ms or more: 34 -> 5 an hour). CM5 metal on
+# this exact line: docs/design/metal-evidence/20261206-ship-idle-kick-metal.md.
 # ONE flavour line only: readers join every non-comment line (two lines glued `emmchs` to `hboot`, #1959 + #1960).
-hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx,smp,conring
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx,smp,conring,idle-deep,ctl-kick-fast
