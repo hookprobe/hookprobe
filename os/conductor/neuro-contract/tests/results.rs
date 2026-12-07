@@ -2,7 +2,7 @@
 //! `neuro_contract::results`: the text of a `lookup_exposure` result equals Neuro's reference
 //! (`tools/neuro-research/exposure.py`), byte for byte.
 //!
-//! - Vectors: `tests/data/exposure_vectors.txt`, written by the reference itself on the repository's
+//! - Vectors: `tests/data/EXPOSURE_VECTORS.md`, written by the reference itself on the repository's
 //!   `entry-paths.json` (every device class, the unknown class, five product matches). To regenerate, from
 //!   the repository root: `python3 -I` with `sys.path.insert(0, 'tools/neuro-research')`, `import exposure`,
 //!   and for each case print the lookup's fields as sorted JSON and `exposure.render("H1", result)`.
@@ -67,7 +67,7 @@ fn parse(line: &str) -> Case {
 
 #[test]
 fn every_vector_of_the_reference_is_reproduced_byte_for_byte() {
-    let file = include_str!("data/exposure_vectors.txt");
+    let file = include_str!("data/EXPOSURE_VECTORS.md");
     let lines: Vec<&str> = file.lines().filter(|l| !l.starts_with('#')).collect();
     assert!(lines.len() >= 36 && lines.len().is_multiple_of(2), "{} lines", lines.len());
     let (mut unknown, mut matched, mut classes) = (0, 0, std::collections::BTreeSet::new());
@@ -152,7 +152,7 @@ fn only_the_tables_own_values_pass() {
     // A table far larger than any real one still fits the harness's 512-byte result.
     let large = Exposure { entries: 99_999, recent: 99_999, ransomware: 99_999, top_entry: &[("T1566.002", 99_999); 3], ..worst };
     assert_eq!(text(&large).unwrap().len(), LARGE, "the figure results.rs quotes for a hundred thousand rows");
-    println!("exposure: worst case {} bytes; the repository's table needs at most {} bytes", w.len(), include_str!("data/exposure_vectors.txt").lines().filter(|l| l.starts_with(HEAD)).map(|l| l.len() - HEAD.len()).max().unwrap());
+    println!("exposure: worst case {} bytes; the repository's table needs at most {} bytes", w.len(), include_str!("data/EXPOSURE_VECTORS.md").lines().filter(|l| l.starts_with(HEAD)).map(|l| l.len() - HEAD.len()).max().unwrap());
 }
 
 #[test]
