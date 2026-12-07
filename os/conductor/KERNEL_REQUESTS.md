@@ -933,6 +933,34 @@ the session binding for tier 6 is 32 fresh bytes per job, forgotten at `CloseSes
 ran, at `Finished`: see the correction under the table). On the CM5 step 5
 stops at `Sign` until the event log has its lock; under emulation the whole table can run earlier.
 
+### The node's call in two parts (2026-12-07, asked by HomePods at 18:33Z on #1815)
+
+The join calls `Worker::handle`, which waits for `Executor::run`: 26 to 74 s for the explainer. On the device
+core 0 runs the access-point loop and must not wait. So `conductor_worker::Worker` has the call in two parts,
+and `handle` is their composition (`begin`, the executor, `finish`), so both ways give the same frames:
+
+| call | does | returns |
+|---|---|---|
+| `begin(tx, session, now_ms, emit)` | everything before the compute: a quote is answered; a call passes the capability gate and its replay record is made durable | `Begun::Finished(Outcome)`, or `Begun::Run(Pending)` |
+| `finish(pending, result, out, emit)` | everything after: the budgets, the frames, the signed FINAL. `result` is what `Executor::run` would have returned, `out` the buffer it wrote into | `Outcome` |
+
+- `Pending` is `Copy` and holds no borrow: `op`, `model`, the prompt's place in the `tx` given to `begin`
+  (`prompt_at`, `prompt_len`, or `pending.prompt(tx)`), `out_limit` (the most bytes the compute may write),
+  and what `finish` needs from the capability. It is handed back unchanged.
+- One call is pending per node. A second call meanwhile is `Outcome::Busy`: it is not checked and its
+  capability is not spent, so the device may send it again. A quote request is answered while a call is
+  pending.
+- `finish` with no pending call, or with a value that is not the one `begin` returned, is `Outcome::NoCall`
+  and sends nothing; the pending call stays.
+- A compute that is lost (a worker core that never answers) is finished with `Err(code)`: the device gets
+  one ERROR frame and the node is free. There is no other way to drop a pending call but a reboot.
+- A reboot between the two parts leaves the capability spent and no result, as a crash inside `handle` does:
+  the pending call is in memory only, and `finish` after the reboot is `NoCall`.
+
+Tests (`conductor-mock/tests/c2_worker.rs`): six calls (three operations, over budget, a lying length, an
+empty prompt) give byte for byte the frames and outcome of `handle`, FINAL signature included; the busy,
+no-call and forged-value cases; the reboot in between.
+
 ### What it does not settle
 
 - The dispatcher itself (who may start a job, the queue, cores from the budget): yours, KR-5.
