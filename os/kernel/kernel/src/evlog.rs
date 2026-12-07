@@ -415,6 +415,14 @@ pub fn selftest() -> bool {
     let _ = s2.store_sector(lo + 2, &raw);
     let Ok(l3) = EvLog::open(&mut s2, lo, hi, &srk, pol) else { arch_aarch64::_print(format_args!(" [P-evlog] FAIL — step 4\n")); return false };
     let tamper = l3.log.count() == 3; // 4 records (3 tagged + the untagged one), one flipped
+    // the readers still deliver the OLDEST record: a dropped record must not shorten the window from the old end
+    let (mut seen, mut first) = (0u32, u64::MAX);
+    let tvek = vek_of(&srk);
+    let _ = l3.log.for_each_sealed(&s2, &SealCtx { vek: &tvek, policy: &pol }, |q, _, _| {
+        seen += 1;
+        first = first.min(q);
+    });
+    let tamper = tamper && seen == 3 && first == 0;
     // ring: 9 more full records into 8 slots — the oldest are overwritten, the count stays bounded
     let Ok(mut l4) = EvLog::open(&mut s2, lo, hi, &srk, pol) else { arch_aarch64::_print(format_args!(" [P-evlog] FAIL — step 5\n")); return false };
     for r in 0..9u32 {
