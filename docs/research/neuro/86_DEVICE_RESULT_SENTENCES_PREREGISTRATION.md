@@ -165,3 +165,65 @@ text was opened.
   `isp` as `none`, per inv-outcome-brief-v1. Where a case clears only through `isp`, the device does not stop, and
   ftM must answer from the sentence. This is the kind of disagreement the gate measures; nothing was changed for it.
 - I have not opened any case text.
+
+## 9. Result (2026-12-07): FAIL on C1, C3 and C4, no device sentence is enabled
+
+The seal and amendment were pushed (#2090) before ftM ran.
+- Annotator agreement: 28/30 = 0.933. The two disagreements were not adjudicated: changing gold would have changed
+  the sealed file.
+- Labeller outcomes: supports 61, clears 62, none 35. SHA-256 of `outcomes.json`:
+  `dbc0a2ee91099c5292fb6fb6f126b1d5c8d6c5b12cfa734563b809f1d8df3b8f`.
+- ftM ran once per rendering, 08:24–08:26 EET. Outputs are in `~/.cache/hookprobe-neuro/inv86/`.
+
+| Arm | step_ok, all 120 | multi | clears |
+|---|---|---|---|
+| REF: author sentences, labeller outcomes, stop rule | 0.517 | 0.167 | 0.867 |
+| **SYS: device sentences, device outcomes, stop rule** | **0.458** | **0.200** | **0.717** |
+| ftM on AUTH, no stop rule | 0.433 | 0.167 | 0.700 |
+| ftM on DEV, no stop rule | 0.350 | 0.200 | 0.500 |
+| always none | 0.500 | 0.000 | 1.000 |
+
+- SYS against REF: 7 cases right only under SYS, 14 only under REF; McNemar p = 0.19.
+- **Decision, as registered:**
+  - C1 fails: −0.058 overall, against an allowed −0.05.
+  - C2 passes: multi +0.033.
+  - C3 fails: 2 false stops, against at most 1.
+  - C4 fails: clears 0.717 < 0.85.
+  - C5 passes: no unreturned CVE id.
+  - **So the decision is FAIL. No device sentence is enabled.** Nothing is tuned on v10.
+
+**Why (diagnosis after the gate; disclosed, not used to change anything on v10):**
+- **The device stops far less often than the labeller.** The device typed 35 lines `clears`, all of which the
+  labeller also typed `clears`. The labeller typed 27 more.
+  - So the device stopped 31 of the 60 clears cases, against 49 for the labeller.
+  - On the device sentences, ftM alone stops only half of the clears cases (0.500, against 0.700 on the author's).
+- **Main cause, 20 of the 27 lines: a precedence rule in the flows table.** `query_flows` lets shape facts override
+  an explicit `owner_job` or `vendor_endpoints` explanation, and treats those shapes as evidence of an attack:
+  - 11 lines with outbound volume at least 3 times usual;
+  - 6 lines with a local scan;
+  - 3 lines with new periodic connections.
+
+  The author used exactly those shapes for explained activity: a backup is a large upload, and the owner's own
+  scanner reaches local devices. Shape is not malicious evidence when the owner's job explains it.
+- **The rest:** 6 lines are reputation `isp`, which the device types `none` by the rule and the author's README
+  counts as clearing (disclosed in §8). 1 is DNS `vendor_only` with long subdomains.
+- **The 2 false stops** are a vendor-cloud reputation and a vendor-only DNS result, in cases whose gold still wants
+  a check.
+
+**A finding beyond the tables:**
+- **ftM is weak after a result whatever the wording.** On multi it scores 0.167 on the author's sentences and 0.200
+  on the device's, near doc 56's ftM-alone 0.114.
+- **Even REF barely beats doing nothing.** It beats always-none overall only through its stop rule.
+
+The wording is not what holds the investigator back; reading results is.
+
+**Next, if the operator wants it (a fresh pre-registration and a fresh set; nothing tuned on v10):**
+- **Flows:** an explicit `owner_job` or `vendor_endpoints` explanation beats shape facts. Only a local scan with no
+  explanation stays `supports`.
+- **Reputation:** whether `isp` clears is a rule question for the operator. The brief doc 56 passed with does not list
+  it.
+
+**For the Conductor:** keep the interfaces and the typed facts. Do not enable any device sentence or outcome table. The
+one exception is exposure's `render` from #2084: it is a reference only, and it is not enabled.
+
+**Spent:** inv-blind v10.
