@@ -126,7 +126,7 @@ pub struct TlsHost {
     pub tls_errors: u32,
 }
 
-static mut HOST: Option<TlsHost> = None;
+static mut HOST: crate::slot::Slot<TlsHost> = crate::slot::Slot::empty();
 
 /// The loaded server, if any.
 #[allow(static_mut_refs)]
@@ -252,7 +252,7 @@ impl TlsHost {
         h.init_blob = b;
         h.init_len = p;
         crate::el0as::register("el0-tlshost", h.entry, h.aspace);
-        unsafe { HOST = Some(h) };
+        unsafe { (*core::ptr::addr_of_mut!(HOST)).put(h) };
         let h = host()?;
         h.init();
         Some(h)
