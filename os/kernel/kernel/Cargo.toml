@@ -259,6 +259,14 @@ kr2-degrade = ["smpboot"]
 # the image, so the store package is the only engine (what PR-4 does for the shipping flavour).
 wlmetal = ["kr2", "smpengine", "p15-write", "netsvc"]
 wl-nobuiltin = ["wlmetal"]
+# BENCH ONLY (CM5, never shipped): the first step of "AP and engine in one image". The AP image's worker cores (`smp`)
+# get the signed engine package from the artifact store (ADR 0074 kind 2; the image carries no engine): admitted
+# before the first worker starts, mapped in the worker tables, and one NEON job is checked against core 0's scalar
+# reference. No model, no job dispatcher. `apengine-trial` never commits its slot: when the trial is
+# healthy (the point where an image commits) it reboots to the previous slot instead, so the whole boot, the store's
+# boot pass included, runs once on a bench before any image with this path can commit.
+apengine = ["smp", "kr2"]
+apengine-trial = ["apengine"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
