@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Drift gate for `neuro_contract::results`: the device's tool results against Neuro's reference
-//! (`tools/neuro-research/results87.py`, gated by doc 87).
+//! (`tools/neuro-research/results88.py`: results87 plus the operator's rulings as typed outcomes; gated by
+//! doc 91 together with the stop rule scoped by sign).
 //!
-//! Every vector of `docs/research/neuro/data/results87-vectors.jsonl` is reproduced: the `RESULT` line byte for
-//! byte and the typed outcome, and every vector marked `error` is refused. The gated outcome is the file's
-//! `outcome` (the owner's internet provider does not clear); `outcome_isp_clears` is Neuro's reported-only
-//! reading and is checked only for where it differs.
+//! Every vector of `docs/research/neuro/data/results88-vectors.jsonl` is reproduced: the `RESULT` line byte for
+//! byte and the typed outcome, and every vector marked `error` is refused.
 //!
 //! A vector's facts are JSON; the device's are typed. Facts the types cannot hold (a string where a list
 //! belongs, a negative count) are refused by having no typed form, which this test counts apart from those
@@ -91,12 +90,13 @@ fn run(v: &Value, rows: &[ExposureRow]) -> Result<(String, Meaning), Refused> {
     let by_module = |r: Result<(String, Meaning), ContractError>| r.map_err(|_| Refused::ByModule);
     match tool {
         "lookup_reputation" => {
-            keys(f, &["feeds", "category", "infra"])?;
+            keys(f, &["feeds", "category", "infra", "inbound", "blocked", "all_failed"])?;
+            let (inbound, blocked, all_failed) = (boolean(f, "inbound")?, boolean(f, "blocked")?, boolean(f, "all_failed")?);
             let feeds = int(f, "feeds")?;
             let names: Vec<&str> = f["infra"].as_array().ok_or(Refused::NoTypedForm)?.iter().map(|x| x.as_str().ok_or(Refused::NoTypedForm)).collect::<Result<_, _>>()?;
             let category = Category::from_name(string(f, "category")?).ok_or(Refused::ByModule)?;
             let infra = infra::from_names(&names).ok_or(Refused::ByModule)?;
-            by_module(line(alias, &Facts::Reputation(Reputation { feeds, category, infra })))
+            by_module(line(alias, &Facts::Reputation(Reputation { feeds, category, infra, inbound, blocked, all_failed })))
         }
         "query_flows" => {
             keys(f, &["baseline", "new_dests", "out_pct", "local_scan", "periodic_new", "explained"])?;
@@ -122,7 +122,7 @@ fn run(v: &Value, rows: &[ExposureRow]) -> Result<(String, Meaning), Refused> {
             let (class, product) = (string(f, "class")?, string(f, "product")?);
             // The lookup is the table's (not in this crate). The vectors use no product or one that matches
             // nothing, so the row is the class's.
-            assert!(product.is_empty() || product == "unknown product x1", "a vector with a product that may match needs the lookup's result: {v}");
+            assert!(product.is_empty() || product == "unknown product x1" || product == "Nimbus HomeCam 2", "a vector with a product that may match needs the lookup's result: {v}");
             if class == "unknown" {
                 return by_module(line(alias, &Facts::Exposure(Exposure { class: None, entries: 0, recent: 0, ransomware: 0, top_entry: &[], product_match: &[] })));
             }
@@ -146,10 +146,10 @@ fn name(m: Meaning) -> &'static str {
 }
 
 #[test]
-fn every_vector_of_results87_is_reproduced_and_every_invalid_one_refused() {
-    let file = repo("docs/research/neuro/data/results87-vectors.jsonl");
+fn every_vector_of_results88_is_reproduced_and_every_invalid_one_refused() {
+    let file = repo("docs/research/neuro/data/results88-vectors.jsonl");
     let rows = exposure_rows();
-    let (mut ok, mut refused_typed, mut refused_module, mut longest, mut isp_differs) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut ok, mut refused_typed, mut refused_module, mut longest) = (0usize, 0usize, 0usize, 0usize);
     let mut per_tool = std::collections::BTreeMap::<String, [usize; 3]>::new();
     for (i, l) in file.lines().enumerate() {
         let v: Value = serde_json::from_str(l).unwrap_or_else(|e| panic!("vector {}: {e}", i + 1));
@@ -167,10 +167,6 @@ fn every_vector_of_results87_is_reproduced_and_every_invalid_one_refused() {
         assert_eq!(line, v["line"].as_str().unwrap(), "vector {}", i + 1);
         assert_eq!(name(meaning), v["outcome"].as_str().unwrap(), "vector {}: {line}", i + 1);
         // Neuro's reported-only reading differs from the gated one only where the owner's provider would clear.
-        if v["outcome"] != v["outcome_isp_clears"] {
-            assert!(tool == "lookup_reputation" && meaning == Meaning::None && v["outcome_isp_clears"] == "clears" && line.contains("internet provider"), "vector {}: {v}", i + 1);
-            isp_differs += 1;
-        }
         let text = line.split_once(": ").unwrap().1;
         assert!(text.len() <= MAX_TOOL_RESULT, "vector {}: {} bytes", i + 1, text.len());
         longest = longest.max(text.len());
@@ -178,8 +174,8 @@ fn every_vector_of_results87_is_reproduced_and_every_invalid_one_refused() {
         ok += 1;
     }
     // The file Neuro gated with: 569 vectors, 75 of them invalid facts.
-    assert_eq!((ok + refused_typed + refused_module, refused_typed + refused_module), (569, 75), "the vector file changed: read Neuro's note before changing these counts");
-    println!("results87: {ok} lines and outcomes reproduced; {} invalid refused ({refused_module} by the module, {refused_typed} with no typed form); longest text {longest} bytes; {isp_differs} vector(s) where the provider reading differs", refused_typed + refused_module);
+    assert_eq!((ok + refused_typed + refused_module, refused_typed + refused_module), (1639, 657), "the vector file changed: read Neuro's note before changing these counts");
+    println!("results88: {ok} lines and outcomes reproduced; {} invalid refused ({refused_module} by the module, {refused_typed} with no typed form); longest text {longest} bytes", refused_typed + refused_module);
     for (tool, [none, supports, clears]) in &per_tool {
         println!("  {tool}: none {none}, supports {supports}, clears {clears}");
     }
@@ -192,6 +188,7 @@ fn every_vector_of_results87_is_reproduced_and_every_invalid_one_refused() {
 #[test]
 fn the_fixed_words_are_the_references() {
     let (r86, r87) = (repo("tools/neuro-research/results86.py"), repo("tools/neuro-research/results87.py"));
+    let r88 = repo("tools/neuro-research/results88.py");
     for (name, words, _) in CATEGORIES {
         assert!(r86.contains(&format!("\"{name}\": \"{words}\"")), "results86.CAT no longer has {name}: {words}");
     }
@@ -242,23 +239,61 @@ fn the_fixed_words_are_the_references() {
     ] {
         assert!(r87.contains(words), "results87.py no longer has `{words}`: update neuro_contract::results with it");
     }
+    for words in [
+        "f[\"feeds\"] and f[\"category\"] in (\"scanner\", \"bruteforce\") and f[\"inbound\"] and f[\"blocked\"] and f[\"all_failed\"]",
+        "return line + \"; the inbound attempts were blocked and all failed\", \"clears\"",
+        "if f[\"feeds\"] == 0 and \"isp\" in f[\"infra\"]:",
+        "if (f[\"blocked\"] or f[\"all_failed\"]) and not f[\"inbound\"]:",
+        "if tool == \"query_dns\" and f[\"vendor_only\"] and not f[\"long_subdomains\"]:",
+        "if f[\"generated\"] >= 5:",
+        "%d random-looking names, all of them the vendor's own, an update service's or a content \"\n                    \"network's",
+        "RESULT query_dns %s: only the vendor's own update and telemetry names",
+        "return results87.result(tool, alias, f)",
+    ] {
+        assert!(r88.contains(words), "results88.py no longer has `{words}`: update neuro_contract::results with it");
+    }
 }
 
 #[test]
 fn the_rules_by_name() {
-    let rep = |feeds, category, infra| line("R1", &Facts::Reputation(Reputation { feeds, category, infra }));
+    let plain = |feeds, category, infra| Reputation { feeds, category, infra, inbound: false, blocked: false, all_failed: false };
+    let rep = |feeds, category, infra| line("R1", &Facts::Reputation(plain(feeds, category, infra)));
     // Listed wins over what else the address is.
     assert_eq!(rep(2, Some(Category::Botnet), infra::VENDOR_CLOUD).unwrap().1, Meaning::Supports);
-    // The owner's provider and a hosting provider explain nothing; neither does "not listed".
-    for i in [0, infra::ISP, infra::HOSTING, infra::ISP | infra::HOSTING] {
+    // A hosting provider explains nothing; neither does "not listed".
+    for i in [0, infra::HOSTING] {
         assert_eq!(rep(0, None, i).unwrap().1, Meaning::None, "infra {i}");
     }
-    for i in [infra::VENDOR_CLOUD, infra::UPDATE_HOST, infra::CDN, infra::CDN | infra::ISP] {
+    // The owner's provider clears as the vendor's cloud, an update service and a content network do (R3),
+    // but not when a feed lists the address.
+    for i in [infra::VENDOR_CLOUD, infra::UPDATE_HOST, infra::CDN, infra::CDN | infra::ISP, infra::ISP, infra::ISP | infra::HOSTING] {
         assert_eq!(rep(0, None, i).unwrap().1, Meaning::Clears, "infra {i}");
     }
-    // Refused: a category without a feed and a feed without a category, three lists, an unknown bit.
+    assert_eq!(rep(2, Some(Category::Spam), infra::ISP).unwrap().1, Meaning::Supports);
+    // R1: a scanner or password guessing that came in, was blocked and failed every time clears, and the
+    // sentence says why. One of the three missing, or another category, and it supports as before.
+    for cat in [Category::Scanner, Category::Bruteforce] {
+        let all = Reputation { inbound: true, blocked: true, all_failed: true, ..plain(6, Some(cat), 0) };
+        let (l, m) = line("R1", &Facts::Reputation(all)).unwrap();
+        assert_eq!(m, Meaning::Clears, "{l}");
+        assert!(l.ends_with("; the inbound attempts were blocked and all failed"), "{l}");
+        for part in [Reputation { blocked: false, ..all }, Reputation { all_failed: false, ..all }, Reputation { inbound: false, blocked: false, all_failed: false, ..all }] {
+            let (l, m) = line("R1", &Facts::Reputation(part)).unwrap();
+            assert_eq!(m, Meaning::Supports, "{l}");
+            assert!(!l.contains("blocked"), "{l}");
+        }
+    }
+    for cat in [Category::MalwareC2, Category::Botnet, Category::Phishing, Category::Spam] {
+        let all = Reputation { inbound: true, blocked: true, all_failed: true, ..plain(6, Some(cat), 0) };
+        assert_eq!(line("R1", &Facts::Reputation(all)).unwrap().1, Meaning::Supports, "{cat:?}");
+    }
+    // Refused: a category without a feed and a feed without a category, three lists, an unknown bit, and
+    // blocked or failed traffic that is not inbound.
     for bad in [rep(0, Some(Category::Spam), 0), rep(1, None, 0), rep(0, None, 7), rep(0, None, 32)] {
         assert_eq!(bad.err(), Some(ContractError::Invalid));
+    }
+    for bad in [Reputation { blocked: true, ..plain(0, None, 0) }, Reputation { all_failed: true, ..plain(0, None, 0) }] {
+        assert_eq!(line("R1", &Facts::Reputation(bad)).err(), Some(ContractError::Invalid));
     }
     assert_eq!(infra::from_names(&["none", "cdn"]), None);
     assert_eq!(infra::from_names(&["cdn", "cdn"]), None);
@@ -278,9 +313,13 @@ fn the_rules_by_name() {
     assert_eq!(line("H1", &Facts::Flows(Flows { baseline: false, out_pct: 0, ..quiet })).unwrap().1, Meaning::None);
     assert_eq!(line("H1", &Facts::Flows(Flows { baseline: false, out_pct: 50, ..quiet })).err(), Some(ContractError::Invalid));
 
-    // DNS: evidence wins over "only the vendor's names".
+    // DNS: only the vendor's names clears whatever else (R2), and random-looking names are then stated as
+    // the vendor's; long subdomains stay evidence, for a vendor-only device too.
     let d = Dns { lookups: 200, failed_pct: 90, new_names: 180, generated: 180, generated_contacted: true, long_subdomains: false, vendor_only: true };
-    assert_eq!(line("H1", &Facts::Dns(d)).unwrap().1, Meaning::Supports);
+    assert_eq!(line("H1", &Facts::Dns(d)).unwrap(), ("RESULT query_dns H1: 180 random-looking names, all of them the vendor's own, an update service's or a content network's".to_string(), Meaning::Clears));
+    assert_eq!(line("H1", &Facts::Dns(Dns { long_subdomains: true, ..d })).unwrap().1, Meaning::Supports);
+    assert_eq!(line("H1", &Facts::Dns(Dns { vendor_only: false, ..d })).unwrap().1, Meaning::Supports);
+    assert_eq!(line("H1", &Facts::Dns(Dns { generated: 4, generated_contacted: true, ..d })).unwrap(), ("RESULT query_dns H1: only the vendor's own update and telemetry names".to_string(), Meaning::Clears));
     let calm = Dns { lookups: 12, failed_pct: 0, new_names: 0, generated: 0, generated_contacted: false, long_subdomains: false, vendor_only: true };
     assert_eq!(line("H1", &Facts::Dns(calm)).unwrap().1, Meaning::Clears);
     assert_eq!(line("H1", &Facts::Dns(Dns { vendor_only: false, ..calm })).unwrap().1, Meaning::None);
@@ -294,7 +333,7 @@ fn the_rules_by_name() {
     }
     // The largest numbers the types hold still fit the harness's bound for a result.
     let big = [
-        Facts::Reputation(Reputation { feeds: u32::MAX, category: Some(Category::Scanner), infra: infra::VENDOR_CLOUD | infra::ISP }),
+        Facts::Reputation(Reputation { feeds: u32::MAX, category: Some(Category::Scanner), infra: infra::VENDOR_CLOUD | infra::ISP, inbound: true, blocked: true, all_failed: true }),
         Facts::Flows(Flows { baseline: true, new_dests: u32::MAX, out_pct: u32::MAX, local_scan: true, periodic_new: true, explained: None }),
         Facts::Flows(Flows { baseline: true, new_dests: u32::MAX, out_pct: u32::MAX, local_scan: true, periodic_new: true, explained: Some(FlowsExplained::OwnerJob) }),
         Facts::Dns(Dns { lookups: u32::MAX, failed_pct: 100, new_names: u32::MAX, generated: u32::MAX, generated_contacted: true, long_subdomains: true, vendor_only: false }),
