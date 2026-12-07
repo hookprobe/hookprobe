@@ -84,6 +84,8 @@ FORBIDDEN = {
     "kr2-degrade": "ADR 0074 KR-2 K4 QEMU gate: the built-in workloads are not used and the store holds a refused engine",
     "wlmetal": "ADR 0074 kind 2 on CM5 metal (bench): the engine admitted from the real artifact store",
     "wl-nobuiltin": "ADR 0074 bench: the image carries no engine, the store package is the only one",
+    "apengine": "bench: the AP image's worker cores load the store engine (no dispatcher, no model)",
+    "apengine-trial": "bench: an apengine image that never commits its slot",
     "kr3": "KR-3 (1)-(4) Conductor C1 sealed counter + epoch regions, the delegation keys and conductor_sign, [P-cond-ctr] / [P-cond-sign] (QEMU/bench until the eMMC wiring and the G46 review)",
     "modelup": "P4 phase 2 bench model upload (streamed 64 KiB chunk route, eMMC model gate, HQMSIG1 interim boot-root key)",
     "modelup-core": "P4 phase 2 model-upload logic + [P-model-up] QEMU gate (via smpboot)",
