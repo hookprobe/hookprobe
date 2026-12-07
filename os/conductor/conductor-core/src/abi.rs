@@ -25,12 +25,17 @@ pub const IO_SIZE: usize = OUT_OFF + OUT_MAX;
 pub const CMD_LOAD: u32 = 1;
 /// IN = encoded event (tag u8 + fields). OUT = encoded actions.
 pub const CMD_EVENT: u32 = 2;
+/// IN = env2 ‖ job bytes: as [`CMD_LOAD`], with an environment that also states this device's own worker
+/// core (KR-11, agreed 2026-12-07). Resets the harness.
+pub const CMD_LOAD2: u32 = 3;
 
 pub const ST_OK: u32 = 0;
 pub const ST_BAD_INPUT: u32 = 1;
 pub const ST_PANIC: u32 = 0xdead;
 
 pub const ENV_LEN: usize = 32 + 4 + 3 * (1 + 32 + 16 + 1 + 1);
+/// The environment of [`CMD_LOAD2`]: the [`ENV_LEN`] bytes, then the local slot in the same form.
+pub const ENV2_LEN: usize = ENV_LEN + (1 + 32 + 16 + 1 + 1);
 
 /// env = device_pk[32] policy[4 bytes: remote, tiers, fp_p1, addr_p1]
 /// then for tiers 1..=3: present u8, pk[32], egress[16], available u8, idle u8.
@@ -326,6 +331,42 @@ pub fn decode_shown(b: &[u8]) -> Option<HostShown<'_>> {
 // These are the host's halves of the codecs above (requested by the kernel session for its harness host, ADR 0071
 // D3), so the wire format has one definition; `conductor-mock/tests/abi_host.rs` round-trips every one of them
 // against the harness-side code.
+
+/// The environment of `CMD_LOAD2`: [`decode_env`]'s bytes, then this device's own worker core (`Tier::P0`,
+/// slot 0) as present u8, pk[32], egress[16], available u8, idle u8. The local worker has no way out of the
+/// device: an egress policy that is not all zero is refused, and so is a slot that is absent but not empty.
+pub fn decode_env2(b: &[u8]) -> Option<Env> {
+    let (remote, local) = b.split_at_checked(ENV_LEN)?;
+    let mut env = decode_env(remote)?;
+    let r = &mut Reader::new(local);
+    let flag = |r: &mut Reader| -> Option<bool> {
+        match r.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    };
+    let w = WorkerInfo { present: flag(r)?, public_key: r.arr()?, egress_policy_id: r.arr()?, available: flag(r)?, idle: flag(r)? };
+    if !r.done() || w.egress_policy_id != [0; 16] || (!w.present && w != WorkerInfo::EMPTY) {
+        return None;
+    }
+    *env.workers.get_mut(Tier::P0.slot())? = w;
+    Some(env)
+}
+
+/// The IN of CMD_LOAD2's first `ENV2_LEN` bytes: the inverse of [`decode_env2`].
+pub fn encode_env2(e: &Env, out: &mut [u8; ENV2_LEN]) -> Option<()> {
+    let (remote, local) = out.split_at_mut(ENV_LEN);
+    encode_env(e, remote.try_into().ok()?)?;
+    let wi = e.workers.get(Tier::P0.slot())?;
+    let mut w = Writer::new(local);
+    w.u8(u8::from(wi.present))?;
+    w.put(&wi.public_key)?;
+    w.put(&wi.egress_policy_id)?;
+    w.u8(u8::from(wi.available))?;
+    w.u8(u8::from(wi.idle))?;
+    (w.len() == ENV2_LEN.checked_sub(ENV_LEN)?).then_some(())
+}
 
 /// The IN of CMD_LOAD's first `ENV_LEN` bytes: the inverse of [`decode_env`].
 pub fn encode_env(e: &Env, out: &mut [u8; ENV_LEN]) -> Option<()> {
