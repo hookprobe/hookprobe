@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `Slot<T>`: an `Option<T>` for large statics whose empty state is all zero bytes.
 //!
 //! `static mut X: Option<Big> = None` is stored in the image when `None` is not the all-zero pattern (the usual case:
