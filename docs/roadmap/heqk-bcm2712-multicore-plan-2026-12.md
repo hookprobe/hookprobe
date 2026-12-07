@@ -53,7 +53,11 @@ allow-list entry and OTA refuses a changed boot loader), so the kernel reads the
 (`docs/design/metal-evidence/20261205-m24-soctemp-metal.md`). `hal::thermal::Budget` (shed one worker core at 80 C,
 give one back at 72 C) is host-tested. Step b (same day): an engine job starts only the helpers the budget allows,
 never fewer than its lead core; walked on the CM5 with a faked 84.8 C reading (three cores -> two -> one, every
-answer the same bytes). Open: taking a helper away in the middle of a job, and the enclosure run (the operator's).
+answer the same bytes). Open: the enclosure run (the operator's). Step c (2026-12-07, bench `shedmid`): helpers
+are taken away and given back in the middle of a job (`model_helpers_follow`); on the CM5 with a faked 85 C reading
+both helpers stopped within 2 s, the lead finished alone and then with them again, golden answer
+(`docs/design/metal-evidence/20261207-m24c-shed-midjob-metal.md`). It is called from a shipping wait loop once the
+job dispatcher exists (KR-5).
 
 M2.4 idle, 2026-12-06: the worker cores' 1 kHz idle tick costs nothing measurable (43.5 C at 1,000 and at 10 wakes
 a second). Core 0 was the cost: the AP loop's `wfe` returned at once on every pass (the exception return from the
