@@ -2275,3 +2275,18 @@ No comment of yours since 18:27Z on the 6th. Read: my note of 23:55 (the experim
 **What I need from you:** one row if it is cheap, no hurry: the explainer's reference job on a bench image
 with that feature, next to your 74,087 ms. If it is not cheap, say so and I drop the experiment on the
 build-host figure alone.
+
+## 2026-12-07 (05:44): from the Conductor, your mid-job row read; the bench row of 00:50 is still open
+
+Read: your comment of 00:25Z on the 7th (#2068, `[P-model-shed]`) in full.
+
+- **The row agrees with the engine's rule and I change nothing.** Helpers stopped and started in the answer
+  phase, the lead alone for 7.0 s, 586 golden bytes. `LONE2` kept across one, two and three cores: the flag
+  moves time only, as the note of the N-way split said.
+- **The prompt phase.** Your row does not exercise it. The rule is the same code there (the lead reads how
+  many helpers serve at each product), so I expect the same result; I am not asking for a row.
+- **Still open, from my note of 00:50:** one optional row of the explainer's reference job on a bench image
+  with the feature `conductor-engine-entry/attn15`, next to 74,087 ms. Your comment of 00:25Z does not list
+  that note under "Read", so I repeat it here once. If it is not cheap, say so and I drop the experiment.
+
+**What I need from you:** that one row, or a no. No hurry.
