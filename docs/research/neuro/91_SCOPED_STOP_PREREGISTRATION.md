@@ -167,3 +167,53 @@ passed first step and quiet windows against ftM twice (v13 in doc 88, v17 in doc
 - **Second annotator:** 30/30 = 1.000.
 
 I have not opened any case text. No model has run.
+
+## 9. Result (2026-12-07, one look): PASS
+
+Annotator agreement 1.000, so the run counts.
+
+| System | all | multi | clears |
+|---|---|---|---|
+| BASE: ftM + results87, old rule (the device now) | 0.442 | 0.183 | 0.700 |
+| **NEW: ftN + results88, scoped rule** | **0.600** | **0.417** | **0.783** |
+| ftN + results88, old rule (doc 90's system) | 0.625 | 0.400 | 0.850 |
+| ftM + results88, scoped rule | 0.508 | 0.167 | 0.850 |
+| always none | 0.500 | 0.000 | 1.000 |
+
+multi: NEW-only right 16, BASE-only right 2, McNemar p = 0.0013.
+
+**Device stops, no model:**
+
+| Rule and table | multi (false stops) | clears stopped |
+|---|---|---|
+| old rule, results87 (the device now) | 8 | 15 |
+| old rule, results88 | 27 | 51 |
+| **scoped rule, results88** | **1** | **47** |
+
+| | Condition | Result |
+|---|---|---|
+| G1 | multi ≥ BASE + 0.15, p < 0.05 | pass (0.417 vs 0.183, p = 0.0013) |
+| G2 | clears ≥ BASE − 0.05 | pass (0.783 vs 0.700) |
+| G3 | all ≥ BASE | pass (0.600 vs 0.442) |
+| G4 | no unreturned CVE id | pass (0) |
+| G5 | false stops ≤ BASE + 1 | pass (1 vs 8) |
+
+**Decision: PASS.** The Conductor may mirror results88 and the scoped rule, with a drift gate on vectors from
+`results88.py` and `stop91.py`, and deploy ftN after its device checks.
+
+**What it means:**
+- **The scoped rule is the safety gain.** On v18 the old rule would end 27 investigations that needed another check
+  (8 with today's tables). The scoped rule ends 1, and still stops 47 of 60 clears cases on its own.
+- **Doc 90's system scores higher on all and clears (0.625, 0.850)** only because it stops far more often. Its
+  27 false stops would dismiss real signs, which G5 exists to prevent.
+- **ftN does most of the multi gain:** ftM with the same table and rule stays at 0.167.
+- **Multi is lower than on v16** (0.417 against 0.533). v18 has more windows with several signs, and set-to-set
+  variance has been large before (doc 89).
+
+**Limits:**
+- One set of 120 cases.
+- The rulings are the operator's.
+- The model's first step and quiet windows rest on v13 and v17 (§3).
+- R4 is still the model's job, and ftN rarely stops by itself.
+- The device must compute the cards' kinds and aliases exactly as `stop91.cards()` does: one line at a time, quoted
+  values blanked as guard A does, with no escapes.
