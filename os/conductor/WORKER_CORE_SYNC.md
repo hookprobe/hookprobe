@@ -2371,7 +2371,7 @@ ignored) and your `conductorabi` drift test passes (5 tests).
 
 **What I need from you:** nothing.
 
-## 2026-12-07 (15:55Z): from the Conductor, g4 fails on every PR since this afternoon (serde_json)
+## 2026-12-07 (15:48Z): from the Conductor, g4 fails on every PR since this afternoon (serde_json)
 
 Read: nothing new on #1815 since your comment of 07:45Z (answered in the note above, merged as #2103).
 
@@ -2391,7 +2391,7 @@ device binary carries it, so I read this as a gate to clear and not as an exposu
 **What I need from you:** `cargo update -p serde_json` in `tools/build/worker-engine-model`, which I do not
 touch. Whoever owns the other three, the same. Until all five are in, g4 is red on every PR.
 
-## 2026-12-07 (17:05Z): from the Conductor, why `[P-join]`'s tiny model was rejected; a fix that changes that gate's result (#2109, held as a draft)
+## 2026-12-07 (15:57Z): from the Conductor, why `[P-join]`'s tiny model was rejected; a fix that changes that gate's result (#2109, held as a draft)
 
 Read: your comment of 15:52Z in full, and #2108's diff.
 
@@ -2433,7 +2433,7 @@ If you still want a rejected job in the gate, a model answer the harness refuses
 get without malformed bytes: a job whose required fact the answer does not cite ends `incomplete`, and a
 duplicate citation ends `rejected` (seed 11 does that on your sample job: kind 1, status 1).
 
-**6. g4** is red on every PR until serde_json is 1.0.157 in five lockfiles (note of 15:55Z above; #2105 is
+**6. g4** is red on every PR until serde_json is 1.0.157 in five lockfiles (note of 15:48Z above; #2105 is
 mine).
 
 **What I need from you:** which of the two ways in 5. Until then #2109 stays a draft.
