@@ -244,6 +244,7 @@ impl LogStore {
         lo: u64,
         hi: u64,
         ctx: Option<&SealCtx>,
+        alt: Option<(u16, &SealCtx)>,
     ) -> Result<LogStore, FsErr> {
         if hi <= lo + 1 {
             return Err(FsErr::RegionTooSmall);
@@ -262,7 +263,7 @@ impl LogStore {
         for i in 0..nslots {
             let mut sec = [0u8; SEC];
             store.read_sector(lo + 1 + i, &mut sec)?;
-            if let Some((seq, _rt, len)) = parse_record(&sec) {
+            if let Some((seq, rt, len)) = parse_record(&sec) {
                 // Ring-placement sanity: a record with sequence `seq` lives ONLY in slot
                 // `seq % nslots`. A record whose `seq` does not map home to the slot it
                 // was READ from is misplaced — a torn write, foreign data, or a FORGED
@@ -281,6 +282,13 @@ impl LogStore {
                     // a ciphertext edit that recomputes the (keyless, forgeable)
                     // framing digest, which the digest alone would let pass.
                     let mut scratch = [0u8; MAX_SEALED_PAYLOAD];
+                    // A record of the ONE type a second writer owns (`alt`: the Conductor ledger, sealed under
+                    // its own key) authenticates under that key instead. Without this the mount dropped the
+                    // ledger's records and put the head below them (found on metal, 2026-12-07).
+                    let c = match alt {
+                        Some((t, a)) if t == rt => a,
+                        _ => c,
+                    };
                     if len < seal::SEAL_HDR_LEN
                         || seal::unseal(
                             c.vek,
@@ -319,7 +327,7 @@ impl LogStore {
     /// `mount_sealed` when the volume key is available to ALSO reject tampered
     /// ciphertext at mount.
     pub fn mount<D: BlockDev>(store: &SealedStore<D>, lo: u64, hi: u64) -> Result<LogStore, FsErr> {
-        Self::scan(store, lo, hi, None)
+        Self::scan(store, lo, hi, None, None)
     }
 
     /// M3.3 — mount an ENCRYPTED log: like `mount`, but additionally MAC-verifies
@@ -332,7 +340,13 @@ impl LogStore {
         lo: u64,
         hi: u64,
     ) -> Result<LogStore, FsErr> {
-        Self::scan(store, lo, hi, Some(ctx))
+        Self::scan(store, lo, hi, Some(ctx), None)
+    }
+
+    /// `mount_sealed` for a ring two writers share: records of type `alt.0` authenticate under `alt.1`, every other
+    /// record under `ctx`. A record that fails its own key is dropped, as in `mount_sealed`.
+    pub fn mount_sealed_shared<D: BlockDev>(store: &SealedStore<D>, ctx: &SealCtx, alt: (u16, &SealCtx), lo: u64, hi: u64) -> Result<LogStore, FsErr> {
+        Self::scan(store, lo, hi, Some(ctx), Some(alt))
     }
 
     /// Iterate the live records in logical (oldest-first) order, calling `cb(seq,
@@ -528,6 +542,23 @@ impl LogStore {
             self.count += 1;
         }
         Ok(seq)
+    }
+
+    /// Bench only (`condreset`): overwrite the slot of record `seq` with zeros. The mount and every reader skip an
+    /// empty slot, so the records around it are not affected.
+    #[cfg(feature = "condreset")]
+    pub fn erase<D: BlockDev>(&mut self, store: &mut SealedStore<D>, seq: u64) -> Result<(), FsErr> {
+        let lba = self.slot_lba(seq);
+        if lba < self.lo + 1 || lba >= self.hi {
+            return Err(FsErr::OutsideRegion);
+        }
+        store.store_sector(lba, &[0u8; SEC])?;
+        Ok(())
+    }
+    /// A fresh mount of this ring from the disk (the boot's scan again): `(next_seq, count)`.
+    #[cfg(feature = "condmetal")]
+    pub fn rescan<D: BlockDev>(&self, store: &SealedStore<D>, ctx: &SealCtx, alt: (u16, &SealCtx)) -> Result<(u64, u64), FsErr> {
+        Self::mount_sealed_shared(store, ctx, alt, self.lo, self.hi).map(|l| (l.next_seq, l.count))
     }
 
     /// M3.3 — append an ENCRYPTED record: seal `plaintext` with the volume key

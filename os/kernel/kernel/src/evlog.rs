@@ -102,12 +102,24 @@ pub fn vek_of(srk: &[u8; 32]) -> [u8; 32] {
     boot_abi::kdf::hkdf_expand32(&prk, b"HQ-evidence-log-v1")
 }
 
+/// The record type of the Conductor ledger's records in this ring (`condsign::RT_COND_LEDGER`), and the key they
+/// are sealed under (`condsign`'s `LSEAL`). The mount needs both in every image, with or without the signer: an image
+/// that did not know them dropped the ledger's records at mount and wrote over them.
+pub const RT_LEDGER: u16 = 7;
+pub fn ledger_seal_of(vek: &[u8; 32]) -> [u8; 32] {
+    let prk = boot_abi::kdf::hkdf_extract(b"HQ-conductor-ledger-seal", vek);
+    boot_abi::kdf::hkdf_expand32(&prk, b"HQ-conductor-ledger-seal-v1")
+}
+#[cfg(feature = "kr3")]
+const _: () = assert!(RT_LEDGER == crate::condsign::RT_COND_LEDGER);
+
 impl EvLog {
     /// Mount (sealed) or format the ring at `[lo, lo + EVLOG_SECT)`.
     #[cfg(feature = "p15-write")]
     pub fn open<D: BlockDev>(store: &mut SealedStore<D>, lo: u64, hi: u64, srk: &[u8; 32], policy: Policy) -> Result<EvLog, fslog::FsErr> {
         let vek = vek_of(srk);
-        let log = match LogStore::mount_sealed(store, &SealCtx { vek: &vek, policy: &policy }, lo, hi) {
+        let lseal = ledger_seal_of(&vek);
+        let log = match LogStore::mount_sealed_shared(store, &SealCtx { vek: &vek, policy: &policy }, (RT_LEDGER, &SealCtx { vek: &lseal, policy: &policy }), lo, hi) {
             Ok(l) => l,
             Err(fslog::FsErr::NotFormatted) => fslog::format(store, lo, hi)?,
             Err(e) => return Err(e),
@@ -277,7 +289,14 @@ pub fn install(srk: &[u8; 32], policy: Policy) -> Option<(u64, u64)> {
 #[cfg(feature = "appersist")]
 pub fn with(f: &mut dyn FnMut(&mut EvLog, &mut SealedStore<'static, arch_aarch64::emmc::Emmc>)) -> bool {
     use ap::*;
-    unsafe {
+    // The lock (KR-3 (6)): one user of the log at a time. A second entry while one is inside (a nested call, or a
+    // kernel thread preempting the holder) is refused, like a log that is not mounted: it never sees a half-updated
+    // ring. Counted, so a refusal is visible.
+    if BUSY.swap(true, core::sync::atomic::Ordering::Acquire) {
+        REFUSED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        return false;
+    }
+    let r = unsafe {
         match ((*core::ptr::addr_of_mut!(LOG)).as_mut(), (*core::ptr::addr_of_mut!(STORE)).as_mut()) {
             (Some(l), Some(s)) => {
                 f(l, s);
@@ -285,7 +304,19 @@ pub fn with(f: &mut dyn FnMut(&mut EvLog, &mut SealedStore<'static, arch_aarch64
             }
             _ => false,
         }
-    }
+    };
+    BUSY.store(false, core::sync::atomic::Ordering::Release);
+    r
+}
+#[cfg(feature = "appersist")]
+static BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "appersist")]
+static REFUSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Entries refused because the log was in use.
+#[cfg(feature = "appersist")]
+#[cfg_attr(not(feature = "condmetal"), allow(dead_code))]
+pub fn refused() -> u32 {
+    REFUSED.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 // ---- [P-evlog] ----------------------------------------------------------------------------------------------
@@ -463,7 +494,27 @@ pub fn selftest() -> bool {
         }
     });
     let provenance = quiet && same && split && kept && wrote_b && prov_ok && prov_n == 9;
-    let pass = fresh && batched && !clear && survives && build_tags && ota && other_dev && foreign && tamper && ring && fill && unknown_ok && provenance;
+    // KR-3 (6): the ring is shared with the Conductor ledger. A ledger record (type RT_LEDGER, sealed under the
+    // ledger's key) survives a mount and keeps the head above it; one under another key, or another type under the
+    // ledger's key, is dropped like any record that fails its key.
+    let shared = {
+        let vek = vek_of(&srk);
+        let lk = ledger_seal_of(&vek);
+        let reopen = |store: &mut SealedStore<_>| EvLog::open(store, lo, hi, &srk, pol).ok();
+        let step = |store: &mut SealedStore<_>, key: &[u8; 32], rt: u16| -> Option<(u64, u64)> {
+            let mut l = reopen(store)?;
+            let before = l.log.next_seq();
+            l.log.append_sealed(store, &SealCtx { vek: key, policy: &pol }, rt, b"ledger-entry").ok()?;
+            drop(l);
+            Some((before, reopen(store)?.log.next_seq()))
+        };
+        let kept = step(&mut s2, &lk, RT_LEDGER).is_some_and(|(a, b)| b == a + 1);
+        let wrong_key = step(&mut s2, &[0x77; 32], RT_LEDGER).is_some_and(|(a, b)| b == a);
+        let wrong_type = step(&mut s2, &lk, fslog::RT_EVIDENCE_C).is_some_and(|(a, b)| b == a);
+        let lseal_differs = lk != vek && lk != [0; 32];
+        kept && wrong_key && wrong_type && lseal_differs
+    };
+    let pass = fresh && batched && !clear && survives && build_tags && ota && other_dev && foreign && tamper && ring && fill && unknown_ok && provenance && shared;
     arch_aarch64::_print(format_args!(
         " [P-evlog] {} — #54 sealed evidence log (fslog ring in the DataVolume Evidence region, HQKSEAL1 records under HKDF(SRK)): formatted on first use={} batched {} events/record, held < 60 s then flushed={} ciphertext at rest (no plaintext source)={} remount reads every event back in order={} each record names its build, an untagged older record reads as unknown={} EVID-01: the boot after an OTA (other PCRs, raised floor) reads the whole history={} another device id reads nothing={} another device key reads nothing={} flipped ciphertext byte drops only that record={} bounded ring (oldest overwritten)={} a full batch is written at once, paced, and an overflow is counted (never silently lost)={} pre-clock batch = time unknown={}\n",
         if pass { "PASS" } else { "FAIL" }, fresh, PER_REC, batched, !clear, survives, build_tags, ota, other_dev, foreign, tamper, ring, fill, unknown_ok
@@ -472,13 +523,15 @@ pub fn selftest() -> bool {
         "   provenance (ADR 0067 D10): each record names the config generation + bundle digest in force={} (no write when nothing is pending={} or nothing changed={}, a change writes the pending batch under the OLD config={}, with no clock the batch is kept and marked unknown={}, a build-tag-only record reads as unknown={}, {} events checked)\n",
         provenance, quiet, same, split, kept, wrote_b && prov_ok, prov_n
     ));
+    arch_aarch64::_print(format_args!("   shared ring (KR-3 (6)): a Conductor ledger record survives a mount and keeps the head above it, a record under another key or of another type under the ledger's key is dropped={}\n", shared));
     pass
 }
 
 // ---- KR-3 (6) (bench kr3): the Conductor ledger shares this ring, through the same append path ------------------
-// NOT wired yet (condsign fails closed on the CM5): `with` has no lock, and `open` mounts with `mount_sealed` under this
-// log's key, which would drop the ledger's records (sealed under their own key) and derive a head below them. Both
-// come before the ledger is wired here (pre-G46).
+// Wired on the CM5 only in the bench feature `condmetal`. Its two preconditions: `with` has a lock, and `open` mounts
+// the ring as shared (`mount_sealed_shared`), so the ledger's records (sealed under their own key) are kept and the
+// head stays above them. The second was missed in the first bench run (2026-12-07): the records were dropped at the
+// next mount and the ledger read as truncated.
 
 #[cfg(all(feature = "kr3", feature = "appersist"))]
 impl EvLog {
@@ -486,6 +539,19 @@ impl EvLog {
     /// `key` (the ledger's own seal key, derived from this log's volume key); its fslog seq.
     pub fn append_rt<D: BlockDev>(&mut self, store: &mut SealedStore<D>, key: &[u8; 32], rt: u16, pt: &[u8]) -> Result<u64, fslog::FsErr> {
         self.log.append_sealed(store, &SealCtx { vek: key, policy: &self.policy }, rt, pt)
+    }
+    /// Bench (`condmetal`): what a boot's mount of this ring would find now, `(next_seq, count)`, beside the mounted
+    /// `(next_seq, count)`. Equal = the mount keeps every record, the ledger's included.
+    #[cfg(feature = "condmetal")]
+    pub fn rescan<D: BlockDev>(&self, store: &SealedStore<D>) -> Option<((u64, u64), (u64, u64))> {
+        let lseal = ledger_seal_of(&self.vek);
+        let r = self.log.rescan(store, &SealCtx { vek: &self.vek, policy: &self.policy }, (RT_LEDGER, &SealCtx { vek: &lseal, policy: &self.policy })).ok()?;
+        Some((r, (self.log.next_seq(), self.log.count())))
+    }
+    /// Bench (`condreset`): erase the record at `seq`.
+    #[cfg(feature = "condreset")]
+    pub fn erase<D: BlockDev>(&mut self, store: &mut SealedStore<D>, seq: u64) -> bool {
+        self.log.erase(store, seq).is_ok()
     }
     /// Every live record of type `rt` that unseals under `key`, oldest first: `cb(fslog seq, plaintext)`. False = the
     /// ring did not read.
