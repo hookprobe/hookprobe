@@ -175,9 +175,11 @@ EET, with 0 fallbacks in 140 answers. Outputs are in `~/.cache/hookprobe-neuro/l
 - **ftFg itself reads login-heavy windows poorly in both directions.** It called 34 of 48 harmful windows benign or
   insufficient, and it alarmed on 16 of the 40 calm gcl windows (2 of them malicious). The cards limit it here, as
   doc 78 found.
-- **The mix sensitivity also fails C3.** At the 75–80% harmful mix the author judged realistic, the same per-class
-  raise rates give a precision of about 0.76, still below 0.80. C3 does not depend on the mix and fails in every
-  case. This is arithmetic on the measured rates, not a second look.
+- **The mix sensitivity also fails.** Of the 34 raised harmful windows, 28 accept suspicious. The other 6 have
+  malicious-only gold, so raising them to suspicious is still wrong. Of the 25 raised harmless windows, 3 accept
+  suspicious. At the 75–80% harmful mix the author judged realistic, the same per-class rates give a precision of
+  about 0.63–0.66, still below 0.80. C3 does not depend on the mix and fails in every case. This is arithmetic on
+  the measured rates, not a second look.
 
 **For the Conductor:** do not add R1-L to the harness. Record it in EXTERNAL_REVIEW.md as dropped (doc 85). Any
 future help on login windows needs a signal that separates harmful from harmless traffic, not a louder count.
