@@ -781,6 +781,7 @@ pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
         // P4: the model window is reserved (read-only in every worker), then model phase 2's GB3 worker arenas, BEFORE the workers start.
         #[cfg(feature = "smpengine")]
         { p_model_window(inv.as_ref()); p_model_arenas(inv.as_ref()); } // one line: shipping panic locations stay put
+        #[cfg(feature = "wlmetal")] wlboot::boot_engine_metal(WORKER_ENGINE_ELF); // ADR 0074 kind 2 on metal: decided once, before the first start_core
         p_smp_boot(inv.as_ref());
     }
 
@@ -999,7 +1000,7 @@ fn boot_confirm() {
             boot_ms(), bi.watchdog_secs);
     } else {
         kprint!(" [HBoot-AB] PASS — no trial watchdog in handoff; nothing to confirm\n");
-    }
+    } #[cfg(feature = "wlmetal")] wlboot::on_confirm_metal(true); // K2: the floors advance only on a committed boot (a withheld confirm returned above)
 }
 
 /// Milliseconds since the ARM generic counter started (SoC power-on on the CM5) — the clock the
@@ -18937,8 +18938,11 @@ fn smp_worker_faults_deferred() {
 static KERNEL_PROBE_WORD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0x5EC_2E7);
 
 /// The hard-float worker engine image (ADR 0060 S2), built by build.rs from `os/kernel/worker-engine`.
-#[cfg(feature = "smp-gates")]
+#[cfg(all(feature = "smp-gates", not(feature = "wl-nobuiltin")))]
 static WORKER_ENGINE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/worker_engine.elf"));
+/// Bench `wl-nobuiltin`: the image carries no engine; the only engine is the signed package in the store (ADR 0074).
+#[cfg(all(feature = "smp-gates", feature = "wl-nobuiltin"))]
+static WORKER_ENGINE_ELF: &[u8] = &[];
 
 #[cfg(feature = "smp-gates")]
 fn cpacr_el1() -> u64 {
