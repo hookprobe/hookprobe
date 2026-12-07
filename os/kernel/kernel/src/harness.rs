@@ -19,7 +19,7 @@
 //! the tools (RunTool). `drive` reports those actions to its caller; until they exist the caller answers with
 //! `SessionFailed` / `ToolFailed`, and the harness ends the job with its own outcome.
 
-use conductor_core::abi::{self, HostAction, HostCall, HostOutput, CMD_EVENT, CMD_LOAD, ENV_LEN, IN_MAX, IN_OFF, IO_SIZE, MAGIC, OUT_MAX, OUT_OFF, ST_BAD_INPUT, ST_OK, ST_PANIC};
+use conductor_core::abi::{self, HostAction, HostCall, HostOutput, CMD_EVENT, CMD_LOAD, CMD_LOAD2, ENV2_LEN, ENV_LEN, IN_MAX, IN_OFF, IO_SIZE, MAGIC, OUT_MAX, OUT_OFF, ST_BAD_INPUT, ST_OK, ST_PANIC};
 use conductor_core::harness::Event;
 use hal::conductorabi::{IMAGE_MAX, IO_OFF_WIN, IO_PAGES, STACK_OFF, STACK_SIZE};
 
@@ -228,7 +228,7 @@ impl Server {
         // the length is EL0's word: clamp before any use
         let len = if injected { OUT_MAX + 1 } else { self.r32(abi::H_OUT_LEN) as usize };
         let why = match st {
-            ST_OK if len > OUT_MAX || (cmd == CMD_LOAD && len != 0) => Some(crate::superv::WHY_BAD_LENGTH),
+            ST_OK if len > OUT_MAX || ((cmd == CMD_LOAD || cmd == CMD_LOAD2) && len != 0) => Some(crate::superv::WHY_BAD_LENGTH),
             ST_OK => None,
             ST_BAD_INPUT if len == 0 => None,
             ST_BAD_INPUT => Some(crate::superv::WHY_BAD_LENGTH),
@@ -284,6 +284,20 @@ impl Server {
         buf[..ENV_LEN].copy_from_slice(&e);
         buf[ENV_LEN..ENV_LEN + job.len()].copy_from_slice(job);
         self.loaded = self.call(CMD_LOAD, &buf[..ENV_LEN + job.len()]) == Reply::Ok(0);
+        self.loaded
+    }
+
+    /// `CMD_LOAD2` (KR-11): env2 ‖ job, the environment that also states this device's own worker core
+    /// (`env.workers[0]`, `Tier::P0`). False = refused or failed (nothing loaded).
+    pub fn load_job2(&mut self, env: &conductor_core::place::Env, job: &[u8]) -> bool {
+        let mut buf = [0u8; IN_MAX];
+        let mut e = [0u8; ENV2_LEN];
+        if abi::encode_env2(env, &mut e).is_none() || ENV2_LEN + job.len() > IN_MAX {
+            return false;
+        }
+        buf[..ENV2_LEN].copy_from_slice(&e);
+        buf[ENV2_LEN..ENV2_LEN + job.len()].copy_from_slice(job);
+        self.loaded = self.call(CMD_LOAD2, &buf[..ENV2_LEN + job.len()]) == Reply::Ok(0);
         self.loaded
     }
 
