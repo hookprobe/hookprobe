@@ -972,10 +972,13 @@ impl Harness {
         self.expected_seq = 0;
         self.first_chunk = false;
         self.call_started_ms = self.now_ms;
-        self.lease = true;
         let Some(tier) = self.tier() else { return self.finish(out, Outcome::Aborted(Abort::HostProtocol)) };
+        // The device's own worker core is reached over no network: there is nothing to lease.
+        self.lease = tier != Tier::P0;
         out.push(Action::Ledger(self.record(Kind::Signed, 0, self.request_hash)));
-        out.push(Action::StartLease { tier, until_ms: c.expiry_ms, egress_policy_id: c.req.egress_policy_id });
+        if self.lease {
+            out.push(Action::StartLease { tier, until_ms: c.expiry_ms, egress_policy_id: c.req.egress_policy_id });
+        }
         out.push(Action::Send);
         self.state = State::Streaming;
     }
