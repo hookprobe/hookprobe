@@ -215,6 +215,32 @@ For the operator to decide: (a) state this limit in the Consequences and in `SEC
 (recommended; M3.4 DMA stays unbuilt); (b) add a kernel check of the two DMA bits after every excursion, which
 detects but does not prevent; or (c) trap the register page, which costs the throughput step 4 was measured for.
 
+**What closing D8 needs (operator, 2026-12-07: "needs its exact decision and evidence recorded before closure").**
+D8 stays open until both parts below are filled in and merged.
+
+*Evidence on file:*
+
+| Claim | Evidence | State |
+|---|---|---|
+| The controller can do DMA | CM5 boot line `[EL0-WIFI] step 4a bus probe`: `caps 0x15eac832/0x8000a577 ver 0x1002`. Bit 19 (ADMA2), bit 22 (SDMA) and bit 28 (64-bit) are set | on file (every AP boot prints it) |
+| The driver itself never uses DMA | No source line in `os/kernel/el0-wifi` or the SDHCI / CYW43 bus code writes the DMA-enable or DMA-select bits; all transfers are polled PIO (source search 2026-12-07) | on file, by reading; no gate enforces it |
+| A DMA write from `el0-wifi` can reach kernel memory | Follows from the two rows above and the absence of an IOMMU on the CM5 | **not demonstrated**: no proof-of-concept has been run, and none should be on a shared bench without the operator's word |
+| Detection (option b) works | A kernel read of the two DMA bits after each excursion | **not built, not measured** |
+| Cost of trapping (option c) | One stage-2 or EL1 fault per register access | **not measured**; step 4's 1.2 us per frame was measured without it |
+
+*The decision, in the exact words to record (one of):*
+
+- **(a)** "ADR 0065 contains a faulty Wi-Fi driver, not a hostile one. A driver that has been taken over can
+  program the SDIO controller to write any physical memory; this is an accepted limit on the CM5, stated in the
+  Consequences and in `SECURITY.md`. The driver stays polled PIO; multicore plan M3.4 (DMA) is not built."
+- **(b)** as (a), and "the kernel reads the transfer mode's DMA-enable bit and host control 1's DMA select after
+  every `el0-wifi` excursion; either bit set is a server fault and a journal entry." Owed before closure: the
+  check, a QEMU gate that sets a bit, the CM5 throughput row with the check on.
+- **(c)** "The kernel traps `el0-wifi`'s writes to the controller's register page and refuses the DMA bits."
+  Owed before closure: the trap, the CM5 throughput row against D5's floor, Gate-R.
+
+The architect recommends (a), with (b) as a cheap follow-up if the operator wants the detection.
+
 ## Consequences
 
 - **TCB:** at the end, the kernel holds no Wi-Fi protocol code. A bug in the driver, or a firmware that feeds it
