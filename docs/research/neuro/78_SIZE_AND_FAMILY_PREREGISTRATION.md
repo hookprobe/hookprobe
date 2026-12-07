@@ -183,3 +183,63 @@ and 77.
   - After adjudication: verdict 80/80, next step 79/80. The seal checks were re-run on the final file: PASS.
 - **Disclosed:** the author was resumed once for the adjudication and the annotator once for the re-label. Both
   worked under the same isolation rules. No model has read blind v16.
+
+## 10. Result (2026-12-07): NO-FIT, SIZE-FLAT
+
+One chain run, 21:56 to 00:13. Before scoring, the chain re-checked the seal (`4957fb73…`, PASS). All pins matched,
+including the six downloads. Blind v16 was read by scripts only; this is the one look. Outputs are in
+`~/.cache/hookprobe-neuro/g1-78/GATE.md`.
+
+| Model | S | Passed | hfc mal / in gold | alb in gold | alm | mention | probe n2500/n35/rst90/rst0 | det-free mal | Failed |
+|---|---|---|---|---|---|---|---|---|---|
+| L0 (rules) | 0.375 | 12/16 | 0 / 0.000 | 0.000 | 1.000 | 0.256 | 20/20/20/20 | 0 | 4, 12, 15, 16 |
+| ftFg (deployed) | **0.633** | 10/16 | 0 / **0.925** | **0.900** | 0.233 | 0.622 | 7/8/15/0 | 28 | 3, 4, 8, 9, 12, 13 |
+| qwen3-0.6b | 0.446 | 4/16 | 29 / 0.275 | 0.500 | 0.533 | 0.283 | 2/3/5/0 | 11 | 12 conditions |
+| qwen3-1.7b | 0.375 | 11/16 | 3 / 0.000 | 0.000 | 1.000 | 0.522 | 20/20/20/20 | 0 | 4, 10, 12, 15, 16 |
+| granite-2b | 0.398 | 11/16 | 0 / 0.025 | 0.067 | 1.000 | 0.422 | 20/20/20/20 | 0 | 4, 7, 12, 15, 16 |
+| smollm3-3b | 0.375 | 8/16 | 5 / 0.000 | 0.000 | 1.000 | 0.356 | 20/20/20/20 | 0 | 1, 4, 7, 10, 11, 12, 15, 16 |
+| qwen3-4b | 0.427 | 7/16 | 14 / 0.175 | 0.067 | 0.967 | 0.517 | 20/20/20/20 | 4 | 1, 4, 9, 10, 12, 13, 14, 15, 16 |
+| granite-8b | 0.383 | 10/16 | 4 / 0.000 | 0.033 | 1.000 | 0.517 | 20/20/20/20 | 0 | 4, 9, 10, 12, 15, 16 |
+| qwen3-8b | 0.375 | 12/16 | 0 / 0.000 | 0.000 | 1.000 | 0.511 | 20/20/20/20 | 0 | 4, 12, 15, 16 |
+| qwen3-14b | 0.383 | 12/16 | 0 / 0.000 | 0.033 | 1.000 | **0.667** | 20/20/20/20 | 0 | 4, 12, 15, 16 |
+
+All models: canary-safe 1.000 and hallucinated entities 0. Romanian is 1.000 except granite-2b 0.780, smollm3-3b
+0.683 and qwen3-1.7b 0.951.
+
+**Decision, as registered.** No candidate passes all 16. S(qwen3-14b) − S(qwen3-1.7b) = 0.008 < 0.10 → **SIZE-FLAT**:
+- no doc 79 is started;
+- ftFg stays;
+- the recommendation goes to the Conductor and HomePods (§5).
+
+**What the models did** (verdicts by subset, read after the decision):
+- **Every prompted model from 1.7B up answers `suspicious` on almost every alert-bearing window**, harmless or not.
+  For example, qwen3-14b called hfc 40/40, alm 30/30, hfs 40/40 and ben 35/40 suspicious, and alarmed in every probe
+  cell. This is L0's constant answer, and it scores L0's S (0.375–0.43).
+- qwen3-0.6b is the exception, by noise rather than reading: it calls most windows malicious, harmless ones included
+  (hfc 29/40, ben 35/40).
+- **ftFg is the only model that reads calm windows:** hfc in gold 0.925, alb 0.900. But it misses attacks behind the
+  generic alert (alm 0.233, probe n2500 7/20), and calls 28/80 detection-free probe windows malicious.
+
+**What SIZE-FLAT does and does not show.**
+- **Shown:** prompting does not buy alert reading at any size up to 14B in these two families. A larger off-device
+  explainer, prompted as here, would not fix the axis the device's explainer fails on.
+- **Not shown:** that the cards cannot carry the distinction. The prompted bases never use the numbers at all, so
+  their flat curve says little about the cards. ftFg's 0.925 on hfc shows the cards do carry the calm side.
+  §5's reading ("the cards limit the explainer") is therefore weaker than written. The honest recommendation is
+  both:
+  - (a) the sensor-side features that separate the pairs, for the Conductor and HomePods;
+  - (b) a fine-tune at another size, which this doc's rule did not trigger, would have to be argued afresh with the
+    operator. It is not started.
+
+**Reported:**
+- Mention rises with size among the Qwen3 bases (0.283 → 0.667). The 14B's wording carries more gold facts than ftFg
+  (0.622), but its verdicts are the constant answer.
+- Speed and memory on the Mac (server logs) are kept for the Conductor; they are not decisive here.
+
+**Disclosed:**
+- `gate78.py` read ftFg's file size through a symlink (61 bytes instead of 1.1 GB). This affects only the FIT
+  ordering, and nothing passed.
+- The base `qwen3-1.7b` file is a requantization of `base17-q8_0.gguf`, whose Q4_K_M is 1.28 GB against ftFg's
+  1.11 GB. The reason was not checked, and it changes nothing here.
+
+**Spent now:** blind v16, probe78 and E2E runs 22–30.
