@@ -71,7 +71,9 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
     // KR-10 point 6: core 0's LONE2 flag on an inference op becomes the engine's `path::LONE2` (the executive lets
     // the flag through on those ops only).
     let lone = if opc & op::LONE2 != 0 { conductor_engine_entry::path::LONE2 } else { 0 };
-    let (st, v) = match opc & !op::LONE2 {
+    // #2139: the cache-hint bits sit 8 above the engine's (op 0x000C_0000 -> path 0xC00).
+    let lone = lone | ((opc & op::AHEAD_MASK) >> 8 & conductor_engine_entry::path::AHEAD_MASK);
+    let (st, v) = match opc & !op::INFER_FLAGS {
         op::GEMV_I8 => (unsafe { gemv(a, env) }, 0),
         op::ENGINE_LOAD => unsafe { load(a, env) },
         op::ENGINE_INFER => unsafe { infer(op::ENGINE_INFER, a, b, env, lone) },

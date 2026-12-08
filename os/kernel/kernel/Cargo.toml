@@ -342,6 +342,9 @@ membw = ["modelreal", "arch-aarch64/membw"]
 # explainer's reference job under the exact and the cheaper matrix product on one, two and three worker cores. The
 # engine image is built with `coarse-bench`; a shipping engine refuses the flag.
 coarse-bench = ["modeltwo", "arch-aarch64/coarse-bench"]
+# BENCH ONLY (Conductor sync note 2026-12-08 04:45, #2139): [P-model-ahead], the reference job with the engine's
+# cache hint at none / 256 / 512 / 1024 B ahead, exact and cheaper product, two and three worker cores.
+aheadbench = ["coarse-bench"]
 # BENCH ONLY (conductor #2021): [P-model-lost], a helper core dies inside a piece of a three-core job (core 0 takes
 # the lead's arena out of its tables). Core 0 stops the other helper, sets the lost word, the lead's job comes back
 # REFUSED|HELPER, the core is recovered and the same job run again must give the golden answer.
