@@ -451,3 +451,32 @@ fn a_reboot_between_the_two_parts_spends_the_capability_and_gives_no_result() {
     let t2 = tx(&mut dev, cap::op::INFER, b"again", 100, 400);
     assert!(matches!(frames(&mut w, &t2).0, Outcome::Done { .. }));
 }
+
+/// What the device's node does when a call is still running at the job's deadline: it stops the worker
+/// core's job and finishes the call with the deadline code. One ERROR frame with that code leaves the node,
+/// the node is free again, the capability stays spent, and no part of an answer is sent.
+#[test]
+fn a_call_cut_at_the_deadline_is_finished_with_its_own_code() {
+    use conductor_core::frame::error::DEADLINE;
+    let runs = Rc::new(Cell::new(0));
+    let mut dev = device();
+    let mut w = boot(Disk::new(&Platter::default()), &runs, "ok");
+    let t = tx(&mut dev, cap::op::INFER, b"explain", 100, 400);
+    let Begun::Run(p) = begin(&mut w, &t).0 else { panic!() };
+    let spent = w.high_water();
+
+    // The buffer may hold half an answer; none of it is sent.
+    let (o, sent) = finish(&mut w, p, Err(DEADLINE), b"{\"verdict\": \"susp");
+    assert_eq!(o, Outcome::Failed { counter: p.counter(), code: DEADLINE });
+    assert_eq!(sent.len(), 1);
+    let r = Response::decode(&sent[0]).unwrap();
+    assert_eq!((r.seq, r.body), (0, Body::Error(DEADLINE)));
+    assert!(w.pending().is_none());
+    assert_eq!(w.high_water(), spent, "the capability stays spent: the same request cannot run again");
+    assert_eq!(frames(&mut w, &t).0, Outcome::Refused(Refuse::Replay));
+    // The node serves the next call.
+    let t2 = tx(&mut dev, cap::op::INFER, b"next", 100, 400);
+    assert!(matches!(begin(&mut w, &t2).0, Begun::Run(_)));
+    // The same number under the name the device's node uses.
+    assert_eq!(conductor_p0::code::DEADLINE, DEADLINE);
+}
