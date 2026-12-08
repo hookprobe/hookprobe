@@ -198,6 +198,11 @@ pub fn acs_choose_allowed(neigh: &[(u16, i16)], allowed: &[u16]) -> AcsChoice {
     acs_choose_dfs(neigh, allowed, false)
 }
 
+/// A 2.4 GHz chanspec (d11ac band bits 15..14 = 0).
+pub fn chanspec_is_2g(cs: u16) -> bool {
+    cs & 0xC000 == 0
+}
+
 /// A 5 GHz chanspec that occupies a DFS channel (52–144: radar detection + a channel-availability check before
 /// the AP may transmit).
 pub fn chanspec_is_dfs(cs: u16) -> bool {
