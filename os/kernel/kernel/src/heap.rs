@@ -87,6 +87,7 @@ fn arena_alloc(layout: Layout) -> Option<*mut u8> {
 }
 
 /// Run `f` with core 0's allocations in the job arena (see the module comment). Nested scopes are one scope.
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
 pub fn job_scope<R>(f: impl FnOnce() -> R) -> R {
     let me = this_core();
     let outer = SCOPE.swap(me, Ordering::SeqCst);
@@ -96,6 +97,7 @@ pub fn job_scope<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// The job arena: (bytes in use now, live allocations, the most it has held, times it started again).
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
 pub fn arena_stats() -> (usize, usize, usize, usize) {
     (ARENA_OFF.load(Ordering::Relaxed), ARENA_LIVE.load(Ordering::Relaxed), ARENA_HIGH.load(Ordering::Relaxed), ARENA_RESETS.load(Ordering::Relaxed))
 }
