@@ -15,8 +15,13 @@ fn answer(summary: &str) -> String {
 }
 
 fn run(summary: &str) -> (Report, Vec<u8>) {
+    run_as("malicious", summary)
+}
+
+fn run_as(verdict: &str, summary: &str) -> (Report, Vec<u8>) {
     let mut k = Kernel::new(policy_p1(), Tier::P1);
-    let mut w = MockWorker::new(Tier::P1, vec![answer(summary)]);
+    let reply = answer(summary).replacen("\"malicious\"", &format!("\"{verdict}\""), 1);
+    let mut w = MockWorker::new(Tier::P1, vec![reply]);
     let mut h = Box::new(Harness::new());
     let env = env_with(policy_p1(), public_key(&WORKER_SEED), Tier::P1);
     let job = JobBuilder { l0: Verdict::Malicious as u8, ..Default::default() };
@@ -71,6 +76,24 @@ fn a_service_without_its_port_is_unverified_and_l0_still_decides() {
     assert!(edits(&r).is_empty());
     // HTTPS is on the cards (:443), so naming it is fine.
     assert_eq!(verified(&run("Beaconing to 203.0.113.9 over HTTPS.").0).status, Status::Valid);
+}
+
+/// The case HomePods found on the CM5 (2026-12-08): the model disagreed with the device's rule and named NTP for
+/// port 0. The conflict hid the grounding check; now both are reported.
+#[test]
+fn a_service_without_its_port_is_reported_also_when_the_model_disagrees_with_l0() {
+    let (r, _) = run_as("suspicious", "High volume on port 0, which is commonly associated with NTP.");
+    let v = verified(&r);
+    assert_eq!((v.status, v.finding), (Status::Conflict, Finding::ServiceWithoutPort), "the conflict stays; the wording problem is the finding");
+    assert_eq!(v.shown_verdict, Some(Verdict::Malicious), "L0's verdict is the one shown");
+    // And the owner object carries both: the disagreement (from the status) and the unverified service.
+    let fin = r.fin.expect("ended");
+    let mut out = vec![0u8; conductor_core::view::RENDER_MAX];
+    let n = conductor_core::view::render(&fin, conductor_core::abi::decode_shown(&r.fin_payload).as_ref(), None, &[0; 32], &mut out).unwrap();
+    let json = String::from_utf8_lossy(&out[..n]).to_string();
+    assert!(json.contains("names a service whose port is not in the evidence") && json.contains("disagree"), "{json}");
+    // Without the service name, the conflict is reported as before.
+    assert_eq!(verified(&run_as("suspicious", "High volume on port 0.").0).finding, Finding::ContradictsL0);
 }
 
 #[test]
