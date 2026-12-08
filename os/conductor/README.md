@@ -85,6 +85,10 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     carries it in two bits (`path::AHEAD_256`, `AHEAD_512`, `AHEAD_1024`). No value depends on it. On the
     build host it changes nothing (49.6 to 50.1 ms at every distance), which says nothing about the CM5:
     this host's cores fetch far ahead by themselves. **It is off unless a bench sets it**; the CM5 decides.
+  - Measured and not built: the several-column kernels of a prompt pass add up the same sums once per
+    column and group of four rows. With those sums free (a throwaway build, wrong answers, timing only) the
+    prompt took 34.5 s against 36.4 s on the build host, about 5 %. Keeping them needs 12 KB more arena for
+    sixteen columns, which touches what a signed header reserves; not worth that today.
 - **Each switch between the two models drops the kept cache,** so an investigation's first call and the
   explanation after it start from an empty cache. Neuro measured about one investigation a week per home (doc
   68), so this costs about 20 s of worker time per home per day.
