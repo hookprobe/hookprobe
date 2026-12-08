@@ -123,8 +123,10 @@ fn each_level<D: BlockDev>(dev: &mut D, node: &mut Block, p: Ptr, level: u32, pr
 /// Read `p` into `node` again after a recursion used it: the first copy if it still matches, otherwise as any
 /// read.
 pub(crate) fn reread<D: BlockDev>(dev: &mut D, p: Ptr, node: &mut Block) -> Result<(), FsError> {
-    if dev.read(p.a, node).is_err() || sum(node) != p.sum {
-        read_checked(dev, p, node)?;
+    match dev.read(p.a, node) {
+        Ok(()) if sum(node) == p.sum => {}
+        Err(crate::IoError::Pending) => return Err(FsError::Io(crate::IoError::Pending)),
+        _ => read_checked(dev, p, node)?,
     }
     Ok(())
 }

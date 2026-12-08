@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The engine without I/O of its own: a block cache and a queue of requests, served by an event loop.
+//!
+//! On the device the storage engine never calls a disk (`docs/storage/kernel-interface-requirements.md`,
+//! section 4, agreed with the kernel's owners on 2026-12-08). [`CacheDev`] is the [`BlockDev`] it runs on there:
+//!
+//! - **A read** is served from the cache. A block that is not there is noted as missing and the read answers
+//!   [`IoError::Pending`]; [`Fs::run`](crate::Fs::run) then undoes the operation, the event loop reads the
+//!   missing blocks ([`CacheDev::missing`], [`CacheDev::fill`]) and runs the operation again.
+//! - **A write** goes into the cache and onto the queue ([`CacheDev::next_request`]); it never waits.
+//! - **A flush** is a barrier on the queue: the event loop must complete every write before it, then flush the
+//!   device, then go on. The flush that confirms a commit carries the commit's generation, and
+//!   [`CacheDev::durable`] says which commit the device has confirmed. **A commit is acknowledged to a client only
+//!   when `durable` has reached it** (ADR 0082), not when [`Fs::commit`](crate::Fs::commit) returns.
+//!
+//! The cache and the queue are memory the caller gives; nothing is allocated. The cache must hold what one
+//! operation touches, or the operation cannot complete ([`IoError::Device`] when a block must be evicted that
+//! the operation itself is using).
+//!
+//! Requests are executed in queue order, so the device sees exactly the writes and flushes the engine would have
+//! made on a synchronous device: `tests/sansio.rs` checks this event for event, which carries every result of the
+//! crash harness over to this form.
+use crate::{Block, BlockDev, IoError, BLOCK};
+
+/// One block of cache.
+#[derive(Clone)]
+pub struct Slot {
+    block: u64,
+    /// When the slot was last used (an operation's number), for eviction.
+    used: u64,
+    /// The operation that last wrote it: if that operation is undone, the slot is dropped (a root slot is written
+    /// in place, and the device still holds the older root).
+    written: u64,
+    data: Block,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self { block: u64::MAX, used: 0, written: 0, data: [0u8; BLOCK] }
+    }
+}
+
+/// One request for the event loop.
+#[derive(Clone)]
+pub struct Entry {
+    /// `u64::MAX` for a flush.
+    block: u64,
+    /// For a flush: the commit it confirms, or 0.
+    generation: u64,
+    data: Block,
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self { block: u64::MAX, generation: 0, data: [0u8; BLOCK] }
+    }
+}
+
+/// What the event loop is asked to do next.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Request<'a> {
+    Write(u64, &'a Block),
+    /// Complete every earlier write, then flush the device. `Some(g)`: this flush makes commit `g` durable.
+    Flush(Option<u64>),
+}
+
+/// Blocks one operation may find missing before it is undone (it is undone at the first; the others are what a
+/// read-ahead adds).
+const MISSING: usize = 16;
+
+pub struct CacheDev<'c> {
+    blocks: u64,
+    slots: &'c mut [Slot],
+    queue: &'c mut [Entry],
+    /// Requests issued (`head`) and queued (`tail`), counted from the start; the queue holds `tail - head`.
+    head: usize,
+    tail: usize,
+    op: u64,
+    missing: [u64; MISSING],
+    nmissing: usize,
+    durable: u64,
+    /// Operations undone because of a miss or a full queue: for tests and for tuning the cache.
+    pub retries: u64,
+}
+
+impl<'c> CacheDev<'c> {
+    /// A device of `blocks` blocks, with `slots` of cache and a queue of `queue` requests.
+    pub fn new(blocks: u64, slots: &'c mut [Slot], queue: &'c mut [Entry]) -> Self {
+        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, missing: [0; MISSING], nmissing: 0, durable: 0, retries: 0 }
+    }
+
+    /// The blocks the last undone operation needed: read each and give it to [`CacheDev::fill`].
+    pub fn missing(&self) -> &[u64] {
+        self.missing.get(..self.nmissing).unwrap_or(&[])
+    }
+
+    fn slot_of(&self, n: u64) -> Option<usize> {
+        self.slots.iter().position(|s| s.block == n)
+    }
+
+    /// A slot for block `n`: its own, an empty one, or the one used longest ago. During an operation
+    /// (`in_op`), a slot that operation used is not taken; between operations any slot may be.
+    fn slot_for(&mut self, n: u64, in_op: bool) -> Option<usize> {
+        if let Some(i) = self.slot_of(n) {
+            return Some(i);
+        }
+        let op = self.op;
+        let i = self.slots.iter().enumerate().filter(|(_, s)| !in_op || s.used < op).min_by_key(|(_, s)| (s.block != u64::MAX, s.used)).map(|(i, _)| i)?;
+        if let Some(s) = self.slots.get_mut(i) {
+            s.block = n;
+        }
+        Some(i)
+    }
+
+    /// The event loop read block `n`: keep it. Blocks already in the cache are not replaced (the cache may hold
+    /// writes the device has not seen yet).
+    pub fn fill(&mut self, n: u64, data: &Block) {
+        if self.slot_of(n).is_some() {
+            return;
+        }
+        if let Some(i) = self.slot_for(n, false) {
+            if let Some(s) = self.slots.get_mut(i) {
+                s.data = *data;
+                s.used = self.op;
+                s.written = 0;
+            }
+        }
+        self.forget_missing(n);
+    }
+
+    /// Take `n` off the missing list, keeping the rest in order.
+    fn forget_missing(&mut self, n: u64) {
+        let mut k = 0;
+        for i in 0..self.nmissing {
+            let m = self.missing.get(i).copied().unwrap_or(n);
+            if m != n {
+                if let Some(d) = self.missing.get_mut(k) {
+                    *d = m;
+                }
+                k += 1;
+            }
+        }
+        self.nmissing = k;
+    }
+
+    /// The next request, if any. It stays first until [`CacheDev::done`].
+    pub fn next_request(&self) -> Option<Request<'_>> {
+        if self.head == self.tail {
+            return None;
+        }
+        let e = self.queue.get(self.head % self.queue.len())?;
+        Some(if e.block == u64::MAX { Request::Flush((e.generation != 0).then_some(e.generation)) } else { Request::Write(e.block, &e.data) })
+    }
+
+    /// The first request is complete on the device.
+    pub fn done(&mut self) {
+        if self.head == self.tail {
+            return;
+        }
+        if let Some(e) = self.queue.get(self.head % self.queue.len()) {
+            if e.block == u64::MAX && e.generation > self.durable {
+                self.durable = e.generation;
+            }
+        }
+        self.head += 1;
+    }
+
+    /// The newest commit the device has confirmed durable.
+    pub fn durable(&self) -> u64 {
+        self.durable
+    }
+
+    fn push(&mut self, block: u64, generation: u64, data: Option<&Block>) -> Result<(), IoError> {
+        if self.tail - self.head >= self.queue.len() {
+            return Err(IoError::Pending);
+        }
+        let len = self.queue.len();
+        let e = self.queue.get_mut(self.tail % len).ok_or(IoError::Device)?;
+        e.block = block;
+        e.generation = generation;
+        if let Some(d) = data {
+            e.data = *d;
+        }
+        self.tail += 1;
+        Ok(())
+    }
+}
+
+impl BlockDev for CacheDev<'_> {
+    fn blocks(&self) -> u64 {
+        self.blocks
+    }
+
+    fn read(&mut self, n: u64, out: &mut Block) -> Result<(), IoError> {
+        if n >= self.blocks {
+            return Err(IoError::Range);
+        }
+        if let Some(i) = self.slot_of(n) {
+            if let Some(s) = self.slots.get_mut(i) {
+                s.used = self.op;
+                *out = s.data;
+                return Ok(());
+            }
+        }
+        if !self.missing().contains(&n) {
+            if let Some(m) = self.missing.get_mut(self.nmissing) {
+                *m = n;
+                self.nmissing += 1;
+            }
+        }
+        Err(IoError::Pending)
+    }
+
+    fn write(&mut self, n: u64, data: &Block) -> Result<(), IoError> {
+        if n >= self.blocks {
+            return Err(IoError::Range);
+        }
+        self.push(n, 0, Some(data))?;
+        let i = self.slot_for(n, true).ok_or(IoError::Device)?;
+        if let Some(s) = self.slots.get_mut(i) {
+            s.data = *data;
+            s.used = self.op;
+            s.written = self.op;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), IoError> {
+        self.push(u64::MAX, 0, None)
+    }
+
+    fn flush_commit(&mut self, generation: u64) -> Result<(), IoError> {
+        self.push(u64::MAX, generation, None)
+    }
+
+    fn checkpoint(&mut self) -> usize {
+        // A new operation: its misses start empty, and what it uses is not evicted while it runs.
+        self.op += 1;
+        self.nmissing = 0;
+        self.tail
+    }
+
+    fn rollback(&mut self, checkpoint: usize) {
+        self.retries += 1;
+        self.tail = checkpoint.max(self.head);
+        // What the undone operation wrote is not on the device and never will be.
+        let op = self.op;
+        for s in self.slots.iter_mut().filter(|s| s.written == op) {
+            s.block = u64::MAX;
+            s.written = 0;
+        }
+    }
+}

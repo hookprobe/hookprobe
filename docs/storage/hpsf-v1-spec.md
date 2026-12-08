@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # HPSF v1: HookProbe Persistent Storage Format (specification baseline v0.1.0)
 
-Status: specification for review. Two slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
-7, 8) and the object layer (sections 5 and 9, with the limits in 5a). Not implemented: the secondary volume
-(section 10), scrub (section 6), the sans-IO form (11a).
+Status: specification for review. Three slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
+7, 8), the object layer (sections 5 and 9, with the limits in 5a) and the sans-IO form (11a). Not implemented: the
+secondary volume (section 10), scrub (section 6).
 
 ## 1. Principles
 
@@ -133,10 +133,26 @@ ciphertext or of chunk hashes would reveal shared content.
 ## 11a. Execution model
 
 On the node the engine is sans-IO like HSP's core: block reads and writes are requests it returns and completions
-it is given, never calls it makes. The first slice takes a synchronous `BlockDev` because its harness is
-synchronous; turning it into request/completion form is part of the next slice and changes no on-disk rule.
+it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any on-disk rule:
+
+- The engine runs on `CacheDev`, a block cache and a request queue in memory the caller gives (nothing allocated).
+  A write goes into the cache and onto the queue; a flush is a barrier on the queue.
+- A read that misses the cache records the block and answers `Pending`. `Fs::run` then undoes the whole operation
+  (tree, dirty set, blocks taken from the allocator through an undo log, queued writes, cache slots it wrote) and
+  returns `Pending`; the event loop completes the queue in order, reads the missing blocks, and runs the
+  operation again. An operation is therefore all or nothing in memory as well as on disk. If the undo log
+  overflows, the allocator is rebuilt by a survey before the next operation, which must find the same commit or
+  the engine reports damage.
+- The flush that confirms a commit carries its generation; `CacheDev::durable` advances only when the event loop
+  reports that flush done. A commit is acknowledged to a client at that point, not when `commit` returns (ADR 0082).
+- Limit: the cache must hold everything one operation reads. A reclaim reads the trees of the live root and of
+  every retained snapshot; on the 1,024-block test volume that needs about 96 blocks, and 48 cannot complete. On
+  a large volume the reclaim must become resumable across events before the cache can stay small; that is open
+  (section 12).
 
 ## 12. Open
+
+- A reclaim (and mount's survey) that resumes across events, so that the cache need not hold every tree it marks.
 
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).
