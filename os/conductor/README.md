@@ -148,6 +148,26 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     before, 39 to 40 after. The engine's stack is 11,624 bytes on the test model (11,464 before; budget
     12,288): the second head's quantised query is on the stack. Not measured on a device; there the halved
     reads of the cache should count for more than on this host.
+  - **The CM5's stage table (HomePods, 2026-12-08, `[P-model-prof]`, #2168; the reference job from an empty
+    cache, both answers the golden bytes; an engine from before the two changes above).** Per answer token:
+
+    | Stage | Three cores (128 ms) | One core (237 ms) |
+    |---|---|---|
+    | `Wq`, `Wk`, `Wv` | 13.2 ms | 25.2 ms |
+    | attention over the cache | **34.7 ms, 27 %** | 59.4 ms, 25 % |
+    | `Wo` | 6.3 ms | 12.1 ms |
+    | `Wgate`, `Wup` | 36.5 ms, 29 % | 71.1 ms |
+    | `Wdown` | 23.9 ms | 44.1 ms |
+    | output head | 10.5 ms | 20.3 ms |
+
+    A prompt pass of 16 tokens: 669 ms on three cores and 1,850 on one, attention 30 % and 25 % of it.
+    What it settles. The shape is this host's: attention is a quarter of an answer token and the matrices
+    most of the rest. On three cores the matrices take 90 ms for one read of 1.1 GB, about 12 GB/s, which
+    is 85 % of the board's plain read: there they are at the memory's limit and can only gain from fewer
+    bytes per weight, which is a decision about the model and not about the engine. Attention splits worst
+    between cores (1.71 times from one core to three, against 1.92 for the matrices) and per token costs
+    2.8 times what it costs in a prompt pass. So on the device attention is the stage an exact change can
+    still move, which is what the pairing above does; the row that shows by how much is not run yet.
   - Measured and not built: the several-column kernels of a prompt pass add up the same sums once per
     column and group of four rows. With those sums free (a throwaway build, wrong answers, timing only) the
     prompt took 34.5 s against 36.4 s on the build host, about 5 %. Keeping them needs 12 KB more arena for
