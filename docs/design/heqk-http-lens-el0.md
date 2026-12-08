@@ -64,7 +64,7 @@ DNS parsing (`el0-lansvc`).
   are paired per connection key. LRU eviction when full is counted, never silent.
 - **Output:** one alert line per incident (source, server, 10-minute window), as doc 64 defines an incident.
 
-## Matching rules after Neuro doc 95 (R-W1 to R-W4, 2026-12-08)
+## Matching rules after Neuro docs 95 and 96 (R-W1 to R-W5, 2026-12-08)
 
 Doc 95 replayed doc 64's web rules on CIC-IDS2017 (held out). They caught the real SQL injection and XSS but raised
 228 incidents on the benign Monday against a bar of 3, almost all from H1's `cmdi` and `rce_misc` signatures. Neuro
@@ -86,10 +86,19 @@ the server enforce them and no pack can bypass them:
   10-minute windows the flow table already keeps. The thresholds come from Neuro's measurement and ship in the pack.
   This overlaps rule 124 (brute force on a login service, L4 counts), which sees non-HTTP logins; H6 adds HTTP form
   and basic-auth logins, which 124 cannot tell from browsing.
+- **R-W5, XSS needs a tag context (doc 96).** With R-W1 to R-W3, doc 96 cut the benign incidents on unread
+  CIC-IDS2017 days by 95 % (593 to 31). The rest, 8, 17 and 6 a day, came from the XSS signature matching
+  `javascript:` or an `on...=` handler inside a URL parameter. After decoding, an XSS signature fires only in a
+  tag context: a `<` followed by a tag name (letters, then a space, `/` or `>`) in the same field. An `on...=`
+  handler counts only inside such an open tag, before its `>`. A bare `javascript:` or `on...=` in a parameter
+  matches nothing. Decoding runs once (`%XX`, then `&lt;`/`&#60;`/`&#x3c;` for `<`), so a `<` encoded twice does
+  not open a tag. The pack marks XSS signatures as tag-context, so a pack cannot leave the check out.
 
 **Gate additions:** `[P-httplens]` adds Neuro's doc 95 benign Monday as a replay (the bar: at most 3 incidents), a
 header-only payload that matches nothing (R-W1), boundary negatives such as `identity` and `category` (R-W2), a
-cross-header pattern that must not match (R-W3), and a login brute-force replay that trips H6 (R-W4).
+cross-header pattern that must not match (R-W3), a login brute-force replay that trips H6 (R-W4), and for R-W5 a
+`?next=javascript:...` and a `?q=onload=1` that match nothing, while `?q=<svg onload=...>` and its `%3C`/`&lt;`
+forms match.
 
 **Status:** the note stays *proposed*. The lens is built when Neuro marks a revised pack ready under these rules.
 
