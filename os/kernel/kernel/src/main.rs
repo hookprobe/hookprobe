@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
+// `#[optimize(size)]` on single cold functions (the AP image has a hard size limit; see http::handle).
+#![feature(optimize_attribute)]
 #![no_main]
 //! HEQK Core — Hardened Edge Quantum-safe Kernel (the HookProbe microkernel).
 //!

@@ -361,6 +361,11 @@ pub const CLEAR_COOKIE: [u8; 32] = [b'-'; 32];
 
 /// Route one request against the device state, enforcing owner authentication (ADR 0037 D3 (retired 2026-11-12; see in part 0051 / 0054 / 0058 / 0059)).
 /// `scratch` receives rendered JSON; `rand16` mints a session id on a successful login.
+// Built for size, not speed: this one function is every Mission Control API endpoint (about 80 JSON writers inlined
+// into it) and never touches a packet. Measured on the shipping flavour, 2026-12-08: payload 3,047,512 -> 2,998,360 B
+// (49,152 B more room under HBoot's limit). The attribute does NOT pay everywhere: the same on 16 other rarely-run
+// functions (handshake, artifact store, uploads, ...) made the payload 20,480 B LARGER, so measure before adding one.
+#[optimize(size)]
 pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: impl FnOnce() -> Option<[u8; 16]>, scratch: &mut [u8]) -> Response {
     // Public: the login page, the login action, and a minimal health probe.
     match (req.path, req.get, req.post) {
