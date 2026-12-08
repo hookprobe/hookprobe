@@ -393,9 +393,11 @@ impl Platform for Host {
 fn simd(scalar: bool) -> Simd {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     if !scalar && std::arch::is_aarch64_feature_detected!("dotprod") {
+        // `HNX_AHEAD=BYTES` (bench): the cache hint of `Simd::ahead`, as `path::AHEAD_*` sets it on a device.
+        let ahead: u16 = std::env::var("HNX_AHEAD").ok().map_or(0, |v| v.parse().unwrap_or_else(|_| die("HNX_AHEAD")));
         // SAFETY: the CPU reports AdvSIMD (compile-time target feature) and DotProd (runtime check above), and
         // FP/SIMD is always enabled for a user process on the host OS.
-        return unsafe { Simd::neon_dot() };
+        return unsafe { Simd::neon_dot() }.ahead(ahead);
     }
     let _ = scalar;
     Simd::SCALAR
