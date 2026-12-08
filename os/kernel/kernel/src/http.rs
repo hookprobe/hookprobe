@@ -435,6 +435,44 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
     if req.post && (req.path == "/api/planner/propose" || req.path == "/api/planner/approve") {
         return json(scratch, |w| w.raw("{\"error\":\"not_configured\",\"message\":\"No AI planner is configured on this device\"}")).with_status(503);
     }
+    // Bench `planner` (the Conductor's note of 2026-12-08 05:17Z): an incident explained by the device's own model.
+    // POST starts one Conductor job (owner guards: same origin + the session's CSRF header, as every owner write, and
+    // the per-session rate limit); POST and GET answer with the owner object once the job is done, or {"pending":true}.
+    #[cfg(feature = "planner")]
+    if let Some(rest) = req.path.strip_prefix("/api/planner/incidents/") {
+        if let Some((id, "/explain")) = rest.find('/').map(|i| (&rest[..i], &rest[i..])) {
+            let Some(src) = McState::parse_incident_id(id) else {
+                return json(scratch, |w| w.raw("{\"error\":\"no such incident\"}")).with_status(404);
+            };
+            let ans = if req.post {
+                if !crate::actionapi::origin_ok(req.origin, req.host) || !crate::mcauth::csrf_ok(req.session, req.csrf) {
+                    return json(scratch, |w| w.raw("{\"error\":\"refused\",\"message\":\"Refused: this request did not come from this device's page with the session's CSRF header (X-HQ-CSRF).\"}")).with_status(403);
+                }
+                if !crate::actions::rate_ok(crate::mcauth::session_tag(req.session), now_ms) {
+                    return json(scratch, |w| w.raw("{\"error\":\"rate_limited\",\"message\":\"Too many requests from this session; wait a minute.\"}")).with_status(429);
+                }
+                match st.newest_detection_of(src) {
+                    Some(det) => crate::planner::ask(det, now_ms),
+                    None => return json(scratch, |w| w.raw("{\"error\":\"no such incident\"}")).with_status(404),
+                }
+            } else {
+                crate::planner::get(src)
+            };
+            return match ans {
+                crate::planner::Answer::Done(view) => json(scratch, |w| w.raw(core::str::from_utf8(view).unwrap_or("{}"))),
+                crate::planner::Answer::Pending => json(scratch, |w| w.raw("{\"pending\":true}")),
+                crate::planner::Answer::Refused(code, why) => json(scratch, |w| {
+                    w.raw("{\"error\":");
+                    w.string(code);
+                    w.raw(",\"message\":");
+                    w.string(why);
+                    w.raw("}");
+                })
+                .with_status(503),
+                crate::planner::Answer::Unknown => json(scratch, |w| w.raw("{\"error\":\"not_found\",\"message\":\"No explanation was asked for this incident in this boot.\"}")).with_status(404),
+            };
+        }
+    }
     // ADR 0073 D7 e: "calibrate now" — queues an operator trigger on the ARI driver (its own guards still apply)
     if req.post && req.path == "/api/wifi/calibrate" {
         let c = crate::actionapi::Ctx { session: req.session, origin: req.origin, host: req.host, csrf: req.csrf, now_ms };
@@ -730,6 +768,16 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
         "/api/neuro" => json(scratch, |w| crate::neuro::render(w, limit(32, 64))),
         "/api/recoveries" => json(scratch, |w| crate::superv::render(w, limit(64, 64))), // autoheal harness H1
         "/api/capabilities" => json(scratch, crate::capabilities::render),
+        #[cfg(feature = "planner")]
+        "/api/planner/status" => json(scratch, |w| match crate::planner::status() {
+            Ok(()) => w.raw("{\"configured\":true,\"endpoint\":\"device\",\"model\":\"the device's own model\",\"message\":null}"),
+            Err(why) => {
+                w.raw("{\"configured\":false,\"endpoint\":null,\"model\":null,\"message\":");
+                w.string(why);
+                w.raw("}");
+            }
+        }),
+        #[cfg(not(feature = "planner"))]
         "/api/planner/status" => json(scratch, |w| w.raw("{\"configured\":false,\"endpoint\":null,\"model\":null,\"message\":\"No AI planner is configured on this device\"}")),
         p if p.starts_with("/api/planner/proposals/") => json(scratch, |w| w.raw("{\"error\":\"not_found\",\"message\":\"no such proposal (no planner is configured on this device)\"}")).with_status(404),
         "/api/tls" => json(scratch, render_tls),

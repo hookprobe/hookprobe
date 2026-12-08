@@ -320,6 +320,9 @@ mod apjoin;
 mod apmodel;
 #[cfg(feature = "apgolden")]
 mod apgolden;
+// Bench `planner`: the incident view's explanation by the device's own model (one job per press, job after job).
+#[cfg(feature = "planner")]
+mod planner;
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
