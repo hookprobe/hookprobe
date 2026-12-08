@@ -4298,7 +4298,7 @@
    "license_id": "apache-2.0",
    "license_class": "OPEN",
    "commercial_use": "yes",
-   "training_use": "yes",
+   "training_use": "unclear",
    "redistribution": "yes",
    "attribution": "Tihanyi et al., 'CyberMetric...', IEEE CSR 2024",
    "personal_data": "none",

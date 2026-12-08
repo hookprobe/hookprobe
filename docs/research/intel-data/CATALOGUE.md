@@ -207,7 +207,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `hf-trendyol-cybersecurity-instruct` | [Trendyol Cybersecurity Defense Instruction-Tuning Dataset v2.0](https://huggingface.co/datasets/Trendyol/Trendyol-Cybersecurity-Instruction-Tuning-Dataset) | Trendyol Security Team / TR | OPEN | ✅ | ✅ | ✅ | public_download | 3 | partially_verified |
 | `secqa` | [SecQA](https://huggingface.co/datasets/zefang-liu/secqa) | Zefang Liu (Hugging Face) / - | RESEARCH | — | — | — | public_download | 3 | verified |
 | `trendmicro-primus` | [Trend Micro Primus datasets (FineWeb, Seed, Instruct, Reasoning)](https://huggingface.co/trendmicro-ailab) | Trend Micro AI Lab / TW | UNKNOWN | — | — | — | registration | 3 | verified |
-| `hf-cybermetric` | [CyberMetric](https://huggingface.co/datasets/tihanyin/CyberMetric) | Tihanyi, Ferrag, Jain, Bisztray, Debbah  / AE | OPEN | ✅ | ✅ | ✅ | public_download | 2 | partially_verified |
+| `hf-cybermetric` | [CyberMetric](https://huggingface.co/datasets/tihanyin/CyberMetric) | Tihanyi, Ferrag, Jain, Bisztray, Debbah  / AE | OPEN | — | ✅ | ✅ | public_download | 2 | partially_verified |
 | `hf-fenrir-v2-1` | [Cybersecurity-Dataset-Fenrir v2.1](https://huggingface.co/datasets/AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1) | Alican Kiraz (individual) / TR | OPEN | ✅ | ✅ | ✅ | public_download | 2 | partially_verified |
 | `hookprobe-synthetic-soc` | [HookProbe synthetic SOC triage templates](https://github.com/hookprobe/hookprobe) | HookProbe / RO | OPEN | ✅ | ✅ | ✅ | public_download | 2 | verified |
 
