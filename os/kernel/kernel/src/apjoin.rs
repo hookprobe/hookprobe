@@ -78,6 +78,11 @@ pub fn over() -> bool {
 /// One pass of the access point loop.
 pub fn tick(now_ms: u64) {
     held_reboot(now_ms);
+    // bench `apgolden`: the golden window's job after the joined one; the image may reboot when it has ended
+    #[cfg(feature = "apgolden")]
+    if crate::apgolden::tick() {
+        unsafe { HOLD_END = 1 };
+    }
     match unsafe { PHASE } {
         ARMED => {
             // bench `apmodel`: the job waits for the model; no model in this boot, no job
@@ -177,8 +182,8 @@ fn finish(now_ms: u64, done: bool) {
             HOLD_END = 1;
         }
     }
-    let Some(r) = (unsafe { (*core::ptr::addr_of_mut!(RUN)).as_mut() }) else { return };
-    let Some(jn) = r.jn.take() else { return };
+    let Some(r) = (unsafe { (*core::ptr::addr_of_mut!(RUN)).as_mut() }) else { return golden_next(now_ms) };
+    let Some(jn) = r.jn.take() else { return golden_next(now_ms) };
     let j = jn.end();
     let us = u128::from(r.worst) * 1_000_000 / u128::from(crate::clock::freq().max(1));
     // the whole path ran: the harness opened the tier-6 session, the signer signed once, the node was asked once and
@@ -192,6 +197,20 @@ fn finish(now_ms: u64, done: bool) {
     if !j.view.is_empty() {
         kprint!("   [AP-JOIN] owner object: {}\n", core::str::from_utf8(&j.view).unwrap_or("(not UTF-8)"));
     }
+    golden_next(now_ms);
+}
+
+/// Bench `apgolden`: after the joined job, the golden window's job; the image stays up until it has ended (within
+/// the model hold). Without the feature, or when no golden job starts, nothing changes.
+fn golden_next(now_ms: u64) {
+    #[cfg(not(feature = "apgolden"))]
+    let _ = now_ms;
+    #[cfg(feature = "apgolden")]
+    unsafe {
+        if HOLD_END == 1 && crate::apgolden::start() {
+            HOLD_END = now_ms.saturating_add(GOLDEN_HOLD_MS);
+        }
+    }
 }
 
 /// The store has no usable el0-harness package: this boot is the one in which it is uploaded. The reboot to the
@@ -201,6 +220,9 @@ const HOLD_MS: u64 = 300_000;
 #[cfg(feature = "apmodel")]
 const MODEL_HOLD_MS: u64 = 900_000;
 static mut HOLD_END: u64 = 0;
+/// Bench `apgolden`: how long the image stays up for the golden job (core 0 asks it to stop after 600 s).
+#[cfg(feature = "apgolden")]
+const GOLDEN_HOLD_MS: u64 = 780_000;
 
 /// At the point where this bench image would reboot to the previous slot. True = not now (see [`HOLD_MS`]).
 pub fn defer_reboot(now_ms: u64) -> bool {

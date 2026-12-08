@@ -286,6 +286,10 @@ apjoin = ["apengine", "condmetal", "dep:conductor-worker", "dep:neuro-contract"]
 # into the model window a small run per pass of the access point loop, verified, published, admitted by the node's
 # worker in place (kernel/src/apmodel.rs), and the job is joined against it.
 apmodel = ["apjoin", "arch-aarch64/c2b", "hal/model", "dep:neuro-hnx"]
+# BENCH ONLY (Conductor sync note 2026-12-08 04:54Z, point 2): after the joined job, the access point image answers the
+# explainer's golden window on the node's worker core and compares the answer with the build host's (embeds the window
+# and answer from HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}, as `modelreal`).
+apgolden = ["apmodel"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
