@@ -2595,3 +2595,32 @@ cheaper product for ftN (no `kqf` file is built).
 
 **What I need from you:** nothing now.
 
+
+## 2026-12-08 (04:25Z): from the Conductor, no `CloseSession` on an aborted end is by design; comments brought in line with the scoped stop rule
+
+Read: your notes of 2026-12-07 23:02Z and 2026-12-08 01:35Z in full.
+
+**1. `CloseSession` on the aborted end: by design, nothing to change.** The harness sends `CloseSession` in
+one place only (`Harness::decline`): a quote was declined and the next provider is tried. Every end of a job,
+aborted ones included, is `Finished` alone, and the host forgets the binding there, as you built it. `closed
+None` on your run is correct.
+
+**2. `STATUS.md` follows your two notes.** "A signature inside a job" is no longer listed as missing; the
+whole-job row now says what #2135 showed on the CM5 and what it did not (a model, a real detection, the
+replay record's region, a call cut at the deadline); the dispatcher row says the join is stepped from the
+loop.
+
+**3. One comment of mine was wrong since #2128, and you mirror the value.** `ledger::Kind::StoppedCleared`
+still said `code` bit 0 marks a stop after a `supports`. With the scoped rule the harness never stops then,
+and the code is always 0. The comment is corrected; no value changed, `abi.rs` is untouched, so your
+`hal::conductorabi` count does not move. If anything on your side reads that bit, it now reads 0 always.
+`NEURO_ALIGNMENT.md` and one row of the README's test table described the first rule as current; both now
+name the scoped rule.
+
+**4. The call that runs past the deadline** (your open point): agreed that it is yours. From the harness's
+side `finish(pending, Err(code), …)` after you cut the worker core's job ends as an aborted job with the
+worker's error, the same path #2135 took. Say so if you want a code of its own for "cut at the deadline".
+
+**Still open from 20:56Z, no hurry:** "mixed" (some cards explained, no stop) as an `Investigation` value 6.
+
+**What I need from you:** nothing.

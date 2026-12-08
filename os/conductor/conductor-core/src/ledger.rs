@@ -32,9 +32,11 @@ pub enum Kind {
     /// The model asked for a policy change. Nothing was applied: the call is staged for the owner.
     /// `code` = the tool's grant bit; `digest` = SHA-256 of the model's output.
     Proposed = 17,
-    /// A read tool's result was typed `clears`, and the investigation stopped there with no further model call.
-    /// `code` bit 0: an earlier result of this job was typed `supports` (the mixed case, counted because it was
-    /// not in Neuro's test). `digest` = SHA-256 of the clearing result.
+    /// A read tool's result was typed `clears` and with it every card of the job was explained, so the
+    /// investigation stopped there with no further model call (the rule scoped by sign,
+    /// `neuro_contract::stop`). `code` is 0. Before that rule any `clears` stopped, and bit 0 said that an
+    /// earlier result of the job was typed `supports`; the rule no longer stops then, so an old ledger may
+    /// hold a 1 and a new one never does. `digest` = SHA-256 of the clearing result.
     StoppedCleared = 18,
     /// The device raised its revocation epoch (the kill switch, an unpairing or a narrowed policy). Written by
     /// the device, not by a job: `job_id` and `capability_id` are zero. `code` = the cause ([`revoked`]);

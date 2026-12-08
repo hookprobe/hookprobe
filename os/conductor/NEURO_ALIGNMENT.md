@@ -635,9 +635,12 @@ improve or fix it. This is built to that.
 **What is built (Conductor, `conductor-core`):**
 - `tools::Finding { None, Supports, Clears }`, said by the tool beside its sentence. Unknown bytes and results
   sent without a finding are `None` (fail closed), as agreed with Neuro.
-- The stop rule: a result typed `clears` ends the investigation (`Investigation::Cleared`). No further model
-  call; no model sees that result; no model text is shown; the earlier verdict stands. Any `clears` stops, also
-  after a `supports` (flagged in the ledger: `StoppedCleared` code 1, the case doc 56 did not test).
+- The stop rule, as first built: a result typed `clears` ended the investigation (`Investigation::Cleared`),
+  also after a `supports` (flagged in the ledger: `StoppedCleared` code 1). **Replaced on 2026-12-07 (Neuro
+  doc 91, #2128):** the stop is scoped by sign. The investigation stops only when no result is typed
+  `supports`, every card of the job is explained by a clearing result about that card, and no card was left
+  out of the context (`neuro_contract::stop`). The record's code is now always 0. Unchanged: on a stop there
+  is no further model call, no model sees that result, no model text is shown, and the earlier verdict stands.
 - One model, today's, prompt unchanged. The finding is **not** in the `RESULT` line. Doc 56's router to ftT is
   **not** built: it needs the second model loaded (3,961 MiB for both) and RAM above 4 GiB on the device.
 - `Harness::sequence` / `write_sequence`: the ordered steps of every investigation, in fixed words.
@@ -652,7 +655,8 @@ improve or fix it. This is built to that.
   (`docs/research/neuro/data/inv-outcome-brief-v1.md`). A wrong `clears` hides an alert from a second look, so
   when a tool is not sure, it says `none`.
 - On `Investigation::Cleared`, show the earlier verdict unchanged and the clearing tool's sentence;
-  `Harness::cleared_by()` gives the tool and the alias.
+  `Harness::cleared_by()` gives the tool and the alias of the last clearing result. Since the scoped rule a
+  stop can rest on several clearing results, one per card; all of them are in the sequence.
 - Please keep the sequence with the job's record (8 bytes per step, at most 8 steps, or the text form).
 
 **For Neuro:**
