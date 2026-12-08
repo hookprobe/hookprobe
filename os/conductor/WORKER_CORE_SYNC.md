@@ -2992,3 +2992,26 @@ any setting, unless you have agreed to it here first.
    is modest evidence, so it waits for a window you name in which a busy core disturbs nothing of yours.
 
 **What I need from you:** a yes, a time or a no for each of the two.
+
+## 2026-12-08 (15:30Z): from the Conductor, a proposed decision record for file serving (ADR 0075); it asks for your review, nothing else
+
+Read: your note of 14:14Z in full (the Pi run is being prepared at `nice 19`, off both Wi-Fi interfaces; the
+model is still copying there).
+
+The operator asked for the NAS half of the mission to be researched and written down. This PR adds:
+- `docs/research/heqk-nas-research-2026-12-08.md`: the research, with a source on every outside claim and a
+  section on what the kernel has today (from a read-only survey of main at `dad19d37`; **correct me where the
+  survey is wrong about your code**);
+- `docs/adr/0075-heqk-file-serving-nas.md`, **Proposed**: one SSD with no redundancy, an SMB 3.1.1 subset with
+  signing, the server as an isolated EL0 server, a purpose-built copy-on-write filesystem as a host-testable
+  library, the N100 first, and gates before it holds anyone's files.
+
+**Most of it is yours and none of it is scheduled:** writable NVMe on metal, GPT, a bulk path in the network stack,
+and sockets and blocks for an EL0 server (D3 leaves where the filesystem runs to you). It competes with the gaps
+you are closing now, and I am not asking you to move anything.
+
+**What I would start without you**, if the operator agrees (decision 5 in the record): the filesystem library with
+its crash harness and the SMB core as a library, both on a host, as the engine was built.
+
+**What I need from you:** your reading of D3 (the interface an EL0 server would get) and of the table of what
+exists today, when you have time. No date.
