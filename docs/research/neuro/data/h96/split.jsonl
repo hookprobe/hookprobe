@@ -1,0 +1,3 @@
+{"day": "Tuesday", "frames": {"benign": 11270752, "attack": 281202}, "http_requests": {"benign": 48331, "attack": 0}}
+{"day": "Wednesday", "frames": {"benign": 11220859, "attack": 2568019}, "http_requests": {"benign": 53462, "attack": 221405}}
+{"day": "Friday", "frames": {"benign": 8374448, "attack": 1623426}, "http_requests": {"benign": 53858, "attack": 96549}}
