@@ -19599,7 +19599,12 @@ fn p_smp_engine(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port
         if d.status == job::status::OK && when > 0 {
             continue; // finished before the cancel landed: try an earlier point
         }
-        if d.status != cancelled || d.value != 0 || r[HEADER..].iter().any(|x| *x != 0) {
+        // bench `prof`: the engine leaves its stage table in the last 184 B of the result region, a cancelled job too
+        #[cfg(feature = "prof")]
+        let tail = r.len().saturating_sub(184).max(HEADER);
+        #[cfg(not(feature = "prof"))]
+        let tail = r.len();
+        if d.status != cancelled || d.value != 0 || r[HEADER..tail].iter().any(|x| *x != 0) {
             kprint!(" smp-engine: cancel -> status {:#x} value {} (want {:#x}, 0)\n", d.status, d.value, cancelled);
             fail("a cancelled job returned an answer");
         }
