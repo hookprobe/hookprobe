@@ -73,6 +73,14 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
     let lone = if opc & op::LONE2 != 0 { conductor_engine_entry::path::LONE2 } else { 0 };
     // #2139: the cache-hint bits sit 8 above the engine's (op 0x000C_0000 -> path 0xC00).
     let lone = lone | ((opc & op::AHEAD_MASK) >> 8 & conductor_engine_entry::path::AHEAD_MASK);
+    // bench `coarse-bench`: FRESH empties the kept cache first (all zero is "nothing kept"), so the job feeds its
+    // whole prompt. Only on an inference op, whose arena holds the header page.
+    #[cfg(feature = "coarse-bench")]
+    if opc & op::FRESH != 0 && matches!(opc & !op::INFER_FLAGS, op::ENGINE_INFER | op::ENGINE_INFER_COARSE | op::ENGINE_INVESTIGATE) && env.arena_len as usize >= HDR {
+        // SAFETY: the arena core 0 mapped for this worker is at least the header page long (checked); the Kept block
+        // lies inside it (the const assert at KEPT_AT), and no job of this worker is running (this is its job).
+        unsafe { core::ptr::write_bytes((env.arena as usize as *mut u8).add(KEPT_AT), 0, core::mem::size_of::<Kept>()) };
+    }
     let (st, v) = match opc & !op::INFER_FLAGS {
         op::GEMV_I8 => (unsafe { gemv(a, env) }, 0),
         op::ENGINE_LOAD => unsafe { load(a, env) },

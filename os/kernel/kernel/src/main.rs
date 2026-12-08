@@ -23200,9 +23200,11 @@ fn engine_row(
 
 /// `[P-model-ahead]` (bench `aheadbench`, CM5; the Conductor's sync note of 2026-12-08 04:45, #2139): the
 /// explainer's reference job with the engine's cache hint at none, 256, 512 and 1024 bytes ahead
-/// (`path::AHEAD_*`, job flag `op::AHEAD_MASK`), exact and cheaper product, on two and three worker cores (three
-/// with LONE2, as the device runs it). The products alternate, so no job finds a kept cache and every job feeds the
-/// whole prompt (the "reused" count shows it); every answer is compared with the golden one.
+/// (`path::AHEAD_*`, job flag `op::AHEAD_MASK`), on three worker cores (with LONE2, as the device runs it) and on
+/// two. Every job carries the bench flag FRESH (the kept cache is emptied first), so it feeds the whole prompt; the
+/// "reused" count in each line shows it. The product is the model's own (its signed header), the same for every row.
+/// Each hint runs twice per core count, interleaved (none, 256, 512, 1024, none, ...), so the spread is visible;
+/// every answer is compared with the golden one.
 #[cfg(feature = "aheadbench")]
 fn p_model_ahead(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
     use arch_aarch64::smp::worker::job;
@@ -23212,35 +23214,33 @@ fn p_model_ahead(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp
         return;
     }
     const AHEAD: [(u32, &str); 4] = [(0, "none"), (0x0004_0000, "256 B"), (0x0008_0000, "512 B"), (0x000C_0000, "1024 B")];
-    // (ms per prompt pass, ms per answer token, job ms, identical) by [2 or 3 cores][exact, cheaper][hint]
-    let mut tab = [[[(0u64, 0u64, 0u64, false); 4]; 2]; 2];
+    // (ms per prompt pass, ms per answer token, job ms) by [2 or 3 cores][hint][round]
+    let mut tab = [[[(0u64, 0u64, 0u64); 2]; 4]; 2];
     let mut all = true;
     let mut id = 1000u32;
     for cores in [3usize, 2] {
         let lone = if cores == 3 { job::op::LONE2 } else { 0 };
-        for (hi, (hint, hname)) in AHEAD.iter().enumerate() {
-            for (pi, base, pname) in [(1usize, job::op::ENGINE_INFER_COARSE, "cheaper"), (0, job::op::ENGINE_INFER, "exact")] {
-                let name = alloc::format!("{} product, cache hint {}{}", pname, hname, if lone != 0 { ", LONE2" } else { "" });
+        for round in 0..2 {
+            for (hi, (hint, hname)) in AHEAD.iter().enumerate() {
+                let name = alloc::format!("cache hint {}{}, round {}", hname, if lone != 0 { ", LONE2" } else { "" }, round + 1);
                 id += 1;
-                let Some(row) = engine_row(a, helper, freq, cores, base | lone | hint, id, prompt_len, "model-ahead", &name) else {
+                let Some(row) = engine_row(a, helper, freq, cores, job::op::ENGINE_INFER | job::op::FRESH | lone | hint, id, prompt_len, "model-ahead", &name) else {
                     kprint!(" [P-model-ahead] SKIP job ring full\n");
                     return;
                 };
                 if row.got == cores {
-                    tab[cores - 2][pi][hi] = (row.per_pass, row.per_tok, row.total, row.identical);
+                    tab[cores - 2][hi][round] = (row.per_pass, row.per_tok, row.total);
                 }
                 all = all && row.identical && row.got == cores && row.stopped;
             }
         }
     }
-    kprint!(" [P-model-ahead] {} the explainer's reference job by cache hint, same boot, nothing else running (ms per prompt pass / ms per answer token / job ms; hint none, 256, 512, 1024 B):", if all { "INFO" } else { "INFO (INCOMPLETE: see the lines above)" });
-    for cores in [2usize, 3] {
-        for (pi, pname) in [(0usize, "exact"), (1, "cheaper")] {
-            kprint!(" | {} cores{} {}:", cores, if cores == 3 { " (LONE2)" } else { "" }, pname);
-            for hi in 0..4 {
-                let t = tab[cores - 2][pi][hi];
-                kprint!(" {} / {} / {}{}", t.0, t.1, t.2, if hi < 3 { " ;" } else { "" });
-            }
+    kprint!(" [P-model-ahead] {} the explainer's reference job by cache hint, every job from an empty cache, same boot, nothing else running (ms per prompt pass / ms per answer token / job ms, round 1 then round 2):", if all { "INFO" } else { "INFO (INCOMPLETE: see the lines above)" });
+    for cores in [3usize, 2] {
+        kprint!(" | {} cores{}:", cores, if cores == 3 { " (LONE2)" } else { "" });
+        for (hi, (_, hname)) in AHEAD.iter().enumerate() {
+            let (r1, r2) = (tab[cores - 2][hi][0], tab[cores - 2][hi][1]);
+            kprint!(" {} {}/{}/{} {}/{}/{}{}", hname, r1.0, r1.1, r1.2, r2.0, r2.1, r2.2, if hi < 3 { " ;" } else { "" });
         }
     }
     kprint!(" | every answer byte-identical to the golden answer: {}\n", if all { "yes" } else { "no" });
