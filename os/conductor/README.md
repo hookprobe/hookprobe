@@ -501,6 +501,16 @@ and the mock answered.
   91's set the old rule with these tables stopped 27 windows of several cards wrongly against 1 with the
   scoped rule. The scoped rule is in the harness since #2128 (below); **a host must not fill these facts on
   an image whose harness is older than that.** Nothing fills them today.
+- **One clause more in the exposure sentence (Neuro's doc 93, passed 2026-12-08).** After "used by
+  ransomware" a known class's result now says how many of the class's weaknesses CISA marks as exploitable
+  automatically: `Exposure::automatable`, from Neuro's doc 92 table. Neuro's paired test on ftN found no
+  harm and no effect on the model's next step (the same tool and arguments in all 120 cases); the clause is
+  there for the owner's reading. Outcomes are unchanged. Drift gate: `neuro-contract/tests/results93.rs`, all
+  110 vectors of `docs/research/neuro/data/results93-vectors.jsonl` written again byte for byte.
+- **The result limit is 640 bytes, not 512 (`limits::MAX_TOOL_RESULT`).** With the clause the longest line of
+  today's table is 498 bytes, 14 under the old limit, and a result over the limit ends the investigation as
+  a failed tool. The longest sentence the module can write at all is 572 bytes (`EXPOSURE_MAX`), so now none
+  is refused for its size, and eight such results still fit the prompt with the largest context (tested).
 - **Drift gate** (`neuro-contract/tests/results88.rs`): all 1,639 vectors of
   `docs/research/neuro/data/results88-vectors.jsonl` are reproduced, 982 lines and outcomes byte for byte and
   657 invalid facts refused; the fixed words and thresholds are read from `results86.py`, `results87.py` and
