@@ -20,14 +20,17 @@ export default async function (t) {
   const json = (b, s = 200) => ({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
   const card = page.locator('.dx-card');
   let asked = 0;
+  let sent = null; // the headers of the last explain POST
   const device = async (status, reply, replyStatus = 200) => {
     asked = 0;
+    sent = null;
     await page.unroute('**/api/**').catch(() => {});
     await page.route('**/api/**', (r) => {
       const p = new URL(r.request().url()).pathname;
       if (p === '/api/health') return r.fulfill(json({ substrate: 'heqk', mode: 'standalone', capabilities: ['ids', 'wan'] }));
       if (p === '/api/planner/status') return r.fulfill(json(status));
-      if (p === `/api/planner/incidents/${encodeURIComponent(ID)}/explain` && r.request().method() === 'POST') { asked++; return r.fulfill(json(reply, replyStatus)); }
+      if (p === '/api/session') return r.fulfill(json({ csrf: 'tok-7', next_seq: 1 }));
+      if (p === `/api/planner/incidents/${encodeURIComponent(ID)}/explain` && r.request().method() === 'POST') { asked++; sent = r.request().headers(); return r.fulfill(json(reply, replyStatus)); }
       if (p === `/api/incidents/${encodeURIComponent(ID)}`) {
         return r.fulfill(json({ id: ID, ts: 1795000000, title: 'Port scan from 198.51.100.1', device_ip: '198.51.100.1', priority: 'medium', status: 'open', threat_score: 0.4,
           explanation: { why: 'Port scan seen from this address.', confidence: 0.8, evidence: 1, model: null, related_events: [] },
@@ -56,6 +59,7 @@ export default async function (t) {
   await card.locator('button', { hasText: 'Explain this incident' }).click();
   ok(await seen(card.locator('blockquote.dx-quote', { hasText: 'The connections look like a routine software update.' }), 5000), 'answered: the model’s words, set apart as a quotation');
   ok(asked === 1, 'answered: one request to the device');
+  ok(sent && sent['x-hq-csrf'] === 'tok-7', 'answered: the request carried the session\'s CSRF token (ADR 0053)');
   ok(await vis(card.locator('.prow', { hasText: 'Verdict' }).filter({ hasText: 'Suspicious · the device\'s rule' })), 'answered: the verdict shown is the rule’s');
   ok(await vis(card.locator('.prow', { hasText: 'The model\'s reading' }).filter({ hasText: 'Looks harmless · not a decision' })), 'answered: the model’s different reading is named as the model’s');
   ok(await card.locator('.dx-warn li').count() === 2, 'answered: both warnings of the device are listed');
@@ -96,4 +100,15 @@ export default async function (t) {
   await device(ready, { error: 'not_configured', message: 'The explainer model is not loaded.' }, 503);
   await card.locator('button', { hasText: 'Explain this incident' }).click();
   ok(await seen(card.locator('text=The explainer model is not loaded.'), 5000) && !(await vis(card.locator('blockquote'))), 'refused when asked: the device’s message, no answer made up');
+  ok(!(await vis(card.locator('button'))), 'no model: the button goes');
+
+  // The device is busy with another incident: its message, and the button stays to try again.
+  await device(ready, { error: 'busy', message: 'The device is explaining another incident. Try again in a minute.' }, 503);
+  await card.locator('button', { hasText: 'Explain this incident' }).click();
+  ok(await seen(card.locator('text=The device is explaining another incident.'), 5000) && await vis(card.locator('button', { hasText: 'Try again' })), 'busy: the device’s message and a way to try again');
+
+  // A request the device refuses (no token accepted): its own sentence.
+  await device(ready, { error: 'forbidden', message: 'Refused: this request did not come from this device\'s page with the session\'s CSRF header (X-HQ-CSRF).' }, 403);
+  await card.locator('button', { hasText: 'Explain this incident' }).click();
+  ok(await seen(card.locator('text=Refused: this request did not come from this device'), 5000) && !(await vis(card.locator('blockquote'))), 'refused: the device’s sentence as it is, no answer');
 }
