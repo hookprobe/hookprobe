@@ -39,6 +39,9 @@ pub mod code {
     pub const OUTPUT: u16 = 0x0205;
     /// The caller stopped the job between two passes. No part of an answer is returned.
     pub const CANCELLED: u16 = 0x0206;
+    /// The node cut the call at the job's deadline (`Worker::finish(pending, Err(DEADLINE), ..)` after the
+    /// node stopped the worker core's job). The harness ends the job as "reached its deadline".
+    pub const DEADLINE: u16 = conductor_core::frame::error::DEADLINE;
 }
 
 pub mod core_job;

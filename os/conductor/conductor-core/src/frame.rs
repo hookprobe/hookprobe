@@ -70,6 +70,15 @@ pub struct Usage {
     pub ttft_ms: u32,
 }
 
+/// Codes of an ERROR frame that the device reads. Every other code means "the worker reported an error".
+pub mod error {
+    /// The node cut the call because the job's time was up. The owner is told the job reached its deadline,
+    /// not that the worker failed. The number is in the device node's own range (`0x03xx`, the kernel's
+    /// `p0node`), agreed with HomePods on 2026-12-08; the engine entry's codes there (`0x0301` and up) do
+    /// not reach it.
+    pub const DEADLINE: u16 = 0x0310;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Body<'a> {
     Chunk(&'a [u8]),
