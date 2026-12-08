@@ -3800,6 +3800,11 @@ fn cm5_p10_probe() {
                         // channel once a second until this second (the readback may lag the event)
                         let mut csa_follow: Option<u64> = None;
                         let mut csa_last_s: u64 = 0;
+                        // G64 follow-up (CM5 2026-12-08): the firmware's own radar switch may land on 2.4 GHz; the AP goes
+                        // back to its non-DFS 5 GHz fallback at this time (seconds since boot)
+                        let mut band_return_at: Option<u64> = None;
+                        // how long after that switch (the clients have just followed one switch; the second waits a little)
+                        const BAND_RETURN_S: u64 = 120;
                         let mut dfs_last_s = 0u64;
                         // ADR 0073 ARI (feature `ari`): the driver's 1 Hz tick and the latched end of its passive scan
                         #[cfg(feature = "ari")]
@@ -4996,6 +5001,12 @@ fn cm5_p10_probe() {
                                             if let Some(d) = aridrv::drv() {
                                                 d.radar(old, new, csa_last_s);
                                             }
+                                            // the firmware picked 2.4 GHz (metal 2026-12-08: 52 -> channel 3): the clients
+                                            // followed; the AP goes back to 5 GHz once that move is not on top of this one
+                                            if hal::chanspec_is_2g(new) && !hal::chanspec_is_2g(dfs_fallback_cs) {
+                                                band_return_at = Some(csa_last_s + BAND_RETURN_S);
+                                                kprint!("   [P11-DFS] the firmware's switch went to 2.4 GHz ({:#06x}): back to the non-DFS 5 GHz fallback {:#06x} in {} s\n", new, dfs_fallback_cs, BAND_RETURN_S);
+                                            }
                                         }
                                         #[cfg(feature = "mcserve")]
                                         unsafe {
@@ -5049,6 +5060,28 @@ fn cm5_p10_probe() {
                                         }
                                     }
                                     hal::DfsAct::Wait => {}
+                                }
+                            }
+                            // G64 follow-up: back to 5 GHz after the firmware's radar switch to 2.4 GHz (one controlled restart; the
+                            // clients re-join, about 5.5 s). Not while ARI has a move of its own in flight; dropped if anything
+                            // else already moved the AP off 2.4 GHz.
+                            if let Some(at) = band_return_at.filter(|_| !wifi_off) {
+                                let now_s = now() / freq;
+                                #[cfg(feature = "ari")]
+                                let ari_busy = aridrv::drv().is_some_and(|d| d.busy());
+                                #[cfg(not(feature = "ari"))]
+                                let ari_busy = false;
+                                if !hal::chanspec_is_2g(chosen_cs) {
+                                    band_return_at = None;
+                                } else if now_s >= at && !ari_busy {
+                                    band_return_at = None;
+                                    let from = chosen_cs;
+                                    let (ok, _) = ap_move!(dfs_fallback_cs, now, freq);
+                                    kprint!("   [P11-DFS] back to 5 GHz: {:#06x} -> {:#06x} after the firmware's radar switch to 2.4 GHz: serve-ready={}\n", from, chosen_cs, ok);
+                                    #[cfg(feature = "ari")]
+                                    if let Some(d) = aridrv::drv() {
+                                        d.followed(chosen_cs);
+                                    }
                                 }
                             }
                             // BENCH ONLY (wifi-diag): one queued ARI audit request per iteration; a restart reuses the DFS-fallback path.
