@@ -2721,6 +2721,66 @@ fn sepdiag_boot_selftests() -> bool {
             first, at_2000, last, other, if pass { "PASS" } else { "FAIL" });
         all &= pass;
     }
+    // R-M8 (Neuro doc 94): rule 135 on a synthetic clock. Host 10.99.0.60 talks to 10.99.0.61; 600 ICMP frames a
+    // second from .61 for 4 s are inside that conversation and never fire. 600 a second from .62, which .60 never
+    // spoke to, fire on the third second over the level, once. 400 a second from .63 to .70 never fire.
+    {
+        fn icmp(src: [u8; 4], dst: [u8; 4]) -> [u8; 42] {
+            let mut f = [0u8; 42];
+            f[12] = 0x08;
+            f[14] = 0x45;
+            f[23] = 1;
+            f[26..30].copy_from_slice(&src);
+            f[30..34].copy_from_slice(&dst);
+            f
+        }
+        crate::ratelimit::vflood_reset();
+        let ip = |b: [u8; 4]| u32::from_be_bytes(b);
+        let (h, p1, p2) = ([10, 99, 0, 60], [10, 99, 0, 61], [10, 99, 0, 62]);
+        let t0 = 1_000_000u64;
+        let mut ping = icmp(h, p1);
+        ping[34] = 8; // the host's echo request: it initiates, so the conversation is live
+        let _ = rules::victim_flood_observe(&ping, ip(h), ip(p1), t0);
+        let mut conv_fired = false;
+        for s in 0..4 {
+            for _ in 0..600 {
+                conv_fired |= rules::victim_flood_observe(&icmp(p1, h), ip(p1), ip(h), t0 + s).is_some();
+            }
+        }
+        let mut fired_at = [0u32; 4];
+        for s in 0..4u64 {
+            for _ in 0..600 {
+                if rules::victim_flood_observe(&icmp(p2, h), ip(p2), ip(h), t0 + 10 + s).is_some() {
+                    fired_at[s as usize] += 1;
+                }
+            }
+        }
+        let (q, v) = ([10, 99, 0, 63], [10, 99, 0, 70]);
+        let mut under_fired = false;
+        for s in 0..5u64 {
+            for _ in 0..400 {
+                under_fired |= rules::victim_flood_observe(&icmp(q, v), ip(q), ip(v), t0 + 20 + s).is_some();
+            }
+        }
+        // an ICMP echo flood the victim answers: its echo replies are reactions and mark nothing, so the flood fires
+        let (e, w) = ([10, 99, 0, 64], [10, 99, 0, 71]);
+        let mut echo = icmp(e, w);
+        echo[34] = 8;
+        let mut reply = icmp(w, e);
+        reply[34] = 0;
+        let mut answered_fired = false;
+        for s in 0..3u64 {
+            for _ in 0..600 {
+                answered_fired |= rules::victim_flood_observe(&echo, ip(e), ip(w), t0 + 30 + s).is_some();
+                let _ = rules::victim_flood_observe(&reply, ip(w), ip(e), t0 + 30 + s);
+            }
+        }
+        crate::ratelimit::vflood_reset();
+        let pass = !conv_fired && fired_at == [0, 0, 1, 0] && !under_fired && answered_fired;
+        kprint!("   [SEPDIAG-135] packet flood toward one LAN host: inside a conversation fired={} | outside, fires per second {:?} (want [0, 0, 1, 0]) | under the level fired={} | echo flood the victim answers fired={} => {}\n",
+            conv_fired, fired_at, under_fired, answered_fired, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
     // F4/F7/L1 structural + exemption: not host-frame-drivable (NICs pad runts to 60 B and enforce MTU 1522; L1 never
     // fires), so the DECISION is proven through the real datapath entry `packet::verdict`.
     {

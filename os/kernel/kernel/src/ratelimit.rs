@@ -1221,3 +1221,106 @@ pub fn sweep_answer(server: u32, sport: u16, client: u32) {
 pub fn sweep_reset() {
     unsafe { *core::ptr::addr_of_mut!(SW) = [Sweep { key: 0, start: 0, probed: [0; 4], answered: [0; 4], fired: false }; SW_N] };
 }
+
+
+// ---- Neuro doc 94 R-M8 (operator go 2026-12-08): rule 135, a packet flood toward one LAN host ----
+//
+// A LAN host's own sends mark a conversation live: the flow (host, peer, protocol, host port, peer port) and the peer
+// (host, peer, protocol). A frame TO a LAN host that matches neither, within `CONV_SECS`, is outside any conversation
+// the host spoke in. Benign home traffic (24 h, 13 hosts, measured 2026-12-08) peaked at 209 such frames per second on
+// one host; floods (ICMP, fragments, RST-FIN, PSH-ACK, GRE) run at thousands. Observe-only.
+
+const CONV_N: usize = 4096;
+/// A conversation stays live this long after the host's last send.
+pub const CONV_SECS: u64 = 30;
+static CONV_KEY: [AtomicU64; CONV_N] = [const { AtomicU64::new(0) }; CONV_N];
+static CONV_AT: [AtomicU64; CONV_N] = [const { AtomicU64::new(0) }; CONV_N];
+
+fn conv_mark(key: u64, now: u64) {
+    let i = slot(key, CONV_N);
+    CONV_KEY[i].store(key, Ordering::Relaxed);
+    CONV_AT[i].store(now, Ordering::Relaxed);
+}
+
+fn conv_live(key: u64, now: u64) -> bool {
+    let i = slot(key, CONV_N);
+    CONV_KEY[i].load(Ordering::Relaxed) == key && now.saturating_sub(CONV_AT[i].load(Ordering::Relaxed)) <= CONV_SECS
+}
+
+/// The two keys of a conversation, seen from `host`. Never 0 (tag bits 62 and 63).
+fn conv_keys(host: u32, peer: u32, proto: u8, hport: u16, pport: u16) -> (u64, u64) {
+    let hp = (host as u64) << 32 | peer as u64;
+    let flow = hp.rotate_left(17) ^ ((proto as u64) << 32 | (hport as u64) << 16 | pport as u64) | 1 << 63;
+    let pair = hp.rotate_left(29) ^ (proto as u64) << 8 | 1 << 62;
+    (flow, pair)
+}
+
+/// `host` (a LAN address) sent to `peer`. `initiates` (a TCP SYN without ACK, a UDP send, an ICMP echo request) marks
+/// the pair and the flow; any other send that is not a reaction marks the flow only. The caller never passes a
+/// reaction (TCP RST, ICMP echo reply or error): a flood's victim answering it must not make the flood a conversation.
+pub fn conv_sent_at(host: u32, peer: u32, proto: u8, hport: u16, pport: u16, initiates: bool, now: u64) {
+    let (flow, pair) = conv_keys(host, peer, proto, hport, pport);
+    conv_mark(flow, now);
+    if initiates {
+        conv_mark(pair, now);
+    }
+}
+
+/// A frame from `peer` to `host` (a LAN address): is it inside a conversation `host` spoke in?
+pub fn conv_answered_at(host: u32, peer: u32, proto: u8, hport: u16, pport: u16, now: u64) -> bool {
+    let (flow, pair) = conv_keys(host, peer, proto, hport, pport);
+    conv_live(flow, now) || conv_live(pair, now)
+}
+
+const VFLOOD_N: usize = 64;
+/// Frames outside any conversation, to one host in one second, before that second counts toward rule 135.
+pub const VFLOOD_PPS: u64 = 500;
+/// Consecutive seconds over `VFLOOD_PPS` before rule 135 fires.
+pub const VFLOOD_SECS: u64 = 3;
+static VF_KEY: [AtomicU64; VFLOOD_N] = [const { AtomicU64::new(0) }; VFLOOD_N];
+static VF_SEC: [AtomicU64; VFLOOD_N] = [const { AtomicU64::new(0) }; VFLOOD_N];
+static VF_CNT: [AtomicU64; VFLOOD_N] = [const { AtomicU64::new(0) }; VFLOOD_N];
+static VF_RUN: [AtomicU64; VFLOOD_N] = [const { AtomicU64::new(0) }; VFLOOD_N];
+
+/// One frame outside any conversation to `host` at second `now`. Returns the number of consecutive seconds (this
+/// one included) in which `host` has received more than `VFLOOD_PPS` such frames: the caller fires when it reaches
+/// `VFLOOD_SECS`. A second is counted once, on the frame that crosses the level.
+pub fn vflood_at(host: u32, now: u64) -> u64 {
+    let key = host as u64 | 1 << 40;
+    let i = slot(key, VFLOOD_N);
+    let sec = VF_SEC[i].load(Ordering::Relaxed);
+    if VF_KEY[i].load(Ordering::Relaxed) != key {
+        VF_KEY[i].store(key, Ordering::Relaxed);
+        VF_SEC[i].store(now, Ordering::Relaxed);
+        VF_CNT[i].store(1, Ordering::Relaxed);
+        VF_RUN[i].store(0, Ordering::Relaxed);
+        return 0;
+    }
+    if now != sec {
+        // a new second: the run survives only if the second before it was over the level
+        let prev_over = VF_CNT[i].load(Ordering::Relaxed) > VFLOOD_PPS;
+        if now != sec + 1 || !prev_over {
+            VF_RUN[i].store(0, Ordering::Relaxed);
+        }
+        VF_SEC[i].store(now, Ordering::Relaxed);
+        VF_CNT[i].store(0, Ordering::Relaxed);
+    }
+    let c = VF_CNT[i].load(Ordering::Relaxed) + 1;
+    VF_CNT[i].store(c, Ordering::Relaxed);
+    if c == VFLOOD_PPS + 1 {
+        let r = VF_RUN[i].load(Ordering::Relaxed) + 1;
+        VF_RUN[i].store(r, Ordering::Relaxed);
+        return r;
+    }
+    0
+}
+
+#[allow(dead_code)] // self-tests only
+pub fn vflood_reset() {
+    for k in VF_KEY.iter() {
+        k.store(0, Ordering::Relaxed);
+    }
+    for k in CONV_KEY.iter() {
+        k.store(0, Ordering::Relaxed);
+    }
+}
