@@ -11,7 +11,27 @@ macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
 }
 
-static TLSHOST_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_tlshost.elf"));
+// The server's ELF is stored in the image as one LZ4 block (image budget under HBoot's 5 MiB limit: the ELF is the
+// largest single object in the kernel image) and unpacked into RAM when it is needed.
+static TLSHOST_LZ4: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_tlshost.lz4"));
+include!(concat!(env!("OUT_DIR"), "/el0_tlshost_len.rs"));
+static mut TLSHOST_BUF: [u8; TLSHOST_LEN] = [0; TLSHOST_LEN];
+
+/// The server's signed ELF. Unpacked from the image's read-only bytes at EVERY call (a load, a reset, a restore: all
+/// rare), so a reset always restores from what the boot signature covers, never from a RAM copy that stayed around.
+/// Empty if the block does not unpack to the length the build recorded (it is part of the signed image, so that
+/// would be a build fault): the callers then fail as on an unreadable ELF, and TLS stays off.
+fn tlshost_elf() -> &'static [u8] {
+    // SAFETY: core 0 only; no reference from an earlier call is alive across the next one (each caller copies out of
+    // the slice before it returns).
+    unsafe {
+        let buf = &mut *core::ptr::addr_of_mut!(TLSHOST_BUF);
+        if hal::lz4::decompress(TLSHOST_LZ4, buf) != Some(TLSHOST_LEN) {
+            return &[];
+        }
+        &*core::ptr::addr_of!(TLSHOST_BUF)
+    }
+}
 
 #[cfg(feature = "cm5")]
 const BASE: usize = BASE_CM5;
@@ -71,11 +91,12 @@ pub fn swifi_flip_image(r: u64) -> Option<u8> {
 #[cfg(feature = "swifi")]
 pub fn swifi_restore_image() {
     let t = unsafe { &*core::ptr::addr_of!(SWIFI_IMG) };
+    let img = tlshost_elf();
     for &(f, off, n, class) in &t.0[..t.1] {
         unsafe {
             core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
-            if n > 0 {
-                core::ptr::copy_nonoverlapping(TLSHOST_ELF.as_ptr().add(off), f as *mut u8, n);
+            if let Some(src) = img.get(off..off + n) {
+                core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n);
             }
         }
         if class == 0 {
@@ -157,7 +178,8 @@ impl TlsHost {
     /// DER certificate chain. Returns the host even without a certificate (it publishes the public key);
     /// `None` only when loading fails (TLS then simply stays off).
     pub fn load(scalar: &[u8; 32], chain: &[&[u8]]) -> Option<&'static mut TlsHost> {
-        let parsed = crate::elf::parse(TLSHOST_ELF).ok()?;
+        let img = tlshost_elf();
+        let parsed = crate::elf::parse(img).ok()?;
         let aspace = crate::el0as::El0As::new()?;
         let mut h = TlsHost {
             entry: parsed.entry,
@@ -194,7 +216,8 @@ impl TlsHost {
                 let voff = p * 0x1000;
                 let n = s.filesz.saturating_sub(voff).min(0x1000);
                 if n > 0 {
-                    unsafe { core::ptr::copy_nonoverlapping(TLSHOST_ELF.as_ptr().add(s.offset + voff), f as *mut u8, n) };
+                    let src = img.get(s.offset + voff..s.offset + voff + n)?;
+                    unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) };
                 }
                 #[cfg(feature = "swifi")]
                 swifi_note(f, s.offset + voff, n, if s.executable() { 0 } else if s.writable() { 2 } else { 1 });
@@ -574,12 +597,13 @@ impl TlsHost {
     /// next permitted call (H2: after the supervisor's hold-off, and never nested inside the faulted call).
     fn reset(&mut self) {
         self.restarts += 1;
+        let img = tlshost_elf();
         for i in 0..self.nrw {
             let (f, off, n) = self.rw[i];
             unsafe {
                 core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
-                if n > 0 {
-                    core::ptr::copy_nonoverlapping(TLSHOST_ELF.as_ptr().add(off), f as *mut u8, n);
+                if let Some(src) = img.get(off..off + n) {
+                    core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n);
                 }
             }
         }
