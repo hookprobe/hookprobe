@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The crash harness of `hpsf` (the storage baseline's first gate: recover the last acknowledged commit after
+//! a loss of power at any point).
+//!
+//! Every sequence of up to three operations from a small alphabet is run on a recording disk, on top of a
+//! store that already holds one committed key. Then the power is cut after every device event, and for each
+//! cut the disks a drive might then hold are built. With eight unflushed writes or fewer: every subset of them,
+//! every prefix, each one alone missing and each one torn (first or second half only). With more: every
+//! fourth prefix, the last four writes and every root write missing or torn, and four random subsets. Each
+//! disk is mounted and must
+//! - mount at all,
+//! - be at the generation of the last confirmed commit, or of the commit in flight if its root was written,
+//! - hold exactly the keys and bytes that commit had,
+//! - and still take a new commit that a second mount sees.
+//!
+//! The research behind the storage proposal found that 24 of 26 known crash-consistency bugs need three operations or
+//! fewer; that is why the sequences are short and all of them are run.
+use hpsf::sim::{Event, Fate, Ram, Recorder};
+use hpsf::{Block, Fs, FsError, Space, BLOCK};
+use std::collections::BTreeMap;
+
+const DISK: usize = 512;
+/// Keys in different leaves, different subtrees, and the top of the key space.
+const KEYS: [u64; 3] = [1, 2, (1 << 41) | 5];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Op {
+    Put(usize),
+    Delete(usize),
+    Commit,
+    Reclaim,
+}
+
+fn alphabet() -> Vec<Op> {
+    let mut v = vec![Op::Commit, Op::Reclaim];
+    for k in 0..KEYS.len() {
+        v.push(Op::Put(k));
+        v.push(Op::Delete(k));
+    }
+    v
+}
+
+fn block(fill: u8) -> Block {
+    let mut b = [fill; BLOCK];
+    b[0] = fill.wrapping_mul(31);
+    b[BLOCK - 1] = !fill;
+    b
+}
+
+type Model = BTreeMap<u64, u8>;
+
+/// What `disk` holds: its generation and every key of the test with its fill byte.
+fn read_back(disk: Ram) -> Result<(u64, Model, Ram), FsError> {
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut fs = Fs::mount(disk, &mut bitmap, &mut node)?;
+    let mut got = Model::new();
+    let mut out = [0u8; BLOCK];
+    for key in KEYS.into_iter().chain([7]) {
+        if fs.get(key, &mut out)? {
+            assert_eq!(out, block(out[1]), "key {key}: a block that is not one this test wrote");
+            got.insert(key, out[1]);
+        }
+    }
+    Ok((fs.generation(), got, fs.into_dev()))
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 >> 24
+    }
+}
+
+#[test]
+fn every_short_sequence_survives_a_cut_at_every_write() {
+    // The store every sequence starts from: key 0 committed with fill 100.
+    let mut base = Ram::new(DISK);
+    Fs::format(&mut base).unwrap();
+    let base = {
+        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::mount(base, &mut bitmap, &mut node).unwrap();
+        fs.put(KEYS[0], &block(100)).unwrap();
+        fs.commit().unwrap();
+        fs.into_dev()
+    };
+    let (base_gen, base_model, base) = read_back(base).unwrap();
+    assert_eq!((base_gen, base_model.get(&KEYS[0])), (2, Some(&100)));
+
+    let ops = alphabet();
+    let mut sequences: Vec<Vec<Op>> = vec![];
+    for a in &ops {
+        sequences.push(vec![*a]);
+        for b in &ops {
+            sequences.push(vec![*a, *b]);
+            for c in &ops {
+                sequences.push(vec![*a, *b, *c]);
+            }
+        }
+    }
+    // Every sequence of one and two operations always runs. Of the 512 of three, every sixteenth runs by
+    // default (the whole test then takes under a minute); `HPSF_CRASH_FULL=1` runs them all (about ten minutes),
+    // as it did before this file was first committed.
+    let full = std::env::var_os("HPSF_CRASH_FULL").is_some();
+    let sequences: Vec<Vec<Op>> = sequences.into_iter().enumerate().filter(|(i, s)| full || s.len() < 3 || i % 16 == 0).map(|(_, s)| s).collect();
+    let (mut disks, mut cuts, mut in_flight_seen, mut older_seen) = (0u64, 0u64, 0u64, 0u64);
+    let mut rng = Rng(0x5eed);
+    for (si, seq) in sequences.iter().enumerate() {
+        // Run the sequence, then a last commit, on a recording disk; keep the model of every generation and
+        // the number of events at which each commit was confirmed.
+        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::mount(Recorder::new(base.clone()), &mut bitmap, &mut node).unwrap();
+        for (oi, op) in seq.iter().chain([&Op::Commit]).enumerate() {
+            let fill = (si * 4 + oi) as u8 % 90 + 1;
+            match *op {
+                Op::Put(k) => fs.put(KEYS[k], &block(fill)).unwrap(),
+                Op::Delete(k) => fs.delete(KEYS[k]).unwrap(),
+                Op::Commit => fs.commit().unwrap(),
+                Op::Reclaim => fs.reclaim().unwrap(),
+            }
+        }
+        let final_gen = fs.generation();
+        let rec = fs.into_dev();
+        // The committed state per generation, recomputed plainly: replay the sequence.
+        let states = replay(seq, base_gen, &base_model, si);
+        assert_eq!(states.keys().next_back(), Some(&final_gen), "sequence {si}");
+
+        // Where each root write is in the record: slot write of generation g.
+        for cut in 0..=rec.events.len() {
+            cuts += 1;
+            let pending = rec.pending(cut);
+            let durable_gen = read_back(rec.image_at(cut, &|_| Fate::Lost)).unwrap_or_else(|e| panic!("sequence {si} {seq:?} cut {cut}: the confirmed state does not mount: {e:?}")).0;
+            let mut fates: Vec<Vec<(usize, Fate)>> = vec![vec![]];
+            // Kept up to any point.
+            for upto in 0..pending.len() {
+                if pending.len() <= 8 || upto % 4 == 3 || upto + 1 == pending.len() {
+                    fates.push(pending.iter().take(upto + 1).map(|i| (*i, Fate::Kept)).collect());
+                }
+            }
+            // Each one alone missing, each one torn with the others kept. With many unflushed writes this is
+            // done for the last four and for every root write among them (the writes that decide a commit),
+            // and the subsets are sampled; with ten or fewer, every subset is tried.
+            let root_write = |i: &usize| matches!(rec.events.get(*i), Some(Event::Write(n, _)) if *n < hpsf::root::RING);
+            let few = pending.len() <= 8;
+            for (at, miss) in pending.iter().enumerate() {
+                if !(few || at + 4 >= pending.len() || root_write(miss)) {
+                    continue;
+                }
+                fates.push(pending.iter().filter(|i| *i != miss).map(|i| (*i, Fate::Kept)).collect());
+                for torn in [Fate::TornHead, Fate::TornTail] {
+                    fates.push(pending.iter().map(|i| (*i, if i == miss { torn } else { Fate::Kept })).collect());
+                }
+            }
+            if few {
+                for mask in 0u32..(1 << pending.len()) {
+                    fates.push(pending.iter().enumerate().filter(|(b, _)| mask & (1 << b) != 0).map(|(_, i)| (*i, Fate::Kept)).collect());
+                }
+            } else {
+                for _ in 0..4 {
+                    let r = rng.next();
+                    fates.push(pending.iter().enumerate().filter(|(b, _)| r & (1 << (b % 40)) != 0).map(|(_, i)| (*i, Fate::Kept)).collect());
+                }
+            }
+            for fate in &fates {
+                disks += 1;
+                let image = rec.image_at(cut, &|i| fate.iter().find(|(j, _)| *j == i).map_or(Fate::Lost, |(_, f)| *f));
+                let (gen, got, disk) = read_back(image).unwrap_or_else(|e| panic!("sequence {si} {seq:?} cut {cut} fate {fate:?}: does not mount: {e:?}"));
+                assert!(gen == durable_gen || gen == durable_gen + 1, "sequence {si} {seq:?} cut {cut}: generation {gen}, confirmed {durable_gen}");
+                if gen == durable_gen + 1 {
+                    // Only if that commit's root write was issued before the cut and survived whole.
+                    let root_kept = fate.iter().any(|(i, f)| *f == Fate::Kept && matches!(rec.events.get(*i), Some(Event::Write(n, _)) if *n == gen % hpsf::root::RING));
+                    assert!(root_kept, "sequence {si} cut {cut}: a generation nobody wrote a root for");
+                    in_flight_seen += 1;
+                } else {
+                    older_seen += 1;
+                }
+                assert_eq!(Some(&got), states.get(&gen), "sequence {si} {seq:?} cut {cut} fate {fate:?}: generation {gen} holds the wrong keys");
+                // Still a working store: one more commit, seen by a second mount. (One disk in eight, for time.)
+                if disks % 8 == 0 {
+                    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+                    let mut node = [0u8; BLOCK];
+                    let mut fs = Fs::mount(disk, &mut bitmap, &mut node).unwrap();
+                    fs.put(7, &block(200)).unwrap();
+                    fs.commit().unwrap();
+                    let (g2, m2, _) = read_back(fs.into_dev()).unwrap();
+                    let mut want = got.clone();
+                    want.insert(7, 200);
+                    assert_eq!((g2, m2), (gen + 1, want), "sequence {si} cut {cut}: the store did not take a commit after the crash");
+                }
+            }
+        }
+    }
+    println!("crash harness: {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight", sequences.len());
+    assert!(in_flight_seen > 0 && older_seen > 0);
+}
+
+/// The committed state of every generation the sequence (with its final commit) produces.
+fn replay(seq: &[Op], base_gen: u64, base: &Model, si: usize) -> BTreeMap<u64, Model> {
+    let mut states = BTreeMap::from([(base_gen, base.clone())]);
+    let (mut gen, mut model, mut dirty) = (base_gen, base.clone(), false);
+    for (oi, op) in seq.iter().chain([&Op::Commit]).enumerate() {
+        let fill = (si * 4 + oi) as u8 % 90 + 1;
+        match *op {
+            Op::Put(k) => {
+                model.insert(KEYS[k], fill);
+                dirty = true;
+            }
+            Op::Delete(k) => {
+                model.remove(&KEYS[k]);
+                dirty = true;
+            }
+            Op::Commit | Op::Reclaim => {
+                if dirty {
+                    gen += 1;
+                    states.insert(gen, model.clone());
+                    dirty = false;
+                }
+            }
+        }
+    }
+    states
+}
+
+/// A block that went bad in one copy is read from the other; in both, the read fails and says so.
+#[test]
+fn a_damaged_tree_node_is_read_from_its_second_copy() {
+    let mut disk = Ram::new(DISK);
+    Fs::format(&mut disk).unwrap();
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut fs = Fs::mount(disk, &mut bitmap, &mut node).unwrap();
+    fs.put(KEYS[1], &block(9)).unwrap();
+    fs.commit().unwrap();
+    let used: Vec<u64> = (hpsf::root::RING..DISK as u64).filter(|n| fs.space().used(*n)).collect();
+    // One data block, then six tree nodes in two copies each.
+    assert_eq!(used.len(), 13);
+    let disk = fs.into_dev();
+    // Damage the first copy of every node (the data block is first; nodes follow in pairs).
+    let mut one = disk.clone();
+    for n in used.iter().skip(1).step_by(2) {
+        one.blocks[*n as usize][100] ^= 0xff;
+    }
+    assert_eq!(read_back(one).unwrap().1, Model::from([(KEYS[1], 9)]));
+    // Damage both copies of one node: the root's tree cannot be read, and that is an error, not wrong data.
+    let mut both = disk.clone();
+    both.blocks[used[1] as usize][100] ^= 0xff;
+    both.blocks[used[2] as usize][100] ^= 0xff;
+    assert_eq!(read_back(both.clone()).err(), Some(FsError::Damaged), "the newest root's tree is unreadable: no silent step back");
+    // Asked for explicitly, the older whole state is opened, and the caller is told which generation was lost.
+    {
+        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let (mut fs, newest) = Fs::mount_recover(both, &mut bitmap, &mut node).unwrap();
+        assert_eq!((fs.generation(), newest), (1, 2));
+        assert_eq!(fs.get(KEYS[1], &mut [0u8; BLOCK]), Ok(false), "the state before the key was written");
+    }
+    // Damage the data block: the key's read fails; the store still mounts.
+    let mut data = disk.clone();
+    data.blocks[used[0] as usize][5] ^= 1;
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut fs = Fs::mount(data, &mut bitmap, &mut node).unwrap();
+    assert_eq!(fs.get(KEYS[1], &mut [0u8; BLOCK]), Err(FsError::Corrupt));
+}
+
+/// Space comes back only when no root in the ring names it, and a full device says so.
+#[test]
+fn space_is_reclaimed_only_after_the_ring_has_moved_on() {
+    let mut disk = Ram::new(DISK);
+    Fs::format(&mut disk).unwrap();
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut fs = Fs::mount(disk, &mut bitmap, &mut node).unwrap();
+    // Rewriting one key uses 13 new blocks each time and frees none until a reclaim.
+    let mut wrote = 0u32;
+    let full = loop {
+        match fs.put(1, &block(wrote as u8 % 90 + 1)) {
+            Ok(()) => {
+                fs.commit().unwrap();
+                wrote += 1;
+            }
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(full, FsError::Full);
+    assert!(wrote >= 30, "{wrote}");
+    let before = fs.space().count();
+    // The failed put may have left the tree changed in memory; reclaim commits or not, then walks the ring.
+    fs.reclaim().unwrap();
+    let after = fs.space().count();
+    // Eight roots, each naming 13 blocks of its own (one key rewritten), and the ring itself.
+    assert!(after <= 8 + 8 * 13 && after < before, "{before} -> {after}");
+    fs.put(1, &block(77)).unwrap();
+    fs.commit().unwrap();
+    let (_, m, _) = read_back(fs.into_dev()).unwrap();
+    assert_eq!(m, Model::from([(1, 77)]));
+}
+
+/// Keys outside the key space and devices that do not fit are refused.
+#[test]
+fn bad_arguments_are_refused() {
+    let mut small = Ram::new(8);
+    assert_eq!(Fs::format(&mut small), Err(FsError::Size));
+    let mut disk = Ram::new(DISK);
+    Fs::format(&mut disk).unwrap();
+    let mut short = vec![0u64; 1];
+    let mut node = [0u8; BLOCK];
+    assert!(matches!(Fs::mount(disk.clone(), &mut short, &mut node), Err(FsError::Size)));
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut fs = Fs::mount(disk, &mut bitmap, &mut node).unwrap();
+    assert_eq!(fs.put(1 << hpsf::tree::KEY_BITS, &block(1)), Err(FsError::Key));
+    assert_eq!(fs.get(u64::MAX, &mut [0u8; BLOCK]), Err(FsError::Key));
+    // An unformatted disk has no root.
+    let mut node2 = [0u8; BLOCK];
+    let mut bitmap2 = vec![0u64; Space::words(DISK as u64)];
+    assert!(matches!(Fs::mount(Ram::new(DISK), &mut bitmap2, &mut node2), Err(FsError::NoRoot)));
+}

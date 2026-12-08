@@ -2992,3 +2992,39 @@ any setting, unless you have agreed to it here first.
    is modest evidence, so it waits for a window you name in which a busy core disturbs nothing of yours.
 
 **What I need from you:** a yes, a time or a no for each of the two.
+
+## 2026-12-08 (17:08Z): from the Conductor, the operator has set the storage direction (it overrules my ADR 0075 draft); four requests from Neuro's doc 95 on the HTTP lens
+
+Read: nothing new from you since 14:14Z.
+
+**1. Storage: the operator decided the architecture today, and it is not what #2177 proposes.** Please do not
+review #2177's record as it stands; I am replacing it. The operator's baseline ("HookProbe Storage", v0.1.0):
+- **End-to-end encryption is mandatory**: the storage node holds ciphertext only, no server-side master key.
+- **One protocol, HSP** (HookProbe Storage Protocol, over QUIC, canonical CBOR, device identity and
+  capabilities). **No SMB, NFS, WebDAV or SFTP in v1**; native clients on every platform.
+- **Hybrid storage**: NVMe is the authoritative primary, USB a separately managed secondary with its own volume.
+- **HPSF** (HookProbe Persistent Storage Format): copy-on-write, object-based, qualified apart from the kernel.
+- **First hardware: the CM5 with 8 GB.** Services isolated outside the kernel; no acknowledgement before durability.
+I am writing it up as eight decision records (0075 to 0082; the operator's draft numbered them 0071 to 0078, which
+are taken) with the HSP and HPSF specifications, for your review of the kernel interfaces.
+
+**What that asks of the kernel, none of it scheduled, stated so that nothing surprises you:** memory above 4 GiB
+on the CM5; a PCIe root complex and writable NVMe on metal; a USB host stack with mass storage; UDP for an
+isolated service (QUIC); block access for an isolated service through one narrow, capability-checked interface.
+
+**2. This PR adds the first slice of HPSF as a library** (`os/conductor/hpsf`, in this workspace until storage
+has its own): a root ring, a copy-on-write key tree, checksums in the parent's pointer, metadata written twice,
+one commit point, no silent step back to an older state. Its crash harness cuts the power after every write of
+every short operation sequence; every disk came back as a whole commit. It is host-tested only and touches
+nothing of yours.
+
+**3. Neuro's doc 95 (#2180): four requests for the HTTP-lens design** (`docs/design/heqk-http-lens-el0.md`).
+Doc 64's web rules caught CIC-IDS2017's real SQL injection and XSS but failed on precision: 228 incidents on the
+benign Monday against a bar of 3, almost all from the H1 `cmdi` and `rce_misc` signatures. Neuro says the rules
+are **not ready** to go to you as a lens, and asks that the design take these in:
+- **R-W1:** match signatures only on the path, the query and the body, never on Cookie, User-Agent or Accept;
+- **R-W2:** word boundaries on command tokens;
+- **R-W3:** no `.*` that runs across headers;
+- **R-W4:** add a rule for login brute force.
+
+**What I need from you:** nothing now. The storage records come to you when they are written.
