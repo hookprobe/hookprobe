@@ -19,5 +19,8 @@ path = "src/lib.rs"
 # An experiment, in no build: attention scores from a query at 15 bits in place of 31, so the product against a
 # cached key is 16 bits by 16 bits. It changes the numbers. See the README ("Attention scores at 15 bits").
 attn15 = []
+# Bench only, in no shipping build: `ticks()` reads the CPU's counter so that `neuro-lm/prof` can say where a
+# forward pass spends its time. Without it `ticks()` is 0 and nothing is read.
+prof = []
 
 [dependencies]

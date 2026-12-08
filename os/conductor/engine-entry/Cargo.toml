@@ -16,6 +16,10 @@ coarse-bench = []
 # An experiment for a bench image only, in no shipped build: attention scores from a query at 15 bits
 # (`neuro-kernels/attn15`). It changes the numbers of both products. See the README.
 attn15 = ["neuro-kernels/attn15"]
+# Bench only, in no shipped build: the last `PROF_BYTES` bytes of a job's result region hold where its forward
+# passes spent their time (`neuro_lm::prof`). The engine image still has no writable data: the table lives in
+# the arena's session and is copied out at the end of the job.
+prof = ["neuro-lm/prof"]
 
 [dependencies]
 conductor-p0 = { path = "../conductor-p0" }
