@@ -8520,22 +8520,22 @@
     "iot"
    ],
    "data_format": [
-    "csv"
+    "csv (xz-compressed), one row per packet"
    ],
    "machine_readable": true,
-   "records": null,
+   "records": "5 per-packet CSV files (matter_capture_1-5.csv.xz) plus devices.csv; 23 devices named across captures; file sizes not shown on GitHub",
    "collection_period": null,
    "publication_date": "2025",
    "last_update": null,
    "update_frequency": null,
-   "labels_available": null,
+   "labels_available": false,
    "label_quality": null,
    "known_limitations": null,
    "license_id": "cc-by-4.0",
    "license_class": "OPEN",
-   "commercial_use": "yes",
-   "training_use": "yes",
-   "redistribution": "yes",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
    "attribution": "required",
    "personal_data": "none",
    "sensitivity": "low",
@@ -8547,12 +8547,12 @@
    ],
    "priority": 3,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-08",
    "verification_status": "verified",
    "evidence": [
     "https://github.com/bitdefender/matter-iot-dataset"
    ],
-   "notes": "README adds usage expectation: defensive/analytical/educational/public-interest, not to identify individuals."
+   "notes": "CC-BY-4.0 per README, but the README adds: \"may be used solely for defensive, analytical, educational, and public-interest purposes\" and \"Any use for any other purpose is prohibited.\" That narrows the licence, so commercial use, training and redistribution are recorded as unclear at source level (gate: evaluation only) until the operator or Bitdefender clarifies. Per-packet, not flows; normal traffic only, no labels; IPv4 src/dst kept, MACs and IPv6 removed. Checked 2026-12-08 from the README."
   },
   {
    "id": "ro-bitdefender-voyager",

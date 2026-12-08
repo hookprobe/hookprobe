@@ -255,7 +255,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `misp-feed-botvrij` | [botvrij.eu OSINT feed](https://www.botvrij.eu/) | botvrij.eu (Koen Van Impe) / BE | UNKNOWN | — | — | — | public_download | 3 | verified |
 | `ransomware-live` | [Ransomware.live](https://www.ransomware.live/) | Ransomware.live (Julien Mousqueton) / FR | RESTRICTED | — | — | — | api_key | 3 | verified |
 | `ransomwhere` | [Ransomwhere ransomware payment tracker](https://ransomwhe.re/) | Ransomwhere (Jack Cable) / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
-| `ro-bitdefender-matter-iot` | [Bitdefender Matter IoT dataset (benign traffic)](https://github.com/bitdefender/matter-iot-dataset) | Bitdefender / RO | OPEN | ✅ | ✅ | ✅ | public_download | 3 | verified |
+| `ro-bitdefender-matter-iot` | [Bitdefender Matter IoT dataset (benign traffic)](https://github.com/bitdefender/matter-iot-dataset) | Bitdefender / RO | OPEN | — | ✅ | — | public_download | 3 | verified |
 | `ro-roedunet-simargl2021` | [RoEduNet-SIMARGL2021 network intrusion dataset](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8272217/) | University Politehnica of Bucharest (CS  / RO | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `routeviews` | [University of Oregon RouteViews](https://www.routeviews.org/routeviews/) | University of Oregon RouteViews Project / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
 | `team-cymru-ip-asn` | [Team Cymru IP-to-ASN mapping and Bogon Reference](https://team-cymru.com/ip-asn-mapping) | Team Cymru / US | UNKNOWN | — | — | — | public_download | 3 | partially_verified |
