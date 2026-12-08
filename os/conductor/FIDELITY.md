@@ -297,3 +297,26 @@ cheaper product (`--coarse`) was not run for ftN. inv-blind v1 holds first calls
 covered by this run. The signed container for the CM5 (bench key, investigation role, built from this file)
 loads for its role on the build host and runs through the harness; no device was involved.
 
+## Result: `ftN-q4_k_m` on contexts with tool results (inv-blind v16 with results88, 2026-12-07, Neuro Mac)
+
+The run above could not cover a prompt that holds a `RESULT` line. This one does: `dev88.jsonl`
+(`3b72cdaa…`), inv-blind v16 with its tool results written by results88, the tables the Conductor mirrors.
+Neuro named it as spent (doc 90's one look) and it was added to the tool's list of spent sets for this run;
+doc 91's gate set is not on that list. All 120 cases are investigation turns and every context has a `RESULT`
+line. Otherwise as above: same file, `--packed --free-run`, three shards, Neuro's llama-server b12477 on
+Metal with the same flags, the grammar recorded for ftN. Only aggregates are recorded.
+
+| Check | `ftN-q4_k_m`, inv-blind v16 with results88 |
+|---|---|
+| Cases | 120 |
+| Contexts changed by guard A | 20 |
+| Chat template equals llama-server's | 120 of 120 |
+| Token ids equal llama-server's | 120 of 120 |
+| Raw top-1 agrees (teacher-forced) | 2,567 steps; 0 near-ties; **0 beyond** |
+| Constrained choice equals llama.cpp's token | 0 near-ties; **0 beyond** |
+| Top-2 margin where top-1 agrees (nats) | mean abs err 0.065 to 0.069 per shard, max 0.643 |
+| Free run equals llama.cpp's tokens | 120 equal, 0 at a near-tie, 0 otherwise |
+
+**Verdict: FAITHFUL.** With the run above, ftN on the engine gives llama.cpp's tokens on all 270 cases
+checked, before and after a tool result. Still not run for ftN: the cheaper product, and a device.
+
