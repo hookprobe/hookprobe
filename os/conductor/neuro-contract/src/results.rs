@@ -51,6 +51,9 @@ pub const CLASSES: [&str; 10] = ["router", "edge", "nas", "camera", "printer", "
 /// `exposure.py` `CAVEAT`: always part of a known class's result.
 pub const CAVEAT: &str = "firmware versions are rarely known at the gateway, so this says which weaknesses devices like this are often attacked through, not that this device is vulnerable";
 
+/// `exposure93.py` `CLAUSE`, after its count: the words of the one clause doc 93 added.
+pub const AUTOMATABLE: &str = " exploitable automatically according to CISA";
+
 /// Most entry techniques and product matches a result names (`most_common(3)`, `[:5]`).
 pub const TOP_ENTRY_MAX: usize = 3;
 pub const PRODUCT_MATCH_MAX: usize = 5;
@@ -66,6 +69,13 @@ pub struct Exposure<'a> {
     pub top_entry: &'a [(&'a str, u32)],
     /// CVE ids that match the product, newest first.
     pub product_match: &'a [&'a str],
+    /// `exposure93.py`: how many of the class's entries CISA marks as exploitable automatically (SSVC
+    /// "Automatable: yes"; Neuro's doc 92 table, `entry-paths-v2.json`). `Some` writes the clause Neuro's doc
+    /// 93 gated (2026-12-08: no harm, and no effect on the model's next step; it is there for the owner's
+    /// reading). `None` writes the sentence as it was before, which the earlier vector files still hold; a
+    /// device whose table has the count gives `Some`. Like the ransomware count it is about the class, never
+    /// about this device. An unknown class has no clause either way.
+    pub automatable: Option<u32>,
 }
 
 fn known(class: Option<&str>) -> Option<&str> {
@@ -110,7 +120,13 @@ pub fn exposure_text(e: &Exposure<'_>, out: &mut (impl Sink + ?Sized)) -> Result
     out.dec(e.recent)?;
     out.put(b" added in the last 2 years, ")?;
     out.dec(e.ransomware)?;
-    out.put(b" used by ransomware); usual entry ")?;
+    out.put(b" used by ransomware")?;
+    if let Some(n) = e.automatable {
+        out.put(b", ")?;
+        out.dec(n)?;
+        out.put(AUTOMATABLE.as_bytes())?;
+    }
+    out.put(b"); usual entry ")?;
     if e.top_entry.is_empty() {
         out.put(b"none")?;
     }
@@ -138,12 +154,13 @@ pub fn exposure_text(e: &Exposure<'_>, out: &mut (impl Sink + ?Sized)) -> Result
     out.put(b".")
 }
 
-/// The longest text [`exposure_text`] can write: every number at ten digits, three sub-technique ids, five
-/// seven-digit CVE ids, the longest class name (`tests/results.rs` builds that case). The harness accepts a
-/// result of at most 512 bytes (`conductor_core::limits::MAX_TOOL_RESULT`), so a result is refused there only
-/// if every count is in the billions; the repository's table needs 438 bytes at most, and a table of a
-/// hundred thousand rows per class would need 486.
-pub const EXPOSURE_MAX: usize = 516;
+/// The longest text [`exposure_text`] can write: every number at ten digits, the clause of doc 93, three
+/// sub-technique ids, five seven-digit CVE ids, the longest class name (`tests/results.rs` builds that case).
+/// The harness accepts a result of at most 640 bytes (`conductor_core::limits::MAX_TOOL_RESULT`, raised from
+/// 512 with this clause), so no result this function writes is refused there for its size. Before the
+/// clause the repository's table needed 438 bytes at most; with it the longest line of Neuro's doc 93
+/// vectors is 498, which left 14 bytes under the old limit and would have failed with one more digit or two.
+pub const EXPOSURE_MAX: usize = 572;
 
 /// What a result means for the investigation (doc 56). The numbers are `harness::Finding`'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

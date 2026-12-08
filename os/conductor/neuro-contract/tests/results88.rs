@@ -124,14 +124,14 @@ fn run(v: &Value, rows: &[ExposureRow]) -> Result<(String, Meaning), Refused> {
             // nothing, so the row is the class's.
             assert!(product.is_empty() || product == "unknown product x1" || product == "Nimbus HomeCam 2", "a vector with a product that may match needs the lookup's result: {v}");
             if class == "unknown" {
-                return by_module(line(alias, &Facts::Exposure(Exposure { class: None, entries: 0, recent: 0, ransomware: 0, top_entry: &[], product_match: &[] })));
+                return by_module(line(alias, &Facts::Exposure(Exposure { class: None, entries: 0, recent: 0, ransomware: 0, top_entry: &[], product_match: &[], automatable: None })));
             }
             if !CLASSES.contains(&class) {
                 return Err(Refused::ByModule);
             }
             let row = rows.iter().find(|r| r.class == class).unwrap_or_else(|| panic!("no exposure row for class {class}"));
             let top: Vec<(&str, u32)> = row.top.iter().map(|(t, n)| (t.as_str(), *n)).collect();
-            by_module(line(alias, &Facts::Exposure(Exposure { class: Some(class), entries: row.numbers[0], recent: row.numbers[1], ransomware: row.numbers[2], top_entry: &top, product_match: &[] })))
+            by_module(line(alias, &Facts::Exposure(Exposure { class: Some(class), entries: row.numbers[0], recent: row.numbers[1], ransomware: row.numbers[2], top_entry: &top, product_match: &[], automatable: None })))
         }
         other => panic!("a tool this module does not have: {other}"),
     }
