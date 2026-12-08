@@ -1,6 +1,6 @@
 # 63: Attack coverage map, and the plan to close the gaps
 
-**Status: MAP + PLAN; M1a-2 (Kitsune on the current kernel) run 2026-12-01 (§5); D1-fix confirmed for precision, not breadth (doc 61 §11).** 2026-12-01.
+**Status: MAP + PLAN; M1a-2 (Kitsune on the current kernel) run 2026-12-01 (§5); D1-fix confirmed for precision, not breadth (doc 61 §11); held-out evidence from CICIoT2023 added 2026-12-08 (§6, doc 94).** 2026-12-01, updated 2026-12-08.
 
 **Operator, 2026-12-01:** "we should have a working model catching intruders, exploits, botnets, AI that tries to
 check vulnerabilities, or any other type of attack", and when a step fails, investigate and fix it.
@@ -122,3 +122,39 @@ Each miss is diagnosed after the run (aggregates only), and a fix is proposed to
   - TCP probes reach at most 7 targets a minute, so rule 133 rightly stays quiet.
   - The capture is still caught: rule 112's broadcast-storm rate-limit drops 83.8%.
 - **The new kernel's benign behaviour improved:** Mirai's network went from 54 benign alert events to 5.
+
+## 6. Held-out evidence from CICIoT2023 (doc 94, 2026-12-08)
+
+**Source.** Doc 94: heqk L0 (kernel `7b75b38a`) on one capture per CICIoT2023 attack class, pre-registered (#2161),
+one run (#2165). The set is sealed and the rules were never tuned on it. So for each class below it gives doc 63 §2
+**criterion 1** (alerts on a held-out capture), never criterion 2 (the home false-alert bar).
+
+**How to read the table.** It is the doc 94 §10.2 reading. The pre-registered score was 22 HIT of 33; 6 of those are
+noise.
+
+| §1 class | CICIoT2023 evidence | Criterion 1 |
+|---|---|---|
+| Multi-port scans | PortScan, OSScan, VulnerabilityScan: 113 (plus 201/203/204 on OSScan); 2–39% dropped | **met** |
+| One-port sweeps | HostDiscovery: 113, 111, 301; 42% dropped | **met** |
+| SYN floods / DoS | DDoS and DoS SYN floods, SynonymousIP, DoS HTTP flood (half-open SYNs): 301, 130; 18–98% dropped | **met** |
+| UDP floods (LAN) | DDoS and DoS UDP floods, Mirai udpplain: 132 (R-M6), alert only | **met** |
+| TCP odd-flag floods | Flagless TCP floods: 201, named "NULL scan" (R-M9). RST-FIN, PSH-ACK, ACK-fragment floods: **missed** (PSH-ACK and ACK-fragment alerts are random-port hits on rules 1/2/3) | partly met; gap → **R-M8** |
+| ICMP / GRE / fragment floods | ICMP flood, ICMP fragmentation, UDP fragmentation, Mirai greeth/greip: **missed** | gap → **R-M8** |
+| Application-layer DoS | Multi-source HTTP flood and SlowLoris: **missed** (SlowLoris "HIT" was lab noise) | gap: HTTP lens / L1 |
+| L2 attacks (ARP MitM) | ARP spoofing and DNS spoofing via ARP: 127, 102 | **met** (open since doc 60) |
+| Brute force | Dictionary brute force: 124 | **met** |
+| Web exploits | SQLi, XSS, command injection, upload, backdoor, browser hijacking: **none detected**. The three "HIT"s were lab IPv6/DGA noise. heqk has no HTTP lens; doc 64's rule-pack is offline. | gap → HTTP lens on-device (doc 66 design) |
+| Slow recon | PingSweep: only broadcast noise | gap → L1 |
+
+**Separation.**
+- On the benign lab captures, rule 112 rate-limited 0.0105% of benign frames, over ADR 0023's 0.01% bar →
+  **R-M7**.
+- The benign lab traffic raised 19.6 alert events an hour, mostly 116 beaconing and 119 DGA. That is a lab of 105
+  devices, not a home.
+
+**Still sealed for later tests.** The flood classes keep 7–28 unseen captures each; DoS HTTP flood and ARP spoofing
+keep 1 each. Web, Recon, brute force, DNS spoofing, SlowLoris and the DDoS HTTP flood have none left. A later web or
+recon claim needs another held-out set.
+
+**Rule for the next pre-registration** (doc 94 §10.3): list the known noise rules before the look and exclude them
+from what counts as a detection: 121, 111, and the port rules 1/2/3 on random-port floods.
