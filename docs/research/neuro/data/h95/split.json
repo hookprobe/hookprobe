@@ -1,0 +1,1 @@
+{"frames": {"bf": 30267, "xss": 9638, "sqli": 886, "other": 9281234}, "pair_http_requests": {"bf": 7311, "xss": 1824, "sqli": 77}, "first_utc_s_of_day": 43138, "last_utc_s_of_day": 72284}

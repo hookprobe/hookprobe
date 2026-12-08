@@ -1,0 +1,5 @@
+{"label": "bf", "files": 1, "before_day": null, "requests": 7311, "responses": 7311, "pairs10": 6, "alert_windows": {"H1": 0, "H2": 0, "H3": 0, "H4": 0, "H5": 0}, "incidents": 0, "sig_hits": {}}
+{"label": "xss", "files": 1, "before_day": null, "requests": 1824, "responses": 1824, "pairs10": 3, "alert_windows": {"H1": 20, "H2": 0, "H3": 0, "H4": 0, "H5": 0}, "incidents": 3, "sig_hits": {"xss": 888}}
+{"label": "sqli", "files": 1, "before_day": null, "requests": 77, "responses": 77, "pairs10": 12, "alert_windows": {"H1": 3, "H2": 0, "H3": 0, "H4": 0, "H5": 0}, "incidents": 1, "sig_hits": {"sqli": 10}}
+{"label": "other", "files": 1, "before_day": null, "requests": 47116, "responses": 46690, "pairs10": 8509, "alert_windows": {"H1": 218, "H3": 4, "H2": 0, "H4": 0, "H5": 0}, "incidents": 193, "sig_hits": {"cmdi": 512, "rce_misc": 26, "xss": 12}}
+{"label": "monday", "files": 1, "before_day": null, "requests": 54774, "responses": 54629, "pairs10": 10431, "alert_windows": {"H1": 269, "H2": 2, "H5": 4, "H3": 0, "H4": 0}, "incidents": 228, "sig_hits": {"cmdi": 1072, "rce_misc": 74, "xss": 4}}
