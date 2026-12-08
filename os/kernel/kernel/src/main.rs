@@ -227,6 +227,7 @@ mod capabilities;
 #[cfg(feature = "mcserve")]
 mod mcserve;
 // ADR 0051 — the EL0 TLS server loader + bounded-excursion driver.
+mod packed; // EL0 images stored as LZ4 blocks, unpacked at each load and reset
 #[cfg(feature = "mctls")]
 mod tlshost;
 mod slot;

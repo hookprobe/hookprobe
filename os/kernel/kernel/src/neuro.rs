@@ -24,7 +24,7 @@ mod el0 {
 
     macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
 
-    static NEURO_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_neuro.elf"));
+    crate::packed::packed_elf!(fn neuro_elf = "el0_neuro.elf");
     const NAME: &str = "el0-neuro";
     const C: u8 = hal::superv::C_NEURO;
 
@@ -78,7 +78,8 @@ mod el0 {
     }
 
     fn load() -> Result<Server, &'static str> {
-        let parsed = crate::elf::parse(NEURO_ELF).map_err(|_| "ELF parse")?;
+        let img = neuro_elf();
+        let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
         let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
         let entry = hal::superv::entry(NAME).ok_or("no supervisor entry")?;
         let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + STACK_OFF + STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0, calls: 0, faults: 0, complaints: 0, restarts: 0, exc: [(0, 0, 0); 3], sup: hal::superv::Sup::new(entry), info: None };
@@ -98,7 +99,7 @@ mod el0 {
                 let n = g.filesz.saturating_sub(voff).min(0x1000);
                 unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
                 if n > 0 {
-                    unsafe { core::ptr::copy_nonoverlapping(NEURO_ELF.as_ptr().add(g.offset + voff), f as *mut u8, n) };
+                    unsafe { if let Some(src) = img.get(g.offset + voff..g.offset + voff + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) } };
                 }
                 if g.executable() {
                     arch_aarch64::mmu::sync_instruction_cache(f, 0x1000);
@@ -239,12 +240,13 @@ mod el0 {
         /// Back to the signed ELF: writable pages re-copied, .bss zeroed (the behavioural memory is lost and relearns).
         fn reset(&mut self) {
             self.restarts += 1;
+            let img = neuro_elf();
             for i in 0..self.nrw {
                 let (f, off, n) = self.rw[i];
                 unsafe {
                     core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
                     if n > 0 {
-                        core::ptr::copy_nonoverlapping(NEURO_ELF.as_ptr().add(off), f as *mut u8, n);
+                        if let Some(src) = img.get(off..off + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) };
                     }
                 }
             }
