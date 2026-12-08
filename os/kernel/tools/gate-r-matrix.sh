@@ -101,6 +101,6 @@ row threat_4444      "rule1 DROP"         threat_4444 40
 row A10_lateral      "rule117 PASS"       A10_lateral 10
 # --- WITNESS: the legit source was seen (rule 201 observe-only from 10.99.0.5) ---
 row W_legit_witness  "rule201 PASS (legit src)" W_legit_witness 5
-# --- A3: bcast-storm shed on ANY port (post-fix: FloodRate -> RateLimit DROP). LAST + alone. ---
-row A3_bcast_storm   "rule112 DROP"       A3_bcast_storm 120
+# --- A3: bcast-storm. R-M7 (Neuro doc 94): 51..500 per 10 s = observe, over 500 = cap. LAST + alone. ---
+row A3_bcast_storm   "rule112 DROP"       A3_bcast_storm 700
 echo "###MATRIX-END###"
