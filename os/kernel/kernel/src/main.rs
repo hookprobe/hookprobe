@@ -21643,9 +21643,9 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     let paired3 = paired && third.as_deref_mut().is_some_and(|h3| model_helper_start(h3));
     // KR-10 point 6: with two helpers serving, an answer token is cut into two parts at most (time only, no byte).
     #[cfg(feature = "enginepair")]
-    let real_op = job::op::ENGINE_INFER | if paired3 { job::op::LONE2 } else { 0 };
+    let real_op = job::op::ENGINE_INFER | job::op::AHEAD_DEFAULT | if paired3 { job::op::LONE2 } else { 0 };
     #[cfg(not(feature = "enginepair"))]
-    let real_op = job::op::ENGINE_INFER;
+    let real_op = job::op::ENGINE_INFER | job::op::AHEAD_DEFAULT;
     if real_op & job::op::LONE2 != 0 {
         kprint!(" model-real: two helpers serve: the job carries the two-part flag (LONE2)\n");
     }
@@ -23226,13 +23226,13 @@ fn engine_row(
     Some(EngineRow { got, per_pass, per_tok, total, identical, stopped: (!paired || stop.0) && stop3.0 })
 }
 
-/// `[P-model-ahead]` (bench `aheadbench`, CM5; the Conductor's sync note of 2026-12-08 04:45, #2139): the
-/// explainer's reference job with the engine's cache hint at none, 256, 512 and 1024 bytes ahead
-/// (`path::AHEAD_*`, job flag `op::AHEAD_MASK`), on three worker cores (with LONE2, as the device runs it) and on
-/// two. Every job carries the bench flag FRESH (the kept cache is emptied first), so it feeds the whole prompt; the
-/// "reused" count in each line shows it. The product is the model's own (its signed header), the same for every row.
-/// Each hint runs twice per core count, interleaved (none, 256, 512, 1024, none, ...), so the spread is visible;
-/// every answer is compared with the golden one.
+/// `[P-model-ahead]` (bench `aheadbench`, CM5; the Conductor's notes of 2026-12-08 04:45Z and 07:18Z, #2139, #2154):
+/// the explainer's reference job by the engine's cache hint (job flag `op::AHEAD_MASK` → `path::AHEAD_*`): on three
+/// worker cores (with LONE2, as the device runs it) at none, 1,024, 2,048 and 4,096 bytes ahead, then on ONE core
+/// at none and 1,024 (one core does not share the bus: it separates "the core waits" from "the bus is full"). Every
+/// job carries the bench flag FRESH (the kept cache is emptied first), so it feeds the whole prompt; every answer is
+/// compared with the golden one. (2026-12-08 first rows: none / 256 / 512 / 1024 on two and three cores, each twice,
+/// agreed within 1 ms: one round here.)
 #[cfg(feature = "aheadbench")]
 fn p_model_ahead(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, freq: u64) {
     use arch_aarch64::smp::worker::job;
@@ -23241,35 +23241,32 @@ fn p_model_ahead(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp
         kprint!(" [P-model-ahead] SKIP [P-model-real] left no prompt or no result region\n");
         return;
     }
-    const AHEAD: [(u32, &str); 4] = [(0, "none"), (0x0004_0000, "256 B"), (0x0008_0000, "512 B"), (0x000C_0000, "1024 B")];
-    // (ms per prompt pass, ms per answer token, job ms) by [2 or 3 cores][hint][round]
-    let mut tab = [[[(0u64, 0u64, 0u64); 2]; 4]; 2];
+    const ROWS: [(usize, u32, &str); 6] = [
+        (3, 0, "none"),
+        (3, 0x000C_0000, "1024 B"),
+        (3, 0x0010_0000, "2048 B"),
+        (3, 0x0014_0000, "4096 B"),
+        (1, 0, "none"),
+        (1, 0x000C_0000, "1024 B"),
+    ];
+    // (ms per prompt pass, ms per answer token, job ms) by row
+    let mut tab = [(0u64, 0u64, 0u64); 6];
     let mut all = true;
-    let mut id = 1000u32;
-    for cores in [3usize, 2] {
+    for (k, &(cores, hint, hname)) in ROWS.iter().enumerate() {
         let lone = if cores == 3 { job::op::LONE2 } else { 0 };
-        for round in 0..2 {
-            for (hi, (hint, hname)) in AHEAD.iter().enumerate() {
-                let name = alloc::format!("cache hint {}{}, round {}", hname, if lone != 0 { ", LONE2" } else { "" }, round + 1);
-                id += 1;
-                let Some(row) = engine_row(a, helper, freq, cores, job::op::ENGINE_INFER | job::op::FRESH | lone | hint, id, prompt_len, "model-ahead", &name) else {
-                    kprint!(" [P-model-ahead] SKIP job ring full\n");
-                    return;
-                };
-                if row.got == cores {
-                    tab[cores - 2][hi][round] = (row.per_pass, row.per_tok, row.total);
-                }
-                all = all && row.identical && row.got == cores && row.stopped;
-            }
+        let name = alloc::format!("cache hint {}{}", hname, if lone != 0 { ", LONE2" } else { "" });
+        let Some(row) = engine_row(a, helper, freq, cores, job::op::ENGINE_INFER | job::op::FRESH | lone | hint, 1000 + k as u32, prompt_len, "model-ahead", &name) else {
+            kprint!(" [P-model-ahead] SKIP job ring full\n");
+            return;
+        };
+        if row.got == cores {
+            tab[k] = (row.per_pass, row.per_tok, row.total);
         }
+        all = all && row.identical && row.got == cores && row.stopped;
     }
-    kprint!(" [P-model-ahead] {} the explainer's reference job by cache hint, every job from an empty cache, same boot, nothing else running (ms per prompt pass / ms per answer token / job ms, round 1 then round 2):", if all { "INFO" } else { "INFO (INCOMPLETE: see the lines above)" });
-    for cores in [3usize, 2] {
-        kprint!(" | {} cores{}:", cores, if cores == 3 { " (LONE2)" } else { "" });
-        for (hi, (_, hname)) in AHEAD.iter().enumerate() {
-            let (r1, r2) = (tab[cores - 2][hi][0], tab[cores - 2][hi][1]);
-            kprint!(" {} {}/{}/{} {}/{}/{}{}", hname, r1.0, r1.1, r1.2, r2.0, r2.1, r2.2, if hi < 3 { " ;" } else { "" });
-        }
+    kprint!(" [P-model-ahead] {} the explainer's reference job by cache hint, every job from an empty cache, same boot, nothing else running (ms per prompt pass / ms per answer token / job ms):", if all { "INFO" } else { "INFO (INCOMPLETE: see the lines above)" });
+    for (k, &(cores, _, hname)) in ROWS.iter().enumerate() {
+        kprint!(" | {} core{} {}: {} / {} / {}", cores, if cores == 1 { "" } else { "s (LONE2)" }, hname, tab[k].0, tab[k].1, tab[k].2);
     }
     kprint!(" | every answer byte-identical to the golden answer: {}\n", if all { "yes" } else { "no" });
 }
