@@ -23,7 +23,7 @@ unit tests.
 | UDP floods, reflection | 132 UDP flood (new), 131 reflection, 112 broadcast storm | IoT-23 floods alerted (doc 62 §8); Kitsune SSDP flood missed again (§5): LAN → LAN, 25,789 frames/s to one host | **gap: LAN-internal floods** → R-M6 (§5) | 132 meters LAN → internet only. A LAN → LAN or multicast flood (SSDP to 239.255.255.250) is not metered. Re-measure (§4), then diagnose. |
 | L2 attacks (ARP MitM, MAC flood, rogue RA) | 127 ARP poisoning, 102 ARP spoof, 111, 121, 122 | Kitsune: ARP rules fire, but on frames Kitsune labels benign (doc 60) | **unclear** | Check whether it is a labelling artefact (Kitsune labels by time window) or a timing gap. Re-measure (§4). |
 | Brute force (SSH, Telnet, admin logins) | 124 brute force | IoT-23 3-1: 41 alerts on attack frames | **covered (observe)** | Measure on CIC-IDS2017's FTP/SSH-Patator (evaluation only). |
-| **Web exploits** (SQLi, XSS, command injection, path traversal, Log4Shell-class RCE) | **none in heqk today**, but an offline rule-pack now exists: H1 signatures + H2 burst + H3 tool-UA + H4/H5 probe rules (`lab/http_rules_v3.py`, doc 64, merged #1847) | lab held-out (doc 64 §5/§8): every scanner's exploit attempt trips H1 (nuclei, sqlmap, log4shell JNDI, …); 0 false alerts on benign + UNSW homes | **rule-pack ready (offline)** → propose to HomePods as an observe-only EL0 HTTP lens | Plaintext HTTP only. HTTPS payloads are invisible → needs the TLS/JA4 + flow-shape lens (below). |
+| **Web exploits** (SQLi, XSS, command injection, path traversal, Log4Shell-class RCE) | **none in heqk today**, but an offline rule-pack now exists: H1 signatures + H2 burst + H3 tool-UA + H4/H5 probe rules (`lab/http_rules_v3.py`, doc 64, merged #1847) | lab held-out (doc 64 §5/§8): every scanner's exploit attempt trips H1 (nuclei, sqlmap, log4shell JNDI, …); 0 false alerts on benign + UNSW homes. **v5 (`lab/http_rules_v5.py`) on held-out CSE-CIC-IDS2018 (doc 97, §7): third-party web brute force, XSS and SQLi all caught; 0 private-source incidents on 620,914 benign requests** | **criterion 1 met (offline rule-pack, v5)** → candidate rule set for HomePods' observe-only HTTP lens (#2187, #2199) | Plaintext HTTP only. HTTPS payloads are invisible → needs the TLS/JA4 + flow-shape lens (below). |
 | **Vulnerability scanners, incl. AI-driven agents** (nuclei, nikto, sqlmap, ffuf, LLM agents) | 113 only if multi-port; 126 TLS/JA4 bypass; now H2/H3/H5 probe-burst rules (doc 64, #1847) | doc 64 §5/§8 (held-out, one look): **every deterministic scanner caught** (nuclei, nikto, ffuf, sqlmap, dirbust); **LLM agents evade** (X1 0/3, X2 0/3) — they loop on few paths at human cadence, below any burst/distinct-path threshold | **scanners covered (offline rule-pack); AI-prober class still a gap** | Header matching provably can't catch a careful LLM prober (doc 64 §9 bound). Needs behavioural / TLS-era signals (JA4, request-diversity entropy, response-size anomaly) — new lens, out of scope for a 4 MiB EL0 pack. |
 | Botnet C&C (low-rate: IRC/HTTP, P2P) | 116 beaconing, 125 TLS IOC, 302 IOC blocklist, 119 DGA | CTU-13 dev: 77 alert events on 400 k botnet frames (doc 62 §8.2) | **gap** | §3 P4: IOC packs from licence-cleared feeds (values used at runtime only, doc 30 licence rule), plus beaconing measured on CTU-13 test. L1 behaviour model is still open (doc 58). |
 | Spam bots, DGA malware | 119 DGA (lexical) | D1-fix confirmed on unseen data (doc 61 §11): 0 false alerts (918 home device-days, 291 desktop hours); spamming hours caught (Neris ×10: 33/36; Virut's spam hours 3/3) | **precise but narrow** (pre-registered breadth gate failed) | Operator: send R2-MX (spam-bot MX burst) to HomePods as a narrow observe-only rule, or not. Non-spam bots → P4. |
@@ -158,3 +158,26 @@ recon claim needs another held-out set.
 
 **Rule for the next pre-registration** (doc 94 §10.3): list the known noise rules before the look and exclude them
 from what counts as a detection: 121, 111, and the port rules 1/2/3 on random-port floods.
+
+## 7. Held-out evidence for web exploits (doc 97, 2026-12-09)
+
+**Source.** Doc 97 §10: HTTP rules v5 on CSE-CIC-IDS2018's Thursday 2018-02-22 capture (one zip, 447 member pcaps),
+pre-registered (#2201), one run. The day was sealed and never read before the run, and the rules were not tuned on
+it. It gives the web-exploit row doc 63 §2 **criterion 1** (alerts on a held-out capture).
+
+| Session | Attack | v5 incidents | Rule |
+|---|---|---|---|
+| `bf` | Web brute force (DVWA login) | 8 | H6 (v3 raised 0) |
+| `xss` | XSS | 4 | H1 |
+| `sqli` | SQL injection | 2 | H1 |
+
+**Benign.** 620,914 HTTP requests from 443 private sources gave **0** private-source incidents (bar 63). The 154
+incidents from 26 public sources (153 H3 tool user agent, 1 H4) are outside the gate: on this AWS network they can be
+real internet scanners.
+
+**Limits.**
+- One attacker tool chain, one victim (DVWA), plaintext HTTP only.
+- Criterion 2 (the home false-alert bar) is not met: the benign traffic is a lab network's, not homes'.
+- The rule set is still offline; heqk has no HTTP lens yet.
+- CSE-CIC-IDS2018 Thursday is now spent for web rules, and Friday was never acquired. A later web claim needs a new
+  held-out set.
