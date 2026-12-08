@@ -1,7 +1,7 @@
 # 95: Doc 64's web-exploit rules on CIC-IDS2017 (pre-registration, 2026-12-08)
 
-**Status: PRE-REGISTERED.** CIC-IDS2017 is not on disk. Nobody in this project has read it, and it is not part of
-doc 64's development or held-out data.
+**Status: RUN 2026-12-08, overall FAIL (W1 and W2 pass, W3 fails).** Result in §10. Before the run, CIC-IDS2017 was
+not on disk, nobody in this project had read it, and it was not part of doc 64's development or held-out data.
 
 **Before the one run:**
 1. this doc is merged;
@@ -163,4 +163,121 @@ boundaries sit in the gaps between attacks, so a few minutes' clock skew moves n
 
 ## 10. Result
 
-Not run.
+Run once, 2026-12-08 18:52–18:53 local time, on the Mac, from `origin/main` at `7eee8213`, after the operator's go. The go was given in the Neuro session
+on 2026-12-08: "Go, run doc 95".
+The aggregates are in [`data/h95/`](data/h95/).
+
+### 10.1 Inputs as run
+
+- **Rules.** All four hashes matched §2 (`data/h95/rules.sha256`). The §9 scripts match their hashes.
+- **Data.** intel-data sealed both files (sealed record: PR #2179). `SHA256SUMS` listed only these two, and both
+  passed (`data/h95/data.check`):
+  - Monday: 10,822,507,416 bytes, sha256 `f6eac599358f216b…`;
+  - Thursday: 8,302,500,180 bytes, sha256 `38f8b1bb276849bf…`.
+  Friday was being copied into the same folder at the time. It is not in `SHA256SUMS` and was not read.
+- **Free disk:** 162 GiB.
+- **Split.** No stop: every attack slice had HTTP requests. Thursday's frames span 11:58:58–20:04:44 UTC
+  (08:58–17:04 ADT).
+
+| Slice | Frames | HTTP requests between the pair |
+|---|---|---|
+| `bf` | 30,267 | 7,311 |
+| `xss` | 9,638 | 1,824 |
+| `sqli` | 886 | 77 |
+| `other` | 9,281,234 | (not between the pair) |
+
+### 10.2 Score
+
+| Slice | HTTP requests | Alert windows (H1, H2, H3, H4, H5) | Incidents | Signature hits |
+|---|---|---|---|---|
+| `bf` | 7,311 | 0, 0, 0, 0, 0 | **0** | none |
+| `xss` | 1,824 | 20, 0, 0, 0, 0 | **3** | xss 888 |
+| `sqli` | 77 | 3, 0, 0, 0, 0 | **1** | sqli 10 |
+| `other` | 47,116 | 218, 0, 4, 0, 0 | 193 | cmdi 512, rce_misc 26, xss 12 |
+| Monday (benign) | 54,774 | 269, 2, 0, 0, 4 | **228** | cmdi 1,072, rce_misc 74, xss 4 |
+
+| Gate | Rule | Result |
+|---|---|---|
+| W1 | `sqli` slice ≥ 1 incident | **PASS** (1) |
+| W2 | `xss` slice ≥ 1 incident | **PASS** (3) |
+| W3 | Monday ≤ 3 incidents | **FAIL** (228) |
+
+**Overall: FAIL.** Brute force (reported, not gated): 0 incidents.
+
+### 10.3 Predictions
+
+| # | Prediction | Result |
+|---|---|---|
+| V1 | W1 passes | **Right** |
+| V2 | W2 passes | **Right** |
+| V3 | Brute force: 0 incidents | **Right** |
+| V4 | W3 passes | **Wrong** (228, not ≤ 3) |
+| V5 | Overall PASS | **Wrong** |
+| V6 | `other` ≤ 5 incidents | **Wrong** (193) |
+
+3 of 6 right. The detection predictions held; every prediction about quiet benign traffic failed.
+
+### 10.4 Reading (from aggregates only)
+
+**Detection works on someone else's attacks.** The H1 signatures caught both the XSS and the SQL injection that
+CIC ran in 2017, with tools and payloads this project never saw. That is the first evidence for the rules outside
+our own lab. Coverage per request is uneven:
+- `xss`: 888 of 1,824 requests hit (49%);
+- `sqli`: 10 of 77 requests hit (13%).
+Per incident both are caught. Brute force is invisible, as §5 expected: v3 has no login-brute-force rule.
+
+**The rules are far too noisy on an ordinary office.** Monday is CIC's benign day, and it raised 228 incidents, about
+9 per user-day for CIC's ~25 users. The bar was 3 for the day (0.14 per device-day). Thursday's `other` slice
+shows the same rate (193), so this is benign traffic, not the afternoon infiltration.
+
+**The noise is almost all H1 signatures, mainly `cmdi`.**
+- On Monday, H1 gave 269 of the 275 alert windows: `cmdi` 1,072 hits, `rce_misc` 74 and `xss` 4.
+- H2 (2 windows) and H5 (4) add a little. H3 and H4 add nothing.
+- So the behavioural rules are close to the bar, and the signatures are the problem.
+
+**Likely cause (a hypothesis from reading our own regexes; the hits were not opened):**
+- **`cmdi`.** It allows a `;`, `|` or backtick, optional spaces, then `id`, with no word boundary. It matches
+  case-insensitively over the whole request head, cookies included. A cookie list such as `…; IDE=…` or `…; id=…`
+  would match. So would any header that has `; sh ` or `; bash`.
+- **`rce_misc`.** `/cgi-bin/.*(;|%3b)` runs with DOTALL over the whole head, so it reaches the `;` in an ordinary
+  `User-Agent` or `Accept` header on any `/cgi-bin/` request.
+- **Why doc 64 never saw this.** Doc 64's benign lab and home traffic had few third-party cookies, so these
+  patterns stayed silent there.
+This is not tested. §7 forbids checking it on these files.
+
+### 10.5 What follows
+
+**What the FAIL means, per §5:**
+- H1–H5 does **not** go to HomePods as a ready lens;
+- doc 63's web-exploit row does **not** gain criterion 1.
+
+**The evidence that does stand:** the signatures detect real third-party SQLi and XSS. The fix needed is precision,
+not recall.
+
+**Requests to the HTTP-lens design** (`docs/design/heqk-http-lens-el0.md`). These are design input, not rule
+changes made from this data:
+- **R-W1:** match injection signatures only on the request target (path and query) and the body. Never match them
+  on `Cookie`, `User-Agent` or `Accept*` headers.
+- **R-W2:** give command tokens word boundaries, so `id` matches only as a word in a command position.
+- **R-W3:** no DOTALL `.*` across header lines.
+- **R-W4:** add a login brute-force rule: many POSTs to one login path from one source in a short window.
+
+**Any fixed rule set needs a new pre-registration and new held-out data.** Candidates:
+- CIC-IDS2017 Tuesday or Wednesday, sealed and not yet read;
+- for benign noise, a fresh benign capture.
+These Monday and Thursday files are spent for web rules.
+
+### 10.6 Disclosures
+
+- **The pcaps are pcapng.** §2 and the synthetic check assumed classic pcap. Both CIC files are pcapng (magic
+  `0a0d0d0a`). The frozen reader (`unsw_to_d1.packets`) handles both formats, and the split writes classic-pcap
+  slices, so no step changed. The synthetic check never exercised pcapng input.
+- **One extra read after the run.** The run took 45 s, so I checked that the reader had consumed both files. A
+  script outside the repo walked only the pcapng block headers. It parsed no packet content.
+  - Monday: 11,709,971 packets; the walk reached the end of the file.
+  - Thursday: 9,322,025 packets; the walk reached the end of the file. That equals the split's four slices
+    summed (30,267 + 9,638 + 886 + 9,281,234), so all of Thursday was read.
+  - Monday was read by `http_rules_v3.py`'s reader. That reader stops only at a short read, so a complete file is
+    read in full.
+- **The hypothesis in §10.4 comes from our own regex source,** not from any request text.
+- **Labels:** none from CIC's CSVs.
