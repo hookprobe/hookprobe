@@ -89,6 +89,7 @@ FORBIDDEN = {
     "bench-nocommit": "bench: reboots to the previous slot where a healthy trial would commit",
     "condmetal": "bench: the Conductor signer on the CM5 (durable counters + ledger records in the evidence ring)",
     "apjoin": "bench: one Conductor job joined from the access point loop (never commits; no model)",
+    "apmodel": "bench: apjoin with a model read from the eMMC while the access point serves (test key)",
     "condreset": "bench: zeroes the Conductor counter, epoch and anchor and erases its ledger records (operator-approved reset)",
     "kr3": "KR-3 (1)-(4) Conductor C1 sealed counter + epoch regions, the delegation keys and conductor_sign, [P-cond-ctr] / [P-cond-sign] (QEMU/bench until the eMMC wiring and the G46 review)",
     "modelup": "P4 phase 2 bench model upload (streamed 64 KiB chunk route, eMMC model gate, HQMSIG1 interim boot-root key)",
