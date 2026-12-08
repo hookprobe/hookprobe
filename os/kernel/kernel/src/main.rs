@@ -21713,6 +21713,10 @@ pub(crate) fn model_real_prompt(bytes: &mut [u8]) -> Result<(usize, usize, usize
     Ok((p.n, n_shown, facts.len()))
 }
 
+/// Bench `prof`: the top of a worker's stack left unpainted for `[P-model-stack]` (the parked executive's frames).
+#[cfg(feature = "prof")]
+const PROF_STACK_KEEP: usize = 8192;
+
 /// `[P-model-prof]` (bench `prof`, the Conductor's note of 2026-12-08 12:32Z point 3): the engine's stage table from
 /// the last `PROF_BYTES` of the job's result region (`conductor_engine_entry::PROF_BYTES`, `neuro_lm::prof::NAMES`):
 /// for passes of one column (answer tokens) and of several (prompt passes), the pass count and ten stage tick counts
@@ -21811,6 +21815,19 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     let real_op = job::op::ENGINE_INFER | job::op::AHEAD_DEFAULT;
     if real_op & job::op::LONE2 != 0 {
         kprint!(" model-real: two helpers serve: the job carries the two-part flag (LONE2)\n");
+    }
+    // bench `prof`: paint the leader's and the helpers' stacks below their top 8 KiB; read back after the job
+    #[cfg(feature = "prof")]
+    let stack_cores = [a.idx, helper.idx, {
+        #[cfg(feature = "enginepair")]
+        let h3 = arch_aarch64::smp::helpers()[1];
+        #[cfg(not(feature = "enginepair"))]
+        let h3 = 0;
+        h3
+    }];
+    #[cfg(feature = "prof")]
+    for &c in &stack_cores {
+        unsafe { arch_aarch64::smp::stack_paint(c, PROF_STACK_KEEP) };
     }
     if !a.submit(job::Job { id: 950, op: real_op, a: 0, b: prompt_len as u64 }) {
         fail("job ring full");
@@ -21911,6 +21928,20 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     );
     #[cfg(feature = "prof")]
     p_model_prof(r, freq);
+    #[cfg(feature = "prof")]
+    for (k, &c) in stack_cores.iter().enumerate() {
+        if c != 0 {
+            let used = arch_aarch64::smp::stack_used(c);
+            kprint!(
+                " [P-model-stack] core {} ({}): deepest stack use {} B of {} B during the job{}\n",
+                c,
+                if k == 0 { "leader" } else { "helper" },
+                used,
+                arch_aarch64::smp::WORKER_STACK,
+                if used <= PROF_STACK_KEEP { " (at most the unpainted top 8 KiB)" } else { "" }
+            );
+        }
+    }
     if !identical {
         kprint!(" model-real: first differing offset {} (device {} B, host {} B); device bytes from there: ", diff_at, answer.len(), golden.len());
         for &c in answer.iter().skip(diff_at).take(160) {
