@@ -294,6 +294,9 @@ apgolden = ["apmodel"]
 # carries the golden window as its context instead of the issuer's fixture, and core 0 compares the answer the node
 # streamed back (signed FINAL) with the build host's 586 B. The direct golden job after it is not run.
 apgoldjob = ["apgolden"]
+# BENCH ONLY (Conductor sync note 2026-12-08 05:17Z): /api/planner/status and /api/planner/incidents/:id/explain
+# served by the device's own model, one Conductor job per press, job after job (the heap's job arena).
+planner = ["apmodel"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
