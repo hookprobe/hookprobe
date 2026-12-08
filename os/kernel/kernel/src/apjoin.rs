@@ -10,15 +10,16 @@
 //!   with its own outcome. A verified answer on the device needs the model step.
 //! - **The job is the issuer's fixture** (`jobissue::sample_job_for`), not a detection of this boot. Building it
 //!   resets the RAM pair baseline (the fixture's own behaviour); this image reboots to the previous slot anyway.
-//! - **The node's replay record is in RAM** (`p0node::RamDev`), not in the DataVolume's P0Replay region, and its
-//!   result key is made from the hardware TRNG for this boot. Both are forgotten at the reboot.
+//! - **The node's replay record is in the DataVolume's `P0Replay` region** (`p0node::EmmcReplay`, its own eMMC handle,
+//!   Gate 2 armed over those four sectors only), so it survives the reboot: a capability the node accepted is refused
+//!   by every later boot. Its result key is made from the hardware TRNG for this boot and forgotten at the reboot.
 //! - **One job per boot.** The join allocates from the kernel's bump heap; a dispatcher that runs job after job needs
 //!   a fixed workspace first.
 //!
 //! The signature inside the job is real: it spends one token and one counter step, and leaves a ledger record in the
 //! evidence ring (as `condmetal`'s check does).
 
-use crate::p0node::{Join, RamDev, RingNode, SeedKey};
+use crate::p0node::{EmmcReplay, Join, RingNode, SeedKey};
 use crate::slot::Slot;
 
 macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
@@ -33,7 +34,9 @@ const STEP_MAX: u32 = 200_000;
 
 struct Run {
     s: crate::harness::Server,
-    node: RingNode<'static, RamDev, SeedKey>,
+    node: RingNode<'static, EmmcReplay, SeedKey>,
+    /// The replay record's high-water mark when the node booted (read from `P0Replay`).
+    hw0: u64,
     jn: Option<Join>,
     t0_ms: u64,
     steps: u32,
@@ -137,10 +140,20 @@ fn start(now_ms: u64) {
         return;
     };
     let pk = conductor_core::crypto::public_key(&seed);
-    let Some(node) = crate::p0node::device_node(port, model, seed, dpk) else {
-        kprint!(" [AP-JOIN] FAIL the node did not boot (its replay record could not be read)\n");
+    let dev = match EmmcReplay::open() {
+        Ok(d) => d,
+        Err(why) => {
+            kprint!(" [AP-JOIN] SKIP the node's replay record: {}: no node, no job\n", why);
+            return;
+        }
+    };
+    let (rlo, rhi) = dev.region();
+    let Some(node) = crate::p0node::device_node(port, model, seed, dpk, dev) else {
+        kprint!(" [AP-JOIN] FAIL the node did not boot (its replay record in P0Replay could not be read)\n");
         return;
     };
+    let hw0 = node.w.high_water();
+    kprint!(" [AP-JOIN] the node's replay record: P0Replay at eMMC LBA {}..{} (Gate 2 armed over it only), high-water at boot {}, revocation epoch {}\n", rlo, rhi, hw0, node.w.min_epoch());
     let local = WorkerInfo { present: true, public_key: pk, egress_policy_id: [0; 16], available: true, idle: true };
     let env = Env { device_pk: dpk, policy: OwnerPolicy::default(), workers: [local, WorkerInfo::EMPTY, WorkerInfo::EMPTY, WorkerInfo::EMPTY] };
     // the kernel states its own node's key for the time of the job; `finish` withdraws it
@@ -148,7 +161,7 @@ fn start(now_ms: u64) {
     let jn = Join::start(&mut s, &env, job, &model, [0x76; 32]);
     kprint!(" [AP-JOIN] one job is joined from the access point loop: el0-harness loaded from the store, job {} B (the issuer's fixture), node on worker core {}\n", job.len(), node.ring.port.idx);
     unsafe {
-        (*core::ptr::addr_of_mut!(RUN)).put(Run { s, node, jn: Some(jn), t0_ms: now_ms, steps: 0, waits: 0, worst: 0 });
+        (*core::ptr::addr_of_mut!(RUN)).put(Run { s, node, hw0, jn: Some(jn), t0_ms: now_ms, steps: 0, waits: 0, worst: 0 });
         PHASE = RUNNING;
     }
 }
@@ -197,6 +210,14 @@ fn finish(now_ms: u64, done: bool) {
     if !j.view.is_empty() {
         kprint!("   [AP-JOIN] owner object: {}\n", core::str::from_utf8(&j.view).unwrap_or("(not UTF-8)"));
     }
+    // the record as the next boot will read it (the Worker raised it before it answered the accepted call)
+    let mut probe = [0u8; 512];
+    let reread = conductor_core::durable::BlockDev::read_block(r.node.w.device(), 0, &mut probe).is_ok();
+    let hw = r.node.w.high_water();
+    kprint!(
+        " [AP-JOIN] the node's replay record: high-water {} at boot, {} after the job ({}), P0Replay re-read {}; every later boot refuses a capability at or below it\n",
+        r.hw0, hw, if hw > r.hw0 { "raised and written" } else { "unchanged" }, if reread { "ok" } else { "FAILED" }
+    );
     golden_next(now_ms);
 }
 

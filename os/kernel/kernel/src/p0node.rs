@@ -621,12 +621,63 @@ impl<D: BlockDev, K: ResultKey> Node for RingNode<'_, D, K> {
     }
 }
 
-/// Bench `apjoin`: the device's node for one boot. The replay record is in RAM (not the DataVolume's P0Replay region
-/// yet), so it is forgotten at the reboot. None = the record could not be read.
+/// Bench `apjoin` on the CM5: the node's replay record in the DataVolume's `P0Replay` region, on an eMMC handle of
+/// its own (one consumer per region) whose Gate 2 window is armed over those sectors only, so the record survives
+/// a reboot and the node can write nothing else. The Worker addresses it from 0; an LBA outside is an error.
+#[cfg(all(feature = "apjoin", feature = "cm5", feature = "p15-write"))]
+pub struct EmmcReplay {
+    d: arch_aarch64::emmc::Emmc,
+    lo: u64,
+    len: u64,
+}
+
+#[cfg(all(feature = "apjoin", feature = "cm5", feature = "p15-write"))]
+impl EmmcReplay {
+    /// Probe the eMMC, find the DataVolume from the MBR, register it and arm the write window over `P0Replay`.
+    pub fn open() -> Result<Self, &'static str> {
+        use hal::BlockDev as _;
+        let mut d = arch_aarch64::emmc::Emmc::probe().map_err(|_| "the eMMC did not probe")?;
+        let mut mbr = [0u8; 512];
+        d.read_block(0, &mut mbr).map_err(|_| "the MBR could not be read")?;
+        let dv = crate::datavol::DataVol::from_mbr(&mbr).ok_or("no DataVolume on this eMMC")?;
+        let (lo, hi) = dv.region(crate::datavol::Region::P0Replay);
+        let (blo, bhi) = dv.bounds();
+        d.set_data_volume(blo, bhi);
+        if hi <= lo || d.arm_write_window(lo, hi) != (lo, hi) {
+            return Err("the eMMC refused the write window over P0Replay");
+        }
+        Ok(EmmcReplay { d, lo, len: hi - lo })
+    }
+    /// The region's absolute sectors `[lo, hi)`.
+    pub fn region(&self) -> (u64, u64) {
+        (self.lo, self.lo + self.len)
+    }
+}
+
+#[cfg(all(feature = "apjoin", feature = "cm5", feature = "p15-write"))]
+impl BlockDev for EmmcReplay {
+    fn read_block(&self, lba: u64, out: &mut [u8; 512]) -> Result<(), IoError> {
+        use hal::BlockDev as _;
+        if lba >= self.len {
+            return Err(IoError);
+        }
+        self.d.read_block(self.lo + lba, out).map_err(|_| IoError)
+    }
+    fn write_block(&mut self, lba: u64, data: &[u8; 512]) -> Result<(), IoError> {
+        use hal::BlockDev as _;
+        if lba >= self.len {
+            return Err(IoError);
+        }
+        self.d.write_block(self.lo + lba, data).map_err(|_| IoError)
+    }
+}
+
+/// Bench `apjoin`: the device's node over the replay record `dev` (on the CM5 the DataVolume's `P0Replay` region,
+/// [`EmmcReplay`]). None = the record could not be read.
 #[cfg(feature = "apjoin")]
-pub fn device_node(port: &'static mut Port, serves: [u8; 32], seed: [u8; 32], device_pk: [u8; 32]) -> Option<RingNode<'static, RamDev, SeedKey>> {
+pub fn device_node<D: BlockDev>(port: &'static mut Port, serves: [u8; 32], seed: [u8; 32], device_pk: [u8; 32], dev: D) -> Option<RingNode<'static, D, SeedKey>> {
     let ring = RingExecutor { port, serves, jobs: 0, corrupt: false };
-    Some(RingNode::new(Worker::boot(RamDev::new(), LAYOUT, SeedKey(seed), QuoteOnly, device_pk, Tier::P0)?, ring))
+    Some(RingNode::new(Worker::boot(dev, LAYOUT, SeedKey(seed), QuoteOnly, device_pk, Tier::P0)?, ring))
 }
 
 #[cfg(all(feature = "kr3", feature = "netsvc"))]
