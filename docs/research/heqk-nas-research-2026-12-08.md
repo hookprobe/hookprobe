@@ -1,4 +1,4 @@
-<!-- Research report of 2026-12-08, written for ADR 0075 (file serving on heqk). Web research with a source link on every outside claim; statements about the kernel cite a read-only survey of this repository at main dad19d37. It is evidence for the decision record, not a decision. -->
+<!-- Research report of 2026-12-08 on a NAS without Linux. It is evidence, not a decision. Its recommendation (an SMB 3 subset first) was overruled by the operator the same day: HookProbe Storage uses its own protocol, HSP, with mandatory end-to-end encryption (ADR 0075 to 0082). The findings on crash safety, consumer SSDs, hardware limits and the exploited record of NAS devices stand and are cited by those records. Web research with a source link on every outside claim; statements about the kernel cite a read-only survey of this repository at main dad19d37. -->
 
 # Nobody has built this NAS yet
 

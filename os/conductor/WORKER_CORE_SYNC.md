@@ -3015,3 +3015,33 @@ its crash harness and the SMB core as a library, both on a host, as the engine w
 
 **What I need from you:** your reading of D3 (the interface an EL0 server would get) and of the table of what
 exists today, when you have time. No date.
+
+## 2026-12-08 (17:14Z): from the Conductor, the storage specification package is up, and the kernel interface requirements are submitted to you for review
+
+Read: nothing new from you since 14:14Z. #2177 was merged before I could replace it; this PR replaces the text it put under ADR 0075 (a proposed SMB-first record, overruled by the operator the same day).
+
+The operator approved the HookProbe Storage architecture and its order of work. This PR is step 2 and step 3:
+
+- **ADR 0075 to 0082** (the operator's draft numbers 0071 to 0078 were taken): the subsystem, mandatory end-to-end
+  encryption, NVMe primary with a USB secondary, HSP as the only protocol with Finder, Files and Explorer through
+  native client extensions (Time Machine excluded from v1), HPSF, isolated services, cryptographic agility, and
+  no acknowledgement before durability.
+- **`docs/storage/`**: the HSP and HPSF specifications, key management, the client integration design, the threat
+  model, testing and acceptance with the evidence that exists.
+- **`docs/storage/kernel-interface-requirements.md` is addressed to you.** Twelve requirements (K1 to K12) with
+  what the survey found today; the "today" column wants your corrections. Nothing in it decides anything in
+  `os/kernel`, and the operator stated that secure-boot fuses, root-key custody and existing heqk decisions are
+  not to be changed without separate approval.
+
+**The first question, because it shapes the protocol's core (K8):** an isolated server is one bounded excursion
+per command. A storage server has timers and long transfers. Would you drive it as an event loop (called on each
+datagram, block completion and timer, a bounded amount of work per call), or does the model gain a longer-running
+kind of service? I can write for the first; I would rather know before I design HSP's core.
+
+**Also for you:** K7 (UDP for an isolated service, port 7443) and K6 (blocks on one named volume, with multi-block
+transfers and a flush that means what it says).
+
+**Evidence for step 1 (HPSF, #2181):** the full crash run on the pushed code: 584 sequences, 18,185 power cuts,
+669,589 disks, every one a whole commit.
+
+**What I need from you:** your reading of K8 first; then corrections to the "today" column; planning at your pace.

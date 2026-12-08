@@ -1,0 +1,115 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# HPSF v1: HookProbe Persistent Storage Format (specification baseline v0.1.0)
+
+Status: specification for review. A first slice of the commit machinery exists (`os/conductor/hpsf`, PR #2181);
+sections 3 and 7 describe it as built. Everything else is not implemented.
+
+## 1. Principles
+
+1. Committed data is never overwritten.
+2. A transaction becomes the volume's state by one atomic publication of a root.
+3. Every block is verified against a checksum held by the block that names it.
+4. All metadata is stored twice.
+5. Nothing is acknowledged before it is durable (ADR 0082).
+6. A damaged newer state is never silently replaced by an older one.
+7. The format is testable without heqk: the same code runs on an ordinary computer.
+
+## 2. Structures
+
+| Structure | Holds |
+|---|---|
+| Root ring | The last eight roots: generation, the metadata tree's top pointer, the volume's size and identity |
+| Metadata tree | Copy-on-write; maps keys to pointers |
+| Object index | Opaque object identifiers to object records, per namespace |
+| Object record | Generation, the encrypted manifest's location, the chunk list, the object's ciphertext Merkle root |
+| Chunks | Authenticated ciphertext written by clients, stored as it arrived |
+| Snapshot index | Named roots that do not expire |
+| Allocation state | Which blocks are free; derived from the roots, never trusted on its own |
+
+The allocation unit is 4 KiB. Chunks are larger (HSP's default is 4 MiB) and occupy runs of blocks.
+
+**The server sees no plaintext.** Names, hierarchy, types and labels are inside manifests encrypted by clients
+(`key-management.md`). The format stores opaque identifiers, sizes in chunks, and ciphertext.
+
+## 3. The root ring (as built)
+
+The first eight blocks of a volume are root slots. Generation `g` is written to slot `g mod 8`. A slot counts only
+if its magic, its position and its checksum are right, so a root torn by a loss of power is simply absent.
+
+The baseline described two alternating superblocks. The ring is the same rule with eight slots: the newest root
+never overwrites the one before it, and seven earlier states stay whole for a drive that loses its last writes.
+
+## 4. Pointers and checksums (as built)
+
+A pointer is two block numbers and a checksum: the block, its second copy (or none for a chunk), and the first 16
+bytes of the SHA-256 of the block's contents. A read takes the first copy; if it does not match, the second. If
+neither matches the read fails with an integrity error. v1 hashes with domain separation between leaf and node
+(ADR 0081); the slice built so far hashes raw blocks and will change before any volume is kept.
+
+## 5. Objects
+
+An object is an opaque random UUID with generations. Each generation is immutable:
+
+```
+object record:  uuid, generation, manifest pointer, chunk pointers[], ciphertext Merkle root
+manifest (encrypted by the client):  name, parent, content type, logical size, chunk descriptors, plaintext Merkle root
+chunk:  ciphertext with its authentication tag, as the client sent it
+```
+
+The node checks at commit that the chunks present are the ones the record names, by their ciphertext hashes. It
+cannot check plaintext and does not try.
+
+## 6. Integrity
+
+Two domains: the object's Merkle tree over its chunks (SHA-256, domain-separated as in RFC 9162), and the
+volume's metadata tree whose top hash is in the root. A scrub reads every block a root names and compares; what
+is stored twice is repaired from its good copy, what is stored once is reported.
+
+## 7. Commit (as built for the key tree; the same order holds for objects)
+
+1. **Prepare.** New chunks and new metadata nodes are written to free blocks. Each changed node is written in two
+   copies, bottom up, to the top of the tree.
+2. **Persist.** The device is flushed.
+3. **Publish.** The new root is written into the next slot of the ring.
+4. **Persist.** The device is flushed again. Only now is the commit acknowledged.
+5. **Retire.** Blocks that only older roots name stay untouched until those roots have left the ring; they are
+   then found by walking the ring (and discarded with TRIM some commits later, never at once).
+
+If power is lost before step 4 completes, the volume holds either this commit or the previous one, whole.
+
+## 8. Mount and recovery
+
+1. Read every root slot; keep those that are whole.
+2. For each, walk its metadata tree (both copies available to every read).
+3. The volume's state is the newest root. If its tree cannot be read, mounting **fails with a damage report**;
+   it does not fall back.
+4. Recovery is an explicit action: it opens the newest root whose tree is whole, records which generation was
+   lost, and raises an event the owner sees. Diagnostic evidence (the unreadable root and the failing blocks) is
+   kept.
+5. Incomplete transactions have no root and are ignored; their blocks are free.
+
+## 9. Snapshots
+
+A snapshot is a root kept out of the ring's expiry, with an encrypted label. Creating one costs one metadata
+update. Deleting one frees only what no other root names. A retention lock (a snapshot that cannot be deleted
+before a date, even by an enrolled device) is the defence against a compromised client deleting history; its
+exact rule is open.
+
+## 10. The secondary volume (ADR 0077)
+
+The USB secondary is a separate HPSF volume with its own identity and its own ring. Replication copies object
+records, manifests and chunks (all ciphertext) and then publishes a root on the secondary that names the primary
+generation it corresponds to. A replica counts only after it has been read back and verified.
+
+## 11. What the format does not hide
+
+Volume usage; the number of objects per namespace; object sizes to the chunk; which objects change and when.
+These are stated in the product (ADR 0076). Global deduplication across namespaces is off because equality of
+ciphertext or of chunk hashes would reveal shared content.
+
+## 12. Open
+
+- The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
+  not scale to terabytes without a persistent structure that is itself verified against the roots).
+- Partitioning: GPT for volumes of 2 TiB and above; the kernel's guard accepts only MBR today.
+- The retention-lock rule; compaction of sparse tree nodes; the size of the root ring on a volume with snapshots.

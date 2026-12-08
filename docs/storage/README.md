@@ -1,0 +1,21 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# HookProbe Storage: the STORAGE-00 specification package (baseline v0.1.0, 2026-12-08)
+
+The operator approved this architecture on 2026-12-08: end-to-end encryption mandatory, NVMe primary with a USB
+secondary, HSP as the only application protocol, HPSF as the storage format. These files are the specification
+baseline for review. **They are specifications, not implemented code**, except where a file says what exists.
+
+| File | What it specifies |
+|---|---|
+| `hsp-v1-spec.md` | HSP, the HookProbe Storage Protocol |
+| `hpsf-v1-spec.md` | HPSF, the HookProbe Persistent Storage Format |
+| `key-management.md` | The key hierarchy, enrolment, revocation, recovery |
+| `client-integration.md` | Finder, Files and Explorer through native client extensions |
+| `threat-model.md` | Who attacks what, and what the design does and does not answer |
+| `kernel-interface-requirements.md` | What storage asks of the heqk kernel, for its owners' review |
+| `testing-and-acceptance.md` | The acceptance criteria, with the evidence that exists for each |
+
+Decisions: `docs/adr/0075` to `0082`. Research: `docs/research/heqk-nas-research-2026-12-08.md`.
+
+Words used as in a standard: **must** is a requirement of v1; **should** is expected unless a stated reason
+prevents it; **open** marks a question this baseline does not settle.
