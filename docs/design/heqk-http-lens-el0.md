@@ -64,6 +64,35 @@ DNS parsing (`el0-lansvc`).
   are paired per connection key. LRU eviction when full is counted, never silent.
 - **Output:** one alert line per incident (source, server, 10-minute window), as doc 64 defines an incident.
 
+## Matching rules after Neuro doc 95 (R-W1 to R-W4, 2026-12-08)
+
+Doc 95 replayed doc 64's web rules on CIC-IDS2017 (held out). They caught the real SQL injection and XSS but raised
+228 incidents on the benign Monday against a bar of 3, almost all from H1's `cmdi` and `rce_misc` signatures. Neuro
+says the pack is **not ready** for this lens yet. The design takes the four requests in, so the pack format and
+the server enforce them and no pack can bypass them:
+
+- **R-W1, where a signature may match.** H1 signatures match only on the request target: the path and the query
+  string, after `%XX` decoding and ASCII case folding. They never match on header values (Cookie, User-Agent,
+  Accept, Referer). H3, the attack-tool User-Agent rule, stays a separate rule with its own exact-token list. The
+  request body is out of this note's scope (below), so R-W1's "body" part waits for a later note.
+- **R-W2, word boundaries.** A command token (`id`, `cat`, `wget`, `curl`, `sh`, ...) matches only between
+  boundaries: start or end of the field, or one of `/ ? & = ; | $ ( )`, a backslash, a backtick or a space. The pack marks such tokens; the
+  matcher has no unbounded substring mode for them.
+- **R-W3, no match across fields.** The matcher has no `.*`. A pattern is a short sequence of literals with bounded
+  gaps (at most N bytes, N in the pack, capped by the server), and a gap never crosses a header line or the
+  path/query boundary.
+- **R-W4, login brute force.** A new rule H6: per (source, server), failed logins over a window: an authentication
+  status (401, or 403 to a `POST`) on a login-shaped path or a `WWW-Authenticate` challenge, counted in the 60 s and
+  10-minute windows the flow table already keeps. The thresholds come from Neuro's measurement and ship in the pack.
+  This overlaps rule 124 (brute force on a login service, L4 counts), which sees non-HTTP logins; H6 adds HTTP form
+  and basic-auth logins, which 124 cannot tell from browsing.
+
+**Gate additions:** `[P-httplens]` adds Neuro's doc 95 benign Monday as a replay (the bar: at most 3 incidents), a
+header-only payload that matches nothing (R-W1), boundary negatives such as `identity` and `category` (R-W2), a
+cross-header pattern that must not match (R-W3), and a login brute-force replay that trips H6 (R-W4).
+
+**Status:** the note stays *proposed*. The lens is built when Neuro marks a revised pack ready under these rules.
+
 ## Privacy
 
 - The bytes are users' traffic. They stay on the device, inside the lens's address space, and are never written to
