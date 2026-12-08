@@ -461,8 +461,10 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             return match ans {
                 crate::planner::Answer::Done(view) => json(scratch, |w| w.raw(core::str::from_utf8(view).unwrap_or("{}"))),
                 crate::planner::Answer::Pending => json(scratch, |w| w.raw("{\"pending\":true}")),
-                crate::planner::Answer::Refused(why) => json(scratch, |w| {
-                    w.raw("{\"error\":\"unavailable\",\"message\":");
+                crate::planner::Answer::Refused(code, why) => json(scratch, |w| {
+                    w.raw("{\"error\":");
+                    w.string(code);
+                    w.raw(",\"message\":");
                     w.string(why);
                     w.raw("}");
                 })

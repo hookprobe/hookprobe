@@ -44,6 +44,8 @@ const EMPTY: Slot = Slot { src: 0, st: St::Empty, len: 0, at_ms: 0, det: DetIn {
 static mut TABLE: [Slot; SLOTS] = [EMPTY; SLOTS];
 /// None = the device's model can explain now; Some(why) = it cannot (no model in this boot, still loading, ...).
 static mut NOT_READY: Option<&'static str> = Some("The device's model is still loading; try again in a minute.");
+/// `error` of a 503: the page takes the button away only for `not_configured` (UI #2170).
+static mut NOT_READY_CODE: &str = "loading";
 
 fn table() -> &'static mut [Slot; SLOTS] {
     unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
@@ -54,15 +56,21 @@ pub enum Answer {
     /// The owner object, as the harness wrote it (or the kernel's own object for a job that never ran).
     Done(&'static [u8]),
     Pending,
-    /// No job (503 with this message).
-    Refused(&'static str),
+    /// No job (503 with this `error` code and message): `busy` (another incident is being explained), `loading`
+    /// (the model is not in place yet), `not_configured` (no model in this boot), `failed` (this incident's job ended
+    /// without an answer).
+    Refused(&'static str, &'static str),
     /// GET for an incident nobody asked about (404).
     Unknown,
 }
 
 /// The access point loop says whether a job can start now.
+/// An `Err` means no model in this boot (`not_configured`); before the first call the model is `loading`.
 pub fn set_ready(r: Result<(), &'static str>) {
-    unsafe { NOT_READY = r.err() };
+    unsafe {
+        NOT_READY = r.err();
+        NOT_READY_CODE = "not_configured";
+    }
 }
 
 /// `GET /api/planner/status`: Ok = configured (a job can run now), Err = the message the page shows.
@@ -77,7 +85,7 @@ fn answer_of(s: &'static Slot) -> Answer {
     match s.st {
         St::Queued | St::Running => Answer::Pending,
         St::Done if s.len > 0 => Answer::Done(&s.view[..s.len]),
-        St::Done => Answer::Refused(s.why),
+        St::Done => Answer::Refused("failed", s.why),
         St::Empty => Answer::Unknown,
     }
 }
@@ -87,7 +95,7 @@ fn answer_of(s: &'static Slot) -> Answer {
 /// free, else it is refused.
 pub fn ask(det: DetIn, now_ms: u64) -> Answer {
     if let Err(why) = status() {
-        return Answer::Refused(why);
+        return Answer::Refused(unsafe { NOT_READY_CODE }, why);
     }
     let t = table();
     if let Some(i) = t.iter().position(|s| s.st != St::Empty && s.src == det.src) {
@@ -95,7 +103,7 @@ pub fn ask(det: DetIn, now_ms: u64) -> Answer {
         return answer_of(s);
     }
     if t.iter().any(|s| matches!(s.st, St::Queued | St::Running)) {
-        return Answer::Refused("The device's model is explaining another incident; try again when it has finished (about three minutes).");
+        return Answer::Refused("busy", "The device's model is explaining another incident; try again when it has finished (about three minutes).");
     }
     // the oldest finished slot (or an empty one) takes the new incident
     let i = (0..SLOTS).min_by_key(|&i| if t[i].st == St::Empty { 0 } else { t[i].at_ms.saturating_add(1) }).unwrap_or(0);
