@@ -129,6 +129,14 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     of it. And the matrices cost 25.0 ms for one answer token against 14.0 ms per token in a prompt pass.
     Those two, with the head that only an answer token computes, account for an answer token costing about
     twice a prompt token without any memory wait that a hint could remove.
+  - **The cheaper product's single-column pass had no kernel of its own (found with the timer,
+    2026-12-08).** The device runs the cheaper product, and under it a pass over one column went through
+    the batch kernel: accumulators for sixteen columns set up per group of four rows, and each pair's
+    decoded weights written to memory to be read back once. `kqf::group_q4k_lone` and `group_q6k_lone` are
+    the same terms without that. The golden answer is unchanged. Build host, rough (the machine was busy
+    with another run; old and new alternated twice): `Wq Wk Wv` 4.6 to 4.1 ms, `Wo` 2.3 to 2.0, `Wdown`
+    8.9 to 8.4 per answer token, about 5 to 11 % of the matrix stages. This may also be why the CM5 saw no
+    difference between the two products on an answer token; the device has to show it.
   - Measured and not built: the several-column kernels of a prompt pass add up the same sums once per
     column and group of four rows. With those sums free (a throwaway build, wrong answers, timing only) the
     prompt took 34.5 s against 36.4 s on the build host, about 5 %. Keeping them needs 12 KB more arena for
