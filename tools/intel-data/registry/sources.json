@@ -6504,7 +6504,7 @@
    "evidence": [
     "https://raw.githubusercontent.com/MISP/misp-galaxy/main/LICENSE.md"
    ],
-   "notes": "LICENSE.md: JSON files 'dual-licensed under CC0 1.0 ... or' BSD 2-Clause. Some clusters cite third-party descriptions - check per-cluster 'source'/'authors' fields for embedded copyrighted text."
+   "notes": "LICENSE.md: JSON files 'dual-licensed under CC0 1.0 ... or' BSD 2-Clause. Some clusters cite third-party descriptions - check per-cluster 'source'/'authors' fields for embedded copyrighted text. Clone 2026-12-08 (cd11477d): clusters/cti-cmm-1-3.json marks its 199 entries \"CC BY-SA 4.0\" (share-alike), not the repo-level CC0/BSD; exclude that file from any build unless share-alike is cleared."
   },
   {
    "id": "misp-taxonomies",
