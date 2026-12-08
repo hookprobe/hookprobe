@@ -75,13 +75,21 @@ pub mod path {
     /// at most two parts, however many helpers serve. The answers do not depend on it, so it is the caller's
     /// to set: on the CM5 an answer token on three cores costs 152 ms without it and 131 to 136 ms with it.
     pub const LONE2: u32 = 0x200;
-    /// Two bits, added to a NEON kernel set: ask the cache for a packed matrix's weights this far ahead of
+    /// Three bits, added to a NEON kernel set: ask the cache for a packed matrix's weights this far ahead of
     /// where they are being read (`neuro_kernels::Simd::ahead`). 0: no hint. The answers do not depend on
-    /// it, so it is the caller's to set. Not measured on a device yet: off unless a bench sets it.
-    pub const AHEAD_MASK: u32 = 0xC00;
+    /// it, so it is the caller's to set.
+    ///
+    /// Measured on the CM5 (HomePods, 2026-12-08, the explainer's reference job, cheaper product, every
+    /// answer golden): a prompt pass 711 ms with no hint, 699 at 256 bytes, 677 at 512, 668 at 1,024 on three
+    /// cores (998, 985, 955, 942 on two); an answer token 129 to 131 ms in every row. So the hint helps the
+    /// prompt (6 % at 1,024 and still falling) and not the answer. 2,048 and 4,096 were added after that
+    /// run and are not measured.
+    pub const AHEAD_MASK: u32 = 0x1C00;
     pub const AHEAD_256: u32 = 0x400;
     pub const AHEAD_512: u32 = 0x800;
     pub const AHEAD_1024: u32 = 0xC00;
+    pub const AHEAD_2048: u32 = 0x1000;
+    pub const AHEAD_4096: u32 = 0x1400;
 
     /// The distance in bytes that a path's [`AHEAD_MASK`] bits ask for.
     pub const fn ahead_bytes(path: u32) -> u16 {
@@ -89,6 +97,9 @@ pub mod path {
             AHEAD_256 => 256,
             AHEAD_512 => 512,
             AHEAD_1024 => 1024,
+            AHEAD_2048 => 2048,
+            AHEAD_4096 => 4096,
+            // The two values above 4,096 are not distances: no hint, and no refusal (a hint is never needed).
             _ => 0,
         }
     }
@@ -714,13 +725,15 @@ mod tests {
         assert_eq!(value, 0);
         assert_eq!(st, refused(code::MODEL));
         // A flag that is not this one is refused in every build.
-        let other = InferArgs { path: path::SCALAR | 0x1000, ..args };
+        let other = InferArgs { path: path::SCALAR | 0x2000, ..args };
         // The second bench flag is as the first.
         let lone = InferArgs { path: path::SCALAR | path::LONE2, ..args };
         // SAFETY: as above.
         assert_eq!(unsafe { engine_infer(&lone) }, refused(code::MODEL));
         // The cache hint's two bits are flags too (the scalar kernels ignore them).
-        assert_eq!([0, path::AHEAD_256, path::AHEAD_512, path::AHEAD_1024].map(path::ahead_bytes), [0, 256, 512, 1024]);
+        assert_eq!([0, path::AHEAD_256, path::AHEAD_512, path::AHEAD_1024, path::AHEAD_2048, path::AHEAD_4096, 0x1800, 0x1C00].map(path::ahead_bytes), [0, 256, 512, 1024, 2048, 4096, 0, 0]);
+        // The first three keep the numbers the CM5 bench of 2026-12-08 used.
+        assert_eq!((path::AHEAD_256, path::AHEAD_512, path::AHEAD_1024), (0x400, 0x800, 0xC00));
         assert_eq!(path::ahead_bytes(path::SDOT | path::COARSE | path::LONE2), 0);
         let hint = InferArgs { path: path::SCALAR | path::AHEAD_512, ..args };
         // SAFETY: as above.
