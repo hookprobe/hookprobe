@@ -62,6 +62,23 @@ class Lookup(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             lookup.build(self.st, self.reg, "commercial_training", out_root=out, **kw)
 
+    def test_fill_only_source_fills_gaps_but_never_sets_kev(self):
+        # doc 92: f-kev (CVE 5 fixture, which carries a CISA-ADP KEV marker on CVE-2099-0002) acts as a
+        # fill-in source behind the advisory fixture: it may fill empty fields, never flip kev.
+        self._add("f-urlhaus", os.path.join(FIX, "vulnlookup", "github.ndjson"), "osv_advisory")
+        self._add("f-kev", os.path.join(FIX, "vulnlookup", "cvelistv5.ndjson"), "cve_record_v5")
+        out = os.path.join(self.sb.dir, "lk2")
+        d, man = lookup.build(self.st, self.reg, "commercial_training", out_root=out,
+                              cve_sources=("f-urlhaus", "f-kev"), fill_only=("f-kev",), attack_sources={"f-attack": "enterprise"},
+                              kev_source="none", weakness_sources=(), context_sources=())
+        with open(os.path.join(d, "cve.jsonl")) as f:
+            cve = {r["cve"]: r for r in map(json.loads, f)}
+        self.assertFalse(any(r["kev"] for r in cve.values()))
+        a = cve["CVE-2099-0001"]  # the advisory filled cvss + vendor first; the CVE record only adds what was empty
+        self.assertEqual((a["cvss"]["score"], a["vendor"], a["src"][0]), (9.8, "npm", "f-urlhaus"))
+        self.assertIn("CVE-2099-0002", cve)  # a fill-in source may add a new row
+        self.assertEqual(cve["CVE-2099-0002"]["src"], ["f-kev"])
+
 
 class AttackDomains(unittest.TestCase):
     def test_mobile_and_ics_kill_chains_give_tactics(self):
