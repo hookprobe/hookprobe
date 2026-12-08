@@ -69,6 +69,25 @@ pub struct RingExecutor<'a> {
 pub struct Started {
     t0: u64,
     first: u64,
+    /// The job as submitted (op, prompt length), for the one resubmission without the cache hint.
+    jop: u32,
+    len: usize,
+}
+
+/// An engine admitted from the store before the cache hint existed (#2152) refuses a hinted job as an unknown op. The
+/// node then runs the same job once more without the hint, and sends no hint for the rest of the boot: the hint only
+/// changes the time, never the answer. Core 0 only.
+static NO_HINT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Has this boot's engine refused the cache hint (so the node sends none)?
+#[cfg(feature = "apgoldjob")]
+pub fn hint_dropped() -> bool {
+    NO_HINT.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// The cache hint for the node's next job: none once the engine has refused one.
+fn hint() -> u32 {
+    if NO_HINT.load(core::sync::atomic::Ordering::Relaxed) { 0 } else { job::op::AHEAD_DEFAULT }
 }
 
 impl RingExecutor<'_> {
@@ -79,8 +98,8 @@ impl RingExecutor<'_> {
         }
         let jop = match op {
             // the cache hint core 0 sets on every inference job (time only, never the answer)
-            cap::op::INFER => job::op::ENGINE_INFER | job::op::AHEAD_DEFAULT,
-            cap::op::INVESTIGATE => job::op::ENGINE_INVESTIGATE | job::op::AHEAD_DEFAULT,
+            cap::op::INFER => job::op::ENGINE_INFER | hint(),
+            cap::op::INVESTIGATE => job::op::ENGINE_INVESTIGATE | hint(),
             _ => return Err(code::UNSUPPORTED),
         };
         if prompt.is_empty() || prompt.len() > SLOT.1 - SLOT.0 {
@@ -90,13 +109,19 @@ impl RingExecutor<'_> {
         let win = unsafe { &mut *core::ptr::addr_of_mut!(WINDOW) };
         let bytes = unsafe { core::slice::from_raw_parts_mut(win.0.as_mut_ptr() as *mut u8, WINDOW_WORDS * 8) };
         bytes[SLOT.0..SLOT.0 + prompt.len()].copy_from_slice(prompt);
+        self.submit(jop, prompt.len())?;
+        Ok(Started { t0: now(), first: 0, jop, len: prompt.len() })
+    }
+
+    /// The prompt is in the window slot: queue the job and ring the worker core.
+    fn submit(&mut self, jop: u32, len: usize) -> Result<(), u16> {
         self.jobs = self.jobs.wrapping_add(1);
         let id = 0x5000 | (self.jobs & 0xfff);
-        if !self.port.submit(job::Job { id, op: jop, a: SLOT.0 as u64, b: prompt.len() as u64 }) {
+        if !self.port.submit(job::Job { id, op: jop, a: SLOT.0 as u64, b: len as u64 }) {
             return Err(code::WORKER);
         }
         self.port.doorbell();
-        Ok(Started { t0: now(), first: 0 })
+        Ok(())
     }
 
     /// One look at the running call, without waiting. None = still running. The 240 s bound is the executor's own.
@@ -108,6 +133,15 @@ impl RingExecutor<'_> {
         let Some(d) = self.port.poll() else {
             return if now().wrapping_sub(st.t0) > f * 240 { Some(Err(code::WORKER)) } else { None };
         };
+        // An engine older than the cache hint: the same job again without it (the prompt is still in the slot)
+        if d.status == job::status::UNKNOWN_OP && st.jop & job::op::AHEAD_MASK != 0 {
+            NO_HINT.store(true, core::sync::atomic::Ordering::Relaxed);
+            st.jop &= !job::op::AHEAD_MASK;
+            return match self.submit(st.jop, st.len) {
+                Ok(()) => None,
+                Err(c) => Some(Err(c)),
+            };
+        }
         Some((|| {
             if d.status != job::status::OK {
                 return Err(code::WORKER | (d.status as u16 & 0xff));

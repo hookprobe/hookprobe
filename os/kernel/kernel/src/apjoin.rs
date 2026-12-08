@@ -170,7 +170,7 @@ fn start(now_ms: u64) {
     // the kernel states its own node's key for the time of the job; `finish` withdraws it
     crate::condsign::set_local(Some(pk));
     let jn = Join::start(&mut s, &env, job, &model, [0x76; 32]);
-    kprint!(" [AP-JOIN] one job is joined from the access point loop: el0-harness loaded from the store, job {} B (the issuer's fixture), node on worker core {}\n", job.len(), node.ring.port.idx);
+    kprint!(" [AP-JOIN] one job is joined from the access point loop: el0-harness loaded from the store, job {} B ({}), node on worker core {}\n", job.len(), if cfg!(feature = "apgoldjob") { "the golden window" } else { "the issuer's fixture" }, node.ring.port.idx);
     unsafe {
         (*core::ptr::addr_of_mut!(RUN)).put(Run { s, node, hw0, jn: Some(jn), t0_ms: now_ms, steps: 0, waits: 0, worst: 0 });
         PHASE = RUNNING;
@@ -247,8 +247,9 @@ fn golden_job_row(j: &crate::p0node::Joined, whole: bool) {
     let verified = matches!(j.finished, Some((1, ..)));
     let pass = whole && same && final_ok && err.is_none() && verified && j.shown;
     kprint!(
-        " [AP-GOLDJOB] {} the golden window as a Conductor job: the harness built the explainer prompt from the job's context, one signed call to the node on a worker core, answer {} B streamed with a FINAL that checks {} (error {:?}), byte-identical to the build host's {} B: {} (first difference at {}); the harness: Finished {:?}, shown answer decoded {}\n",
-        if pass { "PASS" } else { "FAIL" }, text.len(), final_ok, err, golden.len(), same, first_diff, j.finished, j.shown
+        " [AP-GOLDJOB] {} the golden window as a Conductor job: the harness built the explainer prompt from the job's context, one signed call to the node on a worker core, answer {} B streamed with a FINAL that checks {} (error {:?}), byte-identical to the build host's {} B: {} (first difference at {}); the harness: Finished {:?}, shown answer decoded {}; cache hint {}\n",
+        if pass { "PASS" } else { "FAIL" }, text.len(), final_ok, err, golden.len(), same, first_diff, j.finished, j.shown,
+        if crate::p0node::hint_dropped() { "dropped (the stored engine is older than the hint: the job ran again without it)" } else { "1,024 B" }
     );
 }
 
