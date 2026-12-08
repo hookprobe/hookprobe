@@ -78,8 +78,9 @@ impl RingExecutor<'_> {
             return Err(code::MODEL);
         }
         let jop = match op {
-            cap::op::INFER => job::op::ENGINE_INFER,
-            cap::op::INVESTIGATE => job::op::ENGINE_INVESTIGATE,
+            // the cache hint core 0 sets on every inference job (time only, never the answer)
+            cap::op::INFER => job::op::ENGINE_INFER | job::op::AHEAD_DEFAULT,
+            cap::op::INVESTIGATE => job::op::ENGINE_INVESTIGATE | job::op::AHEAD_DEFAULT,
             _ => return Err(code::UNSUPPORTED),
         };
         if prompt.is_empty() || prompt.len() > SLOT.1 - SLOT.0 {

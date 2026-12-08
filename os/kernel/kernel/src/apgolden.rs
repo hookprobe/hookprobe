@@ -75,7 +75,7 @@ pub fn start() -> bool {
     };
     r.fill(0);
     port.set_cancel(false);
-    if !port.submit(job::Job { id: 0x4147_0001, op: job::op::ENGINE_INFER, a: 0, b: prompt_len as u64 }) {
+    if !port.submit(job::Job { id: 0x4147_0001, op: job::op::ENGINE_INFER | job::op::AHEAD_DEFAULT, a: 0, b: prompt_len as u64 }) {
         kprint!(" [AP-GOLDEN] FAIL the worker's job ring is full\n");
         return false;
     }
