@@ -32,6 +32,7 @@ import AppShell from './AppShell';
 import PlanDiff from './PlanDiff';
 import DigDeeper from './DigDeeper';
 import { CaseCard, IncidentDeep, SAMPLE_INCIDENT, SAMPLE_DETECTIONS } from './IncidentExplain';
+import { DeviceExplanation } from './DeviceExplanation';
 import { detections, startDetectLive } from '../store/detectLive';
 import { parseIncident } from '../store/explain';
 
@@ -254,6 +255,12 @@ const IncidentApp: Component = () => {
 
               <aside class="inc-side" aria-label="Decision">
                 <Show when={xd()}><CaseCard d={xd()!} dets={xdets()} timeline={sample() ? [] : timelineEvents()} sample={sample()} /></Show>
+                {/* Mounted anew when preview turns into a device (or back), so its state never mixes the two. */}
+                <Show when={xd()}>
+                  <Show when={sample()} fallback={<DeviceExplanation incidentId={xd()!.id} sample={false} />}>
+                    <DeviceExplanation incidentId={null} sample />
+                  </Show>
+                </Show>
                 <div class="pcard">
                   <p class="l0-label">Why this was decided</p>
                   <p style={{ margin: 0 }}>{sample() ? SAMPLE.why : d()?.explanation.why ?? '…'}</p>
