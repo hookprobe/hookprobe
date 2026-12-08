@@ -17,6 +17,14 @@ by default, and it cannot carry the product's model of enrolled devices, capabil
 HSP is the only application-level storage protocol in v1. Excluded: an SMB server, an NFS server, WebDAV, SFTP, any
 dependency on Samba, and any legacy NAS compatibility mode.
 
+### D1a — Our own protocol is not a security claim (operator, 2026-12-08)
+
+HSP-only reduces attack surface only if HSP is small, precisely specified, published and independently tested.
+Therefore: the specification is published; its security never depends on secrecy; it uses only established
+cryptography; management operations are separate from data operations; every device has narrowly scoped
+permissions; revocation is immediate; security events are visible to the owner. The specification is frozen only
+after the threat model is reviewed.
+
 ### D2 — Transport
 
 HSP runs over QUIC v1 (RFC 9000, with TLS 1.3 per RFC 9001), UDP port 7443 by default. QUIC is used, not

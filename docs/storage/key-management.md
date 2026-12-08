@@ -32,6 +32,14 @@ A namespace key is given to a device by HPKE (RFC 9180; X25519, HKDF-SHA-256, Ch
 device's public key, by a device that already holds it or from the owner's recovery material. The envelope is
 stored on the node. The construction is RFC 9180's, implemented against its test vectors, not an approximation.
 
+## 3a. The device roster
+
+The list of enrolled device public keys is a chain of entries, each signed by an already enrolled device (the
+first signs its own at set-up, bound to the node identity it paired with). Revocations are signed entries too.
+Clients verify the whole chain; **a device wraps a key only to a public key on a roster it has verified.** The node
+stores and serves the roster and cannot change it. This is what stops a malicious node or administrator from
+having a key wrapped to a public key of its own (threat model E1).
+
 ## 4. Revocation
 
 When a device is lost the owner:
@@ -40,9 +48,14 @@ When a device is lost the owner:
 3. re-wraps the object keys under the new namespace key (file contents are not rewritten);
 4. gives the new key only to the devices that remain.
 
-What revocation cannot do: remove plaintext or keys the device already copied. The product says so.
+What revocation cannot do: remove plaintext or keys the device already copied, or protect objects created before
+the revocation against someone who holds both that device's old epoch key and the objects' ciphertext (for
+example from a stolen disk). Protecting those needs an explicit re-key of their contents, which is offered as a
+separate, costly operation. The product says so.
 
 ## 5. Recovery
+
+- If the recovery key is lost while a device remains, that device creates a new one and re-wraps the root; the old one is invalidated.
 
 - At first set-up the owner receives an offline recovery key and a verified recovery export.
 - Set-up is complete only after a recovery has been rehearsed with it.

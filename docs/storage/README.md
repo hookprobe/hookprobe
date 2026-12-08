@@ -11,7 +11,9 @@ baseline for review. **They are specifications, not implemented code**, except w
 | `hpsf-v1-spec.md` | HPSF, the HookProbe Persistent Storage Format |
 | `key-management.md` | The key hierarchy, enrolment, revocation, recovery |
 | `client-integration.md` | Finder, Files and Explorer through native client extensions |
-| `threat-model.md` | Who attacks what, and what the design does and does not answer |
+| `threat-model.md` | The formal threat model: the governing principle, eight adversaries, what holds, what does not, how it is tested. **HSP is not frozen until it is reviewed** |
+| `security-guarantees.md` | The six guarantees, their qualifications, and how they may be stated to customers |
+| `security-validation.md` | The security validation programme and the status report |
 | `kernel-interface-requirements.md` | What storage asks of the heqk kernel, for its owners' review |
 | `testing-and-acceptance.md` | The acceptance criteria, with the evidence that exists for each |
 

@@ -23,6 +23,12 @@ node stores plaintext, and no server-side master key.
   stores the wrapped envelopes.
 - Revoking a device rejects its sessions and rotates the namespace key epoch (`docs/storage/key-management.md`).
 
+### D1a — The node cannot obtain keys by impersonating a device
+
+Devices wrap keys only to public keys on a roster signed by devices, and a new device's key access needs
+confirmation on an already enrolled device (`docs/storage/threat-model.md`, E1 and E2). Approval in Mission
+Control authorises a session, never key access.
+
 ### D2 — Recovery is the owner's
 
 The owner receives an offline recovery key at first set-up, and the set-up is not complete until a recovery has

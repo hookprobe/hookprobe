@@ -28,6 +28,19 @@ are its parts.
 
 ## Decision
 
+### D0 — The governing security principle (operator, 2026-12-08)
+
+> Build a storage system where neither the storage hardware, its administrator, nor a compromised network service
+> automatically becomes trusted with the user's private data.
+
+HookProbe Storage is a **personal data vault**, not a network file server: the owner controls the keys, the
+identity of every device, authorisation and recovery. Security is the reason to choose it, and it must be
+understandable, demonstrable and independently verifiable. Six guarantees follow (end-to-end encryption, device
+identity, isolation, ransomware resilience, integrity, verifiable security), defined with their qualifications in
+`docs/storage/security-guarantees.md`. They are objectives, not claims: none is stated publicly before its test in
+`docs/storage/security-validation.md` passes. **The formal threat model (`docs/storage/threat-model.md`) is reviewed
+before the HSP specification is frozen.**
+
 ### D1 — What it is
 
 **HookProbe Storage** is a module of HookProbe OS on heqk, written in Rust, capability-gated by the Platform
@@ -60,7 +73,7 @@ deduplication across namespaces. Distributed multi-node storage beyond the local
 
 | Milestone | Work | Gate |
 |---|---|---|
-| STORAGE-00 | These eight records, the two specifications, the threat model, the kernel requirements | Specification review |
+| STORAGE-00 | These eight records, the two specifications, the formal threat model, the security validation programme, the kernel requirements | Threat-model review, then specification freeze |
 | STORAGE-01 | HPSF on a host: objects, chunks, transactions, snapshots, recovery | Crash-consistency tests |
 | STORAGE-02 | HSP: QUIC, device identity, capabilities, transfer, resumption | Protocol interoperability and fuzzing |
 | STORAGE-03 | First client (macOS) with Finder integration | End-to-end encryption verified |

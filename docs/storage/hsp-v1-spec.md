@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # HSP v1: HookProbe Storage Protocol (specification baseline v0.1.0)
 
-Status: specification for review. No implementation exists.
+Status: specification for review, **not frozen** until the threat model (`threat-model.md`) has been reviewed. No
+implementation exists. Published: its security does not depend on secrecy.
 
 ## 1. Summary
 
@@ -48,10 +49,15 @@ ciphertext (ADR 0076).
    identity key, and a one-time secret. It must not contain a long-lived private key or a storage credential.
 3. The device scans it, generates its own key pair, connects, and proves possession of its private key together
    with knowledge of the one-time secret (`ENROLL_DEVICE`).
-4. The owner approves the named device in Mission Control.
-5. An already enrolled device (or the owner's recovery material) wraps the namespace key to the new device's
-   public key; the node stores the envelope (`key-management.md`). The node never sees the namespace key.
-6. The device is authorised.
+4. The owner approves the named device in Mission Control. This authorises its **session** at the node only.
+5. On an **already enrolled device**, the user compares a short code derived from the new device's public key with
+   the code the new device shows, and confirms. That device signs the new roster entry (threat model E1, E2).
+6. A device that has verified the roster wraps the namespace key to the new device's public key; the node stores
+   the envelope (`key-management.md`). The node never sees the namespace key and cannot add a roster entry.
+7. The device is authorised.
+
+The first device of a new node signs its own roster entry at set-up, bound to the node identity in the QR code.
+Every roster change is announced to every enrolled device and to the owner.
 
 A pairing challenge is valid for minutes, for one use.
 
@@ -70,6 +76,13 @@ A receiver must:
 - never size a buffer from a length field before checking it against a limit.
 
 Every request has an id; every response is a result or a structured error with a code and no secret in it.
+
+**Management and data are separate.** Enrolment, revocation, roster changes, retention and recovery need an
+owner-class capability; a data capability (read, write, delete) can never perform them, and the browser interface
+reaches management only.
+
+**Limits per source** (threat model E6): connections, streams, in-flight data and request rates per device; pairing
+attempts and connection attempts per unauthenticated address; memory bounded for any input.
 
 ## 6. Commands
 
