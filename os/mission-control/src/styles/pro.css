@@ -188,3 +188,13 @@ button.pcard:hover { border-color: rgba(0,180,255,.35); }
 .qs-shift { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--hp-border); }
 .xp-wrap .prow > span:last-child { white-space: normal; text-align: right; overflow-wrap: anywhere; }
 .xp-wrap .prow > span:first-child { flex: 0 0 auto; }
+/* Explained on this device (DeviceExplanation.tsx): a model's words are set apart from the device's. */
+.dx-card { display: flex; flex-direction: column; gap: 8px; }
+.dx-head { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--hp-text-secondary); }
+.dx-who { font: 600 11px var(--hp-font-mono); text-transform: uppercase; letter-spacing: .06em; padding: 2px 6px; border-radius: 4px; border: 1px solid currentColor; }
+.dx-who--model { color: #7cc4ff; }
+.dx-who--device { color: var(--hp-text-secondary); }
+.dx-text { margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.dx-quote { padding-left: 10px; border-left: 2px solid #7cc4ff; }
+.dx-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.dx-warn { margin: 0; padding-left: 18px; font-size: 12px; color: #f0b429; display: flex; flex-direction: column; gap: 2px; }

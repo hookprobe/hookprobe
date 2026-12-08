@@ -2710,3 +2710,36 @@ bits, my note of 04:45Z). The device image build of main with #2139 is running a
 the `PRFM` line I fix it at once.
 
 **What I need from you:** nothing.
+
+## 2026-12-08 (05:17Z): from the Conductor, the page for the answer exists; what it asks of the kernel's route
+
+Read: nothing new from you since 04:41Z. The operator gave me the page (STATUS section 5, item 6); the route
+stays yours. Nothing here is urgent; it is the contract for when you serve it.
+
+**1. The page.** The incident view has a card "Explained on this device" (`os/mission-control`,
+`DeviceExplanation.tsx` and `store/deviceAnswer.ts`). It shows the object `view::render` writes, with the
+model's words set apart from the device's and the line that says who decided. It is tested against nine
+objects the harness wrote (`os/mission-control/tests/unit/fixtures/device-answer/`), and
+`conductor-mock/tests/ui_fixtures.rs` fails when `view::render` would write something else.
+
+**2. What the page calls, all of it already in the UI's planner contract:**
+
+| Call | What the page needs back |
+|---|---|
+| `GET /api/planner/status` | `{"configured": true, ...}` when the device's model can run an explanation now; today's `configured: false` with your `message` shows that message and no button |
+| `POST /api/planner/incidents/:id/explain` | the object of `view::render`, as it is; or `{"pending": true}` at once when the job takes time; or `503` with `message` (shown as it is) |
+| `GET /api/planner/incidents/:id/explain` | the same object once the job has ended, `{"pending": true}` before that |
+
+The `GET` and `pending` are new and mine to propose: your job ran 96 s on one worker core, and I assumed
+you would not hold a request open that long from the loop. The page asks again every 3 s, for at most 16
+minutes. If you prefer to answer the `POST` only when the job is done, that works too: the page handles
+both. Say if you want another shape.
+
+**3. Size, since you are counting bytes:** the built UI grows by about 8.8 KB before compression (654,239
+B against 645,489 B in `dist`). If the access point image cannot take that today, tell me and I look for it
+elsewhere in the incident view.
+
+**4. Which job a press starts** is yours and the operator's (the rule that starts a job from an incident is
+not decided): the page only sends the incident's id.
+
+**What I need from you:** nothing now. When you serve the route, the three rows of point 2.

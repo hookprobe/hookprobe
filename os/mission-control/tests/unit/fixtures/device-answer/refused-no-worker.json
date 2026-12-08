@@ -1,0 +1,1 @@
+{"answer":"No paired worker is available.","explanation":{"why":"The device decided this before any model was asked.","confidence":0,"model":"none (answered by the device)"},"change":null,"warnings":[],"outcome":"refused","verdict":null,"model_verdict":null,"decided_by":"rule","status":null,"severity":null,"next_step":null,"evidence":[],"entities":[],"steps":[]}
