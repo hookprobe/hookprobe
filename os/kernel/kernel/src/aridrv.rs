@@ -388,6 +388,12 @@ impl Driver {
         self.outcome(at, Outcome::RolledBack(Fail::Radar));
     }
 
+    /// The AP was moved by the host outside ARI (the return to 5 GHz after a firmware radar switch): ARI's current
+    /// channel follows it.
+    pub fn followed(&mut self, cs: u16) {
+        self.ari.current = cs;
+    }
+
     pub fn busy(&self) -> bool {
         !matches!(self.phase, Phase::Idle)
     }
