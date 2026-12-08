@@ -1062,15 +1062,28 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
         let looks = held.looks;
         let d = jn.end();
         let stepped = (d, steps, idle, looks);
+        // 2f. job after job (the dispatcher's form): the scripted job twice more, each inside a job scope. The
+        //     second leaves the bump heap where it was, and after each the job arena holds nothing and started again
+        let one = |s: &mut crate::harness::Server, w: &mut Worker<RamDev, SeedKey, Scripted>, b: u8, clock: &mut dyn FnMut() -> u64| {
+            crate::heap::job_scope(|| {
+                let j = join(s, w, &env, job, &model, [b; 32], clock);
+                (j.finished, j.view.len(), j.shown)
+            })
+        };
+        let r1 = one(&mut s, &mut w3, 0x78, &mut clock);
+        let (h1, st1) = (crate::heap::used(), crate::heap::arena_stats());
+        let r2 = one(&mut s, &mut w3, 0x79, &mut clock);
+        let (h2, st2) = (crate::heap::used(), crate::heap::arena_stats());
+        let reuse = (r1, r2, h1, h2, st1, st2);
         crate::condsign::set_local(None);
         // 3. the same job through CMD_LOAD's environment: no local worker in it, remote execution off
         let c = s.load_job(&env, job).then(|| {
             let mut out = [0u8; conductor_core::abi::OUT_MAX];
             s.event(clock(), &conductor_core::harness::Event::Start, &mut out).map(|o| crate::harness::absorb(0, &o))
         });
-        Some((a, b, c.flatten(), jobs, dpk, v, stepped, ringed, cut_view))
+        Some((a, b, c.flatten(), jobs, dpk, v, stepped, ringed, cut_view, reuse))
     });
-    let Some(Some((a, b, c, jobs, dpk, v, (d, steps, idle, looks), (e, rsteps, ridle, rjobs, rfree), (k, kcuts, kdrained, kfree)))) = r else {
+    let Some(Some((a, b, c, jobs, dpk, v, (d, steps, idle, looks), (e, rsteps, ridle, rjobs, rfree), (k, kcuts, kdrained, kfree), (r1, r2, h1, h2, st1, st2)))) = r else {
         kprint!(" [P-join] FAIL the gate's signer or node could not be set up\n");
         return false;
     };
@@ -1103,7 +1116,9 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
     // and the object says aborted; nothing pending; the worker core's job reported back and the cancel is withdrawn
     let (_, kfinal, kerr) = read_frames(&k.frames, &k.tx, &pk);
     let cut_ok = !k.lost && k.sends == 1 && k.signed == 1 && k.node_other == 1 && kcuts == 1 && !kfinal && kerr == Some(code::CUT) && k.finished.is_some_and(|f| f.0 != 1 && f.0 != 2) && has(&k.view, b"\"outcome\":\"aborted\"") && has(&k.view, b"reached its deadline") && kdrained && kfree;
-    let pass = refused && whole && judged && old_env && view_rejected && view_verified && stepped && ringed && cut_ok;
+    // job after job: both verified like 2b, the bump heap unmoved by the second, the arena empty after each
+    let reuse_ok = r1.0 == v.finished && r1 == r2 && r1.2 && h2 == h1 && st1.0 == 0 && st1.1 == 0 && st2.0 == 0 && st2.1 == 0 && st2.3 > st1.3 && st2.2 > 0;
+    let pass = refused && whole && judged && old_env && view_rejected && view_verified && stepped && ringed && cut_ok && reuse_ok;
     let ms = now().wrapping_sub(t0) * 1000 / freq();
     kprint!(
         " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer, either is the harness's own judgement) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | the owner's object (view::render) for that job: {} B, the same outcome as Finished={}; a node answering in the contract's schema -> Finished {:?}, verified, {} B with the model's summary and digest={} | {} ms, {} worker jobs\n",
@@ -1112,6 +1127,7 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
     kprint!("   stepped (the dispatcher's form: Join::start / step / end, the node keeps each call for 5 looks): {} steps, {} of them waiting on the node with no harness event, {} events, Finished={:?}, the owner's object identical to the blocking join's={} -> {}\n", steps, idle, d.events, d.finished, d.view == v.view, stepped);
     kprint!("   two-part node (Worker::begin -> the call on a worker core, the join stepped meanwhile -> Worker::finish): {} steps, {} of them found the model still running, {} engine job, Finished={:?}, the same object as the blocking run={}, nothing pending={} -> {}\n", rsteps, ridle, rjobs, e.finished, e.view == b.view, rfree, ringed);
     kprint!("   cut at the compute bound (the node's bound set to 0 ms): ERROR code {:?} (want {:#x}), Finished={:?}, the object says aborted={} and the deadline={} (#2140), cuts {}, the worker core's job drained={}, nothing pending={} -> {}\n", kerr, code::CUT, k.finished, has(&k.view, b"\"outcome\":\"aborted\""), has(&k.view, b"reached its deadline"), kcuts, kdrained, kfree, cut_ok);
+    kprint!("   job after job in the job arena (heap::job_scope): two more scripted jobs, Finished {:?} / {:?}, the bump heap {} -> {} B, the arena after each: in use {} / {} B, live {} / {}, started again {} -> {} times, the most it held {} B -> {}\n", r1.0, r2.0, h1, h2, st1.0, st2.0, st1.1, st2.1, st1.3, st2.3, st2.2, reuse_ok);
     if !pass {
         kprint!("   [P-join] scripted run: lost {} opened {:?} signed {} refused {:?} sends {} node {}/{} finished {:?} shown {} view {}\n", v.lost, v.opened, v.signed, v.sign_refused, v.sends, v.node_done, v.node_other, v.finished, v.shown, core::str::from_utf8(&v.view).unwrap_or("?"));
         kprint!("   [P-join] no-key run: lost {} opened {:?} signed {} sends {} finished {:?} | key run: lost {} opened {:?} signed {} refused {:?} sends {} node done/other {}/{} err {:?} tools {} | old env {:?}\n", a.lost, a.opened, a.signed, a.sends, a.finished, b.lost, b.opened, b.signed, b.sign_refused, b.sends, b.node_done, b.node_other, err, b.tools, c);
