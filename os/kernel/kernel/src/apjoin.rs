@@ -49,11 +49,17 @@ const NOT_ARMED: u8 = 0;
 const ARMED: u8 = 1;
 const RUNNING: u8 = 2;
 const OVER: u8 = 3;
+/// Bench `planner`: the boot job is over; the harness and the node stay loaded for the incidents the owner asks about.
+#[cfg(feature = "planner")]
+const IDLE: u8 = 4;
 
 // SAFETY (all three): core 0 only, from the access point loop.
 static mut PHASE: u8 = NOT_ARMED;
 static mut SEED: [u8; 32] = [0; 32];
 static mut RUN: Slot<Run> = Slot::empty();
+/// Bench `planner`: the incident (source address) of the running job; 0 = the boot job.
+#[cfg(feature = "planner")]
+static mut CUR_SRC: u32 = 0;
 
 /// At boot, when the signer's keys are installed (`condsign::metal_check`): make the node's result key for this boot
 /// and let the loop start the job. The key is 256 bits from the hardware TRNG, not derived from the device key: the
@@ -75,6 +81,10 @@ pub fn arm() {
 
 /// Is there nothing left to wait for (the job ended, or never started)?
 pub fn over() -> bool {
+    #[cfg(feature = "planner")]
+    if unsafe { PHASE } == IDLE {
+        return true;
+    }
     unsafe { PHASE == OVER || PHASE == NOT_ARMED }
 }
 
@@ -95,6 +105,8 @@ pub fn tick(now_ms: u64) {
                 if crate::apmodel::ready().is_none() {
                     if crate::apmodel::failed() && unsafe { HOLD_END } != 0 {
                         kprint!(" [AP-JOIN] SKIP no model in this boot (see [AP-MODEL]): no job\n");
+                        #[cfg(feature = "planner")]
+                        crate::planner::set_ready(Err("No model was loaded on this device in this boot, so it cannot explain incidents now."));
                         unsafe {
                             PHASE = OVER;
                             HOLD_END = 1;
@@ -106,6 +118,8 @@ pub fn tick(now_ms: u64) {
             start(now_ms)
         }
         RUNNING => step(now_ms),
+        #[cfg(feature = "planner")]
+        IDLE => planner_next(now_ms),
         _ => {}
     }
 }
@@ -169,7 +183,8 @@ fn start(now_ms: u64) {
     let env = Env { device_pk: dpk, policy: OwnerPolicy::default(), workers: [local, WorkerInfo::EMPTY, WorkerInfo::EMPTY, WorkerInfo::EMPTY] };
     // the kernel states its own node's key for the time of the job; `finish` withdraws it
     crate::condsign::set_local(Some(pk));
-    let jn = Join::start(&mut s, &env, job, &model, [0x76; 32]);
+    // the job's allocations come from the heap's job arena (it starts again when the job's buffers are gone)
+    let jn = crate::heap::job_scope(|| Join::start(&mut s, &env, job, &model, [0x76; 32]));
     kprint!(" [AP-JOIN] one job is joined from the access point loop: el0-harness loaded from the store, job {} B ({}), node on worker core {}\n", job.len(), if cfg!(feature = "apgoldjob") { "the golden window" } else { "the issuer's fixture" }, node.ring.port.idx);
     unsafe {
         (*core::ptr::addr_of_mut!(RUN)).put(Run { s, node, hw0, jn: Some(jn), t0_ms: now_ms, steps: 0, waits: 0, worst: 0 });
@@ -187,7 +202,7 @@ fn step(now_ms: u64) {
         return;
     };
     let t = crate::clock::ticks();
-    let done = jn.step(&mut r.s, &mut r.node, now_ms);
+    let done = crate::heap::job_scope(|| jn.step(&mut r.s, &mut r.node, now_ms));
     r.worst = r.worst.max(crate::clock::ticks().wrapping_sub(t));
     r.steps += 1;
     r.waits += u32::from(jn.waiting());
@@ -205,6 +220,17 @@ fn finish(now_ms: u64, done: bool) {
         if HOLD_END != 0 {
             HOLD_END = 1;
         }
+    }
+    // bench `planner`: the harness and the node stay; the image stays up for the owner's presses
+    #[cfg(feature = "planner")]
+    unsafe {
+        PHASE = IDLE;
+        if HOLD_END != 0 && !PLANNER_HELD {
+            PLANNER_HELD = true;
+            HOLD_END = now_ms.saturating_add(PLANNER_HOLD_MS);
+            kprint!(" [PLANNER] the device's model is ready for the incident view: this bench image stays up {} s more\n", PLANNER_HOLD_MS / 1000);
+        }
+        crate::planner::set_ready(Ok(()));
     }
     let Some(r) = (unsafe { (*core::ptr::addr_of_mut!(RUN)).as_mut() }) else { return golden_next(now_ms) };
     let Some(jn) = r.jn.take() else { return golden_next(now_ms) };
@@ -231,7 +257,72 @@ fn finish(now_ms: u64, done: bool) {
         " [AP-JOIN] the node's replay record: high-water {} at boot, {} after the job ({}), P0Replay re-read {}; every later boot refuses a capability at or below it\n",
         r.hw0, hw, if hw > r.hw0 { "raised and written" } else { "unchanged" }, if reread { "ok" } else { "FAILED" }
     );
+    #[cfg(feature = "planner")]
+    {
+        let src = unsafe { CUR_SRC };
+        if src != 0 {
+            crate::planner::done(src, &j.view, if j.lost { "The job was lost on the device (the harness was reset)." } else { "" });
+        }
+        drop(j);
+        let (inuse, live, high, resets) = crate::heap::arena_stats();
+        kprint!(" [PLANNER] job {} ended; the job arena: {} B in use, {} live, the most it held {} B, started again {} times; the bump heap {} B\n", if src == 0 { "at boot" } else { "for an incident" }, inuse, live, high, resets, crate::heap::used());
+    }
     golden_next(now_ms);
+}
+
+/// Bench `planner`: the image stays up this long after the boot job for the owner's presses.
+#[cfg(feature = "planner")]
+const PLANNER_HOLD_MS: u64 = 1_200_000;
+#[cfg(feature = "planner")]
+static mut PLANNER_HELD: bool = false;
+/// Bench `planner`: the issuer's gate for the presses (one job per rule and device an hour, an hourly cap).
+#[cfg(feature = "planner")]
+static mut PLANNER_GATE: crate::jobissue::Gate = crate::jobissue::Gate::new();
+
+/// Bench `planner`: the queued incident, as one Conductor job with the harness and the node already loaded.
+#[cfg(feature = "planner")]
+fn planner_next(now_ms: u64) {
+    use conductor_core::class::OwnerPolicy;
+    use conductor_core::place::{Env, WorkerInfo};
+    use crate::jobissue::{FlowIn, RuleText};
+    let Some(det) = crate::planner::take() else { return };
+    unsafe { CUR_SRC = det.src };
+    let fail = |why: &'static str| {
+        kprint!(" [PLANNER] no job for the incident: {}\n", why);
+        crate::planner::done(det.src, &[], why);
+    };
+    let Some(r) = (unsafe { (*core::ptr::addr_of_mut!(RUN)).as_mut() }) else { return fail("The device's node is not loaded.") };
+    let Some(model) = crate::apmodel::ready() else { return fail("No model is loaded on this device now.") };
+    let Some(dpk) = crate::condsign::delegation_public_key() else { return fail("The device's signer is not set up.") };
+    let info = crate::rulecat::lookup_or_generic(det.rule_id);
+    let rule = RuleText { id: crate::rulecat::HEQK_RULE_BAND + u32::from(det.rule_id), msg: info.msg, category: info.category, mitre: info.mitre, severity: info.severity };
+    let mut flows = [FlowIn { src: 0, dst: 0, dport: 0, bytes_out: 0, first_ms: 0, rst: false }; 64];
+    let n = crate::jobissue::flows_from_nat(crate::clock::ticks(), crate::clock::freq(), &mut flows);
+    let gate = unsafe { &mut *core::ptr::addr_of_mut!(PLANNER_GATE) };
+    let job = match crate::jobissue::issue(gate, &det, &rule, &flows[..n], &[], 0, &model, now_ms) {
+        Ok((b, _)) => b,
+        Err(crate::jobissue::Skip::RateLimited) => return fail("This incident was explained less than an hour ago, or the hourly limit of explanations is reached."),
+        Err(crate::jobissue::Skip::NoEvidence) | Err(crate::jobissue::Skip::NoDetection) => return fail("The incident has no evidence on this device a model could explain."),
+        Err(_) => return fail("The incident's evidence did not fit one job."),
+    };
+    // the session binding: 32 fresh random bytes for this job (KR-11); no TRNG word, no job
+    let mut binding = [0u8; 32];
+    for c in binding.chunks_exact_mut(8) {
+        let Some(w) = arch_aarch64::rng200::next_word_strict() else { return fail("The hardware random source gave no value.") };
+        c.copy_from_slice(&w.to_le_bytes());
+    }
+    let pk = conductor_core::crypto::public_key(unsafe { &*core::ptr::addr_of!(SEED) });
+    let local = WorkerInfo { present: true, public_key: pk, egress_policy_id: [0; 16], available: true, idle: true };
+    let env = Env { device_pk: dpk, policy: OwnerPolicy::default(), workers: [local, WorkerInfo::EMPTY, WorkerInfo::EMPTY, WorkerInfo::EMPTY] };
+    crate::condsign::set_local(Some(pk));
+    r.jn = Some(crate::heap::job_scope(|| Join::start(&mut r.s, &env, job, &model, binding)));
+    r.t0_ms = now_ms;
+    r.steps = 0;
+    r.waits = 0;
+    r.worst = 0;
+    r.hw0 = r.node.w.high_water();
+    kprint!(" [PLANNER] a job for inc:heqk:{}.{}.{}.{} (rule {}, {} live flows seen): {} B, the node on worker core {}\n", det.src >> 24, (det.src >> 16) & 0xff, (det.src >> 8) & 0xff, det.src & 0xff, det.rule_id, n, job.len(), r.node.ring.port.idx);
+    unsafe { PHASE = RUNNING };
 }
 
 /// Bench `apgoldjob`: the joined job carried the golden window. The answer the node streamed to the harness (the

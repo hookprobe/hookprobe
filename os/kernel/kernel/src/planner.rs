@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Bench `planner` (CM5, never shipped, with `apmodel`): the incident view's "Explained on this device" card
+//! (the Conductor's note of 2026-12-08 05:17Z). The HTTP side asks for an incident's explanation; the access point
+//! loop (`apjoin`) runs it as one Conductor job on the device's own model, job after job in the heap's job arena,
+//! and keeps the owner object (`view::render`) here for the page to fetch.
+//!
+//! What a press starts (the Conductor's point 4 leaves it to the kernel and the operator; this is the bench's
+//! choice, said plainly): the explainer job the issuer builds for the incident's NEWEST detection with the device's
+//! live flows, the same job an alert gets. One job at a time; a press on another incident meanwhile is refused with
+//! a message, not queued behind it.
+//!
+//! Fixed memory only: `SLOTS` incidents' objects, the oldest replaced. Core 0 only (the HTTP server and the access
+//! point loop both run there).
+
+use crate::jobissue::DetIn;
+
+/// Incidents whose last object is kept.
+const SLOTS: usize = 4;
+/// The largest owner object kept (an explainer's is about 1 KiB; `view::RENDER_MAX` bounds what the harness writes).
+pub const VIEW_MAX: usize = conductor_core::view::RENDER_MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum St {
+    Empty,
+    Queued,
+    Running,
+    Done,
+}
+
+struct Slot {
+    src: u32,
+    st: St,
+    len: usize,
+    /// When the job was asked for (ms of the loop's clock), to pick the slot to replace.
+    at_ms: u64,
+    det: DetIn,
+    view: [u8; VIEW_MAX],
+    /// The job ended with no object (the issuer refused it, or the job was lost): why.
+    why: &'static str,
+}
+
+const EMPTY: Slot = Slot { src: 0, st: St::Empty, len: 0, at_ms: 0, det: DetIn { rule_id: 0, src: 0, dst: 0, dport: 0, ts_ms: 0 }, view: [0; VIEW_MAX], why: "" };
+// SAFETY (both): core 0 only, see the module comment.
+static mut TABLE: [Slot; SLOTS] = [EMPTY; SLOTS];
+/// None = the device's model can explain now; Some(why) = it cannot (no model in this boot, still loading, ...).
+static mut NOT_READY: Option<&'static str> = Some("The device's model is still loading; try again in a minute.");
+
+fn table() -> &'static mut [Slot; SLOTS] {
+    unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
+}
+
+/// What the page is answered.
+pub enum Answer {
+    /// The owner object, as the harness wrote it (or the kernel's own object for a job that never ran).
+    Done(&'static [u8]),
+    Pending,
+    /// No job (503 with this message).
+    Refused(&'static str),
+    /// GET for an incident nobody asked about (404).
+    Unknown,
+}
+
+/// The access point loop says whether a job can start now.
+pub fn set_ready(r: Result<(), &'static str>) {
+    unsafe { NOT_READY = r.err() };
+}
+
+/// `GET /api/planner/status`: Ok = configured (a job can run now), Err = the message the page shows.
+pub fn status() -> Result<(), &'static str> {
+    match unsafe { NOT_READY } {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+fn answer_of(s: &'static Slot) -> Answer {
+    match s.st {
+        St::Queued | St::Running => Answer::Pending,
+        St::Done if s.len > 0 => Answer::Done(&s.view[..s.len]),
+        St::Done => Answer::Refused(s.why),
+        St::Empty => Answer::Unknown,
+    }
+}
+
+/// `POST /api/planner/incidents/:id/explain` with the incident's newest detection. An incident already explained
+/// gets its object again (no second job); one being explained gets `Pending`; a new one starts a job if the model is
+/// free, else it is refused.
+pub fn ask(det: DetIn, now_ms: u64) -> Answer {
+    if let Err(why) = status() {
+        return Answer::Refused(why);
+    }
+    let t = table();
+    if let Some(i) = t.iter().position(|s| s.st != St::Empty && s.src == det.src) {
+        let s: &'static Slot = &t[i];
+        return answer_of(s);
+    }
+    if t.iter().any(|s| matches!(s.st, St::Queued | St::Running)) {
+        return Answer::Refused("The device's model is explaining another incident; try again when it has finished (about three minutes).");
+    }
+    // the oldest finished slot (or an empty one) takes the new incident
+    let i = (0..SLOTS).min_by_key(|&i| if t[i].st == St::Empty { 0 } else { t[i].at_ms.saturating_add(1) }).unwrap_or(0);
+    t[i].src = det.src;
+    t[i].st = St::Queued;
+    t[i].len = 0;
+    t[i].at_ms = now_ms;
+    t[i].det = det;
+    t[i].why = "";
+    kprint_ask(det.src);
+    Answer::Pending
+}
+
+fn kprint_ask(src: u32) {
+    arch_aarch64::_print(format_args!(" [PLANNER] the owner asked for an explanation of inc:heqk:{}.{}.{}.{}: queued for the device's model\n", src >> 24, (src >> 16) & 0xff, (src >> 8) & 0xff, src & 0xff));
+}
+
+/// `GET /api/planner/incidents/:id/explain`.
+pub fn get(src: u32) -> Answer {
+    let t = table();
+    match t.iter().position(|s| s.st != St::Empty && s.src == src) {
+        Some(i) => {
+            let s: &'static Slot = &t[i];
+            answer_of(s)
+        }
+        None => Answer::Unknown,
+    }
+}
+
+/// The access point loop takes the queued job (marking it running).
+pub fn take() -> Option<DetIn> {
+    let s = table().iter_mut().find(|s| s.st == St::Queued)?;
+    s.st = St::Running;
+    Some(s.det)
+}
+
+/// The job for `src` ended: its owner object (empty = none, with `why`).
+pub fn done(src: u32, view: &[u8], why: &'static str) {
+    let Some(s) = table().iter_mut().find(|s| s.st == St::Running && s.src == src) else { return };
+    let n = if view.len() <= VIEW_MAX { view.len() } else { 0 };
+    s.view[..n].copy_from_slice(&view[..n]);
+    s.len = n;
+    s.why = if n == 0 && why.is_empty() { "The job ended without an answer the device could show." } else { why };
+    s.st = St::Done;
+}

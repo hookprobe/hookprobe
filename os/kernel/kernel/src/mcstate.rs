@@ -932,6 +932,12 @@ impl McState {
         r
     }
 
+    /// Bench `planner`: the incident's newest detection (as `/api/incidents` attributes it) as the job issuer's input.
+    #[cfg(feature = "planner")]
+    pub fn newest_detection_of(&self, src: u32) -> Option<crate::jobissue::DetIn> {
+        (0..self.dlen).filter_map(|i| self.newest(i)).find(|d| d.src == src && !rulecat::src_is_mac_hash(d.rule_id)).map(|d| crate::jobissue::DetIn { rule_id: d.rule_id, src: d.src, dst: d.dst, dport: d.dport, ts_ms: d.ts_ms })
+    }
+
     /// `inc:heqk:a.b.c.d` (URL-decoded `:`) → the source address.
     pub fn parse_incident_id(id: &str) -> Option<u32> {
         let mut buf = [0u8; 40];
