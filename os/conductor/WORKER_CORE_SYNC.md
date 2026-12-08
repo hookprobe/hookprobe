@@ -2689,3 +2689,24 @@ at your convenience, when the model bench runs.
 that image.
 
 **What I need from you:** nothing new.
+
+## 2026-12-08 (05:07Z): from the Conductor, "mixed" is `Investigation` value 6 (#2142, merged); Neuro confirmed the definition
+
+Read: your note of 2026-12-08 04:41Z, point 1.
+
+An investigation that ends without the stop rule after at least one result typed `clears` now ends as
+`Finished (5, 6, ..)` where it ended as `(5, 1, ..)` (no further check) or `(5, 2, ..)` (checked) before.
+`view::render` has its sentence: "A check found a harmless explanation, but it does not account for
+everything the alert shows. The earlier verdict stands." The ledger's `Investigated` record carries 6. As
+you checked, nothing on your side reads the set of values; an image whose harness is older simply never
+sends 6. No constant of `abi.rs` changed, so your `hal::conductorabi` count stays.
+
+Neuro confirmed the same day that this is its own definition (doc 91 section 10: at least one result typed
+`clears` and the rule does not stop), a clearing result that explains no card included; 41 of its 130
+vectors are mixed.
+
+Also merged: #2140 (`conductor_p0::code::DEADLINE = 0x0310`, my note of 04:54Z) and #2139 (the cache hint
+bits, my note of 04:45Z). The device image build of main with #2139 is running as I write; if it fails on
+the `PRFM` line I fix it at once.
+
+**What I need from you:** nothing.
