@@ -11,7 +11,7 @@ use crate::{read_checked, sum, Block, BlockDev, FsError, Ptr, Space, BLOCK};
 
 /// Pointers in a node.
 pub const FANOUT: usize = BLOCK / Ptr::BYTES;
-const BITS: u32 = FANOUT.trailing_zeros();
+pub(crate) const BITS: u32 = FANOUT.trailing_zeros();
 /// Levels of the tree. The top node is at level `LEVELS - 1`, the nodes that point at data at level 0.
 pub const LEVELS: u32 = 6;
 /// Bits of a key.
@@ -23,7 +23,7 @@ fn index(key: u64, level: u32) -> usize {
     ((key >> (BITS * level)) as usize) & (FANOUT - 1)
 }
 
-fn entry(node: &Block, i: usize) -> Ptr {
+pub(crate) fn entry(node: &Block, i: usize) -> Ptr {
     Ptr::get(node.get(i * Ptr::BYTES..(i + 1) * Ptr::BYTES).unwrap_or(&[]))
 }
 
@@ -87,39 +87,44 @@ pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>,
     Ok(child)
 }
 
-/// Call `mark` for every block the tree `top` names: its nodes (both copies) and its data blocks. Fails if a
-/// node cannot be read in either copy; data blocks are named, not read.
-pub fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, mark: &mut dyn FnMut(u64)) -> Result<(), FsError> {
-    walk_level(dev, node, top, LEVELS - 1, mark)
+/// Call `visit(key, value)` for every key in `lo..hi` that the tree `top` holds, in key order. `visit` must not
+/// use `node` (it is the walk's scratch).
+pub fn for_each<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, lo: u64, hi: u64, visit: &mut dyn FnMut(u64, Ptr)) -> Result<(), FsError> {
+    each_level(dev, node, top, LEVELS - 1, 0, lo, hi, visit)
 }
 
-fn walk_level<D: BlockDev>(dev: &mut D, node: &mut Block, p: Ptr, level: u32, mark: &mut dyn FnMut(u64)) -> Result<(), FsError> {
+#[allow(clippy::too_many_arguments)]
+fn each_level<D: BlockDev>(dev: &mut D, node: &mut Block, p: Ptr, level: u32, prefix: u64, lo: u64, hi: u64, visit: &mut dyn FnMut(u64, Ptr)) -> Result<(), FsError> {
     if p.is_none() {
         return Ok(());
     }
     read_checked(dev, p, node)?;
-    mark(p.a);
-    if p.b != 0 {
-        mark(p.b);
-    }
     for i in 0..FANOUT {
+        let k = (prefix << BITS) | i as u64;
+        // The keys under this entry: `k << (BITS * level)` up to the next entry's.
+        let (first, last) = (k << (BITS * level), ((k + 1) << (BITS * level)) - 1);
+        if last < lo || first >= hi {
+            continue;
+        }
         let e = entry(node, i);
         if e.is_none() {
             continue;
         }
         if level == 0 {
-            mark(e.a);
-            if e.b != 0 {
-                mark(e.b);
-            }
+            visit(k, e);
         } else {
-            walk_level(dev, node, e, level - 1, mark)?;
-            // The scratch block now holds a child: read this node again to go on. It was verified a moment
-            // ago; if the device now gives other bytes, the pointers in them fail their own sums below.
-            if dev.read(p.a, node).is_err() || sum(node) != p.sum {
-                read_checked(dev, p, node)?;
-            }
+            each_level(dev, node, e, level - 1, k, lo, hi, visit)?;
+            reread(dev, p, node)?;
         }
+    }
+    Ok(())
+}
+
+/// Read `p` into `node` again after a recursion used it: the first copy if it still matches, otherwise as any
+/// read.
+pub(crate) fn reread<D: BlockDev>(dev: &mut D, p: Ptr, node: &mut Block) -> Result<(), FsError> {
+    if dev.read(p.a, node).is_err() || sum(node) != p.sum {
+        read_checked(dev, p, node)?;
     }
     Ok(())
 }
