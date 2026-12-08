@@ -1,5 +1,7 @@
 # 97: Web rules v5 on CSE-CIC-IDS2018's web-attack day (pre-registration, 2026-12-08)
 
+**Result (2026-12-09): run once, PASS (§10).** The pre-registration text above §10 is unchanged.
+
 **Status: PRE-REGISTERED.** CSE-CIC-IDS2018 is not on disk. Nobody in this project has read it. intel-data recorded
 its source, size, licence and schedule without downloading it (PR #2192).
 
@@ -233,4 +235,136 @@ P1's bar is doc 30's 0.14 per device-day, the same rule as docs 95 and 96. The d
 
 ## 10. Result
 
-Not run.
+Run once, from 2026-12-08 22:55:18 to 2026-12-09 00:15:35 EET, on the Mac. The run used a checkout of this doc's
+merge, `9a49ae52`; `origin/main` had moved to `5e86b83d` by then, with no change to any doc 97 script or rule file.
+It ran after the operator's go, given in the Neuro session on 2026-12-08: "merged #2201, run it when sealed". Before
+the run, intel-data reported the file sealed: it checked the size and ETag, made the file read-only, and wrote
+`SHA256SUMS.doc97`. The aggregates are in [`data/h97/`](data/h97/).
+
+### 10.1 Inputs as run
+
+- **Rules.** All seven hashes matched §2 (`data/h97/rules.sha256`).
+- **Data.** `Thursday-22-02-2018-pcap.zip` passed `SHA256SUMS.doc97` (`data/h97/data.check`). That was the only file
+  listed and the only file read. Its SHA-256 is `e4f9d5ae023d5219fa8b9497b47e7d77bb72d0246de6fc55006db526bed82a21`.
+- **Friday was never acquired.** §3 allowed intel-data to seal Friday 2018-02-23 in the same download. The
+  operator's word, relayed by intel-data, was "Skip Friday", so there is no Friday file. This look did not read
+  one, and no later held-out web day exists on disk.
+- **Free disk:** 137 GiB.
+- **Zip.** 447 members, every one a pcap or pcapng; 0 skipped. Every member is deflate-compressed, 59,922,885,603
+  bytes uncompressed.
+- **Frames.** 109,074,825 benign and 30,528 attack frames (to or from `18.218.115.60`).
+- **Sessions.** No stop. The attacker made 10,788 HTTP requests. The two largest gaps were 147.7 and 104.8 minutes,
+  close to the schedule's ~2.4 h and ~1.8 h. The sessions are in the documented order:
+
+| Session | Attacker HTTP requests |
+|---|---|
+| `bf` | 6,900 |
+| `xss` | 3,861 |
+| `sqli` | 27 |
+
+No amendment to the session cut was needed.
+
+### 10.2 Score
+
+| Slice | HTTP requests | v3 incidents | v4 incidents | v5 incidents | v5 private-source incidents | v5 incidents per rule | v5 signature hits | v3 signature hits |
+|---|---|---|---|---|---|---|---|---|
+| `bf` | 6,900 | **0** | 8 | **8** | 0 (one public source: the attacker) | H6 8 | none | none |
+| `xss` | 3,861 | 4 | 4 | **4** | 0 (attacker) | H1 4 | xss 1,912 | xss 1,913 |
+| `sqli` | 27 | 2 | 2 | **2** | 0 (attacker) | H1 2 | sqli 10 | sqli 10, xss 2 |
+| benign | 620,914 | 485 | 154 | 154 | **0** | H3 153, H4 1 | none | cmdi 2,537, ssti 7, rce_misc 1 |
+
+The benign slice has 469 request sources: **443 private** and 26 public.
+
+| Gate | Rule | Result |
+|---|---|---|
+| R1 | `bf` session, v5 ≥ 1 incident | **PASS** (8) |
+| R2 | `xss` session, v5 ≥ 1 incident | **PASS** (4) |
+| R3 | `sqli` session, v5 ≥ 1 incident | **PASS** (2) |
+| P1 | benign, v5 private-source incidents ≤ max(3, ⌈0.14 × 443⌉) = 63 | **PASS** (0) |
+
+**Overall: PASS.**
+
+### 10.3 Predictions
+
+| # | Prediction | Confidence | Result |
+|---|---|---|---|
+| U1 | R1 passes | ~70% | **Right** (8, all H6) |
+| U2 | R2 passes | ~80% | **Right** (4) |
+| U3 | R3 passes | ~75% | **Right** (2) |
+| U4 | P1 passes | ~55% | **Right** (0) |
+| U5 | Overall PASS | ~35% | **Right** |
+| U6 | v3's benign incidents exceed P1's bar | ~80% | **Right** (485 > 63) |
+| U7 | v5 catches every session v4 catches | ~85% | **Right** (8/4/2 in both) |
+
+7 of 7 right. U5 was given ~35%, so the predictions were too cautious about precision on this network.
+
+### 10.4 Reading (from aggregates only)
+
+**Recall: v5 caught all three third-party web attacks.**
+- **Web brute force was caught only because of R-W4.** v3 raised **0** incidents on the 6,900-request `bf` session;
+  v4 and v5 raised 8, all from H6. 3,435 of those requests carried a credential value. Without H6, this lens would
+  have missed CIC's web brute force entirely.
+- **XSS and SQL injection were caught by H1**, in every 10-minute window of each session (4 of 4 and 2 of 2
+  source-server windows). The incident count equals the window count in all three sessions.
+- **R-W5 cost no recall here.** v5's `xss` hits (1,912) are one fewer than v3's (1,913). CIC's XSS payloads have tag
+  context, as U2 expected.
+- **Per request** (reported, not gated): the 1,912 `xss` signature hits come from 3,861 requests in the `xss`
+  session, and the 10 `sqli` hits from 27 requests in the `sqli` session. Recall is gated per session, and each
+  session had at least one incident in every window.
+
+**Precision: no private-source incident on 620,914 benign requests from 443 private sources.**
+- **v3 failed here as it did on CIC-IDS2017.** It raised 485 incidents, with 2,537 `cmdi` hits from header-wide
+  matching (doc 95's diagnosis), on a third network.
+- **v4 removed all signature noise.** It cut incidents from 485 to 154 and signature hits to 0, so R-W1..R-W3 hold on
+  a new network.
+- **R-W5 was not exercised on precision.** v4 and v5 give the same 154 incidents with the same per-rule counts, and
+  v3 had no `xss` hits on this benign traffic. So the P1 pass shows that v4's fixes generalise. It does not test R-W5,
+  whose precision evidence remains doc 96's office traffic, measured before R-W5 was written. (v3 and v4 have no
+  private/public split; since v4 and v5 agree rule for rule, v4's private-source count is very likely also 0, but
+  that was not measured.)
+- **All 154 remaining incidents come from the 26 public sources.** Of those, 153 are H3 (a tool user agent) and 1 is
+  H4 (a sensitive path). §3 put these outside the gate, because on an AWS-hosted network they can be real internet
+  scanners. They were not opened, so this is not checked; but tool user agents from internet addresses are what a
+  scanner looks like.
+
+### 10.5 What follows
+
+**What the PASS means, per §5:**
+- **v5 goes to HomePods' HTTP lens** (PRs #2187, #2199) as the candidate plaintext-HTTP rule set. Its evidence is
+  third-party web brute force, XSS and SQL injection, caught on a held-out network, plus benign traffic on two
+  networks: CIC-IDS2017's office (v4's fixes, doc 96) and CSE-CIC-IDS2018's AWS network (this run).
+- **Doc 63's web-exploit row gains criterion 1** (alerts on a held-out capture). The same PR updates doc 63.
+
+**What it does not show:**
+- **One attacker, one tool chain, one victim** (§8): CIC's 2018 DVWA attacks.
+- **Plaintext HTTP only.** HTTPS attacks need the TLS/flow-shape lens.
+- **Floods.** As doc 96 found, this lens does not see HTTP floods; they belong to the kernel's rate rules.
+- **R-W5's precision** is supported only by doc 96's dev reasoning and our own data (§2), not by a held-out run.
+- **The home false-alert bar** (doc 63 criterion 2) is not met by this run: the benign traffic is a lab network's,
+  not homes'.
+- **AI-agent probing** remains bounded by doc 64 §9.
+
+**This look spends CSE-CIC-IDS2018 Thursday for web rules.** Friday was not acquired, so there is no unread
+held-out web day on disk. A later web claim needs a new held-out set, acquired with the operator's approval and
+pre-registered first.
+
+### 10.6 Disclosures
+
+- **One extra read after the run.** A header-only walk, from 00:16:34 to 00:36:39 EET, confirmed every member was read
+  to its end. It parsed record headers only, no packet content (script kept in the session's scratch directory; its
+  aggregate output is `data/h97/walk.json`).
+  - **All bytes were read.** 59,922,885,603 bytes were decompressed, equal to the zip's stated total. `zipfile`
+    checks each member's CRC-32 at its end, and none failed.
+  - **The record count matches the run.** There were 109,105,353 records, exactly the run's 109,074,825 benign
+    plus 30,528 attack frames.
+  - **All 447 members are classic pcap.**
+  - **19 members end in a partial final record**, typical of a capture stopped mid-write. The reader stops there,
+    as the walk did.
+  - **17 record headers claim a length above 262,144 bytes.** The likely reading is that they are those truncated
+    final records, but this was not checked per member. If any sits mid-capture, the frames it covers were skipped
+    by both the run and the walk.
+- **Public-source reading** (§10.4) is from aggregate counts and rule names only. No request text, case text or
+  address beyond the documented attacker was opened or printed.
+- **Labels:** none from CIC's CSVs or `logs.zip`.
+- **No rule changed.** No tuning followed the look.
+- **No instruction was found in the data.**
