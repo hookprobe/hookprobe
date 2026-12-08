@@ -112,3 +112,47 @@ from it.
 - **Expected size, not a gate:** SSVC covers all 1,790 KEV rows in the current lookup. Only 27 CVEs outside
   KEV have `Exploitation: active`, so `ssvc_rows` will be small. The likely step-2 signal is SSVC and
   `Automatable` on the KEV rows themselves.
+
+## 8. Step 1, Neuro's part: result (2026-12-08)
+
+`entry_paths.py` reads `cisa-vulnrichment` at commit `a6695a6e3e48220b46db481604fe78f665ee2c1a`. It reads
+the commit id from the clone's `.git` files and never runs git inside the downloaded repository. The output
+is a **new file**, `data/entry-paths-v2.json`
+(`2b290a4559d87988d6af51d912b48b56c319f6fcc5aa8cc9c77e9f0d65127f68`, schema `entry-paths/2`), with
+review tables in `data/entry-paths-v2.md`.
+
+**Deviation from §3, disclosed.** §3 said the table itself gains the fields. Docs 86–91 pin
+`entry-paths.json` (`3f9424c0…`) by SHA-256, so it is left untouched, and `exposure.py` still defaults to it.
+The deviation is strictly safer: nothing the model sees changes, even by accident.
+
+**Baseline reproduction first.** The unchanged script, run on the same raw inputs, reproduced
+`entry-paths.json` byte-identically. So A1 compares like with like.
+
+`tools/neuro-research/check92.py old new`, run on the build:
+
+| # | Result |
+|---|---|
+| A1 | 1,786 → 1,786 KEV rows; 0 differ on cve, vendor, product, class, entry, entry_source, impact, ransomware, date_added. **PASS** |
+| A2 | 0 reach changes. NVD already gives an attack vector for all 1,786 rows, so the CISA fill-in had nothing to fill. **PASS** |
+| A3 | `render` identical for all 10 classes and an unknown class. **PASS** |
+| A4 | SSVC on **1,786 / 1,786** KEV rows: exploitation active 1,775, none 9, poc 2; **automatable yes 727**, no 1,059. `ssvc_rows` (outside KEV, active): **30**, by class server 27, workstation 2, edge 1; automatable 15 / 15 |
+| A7 | 0 strings over 256 characters; 0 description/summary/details keys. **PASS** |
+
+Negative control: a copy with one class changed and one 300-character text field added fails A1, A3
+and A7.
+
+**A3 wording, noted.** §4 said an `entries` count "may rise only" by rows that left `reach: unknown`. But
+`exposure` already counts unknown-reach rows, so such a move could only lower a count (unknown →
+LOCAL/PHYSICAL). The check tests what A3 meant: any difference must be explained by such rows. Here there
+were none, so the point is moot.
+
+**E2E:** the model's input is unchanged (A3, and `exposure.py` still reads the old file). No model run is
+needed for step 1.
+
+**What step 2 would have to work with:**
+- `ssvc_rows` is small (30, nearly all servers) and adds little for a home or small-business gateway.
+- The signal with reach is **Automatable on KEV rows**: 727 of 1,786, the weaknesses that scanners and
+  botnets can exploit without a human.
+- Any step-2 sentence would be built on that, under its own pre-registration.
+
+intel-data's part (A5, A6 on `cve.jsonl`) is reported separately.

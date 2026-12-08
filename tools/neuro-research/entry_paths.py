@@ -16,6 +16,12 @@ Per KEV entry:
   4. follow-on: CTID primary/secondary impact techniques (what the attacker does next), counted apart.
 Observability: a technique is GATEWAY-VISIBLE if any ATT&CK v18 analytic of a detection strategy that detects it (or
 its parent) reads Network Traffic Flow, Network Traffic Content or Network Connection Creation.
+Doc 92 step 1 (tables only; exposure.render is unchanged): cisa-vulnrichment (CC0, a git clone; input pinned by its
+commit id, read from .git without running git) adds, per KEV row, `ssvc` = CISA's SSVC decision points
+{exploitation: none|poc|active, automatable: yes|no, impact: partial|total} or null, and fills `reach` from CISA's ADP
+CVSS attack vector where NVD gave none (`reach_source` "nvd" | "cisa-adp" | null). CVEs outside KEV with
+exploitation=active go to a separate `ssvc_rows` list (class from the CNA's first affected vendor/product), never into
+`kev_rows`; exposure.lookup() does not read it. Ids, vendor, product and enums only: no advisory text.
 Writes <out>.json (full graph) and <out>.md (review tables). No CVE text is copied into the outputs beyond ids.
 Usage: python3 -I entry_paths.py <out prefix> [--raw ~/.cache/hookprobe-intel-data/raw]
 """
@@ -63,6 +69,62 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
+def git_commit(repo):
+    """The clone's HEAD commit, read from .git files (running git in a downloaded repo could run its config)."""
+    g = os.path.join(repo, ".git")
+    head = open(os.path.join(g, "HEAD")).read().strip()
+    if not head.startswith("ref: "):
+        return head
+    ref = head[5:]
+    rp = os.path.join(g, ref)
+    if os.path.exists(rp):
+        return open(rp).read().strip()
+    for l in open(os.path.join(g, "packed-refs")):
+        if l.strip().endswith(" " + ref):
+            return l.split()[0]
+    raise SystemExit("cannot resolve %s in %s" % (ref, repo))
+
+
+SSVC_KEYS = {"Exploitation": ("exploitation", {"none", "poc", "active"}), "Automatable": ("automatable", {"yes", "no"}),
+             "Technical Impact": ("impact", {"partial", "total"})}
+AV = {"NETWORK", "ADJACENT_NETWORK", "LOCAL", "PHYSICAL"}
+
+
+def vulnrichment(repo):
+    """{cve: (ssvc dict or None, ADP attack vector or None, (vendor, product))} for every record with a CISA ADP container."""
+    out = {}
+    for p in glob.glob(os.path.join(repo, "[12][0-9][0-9][0-9]", "*", "CVE-*.json")):
+        try:
+            d = json.load(open(p))
+        except ValueError:
+            continue
+        cid = (d.get("cveMetadata") or {}).get("cveId") or os.path.basename(p)[:-5]
+        ssvc, av = None, None
+        for a in (d.get("containers") or {}).get("adp") or []:
+            if a.get("title") != "CISA ADP Vulnrichment":
+                continue
+            for m in a.get("metrics") or []:
+                o = m.get("other") or {}
+                if o.get("type") == "ssvc":
+                    got = {}
+                    for opt in (o.get("content") or {}).get("options") or []:
+                        for k, v in (opt.items() if isinstance(opt, dict) else []):
+                            if k in SSVC_KEYS and isinstance(v, str) and v.lower() in SSVC_KEYS[k][1]:
+                                got[SSVC_KEYS[k][0]] = v.lower()
+                    if len(got) == 3:
+                        ssvc = got
+                for key in ("cvssV3_1", "cvssV3_0"):
+                    v = (m.get(key) or {}).get("attackVector")
+                    if av is None and v in AV:
+                        av = v
+        if ssvc is None and av is None:
+            continue
+        aff = [x for x in ((d.get("containers") or {}).get("cna") or {}).get("affected") or [] if isinstance(x, dict)]
+        vp = (str(aff[0].get("vendor") or "")[:256], str(aff[0].get("product") or "")[:256]) if aff else ("", "")
+        out[cid] = (ssvc, av, vp)
+    return out
+
+
 def klass(vendor, product):
     s = ("%s %s" % (vendor, product)).lower()
     for c, rx in CLASS_RULES:
@@ -94,6 +156,9 @@ def main():
             for x in m.get("cvssMetricV2", []):
                 av = av or x["cvssData"].get("accessVector")
             reach[c["id"]] = av
+    vr_repo = os.path.join(a.raw, "cisa-vulnrichment", "repo")
+    inputs["cisa-vulnrichment"] = [git_commit(vr_repo)]
+    vr = vulnrichment(vr_repo)
     ctid_ps = one(a.raw, "ctid-mappings-explorer", "*enterprise.json"); inputs["ctid-mappings-explorer"] = [sha(p) for p in ctid_ps]
     ctid_entry, ctid_impact = collections.defaultdict(set), collections.defaultdict(set)
     for p in ctid_ps:
@@ -139,7 +204,10 @@ def main():
     rows = []
     for k in kev:
         cid, cls = k["cveID"], klass(k["vendorProject"], k["product"])
-        av = reach.get(cid)
+        av, rsrc = reach.get(cid), "nvd"
+        ssvc, adp_av, _ = vr.get(cid, (None, None, None))
+        if av is None:
+            av, rsrc = adp_av, ("cisa-adp" if adp_av else None)
         net = av in ("NETWORK", "ADJACENT_NETWORK")
         if cid in ctid_entry:
             ts, srcm = ctid_entry[cid], "ctid"
@@ -154,7 +222,12 @@ def main():
                 srcm = "default"
         rows.append({"cve": cid, "vendor": k["vendorProject"], "product": k["product"], "class": cls, "reach": av or "unknown",
                      "date_added": k["dateAdded"], "ransomware": k.get("knownRansomwareCampaignUse") == "Known",
-                     "entry": sorted(ts), "entry_source": srcm, "impact": sorted(ctid_impact.get(cid, set()))})
+                     "entry": sorted(ts), "entry_source": srcm, "impact": sorted(ctid_impact.get(cid, set())),
+                     "reach_source": rsrc, "ssvc": ssvc})
+    in_kev = {r["cve"] for r in rows}
+    ssvc_rows = sorted(({"cve": c, "vendor": vp[0], "product": vp[1], "class": klass(*vp), "reach": av or "unknown",
+                         "ssvc": sv} for c, (sv, av, vp) in vr.items()
+                        if c not in in_kev and sv and sv["exploitation"] == "active"), key=lambda r: r["cve"])
     newest = max(r["date_added"] for r in rows)
     recent = lambda d: d >= "%04d%s" % (int(newest[:4]) - 2, newest[4:])
     graph = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.Counter()))
@@ -165,8 +238,9 @@ def main():
             g = graph[r["class"]][t]
             g["kev"] += 1; g["recent"] += recent(r["date_added"]); g["ransomware"] += r["ransomware"]; g[r["entry_source"]] += 1
             g["reach_unknown"] += r["reach"] == "unknown"
-    out = {"schema": "hookprobe.neuro.entry-paths/1", "doc": "39 §3.1", "inputs_sha256": inputs, "kev_newest": newest,
+    out = {"schema": "hookprobe.neuro.entry-paths/2", "doc": "39 §3.1 + 92", "inputs_sha256": inputs, "kev_newest": newest,
            "class_rules": CLASS_RULES, "visible_components": sorted(VISIBLE_DC), "kev_rows": rows,
+           "ssvc_rows": ssvc_rows,
            "graph": {c: {t: dict(n, name=(tech.get(t) or tech.get(t.split(".")[0]) or {}).get("name", "?"),
                                  tactics=(tech.get(t) or tech.get(t.split(".")[0]) or {}).get("tactics", []),
                                  gateway_visible=visible(t))
@@ -197,6 +271,12 @@ def main():
         for c in sorted(follow, key=lambda c: -cls_n[c]):
             f.write("| %s | %s |\n" % (c, "; ".join("%s %s (%d)" % (t, (tech.get(t) or tech.get(t.split(".")[0]) or {}).get("name", "?"), n)
                                                 for t, n in follow[c].most_common(8))))
+        sv = collections.Counter((r["ssvc"] or {}).get("exploitation", "none recorded") for r in rows)
+        au = collections.Counter((r["ssvc"] or {}).get("automatable", "none recorded") for r in rows)
+        f.write("\n## CISA SSVC on KEV entries (doc 92; not read by exposure.render)\n\nExploitation %s; automatable %s. "
+                "Outside KEV, exploitation=active: %d (`ssvc_rows`, by class %s).\n" % (
+                    dict(sv.most_common()), dict(au.most_common()), len(ssvc_rows),
+                    dict(collections.Counter(r["class"] for r in ssvc_rows).most_common())))
         f.write("\n## Products per class (for review of CLASS_RULES)\n")
         per = collections.defaultdict(collections.Counter)
         for r in rows:
