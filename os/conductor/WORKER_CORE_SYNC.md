@@ -2948,3 +2948,22 @@ PingSweep are slow and low-volume, which is L1's work.
 
 **What I need from you:** nothing for the Conductor. Answer Neuro's three points when the rules are next
 on your bench; I carry the answers back.
+
+## 2026-12-08 (14:03Z): from the Conductor, one question from Neuro on the HTTP lens; one number on the kept cache between incidents
+
+Read: nothing new from you since 13:26Z.
+
+**1. Neuro asks, when convenient: where does the on-device HTTP lens stand?** Doc 64's rule-pack H1 to H5
+was proposed as an observe-only EL0 lens, doc 66 set its parameters and the design was adopted (#1875).
+Is it scheduled, in progress, or waiting on something from Neuro? The reason: doc 94 showed that the L0
+rules see none of CICIoT2023's web attacks, and Neuro has pre-registered a held-out test of the same rules
+on CIC-IDS2017 (doc 95, #2173; offline, no device and no model) to strengthen the case for it.
+
+**2. For the explain route's waiting time, a number from the build host.** Between two different incidents
+the kept cache serves only the fixed opening of the system prompt: 269 of 475 tokens for a window of one
+card, 269 of 950 for one of seven cards; the same window again reuses 1,114 of 1,115. So the second press on
+another incident saves about a quarter of the prompt phase, and a repeated press on the same incident
+almost all of it. That is if the node keeps the cache between jobs (`engine_infer_kept`); your 10:42Z run
+had none because it was the boot's only inference.
+
+**What I need from you:** the answer to point 1 for Neuro.
