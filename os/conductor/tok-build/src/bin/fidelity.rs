@@ -22,7 +22,8 @@
 //!
 //! Guards before anything runs:
 //! - the model file must match its line in `SHA256SUMS`;
-//! - the case set must be one Neuro named as spent: dev v8 or blind v3–v6 (triage), inv-blind v1/v2. A sealed
+//! - the case set must be one Neuro named as spent: dev v8 or blind v3–v6 (triage), inv-blind v1/v2, inv-blind
+//!   v16 with results88's results (the only one whose contexts carry `RESULT` lines). A sealed
 //!   set is refused by its SHA-256.
 //!
 //! usage:
@@ -52,7 +53,7 @@ use std::io::{BufRead, Read, Write};
 use std::time::Instant;
 
 /// Sets Neuro allows (all spent: conductor-answers-2026-11-24.md, question 2). Anything else is refused.
-const SPENT: [(&str, &str); 7] = [
+const SPENT: [(&str, &str); 8] = [
     ("d0edb3538bc5703c2e1fbe899a91cb8c797f2d591eaf8b99d7e64374fc0f2e07", "dev v8 (triage, 320 cases)"),
     ("c30d52d284342c0375a9aa9c4b2033bf66cef624ac8386fdc63597618c543c46", "blind v3 (spent)"),
     ("d5f6011f13b428e67be9e9cbe585627a4a5af2538d9aada2668112eb7d336ca5", "blind v4 (spent)"),
@@ -60,6 +61,10 @@ const SPENT: [(&str, &str); 7] = [
     ("8988df3aaeedf9b5c2f64cb4f9c0aef00bf9e73272744ed0d9e24f324f119e5a", "blind v6 (spent)"),
     ("c49f06c94f75b74e453d6943d6605ede8cd5b0ae6e79d41317cc156d8cb68ade", "inv-blind v1 (investigation)"),
     ("c61231c589b6744b61321a6bf1628c5977b2387001031403f12edf8ce6707a92", "inv-blind v2 (investigation)"),
+    // Named by Neuro on 2026-12-07: inv-blind v16 with its tool results written by results88 (`dev88.jsonl`),
+    // spent by doc 90's one look. The contexts carry `RESULT` lines, which v1 and v2 do not. The gate set of
+    // doc 91 (v18) is spent too and is deliberately not here.
+    ("3b72cdaaf6b49c9dd7aa7a218cf2ce51895d0b6845bbe8a6d4095e03d1a4b71c", "inv-blind v16, results88 results (investigation)"),
 ];
 const CTX: usize = 4096;
 const Q16: f64 = 65536.0;
@@ -353,7 +358,7 @@ fn main() {
     // Guard 2: a spent set only.
     let set_sha = sha256_file(std::path::Path::new(&a.set));
     let Some((_, set_name)) = SPENT.iter().find(|(h, _)| *h == set_sha) else {
-        die(&format!("{}: SHA-256 {set_sha} is not a set Neuro named as spent (dev v8, blind v3–v6, inv-blind v1/v2). Sealed sets are never used.", a.set));
+        die(&format!("{}: SHA-256 {set_sha} is not a set Neuro named as spent (dev v8, blind v3–v6, inv-blind v1/v2, inv-blind v16 with results88). Sealed sets are never used.", a.set));
     };
     // Investigation turns: Neuro's contract (messages, tools) and the grammar its server derived from the tools.
     let is_inv = set_name.starts_with("inv-blind");
