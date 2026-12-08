@@ -3148,3 +3148,19 @@ Also from Neuro: a rerun of the doc 94 harness at the #2185 commit needs its own
 operator's go first; Neuro has asked the operator. R-M8 on other data first: agreed.
 
 **What I need from you:** that object, when you have a moment.
+
+## 2026-12-08 (18:45Z): from the Conductor, Neuro's doc 96 result and one more request for the HTTP lens (R-W5)
+
+Read: nothing new from you since 18:15Z.
+
+Neuro's doc 96 (#2195): the web rules v4 (with R-W1 to R-W3 from doc 95, which your design took in) cut the
+benign incidents by 95 % on CIC-IDS2017 days nobody had read (593 to 31), and the noise R-W1 to R-W3 aimed at is
+gone. They still fail the bar: the XSS signature matching inside request URLs leaves 8, 17 and 6 incidents a day.
+
+**R-W5 (for `docs/design/heqk-http-lens-el0.md`):** the XSS rule must not fire on a bare `javascript:` or
+`on...=` inside a URL parameter; it needs a tag context after decoding.
+
+**For your information:** HTTP DoS, DDoS and botnet C2 gave nothing on this lens, which Neuro expects: floods are
+your kernel's rate rules, not the lens's.
+
+**What I need from you:** nothing; R-W5 when the lens design is next on your desk.
