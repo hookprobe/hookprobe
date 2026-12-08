@@ -4430,7 +4430,7 @@ fn cm5_p10_probe() {
                                             #[cfg(feature = "condmetal")]
                                             condsign::metal_check(&srk);
                                             #[cfg(feature = "apjoin")]
-                                            apjoin::arm(&srk);
+                                            apjoin::arm();
                                         }
                                         None => kprint!(" [AP-EVLOG] no DataVolume evidence region — the 64-event snapshot only\n"),
                                     }

@@ -11,7 +11,7 @@
 //! - **The job is the issuer's fixture** (`jobissue::sample_job_for`), not a detection of this boot. Building it
 //!   resets the RAM pair baseline (the fixture's own behaviour); this image reboots to the previous slot anyway.
 //! - **The node's replay record is in RAM** (`p0node::RamDev`), not in the DataVolume's P0Replay region, and its
-//!   result key is derived here for the bench. Both are forgotten at the reboot.
+//!   result key is made from the hardware TRNG for this boot. Both are forgotten at the reboot.
 //! - **One job per boot.** The join allocates from the kernel's bump heap; a dispatcher that runs job after job needs
 //!   a fixed workspace first.
 //!
@@ -50,10 +50,18 @@ static mut PHASE: u8 = NOT_ARMED;
 static mut SEED: [u8; 32] = [0; 32];
 static mut RUN: Slot<Run> = Slot::empty();
 
-/// At boot, when the signer's keys are installed (`condsign::metal_check`): derive the node's result key for this
-/// bench run and let the loop start the job.
-pub fn arm(srk: &[u8; 32]) {
-    let k = crate::condsign::bench_node_seed(srk);
+/// At boot, when the signer's keys are installed (`condsign::metal_check`): make the node's result key for this boot
+/// and let the loop start the job. The key is 256 bits from the hardware TRNG, not derived from the device key: the
+/// node's replay record is in RAM here, so nothing of this node outlives the boot. No TRNG, no node (fail closed).
+pub fn arm() {
+    let mut k = [0u8; 32];
+    for c in k.chunks_exact_mut(8) {
+        let Some(w) = arch_aarch64::rng200::next_word_strict() else {
+            kprint!(" [AP-JOIN] SKIP the hardware TRNG gave no word: no result key, no node, no job\n");
+            return;
+        };
+        c.copy_from_slice(&w.to_le_bytes());
+    }
     unsafe {
         SEED = k;
         PHASE = ARMED;

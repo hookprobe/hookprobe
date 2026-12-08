@@ -43,7 +43,7 @@ Core 0 was away from the access point loop for at most 3.9 ms in one pass.
   frame and the harness ended the job as aborted. A verified answer on the device is the next step (a model the
   worker cores can load in an AP image).
 - The job is the issuer's fixture, not a detection of that boot.
-- The node's replay record was in RAM and its result key was derived for the bench; both are gone at the reboot.
+- The node's replay record was in RAM and its result key was per-boot; both are gone at the reboot. (In the run above the key was derived from the device key with a bench label; the merged code takes 256 bits from the hardware TRNG instead, see "After the run".)
 - One job per boot: the join allocates from the bump heap. A dispatcher needs a fixed workspace.
 - `session closed None`: the harness did not ask to close the session on this aborted end. Not looked into.
 - A call still running at the harness's deadline is not cut (as in `[P-join]`).
