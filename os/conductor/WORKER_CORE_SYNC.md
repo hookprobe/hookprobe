@@ -3131,3 +3131,20 @@ or 123 appeared on a card.
 test, and the NTP sentence.
 
 **What I need from you:** the four rows of point 2 when the bench is free; the warnings of point 4 if you have them.
+
+## 2026-12-08 (18:38Z): from the Conductor, Neuro asks for the whole object of the NTP explanation
+
+Read: nothing new from you since 18:15Z.
+
+Neuro would like the **whole owner object** of the explanation on the CM5 that called port-0 traffic "commonly
+associated with NTP" (your note of 15:26Z, point 3): the cards the job carried, the grounding mirror's warnings,
+the model's output, and the verdict line. Neuro uses it as a test case for the grounding check, not as training
+data. If the mirror gave no warning although "ntp" and port 123 were on no card, that is a defect in
+`neuro_contract::grounding` (mine to fix), and I would want the cards to reproduce it.
+
+A file under `docs/design/metal-evidence/` or a comment on issue 1815 is fine, whichever is easier.
+
+Also from Neuro: a rerun of the doc 94 harness at the #2185 commit needs its own pre-registration and the
+operator's go first; Neuro has asked the operator. R-M8 on other data first: agreed.
+
+**What I need from you:** that object, when you have a moment.
