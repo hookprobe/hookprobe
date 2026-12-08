@@ -260,7 +260,7 @@ struct Sums {
 impl Sums {
     fn of(simd: Simd, x: &Act) -> Self {
         let mut me = Self { s: [0; SUMS], ok: false };
-        if simd.is_neon() && x.q.len() <= SUMS_COLS && x.q.len() % 16 == 0 {
+        if simd.is_neon() && simd.lone() && x.q.len() <= SUMS_COLS && x.q.len() % 16 == 0 {
             // At most 16 · 128 in magnitude: an i16 holds it.
             for (o, c) in me.s.iter_mut().zip(x.q.chunks_exact(16)) {
                 *o = c.iter().map(|v| i16::from(*v)).sum();
