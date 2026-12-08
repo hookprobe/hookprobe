@@ -3,8 +3,8 @@
 //!
 //! **What it is.** A map from a 42-bit key to one 4 KiB block, kept on a block device so that after a loss of
 //! power at any moment the device holds exactly the state of some commit: the last one that completed, or the
-//! one in flight. It is the commit machinery the format is built on, not the format: there are no
-//! objects, manifests, snapshots or encryption yet.
+//! one in flight. The commit machinery the format is built on; the object layer on top of it is
+//! [`object`] (staged chunks, object generations, snapshots with locks).
 //!
 //! **How it stays consistent** (the rules of the storage baseline: copy-on-write, transactional root updates,
 //! checksummed records, no in-place change of committed metadata, no acknowledgement before durability):
@@ -33,6 +33,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod object;
 pub mod root;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
@@ -81,6 +82,16 @@ pub enum FsError {
     Key,
     /// The device is too small, or the bitmap the caller gave does not cover it.
     Size,
+    /// A staged chunk, an object or a snapshot that the operation names does not exist.
+    Missing,
+    /// A staged chunk's hash is not the one the caller expects.
+    Mismatch,
+    /// A snapshot is locked until a later time.
+    Locked,
+    /// Larger than the format allows (a chunk, a manifest, a label, an object's chunk count).
+    TooLarge,
+    /// A snapshot of that number exists.
+    Exists,
 }
 
 impl From<IoError> for FsError {
@@ -165,7 +176,7 @@ impl<'m> Space<'m> {
         self.next = RING;
     }
 
-    fn mark(&mut self, n: u64) {
+    pub(crate) fn mark(&mut self, n: u64) {
         if n < self.blocks {
             if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| self.bits.get_mut(i)) {
                 *w |= 1 << (n % 64);
@@ -175,6 +186,33 @@ impl<'m> Space<'m> {
 
     pub fn used(&self, n: u64) -> bool {
         n >= self.blocks || usize::try_from(n / 64).ok().and_then(|i| self.bits.get(i)).is_none_or(|w| w & (1 << (n % 64)) != 0)
+    }
+
+    /// `n` free blocks in a row, marked used: the first of them.
+    pub(crate) fn take_run(&mut self, n: u64) -> Option<u64> {
+        if n == 0 || n > self.blocks - RING {
+            return None;
+        }
+        // From where the last search ended to the end, then from the start of the data area.
+        for (from, to) in [(self.next, self.blocks), (RING, self.next.min(self.blocks))] {
+            let mut run = 0u64;
+            for b in from..to {
+                if self.used(b) {
+                    run = 0;
+                    continue;
+                }
+                run += 1;
+                if run == n {
+                    let first = b + 1 - n;
+                    for x in first..=b {
+                        self.mark(x);
+                    }
+                    self.next = b + 1;
+                    return Some(first);
+                }
+            }
+        }
+        None
     }
 
     /// A free block, marked used.
@@ -198,14 +236,16 @@ impl<'m> Space<'m> {
 
 /// A mounted store.
 pub struct Fs<'m, D: BlockDev> {
-    dev: D,
-    space: Space<'m>,
+    pub(crate) dev: D,
+    pub(crate) space: Space<'m>,
     /// One block of scratch for tree nodes.
-    node: &'m mut Block,
+    pub(crate) node: &'m mut Block,
+    /// A second block of scratch, for records read while a tree node is in `node`.
+    pub(crate) scratch: Block,
     /// The root as of the last commit, and the tree as changed since.
-    committed: Root,
-    tree: Ptr,
-    dirty: bool,
+    pub(crate) committed: Root,
+    pub(crate) tree: Ptr,
+    pub(crate) dirty: bool,
 }
 
 impl<'m, D: BlockDev> Fs<'m, D> {
@@ -248,13 +288,14 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let blocks = dev.blocks();
         let mut space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
         let (committed, newest) = Self::survey(&mut dev, &mut space, node)?;
-        Ok((Self { dev, space, node, committed, tree: committed.tree, dirty: false }, newest))
+        Ok((Self { dev, space, node, scratch: [0u8; BLOCK], committed, tree: committed.tree, dirty: false }, newest))
     }
 
     /// Read the ring, mark every block a whole root names, and give the newest root whose tree is whole,
     /// with the generation of the newest root block (whole tree or not).
     fn survey(dev: &mut D, space: &mut Space<'_>, node: &mut Block) -> Result<(Root, u64), FsError> {
         space.clear();
+        let mut scratch = [0u8; BLOCK];
         let mut roots = [None; RING as usize];
         for (n, slot) in (0..RING).zip(roots.iter_mut()) {
             dev.read(n, node)?;
@@ -264,7 +305,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let mut best: Option<Root> = None;
         for r in roots.iter().flatten() {
             // A root counts only if its whole tree can be read: its blocks are then kept from reuse.
-            if tree::walk(dev, node, r.tree, &mut |n| space.mark(n)).is_ok() && best.is_none_or(|b| r.generation > b.generation) {
+            if mark_tree(dev, node, &mut scratch, space, r.tree, tree::LEVELS - 1, 0).is_ok() && best.is_none_or(|b| r.generation > b.generation) {
                 best = Some(*r);
             }
         }
@@ -278,6 +319,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// The block stored under `key`, if any.
     pub fn get(&mut self, key: u64, out: &mut Block) -> Result<bool, FsError> {
+        raw_key(key)?;
         let p = tree::lookup(&mut self.dev, self.node, self.tree, key)?;
         if p.is_none() {
             return Ok(false);
@@ -286,8 +328,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(true)
     }
 
-    /// Store `data` under `key`. It is part of the next commit, not of the device's state before it.
+    /// Store `data` under `key` (a key of the raw block table: below 2^40). It is part of the next commit, not
+    /// of the device's state before it.
     pub fn put(&mut self, key: u64, data: &Block) -> Result<(), FsError> {
+        raw_key(key)?;
         let n = self.space.take().ok_or(FsError::Full)?;
         self.dev.write(n, data)?;
         let p = Ptr { a: n, b: 0, sum: sum(data) };
@@ -296,10 +340,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Remove `key`. Its block stays untouched on the device until no root in the ring names it.
     pub fn delete(&mut self, key: u64) -> Result<(), FsError> {
+        raw_key(key)?;
         self.set(key, Ptr::NONE)
     }
 
-    fn set(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
+    pub(crate) fn set(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
         self.tree = tree::update(&mut self.dev, self.node, &mut self.space, self.tree, key, p)?;
         self.dirty = true;
         Ok(())
@@ -345,6 +390,76 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     pub fn into_dev(self) -> D {
         self.dev
     }
+}
+
+/// The raw block table is keys below 2^40; the other tables are the object layer's ([`object`]).
+fn raw_key(key: u64) -> Result<(), FsError> {
+    if key >> object::TABLE_SHIFT == 0 {
+        Ok(())
+    } else {
+        Err(FsError::Key)
+    }
+}
+
+/// Mark everything the tree under `p` names, and what its records name: tree nodes (both copies), data blocks,
+/// the extents of object records and staged chunks, and the whole tree of every snapshot. A node already marked
+/// was walked in full before (blocks are never rewritten), so it is not walked again: shared subtrees and nested
+/// snapshots cost one walk. A node is marked only after its subtree has been walked without error, so a subtree
+/// that failed once is walked, and fails, again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, space: &mut Space<'_>, p: Ptr, level: u32, prefix: u64) -> Result<(), FsError> {
+    if p.is_none() || space.used(p.a) {
+        return Ok(());
+    }
+    read_checked(dev, p, node)?;
+    for i in 0..tree::FANOUT {
+        let e = tree::entry(node, i);
+        if e.is_none() {
+            continue;
+        }
+        let k = (prefix << tree::BITS) | i as u64;
+        if level > 0 {
+            mark_tree(dev, node, scratch, space, e, level - 1, k)?;
+            tree::reread(dev, p, node)?;
+            continue;
+        }
+        if !space.used(e.a) {
+            match k >> object::TABLE_SHIFT {
+                object::OBJECTS | object::STAGED => {
+                    read_checked(dev, e, scratch)?;
+                    object::each_extent(scratch, &mut |x| {
+                        for b in x.start..x.start.saturating_add(u64::from(x.blocks)) {
+                            space.mark(b);
+                        }
+                    })?;
+                }
+                object::SNAPSHOTS => {
+                    read_checked(dev, e, scratch)?;
+                    let top = object::snapshot_tree(scratch)?;
+                    mark_tree(dev, node, scratch, space, top, tree::LEVELS - 1, 0)?;
+                    tree::reread(dev, p, node)?;
+                }
+                _ => {}
+            }
+        }
+        space.mark(e.a);
+        if e.b != 0 {
+            space.mark(e.b);
+        }
+    }
+    space.mark(p.a);
+    if p.b != 0 {
+        space.mark(p.b);
+    }
+    Ok(())
+}
+
+/// Write `b` to two free blocks: the pointer to it.
+pub(crate) fn write_meta<D: BlockDev>(dev: &mut D, space: &mut Space<'_>, b: &Block) -> Result<Ptr, FsError> {
+    let (a, c) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
+    dev.write(a, b)?;
+    dev.write(c, b)?;
+    Ok(Ptr { a, b: c, sum: sum(b) })
 }
 
 /// Read the block `p` names into `out`, from whichever copy matches its sum.

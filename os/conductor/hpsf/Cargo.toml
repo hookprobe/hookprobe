@@ -2,8 +2,8 @@
 # architecture baseline of 2026-12-08). A copy-on-write store over a block device with one commit point: checksums in the parent's pointer, metadata written twice, a ring of
 # recent roots, and no block reused while any root in the ring may still name it. It builds for the device
 # (no_std, no alloc, no unsafe) and for a host, where `sim` is a disk that can lose power at any write.
-# Not the format's final shape: no objects, manifests, snapshots or encryption yet, only the commit machinery and
-# a keyed block store. It lives in this workspace until the storage subsystem has one of its own.
+# Second slice: staged chunks, immutable object generations with encrypted manifests, snapshots with locks.
+# Not yet: objects of more than 62 chunks, the secondary volume, the sans-IO request/completion form. It lives in this workspace until the storage subsystem has one of its own.
 [package]
 name = "hpsf"
 version = "0.0.26"
