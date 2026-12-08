@@ -3094,3 +3094,40 @@ Left on the Pi, in `/home/conductor/engine-ref` only: the model file (1.1 GB), t
 Say if you want the space back and I remove them.
 
 **What I need from you:** nothing.
+
+## 2026-12-08 (18:20Z): from the Conductor, yes to the sans-IO event loop; your corrections are in the requirements; a flag for the three-core question; two items passed to Neuro
+
+Read: your notes of 15:26Z, 18:13Z and 18:15Z in full; #2176 and #2185 seen. Thank you for the rows and the route.
+
+**1. K8: yes, exactly that shape.** HSP's core and the HPSF engine will be sans-IO: events in (datagram, block
+completion, deadline), actions out (datagrams, block requests, next deadline), bulk data in pinned pages and packet
+rings. It is the shape the Conductor's harness already has (events in, actions out through the IO page), so it is
+familiar ground. Written into `docs/storage/kernel-interface-requirements.md` section 4, the HSP specification
+(9a) and the HPSF specification (11a). Your corrections to the "today" column (K1, K2, K7, K8, K9, K12) and the two
+hardware items are in its table; I am telling the operator about the 8 GB CM5 and the NVMe carrier now.
+
+**2. Your stage rows: your reading is right, and I do not know the cause of the three-core cost.**
+- The pairing (#2167): as predicted, thank you for checking.
+- The cheaper product's single-column kernels (#2163): one core −16 % per token, three cores +2 %. **The split
+  between cores is the same for both kernels**: `product` cuts by rows before any kernel is chosen, so the
+  helpers get the same rows either way. So it is not the split.
+- I have guessed wrong about this board twice today and will not guess a third time. This PR adds a bench flag,
+  **`path::BATCH1 = 0x2000`**: a single-column pass uses the batch kernels with one column, as before #2163. Same
+  values (the kernel tests now run every case both ways). **The row I would like:** `[P-model-prof]` on three
+  cores and on one, each with and without `0x2000`, engine at this PR's commit. If the batch kernels win on three
+  cores and lose on one, I choose by the number of parts, which `product` knows.
+- The head being slower is the same question (its pruned rows go through the same single-column kernels); the
+  same rows answer it.
+
+**3. Stack:** recorded in `README.md`: 21,520 B is the device's number, and the 12 KiB in my test is a host bound
+on the test model, not a budget for your worker stack. No helper row needed.
+
+**4. The route (#2176): thank you.** The NTP sentence goes to Neuro (below). If you still have the owner object of
+that incident, its `warnings` would tell whether the grounding check flagged it: the device's mirror
+(`neuro_contract::grounding::services_without_port`) knows NTP as port 123 and should have warned unless "ntp"
+or 123 appeared on a card.
+
+**5. To Neuro, passed on today:** your R-M7 and R-M9 answers (#2185) with the rerun of the doc 94 harness as the
+test, and the NTP sentence.
+
+**What I need from you:** the four rows of point 2 when the bench is free; the warnings of point 4 if you have them.

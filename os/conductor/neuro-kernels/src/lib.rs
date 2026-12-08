@@ -45,7 +45,7 @@ pub const fn group_bytes(cols: usize) -> usize {
 
 /// Which implementation may run. `Scalar` is always available and is the reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Simd(Kind, u16);
+pub struct Simd(Kind, u16, bool);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -55,7 +55,7 @@ enum Kind {
 }
 
 impl Simd {
-    pub const SCALAR: Simd = Simd(Kind::Scalar, 0);
+    pub const SCALAR: Simd = Simd(Kind::Scalar, 0, false);
 
     /// NEON + DotProd. Exists only in hard-float AArch64 builds (`aarch64-unknown-none`); the softfloat
     /// build used by every heqk server today has no SIMD path at all.
@@ -66,7 +66,7 @@ impl Simd {
     /// holds the KR-1 `FpSimd` grant).
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     pub const unsafe fn neon_dot() -> Simd {
-        Simd(Kind::NeonDot, 0)
+        Simd(Kind::NeonDot, 0, false)
     }
 
     /// The same kernels, asking the cache for the weights `bytes` ahead of where a packed matrix is being
@@ -75,7 +75,20 @@ impl Simd {
     /// over one column has so much arithmetic per cache line that the lines the core's window can ask for
     /// early are few; whether it pays is for the device to show. Rounded down to whole cache lines.
     pub const fn ahead(self, bytes: u16) -> Simd {
-        Simd(self.0, bytes & !63)
+        Simd(self.0, bytes & !63, self.2)
+    }
+
+    /// The same kernels, but a pass over one column uses the several-column kernels with one column, as before
+    /// the single-column kernels existed (`kqp` and `kqf`). Both give the same values; this exists so that one
+    /// device image can time the two on the same job (a bench flag; the CM5 measured the single-column kernels
+    /// faster on one core and slower on three, 2026-12-08).
+    pub const fn batch_only(self) -> Simd {
+        Simd(self.0, self.1, true)
+    }
+
+    /// Whether the single-column kernels may be used.
+    pub const fn lone(self) -> bool {
+        !self.2
     }
 
     /// The distance of [`Simd::ahead`], in bytes.
