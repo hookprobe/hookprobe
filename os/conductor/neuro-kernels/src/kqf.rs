@@ -234,8 +234,8 @@ fn groups(simd: Simd, kind: Kq, grp: &[u8], xs: &[Act], ks: &[i32; MAX_BATCH], o
         // with one common length, at most `MAX_BATCH` of them; the token carries the CPU promise.
         unsafe {
             match kind {
-                Kq::Q4K => neon::group_q4k(grp.as_ptr(), xs, ks, out),
-                Kq::Q6K => neon::group_q6k(grp.as_ptr(), xs, ks, out),
+                Kq::Q4K => neon::group_q4k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
+                Kq::Q6K => neon::group_q6k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
             }
         };
         return;
@@ -360,7 +360,7 @@ mod neon {
     /// `scale.len() == q.len() / 32`; `g` points at `q.len() / 256 * 608` readable bytes; the CPU has NEON +
     /// DotProd with FP/SIMD enabled.
     #[target_feature(enable = "neon,dotprod")]
-    pub unsafe fn group_q4k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], out: &mut [[i64; 4]; MAX_BATCH]) {
+    pub unsafe fn group_q4k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let zero = vdupq_n_s32(0);
         let z8 = vdupq_n_s8(0);
@@ -375,6 +375,9 @@ mod neon {
             let (mut sa, mut ma) = ([zero; MAX_BATCH], [zero; MAX_BATCH]);
             for pair in 0..4 {
                 let q = p.add(32 + 144 * pair);
+                if ahead != 0 {
+                    crate::prefetch(q.wrapping_add(ahead), 3);
+                }
                 let (mut wl, mut wh) = ([[z8; 2]; 4], [[z8; 2]; 4]);
                 for r in 0..4 {
                     let (v0, v1) = (vld1q_u8(q.add(16 + 32 * r)), vld1q_u8(q.add(32 + 32 * r)));
@@ -423,7 +426,7 @@ mod neon {
     /// # Safety
     /// As [`group_q4k`], with records of 848 bytes.
     #[target_feature(enable = "neon,dotprod")]
-    pub unsafe fn group_q6k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], out: &mut [[i64; 4]; MAX_BATCH]) {
+    pub unsafe fn group_q6k(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let m2 = vdupq_n_u8(3);
         let off = vdupq_n_u8(32);
@@ -437,6 +440,9 @@ mod neon {
             let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
             for half in 0..2 {
                 let q = p.add(16 + 416 * half);
+                if ahead != 0 {
+                    crate::prefetch(q.wrapping_add(ahead), 7);
+                }
                 // vals[r][part][sub]: row r's two 16s of each of the half's four groups of 32.
                 let mut vals = [[[vdupq_n_s8(0); 2]; 4]; 4];
                 for r in 0..4 {

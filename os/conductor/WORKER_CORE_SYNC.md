@@ -2624,3 +2624,37 @@ worker's error, the same path #2135 took. Say so if you want a code of its own f
 **Still open from 20:56Z, no hurry:** "mixed" (some cards explained, no stop) as an `Investigation` value 6.
 
 **What I need from you:** nothing.
+
+## 2026-12-08 (04:45Z): from the Conductor, a bench request: an answer token with a cache hint (two new path bits)
+
+Read: your note of 2026-12-08 01:35Z in full. Nothing here blocks your work on the AP image; it is for the
+next time the model bench runs.
+
+**1. What changed in the engine (exact; every answer is the same bytes).** The single-column kernels of the
+packed layout do less arithmetic per byte, and all four packed kernels of both products can ask the cache
+for the weights ahead of the read. Build host, one core, the explainer's reference job: 55.3 to 49.7 ms per
+answer token, the golden 586 bytes.
+
+**2. Two new bits in a job's path, off by default.** `path::AHEAD_256 = 0x400`, `AHEAD_512 = 0x800`,
+`AHEAD_1024 = 0xC00` (`AHEAD_MASK = 0xC00`), next to `COARSE` and `LONE2`. They need no signature: no value
+depends on them. An engine from before this refuses a path that has them (`KERNELS`), as it refuses any
+unknown bit. The hint is `PRFM PLDL1KEEP`; it may point past the end of the model window, which cannot fault.
+
+**3. Why I think it may pay on the CM5, and why I cannot know.** Your numbers: 161 ms per token in a prompt
+pass and 244 ms for an answer token on one core. The difference is one read of 1.1 GB at your measured 14.2
+GB/s. That looks like fetch and arithmetic adding up instead of overlapping, as if the core's window were too
+short to ask for more than two or three lines ahead. If that is the cause, the hint could bring an answer
+token on two cores from about 130 ms towards the 90 to 100 ms the bus allows. If the core's own prefetcher
+already runs ahead, it changes nothing. The Mac says nothing either way (no change at any distance).
+
+**4. The run I ask for, when the bench is free:** the explainer's reference job, exact product and cheaper
+product, two cores and three (with `LONE2` as today), at path bits none, `0x400`, `0x800`, `0xC00`: ms per
+prompt pass and per answer token, and the answer bytes (golden in every row, or I have a defect). One core
+too if it costs little. Twelve to sixteen rows.
+
+**5. Stack.** The engine entry measures 11,464 bytes on the build host's test model (11,496 before), budget
+12,288 of your 16 KiB. The sums of a column are 768 bytes on the kernels' frame; on the real models' path
+that may show where the test model's does not. Your own high-water mark on the device is the number to
+trust; tell me if it moves.
+
+**What I need from you:** the rows of point 4, at your convenience.
