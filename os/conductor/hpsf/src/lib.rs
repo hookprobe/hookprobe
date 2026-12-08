@@ -35,6 +35,7 @@
 
 pub mod object;
 pub mod root;
+pub mod sansio;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
 pub mod tree;
@@ -54,6 +55,9 @@ pub enum IoError {
     Range,
     /// The device failed the request.
     Device,
+    /// Not done yet: the block is not in the cache, or the write queue is full ([`sansio`]). The operation was
+    /// undone; run it again once the event loop has read what it needs or written what is queued.
+    Pending,
 }
 
 /// A block device as the engine needs it. A write may stay in the device's cache until [`BlockDev::flush`]
@@ -63,6 +67,44 @@ pub trait BlockDev {
     fn read(&mut self, n: u64, out: &mut Block) -> Result<(), IoError>;
     fn write(&mut self, n: u64, data: &Block) -> Result<(), IoError>;
     fn flush(&mut self) -> Result<(), IoError>;
+    /// The flush that makes commit `generation` durable. A device that completes flushes later than it is asked
+    /// ([`sansio::CacheDev`]) records which commit the flush confirms; the default is a plain flush.
+    fn flush_commit(&mut self, generation: u64) -> Result<(), IoError> {
+        let _ = generation;
+        self.flush()
+    }
+    /// Where the device's queue of requests stands, before an operation ([`Fs::run`]). Default: nothing queued.
+    fn checkpoint(&mut self) -> usize {
+        0
+    }
+    /// Forget every request queued since `checkpoint`: the operation that made them was undone.
+    fn rollback(&mut self, checkpoint: usize) {
+        let _ = checkpoint;
+    }
+}
+
+impl<T: BlockDev + ?Sized> BlockDev for &mut T {
+    fn blocks(&self) -> u64 {
+        (**self).blocks()
+    }
+    fn read(&mut self, n: u64, out: &mut Block) -> Result<(), IoError> {
+        (**self).read(n, out)
+    }
+    fn write(&mut self, n: u64, data: &Block) -> Result<(), IoError> {
+        (**self).write(n, data)
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        (**self).flush()
+    }
+    fn flush_commit(&mut self, generation: u64) -> Result<(), IoError> {
+        (**self).flush_commit(generation)
+    }
+    fn checkpoint(&mut self) -> usize {
+        (**self).checkpoint()
+    }
+    fn rollback(&mut self, checkpoint: usize) {
+        (**self).rollback(checkpoint)
+    }
 }
 
 /// Why an operation did not happen.
@@ -155,7 +197,19 @@ pub struct Space<'m> {
     blocks: u64,
     /// Where the next search starts.
     next: u64,
+    /// While an operation runs ([`Fs::run`]): the runs of blocks it took, to give back if it is undone.
+    undo: [(u64, u64); UNDO],
+    undo_len: usize,
+    logging: bool,
+    /// The undo log overflowed: the operation cannot be undone exactly.
+    undo_lost: bool,
+    /// The bitmap was rebuilt (cleared) during the operation.
+    cleared: bool,
+    next_at_start: u64,
 }
+
+/// Runs of blocks one operation may take and still be undone.
+const UNDO: usize = 256;
 
 impl<'m> Space<'m> {
     /// Words of bitmap a device of `blocks` blocks needs.
@@ -164,10 +218,11 @@ impl<'m> Space<'m> {
     }
 
     fn new(bits: &'m mut [u64], blocks: u64) -> Option<Self> {
-        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING })
+        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING })
     }
 
     fn clear(&mut self) {
+        self.cleared = true;
         self.bits.fill(0);
         // The ring is never handed out.
         for n in 0..RING {
@@ -207,6 +262,7 @@ impl<'m> Space<'m> {
                     for x in first..=b {
                         self.mark(x);
                     }
+                    self.log(first, n);
                     self.next = b + 1;
                     return Some(first);
                 }
@@ -221,11 +277,64 @@ impl<'m> Space<'m> {
             let n = RING + (self.next - RING + step) % (self.blocks - RING);
             if !self.used(n) {
                 self.mark(n);
+                self.log(n, 1);
                 self.next = n + 1;
                 return Some(n);
             }
         }
         None
+    }
+
+    fn unmark(&mut self, n: u64) {
+        if n >= RING && n < self.blocks {
+            if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| self.bits.get_mut(i)) {
+                *w &= !(1 << (n % 64));
+            }
+        }
+    }
+
+    /// Record a run taken during an operation (merged with the last run when it continues it).
+    fn log(&mut self, first: u64, n: u64) {
+        if !self.logging {
+            return;
+        }
+        if let Some(last) = self.undo_len.checked_sub(1).and_then(|i| self.undo.get_mut(i)) {
+            if last.0 + last.1 == first {
+                last.1 += n;
+                return;
+            }
+        }
+        match self.undo.get_mut(self.undo_len) {
+            Some(slot) => {
+                *slot = (first, n);
+                self.undo_len += 1;
+            }
+            None => self.undo_lost = true,
+        }
+    }
+
+    fn begin_op(&mut self) {
+        (self.logging, self.undo_len, self.undo_lost, self.cleared, self.next_at_start) = (true, 0, false, false, self.next);
+    }
+
+    /// Give back what the operation took. False if that cannot be done exactly (the bitmap must be rebuilt).
+    fn abort_op(&mut self) -> bool {
+        self.logging = false;
+        if self.undo_lost || self.cleared {
+            return false;
+        }
+        for i in 0..self.undo_len {
+            let (first, n) = self.undo.get(i).copied().unwrap_or((0, 0));
+            for b in first..first + n {
+                self.unmark(b);
+            }
+        }
+        self.next = self.next_at_start;
+        true
+    }
+
+    fn end_op(&mut self) {
+        self.logging = false;
     }
 
     /// Blocks in use (the ring included).
@@ -244,6 +353,8 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) scratch: Block,
     /// The root as of the last commit, and the tree as changed since.
     pub(crate) committed: Root,
+    /// The bitmap may name blocks no root names, or miss some: rebuild it before the next operation.
+    needs_survey: bool,
     pub(crate) tree: Ptr,
     pub(crate) dirty: bool,
 }
@@ -288,7 +399,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let blocks = dev.blocks();
         let mut space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
         let (committed, newest) = Self::survey(&mut dev, &mut space, node)?;
-        Ok((Self { dev, space, node, scratch: [0u8; BLOCK], committed, tree: committed.tree, dirty: false }, newest))
+        Ok((Self { dev, space, node, scratch: [0u8; BLOCK], committed, needs_survey: false, tree: committed.tree, dirty: false }, newest))
     }
 
     /// Read the ring, mark every block a whole root names, and give the newest root whose tree is whole,
@@ -305,11 +416,60 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let mut best: Option<Root> = None;
         for r in roots.iter().flatten() {
             // A root counts only if its whole tree can be read: its blocks are then kept from reuse.
-            if mark_tree(dev, node, &mut scratch, space, r.tree, tree::LEVELS - 1, 0).is_ok() && best.is_none_or(|b| r.generation > b.generation) {
+            // A block the device does not have yet is not damage: the whole survey waits for it.
+            let whole = match mark_tree(dev, node, &mut scratch, space, r.tree, tree::LEVELS - 1, 0) {
+                Err(FsError::Io(IoError::Pending)) => return Err(FsError::Io(IoError::Pending)),
+                r => r.is_ok(),
+            };
+            if whole && best.is_none_or(|b| r.generation > b.generation) {
                 best = Some(*r);
             }
         }
         best.map(|b| (b, newest)).ok_or(FsError::NoRoot)
+    }
+
+    /// Run `op` as one undoable step: either it completes, or (if it needed a block the device does not have yet,
+    /// [`IoError::Pending`]) everything it changed in memory is undone and the device forgets the requests it
+    /// queued, and the caller runs it again after the device has what it asked for. This is the engine's side of
+    /// the kernel's event loop (`docs/storage/kernel-interface-requirements.md`, section 4): the engine never
+    /// waits for the device.
+    ///
+    /// An operation is undone exactly: the tree, the last commit, the blocks it took and the requests it queued.
+    /// If it rebuilt the space map before it was undone (a reclaim), the map is rebuilt again first thing on the
+    /// next run.
+    pub fn run<R>(&mut self, mut op: impl FnMut(&mut Self) -> Result<R, FsError>) -> Result<R, FsError> {
+        if self.needs_survey {
+            let (r, _) = Self::survey(&mut self.dev, &mut self.space, self.node)?;
+            if r.generation != self.committed.generation || r.tree != self.committed.tree {
+                return Err(FsError::Damaged);
+            }
+            // Blocks of the working tree that no commit names yet: walk it too.
+            let mut scratch = [0u8; BLOCK];
+            mark_tree(&mut self.dev, self.node, &mut scratch, &mut self.space, self.tree, tree::LEVELS - 1, 0)?;
+            self.needs_survey = false;
+        }
+        let (tree, dirty, committed) = (self.tree, self.dirty, self.committed);
+        let cp = self.dev.checkpoint();
+        self.space.begin_op();
+        match op(self) {
+            Err(FsError::Io(IoError::Pending)) => {
+                (self.tree, self.dirty, self.committed) = (tree, dirty, committed);
+                self.dev.rollback(cp);
+                if !self.space.abort_op() {
+                    self.needs_survey = true;
+                }
+                Err(FsError::Io(IoError::Pending))
+            }
+            other => {
+                self.space.end_op();
+                other
+            }
+        }
+    }
+
+    /// The device, for the event loop that serves it between operations.
+    pub fn dev_mut(&mut self) -> &mut D {
+        &mut self.dev
     }
 
     /// The generation of the last commit.
@@ -361,7 +521,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let next = Root { generation: self.committed.generation + 1, tree: self.tree, blocks: self.committed.blocks };
         next.encode(self.node);
         self.dev.write(Root::slot(next.generation), self.node)?;
-        self.dev.flush()?;
+        self.dev.flush_commit(next.generation)?;
         self.committed = next;
         self.dirty = false;
         Ok(())
@@ -465,8 +625,14 @@ pub(crate) fn write_meta<D: BlockDev>(dev: &mut D, space: &mut Space<'_>, b: &Bl
 /// Read the block `p` names into `out`, from whichever copy matches its sum.
 pub(crate) fn read_checked<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block) -> Result<(), FsError> {
     for n in [p.a, p.b] {
-        if n != 0 && dev.read(n, out).is_ok() && sum(out) == p.sum {
-            return Ok(());
+        if n == 0 {
+            continue;
+        }
+        match dev.read(n, out) {
+            Ok(()) if sum(out) == p.sum => return Ok(()),
+            // Not read yet is not corrupt: the operation waits for it ([`Fs::run`]).
+            Err(IoError::Pending) => return Err(FsError::Io(IoError::Pending)),
+            _ => {}
         }
     }
     Err(FsError::Corrupt)
