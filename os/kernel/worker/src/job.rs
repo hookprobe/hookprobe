@@ -63,6 +63,20 @@ pub mod op {
     /// most (`conductor_engine_entry::path::LONE2`). It changes the job's time, never its answer; core 0 sets it when
     /// two helpers serve the job (CM5 2026-12-06: 152 -> 136 ms per answer token on three cores).
     pub const LONE2: u32 = 0x0001_0000;
+    /// Conductor #2139 (bench rows first): two FLAG bits core 0 may add to the same ops as [`LONE2`]: the cache hint
+    /// of the engine's packed kernels (`conductor_engine_entry::path::AHEAD_MASK`, at this flag shifted right by 8:
+    /// 0x4_0000 = 256 B ahead, 0x8_0000 = 512 B, 0xC_0000 = 1024 B). It changes the job's time, never its answer.
+    pub const AHEAD_MASK: u32 = 0x000C_0000;
+    /// `coarse-bench` feature only (bench rows): a FLAG on the same ops: the engine empties the kept cache before the
+    /// job, so the job feeds its whole prompt (a row that times the prompt pass needs it: the model's own product
+    /// decides the kept cache's product, so alternating the ops does not).
+    #[cfg(feature = "coarse-bench")]
+    pub const FRESH: u32 = 0x0010_0000;
+    /// The bits of an inference op that are flags, not the op: [`LONE2`] and [`AHEAD_MASK`] (and the bench's FRESH).
+    #[cfg(not(feature = "coarse-bench"))]
+    pub const INFER_FLAGS: u32 = LONE2 | AHEAD_MASK;
+    #[cfg(feature = "coarse-bench")]
+    pub const INFER_FLAGS: u32 = LONE2 | AHEAD_MASK | FRESH;
     /// KR-5 (bench `enginepair`): the HELPER side of one engine job on two worker cores. The helper runs the
     /// Conductor's `engine_help` on the pair's mate word until core 0 sets this worker's cancel flag (after the
     /// lead's Done); the lead's ENGINE_INFER / ENGINE_INVESTIGATE then hands it the lower half of every matrix
