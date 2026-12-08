@@ -163,7 +163,8 @@ boundaries sit in the gaps between attacks, so a few minutes' clock skew moves n
 
 ## 10. Result
 
-Run once, 2026-12-08 18:52–18:53 local time, on the Mac, from `origin/main` at `7eee8213`, after the operator's go.
+Run once, 2026-12-08 18:52–18:53 local time, on the Mac, from `origin/main` at `7eee8213`, after the operator's go. The go was given in the Neuro session
+on 2026-12-08: "Go, run doc 95".
 The aggregates are in [`data/h95/`](data/h95/).
 
 ### 10.1 Inputs as run
