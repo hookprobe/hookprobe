@@ -110,6 +110,13 @@ pub enum Investigation {
     /// model text is shown. The earlier verdict stands; the owner is shown the clearing tool's sentence
     /// ([`Harness::cleared_by`]).
     Cleared = 5,
+    /// The investigation ended without the stop rule (the model asked for nothing more, or the last check
+    /// was done), and at least one result on the way was typed `clears`: a check found a harmless
+    /// explanation that does not account for every card, or another result supported the alert, or the
+    /// clearing result was about no card at all. It takes the place of `NoCheck`
+    /// and `Checked` in that case, so those two now also say that no result cleared anything. Neuro counts
+    /// the same thing under the same name (doc 91). The sequence has every step.
+    Mixed = 6,
 }
 
 /// What one model call of an investigation led to. [`Harness::sequence`] gives them in order, so that anyone
@@ -1128,7 +1135,7 @@ impl Harness {
             }
             Ok(inv::Answer::NoTool) => {
                 self.note(Step::NO_TOOL, 0, Did::NoCheck, Then::StopNoCheck, 0);
-                return self.finish(out, Outcome::Investigated(Investigation::NoCheck));
+                return self.finish(out, Outcome::Investigated(self.or_mixed(Investigation::NoCheck)));
             }
             Ok(inv::Answer::Call(c)) => c,
         };
@@ -1188,11 +1195,11 @@ impl Harness {
         }
         if !allowed(class, tier, &self.env.policy) {
             self.conclude(finding, Then::StopClass);
-            return self.finish(out, Outcome::Investigated(Investigation::Checked));
+            return self.finish(out, Outcome::Investigated(self.or_mixed(Investigation::Checked)));
         }
         if self.step >= self.job.budget.max_steps {
             self.conclude(finding, Then::StopSteps);
-            return self.finish(out, Outcome::Investigated(Investigation::Checked));
+            return self.finish(out, Outcome::Investigated(self.or_mixed(Investigation::Checked)));
         }
         self.conclude(finding, Then::Next);
         let ToolCall::Investigate { entity, .. } = call else { return self.finish(out, Outcome::Aborted(Abort::HostProtocol)) };
@@ -1213,6 +1220,16 @@ impl Harness {
         }
         self.prompt_classes |= class.bit();
         self.begin_call(out);
+    }
+
+    /// `end`, or [`Investigation::Mixed`] when a result of this job was typed `clears` (the stop rule did not
+    /// fire, or the job would have ended as `Cleared`).
+    fn or_mixed(&self, end: Investigation) -> Investigation {
+        if self.sequence().iter().any(|s| s.did == Did::Ran && s.finding == Finding::Clears) {
+            Investigation::Mixed
+        } else {
+            end
+        }
     }
 
     /// `neuro_contract::stop` over this job: the cards as the model was shown them with the window's `REST`
