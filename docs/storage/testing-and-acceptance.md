@@ -45,7 +45,15 @@ manifests; zeroisation. **Evidence today: none; nothing is implemented.**
 
 Invalid lengths and encodings; malformed commands; stream and connection exhaustion; replayed requests; expired
 capabilities; invalid transfer tokens; connection migration; interruption and resumption; false discovery
-announcements; resource limits under attack. **Evidence today: none.**
+announcements; resource limits under attack.
+
+**Evidence today: the control-message encoding only** (`os/conductor/hsp-wire`, 2026-12-08). Deterministic CBOR in
+a strict profile, no alloc, no unsafe: the RFC 8949 examples in the profile read as the RFC says; 28 refusal cases
+(non-shortest integers and lengths, indefinite lengths, tags, floats, other simple values, keys out of order,
+duplicate keys, key types, invalid UTF-8, trailing bytes, lengths far past the input) each refused with its own
+error; size, nesting and item limits; a writer that refuses keys out of order; 300,000 arbitrary inputs with no
+panic, and every accepted one re-encoded byte for byte (one encoding per value). Nothing else of the protocol
+exists: commands, QUIC, authentication and capabilities are not built.
 
 ## 5. Performance (targets to be measured, not capabilities)
 

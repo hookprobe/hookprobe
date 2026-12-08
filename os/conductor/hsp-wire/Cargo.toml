@@ -1,0 +1,16 @@
+# hsp-wire: the control-message encoding of HSP, the HookProbe Storage Protocol (docs/storage/hsp-v1-spec.md,
+# section 5): deterministic CBOR (RFC 8949, section 4.2) in a strict profile, read and written over byte slices.
+# It is the first code that meets bytes from a client before any authentication, so: no_std, no alloc, no unsafe,
+# every length checked against the input before it is used, and a test that no input makes it panic.
+# Independent of the protocol's commands, which are not frozen (threat model first).
+[package]
+name = "hsp-wire"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
