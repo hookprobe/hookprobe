@@ -387,20 +387,12 @@ pub fn attend_with(simd: crate::Simd, q: &[i64], k: &[i16], ks: &[u8], v: &[i16]
             Some((n, _)) => dot_narrow(simd, n, kj),
             None => dot_wide(simd, qq, kj),
         };
-        let sh = i32::from(qs) + i32::from(kshift) - FRAC as i32;
-        let dq16 = if sh >= 0 { shl_sat(i128::from(dot), sh as u32) } else { rsr(i128::from(dot), (-sh) as u32) };
-        *s = mul_parts(sat(dq16), sc);
+        *s = score(dot, qs, kshift, sc);
         max = max.max(*s);
     }
     // Unnormalised probabilities (Q30), each folded with its V shift relative to the largest shift.
     let vmax = vs.get(..t).and_then(|s| s.iter().copied().max()).unwrap_or(0);
-    let mut sum: i64 = 0;
-    for (j, s) in w.iter_mut().enumerate() {
-        let e = exp_neg(s.saturating_sub(max));
-        sum += e;
-        let drop = u32::from(vmax - vs.get(j).copied().unwrap_or(0));
-        *s = if drop >= 63 { 0 } else { rsr(i128::from(e), drop) as i64 };
-    }
+    let sum = weights(w, max, vs, vmax);
     // out_c = Σ_j w_j · vq_jc · 2^vmax / sum      (|w| ≤ 2^30, |vq| < 2^15, t ≤ 2^17: fits i64)
     // The sums are built in `out`, one cached position after another: each V vector is read once, in the
     // order it lies in memory, and a position of weight 0 is not read at all. Integer sums do not depend on
@@ -436,13 +428,86 @@ pub fn attend_with(simd: crate::Simd, q: &[i64], k: &[i16], ks: &[u8], v: &[i16]
             }
         }
     }
+    normalise(out, sum, vmax);
+    true
+}
+
+/// One position's score in Q16 from its dot product: `Σ qq·kq · 2^(qs + ks_j)` is the dot product in Q32.
+#[inline]
+fn score(dot: i64, qs: u8, kshift: u8, sc: (i64, i32)) -> i64 {
+    let sh = i32::from(qs) + i32::from(kshift) - FRAC as i32;
+    let dq16 = if sh >= 0 { shl_sat(i128::from(dot), sh as u32) } else { rsr(i128::from(dot), (-sh) as u32) };
+    mul_parts(sat(dq16), sc)
+}
+
+/// Scores in `w` become unnormalised probabilities (Q30), each folded with its V shift relative to the
+/// largest shift `vmax`. Returns their sum before the folding.
+fn weights(w: &mut [i64], max: i64, vs: &[u8], vmax: u8) -> i64 {
+    let mut sum: i64 = 0;
+    for (j, s) in w.iter_mut().enumerate() {
+        let e = exp_neg(s.saturating_sub(max));
+        sum += e;
+        let drop = u32::from(vmax - vs.get(j).copied().unwrap_or(0));
+        *s = if drop >= 63 { 0 } else { rsr(i128::from(e), drop) as i64 };
+    }
+    sum
+}
+
+/// `out_c = out_c · 2^vmax / sum`, rounded to nearest (half away from zero).
+fn normalise(out: &mut [i64], sum: i64, vmax: u8) {
     for o in out.iter_mut() {
         let acc = *o;
         let num = shl_sat(i128::from(acc), u32::from(vmax));
         let den = i128::from(sum.max(1));
         *o = sat(if num >= 0 { (num + den / 2) / den } else { -((-num + den / 2) / den) });
     }
-    true
+}
+
+/// [`attend_with`] for two query heads that read the same cached keys and values (grouped-query attention:
+/// two query heads per key head). Each output is what `attend_with` gives for its query, bit for bit: the
+/// same sums of the same integer products. What differs is that every cached key and every cached value is
+/// read once for both heads and not once per head, which halves what attention reads from memory.
+///
+/// `qq` and `w` are scratch for one head each (`qq[i]` of head_dim, `w[i]` of length ≥ t).
+#[allow(clippy::too_many_arguments)]
+pub fn attend_pair_with(simd: crate::Simd, q: [&[i64]; 2], k: &[i16], ks: &[u8], v: &[i16], vs: &[u8], t: usize, scale: u32, qq: [&mut [i32]; 2], w: [&mut [i64]; 2], out: [&mut [i64]; 2]) -> bool {
+    let [qa, qb] = q;
+    let [qqa, qqb] = qq;
+    let [wa, wb] = w;
+    let [oa, ob] = out;
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon", not(feature = "attn15")))]
+    if simd.is_neon() {
+        let d = qa.len();
+        let Some(cells) = t.checked_mul(d) else { return false };
+        let ok = d != 0 && d <= 4096 && t != 0 && qb.len() == d && k.len() >= cells && v.len() >= cells && ks.len() >= t && vs.len() >= t;
+        if !(ok && qqa.len() == d && qqb.len() == d && wa.len() >= t && wb.len() >= t && oa.len() == d && ob.len() == d) {
+            return false;
+        }
+        let (Some(qsa), Some(qsb)) = (q_quant(qa, qqa), q_quant(qb, qqb)) else { return false };
+        let sc = single_parts(scale);
+        let (Some(wa), Some(wb)) = (wa.get_mut(..t), wb.get_mut(..t)) else { return false };
+        let (mut maxa, mut maxb) = (i64::MIN, i64::MIN);
+        for (((sa, sb), kj), &kshift) in wa.iter_mut().zip(wb.iter_mut()).zip(k.chunks_exact(d)).zip(ks) {
+            // SAFETY: `simd` is the caller's promise of NEON with FP/SIMD enabled; the three are `d` long.
+            let (da, db) = unsafe { neon::dot2(qqa, qqb, kj) };
+            *sa = score(da, qsa, kshift, sc);
+            *sb = score(db, qsb, kshift, sc);
+            maxa = maxa.max(*sa);
+            maxb = maxb.max(*sb);
+        }
+        let vmax = vs.get(..t).and_then(|s| s.iter().copied().max()).unwrap_or(0);
+        let (suma, sumb) = (weights(wa, maxa, vs, vmax), weights(wb, maxb, vs, vmax));
+        oa.fill(0);
+        ob.fill(0);
+        // SAFETY: as above; `v` holds `t` rows of `d` (checked) and both outputs are `d` long.
+        if unsafe { neon::weighted_sum2(wa, wb, v, d, oa, ob) } {
+            normalise(oa, suma, vmax);
+            normalise(ob, sumb, vmax);
+            return true;
+        }
+        // A weight that does not fit an `i32` (it never does): each head by itself, from the start.
+    }
+    attend_with(simd, qa, k, ks, v, vs, t, scale, qqa, wa, oa) && attend_with(simd, qb, k, ks, v, vs, t, scale, qqb, wb, ob)
 }
 
 /// The longest head the `attn15` experiment covers (its query is on the stack).
@@ -516,6 +581,128 @@ mod neon {
                 i += 1;
             }
             sum
+        }
+    }
+
+    /// `(Σ a_i · k_i, Σ b_i · k_i)`, each wrapping in `i64` as [`dot`] does: the two sums of `dot(a, k)` and
+    /// `dot(b, k)`, with `k` read and widened once.
+    ///
+    /// # Safety
+    /// `a.len() == b.len() == k.len()`, and the CPU has NEON with FP/SIMD enabled.
+    #[target_feature(enable = "neon")]
+    pub unsafe fn dot2(a: &[i32], b: &[i32], k: &[i16]) -> (i64, i64) {
+        let n = k.len();
+        let (ap, bp, kp) = (a.as_ptr(), b.as_ptr(), k.as_ptr());
+        let (mut a0, mut a1, mut b0, mut b1) = (vdupq_n_s64(0), vdupq_n_s64(0), vdupq_n_s64(0), vdupq_n_s64(0));
+        let mut i = 0;
+        // SAFETY (for the block): every read is at an index below `n`, inside all three slices.
+        unsafe {
+            while i + 4 <= n {
+                let y = vmovl_s16(vld1_s16(kp.add(i)));
+                let (x, z) = (vld1q_s32(ap.add(i)), vld1q_s32(bp.add(i)));
+                a0 = vmlal_s32(a0, vget_low_s32(x), vget_low_s32(y));
+                a1 = vmlal_high_s32(a1, x, y);
+                b0 = vmlal_s32(b0, vget_low_s32(z), vget_low_s32(y));
+                b1 = vmlal_high_s32(b1, z, y);
+                i += 4;
+            }
+            let (mut sa, mut sb) = (vaddvq_s64(vaddq_s64(a0, a1)), vaddvq_s64(vaddq_s64(b0, b1)));
+            while i < n {
+                let y = i64::from(*kp.add(i));
+                sa = sa.wrapping_add(i64::from(*ap.add(i)) * y);
+                sb = sb.wrapping_add(i64::from(*bp.add(i)) * y);
+                i += 1;
+            }
+            (sa, sb)
+        }
+    }
+
+    /// [`weighted_sum`] for two weight vectors over the same rows: `oa_c += Σ_j wa_j · v_jc` and
+    /// `ob_c += Σ_j wb_j · v_jc`, each row of `v` read once. A row is skipped when both its weights are 0; a
+    /// weight of 0 beside a non-zero one adds 0. Returns false if a weight does not fit an `i32`; the outputs
+    /// are then partly updated and the caller starts again.
+    ///
+    /// # Safety
+    /// `wa.len() == wb.len()`, `v.len() >= wa.len() * d`, both outputs are `d` long, and the CPU has NEON with
+    /// FP/SIMD enabled.
+    #[target_feature(enable = "neon")]
+    pub unsafe fn weighted_sum2(wa: &[i64], wb: &[i64], v: &[i16], d: usize, oa: &mut [i64], ob: &mut [i64]) -> bool {
+        let mut ws = [[0i32; 4]; 2];
+        let mut rows = [v.as_ptr(); 4];
+        let mut n = 0usize;
+        for (j, (&a, &b)) in wa.iter().zip(wb).enumerate() {
+            if a == 0 && b == 0 {
+                continue;
+            }
+            let (Ok(a32), Ok(b32)) = (i32::try_from(a), i32::try_from(b)) else { return false };
+            // SAFETY: `n < 4` here, and row `j` lies inside `v`.
+            unsafe {
+                *ws.get_unchecked_mut(0).get_unchecked_mut(n) = a32;
+                *ws.get_unchecked_mut(1).get_unchecked_mut(n) = b32;
+                *rows.get_unchecked_mut(n) = v.as_ptr().add(j * d);
+            }
+            n += 1;
+            if n == 4 {
+                // SAFETY: four rows of `d` inside `v`; both outputs are `d` long.
+                unsafe { add4x2(&ws, &rows, d, oa, ob) };
+                n = 0;
+            }
+        }
+        if n > 0 {
+            // Unused slots keep weight 0 and a valid row: they add nothing.
+            for slot in n..4 {
+                // SAFETY: `slot < 4`.
+                unsafe {
+                    *ws.get_unchecked_mut(0).get_unchecked_mut(slot) = 0;
+                    *ws.get_unchecked_mut(1).get_unchecked_mut(slot) = 0;
+                    *rows.get_unchecked_mut(slot) = *rows.get_unchecked(0);
+                }
+            }
+            // SAFETY: as above; slot 0 holds a row of this call because `n > 0`.
+            unsafe { add4x2(&ws, &rows, d, oa, ob) };
+        }
+        true
+    }
+
+    /// # Safety
+    /// Each of `rows` is readable for `d` values; both outputs are `d` long; NEON is available.
+    #[target_feature(enable = "neon")]
+    unsafe fn add4x2(ws: &[[i32; 4]; 2], rows: &[*const i16; 4], d: usize, oa: &mut [i64], ob: &mut [i64]) {
+        let (pa, pb) = (oa.as_mut_ptr(), ob.as_mut_ptr());
+        let [wa, wb] = *ws;
+        let ka = wa.map(|w| vdup_n_s32(w));
+        let kb = wb.map(|w| vdup_n_s32(w));
+        let mut c = 0;
+        // SAFETY (for the block): every index is below `d`.
+        unsafe {
+            while c + 4 <= d {
+                let (mut alo, mut ahi) = (vld1q_s64(pa.add(c)), vld1q_s64(pa.add(c + 2)));
+                let (mut blo, mut bhi) = (vld1q_s64(pb.add(c)), vld1q_s64(pb.add(c + 2)));
+                for i in 0..4 {
+                    let x = vmovl_s16(vld1_s16(rows.get_unchecked(i).add(c)));
+                    let (xl, xh) = (vget_low_s32(x), vget_high_s32(x));
+                    alo = vmlal_s32(alo, xl, *ka.get_unchecked(i));
+                    ahi = vmlal_s32(ahi, xh, *ka.get_unchecked(i));
+                    blo = vmlal_s32(blo, xl, *kb.get_unchecked(i));
+                    bhi = vmlal_s32(bhi, xh, *kb.get_unchecked(i));
+                }
+                vst1q_s64(pa.add(c), alo);
+                vst1q_s64(pa.add(c + 2), ahi);
+                vst1q_s64(pb.add(c), blo);
+                vst1q_s64(pb.add(c + 2), bhi);
+                c += 4;
+            }
+            while c < d {
+                let (mut a, mut b) = (*pa.add(c), *pb.add(c));
+                for i in 0..4 {
+                    let x = i64::from(*rows.get_unchecked(i).add(c));
+                    a = a.wrapping_add(i64::from(*wa.get_unchecked(i)) * x);
+                    b = b.wrapping_add(i64::from(*wb.get_unchecked(i)) * x);
+                }
+                *pa.add(c) = a;
+                *pb.add(c) = b;
+                c += 1;
+            }
         }
     }
 
