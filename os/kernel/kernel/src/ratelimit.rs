@@ -189,7 +189,10 @@ pub fn mac_flood_over(port: u64, mac_key: u64, threshold: u64) -> u64 {
 /// ordinary ARP / DHCP / NetBIOS chatter crossed it and the rate limit then dropped EVERYONE's broadcasts
 /// (metal 2026-11-10: an unattributed "Broadcast storm (DROP)" on the bench). Legit traffic must pass
 /// (ADR 0023); only the flooding source is shed.
-pub fn bcast_over_src(port: u64, mac_key: u64, threshold: u64) -> u64 {
+///
+/// Returns this source's broadcast/multicast frame count in the current window, this frame included (1 at a new
+/// window). Rule 112 alerts above one level and caps only above a far higher one (Neuro doc 94 R-M7).
+pub fn bcast_count_src(port: u64, mac_key: u64) -> u64 {
     let p = (port as usize) % FANOUT_PORTS;
     let i = slot(mac_key, BCAST_SRC);
     let now = cntpct();
@@ -200,10 +203,9 @@ pub fn bcast_over_src(port: u64, mac_key: u64, threshold: u64) -> u64 {
         BSRC_KEY[p][i].store(mac_key, Ordering::Relaxed);
         BSRC_WIN[p][i].store(now, Ordering::Relaxed);
         BSRC_COUNT[p][i].store(1, Ordering::Relaxed);
-        return 0;
+        return 1;
     }
-    let c = BSRC_COUNT[p][i].fetch_add(1, Ordering::Relaxed) + 1;
-    (c > threshold) as u64
+    BSRC_COUNT[p][i].fetch_add(1, Ordering::Relaxed) + 1
 }
 
 

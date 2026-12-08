@@ -60,6 +60,7 @@ pub fn lookup(id: u16) -> Option<RuleInfo> {
         131 => r("UDP reflection / amplification flood", "udp_flood", "T1498.002", SEV_MEDIUM),
         132 => r("UDP flood from one LAN device", "udp_flood", "T1498.001", SEV_MEDIUM),
         133 => r("One-port sweep across many addresses", "port_sweep", "T1046", SEV_MEDIUM),
+        134 => r("TCP flood with no flags set (flood rate)", "tcp_flood", "T1498.001", SEV_MEDIUM),
         129 => r("Inspection reduced under load (behaviour detectors paused; no traffic dropped)", "inspection_shed", "", SEV_LOW),
         201 => r("TCP NULL scan", "port_scan", "T1046", SEV_MEDIUM),
         202 => r("TCP FIN scan", "port_scan", "T1046", SEV_MEDIUM),

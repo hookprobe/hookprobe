@@ -2675,6 +2675,52 @@ fn sepdiag_boot_selftests() -> bool {
             a_role, u_role, a1_drop, a2_fired, a2_drop, if pass { "PASS" } else { "FAIL" });
         all &= pass;
     }
+    // R-M7 (Neuro doc 94): rule 112's two tiers through l2_stateful_verdict on the synthetic Access port 5 (A1/A2 just filled 6 and 7's MAC-flood windows). One source's
+    // 100 non-exempt broadcasts in a window fire rule 112 but stay Observe (a chatty device on a dense LAN is never
+    // capped); past 500 the same source is capped (a genuine storm). Restored after.
+    {
+        use crate::verdict::{set_port_role, PortRole, Verdict};
+        set_port_role(5, PortRole::Access);
+        let mut fr = [0u8; 64];
+        fr[0..6].copy_from_slice(&[0xff; 6]);
+        fr[6..12].copy_from_slice(&[0x02, 0x00, 0x00, 0x00, 0x01, 0x12]);
+        fr[12..14].copy_from_slice(&[0x08, 0x00]);
+        let (mut fired, mut early_drop, mut late_drop) = (false, false, false);
+        for i in 1..=600u32 {
+            if let Some(v) = rules::l2_stateful_verdict(&fr, 0, 5, PortRole::Access) {
+                if i <= 500 {
+                    fired |= v == Verdict::Observe;
+                    early_drop |= v.is_drop();
+                } else {
+                    late_drop |= v.is_drop();
+                }
+            }
+        }
+        set_port_role(5, PortRole::Uplink);
+        let pass = fired && !early_drop && late_drop;
+        kprint!("   [SEPDIAG-112] rule 112 tiers: 51..500 frames fired-observe={} dropped={} | over 500 dropped={} => {}\n",
+            fired, early_drop, late_drop, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // R-M9 (Neuro doc 94): rule 201's match is reported as rule 134 once one source is past the flood rate (2,000 in
+    // 10 s); a scan's pace keeps 201. Synthetic source 10.99.0.254 (no device holds it in the QEMU run).
+    {
+        let src = u32::from_be_bytes([10, 99, 0, 254]);
+        let first = rules::flagless_name(201, src);
+        let mut at_2000 = 0;
+        let mut last = 0;
+        for i in 2..=2001u32 {
+            last = rules::flagless_name(201, src);
+            if i == 2000 {
+                at_2000 = last;
+            }
+        }
+        let other = rules::flagless_name(202, src);
+        let pass = first == 201 && at_2000 == 201 && last == rules::RULE_FLAGLESS_FLOOD && other == 202;
+        kprint!("   [SEPDIAG-134] flagless TCP: match 1 -> rule {}, match 2000 -> rule {}, match 2001 -> rule {}; a FIN match stays {} => {}\n",
+            first, at_2000, last, other, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
     // F4/F7/L1 structural + exemption: not host-frame-drivable (NICs pad runts to 60 B and enforce MTU 1522; L1 never
     // fires), so the DECISION is proven through the real datapath entry `packet::verdict`.
     {
@@ -10045,26 +10091,27 @@ fn p8_l2struct() -> bool {
     kprint!("   mac-flood UPLINK/AP (320 distinct MACs) -> fired={} any_drop_or_non_observe={} (must fire+Observe, NEVER drop legit AP clients) [{}]\n",
         mf_uplink_fired, mf_uplink_bad, if c_uplink { "ok" } else { "BUG" });
 
-    // --- broadcast-storm: a non-exempt raw broadcast flood on an Access port -> RateLimit (DROP).
+    // --- broadcast-storm: a non-exempt raw broadcast flood on an Access port -> RateLimit (DROP). R-M7 (Neuro doc 94):
+    // the cap is past 500 frames from one source in the window (51..500 is observed), so the flood is 520 frames.
     let mut bc = [0u8; 64];
     bc[0..6].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff]); // broadcast dst
     bc[6..12].copy_from_slice(&[0x02, 0x11, 0x22, 0x33, 0x44, 0x55]); // SAME src (no mac-flood)
     bc[12..14].copy_from_slice(&[0x08, 0x00]);
     let mut bc_drop = false;
-    for _ in 0..60 {
+    for _ in 0..520 {
         if rules::l2_stateful_verdict(&bc, 0, 7, PortRole::Access).is_some_and(Verdict::is_drop) {
             bc_drop = true;
         }
     }
     ok &= bc_drop;
-    kprint!("   broadcast-storm non-exempt (60 bcast frames) -> RateLimit DROP fired: {} [{}]\n",
+    kprint!("   broadcast-storm non-exempt (520 bcast frames) -> RateLimit DROP fired: {} [{}]\n",
         bc_drop, if bc_drop { "ok" } else { "BUG" });
 
     // --- A3 FIX: a non-exempt broadcast flood on an UPLINK port must ALSO RateLimit (DROP).
     // Unlike mac-flood (legit many-MACs on an AP → Observe), a non-exempt bcast flood is
     // resource-exhaustion on any port (legit mcast is exempted above), so it is FloodRate.
     let mut bc_up_drop = false;
-    for _ in 0..60 {
+    for _ in 0..520 {
         if rules::l2_stateful_verdict(&bc, 0, 9, PortRole::Uplink).is_some_and(Verdict::is_drop) {
             bc_up_drop = true;
         }
