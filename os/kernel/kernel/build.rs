@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// hal's LZ4 block codec, for the embedded images this script packs (its tests run with hal's own).
+#[path = "../hal/src/lz4.rs"]
+mod lz4;
 // Pass the right linker script to the final link:
 //   hboot  -> linker-hboot.ld  (0x1000000, launched by HBoot)
 //   cm5    -> linker-cm5.ld    (0x200000, firmware-direct)
@@ -337,6 +340,18 @@ fn build_el0_wasmhost(kernel_manifest_dir: &str, out_dir: &str) {
 fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
     let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
     build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", feat, "el0_tlshost.elf");
+    // The image stores the ELF as one LZ4 block (kernel/src/tlshost.rs unpacks it): hal's own codec, included here
+    // by path, and checked by unpacking what was just packed.
+    let elf = std::fs::read(std::path::Path::new(out_dir).join("el0_tlshost.elf")).expect("el0_tlshost.elf");
+    let mut packed = vec![0u8; elf.len() + elf.len() / 255 + 64];
+    let mut table = vec![0u32; 1 << 16];
+    let n = lz4::compress(&elf, &mut packed, &mut table).expect("lz4: el0_tlshost.elf did not pack");
+    packed.truncate(n);
+    let mut back = vec![0u8; elf.len()];
+    assert!(lz4::decompress(&packed, &mut back) == Some(elf.len()) && back == elf, "lz4: el0_tlshost.elf does not round-trip");
+    std::fs::write(std::path::Path::new(out_dir).join("el0_tlshost.lz4"), &packed).expect("write el0_tlshost.lz4");
+    std::fs::write(std::path::Path::new(out_dir).join("el0_tlshost_len.rs"), format!("const TLSHOST_LEN: usize = {};\n", elf.len())).expect("write el0_tlshost_len.rs");
+    println!("cargo:rerun-if-changed={}", std::path::Path::new(kernel_manifest_dir).join("../hal/src/lz4.rs").display());
     // its provider + shared ABI are sources of the image too
     let dir = std::path::Path::new(kernel_manifest_dir);
     println!("cargo:rerun-if-changed={}", dir.join("../tlsprov/src/lib.rs").display());
