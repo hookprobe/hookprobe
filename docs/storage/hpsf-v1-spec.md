@@ -107,6 +107,12 @@ Volume usage; the number of objects per namespace; object sizes to the chunk; wh
 These are stated in the product (ADR 0076). Global deduplication across namespaces is off because equality of
 ciphertext or of chunk hashes would reveal shared content.
 
+## 11a. Execution model
+
+On the node the engine is sans-IO like HSP's core: block reads and writes are requests it returns and completions
+it is given, never calls it makes. The first slice takes a synchronous `BlockDev` because its harness is
+synchronous; turning it into request/completion form is part of the next slice and changes no on-disk rule.
+
 ## 12. Open
 
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does

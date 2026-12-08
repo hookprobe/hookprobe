@@ -235,8 +235,8 @@ fn groups(simd: Simd, kind: Kq, grp: &[u8], xs: &[Act], ks: &[i32; MAX_BATCH], o
         unsafe {
             match (kind, xs, out.first_mut()) {
                 // One column, which is every answer token: the same terms without the batch's arrays.
-                (Kq::Q4K, [x], Some(o)) => neon::group_q4k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
-                (Kq::Q6K, [x], Some(o)) => neon::group_q6k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
+                (Kq::Q4K, [x], Some(o)) if simd.lone() => neon::group_q4k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
+                (Kq::Q6K, [x], Some(o)) if simd.lone() => neon::group_q6k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
                 (Kq::Q4K, _, _) => neon::group_q4k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
                 (Kq::Q6K, _, _) => neon::group_q6k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
             }
