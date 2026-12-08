@@ -19,6 +19,10 @@ Field rules:
 - CVE fields come from the CVE Program record first; the GitHub Advisory Database fills a field only where
   the CVE record has none (vendor/product there are the package ecosystem and name). `src` lists the
   sources that contributed.
+- Doc 92 fill-in sources (FILL_ONLY: CISA Vulnrichment, then the Go, PyPA and GitLab advisory databases) come
+  after those two and fill only fields still empty. They never set kev: a KEV marker in a Vulnrichment
+  record does not flip a row, so existing rows keep every filled value (doc 92 A5). LICENCE_SOURCE notes in
+  the manifest record where a source's licence was confirmed when it is not in the artefact itself.
 - band is the CVSS v3/v4 qualitative rating; v2 scores keep band null (v2 has no 'critical').
 - kev is true when the CVE is in the CISA KEV catalogue acquisition used, or the CVE record's CISA-ADP
   container carries the KEV marker; false means "not in that catalogue snapshot", dated in the manifest.
@@ -35,14 +39,19 @@ import os
 
 from . import VERSION, canon, context, cvss, licensing
 
-CVE_SOURCES = ("cve-list-v5", "github-advisory-db", "cisa-kev")
+FILL_ONLY = ("cisa-vulnrichment", "golang-vulndb", "pypa-advisory-db", "gitlab-advisories-community")  # doc 92
+CVE_SOURCES = ("cve-list-v5", "github-advisory-db") + FILL_ONLY + ("cisa-kev",)
+# doc 92: golang-vulndb's served zip states no licence; the golang/vulndb README's License section does
+LICENCE_SOURCE = {"golang-vulndb": "README: golang/vulndb README 'License' section (database entries CC-BY-4.0); "
+                                   "the served vulndb.zip carries no licence"}
 ATTACK_SOURCES = {"mitre-attack-stix": "enterprise", "mitre-attack-mobile": "mobile", "mitre-attack-ics": "ics"}
 WEAKNESS_SOURCES = ("mitre-cwe", "mitre-capec")
 INACTIVE = {"Deprecated", "Obsolete"}
 CONTEXT_SOURCES = ("iptoasn", "misp-warninglists")
 # 1 = cve + attack; 2 = + cwe + capec; 3 = + asn_ranges.tsv + warninglists.jsonl (the windows' remote_context
-# tables, so L0 at inference matches what training saw); 4 = + warninglist_phrases.jsonl, more third-party lists dropped
-FORMAT = 4
+# tables, so L0 at inference matches what training saw); 4 = + warninglist_phrases.jsonl, more third-party lists dropped;
+# 5 = doc 92 fill-in CVE sources (FILL_ONLY) + manifest licence_source
+FORMAT = 5
 
 
 def _newest(store, source_id):
@@ -60,7 +69,7 @@ def _records(store, acq):
 
 
 def build(store, registry, purpose, out_root=None, cve_sources=CVE_SOURCES, attack_sources=None, kev_source="cisa-kev",
-          weakness_sources=WEAKNESS_SOURCES, context_sources=CONTEXT_SOURCES):
+          weakness_sources=WEAKNESS_SOURCES, context_sources=CONTEXT_SOURCES, fill_only=FILL_ONLY):
     """cve_sources in precedence order; kev_source is the KEV catalogue (sources are parameters for tests)."""
     attack_sources = attack_sources or ATTACK_SOURCES
     used, refused, caveats = {}, {}, {}
@@ -76,7 +85,9 @@ def build(store, registry, purpose, out_root=None, cve_sources=CVE_SOURCES, atta
             if why == licensing.EVALUATION_UNCLEAR:
                 caveats[sid] = why
     version = "lookup-" + canon.sha256_obj([FORMAT, VERSION, purpose, _code_digest(),
-                                            sorted((s, a["acquisition_id"], _norm(store, a)) for s, a in used.items())])[:12]
+                                            sorted((s, a["acquisition_id"], _norm(store, a)) for s, a in used.items()),
+                                            # the manifest carries registry attribution, so it is an input too
+                                            sorted((s, registry.source(s).get("attribution") or "") for s in used)])[:12]
     out = os.path.join(out_root or os.path.join(store.root, "builds"), version)
     if os.path.exists(os.path.join(out, "manifest.json")):
         raise RuntimeError(f"{out} is a finished lookup build and is never rewritten")
@@ -91,7 +102,7 @@ def build(store, registry, purpose, out_root=None, cve_sources=CVE_SOURCES, atta
             if r["kind"] != "vulnerability":
                 continue
             b = r["body"]
-            if sid == kev_source or b["known_exploited"]:
+            if sid == kev_source or (b["known_exploited"] and sid not in fill_only):
                 kev.add(b["cve_id"])
             if sid == kev_source:
                 continue
@@ -210,6 +221,9 @@ def build(store, registry, purpose, out_root=None, cve_sources=CVE_SOURCES, atta
         "notes": "Record facts only. kev=false means 'not in the CISA KEV snapshot fetched at "
                  + (used[kev_source]["fetched_at"] if kev_source in used else "n/a") + "'.",
     }
+    notes = {s: LICENCE_SOURCE[s] for s in sorted(used) if s in LICENCE_SOURCE}
+    if notes:
+        manifest["licence_source"] = notes
     if caveats:  # admitted only for evaluation: never ship these tables to a device
         manifest["licence_caveats"] = caveats
     mp = os.path.join(out, "manifest.json")
