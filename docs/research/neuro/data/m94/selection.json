@@ -1,0 +1,297 @@
+{
+ "entries": 344,
+ "files": 310,
+ "matched": 309,
+ "missing_classes": [],
+ "unsupported_methods": [],
+ "selection": [
+  {
+   "class": "DDoS-RSTFINFlood",
+   "category": "DDoS",
+   "member": "DDoS-RSTFINFlood/DDoS-RSTFINFlood.pcap",
+   "bytes": 2048000045,
+   "compressed": 834734020,
+   "method": 8
+  },
+  {
+   "class": "DDoS-PSHACK_Flood",
+   "category": "DDoS",
+   "member": "DDoS-PSHACK_Flood/DDoS-PSHACK_Flood.pcap",
+   "bytes": 2048000022,
+   "compressed": 829721816,
+   "method": 8
+  },
+  {
+   "class": "DDoS-SYN_Flood",
+   "category": "DDoS",
+   "member": "DDoS-SYN_Flood/DDoS-SYN_Flood.pcap",
+   "bytes": 2048000063,
+   "compressed": 811456968,
+   "method": 8
+  },
+  {
+   "class": "DDoS-UDP_Flood",
+   "category": "DDoS",
+   "member": "DDoS-UDP_Flood/DDoS-UDP_Flood.pcap",
+   "bytes": 2048000061,
+   "compressed": 352694975,
+   "method": 8
+  },
+  {
+   "class": "DDoS-TCP_Flood",
+   "category": "DDoS",
+   "member": "DDoS-TCP_Flood/DDoS-TCP_Flood.pcap",
+   "bytes": 2048000035,
+   "compressed": 815291609,
+   "method": 8
+  },
+  {
+   "class": "DDoS-ICMP_Flood",
+   "category": "DDoS",
+   "member": "DDoS-ICMP_Flood/DDoS-ICMP_Flood.pcap",
+   "bytes": 2048000069,
+   "compressed": 534067329,
+   "method": 8
+  },
+  {
+   "class": "DDoS-SynonymousIP_Flood",
+   "category": "DDoS",
+   "member": "DDoS-SynonymousIP_Flood/DDoS-SynonymousIP_Flood.pcap",
+   "bytes": 2048000024,
+   "compressed": 834277897,
+   "method": 8
+  },
+  {
+   "class": "DDoS-ACK_Fragmentation",
+   "category": "DDoS",
+   "member": "DDoS-ACK_Fragmentation/DDoS-ACK_Fragmentation.pcap",
+   "bytes": 2048001110,
+   "compressed": 67814068,
+   "method": 8
+  },
+  {
+   "class": "DDoS-UDP_Fragmentation",
+   "category": "DDoS",
+   "member": "DDoS-UDP_Fragmentation/DDoS-UDP_Fragmentation.pcap",
+   "bytes": 2048000788,
+   "compressed": 53716740,
+   "method": 8
+  },
+  {
+   "class": "DDoS-ICMP_Fragmentation",
+   "category": "DDoS",
+   "member": "DDoS-ICMP_Fragmentation/DDoS-ICMP_Fragmentation.pcap",
+   "bytes": 2048001116,
+   "compressed": 39935516,
+   "method": 8
+  },
+  {
+   "class": "DDoS-SlowLoris",
+   "category": "DDoS",
+   "member": "DDoS-SlowLoris/DDoS-SlowLoris.pcap",
+   "bytes": 675607734,
+   "compressed": 487641554,
+   "method": 8
+  },
+  {
+   "class": "DDoS-HTTP_Flood",
+   "category": "DDoS",
+   "member": "DDoS-HTTP_Flood/DDoS-HTTP_Flood-.pcap",
+   "bytes": 610856427,
+   "compressed": 148239698,
+   "method": 8
+  },
+  {
+   "class": "DoS-UDP_Flood",
+   "category": "DoS",
+   "member": "DoS-UDP_Flood/DoS-UDP_Flood.pcap",
+   "bytes": 2048000059,
+   "compressed": 352112278,
+   "method": 8
+  },
+  {
+   "class": "DoS-SYN_Flood",
+   "category": "DoS",
+   "member": "DoS-SYN_Flood/DoS-SYN_Flood.pcap",
+   "bytes": 2048000026,
+   "compressed": 758801709,
+   "method": 8
+  },
+  {
+   "class": "DoS-TCP_Flood",
+   "category": "DoS",
+   "member": "DoS-TCP_Flood/DoS-TCP_Flood.pcap",
+   "bytes": 2048000008,
+   "compressed": 542203191,
+   "method": 8
+  },
+  {
+   "class": "DoS-HTTP_Flood",
+   "category": "DoS",
+   "member": "DoS-HTTP_Flood/DoS-HTTP_Flood.pcap",
+   "bytes": 2048001362,
+   "compressed": 337871361,
+   "method": 8
+  },
+  {
+   "class": "Mirai-greeth_flood",
+   "category": "Mirai",
+   "member": "Mirai-greeth_flood/Mirai-greeth_flood.pcap",
+   "bytes": 2048000288,
+   "compressed": 1899902538,
+   "method": 8
+  },
+  {
+   "class": "Mirai-greip_flood",
+   "category": "Mirai",
+   "member": "Mirai-greip_flood/Mirai-greip_flood.pcap",
+   "bytes": 2047923540,
+   "compressed": 1891057255,
+   "method": 8
+  },
+  {
+   "class": "Mirai-udpplain",
+   "category": "Mirai",
+   "member": "Mirai-udpplain/Mirai-udpplain.pcap",
+   "bytes": 2048000451,
+   "compressed": 1897096593,
+   "method": 8
+  },
+  {
+   "class": "Recon-PingSweep",
+   "category": "Recon",
+   "member": "Recon-PingSweep/Recon-PingSweep.pcap",
+   "bytes": 7853566,
+   "compressed": 6021589,
+   "method": 8
+  },
+  {
+   "class": "Recon-OSScan",
+   "category": "Recon",
+   "member": "Recon-OSScan/Recon-OSScan.pcap",
+   "bytes": 323891580,
+   "compressed": 241725429,
+   "method": 8
+  },
+  {
+   "class": "Recon-PortScan",
+   "category": "Recon",
+   "member": "Recon-PortScan/Recon-PortScan.pcap",
+   "bytes": 200950957,
+   "compressed": 128589452,
+   "method": 8
+  },
+  {
+   "class": "VulnerabilityScan",
+   "category": "Recon",
+   "member": "VulnerabilityScan/VulnerabilityScan.pcap",
+   "bytes": 1026603272,
+   "compressed": 674431113,
+   "method": 8
+  },
+  {
+   "class": "Recon-HostDiscovery",
+   "category": "Recon",
+   "member": "Recon-HostDiscovery/Recon-HostDiscovery.pcap",
+   "bytes": 227658836,
+   "compressed": 133679842,
+   "method": 8
+  },
+  {
+   "class": "DNS_Spoofing",
+   "category": "Spoofing",
+   "member": "DNS_Spoofing/DNS_Spoofing.pcap",
+   "bytes": 971824063,
+   "compressed": 735472807,
+   "method": 8
+  },
+  {
+   "class": "MITM-ArpSpoofing",
+   "category": "Spoofing",
+   "member": "MITM-ArpSpoofing/MITM-ArpSpoofing.pcap",
+   "bytes": 2046238529,
+   "compressed": 1873496149,
+   "method": 8
+  },
+  {
+   "class": "BrowserHijacking",
+   "category": "Web",
+   "member": "BrowserHijacking/BrowserHijacking.pcap",
+   "bytes": 35038616,
+   "compressed": 21724703,
+   "method": 8
+  },
+  {
+   "class": "Backdoor_Malware",
+   "category": "Web",
+   "member": "Backdoor_Malware/Backdoor_Malware.pcap",
+   "bytes": 10544806,
+   "compressed": 7470218,
+   "method": 8
+  },
+  {
+   "class": "XSS",
+   "category": "Web",
+   "member": "XSS/XSS.pcap",
+   "bytes": 12571710,
+   "compressed": 8657130,
+   "method": 8
+  },
+  {
+   "class": "Uploading_Attack",
+   "category": "Web",
+   "member": "Uploading_Attack/Uploading_Attack.pcap",
+   "bytes": 3326177,
+   "compressed": 2114656,
+   "method": 8
+  },
+  {
+   "class": "SqlInjection",
+   "category": "Web",
+   "member": "SqlInjection/SqlInjection.pcap",
+   "bytes": 9823016,
+   "compressed": 5230753,
+   "method": 8
+  },
+  {
+   "class": "CommandInjection",
+   "category": "Web",
+   "member": "CommandInjection/CommandInjection.pcap",
+   "bytes": 28585606,
+   "compressed": 23846184,
+   "method": 8
+  },
+  {
+   "class": "DictionaryBruteForce",
+   "category": "BruteForce",
+   "member": "DictionaryBruteForce/DictionaryBruteForce.pcap",
+   "bytes": 39130622,
+   "compressed": 28715172,
+   "method": 8
+  },
+  {
+   "class": "BenignTraffic",
+   "category": "Benign",
+   "member": "Benign_Final/BenignTraffic.pcap",
+   "bytes": 2048000100,
+   "compressed": 1755967507,
+   "method": 8
+  },
+  {
+   "class": "BenignTraffic",
+   "category": "Benign",
+   "member": "Benign_Final/BenignTraffic1.pcap",
+   "bytes": 2048002499,
+   "compressed": 1806745392,
+   "method": 8
+  },
+  {
+   "class": "BenignTraffic",
+   "category": "Benign",
+   "member": "Benign_Final/BenignTraffic2.pcap",
+   "bytes": 2048001991,
+   "compressed": 1860967335,
+   "method": 8
+  }
+ ]
+}

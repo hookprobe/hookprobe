@@ -1,8 +1,8 @@
 # 94: The real heqk detectors on CICIoT2023, a fresh sealed IoT attack set (pre-registration, 2026-12-08)
 
-**Status: PRE-REGISTERED.** Nothing in the archive has been listed, opened or read. This doc, its predictions and
-its scripts are committed before the first look. The run starts only after this doc is merged **and** the operator
-says go (sealed.json: any use is its own pre-registered test). The result is appended as §10 after the one run.
+**Status: RUN 2026-12-08** (§10). Pre-registered first: this doc, its predictions and its scripts were merged
+(#2161, `346f788e`) before the first look. The operator gave the go after the merge. The result is §10, from the one
+run.
 
 ## 1. Question
 
@@ -247,6 +247,161 @@ archive:
 
   The other synthetic classes carry no attack, so MISS is the expected score for them.
 
-## 10. Result
+## 10. Result (one run, 2026-12-08 14:35–15:25)
 
-Not run.
+**Run.**
+- From merged main `346f788e`; `os/kernel` = `7b75b38a` (the runner checked it).
+- All six script hashes equal §9.
+- The listing found what §3 needs, so no amendment was used:
+  - 344 entries, 310 files, 309 matched to a class (the one unmatched file is `README_PCAP.pdf`);
+  - all 34 classes present;
+  - every selected member is deflate.
+- 36 of 36 corpora replayed to `DONE`, with no re-run and no fix.
+- 50 minutes in all, not 3–4 h: the small captures replay in seconds.
+- Kernel sha `ed5dacea…0579`. The synthetic check's kernel (§9, `16fdf858…`) differs only because a debug build
+  embeds its source path: it was built from another worktree. The `os/kernel` tree is the same.
+- Aggregates are in `docs/research/neuro/data/m94/`:
+  - `score.md`, `report.md`;
+  - `listing.tsv` and `selection.json` (names and sizes only);
+  - `kernel.sha256`.
+
+  Raw consoles stay local in `~/.cache/hookprobe-neuro/m94/run1/raw`.
+
+### 10.1 Pre-registered outcome (§5)
+
+**B** = {112 broadcast storm, 116 beaconing, 119 DNS tunnelling / DGA}. On the three benign corpora:
+- 458 alert events in 23.3 h of lab capture, 19.6 per hour;
+- per corpus, about 49 from 116, about 100 from 119, and 1–2 from 112.
+
+| Category | HIT | NOISY | MISS |
+|---|---|---|---|
+| DDoS (12) | 7 | 1 | 4 |
+| DoS (4) | 4 | 0 | 0 |
+| Mirai (3) | 1 | 1 | 1 |
+| Recon (5) | 4 | 1 | 0 |
+| Spoofing (2) | 2 | 0 | 0 |
+| Web (6) | 3 | 2 | 1 |
+| BruteForce (1) | 1 | 0 | 0 |
+| **All (33)** | **22** | **5** | **6** |
+
+**Separation bar: FAIL.**
+- 910 of 8,701,462 benign frames were dropped: 0.0105%, against a bar of 0.01%.
+- Per corpus: 0.0068%, 0.0148% and 0.0102%.
+- **All 910 come from one rule:** 112 broadcast storm, verdict class rate-limit (over). No other rule dropped a
+  benign frame.
+
+Per-class rows (rules, events, drops) are in `data/m94/score.md`.
+
+### 10.2 What the 22 HITs are (descriptive, after the run; it does not change §10.1)
+
+§5's rule counts any alert outside B. Read by what each rule means, the HITs split in two.
+
+**16 are detections shaped like the attack.**
+
+| Attack | Rules that fired | Attack frames dropped |
+|---|---|---|
+| DDoS SYN flood | 301, 130, 114, 115 | 83% |
+| DDoS SynonymousIP flood | 301 | 98% |
+| DoS SYN flood | 301, 130 | 69% |
+| DoS HTTP flood | 130, 301 (half-open SYNs) | 18% |
+| DDoS and DoS UDP floods, Mirai udpplain | 132 | 0% (observe-only, R-M6) |
+| DDoS and DoS TCP floods | 201 "TCP NULL scan" (the packets carry no TCP flags: the right packets, under a scan's name) | 0% |
+| PortScan, OSScan, HostDiscovery, VulnerabilityScan | 113, plus 201/203/204 on OSScan | 2–42% |
+| ARP spoofing, DNS spoofing | 127, 102 | — |
+| Dictionary brute force | 124 | — |
+
+**6 are incidental, not detections of the attack:**
+- **DDoS PSHACK flood and DDoS ACK fragmentation:** rules 1, 2 and 3 fire (ports 4444, 23 and 31337) because the
+  flood's random destination ports land on them. Rule 112 also fires on the fragmentation.
+- **DDoS SlowLoris and the Web classes XSS, CommandInjection and Backdoor_Malware:**
+  - The alerts come from 111 MAC flood and 121 rogue IPv6 router advertisement.
+  - Neither rule is in B only because the benign corpora happened not to raise it. 121 is doc 60's known false-alert
+    family (R-M3).
+  - All four corpora are `attacker_rule=none`, so the lab's background traffic is labelled as the attack.
+
+**Read this way:**
+- **Detected:** 16 of 33 attacks.
+  - Every SYN-, UDP- and TCP-flag flood with a single shape;
+  - every scan;
+  - ARP-based spoofing;
+  - brute force.
+- **Not detected:**
+  - **Web attacks:** none of the 6 (no HTTP lens in heqk, as predicted).
+  - **Floods with no meter:** ICMP flood, ICMP fragmentation, UDP fragmentation, RST-FIN, PSH-ACK, ACK
+    fragmentation, both GRE floods, and the multi-source DDoS HTTP flood.
+  - **Slow attacks:** SlowLoris; PingSweep (22 k frames over 2.5 h).
+
+### 10.3 Predictions (§6), scored
+
+**Per class (P2).**
+- All 13 H predictions were right.
+- Of the 20 M predictions:
+  - 6 were MISS;
+  - 5 were NOISY: UDP fragmentation, Mirai greip, PingSweep, SqlInjection, Uploading_Attack;
+  - 9 were HIT: DDoS TCP, DDoS PSHACK, DDoS ACK fragmentation, SlowLoris, DoS TCP, DoS HTTP, XSS, CommandInjection,
+    Backdoor_Malware.
+- §6 defines M as MISS, so **19 of 33 right**. Counting NOISY as "not HIT" would give 24. Either way, under 26.
+
+| # | Prediction | Outcome | Score |
+|---|---|---|---|
+| P1 | HIT count 10–16 | 22 (16 attack-shaped, §10.2) | **wrong** |
+| P2 | ≥ 26 of 33 per-class right | 19 (24 lenient) | **wrong** |
+| P3 | Web 0 of 6 HIT | 3, all incidental (§10.2) | **wrong** |
+| P4 | Separation PASS | FAIL, 0.0105% (rule 112) | **wrong** |
+| P5 | B not empty | {112, 116, 119} | right |
+| P6 | `pi>=10%` on all 19 DDoS/DoS/Mirai; `none` only in Web/BruteForce/Spoofing | 18 of 19 (SlowLoris `none`); `none` also on PingSweep and VulnerabilityScan | **wrong** |
+| P7 | > 50% dropped on a SYN flood and on PortScan; < 1% on every UDP flood | SYN floods 83%, 98%, 69%; PortScan **39%**; UDP floods 0% | **wrong** (PortScan) |
+
+Score: 1 of 7 summary predictions right. The two errors that matter:
+- **The TCP floods.** CIC's TCP floods are flagless packets, which rule 201 sees.
+- **Noise.** §5's "outside B" test counts lab noise as a HIT when B's three benign captures miss a noisy rule.
+  That is a flaw in the scoring rule, recorded here and not re-scored. A later pre-registration should exclude
+  known false-alert rules (121, 111, and 1/2/3 on random-port floods) from what counts as a HIT, and fix that list
+  before its look.
+
+### 10.4 Limits that showed up
+
+- **Skipped frames.** 5.8–7.5% of benign frames, and 14.4% on ARP spoofing, were longer than 1,518 bytes, so they
+  were skipped (likely offload-merged segments). Those frames are not replayed. Floods are unaffected (≤ 0.1%).
+- **`attacker_rule=none`** on 10 corpora: 5 Web, SlowLoris, PingSweep, VulnerabilityScan and both Spoofing. In
+  these, no Pi sends 10% of the IP frames, so their whole capture is labelled as the attack, background included.
+  Their HIT/MISS mixes attack and lab traffic.
+- **Timestamp jumps.** The DDoS HTTP flood capture spans 1,302 h by its timestamps. A few frames carry far-off times.
+  The clock is clamped forward only, so rates after such a frame are not real.
+- **15 classes are now spent with no capture left:** the 5 Recon, 6 Web, brute force, DNS spoofing, SlowLoris and the
+  DDoS HTTP flood. They had one file each, and the cap read most of them whole.
+  - DoS HTTP flood and ARP spoofing keep 1 unseen file each.
+  - The other flood classes keep 7–28 unseen files each.
+
+### 10.5 Requests to HomePods (through the Conductor; none is a Neuro change)
+
+- **R-M7 (separation).** Rule 112 (broadcast storm) rate-limited 910 benign frames in a 105-device IoT lab: 0.0105%,
+  over the 0.01% bar. Is its threshold right for a dense IoT LAN? Should a LAN's own broadcast be observed rather
+  than capped, as R-M5 did for ports?
+- **R-M8 (flood gaps), all LAN-internal and passed with no alert:**
+  - ICMP flood and ICMP fragmentation;
+  - UDP fragmentation (non-first fragments);
+  - RST-FIN, PSH-ACK and ACK-fragment floods;
+  - GRE floods (Mirai greeth / greip);
+  - the multi-source HTTP flood.
+
+  A per-victim packet-rate meter that is protocol-agnostic and observe-only, like 132, would cover most of them.
+  Measure it on other data first; it is tested on still-sealed CICIoT2023 files only under its own
+  pre-registration.
+- **R-M9 (naming).** Rule 201 alerts on flagless TCP floods as "TCP NULL scan". The detection is right; the name
+  misleads an operator. A flood-rate condition could rename it.
+
+**Not a kernel request:**
+- Web attacks need the HTTP lens (doc 64's offline rule-pack, adopted as a design in doc 66).
+- SlowLoris and PingSweep are slow, low-volume attacks: L1's job, not L0's.
+
+### 10.6 What this means
+
+- **On a lab the rules were never tuned on, heqk's L0 sees** every SYN and UDP flood, every scan, ARP-based
+  spoofing and brute force. It drops most SYN-flood and scan traffic.
+- **It does not see:** web exploitation; ICMP, GRE, fragment and odd-flag TCP floods; slow application-layer
+  attacks.
+- **On benign lab traffic** it raised 19.6 events per hour, mostly 116 and 119. One rule, 112, dropped slightly too
+  much benign traffic.
+- **Coverage map (doc 63 §1).** For the 16 attack-shaped HITs, this is criterion 1 evidence (a held-out capture).
+  Criterion 2 (the home false-alert bar) is not measured here.
