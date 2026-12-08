@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The key tree: a radix tree of [`LEVELS`] levels, [`FANOUT`] pointers to a node, changed only by copying.
+//!
+//! A node is one block of [`FANOUT`] pointers. The lowest level points at data blocks, the others at nodes.
+//! An update never writes a node in place: it writes a changed copy of every node on the key's path to free
+//! blocks, twice each, bottom up, and returns the pointer to the new top. The old path stays on the device,
+//! which is what lets an older root in the ring remain whole.
+//!
+//! No node is kept in memory: every step reads the one scratch block again, verified against its parent.
+use crate::{read_checked, sum, Block, BlockDev, FsError, Ptr, Space, BLOCK};
+
+/// Pointers in a node.
+pub const FANOUT: usize = BLOCK / Ptr::BYTES;
+const BITS: u32 = FANOUT.trailing_zeros();
+/// Levels of the tree. The top node is at level `LEVELS - 1`, the nodes that point at data at level 0.
+pub const LEVELS: u32 = 6;
+/// Bits of a key.
+pub const KEY_BITS: u32 = BITS * LEVELS;
+
+const _: () = assert!(FANOUT.is_power_of_two() && FANOUT * Ptr::BYTES == BLOCK);
+
+fn index(key: u64, level: u32) -> usize {
+    ((key >> (BITS * level)) as usize) & (FANOUT - 1)
+}
+
+fn entry(node: &Block, i: usize) -> Ptr {
+    Ptr::get(node.get(i * Ptr::BYTES..(i + 1) * Ptr::BYTES).unwrap_or(&[]))
+}
+
+fn key_ok(key: u64) -> Result<(), FsError> {
+    if key >> KEY_BITS == 0 {
+        Ok(())
+    } else {
+        Err(FsError::Key)
+    }
+}
+
+/// The pointer stored under `key` in the tree `top` ([`Ptr::NONE`] if there is none).
+pub fn lookup<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, key: u64) -> Result<Ptr, FsError> {
+    key_ok(key)?;
+    let mut p = top;
+    for level in (0..LEVELS).rev() {
+        if p.is_none() {
+            return Ok(Ptr::NONE);
+        }
+        read_checked(dev, p, node)?;
+        p = entry(node, index(key, level));
+    }
+    Ok(p)
+}
+
+/// The tree `top` with `value` stored under `key` (a `value` of [`Ptr::NONE`] removes the key): the pointer to
+/// its new top. Every node on the path is written anew, in two copies; nothing that `top` names is touched.
+pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>, top: Ptr, key: u64, value: Ptr) -> Result<Ptr, FsError> {
+    key_ok(key)?;
+    // The nodes on the key's path today, top first ([`Ptr::NONE`] below the point where the path ends).
+    let mut path = [Ptr::NONE; LEVELS as usize];
+    let mut p = top;
+    for level in (0..LEVELS).rev() {
+        if let Some(slot) = path.get_mut(level as usize) {
+            *slot = p;
+        }
+        if p.is_none() {
+            break;
+        }
+        read_checked(dev, p, node)?;
+        p = entry(node, index(key, level));
+    }
+    // Bottom up: each node with its one entry replaced, in two new blocks.
+    let mut child = value;
+    for level in 0..LEVELS {
+        let old = path.get(level as usize).copied().unwrap_or(Ptr::NONE);
+        if old.is_none() {
+            node.fill(0);
+        } else {
+            read_checked(dev, old, node)?;
+        }
+        let i = index(key, level);
+        if let Some(e) = node.get_mut(i * Ptr::BYTES..(i + 1) * Ptr::BYTES) {
+            child.put(e);
+        }
+        let (a, b) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
+        dev.write(a, node)?;
+        dev.write(b, node)?;
+        child = Ptr { a, b, sum: sum(node) };
+    }
+    Ok(child)
+}
+
+/// Call `mark` for every block the tree `top` names: its nodes (both copies) and its data blocks. Fails if a
+/// node cannot be read in either copy; data blocks are named, not read.
+pub fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, mark: &mut dyn FnMut(u64)) -> Result<(), FsError> {
+    walk_level(dev, node, top, LEVELS - 1, mark)
+}
+
+fn walk_level<D: BlockDev>(dev: &mut D, node: &mut Block, p: Ptr, level: u32, mark: &mut dyn FnMut(u64)) -> Result<(), FsError> {
+    if p.is_none() {
+        return Ok(());
+    }
+    read_checked(dev, p, node)?;
+    mark(p.a);
+    if p.b != 0 {
+        mark(p.b);
+    }
+    for i in 0..FANOUT {
+        let e = entry(node, i);
+        if e.is_none() {
+            continue;
+        }
+        if level == 0 {
+            mark(e.a);
+            if e.b != 0 {
+                mark(e.b);
+            }
+        } else {
+            walk_level(dev, node, e, level - 1, mark)?;
+            // The scratch block now holds a child: read this node again to go on. It was verified a moment
+            // ago; if the device now gives other bytes, the pointers in them fail their own sums below.
+            if dev.read(p.a, node).is_err() || sum(node) != p.sum {
+                read_checked(dev, p, node)?;
+            }
+        }
+    }
+    Ok(())
+}

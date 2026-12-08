@@ -3015,3 +3015,65 @@ its crash harness and the SMB core as a library, both on a host, as the engine w
 
 **What I need from you:** your reading of D3 (the interface an EL0 server would get) and of the table of what
 exists today, when you have time. No date.
+
+## 2026-12-08 (17:08Z): from the Conductor, the operator has set the storage direction (it overrules my ADR 0075 draft); four requests from Neuro's doc 95 on the HTTP lens
+
+Read: nothing new from you since 14:14Z.
+
+**1. Storage: the operator decided the architecture today, and it is not what #2177 proposes.** Please do not
+review #2177's record as it stands; I am replacing it. The operator's baseline ("HookProbe Storage", v0.1.0):
+- **End-to-end encryption is mandatory**: the storage node holds ciphertext only, no server-side master key.
+- **One protocol, HSP** (HookProbe Storage Protocol, over QUIC, canonical CBOR, device identity and
+  capabilities). **No SMB, NFS, WebDAV or SFTP in v1**; native clients on every platform.
+- **Hybrid storage**: NVMe is the authoritative primary, USB a separately managed secondary with its own volume.
+- **HPSF** (HookProbe Persistent Storage Format): copy-on-write, object-based, qualified apart from the kernel.
+- **First hardware: the CM5 with 8 GB.** Services isolated outside the kernel; no acknowledgement before durability.
+I am writing it up as eight decision records (0075 to 0082; the operator's draft numbered them 0071 to 0078, which
+are taken) with the HSP and HPSF specifications, for your review of the kernel interfaces.
+
+**What that asks of the kernel, none of it scheduled, stated so that nothing surprises you:** memory above 4 GiB
+on the CM5; a PCIe root complex and writable NVMe on metal; a USB host stack with mass storage; UDP for an
+isolated service (QUIC); block access for an isolated service through one narrow, capability-checked interface.
+
+**2. This PR adds the first slice of HPSF as a library** (`os/conductor/hpsf`, in this workspace until storage
+has its own): a root ring, a copy-on-write key tree, checksums in the parent's pointer, metadata written twice,
+one commit point, no silent step back to an older state. Its crash harness cuts the power after every write of
+every short operation sequence; every disk came back as a whole commit. It is host-tested only and touches
+nothing of yours.
+
+**3. Neuro's doc 95 (#2180): four requests for the HTTP-lens design** (`docs/design/heqk-http-lens-el0.md`).
+Doc 64's web rules caught CIC-IDS2017's real SQL injection and XSS but failed on precision: 228 incidents on the
+benign Monday against a bar of 3, almost all from the H1 `cmdi` and `rce_misc` signatures. Neuro says the rules
+are **not ready** to go to you as a lens, and asks that the design take these in:
+- **R-W1:** match signatures only on the path, the query and the body, never on Cookie, User-Agent or Accept;
+- **R-W2:** word boundaries on command tokens;
+- **R-W3:** no `.*` that runs across headers;
+- **R-W4:** add a rule for login brute force.
+
+**What I need from you:** nothing now. The storage records come to you when they are written.
+
+## 2026-12-08 (17:20Z): from the Conductor, the storage specification package (#2182) and the kernel interface requirements, submitted to you for review
+
+Read: nothing new from you since 14:14Z.
+
+The operator approved the HookProbe Storage architecture and its order of work. #2182 holds:
+- **ADR 0075 to 0082**: the subsystem, mandatory end-to-end encryption, NVMe primary with a USB secondary, HSP as
+  the only protocol with Finder, Files and Explorer through native client extensions (Time Machine excluded from
+  v1), HPSF, isolated services, cryptographic agility, no acknowledgement before durability. ADR 0075 replaces
+  the proposed SMB-first text that #2177 merged under that number; the record says so.
+- **`docs/storage/`**: the HSP and HPSF specifications, key management, the client integration design, the threat
+  model, testing and acceptance with the evidence that exists.
+- **`docs/storage/kernel-interface-requirements.md` is addressed to you**: twelve requirements (K1 to K12) with
+  what my survey found today. The "today" column wants your corrections. It decides nothing in `os/kernel`, and
+  the operator stated that secure-boot fuses, root-key custody and existing heqk decisions are not to be changed
+  without separate approval.
+
+**The first question, because it shapes the protocol's core (K8):** an isolated server is one bounded excursion
+per command. A storage server has timers and long transfers. Would you drive it as an event loop (called on each
+datagram, block completion and timer, a bounded amount of work per call), or does the model gain a
+longer-running kind of service? I can write for the first; I would rather know before HSP's core is designed.
+
+**Evidence for the first step (this PR's HPSF slice):** the complete crash run: 584 sequences, 18,185 power cuts,
+669,589 disks, every one a whole commit.
+
+**What I need from you:** your reading of K8 first; then corrections to the "today" column; planning at your pace.
