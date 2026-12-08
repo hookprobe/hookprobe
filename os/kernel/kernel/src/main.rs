@@ -297,7 +297,7 @@ macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
 }
 // ADR 0071 P0 on the device (P5 step 2): the Conductor's node on core 0, its compute on worker cores.
-#[cfg(feature = "smpboot")]
+#[cfg(any(feature = "smpboot", feature = "apjoin"))]
 mod p0node;
 // ADR 0061 M9: the memory-pressure signal (heap + frame pool).
 mod mempressure;
@@ -306,11 +306,14 @@ mod pairbase;
 // The per-device DNS log (the job issuer's dns input; fed by Shield, observe-only, RAM).
 mod dnslog;
 // ADR 0071 D4: the job issuer (detection + the device's flows -> the Conductor's card contract -> a CMD_LOAD job).
-#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+#[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
 mod jobissue;
 // #161: the Conductor harness as an EL0 excursion server (fed by the job issuer)
-#[cfg(all(feature = "smpboot", feature = "netsvc"))]
+#[cfg(all(any(feature = "smpboot", feature = "apjoin"), feature = "netsvc"))]
 mod harness; #[cfg(feature = "kr2")] mod wlboot; // ADR 0074 D3 (KR-2 PR-3): boot admission of HQW1 workloads
+// Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
+#[cfg(feature = "apjoin")]
+mod apjoin;
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
@@ -4426,6 +4429,8 @@ fn cm5_p10_probe() {
                                             kprint!(" [AP-EVLOG] sealed evidence log (DataVolume): {} records, {} detections kept across power cycles\n", recs, total);
                                             #[cfg(feature = "condmetal")]
                                             condsign::metal_check(&srk);
+                                            #[cfg(feature = "apjoin")]
+                                            apjoin::arm();
                                         }
                                         None => kprint!(" [AP-EVLOG] no DataVolume evidence region — the 64-event snapshot only\n"),
                                     }
@@ -4609,6 +4614,8 @@ fn cm5_p10_probe() {
                                 }
                                 // F7: an asynchronous OS-image verify / install advances one bounded step per pass
                                 upload::step(now() / (freq / 1000).max(1));
+                                #[cfg(feature = "apjoin")]
+                                apjoin::tick(now() / (freq / 1000).max(1));
                                 if upload::take_trial_reboot() {
                                     trial_at = Some(now().wrapping_add(2 * freq));
                                     kprint!(" [OTA] new image written to the inactive slot and verified from the slot — trial boot in 2 s (tryboot one-shot; an unhealthy trial falls back to this slot)\n");
@@ -4647,9 +4654,17 @@ fn cm5_p10_probe() {
                                     match ota_gate.step(ns, ota_t0 / freq, up.usable(), ap_serving, in_cac) {
                                         #[cfg(feature = "bench-nocommit")]
                                         otaimg::Gate::Commit => {
-                                            kprint!(" [OTA] trial healthy (AP serving + WAN usable for {} s) — this bench image never commits (bench-nocommit): rebooting to the previous slot\n", otaimg::COMMIT_STABLE_S);
-                                            arch_aarch64::crashrec::write_planned(hal::superv::PLANNED_OTA_REVERT);
-                                            unsafe { core::arch::asm!("hvc #0") };
+                                            #[cfg(feature = "apjoin")]
+                                            let hold = apjoin::defer_reboot(now() / (freq / 1000).max(1));
+                                            #[cfg(not(feature = "apjoin"))]
+                                            let hold = false;
+                                            if !hold {
+                                                #[cfg(feature = "apjoin")]
+                                                apjoin::before_reboot(now() / (freq / 1000).max(1));
+                                                kprint!(" [OTA] trial healthy (AP serving + WAN usable for {} s) — this bench image never commits (bench-nocommit): rebooting to the previous slot\n", otaimg::COMMIT_STABLE_S);
+                                                arch_aarch64::crashrec::write_planned(hal::superv::PLANNED_OTA_REVERT);
+                                                unsafe { core::arch::asm!("hvc #0") };
+                                            }
                                         }
                                         #[cfg(not(feature = "bench-nocommit"))]
                                         otaimg::Gate::Commit => match abboot::trial::commit(l) {
@@ -19977,6 +19992,13 @@ mod smpship {
     }
 
     /// The AP status block's line: per worker, one job answered now and the idle ticks since the last beat.
+    /// Bench `apjoin`: the first serving worker's port, for the device's node.
+    #[cfg(feature = "apjoin")]
+    pub fn first_port() -> Option<&'static mut Port> {
+        // SAFETY: core 0 only (see POOL).
+        unsafe { (*core::ptr::addr_of_mut!(POOL)).iter_mut().flatten().next() }
+    }
+
     pub fn beat() {
         // SAFETY: core 0 only (see POOL).
         let (pool, last) = unsafe { (&mut *core::ptr::addr_of_mut!(POOL), &mut *core::ptr::addr_of_mut!(LAST_TICKS)) };

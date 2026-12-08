@@ -193,19 +193,44 @@ struct Workspace {
     job: [u8; JOB_MAX],
 }
 
-static mut WS: Workspace = Workspace {
-    arena: [0; ARENA],
-    used: 0,
-    flows: [Flow::new(0, "", "", 0, 0, false); MAX_FLOWS],
-    pairs: [("", ""); MAX_PAIRS],
-    dns: [cards::Dns::new("", "", false); MAX_DNS],
-    behav: [cards::Behaviour { src: "", hour: 0, driver: "", score_q8: 0 }; MAX_BEHAV],
-    cards: [Card::EMPTY; CARDS],
-    fans: [Fan::EMPTY; FANS],
-    aliases: [Alias::EMPTY; ALIASES],
-    ctx: [0; conductor_core::limits::MAX_CONTEXT],
-    job: [0; JOB_MAX],
-};
+// The workspace holds `&str` fields, so its empty value is not all-zero and a plain static would be stored in the
+// image (53.8 KB of initialised data). It is zero-filled here and given its empty value in place at first use.
+static mut WS: core::mem::MaybeUninit<Workspace> = core::mem::MaybeUninit::zeroed();
+static mut WS_SET: bool = false;
+
+/// The workspace, with its empty value written field by field at first use (no 54 KB temporary on the stack).
+fn workspace() -> &'static mut Workspace {
+    // SAFETY: core 0 only, one `issue` at a time. Every field is written before the first reference is formed
+    // (the integer and byte arrays are valid as zeros).
+    unsafe {
+        let p = (*core::ptr::addr_of_mut!(WS)).as_mut_ptr();
+        if !WS_SET {
+            for i in 0..MAX_FLOWS {
+                core::ptr::addr_of_mut!((*p).flows[i]).write(Flow::new(0, "", "", 0, 0, false));
+            }
+            for i in 0..MAX_PAIRS {
+                core::ptr::addr_of_mut!((*p).pairs[i]).write(("", ""));
+            }
+            for i in 0..MAX_DNS {
+                core::ptr::addr_of_mut!((*p).dns[i]).write(cards::Dns::new("", "", false));
+            }
+            for i in 0..MAX_BEHAV {
+                core::ptr::addr_of_mut!((*p).behav[i]).write(cards::Behaviour { src: "", hour: 0, driver: "", score_q8: 0 });
+            }
+            for i in 0..CARDS {
+                core::ptr::addr_of_mut!((*p).cards[i]).write(Card::EMPTY);
+            }
+            for i in 0..FANS {
+                core::ptr::addr_of_mut!((*p).fans[i]).write(Fan::EMPTY);
+            }
+            for i in 0..ALIASES {
+                core::ptr::addr_of_mut!((*p).aliases[i]).write(Alias::EMPTY);
+            }
+            WS_SET = true;
+        }
+        &mut *p
+    }
+}
 
 /// Append `s` to the arena and hand back a `'static` view of it. Sound because the workspace is only touched by one
 /// `issue` call at a time (core 0) and every view is dropped before the next call resets the arena.
@@ -293,7 +318,7 @@ pub fn issue(gate: &mut Gate, det: &DetIn, rule: &RuleText, flows: &[FlowIn], be
         return Err(Skip::RateLimited);
     }
     // SAFETY: core 0 only, one call at a time (see `intern`).
-    let ws = unsafe { &mut *core::ptr::addr_of_mut!(WS) };
+    let ws = workspace();
     ws.used = 0;
     // The device's flows, newest first.
     let mut picked = [usize::MAX; MAX_FLOWS];

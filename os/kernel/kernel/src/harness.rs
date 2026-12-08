@@ -25,7 +25,11 @@ use hal::conductorabi::{IMAGE_MAX, IO_OFF_WIN, IO_PAGES, STACK_OFF, STACK_SIZE};
 
 macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) }; }
 
+#[cfg(feature = "smpboot")]
 static HARNESS_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_harness.elf"));
+/// Bench `apjoin` (an AP image): no built-in; the only el0-harness is the store's (ADR 0074 kind 1).
+#[cfg(not(feature = "smpboot"))]
+static HARNESS_ELF: &[u8] = &[];
 const NAME: &str = "el0-harness";
 const C: u8 = hal::superv::C_HARNESS;
 
@@ -418,6 +422,7 @@ pub fn absorb(now_ms: u64, o: &HostOutput) -> Step {
 
 /// `[P-harness]` (QEMU): the real el0-harness ELF in its EL0 window, driven through the IO page with the Conductor's
 /// host codecs, fed by the kernel's own job issuer.
+#[cfg(feature = "smpboot")]
 pub fn selftest() -> bool {
     use conductor_core::class::OwnerPolicy;
     use conductor_core::place::{Env, WorkerInfo};

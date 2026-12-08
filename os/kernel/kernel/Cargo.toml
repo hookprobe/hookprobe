@@ -277,6 +277,11 @@ condmetal = ["kr3", "bench-nocommit"]
 # Bench only, operator-approved 2026-12-07: zero this device's Conductor state (CondCtr / CondEpoch / CondAnchor)
 # and erase its ledger records from the evidence ring before the signer check. Never in a shipping image.
 condreset = ["condmetal"]
+# BENCH ONLY (CM5, never shipped; it never commits its slot): KR-11 on the device, first step. The access point loop
+# steps ONE Conductor job (kernel/src/apjoin.rs): the job issuer's sample job -> el0-harness admitted from the artifact
+# store (ADR 0074 kind 1; the image carries none) -> the signer -> the node's call on a worker core, core 0 never
+# waiting. No model is loaded in this image, so the call ends as the worker's refusal and the harness ends the job.
+apjoin = ["apengine", "condmetal", "dep:conductor-worker", "dep:neuro-contract"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:

@@ -590,6 +590,14 @@ impl<D: BlockDev, K: ResultKey> Node for RingNode<'_, D, K> {
     }
 }
 
+/// Bench `apjoin`: the device's node for one boot. The replay record is in RAM (not the DataVolume's P0Replay region
+/// yet), so it is forgotten at the reboot. None = the record could not be read.
+#[cfg(feature = "apjoin")]
+pub fn device_node(port: &'static mut Port, serves: [u8; 32], seed: [u8; 32], device_pk: [u8; 32]) -> Option<RingNode<'static, RamDev, SeedKey>> {
+    let ring = RingExecutor { port, serves, jobs: 0, corrupt: false };
+    Some(RingNode::new(Worker::boot(RamDev::new(), LAYOUT, SeedKey(seed), QuoteOnly, device_pk, Tier::P0)?, ring))
+}
+
 #[cfg(all(feature = "kr3", feature = "netsvc"))]
 enum Q {
     Start,
@@ -758,14 +766,14 @@ impl Join {
 
 /// Gate only: a node that keeps every call and answers `wait` looks later, as a device's node will while the model
 /// runs on the worker cores.
-#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 struct Held<'a, N: Node> {
     inner: &'a mut N,
     kept: Option<Answer>,
     looks: u32,
     wait: u32,
 }
-#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 impl<N: Node> Node for Held<'_, N> {
     fn send(&mut self, tx: &[u8], session: &[u8; 32], now: u64) -> Option<Answer> {
         self.kept = self.inner.send(tx, session, now);
@@ -783,15 +791,15 @@ impl<N: Node> Node for Held<'_, N> {
 }
 
 /// Gate only: the summary of [`Scripted`]'s answer.
-#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 const SCRIPT_SUMMARY: &[u8] = b"A new destination pattern on one device.";
 
 /// Gate only: compute that answers every call with one fixed answer in the explainer's schema (the tiny gate model
 /// cannot). It stands in for the real model so the verified end of a job is exercised in QEMU.
-#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 struct Scripted;
 
-#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 impl Executor for Scripted {
     fn run(&mut self, _op: u8, _model: &[u8; 32], _prompt: &[u8], out: &mut [u8]) -> Result<Run, u16> {
         let t: &[u8] = br#"{"verdict":"insufficient_evidence","severity":"medium","summary":"A new destination pattern on one device.","evidence":["F1"],"entities":[],"next_step":"investigate","confidence":50}"#;
@@ -809,7 +817,7 @@ impl Executor for Scripted {
 /// the call on a worker core -> the frames back -> the harness's own verdict. Then the same job with no key stated
 /// (the signer refuses, nothing runs) and through `CMD_LOAD`'s environment (no provider: remote execution is off).
 /// `recorded`: a recorded call, for the model digest the worker serves.
-#[cfg(all(feature = "kr3", feature = "netsvc"))]
+#[cfg(all(feature = "smpboot", feature = "netsvc"))]
 pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
     use conductor_core::class::OwnerPolicy;
     use conductor_core::place::{Env, WorkerInfo};
