@@ -6,7 +6,7 @@ its source, size, licence and schedule without downloading it (PR #2192).
 **Before the one run:**
 1. this doc is merged;
 2. the operator approves the download in intel-data's session;
-3. intel-data downloads, checks and seals the day's `pcap.zip` and writes `SHA256SUMS.doc97` beside it;
+3. intel-data downloads, checks and seals the Thursday zip and writes `SHA256SUMS.doc97` beside it;
 4. the operator says go.
 
 The result is appended as §10.
@@ -80,12 +80,17 @@ There was no dev iteration: the first v5 passed every dev check.
 | Size | 50,240,938,251 bytes |
 | ETag (multipart MD5) | `23f6eb47cd517efd60aa86fea92c5264-2995` |
 
-- intel-data checks the ETag after download, stores the file read-only (THINKPAD: the Mac has too little free space)
-  and writes `SHA256SUMS.doc97` listing only `pcap.zip`.
-- Friday 2018-02-23, which has the same attacks, stays unacquired as a later held-out day.
+- intel-data downloads it to `/Volumes/THINKPAD/cse-cic-ids2018-inbox/` as `Thursday-22-02-2018-pcap.zip`. The Mac
+  has too little free space.
+- intel-data checks the ETag, stores the file read-only and writes `SHA256SUMS.doc97` listing only that file.
+- The run passes the file name as the runner's third argument:
+  `http97_run.sh <out> <data dir> Thursday-22-02-2018-pcap.zip`.
+- Friday 2018-02-23 has the same attacks. With the operator's approval, intel-data acquires and seals it in the same
+  download, as `Friday-23-02-2018-pcap.zip`. This look does **not** read it; it stays a later held-out day.
+  `SHA256SUMS.doc97` does not list it.
 - `logs.zip` and CIC's CSV labels are not used.
 
-**Members.** `pcap.zip` holds captures from many hosts.
+**Members.** The zip holds captures from many hosts.
 - **No look before the run.** Nobody lists it first, because listing is a look. The run reads every member in name
   order, skips and counts any that isn't pcap or pcapng, and prints no member name.
 - **One stream.** All members form one combined frame stream. A pair seen in two hosts' captures is then one pair.
@@ -120,7 +125,7 @@ The documented gaps are about 2.4 h and 1.8 h.
 `tools/neuro-research/lab/http97_run.sh <out> <data dir>` on the Mac (never fortress001). Steps:
 1. **Stop checks.** Stop if:
    - any rule hash differs from §2;
-   - `pcap.zip` fails `SHA256SUMS.doc97`, or that file lists anything else;
+   - the Thursday zip fails `SHA256SUMS.doc97`, or that file lists anything else;
    - under 20 GiB is free.
 2. **Stream and score.** `http97_zip.py` makes three streaming passes over the zip:
    - **pass 1:** v5 on the benign stream, while it writes the attack frames out;
