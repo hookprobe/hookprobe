@@ -77,10 +77,12 @@ export class PlannerApiError extends Error {
   }
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+async function postJson<T>(path: string, body: unknown, csrf?: string): Promise<T> {
   const res = await fetch(`${PLANNER_API_BASE}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    // With a CSRF token the call is an owner write on the device: the session cookie goes with it.
+    ...(csrf ? { credentials: 'same-origin' as const } : {}),
+    headers: { 'content-type': 'application/json', accept: 'application/json', ...(csrf ? { 'X-HQ-CSRF': csrf } : {}) },
     body: JSON.stringify(body ?? {}),
   });
   const data = await res.json().catch(() => ({}));
@@ -109,14 +111,29 @@ export async function proposeIntent(intent: string): Promise<PlannerResponse> {
 /** `POST /api/planner/incidents/:id/explain` — grounds the same call in one incident's evidence and
  *  records the result so `/api/incidents/:id`'s `model` field populates. */
 export async function explainIncident(incidentId: string, intent = ''): Promise<PlannerResponse> {
-  return postJson<PlannerResponse>(`/api/planner/incidents/${encodeURIComponent(incidentId)}/explain`, { intent });
+  // A press starts compute on the device, so it is an owner write like any other (ADR 0053): same origin,
+  // the session's cookie, and the session's CSRF token from `GET /api/session` in `X-HQ-CSRF`. Without them
+  // the device answers 403 with its own message, which the page shows as it is.
+  const csrf = await sessionCsrf();
+  return postJson<PlannerResponse>(`/api/planner/incidents/${encodeURIComponent(incidentId)}/explain`, { intent }, csrf);
+}
+
+/** The session's CSRF token (`GET /api/session`, ADR 0053). A device that has no session for this browser
+ *  answers with an error, which is passed on with its status and message. */
+async function sessionCsrf(): Promise<string> {
+  const res = await fetch(`${PLANNER_API_BASE}/api/session`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || typeof data.csrf !== 'string' || !data.csrf) {
+    throw new PlannerApiError(res.status, data.error ?? 'no_session', data.message ?? 'This browser has no signed-in session on the device. Sign in and try again.');
+  }
+  return data.csrf;
 }
 
 /** `GET /api/planner/incidents/:id/explain` — the explanation a device is still working on, or has kept.
  *  A device whose model takes a minute answers the POST above with `{ "pending": true }` at once and
  *  serves the finished object here; `{ "pending": true }` again means "not yet". */
 export async function fetchExplanation(incidentId: string): Promise<unknown> {
-  const res = await fetch(`${PLANNER_API_BASE}/api/planner/incidents/${encodeURIComponent(incidentId)}/explain`, { headers: { accept: 'application/json' } });
+  const res = await fetch(`${PLANNER_API_BASE}/api/planner/incidents/${encodeURIComponent(incidentId)}/explain`, { credentials: 'same-origin', headers: { accept: 'application/json' } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new PlannerApiError(res.status, data.error ?? 'unknown', data.message ?? `HTTP ${res.status}`);
   return data;
