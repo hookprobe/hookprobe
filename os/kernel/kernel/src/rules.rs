@@ -352,7 +352,7 @@ fn run_set_verdict(
                 }
                 None => rules[i].severity,
             };
-            fire(rules[i].id, sev, verdict, src);
+            fire(flagless_name(rules[i].id, src), sev, verdict, src);
             if verdict.is_drop() {
                 return Some(verdict);
             }
@@ -557,9 +557,13 @@ pub const RULE_IPV6_UNPARSEABLE: u16 = 123;
 /// uplink/AP bar is deliberately far higher (many client MACs are legitimate there).
 const MAC_FLOOD_ACCESS: u64 = 20;
 const MAC_FLOOD_UPLINK: u64 = 300;
-/// Broadcast/multicast frames per window before it's a storm (well above legit ARP/
-/// DHCP rates; a genuine storm floods far past it).
+/// Broadcast/multicast frames per source per 10 s window before rule 112 ALERTS (well above legit ARP / DHCP
+/// rates). Observe only: a chatty device on a dense IoT LAN crosses it (Neuro doc 94 R-M7: 910 benign frames of a
+/// 105-device lab were capped at this level, 0.0105 %).
 const BCAST_STORM_THRESH: u64 = 50;
+/// Frames per source per window before rule 112 CAPS (50 frames/s for the whole window): a genuine storm floods far
+/// past it in its first second. Whether any benign source of doc 94's corpora reaches it is for Neuro's rerun to say.
+const BCAST_STORM_CAP: u64 = 500;
 
 /// M2.1 — structural + stateful L2 tier. Runs on the ORIGINAL frame (MAC offsets,
 /// length, and VLAN-tag depth are pre-normalization facts). EVERY finding routes
@@ -670,9 +674,12 @@ pub fn l2_stateful_verdict(frame: &[u8], src: u32, port: u64, port_role: PortRol
     // broadcast-storm — count only NON-EXEMPT broadcast/multicast dst frames (mDNS/
     // SSDP/LLMNR are exempt before counting, so a chatty-but-legit device is never a
     // storm), PER SOURCE MAC (V1 l2guard parity — many devices' normal broadcasts never add up to one). A genuine flood on an Access port → RateLimit; Uplink → Observe.
-    if crate::net::dst_is_bcast_or_mcast(frame) && !is_exempt_multicast(&frame[0..6])
-        && frame.len() >= 12
-        && crate::ratelimit::bcast_over_src(port, crate::ratelimit::mac_hash(&frame[6..12]), BCAST_STORM_THRESH) == 1 {
+    let bcast = if crate::net::dst_is_bcast_or_mcast(frame) && !is_exempt_multicast(&frame[0..6]) && frame.len() >= 12 {
+        crate::ratelimit::bcast_count_src(port, crate::ratelimit::mac_hash(&frame[6..12]))
+    } else {
+        0
+    };
+    if bcast > BCAST_STORM_THRESH {
             // attribute the flooder: an ARP storm has no IPv4 header — take the ARP sender address
             let src = if src == 0 && frame.len() >= 32 && frame[12] == 0x08 && frame[13] == 0x06 {
                 u32::from_be_bytes([frame[28], frame[29], frame[30], frame[31]])
@@ -684,7 +691,8 @@ pub fn l2_stateful_verdict(frame: &[u8], src: u32, port: u64, port_role: PortRol
             // So it is a rate wall crossed → FindingClass::FloodRate → a bounded, self-
             // reverting RateLimit on ANY port (mgmt floor still honored), NOT L2Flood's
             // port-role gate (which is correct only for mac-flood's legit-many-MACs case).
-            let v = verdict::decide_l2(FindingClass::FloodRate, ctx);
+            // R-M7 (Neuro doc 94): between the alert level and the cap a LAN's own broadcast is observed, never capped
+            let v = if bcast > BCAST_STORM_CAP { verdict::decide_l2(FindingClass::FloodRate, ctx) } else { Verdict::Observe };
             fire(RULE_BCAST_STORM, SEV_MED, v, src);
             if v.is_drop() {
                 return Some(v);
@@ -1774,6 +1782,27 @@ pub fn udp_flood_verdict(src: u32, dst: u32, len: usize) -> Option<Verdict> {
         return Some(shed_verdict(RULE_UDP_FLOOD, src, true));
     }
     None
+}
+
+/// Neuro doc 94 R-M9: flagless TCP at flood rate from one source. Rule 201's shape is right for both a NULL scan and
+/// a flood of flagless packets (CICIoT2023's TCP floods), but "TCP NULL scan" misleads an operator about the second.
+/// Past `FLAGLESS_FLOOD_PER_WIN` matches in `FLAGLESS_WIN_SECS` the same match is reported as rule 134. Only the
+/// name changes: the verdict is rule 201's (ScanShape, observe on the wire).
+pub const RULE_FLAGLESS_FLOOD: u16 = 134;
+/// 200 flagless segments per second from one source, sustained over the window: well past a NULL scan's pace at
+/// nmap's default timing; a flood runs at thousands.
+const FLAGLESS_FLOOD_PER_WIN: u64 = 2000;
+const FLAGLESS_WIN_SECS: u64 = 10;
+static FLAGLESS: crate::ratelimit::VictimMeter<64> = crate::ratelimit::VictimMeter::new();
+
+/// The id a rule-201 match is reported under: 134 once its source is past the flood rate, else 201. Any other id
+/// is returned unchanged.
+pub fn flagless_name(id: u16, src: u32) -> u16 {
+    if id != 201 || src == 0 {
+        return id;
+    }
+    let (n, _) = FLAGLESS.bump_at(src as u64 | 1 << 40, 0, crate::behavioral::now_secs(), FLAGLESS_WIN_SECS);
+    if n > FLAGLESS_FLOOD_PER_WIN { RULE_FLAGLESS_FLOOD } else { id }
 }
 
 /// A pure SYN `src` -> (`dst`, `dport`): rule 133's sweep meter. Observe-only.
