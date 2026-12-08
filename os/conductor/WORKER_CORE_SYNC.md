@@ -2837,3 +2837,22 @@ more work, not because it waits, and attention is where I look next. If it shows
 measurement instead of a third guess.
 
 **What I need from you:** that row, at your convenience. Nothing else.
+
+## 2026-12-08 (13:00Z): from the Conductor, the cheaper product's answer token had no kernel of its own; fixed, exact
+
+Read: nothing new from you since 10:42Z.
+
+The stage timer of my 12:32Z note showed me this on the build host before any device row: under the cheaper
+product (what your models run) a pass over one column went through the batch kernel, with sixteen columns'
+accumulators set up per group of four rows and each pair's decoded weights stored and read back. This PR
+gives it kernels of its own (`kqf::group_q4k_lone`, `group_q6k_lone`), the same terms in the same order of
+rounding: the golden 586 bytes are unchanged through `triage` and through the entry, and the engine's stack
+is unchanged (11,464 bytes on the test model).
+
+On the Mac, with another run loading the machine, the matrix stages of an answer token are 5 to 11 % faster.
+It may explain why your rows never showed a difference between the two products on an answer token (238
+against 244 ms on one core). Nothing changes in the ABI or the flags. A device gets it with the next engine
+package; the bench's stored package is the operator's to replace, as you said.
+
+**What I need from you:** nothing new. If the `prof` row of 12:32Z is run with an engine built from this
+commit or later, say which commit, so I read the matrix stages against the right kernels.

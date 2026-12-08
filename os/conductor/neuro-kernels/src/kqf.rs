@@ -233,9 +233,12 @@ fn groups(simd: Simd, kind: Kq, grp: &[u8], xs: &[Act], ks: &[i32; MAX_BATCH], o
         // SAFETY: the callers pass one whole group of `cols / 256` records and columns that passed `fits`
         // with one common length, at most `MAX_BATCH` of them; the token carries the CPU promise.
         unsafe {
-            match kind {
-                Kq::Q4K => neon::group_q4k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
-                Kq::Q6K => neon::group_q6k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
+            match (kind, xs, out.first_mut()) {
+                // One column, which is every answer token: the same terms without the batch's arrays.
+                (Kq::Q4K, [x], Some(o)) => neon::group_q4k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
+                (Kq::Q6K, [x], Some(o)) => neon::group_q6k_lone(grp.as_ptr(), x, ks[0], simd.lookahead(), o),
+                (Kq::Q4K, _, _) => neon::group_q4k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
+                (Kq::Q6K, _, _) => neon::group_q6k(grp.as_ptr(), xs, ks, simd.lookahead(), out),
             }
         };
         return;
@@ -351,6 +354,137 @@ mod neon {
     #[inline(always)]
     unsafe fn per_row(d: [int32x4_t; 4]) -> int32x4_t {
         vpaddq_s32(vpaddq_s32(d[0], d[1]), vpaddq_s32(d[2], d[3]))
+    }
+
+    /// Sixteen u8 at `p` as four vectors of four i32 lanes.
+    #[inline(always)]
+    unsafe fn u8x16(p: *const u8) -> [int32x4_t; 4] {
+        let v = vld1q_u8(p);
+        let (a, b) = (vmovl_u8(vget_low_u8(v)), vmovl_high_u8(v));
+        [vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(a))), vreinterpretq_s32_u32(vmovl_high_u16(a)), vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(b))), vreinterpretq_s32_u32(vmovl_high_u16(b))]
+    }
+
+    /// Sixteen i8 at `p` as four vectors of four i32 lanes.
+    #[inline(always)]
+    unsafe fn i8x16(p: *const u8) -> [int32x4_t; 4] {
+        let v = vld1q_s8(p.cast());
+        let (a, b) = (vmovl_s8(vget_low_s8(v)), vmovl_high_s8(v));
+        [vmovl_s16(vget_low_s16(a)), vmovl_high_s16(a), vmovl_s16(vget_low_s16(b)), vmovl_high_s16(b)]
+    }
+
+    /// One `Q4_K` group against one column: what [`group_q4k`] gives for `xs = [x]`, term for term. A pass
+    /// over one column is every answer token; the batch form keeps sixteen columns' accumulators and writes
+    /// each pair's decoded weights to memory to read them back per column, which one column does not need.
+    ///
+    /// # Safety
+    /// As [`group_q4k`] for the one column `x` with its grid `k`.
+    #[target_feature(enable = "neon,dotprod")]
+    pub unsafe fn group_q4k_lone(g: *const u8, x: &Act, k: i32, ahead: usize, out: &mut [i64; 4]) {
+        let m4 = vdupq_n_u8(0x0f);
+        let zero = vdupq_n_s32(0);
+        let mut acc = (vdupq_n_s64(0), vdupq_n_s64(0));
+        let (mut p, mut xp) = (g, x.q.as_ptr());
+        for s in 0..x.q.len() / KB {
+            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
+            let (mm, em) = (vmovl_s16(vld1_s16(p.add(16).cast())), vmovl_s16(vld1_s16(p.add(24).cast())));
+            let sb = x.scale.as_ptr().add(SUBS * s);
+            let all_steps = (*sb.add(2)).1;
+            // Σ sc · dot and Σ m · sum over the super-block, one lane per row.
+            let (mut sa, mut ma) = (zero, zero);
+            for pair in 0..4 {
+                let q = p.add(32 + 144 * pair);
+                if ahead != 0 {
+                    crate::prefetch(q.wrapping_add(ahead), 3);
+                }
+                let xv = [vld1q_s8(xp), vld1q_s8(xp.add(16)), vld1q_s8(xp.add(32)), vld1q_s8(xp.add(48))];
+                let (mut lo, mut hi) = ([zero; 4], [zero; 4]);
+                for r in 0..4 {
+                    let (v0, v1) = (vld1q_u8(q.add(16 + 32 * r)), vld1q_u8(q.add(32 + 32 * r)));
+                    *lo.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, vreinterpretq_s8_u8(vandq_u8(v0, m4)), xv[0]), vreinterpretq_s8_u8(vandq_u8(v1, m4)), xv[1]);
+                    *hi.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, vreinterpretq_s8_u8(vshrq_n_u8::<4>(v0)), xv[2]), vreinterpretq_s8_u8(vshrq_n_u8::<4>(v1)), xv[3]);
+                }
+                // sc[0], sc[1], m[0], m[1], each per row.
+                let scm = u8x16(q);
+                let sums = sb.add(2 * pair);
+                let steps = all_steps >> (8 * pair);
+                let (u0, u1) = ((JMAX - (steps & 15)).clamp(0, JMAX), (JMAX - ((steps >> 4) & 15)).clamp(0, JMAX));
+                sa = vaddq_s32(sa, vaddq_s32(vshlq_s32(vmulq_s32(per_row(lo), scm[0]), vdupq_n_s32(u0)), vshlq_s32(vmulq_s32(per_row(hi), scm[1]), vdupq_n_s32(u1))));
+                ma = vmlaq_n_s32(vmlaq_n_s32(ma, scm[2], (*sums).0.wrapping_shl(u0 as u32)), scm[3], (*sums.add(1)).0.wrapping_shl(u1 as u32));
+                xp = xp.add(64);
+            }
+            let (cm, e) = ((*sb).1, (*sb.add(1)).1);
+            let ek = vdupq_n_s32(eb(e - JMAX, k));
+            add_terms(&mut acc, sa, vmulq_n_s32(md, cm), vaddq_s32(ed, ek), false);
+            add_terms(&mut acc, ma, vmulq_n_s32(mm, cm), vaddq_s32(em, ek), true);
+            p = p.add(G4);
+        }
+        store(acc, k, out);
+    }
+
+    /// One `Q6_K` group against one column: what [`group_q6k`] gives for `xs = [x]`, term for term. The six
+    /// bits of a weight are joined by a shift-and-insert (the same value as the batch form's mask, shift and
+    /// or), and nothing is written to memory between the decode and the dot products.
+    ///
+    /// # Safety
+    /// As [`group_q6k`] for the one column `x` with its grid `k`.
+    #[target_feature(enable = "neon,dotprod")]
+    pub unsafe fn group_q6k_lone(g: *const u8, x: &Act, k: i32, ahead: usize, out: &mut [i64; 4]) {
+        let m6 = vdupq_n_u8(0x3f);
+        let off = vdupq_n_u8(32);
+        let zero = vdupq_n_s32(0);
+        // Bits 0-3 from `nib` (whatever its upper bits), bits 4-5 from `h`'s low two, minus 32.
+        let join = |nib: uint8x16_t, h: uint8x16_t| vreinterpretq_s8_u8(vsubq_u8(vandq_u8(vsliq_n_u8::<4>(nib, h), m6), off));
+        let mut acc = (vdupq_n_s64(0), vdupq_n_s64(0));
+        let (mut p, mut xp) = (g, x.q.as_ptr());
+        for s in 0..x.q.len() / KB {
+            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
+            let sb = x.scale.as_ptr().add(SUBS * s);
+            let (cm, e) = ((*sb).1, (*sb.add(1)).1);
+            let ek = vdupq_n_s32(eb(e - JMAX, k));
+            for half in 0..2 {
+                let q = p.add(16 + 416 * half);
+                if ahead != 0 {
+                    crate::prefetch(q.wrapping_add(ahead), 7);
+                }
+                let steps = (*sb.add(2)).1 >> (16 * half);
+                let mut xv = [vdupq_n_s8(0); 8];
+                for (i, v) in xv.iter_mut().enumerate() {
+                    *v = vld1q_s8(xp.add(16 * i));
+                }
+                // d[part][sub][row]: the partial dot products of each group's two 16s, per row.
+                let mut d = [[[zero; 4]; 2]; 4];
+                for r in 0..4 {
+                    let w = q.add(32 + 96 * r);
+                    let (a0, a1, b0, b1) = (vld1q_u8(w), vld1q_u8(w.add(16)), vld1q_u8(w.add(32)), vld1q_u8(w.add(48)));
+                    let (h0, h1) = (vld1q_u8(w.add(64)), vld1q_u8(w.add(80)));
+                    let vals = [
+                        [join(a0, h0), join(a1, h1)],
+                        [join(b0, vshrq_n_u8::<2>(h0)), join(b1, vshrq_n_u8::<2>(h1))],
+                        [join(vshrq_n_u8::<4>(a0), vshrq_n_u8::<4>(h0)), join(vshrq_n_u8::<4>(a1), vshrq_n_u8::<4>(h1))],
+                        [join(vshrq_n_u8::<4>(b0), vshrq_n_u8::<6>(h0)), join(vshrq_n_u8::<4>(b1), vshrq_n_u8::<6>(h1))],
+                    ];
+                    for (part, v) in vals.into_iter().enumerate() {
+                        for (sub, val) in v.into_iter().enumerate() {
+                            *d.get_unchecked_mut(part).get_unchecked_mut(sub).get_unchecked_mut(r) = vdotq_s32(zero, val, *xv.get_unchecked(2 * part + sub));
+                        }
+                    }
+                }
+                // sc[part][sub], each per row.
+                let (sca, scb) = (i8x16(q), i8x16(q.add(16)));
+                let sc = [sca[0], sca[1], sca[2], sca[3], scb[0], scb[1], scb[2], scb[3]];
+                // Σ over the half's four groups of 32, each shifted by its step: one lane per row.
+                let mut a = zero;
+                for (part, dp) in d.into_iter().enumerate() {
+                    let pair = vmlaq_s32(vmulq_s32(per_row(dp[0]), *sc.get_unchecked(2 * part)), per_row(dp[1]), *sc.get_unchecked(2 * part + 1));
+                    let u = (JMAX - ((steps >> (4 * part)) & 15)).clamp(0, JMAX);
+                    a = vaddq_s32(a, vshlq_s32(pair, vdupq_n_s32(u)));
+                }
+                add_terms(&mut acc, a, vmulq_n_s32(md, cm), vaddq_s32(ed, ek), false);
+                xp = xp.add(128);
+            }
+            p = p.add(G6);
+        }
+        store(acc, k, out);
     }
 
     /// One `Q4_K` group (four rows, `cols / 256` records of 608 bytes) against `xs.len()` columns.
