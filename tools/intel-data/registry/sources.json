@@ -2021,7 +2021,7 @@
    "country": "CA",
    "geographic_coverage": "AWS-hosted testbed (synthetic)",
    "source_url": "https://www.unb.ca/cic/datasets/ids-2018.html",
-   "download_url": null,
+   "download_url": "https://cse-cic-ids2018.s3.ca-central-1.amazonaws.com/",
    "api_endpoint": null,
    "description": "Large AWS testbed (5 subnets, 420 machines and 30 servers according to the page) with 7 attack scenarios: brute force, Heartbleed, botnet, DoS, DDoS, web attacks, infiltration. PCAPs, Windows/Ubuntu event logs, and CICFlowMeter-V3 CSVs.",
    "category": "network_intrusion",
@@ -2039,8 +2039,8 @@
     "evtx/logs"
    ],
    "machine_readable": true,
-   "records": null,
-   "collection_period": "2018 (attack days in Feb-Mar 2018; exact dates not re-read on page)",
+   "records": "Not stated. Each day is one pcap.zip and one logs.zip. Web-attack days (bucket listing 2026-12-08): Thursday-22-02-2018/pcap.zip 50,240,938,251 bytes; Friday-23-02-2018/pcap.zip 59,093,922,810 bytes; logs.zip 204,766,212 and 209,495,495 bytes.",
+   "collection_period": "2018-02-14 to 2018-03-02 (ten capture days in the bucket)",
    "publication_date": "2018",
    "last_update": null,
    "update_frequency": "static",
@@ -2052,7 +2052,7 @@
    "commercial_use": "unclear",
    "training_use": "unclear",
    "redistribution": "yes",
-   "attribution": "cite CSE-CIC-IDS2018 and link the AWS registry page; Sharafaldin et al. ICISSP 2018",
+   "attribution": "Cite the CSE-CIC-IDS2018 dataset with a link to its AWS page (dataset page section 5). AWS registry form: 'A Realistic Cyber Defense Dataset (CSE-CIC-IDS2018) was accessed on DATE from https://registry.opendata.aws/cse-cic-ids2018'. Paper: Sharafaldin, Habibi Lashkari, Ghorbani, ICISSP 2018.",
    "personal_data": "none",
    "sensitivity": "low",
    "access": "public_download",
@@ -2063,13 +2063,14 @@
    ],
    "priority": 3,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-08",
    "verification_status": "verified",
    "evidence": [
     "https://www.unb.ca/cic/datasets/ids-2018.html",
-    "https://www.unb.ca/cic/datasets/index.html"
+    "https://www.unb.ca/cic/datasets/index.html",
+    "https://registry.opendata.aws/cse-cic-ids2018/"
    ],
-   "notes": "UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. Public S3 bucket, no sign-in needed. Kaggle re-upload solarmainframe/ids-intrusion-csv is labelled 'CC BY 4.0' by the uploader, which does not override CIC's terms.",
+   "notes": "UNB CIC FAQ (datasets index page), answering the question 'What is your policy of using your dataset collections by private companies, for commercial use?', says: 'You may redistribute, republish, and mirror our datasets in any form; however, any use or redistribution of the data must include a citation to the dataset and the research paper listed on the webpage.' This is permissive in practice but is not a formal licence and does not expressly grant commercial or model-training rights, so it is classed RESEARCH/unclear. Get written confirmation from CIC before commercial training. Public S3 bucket, no sign-in needed. Kaggle re-upload solarmainframe/ids-intrusion-csv is labelled 'CC BY 4.0' by the uploader, which does not override CIC's terms. Bucket s3://cse-cic-ids2018 (ca-central-1, no sign-in), prefix 'Original Network Traffic and Log data/<Day-DD-MM-YYYY>/'. No hash published; pcap.zip ETags are S3 multipart MD5s (Thu 23f6eb47cd517efd60aa86fea92c5264-2995, Fri a39a7470586d7fd0930431980a5b0c31-3523), part counts fit 16 MiB parts, so they can be recomputed after download. Web-attack schedule (dataset page table, re-read 2026-12-08): attacker 18.218.115.60; victim 18.218.83.150 / 172.31.69.28 (DVWA). Thu 22-02: Brute Force -Web 10:17-11:24, Brute Force -XSS 13:50-14:29, SQL Injection 16:15-16:29. Fri 23-02: Brute Force -Web 10:03-11:03, Brute Force -XSS 13:00-14:10, SQL Injection 15:05-15:18. The page does not state the time zone.",
    "adapter": "cicflowmeter_csv"
   },
   {
