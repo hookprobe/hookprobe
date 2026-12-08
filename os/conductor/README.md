@@ -515,6 +515,13 @@ windows of several cards wrongly; this one stopped 1.
   outside quotes makes the context unreadable, and an unreadable context never stops.
 - **Changed with it:** a clearing result after a supporting one no longer stops (it did, flagged "mixed" in
   the ledger; the `StoppedCleared` record's code is now always 0).
+- **"Mixed" is an outcome of its own (2026-12-08).** An investigation that ends without the stop rule (the
+  model asks for nothing more, or the last check is done) after at least one result typed `clears` ends as
+  `Investigation::Mixed` (6), where it ended as `NoCheck` or `Checked` before. Those two now also say that
+  no result cleared anything. The owner reads: "A check found a harmless explanation, but it does not
+  account for everything the alert shows. The earlier verdict stands." It is Neuro's "mixed" (doc 91: at
+  least one `clears` and no stop), so the device's ledger and Neuro's tables count the same cases. The job's
+  end carries the value as before (`Finished`, kind 5); no host code reads it.
 - **Not done:** "mixed" (some results clear, the investigation did not stop) as an outcome of its own in the
   ledger and the owner's view. It needs a value in `conductor_core::abi`, which the kernel mirrors, so it is
   asked of HomePods first (`WORKER_CORE_SYNC.md`). Nothing on a device fills a tool result yet.

@@ -169,8 +169,8 @@ fn every_other_ending_is_told_in_the_devices_words() {
     assert_eq!(field(&top_level(field(&k, "explanation")), "model"), format!("\"{MODEL_NONE}\""));
     // Every variant of every ending has a sentence of its own; none falls through to the unknown text.
     let mut seen = std::collections::BTreeSet::new();
-    let endings: Vec<(u8, u16)> = (1..=7u16).map(|c| (3u8, c)).chain((1..=11).map(|c| (4, c))).chain((1..=10).map(|c| (2, c))).chain((1..=5).map(|c| (5, c))).collect();
-    assert_eq!((PlaceRefusal::NoDetection as u16, Abort::HostProtocol as u16, Violation::ToolRefusals as u16, Investigation::Cleared as u16), (7, 11, 10, 5), "a new variant needs a sentence in view.rs");
+    let endings: Vec<(u8, u16)> = (1..=7u16).map(|c| (3u8, c)).chain((1..=11).map(|c| (4, c))).chain((1..=10).map(|c| (2, c))).chain((1..=6).map(|c| (5, c))).collect();
+    assert_eq!((PlaceRefusal::NoDetection as u16, Abort::HostProtocol as u16, Violation::ToolRefusals as u16, Investigation::Mixed as u16), (7, 11, 10, 6), "a new variant needs a sentence in view.rs");
     for (kind, code) in endings {
         let json = shown(&fin(kind, code), &[]);
         let k = top_level(&json);

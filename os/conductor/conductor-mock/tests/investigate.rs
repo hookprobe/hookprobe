@@ -366,7 +366,7 @@ fn a_clear_after_a_supporting_result_does_not_stop() {
     typed(&mut k, Finding::Clears, "the flows are the owner's nightly backup job");
     let replies = vec![call("lookup_reputation", ASK_R1), call("query_flows", ASK_H1), "It is malicious.".into()];
     let (r, w) = run(&job(bit::INV_ALL, &[CARD]), &mut k, replies);
-    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::NoCheck)));
+    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::Mixed)), "a check cleared something and the investigation went on: mixed");
     assert_eq!(w.calls, 3);
     assert!(!kinds(&r).contains(&Kind::StoppedCleared));
     assert!(w.prompts[2].contains("RESULT query_flows H1: the flows are the owner's nightly backup job"), "the clearing result that ended nothing went to the next call");
@@ -405,7 +405,7 @@ fn the_stop_is_scoped_by_sign() {
     let mut k = kernel();
     typed(&mut k, Finding::Clears, "R1 is the device vendor's own update service");
     let (r, _) = run(&job(bit::INV_ALL, &[CARD, CARD2]), &mut k, vec![call("lookup_reputation", ASK_R1), "No further check is needed.".into()]);
-    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::NoCheck)));
+    assert_eq!(r.outcome, Some(Outcome::Investigated(Investigation::Mixed)));
     assert!(!kinds(&r).contains(&Kind::StoppedCleared));
 
     // The inside host is on both cards: its flows, explained, account for both signs at once.
@@ -414,12 +414,13 @@ fn the_stop_is_scoped_by_sign() {
     let (r, w) = run(&job(bit::INV_ALL, &[CARD, CARD2]), &mut k, vec![call("query_flows", ASK_H1), "It is malicious.".into()]);
     assert_eq!((r.outcome, w.calls), (Some(Outcome::Investigated(Investigation::Cleared)), 1));
 
-    // The wrong tool for the card, or a tool that explains nothing, clears no sign: the investigation goes on.
+    // The wrong tool for the card, or a tool that explains nothing, clears no sign: the investigation goes on,
+    // and ends as mixed (a result was typed `clears` and the rule did not stop on it).
     for (name, ask) in [("query_dns", ASK_H1), ("lookup_exposure", ASK_H1), ("lookup_reputation", ASK_H1)] {
         let mut k = kernel();
         typed(&mut k, Finding::Clears, "a sentence the tool typed as clearing");
         let (r, w) = run(&job(bit::INV_ALL, &[CARD]), &mut k, vec![call(name, ask), "No further check is needed.".into()]);
-        assert_eq!((r.outcome, w.calls), (Some(Outcome::Investigated(Investigation::NoCheck)), 2), "{name}");
+        assert_eq!((r.outcome, w.calls), (Some(Outcome::Investigated(Investigation::Mixed)), 2), "{name}");
         assert!(!kinds(&r).contains(&Kind::StoppedCleared), "{name}");
     }
 }
