@@ -41,6 +41,24 @@ core with FP/SIMD on that core only (ADR 0060 amendment; ADR 0072 stays the rout
 greedy decoding under Neuro's grammar at temperature 0; the kernel's own crypto crates; no Linux-hosted worker.
 `EXTERNAL_REVIEW.md` records an outside review against these.
 
+## The same answer on a third CPU (Raspberry Pi 4, 2026-12-08)
+
+The explainer's reference job (`golden-window.txt`, the cheaper product, the bench-signed explainer file) was run
+with `hnx-lm triage` on the shared Raspberry Pi 4 bench (Cortex-A72, 4 GB, Debian 13; HomePods agreed the window:
+`nice 19`, nothing on either Wi-Fi interface, no request to the access point). The A72 has no dot-product
+instructions, so the scalar kernels ran: one static aarch64 Linux binary built from the pinned toolchain.
+
+| | |
+|---|---|
+| Model file | Hash on the Pi equal to the build host's; signature and segment table verified there |
+| Answer | **586 bytes, byte-identical to the build host's golden answer** |
+| Prompt | 1,115 tokens in 70 passes, 1,141.6 s |
+| Answer tokens | 184, median 1,347 ms a token |
+| Whole job | 1,398.8 s |
+
+So the same signed model gives the same bytes on the build host (Apple M-series, NEON and scalar), on the CM5
+(Cortex-A76 under heqk, NEON) and on a Cortex-A72 under Linux (scalar). The times say nothing about the CM5.
+
 ## On the device (CM5, as of 2026-12-04)
 
 Measured by HomePods on a 4 GiB CM5 (A76 at 2.4 GHz), bench images; evidence in `docs/design/metal-evidence/`.
