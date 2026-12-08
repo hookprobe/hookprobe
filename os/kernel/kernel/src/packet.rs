@@ -424,6 +424,12 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             return (0, DROP);
         }
     }
+    // Neuro doc 94 R-M8: rule 135, a packet flood toward one LAN host on any IPv4 protocol (ICMP, fragments, GRE and
+    // flag-shaped TCP included, so it runs before the ports-only observers below). Observe-only; paused with the other
+    // observers under CPU pressure (ADR 0067 D8), so it never changes the wire verdict.
+    if src != 0 && !crate::inspshed::skip_observers() {
+        let _ = crate::rules::victim_flood_observe(nframe, src, dst, crate::behavioral::now_secs());
+    }
     match meta {
         Some(m) if m.has_l4_ports() => {
             // M2.4 BEHAVIORAL tier (A10 lateral / L8 beacon / DNS) — DETECTION half, wired
