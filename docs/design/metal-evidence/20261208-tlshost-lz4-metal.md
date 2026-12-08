@@ -16,3 +16,21 @@ bench CM5, Mission Control probed over HTTPS during the trial, then back on the 
 | Back on the committed image | `/` 302, `/api/health` 200, `/api/status` 401 |
 
 Logs: `~/heqk-metal-logs/20261208-size/` on the bench host (`run.txt`, `serial-lz1n.txt`, `ota-lz1n.log`).
+
+## Step 2 — every EL0 server image packed (same day)
+
+**Change:** `build_el0_crate` packs every EL0 ELF (`pack_elf`, round-trip checked); `kernel/src/packed.rs`
+(`packed_elf!`) unpacks at every call; the callers unpack once per load / reset / restore and copy every segment
+through a bounds-checked slice. `el0srv` keeps the image's function, not a slice, so a restore unpacks again from
+the signed bytes. Converted: el0-wpa, el0-wifi, el0-lansvc, el0-hsh, el0-neuro, and the TLS server onto the same
+macro.
+
+**Sizes:** shipping line + `bench-nocommit` 5,037,968 → 4,984,712 B (−53,256 B). **The full shipping line plus
+`apmodel` is now 5,202,240 B: it fits the 5 MiB slot** (40,640 B to spare).
+
+**CM5 trial (never commits):** in the trial boot every server came up from its packed image: `[MC-TLS] HTTPS ready`
+(probes `/api/health` 200), `[LANSVC] ... loaded`, `[HSH] ... loaded`, `[EL0-WIFI] ... loaded` (bring-up 3,268
+register ops in el0-wifi), `[EL0-WPA] ... loaded`, PT + PMK derived, GTK/IGTK generated and installed, `[NEURO]
+el0-neuro loaded (ABI v1.1)`. `[OTA] trial healthy`. The trial boot's planned el0-lansvc rung restart (the reset path,
+re-unpacking) recovered (`[SUPERV] prev #1 el0-lansvc planned rung restart -> recovered`). Back on the committed image
+afterwards. Logs: `serial-lz2n.txt`.

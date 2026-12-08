@@ -14,7 +14,7 @@
 mod el0 {
     use hal::hshabi::*;
 
-    static HSH_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_hsh.elf"));
+    crate::packed::packed_elf!(fn hsh_elf = "el0_hsh.elf");
 
     #[cfg(feature = "cm5")]
     pub const BASE: usize = BASE_CM5;
@@ -57,12 +57,13 @@ mod el0 {
     }
     #[cfg(feature = "swifi")]
     fn swifi_restore_image() {
+        let img = hsh_elf();
         let t = unsafe { &*core::ptr::addr_of!(SWIFI_IMG) };
         for &(f, off, n, class) in &t.0[..t.1] {
             unsafe {
                 core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
                 if n > 0 {
-                    core::ptr::copy_nonoverlapping(HSH_ELF.as_ptr().add(off), f as *mut u8, n);
+                    if let Some(src) = img.get(off..off + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) };
                 }
             }
             if class == 0 {
@@ -135,7 +136,8 @@ mod el0 {
     }
 
     fn load() -> Result<Server, &'static str> {
-        let parsed = crate::elf::parse(HSH_ELF).map_err(|_| "ELF parse")?;
+        let img = hsh_elf();
+        let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
         let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
         let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + STACK_OFF + STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0, calls: 0, faults: 0, complaints: 0, restarts: 0, sup: hal::superv::Sup::new(hal::superv::entry("el0-hsh").unwrap_or(&hal::superv::TABLE[0])), role: 0, probe_gold: None };
         for g in parsed.segs[..parsed.nsegs].iter() {
@@ -151,7 +153,7 @@ mod el0 {
                 let n = g.filesz.saturating_sub(voff).min(0x1000);
                 unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
                 if n > 0 {
-                    unsafe { core::ptr::copy_nonoverlapping(HSH_ELF.as_ptr().add(g.offset + voff), f as *mut u8, n) };
+                    unsafe { if let Some(src) = img.get(g.offset + voff..g.offset + voff + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) } };
                 }
                 #[cfg(feature = "swifi")]
                 swifi_note(f, g.offset + voff, n, if g.executable() { 0 } else if g.writable() { 2 } else { 1 });
@@ -390,12 +392,13 @@ mod el0 {
         /// Fail closed and recover: restore the image's data/bss pages and zero the IO region.
         fn reset(&mut self) {
             self.restarts += 1;
+            let img = hsh_elf();
             for i in 0..self.nrw {
                 let (f, off, n) = self.rw[i];
                 unsafe {
                     core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
                     if n > 0 {
-                        core::ptr::copy_nonoverlapping(HSH_ELF.as_ptr().add(off), f as *mut u8, n);
+                        if let Some(src) = img.get(off..off + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) };
                     }
                 }
             }

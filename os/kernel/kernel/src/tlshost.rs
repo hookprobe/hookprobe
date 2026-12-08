@@ -11,27 +11,9 @@ macro_rules! kprint {
     ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)) };
 }
 
-// The server's ELF is stored in the image as one LZ4 block (image budget under HBoot's 5 MiB limit: the ELF is the
-// largest single object in the kernel image) and unpacked into RAM when it is needed.
-static TLSHOST_LZ4: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_tlshost.lz4"));
-include!(concat!(env!("OUT_DIR"), "/el0_tlshost_len.rs"));
-static mut TLSHOST_BUF: [u8; TLSHOST_LEN] = [0; TLSHOST_LEN];
-
-/// The server's signed ELF. Unpacked from the image's read-only bytes at EVERY call (a load, a reset, a restore: all
-/// rare), so a reset always restores from what the boot signature covers, never from a RAM copy that stayed around.
-/// Empty if the block does not unpack to the length the build recorded (it is part of the signed image, so that
-/// would be a build fault): the callers then fail as on an unreadable ELF, and TLS stays off.
-fn tlshost_elf() -> &'static [u8] {
-    // SAFETY: core 0 only; no reference from an earlier call is alive across the next one (each caller copies out of
-    // the slice before it returns).
-    unsafe {
-        let buf = &mut *core::ptr::addr_of_mut!(TLSHOST_BUF);
-        if hal::lz4::decompress(TLSHOST_LZ4, buf) != Some(TLSHOST_LEN) {
-            return &[];
-        }
-        &*core::ptr::addr_of!(TLSHOST_BUF)
-    }
-}
+// The server's ELF is stored in the image as one LZ4 block (image budget under HBoot's 5 MiB limit) and unpacked
+// at every load, reset and restore (kernel/src/packed.rs): a reset restores from what the boot signature covers.
+crate::packed::packed_elf!(fn tlshost_elf = "el0_tlshost.elf");
 
 #[cfg(feature = "cm5")]
 const BASE: usize = BASE_CM5;
