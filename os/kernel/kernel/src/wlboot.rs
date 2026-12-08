@@ -762,6 +762,9 @@ pub fn boot_engine_metal(builtin: &'static [u8]) {
     match metal_dev() {
         Ok(dev) => {
             let d = admit_engine(&dev, !builtin.is_empty());
+            // bench `apjoin`: kind 1 too, from the same store (the image carries no el0-harness)
+            #[cfg(feature = "apjoin")]
+            admit_harness(&dev, false);
             kprint!(" [WL] engine decision on metal: {} in {} ms (probe + read + verify), built-in in this image: {}\n",
                 match d.src { Src::Store => "store", Src::Builtin => "built-in", Src::None => "none" }, us(now().wrapping_sub(t0)) / 1000, !builtin.is_empty());
         }

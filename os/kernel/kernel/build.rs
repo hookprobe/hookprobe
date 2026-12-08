@@ -84,7 +84,9 @@ fn main() {
     if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() || std::env::var("CARGO_FEATURE_SMPENGINE").is_ok() {
         build_worker_engine_model(&dir, &std::env::var("OUT_DIR").unwrap());
     }
-    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() {
+    // Bench `apjoin` (CM5 AP image): the ELF is built for the store package only (heqk-sign workload --kind 1); the
+    // image does not include it (kernel/src/harness.rs).
+    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() || std::env::var("CARGO_FEATURE_APJOIN").is_ok() {
         // #161: the Conductor harness (os/conductor/el0-harness) as an EL0 excursion server, fed by the job issuer
         let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "../conductor/el0-harness", "el0harness-target", feat, "el0_harness.elf");
