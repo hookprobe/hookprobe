@@ -66,6 +66,13 @@ the dispatcher needs about 66 KB more room.
 
 ## Durable state written on the bench
 
-Four trial boots (`apj1`, `apj1b`, `apj1c`, `apj2`): each ran the signer check (one signature, two refusals, in the
+Four trial boots before the change below (`apj1`, `apj1b`, `apj1c`, `apj2`): each ran the signer check (one signature, two refusals, in the
 ledger), and `apj2` signed once more inside the job. The Conductor counter went 3 -> 8. The store now holds
 `wl_harness` generation 1 (151,896 B, signed with the bench boot key pair); its svn floor is 1.
+
+## After the run
+
+CodeQL flagged the bench label used to derive the node's result key from the device key. The merged code does not
+derive that key: it takes 256 bits from the hardware TRNG at boot (no TRNG, no node). The image with this change
+(5,194,048 B) ran once more, `apj4`: `[AP-JOIN] PASS`, the same row as `apj2` (4 events, 4 loop passes, longest pass
+3948 us, 23 ms in all, `aborted`). The Conductor counter is now 10 (signer check 8 -> 9, the job's signature 9 -> 10).
