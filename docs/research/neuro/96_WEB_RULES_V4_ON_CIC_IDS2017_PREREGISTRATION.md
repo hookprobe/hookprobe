@@ -1,7 +1,8 @@
 # 96: Web rules v4 (doc 95's fixes) on unread CIC-IDS2017 days (pre-registration, 2026-12-08)
 
-**Status: PRE-REGISTERED.** CIC-IDS2017 Tuesday, Wednesday and Friday are sealed by intel-data (PR #2184) and
-unread. Nobody in this project has opened them.
+**Status: RUN 2026-12-08, overall FAIL (v4 cuts benign incidents 95%, but `xss` in URLs leaves 8, 17 and 6).**
+Result in §10. Before the run, CIC-IDS2017 Tuesday, Wednesday and Friday were sealed by intel-data (PR #2184) and
+unread.
 
 **Before the one run:**
 1. this doc is merged;
@@ -200,4 +201,114 @@ The bar is doc 95's W3: CIC's ~25 users at doc 30's 0.14 per device-day, rounded
 
 ## 10. Result
 
-Not run.
+Run once, 2026-12-08 20:39–20:42 local time, on the Mac, from `origin/main` at `61f915b9` (which includes this
+doc's merge, `41f21f43`). It ran after the operator's go, given in the Neuro session on 2026-12-08: "Merged, run it".
+The aggregates are in [`data/h96/`](data/h96/).
+
+### 10.1 Inputs as run
+
+- **Rules.** All five hashes matched §2 (`data/h96/rules.sha256`).
+- **Data.** All three days passed `SHA256SUMS.doc96` (`data/h96/data.check`). No other file was read.
+- **Free disk:** 137 GiB.
+- **Split.** No stop: every benign slice had HTTP requests.
+
+| Day | Benign frames | Benign HTTP requests | Attack frames | Attack HTTP requests |
+|---|---|---|---|---|
+| Tuesday | 11,270,752 | 48,331 | 281,202 | 0 |
+| Wednesday | 11,220,859 | 53,462 | 2,568,019 | 221,405 |
+| Friday | 8,374,448 | 53,858 | 1,623,426 | 96,549 |
+
+### 10.2 Score
+
+| Day | Slice | v3 incidents | v4 incidents | v4 incidents per rule | v4 signature hits | v3 signature hits |
+|---|---|---|---|---|---|---|
+| Tuesday | benign | 198 | **8** | H1 7, H5 1 | xss 9 | cmdi 502, rce_misc 39, traversal 10, xss 9, ssti 1 |
+| Wednesday | benign | 192 | **17** | H1 15, H5 2 | xss 21 | cmdi 2,401, rce_misc 19, xss 21, traversal 4 |
+| Friday | benign | 203 | **6** | H1 6 | xss 9 | cmdi 851, rce_misc 27, xss 9, traversal 3 |
+| Tuesday | attack | 0 | 0 | none | none | none |
+| Wednesday | attack | 0 | 0 | none | none | none |
+| Friday | attack | 0 | 0 | none | none | none |
+
+| Gate | Rule | Result |
+|---|---|---|
+| D1 | Tuesday benign, v4 ≤ 3 | **FAIL** (8) |
+| D2 | Wednesday benign, v4 ≤ 3 | **FAIL** (17) |
+| D3 | Friday benign, v4 ≤ 3 | **FAIL** (6) |
+| S1–S3 (reported) | v4 H1 ≤ 3 per day | fail (7, 15, 6) |
+
+**Overall: FAIL.**
+
+### 10.3 Predictions
+
+| # | Prediction | Result |
+|---|---|---|
+| Q1 | S1–S3 all pass | **Wrong** (7, 15, 6) |
+| Q2 | v3 > 3 on every benign slice | **Right** (198, 192, 203) |
+| Q3 | Overall PASS | **Wrong** |
+| Q4 | H6 fires on no benign slice | **Right** |
+| Q5 | Wednesday attack slice: v4 ≥ 1 incident | **Wrong** (0) |
+| Q6 | Tuesday attack slice: 0 incidents | **Right** |
+
+3 of 6 right. Q3's stated risk was the wrong one. The behavioural rules were not the problem (H5 3 incidents in
+three days, H2 none); the signatures were.
+
+### 10.4 Reading (from aggregates only)
+
+**The fixes worked on what they targeted.** On the three benign days:
+- v3 gave **593 incidents** and v4 gave **31**, a 95% drop;
+- `cmdi` (3,754 hits), `rce_misc` (85), `traversal` (17) and `ssti` (1) all went to **0**;
+- H6 raised nothing on benign traffic.
+
+This also confirms doc 95's diagnosis on fresh data: v3's ~200 benign incidents a day were header-wide signature
+matches.
+
+**What is left is one signature: `xss`, and it lives in URLs.**
+- Every remaining H1 hit is `xss`: 9, 21 and 9 hits.
+- v3 found exactly the same `xss` counts. v3 scanned the whole head including the request line; v4 scans only the
+  target and form/JSON bodies. Equal counts mean these matches are in the request target, not in headers or bodies.
+- The XSS pattern looks for `<script`, `javascript:`, `onerror=`, `onload=` or `<svg … on…=`. A likely source,
+  from reading the pattern only: ordinary URLs whose parameters carry encoded markup or a `javascript:` /
+  `onload=` value, such as ad and analytics beacons or redirect parameters. The hits were not opened. This is not
+  tested; §7 forbids checking it on these files.
+- **Without the `xss` incidents**, v4 would have given 1, 2 and 0 (the H5 incidents), all under the bar. That is a
+  statement about the aggregates, not a re-score: the gate stands as FAIL.
+
+**The attack slices are what §5 expected: this lens doesn't see floods.**
+- Wednesday's HTTP DoS sent 221,405 requests in only 14 source-server windows and raised nothing. These tools
+  repeat a few paths and get mostly 200s or no answer, which H2 (needs ≥ 40 distinct paths and 4xx) and H5 (needs
+  ≥ 20 distinct paths) were never built for.
+- Friday's attack slice (96,549 requests: the LOIC flood and ARES C2 polling) raised nothing either.
+- Tuesday's attacks are FTP/SSH, so there is no HTTP.
+- Floods belong to the kernel's rate rules and resource-shed (ADR 0023), not this lens.
+
+### 10.5 What follows
+
+**What the FAIL means, per §5:** v4 does **not** go to HomePods as a ready rule set.
+
+**What stands:**
+- R-W1..R-W3 remove the header-signature noise on unseen traffic (−95%);
+- H6 stays quiet;
+- the one remaining source of false alerts is named.
+
+**Request R-W5, to the HTTP-lens design** (design input, not a rule change from this data): the `xss` signature must
+not fire on a bare `javascript:` or `on…=` inside a URL parameter. Candidates, to be measured on other data:
+- require a tag context (`<script`, `<svg`, `<img` with an event handler) after decoding;
+- or score `xss` only where the parameter is echoed in the response, which a first-segment lens cannot see.
+
+**Doc 96 spends Tuesday, Wednesday and Friday for web rules.** With docs 95 and 96, all five CIC-IDS2017 days are now
+spent for web rules.
+
+**The next held-out set** is CSE-CIC-IDS2018's web-attack days (intel-data, PR #2192), once the operator approves the
+download. It covers both open questions: does a v5 with R-W5 keep the third-party SQLi, XSS and web brute force
+(recall), and is it quiet on a different network (precision)?
+
+### 10.6 Disclosures
+
+- **One extra read after the run.** A header-only pcapng block walk confirmed each file was read to the end. It
+  parsed no packet content. The packet counts equal the split's benign plus attack frames:
+  - Tuesday: 11,551,954 packets;
+  - Wednesday: 13,788,878 packets;
+  - Friday: 9,997,874 packets.
+- **The `xss` location argument comes from comparing aggregate counts across v3 and v4,** plus our own pattern
+  source. No request text was opened.
+- **Labels:** none from CIC's CSVs.
