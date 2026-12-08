@@ -16,7 +16,8 @@
  *               the request when the job is done, or at once with `{ "pending": true }`; the card then
  *               asks again every few seconds until the object is there
  *   answered    the harness's object, or a note that the reply was not one
- *   error       the device refused or failed, with its own message
+ *   error       the device refused or failed, with its own message (busy with another incident, a
+ *               request without the session's token); the button stays, to try again
  * In preview (no device) a labelled sample is shown, as everywhere else.
  */
 import { type Component, For, Show, createSignal, onCleanup, onMount } from 'solid-js';
@@ -80,7 +81,9 @@ export const DeviceExplanation: Component<{ incidentId: string | null; sample: b
       setNote(a ? '' : 'The device replied, but not with an explanation this page can show.');
       setPhase('answered');
     } catch (e) {
-      if (e instanceof PlannerApiError && e.status === 503) { setNote(notReadyText(e.message)); setPhase('not-ready'); }
+      // "No model" takes the button away; anything else the device says (busy with another incident, a
+      // refused request) is shown with a way to try again.
+      if (e instanceof PlannerApiError && e.status === 503 && e.code === 'not_configured') { setNote(notReadyText(e.message)); setPhase('not-ready'); }
       else { setNote(e instanceof Error && e.message ? e.message : 'The device did not answer.'); setPhase('error'); }
     }
   };
