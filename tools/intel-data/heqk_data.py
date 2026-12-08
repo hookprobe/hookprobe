@@ -89,6 +89,15 @@ def cmd_register(a):
     return 0
 
 
+def cmd_pack(a):
+    from heqkdata import pack
+    rep = pack.pack(a.kind, a.input, a.out)
+    with open(a.out + ".report.json", "w", encoding="utf-8") as f:
+        json.dump(rep, f, indent=1, sort_keys=True)
+    print(json.dumps({k: rep[k] for k in ("kind", "files", "packed", "rejected", "reject_rate", "over_limit", "sha256")}))
+    return 1 if rep["over_limit"] else 0
+
+
 def cmd_normalize(a):
     st, reg = Store(), registry.Registry()
     rc = 0
@@ -245,6 +254,11 @@ def main(argv=None):
     s.add_argument("--sample-per-label", type=int, metavar="N",
                    help="Zeek conn logs: keep at most N lines per (label, detailed-label); records the original's hash")
     s.set_defaults(fn=cmd_register)
+    s = sub.add_parser("pack", help="pack a git-tree / zip advisory database into one NDJSON file (doc 92)")
+    s.add_argument("kind", choices=("cve5-tree", "osv-zip", "osv-yaml-tree", "gitlab-yaml-tree"))
+    s.add_argument("input")
+    s.add_argument("out")
+    s.set_defaults(fn=cmd_pack)
     s = sub.add_parser("normalize")
     s.add_argument("source", nargs="?")
     s.add_argument("--adapter")
