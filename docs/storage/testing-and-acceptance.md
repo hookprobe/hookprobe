@@ -28,6 +28,7 @@ Passing the first says nothing about the second: a simulated device loses only w
 | Duplicate transaction | The same result | |
 | Concurrent modification | An explicit conflict | |
 | Snapshot restore | The right root | Two tests: after a client rewrites and deletes an object and space is reclaimed 40 times, restoring the locked snapshot gives the old version byte for byte; restoring an older snapshot keeps the newer one. Snapshots and restores are in the object crash harness |
+| The engine without I/O (sans-IO) behaves as the direct engine | The device sees the same writes and flushes in the same order; an undone operation leaves no trace; a commit is durable only when the device confirms its flush | **Sans-IO form** (`hpsf/tests/sansio.rs`): 40 random scripts of 31 operations (puts, deletes, chunk staging, object commits and deletes, snapshots, restores, commits, reclaims) run directly and through a cold 96-block cache served by an event loop: **every device event identical, byte for byte, with 164 operations undone and run again**. So every crash-harness result above carries over to this form. One test: an operation that took blocks and queued writes, then missed, gives back its blocks and queues nothing; served, it completes. One test: `durable` reaches a commit exactly when its flush is reported done |
 | Secondary removed | The primary stays consistent | |
 | Replication interrupted | Correct catch-up | |
 
