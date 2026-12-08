@@ -21,13 +21,13 @@ Passing the first says nothing about the second: a simulated device loses only w
 | After a crash the volume still works | A new commit succeeds and a second mount sees it | Checked on one disk in eight in the same harness |
 | Corrupted metadata node | Read from the second copy; if both are bad, an error | One test: first copies of all nodes damaged, the key is still read; both copies of one node damaged, mount fails with a damage report |
 | No silent step back | A damaged newest state is an error; an older state opens only by explicit recovery | One test: recovery opens generation 1 and reports generation 2 as lost |
-| Corrupted chunk | Detected; nothing served as good | One test on a data block (integrity error). No authenticated chunks yet |
+| Corrupted chunk | Detected; nothing served as good | One test: one bit of a stored chunk flipped, the read fails with an integrity error. (The client's AEAD check is the second, independent check; no client exists) |
 | Space | Reclaimed only when no retained root names it; a full volume says so | One test |
 | Repeated mount and unmount | No change of state | Implied by the harness; no long-run test |
-| Interrupted upload | No incomplete object is visible | |
+| Interrupted upload | No incomplete object is visible | **Object layer:** a commit with a missing or mismatching chunk changes nothing and leaves the staged chunks to resume; staged chunks committed survive a restart; the object crash harness (below) finds no state but a commit's, staged chunks included |
 | Duplicate transaction | The same result | |
 | Concurrent modification | An explicit conflict | |
-| Snapshot restore | The right root | |
+| Snapshot restore | The right root | Two tests: after a client rewrites and deletes an object and space is reclaimed 40 times, restoring the locked snapshot gives the old version byte for byte; restoring an older snapshot keeps the newer one. Snapshots and restores are in the object crash harness |
 | Secondary removed | The primary stays consistent | |
 | Replication interrupted | Correct catch-up | |
 

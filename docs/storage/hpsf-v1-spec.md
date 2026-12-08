@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # HPSF v1: HookProbe Persistent Storage Format (specification baseline v0.1.0)
 
-Status: specification for review. A first slice of the commit machinery exists (`os/conductor/hpsf`, PR #2181);
-sections 3 and 7 describe it as built. Everything else is not implemented.
+Status: specification for review. Two slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
+7, 8) and the object layer (sections 5 and 9, with the limits in 5a). Not implemented: the secondary volume
+(section 10), scrub (section 6), the sans-IO form (11a).
 
 ## 1. Principles
 
@@ -59,6 +60,22 @@ chunk:  ciphertext with its authentication tag, as the client sent it
 The node checks at commit that the chunks present are the ones the record names, by their ciphertext hashes. It
 cannot check plaintext and does not try.
 
+## 5a. As built (second slice)
+
+- The tree's key space is four tables by the key's top two bits: raw blocks, object records, snapshot records,
+  staged chunks.
+- A chunk is an **extent**: contiguous blocks written once, named by start, length and the SHA-256 of its contents.
+- **Staging:** each chunk of an upload is written and recorded under (transfer, index); it is invisible as an
+  object. Once any commit has made it durable, it survives a restart of the node, so an upload resumes after one.
+- **Commit of an object:** every staged chunk must be present and hash to the value the client declares, or
+  nothing changes. The record (stored twice) holds the id, the generation, the encrypted manifest, the chunk
+  extents and the RFC 9162 Merkle root over the chunk hashes. An existing id gets its next generation.
+- **Object ids are 40 bits chosen at random by the client**; a collision is detected before staging and answered by
+  choosing another id.
+- **Reading a chunk** checks its SHA-256 against the record; a mismatch is an error, never data.
+- **Limits of this slice:** 62 chunks per object (about 248 MiB at 4 MiB a chunk); manifests up to 1,024 bytes; 64
+  snapshots. Larger objects need an extent tree.
+
 ## 6. Integrity
 
 Two domains: the object's Merkle tree over its chunks (SHA-256, domain-separated as in RFC 9162), and the
@@ -89,6 +106,12 @@ If power is lost before step 4 completes, the volume holds either this commit or
 5. Incomplete transactions have no root and are ignored; their blocks are free.
 
 ## 9. Snapshots
+
+As built: a snapshot record (stored twice) names a committed tree, with a lock time and an encrypted label. The
+survey walks every snapshot's tree, so nothing it names is reused. Deleting a snapshot before its lock is refused;
+the early removal path exists only for the protocol layer after the owner's signed request and notice period
+(threat model E3). Restoring replaces objects and staged chunks with the snapshot's and leaves the set of
+snapshots as it is.
 
 A snapshot is a root kept out of the ring's expiry, with an encrypted label. Creating one costs one metadata
 update. Deleting one frees only what no other root names. A retention lock (a snapshot that cannot be deleted

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 const DISK: usize = 512;
 /// Keys in different leaves, different subtrees, and the top of the key space.
-const KEYS: [u64; 3] = [1, 2, (1 << 41) | 5];
+const KEYS: [u64; 3] = [1, 2, (1 << 39) | 5];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
