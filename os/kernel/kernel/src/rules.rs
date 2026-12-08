@@ -1805,6 +1805,56 @@ pub fn flagless_name(id: u16, src: u32) -> u16 {
     if n > FLAGLESS_FLOOD_PER_WIN { RULE_FLAGLESS_FLOOD } else { id }
 }
 
+/// Neuro doc 94 R-M8 (operator go 2026-12-08): a packet flood toward one LAN host, protocol-blind. Observe-only.
+pub const RULE_VICTIM_FLOOD: u16 = 135;
+
+/// Rule 135 on one IPv4 frame (normalized: the IPv4 header at offset 14). A LAN source's frame marks its
+/// conversation; a frame to a LAN unicast host outside every conversation that host spoke in counts toward the
+/// host's per-second level. The verdict is always Observe: this never drops, and `None` means nothing fired.
+pub fn victim_flood_observe(nframe: &[u8], src: u32, dst: u32, now: u64) -> Option<Verdict> {
+    if nframe.len() < 34 || dst == 0 {
+        return None;
+    }
+    let ihl = ((nframe[14] & 15) as usize) * 4;
+    let proto = nframe[23];
+    let frag_off = u16::from_be_bytes([nframe[20], nframe[21]]) & 0x1FFF;
+    let (mut sp, mut dp) = (0u16, 0u16);
+    if frag_off == 0 && (proto == crate::net::IPPROTO_TCP || proto == crate::net::IPPROTO_UDP) && nframe.len() >= 14 + ihl + 4 {
+        sp = u16::from_be_bytes([nframe[14 + ihl], nframe[15 + ihl]]);
+        dp = u16::from_be_bytes([nframe[16 + ihl], nframe[17 + ihl]]);
+    }
+    if src != 0 && crate::net::is_lan_v4(src) {
+        // what the host initiates marks the pair; a reaction (RST, ICMP echo reply or error) marks nothing
+        let first = (frag_off == 0).then(|| nframe.get(14 + ihl).copied()).flatten();
+        let tcp_flags = (proto == crate::net::IPPROTO_TCP && frag_off == 0).then(|| nframe.get(14 + ihl + 13).copied()).flatten();
+        let (reaction, initiates) = match proto {
+            crate::net::IPPROTO_TCP => (tcp_flags.is_some_and(|f| f & 0x04 != 0), tcp_flags.is_some_and(|f| f & 0x12 == 0x02)),
+            crate::net::IPPROTO_UDP => (false, true),
+            1 => (first != Some(8), first == Some(8)),
+            _ => (false, false),
+        };
+        if !reaction {
+            crate::ratelimit::conv_sent_at(src, dst, proto, sp, dp, initiates, now);
+        }
+    }
+    // the device's own addresses are not a LAN host here: with a private WAN address (a bench or a carrier NAT), the
+    // replies of every download would look outside a conversation the device never marks for itself
+    if !crate::net::is_lan_v4(dst) || !lan_unicast(dst) || crate::ratelimit::is_local_ip(dst)
+        || crate::ratelimit::conv_answered_at(dst, src, proto, dp, sp, now) {
+        return None;
+    }
+    if crate::ratelimit::vflood_at(dst, now) != crate::ratelimit::VFLOOD_SECS || !refire_ok(RULE_VICTIM_FLOOD, dst, now) {
+        return None;
+    }
+    let d = dst.to_be_bytes();
+    arch_aarch64::_print(format_args!(
+        " [RULE-135] packet flood toward {}.{}.{}.{}: over {} frames/s outside any conversation it spoke in, {} s running (observe-only)\n",
+        d[0], d[1], d[2], d[3], crate::ratelimit::VFLOOD_PPS, crate::ratelimit::VFLOOD_SECS
+    ));
+    fire(RULE_VICTIM_FLOOD, SEV_MED, Verdict::Observe, dst);
+    Some(Verdict::Observe)
+}
+
 /// A pure SYN `src` -> (`dst`, `dport`): rule 133's sweep meter. Observe-only.
 pub fn sweep_observe(src: u32, dst: u32, dport: u16) -> Option<Verdict> {
     let now = crate::behavioral::now_secs();
