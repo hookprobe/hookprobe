@@ -73,6 +73,11 @@ pub struct P0Executor<'a, C: FnMut() -> u64> {
 impl<'a, C: FnMut() -> u64> P0Executor<'a, C> {
     /// `session` is open on the admitted model whose digest is `model`; its memory must include the contract
     /// buffers (`Mem::list`, `Mem::out` of at least [`MAX_ANSWER_TOKENS`]).
+    /// Stage timing of this executor's passes (the bench feature `neuro-lm/prof`; all zero without it).
+    pub fn prof(&mut self) -> &mut neuro_lm::prof::Prof {
+        self.session.prof()
+    }
+
     pub fn new(session: Session<'a>, model: [u8; 32], cps: &'a mut [u32], buf: &'a mut [u8], clock: C) -> Self {
         Self { session, model, opts: Options { prune_max: 8192, draft_max: 0, max_new: MAX_ANSWER_TOKENS }, cps, buf, clock, last: Stats::default(), quote_ttft_ms: 0, quote_tpot_ms: 0 }
     }

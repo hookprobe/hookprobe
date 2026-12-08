@@ -1092,6 +1092,23 @@ fn triage(args: &[String]) {
         let prompt_s = prefill.iter().sum::<f64>() / 1000.0;
         println!("prompt: {} passes, {prompt_s:.1} s; answer: {} tokens in {} passes ({} with a pruned head, {} of {} drafts accepted, {} of {} of them from forced text, {} draft-pass columns with a pruned head)", prefill.len(), st.tokens, st.passes, st.pruned_passes, st.accepted, st.drafted, st.forced_accepted, st.forced_drafted, st.pruned_cols);
         println!("per answer pass: median {:.1} ms, p99 {:.1} ms, max {:.1} ms; whole job {secs:.1} s (build host, not a device number)", pct(&passes, 50), pct(&passes, 99), passes.last().copied().unwrap_or(0.0));
+        // With the bench feature `prof`: where the passes of this job spent their time.
+        let hz = neuro_kernels::tick_hz();
+        if hz != 0 {
+            for (several, what) in [(false, "one column (answer tokens)"), (true, "several columns (prompt passes)")] {
+                let (passes, ticks) = s.prof().row(several);
+                let total: u64 = ticks.iter().sum();
+                if passes == 0 || total == 0 {
+                    continue;
+                }
+                let ms = |t: u64| t as f64 * 1000.0 / hz as f64;
+                println!("stages, passes of {what}: {passes} passes, {:.1} ms a pass", ms(total) / passes as f64);
+                for (name, t) in neuro_lm::prof::NAMES.iter().zip(ticks) {
+                    println!("  {name:<10} {:>8.2} ms a pass  {:>5.1} %", ms(t) / passes as f64, 100.0 * t as f64 / total as f64);
+                }
+            }
+            s.prof().reset();
+        }
     }
 }
 

@@ -12,6 +12,10 @@ license = "AGPL-3.0-only"
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Bench only: `hnx-lm triage` prints where the forward passes spent their time (`neuro_lm::prof`).
+prof = ["neuro-lm/prof"]
+
 [dependencies]
 neuro-lm = { path = "../neuro-lm" }
 neuro-contract = { path = "../neuro-contract" }

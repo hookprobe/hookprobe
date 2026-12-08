@@ -11,6 +11,11 @@ license = "AGPL-3.0-only"
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Bench only: where a forward pass spends its time, stage by stage (`prof`). Off: no counter is read and the
+# calls compile to nothing.
+prof = ["neuro-kernels/prof"]
+
 [dependencies]
 neuro-kernels = { path = "../neuro-kernels" }
 neuro-contract = { path = "../neuro-contract" }
