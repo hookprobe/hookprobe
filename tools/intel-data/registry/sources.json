@@ -8523,7 +8523,7 @@
     "csv (xz-compressed), one row per packet"
    ],
    "machine_readable": true,
-   "records": "5 per-packet CSV files (matter_capture_1-5.csv.xz) plus devices.csv; 23 devices named across captures; file sizes not shown on GitHub",
+   "records": "5 per-packet CSV.xz files, 36,361,580 bytes compressed in all (5.2-11.4 MB each; GitHub contents API 2026-12-08), plus devices.csv (1,088 B); 23 devices named",
    "collection_period": null,
    "publication_date": "2025",
    "last_update": null,
@@ -8550,7 +8550,8 @@
    "verified_on": "2026-12-08",
    "verification_status": "verified",
    "evidence": [
-    "https://github.com/bitdefender/matter-iot-dataset"
+    "https://github.com/bitdefender/matter-iot-dataset",
+    "https://api.github.com/repos/bitdefender/matter-iot-dataset/contents/dataset"
    ],
    "notes": "CC-BY-4.0 per README, but the README adds: \"may be used solely for defensive, analytical, educational, and public-interest purposes\" and \"Any use for any other purpose is prohibited.\" That narrows the licence, so commercial use, training and redistribution are recorded as unclear at source level (gate: evaluation only) until the operator or Bitdefender clarifies. Per-packet, not flows; normal traffic only, no labels; IPv4 src/dst kept, MACs and IPv6 removed. Checked 2026-12-08 from the README."
   },
