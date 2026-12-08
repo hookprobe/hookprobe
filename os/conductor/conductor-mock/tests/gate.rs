@@ -351,6 +351,7 @@ fn every_tamper_is_rejected_and_the_lease_closed() {
         (Tamper::Oversize, Outcome::Rejected(Violation::Oversize)),
         (Tamper::DoubleFinal, Outcome::Rejected(Violation::AfterFinal)),
         (Tamper::ErrorFrame, Outcome::Aborted(Abort::WorkerError)),
+        (Tamper::CutAtDeadline, Outcome::Aborted(Abort::Deadline)),
         (Tamper::Silent, Outcome::Aborted(Abort::Timeout)),
     ];
     // A long answer so SkipSeq has a second chunk to skip to.

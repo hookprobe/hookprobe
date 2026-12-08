@@ -57,6 +57,7 @@ pub mod code {
     /// A helper core was reported gone during the job ([`super::engine_helper_lost`]). There is no answer and
     /// the kept cache is empty; the same job may be run again.
     pub const HELPER: u16 = 0x0306;
+    // 0x0310 is taken: `conductor_core::frame::error::DEADLINE`, the node's "cut at the deadline".
 }
 
 /// Kernel sets, numbered as `heqk_worker::job::path`.
