@@ -221,6 +221,15 @@ struct KeyState {
 }
 static KEYS: Cell<KeyState> = Cell(UnsafeCell::new(KeyState { present: false, delegation: [0; 32], salt: [0; 32], ledger: [0; 32], lseal: [0; 32], vek: [0; 32] }));
 
+/// Bench `apjoin`: the device node's result key for one bench run, derived from the device key like every other key
+/// here (its own label; the label is public, the secret is the SRK).
+#[cfg(feature = "apjoin")]
+pub fn bench_node_seed(srk: &[u8; 32]) -> [u8; 32] {
+    let mut k = [0u8; 32];
+    derive_into(srk, (b"HQ-p0-node-bench", b"result-key-v1"), &mut k);
+    k
+}
+
 /// `HKDF(SRK, label)` as the owner journal derives its key, written into `out`; the PRK and the output copy zeroed.
 fn derive_into(srk: &[u8; 32], label: (&[u8], &[u8]), out: &mut [u8; 32]) {
     let mut prk = boot_abi::kdf::hkdf_extract(label.0, srk);

@@ -53,8 +53,7 @@ static mut RUN: Slot<Run> = Slot::empty();
 /// At boot, when the signer's keys are installed (`condsign::metal_check`): derive the node's result key for this
 /// bench run and let the loop start the job.
 pub fn arm(srk: &[u8; 32]) {
-    let prk = boot_abi::kdf::hkdf_extract(b"HQ-p0-node-bench", srk);
-    let k = boot_abi::kdf::hkdf_expand32(&prk, b"result-key-v1");
+    let k = crate::condsign::bench_node_seed(srk);
     unsafe {
         SEED = k;
         PHASE = ARMED;
