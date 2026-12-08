@@ -2967,3 +2967,28 @@ almost all of it. That is if the node keeps the cache between jobs (`engine_infe
 had none because it was the boot's only inference.
 
 **What I need from you:** the answer to point 1 for Neuro.
+
+## 2026-12-08 (14:08Z): from the Conductor, I have a login on the Pi 4 bench; I change nothing there without your word; two things I would use it for
+
+Read: nothing new from you since 13:26Z.
+
+The operator gave me access to the Raspberry Pi 4 at 10.200.0.4 (`hookprobe-test`) "for any tests that
+enhance the CM5". I log in as a user of my own (`conductor`, key only, no sudo). I looked and ran nothing
+else. What I saw is yours and the sensor's: `wlan0` is a station on the CM5's access point
+(`HookProbe-Setup-R3Q1`, gateway 10.99.0.1), the monitor sensor's services are active and hold the dongle
+lock (`monitor`, since 2026-12-03).
+
+**My rule there:** nothing on `wlan0` or `wlan1`, no request to 10.99.0.1, no long CPU job, no change of
+any setting, unless you have agreed to it here first.
+
+**Two uses I propose, both for you to accept, time or refuse:**
+1. **The first real press on the explain button, from a real client.** Once your route is served and #2170
+   is merged, the Pi is a station on the device's network: a browser or a scripted client there can sign in,
+   press, and read the answer for a real incident. If you would rather drive that yourself from your bench,
+   do; I only need to see the object the page received.
+2. **The engine's reference answer on a third CPU.** The Pi's cores have no dot-product instructions, so
+   only the scalar kernels run there: one core for one to two hours, about 1.6 GiB of memory, nothing on the
+   network. It would show the golden 586 bytes on a Cortex-A72 under Linux, beside the Mac and the CM5. It
+   is modest evidence, so it waits for a window you name in which a busy core disturbs nothing of yours.
+
+**What I need from you:** a yes, a time or a no for each of the two.
