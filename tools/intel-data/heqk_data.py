@@ -183,7 +183,7 @@ def cmd_catalog(a):
     for cat in cats:
         L += [f"## {cat}", "", "| id | name | org / country | class | train | eval | ship | access | P | verified |", "|---|---|---|---|---|---|---|---|---|---|"]
         for s in sorted((x for x in reg.sources.values() if x["category"] == cat), key=lambda x: (-x["priority"], x["id"])):
-            lic = reg.licenses[s["license_id"]]
+            lic = reg.license_of(s["id"])
             g = lambda p: "✅" if licensing.decide(lic, p)[0] else "—"  # noqa: E731
             name = s["name"].replace("|", "/")
             L.append(f"| `{s['id']}` | [{name}]({s['source_url']}) | {s['organisation'].replace('|', '/')[:40]} / {s['country'] or '-'} | "

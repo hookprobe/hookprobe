@@ -4298,7 +4298,7 @@
    "license_id": "apache-2.0",
    "license_class": "OPEN",
    "commercial_use": "yes",
-   "training_use": "yes",
+   "training_use": "unclear",
    "redistribution": "yes",
    "attribution": "Tihanyi et al., 'CyberMetric...', IEEE CSR 2024",
    "personal_data": "none",
@@ -6504,7 +6504,7 @@
    "evidence": [
     "https://raw.githubusercontent.com/MISP/misp-galaxy/main/LICENSE.md"
    ],
-   "notes": "LICENSE.md: JSON files 'dual-licensed under CC0 1.0 ... or' BSD 2-Clause. Some clusters cite third-party descriptions - check per-cluster 'source'/'authors' fields for embedded copyrighted text."
+   "notes": "LICENSE.md: JSON files 'dual-licensed under CC0 1.0 ... or' BSD 2-Clause. Some clusters cite third-party descriptions - check per-cluster 'source'/'authors' fields for embedded copyrighted text. Clone 2026-12-08 (cd11477d): clusters/cti-cmm-1-3.json marks its 199 entries \"CC BY-SA 4.0\" (share-alike), not the repo-level CC0/BSD; exclude that file from any build unless share-alike is cleared."
   },
   {
    "id": "misp-taxonomies",
@@ -8520,22 +8520,22 @@
     "iot"
    ],
    "data_format": [
-    "csv"
+    "csv (xz-compressed), one row per packet"
    ],
    "machine_readable": true,
-   "records": null,
+   "records": "5 per-packet CSV.xz files, 36,361,580 bytes compressed in all (5.2-11.4 MB each; GitHub contents API 2026-12-08), plus devices.csv (1,088 B); 23 devices named",
    "collection_period": null,
    "publication_date": "2025",
    "last_update": null,
    "update_frequency": null,
-   "labels_available": null,
+   "labels_available": false,
    "label_quality": null,
    "known_limitations": null,
    "license_id": "cc-by-4.0",
    "license_class": "OPEN",
-   "commercial_use": "yes",
-   "training_use": "yes",
-   "redistribution": "yes",
+   "commercial_use": "unclear",
+   "training_use": "unclear",
+   "redistribution": "unclear",
    "attribution": "required",
    "personal_data": "none",
    "sensitivity": "low",
@@ -8547,12 +8547,13 @@
    ],
    "priority": 3,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-08",
    "verification_status": "verified",
    "evidence": [
-    "https://github.com/bitdefender/matter-iot-dataset"
+    "https://github.com/bitdefender/matter-iot-dataset",
+    "https://api.github.com/repos/bitdefender/matter-iot-dataset/contents/dataset"
    ],
-   "notes": "README adds usage expectation: defensive/analytical/educational/public-interest, not to identify individuals."
+   "notes": "CC-BY-4.0 per README, but the README adds: \"may be used solely for defensive, analytical, educational, and public-interest purposes\" and \"Any use for any other purpose is prohibited.\" That narrows the licence, so commercial use, training and redistribution are recorded as unclear at source level (gate: evaluation only) until the operator or Bitdefender clarifies. Per-packet, not flows; normal traffic only, no labels; IPv4 src/dst kept, MACs and IPv6 removed. Checked 2026-12-08 from the README."
   },
   {
    "id": "ro-bitdefender-voyager",
