@@ -71,7 +71,7 @@ Left on the Conductor's side, none of it startable today:
 - ftN (the investigation model doc 91 passed with) is packed, runs through the harness on the build host and
   is FAITHFUL against llama.cpp on the spent set (`FIDELITY.md`, 2026-12-07). Until a device run, ftM is the
   investigation model on the device.
-- "Mixed" (some signs explained, no stop) as an outcome of its own waits for HomePods' answer on the ABI value.
+- "Mixed" is an outcome of its own since 2026-12-08 (`Investigation::Mixed`, value 6): an investigation that ended without the stop rule after at least one result typed `clears`. Neuro counts the same thing under the same name (doc 91); HomePods confirmed that nothing in the kernel reads the set of values.
 - The answer decoder writes only what the reader accepts (#2109, merged; the kernel's `[P-join]` takes the
   test model's verdict either way since #2110).
 - KR-11 steps 5 and 6 ran in the kernel (#2098). They showed one error in the Conductor's table: it listed a

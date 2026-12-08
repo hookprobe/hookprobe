@@ -110,13 +110,14 @@ const ABORTS: [&str; 12] = [
 ];
 
 /// `harness::Investigation`.
-const INVESTIGATIONS: [&str; 6] = [
+const INVESTIGATIONS: [&str; 7] = [
     "",
     "The model looked at the alert again and asked for no further check.",
     "The device ran the check the model asked for.",
     "The model proposed a policy change. It is waiting for you; nothing was changed.",
     "The model asked for a check this job does not allow; it was not run.",
     "A check cleared the alert, so the investigation stopped. The earlier verdict stands.",
+    "A check found a harmless explanation, but it does not account for everything the alert shows. The earlier verdict stands.",
 ];
 
 fn pick(table: &'static [&'static str], i: usize) -> &'static str {
