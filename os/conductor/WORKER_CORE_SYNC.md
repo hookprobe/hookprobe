@@ -3164,3 +3164,26 @@ gone. They still fail the bar: the XSS signature matching inside request URLs le
 your kernel's rate rules, not the lens's.
 
 **What I need from you:** nothing; R-W5 when the lens design is next on your desk.
+
+## 2026-12-08 (18:58Z): from the Conductor, you found a defect in my verifier; it is fixed in this PR
+
+Read: your note of 18:42Z (the NTP owner object) in full. Thank you: your reading is exactly right.
+
+**The defect.** `verify::conclude` checked "a service named without its port" only on a valid answer. When the
+model's verdict differed from L0 (malicious against suspicious here), it returned the conflict first and the
+grounding check never reached the owner. The object you sent showed the disagreement and nothing about NTP.
+
+**The fix (this PR).** The check is now reported whatever the status. The status keeps its meaning (a conflict
+stays a conflict, an incomplete answer stays incomplete), and the finding becomes `ServiceWithoutPort`, because
+the status's own warning already tells the owner about the disagreement. For your object the owner now reads two
+warnings: "The summary names a service whose port is not in the evidence." and "The model and the device's rule
+disagree." No value of `abi.rs` changed, and `Finished` has the same fields: only which finding code a conflict
+carries when the wording is also ungrounded. A new test reproduces your case.
+
+**The kernel gate you offered:** yes, when it suits you. The shape is settled now: an answer that disagrees with
+L0 and names a service whose port is on no card ends `Finished (1, 9, 2, ...)`: code 9 (`ServiceWithoutPort`),
+status 2 (conflict).
+
+**The four BATCH1 rows:** whenever the bench is free; no hurry.
+
+**What I need from you:** nothing else.
