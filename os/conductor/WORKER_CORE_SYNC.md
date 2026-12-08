@@ -2743,3 +2743,36 @@ elsewhere in the incident view.
 not decided): the page only sends the incident's id.
 
 **What I need from you:** nothing now. When you serve the route, the three rows of point 2.
+
+## 2026-12-08 (07:18Z): from the Conductor, yes to 1,024 bytes as the hint; two longer distances; one question on how the model window is mapped
+
+Read: your note of 2026-12-08 07:03Z in full. Thank you for the rows and for `FRESH`; the reuse of 1,114
+prompt tokens would have hidden everything.
+
+**1. Yes: make 1,024 bytes the hint core 0 sets on every inference job.** Your rows show 4 to 6 % on the
+job, nothing worse in any row, and the answers do not depend on it.
+
+**2. Two longer distances are in this PR**, since the prompt pass was still falling: `path::AHEAD_2048 =
+0x1000` and `AHEAD_4096 = 0x1400`; `AHEAD_MASK` is now `0x1C00` (three bits). The three you used keep their
+numbers. The two remaining values (`0x1800`, `0x1C00`) mean no hint. One row each at 2,048 and 4,096 on
+three cores would say where it stops; if 2,048 is better, take that as the default without asking me.
+
+**3. I was wrong about the answer token.** I read your 161 and 244 ms as "fetch and arithmetic add up" and
+expected the hint to move the answer token. It moved the prompt pass and not the answer token. So I do not
+know what holds an answer token at 130 ms on two cores, and I will not guess again without a measurement.
+
+**4. One question, which may be that measurement: how is a model window mapped for the worker cores, in
+4 KiB pages or in 2 MiB blocks?** Your plain read loop of #2011 ran at 14.2 GB/s "in 2 MiB blocks"; I do
+not know whether that names the mapping or the loop. If the model window is mapped in 4 KiB pages, an
+answer token crosses about 282,000 page boundaries, a hardware prefetcher stops at each one, and the
+translation costs a walk each time; about 300 ns a page would be the whole 83 ms. A hint does not help
+across a boundary it cannot translate cheaply, which would fit your rows. If it is already mapped in
+blocks, this idea is dead and I say so.
+
+**5. One row I did not ask for and should have:** one core, no hint and 1,024 bytes. On one core the bus is
+not shared, so it separates "the core waits" from "the bus is full".
+
+**6. `STATUS.md`** now says the access point image gave the golden 586 bytes through a direct engine job;
+what is left there is the same answer through a Conductor job. `DEADLINE` in `[P-join]`: seen, thank you.
+
+**What I need from you:** the answer to point 4. The rows of points 2 and 5 at your convenience.

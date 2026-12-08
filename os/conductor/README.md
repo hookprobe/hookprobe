@@ -85,6 +85,21 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     carries it in two bits (`path::AHEAD_256`, `AHEAD_512`, `AHEAD_1024`). No value depends on it. On the
     build host it changes nothing (49.6 to 50.1 ms at every distance), which says nothing about the CM5:
     this host's cores fetch far ahead by themselves. **It is off unless a bench sets it**; the CM5 decides.
+  - **What the CM5 showed (HomePods, 2026-12-08, #2152; the reference job, cheaper product, each row twice,
+    every answer the golden bytes).** My reading above was wrong for the answer token and right, by
+    accident, for the prompt:
+
+    | Hint | 3 cores: ms per prompt pass / per answer token / job | 2 cores |
+    |---|---|---|
+    | none | 711 / 130 / 73.9 s | 998 / 130 / 93.9 s |
+    | 256 B | 699 / 129 / 72.8 s | 985 / 129 / 92.8 s |
+    | 512 B | 677 / 129 / 71.3 s | 955 / 129 / 90.6 s |
+    | 1,024 B | 668 / 131 / 70.9 s | 942 / 130 / 90.1 s |
+
+    The prompt pass is 6 % faster at 1,024 bytes and was still falling there; the answer token does not
+    move. So an answer token is not waiting for lines the core could have asked for earlier, and what holds
+    it at 130 ms on two cores is still not known. The hint becomes what core 0 sets on every job (1,024
+    bytes); 2,048 and 4,096 exist since then and are not measured.
   - Measured and not built: the several-column kernels of a prompt pass add up the same sums once per
     column and group of four rows. With those sums free (a throwaway build, wrong answers, timing only) the
     prompt took 34.5 s against 36.4 s on the build host, about 5 %. Keeping them needs 12 KB more arena for
