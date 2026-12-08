@@ -96,3 +96,19 @@ It is written only after step 1 lands and A4 shows the counts are large enough t
 - It does not change the Conductor ABI (`lookup_exposure`'s facts row in `WORKER_CORE_SYNC.md` already lists
   "matching CVE ids").
 - Nothing here goes on the device until the exposure table itself has a device plan row (not today).
+
+## 7. Amendment, 2026-12-08, before any build
+
+intel-data ran a pre-build scratch estimate over the raw clones; nothing was built. Two things were decided
+from it.
+
+- **rustsec is dropped under A6.** Its measured count is 19 (proper TOML parse, scratch, 2026-12-08), under
+  the bar of 50. That measurement counts as its one A6 look. No adapter is written. The 33 GHSA-attributed
+  advisories are moot, because nothing from rustsec ships.
+- **YAML sources (PyPA, GitLab).** They are read with a strict, fail-closed YAML subset reader (plain maps,
+  lists, block scalars), with no new dependency. If it rejects more than **5%** of a source's advisory files,
+  that source is dropped and its reject count recorded. The reader is not widened to win files back. Under
+  5%, rejected files are skipped and counted, and A6 applies to what parsed.
+- **Expected size, not a gate:** SSVC covers all 1,790 KEV rows in the current lookup. Only 27 CVEs outside
+  KEV have `Exploitation: active`, so `ssvc_rows` will be small. The likely step-2 signal is SSVC and
+  `Automatable` on the KEV rows themselves.
