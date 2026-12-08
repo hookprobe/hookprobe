@@ -1,0 +1,73 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# HookProbe Storage: Finder, Files and Explorer through native client integrations (design baseline v0.1.0)
+
+Status: design for review. No client exists. Decided by ADR 0078 D3 (operator, 2026-12-08): these are client-side
+HSP integrations, **not additional storage protocols**. The node speaks only HSP.
+
+## 1. The idea
+
+Each desktop and phone system has an extension point that lets an application present remote storage inside the
+system's own file manager, with files that appear on demand. The HookProbe client on each platform implements
+that extension. To the user it looks like a mounted location; underneath, every listing, read and write is an HSP
+operation, and encryption and decryption happen inside the client.
+
+| Platform | Extension point | In the system file manager |
+|---|---|---|
+| macOS | File Provider (a replicated extension) | A location in Finder's sidebar |
+| iOS, iPadOS | File Provider | A location in the Files app |
+| Windows 10 and 11 | Cloud Files API (a sync root with placeholder files) | A folder in Explorer with on-demand files |
+| Android | Documents provider (Storage Access Framework) | A source in the system picker and in file apps |
+
+Time Machine is not covered and is excluded from v1 (ADR 0075 D4).
+
+## 2. One core, thin shells
+
+The client is one shared core and a small shell per platform:
+
+- **Core (Rust, shared):** HSP, the end-to-end layer (`key-management.md`), the local index of decrypted
+  manifests, the transfer engine with resumption, conflict detection. It builds on every platform and is the same
+  code the node's tests talk to.
+- **Shell (per platform, in the platform's language):** the extension the system loads, the user interface for
+  pairing and device management, and the platform key store.
+
+The requirement that the product be built in Rust or C from scratch with no Linux and no Python applies to the
+node. A client shell uses the platform's own interfaces because the system loads nothing else as an extension.
+
+## 3. How the extension maps to HSP
+
+| What the system asks | What the client does |
+|---|---|
+| List a folder | Reads its local index, refreshed by `LIST_OBJECTS` since the last known root generation; names come from decrypted manifests |
+| Open a file that is not on the device | `GET_OBJECT`, verify each chunk and the Merkle root, decrypt, hand the system the contents |
+| Create or change a file | Encrypt as `key-management.md` section 2, `BEGIN_PUT`, `PUT_CHUNK`, `COMMIT_OBJECT`; report the item as uploaded only after the commit is acknowledged |
+| Rename or move | A new manifest for the same object (a metadata-only generation) |
+| Delete | `DELETE_OBJECT`; the system's trash maps to a snapshot-backed recovery period |
+| "Keep on this device" / "Free up space" | Pin or evict local plaintext; the index entry stays |
+| Signal changes from other devices | The node notifies on an open connection; the client refreshes its index and tells the system which items changed |
+
+## 4. Keys on the client
+
+The device identity key is created in the platform's hardware-backed key store where one exists and never leaves
+it. Namespace keys are kept in the platform key store. Decrypted file contents exist only in the extension's
+storage that the system manages, under the platform's own file protection.
+
+## 5. Behaviour the user must be able to rely on
+
+- A file shown as uploaded is committed on the node's primary (and, where shown so, replicated).
+- A file opened offline is either available (pinned or cached) or clearly not; nothing appears to open and then
+  turns out empty.
+- Two devices changing the same file produce two versions and a visible conflict, never a silent overwrite.
+- Signing out or revoking the device removes its keys and its cached plaintext.
+
+## 6. What each platform requires outside the code
+
+Each extension needs the platform vendor's signing and, on the phone and desktop stores, distribution through the
+vendor's channel or its approved alternatives. This is a product and release matter and is listed here so that it
+is planned: it is the part of the storage product that does not run on heqk.
+
+## 7. Open
+
+- Whether the core's QUIC or the platform's own QUIC stack is used on Apple systems.
+- Photo backup on phones (background execution limits differ per platform).
+- Linux desktop integration.
+- The exact mapping of the system trash to snapshots and retention.

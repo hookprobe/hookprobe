@@ -1,0 +1,75 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# HookProbe Storage: testing and acceptance (baseline v0.1.0, with the evidence that exists)
+
+Status: the criteria are the baseline's. The "evidence today" column is filled only with measured results; an
+empty cell means nothing has been measured.
+
+## 1. Two gates that must not be confused (ADR 0082)
+
+1. **Crash consistency of HPSF** by fault injection on a simulated device. Required before HPSF is considered
+   suitable for personal data.
+2. **Physical power-loss qualification** on real drives and the real board. A separate release gate.
+
+Passing the first says nothing about the second: a simulated device loses only what the simulation is told to lose.
+
+## 2. Storage engine
+
+| Criterion | Accept when | Evidence today |
+|---|---|---|
+| Power interrupted at any write | The volume holds the last acknowledged commit, or the one in flight if its root was written; never anything else | **Commit machinery only** (`os/conductor/hpsf`, PR #2181): every sequence of up to three operations (put, delete, commit, reclaim on three keys), power cut after every device event. **Full run on the code of PR #2181 (commit `b9b98840`, 2026-12-08): 584 sequences, 18,185 cuts, 669,589 disks mounted, every one at a whole commit (668,305 at the confirmed commit, 1,284 at the commit in flight), 227 s.** Default run in CI: 100 sequences, 2,455 cuts, 93,695 disks, 31 s. Not yet shown for objects, chunks or snapshots, which do not exist |
+| Torn writes | A half-written block is detected and never read as good | Covered by the same harness (each unflushed write torn in either half) |
+| After a crash the volume still works | A new commit succeeds and a second mount sees it | Checked on one disk in eight in the same harness |
+| Corrupted metadata node | Read from the second copy; if both are bad, an error | One test: first copies of all nodes damaged, the key is still read; both copies of one node damaged, mount fails with a damage report |
+| No silent step back | A damaged newest state is an error; an older state opens only by explicit recovery | One test: recovery opens generation 1 and reports generation 2 as lost |
+| Corrupted chunk | Detected; nothing served as good | One test on a data block (integrity error). No authenticated chunks yet |
+| Space | Reclaimed only when no retained root names it; a full volume says so | One test |
+| Repeated mount and unmount | No change of state | Implied by the harness; no long-run test |
+| Interrupted upload | No incomplete object is visible | |
+| Duplicate transaction | The same result | |
+| Concurrent modification | An explicit conflict | |
+| Snapshot restore | The right root | |
+| Secondary removed | The primary stays consistent | |
+| Replication interrupted | Correct catch-up | |
+
+Limits of the evidence, stated plainly: it is a test, not a proof; with more than eight unflushed writes the
+surviving subsets are sampled; the simulated device is honest about flush (a lying drive is the second gate's
+subject); the store has no objects yet.
+
+## 3. Cryptography
+
+RFC test vectors; key-derivation vectors; HPKE interoperability; tampering of every authenticated field; key and
+nonce uniqueness; replayed enrolment; revocation; recovery from the recovery key alone; fuzzing of encrypted
+manifests; zeroisation. **Evidence today: none; nothing is implemented.**
+
+## 4. Protocol
+
+Invalid lengths and encodings; malformed commands; stream and connection exhaustion; replayed requests; expired
+capabilities; invalid transfer tokens; connection migration; interruption and resumption; false discovery
+announcements; resource limits under attack. **Evidence today: none.**
+
+## 5. Performance (targets to be measured, not capabilities)
+
+| Metric | Target | Evidence today |
+|---|---|---|
+| Sequential transfer, 1 GbE | 100 MB/s | |
+| Sequential transfer, 2.5 GbE | 250 MB/s | |
+| Large-file integrity | 100 % verified | |
+| Resumed transfer | No verified chunk sent again | |
+| CPU per Gbit/s, memory under concurrent transfers | Measured and bounded | |
+| Storage next to on-device inference | Both measured alone and together | Inference alone: an answer token uses about 85 % of the CM5's read bandwidth on three cores (`os/conductor/README.md`). Together: not measured by anyone |
+
+The cost of each layer is measured apart: QUIC, the end-to-end layer on clients, Merkle verification, HPSF
+transactions, NVMe and USB I/O. A transfer rate reached by acknowledging early does not count.
+
+## 6. Hardware qualification
+
+A 72-hour soak on the CM5 appliance; a power-cut loop per drive model and firmware; a list of qualified drives.
+**Evidence today: none. No board runs any of this.**
+
+## 7. Blockers known today
+
+1. No kernel interface gives an isolated service blocks or datagrams (requirements K6, K7, K8).
+2. No writable NVMe on real hardware, no USB host stack, no memory above 4 GiB on the CM5 (K1 to K4).
+3. No production-grade QUIC implementation has been chosen or evaluated for heqk.
+4. No client exists; the Finder, Files and Explorer integrations each need platform signing and distribution.
+5. No power-cut rig exists.
