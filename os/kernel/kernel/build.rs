@@ -340,18 +340,6 @@ fn build_el0_wasmhost(kernel_manifest_dir: &str, out_dir: &str) {
 fn build_el0_tlshost(kernel_manifest_dir: &str, out_dir: &str) {
     let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
     build_el0_crate(kernel_manifest_dir, out_dir, "el0-tlshost", "el0tls-target", feat, "el0_tlshost.elf");
-    // The image stores the ELF as one LZ4 block (kernel/src/tlshost.rs unpacks it): hal's own codec, included here
-    // by path, and checked by unpacking what was just packed.
-    let elf = std::fs::read(std::path::Path::new(out_dir).join("el0_tlshost.elf")).expect("el0_tlshost.elf");
-    let mut packed = vec![0u8; elf.len() + elf.len() / 255 + 64];
-    let mut table = vec![0u32; 1 << 16];
-    let n = lz4::compress(&elf, &mut packed, &mut table).expect("lz4: el0_tlshost.elf did not pack");
-    packed.truncate(n);
-    let mut back = vec![0u8; elf.len()];
-    assert!(lz4::decompress(&packed, &mut back) == Some(elf.len()) && back == elf, "lz4: el0_tlshost.elf does not round-trip");
-    std::fs::write(std::path::Path::new(out_dir).join("el0_tlshost.lz4"), &packed).expect("write el0_tlshost.lz4");
-    std::fs::write(std::path::Path::new(out_dir).join("el0_tlshost_len.rs"), format!("const TLSHOST_LEN: usize = {};\n", elf.len())).expect("write el0_tlshost_len.rs");
-    println!("cargo:rerun-if-changed={}", std::path::Path::new(kernel_manifest_dir).join("../hal/src/lz4.rs").display());
     // its provider + shared ABI are sources of the image too
     let dir = std::path::Path::new(kernel_manifest_dir);
     println!("cargo:rerun-if-changed={}", dir.join("../tlsprov/src/lib.rs").display());
@@ -542,6 +530,24 @@ fn build_el0_crate(kernel_manifest_dir: &str, out_dir: &str, name: &str, tdir: &
     } else {
         println!("cargo:warning={name}: llvm-objcopy unavailable — embedding the unstripped EL0 ELF");
     }
+    pack_elf(kernel_manifest_dir, out_dir, dest_name);
+}
+
+/// Every EL0 ELF is also stored as one LZ4 block (`<dest>.lz4`) with its unpacked length (`<dest>.len.rs`, `const
+/// LEN`), for the images that embed it packed (kernel/src/packed.rs unpacks it once, at the first load). hal's own
+/// codec, included here by path; the build fails unless the block unpacks to the same bytes.
+fn pack_elf(kernel_manifest_dir: &str, out_dir: &str, dest_name: &str) {
+    let dir = std::path::Path::new(out_dir);
+    let elf = std::fs::read(dir.join(dest_name)).unwrap_or_else(|e| panic!("{dest_name}: {e}"));
+    let mut packed = vec![0u8; elf.len() + elf.len() / 255 + 64];
+    let mut table = vec![0u32; 1 << 16];
+    let n = lz4::compress(&elf, &mut packed, &mut table).unwrap_or_else(|| panic!("lz4: {dest_name} did not pack"));
+    packed.truncate(n);
+    let mut back = vec![0u8; elf.len()];
+    assert!(lz4::decompress(&packed, &mut back) == Some(elf.len()) && back == elf, "lz4: {dest_name} does not round-trip");
+    std::fs::write(dir.join(format!("{dest_name}.lz4")), &packed).unwrap_or_else(|e| panic!("write {dest_name}.lz4: {e}"));
+    std::fs::write(dir.join(format!("{dest_name}.len.rs")), format!("pub const LEN: usize = {};\n", elf.len())).unwrap_or_else(|e| panic!("write {dest_name}.len.rs: {e}"));
+    println!("cargo:rerun-if-changed={}", std::path::Path::new(kernel_manifest_dir).join("../hal/src/lz4.rs").display());
 }
 
 /// `llvm-objcopy` shipped with the active Rust toolchain's llvm-tools component
