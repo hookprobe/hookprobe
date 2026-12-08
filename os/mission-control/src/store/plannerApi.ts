@@ -112,6 +112,16 @@ export async function explainIncident(incidentId: string, intent = ''): Promise<
   return postJson<PlannerResponse>(`/api/planner/incidents/${encodeURIComponent(incidentId)}/explain`, { intent });
 }
 
+/** `GET /api/planner/incidents/:id/explain` — the explanation a device is still working on, or has kept.
+ *  A device whose model takes a minute answers the POST above with `{ "pending": true }` at once and
+ *  serves the finished object here; `{ "pending": true }` again means "not yet". */
+export async function fetchExplanation(incidentId: string): Promise<unknown> {
+  const res = await fetch(`${PLANNER_API_BASE}/api/planner/incidents/${encodeURIComponent(incidentId)}/explain`, { headers: { accept: 'application/json' } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new PlannerApiError(res.status, data.error ?? 'unknown', data.message ?? `HTTP ${res.status}`);
+  return data;
+}
+
 export interface PlannerApproveResult {
   staged: true;
   proposal_id: string;
