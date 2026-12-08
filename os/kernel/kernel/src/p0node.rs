@@ -277,7 +277,7 @@ fn parse(b: &[u8]) -> Option<Recorded<'_>> {
 }
 
 /// What a node's frames said: the streamed answer, and whether the FINAL checked.
-fn read_frames(frames: &[Vec<u8>], tx: &[u8], result_pk: &[u8; 32]) -> (Vec<u8>, bool, Option<u16>) {
+pub(crate) fn read_frames(frames: &[Vec<u8>], tx: &[u8], result_pk: &[u8; 32]) -> (Vec<u8>, bool, Option<u16>) {
     let mut text = Vec::new();
     let mut final_ok = false;
     let mut error = None;

@@ -407,6 +407,16 @@ pub fn sample_job() -> Option<&'static [u8]> {
     sample_job_for(&[0x66u8; 32])
 }
 
+/// Bench `apgoldjob`: the explainer job for a context already written (the golden window), encoded the way
+/// [`issue`] encodes a built one. The bytes are valid until the next call.
+#[cfg(feature = "apgoldjob")]
+pub fn context_job_for(model: &[u8; 32], ctx: &[u8], now_ms: u64) -> Option<&'static [u8]> {
+    let ws = workspace();
+    let len = encode(&mut ws.job[..], *b"apgoldjob-window", model, ctx, now_ms)?;
+    // SAFETY: as in `issue`: the workspace is static and the next call overwrites it.
+    Some(unsafe { core::slice::from_raw_parts(ws.job.as_ptr(), len) })
+}
+
 /// [`sample_job`] for the model a node serves (`[P-join]`).
 pub fn sample_job_for(model: &[u8; 32]) -> Option<&'static [u8]> {
     let dev = u32::from_be_bytes([192, 168, 50, 220]);
