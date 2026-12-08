@@ -366,6 +366,9 @@ heatrow = ["modeltwo", "soctemp"]
 # BENCH ONLY (Conductor, sync note 2026-12-07 00:50): the engine image and the gate goldens built with the Conductor's
 # experimental 15-bit attention scores, for one timing row. It changes the numbers of both matrix products.
 attn15 = ["modelreal"]
+# BENCH ONLY (Conductor sync note 2026-12-08 12:32Z point 3): the engine image built with `prof` (its stage timer);
+# `[P-model-real]` prints the stage table the engine leaves in the last 184 B of the result region.
+prof = ["modelreal"]
 # BENCH ONLY (multicore plan M3.5): [P-model-lend], an engine helper on a core that also hosts an EL0 task (the probe
 # task in a yield loop): the helper is interrupted every millisecond for the task, as on the Wi-Fi server's lent core.
 lendhelp = ["coarse-bench", "arch-aarch64/lend"]
