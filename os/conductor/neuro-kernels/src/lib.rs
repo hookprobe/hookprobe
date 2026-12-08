@@ -45,7 +45,7 @@ pub const fn group_bytes(cols: usize) -> usize {
 
 /// Which implementation may run. `Scalar` is always available and is the reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Simd(Kind);
+pub struct Simd(Kind, u16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -55,7 +55,7 @@ enum Kind {
 }
 
 impl Simd {
-    pub const SCALAR: Simd = Simd(Kind::Scalar);
+    pub const SCALAR: Simd = Simd(Kind::Scalar, 0);
 
     /// NEON + DotProd. Exists only in hard-float AArch64 builds (`aarch64-unknown-none`); the softfloat
     /// build used by every heqk server today has no SIMD path at all.
@@ -66,7 +66,21 @@ impl Simd {
     /// holds the KR-1 `FpSimd` grant).
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     pub const unsafe fn neon_dot() -> Simd {
-        Simd(Kind::NeonDot)
+        Simd(Kind::NeonDot, 0)
+    }
+
+    /// The same kernels, asking the cache for the weights `bytes` ahead of where a packed matrix is being
+    /// read (0: no such hint, the default). A hint changes no value: it is `PRFM`, which reads nothing into
+    /// a register and cannot fault, so it may point past the end of the matrix. It exists because a pass
+    /// over one column has so much arithmetic per cache line that the lines the core's window can ask for
+    /// early are few; whether it pays is for the device to show. Rounded down to whole cache lines.
+    pub const fn ahead(self, bytes: u16) -> Simd {
+        Simd(self.0, bytes & !63)
+    }
+
+    /// The distance of [`Simd::ahead`], in bytes.
+    pub const fn lookahead(self) -> usize {
+        self.1 as usize
     }
 
     /// True for the NEON path (always false in builds without NEON).
@@ -187,4 +201,17 @@ pub fn pack_group(rows: [&[i8]; 4], out: &mut [u8]) -> bool {
         }
     }
     true
+}
+
+/// Hint that the `lines` cache lines from `p` on will be read soon. No value depends on it.
+///
+/// # Safety
+/// None beyond running on AArch64: `PRFM` does not fault on any address.
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[inline(always)]
+pub(crate) unsafe fn prefetch(p: *const u8, lines: usize) {
+    for i in 0..lines {
+        // SAFETY: a hint; it reads no register but the address, writes none and changes no flag.
+        unsafe { core::arch::asm!("prfm pldl1keep, [{0}]", in(reg) p.wrapping_add(64 * i), options(nostack, preserves_flags, readonly)) };
+    }
 }

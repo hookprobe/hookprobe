@@ -70,6 +70,21 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
   gives: HomePods measured a plain read loop on the CM5 at 14.2 GB/s on one worker core and 11.9 GB/s on three
   together (#2011, 2 MiB blocks), so the engine reaches about 70 % of it on an answer token and up to 1.4 times
   is left there, in the engine and not in the board. A fourth core would help the prompt and not the answer.
+- **Why an answer token may be waiting, and a test for it (2026-12-08, not measured on a device).** On one
+  core a prompt pass costs 161 ms per token and an answer token 244 ms. The difference, 83 ms, is one plain
+  read of the weights at the board's speed. So the fetch and the arithmetic seem to add up instead of
+  overlapping: a single-column pass has about 90 vector instructions per 128 bytes of weights, the core's
+  window holds little more than that, and so it can ask for only two or three cache lines ahead. The cheaper
+  product points the same way: it halves the scale arithmetic and an answer token on one core moved from 244
+  to 238 ms. Two changes follow, both exact:
+  - The single-column kernels do less per byte (`neuro_kernels::kqp`): a column's sums are computed once per
+    product and not once per four rows, a pair's scale bytes are widened from one load, the shifts stay in
+    64-bit lanes, and a `Q6_K` weight is read as its stored six bits with `32 · sum` subtracted per 16
+    (an integer identity). Build host, one core: 55.3 to 49.7 ms per answer token, the same answer bytes.
+  - A cache hint (`Simd::ahead`, `PRFM`) asks for the weights 256, 512 or 1,024 bytes ahead; the job's path
+    carries it in two bits (`path::AHEAD_256`, `AHEAD_512`, `AHEAD_1024`). No value depends on it. On the
+    build host it changes nothing (49.6 to 50.1 ms at every distance), which says nothing about the CM5:
+    this host's cores fetch far ahead by themselves. **It is off unless a bench sets it**; the CM5 decides.
 - **Each switch between the two models drops the kept cache,** so an investigation's first call and the
   explanation after it start from an empty cache. Neuro measured about one investigation a week per home (doc
   68), so this costs about 20 s of worker time per home per day.
@@ -192,7 +207,7 @@ that model; an image that does not know the bit refuses the file at load, it nev
 product (tested: refused without the offer, and the bit is under the signature). The two CM5 gate models are
 re-signed with it: the payload is byte for byte the one a device already holds, only the 17,954-byte prefix is
 new, and through the entry both give the golden answers they gave before (explainer, and both investigation
-calls). Stack: the entry uses 10,552 bytes (10,488 before the cheaper product).
+calls). Stack: the entry used 10,552 bytes then (10,488 before the cheaper product); 11,464 on 2026-12-08, against a budget of 12,288 (`p0_worker.rs`, test model).
 
 **On the CM5 (HomePods, 2026-12-06, #2029 and #2041, one run, three worker cores).** The kernel offers the bit,
 keeps `product_path` with the model slot from the header it verified, and adds the two-part flag itself. With
