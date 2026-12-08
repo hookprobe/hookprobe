@@ -26,7 +26,9 @@ macro_rules! kprint { ($($t:tt)*) => { arch_aarch64::_print(format_args!($($t)*)
 /// The digest the fixture job names. No model with this digest exists; the node "serves" it so the call reaches the
 /// worker core, which has no model and refuses.
 const NO_MODEL: [u8; 32] = [0x4e; 32];
-/// Passes of the loop the job may take before it is cut (the harness has its own deadline; this is the host's).
+/// How long the job may take before the host cuts it (the harness has its own deadline; this is the host's bound).
+const JOB_MAX_MS: u64 = 600_000;
+/// Blocking steps `before_reboot` may take.
 const STEP_MAX: u32 = 200_000;
 
 struct Run {
@@ -77,7 +79,24 @@ pub fn over() -> bool {
 pub fn tick(now_ms: u64) {
     held_reboot(now_ms);
     match unsafe { PHASE } {
-        ARMED => start(now_ms),
+        ARMED => {
+            // bench `apmodel`: the job waits for the model; no model in this boot, no job
+            #[cfg(feature = "apmodel")]
+            {
+                crate::apmodel::tick();
+                if crate::apmodel::ready().is_none() {
+                    if crate::apmodel::failed() && unsafe { HOLD_END } != 0 {
+                        kprint!(" [AP-JOIN] SKIP no model in this boot (see [AP-MODEL]): no job\n");
+                        unsafe {
+                            PHASE = OVER;
+                            HOLD_END = 1;
+                        }
+                    }
+                    return;
+                }
+            }
+            start(now_ms)
+        }
         RUNNING => step(now_ms),
         _ => {}
     }
@@ -104,12 +123,16 @@ fn start(now_ms: u64) {
             return;
         }
     };
-    let Some(job) = crate::jobissue::sample_job_for(&NO_MODEL) else {
+    #[cfg(feature = "apmodel")]
+    let model = crate::apmodel::ready().unwrap_or(NO_MODEL);
+    #[cfg(not(feature = "apmodel"))]
+    let model = NO_MODEL;
+    let Some(job) = crate::jobissue::sample_job_for(&model) else {
         kprint!(" [AP-JOIN] FAIL the job issuer gave no job\n");
         return;
     };
     let pk = conductor_core::crypto::public_key(&seed);
-    let Some(node) = crate::p0node::device_node(port, NO_MODEL, seed, dpk) else {
+    let Some(node) = crate::p0node::device_node(port, model, seed, dpk) else {
         kprint!(" [AP-JOIN] FAIL the node did not boot (its replay record could not be read)\n");
         return;
     };
@@ -117,7 +140,7 @@ fn start(now_ms: u64) {
     let env = Env { device_pk: dpk, policy: OwnerPolicy::default(), workers: [local, WorkerInfo::EMPTY, WorkerInfo::EMPTY, WorkerInfo::EMPTY] };
     // the kernel states its own node's key for the time of the job; `finish` withdraws it
     crate::condsign::set_local(Some(pk));
-    let jn = Join::start(&mut s, &env, job, &NO_MODEL, [0x76; 32]);
+    let jn = Join::start(&mut s, &env, job, &model, [0x76; 32]);
     kprint!(" [AP-JOIN] one job is joined from the access point loop: el0-harness loaded from the store, job {} B (the issuer's fixture), node on worker core {}\n", job.len(), node.ring.port.idx);
     unsafe {
         (*core::ptr::addr_of_mut!(RUN)).put(Run { s, node, jn: Some(jn), t0_ms: now_ms, steps: 0, waits: 0, worst: 0 });
@@ -139,7 +162,7 @@ fn step(now_ms: u64) {
     r.worst = r.worst.max(crate::clock::ticks().wrapping_sub(t));
     r.steps += 1;
     r.waits += u32::from(jn.waiting());
-    if done || r.steps >= STEP_MAX {
+    if done || now_ms.saturating_sub(r.t0_ms) > JOB_MAX_MS {
         finish(now_ms, done);
     }
 }
@@ -147,7 +170,13 @@ fn step(now_ms: u64) {
 /// The job is over (or cut): withdraw the node's key and say what happened.
 fn finish(now_ms: u64, done: bool) {
     crate::condsign::set_local(None);
-    unsafe { PHASE = OVER };
+    unsafe {
+        PHASE = OVER;
+        // bench `apmodel`: the image stayed up for this job; it may reboot to the previous slot now
+        if HOLD_END != 0 {
+            HOLD_END = 1;
+        }
+    }
     let Some(r) = (unsafe { (*core::ptr::addr_of_mut!(RUN)).as_mut() }) else { return };
     let Some(jn) = r.jn.take() else { return };
     let j = jn.end();
@@ -156,7 +185,7 @@ fn finish(now_ms: u64, done: bool) {
     // answered, the harness ended the job itself. Which end it is depends on the node's answer (no model: not verified)
     let whole = done && !j.lost && j.opened == Some(6) && j.signed == 1 && j.sign_refused.is_none() && j.sends == 1 && j.node_done + j.node_other == 1 && j.finished.is_some() && r.node.w.pending().is_none();
     kprint!(
-        " [AP-JOIN] {} one job the whole way on this device, stepped from the access point loop: OpenSession({:?}) -> signed {} (refused {:?}) -> {} call to the node on a worker core (ran to a signed FINAL {}, any other end {}), {} frames back -> the harness: Finished {:?} (kind 1 verified; no model is loaded here, so not 1) after {} events, {} ledger records, session closed {:?}; {} loop passes ({} of them found the call still running), longest pass {} us, {} ms in all; engine jobs {}, harness calls {} faults {} restarts {}; owner object {} B\n",
+        " [AP-JOIN] {} one job the whole way on this device, stepped from the access point loop: OpenSession({:?}) -> signed {} (refused {:?}) -> {} call to the node on a worker core (ran to a signed FINAL {}, any other end {}), {} frames back -> the harness: Finished {:?} (kind 1 verified, 2 rejected: the harness's own judgement of a model's answer; with no model loaded neither) after {} events, {} ledger records, session closed {:?}; {} loop passes ({} of them found the call still running), longest pass {} us, {} ms in all; engine jobs {}, harness calls {} faults {} restarts {}; owner object {} B\n",
         if whole { "PASS" } else { "FAIL" }, j.opened, j.signed, j.sign_refused, j.sends, j.node_done, j.node_other, j.frames.len(), j.finished, j.events, j.ledger, j.closed,
         r.steps, r.waits, us, now_ms.saturating_sub(r.t0_ms), r.node.ring.jobs, r.s.calls, r.s.faults, r.s.restarts, j.view.len()
     );
@@ -168,6 +197,9 @@ fn finish(now_ms: u64, done: bool) {
 /// The store has no usable el0-harness package: this boot is the one in which it is uploaded. The reboot to the
 /// previous slot is put off by [`HOLD_MS`] (once), and `tick` does it when the time is up.
 const HOLD_MS: u64 = 300_000;
+/// Bench `apmodel`: how long the image may stay up for the model load and the job.
+#[cfg(feature = "apmodel")]
+const MODEL_HOLD_MS: u64 = 900_000;
 static mut HOLD_END: u64 = 0;
 
 /// At the point where this bench image would reboot to the previous slot. True = not now (see [`HOLD_MS`]).
@@ -177,6 +209,15 @@ pub fn defer_reboot(now_ms: u64) -> bool {
     }
     let d = crate::wlboot::decision(crate::artstore::Ty::WlHarness);
     if d.decided && d.src == crate::wlboot::Src::Store {
+        // bench `apmodel`: the trial is healthy, so the model load may begin (as the gates image loads after its
+        // commit). The image stays up until the job is over, at most MODEL_HOLD_MS, then reboots.
+        #[cfg(feature = "apmodel")]
+        if !over() {
+            crate::apmodel::begin();
+            unsafe { HOLD_END = now_ms + MODEL_HOLD_MS };
+            kprint!(" [AP-JOIN] the trial is healthy: the model load begins; this image stays up until the job is over (at most {} s), then reboots to the previous slot; it never commits\n", MODEL_HOLD_MS / 1000);
+            return true;
+        }
         return false;
     }
     unsafe { HOLD_END = now_ms + HOLD_MS };
@@ -189,7 +230,7 @@ fn held_reboot(now_ms: u64) {
     if end == 0 || now_ms < end {
         return;
     }
-    kprint!(" [OTA] this bench image never commits (bench-nocommit): the upload window is over, rebooting to the previous slot\n");
+    kprint!(" [OTA] this bench image never commits (bench-nocommit): its hold is over, rebooting to the previous slot\n");
     arch_aarch64::crashrec::write_planned(hal::superv::PLANNED_OTA_REVERT);
     unsafe { core::arch::asm!("hvc #0") };
 }
