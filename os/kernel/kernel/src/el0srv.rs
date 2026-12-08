@@ -21,9 +21,9 @@ mod imp {
     use hal::el0ring::{self as ring, RingMem};
     use hal::wifisrvabi::*;
 
-    static WIFI_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_wifi.elf"));
-    /// ADR 0065 step 4g (S1): el0-wpa, the separate WPA security server.
-    static WPA_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/el0_wpa.elf"));
+    crate::packed::packed_elf!(fn wifi_elf = "el0_wifi.elf");
+    // ADR 0065 step 4g (S1): el0-wpa, the separate WPA security server.
+    crate::packed::packed_elf!(fn wpa_elf = "el0_wpa.elf");
     const WPA_STATE_PAGES: usize = hal::wpasrvabi::STATE_PAGES;
     #[cfg(feature = "cm5")]
     pub const WPA_BASE: usize = hal::wpasrvabi::BASE_CM5;
@@ -66,7 +66,8 @@ mod imp {
     /// What a resident server is: its image, its window, and what the kernel maps for it.
     struct Spec {
         name: &'static str,
-        elf: &'static [u8],
+        /// The signed ELF, unpacked at every call (a load, a restore: never a RAM copy kept from an earlier one).
+        elf: fn() -> &'static [u8],
         #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
         base: usize,
         magic: u32,
@@ -156,7 +157,8 @@ mod imp {
     pub struct Server {
         #[allow(dead_code)] // name() — reports
         name: &'static str,
-        elf: &'static [u8],
+        /// The signed ELF, unpacked at every call (a load, a restore: never a RAM copy kept from an earlier one).
+        elf: fn() -> &'static [u8],
         #[cfg_attr(not(feature = "cm5"), allow(dead_code))]
         base: usize,
         magic: u32,
@@ -291,13 +293,13 @@ mod imp {
     }
 
     pub fn load(grant: Grant) -> Result<Server, &'static str> {
-        load_spec(&Spec { name: "el0-wifi", elf: WIFI_ELF, base: BASE, magic: MAGIC, rings: true, state_off: 0, state_pages: 0,
+        load_spec(&Spec { name: "el0-wifi", elf: wifi_elf, base: BASE, magic: MAGIC, rings: true, state_off: 0, state_pages: 0,
             keyx: Some((KEYX_OFF, false)), budget_us: BUDGET_US }, grant)
     }
     /// ADR 0065 step 4g (S1): load el0-wpa — its own address space, persistent state pages, the key-transfer page RW,
     /// no device, no rings.
     pub fn load_wpa() -> Result<Server, &'static str> {
-        load_spec(&Spec { name: "el0-wpa", elf: WPA_ELF, base: WPA_BASE, magic: hal::wpasrvabi::MAGIC, rings: false,
+        load_spec(&Spec { name: "el0-wpa", elf: wpa_elf, base: WPA_BASE, magic: hal::wpasrvabi::MAGIC, rings: false,
             state_off: hal::wpasrvabi::STATE_OFF, state_pages: WPA_STATE_PAGES, keyx: Some((hal::wpasrvabi::KEYX_OFF, true)),
             budget_us: WPA_BUDGET_US }, Grant::None)
     }
@@ -306,7 +308,8 @@ mod imp {
         const BASE: usize = 0; // shadow the el0-wifi constant: every address below comes from the spec
         let _ = BASE;
         let base = sp.base;
-        let parsed = crate::elf::parse(sp.elf).map_err(|_| "ELF parse")?;
+        let img = (sp.elf)();
+        let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
         let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
         let mut pages = Pages { list: [(0, 0, Kind::Data); PAGES_MAX], n: 0, over: false };
         let mut s = Server {
@@ -358,7 +361,7 @@ mod imp {
                 let n = g.filesz.saturating_sub(voff).min(0x1000);
                 zero(f);
                 if n > 0 {
-                    unsafe { core::ptr::copy_nonoverlapping(sp.elf.as_ptr().add(g.offset + voff), f as *mut u8, n) };
+                    unsafe { if let Some(src) = img.get(g.offset + voff..g.offset + voff + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) } };
                 }
                 #[cfg(feature = "swifi")]
                 s.swifi_img.push((f, g.offset + voff, n, if g.executable() { 0 } else if g.writable() { 2 } else { 1 }));
@@ -733,11 +736,12 @@ mod imp {
         }
         /// `reset` without counting a restart (a full wipe right after the fault that already counted one).
         fn restore(&mut self) {
+            let img = (self.elf)();
             for i in 0..self.nrw {
                 let (f, off, n) = self.rw[i];
                 zero(f);
                 if n > 0 {
-                    unsafe { core::ptr::copy_nonoverlapping(self.elf.as_ptr().add(off), f as *mut u8, n) };
+                    unsafe { if let Some(src) = img.get(off..off + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) } };
                 }
             }
             zero(self.ctrl);
@@ -817,11 +821,12 @@ mod imp {
         /// restart state fresh — each injection starts from a clean, empty server (not counted as a restart or wipe).
         #[cfg(feature = "swifi")]
         pub fn swifi_restore(&mut self) {
+            let img = (self.elf)();
             for i in 0..self.swifi_img.len() {
                 let (f, off, n, class) = self.swifi_img[i];
                 zero(f);
                 if n > 0 {
-                    unsafe { core::ptr::copy_nonoverlapping(self.elf.as_ptr().add(off), f as *mut u8, n) };
+                    unsafe { if let Some(src) = img.get(off..off + n) { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) } };
                 }
                 if class == 0 {
                     arch_aarch64::mmu::sync_instruction_cache(f, 0x1000);
