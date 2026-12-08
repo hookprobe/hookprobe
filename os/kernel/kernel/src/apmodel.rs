@@ -11,8 +11,8 @@
 //! 3. the bytes are verified in RAM (HNX signature and every Merkle segment), published, core 0's own mapping made
 //!    read-only, and the worker admits the model in place (`ENGINE_LOAD`).
 //!
-//! Said plainly: the verify runs on core 0 in one piece (about 0.75 s for the 1.1 GB model on the CM5; the access
-//! point loop does not run meanwhile). The trust key is the build's test key (`model.pk`, as in the gates image).
+//! The verify runs on core 0 in steps (`crate::StepVerify`): the signature at once, then the segments for a fixed
+//! time budget per loop pass, so the access point loop keeps running while the 1.1 GB model is checked. The trust key is the build's test key (`model.pk`, as in the gates image).
 
 use arch_aarch64::smp::{self, worker::job, Port, WINDOW, WINDOW_WORDS};
 use hal::modelplan as plan;
@@ -37,6 +37,10 @@ const VERIFY: u8 = 3;
 const LOADING: u8 = 4;
 const READY: u8 = 5;
 const FAILED: u8 = 6;
+/// The segments are being checked, a time budget per loop pass ([`VERIFY_BUDGET_US`]).
+const VSTEP: u8 = 7;
+/// Time spent checking segments per pass of the access point loop.
+const VERIFY_BUDGET_US: u64 = 3_000;
 
 struct Load {
     dev: arch_aarch64::emmc::Emmc,
@@ -49,6 +53,13 @@ struct Load {
     worst: u64,
     passes: u32,
     t_load: u64,
+    /// The stepped verify ([`crate::StepVerify`]) and the container's offsets, while the segments are checked.
+    sv: Option<crate::StepVerify>,
+    offs: (usize, usize, usize, usize),
+    t_verify: u64,
+    /// Verify passes, and the longest one, in counter ticks.
+    vpasses: u32,
+    vworst: u64,
 }
 
 // SAFETY (all): core 0 only, from the boot path and the access point loop.
@@ -145,7 +156,7 @@ pub fn begin() {
     }
     kprint!(" [AP-MODEL] reading the model from the eMMC while the access point serves: p3 half at LBA {}, generation {}, {} B, {} KiB per loop pass\n", lba, gen, len, RUN / 2);
     unsafe {
-        (*core::ptr::addr_of_mut!(LOAD)).put(Load { dev, lba, len, gen, done: 0, t0: ticks(), worst: 0, passes: 0, t_load: 0 });
+        (*core::ptr::addr_of_mut!(LOAD)).put(Load { dev, lba, len, gen, done: 0, t0: ticks(), worst: 0, passes: 0, t_load: 0, sv: None, offs: (0, 0, 0, 0), t_verify: 0, vpasses: 0, vworst: 0 });
         PHASE = READING;
     }
 }
@@ -155,6 +166,7 @@ pub fn tick() {
     match unsafe { PHASE } {
         READING => read(),
         VERIFY => verify(),
+        VSTEP => vstep(),
         LOADING => loading(),
         _ => {}
     }
@@ -179,13 +191,15 @@ fn read() {
     }
 }
 
+/// The read is complete: check the container header, then open the stepped verify (the signature over the header
+/// now; the segments over the next loop passes, [`vstep`]).
 fn verify() {
     let Some(l) = (unsafe { (*core::ptr::addr_of_mut!(LOAD)).as_mut() }) else { return fail("no load state") };
     let Some((wpa, _)) = smp::model_window() else { return fail("no window") };
     let len = l.len;
-    let read_ms = ms(ticks().wrapping_sub(l.t0));
-    // SAFETY: as in `read`; this is core 0's last use of the window as writable memory.
-    let window = unsafe { core::slice::from_raw_parts_mut(wpa as *mut u8, len as usize) };
+    // SAFETY: core 0's identity map of the reserved window, read-only from here on for core 0 too (nothing writes
+    // it until the region is published read-only); the workers are told nothing until publish.
+    let window: &'static [u8] = unsafe { core::slice::from_raw_parts(wpa as *const u8, len as usize) };
     let w = |o: usize| u64::from_le_bytes(window[o..o + 8].try_into().unwrap_or([0; 8]));
     if &window[..8] != b"HQMODEL1" || w(40) != len {
         return fail("the active half is not an HQMODEL1 container of the manifest's length");
@@ -195,17 +209,54 @@ fn verify() {
     if p_off < 64 || !inside(p_off, p_len) || !inside(b_off, b_len) || p_len == 0 || b_len == 0 {
         return fail("a malformed container header");
     }
-    // the model's name in a job: its signed header digest (the loader opens the prefix under the kernel's trust)
-    let digest = match neuro_hnx::Loader::open(&window[p_off..p_off + p_len], &crate::KernelModelTrust::of(neuro_hnx::feature::TURN_EXPLAIN)) {
-        Ok(ld) => ld.model_digest(),
-        Err(_) => return fail("the model's header was refused (signature, target, features or licence)"),
-    };
     let t = ticks();
-    let mut region = crate::ModelRegion::new(window);
-    if !region.verify(p_off, p_len, b_off, b_len) {
-        return fail("the model's signature or a segment did not verify: NOT published");
+    let Some(sv) = crate::StepVerify::open(&window[p_off..p_off + p_len], &window[b_off..b_off + b_len], neuro_hnx::feature::TURN_EXPLAIN) else {
+        return fail("the model's header was refused (signature, target, features, licence or geometry)");
+    };
+    l.vworst = ticks().wrapping_sub(t);
+    l.vpasses = 1;
+    l.sv = Some(sv);
+    l.offs = (p_off, p_len, b_off, b_len);
+    l.t_verify = t;
+    unsafe { PHASE = VSTEP };
+}
+
+/// One loop pass of the verify: segments for [`VERIFY_BUDGET_US`]; when all are accepted, the region is sealed with
+/// the verify's token, published read-only, and the worker is asked to admit the model in place.
+fn vstep() {
+    let Some(l) = (unsafe { (*core::ptr::addr_of_mut!(LOAD)).as_mut() }) else { return fail("no load state") };
+    let Some(sv) = l.sv.as_mut() else { return fail("no verify state") };
+    let budget = crate::clock::freq() * VERIFY_BUDGET_US / 1_000_000;
+    let t = ticks();
+    let r = sv.step(budget);
+    l.vworst = l.vworst.max(ticks().wrapping_sub(t));
+    l.vpasses += 1;
+    match r {
+        None => return,
+        Some(false) => {
+            let (at, n) = sv.progress();
+            kprint!(" [AP-MODEL] segment {} of {} did not verify\n", at, n);
+            l.sv = None;
+            return fail("the model's signature or a segment did not verify: NOT published");
+        }
+        Some(true) => {}
     }
-    let verify_ms = ms(ticks().wrapping_sub(t));
+    let Some(sv) = l.sv.take() else { return fail("no verify state") };
+    let digest = sv.digest();
+    let n_seg = sv.progress().1;
+    let Some(token) = sv.finish() else { return fail("the verify did not finish") };
+    let Some((wpa, _)) = smp::model_window() else { return fail("no window") };
+    let len = l.len;
+    let (p_off, p_len, b_off, b_len) = l.offs;
+    let read_ms = ms(l.t_verify.wrapping_sub(l.t0));
+    let verify_ms = ms(ticks().wrapping_sub(l.t_verify));
+    // SAFETY: as in `verify`; the verify's borrows ended with `finish`. This is core 0's last use of the window as
+    // its own memory before it is published read-only.
+    let window = unsafe { core::slice::from_raw_parts_mut(wpa as *mut u8, len as usize) };
+    let mut region = crate::ModelRegion::new(window);
+    if !region.accept_verified(token, p_off, p_len, b_off, b_len) {
+        return fail("the verify's token does not cover this region: NOT published");
+    }
     if let Err(why) = region.publish(wpa) {
         return fail(why);
     }
@@ -240,8 +291,8 @@ fn verify() {
     }
     port.doorbell();
     kprint!(
-        " [AP-MODEL] {} B read in {} ms over {} loop passes (longest pass {} us), verified on core 0 in {} ms (the loop did not run meanwhile), published read-only; ENGINE_LOAD sent to worker core {}\n",
-        len, read_ms, l.passes, ms(l.worst * 1000), verify_ms, NODE_CORE
+        " [AP-MODEL] {} B read in {} ms over {} loop passes (longest pass {} us); verified on core 0 in {} ms over {} loop passes ({} segments, {} us per pass budget, longest verify pass {} us: the loop kept running), published read-only; ENGINE_LOAD sent to worker core {}\n",
+        len, read_ms, l.passes, ms(l.worst * 1000), verify_ms, l.vpasses, n_seg, VERIFY_BUDGET_US, ms(l.vworst * 1000), NODE_CORE
     );
     l.t_load = ticks();
     unsafe {
