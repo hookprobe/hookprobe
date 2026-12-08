@@ -144,9 +144,13 @@ def resolve_base(root, against):
     return r.stdout.strip() or None
 
 
-def export_tree(root, sha):
-    """Materialise `os/` at `sha` into a temp dir via `git archive` — read-only on the repository."""
-    d = scratch_dir("heqk-clippy-base-")
+def export_tree(root, sha, d):
+    """Materialise `os/` at `sha` into `d` via `git archive` — read-only on the repository. `d` is the same path on
+    every run (under the target root), emptied first: the base's cached build in `<target root>/base` records paths
+    into its source tree (the nested EL0 builds' linker scripts), so a fresh temp dir per run, removed at exit,
+    broke every second local run (`cannot find linker script /tmp/heqk-clippy-base-.../link.ld`)."""
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
     arc = subprocess.Popen(["git", "-C", root, "archive", sha, "os"], stdout=subprocess.PIPE)
     tar = subprocess.run(["tar", "-x", "-C", d], stdin=arc.stdout, capture_output=True)
     arc.stdout.close()
@@ -186,7 +190,7 @@ def main() -> int:
     base = None if (a.update or a.from_json) else resolve_base(root, a.against)
     if base:
         try:
-            bdir = export_tree(root, base)
+            bdir = export_tree(root, base, os.path.join(tr, "base-src"))
             # SEPARATE target dir for the base — never share it with the head. Cargo hashes workspace
             # path-crates relative to the workspace root, so base and head `hal` are the SAME unit, and
             # git-archive mtimes (commit time) look "fresh": cargo then REPLAYS the head's cached
