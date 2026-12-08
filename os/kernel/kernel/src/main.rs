@@ -20440,6 +20440,17 @@ impl<'a> ModelRegion<'a> {
             Err("set_model_region2 refused")
         }
     }
+    /// Bench `apmodel`: seal the region with a stepped verify's token, if the token covered exactly the prefix at
+    /// `p_off` and the bundle at `b_off` of THESE bytes (and nothing has been written since: `gen` is unchanged
+    /// because the region is new). Anything else leaves the region unsealed.
+    #[cfg(feature = "apmodel")]
+    fn accept_verified(&mut self, v: Verified, p_off: usize, p_len: usize, b_off: usize, b_len: usize) -> bool {
+        let base = self.bytes.as_ptr() as usize;
+        let inside = |o: usize, n: usize| o.checked_add(n).is_some_and(|e| e <= self.bytes.len());
+        let ok = inside(p_off, p_len) && inside(b_off, b_len) && v.prefix == (base + p_off, p_len) && v.bundle == (base + b_off, b_len);
+        self.sealed = ok.then_some(self.gen);
+        ok
+    }
     /// The loader's write (the gate's tamper): one byte flipped, the seal goes stale.
     fn flip(&mut self, at: usize) {
         self.bytes[at] ^= 0x40;
@@ -20827,6 +20838,88 @@ fn verify_model(prefix: &[u8], bundle: &[u8], turn: u32) -> bool {
         }) && l.complete();
     }
     (0..h.n_segments).all(|i| l.accept_in_place(i, bundle).is_ok()) && l.complete()
+}
+
+/// Bench `apmodel`: [`verify_model`] in steps, so the access point loop keeps running while a 1.1 GB model is
+/// checked. [`StepVerify::open`] checks the signature and the geometry at once; [`StepVerify::step`] then hashes
+/// segments (the RFC 6962 leaf, with the CPU's SHA-256 instructions when present) until its time budget is spent,
+/// and the loader accepts or refuses each leaf, exactly as in `verify_model`. A finished, accepted verify gives a
+/// [`Verified`] token naming the bytes it covered; only that token seals a [`ModelRegion`] over the same bytes.
+#[cfg(feature = "apmodel")]
+pub(crate) struct StepVerify {
+    l: neuro_hnx::Loader<'static>,
+    prefix: &'static [u8],
+    bundle: &'static [u8],
+    next: u32,
+    n: u32,
+    seg: usize,
+    failed: bool,
+}
+
+/// What a finished, accepted [`StepVerify`] covered (no bytes: the region checks the addresses).
+#[cfg(feature = "apmodel")]
+pub(crate) struct Verified {
+    prefix: (usize, usize),
+    bundle: (usize, usize),
+}
+
+#[cfg(feature = "apmodel")]
+impl StepVerify {
+    /// The signature over the header and the segment geometry, now. None = refused.
+    pub(crate) fn open(prefix: &'static [u8], bundle: &'static [u8], turn: u32) -> Option<Self> {
+        let l = neuro_hnx::Loader::open(prefix, &KernelModelTrust::of(turn)).ok()?;
+        let h = *l.header();
+        if model_segments(&h).is_err() || bundle.len() as u64 != h.manifest.payload_bytes {
+            return None;
+        }
+        Some(StepVerify { l, prefix, bundle, next: 0, n: h.n_segments, seg: h.segment_size(), failed: false })
+    }
+    /// The model's name in a job (its signed header digest).
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        self.l.model_digest()
+    }
+    /// Segments checked so far, of how many.
+    pub(crate) fn progress(&self) -> (u32, u32) {
+        (self.next, self.n)
+    }
+    /// Check segments until `budget` counter ticks have passed (at least one segment). None = more to do;
+    /// Some(accepted) = done.
+    pub(crate) fn step(&mut self, budget: u64) -> Option<bool> {
+        let t0 = crate::clock::ticks();
+        while self.next < self.n && !self.failed {
+            let i = self.next;
+            let ok = if arch_aarch64::sha256hw::available() {
+                let s = (i as usize).saturating_mul(self.seg);
+                match self.bundle.get(s..s.saturating_add(self.seg).min(self.bundle.len())) {
+                    Some(data) => {
+                        let mut d = arch_aarch64::sha256hw::Sha256::new();
+                        d.update(&[0u8]);
+                        d.update(data);
+                        self.l.accept_hashed(i, self.bundle.len(), &d.finalize()).is_ok()
+                    }
+                    None => false,
+                }
+            } else {
+                self.l.accept_in_place(i, self.bundle).is_ok()
+            };
+            self.failed |= !ok;
+            self.next += 1;
+            if crate::clock::ticks().wrapping_sub(t0) >= budget {
+                break;
+            }
+        }
+        if self.failed {
+            return Some(false);
+        }
+        (self.next == self.n).then(|| self.l.complete())
+    }
+    /// The token for a finished, accepted verify (None otherwise). Consumes the verify: its borrows of the bytes end.
+    pub(crate) fn finish(self) -> Option<Verified> {
+        (self.next == self.n && !self.failed && self.l.complete()).then(|| Verified {
+            prefix: (self.prefix.as_ptr() as usize, self.prefix.len()),
+            bundle: (self.bundle.as_ptr() as usize, self.bundle.len()),
+        })
+    }
 }
 
 /// Model phase 2 item 1: an HNX bundle's segment geometry from its header alone (`hal::modelplan::segments`): the
