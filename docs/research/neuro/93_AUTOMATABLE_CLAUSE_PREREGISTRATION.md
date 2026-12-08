@@ -161,3 +161,70 @@ I tell the Conductor before the GPU run.
 - The per-class counts in §2 come from the table, not from any evaluation set.
 - The design follows doc 92 §8, which found `ssvc_rows` too small to matter. Automatable on KEV rows is the signal.
 - No model ran.
+
+## 8. Seal (2026-12-08, before any model has seen v19)
+
+**inv-blind v19 (typed):** `8905b6f975905f87e76e3e2c36b4a4ca8041a128cc8e34be2a8ec9bd2119521b`.
+
+**Seal checks: PASS** on the second attempt.
+- The first attempt failed on one item, "non-.example domain". A query parameter inside a quoted URI had a dotted
+  lowercase value, which the author's validator did not check.
+- The author added the seal's exact rule to its validator and changed that one value (dot to underscore). Only that
+  one case changed (clears-045, the author's line-by-line diff). I did not open it.
+
+**Counts (no model):**
+- 120 cases: multi 60, clears 60, 14 Romanian.
+- 210 RESULT lines: exposure 120, reputation 45, flows 24, dns 21. 30 cases have one result and 90 have two.
+- Collisions: 0 against inv-blind v1–v18.
+- Exposure results:
+  - by class: workstation 15, camera 15, nas 14, router 14, unknown 12, media 11, server 10, printer 9, ics 8,
+    phone 7, edge 5;
+  - 98 with a product.
+- The author's roles:
+  - clears: exposure as background 48, exposure explaining 12;
+  - multi: open 50, conclusive 10.
+- **The author says it used fictional product names.** So few exposure results will match a real KEV product. The
+  clause is class-level and appears either way.
+- **render93: PASS.** The two forms differ in 108 cases (the 12 unknown-class cases are identical). Typed outcomes
+  are equal: clears 52, none 128, supports 30.
+- **Second annotator:** 29/30 = **0.967**, on a stratified sample of 15 multi and 15 clears. The one disagreement
+  is a multi case where the annotator picked a different next check and marked it ambiguous.
+
+I have not opened any case text. No model has run.
+
+## 9. Result (2026-12-08, one look): PASS
+
+Annotator agreement 0.967, so the run counts. `gate93.py`, as run by `d93_chain.sh`:
+
+| System | all | multi | clears |
+|---|---|---|---|
+| BASE: ftN + results88, exposure as now | 0.592 | 0.417 | 0.767 |
+| NEW: ftN + results93, exposure + automatable clause | 0.592 | 0.417 | 0.767 |
+| always none | 0.500 | 0.000 | 1.000 |
+
+- **G1–G4 pass.**
+- Discordant pairs: 0 in multi, 0 in clears, and 0 in every exposure class.
+- Alarm shift 0 in both directions.
+- Device stops: 46, the same in both arms.
+- No unreturned CVE id.
+
+**Checked after the gate, counts only:**
+- The clause reached the model: it appears in 108 dev93 contexts and 0 dev88 contexts, and exactly those 108
+  contexts differ.
+- ftN's parsed answer (tool and arguments) was **identical in all 120 cases**. Only latency and token counts
+  differ.
+
+**What this means:**
+- **No harm, and no effect.** ftN ignores the clause when it picks the next step. That is what a no-harm test can
+  show (§5), and also its limit: the clause does not make the investigator any better.
+- Its value is the owner-facing explanation. Whether the summary uses it was not tested here (§5).
+- **The decision:** the Conductor may mirror the clause with ftN. That means:
+  - the per-class automatable count from `entry-paths-v2.json`;
+  - exposure93's one clause, with the unknown class unchanged.
+
+**Mirror vectors:** `data/results93-vectors.jsonl`, 110 vectors from `results93_vectors.py`.
+- Contents: 11 classes × 10 product strings, each with the line, outcome and the class's automatable count.
+- 100 vectors carry the clause, and 7 are `supports`.
+- SHA-256 `51c6f9b8cca10963e5ad111aff993a854a2e43d79bca652da5239e9e08f60b19`.
+
+**Spent:** inv-blind v19.
