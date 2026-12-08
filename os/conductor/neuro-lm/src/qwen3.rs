@@ -679,27 +679,39 @@ impl Model<'_> {
             let (kv_vals, kv_shifts): (&[i16], &[u8]) = (kv.vals, kv.shifts);
             let kvec0 = li * per_layer;
             // Columns `j0..j1`, heads `h0..h1` of each, into `out` (those values, column after column).
-            let heads = |j0: usize, j1: usize, h0: usize, h1: usize, out: &mut [i64], qq: &mut [i32], w: &mut [i64]| -> Result<(), LmError> {
+            // With grouped queries of two heads per key head and a second scratch (`pair`: a quantised query
+            // and weights for the second head), the two heads of a key head are served by one pass over its
+            // cached keys and values (`hp::attend_pair_with`: the same bits, half the reads). A head whose
+            // partner is in another part, or any head without the second scratch, is served alone.
+            let heads = |j0: usize, j1: usize, h0: usize, h1: usize, out: &mut [i64], qq: &mut [i32], w: &mut [i64], mut pair: Option<(&mut [i32], &mut [i64])>| -> Result<(), LmError> {
                 for (j, col) in (j0..j1).zip(out.chunks_exact_mut((h1 - h0) * hd)) {
                     let p = pos + j;
-                    for (h, o) in (h0..h1).zip(col.chunks_exact_mut(hd)) {
+                    let query = |h: usize| q.get(j * qd + h * hd..j * qd + (h + 1) * hd).ok_or(LmError::Shape);
+                    let mut h = h0;
+                    let mut rest = col;
+                    while h < h1 {
                         let kvec = kvec0 + (h / group) * 2 * ctx;
                         let vvec = kvec + ctx;
-                        let ok = hp::attend_with(
-                            simd,
-                            q.get(j * qd + h * hd..j * qd + (h + 1) * hd).ok_or(LmError::Shape)?,
-                            kv_vals.get(kvec * hd..(kvec + p + 1) * hd).ok_or(LmError::Shape)?,
-                            kv_shifts.get(kvec..=kvec + p).ok_or(LmError::Shape)?,
-                            kv_vals.get(vvec * hd..(vvec + p + 1) * hd).ok_or(LmError::Shape)?,
-                            kv_shifts.get(vvec..=vvec + p).ok_or(LmError::Shape)?,
-                            p + 1,
-                            self.kq_scale,
-                            qq,
-                            w,
-                            o,
-                        );
-                        if !ok {
-                            return Err(LmError::Shape);
+                        let keys = kv_vals.get(kvec * hd..(kvec + p + 1) * hd).ok_or(LmError::Shape)?;
+                        let kshifts = kv_shifts.get(kvec..=kvec + p).ok_or(LmError::Shape)?;
+                        let vals = kv_vals.get(vvec * hd..(vvec + p + 1) * hd).ok_or(LmError::Shape)?;
+                        let vshifts = kv_shifts.get(vvec..=vvec + p).ok_or(LmError::Shape)?;
+                        let together = group == 2 && h % 2 == 0 && h + 1 < h1;
+                        if let (true, Some((qq2, w2))) = (together, pair.as_mut()) {
+                            let (o, tail) = core::mem::take(&mut rest).split_at_mut_checked(2 * hd).ok_or(LmError::Work)?;
+                            let (oa, ob) = o.split_at_mut(hd);
+                            if !hp::attend_pair_with(simd, [query(h)?, query(h + 1)?], keys, kshifts, vals, vshifts, p + 1, self.kq_scale, [&mut *qq, &mut **qq2], [&mut *w, &mut **w2], [oa, ob]) {
+                                return Err(LmError::Shape);
+                            }
+                            rest = tail;
+                            h += 2;
+                        } else {
+                            let (o, tail) = core::mem::take(&mut rest).split_at_mut_checked(hd).ok_or(LmError::Work)?;
+                            if !hp::attend_with(simd, query(h)?, keys, kshifts, vals, vshifts, p + 1, self.kq_scale, qq, w, o) {
+                                return Err(LmError::Shape);
+                            }
+                            rest = tail;
+                            h += 1;
                         }
                     }
                 }
@@ -722,19 +734,34 @@ impl Model<'_> {
                     let (second, third) = rest.split_at_mut_checked((b2 - b1) * unit).ok_or(LmError::Work)?;
                     let (mut ra, mut rb, mut rc) = (Ok(()), Ok(()), Ok(()));
                     let ((a0, a1, a2, a3), (c0, c1, c2, c3), (e0, e1, e2, e3)) = (span(0, b1), span(b1, b2), span(b2, units));
-                    // A helper's part, with its quantised query in the frame of the core that runs it.
+                    // A helper's part, with its quantised queries in the frame of the core that runs it, and
+                    // its scratch cut in two when it is long enough for the weights of two heads.
                     let part = |j0: usize, j1: usize, h0: usize, h1: usize, out: &mut [i64], w: &mut [i64]| -> Result<(), LmError> {
-                        let mut own = [0i32; SPLIT_HEAD_DIM];
-                        heads(j0, j1, h0, h1, out, own.get_mut(..hd).ok_or(LmError::Work)?, w)
+                        let mut own = [0i32; 2 * SPLIT_HEAD_DIM];
+                        let (own, own2) = own.split_at_mut(SPLIT_HEAD_DIM);
+                        let own = own.get_mut(..hd).ok_or(LmError::Work)?;
+                        match w.split_at_mut_checked(ctx).filter(|(_, b)| b.len() >= ctx) {
+                            Some((w1, w2)) => heads(j0, j1, h0, h1, out, own, w1, Some((own2.get_mut(..hd).ok_or(LmError::Work)?, w2))),
+                            None => heads(j0, j1, h0, h1, out, own, w, None),
+                        }
                     };
+                    // The lead's second scratch, as below.
+                    let mut own2 = [0i32; SPLIT_HEAD_DIM];
+                    let second_scratch = own2.get_mut(..hd).zip(xn.get_mut(..ctx));
                     if np == 2 {
-                        mate.join(|| ra = heads(a0, a1, a2, a3, first, qq, w), || rb = part(c0, c1, c2, c3, second, up));
+                        mate.join(|| ra = heads(a0, a1, a2, a3, first, qq, w, second_scratch), || rb = part(c0, c1, c2, c3, second, up));
                     } else {
-                        mate.join3(|| ra = heads(a0, a1, a2, a3, first, qq, w), || rb = part(c0, c1, c2, c3, second, up), || rc = part(e0, e1, e2, e3, third, gate));
+                        mate.join3(|| ra = heads(a0, a1, a2, a3, first, qq, w, second_scratch), || rb = part(c0, c1, c2, c3, second, up), || rc = part(e0, e1, e2, e3, third, gate));
                     }
                     ra.and(rb).and(rc)?;
                 }
-                None => heads(0, n, 0, nh, all, qq, w)?,
+                None => {
+                    // The second head's scratch: its quantised query on the stack (a head no longer than
+                    // `SPLIT_HEAD_DIM`), its weights in `xn`, which is free until the next norm.
+                    let mut own2 = [0i32; SPLIT_HEAD_DIM];
+                    let second_scratch = own2.get_mut(..hd).zip(xn.get_mut(..ctx));
+                    heads(0, n, 0, nh, all, qq, w, second_scratch)?
+                }
             }
             lap.to(prof, Stage::Attend);
             gemm(simd, self.coarse, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;

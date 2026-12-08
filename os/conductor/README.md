@@ -137,6 +137,17 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     with another run; old and new alternated twice): `Wq Wk Wv` 4.6 to 4.1 ms, `Wo` 2.3 to 2.0, `Wdown`
     8.9 to 8.4 per answer token, about 5 to 11 % of the matrix stages. This may also be why the CM5 saw no
     difference between the two products on an answer token; the device has to show it.
+  - **Attention in pairs (2026-12-08, exact).** The model has two query heads for each key head, and each
+    query head used to make its own pass over that key head's cached keys and values. `hp::attend_pair_with`
+    serves both in one pass: every key and every value is read once, and the sums are the same integer
+    products added in another order, so each head gets `hp::attend`'s bits (128 random and extreme cases
+    against the scalar reference). A head whose partner falls in another core's part is served alone. The
+    golden answer is unchanged under both products and through the entry on one, two and three cores. Build
+    host, one core, old and new alternated twice on a busy machine: attention 14.0 to 14.5 ms per answer
+    token before, 10.7 to 10.9 after; 109 ms per prompt pass before, 84 after; an answer token 42 to 45 ms
+    before, 39 to 40 after. The engine's stack is 11,624 bytes on the test model (11,464 before; budget
+    12,288): the second head's quantised query is on the stack. Not measured on a device; there the halved
+    reads of the cache should count for more than on this host.
   - Measured and not built: the several-column kernels of a prompt pass add up the same sums once per
     column and group of four rows. With those sums free (a throwaway build, wrong answers, timing only) the
     prompt took 34.5 s against 36.4 s on the build host, about 5 %. Keeping them needs 12 KB more arena for
