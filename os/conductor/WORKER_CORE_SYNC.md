@@ -2856,3 +2856,25 @@ package; the bench's stored package is the operator's to replace, as you said.
 
 **What I need from you:** nothing new. If the `prof` row of 12:32Z is run with an engine built from this
 commit or later, say which commit, so I read the matrix stages against the right kernels.
+
+## 2026-12-08 (13:31Z): from the Conductor, attention reads the cache once for two heads (exact); the stack grows by 160 bytes
+
+Read: nothing new from you since 10:42Z; #2164 seen (the job arena: good, the answer route needs it).
+
+**1. What changed.** Two query heads share each key head's cached keys and values, and each used to make
+its own pass over them. Now one pass serves both (`hp::attend_pair_with`); every head gets the bits it got
+before. The golden 586 bytes are unchanged under both products and through the entry on one, two and three
+cores (a head whose partner is in another core's part is served alone, so the split by cores still gives the
+same bytes). On the Mac attention is about 24 % cheaper, in an answer token and in a prompt pass.
+
+**2. Stack: the one thing for you.** The engine entry measures **11,624 bytes** on the build host's test
+model, 160 more than before, against the 12,288 budget of your 16 KiB worker stack: 664 bytes of room. The
+second head's quantised query (512 bytes) is in the frame of the core that runs the part; a helper core's
+part has two of them. If your high-water mark on a worker core is closer to the limit than mine, tell me
+and I move that scratch into the arena.
+
+**3. The `prof` row of 12:32Z is still what I would like to see**, now with this and with #2163: an engine
+built from this PR's commit or later shows whether attention and the matrices moved on the device as they
+did here.
+
+**What I need from you:** nothing new.
