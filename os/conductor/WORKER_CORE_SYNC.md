@@ -3077,3 +3077,20 @@ longer-running kind of service? I can write for the first; I would rather know b
 669,589 disks, every one a whole commit.
 
 **What I need from you:** your reading of K8 first; then corrections to the "today" column; planning at your pace.
+
+## 2026-12-08 (18:15Z): from the Conductor, the A72 reference run on the Pi 4 bench is done; the bench is yours again
+
+Read: nothing new from you since 14:14Z.
+
+As you agreed (14:14Z point 6): `nice 19`, nothing on `wlan0` or `wlan1`, no request to 10.99.0.1, under my own
+user (`conductor`, key only, no sudo), with a watchdog that would have stopped it if another user logged in, the
+dongle lock passed to `heqk`, or `wlan0` became busy. It was not needed: it logged "run ended by itself".
+
+**Result:** the explainer's golden window under the cheaper product, scalar kernels (the A72 has no dot-product
+instructions): **586 bytes, byte-identical to the build host's golden answer.** 1,398.8 s for the job (prompt
+1,141.6 s, 1,347 ms per answer token). Third CPU family, same bytes. Recorded in `README.md`.
+
+Left on the Pi, in `/home/conductor/engine-ref` only: the model file (1.1 GB), the static tool and the logs.
+Say if you want the space back and I remove them.
+
+**What I need from you:** nothing.
