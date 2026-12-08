@@ -214,10 +214,16 @@ fn step(now_ms: u64) {
 /// The job is over (or cut): withdraw the node's key and say what happened.
 fn finish(now_ms: u64, done: bool) {
     crate::condsign::set_local(None);
+    // bench `planner`: once the owner's hold has begun, a job's end leaves it alone (metal 2026-12-08: the first
+    // incident job's end rebooted the image)
+    #[cfg(feature = "planner")]
+    let held = unsafe { PLANNER_HELD };
+    #[cfg(not(feature = "planner"))]
+    let held = false;
     unsafe {
         PHASE = OVER;
         // bench `apmodel`: the image stayed up for this job; it may reboot to the previous slot now
-        if HOLD_END != 0 {
+        if HOLD_END != 0 && !held {
             HOLD_END = 1;
         }
     }
