@@ -100,6 +100,35 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     move. So an answer token is not waiting for lines the core could have asked for earlier, and what holds
     it at 130 ms on two cores is still not known. The hint becomes what core 0 sets on every job (1,024
     bytes); 2,048 and 4,096 exist since then and are not measured.
+  - **Later the same day (HomePods, #2159): the gain stops at 1,024 bytes, and one core gains the same share.**
+    Three cores: 668 ms a prompt pass at 1,024 bytes, 666 at 2,048, 665 at 4,096, with the answer token a
+    millisecond or two worse, so 1,024 is the default core 0 sets. One core: 1,953 to 1,838 ms a prompt pass
+    (5.9 %), an answer token 238 and 237 ms. The model window is mapped in 2 MiB blocks, so page boundaries
+    are not the cause either.
+  - **A stage timer, so the next step is a measurement (2026-12-08, bench feature `prof`, in no shipping
+    build).** `neuro_lm::prof` adds up the time of each stage of a forward pass, apart for passes of one
+    column and passes of several; `hnx-lm` built with `--features prof` prints it, and the engine entry
+    built with `prof` leaves the table in the last 184 bytes of a job's result region
+    (`conductor_engine_entry::PROF_BYTES`). The table lives in the session's scratch state, so the engine
+    image still has no writable data. On the build host, one core, the reference job under the cheaper
+    product:
+
+    | Stage | One answer token (43.4 ms) | One prompt pass of 16 tokens (342.9 ms) |
+    |---|---|---|
+    | `Wq`, `Wk`, `Wv` | 4.1 ms, 9 % | 35.3 ms, 10 % |
+    | attention over the cache | **13.6 ms, 31 %** | 102.9 ms, 30 % |
+    | `Wo` | 2.0 ms, 5 % | 19.5 ms, 6 % |
+    | `Wgate`, `Wup` | 11.0 ms, 25 % | 105.8 ms, 31 % |
+    | `Wdown` | 7.9 ms, 18 % | 62.8 ms, 18 % |
+    | output head | 3.8 ms, 9 % | 0.1 ms |
+    | norms, quantising, SwiGLU | 1.1 ms, 3 % | 16.5 ms, 5 % |
+
+    Two things this host shows, which the CM5 has to confirm before anything is built on them. Attention
+    is a third of the time, and per token it costs twice as much in an answer (13.6 ms) as in the prompt
+    (6.4 ms), because an answer token attends over the whole prompt and a prompt token on average over half
+    of it. And the matrices cost 25.0 ms for one answer token against 14.0 ms per token in a prompt pass.
+    Those two, with the head that only an answer token computes, account for an answer token costing about
+    twice a prompt token without any memory wait that a hint could remove.
   - Measured and not built: the several-column kernels of a prompt pass add up the same sums once per
     column and group of four rows. With those sums free (a throwaway build, wrong answers, timing only) the
     prompt took 34.5 s against 36.4 s on the build host, about 5 %. Keeping them needs 12 KB more arena for
