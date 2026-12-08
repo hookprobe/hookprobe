@@ -37,6 +37,10 @@ pub mod code {
     pub const WORKER: u16 = 0x0300;
     /// The answer does not fit the output the capability allows: 0x0205.
     pub const OUTPUT: u16 = 0x0205;
+    /// The call ran past the compute time its capability allows and the host cut it (the worker core's job was
+    /// asked to stop): the Conductor's `DEADLINE` (#2140, `conductor_p0::code::DEADLINE`), 0x0310. The harness ends
+    /// the job as `Aborted(Deadline)`.
+    pub const CUT: u16 = conductor_core::frame::error::DEADLINE;
 }
 
 fn now() -> u64 {
@@ -547,12 +551,20 @@ impl Executor for QuoteOnly {
 pub struct RingNode<'a, D: BlockDev, K: ResultKey> {
     pub w: Worker<D, K, QuoteOnly>,
     pub ring: RingExecutor<'a>,
-    run: Option<(Pending, Started, Vec<u8>)>,
+    /// The running call: what `begin` returned, the worker core's job, the output buffer, and the compute time the
+    /// capability allows (ms).
+    run: Option<(Pending, Started, Vec<u8>, u32)>,
+    /// A cut call's job has not reported back yet: the worker core is not given another until it does.
+    draining: bool,
+    /// Gate only: cut every call after this many ms instead of the capability's bound.
+    pub cut_after_ms: Option<u32>,
+    /// Calls cut at their compute bound (for the caller's report).
+    pub cuts: u32,
 }
 #[cfg(all(feature = "kr3", feature = "netsvc"))]
 impl<'a, D: BlockDev, K: ResultKey> RingNode<'a, D, K> {
     pub fn new(w: Worker<D, K, QuoteOnly>, ring: RingExecutor<'a>) -> Self {
-        RingNode { w, ring, run: None }
+        RingNode { w, ring, run: None, draining: false, cut_after_ms: None, cuts: 0 }
     }
 }
 #[cfg(all(feature = "kr3", feature = "netsvc"))]
@@ -564,14 +576,20 @@ impl<D: BlockDev, K: ResultKey> Node for RingNode<'_, D, K> {
             Begun::Finished(o) => return Some((got, done(o))),
             Begun::Run(p) => p,
         };
+        // `begin` verified the capability; its compute bound is read from the same signed body
+        let limit = cap::HpExec::decode(tx.get(..cap::BODY_LEN).unwrap_or(&[])).map(|c| c.req.max_compute_ms).unwrap_or(0);
         // the prompt goes to the worker's window now: `begin` keeps no copy of `tx`
-        let started = match p.prompt(tx) {
-            Some(prompt) => self.ring.start(p.op, &p.model, prompt),
-            None => Err(code::PROMPT),
+        let started = if self.draining && !self.drain() {
+            Err(code::WORKER)
+        } else {
+            match p.prompt(tx) {
+                Some(prompt) => self.ring.start(p.op, &p.model, prompt),
+                None => Err(code::PROMPT),
+            }
         };
         match started {
             Ok(st) => {
-                self.run = Some((p, st, alloc::vec![0u8; p.out_limit]));
+                self.run = Some((p, st, alloc::vec![0u8; p.out_limit], self.cut_after_ms.unwrap_or(limit)));
                 None
             }
             Err(c) => {
@@ -581,10 +599,23 @@ impl<D: BlockDev, K: ResultKey> Node for RingNode<'_, D, K> {
         }
     }
     fn poll(&mut self, _now: u64) -> Option<Answer> {
-        let (p, st, out) = self.run.as_mut()?;
-        let r = self.ring.poll(st, out)?;
+        let (p, st, out, limit) = self.run.as_mut()?;
+        // Past the compute time the capability allows: ask the worker core's job to stop and end the call now with
+        // the cut's code (the harness then ends the job itself); the job's report is drained later. The bound is
+        // checked first: an answer that arrives after it would be over budget anyway (the harness refuses usage
+        // above the capability's `max_compute_ms`).
+        let ran_ms = now().wrapping_sub(st.t0).saturating_mul(1000) / freq();
+        let r = if ran_ms >= u64::from(*limit) {
+            self.ring.port.set_cancel(true);
+            self.draining = true;
+            self.cuts += 1;
+            Err(code::CUT)
+        } else {
+            self.ring.poll(st, out)?
+        };
+        let (p, out) = (*p, core::mem::take(out));
         let mut got: Vec<Vec<u8>> = Vec::new();
-        let o = self.w.finish(*p, r, out, &mut |f| got.push(f.to_vec()));
+        let o = self.w.finish(p, r, &out, &mut |f| got.push(f.to_vec()));
         self.run = None;
         Some((got, matches!(o, Outcome::Done { .. } | Outcome::Quoted)))
     }
@@ -596,6 +627,23 @@ impl<D: BlockDev, K: ResultKey> Node for RingNode<'_, D, K> {
 pub fn device_node(port: &'static mut Port, serves: [u8; 32], seed: [u8; 32], device_pk: [u8; 32]) -> Option<RingNode<'static, RamDev, SeedKey>> {
     let ring = RingExecutor { port, serves, jobs: 0, corrupt: false };
     Some(RingNode::new(Worker::boot(RamDev::new(), LAYOUT, SeedKey(seed), QuoteOnly, device_pk, Tier::P0)?, ring))
+}
+
+#[cfg(all(feature = "kr3", feature = "netsvc"))]
+impl<D: BlockDev, K: ResultKey> RingNode<'_, D, K> {
+    /// A cut call's job: has the worker core reported back? Then the cancel request is withdrawn and the core may
+    /// take the next call. One look, no waiting.
+    pub fn drain(&mut self) -> bool {
+        if !self.draining {
+            return true;
+        }
+        if self.ring.port.poll().is_none() {
+            return false;
+        }
+        self.ring.port.set_cancel(false);
+        self.draining = false;
+        true
+    }
 }
 
 #[cfg(all(feature = "kr3", feature = "netsvc"))]
@@ -884,6 +932,28 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
         }
         crate::condsign::set_local(None);
         let ringed = (jn.end(), rsteps, ridle, rn.ring.jobs, rn.w.pending().is_none());
+        // 2e. the same job, but the node cuts the call at once (as it does when a call runs past the compute time
+        //     its capability allows): the call ends with the cut's ERROR code, the harness ends the job aborted, the
+        //     worker core's job is asked to stop and drained, and the core then serves again
+        rn.cut_after_ms = Some(0);
+        crate::condsign::set_local(Some(pk));
+        let mut jn = Join::start(&mut s, &env, job, &model, [0x77; 32]);
+        let mut csteps = 0u32;
+        loop {
+            if !jn.waiting() {
+                t = clock();
+            }
+            if jn.step(&mut s, &mut rn, t) || csteps > 4096 {
+                break;
+            }
+            csteps += 1;
+        }
+        crate::condsign::set_local(None);
+        let cut = jn.end();
+        let t_drain = now();
+        while !rn.drain() && now().wrapping_sub(t_drain) < freq() * 60 {}
+        let drained = rn.drain();
+        let cut_view = (cut, rn.cuts, drained, rn.w.pending().is_none());
         drop(rn);
         // 2b. a node whose compute answers as an explainer does (a scripted answer in the contract's schema, citing
         //     the window's first flow): the harness verifies it and the owner's object carries the model's summary
@@ -912,9 +982,9 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
             let mut out = [0u8; conductor_core::abi::OUT_MAX];
             s.event(clock(), &conductor_core::harness::Event::Start, &mut out).map(|o| crate::harness::absorb(0, &o))
         });
-        Some((a, b, c.flatten(), jobs, dpk, v, stepped, ringed))
+        Some((a, b, c.flatten(), jobs, dpk, v, stepped, ringed, cut_view))
     });
-    let Some(Some((a, b, c, jobs, dpk, v, (d, steps, idle, looks), (e, rsteps, ridle, rjobs, rfree)))) = r else {
+    let Some(Some((a, b, c, jobs, dpk, v, (d, steps, idle, looks), (e, rsteps, ridle, rjobs, rfree), (k, kcuts, kdrained, kfree)))) = r else {
         kprint!(" [P-join] FAIL the gate's signer or node could not be set up\n");
         return false;
     };
@@ -943,7 +1013,11 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
     // the two-part node on a real worker core: the same end and object as the blocking run of the same job, one
     // engine job, nothing left pending, and steps that found the model still running (core 0 was free meanwhile)
     let ringed = !e.lost && e.finished == b.finished && e.finished.is_some() && e.view == b.view && e.events == b.events && e.signed == 1 && e.sends == b.sends && e.node_done == b.node_done && e.node_other == 0 && rjobs == 1 && rfree && ridle >= 1;
-    let pass = refused && whole && judged && old_env && view_rejected && view_verified && stepped && ringed;
+    // the cut: one call, cut once, its only frame an ERROR with the cut's code, the harness's end is not verified
+    // and the object says aborted; nothing pending; the worker core's job reported back and the cancel is withdrawn
+    let (_, kfinal, kerr) = read_frames(&k.frames, &k.tx, &pk);
+    let cut_ok = !k.lost && k.sends == 1 && k.signed == 1 && k.node_other == 1 && kcuts == 1 && !kfinal && kerr == Some(code::CUT) && k.finished.is_some_and(|f| f.0 != 1 && f.0 != 2) && has(&k.view, b"\"outcome\":\"aborted\"") && has(&k.view, b"reached its deadline") && kdrained && kfree;
+    let pass = refused && whole && judged && old_env && view_rejected && view_verified && stepped && ringed && cut_ok;
     let ms = now().wrapping_sub(t0) * 1000 / freq();
     kprint!(
         " [P-join] {} KR-11 steps 5+6: a standalone device (remote execution off, no pairing record) runs one job the whole way: job issuer -> el0-harness (CMD_LOAD2, the device's own worker in slot 0) -> OpenSession(6) -> conductor_sign (tier 6, the stated local key, all-zero egress; verifies under the delegation key={}) -> the node's Worker on core 0, the call on a worker core ({} job) -> {} frames back, FINAL hash + signature check={} ({} B answer) -> the harness's verdict Finished kind {:?} (1 verified, 2 rejected: the gate's tiny model is not an explainer, either is the harness's own judgement) after {} events, {} ledger records, session closed={:?}, no lease={} | no key stated: Sign refused {:?}, nothing sent, the job ends={} | the same job through CMD_LOAD's environment has no provider (Finished kind 3, no session)={} | the owner's object (view::render) for that job: {} B, the same outcome as Finished={}; a node answering in the contract's schema -> Finished {:?}, verified, {} B with the model's summary and digest={} | {} ms, {} worker jobs\n",
@@ -951,6 +1025,7 @@ pub fn join_gate(port: &mut Port, recorded: &[u8], seed: &[u8; 32]) -> bool {
     );
     kprint!("   stepped (the dispatcher's form: Join::start / step / end, the node keeps each call for 5 looks): {} steps, {} of them waiting on the node with no harness event, {} events, Finished={:?}, the owner's object identical to the blocking join's={} -> {}\n", steps, idle, d.events, d.finished, d.view == v.view, stepped);
     kprint!("   two-part node (Worker::begin -> the call on a worker core, the join stepped meanwhile -> Worker::finish): {} steps, {} of them found the model still running, {} engine job, Finished={:?}, the same object as the blocking run={}, nothing pending={} -> {}\n", rsteps, ridle, rjobs, e.finished, e.view == b.view, rfree, ringed);
+    kprint!("   cut at the compute bound (the node's bound set to 0 ms): ERROR code {:?} (want {:#x}), Finished={:?}, the object says aborted={} and the deadline={} (#2140), cuts {}, the worker core's job drained={}, nothing pending={} -> {}\n", kerr, code::CUT, k.finished, has(&k.view, b"\"outcome\":\"aborted\""), has(&k.view, b"reached its deadline"), kcuts, kdrained, kfree, cut_ok);
     if !pass {
         kprint!("   [P-join] scripted run: lost {} opened {:?} signed {} refused {:?} sends {} node {}/{} finished {:?} shown {} view {}\n", v.lost, v.opened, v.signed, v.sign_refused, v.sends, v.node_done, v.node_other, v.finished, v.shown, core::str::from_utf8(&v.view).unwrap_or("?"));
         kprint!("   [P-join] no-key run: lost {} opened {:?} signed {} sends {} finished {:?} | key run: lost {} opened {:?} signed {} refused {:?} sends {} node done/other {}/{} err {:?} tools {} | old env {:?}\n", a.lost, a.opened, a.signed, a.sends, a.finished, b.lost, b.opened, b.signed, b.sign_refused, b.sends, b.node_done, b.node_other, err, b.tools, c);
