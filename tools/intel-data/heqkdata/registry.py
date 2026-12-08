@@ -11,6 +11,9 @@ from . import REGISTRY_DIR
 from . import schema as schemamod
 
 FILES = {"sources": "sources.json", "licenses": "licenses.json", "collections": "collections.json"}
+# Per-source fields that may narrow the licence's terms (license_of), ordered from least to most strict.
+TIGHTENING = ("commercial_use", "training_use", "redistribution")
+STRICTNESS = {"yes": 0, "unclear": 1, "requires_agreement": 2, "no": 3}
 SCHEMA_FOR = {"sources": "source.schema.json", "licenses": "license.schema.json", "collections": "collection.schema.json"}
 
 
@@ -32,7 +35,14 @@ class Registry:
         return self.sources[sid]
 
     def license_of(self, sid):
-        return self.licenses[self.source(sid)["license_id"]]
+        """The licence entry for source `sid`, tightened by the source's own terms. A source can record a
+        restriction its licence does not (e.g. LLM-generated data whose upstream model terms limit training);
+        for commercial_use, training_use and redistribution the stricter of the two values wins, so a source
+        entry can only narrow what its licence permits, never widen it."""
+        source = self.source(sid)
+        lic = self.licenses[source["license_id"]]
+        tight = {f: source[f] for f in TIGHTENING if STRICTNESS[source[f]] > STRICTNESS[lic[f]]}
+        return dict(lic, **tight) if tight else lic
 
     def collection_sources(self, cid):
         """Sources that may feed collection `cid`. Membership is declared twice, in the collection's
@@ -66,9 +76,9 @@ class Registry:
                 continue
             if s["license_class"] != lic["class"]:
                 problems.append(f"source {sid}: license_class {s['license_class']} != licence {lic['id']} class {lic['class']}")
-            for k in ("commercial_use", "training_use", "redistribution"):
-                if s[k] != lic[k]:
-                    problems.append(f"source {sid}: {k}={s[k]} disagrees with licence {lic['id']} ({lic[k]})")
+            for k in TIGHTENING:  # a source may be stricter than its licence (license_of applies it), never looser
+                if STRICTNESS[s[k]] < STRICTNESS[lic[k]]:
+                    problems.append(f"source {sid}: {k}={s[k]} is looser than licence {lic['id']} ({lic[k]})")
             if s["verification_status"] == "verified" and not s["evidence"]:
                 problems.append(f"source {sid}: verified without evidence URLs")
             if s["acquisition"] and s["access"] not in ("public_download",):

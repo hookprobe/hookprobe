@@ -120,6 +120,17 @@ class LicenceGateTests(unittest.TestCase):
             self.assertFalse(licensing.decide(dict(base, **{"class": cls}), "evaluation")[0], cls)
         self.assertEqual(licensing.decide(self.L["t-open"], "evaluation"), (True, "commercial evaluation permitted"))
 
+    def test_source_terms_narrow_but_never_widen_the_licence(self):
+        from heqkdata import registry
+        reg = registry.Registry()
+        reg.licenses = {"t-open": dict(self.L["t-open"]), "t-unclear": dict(self.L["t-open"], id="t-unclear", training_use="unclear")}
+        reg.sources = {"narrow": {"id": "narrow", "license_id": "t-open", "commercial_use": "yes", "training_use": "unclear", "redistribution": "yes"},
+                       "widen": {"id": "widen", "license_id": "t-unclear", "commercial_use": "yes", "training_use": "yes", "redistribution": "yes"}}
+        self.assertFalse(licensing.decide(reg.license_of("narrow"), "commercial_training")[0])
+        self.assertTrue(licensing.decide(reg.license_of("narrow"), "evaluation")[0])
+        self.assertFalse(licensing.decide(reg.license_of("widen"), "commercial_training")[0])
+        self.assertEqual(reg.licenses["t-open"]["training_use"], "yes")  # the shared licence entry is not mutated
+
     def test_manifest_schema_takes_licence_caveats(self):
         from heqkdata import schema
         v = schema.default()
