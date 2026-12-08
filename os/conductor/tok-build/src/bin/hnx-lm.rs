@@ -397,7 +397,9 @@ fn simd(scalar: bool) -> Simd {
         let ahead: u16 = std::env::var("HNX_AHEAD").ok().map_or(0, |v| v.parse().unwrap_or_else(|_| die("HNX_AHEAD")));
         // SAFETY: the CPU reports AdvSIMD (compile-time target feature) and DotProd (runtime check above), and
         // FP/SIMD is always enabled for a user process on the host OS.
-        return unsafe { Simd::neon_dot() }.ahead(ahead);
+        let s = unsafe { Simd::neon_dot() }.ahead(ahead);
+        // `HNX_BATCH1=1` (bench): single-column passes on the several-column kernels (`path::BATCH1`).
+        return if std::env::var_os("HNX_BATCH1").is_some() { s.batch_only() } else { s };
     }
     let _ = scalar;
     Simd::SCALAR

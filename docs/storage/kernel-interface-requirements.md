@@ -6,22 +6,24 @@ nothing in `os/kernel`: how each is met, and when, is yours. Nothing here asks f
 root-key custody or any existing decision. Corrections to the "today" column are wanted; it comes from a read-only
 survey of main at `dad19d37` (2026-12-08).
 
-## 1. Summary
+## 1. Summary (the "today" column corrected by the kernel's owners, 2026-12-08 18:15Z)
 
 | # | Requirement | Today | Needed for |
 |---|---|---|---|
-| K1 | Memory above 4 GiB mapped on the CM5 | Not mapped | The first hardware is the 8 GB CM5 |
-| K2 | PCIe root complex on the BCM2712 | Does not exist (ECAM is QEMU's) | NVMe on the CM5 |
-| K3 | NVMe: writes, flush, queueing, clean shutdown, the health log | Read-only, polled, one command in flight, QEMU only | The primary volume |
-| K4 | USB host (xHCI) with mass storage (bulk-only and UAS) | Not found | The secondary volume |
-| K5 | GPT | MBR only; the guard refuses GPT | Volumes of 2 TiB and above |
-| K6 | Block access for an isolated service, capability-checked per volume | No block or file call for EL0 | The storage engine outside the kernel |
-| K7 | Datagrams (UDP) for an isolated service, on a port the service owns | TCP only, in the kernel, on ports 80 and 443 | QUIC |
-| K8 | A way for an isolated service to run longer than one bounded excursion, or to be driven as an event loop | One command is one excursion of 20 ms | Bulk transfer and QUIC timers |
-| K9 | Monotonic time and entropy for an isolated service | To be confirmed by you | QUIC, key generation |
-| K10 | Device discovery and removal events | Not found | Safe detach of the secondary |
-| K11 | A memory budget for storage beside the models | Not defined | Buffers and the block cache |
-| K12 | Local discovery (mDNS/DNS-SD) | Not found | Clients finding the node |
+| K1 | Memory above 4 GiB mapped on the CM5 | Not mapped: memory ends at 4 GiB. **The bench CM5 is a 4 GB module**, so K1 also needs an 8 GB CM5 on the bench (a hardware item for the operator) | The first hardware is the 8 GB CM5 |
+| K2 | PCIe root complex for the M.2 slot (pcie1) | The kernel already reaches RP1 (Ethernet, GPIO) through the firmware's PCIe outbound window (`arch-aarch64/src/rp1.rs`), but does no link training, enumeration or inbound/IOMMU set-up of its own. **The bench CM5 has no NVMe drive or M.2 carrier** (a hardware item) | NVMe on the CM5 |
+| K3 | NVMe: writes, flush, queueing, clean shutdown, the health log | Read-only, polled, one command in flight, QEMU only; it already does the A76's cache maintenance for non-coherent DMA | The primary volume |
+| K4 | USB host (xHCI) with mass storage (bulk-only and UAS) | None (the only USB code is a device-mode model in the flasher's tests) | The secondary volume |
+| K5 | GPT | MBR only; GPT refused by design for the boot eMMC | Volumes of 2 TiB and above |
+| K6 | Block access for an isolated service, capability-checked per volume | None; every block consumer is in the kernel, one owner per region | The storage engine outside the kernel |
+| K7 | Datagrams (UDP) for an isolated service, on a port the service owns | **The kernel speaks UDP** (DHCP client and server, DNS for Shield, SNTP, syslog export, the mDNS responder), but none of it is exposed to EL0 and no EL0 server owns a port. TLS on 443 terminates in the EL0 TLS host over the kernel's TCP | QUIC |
+| K8 | An execution model for a long-lived storage service | **Answered: an event loop.** EL0 servers are persistent address spaces whose state lives across calls (el0-wpa already keeps handshakes and timers this way); only one call is bounded (per server: 20 ms, 50 ms for hsh). See section 4 | Bulk transfer and QUIC timers |
+| K9 | Monotonic time and entropy for an isolated service | **Time: yes** (EL0 reads the counter, gate `[P17]`). **Entropy:** el0-wpa runs a DRBG seeded by the kernel; the same seed path can serve storage; no general call yet | QUIC, key generation |
+| K10 | Device discovery and removal events | None | Safe detach of the secondary |
+| K11 | A memory budget for storage beside the models | None: the models reserve their windows before the workers start; no table names consumers | Buffers and the block cache |
+| K12 | Local discovery (DNS-SD `_hsp._udp`) | **Partly there:** an mDNS responder for the device's own names (`heqk.local`, policy-gated, rate-limited); no service records. Adding them is small | Clients finding the node |
+
+**Two hardware items gate K1 to K3 on metal: an 8 GB CM5, and an NVMe drive with an M.2 carrier for the bench.**
 
 ## 2. Block interface (K6), stated as behaviour
 
@@ -63,13 +65,26 @@ trait DatagramEndpoint {
 - The QUIC state machine runs in the service; the driver and IP stay in the kernel. This is what lets HSP be
   tested on an ordinary computer and then moved.
 
-## 4. The execution model (K8): the first question
+## 4. The execution model (K8): answered, an event loop over a sans-IO core
 
-An isolated server is called for one bounded excursion per command. A storage server has long-lived state, timers
-(QUIC loss detection), and transfers of gigabytes. Either it is driven as an event loop by the kernel (called on
-each datagram, each block completion and each timer, doing a bounded amount per call), or the model gains a
-longer-running kind of service. Storage can be written for the first; say which you prefer before HSP's core is
-designed around it.
+The kernel's owners' answer (2026-12-08), which storage adopts:
+
+- The kernel calls the service on one of three events: **a datagram arrived, a block request completed, or the
+  deadline the service asked for has passed.**
+- Each call does a bounded amount of work and returns its outputs: datagrams to send, block requests to submit,
+  and its **next deadline** (QUIC's loss-detection and idle timers become that deadline).
+- **Bulk data does not pass through the call.** Block reads and writes are DMA to and from pages the service owns,
+  pinned, with range and ownership checked per request; a 4 MiB chunk is a handful of requests whose completions
+  arrive as events. Datagrams use a shared ring of packet buffers, so one call takes a batch.
+- This keeps storage inside the data plane's single-writer model on core 0 (ADR 0060, 0061): no new kind of kernel
+  thread, no scheduler.
+- **The HSP core and the HPSF engine are sans-IO**: they never call a socket, a disk or a clock. They take events
+  (bytes in, a completion, the current time) and return actions (bytes out, block requests, the next deadline).
+  The same core then runs on a host with a test driver, under the kernel's event loop on core 0, and, only if it
+  ever needs more CPU than core 0 can spare, on a worker core behind rings (not planned for v1: the worker cores
+  are the models', which K11 must settle).
+- The node's per-byte work is checksums and copies (clients encrypt, ADR 0076); that it fits the event loop is to
+  be measured, not assumed.
 
 ## 5. Memory (K1, K11)
 
@@ -85,5 +100,6 @@ the node's storage identity key is a use of existing custody, to be designed wit
 
 ## 7. Suggested order, for planning only
 
-K7 and K8 (they shape HSP's core) → K6 on the existing virtio block device under QEMU → K3 under QEMU → K1, K2 and
-K3 on the CM5 → K5 → K4 and K10 → K12.
+K7 and K8 (they shape HSP's core; K8 is answered) → K6 on QEMU's virtio block device (the one-owner rule becomes
+"one volume per capability") → K3 under QEMU → K1, K2 and K3 on the CM5, once the two hardware items exist → K5 →
+K4 and K10 → K12. Agreed by the kernel's owners as an order; nothing is scheduled.

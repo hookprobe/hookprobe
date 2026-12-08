@@ -164,8 +164,26 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     host, one core, old and new alternated twice on a busy machine: attention 14.0 to 14.5 ms per answer
     token before, 10.7 to 10.9 after; 109 ms per prompt pass before, 84 after; an answer token 42 to 45 ms
     before, 39 to 40 after. The engine's stack is 11,624 bytes on the test model (11,464 before; budget
-    12,288): the second head's quantised query is on the stack. Not measured on a device; there the halved
+    12,288): the second head's quantised query is on the stack. (On the CM5 the leader's high-water mark is 21,520
+    bytes on three cores, including the executive's frames, against a 64 KiB worker stack: HomePods,
+    `[P-model-stack]`, 2026-12-08. The 12 KiB is the host test's bound on its test model, not the device's.) Not
+    measured on a device; there the halved
     reads of the cache should count for more than on this host.
+  - **Both changes on the CM5 (HomePods, 2026-12-08, `[P-model-prof]` with the engine at `dad19d37`, both answers
+    golden).** Per answer token:
+
+    | | Three cores | One core |
+    |---|---|---|
+    | attention | 34.7 to **27.4 ms** | 59.4 to **51.0 ms** |
+    | the matrix stages | 79.9 to 87.6 ms (9 to 18 % slower each) | 152.5 to 118.4 ms |
+    | output head | 10.5 to 12.5 ms | 20.3 to 24.8 ms |
+    | all ten stages | 127.7 to 130.2 ms (+2.0 %) | 236.5 to **198.5 ms (−16.1 %)** |
+
+    The pairing did what it was expected to (about 7 ms less attention on three cores). The single-column kernels of
+    the cheaper product helped one core by a sixth and cost three cores about as much as the pairing gained; the
+    job on three cores is level (71,956 to 71,782 ms). Why is not known: the split between cores is by rows and the
+    same for both kernels. `path::BATCH1` (bench) sends single-column passes to the batch kernels so one image can
+    time both on the same job.
   - **The CM5's stage table (HomePods, 2026-12-08, `[P-model-prof]`, #2168; the reference job from an empty
     cache, both answers the golden bytes; an engine from before the two changes above).** Per answer token:
 

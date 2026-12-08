@@ -98,6 +98,11 @@ pub mod path {
     pub const AHEAD_2048: u32 = 0x1000;
     pub const AHEAD_4096: u32 = 0x1400;
 
+    /// A flag, added to a NEON kernel set: a pass over one column uses the several-column kernels with one
+    /// column (`neuro_kernels::Simd::batch_only`). The answers do not depend on it. A bench flag, to time
+    /// the single-column kernels against the batch kernels in one image.
+    pub const BATCH1: u32 = 0x2000;
+
     /// The distance in bytes that a path's [`AHEAD_MASK`] bits ask for.
     pub const fn ahead_bytes(path: u32) -> u16 {
         match path & AHEAD_MASK {
@@ -666,13 +671,20 @@ unsafe fn over_pointers(g: &InferArgs, kept: Option<&mut Kept>, mate: Option<&Ma
         return (refused(code::LIMITS), 0);
     };
     // The flags are taken off; what is left must be a kernel set.
-    let flags = g.path & (path::COARSE | path::LONE2 | path::AHEAD_MASK);
+    let flags = g.path & (path::COARSE | path::LONE2 | path::AHEAD_MASK | path::BATCH1);
     let (coarse, lone_parts) = (flags & path::COARSE != 0, if flags & path::LONE2 != 0 { 2 } else { 0 });
     let simd = match g.path & !flags {
         path::SCALAR => Simd::SCALAR,
         // SAFETY: the caller's last promise.
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))] // as neuro_kernels gates Simd::neon_dot: a softfloat aarch64 build has no SIMD path
-        path::SDOT => unsafe { Simd::neon_dot() }.ahead(path::ahead_bytes(g.path)),
+        path::SDOT => {
+            let s = unsafe { Simd::neon_dot() }.ahead(path::ahead_bytes(g.path));
+            if g.path & path::BATCH1 != 0 {
+                s.batch_only()
+            } else {
+                s
+            }
+        }
         _ => return (refused(code::KERNELS), 0),
     };
     // SAFETY: the caller's promises about the regions and the words.
@@ -749,7 +761,7 @@ mod tests {
         assert_eq!(value, 0);
         assert_eq!(st, refused(code::MODEL));
         // A flag that is not this one is refused in every build.
-        let other = InferArgs { path: path::SCALAR | 0x2000, ..args };
+        let other = InferArgs { path: path::SCALAR | 0x4000, ..args };
         // The second bench flag is as the first.
         let lone = InferArgs { path: path::SCALAR | path::LONE2, ..args };
         // SAFETY: as above.
@@ -759,6 +771,9 @@ mod tests {
         // The first three keep the numbers the CM5 bench of 2026-12-08 used.
         assert_eq!((path::AHEAD_256, path::AHEAD_512, path::AHEAD_1024), (0x400, 0x800, 0xC00));
         assert_eq!(path::ahead_bytes(path::SDOT | path::COARSE | path::LONE2), 0);
+        let batch = InferArgs { path: path::SCALAR | path::BATCH1, ..args };
+        // SAFETY: as above.
+        assert_eq!(unsafe { engine_infer(&batch) }, refused(code::MODEL));
         let hint = InferArgs { path: path::SCALAR | path::AHEAD_512, ..args };
         // SAFETY: as above.
         assert_eq!(unsafe { engine_infer(&hint) }, refused(code::MODEL));

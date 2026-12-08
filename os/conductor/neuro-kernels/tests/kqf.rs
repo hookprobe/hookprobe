@@ -46,6 +46,9 @@ fn kernels() -> Vec<Simd> {
         // points past the end of a matrix must be harmless.
         // SAFETY: as above.
         sets.push(unsafe { Simd::neon_dot() }.ahead(512));
+        // And with the single-column kernels off: the several-column kernels with one column.
+        // SAFETY: as above.
+        sets.push(unsafe { Simd::neon_dot() }.batch_only());
     }
     sets
 }

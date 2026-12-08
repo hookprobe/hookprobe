@@ -138,6 +138,15 @@ namespace and refuse a lower one. The owner's devices sign checkpoints (namespac
 the node stores them append-only and serves them to other devices, so a device that was offline can tell a
 rollback from a restore the owner made.
 
+## 9a. Execution model: a sans-IO core
+
+The HSP core never performs I/O itself. It is a state machine driven by events (a datagram arrived, a block
+request completed, the deadline it asked for passed) that returns actions (datagrams to send, block requests,
+its next deadline). On the node the kernel drives it as an event loop on core 0, with bulk data in pinned pages and
+packet rings that never pass through a call (`kernel-interface-requirements.md` section 4). On a host a test driver
+drives the same core. Any QUIC implementation chosen (section 10) must fit this shape: it may not own a socket or
+a clock.
+
 ## 10. Implementation of QUIC: open
 
 Two paths exist in Rust: a mature ecosystem whose high-level interface assumes an asynchronous runtime, and
