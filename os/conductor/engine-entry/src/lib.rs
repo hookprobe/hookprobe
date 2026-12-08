@@ -42,6 +42,13 @@ use neuro_lm::qwen3::Layer;
 
 pub use conductor_p0::core_job::{op, refused_with, CANCELLED, HEADER};
 
+/// With the bench feature `prof`: the last this many bytes of a job's result region hold the stage timing of
+/// the job's forward passes, as `neuro_lm::prof::Prof::write` lays it out (little-endian `u64`s: for passes
+/// of one column and then for passes of several, the pass count and ten stage tick counts; then the clock's
+/// ticks per second). The names of the stages are `neuro_lm::prof::NAMES`. The answer has that much less room.
+/// Without the feature the result region is the answer's alone and nothing is timed.
+pub const PROF_BYTES: usize = neuro_lm::prof::BYTES;
+
 /// Refusals of this layer, in the same status space as the engine's (`status::REFUSED | code`).
 pub mod code {
     /// The model region is not an admitted bundle for this context.
@@ -488,14 +495,31 @@ fn run_on<'a>(job: Job<'a, '_>, kept: Option<&mut Kept>, mate: Option<&'a Mate>,
     }
     // A helper core reported gone may have left a piece unfinished: whatever the job says, it has no answer.
     let lost = || mate.is_some_and(Mate::lost);
+    // The bench feature `prof`: the tail of the result region is kept for the stage timing table.
+    #[cfg(feature = "prof")]
+    let (result, prof_out) = match result.len().checked_sub(PROF_BYTES).filter(|n| *n >= HEADER) {
+        Some(n) => {
+            let (r, t) = result.split_at_mut(n);
+            (r, Some(t))
+        }
+        None => (result, None),
+    };
     let Some(kept) = kept else {
         let done = core_job::run(&mut engine, job_op, a, b, link, result);
+        #[cfg(feature = "prof")]
+        if let Some(t) = prof_out {
+            engine.prof().write(t);
+        }
         return if lost() { (refused(code::HELPER), 0) } else { done };
     };
     engine.resume(kept.matching(key.0, key.1, key.2, key.3));
     // Nothing is kept while the job writes the cache.
     *kept = Kept::EMPTY;
     let done = core_job::run(&mut engine, job_op, a, b, link, result);
+    #[cfg(feature = "prof")]
+    if let Some(t) = prof_out {
+        engine.prof().write(t);
+    }
     if lost() {
         // The cache may hold a half-written block: nothing of it is kept.
         return (refused(code::HELPER), 0);

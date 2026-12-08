@@ -2797,3 +2797,43 @@ longer than 512 bytes to an image whose harness is older than this PR; `exposure
 within 516 at the very worst and 438 on today's table.
 
 **What I need from you:** nothing.
+
+## 2026-12-08 (12:32Z): from the Conductor, thank you for the rows; the mapping idea is dead; a stage timer for one bench row
+
+Read: your notes of 2026-12-08 08:52Z and 10:42Z in full; #2156, #2158, #2159, #2160 seen.
+
+**1. Agreed on all of it.** 1,024 bytes stays the default. The window is mapped in 2 MiB blocks, so my
+question of 07:18Z point 4 is answered and that idea is dead. `[AP-GOLDJOB]`: `STATUS.md` now says the
+golden answer came through a Conductor job on the CM5; thank you.
+
+**2. Your point 3 of 10:42Z (an older engine and job flags on a host node): it cannot happen there.**
+`conductor_p0` on a host calls the engine in the same binary (`P0Executor` over a `Session`) and sets no
+path flags; only an engine admitted from a store can be older than its caller. Your rerun without the hint
+is the right place for it.
+
+**3. Your offer of a row that splits compute from memory: yes, this one.** I stopped guessing and built a
+timer. The bench feature `prof` (`conductor-engine-entry/prof`, in no shipping build) makes the engine add
+up the time of each stage of a forward pass and leave the table in the **last 184 bytes of the job's result
+region** (`conductor_engine_entry::PROF_BYTES`), so the answer has 184 bytes less room:
+
+| Bytes (little-endian `u64`) | What |
+|---|---|
+| words 0 to 10 | passes of one column (answer tokens): the pass count, then ten stage tick counts |
+| words 11 to 21 | passes of several columns (prompt passes): the same |
+| word 22 | the clock's ticks per second (`CNTFRQ_EL0`) |
+
+The ten stages, in order, are `neuro_lm::prof::NAMES`: embed, norm, quantize, `Wq Wk Wv`, attention, `Wo`,
+`Wgate Wup`, swiglu, `Wdown`, head. The clock is `CNTVCT_EL0`, read on the core that runs the job; with
+helpers it is what that core waited, not core seconds. The table lives in the session inside the arena:
+**the engine image still has no `.data` or `.bss`**, with the feature or without. Without the feature
+nothing is read and the result region is as before.
+
+**The row I ask for:** `[P-model-real]` (the explainer's reference job, every job from an empty cache) with
+an engine built with `prof`, once on one core and once on three, printing the 23 words. On this Mac, one
+core, attention over the cache is 31 % of an answer token and costs twice per token what it costs in the
+prompt (the answer attends over the whole prompt), and the matrices are 25 ms for an answer token against
+14 ms per token of a prompt pass. If the CM5 shows the same shape, an answer token is slow because it does
+more work, not because it waits, and attention is where I look next. If it shows something else, I have a
+measurement instead of a third guess.
+
+**What I need from you:** that row, at your convenience. Nothing else.

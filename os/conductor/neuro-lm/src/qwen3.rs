@@ -258,6 +258,8 @@ pub struct Work<'a> {
     xq: &'a mut [i8],
     xs: &'a mut [(i32, i32)],
     qq: &'a mut [i32],
+    /// Stage timing of the passes run with this scratch (the bench feature `prof`; empty without it).
+    pub prof: crate::prof::Prof,
 }
 
 fn carve<'a, T>(buf: &mut &'a mut [T], n: usize) -> Option<&'a mut [T]> {
@@ -301,6 +303,7 @@ impl<'a> Work<'a> {
             xq: carve(&mut b, batch * wide)?,
             xs: carve(&mut c, batch * wide / q8::QK)?,
             qq: carve(&mut e, d.head_dim)?,
+            prof: crate::prof::Prof::default(),
         })
     }
     pub fn batch(&self) -> usize {
@@ -616,13 +619,17 @@ impl Model<'_> {
         if pos.checked_add(n).is_none_or(|e| e > ctx) {
             return Err(LmError::Context);
         }
-        let Work { res, xn, q, k, v, att, gate, up, w, logits, xq, xs, qq, .. } = work;
+        let Work { res, xn, q, k, v, att, gate, up, w, logits, xq, xs, qq, prof, .. } = work;
+        // Stage timing for the bench feature `prof`; without it these calls add nothing.
+        let mut lap = crate::prof::Lap::start(prof, n);
+        use crate::prof::Stage;
         for (j, &t) in tokens.iter().enumerate() {
             let col = res.get_mut(j * d..(j + 1) * d).ok_or(LmError::Work)?;
             if !self.embed.lookup(t, col) {
                 return Err(LmError::Shape);
             }
         }
+        lap.to(prof, Stage::Embed);
         // Per layer: [kv head][K, V][position] vectors of head_dim.
         let per_layer = nkv * 2 * ctx;
         let group = nh / nkv;
@@ -634,12 +641,15 @@ impl Model<'_> {
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
             xs_n.copy_from_slice(rs);
             norm_cols(self.mate, xs_n, d, l.attn_norm, self.eps)?;
+            lap.to(prof, Stage::Norm);
             {
                 // Wq, Wk and Wv read the same input: it is quantised once.
                 quantize_cols(self.mate, self.coarse, xn, d, n, xq, xs)?;
+                lap.to(prof, Stage::Quantize);
                 product(simd, self.coarse, self.mate, &l.wq, xq, xs, n, q, qd, Put::Set)?;
                 product(simd, self.coarse, self.mate, &l.wk, xq, xs, n, k, kvd, Put::Set)?;
                 product(simd, self.coarse, self.mate, &l.wv, xq, xs, n, v, kvd, Put::Set)?;
+                lap.to(prof, Stage::AttnIn);
             }
             // Norms, rotary position, cache writes: every column at its own position first, so that
             // column j then attends over exactly what a one-token pass at pos + j would see.
@@ -726,15 +736,20 @@ impl Model<'_> {
                 }
                 None => heads(0, n, 0, nh, all, qq, w)?,
             }
+            lap.to(prof, Stage::Attend);
             gemm(simd, self.coarse, self.mate, &l.wo, att, n, xq, xs, res, d, Put::Add)?;
+            lap.to(prof, Stage::AttnOut);
             let (rs, xs_n) = (res.get(..n * d).ok_or(LmError::Work)?, xn.get_mut(..n * d).ok_or(LmError::Work)?);
             xs_n.copy_from_slice(rs);
             norm_cols(self.mate, xs_n, d, l.ffn_norm, self.eps)?;
+            lap.to(prof, Stage::Norm);
             {
                 // Wgate and Wup read the same input: it is quantised once.
                 quantize_cols(self.mate, self.coarse, xn, d, n, xq, xs)?;
+                lap.to(prof, Stage::Quantize);
                 product(simd, self.coarse, self.mate, &l.w_gate, xq, xs, n, gate, ffn, Put::Set)?;
                 product(simd, self.coarse, self.mate, &l.w_up, xq, xs, n, up, ffn, Put::Set)?;
+                lap.to(prof, Stage::FfnIn);
             }
             {
                 // SwiGLU is element by element: columns, or runs of the one column, go to the cores serving.
@@ -752,7 +767,9 @@ impl Model<'_> {
                     return Err(LmError::Shape);
                 }
             }
+            lap.to(prof, Stage::Swiglu);
             gemm(simd, self.coarse, self.mate, &l.w_down, gate, n, xq, xs, res, d, Put::Add)?;
+            lap.to(prof, Stage::FfnOut);
         }
         let hm = self.head.as_ref().unwrap_or(&self.embed);
         let vocab = dm.vocab;
@@ -766,6 +783,7 @@ impl Model<'_> {
         let (rs, xs_n) = (res.get(first * d..n * d).ok_or(LmError::Work)?, xn.get_mut(..m * d).ok_or(LmError::Work)?);
         xs_n.copy_from_slice(rs);
         norm_cols(self.mate, xs_n, d, self.final_norm, self.eps)?;
+        lap.to(prof, Stage::Norm);
         match head {
             Head::Rows(list) => {
                 let lg = logits.get_mut(..vocab).ok_or(LmError::Work)?;
@@ -817,6 +835,7 @@ impl Model<'_> {
                 gemm(simd, self.coarse, self.mate, hm, xn, m, xq, xs, out, vocab, Put::Set)?;
             }
         }
+        lap.to(prof, Stage::Head);
         Ok(())
     }
 

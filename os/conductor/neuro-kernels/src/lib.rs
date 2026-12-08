@@ -215,3 +215,31 @@ pub(crate) unsafe fn prefetch(p: *const u8, lines: usize) {
         unsafe { core::arch::asm!("prfm pldl1keep, [{0}]", in(reg) p.wrapping_add(64 * i), options(nostack, preserves_flags, readonly)) };
     }
 }
+
+/// The CPU's free-running counter (`CNTVCT_EL0`), for the bench feature `prof`; its rate is [`tick_hz`].
+/// Without the feature, and on other architectures, 0: nothing is read and no time is measured.
+pub fn ticks() -> u64 {
+    #[cfg(all(feature = "prof", target_arch = "aarch64"))]
+    {
+        let v: u64;
+        // SAFETY: reads one system register that EL0 and EL1 may read on the platforms this runs on (the
+        // build host's OS and heqk both leave the virtual counter readable); writes nothing but `v`.
+        unsafe { core::arch::asm!("mrs {0}, cntvct_el0", out(reg) v, options(nomem, nostack, preserves_flags)) };
+        v
+    }
+    #[cfg(not(all(feature = "prof", target_arch = "aarch64")))]
+    0
+}
+
+/// Ticks per second of [`ticks`] (`CNTFRQ_EL0`); 0 where `ticks` is 0.
+pub fn tick_hz() -> u64 {
+    #[cfg(all(feature = "prof", target_arch = "aarch64"))]
+    {
+        let v: u64;
+        // SAFETY: as `ticks`.
+        unsafe { core::arch::asm!("mrs {0}, cntfrq_el0", out(reg) v, options(nomem, nostack, preserves_flags)) };
+        v
+    }
+    #[cfg(not(all(feature = "prof", target_arch = "aarch64")))]
+    0
+}

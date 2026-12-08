@@ -214,6 +214,11 @@ impl<'a> Session<'a> {
         &self.model
     }
 
+    /// Stage timing of this session's passes (the bench feature `neuro-lm/prof`; all zero without it).
+    pub fn prof(&mut self) -> &mut neuro_lm::prof::Prof {
+        &mut self.work.prof
+    }
+
     /// Begin a job from prompt text. `cps` and `buf` are scratch for normalisation. Returns the prompt's tokens.
     pub fn start(&mut self, prompt: &[u8], cps: &mut [u32], buf: &mut [u8]) -> Result<usize, P0Error> {
         self.keep_prefix();
