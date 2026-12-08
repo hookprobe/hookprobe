@@ -135,7 +135,18 @@ fn start(now_ms: u64) {
     let model = crate::apmodel::ready().unwrap_or(NO_MODEL);
     #[cfg(not(feature = "apmodel"))]
     let model = NO_MODEL;
-    let Some(job) = crate::jobissue::sample_job_for(&model) else {
+    // bench `apgoldjob`: the golden window is the job's context (the harness builds the explainer prompt from it)
+    #[cfg(feature = "apgoldjob")]
+    let job = {
+        let mut ctx = crate::model_real::WINDOW;
+        while let [rest @ .., b'\n'] = ctx {
+            ctx = rest;
+        }
+        crate::jobissue::context_job_for(&model, ctx, now_ms)
+    };
+    #[cfg(not(feature = "apgoldjob"))]
+    let job = crate::jobissue::sample_job_for(&model);
+    let Some(job) = job else {
         kprint!(" [AP-JOIN] FAIL the job issuer gave no job\n");
         return;
     };
@@ -159,7 +170,7 @@ fn start(now_ms: u64) {
     // the kernel states its own node's key for the time of the job; `finish` withdraws it
     crate::condsign::set_local(Some(pk));
     let jn = Join::start(&mut s, &env, job, &model, [0x76; 32]);
-    kprint!(" [AP-JOIN] one job is joined from the access point loop: el0-harness loaded from the store, job {} B (the issuer's fixture), node on worker core {}\n", job.len(), node.ring.port.idx);
+    kprint!(" [AP-JOIN] one job is joined from the access point loop: el0-harness loaded from the store, job {} B ({}), node on worker core {}\n", job.len(), if cfg!(feature = "apgoldjob") { "the golden window" } else { "the issuer's fixture" }, node.ring.port.idx);
     unsafe {
         (*core::ptr::addr_of_mut!(RUN)).put(Run { s, node, hw0, jn: Some(jn), t0_ms: now_ms, steps: 0, waits: 0, worst: 0 });
         PHASE = RUNNING;
@@ -210,6 +221,8 @@ fn finish(now_ms: u64, done: bool) {
     if !j.view.is_empty() {
         kprint!("   [AP-JOIN] owner object: {}\n", core::str::from_utf8(&j.view).unwrap_or("(not UTF-8)"));
     }
+    #[cfg(feature = "apgoldjob")]
+    golden_job_row(&j, whole);
     // the record as the next boot will read it (the Worker raised it before it answered the accepted call)
     let mut probe = [0u8; 512];
     let reread = conductor_core::durable::BlockDev::read_block(r.node.w.device(), 0, &mut probe).is_ok();
@@ -221,12 +234,32 @@ fn finish(now_ms: u64, done: bool) {
     golden_next(now_ms);
 }
 
+/// Bench `apgoldjob`: the joined job carried the golden window. The answer the node streamed to the harness (the
+/// chunks of its frames, the FINAL checked against the node's result key) against the build host's bytes, and the
+/// harness's own verdict on it.
+#[cfg(feature = "apgoldjob")]
+fn golden_job_row(j: &crate::p0node::Joined, whole: bool) {
+    let pk = conductor_core::crypto::public_key(unsafe { &*core::ptr::addr_of!(SEED) });
+    let (text, final_ok, err) = crate::p0node::read_frames(&j.frames, &j.tx, &pk);
+    let golden = crate::model_real::ANSWER;
+    let same = text.as_slice() == golden;
+    let first_diff = text.iter().zip(golden.iter()).position(|(a, b)| a != b).unwrap_or(text.len().min(golden.len()));
+    let verified = matches!(j.finished, Some((1, ..)));
+    let pass = whole && same && final_ok && err.is_none() && verified && j.shown;
+    kprint!(
+        " [AP-GOLDJOB] {} the golden window as a Conductor job: the harness built the explainer prompt from the job's context, one signed call to the node on a worker core, answer {} B streamed with a FINAL that checks {} (error {:?}), byte-identical to the build host's {} B: {} (first difference at {}); the harness: Finished {:?}, shown answer decoded {}; cache hint {}\n",
+        if pass { "PASS" } else { "FAIL" }, text.len(), final_ok, err, golden.len(), same, first_diff, j.finished, j.shown,
+        if crate::p0node::hint_dropped() { "dropped (the stored engine is older than the hint: the job ran again without it)" } else { "1,024 B" }
+    );
+}
+
 /// Bench `apgolden`: after the joined job, the golden window's job; the image stays up until it has ended (within
-/// the model hold). Without the feature, or when no golden job starts, nothing changes.
+/// the model hold). Without the feature, or when no golden job starts, nothing changes. With `apgoldjob` the joined
+/// job was the golden window's, so no direct job follows.
 fn golden_next(now_ms: u64) {
-    #[cfg(not(feature = "apgolden"))]
+    #[cfg(any(not(feature = "apgolden"), feature = "apgoldjob"))]
     let _ = now_ms;
-    #[cfg(feature = "apgolden")]
+    #[cfg(all(feature = "apgolden", not(feature = "apgoldjob")))]
     unsafe {
         if HOLD_END == 1 && crate::apgolden::start() {
             HOLD_END = now_ms.saturating_add(GOLDEN_HOLD_MS);

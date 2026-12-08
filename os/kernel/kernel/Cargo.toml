@@ -290,6 +290,10 @@ apmodel = ["apjoin", "arch-aarch64/c2b", "hal/model", "dep:neuro-hnx"]
 # explainer's golden window on the node's worker core and compares the answer with the build host's (embeds the window
 # and answer from HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}, as `modelreal`).
 apgolden = ["apmodel"]
+# BENCH ONLY (Conductor sync note 2026-12-08 07:18Z, point 6: "the same answer through a Conductor job"): the joined job
+# carries the golden window as its context instead of the issuer's fixture, and core 0 compares the answer the node
+# streamed back (signed FINAL) with the build host's 586 B. The direct golden job after it is not run.
+apgoldjob = ["apgolden"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
