@@ -127,23 +127,22 @@ fn conclude(a: &Answer, job: &JobSpec, missing: bool, g: Grounding) -> Verificat
     }
     // Computational: L0 decides where it has a verdict. "insufficient_evidence" is no claim.
     let claim = a.verdict.filter(|v| *v != Verdict::InsufficientEvidence);
-    if let (Some(l0), Some(m)) = (job.l0_verdict(), claim) {
-        if l0 != m {
-            return mk(Status::Conflict, Finding::ContradictsL0, Some(l0), true);
-        }
-    }
-    if missing {
-        return mk(Status::Incomplete, Finding::MissingRequired, job.l0_verdict(), job.l0_verdict().is_some());
-    }
     let v = match (job.l0_verdict(), claim) {
+        (Some(l0), Some(m)) if l0 != m => mk(Status::Conflict, Finding::ContradictsL0, Some(l0), true),
+        _ if missing => mk(Status::Incomplete, Finding::MissingRequired, job.l0_verdict(), job.l0_verdict().is_some()),
         (Some(l0), _) => mk(Status::Valid, Finding::None, Some(l0), true),
         (None, Some(_)) => mk(Status::Unverified, Finding::NotReproducible, None, false),
         (None, None) => mk(Status::Valid, Finding::None, None, false),
     };
     // The explanation names a service the cards do not show: the verdict (L0's, if any) stands, the wording is
-    // not verified.
-    if v.status == Status::Valid && g.services_without_port > 0 {
-        return Verification { status: Status::Unverified, finding: Finding::ServiceWithoutPort, ..v };
+    // not verified. This is said **whatever the status**: before 2026-12-08 it was checked only on a valid answer,
+    // so an answer that also disagreed with L0 showed an invented service with no warning (HomePods found it on
+    // the CM5: "port 0 ... commonly associated with NTP"). The status keeps what it says (a conflict stays a
+    // conflict, and its own warning tells the owner so); the finding becomes the wording problem, which no status
+    // says.
+    if g.services_without_port > 0 {
+        let status = if v.status == Status::Valid { Status::Unverified } else { v.status };
+        return Verification { status, finding: Finding::ServiceWithoutPort, ..v };
     }
     v
 }
