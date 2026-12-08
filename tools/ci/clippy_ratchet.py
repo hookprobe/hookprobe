@@ -13,10 +13,12 @@ permanently red and therefore ignored. A ratchet is the honest gate instead:
 So every PR leaves heqk no worse, every cleanup is locked in, and no one has to fix 230
 warnings before the gate becomes useful.
 """
+import atexit
 import argparse
 import collections
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -89,13 +91,21 @@ def to_baseline(counts) -> dict:
 ANCESTOR_SEARCH = 5
 
 
+def scratch_dir(prefix):
+    """A temp dir removed when the process exits, on every path (a FAIL return or an exception included). Each
+    run used to leave a base tree (~60 MB) and a stub UI in /tmp: 50 of them filled a bench host's disk."""
+    d = tempfile.mkdtemp(prefix=prefix)
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    return d
+
+
 def run_clippy(src_root, featuresets, target_root):
     """Lint `src_root`/os/kernel once per feature set → (Counter, errors) or raise RuntimeError.
 
     One pass per feature set: `netsvc` alone never compiles the Mission Control server (mcserve /
     mctls — the device's HTTPS stack). Counts are keyed `<crate>@<featureset>`. Callers must give
     base and head DIFFERENT target roots (see main) — a shared one replays cached diagnostics."""
-    stub_ui = tempfile.mkdtemp(prefix="heqk-lint-ui-")   # lint needs *a* UI dist, not the real one
+    stub_ui = scratch_dir("heqk-lint-ui-")   # lint needs *a* UI dist, not the real one
     with open(os.path.join(stub_ui, "index.html"), "w") as f:
         f.write("<!doctype html><title>lint</title>\n")
     counts, errors = collections.Counter(), []
@@ -136,7 +146,7 @@ def resolve_base(root, against):
 
 def export_tree(root, sha):
     """Materialise `os/` at `sha` into a temp dir via `git archive` — read-only on the repository."""
-    d = tempfile.mkdtemp(prefix="heqk-clippy-base-")
+    d = scratch_dir("heqk-clippy-base-")
     arc = subprocess.Popen(["git", "-C", root, "archive", sha, "os"], stdout=subprocess.PIPE)
     tar = subprocess.run(["tar", "-x", "-C", d], stdin=arc.stdout, capture_output=True)
     arc.stdout.close()
