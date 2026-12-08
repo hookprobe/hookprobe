@@ -127,9 +127,9 @@ fn main() {
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/hshabi.rs").display());
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/mgmtabi.rs").display());
     }
-    // [P-model-real] (bench `modelreal` only): the reference window, its build-host answer and the head of the
+    // [P-model-real] (bench `modelreal`; `apgolden` for the window and answer): the reference window, its build-host answer and the head of the
     // reference HNX file, from the paths in HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}. Without the feature nothing is read.
-    if std::env::var("CARGO_FEATURE_MODELREAL").is_ok() {
+    if std::env::var("CARGO_FEATURE_MODELREAL").is_ok() || std::env::var("CARGO_FEATURE_APGOLDEN").is_ok() {
         model_real_inputs(&std::env::var("OUT_DIR").unwrap());
     }
     // [P-model-two] (bench `modeltwo` only): the investigation's first-call prompt and the build host's answer.

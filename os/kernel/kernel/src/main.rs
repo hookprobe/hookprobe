@@ -318,6 +318,8 @@ mod apjoin;
 // Bench `apmodel`: a model for the worker cores in an access point image, loaded while the access point serves.
 #[cfg(feature = "apmodel")]
 mod apmodel;
+#[cfg(feature = "apgolden")]
+mod apgolden;
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
@@ -21497,10 +21499,11 @@ fn model_floor_after_commit() {
 /// `[P-model-real]` inputs (bench `modelreal`, build.rs from HEQK_MODEL_REAL_{WINDOW,ANSWER,HNX}): the golden window
 /// (the context, as `hnx-lm entry --context` reads it), the build host's answer to it, and the head of the reference
 /// HNX file (its signed prefix and more).
-#[cfg(feature = "modelreal")]
+#[cfg(any(feature = "modelreal", feature = "apgolden"))]
 mod model_real {
     pub static WINDOW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_window.bin"));
     pub static ANSWER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_answer.bin"));
+    #[cfg_attr(not(feature = "modelreal"), allow(dead_code))]
     pub static HEAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_real_head.bin"));
 }
 
@@ -21533,8 +21536,51 @@ fn model_real_is_reference(prefix: &[u8], container_len: u64) -> bool {
 }
 
 /// Guard A's output for the golden context (bench `modelreal`): the redacted context the prompt shows.
-#[cfg(feature = "modelreal")]
+#[cfg(any(feature = "modelreal", feature = "apgolden"))]
 static mut MODEL_REAL_SHOWN: [u8; 32 * 1024] = [0; 32 * 1024];
+
+/// Why [`model_real_prompt`] built no prompt.
+#[cfg(any(feature = "modelreal", feature = "apgolden"))]
+pub(crate) enum GoldenPromptError {
+    /// The prompt needs more than the job window's bytes below the load block (that many).
+    NoFit(usize),
+    Other(&'static str),
+}
+
+/// The explainer prompt for the golden window, as `hnx-lm entry` builds it from a context file (guard A, Neuro's
+/// system prompt with the closed schema for the ids shown, the user framing), written at the start of `bytes` (the
+/// job window) below the 512-byte load block at its end. Returns (prompt bytes, bytes shown after guard A, fact
+/// ids). Used by `[P-model-real]` and by the access point image's golden job (bench `apgolden`).
+#[cfg(any(feature = "modelreal", feature = "apgolden"))]
+pub(crate) fn model_real_prompt(bytes: &mut [u8]) -> Result<(usize, usize, usize), GoldenPromptError> {
+    use neuro_contract::{context_ids, guard, write_system, IdList, Lang, Out, CHAT_ASSISTANT, CHAT_SYSTEM, CHAT_USER, USER_HEAD, USER_MID};
+    let mut context = model_real::WINDOW;
+    while let [rest @ .., b'\n'] = context {
+        context = rest;
+    }
+    // SAFETY: core 0 only, one prompt at a time (the gates image's row, or the access point image's job).
+    let scratch = unsafe { &mut *core::ptr::addr_of_mut!(MODEL_REAL_SHOWN) };
+    let mut o = Out::new(scratch);
+    if guard::guard_a(context, &mut o).is_err() {
+        return Err(GoldenPromptError::Other("guard A refused the golden window (not UTF-8, or its redaction does not fit 32 KiB)"));
+    }
+    let n_shown = o.n;
+    let shown = &scratch[..n_shown];
+    let (mut facts, mut ents) = (IdList::new(), IdList::new());
+    if context_ids(shown, &mut facts, &mut ents).is_err() || facts.is_empty() {
+        return Err(GoldenPromptError::Other("the golden window names no fact ids (context_ids)"));
+    }
+    let Some(load_off) = bytes.len().checked_sub(512) else { return Err(GoldenPromptError::NoFit(0)) };
+    let mut p = Out::new(&mut bytes[..load_off]);
+    let mut built = p.put(CHAT_SYSTEM.as_bytes()).is_ok() && write_system(Lang::En, &facts, &ents, true, &mut p).is_ok();
+    for part in [CHAT_USER.as_bytes(), USER_HEAD.as_bytes(), shown, USER_MID.as_bytes(), b"Assess this window.", CHAT_ASSISTANT.as_bytes()] {
+        built = built && p.put(part).is_ok();
+    }
+    if !built {
+        return Err(GoldenPromptError::NoFit(load_off));
+    }
+    Ok((p.n, n_shown, facts.len()))
+}
 
 /// `[P-model-real]` (bench `modelreal`, CM5 `smpengine`): the REAL language model, published by p_model_emmc and
 /// admitted IN PLACE on worker `a`, answers the golden window. Core 0 builds the explainer prompt from the window the
@@ -21549,7 +21595,6 @@ static mut MODEL_REAL_SHOWN: [u8; 32 * 1024] = [0; 32 * 1024];
 fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp::Port, bytes: &mut [u8], dotprod: bool, freq: u64) {
     let _ = &helper;
     use arch_aarch64::smp::{worker::job, RESULT_BYTES};
-    use neuro_contract::{context_ids, guard, write_system, IdList, Lang, Out, CHAT_ASSISTANT, CHAT_SYSTEM, CHAT_USER, USER_HEAD, USER_MID};
     fn fail(why: &str) -> ! {
         kprint!(" [P-model-real] FAIL {}\n", why);
         smp_gate_fail();
@@ -21567,38 +21612,20 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
     }
     // 1) The prompt, as hnx-lm entry builds it from a context file, written at the start of the job window (below
     //    the load block at its end). A context or prompt that does not fit is a FAIL, never truncated.
-    let mut context = model_real::WINDOW;
-    while let [rest @ .., b'\n'] = context {
-        context = rest;
-    }
-    let scratch = unsafe { &mut *core::ptr::addr_of_mut!(MODEL_REAL_SHOWN) };
-    let mut o = Out::new(scratch);
-    if guard::guard_a(context, &mut o).is_err() {
-        fail("guard A refused the golden window (not UTF-8, or its redaction does not fit 32 KiB)");
-    }
-    let n_shown = o.n;
-    let shown = &scratch[..n_shown];
-    let (mut facts, mut ents) = (IdList::new(), IdList::new());
-    if context_ids(shown, &mut facts, &mut ents).is_err() || facts.is_empty() {
-        fail("the golden window names no fact ids (context_ids)");
-    }
-    let load_off = bytes.len() - 512;
-    let mut p = Out::new(&mut bytes[..load_off]);
-    let mut built = p.put(CHAT_SYSTEM.as_bytes()).is_ok() && write_system(Lang::En, &facts, &ents, true, &mut p).is_ok();
-    for part in [CHAT_USER.as_bytes(), USER_HEAD.as_bytes(), shown, USER_MID.as_bytes(), b"Assess this window.", CHAT_ASSISTANT.as_bytes()] {
-        built = built && p.put(part).is_ok();
-    }
-    if !built {
-        kprint!(" model-real: the prompt needs more than the job window's {} B below the load block\n", load_off);
-        fail("the prompt does not fit the job window");
-    }
-    let prompt_len = p.n;
+    let (prompt_len, n_shown, n_facts) = match model_real_prompt(bytes) {
+        Ok(v) => v,
+        Err(GoldenPromptError::NoFit(load_off)) => {
+            kprint!(" model-real: the prompt needs more than the job window's {} B below the load block\n", load_off);
+            fail("the prompt does not fit the job window")
+        }
+        Err(GoldenPromptError::Other(why)) => fail(why),
+    };
     #[cfg(feature = "modeltwo")]
     MODEL_REAL_PROMPT_LEN.store(prompt_len, core::sync::atomic::Ordering::Relaxed);
     let ph = boot_abi::sha256::digest(&bytes[..prompt_len]);
     kprint!(
         " model-real: prompt {} B (sha256 {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}..) from the {}-byte golden window ({} B shown after guard A, {} fact ids); expected answer {} B; core {} ({}); a line every 15 s\n",
-        prompt_len, ph[0], ph[1], ph[2], ph[3], ph[4], ph[5], ph[6], ph[7], model_real::WINDOW.len(), n_shown, facts.len(), golden.len(), a.idx,
+        prompt_len, ph[0], ph[1], ph[2], ph[3], ph[4], ph[5], ph[6], ph[7], model_real::WINDOW.len(), n_shown, n_facts, golden.len(), a.idx,
         if dotprod { "NEON+DotProd" } else { "scalar" }
     );
     // 2) One job, timed by core 0.

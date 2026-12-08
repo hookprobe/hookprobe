@@ -100,6 +100,7 @@ FORBIDDEN = {
     "sdio-cardint": "BCM2712 plan M3.2 bench: el0-wifi RX polls gated on the SDHCI CARD_INT bit; shipping waits for the metal A/B (throughput, missed interrupts)",
     "coarse-bench": "[P-model-coarse] bench: the engine job under the Conductor's cheaper matrix product (the operator decides a switch; needs new golden files and a signed header bit)",
     "aheadbench": "[P-model-ahead] bench: the engine job timed at each cache hint (pulls coarse-bench)",
+    "apgolden": "[AP-GOLDEN] bench: the golden window answered from an access point image (embeds the golden window and answer; pulls apmodel)",
     "helplost": "[P-model-lost] bench: core 0 changes a running worker's tables to make a helper fault inside a piece",
     "arena-kq": "QEMU gate only: 8 MiB worker arenas for the K-quant gate model of [P-model-product] (32 MiB of .bss)",
     "lendhelp": "[P-model-lend] bench: an engine helper on a core that hosts the EL0 probe task",
