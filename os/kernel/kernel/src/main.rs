@@ -19202,12 +19202,8 @@ fn p_smp_timer(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port,
 }
 
 /// ADR 0060 S2b gate model (built by tools/build/worker-engine-model on the build host; see build.rs).
-/// Bench `apmodel` (an AP image): only the test key the bench models are signed with; no gate model in the image.
-#[cfg(all(feature = "apmodel", not(feature = "smpengine")))]
-mod engine_gate {
-    pub static PK: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/model.pk"));
-}
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+// Bench `apmodel` (an AP image) uses only `PK` from this module; the gate model's bytes are not referenced there.
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 mod engine_gate {
     pub static PREFIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model.prefix"));
     pub static BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model.bundle"));

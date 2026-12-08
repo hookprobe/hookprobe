@@ -147,7 +147,10 @@ def active(tree_text):
 # The build host's HNX TEST key (engine_gate::PK) and the kernel trust policy that accepts it must only exist in
 # the bench/QEMU builds: every cfg in front of these items may name no feature but these.
 TEST_KEY_ITEMS = ("mod engine_gate", "struct KernelModelTrust", "impl neuro_hnx::Platform for KernelModelTrust")
-TEST_KEY_FEATURES = {"smpboot", "smpengine"}
+# `apmodel` (bench, 2026-12-08): the access point image that loads a bench model. It is in FORBIDDEN, so no shipping
+# feature set can hold it; `test_key_gating` checks that for every feature named here beyond the two gate builds.
+TEST_KEY_FEATURES = {"smpboot", "smpengine", "apmodel"}
+TEST_KEY_GATE_BUILDS = {"smpboot", "smpengine"}
 
 
 def test_key_gating(main_rs):
@@ -155,7 +158,7 @@ def test_key_gating(main_rs):
     architect condition: a shipping build can never verify a model under the test key)."""
     import re
     src = open(main_rs).read()
-    bad = []
+    bad = [f"{f}: may hold the test key but is not a forbidden shipping feature" for f in sorted(TEST_KEY_FEATURES - TEST_KEY_GATE_BUILDS) if f not in FORBIDDEN]
     for item in TEST_KEY_ITEMS:
         hits = [m.start() for m in re.finditer(re.escape(item), src)]
         if not hits:
