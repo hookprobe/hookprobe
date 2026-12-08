@@ -42,6 +42,10 @@ fn kernels() -> Vec<Simd> {
     if std::arch::is_aarch64_feature_detected!("dotprod") {
         // SAFETY: the host has NEON and DotProd, and FP/SIMD is on in a hosted process.
         sets.push(unsafe { Simd::neon_dot() });
+        // The same kernels with the cache hint on: every value below must be the same, and a hint that
+        // points past the end of a matrix must be harmless.
+        // SAFETY: as above.
+        sets.push(unsafe { Simd::neon_dot() }.ahead(512));
     }
     sets
 }

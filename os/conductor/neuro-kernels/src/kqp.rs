@@ -242,23 +242,75 @@ fn group_scalar(kind: Kq, grp: &[u8], x: &Act, k: i32) -> [i64; 4] {
     acc.map(|a| finish(a, k))
 }
 
-fn group(simd: Simd, kind: Kq, grp: &[u8], x: &Act, k: i32) -> [i64; 4] {
-    if simd.is_neon() {
+/// The sums of a column's quantised activations, one per 16 of them: what the single-column kernels need of
+/// the column beside its values. They depend on the column alone, so a product computes them once and every
+/// group of four rows reads them (before, each group added them up again).
+pub const SUMS: usize = SUMS_COLS / 16;
+/// The widest column [`Sums`] holds: the widest matrix of the models the product loads (Qwen3-1.7B's
+/// feed-forward width). A wider column runs the several-column kernels with one column, which add the sums
+/// up per group as before: the same values, a little slower. The bound is what the sums cost on the worker
+/// core's stack (768 bytes of its 12 KiB budget).
+pub const SUMS_COLS: usize = 6144;
+
+struct Sums {
+    s: [i16; SUMS],
+    ok: bool,
+}
+
+impl Sums {
+    fn of(simd: Simd, x: &Act) -> Self {
+        let mut me = Self { s: [0; SUMS], ok: false };
+        if simd.is_neon() && x.q.len() <= SUMS_COLS && x.q.len() % 16 == 0 {
+            // At most 16 · 128 in magnitude: an i16 holds it.
+            for (o, c) in me.s.iter_mut().zip(x.q.chunks_exact(16)) {
+                *o = c.iter().map(|v| i16::from(*v)).sum();
+            }
+            me.ok = true;
+        }
+        me
+    }
+}
+
+fn group(simd: Simd, kind: Kq, grp: &[u8], x: &Act, sums: &Sums, k: i32) -> [i64; 4] {
+    if simd.is_neon() && sums.ok {
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
         if grp.len() == x.q.len() / KB * group_bytes(kind) {
             let mut o = [0i64; 4];
             // SAFETY: `grp` is one group of `cols / 256` records (checked here), the callers checked the
-            // activations; the token carries the CPU promise.
+            // activations; `sums.ok` says `sums.s` holds `cols / 16` sums of this column; the token carries
+            // the CPU promise.
             unsafe {
                 match kind {
-                    Kq::Q4K => neon::group_q4k(grp.as_ptr(), x, k, &mut o),
-                    Kq::Q6K => neon::group_q6k(grp.as_ptr(), x, k, &mut o),
+                    Kq::Q4K => neon::group_q4k(grp.as_ptr(), x, sums.s.as_ptr(), k, simd.lookahead(), &mut o),
+                    Kq::Q6K => neon::group_q6k(grp.as_ptr(), x, sums.s.as_ptr(), k, simd.lookahead(), &mut o),
                 }
             };
             return o;
         }
     }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if simd.is_neon() && grp.len() == x.q.len() / KB * group_bytes(kind) {
+        return group_wide(simd, kind, grp, x, k);
+    }
     group_scalar(kind, grp, x, k)
+}
+
+/// One group against one column wider than [`Sums`] holds, by the several-column kernels. Kept out of line:
+/// its arrays are not on the stack of the usual path.
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[cold]
+#[inline(never)]
+fn group_wide(simd: Simd, kind: Kq, grp: &[u8], x: &Act, k: i32) -> [i64; 4] {
+    let (mut o, ks) = ([[0i64; 4]; MAX_BATCH], [k; MAX_BATCH]);
+    // SAFETY: the caller checked that `grp` is one group of `cols / 256` records and that the token is the
+    // NEON one; its callers checked the column.
+    unsafe {
+        match kind {
+            Kq::Q4K => neon::group_q4k_multi(grp.as_ptr(), core::slice::from_ref(x), &ks, simd.lookahead(), &mut o),
+            Kq::Q6K => neon::group_q6k_multi(grp.as_ptr(), core::slice::from_ref(x), &ks, simd.lookahead(), &mut o),
+        }
+    };
+    o.first().copied().unwrap_or([0; 4])
 }
 
 fn fits(kind: Kq, w: &[u8], rows: usize, x: &Act) -> bool {
@@ -293,6 +345,9 @@ pub fn matvec_multi(simd: Simd, kind: Kq, w: &[u8], rows: usize, xs: &[Act], wex
     for (k, x) in ks.iter_mut().zip(xs) {
         *k = kq::grid(kind, x, wexp);
     }
+    // One column, or no NEON: the per-column form below. (With several columns and NEON it is never reached,
+    // so the sums of the first column are all that is ever read.)
+    let sums = if xs.len() == 1 { Sums::of(simd, x0) } else { Sums { s: [0; SUMS], ok: false } };
     for (g, grp) in w.chunks_exact(cols / KB * group_bytes(kind)).enumerate() {
         // A pass of several columns: the group's weights and scales are read and decoded once per pair of
         // sub-blocks (`Q6_K`: per half) and applied to every column. The same terms in the same order per
@@ -304,8 +359,8 @@ pub fn matvec_multi(simd: Simd, kind: Kq, w: &[u8], rows: usize, xs: &[Act], wex
             // column above and all share `cols`; `xs.len() <= MAX_BATCH`; the token carries the CPU promise.
             unsafe {
                 match kind {
-                    Kq::Q4K => neon::group_q4k_multi(grp.as_ptr(), xs, &ks, &mut o),
-                    Kq::Q6K => neon::group_q6k_multi(grp.as_ptr(), xs, &ks, &mut o),
+                    Kq::Q4K => neon::group_q4k_multi(grp.as_ptr(), xs, &ks, simd.lookahead(), &mut o),
+                    Kq::Q6K => neon::group_q6k_multi(grp.as_ptr(), xs, &ks, simd.lookahead(), &mut o),
                 }
             };
             for (j, oj) in o.iter().take(xs.len()).enumerate() {
@@ -318,7 +373,7 @@ pub fn matvec_multi(simd: Simd, kind: Kq, w: &[u8], rows: usize, xs: &[Act], wex
             continue;
         }
         for (j, (x, &k)) in xs.iter().zip(&ks).enumerate() {
-            for (lane, v) in group(simd, kind, grp, x, k).into_iter().enumerate() {
+            for (lane, v) in group(simd, kind, grp, x, &sums, k).into_iter().enumerate() {
                 if 4 * g + lane < rows {
                     sink(j, 4 * g + lane, v);
                 }
@@ -355,11 +410,12 @@ pub fn matvec_rows(simd: Simd, kind: Kq, w: &[u8], rows: usize, x: &Act, wexp: i
     }
     let k = kq::grid(kind, x, wexp);
     let gb = x.q.len() / KB * group_bytes(kind);
+    let sums = Sums::of(simd, x);
     let mut i = 0usize;
     while let Some(&r) = list.get(i) {
         let g = r as usize / 4;
         let Some(grp) = w.get(g * gb..(g + 1) * gb) else { return false };
-        let o = group(simd, kind, grp, x, k);
+        let o = group(simd, kind, grp, x, &sums, k);
         while let Some(&r2) = list.get(i) {
             if r2 as usize / 4 != g {
                 break;
@@ -396,6 +452,41 @@ mod neon {
         *out = a.map(|v| finish(v, k));
     }
 
+    /// As [`add_terms`] with the shift already in 64-bit lanes (rows 0-1 and 2-3).
+    #[inline(always)]
+    unsafe fn add_terms64(acc: &mut (int64x2_t, int64x2_t), a: int32x4_t, b: int32x4_t, sh: (int64x2_t, int64x2_t), sub: bool) {
+        let t01 = vrshlq_s64(vmull_s32(vget_low_s32(a), vget_low_s32(b)), sh.0);
+        let t23 = vrshlq_s64(vmull_high_s32(a, b), sh.1);
+        if sub {
+            *acc = (vsubq_s64(acc.0, t01), vsubq_s64(acc.1, t23));
+        } else {
+            *acc = (vaddq_s64(acc.0, t01), vaddq_s64(acc.1, t23));
+        }
+    }
+
+    /// Four i16 at `p` as two pairs of i64 lanes.
+    #[inline(always)]
+    unsafe fn i16x4_64(p: *const u8) -> (int64x2_t, int64x2_t) {
+        let v = vmovl_s16(vld1_s16(p.cast()));
+        (vmovl_s32(vget_low_s32(v)), vmovl_high_s32(v))
+    }
+
+    /// Sixteen u8 at `p` as four vectors of four i32 lanes.
+    #[inline(always)]
+    unsafe fn u8x16(p: *const u8) -> [int32x4_t; 4] {
+        let v = vld1q_u8(p);
+        let (a, b) = (vmovl_u8(vget_low_u8(v)), vmovl_high_u8(v));
+        [vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(a))), vreinterpretq_s32_u32(vmovl_high_u16(a)), vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(b))), vreinterpretq_s32_u32(vmovl_high_u16(b))]
+    }
+
+    /// Sixteen i8 at `p` as four vectors of four i32 lanes.
+    #[inline(always)]
+    unsafe fn i8x16(p: *const u8) -> [int32x4_t; 4] {
+        let v = vld1q_s8(p.cast());
+        let (a, b) = (vmovl_s8(vget_low_s8(v)), vmovl_high_s8(v));
+        [vmovl_s16(vget_low_s16(a)), vmovl_high_s16(a), vmovl_s16(vget_low_s16(b)), vmovl_high_s16(b)]
+    }
+
     /// Four u8 at `p` as four i32 lanes.
     #[inline(always)]
     unsafe fn u8x4(p: *const u8) -> int32x4_t {
@@ -416,37 +507,48 @@ mod neon {
 
     /// One `Q4_K` group: four rows, `x.q.len() / 256` records of 608 bytes.
     ///
+    /// The terms are [`group_q4k_multi`]'s for one column, term for term. What differs is where the numbers
+    /// come from: the column's sums are read from `sums` (they do not depend on the rows), a pair's sixteen
+    /// scale and minimum bytes are widened from one load, and the shifts are kept in 64-bit lanes.
+    ///
     /// # Safety
     /// `g` points at `x.q.len() / 256 * 608` readable bytes, `act_ok(x)` holds with `x.q.len()` a multiple of
-    /// 256, and the CPU has NEON + DotProd with FP/SIMD enabled.
+    /// 256, `sums` points at `x.q.len() / 16` values, each the sum of the column's next 16 activations, and
+    /// the CPU has NEON + DotProd with FP/SIMD enabled.
     #[target_feature(enable = "neon,dotprod")]
-    pub unsafe fn group_q4k(g: *const u8, x: &Act, k: i32, out: &mut [i64; 4]) {
+    pub unsafe fn group_q4k(g: *const u8, x: &Act, sums: *const i16, k: i32, ahead: usize, out: &mut [i64; 4]) {
         let m4 = vdupq_n_u8(0x0f);
-        let ones = vdupq_n_s8(1);
         let zero = vdupq_n_s32(0);
         let mut acc = (vdupq_n_s64(0), vdupq_n_s64(0));
-        let (mut p, mut xp) = (g, x.q.as_ptr());
+        let (mut p, mut xp, mut sp) = (g, x.q.as_ptr(), sums);
         for s in 0..x.q.len() / KB {
-            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
-            let (mm, em) = (vmovl_s16(vld1_s16(p.add(16).cast())), vmovl_s16(vld1_s16(p.add(24).cast())));
+            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), i16x4_64(p.add(8)));
+            let (mm, em) = (vmovl_s16(vld1_s16(p.add(16).cast())), i16x4_64(p.add(24)));
             for pair in 0..4 {
                 let q = p.add(32 + PAIR * pair);
+                if ahead != 0 {
+                    // A pair is 144 bytes; three lines from here cover it wherever it starts.
+                    crate::prefetch(q.wrapping_add(ahead), 3);
+                }
                 let xv = [vld1q_s8(xp), vld1q_s8(xp.add(16)), vld1q_s8(xp.add(32)), vld1q_s8(xp.add(48))];
-                let sums = [vaddvq_s32(vdotq_s32(vdotq_s32(zero, ones, xv[0]), ones, xv[1])), vaddvq_s32(vdotq_s32(vdotq_s32(zero, ones, xv[2]), ones, xv[3]))];
                 let (mut lo, mut hi) = ([zero; 4], [zero; 4]);
                 for r in 0..4 {
                     let (v0, v1) = (vld1q_u8(q.add(16 + 32 * r)), vld1q_u8(q.add(32 + 32 * r)));
                     *lo.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, vreinterpretq_s8_u8(vandq_u8(v0, m4)), xv[0]), vreinterpretq_s8_u8(vandq_u8(v1, m4)), xv[1]);
                     *hi.get_unchecked_mut(r) = vdotq_s32(vdotq_s32(zero, vreinterpretq_s8_u8(vshrq_n_u8::<4>(v0)), xv[2]), vreinterpretq_s8_u8(vshrq_n_u8::<4>(v1)), xv[3]);
                 }
+                // sc[0], sc[1], m[0], m[1], each per row.
+                let scm = u8x16(q);
                 for (sub, dots) in [per_row(lo), per_row(hi)].into_iter().enumerate() {
                     let (cm, e) = *x.scale.get_unchecked(SUBS * s + 2 * pair + sub);
-                    let ek = vdupq_n_s32(eb(e, k));
+                    let sum = i32::from(*sp.add(2 * sub)) + i32::from(*sp.add(2 * sub + 1));
+                    let ek = vdupq_n_s64(i64::from(eb(e, k)));
                     // (dot · sc) · (md · cm), then the minimum's (sum · cm) · (m · mm).
-                    add_terms(&mut acc, vmulq_s32(dots, u8x4(q.add(4 * sub))), vmulq_n_s32(md, cm), vaddq_s32(ed, ek), false);
-                    add_terms(&mut acc, vdupq_n_s32(sums.get_unchecked(sub).wrapping_mul(cm)), vmulq_s32(u8x4(q.add(8 + 4 * sub)), mm), vaddq_s32(em, ek), true);
+                    add_terms64(&mut acc, vmulq_s32(dots, *scm.get_unchecked(sub)), vmulq_n_s32(md, cm), (vaddq_s64(ed.0, ek), vaddq_s64(ed.1, ek)), false);
+                    add_terms64(&mut acc, vdupq_n_s32(sum.wrapping_mul(cm)), vmulq_s32(*scm.get_unchecked(2 + sub), mm), (vaddq_s64(em.0, ek), vaddq_s64(em.1, ek)), true);
                 }
                 xp = xp.add(2 * QK);
+                sp = sp.add(4);
             }
             p = p.add(G4);
         }
@@ -461,7 +563,7 @@ mod neon {
     /// `ks` holds each column's grid, `g` points at `q.len() / 256 * 608` readable bytes, and the CPU has NEON +
     /// DotProd with FP/SIMD enabled.
     #[target_feature(enable = "neon,dotprod")]
-    pub unsafe fn group_q4k_multi(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], out: &mut [[i64; 4]; MAX_BATCH]) {
+    pub unsafe fn group_q4k_multi(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let ones = vdupq_n_s8(1);
         let zero = vdupq_n_s32(0);
@@ -474,6 +576,9 @@ mod neon {
             let (mm, em) = (vmovl_s16(vld1_s16(p.add(16).cast())), vmovl_s16(vld1_s16(p.add(24).cast())));
             for pair in 0..4 {
                 let q = p.add(32 + PAIR * pair);
+                if ahead != 0 {
+                    crate::prefetch(q.wrapping_add(ahead), 3);
+                }
                 let z8 = vdupq_n_s8(0);
                 let (mut wl, mut wh) = ([[z8; 2]; 4], [[z8; 2]; 4]);
                 for r in 0..4 {
@@ -514,34 +619,43 @@ mod neon {
 
     /// One `Q6_K` group: four rows, `x.q.len() / 256` records of 848 bytes.
     ///
+    /// The value of [`group_q6k_multi`] for one column, by an exact identity. A weight is `u − 32` with `u`
+    /// the stored six bits, so a 16's dot product is `dot(u, x) − 32 · sum(x)`: this takes the dot product
+    /// with `u` (no subtraction per weight) and subtracts `32 · sum` per 16 from `sums`. Both are integers
+    /// far inside 32 bits (`|dot(u, x)| ≤ 16 · 63 · 128`), so the difference is the same number. The six bits
+    /// are joined by a shift-and-insert in place of mask, shift and or.
+    ///
     /// # Safety
     /// As [`group_q4k`], with records of 848 bytes.
     #[target_feature(enable = "neon,dotprod")]
-    pub unsafe fn group_q6k(g: *const u8, x: &Act, k: i32, out: &mut [i64; 4]) {
-        let m4 = vdupq_n_u8(0x0f);
-        let m2 = vdupq_n_u8(3);
-        let off = vdupq_n_u8(32);
+    pub unsafe fn group_q6k(g: *const u8, x: &Act, sums: *const i16, k: i32, ahead: usize, out: &mut [i64; 4]) {
+        let m6 = vdupq_n_u8(0x3f);
         let zero = vdupq_n_s32(0);
-        let join = |nib: uint8x16_t, h: uint8x16_t| vreinterpretq_s8_u8(vsubq_u8(vorrq_u8(nib, vshlq_n_u8::<4>(vandq_u8(h, m2))), off));
+        // Bits 0-3 from `nib` (whatever its upper bits), bits 4-5 from `h`'s low two: the stored six bits.
+        let join = |nib: uint8x16_t, h: uint8x16_t| vreinterpretq_s8_u8(vandq_u8(vsliq_n_u8::<4>(nib, h), m6));
         let mut acc = (vdupq_n_s64(0), vdupq_n_s64(0));
-        let (mut p, mut xp) = (g, x.q.as_ptr());
+        let (mut p, mut xp, mut sp) = (g, x.q.as_ptr(), sums);
         for s in 0..x.q.len() / KB {
-            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
+            let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), i16x4_64(p.add(8)));
             for half in 0..2 {
                 let q = p.add(16 + HALF * half);
+                if ahead != 0 {
+                    // A half is 416 bytes: seven lines.
+                    crate::prefetch(q.wrapping_add(ahead), 7);
+                }
                 let mut xv = [vdupq_n_s8(0); 8];
                 for (i, v) in xv.iter_mut().enumerate() {
                     *v = vld1q_s8(xp.add(16 * i));
                 }
-                // d[part][sub][row]: the partial dot products of each group's two 16s, per row.
+                // d[part][sub][row]: the partial dot products of each group's two 16s with the stored bits.
                 let mut d = [[[zero; 4]; 2]; 4];
                 for r in 0..4 {
                     let w = q.add(32 + 96 * r);
                     let (a0, a1, b0, b1) = (vld1q_u8(w), vld1q_u8(w.add(16)), vld1q_u8(w.add(32)), vld1q_u8(w.add(48)));
                     let (h0, h1) = (vld1q_u8(w.add(64)), vld1q_u8(w.add(80)));
                     let vals = [
-                        [join(vandq_u8(a0, m4), h0), join(vandq_u8(a1, m4), h1)],
-                        [join(vandq_u8(b0, m4), vshrq_n_u8::<2>(h0)), join(vandq_u8(b1, m4), vshrq_n_u8::<2>(h1))],
+                        [join(a0, h0), join(a1, h1)],
+                        [join(b0, vshrq_n_u8::<2>(h0)), join(b1, vshrq_n_u8::<2>(h1))],
                         [join(vshrq_n_u8::<4>(a0), vshrq_n_u8::<4>(h0)), join(vshrq_n_u8::<4>(a1), vshrq_n_u8::<4>(h1))],
                         [join(vshrq_n_u8::<4>(b0), vshrq_n_u8::<6>(h0)), join(vshrq_n_u8::<4>(b1), vshrq_n_u8::<6>(h1))],
                     ];
@@ -551,13 +665,19 @@ mod neon {
                         }
                     }
                 }
+                // sc[part][sub], each per row.
+                let (sca, scb) = (i8x16(q), i8x16(q.add(16)));
+                let sc = [sca[0], sca[1], sca[2], sca[3], scb[0], scb[1], scb[2], scb[3]];
                 for (part, dp) in d.into_iter().enumerate() {
                     let (cm, e) = *x.scale.get_unchecked(SUBS * s + 4 * half + part);
+                    let (o0, o1) = (vdupq_n_s32(32 * i32::from(*sp.add(2 * part))), vdupq_n_s32(32 * i32::from(*sp.add(2 * part + 1))));
                     // (sc0 · dot0 + sc1 · dot1) · (md · cm)
-                    let a = vmlaq_s32(vmulq_s32(per_row(dp[0]), i8x4(q.add(8 * part))), per_row(dp[1]), i8x4(q.add(8 * part + 4)));
-                    add_terms(&mut acc, a, vmulq_n_s32(md, cm), vaddq_s32(ed, vdupq_n_s32(eb(e, k))), false);
+                    let a = vmlaq_s32(vmulq_s32(vsubq_s32(per_row(dp[0]), o0), *sc.get_unchecked(2 * part)), vsubq_s32(per_row(dp[1]), o1), *sc.get_unchecked(2 * part + 1));
+                    let ek = vdupq_n_s64(i64::from(eb(e, k)));
+                    add_terms64(&mut acc, a, vmulq_n_s32(md, cm), (vaddq_s64(ed.0, ek), vaddq_s64(ed.1, ek)), false);
                 }
                 xp = xp.add(4 * QK);
+                sp = sp.add(8);
             }
             p = p.add(G6);
         }
@@ -570,7 +690,7 @@ mod neon {
     /// # Safety
     /// As [`group_q4k_multi`], with records of 848 bytes.
     #[target_feature(enable = "neon,dotprod")]
-    pub unsafe fn group_q6k_multi(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], out: &mut [[i64; 4]; MAX_BATCH]) {
+    pub unsafe fn group_q6k_multi(g: *const u8, xs: &[Act], ks: &[i32; MAX_BATCH], ahead: usize, out: &mut [[i64; 4]; MAX_BATCH]) {
         let m4 = vdupq_n_u8(0x0f);
         let m2 = vdupq_n_u8(3);
         let off = vdupq_n_u8(32);
@@ -584,6 +704,9 @@ mod neon {
             let (md, ed) = (vmovl_s16(vld1_s16(p.cast())), vmovl_s16(vld1_s16(p.add(8).cast())));
             for half in 0..2 {
                 let q = p.add(16 + HALF * half);
+                if ahead != 0 {
+                    crate::prefetch(q.wrapping_add(ahead), 7);
+                }
                 // vals[r][part][sub]: row r's two 16s of each of the half's four groups of 32.
                 let mut vals = [[[vdupq_n_s8(0); 2]; 4]; 4];
                 for r in 0..4 {
