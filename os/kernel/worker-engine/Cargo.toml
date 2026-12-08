@@ -23,6 +23,8 @@ cm5 = []
 coarse-bench = ["conductor-engine-entry/coarse-bench", "heqk-worker/coarse-bench"]
 # BENCH ONLY (kernel `attn15`): the Conductor's experiment, attention scores at 15 bits (changes the numbers).
 attn15 = ["conductor-engine-entry/attn15"]
+# BENCH ONLY (kernel `prof`): the Conductor's stage timer; the table in the last 184 B of the result region.
+prof = ["conductor-engine-entry/prof"]
 
 [[bin]]
 name = "worker-engine"

@@ -21675,6 +21675,38 @@ pub(crate) fn model_real_prompt(bytes: &mut [u8]) -> Result<(usize, usize, usize
     Ok((p.n, n_shown, facts.len()))
 }
 
+/// `[P-model-prof]` (bench `prof`, the Conductor's note of 2026-12-08 12:32Z point 3): the engine's stage table from
+/// the last `PROF_BYTES` of the job's result region (`conductor_engine_entry::PROF_BYTES`, `neuro_lm::prof::NAMES`):
+/// for passes of one column (answer tokens) and of several (prompt passes), the pass count and ten stage tick counts
+/// (CNTVCT on the core that ran the job; with helpers, what that core waited), then the counter's rate. Printed raw
+/// (the 23 words) and as ms per pass per stage.
+#[cfg(feature = "prof")]
+fn p_model_prof(r: &[u8], freq: u64) {
+    const NAMES: [&str; 10] = ["embed", "norm", "quantize", "Wq Wk Wv", "attention", "Wo", "Wgate Wup", "swiglu", "Wdown", "head"];
+    const BYTES: usize = 8 * (2 * (1 + NAMES.len()) + 1);
+    let Some(t) = r.len().checked_sub(BYTES).and_then(|o| r.get(o..)) else {
+        kprint!(" [P-model-prof] FAIL the result region is shorter than the stage table\n");
+        return;
+    };
+    let w = |i: usize| u64::from_le_bytes([t[i * 8], t[i * 8 + 1], t[i * 8 + 2], t[i * 8 + 3], t[i * 8 + 4], t[i * 8 + 5], t[i * 8 + 6], t[i * 8 + 7]]);
+    kprint!(" [P-model-prof] the 23 words:");
+    for i in 0..23 {
+        kprint!(" {}", w(i));
+    }
+    kprint!("\n");
+    let hz = if w(22) == 0 { freq } else { w(22) };
+    for (row, what) in [(0usize, "answer token (passes of one column)"), (11, "prompt pass (passes of several columns)")] {
+        let n = w(row).max(1);
+        let total: u64 = (1..=10).map(|k| w(row + k)).sum();
+        kprint!(" [P-model-prof] {}: {} passes, {} us per pass in the ten stages;", what, w(row), total * 1_000_000 / hz / n);
+        for (k, name) in NAMES.iter().enumerate() {
+            let v = w(row + 1 + k);
+            kprint!(" {} {} us ({}.{} %){}", name, v * 1_000_000 / hz / n, v * 100 / total.max(1), v * 1000 / total.max(1) % 10, if k + 1 < NAMES.len() { "," } else { "" });
+        }
+        kprint!("\n");
+    }
+}
+
 /// `[P-model-real]` (bench `modelreal`, CM5 `smpengine`): the REAL language model, published by p_model_emmc and
 /// admitted IN PLACE on worker `a`, answers the golden window. Core 0 builds the explainer prompt from the window the
 /// way `hnx-lm entry` does (guard A, Neuro's system prompt with the closed schema for the ids shown, the user framing,
@@ -21839,6 +21871,8 @@ fn p_model_real(a: &mut arch_aarch64::smp::Port, helper: &mut arch_aarch64::smp:
         if identical && pair_line.0 && pair_line3.0 { "PASS" } else { "FAIL" }, a.idx, helper.idx, pair_line.1, helper3, pair_line3.1, arch_aarch64::smp::pair_helped(), if identical { "the same bytes" } else { "DIFFERENT bytes" }, identical,
         total_ms, ONE_CORE_MS, ONE_CORE_MS * 100 / total_ms.max(1) / 100, ONE_CORE_MS * 100 / total_ms.max(1) % 100
     );
+    #[cfg(feature = "prof")]
+    p_model_prof(r, freq);
     if !identical {
         kprint!(" model-real: first differing offset {} (device {} B, host {} B); device bytes from there: ", diff_at, answer.len(), golden.len());
         for &c in answer.iter().skip(diff_at).take(160) {

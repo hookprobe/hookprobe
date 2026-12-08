@@ -65,6 +65,7 @@ FORBIDDEN = {
     "soctemp": "M2.4 bench: SoC temperature read from EL1; an engine job takes its helpers from the worker-core budget (enclosure run and the operator decide)",
     "heatrow": "M2.4 bench: back-to-back engine jobs with the real SoC sensor read every 10 s ([P-model-heat])",
     "attn15": "bench: the Conductor's experimental 15-bit attention scores in the engine image (changes the numbers); one timing row",
+    "prof": "bench: the Conductor's stage timer in the engine image ([P-model-prof]); one timing row",
     "shedmid": "M2.4 bench: the faked temperature goes hot and cool in the middle of an engine job ([P-model-shed])",
     "soctemp-fake": "M2.4 bench: a build-time fake temperature reading, to walk the shed path on a cool board",
     "el0lend": "M3.5e internal: lending code for a stream core (bench and gate builds only)",

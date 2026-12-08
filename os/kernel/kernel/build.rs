@@ -73,13 +73,17 @@ fn main() {
         let cm5 = std::env::var("CARGO_FEATURE_CM5").is_ok();
         // bench `coarse-bench` (CM5 only): the engine image understands the cheaper-product flag
         // bench `attn15` (CM5 only): the Conductor's 15-bit attention scores, an experiment
-        let feat = match (cm5, std::env::var("CARGO_FEATURE_COARSE_BENCH").is_ok(), std::env::var("CARGO_FEATURE_ATTN15").is_ok()) {
-            (true, true, true) => Some("cm5,coarse-bench,attn15"),
-            (true, false, true) => Some("cm5,attn15"),
-            (true, true, false) => Some("cm5,coarse-bench"),
-            (true, false, false) => Some("cm5"),
-            _ => None,
-        };
+        // bench `prof` (CM5 only): the Conductor's stage timer in the engine image
+        let mut feat = String::new();
+        if cm5 {
+            feat.push_str("cm5");
+            for (env, f) in [("CARGO_FEATURE_COARSE_BENCH", ",coarse-bench"), ("CARGO_FEATURE_ATTN15", ",attn15"), ("CARGO_FEATURE_PROF", ",prof")] {
+                if std::env::var(env).is_ok() {
+                    feat.push_str(f);
+                }
+            }
+        }
+        let feat = (!feat.is_empty()).then_some(feat.as_str());
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "worker-engine", "workerengine-target", feat, "worker_engine.elf");
         engine_byte_load_gate(&std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("worker_engine.elf"));
     }
