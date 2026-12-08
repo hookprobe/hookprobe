@@ -377,6 +377,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hpsf"
+version = "0.0.26"
+dependencies = [
+ "hpsf",
+ "sha2",
+]
+
+[[package]]
 name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
