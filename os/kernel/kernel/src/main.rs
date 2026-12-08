@@ -314,6 +314,9 @@ mod harness; #[cfg(feature = "kr2")] mod wlboot; // ADR 0074 D3 (KR-2 PR-3): boo
 // Bench `apjoin`: one Conductor job joined from the access point loop (KR-11 on the device, first step).
 #[cfg(feature = "apjoin")]
 mod apjoin;
+// Bench `apmodel`: a model for the worker cores in an access point image, loaded while the access point serves.
+#[cfg(feature = "apmodel")]
+mod apmodel;
 
 const NTHREADS: usize = 5; // IPC consumer/producer + priority H/M/L
 const STACK_SIZE: usize = 0x4000; // 16 KiB per thread
@@ -19199,7 +19202,8 @@ fn p_smp_timer(a: &mut arch_aarch64::smp::Port, b: &mut arch_aarch64::smp::Port,
 }
 
 /// ADR 0060 S2b gate model (built by tools/build/worker-engine-model on the build host; see build.rs).
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+// Bench `apmodel` (an AP image) uses only `PK` from this module; the gate model's bytes are not referenced there.
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 mod engine_gate {
     pub static PREFIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model.prefix"));
     pub static BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model.bundle"));
@@ -19937,6 +19941,8 @@ mod smpship {
             unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) m, options(nomem, nostack)) };
             m & 0xff_00ff_ffff
         };
+        #[cfg(feature = "apmodel")]
+        crate::apmodel::reserve(&inv);
         #[cfg(feature = "apengine")]
         let (engine_bytes, engine_ms) = {
             let t = now().0;
@@ -20005,6 +20011,13 @@ mod smpship {
         let (mut n, mut ok, mut ticks) = (0u32, 0u32, 0u64);
         for p in pool.iter_mut().flatten() {
             n += 1;
+            // bench `apmodel`: a worker that is running a model call is not sent an echo (its answer would be taken
+            // for the call's, and core 0 would wait 100 ms for it)
+            #[cfg(feature = "apmodel")]
+            if p.heartbeat().2 != 0 {
+                ok += 1;
+                continue;
+            }
             let t = p.heartbeat().0;
             ticks += t.wrapping_sub(last[p.idx]);
             last[p.idx] = t;
@@ -20399,7 +20412,7 @@ fn p_mem_model(inv: Option<&boot_abi::fdt::Inventory>) {
 /// The model region as core 0's loader holds it (design note C2). The loader is the region's only writer; every
 /// write bumps a generation. `verify` seals the generation it checked; `publish` hands the region to the workers
 /// only while that seal is current, so bytes changed after verify are never published.
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 struct ModelRegion<'a> {
     bytes: &'a mut [u8],
     gen: u32,
@@ -20407,7 +20420,7 @@ struct ModelRegion<'a> {
     /// The turn this region's model is verified for (the signed role bit offered to the loader).
     turn: u32,
 }
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 impl<'a> ModelRegion<'a> {
     fn new(bytes: &'a mut [u8]) -> Self {
         ModelRegion { bytes, gen: 0, sealed: None, turn: neuro_hnx::feature::TURN_EXPLAIN }
@@ -20740,9 +20753,9 @@ fn p_model_emmc() {
 /// this build's (A76 on CM5). The field is the turn the model is being verified for: the signed role bit this
 /// platform offers (`neuro_hnx::feature::TURN_EXPLAIN` for the first model volume / window,
 /// `TURN_INVESTIGATE` for the second). The loader refuses a model whose signed header requires the other turn.
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 struct KernelModelTrust(u32);
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 impl KernelModelTrust {
     /// What core 0 offers a model at its own verification: the turn's bit and (KR-10) the matrix products the worker
     /// engine of this image serves. A header that asks for more is refused (`Refusal::Features`); the bare
@@ -20751,7 +20764,7 @@ impl KernelModelTrust {
         Self(turn | neuro_hnx::feature::PRODUCT_KQF)
     }
 }
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 impl neuro_hnx::Platform for KernelModelTrust {
     fn target(&self) -> u8 {
         if cfg!(feature = "cm5") {
@@ -20788,7 +20801,7 @@ impl neuro_hnx::Platform for KernelModelTrust {
 /// Signature over the header, then every segment against its Merkle leaf (neuro_hnx::Loader, unchanged). Model phase
 /// 2 (PR #1838): the segments are the signed header's (`segment_size()`, checked by [`model_segments`]: 64 KiB for
 /// the gate model, 2 MiB for `hnx-lm pack`), never a constant; the bundle must be exactly the declared payload.
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 fn verify_model(prefix: &[u8], bundle: &[u8], turn: u32) -> bool {
     let Ok(mut l) = neuro_hnx::Loader::open(prefix, &KernelModelTrust::of(turn)) else { return false };
     let h = *l.header();
@@ -20815,7 +20828,7 @@ fn verify_model(prefix: &[u8], bundle: &[u8], turn: u32) -> bool {
 
 /// Model phase 2 item 1: an HNX bundle's segment geometry from its header alone (`hal::modelplan::segments`): the
 /// size a power of two in [4 KiB, 2 MiB], at most 16,384 segments, exactly the ones the payload needs.
-#[cfg(any(feature = "smpboot", feature = "smpengine"))]
+#[cfg(any(feature = "smpboot", feature = "smpengine", feature = "apmodel"))]
 fn model_segments(h: &neuro_hnx::Header) -> Result<u64, hal::modelplan::SegRefusal> {
     hal::modelplan::segments(h.segment_size() as u64, u64::from(h.n_segments), h.manifest.payload_bytes)
 }

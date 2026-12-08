@@ -81,7 +81,7 @@ fn main() {
         engine_byte_load_gate(&std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("worker_engine.elf"));
     }
     // The engine gate's signed model: QEMU `smpboot`, and the CM5 bench `smpengine` (P4, built for the A76 target).
-    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() || std::env::var("CARGO_FEATURE_SMPENGINE").is_ok() {
+    if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() || std::env::var("CARGO_FEATURE_SMPENGINE").is_ok() || std::env::var("CARGO_FEATURE_APMODEL").is_ok() {
         build_worker_engine_model(&dir, &std::env::var("OUT_DIR").unwrap());
     }
     // Bench `apjoin` (CM5 AP image): the ELF is built for the store package only (heqk-sign workload --kind 1); the
