@@ -68,6 +68,9 @@ All four items this section first listed are built and merged, with what they tu
 Left on the Conductor's side, none of it startable today:
 - Neuro's result tables are mirrored as results88 (doc 91 passed): `neuro_contract::results`, 1,639 vectors.
   The stop rule scoped by sign is in `harness::inv_result` (#2128, 130 vectors).
+- Neuro's doc 93 (2026-12-08, passed) is mirrored: the exposure sentence names the class's count of
+  weaknesses CISA marks as exploitable automatically (`Exposure::automatable`, 110 vectors), and the harness
+  takes a tool result of up to 640 bytes.
 - ftN (the investigation model doc 91 passed with) is packed, runs through the harness on the build host and
   is FAITHFUL against llama.cpp on the spent set (`FIDELITY.md`, 2026-12-07). Until a device run, ftM is the
   investigation model on the device.

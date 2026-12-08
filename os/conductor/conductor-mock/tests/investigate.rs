@@ -526,3 +526,22 @@ fn the_capability_names_the_turn() {
     assert_eq!(op::ALLOWED, op::INFER | op::EMBED | op::CLASSIFY | op::INVESTIGATE);
     assert_eq!(op::INVESTIGATE.count_ones(), 1);
 }
+
+/// The device's own sentences always fit: the longest result `neuro_contract::results` can write is within
+/// the harness's limit for one result, and a job's full budget of such results still fits the prompt with
+/// the largest context.
+#[test]
+fn the_longest_tool_result_fits_the_harness() {
+    use conductor_core::limits::{MAX_CONTEXT, MAX_PROMPT, MAX_STEPS, MAX_TOOL_RESULT};
+    assert!(neuro_contract::results::EXPOSURE_MAX <= MAX_TOOL_RESULT);
+    let longest_tool = TOOLS.iter().map(|t| t.name.len()).max().unwrap();
+    let head = "\nRESULT ".len() + longest_tool + 1 + neuro_contract::ID_MAX + 2;
+    assert!(MAX_CONTEXT + usize::from(MAX_STEPS) * (head + MAX_TOOL_RESULT) <= MAX_PROMPT, "{}", MAX_CONTEXT + usize::from(MAX_STEPS) * (head + MAX_TOOL_RESULT));
+    // A result of exactly the limit is taken, one byte more is a failed tool.
+    for (len, want) in [(MAX_TOOL_RESULT, Outcome::Investigated(Investigation::NoCheck)), (MAX_TOOL_RESULT + 1, Outcome::Aborted(Abort::ToolFailed))] {
+        let mut k = kernel();
+        typed(&mut k, Finding::None, &"x".repeat(len));
+        let (r, _) = run(&job(bit::INV_ALL, &[CARD]), &mut k, vec![call("lookup_exposure", ASK_H1), "No further check is needed.".into()]);
+        assert_eq!(r.outcome, Some(want), "{len} bytes");
+    }
+}

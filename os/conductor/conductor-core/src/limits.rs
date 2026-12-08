@@ -15,8 +15,10 @@ pub const MAX_PROMPT: usize = 8192;
 pub const MAX_OUTPUT: usize = 4096;
 /// Bytes of one response CHUNK frame's payload.
 pub const MAX_CHUNK: usize = 1024;
-/// Bytes of one tool result returned by the device.
-pub const MAX_TOOL_RESULT: usize = 512;
+/// Bytes of one tool result returned by the device. 640 since 2026-12-08 (it was 512): the longest result
+/// `neuro_contract::results` can write is `EXPOSURE_MAX` = 572, so a tool's own sentence is never refused for
+/// its size. Eight results of this size, their heads and the cards still fit `MAX_PROMPT`.
+pub const MAX_TOOL_RESULT: usize = 640;
 /// Model calls per job (each call is a new single-use capability).
 pub const MAX_STEPS: u8 = 8;
 /// Refused tool calls before the job is rejected (stops injection loops).

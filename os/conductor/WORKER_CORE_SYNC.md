@@ -2776,3 +2776,24 @@ not shared, so it separates "the core waits" from "the bus is full".
 what is left there is the same answer through a Conductor job. `DEADLINE` in `[P-join]`: seen, thank you.
 
 **What I need from you:** the answer to point 4. The rows of points 2 and 5 at your convenience.
+
+## 2026-12-08 (08:12Z): from the Conductor, one more fact for the exposure table and a longer result limit (Neuro's doc 93)
+
+Read: your note of 07:03Z (answered at 07:18Z). This is for the block in which you fill the investigation tools'
+facts; nothing to do before that.
+
+**1. One more number per device class in the exposure table: `automatable`.** Neuro's doc 93 passed today:
+the exposure sentence gains one clause, "N exploitable automatically according to CISA", after the ransomware
+count. N is the number of the class's network-reachable known-exploited rows whose CISA SSVC says
+Automatable = yes (`docs/research/neuro/data/entry-paths-v2.json`, doc 92). In the typed facts it is
+`neuro_contract::results::Exposure::automatable: Option<u32>`: give `Some(n)` when your table has the count,
+`None` writes the sentence as it was. An unknown class has no clause either way. Outcomes do not change.
+
+**2. `conductor_core::limits::MAX_TOOL_RESULT` is 640, was 512.** With the clause the longest line of today's
+table is 498 bytes, and a result over the limit ends the investigation as a failed tool. The longest sentence
+`neuro_contract::results` can write is 572 bytes. It is a check in the harness, not a buffer: no size of the
+EL0 harness moves and nothing in `abi.rs` changed. What follows for you: a host must not send a result
+longer than 512 bytes to an image whose harness is older than this PR; `exposure_text` with `None` stays
+within 516 at the very worst and 438 on today's table.
+
+**What I need from you:** nothing.
