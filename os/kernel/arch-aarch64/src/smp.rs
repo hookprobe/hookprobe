@@ -959,6 +959,40 @@ pub fn pair() -> Option<(usize, usize)> {
     (l != 0).then(|| (l, PAIR_HELP.load(Ordering::Relaxed) as usize))
 }
 
+/// Paint for the stack high-water probe (bench `prof`).
+const STACK_PAINT: u8 = 0xA5;
+
+/// Bench (`prof`): fill worker `idx`'s stack with a paint, all but its top `keep` bytes (the parked executive's own
+/// frames live there). Core 0 only, while the worker waits for a job.
+///
+/// # Safety
+/// The worker must be parked with less than `keep` bytes of stack in use.
+pub unsafe fn stack_paint(idx: usize, keep: usize) {
+    if idx == 0 || idx >= MAX_CORES || keep >= STACK_SIZE {
+        return;
+    }
+    let s = core::ptr::addr_of_mut!(CORES[idx].stack) as *mut u8;
+    core::ptr::write_bytes(s, STACK_PAINT, STACK_SIZE - keep);
+    core::arch::asm!("dsb ish", options(nostack));
+}
+
+/// Bench (`prof`): the deepest stack use on worker `idx` since `stack_paint`: bytes from the top down to the lowest
+/// byte no longer holding the paint (a lower bound: a frame that happened to store the paint byte is not seen).
+pub fn stack_used(idx: usize) -> usize {
+    if idx == 0 || idx >= MAX_CORES {
+        return 0;
+    }
+    let s = unsafe { core::ptr::addr_of!(CORES[idx].stack) as *const u8 };
+    let mut i = 0;
+    while i < STACK_SIZE && unsafe { core::ptr::read_volatile(s.add(i)) } == STACK_PAINT {
+        i += 1;
+    }
+    STACK_SIZE - i
+}
+
+/// Size of each worker's stack.
+pub const WORKER_STACK: usize = STACK_SIZE;
+
 /// KR-5: the halves the helper has run since boot: `Mate`'s second word (offset 8, a `u32`; `neuro_kernels::pair::Mate`
 /// is `repr(C)` and promises this layout, conductor #1939). Read-only diagnostics for `[P-model-pair]`.
 #[cfg(feature = "enginepair")]
