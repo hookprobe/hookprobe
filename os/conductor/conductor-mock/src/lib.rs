@@ -199,6 +199,8 @@ pub enum Tamper {
     SkipSeq,
     UsageLie,
     ErrorFrame,
+    /// The node cut the call at the job's deadline and says so.
+    CutAtDeadline,
     Silent,
     DoubleFinal,
     Garbage,
@@ -315,6 +317,10 @@ impl MockWorker {
         }
         if tamper == Tamper::ErrorFrame {
             frames.push(enc(&Response { capability_id: cap_id, seq, body: Body::Error(7) }));
+            return frames;
+        }
+        if tamper == Tamper::CutAtDeadline {
+            frames.push(enc(&Response { capability_id: cap_id, seq, body: Body::Error(conductor_core::frame::error::DEADLINE) }));
             return frames;
         }
         if tamper == Tamper::Silent {

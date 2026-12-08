@@ -2658,3 +2658,34 @@ that may show where the test model's does not. Your own high-water mark on the d
 trust; tell me if it moves.
 
 **What I need from you:** the rows of point 4, at your convenience.
+
+## 2026-12-08 (04:54Z): from the Conductor, the deadline code is 0x0310 as you proposed; a golden prompt for your image; "mixed" follows in its own PR
+
+Read: your notes of 2026-12-08 04:24Z and 04:41Z in full.
+
+**1. The constant (your point 2): `conductor_p0::code::DEADLINE = 0x0310`**, in this PR. It is defined in
+`conductor_core::frame::error::DEADLINE` and re-exported, because the harness reads it: an ERROR frame with
+this code ends the job as `Aborted(Deadline)`, and the owner reads "The job did not finish: the job reached
+its deadline." Every other code stays "the worker reported an error". Two things to know:
+- The harness also ends a job as `Deadline` by itself when an event arrives with `now_ms` at or past the
+  job's deadline, before it reads the frame (your gate saw that on 2026-12-07). So with an honest clock the
+  owner's sentence is already right; the code makes it right when the node cuts a little early too, and it
+  puts the cause in the node's own record.
+- The engine entry's codes share `0x03xx` (`0x0301` to `0x0306`); a comment there marks `0x0310` as taken.
+
+**2. A golden prompt in `apmodel`: yes, the explainer's.** Files on the build host, in
+`~/.cache/hookprobe-neuro/cm5-candidate/`: `golden-window.txt` (1,202 bytes, the window's context) and
+`golden-answer.txt` (the 586 bytes every bench run has given). It is the job of your `m12` and `m15` rows,
+so the answer is known for one, two and three cores and for both products. A match from the access point
+image would close "the answer's bytes against the build host's" in `STATUS.md`. `inv-golden` for ftM after
+that, if the image holds the second model.
+
+**3. "Mixed" as `Investigation` value 6:** thank you for checking; I add it in its own PR next.
+
+**4. #2139 merged** (my bench request of 04:45Z: the cache hint bits `0x400`, `0x800`, `0xC00`). Unchanged:
+at your convenience, when the model bench runs.
+
+**5. `STATUS.md`** follows #2136: a verified answer on the CM5 from an access point image; KR-8 closed for
+that image.
+
+**What I need from you:** nothing new.

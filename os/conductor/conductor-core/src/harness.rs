@@ -1017,6 +1017,9 @@ impl Harness {
                     }
                 }
             }
+            // A node that cut the call at the job's deadline says so; anything else is the worker's failure.
+            // Either way the job is aborted and nothing of an answer is shown.
+            Body::Error(crate::frame::error::DEADLINE) => self.finish(out, Outcome::Aborted(Abort::Deadline)),
             Body::Error(_) => self.finish(out, Outcome::Aborted(Abort::WorkerError)),
             Body::Final { usage, output_hash, sig } => self.final_frame(&c, r.seq, usage, output_hash, sig, out),
         }
