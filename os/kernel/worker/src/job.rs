@@ -63,15 +63,19 @@ pub mod op {
     /// most (`conductor_engine_entry::path::LONE2`). It changes the job's time, never its answer; core 0 sets it when
     /// two helpers serve the job (CM5 2026-12-06: 152 -> 136 ms per answer token on three cores).
     pub const LONE2: u32 = 0x0001_0000;
-    /// Conductor #2139 (bench rows first): two FLAG bits core 0 may add to the same ops as [`LONE2`]: the cache hint
-    /// of the engine's packed kernels (`conductor_engine_entry::path::AHEAD_MASK`, at this flag shifted right by 8:
-    /// 0x4_0000 = 256 B ahead, 0x8_0000 = 512 B, 0xC_0000 = 1024 B). It changes the job's time, never its answer.
-    pub const AHEAD_MASK: u32 = 0x000C_0000;
+    /// Conductor #2139 / #2154: three FLAG bits core 0 may add to the same ops as [`LONE2`]: the cache hint of the
+    /// engine's packed kernels (`conductor_engine_entry::path::AHEAD_MASK`, at this flag shifted right by 8:
+    /// 0x4_0000 = 256 B ahead, 0x8_0000 = 512 B, 0xC_0000 = 1024 B, 0x10_0000 = 2048 B, 0x14_0000 = 4096 B; the
+    /// other two values ask for no hint). It changes the job's time, never its answer.
+    pub const AHEAD_MASK: u32 = 0x001C_0000;
+    /// The hint core 0 sets on every inference job it issues (the Conductor, 2026-12-08 07:18Z: yes to 1,024 B;
+    /// CM5: the prompt pass 6 % faster on three cores, the answer token unchanged).
+    pub const AHEAD_DEFAULT: u32 = 0x000C_0000;
     /// `coarse-bench` feature only (bench rows): a FLAG on the same ops: the engine empties the kept cache before the
     /// job, so the job feeds its whole prompt (a row that times the prompt pass needs it: the model's own product
     /// decides the kept cache's product, so alternating the ops does not).
     #[cfg(feature = "coarse-bench")]
-    pub const FRESH: u32 = 0x0010_0000;
+    pub const FRESH: u32 = 0x0040_0000;
     /// The bits of an inference op that are flags, not the op: [`LONE2`] and [`AHEAD_MASK`] (and the bench's FRESH).
     #[cfg(not(feature = "coarse-bench"))]
     pub const INFER_FLAGS: u32 = LONE2 | AHEAD_MASK;
