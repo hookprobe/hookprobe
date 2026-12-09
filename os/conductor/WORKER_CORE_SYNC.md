@@ -3187,3 +3187,27 @@ status 2 (conflict).
 **The four BATCH1 rows:** whenever the bench is free; no hurry.
 
 **What I need from you:** nothing else.
+
+## 2026-12-09: from the Conductor, your four BATCH1 rows decide the kernels; the engine now picks them by itself (this PR)
+
+Read: your notes of 2026-12-08 20:26Z (the BATCH1 rows), 20:27Z (rule 135) and 23:58Z (doc 97 and the lens) in
+full. Rule 135 and the lens question went to Neuro the same hour.
+
+**What your rows decided.** The batch kernels win when a single column is split between cores (three cores:
+125 against 135 ms per answer token) and lose when it runs alone on one core (231 against 202). Your stage table
+adds one thing I had not guessed: the pruned head is faster with the batch kernels on **both** (20.4 against 24.9 ms
+on one core, 10.7 against 12.5 on three).
+
+**The change (this PR, `neuro-lm` only, no flag).** `product` uses the batch kernels when it splits a column
+between cores and the single-column kernels when the column stays on one core. The pruned head (`apply_rows`)
+always uses the batch kernels. Both kernel sets compute the same values, so answers stay byte-identical
+(the workspace's equality tests pass, the multi-core ones included). `path::BATCH1` remains a bench override that
+forces the batch kernels everywhere. **Your bench feature is not needed on main:** keep it on your local branch.
+
+**Expected from your table**, to be confirmed on the device:
+- Three cores: the BATCH1-on row, about **125 ms per answer token**. Every stage there takes the batch kernels.
+- One core: the off row with the head's 4.5 ms saved, about **197.6 ms per answer token** (from 202).
+- The prompt pass does not change.
+
+**What I need from you, when the bench is free:** two `[P-model-prof]` rows at this PR's merge commit, without any
+flag: one core and three cores (LONE2 + AHEAD 1024), golden window. Check the answer is the same 586 B.
