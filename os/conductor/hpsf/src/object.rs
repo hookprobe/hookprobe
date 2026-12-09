@@ -245,6 +245,39 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(h)
     }
 
+    /// Read staged chunk `index` of `transfer` into `out` and check it against its hash: the hash.
+    pub(crate) fn read_staged(&mut self, transfer: u32, index: u16, out: &mut [u8]) -> Result<[u8; 32], FsError> {
+        if !self.load(staged_key(transfer, index))? {
+            return Err(FsError::Missing);
+        }
+        let mut x = Extent::default();
+        each_extent(&self.scratch, &mut |e| x = e)?;
+        self.read_extent(x, out)?;
+        Ok(x.hash)
+    }
+
+    fn read_extent(&mut self, x: Extent, out: &mut [u8]) -> Result<usize, FsError> {
+        let len = x.blocks as usize * BLOCK;
+        let dst = out.get_mut(..len).ok_or(FsError::Size)?;
+        for (i, b) in dst.chunks_exact_mut(BLOCK).enumerate() {
+            let b: &mut Block = b.try_into().map_err(|_| FsError::Size)?;
+            self.dev.read(x.start + i as u64, b)?;
+        }
+        if hash(dst) != x.hash {
+            return Err(FsError::Corrupt);
+        }
+        Ok(len)
+    }
+
+    /// The chunk hashes of object `id`'s record, into `out`: how many.
+    pub(crate) fn object_hashes(&mut self, id: u64, out: &mut [[u8; 32]; MAX_CHUNKS]) -> Result<usize, FsError> {
+        let info = self.object(id)?.ok_or(FsError::Missing)?;
+        for (i, o) in out.iter_mut().take(info.chunks).enumerate() {
+            *o = Extent::get(&self.scratch, REC_HEAD + MANIFEST_MAX + i * EXT_BYTES).hash;
+        }
+        Ok(info.chunks)
+    }
+
     /// Forget the first `count` staged chunks of an abandoned transfer. Their blocks are freed once no root
     /// in the ring names them.
     pub fn abandon_transfer(&mut self, transfer: u32, count: u16) -> Result<(), FsError> {
@@ -258,6 +291,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// chunk must be there and hash to the value the client declares for it, or nothing changes. If `id` exists,
     /// this is its next generation. Returns the generation; the next commit makes it durable.
     pub fn commit_object(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<u64, FsError> {
+        self.commit_record(id, transfer, hashes, manifest, None)
+    }
+
+    /// [`Fs::commit_object`] with the generation given: replication keeps the primary's ([`crate::replica`]).
+    pub(crate) fn commit_record(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8], generation: Option<u64>) -> Result<u64, FsError> {
         if id >> TABLE_SHIFT != 0 || transfer >> 24 != 0 {
             return Err(FsError::Key);
         }
@@ -274,7 +312,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 return Err(FsError::Mismatch);
             }
         }
-        let generation = if self.load(key(OBJECTS, id))? { record_info(&self.scratch)?.generation + 1 } else { 1 };
+        let generation = match generation {
+            Some(g) => g,
+            None if self.load(key(OBJECTS, id))? => record_info(&self.scratch)?.generation + 1,
+            None => 1,
+        };
         let b = &mut self.scratch;
         b.fill(0);
         put(b, 0, REC);
@@ -322,16 +364,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Err(FsError::Missing);
         }
         let x = Extent::get(&self.scratch, REC_HEAD + MANIFEST_MAX + index * EXT_BYTES);
-        let len = x.blocks as usize * BLOCK;
-        let dst = out.get_mut(..len).ok_or(FsError::Size)?;
-        for (i, b) in dst.chunks_exact_mut(BLOCK).enumerate() {
-            let b: &mut Block = b.try_into().map_err(|_| FsError::Size)?;
-            self.dev.read(x.start + i as u64, b)?;
-        }
-        if hash(dst) != x.hash {
-            return Err(FsError::Corrupt);
-        }
-        Ok(len)
+        self.read_extent(x, out)
     }
 
     /// Remove object `id` from the current tree. Every snapshot that holds it keeps it.
@@ -345,6 +378,22 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Every object id in the current tree, in order.
     pub fn list_objects(&mut self, visit: &mut dyn FnMut(u64)) -> Result<(), FsError> {
         tree::for_each(&mut self.dev, self.node, self.tree, key(OBJECTS, 0), key(OBJECTS + 1, 0), &mut |k, _| visit(k & LOW))
+    }
+
+    /// The first object id at or after `from`, if any: a cursor that needs nothing kept between calls.
+    pub fn next_object(&mut self, from: u64) -> Result<Option<u64>, FsError> {
+        if from >> TABLE_SHIFT != 0 {
+            return Ok(None);
+        }
+        Ok(tree::first(&mut self.dev, self.node, self.tree, key(OBJECTS, from), key(OBJECTS + 1, 0))?.map(|(k, _)| k & LOW))
+    }
+
+    /// Forget every staged chunk, of every transfer.
+    pub(crate) fn clear_staged(&mut self) -> Result<(), FsError> {
+        while let Some((k, _)) = tree::first(&mut self.dev, self.node, self.tree, key(STAGED, 0), key(STAGED + 1, 0))? {
+            self.set(k, Ptr::NONE)?;
+        }
+        Ok(())
     }
 
     /// Commit, then record snapshot `number` of that commit with an encrypted `label` and a lock until
