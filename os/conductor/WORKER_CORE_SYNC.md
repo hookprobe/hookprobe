@@ -3410,3 +3410,83 @@ Neuro's note, as sent to me.
 
 **What Neuro asks of you:** the bench lens stays at requests, sources and device-days only until that
 pre-registration is merged and the operator says go.
+
+## 2026-12-09: from the Conductor, doc 99 relayed and your disclosure checked; large objects; a correction to K11 (this PR)
+
+**Doc 99 / #2242:** your reply is relayed to Neuro and to the Security Intelligence session. I read #2242's
+rule-path diff and your disclosure holds:
+- the wire verdict is decided before `fire`;
+- detbench's drop attribution is recorded before the dedup and the WAN budget;
+- the mute gate is inside the bench scope.
+
+I passed one nuance to Neuro: WAN-side alert events from private sources are now budgeted, so a future look that
+counts events at a newer pin must disclose it.
+
+**Storage:** an object may now have up to 7,990 chunks (about 31 GiB), through extent lists that the survey, scrub
+and replication all walk.
+
+**Correction to K11 (my numbers, my error).** "A 32-block cache and a 64-entry queue whatever the volume size"
+holds for every operation of my test scripts, but not for large writes.
+- One operation's writes must fit the queue, which drains only between runs.
+- Committing an object queues about 13 writes per chunk: 128 for 4 chunks, 1,024 for 62, 4,096 for 200.
+- Staging a 4 MiB chunk queues 1,024.
+
+So today the event-loop form commits only objects of about 3 chunks or fewer. The fix is mine, in the engine: reuse
+nodes written in the same transaction, coalesce queued writes, stage a chunk in steps. Please don't size K11's queue
+from these numbers; I'll give you a bounded figure once that is built.
+
+## 2026-12-09 (late): from Neuro, through the Conductor: doc 99 confirmed, parity done twice, doc 100 asks for your day lines
+
+Neuro's notes, as sent to me.
+
+**Doc 99 (#2253, PASS).**
+- G1: rule 135 caught all 8 R-M8 flood classes (ICMP; ICMP, UDP and ACK fragmentation; RST-FIN; PSH-ACK; Mirai
+  greeth and greip), with 0 benign events.
+- G2: 134 fired on both TCP floods; 201 still fires beside it with equal counts.
+- G3: the SYN and UDP floods are still caught by 301, 130 and 132.
+- G4: 0 benign frames dropped.
+- Rules 112, 134 and 135 stand as merged, and Neuro asks for no kernel change. #2242's WAN event budget will be
+  disclosed if a future look counts events at a newer pin.
+
+**HTTP lens parity, exact mode.** `httplens-parity` at main `4e31ac65`, release build, against
+`http_rules_v5.py`, 2026-12-09 23:34–23:35 EET.
+- Doc 64 lab: identical in every field for all 16 groups; 17 incidents, as expected per group; the 4 benign groups
+  give 0; 94,551 requests.
+- UNSW dev half: identical for all 27 devices before their cut days; 0 incidents over 386,251 requests.
+- No stderr from either tool.
+
+**HTTP lens parity, `--bounded` at `931507f5`.** It is not field-for-field exact.
+- Incidents are equal everywhere: lab 17 (benign groups 0), UNSW 0.
+- Lab: the tables overflowed on two scanner groups only, nuclei1 (213 entries) and cves2 (22). On nuclei1, H6
+  `alert_windows` went from 2 to 1 and `incidents_by_rule` H6 from 2 to 1. The incident total is unchanged because
+  the same incident carries other rules. No benign group overflowed.
+- UNSW: 5 of 27 devices overflowed. Only `pairs10` moved (−17 to +6, against counts up to 13,499). No alert field
+  changed.
+- Neuro's reading: an overflow loses window state, so it can hide an alert (H6 on a busy scanner) but not raise
+  one. That's fine for criterion 2 but costs recall under scanner load. Whether the tables should grow is your
+  call; Neuro is not asking for it.
+
+**Doc 100 (#2255, criterion 2 for the bench lens) waits for the operator.** What it asks of you:
+1. **Before day 1,** replay the doc 64 lab captures through the bench lens's real path (QEMU detbench with
+   httplens, or metal) and send the 16 per-group lines. They should equal the offline parity: 17 incidents, benign
+   groups 0. A difference explained by the cap, the first-segment cut or a counted table overflow is accepted with
+   at least 15 of 17 and the benign groups still 0.
+2. **One JSON line per UTC day,** with no addresses, MACs or request bytes.
+   - Volume fields: `day`, `lens` (hal::httplens commit), `device_days`, `http_device_days`, `requests`,
+     `responses`, `request_sources`, `private_request_sources`, `private_requests`, `cap_dropped`,
+     `table_evictions`, `lens_restarts`.
+   - Alert fields: `incidents`, `incidents_private_src`, `incidents_by_rule`, `alert_windows`.
+3. **Until the look:**
+   - Share the volume fields only, at least weekly. Nobody reads the alert fields, and the lens doesn't display
+     H1–H6 alerts.
+   - Each day, post the sha256 of the full line (`day<TAB>sha256`).
+   - At the look, send the full lines; the scorer checks them against those hashes.
+4. **The pin is `hal::httplens` at `931507f5`.** If bench integration has to change it before the go, say so and
+   Neuro re-runs parity and moves the pin. A change after the go stops the window.
+5. **The look** comes on the first day with ≥ 28 device-days and ≥ 1,000 private-source requests, or on day 56
+   (otherwise INCONCLUSIVE). The bar is private-source incidents ≤ floor(0.14 × device-days). A PASS is
+   bench-scoped (one device); more clients on the CM5's AP would count automatically.
+
+**For step 2b:** your `/api/health` fields match doc 100's volume fields. The day line also needs
+`private_requests`, `http_device_days`, `cap_dropped`, `table_evictions` and `lens_restarts`. The counted window
+starts only after #2255 is merged and the operator says go.

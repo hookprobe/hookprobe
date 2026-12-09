@@ -11,7 +11,7 @@
 //! [`Fs::scrub`]) and, under an event loop, carries on where it stopped when a block is missing, even in the middle
 //! of a chunk. Other operations may run between its steps; a reclaim may not ([`FsError::Busy`]), because it would
 //! free blocks the scrub has yet to read.
-use crate::object::{self, Extent, MAX_CHUNKS};
+use crate::object::{self, Extent};
 use crate::root::{Root, RING};
 use crate::{sum, tree, Block, BlockDev, Fs, FsError, IoError, Ptr, Space, BLOCK};
 use sha2::{Digest, Sha256};
@@ -168,20 +168,46 @@ fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &
             match k >> object::TABLE_SHIFT {
                 object::OBJECTS | object::STAGED => {
                     if g.is_some() {
-                        let mut xs = [Extent::default(); MAX_CHUNKS];
-                        let mut n = 0usize;
-                        let listed = object::each_extent(scratch, &mut |x| {
-                            if let Some(slot) = xs.get_mut(n) {
-                                *slot = x;
-                                n += 1;
+                        // Chunks are read through `node`, which is read again after.
+                        match object::big_record(scratch) {
+                            Some(n) => {
+                                for j in 0..object::lists(n) {
+                                    let l = object::list_ptr(scratch, j);
+                                    if is_seen(seen, l.a) {
+                                        continue;
+                                    }
+                                    let lg = check(dev, l, node, &mut s.report)?;
+                                    if lg.is_some() {
+                                        for k in 0..object::list_len(n, j) {
+                                            match object::list_extent(node, k) {
+                                                Ok(x) => {
+                                                    check_chunk(dev, x, node, seen, s)?;
+                                                    crate::read_checked(dev, l, node)?;
+                                                }
+                                                Err(_) => {
+                                                    lost(&mut s.report, l.a);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    s.report.checked += lg.unwrap_or(0);
+                                    see(seen, l.a);
+                                    if l.b != 0 {
+                                        see(seen, l.b);
+                                    }
+                                }
                             }
-                        });
-                        if listed.is_err() {
-                            lost(&mut s.report, e.a);
+                            None => match object::inline_extents(scratch) {
+                                Ok(n) => {
+                                    for k in 0..n {
+                                        check_chunk(dev, object::inline_extent(scratch, k), node, seen, s)?;
+                                    }
+                                }
+                                Err(_) => lost(&mut s.report, e.a),
+                            },
                         }
-                        for x in xs.iter().take(n) {
-                            check_chunk(dev, *x, scratch, seen, s)?;
-                        }
+                        tree::reread(dev, p, node)?;
                     }
                 }
                 object::SNAPSHOTS => {

@@ -41,7 +41,7 @@
 //!
 //! Not in this slice: re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions
 //! of an object are copied once per version; the sans-IO form (this runs against two devices that answer at once).
-use crate::object::{ObjectInfo, SnapshotInfo, LABEL_MAX, MANIFEST_MAX, MAX_CHUNKS, MAX_SNAPSHOTS};
+use crate::object::{ObjectInfo, SnapshotInfo, LABEL_MAX, MANIFEST_MAX, MAX_SNAPSHOTS};
 use crate::root::Identity;
 use crate::{BlockDev, Fs, FsError, Ptr};
 
@@ -70,10 +70,11 @@ pub struct ReplicaReport {
     pub snapshots_removed: u64,
 }
 
-/// One object as a record has it: what the other volume must hold.
+/// One object as a record has it: what the other volume must hold. The chunk hashes are not kept (an object may
+/// have thousands): the Merkle root in [`ObjectInfo`] commits to every one of them, and they are read one at a
+/// time where they are needed.
 struct Want {
     info: ObjectInfo,
-    hashes: [[u8; 32]; MAX_CHUNKS],
     manifest: [u8; MANIFEST_MAX],
 }
 
@@ -82,8 +83,7 @@ impl Want {
         let Some(info) = fs.object(id)? else {
             return Ok(None);
         };
-        let mut w = Want { info, hashes: [[0; 32]; MAX_CHUNKS], manifest: [0; MANIFEST_MAX] };
-        fs.object_hashes(id, &mut w.hashes)?;
+        let mut w = Want { info, manifest: [0; MANIFEST_MAX] };
         fs.read_manifest(id, &mut w.manifest)?;
         Ok(Some(w))
     }
@@ -93,16 +93,12 @@ impl Want {
         fs.with_tree(top, |f| Want::read(f, id))
     }
 
-    fn hashes(&self) -> &[[u8; 32]] {
-        self.hashes.get(..self.info.chunks).unwrap_or(&[])
-    }
-
     fn manifest(&self) -> &[u8] {
         self.manifest.get(..self.info.manifest_len).unwrap_or(&[])
     }
 
     fn same(&self, other: &Option<Want>) -> bool {
-        other.as_ref().is_some_and(|h| h.info == self.info && h.hashes() == self.hashes() && h.manifest() == self.manifest())
+        other.as_ref().is_some_and(|h| h.info == self.info && h.manifest() == self.manifest())
     }
 
     /// Whether the store's working tree holds exactly this record under the object's id.
@@ -255,7 +251,8 @@ impl Copier {
         if t >> 24 != 0 {
             return Err(FsError::TooLarge);
         }
-        for (i, h) in want.hashes().iter().enumerate() {
+        for i in 0..want.info.chunks {
+            let h = &p.chunk_hash(id, i)?;
             let i = i as u16;
             if s.staged(t, i)? == Some(*h) {
                 // Staged by a pass cut short, perhaps before its read-back: read it back now. One that fails it (a
@@ -439,7 +436,7 @@ fn publish<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, repor
         if want.held_by(s)? {
             continue;
         }
-        let r = s.replica_record(staged, id, t, want.hashes(), want.manifest(), want.info.generation)?;
+        let r = s.replica_record(staged, id, t, want.info.chunks, &mut |i| p.chunk_hash(id, i), want.manifest(), want.info.generation)?;
         s.set_object_ptr(id, r)?;
         copied += 1;
         t += 1;
@@ -492,7 +489,7 @@ fn publish<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, repor
                 let r = if want.same(&Want::read_in(p, cur, id)?) {
                     s.with_tree(w, |f| f.object_ptr(id))?
                 } else {
-                    let r = s.replica_record(staged, id, t, want.hashes(), want.manifest(), want.info.generation)?;
+                    let r = s.replica_record(staged, id, t, want.info.chunks, &mut |i| p.with_tree(ps.top, |f| f.chunk_hash(id, i)), want.manifest(), want.info.generation)?;
                     t += 1;
                     r
                 };
