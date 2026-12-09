@@ -224,6 +224,9 @@ pub struct Cand {
     pub quality: Quality,
     /// Observations behind `free_pct`.
     pub samples: u16,
+    /// G62 tie-break: neighbours heard on this candidate's channels but weaker than [`crate::ACS_STRONG_DBM`] (they
+    /// do not enter `free_pct`, yet a quieter channel is the better pick between equal scores).
+    pub weak: u8,
 }
 
 /// Tunables (ADR 0073 D10). Profiles are starting points; every field can be overridden by intent.
@@ -402,6 +405,31 @@ pub fn margin_pct(q: Quality, samples: u16) -> u64 {
     }
 }
 
+/// G62 tie-break order between candidates of equal rank: (weak neighbours, weather, DFS), smaller first.
+fn tie_key(c: &Cand) -> (u8, bool, bool) {
+    (c.weak, chanspec_is_weather(c.cs), chanspec_is_dfs(c.cs))
+}
+
+/// G61: the next narrower chanspec on the same 20 MHz primary (5 GHz only): 80 -> the 40 MHz half holding the
+/// primary, 40 -> the primary at 20. `None` at 20 MHz, on 2.4 GHz, or for an encoding this does not know.
+pub fn chanspec_narrower(cs: u16) -> Option<u16> {
+    if cs & 0xc000 != 0xc000 {
+        return None;
+    }
+    let c = cs & 0xff;
+    let sb = (cs >> 8) & 0x7;
+    match cs & 0x3800 {
+        0x2000 if sb <= 3 && c >= 6 => {
+            let primary = c - 6 + 4 * sb;
+            let c40 = if sb <= 1 { c - 4 } else { c + 4 };
+            let sb40 = if primary < c40 { 0 } else { 1 };
+            Some(0xc000 | 0x1800 | (sb40 << 8) | c40)
+        }
+        0x1800 if sb <= 1 && c >= 2 => Some(0xc000 | 0x1000 | (c - 2 + 4 * sb)),
+        _ => None,
+    }
+}
+
 /// ARI state: what is held, since when, the persistence streak, history, cooldowns and recent changes.
 #[derive(Clone, Copy, Debug)]
 pub struct Ari {
@@ -554,7 +582,10 @@ impl Ari {
             }
             let (lo, hi) = self.score(c);
             let rank = if dfs { lo * 100 / (100 + self.profile.dfs_extra_pct as u64) } else { lo };
-            if best.is_none_or(|(_, _, _, br)| rank > br) {
+            // G62: equal ranks (congestion only modelled: every quiet candidate scores the same) go to fewer weak
+            // neighbours, then a non-weather channel, then a non-DFS one; the list order decides only after that
+            let better = |b: &Cand, br: u64| rank > br || (rank == br && tie_key(c) < tie_key(b));
+            if best.is_none_or(|(b, _, _, br)| better(&b, br)) {
                 best = Some((*c, lo, hi, rank));
             }
         }
@@ -660,6 +691,30 @@ impl Ari {
         self.cool_for(cs, now_s + self.profile.cooldown_s);
     }
 
+    /// G61: the width step-down for a move to `target`: the narrower chanspecs on the same primary, widest first, that
+    /// the constraints permit and that are not cooling (0 = no step). A DFS step is left out (it would need a CAC the
+    /// step's settle time does not allow); `[0, 0]` for a 20 MHz target.
+    pub fn ladder(&self, target: u16, k: &Constraints, now_s: u64) -> [u16; 2] {
+        let mut out = [0u16; 2];
+        let (mut n, mut cs) = (0, target);
+        while let Some(next) = chanspec_narrower(cs) {
+            if n < out.len() && !chanspec_is_dfs(next) && guard(next, k).is_ok() && !self.cooling(next, now_s) {
+                out[n] = next;
+                n += 1;
+            }
+            cs = next;
+        }
+        out
+    }
+
+    /// G61: the radio refused `cs` (its readback failed) and the move stepped down to a narrower width. The width is
+    /// cooled and its history penalised like a rollback, but no client-visible change is booked: the move goes on.
+    pub fn refused(&mut self, cs: u16, now_s: u64) {
+        let h = self.hist_mut(cs);
+        h.failed = h.failed.saturating_add(1);
+        self.cool_for(cs, now_s + self.profile.cooldown_s);
+    }
+
     /// Radar on `dfs_cs`; the AP fell back to `to` (hal::DfsWatch). `dfs_cs` is barred for the non-occupancy period.
     pub fn radar(&mut self, dfs_cs: u16, to: u16, now_s: u64) {
         let h = self.hist_mut(dfs_cs);
@@ -710,6 +765,12 @@ impl Ari {
             }
             Outcome::RolledBack(_) | Outcome::Escalated(_) => {
                 self.restore_change(age_s, now_s);
+                if age_s < self.profile.cooldown_s {
+                    self.cool_for(to, now_s + (self.profile.cooldown_s - age_s));
+                }
+            }
+            // G61: the width was refused and the move went on narrower (its own record follows): cool, no change
+            Outcome::SteppedDown(_) => {
                 if age_s < self.profile.cooldown_s {
                     self.cool_for(to, now_s + (self.profile.cooldown_s - age_s));
                 }
@@ -806,6 +867,9 @@ pub enum ExecAct {
     Escalate(Fail),
     /// Self-heal acted mid-move: stop, record the failure, NO rollback on top of a heal (the ladder owns the radio).
     Yield(Fail),
+    /// G61: the target's readback failed and a narrower width is left: apply this chanspec now (a restart) and keep
+    /// stepping; call [`Ari::refused`] for the width that failed.
+    StepDown(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -828,6 +892,8 @@ pub struct Exec {
     stations_before: u16,
     min_recover_pct: u8,
     recover_budget_s: u64,
+    /// G61: narrower widths still to try on a readback failure, widest first (0 = none).
+    steps: [u16; 2],
 }
 
 /// Settle time after an apply before the readback counts, s.
@@ -846,7 +912,29 @@ impl Exec {
             stations_before,
             min_recover_pct: p.min_recover_pct,
             recover_budget_s: p.recover_budget_s,
+            steps: [0; 2],
         }
+    }
+
+    /// G61: arm the width step-down with [`Ari::ladder`]'s result.
+    pub fn with_ladder(mut self, steps: [u16; 2]) -> Exec {
+        self.steps = steps;
+        self
+    }
+
+    /// A readback failure: the next width of the ladder if one is left, else the rollback to last-known-good.
+    fn readback_failed(&mut self, now_s: u64) -> ExecAct {
+        if let Some(i) = self.steps.iter().position(|&c| c != 0) {
+            let next = self.steps[i];
+            self.steps[i] = 0;
+            self.target = next;
+            self.method = Method::Restart;
+            self.phase = Phase::Settle;
+            self.start_s = now_s;
+            self.settle_s = SETTLE_S;
+            return ExecAct::StepDown(next);
+        }
+        self.rollback(Fail::Readback, now_s)
     }
 
     fn rollback(&mut self, f: Fail, now_s: u64) -> ExecAct {
@@ -877,11 +965,11 @@ impl Exec {
                 // G63 re-review: a missing readback (one failed bss_info read) is not a mismatch: wait within the budget;
                 // roll back at once only on an operating MISMATCH, or when the readback stays missing past the budget
                 match readback {
-                    Some(rb) if !readback_matches(self.target, rb) => return self.rollback(Fail::Readback, now_s),
+                    Some(rb) if !readback_matches(self.target, rb) => return self.readback_failed(now_s),
                     // the AP down is a fact without any readback: NotServing at the old timing (review)
                     None if !serving => return self.rollback(Fail::NotServing, now_s),
                     None if t < self.settle_s + self.recover_budget_s => return ExecAct::Wait,
-                    None => return self.rollback(Fail::Readback, now_s),
+                    None => return self.readback_failed(now_s),
                     Some(_) => {}
                 }
                 if !serving {
@@ -896,9 +984,9 @@ impl Exec {
                     return self.rollback(Fail::ChanspecStorm, now_s);
                 }
                 match readback {
-                    Some(rb) if !readback_matches(self.target, rb) => return self.rollback(Fail::Readback, now_s),
+                    Some(rb) if !readback_matches(self.target, rb) => return self.readback_failed(now_s),
                     None if t < self.recover_budget_s => return ExecAct::Wait, // G63 re-review: missing, not wrong
-                    None => return self.rollback(Fail::Readback, now_s),
+                    None => return self.readback_failed(now_s),
                     Some(_) => {}
                 }
                 let need = (self.stations_before as u64 * self.min_recover_pct as u64).div_ceil(100);
@@ -1015,6 +1103,29 @@ pub fn phy_mbps(cs: u16) -> u32 {
 
 /// Strong (≥ [`super::ACS_STRONG_DBM`]) neighbours overlapping `cs`: 5 GHz by occupied 20 MHz sub-channels, 2.4 GHz
 /// by channel distance (±4, ±6 for a 40 MHz neighbour) — the same model as `acs_choose_dfs`.
+/// G62: the neighbours overlapping `cs` that are heard (above [`WEAK_FLOOR_DBM`]) but weaker than the strong threshold.
+pub fn weak_overlap(cs: u16, neigh: &[(u16, i16)]) -> u32 {
+    let five = cs & 0xc000 == 0xc000;
+    neigh
+        .iter()
+        .filter(|&&(ncs, rssi)| {
+            (WEAK_FLOOR_DBM..super::ACS_STRONG_DBM).contains(&rssi)
+                && if five {
+                    ncs & 0xc000 == 0xc000 && {
+                        let (a, an) = occ5(cs);
+                        let (b, bn) = occ5(ncs);
+                        a[..an].iter().any(|x| b[..bn].contains(x))
+                    }
+                } else {
+                    ncs & 0xc000 != 0xc000 && ((ncs & 0xff) as i16 - (cs & 0xff) as i16).abs() <= 4
+                }
+        })
+        .count() as u32
+}
+
+/// G62: below this a neighbour is noise for the tie-break.
+pub const WEAK_FLOOR_DBM: i16 = -95;
+
 pub fn strong_overlap(cs: u16, neigh: &[(u16, i16)]) -> u32 {
     let five = cs & 0xc000 == 0xc000;
     neigh
@@ -1047,6 +1158,7 @@ pub fn modelled_cand(cs: u16, neigh: &[(u16, i16)], scans: u16) -> Cand {
         free_pct: (100 / (1 + strong_overlap(cs, neigh))) as u8,
         quality: Quality::Modelled,
         samples: scans,
+        weak: weak_overlap(cs, neigh).min(u8::MAX as u32) as u8,
     }
 }
 
@@ -1098,6 +1210,9 @@ pub enum Outcome {
     RolledBack(Fail),
     Escalated(Fail),
     Yielded(Fail),
+    /// G61: the target's readback failed and the move went on at a narrower width (a follow-on record holds that
+    /// step). Code 5 in AriLog: firmware older than G61 skips such a record as unknown.
+    SteppedDown(Fail),
 }
 
 /// One calibration record. Carries no station address or other client identifier (D9).
@@ -1149,6 +1264,7 @@ impl CalRecord {
             Outcome::RolledBack(f) => (2, code_of(&FAIL_CODES, f) as u32),
             Outcome::Escalated(f) => (3, code_of(&FAIL_CODES, f) as u32),
             Outcome::Yielded(f) => (4, code_of(&FAIL_CODES, f) as u32),
+            Outcome::SteppedDown(f) => (5, code_of(&FAIL_CODES, f) as u32),
         };
         let mut i = 0;
         let mut put = |b: &[u8]| {
@@ -1199,6 +1315,7 @@ impl CalRecord {
             2 => Outcome::RolledBack(fail(oval)?),
             3 => Outcome::Escalated(fail(oval)?),
             4 => Outcome::Yielded(fail(oval)?),
+            5 => Outcome::SteppedDown(fail(oval)?),
             _ => return None,
         };
         Some(CalRecord { at_s, trigger, from, verdict, quality, candidates: b[36], active_clients: u16_at(37), outcome })
@@ -1326,7 +1443,7 @@ impl CalLog {
                         Outcome::RolledBack(_) => s.rolled_back = s.rolled_back.saturating_add(1),
                         Outcome::Escalated(_) => s.escalated = s.escalated.saturating_add(1),
                         Outcome::Yielded(_) => s.yielded = s.yielded.saturating_add(1),
-                        Outcome::None => {}
+                        Outcome::SteppedDown(_) | Outcome::None => {}
                     }
                     return self.recs[i];
                 }
@@ -1444,6 +1561,7 @@ fn write_record<W: core::fmt::Write>(w: &mut W, r: &CalRecord) -> core::fmt::Res
         Outcome::RolledBack(f) => write!(w, ",\"outcome\":{{\"result\":\"rolled_back\",\"why\":\"{}\"}}}}", fail_name(f)),
         Outcome::Escalated(f) => write!(w, ",\"outcome\":{{\"result\":\"escalated\",\"why\":\"{}\"}}}}", fail_name(f)),
         Outcome::Yielded(f) => write!(w, ",\"outcome\":{{\"result\":\"yielded\",\"why\":\"{}\"}}}}", fail_name(f)),
+        Outcome::SteppedDown(f) => write!(w, ",\"outcome\":{{\"result\":\"stepped_down\",\"why\":\"{}\"}}}}", fail_name(f)),
     }
 }
 
@@ -1545,7 +1663,7 @@ pub fn selftest() -> u32 {
     };
     let allowed = [CS_36_80, CS_40_80, CS_52_80, CS_44_20, CS_48_20, CS_6_20, CS_120_20];
     let k = Constraints { allowed: &allowed, max_mhz: 80, allow_dfs: false, radar_on: false, allow_weather: false };
-    let cand = |cs, free, q, n| Cand { cs, phy_mbps: if chanspec_mhz(cs) == 80 { 433 } else { 87 }, free_pct: free, quality: q, samples: n };
+    let cand = |cs, free, q, n| Cand { cs, phy_mbps: if chanspec_mhz(cs) == 80 { 433 } else { 87 }, free_pct: free, quality: q, samples: n, weak: 0 };
     let m = Quality::Measured;
     let p = Profile::RESIDENTIAL;
     let t0 = 10 * DAY;
@@ -1574,15 +1692,15 @@ pub fn selftest() -> u32 {
     };
     // Q4: a 10 % better 20 MHz candidate does not clear min_improvement.
     {
-        static C: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        static C: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 }];
         let mut a = Ari::new(p, CS_36_80, 0);
         let r = a.evaluate(&ev(Trigger::Scheduled, cand(CS_36_80, 18, m, 10), &C, t0, 0, false));
         row(4, r.decision == Decision::Keep(KeepWhy::BelowMinImprovement));
     }
     // A clearly better candidate: DFS excluded here, so a 2.4 GHz/20 on clean air vs a crushed 36/80 (5 % free).
     static BETTER: [Cand; 2] = [
-        Cand { cs: CS_6_20, phy_mbps: 72, free_pct: 95, quality: Quality::Measured, samples: 10 },
-        Cand { cs: CS_40_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 },
+        Cand { cs: CS_6_20, phy_mbps: 72, free_pct: 95, quality: Quality::Measured, samples: 10, weak: 0 },
+        Cand { cs: CS_40_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 },
     ];
     let crushed = cand(CS_36_80, 5, m, 10);
     // Q5: one winning evaluation is not persistence (opportunistic).
@@ -1620,7 +1738,7 @@ pub fn selftest() -> u32 {
             cross = b.evaluate(&Eval { csa: CsaScope::CrossBlock, ..e }).decision;
             last = a.evaluate(&Eval { csa: CsaScope::SameBlock, ..e }).decision;
         }
-        static FLIP: [Cand; 1] = [Cand { cs: CS_40_40U, phy_mbps: 200, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        static FLIP: [Cand; 1] = [Cand { cs: CS_40_40U, phy_mbps: 200, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 }];
         let cur40 = cand(CS_36_40L, 20, m, 10);
         let k40 = Constraints { allowed: &[CS_36_40L, CS_40_40U], ..k };
         let mut b = Ari::new(p, CS_36_40L, 0);
@@ -1634,8 +1752,8 @@ pub fn selftest() -> u32 {
     }
     // Q8: modelled inputs widen the bounds: a 40 % raw advantage that clears with measured data does not with modelled.
     {
-        static MC: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Modelled, samples: 1 }];
-        static MM: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        static MC: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Modelled, samples: 1, weak: 0 }];
+        static MM: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 }];
         let cur = cand(CS_36_80, 10, m, 10); // 43 vs 87 Mbps raw: clears the bar measured (lo 78 > hi 48 × 1.25), not modelled (lo 57)
         let mut a = Ari::new(p, CS_36_80, 0);
         let mo = a.evaluate(&ev(Trigger::Scheduled, cur, &MC, t0, 0, false)).decision;
@@ -1646,12 +1764,12 @@ pub fn selftest() -> u32 {
     // Q9: two candidates alternating as best never build persistence; and never more than the daily rate.
     {
         static A1: [Cand; 2] = [
-            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
-            Cand { cs: CS_48_20, phy_mbps: 87, free_pct: 90, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 },
+            Cand { cs: CS_48_20, phy_mbps: 87, free_pct: 90, quality: Quality::Measured, samples: 10, weak: 0 },
         ];
         static A2: [Cand; 2] = [
-            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 90, quality: Quality::Measured, samples: 10 },
-            Cand { cs: CS_48_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 90, quality: Quality::Measured, samples: 10, weak: 0 },
+            Cand { cs: CS_48_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 },
         ];
         let mut a = Ari::new(p, CS_36_80, 0);
         let cur = cand(CS_36_80, 5, m, 10);
@@ -1727,7 +1845,7 @@ pub fn selftest() -> u32 {
     }
     // Q16: radar fallback, scheduled run 10 min later → the DFS channel stays barred; a DFS target is never CSA.
     {
-        static D: [Cand; 1] = [Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        static D: [Cand; 1] = [Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 }];
         let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
         let mut a = Ari::new(p, CS_52_80, 0);
         a.radar(CS_52_80, CS_36_80, t0);
@@ -1750,7 +1868,7 @@ pub fn selftest() -> u32 {
         let only = [CS_44_20];
         let kk = Constraints { allowed: &only, ..k };
         let mut a = Ari::new(p, CS_36_80, 0);
-        static C1: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 10, quality: Quality::Modelled, samples: 1 }];
+        static C1: [Cand; 1] = [Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 10, quality: Quality::Modelled, samples: 1, weak: 0 }];
         let forced = a.evaluate(&Eval { k: kk, ..ev(Trigger::Regulatory, cand(CS_36_80, 100, m, 10), &C1, t0, 5, false) }).decision;
         let halt = a.evaluate(&Eval { k: Constraints { allowed: &[CS_48_20], ..k }, ..ev(Trigger::Regulatory, cand(CS_36_80, 100, m, 10), &C1, t0, 5, false) }).decision;
         row(17, guard(CS_52_80, &k).is_err()
@@ -1822,15 +1940,15 @@ pub fn selftest() -> u32 {
     // channel and a raw-better DFS 80 MHz block, the non-DFS one wins; a DFS block far better than everything still wins.
     {
         static MIX: [Cand; 2] = [
-            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
-            Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 30, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 },
+            Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 30, quality: Quality::Measured, samples: 10, weak: 0 },
         ];
         let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
         let mut a = Ari::new(p, CS_36_80, 0);
         let mix = a.evaluate(&Eval { k: kd, ..ev(Trigger::Scheduled, cand(CS_36_80, 10, m, 10), &MIX, t0, 0, false) });
         static FAR: [Cand; 2] = [
-            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10 },
-            Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 },
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 },
+            Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 },
         ];
         let mut b = Ari::new(p, CS_36_80, 0);
         let far = b.evaluate(&Eval { k: kd, ..ev(Trigger::Scheduled, cand(CS_36_80, 10, m, 10), &FAR, t0, 0, false) });
@@ -1849,7 +1967,7 @@ pub fn selftest() -> u32 {
         let wide_first = short[..ns].contains(&CS_36_80) && short[..4].iter().all(|&c| chanspec_mhz(c) == 80)
             && short[4..13].iter().all(|&c| chanspec_mhz(c) == 40);
         let all = nf == 4 + 9 + 19 + 13 && full[..nf].contains(&CS_36_80) && full[..nf].contains(&CS_44_20);
-        let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; 64];
+        let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0, weak: 0 }; 64];
         for i in 0..nf {
             cands[i] = modelled_cand(full[i], &[], 3);
         }
@@ -1959,7 +2077,7 @@ pub fn selftest() -> u32 {
     // non-occupancy ends, then allowed; (c) 40/80 cooling and the rolled-back move counting toward the day;
     // (d) an undated record or a yielded one books nothing.
     {
-        static D: [Cand; 1] = [Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10 }];
+        static D: [Cand; 1] = [Cand { cs: CS_52_80, phy_mbps: 433, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 0 }];
         let kd = Constraints { allow_dfs: true, radar_on: true, ..k };
         let e = |now, trigger, cands: &'static [Cand]| Eval { now_s: now, trigger, current: crushed, cands, k: kd, active_clients: 0, degraded: false, csa: CsaScope::CrossBlock };
         let rec = |at_s, trigger, from, to, forced, outcome| CalRecord {
@@ -2080,6 +2198,75 @@ pub fn selftest() -> u32 {
         let got = a.bench_reset(t0 + 40);
         let after = matches!(a.evaluate(&ev(Trigger::Operator, crushed, &BETTER, t0 + 41, 0, false)).decision, Decision::Change { .. });
         row(25, before && got == (2, 2, true) && after && a.changes_last_day(t0 + 41) == 0 && a.held(t0 + 41) == (false, false)); // a decision books nothing; a commit would
+    }
+    // Q28 (G61): the next narrower chanspec keeps the 20 MHz primary: 80 -> its 40 MHz half -> the primary at 20.
+    {
+        let (c36, c40, c44, c48) = (36 | 0x1000 | 0xc000, 40 | 0x1000 | 0xc000, 44 | 0x1000 | 0xc000, 48 | 0x1000 | 0xc000);
+        let (p44_80, p48_80) = (42 | 0x0200 | 0x2000 | 0xc000, 42 | 0x0300 | 0x2000 | 0xc000);
+        let (u40l, u40u) = (46 | 0x1800 | 0xc000, 46 | 0x0100 | 0x1800 | 0xc000);
+        row(28, chanspec_narrower(CS_36_80) == Some(CS_36_40L) && chanspec_narrower(CS_40_80) == Some(CS_40_40U)
+            && chanspec_narrower(p44_80) == Some(u40l) && chanspec_narrower(p48_80) == Some(u40u)
+            && chanspec_narrower(CS_36_40L) == Some(c36) && chanspec_narrower(CS_40_40U) == Some(c40)
+            && chanspec_narrower(u40l) == Some(c44) && chanspec_narrower(u40u) == Some(c48)
+            && chanspec_narrower(CS_44_20).is_none() && chanspec_narrower(CS_6_20).is_none()
+            && chanspec_narrower(CS_52_80).is_some_and(chanspec_is_dfs));
+    }
+    // Q29 (G61): the ladder holds only permitted, non-cooling widths; a refused 80 steps to 40 and commits there.
+    {
+        let c36 = 36 | 0x1000 | 0xc000;
+        let al = [CS_36_80, CS_36_40L, c36, CS_44_20];
+        let k2 = Constraints { allowed: &al, ..k };
+        let mut a = Ari::new(p, CS_44_20, t0);
+        let full = a.ladder(CS_36_80, &k2, t0);
+        let no40 = a.ladder(CS_36_80, &Constraints { allowed: &[CS_36_80, c36], ..k }, t0);
+        let dfs = a.ladder(CS_52_80, &Constraints { allow_dfs: true, radar_on: true, ..k }, t0);
+        a.refused(CS_36_40L, t0);
+        let cooled = a.ladder(CS_36_80, &k2, t0 + 1);
+        let mut x = Exec::new(CS_44_20, CS_36_80, Method::Csa, 0, 1, 0, &p).with_ladder(full);
+        let s1 = x.step(10, Some(CS_44_20), true, false, 0, false);
+        let tgt = x.target;
+        let w = x.step(15, Some(CS_36_40L), true, false, 0, false);
+        let c = x.step(20, Some(CS_36_40L), true, false, 1, false);
+        row(29, full == [CS_36_40L, c36] && no40 == [c36, 0] && dfs == [0, 0] && cooled == [c36, 0]
+            && s1 == ExecAct::StepDown(CS_36_40L) && tgt == CS_36_40L && x.method == Method::Restart
+            && w == ExecAct::Wait && c == ExecAct::Commit);
+    }
+    // Q30 (G61): every width refused -> two steps, then the rollback to last-known-good; `refused` cools without a
+    // change; a stepped_down record restores as a cooldown only and survives the AriLog codec.
+    {
+        let c36 = 36 | 0x1000 | 0xc000;
+        let mut x = Exec::new(CS_44_20, CS_36_80, Method::Restart, 0, 1, 0, &p).with_ladder([CS_36_40L, c36]);
+        let a1 = x.step(10, Some(CS_44_20), true, false, 0, false);
+        let a2 = x.step(20, Some(CS_44_20), true, false, 0, false);
+        let a3 = x.step(30, Some(CS_44_20), true, false, 0, false);
+        let a4 = x.step(31, Some(CS_44_20), true, false, 1, false);
+        let steps = a1 == ExecAct::StepDown(CS_36_40L) && a2 == ExecAct::StepDown(c36)
+            && a3 == ExecAct::Rollback(Fail::Readback) && a4 == ExecAct::RolledBack(Fail::Readback);
+        let mut a = Ari::new(p, CS_44_20, t0);
+        a.refused(CS_36_80, t0);
+        let live = a.cooling(CS_36_80, t0 + 1) && a.changes_last_day(t0 + 1) == 0 && a.stability_pct(CS_36_80) < 100;
+        let v = Verdict { decision: Decision::Change { to: CS_36_80, method: Method::Restart, forced: false }, cur_lo: 1, cur_hi: 2, best_cs: CS_36_80, best_lo: 3, best_hi: 4 };
+        let r = CalRecord { at_s: t0, trigger: Trigger::Operator, from: CS_44_20, verdict: v, quality: Quality::Modelled, candidates: 3, active_clients: 0, outcome: Outcome::SteppedDown(Fail::Readback) };
+        let mut b = [0u8; CAL_REC_BYTES];
+        r.encode(&mut b);
+        let mut r2 = Ari::new(p, CS_44_20, t0 + 60);
+        r2.restore_event(&r, 60, t0 + 60);
+        let restored = r2.cooling(CS_36_80, t0 + 61) && r2.changes_last_day(t0 + 61) == 0;
+        row(30, steps && live && restored && CalRecord::decode(&b) == Some(r));
+    }
+    // Q31 (G62): equal ranks go to the candidate with fewer weak neighbours, then non-weather, then non-DFS.
+    {
+        static T: [Cand; 2] = [
+            Cand { cs: CS_44_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 3 },
+            Cand { cs: CS_48_20, phy_mbps: 87, free_pct: 100, quality: Quality::Measured, samples: 10, weak: 1 },
+        ];
+        let mut a = Ari::new(p, CS_36_80, 0);
+        let r = a.evaluate(&ev(Trigger::Operator, cand(CS_36_80, 5, m, 10), &T, t0, 0, false));
+        let w = |cs, weak| Cand { cs, phy_mbps: 87, free_pct: 100, quality: m, samples: 10, weak };
+        let neigh = [(CS_44_20, -88i16), (CS_44_20, -60), (CS_48_20, -99)];
+        row(31, r.best_cs == CS_48_20 && matches!(r.decision, Decision::Change { to: CS_48_20, .. })
+            && tie_key(&w(CS_44_20, 0)) < tie_key(&w(CS_120_20, 0)) && tie_key(&w(CS_120_20, 0)) < tie_key(&w(CS_44_20, 1))
+            && weak_overlap(CS_44_20, &neigh) == 1 && strong_overlap(CS_44_20, &neigh) == 1 && weak_overlap(CS_48_20, &neigh) == 0);
     }
     fail
 }
