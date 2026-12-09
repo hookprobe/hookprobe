@@ -487,6 +487,10 @@ fn product(simd: Simd, coarse: bool, mate: Option<&Mate>, m: &Mat, xq: &[i8], xs
         Some(mate) if mate.helpers_for(n == 1) > 0 && m.rows <= stride && stride != 0 && out.len() >= n * stride => m.parts(1 + mate.helpers_for(n == 1)),
         _ => ([*m; MAX_PARTS], 1),
     };
+    // Which kernels a single column takes: split between cores, the several-column kernels; alone on one
+    // core, the single-column ones (CM5, 2026-12-08, HomePods' `[P-model-prof]` rows: on three cores the
+    // several-column kernels are 7.4 % faster per answer token, on one core 14 % slower). Same values either way.
+    let simd = if np > 1 { simd.batch_only() } else { simd };
     if let (Some(mate), true) = (mate, np > 1) {
         let mut outs: [[&mut [i64]; MAX_BATCH]; MAX_PARTS] = core::array::from_fn(|_| core::array::from_fn(|_| Default::default()));
         for (j, col) in out.chunks_exact_mut(stride).take(n).enumerate() {
@@ -811,6 +815,8 @@ impl Model<'_> {
         xs_n.copy_from_slice(rs);
         norm_cols(self.mate, xs_n, d, self.final_norm, self.eps)?;
         lap.to(prof, Stage::Norm);
+        // The pruned head reads scattered rows: the several-column kernels are faster there on one core as on three
+        // (CM5 2026-12-08: 20.4 against 24.9 ms on one core, 10.7 against 12.5 on three), so it always takes them.
         match head {
             Head::Rows(list) => {
                 let lg = logits.get_mut(..vocab).ok_or(LmError::Work)?;
@@ -823,7 +829,7 @@ impl Model<'_> {
                         *o = val;
                     }
                 };
-                if !hm.apply_rows(simd, self.coarse, &a, list, sink) {
+                if !hm.apply_rows(simd.batch_only(), self.coarse, &a, list, sink) {
                     return Err(LmError::Shape);
                 }
             }
@@ -842,7 +848,7 @@ impl Model<'_> {
                                 *o = val;
                             }
                         };
-                        if !hm.apply_rows(simd, self.coarse, a, list, sink) {
+                        if !hm.apply_rows(simd.batch_only(), self.coarse, a, list, sink) {
                             return Err(LmError::Shape);
                         }
                     }

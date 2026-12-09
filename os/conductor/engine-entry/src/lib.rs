@@ -99,8 +99,9 @@ pub mod path {
     pub const AHEAD_4096: u32 = 0x1400;
 
     /// A flag, added to a NEON kernel set: a pass over one column uses the several-column kernels with one
-    /// column (`neuro_kernels::Simd::batch_only`). The answers do not depend on it. A bench flag, to time
-    /// the single-column kernels against the batch kernels in one image.
+    /// column (`neuro_kernels::Simd::batch_only`). The answers do not depend on it. A bench flag. Without
+    /// it the model already picks per pass from the CM5's rows of 2026-12-08: batch kernels when a column is
+    /// split between cores and for the pruned head, single-column kernels for a column alone on one core.
     pub const BATCH1: u32 = 0x2000;
 
     /// The distance in bytes that a path's [`AHEAD_MASK`] bits ask for.

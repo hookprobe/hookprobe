@@ -80,8 +80,9 @@ impl Simd {
 
     /// The same kernels, but a pass over one column uses the several-column kernels with one column, as before
     /// the single-column kernels existed (`kqp` and `kqf`). Both give the same values; this exists so that one
-    /// device image can time the two on the same job (a bench flag; the CM5 measured the single-column kernels
-    /// faster on one core and slower on three, 2026-12-08).
+    /// device image can time the two on the same job. The model chooses by itself (`neuro-lm`'s `product`: a
+    /// column split between cores takes the several-column kernels, a column alone on one core the single-column
+    /// ones, the pruned head always the several-column ones); this forces the several-column kernels everywhere.
     pub const fn batch_only(self) -> Simd {
         Simd(self.0, self.1, true)
     }
