@@ -36,6 +36,7 @@
 pub mod object;
 pub mod root;
 pub mod sansio;
+pub mod scrub;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
 pub mod tree;
@@ -134,6 +135,8 @@ pub enum FsError {
     TooLarge,
     /// A snapshot of that number exists.
     Exists,
+    /// Not while a scrub is under way ([`Fs::scrub`]): a reclaim would free blocks it has yet to read.
+    Busy,
 }
 
 impl From<IoError> for FsError {
@@ -437,6 +440,10 @@ pub struct Fs<'m, D: BlockDev> {
     survey: Option<Survey>,
     /// The newest root's generation as the opening survey found it.
     newest: u64,
+    /// A scrub under way ([`Fs::scrub`]).
+    pub(crate) scrubbing: Option<scrub::Scrub>,
+    /// The running operation stopped in a step that keeps its progress (a scrub): [`Fs::run`] does not undo it.
+    pub(crate) keep: bool,
     pub(crate) tree: Ptr,
     pub(crate) dirty: bool,
 }
@@ -497,7 +504,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let blocks = dev.blocks();
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
         let none = Root { generation: 0, tree: Ptr::NONE, blocks };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, tree: Ptr::NONE, dirty: false })
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -530,6 +537,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 }
                 self.survey = None;
                 self.space.fresh = true;
+                // A scrub under way read the ring before this survey: the roots it holds may have left the ring and
+                // their blocks may be free now. It starts again.
+                if self.scrubbing.is_some() {
+                    self.scrubbing = Some(scrub::Scrub::new());
+                }
                 Ok(())
             }
         }
@@ -554,10 +566,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let (tree, dirty, committed) = (self.tree, self.dirty, self.committed);
         let cp = self.dev.checkpoint();
         self.space.begin_op();
+        self.keep = false;
         match op(self) {
             // The operation stopped in a survey it started (a reclaim, after its commit): what it did before is
             // kept and the survey carries on at the next run; run again, the operation finds it under way.
-            Err(FsError::Io(IoError::Pending)) if self.survey.is_some() => {
+            Err(FsError::Io(IoError::Pending)) if self.survey.is_some() || core::mem::take(&mut self.keep) => {
                 self.space.end_op();
                 Err(FsError::Io(IoError::Pending))
             }
@@ -641,6 +654,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Find the blocks no root in the ring names any more and make them free. Only after a commit: changes not
     /// yet committed would be lost from the bitmap.
     pub fn reclaim(&mut self) -> Result<(), FsError> {
+        if self.scrubbing.is_some() {
+            return Err(FsError::Busy);
+        }
         if self.dirty {
             self.commit()?;
         }
