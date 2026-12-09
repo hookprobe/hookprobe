@@ -4451,6 +4451,10 @@ fn cm5_p10_probe() {
                                 unsafe { core::arch::asm!("mrs {}, cntfrq_el0", out(reg) v, options(nomem, nostack)) };
                                 v
                             }
+                            fn wan_mtu(&self) -> usize {
+                                // F1: a PPPoE session carries 1492-byte IPv4 packets (RFC 2516); else Ethernet 1500
+                                if self.up.mode == 2 { arch_aarch64::pppoe::PPPOE_MTU as usize } else { 1500 }
+                            }
                         }
                         // What makes inbound IPv6 "ours" (the WAN address, or the delegated LAN prefix) — a copy.
                         let v6us = || {
@@ -8771,6 +8775,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::txprio_selftest();
         let _ = apcore::ladder_selftest();
         let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding
+        let _ = apcore::icmp_selftest(); // [P-ap-icmp] F1: Time Exceeded, Frag Needed, fragmentation, rate limit
         #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
         let _ = ownerjournal::selftest();
         let _ = ownerjournal::sweep_selftest(); // release plan A9: replay under 3000 random corruptions
@@ -17331,6 +17336,26 @@ fn ip6_selftest() {
         let out_ok = no_pinhole && matches!(v.on_lan(&f[..n], 30, &mut out), LanAction::Forward(k) if k == 60 && out[7] == 63 && out[24..40] == remote);
         let mut syn_sent = [0u8; 60];
         syn_sent.copy_from_slice(&out[..60]); // the packet as forwarded (quoted by the PTB below)
+        // F1 (MVP gap plan 2026-12-09): hop limit 1 -> Time Exceeded to the client, from the router, quoting the packet;
+        // larger than the advertised 1492 -> Packet Too Big carrying 1492; an ICMPv6 error is never answered.
+        let f1_ok = {
+            let mut h1 = [0u8; 200];
+            let hn = frame6(&mut h1, &cmac, &apmac, &cli, &remote, 6, 1, &tcp);
+            let e0 = v.stats.err_tx;
+            let te = matches!(v.on_lan(&h1[..hn], 31, &mut out), LanAction::Reply(k)
+                if out[0..6] == cmac && out[20] == 58 && out[38..54] == cli && out[54] == 3 && out[55] == 0 && out[62..62 + 40] == h1[14..54] && k == 62 + 60);
+            let mut big = [0u8; 1600];
+            let pay = [0u8; 1460]; // 40 + 1460 = 1500 > 1492
+            let bn = frame6(&mut big, &cmac, &apmac, &cli, &remote, 17, 64, &pay);
+            let ptb = matches!(v.on_lan(&big[..bn], 32, &mut out), LanAction::Reply(k)
+                if out[54] == 2 && out[58..62] == 1492u32.to_be_bytes() && k == 62 + (1280 - 48));
+            let mut er = [0u8; 8];
+            er[0] = 1; // destination unreachable
+            let en = frame6(&mut h1, &cmac, &apmac, &cli, &remote, 58, 1, &er);
+            let quiet = matches!(v.on_lan(&h1[..en], 33, &mut out), LanAction::Drop);
+            te && ptb && quiet && v.stats.err_tx == e0 + 2
+        };
+        let out_ok = out_ok && f1_ok;
         v.commit(30); // sent: the flow is recorded now
         // The SYN-ACK back -> Deliver to the client's MAC, hop decremented
         let mut rtcp = [0u8; 20];

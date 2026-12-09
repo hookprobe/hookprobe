@@ -50,6 +50,10 @@ pub trait ApNic {
     /// Monotonic counter + its frequency (rate windows).
     fn now(&self) -> u64;
     fn freq(&self) -> u64;
+    /// F1: the largest IPv4 packet the WAN carries (1492 in a PPPoE session, else 1500).
+    fn wan_mtu(&self) -> usize {
+        1500
+    }
 }
 
 /// Per-interface policy counters `[lan, eth1, wan, mgmt]` + forwarding failures (the beat prints them).
@@ -73,6 +77,101 @@ pub struct FwdCounters {
     pub upstream_private_refused: u32,
     /// A route's `gw` stopped answering ARP: taken out of route selection (metric failover) until it answers.
     pub nh_dead: u32,
+    /// F1 (MVP gap plan 2026-12-09): ICMP Time Exceeded sent for a forwarded packet with TTL <= 1.
+    pub icmp_ttl: u32,
+    /// F1: ICMP Fragmentation Needed sent for a DF packet larger than the WAN MTU (PMTU discovery).
+    pub icmp_frag_needed: u32,
+    /// F1: packets without DF larger than the WAN MTU, sent as fragments (RFC 791 / RFC 1812 §5.2.6).
+    pub frag_out: u32,
+    /// F1: an ICMP error not sent because 20 had gone out in the last second (RFC 1812 §4.3.2.8).
+    pub icmp_limited: u32,
+    /// F1: an over-MTU packet not sent (IP options, or a fragment would not fit): dropped and counted.
+    pub too_big_drop: u32,
+    /// F1: the ICMP error rate window (second start, count).
+    pub icmp_win: (u64, u32),
+}
+
+/// F1: at most 20 ICMP errors per second toward the LAN.
+fn icmp_ok<N: ApNic>(c: &mut FwdCounters, nic: &N) -> bool {
+    let sec = nic.now() / nic.freq().max(1);
+    if c.icmp_win.0 != sec {
+        c.icmp_win = (sec, 0);
+    }
+    if c.icmp_win.1 >= 20 {
+        c.icmp_limited += 1;
+        return false;
+    }
+    c.icmp_win.1 += 1;
+    true
+}
+
+/// F1: before a client IPv4 packet is routed out: TTL <= 1 gets ICMP Time Exceeded; a DF packet larger than `mtu`
+/// gets ICMP Fragmentation Needed carrying `mtu`. Returns true when the packet stops here (an answer was due).
+fn icmp_feedback<N: ApNic>(frame: &[u8], mtu: usize, cfg: &FwdCfg, c: &mut FwdCounters, nic: &N, reply: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+    if frame.len() < 34 || frame[12] != 0x08 || frame[13] != 0x00 {
+        return false;
+    }
+    let tot = u16::from_be_bytes([frame[16], frame[17]]) as usize;
+    let df = frame[20] & 0x40 != 0;
+    let head = if frame[22] <= 1 {
+        c.icmp_ttl += 1;
+        [11u8, 0, 0, 0, 0, 0, 0, 0]
+    } else if tot > mtu && df {
+        c.icmp_frag_needed += 1;
+        let m = (mtu as u16).to_be_bytes();
+        [3u8, 4, 0, 0, 0, 0, m[0], m[1]]
+    } else {
+        return false;
+    };
+    // built first: a packet that gets no answer (an ICMP error, a broadcast source) spends no rate budget
+    let mut out = [0u8; 128];
+    if let Some(k) = arch_aarch64::reject::icmp4_error(frame, &cfg.our_ip, &cfg.me, head, &mut out) {
+        if icmp_ok(c, nic) {
+            let _ = reply(&out[..k]);
+        }
+    }
+    true
+}
+
+/// F1: send an Ethernet/IPv4 packet `f` (already NATed) larger than `mtu` as fragments of at most `mtu` bytes
+/// (RFC 791): every fragment carries the 20-byte header with MF and the offset set and its own checksum. A packet
+/// with IP options is not fragmented (RFC 791 option copying is not implemented): false, the caller counts it.
+pub fn send_fragments(f: &[u8], mtu: usize, send: &mut dyn FnMut(&[u8]) -> bool) -> bool {
+    if f.len() < 34 || f[14] != 0x45 || mtu < 68 {
+        return false;
+    }
+    let tot = (u16::from_be_bytes([f[16], f[17]]) as usize).min(f.len() - 14);
+    let fl = u16::from_be_bytes([f[20], f[21]]);
+    if fl & 0x4000 != 0 || tot <= 20 {
+        return false; // DF: never fragmented here (the caller answers Fragmentation Needed)
+    }
+    let base = (fl & 0x1fff) as usize; // already a fragment: keep its place in the original datagram
+    let orig_mf = fl & 0x2000 != 0;
+    let chunk = ((mtu - 20) / 8) * 8;
+    let payload = &f[34..14 + tot];
+    let mut buf = [0u8; 1514];
+    let mut off = 0usize;
+    let mut ok = true;
+    while off < payload.len() {
+        let n = chunk.min(payload.len() - off);
+        let last = off + n == payload.len();
+        if 34 + n > buf.len() {
+            return false;
+        }
+        buf[..34].copy_from_slice(&f[..34]);
+        buf[34..34 + n].copy_from_slice(&payload[off..off + n]);
+        buf[16..18].copy_from_slice(&((20 + n) as u16).to_be_bytes());
+        let mf = if last { orig_mf } else { true };
+        let fo = (base + off / 8) as u16 | if mf { 0x2000 } else { 0 };
+        buf[20..22].copy_from_slice(&fo.to_be_bytes());
+        buf[24] = 0;
+        buf[25] = 0;
+        let ck = hal::inet_csum(&buf[14..34], 0);
+        buf[24..26].copy_from_slice(&ck.to_be_bytes());
+        ok &= send(&buf[..34 + n]);
+        off += n;
+    }
+    ok
 }
 
 // ---- next-hop liveness (routing review 2026-11-11) -----------------------------------------------------------
@@ -319,6 +418,9 @@ pub fn forward4<N: ApNic>(
         }
         Act::Allow if egress == If::Mgmt => {
             let Some(mg) = nic.mgmt() else { return false };
+            if icmp_feedback(frame, 1500, cfg, c, nic, reply) {
+                return false;
+            }
             let r = nic.mgmt_nexthop(nh_ip.unwrap_or(mg.gw));
             if let Some(g) = nh_ip {
                 let now_ms = nic.now().saturating_mul(1000) / nic.freq().max(1);
@@ -362,10 +464,24 @@ pub fn forward4<N: ApNic>(
                 None => w.gw_mac,
             };
             let resolver = if w.dns != [0u8; 4] { w.dns } else { [8u8, 8, 8, 8] };
-            if gw_mac == [0u8; 6] {
-                false // next hop not resolved yet (ARP sent): drop, TCP retries
+            let mtu = nic.wan_mtu();
+            // F1 answered it (TTL / DF over the MTU), or the next hop is not resolved yet (ARP sent): drop, TCP retries
+            if icmp_feedback(frame, mtu, cfg, c, nic, reply) || gw_mac == [0u8; 6] {
+                false
             } else if let Some(k) = nat::outbound_redirect(frame, nif, &cfg.inside_net, Some((&cfg.our_ip, &resolver)), &w.ip, &w.mac, &gw_mac, nbuf, nic.ticks(), nst) {
-                let ok = nic.wan_tx(&nbuf[..k]);
+                let big = k >= 18 && u16::from_be_bytes([nbuf[16], nbuf[17]]) as usize > mtu;
+                let ok = if big {
+                    // F1: no DF (a DF packet was answered above): fragments, as RFC 1812 asks of a router
+                    let sent = send_fragments(&nbuf[..k], mtu, &mut |p| nic.wan_tx(p));
+                    if sent {
+                        c.frag_out += 1;
+                    } else {
+                        c.too_big_drop += 1;
+                    }
+                    sent
+                } else {
+                    nic.wan_tx(&nbuf[..k])
+                };
                 if !ok {
                     c.nat_tx_fail += 1;
                 }
@@ -1457,6 +1573,97 @@ pub fn lan_l2_selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-ap-lan-l2] {} — PS-13 finding: a Wi-Fi station's ARP / VLAN-tagged frames pass the IDS before the AP answers, proxies or ignores them: F9 malformed ARP refused={} F5 34-byte ARP refused={} F8 stacked 802.1Q refused={} | F10 sender!=source observed, passes={} gateway ARP passes={} | IPv4 not on this path={}\n",
         if pass { "PASS" } else { "FAIL" }, f9_refused, f5_refused, f8_refused, f10_passes, gw_passes, v4_not));
+    pass
+}
+
+/// `[P-ap-icmp]` — F1 (MVP gap plan 2026-12-09): the router's ICMP feedback on the forward path. A client packet with
+/// TTL 1 gets Time Exceeded (traceroute's first hop); a DF packet larger than the WAN MTU gets Fragmentation Needed
+/// carrying the MTU (PMTU discovery); the same packet without DF leaves as fragments that cover it exactly; an ICMP
+/// error is never answered with one; at most 20 errors a second.
+pub fn icmp_selftest() -> bool {
+    let cfg = FwdCfg { our_ip: [10, 99, 0, 1], me: [0x02, 0, 0, 0, 0, 0x01], inside_net: [10, 99, 0] };
+    let wan = WanView { ip: [100, 64, 7, 9], mac: [0x02, 0x77, 0, 0, 0, 0x09], gw_mac: [0x02, 0x77, 0, 0, 0, 0x01], dns: [1, 1, 1, 1] };
+    let mut nic = FakeNic { t: 1000, wan_up: true, wan, nexthop: None, mgmt: None, wan_ok: true, wan_n: 0, mgmt_n: 0, last: [0; 1600], last_len: 0 };
+    let mut pol = Policy::new();
+    let mut nst = NatStats::default();
+    let mut c = FwdCounters::default();
+    let mut nbuf = [0u8; 2048];
+    crate::shield::load_text(b"", b"");
+    crate::devpolicy::load_text(b"");
+    let mut rlast = [0u8; 128];
+    let mut rlen = 0usize;
+    let mut replies = 0u32;
+    macro_rules! go {
+        ($fr:expr) => {{
+            let mut rep = |r: &[u8]| {
+                replies += 1;
+                rlen = r.len().min(128);
+                rlast[..rlen].copy_from_slice(&r[..rlen]);
+                true
+            };
+            forward4($fr, If::Lan, nat::IF_WIFI, &cfg, &mut pol, &mut nst, &mut c, &mut nbuf, &mut nic, &mut rep)
+        }};
+    }
+    fn ip_ok(f: &[u8]) -> bool {
+        f.len() >= 34 && hal::inet_csum(&f[14..34], 0) == 0
+    }
+    // 1. TTL 1: Time Exceeded from the AP address to the client, quoting the header, nothing to the WAN
+    let mut f = [0u8; 400];
+    let n = frame4(17, [93, 184, 216, 34], 33434, &[0x55; 32], &mut f);
+    f[22] = 1;
+    f[24..26].copy_from_slice(&[0, 0]);
+    let ck = hal::inet_csum(&f[14..34], 0);
+    f[24..26].copy_from_slice(&ck.to_be_bytes());
+    let sent = go!(&f[..n]);
+    let ttl = !sent && nic.wan_n == 0 && replies == 1 && rlen >= 14 + 20 + 8 + 28 && rlast[0..6] == f[6..12] && rlast[23] == 1
+        && rlast[26..30] == cfg.our_ip && rlast[30..34] == f[26..30] && rlast[34] == 11 && rlast[35] == 0
+        && ip_ok(&rlast[..rlen]) && hal::inet_csum(&rlast[34..rlen], 0) == 0 && rlast[42..62] == f[14..34] && c.icmp_ttl == 1;
+    // 2. an ICMP error with TTL 1: dropped, never answered with an error
+    let mut e = f;
+    e[23] = 1;
+    e[34] = 3; // destination unreachable
+    e[24..26].copy_from_slice(&[0, 0]);
+    let ck = hal::inet_csum(&e[14..34], 0);
+    e[24..26].copy_from_slice(&ck.to_be_bytes());
+    let r0 = replies;
+    let no_err_on_err = !go!(&e[..n]) && replies == r0 && nic.wan_n == 0;
+    // 3. a 1600-byte DF datagram over the 1500 WAN: Fragmentation Needed with next-hop MTU 1500
+    let mut big = [0u8; 1700];
+    big[..42].copy_from_slice(&f[..42]);
+    big[16..18].copy_from_slice(&1600u16.to_be_bytes());
+    big[20] = 0x40; // DF
+    big[22] = 64;
+    big[38..40].copy_from_slice(&1580u16.to_be_bytes());
+    big[40..42].copy_from_slice(&[0, 0]);
+    for (i, b) in big[42..1614].iter_mut().enumerate() {
+        *b = i as u8;
+    }
+    big[24..26].copy_from_slice(&[0, 0]);
+    let ck = hal::inet_csum(&big[14..34], 0);
+    big[24..26].copy_from_slice(&ck.to_be_bytes());
+    let r1 = replies;
+    let df = !go!(&big[..1614]) && nic.wan_n == 0 && replies == r1 + 1 && rlast[34] == 3 && rlast[35] == 4
+        && rlast[40..42] == 1500u16.to_be_bytes() && hal::inet_csum(&rlast[34..rlen], 0) == 0 && c.icmp_frag_needed == 1;
+    // 4. the same without DF: two fragments (1480 + 100 payload bytes), the last at offset 185 with MF clear
+    big[20] = 0;
+    big[24..26].copy_from_slice(&[0, 0]);
+    let ck = hal::inet_csum(&big[14..34], 0);
+    big[24..26].copy_from_slice(&ck.to_be_bytes());
+    let l = nic.last_len;
+    let frag = go!(&big[..1614]) && nic.wan_n == 2 && c.frag_out == 1 && nic.last_len == 14 + 20 + 100
+        && u16::from_be_bytes([nic.last[16], nic.last[17]]) == 120 && u16::from_be_bytes([nic.last[20], nic.last[21]]) == 185
+        && nic.last[26..30] == [100, 64, 7, 9] && ip_ok(&nic.last[..nic.last_len]) && nic.last[34..134] == big[34 + 1480..1614] && l == 0;
+    // 5. rate limit: a burst of TTL-1 packets in one second gets at most 20 answers
+    let r2 = replies;
+    for _ in 0..30 {
+        let _ = go!(&f[..n]);
+    }
+    let answered = replies - r2;
+    let limited = answered == 18 && c.icmp_limited == 12; // tests 1 and 3 used 2 of this second's 20
+    let pass = ttl && no_err_on_err && df && frag && limited;
+    arch_aarch64::_print(format_args!(
+        " [P-ap-icmp] {} — F1: TTL 1 -> Time Exceeded from the AP={} | ICMP error never answered={} | DF 1600 B over MTU 1500 -> Frag Needed (MTU 1500)={} | no DF -> 2 fragments, last at offset 185, NATed, checksums valid={} | burst of 30: answered {} (18 after 2 earlier), limited {}={}\n",
+        if pass { "PASS" } else { "FAIL" }, ttl, no_err_on_err, df, frag, answered, c.icmp_limited, limited));
     pass
 }
 

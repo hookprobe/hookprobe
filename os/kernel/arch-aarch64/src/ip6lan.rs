@@ -68,6 +68,10 @@ pub struct Stats {
     pub ns_tx: u32,
     /// Echo Replies the router sent (ping6 to its link-local or global address).
     pub echo_tx: u32,
+    /// F1 (MVP gap plan 2026-12-09): ICMPv6 Time Exceeded / Packet Too Big sent to a LAN client.
+    pub err_tx: u32,
+    /// F1: an ICMPv6 error not sent: 20 had gone out in the last second (RFC 4443 §2.4 f).
+    pub err_limited: u32,
 }
 
 /// PS-38: the largest fixed-size frame `on_lan` / `on_wan` write into the caller's buffer: an RA with prefix, MTU,
@@ -128,6 +132,8 @@ pub struct V6Lan {
     /// NS throttle (re-review L1): last NS per target (8 slots) + a global per-second budget.
     ns_last: [([u8; 16], u64); 8],
     ns_win: (u64, u32),
+    /// F1: ICMPv6 error budget (second, count).
+    err_win: (u64, u32),
 }
 
 fn addr(b: &[u8], o: usize) -> [u8; 16] {
@@ -178,12 +184,14 @@ impl V6Lan {
             stats: Stats {
                 ra_tx: 0, rs_rx: 0, na_tx: 0, out_fwd: 0, in_fwd: 0, in_icmp_err: 0, drop_no_flow: 0,
                 drop_no_neigh: 0, drop_hop: 0, drop_src: 0, drop_bad: 0, flow_evict: 0, savi_refused: 0, ns_tx: 0, echo_tx: 0,
+                err_tx: 0, err_limited: 0,
             },
             last_ra_ms: 0,
             ra_burst: 0,
             pending: None,
             ns_last: [([0; 16], 0); 8],
             ns_win: (0, 0),
+            err_win: (0, 0),
         }
     }
 
@@ -365,6 +373,38 @@ impl V6Lan {
         54
     }
 
+    /// F1: an ICMPv6 error (`head` = type, code, checksum placeholder, 4 type-specific bytes) back to the sender of the
+    /// LAN packet `ip` (Ethernet frame `f`), from the router's global address (link-local before one is
+    /// delegated), quoting as much of the packet as fits in 1280 bytes (RFC 4443 §2.4 c). Never for an ICMPv6 error,
+    /// at most 20 a second (§2.4 e, f). The packet itself is dropped either way.
+    fn icmp_error(&mut self, f: &[u8], ip: &[u8], head: [u8; 8], now_ms: u64, out: &mut [u8]) -> LanAction {
+        if ip[6] == 58 && ip.len() > 40 && ip[40] < 128 {
+            return LanAction::Drop;
+        }
+        let sec = now_ms / 1000;
+        if self.err_win.0 != sec {
+            self.err_win = (sec, 0);
+        }
+        if self.err_win.1 >= 20 {
+            self.stats.err_limited += 1;
+            return LanAction::Drop;
+        }
+        let q = ip.len().min(1280 - 48).min(out.len().saturating_sub(62));
+        if q < 40 {
+            return LanAction::Drop;
+        }
+        self.err_win.1 += 1;
+        let from = if self.gua != [0; 16] { self.gua } else { self.ll };
+        let to = addr(ip, 8);
+        let mut dmac = [0u8; 6];
+        dmac.copy_from_slice(&f[6..12]);
+        let o = self.icmp_frame(out, &dmac, &from, &to, 8 + q);
+        out[o..o + 8].copy_from_slice(&head);
+        out[o + 8..o + 8 + q].copy_from_slice(&ip[..q]);
+        self.stats.err_tx += 1;
+        LanAction::Reply(Self::finish_icmp(out, &from, &to, 8 + q))
+    }
+
     fn finish_icmp(out: &mut [u8], src: &[u8; 16], dst: &[u8; 16], icmp_len: usize) -> usize {
         out[56..58].copy_from_slice(&[0, 0]);
         let c = l4_csum(src, dst, 58, &out[54..54 + icmp_len]);
@@ -523,7 +563,14 @@ impl V6Lan {
         }
         if ip[7] <= 1 {
             self.stats.drop_hop += 1;
-            return LanAction::Drop;
+            // F1: Time Exceeded, hop limit exceeded in transit (RFC 4443 §3.3): traceroute6's first hop
+            return self.icmp_error(f, ip, [3, 0, 0, 0, 0, 0, 0, 0], now, out);
+        }
+        if 40 + plen > self.mtu as usize {
+            // F1: larger than the MTU this router advertises (RFC 4443 §3.2): Packet Too Big, never dropped silently
+            self.stats.drop_bad += 1;
+            let m = self.mtu.to_be_bytes();
+            return self.icmp_error(f, ip, [2, 0, 0, 0, m[0], m[1], m[2], m[3]], now, out);
         }
         self.pending = None;
         if let Some((proto, sp, dp)) = ports(ip) {
