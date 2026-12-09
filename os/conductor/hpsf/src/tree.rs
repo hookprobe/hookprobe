@@ -93,6 +93,41 @@ pub fn for_each<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, lo: u64, h
     each_level(dev, node, top, LEVELS - 1, 0, lo, hi, visit)
 }
 
+/// The first key in `lo..hi` that the tree `top` holds, with its value: a cursor over a table that costs one
+/// path, however large the table, and needs nothing kept between calls.
+pub fn first<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, lo: u64, hi: u64) -> Result<Option<(u64, Ptr)>, FsError> {
+    first_level(dev, node, top, LEVELS - 1, 0, lo, hi)
+}
+
+fn first_level<D: BlockDev>(dev: &mut D, node: &mut Block, p: Ptr, level: u32, prefix: u64, lo: u64, hi: u64) -> Result<Option<(u64, Ptr)>, FsError> {
+    if p.is_none() {
+        return Ok(None);
+    }
+    read_checked(dev, p, node)?;
+    for i in 0..FANOUT {
+        let k = (prefix << BITS) | i as u64;
+        let (first, last) = (k << (BITS * level), ((k + 1) << (BITS * level)) - 1);
+        if last < lo {
+            continue;
+        }
+        if first >= hi {
+            return Ok(None);
+        }
+        let e = entry(node, i);
+        if e.is_none() {
+            continue;
+        }
+        if level == 0 {
+            return Ok(Some((k, e)));
+        }
+        if let Some(found) = first_level(dev, node, e, level - 1, k, lo, hi)? {
+            return Ok(Some(found));
+        }
+        reread(dev, p, node)?;
+    }
+    Ok(None)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn each_level<D: BlockDev>(dev: &mut D, node: &mut Block, p: Ptr, level: u32, prefix: u64, lo: u64, hi: u64, visit: &mut dyn FnMut(u64, Ptr)) -> Result<(), FsError> {
     if p.is_none() {

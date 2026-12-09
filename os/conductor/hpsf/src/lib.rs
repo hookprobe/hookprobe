@@ -34,6 +34,7 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod object;
+pub mod replica;
 pub mod root;
 pub mod sansio;
 pub mod scrub;
@@ -41,7 +42,7 @@ pub mod scrub;
 pub mod sim;
 pub mod tree;
 
-use root::{Root, RING};
+use root::{Identity, Root, RING};
 use sha2::{Digest, Sha256};
 
 /// Bytes of a block.
@@ -137,6 +138,11 @@ pub enum FsError {
     Exists,
     /// Not while a scrub is under way ([`Fs::scrub`]): a reclaim would free blocks it has yet to read.
     Busy,
+    /// The two volumes do not belong together: the secondary names another primary, or a volume has no
+    /// identity, or an identity given to format is not one.
+    Foreign,
+    /// The secondary mirrors a newer generation than the primary holds: replicating would step it back.
+    Stale,
 }
 
 impl From<IoError> for FsError {
@@ -446,11 +452,28 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) keep: bool,
     pub(crate) tree: Ptr,
     pub(crate) dirty: bool,
+    /// The identity the next commit writes: the last commit's, unless replication advanced what it mirrors.
+    pub(crate) id: Identity,
 }
 
 impl<'m, D: BlockDev> Fs<'m, D> {
     /// Write an empty store onto `dev`. Everything on it is lost.
+    ///
+    /// A test volume: its identity is all zero. A product volume is made by [`Fs::format_volume`].
     pub fn format(dev: &mut D) -> Result<(), FsError> {
+        Self::format_id(dev, Identity::default())
+    }
+
+    /// Write an empty volume named `volume` (16 random bytes, never all zero) onto `dev`; a secondary names the
+    /// `primary` it will hold a replica of. Everything on `dev` is lost.
+    pub fn format_volume(dev: &mut D, volume: [u8; 16], primary: Option<[u8; 16]>) -> Result<(), FsError> {
+        if volume == [0; 16] || primary == Some([0; 16]) || primary == Some(volume) {
+            return Err(FsError::Foreign);
+        }
+        Self::format_id(dev, Identity { volume, primary: primary.unwrap_or([0; 16]), mirrors: 0 })
+    }
+
+    fn format_id(dev: &mut D, id: Identity) -> Result<(), FsError> {
         let blocks = dev.blocks();
         if blocks <= RING + 2 {
             return Err(FsError::Size);
@@ -461,7 +484,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         dev.flush()?;
         let mut b = [0u8; BLOCK];
-        Root { generation: 1, tree: Ptr::NONE, blocks }.encode(&mut b);
+        Root { generation: 1, tree: Ptr::NONE, blocks, id }.encode(&mut b);
         dev.write(Root::slot(1), &b)?;
         dev.flush()?;
         Ok(())
@@ -503,8 +526,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     fn open(dev: D, bitmap: &'m mut [u64], node: &'m mut Block, strict: bool) -> Result<Self, FsError> {
         let blocks = dev.blocks();
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
-        let none = Root { generation: 0, tree: Ptr::NONE, blocks };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false })
+        let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default() };
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default() })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -525,7 +548,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             Ok((best, newest)) => {
                 let ok = match sv.goal {
                     Goal::Mount { strict } => {
-                        (self.committed, self.tree, self.newest) = (best, best.tree, newest);
+                        (self.committed, self.tree, self.newest, self.id) = (best, best.tree, newest, best.id);
                         !strict || best.generation == newest
                     }
                     // The state this store is at must still be readable from the device.
@@ -563,7 +586,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         // A survey under way comes first; it only reads, so a run that stops in it has nothing to undo.
         self.step_survey()?;
-        let (tree, dirty, committed) = (self.tree, self.dirty, self.committed);
+        let (tree, dirty, committed, id) = (self.tree, self.dirty, self.committed, self.id);
         let cp = self.dev.checkpoint();
         self.space.begin_op();
         self.keep = false;
@@ -575,7 +598,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 Err(FsError::Io(IoError::Pending))
             }
             Err(FsError::Io(IoError::Pending)) => {
-                (self.tree, self.dirty, self.committed) = (tree, dirty, committed);
+                (self.tree, self.dirty, self.committed, self.id) = (tree, dirty, committed, id);
                 self.dev.rollback(cp);
                 if !self.space.abort_op() {
                     self.needs_survey = true;
@@ -597,6 +620,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// The generation of the last commit.
     pub fn generation(&self) -> u64 {
         self.committed.generation
+    }
+
+    /// The volume's identity as of the last commit.
+    pub fn identity(&self) -> Identity {
+        self.committed.id
     }
 
     /// The block stored under `key`, if any.
@@ -640,7 +668,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Ok(());
         }
         self.dev.flush()?;
-        let next = Root { generation: self.committed.generation + 1, tree: self.tree, blocks: self.committed.blocks };
+        let next = Root { generation: self.committed.generation + 1, tree: self.tree, blocks: self.committed.blocks, id: self.id };
         next.encode(self.node);
         self.dev.write(Root::slot(next.generation), self.node)?;
         self.dev.flush_commit(next.generation)?;
