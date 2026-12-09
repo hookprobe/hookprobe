@@ -76,8 +76,17 @@ Each phase ends with a status comment on tracker #1815. Bench rows run one at a 
    - IPv6 through `client6` / `wan6`;
    - L2 corpus classes: DHCP `chaddr` spoof, gateway ARP spoof on the WAN, rogue RA from a client, and solicited
      self-poison (127);
-   - an internet-side flood toward the router's WAN address, the case F3 is about. The corpus has none today:
-     its SYN and reflection victims are LAN-to-LAN, so they take the relay path.
+   - ~~an internet-side flood toward the router's WAN address~~ **done (audit-d10-step2):** three classes against
+     the WAN address 100.64.7.9, gated on both passes:
+     - `wan_portscan` (1,024 SYNs, no answers): only rules 2 and 302 fire. Rule 113 does not, by design, because the
+       scan tier needs server evidence (ADR 0049 D3) and the router answers nothing.
+     - `wan_synflood` (3,000 SYNs from spoofed sources): rule 130 fires. Before this change rule 302 raised **607
+       events, one per spoofed source**. Outside WAN sources are now budgeted at 10 events per rule per minute
+       (`rules::wan_event_ok`, counted in `WAN_EVENT_SUPPRESSED`; the wire verdict is untouched): 11 events.
+     - `wan_udpflood` (10,000 frames at 2,000/s): rule 135 fires.
+
+     For F3: all three are caught by `wan4`'s IDS before un-NAT, and none of them un-NAT at all. So moving the
+     judgement after un-NAT would gain nothing for attacks on the router.
 2. **Metal attack rows on the CM5**, from the Pi client (Wi-Fi) and from eth1, one layer per row:
    - L2: 127 and A1;
    - L3: 302 on the destination;
