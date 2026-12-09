@@ -1112,8 +1112,9 @@ pub fn selftest() -> bool {
     };
 
     // (8) bench hooks for metal M9 / M6: request_to + an injected readback fault. G61: every width refused (min 0) →
-    // the 80 MHz move steps down to 40, then 20 (one restart each), then rolls back to last-known-good, the target
-    // cooling; only 80 MHz refused (the M6 row, `ari-fail <s> 80`) → it steps down to 40 and commits there. A targeted
+    // the 80 MHz move steps down the permitted ladder (here 20 MHz: this list has no 40, which the guard skips; one
+    // restart per step), then rolls back to last-known-good, the target cooling; only 80 MHz refused (the M6 row,
+    // `ari-fail <s> 80`) → it steps down and commits on the narrower width. A targeted
     // DFS request is refused.
     let cs44: u16 = 44 | 0x1000 | 0xc000;
     let n40 = hal::ari::chanspec_narrower(cs36).unwrap_or(0);
@@ -1141,15 +1142,25 @@ pub fn selftest() -> bool {
         }
         (d, moves, k)
     };
+    // the regulatory list here carries no 40 MHz chanspec: the ladder skips it (guard) and steps 80 -> 20 directly
+    let skips40 = n40 != 0 && n20 != 0 && !list.contains(&n40) && list.contains(&n20);
     let (d, moves, k) = run8(0);
-    let rolled8 = n40 != 0 && n20 != 0 && k == 4 && moves == [cs36, n40, n20, cs44]
+    let rolled8 = skips40 && k == 3 && moves[..3] == [cs36, n20, cs44]
         && d.ari.cooling(cs36, 1600)
         && d.log.newest().next().is_some_and(|r| r.outcome == Outcome::RolledBack(Fail::Readback));
+    if !rolled8 {
+        arch_aarch64::_print(format_args!("   [P-aridrv] row 8 diag (all widths refused): moves={:?} k={} skips40={} want [{:#x},{:#x},{:#x}] outcome={:?}\n",
+            moves, k, skips40, cs36, n20, cs44, d.log.newest().next().map(|r| r.outcome)));
+    }
     let (d, moves, k) = run8(80);
-    let stepped8 = k == 2 && moves[..2] == [cs36, n40]
+    let stepped8 = k == 2 && moves[..2] == [cs36, n20]
         && d.log.newest().next().is_some_and(|r| matches!(r.outcome, Outcome::Committed { .. })
-            && matches!(r.verdict.decision, Decision::Change { to, .. } if to == n40))
+            && matches!(r.verdict.decision, Decision::Change { to, .. } if to == n20))
         && d.log.newest().any(|r| r.outcome == Outcome::SteppedDown(Fail::Readback));
+    if !stepped8 {
+        arch_aarch64::_print(format_args!("   [P-aridrv] row 8 diag (80 refused): moves={:?} k={} outcome={:?}\n",
+            moves, k, d.log.newest().next().map(|r| r.outcome)));
+    }
     let rolled8 = rolled8 && stepped8;
     let d = fresh(cs36);
     d.seed(&boot);
