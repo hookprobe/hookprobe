@@ -402,12 +402,12 @@ impl ApReplay {
             [0x08, 0x06] => {
                 let lan = f.len() < 32 || crate::net::is_lan_v4(u32::from_be_bytes([f[28], f[29], f[30], f[31]]));
                 if lan {
-                    (P_L2, crate::packet::verdict_lan(f).1 == crate::packet::DROP)
+                    (P_L2, apcore::lan_l2_ids(f, &self.dh))
                 } else {
                     (P_WAN_ARP, false)
                 }
             }
-            [0x81, 0x00] | [0x88, 0xa8] => (P_L2, apcore::lan_ids_first(f) && crate::packet::verdict_lan(f).1 == crate::packet::DROP),
+            [0x81, 0x00] | [0x88, 0xa8] => (P_L2, apcore::lan_l2_ids(f, &self.dh)),
             [0x08, 0x00] if f.len() >= 34 => {
                 let s = [f[26], f[27], f[28], f[29]];
                 let d = [f[30], f[31], f[32], f[33]];

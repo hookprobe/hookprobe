@@ -1554,6 +1554,20 @@ pub fn lan_ids_first(frame: &[u8]) -> bool {
     frame.len() >= 14 && matches!([frame[12], frame[13]], [0x08, 0x06] | [0x81, 0x00] | [0x88, 0xa8])
 }
 
+/// The PS-13 L2 gate (`lan_ids_first` + `verdict_lan`) for one station frame, with its events attributed to the
+/// sender's lease (phase 2 metal, 2026-12-09: a station's ARP carries no IPv4 source, so rule 102 was raised as 0.0.0.0
+/// and rule 127 named only the address claimed). True = the IDS dropped it.
+#[cfg(any(feature = "cm5", feature = "detbench"))]
+pub fn lan_l2_ids(frame: &[u8], dh: &arch_aarch64::dhcpd::ApDhcp) -> bool {
+    if !lan_ids_first(frame) {
+        return false;
+    }
+    let mut mac = [0u8; 6];
+    mac.copy_from_slice(&frame[6..12]);
+    let attr = dh.lease_for(&mac).map_or(0, u32::from_be_bytes);
+    crate::rules::with_v6_attr(attr, false, || crate::packet::verdict_lan(frame)).1 == crate::packet::DROP
+}
+
 /// `[P-ap-lan-l2]` — the Gate-R LAN-row shapes from a station, through `lan_ids_first` + `verdict_lan`: F9 (bad
 /// hlen/plen) and F5 (34-byte unpadded) ARP are refused (rule 101), F8 (stacked 802.1Q) is refused (rule 110), F10 (ARP
 /// sender != frame source) is observed and passes (rule 102 never drops), a 42-byte ARP request for the gateway passes,
