@@ -168,6 +168,30 @@ def main():
         f.append((t, eth(GW_MAC, ATT_MAC, 0x0800, tcp(ATT, dst, 30000 + i, 37215, 0x02, i))))
         t += 0.01
     C["port_sweep"] = f
+    # ---- internet-side classes (audit D10 step 2): an internet host attacks the router's WAN address
+    # (100.64.7.9, the AP-path replay's WAN). Nothing answers: the router drops unsolicited inbound traffic.
+    WAN_MAC, UP_MAC, WAN = bytes.fromhex("027700000009"), bytes.fromhex("027700000001"), bytes([100, 64, 7, 9])
+    INET = bytes([198, 51, 100, 66])
+    rw = random.Random(11)  # its own generator: the classes before and after keep their exact frames
+    # port scan of the WAN address: 1,024 SYNs in 4 s from one host
+    f, t = [], T0
+    for p in range(1, 1025):
+        f.append((t, eth(WAN_MAC, UP_MAC, 0x0800, tcp(INET, WAN, 40000 + p % 500, p, 0x02, p))))
+        t += 0.004
+    C["wan_portscan"] = f
+    # spoofed-source SYN flood on WAN :443: 3,000 SYNs at 300/s, every source different (no per-source rate)
+    f, t = [], T0
+    for i in range(3000):
+        src = bytes([203, 0, 113 + (i >> 8) % 3, i & 0xff])
+        f.append((t, eth(WAN_MAC, UP_MAC, 0x0800, tcp(src, WAN, 1024 + rw.randrange(60000), 443, 0x02, rw.randrange(1 << 32)))))
+        t += 1 / 300
+    C["wan_synflood"] = f
+    # UDP flood from one internet host at the WAN address: 10,000 frames at 2,000/s, random ports
+    f, t = [], T0
+    for i in range(10000):
+        f.append((t, eth(WAN_MAC, UP_MAC, 0x0800, udp(INET, WAN, 1024 + rw.randrange(60000), 1024 + rw.randrange(60000), b"z" * 64))))
+        t += 0.0005
+    C["wan_udpflood"] = f
     # ---- evasive variants (gen-attacks.py --evasive) ----
     if "--evasive" in sys.argv:
         E = {}

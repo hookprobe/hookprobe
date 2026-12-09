@@ -102,6 +102,7 @@ fn pass(dev: &VirtioBlk, h: &[u8; 512], mut ap: Option<&mut ApReplay>) {
     crate::ratelimit::sweep_reset();
     // every pass starts from the same detector state (audit D10: the AP pass runs after the gate pass)
     crate::ratelimit::scan_reset();
+    crate::rules::wan_event_reset();
     crate::ratelimit::vflood_reset();
     crate::devbase::reset();
     crate::pairbase::reset();
