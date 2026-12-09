@@ -102,6 +102,39 @@ forms match.
 
 **Status:** the note stays *proposed*. The lens is built when Neuro marks a revised pack ready under these rules.
 
+## Neuro's GO for v5, and what changed in this design (2026-12-09)
+
+Neuro marked v5 ready for an observe-only **bench** lens (doc 97 PASS, #2206; relayed in `WORKER_CORE_SYNC.md`
+2026-12-09), the operator said go for the bench only, and the condition is **parity before any bench look**: the lens
+must reproduce v5's counts on the dev data exactly (doc 64 lab, 16 groups: 17 incidents; lab benign: 0; UNSW dev
+half: 0). A mismatch is a transcription bug, not a rule change. That overrides three choices above:
+
+- **The patterns are v5's own, not a literal-gap pack.** Parity needs Python's regex semantics (`[^>]*?`,
+  `/cgi-bin/\S*`, `/\*.*?\*/` within a line, the R-W2 lookahead). `hal::httplens::re` is a Pike VM (an NFA
+  simulation: time linear in text × program, no backtracking, so no request can make it run long) that reads the
+  patterns unchanged, with Python's bytes-mode meaning of `\s \w \b . $` and ASCII case folding. R-W3 holds through
+  the patterns themselves: no DOTALL, so nothing matches across lines. Neuro said there is no signed-pack form yet;
+  the pack format and its signing stay the kernel's, for after parity.
+- **The first segment's parameter body is scanned** (R-W1 as v5 implements it: form-urlencoded or JSON only).
+- **No 512-byte cut.** v5 reads the head and the body of the first segment, up to 4096 B each. On the AP path one TCP
+  segment is at most one MSS (≤ 1460 B), so the copy-out takes the whole first segment and nothing changes.
+
+**Where it lives:**
+- `hal::httplens` (feature `httplens`): the per-message analysis (request predicate, head/body split, target and
+  path, `%XX` decoding, the eight H1 signatures, H3, H4's sensitive paths, H6's credential values, the response
+  class).
+- `tools/build/httplens-parity`: the same analysis over pcap/pcapng with v5's windows and incidents. It prints
+  `http_rules_v5.py`'s JSON line, for Neuro to run on the dev data, which is not on the kernel's build host.
+- **Local equality, in CI (`tools/ci/gates.sh`):** v5's own objects against the Rust side. `check/req_fuzz.py`
+  compares 20,000 generated requests one by one (200,000 run locally across four seeds: 0 mismatches). Then
+  `check/pcap_corpus.py` compares 13 scenarios × 5 file formats, with and without `--before-day`, file by file. The
+  scenarios cover every window rule at and just under its threshold, VLAN, QinQ, IPv6, padding and keep-alive
+  (130 runs: 0 mismatches).
+
+**Next (bench, after Neuro's parity):** the kernel copy-out and the EL0 server as above, with the bench feature
+`httplens`. Until the criterion-2 pre-registration is merged and the operator says go, the bench lens reports what it
+saw (requests, sources, device-days) and **withholds its alert counts**.
+
 ## Privacy
 
 - The bytes are users' traffic. They stay on the device, inside the lens's address space, and are never written to
