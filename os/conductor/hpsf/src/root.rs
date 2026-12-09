@@ -19,6 +19,28 @@ pub struct Root {
     pub tree: Ptr,
     /// Blocks of the device this store was formatted for.
     pub blocks: u64,
+    /// Who this volume is, and what it mirrors. Every root carries it unchanged except where replication
+    /// advances [`Identity::mirrors`].
+    pub id: Identity,
+}
+
+/// A volume's identity (ADR 0077: the secondary is its own volume, never a block range of the primary).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    /// This volume, chosen at random when it is formatted. All zero only for a test volume ([`crate::Fs::format`]).
+    pub volume: [u8; 16],
+    /// For a secondary: the primary it holds a replica of. All zero for a primary.
+    pub primary: [u8; 16],
+    /// For a secondary: the primary's generation whose objects the last replication published here (0: none
+    /// yet). Published is not verified: a replica counts only after it is read back ([`crate::replica`]).
+    pub mirrors: u64,
+}
+
+impl Identity {
+    /// A secondary is a volume that names a primary.
+    pub fn is_secondary(&self) -> bool {
+        self.primary != [0; 16]
+    }
 }
 
 impl Root {
@@ -42,6 +64,9 @@ impl Root {
         let mut p = [0u8; Ptr::BYTES];
         self.tree.put(&mut p);
         put(&p);
+        put(&self.id.volume);
+        put(&self.id.primary);
+        put(&self.id.mirrors.to_le_bytes());
         let s = sum(out.get(..SUM_AT).unwrap_or(&[]));
         for (o, b) in out.iter_mut().skip(SUM_AT).zip(s) {
             *o = b;
@@ -55,7 +80,10 @@ impl Root {
             return None;
         }
         let word = |at: usize| -> Option<u64> { Some(u64::from_le_bytes(body.get(at..at + 8)?.try_into().ok()?)) };
-        let root = Root { generation: word(8)?, blocks: word(16)?, tree: Ptr::get(body.get(24..24 + Ptr::BYTES)?) };
+        let at = 24 + Ptr::BYTES;
+        let id16 = |at: usize| -> Option<[u8; 16]> { body.get(at..at + 16)?.try_into().ok() };
+        let id = Identity { volume: id16(at)?, primary: id16(at + 16)?, mirrors: word(at + 32)? };
+        let root = Root { generation: word(8)?, blocks: word(16)?, tree: Ptr::get(body.get(24..at)?), id };
         (root.generation != 0).then_some(root)
     }
 }

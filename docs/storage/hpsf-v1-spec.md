@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # HPSF v1: HookProbe Persistent Storage Format (specification baseline v0.1.0)
 
-Status: specification for review. Four slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
-7, 8), the object layer (sections 5 and 9, with the limits in 5a), the sans-IO form (11a) and scrub (section 6).
-Not implemented: the secondary volume (section 10).
+Status: specification for review. Five slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
+7, 8), the object layer (sections 5 and 9, with the limits in 5a), the sans-IO form (11a), scrub (section 6) and
+replication to the secondary volume (section 10, without snapshots). No kernel driver exists for either device yet.
 
 ## 1. Principles
 
@@ -144,6 +144,29 @@ The USB secondary is a separate HPSF volume with its own identity and its own ri
 records, manifests and chunks (all ciphertext) and then publishes a root on the secondary that names the primary
 generation it corresponds to. A replica counts only after it has been read back and verified.
 
+As built (`hpsf::replica`, `replicate`):
+- **Identity.** Every root carries the volume's 16-byte identity (random, chosen at format by the pool manager,
+  `Fs::format_volume`). A secondary's roots also carry the primary's identity and the primary generation it
+  mirrors. `replicate` refuses volumes that do not belong together (`Foreign`). It also refuses a secondary that
+  mirrors a newer generation than the primary holds (`Stale`), for example a reformatted primary: it never steps
+  a replica back.
+- **What is copied.** The primary's last commit, never its uncommitted changes. An object is copied when the
+  secondary's record differs in generation, Merkle root, chunks or manifest; the generation alone is not enough,
+  because restoring a snapshot can reuse a generation number. Records keep the primary's generation.
+- **Copy.** Chunks go into the secondary's staging table, read from the primary with their hashes checked. The
+  secondary commits every 16 chunks. Staged chunks are invisible as objects, so each of those commits leaves the
+  previous replica whole. A pass cut short resumes: a chunk already staged with the right hash is read back and
+  not copied again; one that fails its read-back is copied again.
+- **Publish.** One transaction: the new records, removals, the staging table emptied, the new `mirrors`; one commit.
+- **Read back.** Each batch of chunks is read again from the secondary after the commit that made it durable;
+  after the publishing commit, every record is read again and must equal the primary's, and the secondary must hold
+  no other object. Only then does `replicate` return the report. The root's `mirrors` records what was published;
+  the pool manager treats a replica as current only after `replicate` has returned.
+- **Reconnection.** A scrub of the secondary (section 6), then a pass.
+- **Not yet:** snapshots on the secondary (it holds the primary's current objects, not their history); restoring
+  the primary from the secondary; copying again a chunk that a scrub of the secondary reports lost; the sans-IO
+  form (a pass drives two devices that answer at once); the pool manager itself (discovery, health, safe detach).
+
 ## 11. What the format does not hide
 
 Volume usage; the number of objects per namespace; object sizes to the chunk; which objects change and when.
@@ -179,6 +202,7 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 
 ## 12. Open
 
+- Replicating snapshots, and the recovery path from the secondary (section 10).
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).

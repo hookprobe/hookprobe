@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The secondary volume (spec section 10): replication, read-back, and a loss of power at every event of a pass.
+use hpsf::replica::{replicate, ReplicaReport, COMMIT_EVERY};
+use hpsf::sim::{Event, Fate, Ram, Recorder};
+use hpsf::{BlockDev, Fs, FsError, IoError, Space, BLOCK};
+use std::collections::BTreeMap;
+
+const DISK: usize = 2048;
+const P: [u8; 16] = [1; 16];
+const S: [u8; 16] = [2; 16];
+const TRANSFER: u32 = 9;
+
+/// Object id → (generation, manifest, chunks).
+type Model = BTreeMap<u64, (u64, Vec<u8>, Vec<Vec<u8>>)>;
+
+fn chunk(fill: u8, blocks: usize) -> Vec<u8> {
+    (0..blocks * BLOCK).map(|i| fill.wrapping_mul(29).wrapping_add((i % 241) as u8)).collect()
+}
+
+fn volume(id: [u8; 16], primary: Option<[u8; 16]>) -> Ram {
+    let mut d = Ram::new(DISK);
+    Fs::format_volume(&mut d, id, primary).unwrap();
+    d
+}
+
+struct Mem {
+    bitmap: Vec<u64>,
+    node: [u8; BLOCK],
+}
+
+impl Mem {
+    fn new() -> Self {
+        Self { bitmap: vec![0; Space::words(DISK as u64)], node: [0; BLOCK] }
+    }
+}
+
+fn with_fs<D: BlockDev, R>(dev: D, f: impl FnOnce(&mut Fs<'_, D>) -> R) -> (R, D) {
+    let mut m = Mem::new();
+    let mut fs = Fs::mount(dev, &mut m.bitmap, &mut m.node).expect("mounts");
+    let r = f(&mut fs);
+    (r, fs.into_dev())
+}
+
+/// Replicate `p` to `s`: the report, and both devices back.
+fn rep<A: BlockDev, B: BlockDev>(p: A, s: B) -> (Result<ReplicaReport, FsError>, A, B) {
+    let (mut mp, mut ms) = (Mem::new(), Mem::new());
+    let mut fp = Fs::mount(p, &mut mp.bitmap, &mut mp.node).expect("primary mounts");
+    let mut fs = Fs::mount(s, &mut ms.bitmap, &mut ms.node).expect("secondary mounts");
+    let mut buf = vec![0u8; 4 * BLOCK];
+    let r = replicate(&mut fp, &mut fs, &mut buf);
+    (r, fp.into_dev(), fs.into_dev())
+}
+
+fn upload<D: BlockDev>(fs: &mut Fs<'_, D>, id: u64, fills: &[u8], blocks: usize, manifest: &[u8]) -> u64 {
+    let hashes: Vec<_> = fills.iter().enumerate().map(|(i, f)| fs.stage_chunk(TRANSFER, i as u16, &chunk(*f, blocks)).unwrap()).collect();
+    fs.commit_object(id, TRANSFER, &hashes, manifest).unwrap()
+}
+
+fn model<D: BlockDev>(fs: &mut Fs<'_, D>) -> Model {
+    let mut m = Model::new();
+    let (mut from, mut buf, mut man) = (0, vec![0u8; 4 * BLOCK], [0u8; 1024]);
+    while let Some(id) = fs.next_object(from).unwrap() {
+        from = id + 1;
+        let info = fs.object(id).unwrap().unwrap();
+        let n = fs.read_manifest(id, &mut man).unwrap();
+        let chunks = (0..info.chunks)
+            .map(|i| {
+                let n = fs.read_chunk(id, i, &mut buf).unwrap();
+                buf[..n].to_vec()
+            })
+            .collect();
+        m.insert(id, (info.generation, man[..n].to_vec(), chunks));
+    }
+    m
+}
+
+fn model_of<D: BlockDev>(dev: D) -> (Model, u64, D) {
+    let ((m, mirrors), d) = with_fs(dev, |fs| (model(fs), fs.identity().mirrors));
+    (m, mirrors, d)
+}
+
+/// A primary with three objects (one of two generations), and its secondary, never replicated.
+fn pair() -> (Ram, Ram) {
+    let (_, p) = with_fs(volume(P, None), |fs| {
+        upload(fs, 10, &[1, 2], 1, b"m10");
+        fs.commit().unwrap();
+        upload(fs, 10, &[3, 4, 5], 2, b"m10 v2");
+        upload(fs, 20, &[6], 1, b"m20");
+        upload(fs, 30, &[7, 8], 4, b"m30");
+        fs.commit().unwrap();
+    });
+    (p, volume(S, Some(P)))
+}
+
+#[test]
+fn a_secondary_holds_the_primarys_last_commit_and_follows_its_changes() {
+    let (p, s) = pair();
+    let (r, p, s) = rep(p, s);
+    let r = r.unwrap();
+    assert_eq!((r.objects, r.copied, r.chunks, r.resumed, r.removed), (3, 3, 6, 0, 0));
+    let (want, _, p) = model_of(p);
+    let (got, mirrors, s) = model_of(s);
+    assert_eq!(got, want);
+    assert_eq!(got[&10].0, 2, "the primary's generation is kept");
+    assert_eq!(mirrors, r.generation);
+
+    // Nothing changed: nothing is copied, and the secondary still mirrors the same generation.
+    let (r2, p, s) = rep(p, s);
+    assert_eq!(r2.unwrap(), ReplicaReport { copied: 0, chunks: 0, ..r });
+
+    // A new generation of 10, 20 deleted, 40 new, and an upload not yet committed: the commit is what counts.
+    let (_, p) = with_fs(p, |fs| {
+        upload(fs, 10, &[9], 1, b"m10 v3");
+        fs.delete_object(20).unwrap();
+        upload(fs, 40, &[11, 12], 1, b"m40");
+        fs.commit().unwrap();
+        upload(fs, 50, &[13], 1, b"not committed");
+    });
+    let (r3, p, s) = rep(p, s);
+    let r3 = r3.unwrap();
+    assert_eq!((r3.objects, r3.copied, r3.chunks, r3.removed), (3, 2, 3, 1));
+    let (got, mirrors, _) = model_of(s);
+    let (want, _, _) = model_of(p);
+    assert_eq!(got, want);
+    assert!(!got.contains_key(&50) && !got.contains_key(&20));
+    assert_eq!((got[&10].0, mirrors), (3, r3.generation));
+}
+
+#[test]
+fn a_generation_number_used_twice_is_still_copied() {
+    // Restoring a snapshot takes object 10 back to generation 1; the next upload is generation 2 again, with
+    // other contents. The secondary compares the record, not only its number.
+    let (p, s) = pair();
+    let (_, p) = with_fs(p, |fs| {
+        upload(fs, 10, &[1], 1, b"g1");
+        fs.create_snapshot(0, 0, b"").unwrap();
+    });
+    let (r, p, s) = rep(p, s);
+    r.unwrap();
+    let (_, p) = with_fs(p, |fs| {
+        upload(fs, 10, &[2], 1, b"g?");
+        fs.commit().unwrap();
+        fs.restore_snapshot(0).unwrap();
+        fs.commit().unwrap();
+        assert_eq!(upload(fs, 10, &[3, 4], 1, b"another g"), 4);
+        fs.commit().unwrap();
+    });
+    let (r, p, s) = rep(p, s);
+    assert_eq!(r.unwrap().copied, 1);
+    assert_eq!(model_of(s).0, model_of(p).0);
+}
+
+#[test]
+fn volumes_that_do_not_belong_together_are_refused() {
+    let (p, _) = pair();
+    // A secondary of another primary.
+    let (r, p, _) = rep(p, volume(S, Some([3; 16])));
+    assert_eq!(r, Err(FsError::Foreign));
+    // A test volume has no identity, and a primary is not a secondary.
+    let mut t = Ram::new(DISK);
+    Fs::format(&mut t).unwrap();
+    assert_eq!(rep(t, volume(S, Some([0x55; 16]))).0, Err(FsError::Foreign));
+    assert_eq!(rep(p.clone(), volume(S, None)).0, Err(FsError::Foreign));
+    // An identity that is no identity.
+    let mut d = Ram::new(DISK);
+    assert_eq!(Fs::format_volume(&mut d, [0; 16], None), Err(FsError::Foreign));
+    assert_eq!(Fs::format_volume(&mut d, P, Some(P)), Err(FsError::Foreign));
+    // The primary was formatted again (same identity, generation 1): the replica is newer, and is kept.
+    let (r, _, s) = rep(p, volume(S, Some(P)));
+    r.unwrap();
+    let before = model_of(s.clone()).0;
+    let (r, _, s) = rep(volume(P, None), s);
+    assert_eq!(r, Err(FsError::Stale));
+    assert_eq!(model_of(s).0, before);
+}
+
+/// A drive that confirms every write and keeps none whose contents are in `drop`: here, the blocks of the new
+/// chunks, while every metadata write lands.
+struct Liar {
+    ram: Ram,
+    drop: Vec<Vec<u8>>,
+    dropped: usize,
+}
+
+impl BlockDev for Liar {
+    fn blocks(&self) -> u64 {
+        self.ram.blocks()
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), IoError> {
+        self.ram.read(n, out)
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), IoError> {
+        if self.drop.iter().any(|d| d[..] == data[..]) {
+            self.dropped += 1;
+            return Ok(());
+        }
+        self.ram.write(n, data)
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_drive_that_drops_chunk_writes_is_caught_by_the_read_back() {
+    let (p, s) = pair();
+    let (r, p, s) = rep(p, s);
+    let g = r.unwrap().generation;
+    let before = model_of(s.clone()).0;
+    let (_, p) = with_fs(p, |fs| {
+        upload(fs, 60, &[21, 22, 23], 2, b"m60");
+        fs.commit().unwrap();
+    });
+    let drop = [21u8, 22, 23].iter().flat_map(|f| chunk(*f, 2).chunks(BLOCK).map(<[u8]>::to_vec).collect::<Vec<_>>()).collect();
+    let (r, _, liar) = rep(p.clone(), Liar { ram: s, drop, dropped: 0 });
+    assert_eq!(r, Err(FsError::Corrupt));
+    assert_eq!(liar.dropped, 6);
+    // The staging commit landed; the publishing one never ran. The secondary holds the previous replica and
+    // still says so.
+    let (got, mirrors, s) = model_of(liar.ram);
+    assert_eq!((got, mirrors), (before, g));
+    // On an honest drive the next pass copies the chunks again (their staged copies fail their hash) and ends.
+    let (r, p, s) = rep(p, s);
+    assert_eq!(r.unwrap().chunks, 3);
+    assert_eq!(model_of(s).0, model_of(p).0);
+}
+
+/// Simple deterministic randomness for the sampled subsets.
+fn lcg(x: &mut u64) -> u64 {
+    *x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    *x >> 33
+}
+
+#[test]
+fn a_loss_of_power_during_a_pass_leaves_one_replica_or_the_other_and_the_pass_resumes() {
+    let (p, s) = pair();
+    let (r, p, s) = rep(p, s);
+    let g1 = r.unwrap().generation;
+    let (old, _, s) = model_of(s);
+    // More chunks than one batch, so the copy step commits more than once; and a removal.
+    let (_, p) = with_fs(p, |fs| {
+        upload(fs, 70, &(30..40).collect::<Vec<u8>>(), 1, b"m70");
+        upload(fs, 80, &(40..52).collect::<Vec<u8>>(), 1, b"m80");
+        upload(fs, 10, &[60], 1, b"m10 v3");
+        fs.delete_object(30).unwrap();
+        fs.commit().unwrap();
+    });
+    assert!(22 > COMMIT_EVERY);
+    let (new, _, p) = model_of(p);
+    let (r, p, rec) = rep(p, Recorder::new(s));
+    let g2 = r.unwrap().generation;
+    let events = rec.events.len();
+    let (mut seen_old, mut seen_new, mut resumed, mut images, mut passes, mut seed) = (0, 0, 0u64, 0, 0, 7u64);
+    for cut in 0..=events {
+        let pending = rec.pending(cut);
+        let mut fates: Vec<Vec<(usize, Fate)>> = vec![vec![], pending.iter().map(|i| (*i, Fate::Kept)).collect()];
+        // The root writes torn or missing; then sampled subsets of the rest.
+        for w in pending.iter().filter(|i| matches!(rec.events.get(**i), Some(Event::Write(n, _)) if *n < hpsf::root::RING)) {
+            fates.push(pending.iter().filter(|i| *i != w).map(|i| (*i, Fate::Kept)).collect());
+            fates.push(pending.iter().map(|i| (*i, if i == w { Fate::TornTail } else { Fate::Kept })).collect());
+        }
+        for _ in 0..3 {
+            fates.push(pending.iter().filter(|_| lcg(&mut seed) % 2 == 0).map(|i| (*i, Fate::Kept)).collect());
+        }
+        for fate in &fates {
+            let image = rec.image_at(cut, &|i| fate.iter().find(|(j, _)| *j == i).map_or(Fate::Lost, |(_, f)| *f));
+            let (got, mirrors, image) = model_of(image);
+            if got == old && mirrors == g1 {
+                seen_old += 1;
+            } else if got == new && mirrors == g2 {
+                seen_new += 1;
+            } else {
+                panic!("cut {cut}: the secondary holds neither replica (mirrors {mirrors})");
+            }
+            images += 1;
+            // Every image takes the pass again, and ends at the new replica.
+            if images % 5 == 0 || cut == events {
+                passes += 1;
+                let (r, _, image) = rep(p.clone(), image);
+                resumed += r.unwrap_or_else(|e| panic!("cut {cut}: the pass does not resume: {e:?}")).resumed;
+                let (got, mirrors, _) = model_of(image);
+                assert_eq!((got == new, mirrors), (true, g2), "cut {cut}");
+            }
+        }
+    }
+    assert!(seen_old > 0 && seen_new > 0);
+    assert!(resumed > 0, "no image resumed a staged chunk");
+    eprintln!("{events} events, {images} images: {seen_old} old, {seen_new} new; {passes} further passes, {resumed} chunks resumed");
+}
