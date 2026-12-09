@@ -206,6 +206,10 @@ pub struct Space<'m> {
     /// The bitmap was rebuilt (cleared) during the operation.
     cleared: bool,
     next_at_start: u64,
+    fresh_at_start: bool,
+    /// The map is exactly what a survey of the current ring found, and nothing was taken since: a reclaim now
+    /// would find nothing more.
+    fresh: bool,
 }
 
 /// Runs of blocks one operation may take and still be undone.
@@ -218,11 +222,12 @@ impl<'m> Space<'m> {
     }
 
     fn new(bits: &'m mut [u64], blocks: u64) -> Option<Self> {
-        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING })
+        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false })
     }
 
     fn clear(&mut self) {
         self.cleared = true;
+        self.fresh = false;
         self.bits.fill(0);
         // The ring is never handed out.
         for n in 0..RING {
@@ -262,6 +267,7 @@ impl<'m> Space<'m> {
                     for x in first..=b {
                         self.mark(x);
                     }
+                    self.fresh = false;
                     self.log(first, n);
                     self.next = b + 1;
                     return Some(first);
@@ -277,6 +283,7 @@ impl<'m> Space<'m> {
             let n = RING + (self.next - RING + step) % (self.blocks - RING);
             if !self.used(n) {
                 self.mark(n);
+                self.fresh = false;
                 self.log(n, 1);
                 self.next = n + 1;
                 return Some(n);
@@ -314,7 +321,7 @@ impl<'m> Space<'m> {
     }
 
     fn begin_op(&mut self) {
-        (self.logging, self.undo_len, self.undo_lost, self.cleared, self.next_at_start) = (true, 0, false, false, self.next);
+        (self.logging, self.undo_len, self.undo_lost, self.cleared, self.next_at_start, self.fresh_at_start) = (true, 0, false, false, self.next, self.fresh);
     }
 
     /// Give back what the operation took. False if that cannot be done exactly (the bitmap must be rebuilt).
@@ -330,6 +337,7 @@ impl<'m> Space<'m> {
             }
         }
         self.next = self.next_at_start;
+        self.fresh = self.fresh_at_start;
         true
     }
 
@@ -340,6 +348,76 @@ impl<'m> Space<'m> {
     /// Blocks in use (the ring included).
     pub fn count(&self) -> u64 {
         self.bits.iter().map(|w| u64::from(w.count_ones())).sum()
+    }
+}
+
+/// What a survey is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Goal {
+    /// Opening a store: the newest whole root becomes the last commit. `strict`: it must also be the newest root
+    /// the ring has (no silent step back, [`Fs::mount`]).
+    Mount { strict: bool },
+    /// Rebuilding the space map of an open store (a reclaim, or after an undo that could not be exact): the survey
+    /// must find the store's own last commit, and the working tree is kept too.
+    Check,
+}
+
+/// A survey in progress: read the ring, then mark every whole root's tree. It only reads, and what it has marked
+/// stays marked, so when it needs a block the device does not have yet it stops there ([`IoError::Pending`]) and
+/// carries on later from the same place. [`mark_tree`] does not walk a subtree it finished before, so the cache
+/// need hold only the path being walked, not every tree.
+#[derive(Clone, Copy, Debug)]
+struct Survey {
+    goal: Goal,
+    started: bool,
+    /// Ring slots read so far, and what each held.
+    ring: usize,
+    roots: [Option<Root>; RING as usize],
+    /// Trees walked so far, and whether each was whole.
+    tree: usize,
+    whole: [bool; RING as usize],
+}
+
+impl Survey {
+    const fn new(goal: Goal) -> Self {
+        Self { goal, started: false, ring: 0, roots: [None; RING as usize], tree: 0, whole: [false; RING as usize] }
+    }
+
+    /// Carry the survey on as far as the device allows. Done: the newest whole root, and the newest root's
+    /// generation (whole or not).
+    fn step<D: BlockDev>(&mut self, dev: &mut D, space: &mut Space<'_>, node: &mut Block, working: Ptr) -> Result<(Root, u64), FsError> {
+        if !self.started {
+            space.clear();
+            self.started = true;
+        }
+        while let Some(slot) = self.roots.get_mut(self.ring) {
+            let n = self.ring as u64;
+            dev.read(n, node)?;
+            *slot = Root::decode(node).filter(|r| r.blocks == dev.blocks() && Root::slot(r.generation) == n);
+            self.ring += 1;
+        }
+        let mut scratch = [0u8; BLOCK];
+        while let Some(r) = self.roots.get(self.tree).copied() {
+            if let Some(r) = r {
+                // A root counts only if its whole tree can be read: its blocks are then kept from reuse.
+                // A block the device does not have yet is not damage: the survey waits for it.
+                let whole = match mark_tree(dev, node, &mut scratch, space, r.tree, tree::LEVELS - 1, 0) {
+                    Err(FsError::Io(IoError::Pending)) => return Err(FsError::Io(IoError::Pending)),
+                    r => r.is_ok(),
+                };
+                if let Some(w) = self.whole.get_mut(self.tree) {
+                    *w = whole;
+                }
+            }
+            self.tree += 1;
+        }
+        if self.goal == Goal::Check {
+            // Blocks of the working tree that no commit names yet.
+            mark_tree(dev, node, &mut scratch, space, working, tree::LEVELS - 1, 0)?;
+        }
+        let newest = self.roots.iter().flatten().map(|r| r.generation).max().ok_or(FsError::NoRoot)?;
+        let best = self.roots.iter().zip(self.whole).filter(|(_, w)| *w).filter_map(|(r, _)| *r).max_by_key(|r| r.generation).ok_or(FsError::NoRoot)?;
+        Ok((best, newest))
     }
 }
 
@@ -355,6 +433,10 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) committed: Root,
     /// The bitmap may name blocks no root names, or miss some: rebuild it before the next operation.
     needs_survey: bool,
+    /// A survey under way: nothing else runs until it is done.
+    survey: Option<Survey>,
+    /// The newest root's generation as the opening survey found it.
+    newest: u64,
     pub(crate) tree: Ptr,
     pub(crate) dirty: bool,
 }
@@ -395,37 +477,62 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Open the newest state on `dev` that is whole, and say which generation the newest root claimed. The two
     /// differ when the newest root's tree is damaged; the caller then decides what to tell the owner.
-    pub fn mount_recover(mut dev: D, bitmap: &'m mut [u64], node: &'m mut Block) -> Result<(Self, u64), FsError> {
-        let blocks = dev.blocks();
-        let mut space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
-        let (committed, newest) = Self::survey(&mut dev, &mut space, node)?;
-        Ok((Self { dev, space, node, scratch: [0u8; BLOCK], committed, needs_survey: false, tree: committed.tree, dirty: false }, newest))
+    pub fn mount_recover(dev: D, bitmap: &'m mut [u64], node: &'m mut Block) -> Result<(Self, u64), FsError> {
+        let mut fs = Self::open(dev, bitmap, node, false)?;
+        fs.step_survey()?;
+        let newest = fs.newest;
+        Ok((fs, newest))
     }
 
-    /// Read the ring, mark every block a whole root names, and give the newest root whose tree is whole,
-    /// with the generation of the newest root block (whole tree or not).
-    fn survey(dev: &mut D, space: &mut Space<'_>, node: &mut Block) -> Result<(Root, u64), FsError> {
-        space.clear();
-        let mut scratch = [0u8; BLOCK];
-        let mut roots = [None; RING as usize];
-        for (n, slot) in (0..RING).zip(roots.iter_mut()) {
-            dev.read(n, node)?;
-            *slot = Root::decode(node).filter(|r| r.blocks == dev.blocks() && Root::slot(r.generation) == n);
-        }
-        let newest = roots.iter().flatten().map(|r| r.generation).max().ok_or(FsError::NoRoot)?;
-        let mut best: Option<Root> = None;
-        for r in roots.iter().flatten() {
-            // A root counts only if its whole tree can be read: its blocks are then kept from reuse.
-            // A block the device does not have yet is not damage: the whole survey waits for it.
-            let whole = match mark_tree(dev, node, &mut scratch, space, r.tree, tree::LEVELS - 1, 0) {
-                Err(FsError::Io(IoError::Pending)) => return Err(FsError::Io(IoError::Pending)),
-                r => r.is_ok(),
-            };
-            if whole && best.is_none_or(|b| r.generation > b.generation) {
-                best = Some(*r);
+    /// Open a store for an event loop: nothing is read yet. The survey that [`Fs::mount`] does at once is done
+    /// here by the first runs ([`Fs::run`]), which answer [`IoError::Pending`] until the device has given every
+    /// block it needs; it keeps its progress between runs, so a cache much smaller than the trees will do. Until
+    /// it is done the store has no generation (0). The same rule as [`Fs::mount`]: a damaged newest root is
+    /// [`FsError::Damaged`], from every run.
+    pub fn attach(dev: D, bitmap: &'m mut [u64], node: &'m mut Block) -> Result<Self, FsError> {
+        Self::open(dev, bitmap, node, true)
+    }
+
+    fn open(dev: D, bitmap: &'m mut [u64], node: &'m mut Block, strict: bool) -> Result<Self, FsError> {
+        let blocks = dev.blocks();
+        let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
+        let none = Root { generation: 0, tree: Ptr::NONE, blocks };
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, tree: Ptr::NONE, dirty: false })
+    }
+
+    /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
+    /// A survey that ends in an error starts again from nothing at the next run, and ends the same way.
+    fn step_survey(&mut self) -> Result<(), FsError> {
+        let Some(mut sv) = self.survey else {
+            return Ok(());
+        };
+        match sv.step(&mut self.dev, &mut self.space, self.node, self.tree) {
+            Err(FsError::Io(IoError::Pending)) => {
+                self.survey = Some(sv);
+                Err(FsError::Io(IoError::Pending))
+            }
+            Err(e) => {
+                self.survey = Some(Survey::new(sv.goal));
+                Err(e)
+            }
+            Ok((best, newest)) => {
+                let ok = match sv.goal {
+                    Goal::Mount { strict } => {
+                        (self.committed, self.tree, self.newest) = (best, best.tree, newest);
+                        !strict || best.generation == newest
+                    }
+                    // The state this store is at must still be readable from the device.
+                    Goal::Check => best.generation == self.committed.generation && best.tree == self.committed.tree,
+                };
+                if !ok {
+                    self.survey = Some(Survey::new(sv.goal));
+                    return Err(FsError::Damaged);
+                }
+                self.survey = None;
+                self.space.fresh = true;
+                Ok(())
             }
         }
-        best.map(|b| (b, newest)).ok_or(FsError::NoRoot)
     }
 
     /// Run `op` as one undoable step: either it completes, or (if it needed a block the device does not have yet,
@@ -435,23 +542,25 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// waits for the device.
     ///
     /// An operation is undone exactly: the tree, the last commit, the blocks it took and the requests it queued.
-    /// If it rebuilt the space map before it was undone (a reclaim), the map is rebuilt again first thing on the
-    /// next run.
+    /// If it rebuilt the space map before it was undone (an overflowed undo log), the map is rebuilt first thing on
+    /// the next run. A reclaim is the exception that is not undone: its commit stands and its survey resumes.
     pub fn run<R>(&mut self, mut op: impl FnMut(&mut Self) -> Result<R, FsError>) -> Result<R, FsError> {
         if self.needs_survey {
-            let (r, _) = Self::survey(&mut self.dev, &mut self.space, self.node)?;
-            if r.generation != self.committed.generation || r.tree != self.committed.tree {
-                return Err(FsError::Damaged);
-            }
-            // Blocks of the working tree that no commit names yet: walk it too.
-            let mut scratch = [0u8; BLOCK];
-            mark_tree(&mut self.dev, self.node, &mut scratch, &mut self.space, self.tree, tree::LEVELS - 1, 0)?;
+            self.survey = Some(Survey::new(Goal::Check));
             self.needs_survey = false;
         }
+        // A survey under way comes first; it only reads, so a run that stops in it has nothing to undo.
+        self.step_survey()?;
         let (tree, dirty, committed) = (self.tree, self.dirty, self.committed);
         let cp = self.dev.checkpoint();
         self.space.begin_op();
         match op(self) {
+            // The operation stopped in a survey it started (a reclaim, after its commit): what it did before is
+            // kept and the survey carries on at the next run; run again, the operation finds it under way.
+            Err(FsError::Io(IoError::Pending)) if self.survey.is_some() => {
+                self.space.end_op();
+                Err(FsError::Io(IoError::Pending))
+            }
             Err(FsError::Io(IoError::Pending)) => {
                 (self.tree, self.dirty, self.committed) = (tree, dirty, committed);
                 self.dev.rollback(cp);
@@ -524,6 +633,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         self.dev.flush_commit(next.generation)?;
         self.committed = next;
         self.dirty = false;
+        // A root left the ring: a reclaim may now find more.
+        self.space.fresh = false;
         Ok(())
     }
 
@@ -533,13 +644,15 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if self.dirty {
             self.commit()?;
         }
-        let (r, _) = Self::survey(&mut self.dev, &mut self.space, self.node)?;
-        if r.generation == self.committed.generation {
-            Ok(())
-        } else {
-            // The state this store is at can no longer be read from the device.
-            Err(FsError::Damaged)
+        if self.survey.is_none() {
+            if self.space.fresh {
+                // Nothing changed since the last survey: it would find the same.
+                return Ok(());
+            }
+            self.survey = Some(Survey::new(Goal::Check));
         }
+        // Damaged if the state this store is at can no longer be read from the device.
+        self.step_survey()
     }
 
     pub fn space(&self) -> &Space<'m> {

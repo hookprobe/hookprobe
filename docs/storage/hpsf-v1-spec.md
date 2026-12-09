@@ -145,14 +145,20 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   the engine reports damage.
 - The flush that confirms a commit carries its generation; `CacheDev::durable` advances only when the event loop
   reports that flush done. A commit is acknowledged to a client at that point, not when `commit` returns (ADR 0082).
-- Limit: the cache must hold everything one operation reads. A reclaim reads the trees of the live root and of
-  every retained snapshot; on the 1,024-block test volume that needs about 96 blocks, and 48 cannot complete. On
-  a large volume the reclaim must become resumable across events before the cache can stay small; that is open
-  (section 12).
+- **Surveys resume.** The survey that opens a store (`Fs::attach`, the event-loop form of `mount`) and the one a
+  reclaim makes only read. What they have marked stays marked, and a subtree already walked is not walked again.
+  So when one needs a block the device does not have, it stops there and carries on at the next run. It does not
+  start over. Nothing else runs until it is done. A reclaim's commit stands: only its survey waits.
+- **The cache holds what one operation reads, not the trees.** A block the operation wrote may be evicted while
+  the queue still holds it, and a read of it is answered from the queue. What the cache must hold is the path being
+  walked plus the blocks one operation reads, independent of the volume's size:
+  - 32 blocks (128 KiB) complete every operation of the test scripts;
+  - 24 do not.
+  - A store with 3,302 blocks in use (three snapshots) is surveyed twice through those 32 blocks, with about
+    one miss per tree node.
 
 ## 12. Open
 
-- A reclaim (and mount's survey) that resumes across events, so that the cache need not hold every tree it marks.
 
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).

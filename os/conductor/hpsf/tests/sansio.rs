@@ -51,20 +51,6 @@ fn drive<'c, B: BlockDev, R>(fs: &mut Fs<'_, &mut CacheDev<'c>>, disk: &mut B, m
     panic!("the operation never completed: the cache is too small for it")
 }
 
-/// Mount through the cache: attempts with throw-away memory until the cache holds what the survey reads.
-fn warm<B: BlockDev>(cache: &mut CacheDev<'_>, disk: &mut B) {
-    for _ in 0..10_000 {
-        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
-        let mut node = [0u8; BLOCK];
-        match Fs::mount(&mut *cache, &mut bitmap, &mut node) {
-            Ok(_) => return,
-            Err(FsError::Io(IoError::Pending)) => serve(cache, disk),
-            Err(e) => panic!("{e:?}"),
-        }
-    }
-    panic!("never mounted");
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Op {
     Put(u64, u8),
@@ -140,6 +126,12 @@ fn base() -> Ram {
     d
 }
 
+/// The cache of the main test: small enough that no tree fits (`HPSF_SLOTS` to try others).
+fn slots_n() -> usize {
+    std::env::var("HPSF_SLOTS").ok().and_then(|v| v.parse().ok()).unwrap_or(SLOTS)
+}
+const SLOTS: usize = 32;
+
 #[test]
 fn the_device_sees_exactly_the_writes_and_flushes_of_the_direct_engine() {
     let mut total_retries = 0u64;
@@ -155,17 +147,17 @@ fn the_device_sees_exactly_the_writes_and_flushes_of_the_direct_engine() {
             }
             (fs.generation(), fs.into_dev())
         };
-        // Through a cold cache of 96 blocks and a queue, served by the event loop, onto the same kind of disk. 96 is
-        // about the smallest that holds what one reclaim reads (the trees of the live root and every snapshot); with
-        // 48 a reclaim cannot complete, which is the documented limit of this form.
+        // Through a small cold cache and a queue, served by the event loop, onto the same kind of disk. The store
+        // is attached, not mounted: its opening survey runs in the first operation's runs, as every reclaim's does,
+        // and both resume where they stopped, so the cache need not hold the trees.
         let mut disk = Recorder::new(base());
-        let mut slots = vec![Slot::default(); 96];
+        let mut slots = vec![Slot::default(); slots_n()];
         let mut queue = vec![Entry::default(); 64];
         let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
-        warm(&mut cache, &mut disk);
         let mut bitmap = vec![0u64; Space::words(DISK as u64)];
         let mut node = [0u8; BLOCK];
-        let mut fs = Fs::mount(&mut cache, &mut bitmap, &mut node).expect("the cache is warm");
+        let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+        assert_eq!(fs.generation(), 0, "nothing read yet");
         for op in &ops {
             drive(&mut fs, &mut disk, |fs| apply(fs, *op));
         }
@@ -185,7 +177,7 @@ fn the_device_sees_exactly_the_writes_and_flushes_of_the_direct_engine() {
             assert!(same, "seed {seed}: event {i} differs");
         }
     }
-    println!("sans-IO: 40 scripts of 31 operations, the device's events identical to the direct engine's; {total_retries} operations undone and run again");
+    println!("sans-IO: 40 scripts of 31 operations through {} cache blocks, the device's events identical to the direct engine's; {total_retries} runs stopped for a block and run again", slots_n());
     assert!(total_retries > 100, "the cache was small enough to force many misses");
 }
 
@@ -195,10 +187,9 @@ fn a_commit_is_durable_only_when_the_device_confirms_its_flush() {
     let mut slots = vec![Slot::default(); 64];
     let mut queue = vec![Entry::default(); 64];
     let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
-    warm(&mut cache, &mut disk);
     let mut bitmap = vec![0u64; Space::words(DISK as u64)];
     let mut node = [0u8; BLOCK];
-    let mut fs = Fs::mount(&mut cache, &mut bitmap, &mut node).unwrap();
+    let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
     drive(&mut fs, &mut disk, |fs| fs.put(3, &[9; BLOCK]));
     // The commit returns, but nothing is served yet: the device has confirmed nothing.
     fs.run(|fs| fs.commit()).unwrap();
@@ -243,11 +234,11 @@ fn an_undone_operation_leaves_no_trace() {
     let mut slots = vec![Slot::default(); 256];
     let mut queue = vec![Entry::default(); 64];
     let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
-    warm(&mut cache, &mut disk);
     let mut bitmap = vec![0u64; Space::words(DISK as u64)];
     let mut node = [0u8; BLOCK];
-    let mut fs = Fs::mount(&mut cache, &mut bitmap, &mut node).unwrap();
-    // Evict by touching many other blocks? The cache holds the survey's reads; force misses by a fresh object read.
+    let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+    // The opening survey reads the trees but no chunk data: the chunk below is a miss.
+    drive(&mut fs, &mut disk, |_| Ok(()));
     let (gen, used) = (fs.generation(), fs.space().count());
     let r = fs.run(|fs| {
         fs.put(5, &[1; BLOCK])?; // takes blocks
@@ -267,4 +258,62 @@ fn an_undone_operation_leaves_no_trace() {
         assert_eq!(hash(&b), hash(&chunk(5)));
         Ok(())
     });
+}
+
+/// A store whose trees are far larger than the cache: the opening survey and a reclaim still complete through 32
+/// blocks of cache, and find exactly the space map that a direct mount finds.
+#[test]
+fn a_small_cache_surveys_trees_many_times_its_size() {
+    const BIG: usize = 8192;
+    let mut disk = Ram::new(BIG);
+    Fs::format(&mut disk).unwrap();
+    let mut key = 0u64;
+    {
+        let mut bitmap = vec![0u64; Space::words(BIG as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::mount(&mut disk, &mut bitmap, &mut node).unwrap();
+        // Keys far apart, so that each has a path of its own: many tree nodes.
+        for round in 0..3u64 {
+            for k in 0..120u64 {
+                key = (k << 28) | (k * 977 + round) % (1 << 20);
+                fs.put(key, &[(k + round) as u8; BLOCK]).unwrap();
+            }
+            fs.create_snapshot(round, 100, b"s").unwrap();
+            fs.commit().unwrap();
+        }
+    }
+    // The direct engine's view, the reference.
+    let mut direct = vec![0u64; Space::words(BIG as u64)];
+    let mut node = [0u8; BLOCK];
+    let (gen, used) = {
+        let fs = Fs::mount(&mut disk, &mut direct, &mut node).unwrap();
+        (fs.generation(), fs.space().count())
+    };
+    assert!(used > 2000, "{used} blocks in use: the trees are far larger than the cache");
+    let mut slots = vec![Slot::default(); SLOTS];
+    let mut queue = vec![Entry::default(); 64];
+    let mut cache = CacheDev::new(BIG as u64, &mut slots, &mut queue);
+    let mut bitmap = vec![0u64; Space::words(BIG as u64)];
+    let mut node2 = [0u8; BLOCK];
+    let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node2).unwrap();
+    // The opening survey, then a change, a commit and a reclaim (a second full survey).
+    drive(&mut fs, &mut disk, |_| Ok(()));
+    assert_eq!((fs.generation(), fs.space().count()), (gen, used));
+    let mut b = [0u8; BLOCK];
+    assert!(drive(&mut fs, &mut disk, |fs| fs.get(key, &mut b)));
+    drive(&mut fs, &mut disk, |fs| fs.put(5, &[1; BLOCK]));
+    drive(&mut fs, &mut disk, |fs| fs.reclaim());
+    let gen2 = fs.generation();
+    let used2 = fs.space().count();
+    let survey: Vec<bool> = (0..BIG as u64).map(|n| fs.space().used(n)).collect();
+    let misses = fs.dev_mut().misses;
+    drop(fs);
+    // A direct mount of the same disk finds the same map, block for block.
+    let mut again = vec![0u64; Space::words(BIG as u64)];
+    let fs = Fs::mount(&mut disk, &mut again, &mut node).unwrap();
+    assert_eq!(fs.generation(), gen2);
+    assert_eq!(fs.space().count(), used2);
+    assert!((0..BIG as u64).all(|n| fs.space().used(n) == survey[n as usize]), "the same blocks in use");
+    assert!(misses > 1000, "{misses}: the trees went through the cache, not around it");
+    println!("sans-IO survey: {used} blocks in use, surveyed twice through {SLOTS} cache blocks; {misses} blocks read on a miss");
 }
