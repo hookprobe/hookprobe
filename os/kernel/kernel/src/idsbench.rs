@@ -2,7 +2,8 @@
 //! IDS/IPS cost benchmark — `packet::verdict` (every detection tier the AP runs on a forwarded frame) timed
 //! on a realistic mix, so optimisations are measured on the real core, not guessed. Prints ns per packet
 //! per frame kind and the mix average. Frames are neutral for the stateful tiers: one TEST-NET source,
-//! established-flow ACK/data (no SYN storm, no port sweep), so the bench never trips a detection.
+//! established-flow ACK/data (no SYN storm, no port sweep). Its ARP broadcasts do trip rule 112, so `run` mutes every
+//! hit for the timed loop (`events::mute`: no event, no score) and clears the broadcast and scan meters after.
 
 fn cntpct() -> u64 {
     let v: u64;

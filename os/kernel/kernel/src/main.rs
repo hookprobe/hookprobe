@@ -8947,6 +8947,7 @@ pub extern "C" fn kmain() -> ! {
         export::m6_export_selftest();
         rules::alert_dedup(true);
         let _ = rules::dedup_selftest();
+        let _ = rules::wan_budget_selftest(); // [P-wan-budget] review 2026-12-09
         // M3 snapshot v2: the persisted evidence ring restores IN ORDER after wrapping.
         let _ = snapshot::snapshot_selftest();
         let _ = anchor::selftest();
@@ -17356,18 +17357,19 @@ fn ip6_selftest() {
             let mut h1 = [0u8; 200];
             let hn = frame6(&mut h1, &cmac, &apmac, &cli, &remote, 6, 1, &tcp);
             let e0 = v.stats.err_tx;
-            let te = matches!(v.on_lan(&h1[..hn], 31, &mut out), LanAction::Reply(k)
+            let te = matches!(v.on_lan(&h1[..hn], 31, &mut out), LanAction::Error(k)
                 if out[0..6] == cmac && out[20] == 58 && out[38..54] == cli && out[54] == 3 && out[55] == 0 && out[62..62 + 40] == h1[14..54] && k == 62 + 60);
             let mut big = [0u8; 1600];
             let pay = [0u8; 1460]; // 40 + 1460 = 1500 > 1492
             let bn = frame6(&mut big, &cmac, &apmac, &cli, &remote, 17, 64, &pay);
-            let ptb = matches!(v.on_lan(&big[..bn], 32, &mut out), LanAction::Reply(k)
+            let ptb = matches!(v.on_lan(&big[..bn], 32, &mut out), LanAction::Error(k)
                 if out[54] == 2 && out[58..62] == 1492u32.to_be_bytes() && k == 62 + (1280 - 48));
             let mut er = [0u8; 8];
             er[0] = 1; // destination unreachable
             let en = frame6(&mut h1, &cmac, &apmac, &cli, &remote, 58, 1, &er);
             let quiet = matches!(v.on_lan(&h1[..en], 33, &mut out), LanAction::Drop);
-            te && ptb && quiet && v.stats.err_tx == e0 + 2
+            // built, not yet counted: the caller (`apcore::client6`) judges the packet first and counts what it sends
+            te && ptb && quiet && v.stats.err_tx == e0
         };
         let out_ok = out_ok && f1_ok;
         v.commit(30); // sent: the flow is recorded now
