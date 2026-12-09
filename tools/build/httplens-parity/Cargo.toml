@@ -1,0 +1,21 @@
+# Neuro doc 97 parity tool for the bench HTTP lens. Build host only, never on a device.
+#
+# Runs hal::httplens (the kernel's transcription of Neuro's web rules v5) over pcap / pcapng files and prints the
+# same JSON line as tools/neuro-research/lab/http_rules_v5.py, so Neuro can check the counts on its dev data
+# (doc 64 lab: 17 incidents over 16 groups; lab benign: 0; UNSW dev half: 0) before any bench look.
+#
+# Detached workspace; lives outside os/kernel because os/kernel/.cargo/config.toml forces the bare-metal target.
+[package]
+name = "httplens-parity"
+version = "0.0.26"
+license = "AGPL-3.0-only"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+
+[workspace]
+
+[dependencies]
+hal = { path = "../../../os/kernel/hal", features = ["httplens"] }
+
+[profile.release]
+opt-level = 3
