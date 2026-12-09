@@ -1,0 +1,27 @@
+# Bench HTTP lens (kernel feature `httplens`, never shipped): Neuro's web rules v5 (`hal::httplens`) as an EL0
+# excursion server, one request per call. A detached crate (own [workspace]) built by the kernel's build.rs like
+# el0-lansvc and loaded by the ELF loader into its own address space. Allocation-free.
+[package]
+name = "el0-httplens"
+version = "0.1.0"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+license = "AGPL-3.0-only"
+
+[workspace]
+
+[[bin]]
+name = "el0-httplens"
+path = "src/main.rs"
+
+[features]
+cm5 = []
+
+[dependencies]
+hal = { path = "../hal", features = ["httplens"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1

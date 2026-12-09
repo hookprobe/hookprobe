@@ -610,6 +610,8 @@ pub fn wan4<N: ApNic>(f: &[u8], inside_macs: [&[u8; 6]; 2], v6: &V6Us, pol: &mut
         return Wan4::OutDenied;
     }
     crate::rules::scan_response_hook(&nbuf[..m]);
+    #[cfg(feature = "httplens")]
+    crate::httplens::tap(&nbuf[..m]); // bench HTTP lens: the inbound IPv4 frame after un-NAT
     let m = crate::shield::on_reply_frame(nbuf, m, nic.ticks());
     if in_if == nat::IF_ETH1 {
         return Wan4::Deliver { len: m, eth1: true };
@@ -994,6 +996,8 @@ pub fn on_mgmt_frame(frame: &[u8], mgmt_ip: &[u8; 4], mgmt_mac: &[u8; 6], inside
     } else {
         // F3: as on `wan4`: the scan-response credit, then Shield's reply hook (CNAME tracking for DNS routed this way)
         crate::rules::scan_response_hook(&nbuf[..mm]);
+        #[cfg(feature = "httplens")]
+        crate::httplens::tap(&nbuf[..mm]); // bench HTTP lens: the inbound IPv4 frame after un-NAT
         let mm = crate::shield::on_reply_frame(nbuf, mm, now);
         if in_if == nat::IF_ETH1 {
             MgmtOut::ToEth1(mm)
