@@ -1867,9 +1867,30 @@ pub fn wan_poll(up: &mut UplinkResult, buf: &mut [u8]) -> WanEvent {
         }
         return WanEvent::Idle;
     }
+    // Audit A2 (2026-12-09): the gateway MAC used to follow ANY ARP frame naming the router's address (any opcode,
+    // any target, promiscuous GEM) - one gratuitous ARP on a shared WAN segment redirected every NATed packet. A
+    // different MAC now only triggers our own who-has for the router; the first reply to it, unicast to us, within
+    // GW_VERIFY_MS, moves the gateway (a real VRRP/failover answers it). Unsolicited claims are counted, never used.
     if spa == up.dhcp.router && buf[22..28] != up.gw_mac {
-        up.gw_mac.copy_from_slice(&buf[22..28]); // gateway moved (VRRP/failover)
-        return WanEvent::GwRefreshed;
+        let now = ms_now();
+        let asked = unsafe { GW_ASKED_MS };
+        if op == 2 && buf[0..6] == mac && asked != 0 && now.wrapping_sub(asked) < GW_VERIFY_MS {
+            up.gw_mac.copy_from_slice(&buf[22..28]); // gateway moved (VRRP/failover), confirmed by our own request
+            unsafe { GW_ASKED_MS = 0 };
+            return WanEvent::GwRefreshed;
+        }
+        unsafe { GW_UNSOLICITED = GW_UNSOLICITED.wrapping_add(1) };
+        if asked == 0 || now.wrapping_sub(asked) >= GW_VERIFY_MS {
+            let mut o = [0u8; 64];
+            let k = arp_frame(&mut o, 1, &mac, &ip, &[0; 6], &up.dhcp.router, &[0xff; 6]);
+            if nic_tx(nic, &o[..k]) {
+                unsafe { GW_ASKED_MS = now.max(1) };
+            }
+        }
+        return WanEvent::Idle;
+    }
+    if spa == up.dhcp.router && op == 2 && buf[0..6] == mac {
+        unsafe { GW_ASKED_MS = 0 }; // the gateway confirmed its known MAC
     }
     // A reply to OUR outstanding request for a configured next hop (routes `via wan gw X`, COR-L5).
     // Re-review L2: unsolicited replies are never cached (poisoning), entries age out after 5 min.
@@ -1885,6 +1906,18 @@ pub fn wan_poll(up: &mut UplinkResult, buf: &mut [u8]) -> WanEvent {
         unsafe { WAN_NH_ASKED = [0; 4] };
     }
     WanEvent::Idle
+}
+
+/// Audit A2: when we asked the router for its MAC after a frame claimed another one (0 = no question open).
+static mut GW_ASKED_MS: u64 = 0;
+/// Audit A2: how long the answer to that question is accepted, ms.
+const GW_VERIFY_MS: u64 = 3000;
+/// Audit A2: ARP frames that claimed the gateway's address with another MAC, unsolicited (counted, never used).
+static mut GW_UNSOLICITED: u32 = 0;
+
+/// Audit A2: unsolicited gateway-MAC claims seen on the WAN (the console beat's `gw_claims`).
+pub fn gw_unsolicited() -> u32 {
+    unsafe { GW_UNSOLICITED }
 }
 
 /// Next hops on the internet sub-interface other than the default gateway (routes `via wan gw X`).
