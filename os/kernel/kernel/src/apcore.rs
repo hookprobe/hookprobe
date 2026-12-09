@@ -947,6 +947,11 @@ pub enum MgmtOut {
 #[allow(clippy::too_many_arguments)]
 pub fn on_mgmt_frame(frame: &[u8], mgmt_ip: &[u8; 4], mgmt_mac: &[u8; 6], inside: [&[u8; 6]; 2], node_mac: &[u8; 6], mc_on_mgmt: bool,
     pol: &mut Policy, nst: &mut NatStats, c: &mut FwdCounters, ids_drop_in: &mut u32, nbuf: &mut [u8], mcbuf: &mut [u8], now: u64) -> MgmtOut {
+    // F3 (MVP gap plan 2026-12-09): the same entry checks as `wan4`: an ADR 0053 hold on the sender, in either direction
+    if frame.len() >= 34 && frame[12] == 0x08 && frame[13] == 0x00 && crate::actions::ip_held(u32::from_be_bytes([frame[26], frame[27], frame[28], frame[29]])) {
+        *ids_drop_in += 1;
+        return MgmtOut::Dropped;
+    }
     let Some((mm, in_if)) = nat::inbound(frame, mgmt_ip, mgmt_mac, inside, nbuf, now, nst) else {
         // DET-03: a reply on the node's own outbound connection (the alert hook) is not new inbound traffic: the
         // stateless `mgmt in` ACL is for connections TO the device; the IDS verdict below still applies
@@ -978,15 +983,22 @@ pub fn on_mgmt_frame(frame: &[u8], mgmt_ip: &[u8; 4], mgmt_mac: &[u8; 6], inside
     if a != Act::Allow {
         c.pol_drop[oif as usize] += 1;
         MgmtOut::Dropped
-    } else if crate::packet::verdict(&nbuf[..mm]).1 == crate::packet::DROP {
+    } else if crate::packet::verdict_wan(&nbuf[..mm]).1 == crate::packet::DROP {
+        // F3: WAN-side scope (PS-14): the sender came in on the WAN port, it is never a LAN device
         *ids_drop_in += 1;
         MgmtOut::Dropped
-    } else if in_if == nat::IF_ETH1 {
-        MgmtOut::ToEth1(mm)
-    } else if mm <= nat::WIFI_MAX_FRAME {
-        MgmtOut::ToWifi(mm)
     } else {
-        MgmtOut::Dropped
+        // F3: as on `wan4`: the scan-response credit, then Shield's reply hook (CNAME tracking for DNS routed this way)
+        crate::rules::scan_response_hook(&nbuf[..mm]);
+        let mm = crate::shield::on_reply_frame(nbuf, mm, now);
+        if in_if == nat::IF_ETH1 {
+            MgmtOut::ToEth1(mm)
+        } else if mm <= nat::WIFI_MAX_FRAME {
+            MgmtOut::ToWifi(mm)
+        } else {
+            nst.in_too_big += 1;
+            MgmtOut::Dropped
+        }
     }
 }
 
@@ -1039,14 +1051,23 @@ pub fn mgmt_selftest() -> bool {
     r[47] = 0x12; // SYN-ACK
     let replied = k > 0 && matches!(on_mgmt_frame(&r[..k], &mgmt_ip, &mgmt_mac, [&ap, &lan], &node, true, &mut pol, &mut nst, &mut c, &mut ids, &mut nbuf, &mut mcbuf, 6),
         MgmtOut::ToWifi(m) if nbuf[30..34] == [10, 99, 0, 10] && m == k);
+    // F3: an ADR 0053 hold on the remote applies on this path too (it was checked on `wan4` only)
+    let remote = u32::from_be_bytes([r[26], r[27], r[28], r[29]]);
+    let held = match crate::actions::add(crate::actions::Kind::HoldIp, crate::actions::Target::Ip(remote), 60) {
+        Some(id) => {
+            let d = on_mgmt_frame(&r[..k], &mgmt_ip, &mgmt_mac, [&ap, &lan], &node, true, &mut pol, &mut nst, &mut c, &mut ids, &mut nbuf, &mut mcbuf, 6) == MgmtOut::Dropped;
+            crate::actions::revoke(id) && d
+        }
+        None => false,
+    };
     // `lan out` blocking that reply: dropped and counted on the lan column
     hal::policy::parse_policy(b"HQPOL1\nacl LAN-OUT seq 10 drop any any any\ninterface lan acl out LAN-OUT\n", &mut pol).ok();
     let lan_out = on_mgmt_frame(&r[..k], &mgmt_ip, &mgmt_mac, [&ap, &lan], &node, true, &mut pol, &mut nst, &mut c, &mut ids, &mut nbuf, &mut mcbuf, 7) == MgmtOut::Dropped
         && c.pol_drop[If::Lan as usize] == 1;
-    let pass = to_mc && not_served && other_port && refused && replied && lan_out;
+    let pass = to_mc && not_served && other_port && refused && replied && held && lan_out;
     arch_aarch64::_print(format_args!(
-        " [P-apcore-mgmt] {} — G0 step 4: the management inbound path (was inline in the AP loop): an admin's SYN to :443 -> the Mission Control node={} not served when MC is not on management={} another port not Mission Control={} `mgmt in` drop counted, MC never reached={} a reply to a flow routed out management -> un-NATed to its Wi-Fi client={} `lan out` drop on that reply counted={}\n",
-        if pass { "PASS" } else { "FAIL" }, to_mc, not_served, other_port, refused, replied, lan_out
+        " [P-apcore-mgmt] {} — G0 step 4: the management inbound path (was inline in the AP loop): an admin's SYN to :443 -> the Mission Control node={} not served when MC is not on management={} another port not Mission Control={} `mgmt in` drop counted, MC never reached={} a reply to a flow routed out management -> un-NATed to its Wi-Fi client={} the same reply from a held address dropped (F3)={} `lan out` drop on that reply counted={}\n",
+        if pass { "PASS" } else { "FAIL" }, to_mc, not_served, other_port, refused, replied, held, lan_out
     ));
     pass
 }

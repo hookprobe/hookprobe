@@ -103,10 +103,20 @@ Each phase ends with a status comment on tracker #1815. Bench rows run one at a 
    - IPv6 Packet Too Big, which RFC 8200 requires.
 
    Today DF traffic over 1492 B on PPPoE black-holes. **This one is an MVP defect, not a feature.**
-2. **F2:** an IPv6 MSS clamp, and a Wi-Fi size guard on `Wan6::Deliver`.
+2. **F2 — closed without code (2026-12-09):** an IPv6 MSS clamp, and a Wi-Fi size guard on `Wan6::Deliver`. On the
+   shipping line, `wifi-bigtx` gives a 1514-byte Wi-Fi frame. The RA advertises MTU 1492, so a client's IPv6 SYN
+   carries MSS 1432 and every inbound packet fits. A client that ignores the RA MTU now gets Packet Too Big (F1). The
+   496-byte Wi-Fi limit exists only in builds without `wifi-bigtx`, which do not ship.
 3. **F3:**
-   - Judge `wan4` after the destination filter and after un-NAT.
-   - Put the management path behind `ip_held`, the Shield rewrite and `verdict_wan`.
+   - **Management path: done (f3-mgmt-path-checks), `[P-apcore-mgmt]`.**
+     - What changed: `on_mgmt_frame` now refuses a held sender (ADR 0053) and judges replies with `verdict_wan`.
+       Under PS-14 the sender came in on the WAN port and is never a LAN device. The reply then gets the scan-response
+       credit and Shield's reply hook, and a frame too big for Wi-Fi is counted in `in_too_big`.
+     - Before: the path skipped all of these, and the unscoped `verdict` let rule 126 enforce on an upstream host.
+   - **`wan4` after un-NAT: not changed (D10 step 2, 2026-12-09).** The three internet-side benchmark classes are a
+     WAN port scan, a spoofed SYN flood and a UDP flood. `wan4`'s IDS catches all three before un-NAT, and none of
+     them un-NAT at all. Judging after un-NAT would name the LAN victim only for traffic that already matches a
+     client flow, at the cost of a second judgement for everything else. Kept as is.
 4. **F4:** fragment counters at least. Forwarding fragments comes after the MVP.
 5. **F5–F7:** after the MVP unless the operator says otherwise:
    - eth1 IPv6;
