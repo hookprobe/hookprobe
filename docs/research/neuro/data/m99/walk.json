@@ -1,0 +1,53 @@
+{
+ "walked": "2026-12-09, after the run",
+ "rows": [
+  {
+   "member": "Benign_Final/BenignTraffic3.pcap",
+   "records": 1311897,
+   "bytes": 853841091,
+   "file_size": 853841091,
+   "partial_end": 0,
+   "big": 0
+  },
+  {
+   "member": "DDoS-ACK_Fragmentation/DDoS-ACK_Fragmentation12.pcap",
+   "records": 946023,
+   "bytes": 855541523,
+   "file_size": 855541523,
+   "partial_end": 0,
+   "big": 0
+  },
+  {
+   "member": "DDoS-ICMP_Fragmentation/DDoS-ICMP_Fragmentation19.pcap",
+   "records": 1982935,
+   "bytes": 1792257656,
+   "file_size": 1792257656,
+   "partial_end": 0,
+   "big": 0
+  },
+  {
+   "member": "DDoS-UDP_Fragmentation/DDoS-UDP_Fragmentation12.pcap",
+   "records": 1549042,
+   "bytes": 1400059971,
+   "file_size": 1400059971,
+   "partial_end": 0,
+   "big": 0
+  },
+  {
+   "member": "Mirai-greip_flood/Mirai-greip_flood21.pcap",
+   "records": 1196296,
+   "bytes": 704513741,
+   "file_size": 704513741,
+   "partial_end": 0,
+   "big": 0
+  },
+  {
+   "member": "Mirai-udpplain/Mirai-udpplain24.pcap",
+   "records": 1506334,
+   "bytes": 839868044,
+   "file_size": 839868044,
+   "partial_end": 0,
+   "big": 0
+  }
+ ]
+}
