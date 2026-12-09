@@ -649,19 +649,58 @@ pub fn buswidth_diag() -> (u32, u32) {
 /// the three slices are empty and bring-up reports the chip unavailable.
 #[cfg(not(feature = "fwfiles"))]
 mod fwsrc {
-    static FW_BIN: &[u8] = include_bytes!("../../firmware/brcm/cyw43455-sdio.bin");
+    /// Gap H (2026-12-09): the firmware is one LZ4 block in the image (build.rs `pack_firmware`, round-trip checked at
+    /// build time), ~121 KB smaller than raw. Unpacked at EVERY call (a bring-up: rare), like the EL0 images
+    /// (`kernel::packed`), so a bring-up always uploads what the boot signature covers, never a RAM copy that stayed
+    /// around. A block that does not unpack (a build fault) gives an empty firmware: bring-up reports the chip
+    /// unavailable, as with `fwfiles` before its files are installed.
+    mod len {
+        include!(concat!(env!("OUT_DIR"), "/cyw43455-sdio.bin.len.rs"));
+    }
+    static FW_PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cyw43455-sdio.bin.lz4"));
+    static mut FW_BUF: [u8; len::LEN] = [0; len::LEN];
     static NVRAM_TXT: &[u8] = include_bytes!("../../firmware/brcm/cyw43455-sdio-cm5.nvram.txt");
     static CLM_BLOB: &[u8] = include_bytes!("../../firmware/brcm/cyw43455-sdio.clm_blob");
-    pub fn get() -> (&'static [u8], &'static [u8], &'static [u8]) {
-        (FW_BIN, NVRAM_TXT, CLM_BLOB)
+    static mut FW_OK: bool = false;
+    /// The firmware: unpacked on first use after `refresh` (only `fw_bin` calls this).
+    pub fn fw() -> &'static [u8] {
+        // SAFETY: core 0 only (bring-up and the radio paths run there). The buffer is written only here, and only
+        // when no unpacked copy is current, i.e. right after `refresh`, which runs at the start of an upload before
+        // any firmware slice is taken.
+        unsafe {
+            if !FW_OK {
+                FW_OK = hal::lz4::decompress(FW_PACKED, &mut *core::ptr::addr_of_mut!(FW_BUF)) == Some(len::LEN);
+            }
+            if FW_OK { &*core::ptr::addr_of!(FW_BUF) } else { &[] }
+        }
+    }
+    /// The next `fw` unpacks again from the signed image (each firmware upload starts here: an upload never uses a
+    /// RAM copy left over from an earlier one).
+    pub fn refresh() {
+        unsafe { FW_OK = false };
+    }
+    /// Board NVRAM and CLM blob (stored raw: small).
+    pub fn small() -> (&'static [u8], &'static [u8]) {
+        (NVRAM_TXT, CLM_BLOB)
+    }
+    /// Present without unpacking it.
+    pub fn fw_present() -> bool {
+        len::LEN >= 4 && !FW_PACKED.is_empty()
     }
 }
 #[cfg(feature = "fwfiles")]
 mod fwsrc {
     static mut SET: (&[u8], &[u8], &[u8]) = (&[], &[], &[]);
-    pub fn get() -> (&'static [u8], &'static [u8], &'static [u8]) {
-        unsafe { SET }
+    pub fn fw() -> &'static [u8] {
+        unsafe { SET.0 }
     }
+    pub fn small() -> (&'static [u8], &'static [u8]) {
+        unsafe { (SET.1, SET.2) }
+    }
+    pub fn fw_present() -> bool {
+        fw().len() >= 4
+    }
+    pub fn refresh() {}
     /// Install verified files (called once at boot, before any bring-up, by `kernel::fwfiles::load`).
     pub fn install(fw: &'static [u8], nvram: &'static [u8], clm: &'static [u8]) {
         unsafe { SET = (fw, nvram, clm) };
@@ -669,20 +708,19 @@ mod fwsrc {
 }
 /// The firmware image (empty until installed, with `fwfiles`).
 pub fn fw_bin() -> &'static [u8] {
-    fwsrc::get().0
+    fwsrc::fw()
 }
 /// The board NVRAM text.
 pub fn nvram_txt() -> &'static [u8] {
-    fwsrc::get().1
+    fwsrc::small().0
 }
 /// The regulatory (CLM) blob.
 pub fn clm_blob() -> &'static [u8] {
-    fwsrc::get().2
+    fwsrc::small().1
 }
 /// Are the vendor files available to bring the chip up?
 pub fn firmware_present() -> bool {
-    let (fw, nvram, _) = fwsrc::get();
-    fw.len() >= 4 && !nvram.is_empty()
+    fwsrc::fw_present() && !fwsrc::small().0.is_empty()
 }
 /// Hand verified vendor files to the driver (`fwfiles` builds only).
 #[cfg(feature = "fwfiles")]
@@ -1504,6 +1542,7 @@ fn sdio_verify_data_lines(want: u32) -> bool {
 /// `brcmf_sdio_download_firmware` + OpenBSD `bwfm_sdio` — timing iterates on metal.
 pub fn firmware_upload(nvram_scratch: &mut [u8]) -> bool {
     unsafe { FW_STEP = 1 };
+    fwsrc::refresh(); // gap H: unpack the firmware afresh from the signed image for this upload
     // 0. RAISE THE SDIO CLOCK before the bulk transfer. Enumeration ran at the ~400
     //    kHz init clock; pushing ~600 KB of firmware at that speed takes long enough
     //    to trip the boot watchdog before F2 comes up (no [P10-B], board reboots).
