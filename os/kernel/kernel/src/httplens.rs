@@ -21,7 +21,7 @@
 use hal::httplens::agg::{Addr, Agg};
 use hal::httplensabi::*;
 
-/// Requests analysed per second at most (a token bucket; the excursion costs ~1-2 ms on the CM5 per request).
+/// Requests analysed per second at most (a token bucket). One excursion costs ~0.2 ms on the CM5 (metal 2026-12-10).
 const RATE: u32 = 64;
 /// Excursions per AP-loop pass at most.
 const PER_PASS: usize = 4;
@@ -55,6 +55,12 @@ pub struct Health {
     pub unanalysed: u64,
     /// The server could not be loaded (the lens is off).
     pub load_failed: bool,
+    /// Excursion time (µs, monotonic clock around the whole call): the first call after a (re)load also compiles the v5 patterns,
+    /// so it is kept apart; `us_sum`/`us_n`/`us_max` cover every later analysed request.
+    pub us_first: u64,
+    pub us_sum: u64,
+    pub us_n: u64,
+    pub us_max: u64,
 }
 
 struct St {
@@ -66,7 +72,7 @@ struct St {
     h: Health,
 }
 // SAFETY (all statics): core 0 only — the AP loop, its packet path and the HTTP server all run there.
-static mut ST: St = St { q: [E0; QN], head: 0, n: 0, tokens: RATE, tok_ms: 0, h: Health { queued: 0, analysed: 0, skipped_rate: 0, skipped_full: 0, faults: 0, restarts: 0, unanalysed: 0, load_failed: false } };
+static mut ST: St = St { q: [E0; QN], head: 0, n: 0, tokens: RATE, tok_ms: 0, h: Health { queued: 0, analysed: 0, skipped_rate: 0, skipped_full: 0, faults: 0, restarts: 0, unanalysed: 0, load_failed: false, us_first: 0, us_sum: 0, us_n: 0, us_max: 0 } };
 static mut AGG: Agg = Agg::new();
 
 fn st() -> &'static mut St {
@@ -77,6 +83,9 @@ fn agg() -> &'static mut Agg {
 }
 fn now_ms() -> u64 {
     crate::clock::ticks().saturating_mul(1000) / crate::clock::freq().max(1)
+}
+fn now_us() -> u64 {
+    crate::clock::ticks().saturating_mul(1_000_000) / crate::clock::freq().max(1)
 }
 
 /// One frame seen by the IDS (Ethernet). Cheap: header arithmetic, two prefix checks, and a copy for a request.
@@ -149,9 +158,20 @@ pub fn drain(_now_ms: u64) {
             1 => {
                 done += 1;
                 let day = (e.ms / 86_400_000) as i64;
-                match el0::analyse(&e.data[..e.len as usize]) {
+                let t0 = now_us();
+                let res = el0::analyse(&e.data[..e.len as usize]);
+                let us = now_us().saturating_sub(t0);
+                match res {
                     Some(r) => {
-                        st().h.analysed += 1;
+                        let h = &mut st().h;
+                        if h.analysed == 0 {
+                            h.us_first = us;
+                        } else {
+                            h.us_sum += us;
+                            h.us_n += 1;
+                            h.us_max = h.us_max.max(us);
+                        }
+                        h.analysed += 1;
                         agg().request(e.src, e.dst, e.port, m, day, &r);
                     }
                     None => st().h.unanalysed += 1,
@@ -169,8 +189,8 @@ pub fn drain(_now_ms: u64) {
 pub fn render_health(w: &mut crate::mcstate::JsonBuf) {
     use core::fmt::Write as _;
     let (s, h) = (agg().stats, st().h);
-    let _ = write!(w, ",\"httplens\":{{\"rules\":\"v5\",\"loaded\":{},\"requests\":{},\"responses\":{},\"sources\":{},\"private_sources\":{},\"device_days\":{},\"analysed\":{},\"unanalysed\":{},\"skipped_rate\":{},\"skipped_full\":{},\"el0_faults\":{},\"el0_restarts\":{},\"dropped\":{},\"alerts\":\"withheld until the pre-registration and the operator's go\"}}",
-        !h.load_failed && el0::loaded(), s.requests, s.responses, s.sources, s.private_sources, s.device_days, h.analysed, h.unanalysed, h.skipped_rate, h.skipped_full, h.faults, h.restarts, s.dropped);
+    let _ = write!(w, ",\"httplens\":{{\"rules\":\"v5\",\"loaded\":{},\"requests\":{},\"responses\":{},\"sources\":{},\"private_sources\":{},\"device_days\":{},\"analysed\":{},\"unanalysed\":{},\"skipped_rate\":{},\"skipped_full\":{},\"el0_faults\":{},\"el0_restarts\":{},\"dropped\":{},\"el0_us\":{{\"first\":{},\"mean\":{},\"max\":{}}},\"alerts\":\"withheld until the pre-registration and the operator's go\"}}",
+        !h.load_failed && el0::loaded(), s.requests, s.responses, s.sources, s.private_sources, s.device_days, h.analysed, h.unanalysed, h.skipped_rate, h.skipped_full, h.faults, h.restarts, s.dropped, h.us_first, h.us_sum / h.us_n.max(1), h.us_max);
 }
 
 mod el0 {
