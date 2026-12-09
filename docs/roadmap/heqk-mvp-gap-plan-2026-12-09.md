@@ -73,7 +73,9 @@ Proof levels:
 in the validation itself:
 1. The detection benchmark does not replay through the AP's own entry points (D10). Its "detected" figures for
    127/102/121 do not prove the shipping path.
-2. The audit fixes A1–A4, C1 and B3 have QEMU rows but no metal row.
+2. The audit fixes A1–A4, C1 and B3 have QEMU rows but no metal row. *(Status 2026-12-09: A1, A2 and A4 (rule 127) have metal rows in
+   `metal-evidence/20261209-osi-inspection-metal.md`. A3 and B3 need a wired client on eth1, and C1 a second Wi-Fi
+   station; this bench has neither, so those three stay QEMU-only until the hardware is there.)*
 
 Phase 2 closes both.
 

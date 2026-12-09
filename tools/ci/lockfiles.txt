@@ -9,6 +9,7 @@ cargo os/kernel/tlsprov
 cargo os/kernel/el0-tlshost
 cargo os/kernel/el0-wasmhost
 cargo os/kernel/el0-lansvc
+cargo os/kernel/el0-httplens
 cargo os/kernel/el0-hsh
 cargo os/kernel/el0-wifi
 cargo os/kernel/el0-wpa

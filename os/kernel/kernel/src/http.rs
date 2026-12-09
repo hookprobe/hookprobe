@@ -995,6 +995,9 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                 let (wh, c, f, r, k) = crate::lansvc::stats();
                 let _ = write!(w, ",\"dns_parser\":{{\"where\":\"{}\",\"el0_messages\":{},\"el0_faults\":{},\"el0_restarts\":{},\"in_kernel_messages\":{},\"sae_frames_el0\":{},\"el0_faults_runtime\":{},\"el0_restarts_runtime\":{}}}", wh, c, f, r, k, crate::lansvc::sae_el0(), crate::lansvc::runtime_counts().0, crate::lansvc::runtime_counts().1);
             }
+            // bench HTTP lens: counts only (no alert or incident counts until the pre-registration and the operator's go)
+            #[cfg(feature = "httplens")]
+            crate::httplens::render_health(w);
             // the capability manifest's granted ids, echoed for the UI (last: existing field order unchanged)
             w.raw(",\"capabilities\":");
             crate::capabilities::render_granted(w);

@@ -133,6 +133,12 @@ static mut L3_USER: Table = Table([0; 512]);
 static mut L3_USER2: Table = Table([0; 512]);
 /// Size of the global EL0 grant window (two L3-mapped 2 MiB blocks).
 pub const USER_WINDOW: usize = 2 * M2 as usize;
+/// Size of each private (per-server) address space's window: the global window's two blocks, plus (bench `httplens`
+/// only) a third, private block for el0-httplens (the two shared blocks are full). The global window never grows.
+#[cfg(not(feature = "httplens"))]
+pub const AS_WINDOW: usize = USER_WINDOW;
+#[cfg(feature = "httplens")]
+pub const AS_WINDOW: usize = 3 * M2 as usize;
 
 // P8 — JIT code window at GB6 (0x1_8000_0000), an unused-on-CM5 GB. Its first
 // 2 MiB block is L3-mapped so the BPF JIT can install EL1 RO+X code pages on
@@ -232,7 +238,7 @@ fn user_va_ok(va: usize) -> bool {
     // ADR 0065 S0: a per-AS space covers the same two 2 MiB blocks as the global window (each block its own private
     // L3); metal 2026-11-15: el0-lansvc (0x1_4020_0000) and el0-wifi (0x1_4034_0000) sit in the second block, and a
     // first-block-only check refused their every page ("map image page refused").
-    va >= USER_VA_BASE && va < USER_VA_BASE + USER_WINDOW && (va & 0xFFF) == 0
+    va >= USER_VA_BASE && va < USER_VA_BASE + AS_WINDOW && (va & 0xFFF) == 0
 }
 /// The global (single-AS) window: both 2 MiB blocks.
 #[inline]
@@ -556,9 +562,17 @@ pub fn new_addr_space() -> (usize, u16) { #[cfg(feature = "framefree")] if crate
         #[cfg(feature = "framefree")] ff_free_partial(&[l1, l2u, l3u, l3u2]); return (0, 0);
     }
     const _: () = assert!(USER_WINDOW == 2 * M2 as usize);
+    #[cfg(feature = "httplens")]
+    let l3u3 = alloc_frame();
+    #[cfg(feature = "httplens")]
+    if l3u3 == 0 {
+        #[cfg(feature = "framefree")] ff_free_partial(&[l1, l2u, l3u, l3u2]); return (0, 0);
+    }
     unsafe {
         core::ptr::write_volatile((l2u as *mut u64).add(0), (l3u as u64) | TABLE);
         core::ptr::write_volatile((l2u as *mut u64).add(1), (l3u2 as u64) | TABLE);
+        #[cfg(feature = "httplens")]
+        core::ptr::write_volatile((l2u as *mut u64).add(2), (l3u3 as u64) | TABLE); // zeroed by alloc_frame
         core::ptr::write_volatile(dst.add(USER_GB as usize), (l2u as u64) | TABLE);
         core::arch::asm!("dsb ish");
     }
@@ -779,7 +793,7 @@ pub fn free_addr_space(l1: usize, asid: u16) -> bool {
         // only a PRIVATE GB5 L2 (new_addr_space installs one; never the kernel's own)
         if e1 & 3 == 3 && e1 != k1 {
             let l2u = (e1 & 0xFFFF_FFFF_F000) as usize;
-            for i in 0..(USER_WINDOW / M2 as usize) {
+            for i in 0..(AS_WINDOW / M2 as usize) {
                 let e2 = unsafe { core::ptr::read_volatile((l2u as *const u64).add(i)) };
                 if e2 & 3 == 3 {
                     ok &= free_frame((e2 & 0xFFFF_FFFF_F000) as usize).is_ok();
@@ -809,7 +823,7 @@ fn ff_drop_unregistered(l1: usize) {
     let k1 = unsafe { core::ptr::read_volatile((kernel_ttbr0() as *const u64).add(USER_GB as usize)) };
     if e1 & 3 == 3 && e1 != k1 {
         let l2u = (e1 & 0xFFFF_FFFF_F000) as usize;
-        for i in 0..(USER_WINDOW / M2 as usize) {
+        for i in 0..(AS_WINDOW / M2 as usize) {
             let e2 = unsafe { core::ptr::read_volatile((l2u as *const u64).add(i)) };
             if e2 & 3 == 3 {
                 let _ = free_frame((e2 & 0xFFFF_FFFF_F000) as usize);

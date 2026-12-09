@@ -299,6 +299,10 @@ apgoldjob = ["apgolden"]
 # BENCH ONLY (Conductor sync note 2026-12-08 05:17Z): /api/planner/status and /api/planner/incidents/:id/explain
 # served by the device's own model, one Conductor job per press, job after job (the heap's job arena).
 planner = ["apmodel"]
+# Bench HTTP lens (Neuro web rules v5, observe-only; operator go 2026-12-09, bench only; never shipped): request heads
+# from the IDS entry points analysed in el0-httplens (its own address space, a third per-AS 2 MiB window block on the
+# CM5), v5's windows in fixed memory (hal::httplens::agg). /api/health shows counts only, no alerts. Gate [P-httplens].
+httplens = ["netsvc", "hal/httplens", "arch-aarch64/httplens"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
