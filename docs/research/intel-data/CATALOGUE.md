@@ -308,7 +308,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 
 | id | name | org / country | class | train | eval | ship | access | P | verified |
 |---|---|---|---|---|---|---|---|---|---|
-| `csic-2010-http` | [HTTP DATASET CSIC 2010](https://www.tic.itefi.csic.es/dataset/) | Information Security Institute, CSIC (Sp / ES | UNKNOWN | — | — | — | public_download | 1 | unverified |
+| `csic-2010-http` | [HTTP DATASET CSIC 2010](https://www.tic.itefi.csic.es/dataset/) | Information Security Institute, CSIC (Sp / ES | UNKNOWN | — | — | — | public_download | 1 | partially_verified |
 
 ## wireless
 
@@ -356,7 +356,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `cisco-umbrella-top1m-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
 | `crowdstrike-falcon-intel-terms` | COMMERCIAL | requires_agreement | no | no | no | Per-source terms from the feeds research pass. |
 | `cse-cic-ids2018-terms` | RESEARCH | unclear | unclear | yes | no | Per-source terms from the academic research pass. |
-| `csic-2010-http-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
+| `csic-2010-http-terms` | UNKNOWN | unclear | unclear | unclear | no | No licence or terms on the official dataset page (Internet Archive copy of 2024-03-01; live hosts unreachable 2026-12-09). No grant: research/eval only unless C |
 | `ctu-13-terms` | OPEN | yes | yes | yes | no | Per-source terms from the academic research pass. |
 | `cve-list-v5-terms` | OPEN | yes | yes | yes | no | Per-source terms from the feeds research pass. |
 | `darpa-optc-terms` | OPEN | yes | yes | yes | no | Per-source terms from the feeds research pass. |

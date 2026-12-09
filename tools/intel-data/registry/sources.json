@@ -2094,7 +2094,7 @@
     "txt (raw HTTP requests)"
    ],
    "machine_readable": true,
-   "records": "About 36,000 normal and more than 25,000 anomalous requests (secondary, from search summary of the official page)",
+   "records": "36,000 normal and more than 25,000 anomalous requests (official page, archived 2024-03-01)",
    "collection_period": "2010",
    "publication_date": "2010",
    "last_update": null,
@@ -2107,23 +2107,24 @@
    "commercial_use": "unclear",
    "training_use": "unclear",
    "redistribution": "unclear",
-   "attribution": "citation expected; exact text not verified",
-   "personal_data": "none",
+   "attribution": "No attribution text or licence on the official page. It names the authors (C. Torrano-Giménez, A. Pérez-Villegas, G. Álvarez Marañón) and lists their papers [4]-[9]; cite those.",
+   "personal_data": "unknown",
    "sensitivity": "low",
    "access": "public_download",
    "collaboration_route": null,
-   "recommended_use": "WAF-style HTTP anomaly baseline for research only.",
+   "recommended_use": "WAF-style HTTP anomaly evaluation for research only; no training, no redistribution without CSIC permission.",
    "collections": [
     "network_intelligence"
    ],
    "priority": 1,
    "acquisition": null,
-   "verified_on": "2026-11-18",
-   "verification_status": "unverified",
+   "verified_on": "2026-12-09",
+   "verification_status": "partially_verified",
    "evidence": [
+    "https://web.archive.org/web/20240301100552/https://www.isi.csic.es/dataset/",
     "https://www.kaggle.com/api/v1/datasets/view/ispangler/csic-2010-web-application-attacks"
    ],
-   "notes": "The official page (tic.itefi.csic.es, a CNAME to www.isi.csic.es) timed out from this host, so I could not read licence terms. The Kaggle mirror ispangler/csic-2010-web-application-attacks lists its licence as 'Data files © Original Authors', meaning no grant."
+   "notes": "2026-12-09: both official hosts (www.tic.itefi.csic.es, www.isi.csic.es) still time out from this host; read the Internet Archive copy of 2024-03-01 instead. That page (last update 20 January 2012) gives a description, three .rar downloads and the authors, and no licence, terms or permission statement at all: no grant for training, commercial use or redistribution. It also says the parameter values (names, surnames, addresses) were 'extracted from real databases', so personal data cannot be ruled out. The Kaggle mirror ispangler/csic-2010-web-application-attacks lists 'Data files © Original Authors', also no grant. Treat as research/eval only unless CSIC grants more in writing."
   },
   {
    "id": "ctid-mappings-explorer",
@@ -4358,18 +4359,22 @@
    "sensitivity": "medium",
    "access": "public_download",
    "collaboration_route": null,
-   "recommended_use": "Do not use for commercial training until each upstream source is cleared. It is a licence-laundering example.",
+   "recommended_use": "Do not use for commercial training. Research/eval only, per subset, with the upstream attribution; the email subset not at all (personal data). It is a licence-laundering example.",
    "collections": [
     "dns_intelligence"
    ],
    "priority": 1,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-09",
    "verification_status": "partially_verified",
    "evidence": [
-    "https://huggingface.co/datasets/ealvaradob/phishing-dataset/raw/main/README.md"
+    "https://huggingface.co/datasets/ealvaradob/phishing-dataset/raw/main/README.md",
+    "https://www.kaggle.com/api/v1/datasets/view/subhajournal/phishingemails",
+    "https://www.kaggle.com/api/v1/datasets/view/harisudhan411/phishing-and-legitimate-urls",
+    "https://data.mendeley.com/public-api/datasets/f45bkkt8pr",
+    "https://data.mendeley.com/public-api/datasets/n96ncsr5g4"
    ],
-   "notes": "The aggregator relabelled third-party Kaggle and Mendeley data as Apache-2.0. A re-uploader cannot grant more rights than the sources do. The email content (Enron-derived) contains real personal data. Licence field from the HF dataset card YAML."
+   "notes": "The card labels the whole compilation Apache-2.0, but a re-uploader cannot grant more than its sources. Upstream labels, checked 2026-12-09 from each host's API: (1) emails, Kaggle subhajournal/phishingemails: LGPL-3.0, set by a Kaggle uploader on Enron-derived emails (third-party content with real personal data; the uploader is not the rights holder). (2) URLs, Kaggle harisudhan411/phishing-and-legitimate-urls: CC0, set by an uploader who compiled JPCERT, other Kaggle sets, GitHub lists and other databases; the compiler's CC0 does not clear those inputs. (3) SMS, Mendeley f45bkkt8pr v1: CC BY 4.0; text OCR'd from images found online. (4) websites, Mendeley n96ncsr5g4 v1: CC BY 4.0, with full HTML of third-party pages; Mendeley's own licence text warns that third-party content may need further permission. No subset is cleared for commercial training; the SMS and website subsets are the closest (CC BY, attribution) but carry third-party content."
   },
   {
    "id": "hf-fenrir-v2-1",
