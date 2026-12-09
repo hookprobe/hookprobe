@@ -72,6 +72,20 @@ benign day had 620,914.
 - Lab: 17 incidents, per group as doc 97 §2 recorded; 0 on the 4 benign groups; 94,551 requests.
 - UNSW: 0 incidents over 386,251 requests.
 - Neither tool wrote anything to stderr.
+
+**Bounded mode (the device's fixed-memory windows, `hal::httplens::agg`, `--bounded`), same binary and data,
+2026-12-09 23:46 EET.** It is not field-for-field exact, and the tool says so on stderr:
+- **Incidents are equal everywhere:** lab 17, with 0 on the benign groups; UNSW 0.
+- **Lab:** the tables overflowed on two scanner groups only, `nuclei1` (213 entries) and `cves2` (22). On
+  `nuclei1` one incident lost its H6 attribution: H6 windows went from 2 to 1, and H6 incidents from 2 to 1. The
+  incident total is unchanged because the same incident also carries other rules. No benign group overflowed.
+- **UNSW:** 5 of 27 devices overflowed, with 2 to 1,539 entries each. Only `pairs10` moved, by +2 to −17 of up to
+  13,499. No alert field changed.
+- **What this means for this doc.**
+  - Overflow can only lose window state (distinct sets stop at the threshold), so it can hide an alert. It is not
+    expected to raise a false one. That matters for recall more than for criterion 2.
+  - The bench lens runs the bounded tables, so `table_evictions` (§4.1) is reported every day. A day with
+    evictions is still counted, and disclosed.
 - Run on the Mac from main `4e31ac65`, 2026-12-09 23:34–23:35 EET. The outputs are local
   (`~/.cache/hookprobe-neuro/parity1`) because the UNSW labels carry device MACs.
 
@@ -90,7 +104,7 @@ benign day had 620,914.
 | Result | What follows |
 |---|---|
 | Equal to §3.1 | The window can start. |
-| Different, explained by the cap or the first-segment cut | Disclosed and accepted only if the lab total is still ≥ 15 of 17 and the benign groups still 0. |
+| Different, explained by the cap, the first-segment cut or a counted table overflow (as in §3.1's bounded run) | Disclosed and accepted only if the lab total is still ≥ 15 of 17 and the benign groups still 0. |
 | Any other difference | A transcription bug. Fix it, and repeat this check. |
 
 **Lens changes.**
