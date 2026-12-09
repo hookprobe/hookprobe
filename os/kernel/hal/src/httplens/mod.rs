@@ -106,6 +106,16 @@ pub fn hash64(parts: &[&[u8]]) -> u64 {
     h
 }
 
+/// `hash64(&[&s.to_ascii_lowercase()])` without the copy (H4 counts sensitive paths case-folded).
+pub fn hash64_lower(s: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in s {
+        h ^= b.to_ascii_lowercase() as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
 /// `bytes.startswith(METHODS)`.
 pub fn is_request(pl: &[u8]) -> bool {
     METHODS.iter().any(|m| pl.starts_with(m))

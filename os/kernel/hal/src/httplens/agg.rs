@@ -41,6 +41,45 @@ impl Addr {
     }
 }
 
+/// One TCP segment as v5's parser (`unsw_to_d1.parse`) sees an Ethernet frame.
+pub struct Seg<'a> {
+    pub src: Addr,
+    pub dst: Addr,
+    pub sp: u16,
+    pub dp: u16,
+    /// From the TCP header's end to the end of the frame (Ethernet padding included, as v5 reads it).
+    pub pl: &'a [u8],
+}
+
+/// `unsw_to_d1.parse` for an Ethernet frame (any number of 802.1Q / 802.1ad tags), TCP only.
+pub fn parse_frame(fr: &[u8]) -> Option<Seg<'_>> {
+    if fr.len() < 14 {
+        return None;
+    }
+    let mut et = u16::from_be_bytes([fr[12], fr[13]]);
+    let mut off = 14;
+    while (et == 0x8100 || et == 0x88A8) && fr.len() >= off + 4 {
+        et = u16::from_be_bytes([fr[off + 2], fr[off + 3]]);
+        off += 4;
+    }
+    let (proto, src, dst, l4) = if et == 0x0800 && fr.len() >= off + 20 {
+        let ihl = (fr[off] & 0x0F) as usize * 4;
+        (fr[off + 9], Addr::from_slice(&fr[off + 12..off + 16]), Addr::from_slice(&fr[off + 16..off + 20]), off + ihl)
+    } else if et == 0x86DD && fr.len() >= off + 40 {
+        (fr[off + 6], Addr::from_slice(&fr[off + 8..off + 24]), Addr::from_slice(&fr[off + 24..off + 40]), off + 40)
+    } else {
+        return None;
+    };
+    if proto != 6 || fr.len() < l4 + 14 {
+        return None;
+    }
+    let sp = u16::from_be_bytes([fr[l4], fr[l4 + 1]]);
+    let dp = u16::from_be_bytes([fr[l4 + 2], fr[l4 + 3]]);
+    let doff = (fr[l4 + 12] >> 4) as usize * 4;
+    let pl = if l4 + doff <= fr.len() { &fr[l4 + doff..] } else { &[][..] };
+    Some(Seg { src, dst, sp, dp, pl })
+}
+
 /// What the kernel learns about one request (from the EL0 lens's record).
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Req {
@@ -207,6 +246,21 @@ impl Agg {
             stats: Stats { requests: 0, responses: 0, cred_requests: 0, creds_overflow: 0, sources: 0, private_sources: 0, device_days: 0, pairs10: 0, dropped: 0 },
             alerts: Alerts { windows: [0; 6], incidents: 0, incidents_by_rule: [0; 6], incidents_private_src: 0, sig_hits: [0; 8] },
         }
+    }
+
+    /// Forget everything (the bench self-test runs on the live aggregator, then clears it).
+    pub fn reset(&mut self) {
+        self.w1.iter_mut().for_each(|x| x.live = false);
+        self.w10.iter_mut().for_each(|x| x.live = false);
+        self.bf.iter_mut().for_each(|x| x.live = false);
+        self.pend.iter_mut().for_each(|x| x.live = false);
+        self.inc.iter_mut().for_each(|x| x.live = false);
+        self.srcs.iter_mut().for_each(|x| x.1 = false);
+        self.days.iter_mut().for_each(|x| x.2 = false);
+        self.seq = 0;
+        self.now_m = i64::MIN;
+        self.stats = Stats::default();
+        self.alerts = Alerts::default();
     }
 
     /// The alert counts (bench evidence only; see `Alerts`).

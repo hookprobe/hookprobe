@@ -105,6 +105,13 @@ fn main() {
     if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
         gen_wl_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
+    // Bench HTTP lens: el0-httplens (Neuro web rules v5); needs only the EL0 substrate every build has (el0as, elf)
+    if std::env::var("CARGO_FEATURE_HTTPLENS").is_ok() {
+        let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-httplens", "el0httplens-target", feat, "el0_httplens.elf");
+        println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/httplensabi.rs").display());
+        println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/httplens").display());
+    }
     if std::env::var("CARGO_FEATURE_MCTLS").is_ok() {
         build_el0_tlshost(&dir, &std::env::var("OUT_DIR").unwrap());
         // ADR 0050 D4 step 2: the EL0 LAN-services (DNS) server, same substrate
