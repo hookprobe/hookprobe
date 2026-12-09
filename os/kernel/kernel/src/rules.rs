@@ -450,6 +450,8 @@ pub static LAST_DROP: core::sync::atomic::AtomicU32 = core::sync::atomic::Atomic
 /// the IPv4 header only, so every IPv6 hit used to carry source 0.0.0.0 - and, the alert dedup being keyed on
 /// (rule, source), every IPv6 source on the network collapsed into one event per window. The AP's IPv6 paths, which
 /// know the device (`srckey::v6_attrib`) or the internet peer (`srckey::v6_peer`), set it around their verdict call.
+/// A station's ARP / VLAN frame has no IPv4 source either: `apcore::lan_l2_ids` sets its lease the same way (phase 2
+/// metal, 2026-12-09: rule 102 was raised as 0.0.0.0, rule 127 named only the claimed address).
 /// Attribution only: the meters keep their IPv4 keys.
 static V6_ATTR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// Audit D2: the caller already fingerprinted this frame's TLS ClientHello under the device (`ja4::observe6`).
@@ -734,7 +736,17 @@ pub fn l2_stateful_verdict(frame: &[u8], src: u32, port: u64, port_role: PortRol
     let is_arp = frame.len() >= 14 && frame[12] == 0x08 && frame[13] == 0x06;
     if let Some(claim) = if is_arp { arp_binding_conflict(frame, crate::behavioral::now_secs()) } else { None } {
         let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(claim));
-        fire(RULE_ARP_POISON, SEV_HIGH, v, claim);
+        // Phase 2 metal row (2026-12-09): when the sender is a known station (its lease, set by `apcore::lan_l2_ids`),
+        // the event names that device and carries the claimed address as its destination. Before, it named only the
+        // claimed address, and nothing pointed at the poisoner.
+        let dev = V6_ATTR.load(core::sync::atomic::Ordering::Relaxed);
+        if dev != 0 && dev != claim {
+            crate::events::set_ctx(claim, 0);
+            fire(RULE_ARP_POISON, SEV_HIGH, v, dev);
+            crate::events::set_ctx(0, 0);
+        } else {
+            fire(RULE_ARP_POISON, SEV_HIGH, v, claim);
+        }
         if observed.is_none() {
             observed = Some(v);
         }

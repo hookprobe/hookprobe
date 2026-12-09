@@ -5722,7 +5722,7 @@ fn cm5_p10_probe() {
                                     // rules 101 / 102 / 110 never judged a Wi-Fi client. Those frames pass the IDS first now; a
                                     // DROP is not answered, proxied or relayed.
                                     'data: {
-                                    if apcore::lan_ids_first(frame) && packet::verdict_lan(frame).1 == packet::DROP {
+                                    if apcore::lan_l2_ids(frame, &dh) {
                                         break 'data;
                                     }
                                     let act = cyw43::ap_handle_data(frame, &ap.bssid, &our_ip, &pool_base, &client_dns, &mut dh);
@@ -6027,7 +6027,7 @@ fn cm5_p10_probe() {
                                                 // Audit A3 (2026-12-09): the PS-13 gate on the wired port too - ARP / VLAN-tagged frames pass the
                                                 // IDS before anything answers them (rules 101 / 102 / 110 / 112 / 127 judge wired clients); a
                                                 // DROP is not answered, served or forwarded.
-                                                let ids_drop = apcore::lan_ids_first(&ebuf[..n]) && packet::verdict_lan(&ebuf[..n]).1 == packet::DROP;
+                                                let ids_drop = apcore::lan_l2_ids(&ebuf[..n], &dh);
                                                 let (act, m) = if ids_drop {
                                                     eth1_ids_drop += 1;
                                                     (0u8, 0usize)
