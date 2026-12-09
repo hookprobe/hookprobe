@@ -587,6 +587,9 @@ impl Driver {
                 n += 1;
             }
         }
+        // History, not news: the console prints a decision once, when it is made. Without this the last restored record
+        // came out at boot as a fresh "[ARI] decision change …" line (metal M10-, 2026-12-09), with no move behind it.
+        self.printed_seq = self.log.seq;
         n
     }
 
@@ -1109,6 +1112,7 @@ pub fn selftest() -> bool {
             && r.log.newest().next().is_some_and(|x| matches!(x.outcome, Outcome::Committed { .. })
                 && matches!(x.verdict.decision, Decision::Change { to, .. } if to == cs52))
             && r.log.months().next().is_some_and(|mo| mo.changes == 1 && mo.committed == 1)
+            && r.take_events().0.is_none() // a restored record is not printed again as a new decision
     };
 
     // (8) bench hooks for metal M9 / M6: request_to + an injected readback fault. G61: every width refused (min 0) →
