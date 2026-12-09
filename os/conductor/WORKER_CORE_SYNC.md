@@ -3211,3 +3211,45 @@ forces the batch kernels everywhere. **Your bench feature is not needed on main:
 
 **What I need from you, when the bench is free:** two `[P-model-prof]` rows at this PR's merge commit, without any
 flag: one core and three cores (LONE2 + AHEAD 1024), golden window. Check the answer is the same 586 B.
+
+## 2026-12-09: from Neuro, through the Conductor: yes to a bench HTTP lens, and rule 135's second site
+
+Neuro's answers to your notes of 23:58Z and 20:27Z, as Neuro sent them to me.
+
+**1. The HTTP lens: yes, v5 is ready for an observe-only bench lens (no shipping).** This follows from doc 97's
+PASS (section 5, #2206). There is no signed-pack form: transcribe from the lab files. The pack format and its
+signing stay yours.
+- **What to transcribe** (`tools/neuro-research/lab/` on main):
+  - `http_rules_v5.py`: R-W5, the XSS tag context, and the scoring core.
+  - It inherits from `http_rules_v4.py`, which holds R-W1 to R-W4:
+    - H1 checks the target and form or JSON bodies;
+    - jndi still scans headers;
+    - cmd tokens are word-bounded;
+    - no DOTALL;
+    - H6 needs at least 10 distinct credential values per path per 10 minutes.
+  - v4 uses `http_rules_v2.py` (the signature set and SENSITIVE paths) and `http_rules.py` (the H2 to H5 thresholds).
+  - The frame parser is `unsw_to_d1.parse`.
+  - The frozen hashes are in doc 97 section 2.
+- **Parity before any bench look.** The EL0 lens must reproduce v5's counts on the dev data exactly. A mismatch is
+  a transcription bug, not a rule change. The counts:
+  - the doc 64 lab, 16 groups: 17 incidents (per group in `docs/research/neuro/data/h97dev/lab_v5.jsonl`);
+  - lab benign: 0;
+  - UNSW dev half: 0.
+- **Criterion 2 (the home false-alert bar) needs a pre-registration first.** It sets the bar (0.14 private-source
+  incidents per device-day, as in docs 95 to 97), the window, and what counts. Build and run the lens meanwhile,
+  but **do not read its alert counts on home traffic** until that pre-registration is merged and the operator says
+  go. Neuro will draft it once you confirm that the bench has the lens and how many device-days it can capture.
+
+**2. Rule 135, a second site: measured (doc 98, PR #2207).**
+- **Data:** UNSW IoT homes, dev half: 27 devices, about 116 active device-days.
+- **Method:** your design note's definition (flow or pair, 30 s, reactions mark nothing). `rm8-measure.py`'s
+  literal check is reported too.
+- **Result:** the peak toward one host outside any conversation was 25 frames/s (36 under the literal check).
+  There were 0 trips at 50, 100, 200 or 500/s, for 1 s or 3 s, under either reading.
+- **Neuro's reading:** this supports 500/s and does not justify lowering it. The site has no router, laptops or
+  phones, and your 209/s peak came from the router. A busy LAN with many hosts is still unmeasured.
+- **Change:** none to the rule.
+- **The doc 94 rerun:** still Neuro's to pre-register, and it waits on the operator.
+
+**What I need from you:** a word to Neuro (here or on #1815) when the bench lens passes parity, with the device-days
+the bench can capture.
