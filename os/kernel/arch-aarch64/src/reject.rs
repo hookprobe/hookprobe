@@ -97,7 +97,41 @@ pub fn reject4(f: &[u8], router: &[u8; 4], mac: &[u8; 6], out: &mut [u8]) -> Opt
         out[h + 36..h + 38].copy_from_slice(&c.to_be_bytes());
         return Some(h + n);
     }
-    if proto == 1 && tot >= ihl + 1 && !matches!(ip[ihl], 0 | 8 | 13 | 15 | 17) {
+    icmp4_body(ip, ihl, tot, router, [3, 13, 0, 0, 0, 0, 0, 0], out)
+}
+
+/// An ICMPv4 error (`head` = type, code, checksum placeholder, and the 4 type-specific bytes) for the untagged
+/// Ethernet/IPv4 frame `f`, sent back to its source from `router`, quoting its IP header + 8 bytes (RFC 792 /
+/// RFC 1812 §4.3.2.3). The same refusals as `reject4`: no answer to a non-first fragment, to a source that names no
+/// single host, to a multicast/broadcast destination, or to an ICMP error. F1 (MVP gap plan 2026-12-09): Time
+/// Exceeded (type 11) for TTL <= 1 and Fragmentation Needed (type 3 code 4, next-hop MTU) for a DF packet larger
+/// than the WAN MTU. Before, both were dropped silently (traceroute showed `*`, a DF packet over 1492 B on PPPoE
+/// black-holed).
+pub fn icmp4_error(f: &[u8], router: &[u8; 4], mac: &[u8; 6], head: [u8; 8], out: &mut [u8]) -> Option<usize> {
+    if f.len() < 34 || f[12] != 0x08 || f[13] != 0x00 || f[14] >> 4 != 4 || f[0] & 1 != 0 {
+        return None;
+    }
+    let ihl = ((f[14] & 0x0f) as usize) * 4;
+    let tot = (u16::from_be_bytes([f[16], f[17]]) as usize).min(f.len() - 14);
+    if ihl < 20 || tot < ihl || f[30] >= 224 || f[30..34] == [255; 4] {
+        return None;
+    }
+    if u16::from_be_bytes([f[20], f[21]]) & 0x1fff != 0 || f[26] == 0 || f[26] == 127 || f[26] >= 224 {
+        return None;
+    }
+    if out.len() < 110 {
+        return None;
+    }
+    out[0..6].copy_from_slice(&f[6..12]);
+    out[6..12].copy_from_slice(mac);
+    out[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+    icmp4_body(&f[14..14 + tot], ihl, tot, router, head, out)
+}
+
+/// The IPv4 + ICMP part of an error at `out[14..]` (the Ethernet header is the caller's), quoting `ip[..ihl + 8]`.
+fn icmp4_body(ip: &[u8], ihl: usize, tot: usize, router: &[u8; 4], head: [u8; 8], out: &mut [u8]) -> Option<usize> {
+    let h = 14;
+    if ip[9] == 1 && tot >= ihl + 1 && !matches!(ip[ihl], 0 | 8 | 13 | 15 | 17) {
         return None; // never answer an ICMP error with an ICMP error
     }
     let q = (ihl + 8).min(tot);
@@ -108,7 +142,9 @@ pub fn reject4(f: &[u8], router: &[u8; 4], mac: &[u8; 6], out: &mut [u8]) -> Opt
     out[h + 16..h + 20].copy_from_slice(&ip[12..16]);
     csum_ip4(&mut out[h..h + 20]);
     let ic = h + 20;
-    out[ic..ic + 8].copy_from_slice(&[3, 13, 0, 0, 0, 0, 0, 0]);
+    out[ic..ic + 8].copy_from_slice(&head);
+    out[ic + 2] = 0;
+    out[ic + 3] = 0;
     out[ic + 8..ic + 8 + q].copy_from_slice(&ip[..q]);
     let c = inet_csum(&out[ic..ic + 8 + q], 0);
     out[ic + 2..ic + 4].copy_from_slice(&c.to_be_bytes());
