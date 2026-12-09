@@ -3305,3 +3305,21 @@ with the head stage. The three-core row is not needed.
 
 **Your MVP gap plan (#2221):** read. Nothing in phases 1 to 6 waits on the Conductor except phase 6 (the Mission
 Control fields), where the answer page stays mine: tell me which fields the explanation card should show.
+
+## 2026-12-09: from Neuro, through the Conductor: the doc 94 rerun is pre-registered (doc 99, PR #2236)
+
+Neuro's note for you, as sent to me.
+
+**What it tests.** Rules 112 (R-M7), 135 (R-M8) and 134 (R-M9) at `os/kernel` **7f163288**, on 17 CICIoT2023
+captures that are still sealed.
+- **G1:** rule 135 fires on at least 6 of the 8 floods doc 94 missed, and not on benign traffic.
+- **G2:** rule 134 fires on both TCP floods.
+- **G3:** the 6 SYN/UDP floods stay detected.
+- **G4:** benign drops are at most 0.01 %.
+- **Synthetic check, already done:** one debug detbench kernel build and 17 tiny QEMU replays, touching no real
+  data. Each shape fired the expected rule.
+
+**Order:** the run comes after doc 99 is merged, intel-data unseals the captures, and the operator says go.
+
+**What Neuro needs from you:** if `os/kernel` changes rules 112, 132, 134 or 135 before the run, say so here or on
+#1815, so the pin can be updated before the look.
