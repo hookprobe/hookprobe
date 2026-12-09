@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The secondary volume (spec section 10): replication, read-back, and a loss of power at every event of a pass.
-use hpsf::replica::{replicate, ReplicaReport, COMMIT_EVERY};
+use hpsf::replica::{replicate, restore, ReplicaReport, COMMIT_EVERY};
 use hpsf::sim::{Event, Fate, Ram, Recorder};
 use hpsf::{BlockDev, Fs, FsError, IoError, Space, BLOCK};
 use std::collections::BTreeMap;
@@ -39,6 +39,16 @@ fn with_fs<D: BlockDev, R>(dev: D, f: impl FnOnce(&mut Fs<'_, D>) -> R) -> (R, D
     let mut fs = Fs::mount(dev, &mut m.bitmap, &mut m.node).expect("mounts");
     let r = f(&mut fs);
     (r, fs.into_dev())
+}
+
+/// Restore the replacement primary `p` from `s`: the report, and both devices back.
+fn back<A: BlockDev, B: BlockDev>(s: A, p: B) -> (Result<ReplicaReport, FsError>, A, B) {
+    let (mut ms, mut mp) = (Mem::new(), Mem::new());
+    let mut fs = Fs::mount(s, &mut ms.bitmap, &mut ms.node).expect("secondary mounts");
+    let mut fp = Fs::mount(p, &mut mp.bitmap, &mut mp.node).expect("primary mounts");
+    let mut buf = vec![0u8; 4 * BLOCK];
+    let r = restore(&mut fs, &mut fp, &mut buf);
+    (r, fs.into_dev(), fp.into_dev())
 }
 
 /// Replicate `p` to `s`: the report, and both devices back.
@@ -286,4 +296,93 @@ fn a_loss_of_power_during_a_pass_leaves_one_replica_or_the_other_and_the_pass_re
     assert!(seen_old > 0 && seen_new > 0);
     assert!(resumed > 0, "no image resumed a staged chunk");
     eprintln!("{events} events, {images} images: {seen_old} old, {seen_new} new; {passes} further passes, {resumed} chunks resumed");
+}
+
+/// A primary replicated to its secondary, then a few commits more that the secondary never saw.
+fn replicated_then_lost() -> (Model, u64, Ram) {
+    let (p, s) = pair();
+    let (r, p, s) = rep(p, s);
+    let g = r.unwrap().generation;
+    let (want, _, _) = model_of(p.clone());
+    let (_, _p) = with_fs(p, |fs| {
+        upload(fs, 90, &[70], 1, b"never replicated");
+        fs.commit().unwrap();
+    });
+    (want, g, s)
+}
+
+#[test]
+fn a_replacement_primary_is_rebuilt_from_the_secondary_and_replicates_again() {
+    let (want, mirrors, s) = replicated_then_lost();
+    // The lost primary's object 90 was never replicated: the replacement gets the replica, no more.
+    let (r, s, p) = back(s, volume(P, None));
+    let r = r.unwrap();
+    assert_eq!((r.objects, r.copied, r.chunks, r.removed), (3, 3, 6, 0));
+    assert!(r.generation >= mirrors);
+    let (got, _, p) = model_of(p);
+    assert_eq!(got, want);
+    // Restored once is restored: a second restore is refused, and nothing changes.
+    let (r2, s, p) = back(s, p);
+    assert_eq!(r2, Err(FsError::Exists));
+    // The pair works again: a new upload on the restored primary reaches the secondary.
+    let (_, p) = with_fs(p, |fs| {
+        upload(fs, 91, &[71, 72], 1, b"after the restore");
+        fs.commit().unwrap();
+    });
+    let (r3, p, s) = rep(p, s);
+    assert_eq!(r3.unwrap().copied, 1);
+    assert_eq!(model_of(s).0, model_of(p).0);
+}
+
+#[test]
+fn a_restore_is_refused_where_it_does_not_belong() {
+    let (_, _, s) = replicated_then_lost();
+    // A replacement formatted with another identity, or as a secondary; and a primary as the source.
+    assert_eq!(back(s.clone(), volume([4; 16], None)).0, Err(FsError::Foreign));
+    assert_eq!(back(s.clone(), volume([4; 16], Some(P))).0, Err(FsError::Foreign));
+    assert_eq!(back(volume(P, None), volume(P, None)).0, Err(FsError::Foreign));
+    // A secondary that never received a replica.
+    assert_eq!(back(volume(S, Some(P)), volume(P, None)).0, Err(FsError::Missing));
+    // A primary that holds anything: an object, or only a snapshot.
+    let (_, busy) = with_fs(volume(P, None), |fs| {
+        upload(fs, 5, &[1], 1, b"x");
+        fs.commit().unwrap();
+    });
+    assert_eq!(back(s.clone(), busy).0, Err(FsError::Exists));
+    let (_, snap) = with_fs(volume(P, None), |fs| {
+        fs.create_snapshot(3, 0, b"").unwrap();
+    });
+    assert_eq!(back(s, snap).0, Err(FsError::Exists));
+}
+
+#[test]
+fn a_loss_of_power_during_a_restore_leaves_nothing_or_everything_and_it_resumes() {
+    let (want, _, s) = replicated_then_lost();
+    let (r, s, rec) = back(s, Recorder::new(volume(P, None)));
+    r.unwrap();
+    let events = rec.events.len();
+    let (mut empty, mut whole, mut seed) = (0, 0, 11u64);
+    for cut in 0..=events {
+        let pending = rec.pending(cut);
+        let mut fates: Vec<Vec<(usize, Fate)>> = vec![vec![], pending.iter().map(|i| (*i, Fate::Kept)).collect()];
+        fates.push(pending.iter().filter(|_| lcg(&mut seed) % 2 == 0).map(|i| (*i, Fate::Kept)).collect());
+        for fate in &fates {
+            let image = rec.image_at(cut, &|i| fate.iter().find(|(j, _)| *j == i).map_or(Fate::Lost, |(_, f)| *f));
+            let (got, _, image) = model_of(image);
+            if got.is_empty() {
+                empty += 1;
+                // Not restored yet: the restore runs again from here and ends with every object.
+                if cut % 4 == 0 {
+                    let (r, _, image) = back(s.clone(), image);
+                    r.unwrap_or_else(|e| panic!("cut {cut}: the restore does not resume: {e:?}"));
+                    assert_eq!(model_of(image).0, want, "cut {cut}");
+                }
+            } else {
+                assert_eq!(got, want, "cut {cut}: a primary with some objects of the replica");
+                whole += 1;
+            }
+        }
+    }
+    assert!(empty > 0 && whole > 0);
+    eprintln!("restore: {events} events: {empty} disks empty, {whole} whole");
 }

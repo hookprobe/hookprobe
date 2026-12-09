@@ -27,8 +27,10 @@
 //! secondary checks every block it holds against its sum, then [`replicate`] brings it up to date and reads back
 //! what it copied.
 //!
-//! Not in this slice: snapshots (the secondary holds the primary's current objects, not its history); recovery
-//! of the primary from the secondary; re-copying a chunk a scrub of the secondary reports lost; the sans-IO form
+//! **Recovery.** [`restore`] is the same pass the other way round, from the secondary to a replacement primary
+//! that carries the lost primary's identity and holds nothing yet.
+//!
+//! Not in this slice: snapshots (the secondary holds the primary's current objects, not its history); re-copying a chunk a scrub of the secondary reports lost; the sans-IO form
 //! (this runs against two devices that answer at once).
 use crate::object::{ObjectInfo, MANIFEST_MAX, MAX_CHUNKS};
 use crate::root::Identity;
@@ -37,10 +39,11 @@ use crate::{BlockDev, Fs, FsError};
 /// Chunks the copy step stages on the secondary between two of its commits: what a pass cut short loses at most.
 pub const COMMIT_EVERY: u64 = 16;
 
-/// What a pass did. Returned only after the read-back.
+/// What a pass did ([`replicate`] or [`restore`]). Returned only after the read-back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReplicaReport {
-    /// The primary generation the secondary now mirrors, published and read back.
+    /// [`replicate`]: the primary generation the secondary now mirrors, published and read back. [`restore`]: the
+    /// restored primary's generation.
     pub generation: u64,
     /// Objects in the replica.
     pub objects: u64,
@@ -103,7 +106,7 @@ pub fn replicate<A: BlockDev, B: BlockDev>(primary: &mut Fs<'_, A>, secondary: &
     // The primary's last commit, not the changes since: put its working tree aside for the pass (reads only).
     let (tree, dirty) = (primary.tree, primary.dirty);
     primary.tree = primary.committed.tree;
-    let r = pass(primary, secondary, buf);
+    let r = pass(primary, secondary, buf, Dir::Out);
     (primary.tree, primary.dirty) = (tree, dirty);
     if r.is_err() {
         secondary.discard();
@@ -111,7 +114,52 @@ pub fn replicate<A: BlockDev, B: BlockDev>(primary: &mut Fs<'_, A>, secondary: &
     r
 }
 
-fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<ReplicaReport, FsError> {
+/// Which way a pass goes.
+#[derive(Clone, Copy)]
+enum Dir {
+    /// Primary to secondary: the secondary's root records the primary generation it now mirrors.
+    Out,
+    /// Secondary to a replacement primary: the primary's generation becomes at least the one the replica
+    /// mirrors, so the next [`replicate`] to the same secondary is not refused as [`FsError::Stale`].
+    Back { floor: u64 },
+}
+
+/// Rebuild a primary from its secondary (ADR 0077: the recovery source is the last verified replica). `primary`
+/// is a replacement drive, formatted with the lost primary's identity (`Fs::format_volume(dev, old_id, None)`)
+/// and holding nothing yet: no objects, no snapshots ([`FsError::Exists`] otherwise). The pass is the same as
+/// [`replicate`]'s, the other way round: copy with read-back, publish in one commit, read back. Cut short, it
+/// resumes; the primary shows no object until the publishing commit, and then all of them.
+///
+/// The replica holds the primary's objects as of [`Identity::mirrors`], not its snapshots (they are not
+/// replicated yet), so a restored primary has no history. Its generation becomes at least `mirrors`. Clients
+/// must not use the primary until this returns `Ok`: the publishing commit empties the staging table.
+pub fn restore<A: BlockDev, B: BlockDev>(secondary: &mut Fs<'_, A>, primary: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<ReplicaReport, FsError> {
+    let (s, p) = (secondary.identity(), primary.identity());
+    if !s.is_secondary() || p.is_secondary() || p.volume != s.primary {
+        return Err(FsError::Foreign);
+    }
+    if s.mirrors == 0 {
+        return Err(FsError::Missing);
+    }
+    if primary.next_object(0)?.is_some() {
+        return Err(FsError::Exists);
+    }
+    for n in 0..crate::object::MAX_SNAPSHOTS {
+        if primary.snapshot(n)?.is_some() {
+            return Err(FsError::Exists);
+        }
+    }
+    let (tree, dirty) = (secondary.tree, secondary.dirty);
+    secondary.tree = secondary.committed.tree;
+    let r = pass(secondary, primary, buf, Dir::Back { floor: s.mirrors });
+    (secondary.tree, secondary.dirty) = (tree, dirty);
+    if r.is_err() {
+        primary.discard();
+    }
+    r
+}
+
+fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mut [u8], dir: Dir) -> Result<ReplicaReport, FsError> {
     let mut report = ReplicaReport::default();
     s.commit()?;
 
@@ -167,12 +215,12 @@ fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mu
     batch.land(s, buf)?;
 
     // 2. Publish, as one transaction. Out of space: free what older roots held, and try once more.
-    report.copied = match publish(p, s, &mut report) {
+    report.copied = match publish(p, s, &mut report, dir) {
         Err(FsError::Full) => {
             s.discard();
             s.reclaim()?;
             report.removed = 0;
-            publish(p, s, &mut report)?
+            publish(p, s, &mut report, dir)?
         }
         r => r?,
     };
@@ -195,7 +243,10 @@ fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mu
         }
     }
     report.objects = objects;
-    report.generation = p.generation();
+    report.generation = match dir {
+        Dir::Out => p.generation(),
+        Dir::Back { .. } => s.generation(),
+    };
     Ok(report)
 }
 
@@ -226,7 +277,7 @@ impl Batch {
 
 /// Step 2: the records, the removals, the empty staging table and the new `mirrors`, in one commit. Returns the
 /// objects it wrote.
-fn publish<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, report: &mut ReplicaReport) -> Result<u64, FsError> {
+fn publish<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, report: &mut ReplicaReport, dir: Dir) -> Result<u64, FsError> {
     let (mut t, mut from, mut copied) = (0u32, 0u64, 0u64);
     while let Some(id) = p.next_object(from)? {
         from = id + 1;
@@ -247,7 +298,10 @@ fn publish<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, repor
         }
     }
     s.clear_staged()?;
-    s.id = Identity { mirrors: p.generation(), ..s.committed.id };
+    match dir {
+        Dir::Out => s.id = Identity { mirrors: p.generation(), ..s.committed.id },
+        Dir::Back { floor } => s.floor = floor,
+    }
     s.dirty = true;
     s.commit()?;
     Ok(copied)
@@ -256,7 +310,7 @@ fn publish<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, repor
 impl<'m, D: BlockDev> Fs<'m, D> {
     /// Drop every change since the last commit.
     pub(crate) fn discard(&mut self) {
-        (self.tree, self.dirty, self.id) = (self.committed.tree, false, self.committed.id);
+        (self.tree, self.dirty, self.id, self.floor) = (self.committed.tree, false, self.committed.id, 0);
         // The blocks they took stay marked until a survey: let the next reclaim run one.
         self.space.fresh = false;
     }
