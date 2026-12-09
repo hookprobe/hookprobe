@@ -12,7 +12,7 @@
 //! linktype 1 (Ethernet, with any number of 802.1Q / 802.1ad tags) is read. The windows, thresholds and incidents
 //! follow `analyse_frames` in http_rules_v5.py.
 
-use hal::httplens::agg::{Addr, Agg, Req};
+use hal::httplens::agg::{Addr, Agg};
 use hal::httplens::{self as hl, Lens, Scratch};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Read};
@@ -169,41 +169,12 @@ fn pcapng<R: Read>(f: &mut R, first: Vec<u8>, out: &mut dyn FnMut(Frame)) -> Res
     }
 }
 
-struct Seg<'a> {
-    src: &'a [u8],
-    dst: &'a [u8],
-    sp: u16,
-    dp: u16,
-    pl: &'a [u8],
-}
-
-/// `unsw_to_d1.parse`, TCP only (the rules skip everything else).
-fn parse(fr: &[u8], linktype: u32) -> Option<Seg<'_>> {
-    if linktype != 1 || fr.len() < 14 {
+/// `unsw_to_d1.parse`, TCP only: linktype 1, then the device's own parser (`hal::httplens::agg::parse_frame`).
+fn parse(fr: &[u8], linktype: u32) -> Option<hal::httplens::agg::Seg<'_>> {
+    if linktype != 1 {
         return None;
     }
-    let mut et = u16::from_be_bytes([fr[12], fr[13]]);
-    let mut off = 14;
-    while (et == 0x8100 || et == 0x88A8) && fr.len() >= off + 4 {
-        et = u16::from_be_bytes([fr[off + 2], fr[off + 3]]);
-        off += 4;
-    }
-    let (proto, src, dst, l4) = if et == 0x0800 && fr.len() >= off + 20 {
-        let ihl = (fr[off] & 0x0F) as usize * 4;
-        (fr[off + 9], &fr[off + 12..off + 16], &fr[off + 16..off + 20], off + ihl)
-    } else if et == 0x86DD && fr.len() >= off + 40 {
-        (fr[off + 6], &fr[off + 8..off + 24], &fr[off + 24..off + 40], off + 40)
-    } else {
-        return None;
-    };
-    if proto != 6 || fr.len() < l4 + 14 {
-        return None;
-    }
-    let sp = u16::from_be_bytes([fr[l4], fr[l4 + 1]]);
-    let dp = u16::from_be_bytes([fr[l4 + 2], fr[l4 + 3]]);
-    let doff = (fr[l4 + 12] >> 4) as usize * 4;
-    let pl = if l4 + doff <= fr.len() { &fr[l4 + doff..] } else { &[][..] };
-    Some(Seg { src, dst, sp, dp, pl })
+    hal::httplens::agg::parse_frame(fr)
 }
 
 /// v5 `private`.
@@ -258,7 +229,8 @@ fn feed(st: &mut State, lens: &Lens, sc: &mut Scratch, fr: &Frame, before_day: O
     if q.pl.is_empty() {
         return;
     }
-    let (src, dst) = (q.src.to_vec(), q.dst.to_vec());
+    let ip = |a: &Addr| a.b[..if a.v6 { 16 } else { 4 }].to_vec();
+    let (src, dst) = (ip(&q.src), ip(&q.dst));
     let m = py_floordiv(fr.ts, 60.0) as i64;
     let w = py_floordiv(fr.ts, 600.0) as i64;
     let (k1, k10) = ((src.clone(), dst.clone(), m), (src.clone(), dst.clone(), w));
@@ -292,16 +264,14 @@ fn feed(st: &mut State, lens: &Lens, sc: &mut Scratch, fr: &Frame, before_day: O
             st.creds_overflow += 1;
         }
         if let Some(g) = st.agg.as_mut() {
-            let mut rq = Req { sigs: r.sigs, tool_ua: r.tool_ua, path: hl::hash64(&[r.path]), sensitive: None, creds: r.creds, ncreds: r.ncreds, creds_overflow: r.creds_overflow };
-            if r.sensitive {
-                rq.sensitive = Some(hl::hash64(&[&r.path.to_ascii_lowercase()]));
-            }
-            g.request(Addr::from_slice(&src), Addr::from_slice(&dst), q.sp, m, py_floordiv(fr.ts, 86400.0) as i64, &rq);
+            // the device's own record (hal::httplensabi::analyse, what el0-httplens returns), re-analysed here
+            let rq = hal::httplensabi::analyse(lens, q.pl, sc);
+            g.request(q.src, q.dst, q.sp, m, py_floordiv(fr.ts, 86400.0) as i64, &rq);
         }
         st.pend.insert((src, dst, q.sp), (k1, k10));
     } else if let Some(c) = hl::response_class(q.pl) {
         if let Some(g) = st.agg.as_mut() {
-            g.response(Addr::from_slice(&src), Addr::from_slice(&dst), q.dp, m, c);
+            g.response(q.src, q.dst, q.dp, m, c);
         }
         if let Some((a1, a10)) = st.pend.remove(&(dst, src, q.dp)) {
             *st.n.entry("responses").or_default() += 1;
