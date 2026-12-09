@@ -475,6 +475,10 @@ pub fn v6_ja4_done() -> bool {
 }
 
 fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
+    // the boot IDS cost bench's synthetic frames: no event, no de-duplication entry, no score (`events::mute`)
+    if crate::events::muted_hit() {
+        return;
+    }
     // D1: an IPv6 frame's hit is attributed to its device / peer, not to 0.0.0.0
     let src = if src == 0 { V6_ATTR.load(core::sync::atomic::Ordering::Relaxed) } else { src };
     // Alert de-duplication (detection benchmark 2026-11-09: one port scan raised 974 events, one flow to a
@@ -493,11 +497,12 @@ fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
     if !alert_ok_rank(rule_id, src, crate::behavioral::now_secs(), (wire as u8) << 4 | (severity.min(15) as u8)) {
         return;
     }
-    // D10 step 2 (2026-12-09): an outside source on the WAN side can be spoofed, so how many sources there are is
-    // the attacker's choice (a SYN flood from 607 blocklisted addresses raised 607 rule-302 events and flushed the
-    // detection ring). Such events are budgeted per rule; the rest are counted. The wire verdict above is untouched,
-    // and a LAN device's events (internal source) are never budgeted.
-    if crate::packet::ingress_side() == Some(false) && src != 0 && !crate::behavioral::is_internal(src) && !wan_event_ok(rule_id, crate::behavioral::now_secs()) {
+    // D10 step 2 (2026-12-09): a source on the WAN side can be spoofed, so how many sources there are is the
+    // attacker's choice (a SYN flood from 607 blocklisted addresses raised 607 rule-302 events and flushed the
+    // detection ring). Such events are budgeted per rule; the rest are counted. The wire verdict above is untouched.
+    // The side decides, not the address: a private source on the WAN is as spoofable as any other (review
+    // 2026-12-09), and a LAN device's events (LAN side) are never budgeted.
+    if crate::packet::ingress_side() == Some(false) && src != 0 && !wan_event_ok(rule_id, crate::behavioral::now_secs()) {
         return;
     }
     crate::events::push_hit(rule_id, severity as u8, wire as u8, v.class_code(), src);
@@ -507,7 +512,13 @@ fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
     telemetry::emit_rule_hit(severity);
 }
 
-/// Events per rule per `WAN_EVENT_WINDOW_SECS` from outside sources on the WAN side (`fire`).
+/// `[P-ev-mute]`: one rule-112 hit through `fire` while the caller has muted events.
+#[cfg_attr(not(feature = "securechannel-selftest"), allow(dead_code))] // the QEMU self-test block only
+pub fn fire_muted_probe() {
+    fire(112, SEV_HIGH, Verdict::Observe, 0x6440_004d);
+}
+
+/// Events per rule per `WAN_EVENT_WINDOW_SECS` from sources on the WAN side (`fire`).
 pub const WAN_EVENT_BUDGET: u32 = 10;
 pub const WAN_EVENT_WINDOW_SECS: u64 = 60;
 const WAN_EV_N: usize = 64;
@@ -517,23 +528,45 @@ static WAN_EV_RULE: [core::sync::atomic::AtomicU32; WAN_EV_N] = [const { core::s
 /// Events from outside WAN sources held back by the per-rule budget (the wire verdict was applied to each frame).
 pub static WAN_EVENT_SUPPRESSED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-/// True if one more outside-source WAN event for `rule_id` fits this window (and counts it). Two rules sharing a slot
-/// just restart each other's window: at worst a few extra events, never a lost first one.
+/// True if one more WAN-side event for `rule_id` fits this window (and counts it). Each rule has its own slot: a
+/// rule probes from `rule_id % 64` to its own slot or the first free or expired one, so two rules never restart each
+/// other's window (review 2026-12-09: alternating rules 2 and 130 escaped the budget). With all 64 slots live, a
+/// rule that has none is over budget.
 fn wan_event_ok(rule_id: u16, now: u64) -> bool {
     use core::sync::atomic::Ordering::Relaxed;
-    let i = rule_id as usize % WAN_EV_N;
     let r = rule_id as u32 + 1;
-    if WAN_EV_RULE[i].load(Relaxed) != r || now.saturating_sub(WAN_EV_AT[i].load(Relaxed)) >= WAN_EVENT_WINDOW_SECS {
-        WAN_EV_RULE[i].store(r, Relaxed);
-        WAN_EV_AT[i].store(now, Relaxed);
-        WAN_EV_N_[i].store(1, Relaxed);
-        return true;
+    let live = |k: usize| WAN_EV_RULE[k].load(Relaxed) != 0 && now.saturating_sub(WAN_EV_AT[k].load(Relaxed)) < WAN_EVENT_WINDOW_SECS;
+    let mut free = None;
+    for n in 0..WAN_EV_N {
+        let k = (rule_id as usize + n) % WAN_EV_N;
+        if WAN_EV_RULE[k].load(Relaxed) == r {
+            if !live(k) {
+                WAN_EV_AT[k].store(now, Relaxed);
+                WAN_EV_N_[k].store(1, Relaxed);
+                return true;
+            }
+            if WAN_EV_N_[k].fetch_add(1, Relaxed) < WAN_EVENT_BUDGET {
+                return true;
+            }
+            WAN_EVENT_SUPPRESSED.fetch_add(1, Relaxed);
+            return false;
+        }
+        if free.is_none() && !live(k) {
+            free = Some(k);
+        }
     }
-    if WAN_EV_N_[i].fetch_add(1, Relaxed) < WAN_EVENT_BUDGET {
-        return true;
+    match free {
+        Some(k) => {
+            WAN_EV_RULE[k].store(r, Relaxed);
+            WAN_EV_AT[k].store(now, Relaxed);
+            WAN_EV_N_[k].store(1, Relaxed);
+            true
+        }
+        None => {
+            WAN_EVENT_SUPPRESSED.fetch_add(1, Relaxed);
+            false
+        }
     }
-    WAN_EVENT_SUPPRESSED.fetch_add(1, Relaxed);
-    false
 }
 
 /// Clear the WAN event budget (the detection benchmark, between passes).
@@ -1333,6 +1366,30 @@ pub fn l2_clock_selftest() -> bool {
         " [P-l2clock] {} — the L2-stateful tier reads the seconds clock (counter + frequency + 64-bit division) for an ARP frame only: a TCP data frame passes={} and reads it {} times (was once per frame, for the ARP binding check)={} an ARP request still reads it ({} reads) so the binding check runs={}\n",
         if pass { "PASS" } else { "FAIL" }, tcp_ok, tcp_reads, tcp_reads == 0, arp_reads, arp_reads >= 1
     ));
+    pass
+}
+
+/// `[P-wan-budget]`: the WAN event budget holds for two rules sharing a slot (2 and 130 alternate), a private
+/// source counts like any other on the WAN side, and a rule gets a fresh window once its own expires.
+#[cfg_attr(not(feature = "securechannel-selftest"), allow(dead_code))] // the QEMU self-test block only
+pub fn wan_budget_selftest() -> bool {
+    wan_event_reset();
+    let s0 = WAN_EVENT_SUPPRESSED.load(core::sync::atomic::Ordering::Relaxed);
+    let t = 5_000;
+    let mut passed = [0u32; 2];
+    for i in 0..40 {
+        let (k, rule) = if i % 2 == 0 { (0, 2u16) } else { (1, 130u16) };
+        if wan_event_ok(rule, t) {
+            passed[k] += 1;
+        }
+    }
+    let collide = passed == [WAN_EVENT_BUDGET, WAN_EVENT_BUDGET];
+    let counted = WAN_EVENT_SUPPRESSED.load(core::sync::atomic::Ordering::Relaxed) - s0 == 40 - 2 * WAN_EVENT_BUDGET as u64;
+    let fresh = wan_event_ok(2, t + WAN_EVENT_WINDOW_SECS);
+    wan_event_reset();
+    let pass = collide && counted && fresh;
+    arch_aarch64::_print(format_args!(" [P-wan-budget] {} — WAN-side events are budgeted per rule: rules 2 and 130 share a slot and alternate, {}+{} of 40 passed (budget {} each) | the rest counted={} | a new window after {} s={}\n",
+        if pass { "PASS" } else { "FAIL" }, passed[0], passed[1], WAN_EVENT_BUDGET, counted, WAN_EVENT_WINDOW_SECS, fresh));
     pass
 }
 
