@@ -815,8 +815,10 @@ impl Model<'_> {
         xs_n.copy_from_slice(rs);
         norm_cols(self.mate, xs_n, d, self.final_norm, self.eps)?;
         lap.to(prof, Stage::Norm);
-        // The pruned head reads scattered rows: the several-column kernels are faster there on one core as on three
-        // (CM5 2026-12-08: 20.4 against 24.9 ms on one core, 10.7 against 12.5 on three), so it always takes them.
+        // The head takes the several-column kernels on one core as on three, pruned or whole (CM5 2026-12-08: 20.4
+        // against 24.9 ms on one core, 10.7 against 12.5 on three). A free-text token is `Head::All`, a product of
+        // one column: without this it took the single-column kernels on one core (CM5 2026-12-09, HomePods' H-1
+        // row: the head stayed at 24.8 ms).
         match head {
             Head::Rows(list) => {
                 let lg = logits.get_mut(..vocab).ok_or(LmError::Work)?;
@@ -857,7 +859,7 @@ impl Model<'_> {
                     if matches!(c, Col::All) {
                         let x = xn.get(j * d..(j + 1) * d).ok_or(LmError::Work)?;
                         let out = logits.get_mut(j * vocab..(j + 1) * vocab).ok_or(LmError::Work)?;
-                        gemm(simd, self.coarse, self.mate, hm, x, 1, xq, xs, out, vocab, Put::Set)?;
+                        gemm(simd.batch_only(), self.coarse, self.mate, hm, x, 1, xq, xs, out, vocab, Put::Set)?;
                     }
                 }
             }
@@ -865,7 +867,7 @@ impl Model<'_> {
                 // Head::All writes column j at j; Head::Last writes its single column at n - 1.
                 let base = first * vocab;
                 let out = logits.get_mut(base..base + m * vocab).ok_or(LmError::Work)?;
-                gemm(simd, self.coarse, self.mate, hm, xn, m, xq, xs, out, vocab, Put::Set)?;
+                gemm(simd.batch_only(), self.coarse, self.mate, hm, xn, m, xq, xs, out, vocab, Put::Set)?;
             }
         }
         lap.to(prof, Stage::Head);
