@@ -97,7 +97,7 @@ Each phase ends with a status comment on tracker #1815. Bench rows run one at a 
 
 ### Phase 4: router correctness (F, shipping bytes)
 
-1. **F1, ICMP feedback:**
+1. **F1, ICMP feedback — done (f1-icmp-feedback), `[P-ap-icmp]` + `[P-ip6 lan]`. IPv4: Time Exceeded, Fragmentation Needed with the WAN MTU (1492 on PPPoE), RFC 791 fragments for a non-DF packet; IPv6: Time Exceeded and Packet Too Big; at most 20 errors a second. Metal row (traceroute + a DF ping over 1492 from a client) waits for the next bench image.** The plan entry was:
    - Time Exceeded on TTL ≤ 1;
    - Fragmentation Needed for DF IPv4 over the PPPoE/Wi-Fi MTU;
    - IPv6 Packet Too Big, which RFC 8200 requires.
