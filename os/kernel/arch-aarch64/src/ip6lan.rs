@@ -68,7 +68,8 @@ pub struct Stats {
     pub ns_tx: u32,
     /// Echo Replies the router sent (ping6 to its link-local or global address).
     pub echo_tx: u32,
-    /// F1 (MVP gap plan 2026-12-09): ICMPv6 Time Exceeded / Packet Too Big sent to a LAN client.
+    /// F1 (MVP gap plan 2026-12-09): ICMPv6 Time Exceeded / Packet Too Big sent to a LAN client (counted by the
+    /// caller once policy and the IDS let the packet through: `LanAction::Error`).
     pub err_tx: u32,
     /// F1: an ICMPv6 error not sent: 20 had gone out in the last second (RFC 4443 §2.4 f).
     pub err_limited: u32,
@@ -83,6 +84,10 @@ pub enum LanAction {
     Reply(usize),
     /// Forward this bare IPv6 packet to the WAN (hop limit already decremented).
     Forward(usize),
+    /// F1: an ICMPv6 error (Time Exceeded / Packet Too Big) for the client, built in `out`. The caller sends it (as a
+    /// `Reply`) only if the packet's policy and IDS would have let it out, as for IPv4 (review 2026-12-09), and then
+    /// counts it in `stats.err_tx`.
+    Error(usize),
     Drop,
     /// Not IPv6 for us (caller keeps its other paths).
     Ignore,
@@ -401,8 +406,7 @@ impl V6Lan {
         let o = self.icmp_frame(out, &dmac, &from, &to, 8 + q);
         out[o..o + 8].copy_from_slice(&head);
         out[o + 8..o + 8 + q].copy_from_slice(&ip[..q]);
-        self.stats.err_tx += 1;
-        LanAction::Reply(Self::finish_icmp(out, &from, &to, 8 + q))
+        LanAction::Error(Self::finish_icmp(out, &from, &to, 8 + q))
     }
 
     fn finish_icmp(out: &mut [u8], src: &[u8; 16], dst: &[u8; 16], icmp_len: usize) -> usize {
