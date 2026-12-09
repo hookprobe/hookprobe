@@ -6,14 +6,14 @@
 //!
 //! QEMU only (`--features detbench`): the corpus is a raw virtio disk built on the host by
 //! `tools/detbench/pcap2hqdb.py` from pcaps + label rules. Format `HQDB1`:
-//!   LBA 0: "HQDB1\0\0\0" | nrec u64 | nlabels u8 | … | label names at byte 64 (16 bytes each, ≤ 24)
+//!   LBA 0: "HQDB1\0\0\0" | nrec u64 | nlabels u8 | … | label names at byte 64 (16 bytes each, ≤ 28)
 //!   LBA 1…: a byte stream of records  ts_us u64 | label u8 | 0 | len u16 | frame[len]
 //! Output: `[DETBENCH] …` lines on the console, parsed by `tools/detbench/run.sh` into a report.
 
 use arch_aarch64::virtio_blk::VirtioBlk;
 use hal::BlockDev;
 
-const MAX_LABELS: usize = 24; // label names at byte 64, 16 bytes each: 64 + 24 * 16 = 448 <= 512
+const MAX_LABELS: usize = 28; // label names at byte 64, 16 bytes each: 64 + 28 * 16 = 512 (the whole first block)
 const MAX_RULES: usize = 64;
 
 struct Reader<'a> {
@@ -53,7 +53,7 @@ impl Reader<'_> {
 /// binding, parse, IDS, Mission Control, station relay, `forward4` with SNAT, exfil accounting and Shield); a LAN
 /// ARP or VLAN frame through `lan_ids_first` + `verdict_lan`; a reply from the internet is first rewritten to the
 /// WAN address and the port SNAT gave its flow, then goes through `apcore::wan4`; a WAN ARP is consumed by the
-/// uplink before any IDS, as on the board. IPv6 still replays directly in both passes (`client6` / `wan6`: step 2).
+/// uplink before any IDS, as on the board. IPv6 goes through `client6` / `wan6` (D10 step 3).
 pub fn run() -> bool {
     let Some(dev) = VirtioBlk::open() else { return false };
     let mut h = [0u8; 512];
@@ -253,8 +253,9 @@ use hal::policy::Policy;
 const PATH_NAMES: [&str; NPATH] = [
     "lan4-bind-drop", "lan4-trunc", "lan4-ids-drop", "lan4-relay", "lan4-forwarded", "lan4-not-sent", "lan4-mc", "lan4-echo",
     "lan-l2-ids", "wan4-ids-drop", "wan4-new", "wan4-deliver", "wan4-other", "wan-arp-consumed", "ap-own-frame", "direct",
+    "lan6-ids-drop", "lan6-forwarded", "lan6-other", "wan6-ids-drop", "wan6-new", "wan6-deliver", "wan6-other",
 ];
-const NPATH: usize = 16;
+const NPATH: usize = 23;
 const P_BIND: usize = 0;
 const P_TRUNC: usize = 1;
 const P_IDS: usize = 2;
@@ -271,6 +272,15 @@ const P_WAN_OTHER: usize = 12;
 const P_WAN_ARP: usize = 13;
 const P_OWN: usize = 14;
 const P_DIRECT: usize = 15;
+const P_LAN6_IDS: usize = 16;
+const P_LAN6_FWD: usize = 17;
+const P_LAN6_OTHER: usize = 18;
+const P_WAN6_IDS: usize = 19;
+const P_WAN6_NEW: usize = 20;
+const P_WAN6_DELIVER: usize = 21;
+const P_WAN6_OTHER: usize = 22;
+/// The LAN /64 the replay's IPv6 router serves (prefix delegation 2001:db8:ff00::/56, as `gen-attacks.py` uses).
+const PD6: [u8; 16] = [0x20, 0x01, 0x0d, 0xb8, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// One SNAT mapping `forward4` made: inside (ip, port) to remote (ip, port) went out from WAN port `w`.
 #[derive(Clone, Copy)]
@@ -295,6 +305,8 @@ struct ApReplay {
     c: FwdCounters,
     rej: RejWin,
     v6: V6Us,
+    /// D10 step 3: the AP's IPv6 router (`client6` / `wan6` entry points).
+    v6l: arch_aarch64::ip6lan::V6Lan,
     nbuf: [u8; 2048],
     snat: [Option<Snat>; SNAT_SLOTS],
     rw: [u8; 2048],
@@ -317,6 +329,11 @@ impl ApReplay {
             c: FwdCounters::default(),
             rej: RejWin::default(),
             v6: V6Us::default(),
+            v6l: {
+                let mut l = arch_aarch64::ip6lan::V6Lan::new();
+                l.configure(&PD6, 56, u32::MAX, &AP_MAC, None);
+                l
+            },
             nbuf: [0; 2048],
             snat: [None; SNAT_SLOTS],
             rw: [0; 2048],
@@ -400,7 +417,10 @@ impl ApReplay {
             // ARP: a station's goes to the AP's L2 gate (PS-13: rules 101/102/110/127 judge it before the responder);
             // the WAN's is consumed by the uplink (gateway MAC learning, audit A2) and never reaches the IDS
             [0x08, 0x06] => {
-                let lan = f.len() < 32 || crate::net::is_lan_v4(u32::from_be_bytes([f[28], f[29], f[30], f[31]]));
+                // which side sent it, from the sender address; an ARP whose lengths are not Ethernet/IPv4 has no sender
+                // address at the usual offset: a station's (malformed ARP is a station attack; the uplink only parses
+                // well-formed replies)
+                let lan = f.len() < 42 || f[18] != 6 || f[19] != 4 || crate::net::is_lan_v4(u32::from_be_bytes([f[28], f[29], f[30], f[31]]));
                 if lan {
                     (P_L2, apcore::lan_l2_ids(f, &self.dh))
                 } else {
@@ -447,7 +467,28 @@ impl ApReplay {
                     Wan4::Held | Wan4::OutDenied | Wan4::TooBig => (P_WAN_OTHER, false),
                 }
             }
-            // IPv6 and anything else: still the direct path (client6 / wan6 replay is D10 step 2)
+            // D10 step 3: IPv6 through the AP's IPv6 entry points: a source in the LAN /64 is a station (`client6`),
+            // anything else arrived on the WAN (`wan6`)
+            [0x86, 0xdd] if f.len() >= 54 => {
+                let dh = &self.dh;
+                let lease_of = |m: &[u8; 6]| dh.lease_for(m).map_or(0, u32::from_be_bytes);
+                if f[22..30] == PD6[..8] {
+                    let r = apcore::client6(f, &mut self.v6l, now_ms, true, &AP_MAC, &mut self.pol, &mut self.c, &mut self.nbuf, &mut self.nic, &lease_of, &mut |_| true);
+                    match r {
+                        apcore::Client6::IdsDrop => (P_LAN6_IDS, true),
+                        apcore::Client6::Forwarded(_) => (P_LAN6_FWD, false),
+                        _ => (P_LAN6_OTHER, false),
+                    }
+                } else {
+                    match apcore::wan6(f, &mut self.v6l, now_ms, &mut self.pol, &mut self.c, &mut self.nbuf, &lease_of) {
+                        apcore::Wan6::IdsDrop => (P_WAN6_IDS, true),
+                        apcore::Wan6::NewInbound => (P_WAN6_NEW, false),
+                        apcore::Wan6::Deliver(_) => (P_WAN6_DELIVER, false),
+                        _ => (P_WAN6_OTHER, false),
+                    }
+                }
+            }
+            // anything else: the direct path
             _ => {
                 let s4 = crate::net::eth_ipv4_src(f);
                 let lan_in = s4 != 0 && crate::net::is_lan_v4(s4);
