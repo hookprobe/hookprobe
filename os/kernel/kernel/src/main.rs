@@ -10853,8 +10853,8 @@ fn p8_shed() -> bool {
 ///        rate wall crossed → FloodRate → self-reverting RateLimit (wire DROP) on ANY port;
 ///        a legit router beside the flooder keeps its own (port, MAC) budget;
 ///   A9-5 rule 121/122 events carry the source-MAC hash (an IPv6 frame has no IPv4 src);
-///   A9-7 an IPv6 frame with an extension chain `parse_ipv6` refuses is surfaced as an
-///        observe-only finding (rule 123) instead of silently bypassing the guard.
+///   A9-7 an IPv6 frame with an extension chain `parse_ipv6` refuses is dropped as malformed and
+///        recorded as rule 123 (audit D3, operator 2026-12-09) instead of silently bypassing the guard.
 /// The first-sight Access-port FrameDrop arm is NOT exercised here — it stays embargoed
 /// (unreachable live) pending A9-1/2/4/6. Isolated port ids 5 (flood) / 4 (evasion).
 #[cfg(not(feature = "cm5"))]
@@ -10948,8 +10948,8 @@ fn p8_raflood() -> bool {
         w1_over, w2_reverted, if c_d { "ok" } else { "BUG" });
 
     // (f) A9-7 evasion visibility — an RA hidden behind a 9-deep Hop-by-Hop chain (past
-    //     MAX_V6_EXT=8): NOT recognised as an RA (the guard can't see it) and NOT dropped, but
-    //     SURFACED as rule 123 Observe so the evasion attempt is visible to the SOC.
+    //     MAX_V6_EXT=8): NOT recognised as an RA (the guard can't see it); dropped as a malformed
+    //     frame and recorded as rule 123 with the drop (audit D3, operator 2026-12-09).
     let mut ev6 = [0u8; 200];
     ev6[0..6].copy_from_slice(&[0x33, 0x33, 0x00, 0x00, 0x00, 0x01]);
     ev6[6..12].copy_from_slice(&flooder);
@@ -10972,16 +10972,16 @@ fn p8_raflood() -> bool {
     let unparseable = net::ipv6_unparseable(hidden_ra);
     let v_ev = rules::l2_stateful_verdict(hidden_ra, 0, 4, PortRole::Uplink);
     let ev = events::peek_last();
-    let surfaced = ev.is_some_and(|e| e.rule_id == rules::RULE_IPV6_UNPARSEABLE && e.verdict != 2);
+    let surfaced = ev.is_some_and(|e| e.rule_id == rules::RULE_IPV6_UNPARSEABLE && e.verdict == 2); // audit D3: the event records the drop
     let clean_ok = !net::ipv6_unparseable(&ra_frame(&router)); // a well-formed RA is NOT flagged
-    let c_f = !seen_as_ra && unparseable && v_ev == Some(Verdict::Observe) && surfaced && clean_ok;
+    let c_f = !seen_as_ra && unparseable && v_ev == Some(Verdict::FrameDrop) && surfaced && clean_ok;
     ok &= c_f;
     kprint!("   evasion (RA behind 9 HBH hdrs): seen-as-RA={} (want false) unparseable={} verdict={:?} surfaced-rule-123={} well-formed-not-flagged={} [{}]\n",
         seen_as_ra, unparseable, v_ev, surfaced, clean_ok, if c_f { "ok" } else { "BUG" });
 
     let no_overrun = events::overruns() == overruns_before;
     ok &= no_overrun;
-    kprint!(" [P8-raflood] {} — A9-3 RA-flood -> self-reverting RateLimit on any port (first {} PASS, flooder DROPs, neighbour router PASSes, next window reverts); A9-5 rule 121/122 attributed by src-MAC hash; A9-7 unparseable-IPv6 evasion surfaced as rule 123 Observe (never a drop); ring overrun during phase={}; Access first-sight FrameDrop stays EMBARGOED\n",
+    kprint!(" [P8-raflood] {} — A9-3 RA-flood -> self-reverting RateLimit on any port (first {} PASS, flooder DROPs, neighbour router PASSes, next window reverts); A9-5 rule 121/122 attributed by src-MAC hash; A9-7 unparseable-IPv6 evasion dropped and recorded as rule 123 (audit D3, operator 2026-12-09); ring overrun during phase={}; Access first-sight FrameDrop stays EMBARGOED\n",
         if ok { "PASS" } else { "FAIL" }, RA_FLOOD_THRESH, !no_overrun);
     ok
 }

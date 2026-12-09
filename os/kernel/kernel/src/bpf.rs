@@ -253,6 +253,10 @@ pub const TCP_SYN_FLOOD: [u64; 10] = [
 /// framing (14-byte Ethernet, IHL=5, no VLAN); other shapes read a non-SYN byte
 /// and PASS (fail-open, per the ADR-0005 rate-limit contract). Offsets: EtherType
 /// @12, IP proto @23, IP src @26, TCP flags @47 (14+20+13).
+/// Audit D9 (kept as designed): flags must equal 0x02, so an ECN SYN (0xC2) or an IHL > 5
+/// SYN is not counted HERE. The Rust tiers cover those shapes: rule 130 counts half-open
+/// connections per service from the parsed header, whatever the flag extras or IHL. This
+/// signed bytecode stays fixed-offset so its verifier proof and hash do not change.
 pub const TCP_SYN_FLOOD_SRC: [u64; 14] = [
     insn(0x69, 2, 1, 12, 0),         // 0  R2 = EtherType (LDX_H @12)
     insn(0x55, 2, 0, 10, 0x0008),    // 1  if != IPv4 (LE 0x0008) goto 12 (PASS)
