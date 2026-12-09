@@ -153,6 +153,46 @@ pub fn mac_hash(mac: &[u8]) -> u64 {
     h | (1u64 << 48)
 }
 
+/// Audit D7 (2026-12-09): a two-way distinct-key set. `true` = `key` is NEW in generation `gen` (and is now stored).
+/// The one-way sets re-counted two keys sharing a slot on every alternation, so two stations colliding in the MAC
+/// set (about one pair expected at 30 devices in 512 slots) inflated rule 111, and two servers colliding in a
+/// source's 64-slot peer set made a false lateral alert (rule 117). A key now lives in slot `i` or its neighbour;
+/// only a third key on a full pair is counted without being kept (a rare over-count, never an under-count).
+pub fn set2_new(gens: &[AtomicU64], keys: &[AtomicU64], i: usize, gen: u64, key: u64) -> bool {
+    debug_assert!(key != 0);
+    let n = gens.len().min(keys.len());
+    if n == 0 {
+        return true;
+    }
+    let (a, b) = (i % n, (i + 1) % n);
+    // a slot is taken only by a non-zero key of this generation (the tables start zeroed, generation 0 included)
+    let live = |j: usize| gens[j].load(Ordering::Relaxed) == gen && keys[j].load(Ordering::Relaxed) != 0;
+    if (live(a) && keys[a].load(Ordering::Relaxed) == key) || (live(b) && keys[b].load(Ordering::Relaxed) == key) {
+        return false;
+    }
+    if let Some(j) = [a, b].into_iter().find(|&j| !live(j)) {
+        gens[j].store(gen, Ordering::Relaxed);
+        keys[j].store(key, Ordering::Relaxed);
+    }
+    true
+}
+
+/// `[SEPDIAG-D7]`: two keys sharing a slot are each counted once (they alternated +1 forever); a third on the full
+/// pair is counted; a new generation starts empty; a zeroed table is empty in generation 0.
+pub fn set2_selftest() -> bool {
+    let g: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+    let k: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+    let (a, b, c) = (0x1_0000_0000_00a1u64, 0x1_0000_0000_00b2, 0x1_0000_0000_00c3);
+    let first = set2_new(&g, &k, 3, 0, a) && set2_new(&g, &k, 3, 0, b);
+    let mut repeats = 0;
+    for _ in 0..10 {
+        repeats += set2_new(&g, &k, 3, 0, a) as u32 + set2_new(&g, &k, 3, 0, b) as u32;
+    }
+    let third = set2_new(&g, &k, 3, 0, c);
+    let next_gen = set2_new(&g, &k, 3, 1, a) && !set2_new(&g, &k, 3, 1, a);
+    first && repeats == 0 && third && next_gen
+}
+
 /// mac-flood: count DISTINCT source MACs seen on `port` within the window; return 1
 /// once the distinct count EXCEEDS `threshold`, else 0. A new window bumps the port's
 /// generation (O(1), invalidating every slot) and resets the distinct count, so a
@@ -169,11 +209,7 @@ pub fn mac_flood_over(port: u64, mac_key: u64, threshold: u64) -> u64 {
     }
     let gen = MAC_GEN[p].load(Ordering::Relaxed);
     let i = slot(mac_key, MAC_SET); // mixed: a raw low-bits index keyed only on the FIRST octet (every x2/x6/xA/xE MAC collided)
-    let seen = MAC_SLOT_GEN[p][i].load(Ordering::Relaxed) == gen
-        && MAC_SLOT_KEY[p][i].load(Ordering::Relaxed) == mac_key;
-    if !seen {
-        MAC_SLOT_GEN[p][i].store(gen, Ordering::Relaxed);
-        MAC_SLOT_KEY[p][i].store(mac_key, Ordering::Relaxed);
+    if set2_new(&MAC_SLOT_GEN[p], &MAC_SLOT_KEY[p], i, gen, mac_key) {
         MAC_DISTINCT[p].fetch_add(1, Ordering::Relaxed);
     }
     if MAC_DISTINCT[p].load(Ordering::Relaxed) > threshold {

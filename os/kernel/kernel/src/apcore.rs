@@ -1186,9 +1186,9 @@ pub fn client6<N: ApNic>(
                 sm.copy_from_slice(&frame[6..12]);
                 let mut d6 = [0u8; 16];
                 d6.copy_from_slice(&frame[38..54]);
-                let _ = crate::rules::flow_scan_observe6(frame, crate::srckey::dev(&sm), crate::srckey::v6net(&d6));
                 // G36: an IPv6-only device (no lease) keys on its 248/5 identity instead of being skipped
                 let lease = crate::srckey::v6_attrib(lease_of(&sm), &sm);
+                let _ = crate::rules::flow_scan_observe6_at(frame, crate::srckey::dev(&sm), crate::srckey::v6net(&d6), lease);
                 if frame[20] == 6 {
                     if crate::ja4::observe6(frame, lease) {
                         return Client6::IdsDrop; // rule 126 enforcement (Shield-blocked name over a DNS bypass)
@@ -1199,7 +1199,15 @@ pub fn client6<N: ApNic>(
             }
             match pa {
                 (Act::Allow, _) => {
-                    if crate::packet::verdict_lan(frame).1 == crate::packet::DROP {
+                    // audit D1/D2: events attributed to the device; its ClientHello was fingerprinted above
+                    let attr = if frame.len() >= 12 {
+                        let mut sm = [0u8; 6];
+                        sm.copy_from_slice(&frame[6..12]);
+                        crate::srckey::v6_attrib(lease_of(&sm), &sm)
+                    } else {
+                        0
+                    };
+                    if crate::rules::with_v6_attr(attr, frame.len() >= 54, || crate::packet::verdict_lan(frame)).1 == crate::packet::DROP {
                         Client6::IdsDrop
                     } else if wan_usable && nic.wan_tx6(&v6buf[..k]) {
                         v6.commit(now_ms);
@@ -1267,7 +1275,7 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
         d6.copy_from_slice(&frame[38..54]);
         let dmac = v6.mac_of(&d6);
         let dk = dmac.map(|m| crate::srckey::dev(&m)).unwrap_or(0);
-        let _ = crate::rules::flow_scan_observe6(frame, crate::srckey::v6net(&s6), dk);
+        let _ = crate::rules::flow_scan_observe6_at(frame, crate::srckey::v6net(&s6), dk, crate::srckey::v6_peer(&s6)); // D4
         let attrib = dmac.map_or(0, |m| crate::srckey::v6_attrib(lease_of(&m), &m));
         if frame[20] == 6 {
             crate::rules::brute_answer6(frame, attrib); // G36: the answer that makes IPv6 brute force count
@@ -1286,7 +1294,15 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
                     c.block_as_drop += 1;
                 }
                 Wan6::PolicyDrop
-            } else if crate::packet::verdict_wan(&v6buf[..k]).1 == crate::packet::DROP {
+            } else if {
+                // audit D1: an internet IPv6 source's hits carry its peer identity, not 0.0.0.0
+                let mut s6 = [0u8; 16];
+                if k >= 54 {
+                    s6.copy_from_slice(&v6buf[22..38]);
+                }
+                crate::rules::with_v6_attr(if k >= 54 { crate::srckey::v6_peer(&s6) } else { 0 }, false, || crate::packet::verdict_wan(&v6buf[..k])).1
+                    == crate::packet::DROP
+            } {
                 Wan6::IdsDrop
             } else {
                 Wan6::Deliver(k)
@@ -1347,7 +1363,15 @@ pub fn wan6_selftest() -> bool {
 /// first. Returns true when the frame belonged to one of these branches (whatever was sent).
 pub fn station_relay(frame: &[u8], dh: &arch_aarch64::dhcpd::ApDhcp, now_s: u64, send: &mut dyn FnMut(&[u8]) -> bool) -> bool {
     use crate::lanrelay;
-    let ids_ok = || crate::packet::verdict_lan(frame).1 != crate::packet::DROP;
+    // audit D1: an IPv6 copy's hits are attributed to the sending device, not 0.0.0.0
+    let attr = if frame.len() >= 14 && frame[12..14] == [0x86, 0xdd] {
+        let mut sm = [0u8; 6];
+        sm.copy_from_slice(&frame[6..12]);
+        crate::srckey::v6_attrib(dh.lease_for(&sm).map_or(0, u32::from_be_bytes), &sm)
+    } else {
+        0
+    };
+    let ids_ok = || crate::rules::with_v6_attr(attr, false, || crate::packet::verdict_lan(frame)).1 != crate::packet::DROP;
     if lanrelay::is_discovery_mcast(frame) {
         if ids_ok() {
             let _ = lanrelay::relay_discovery(frame, dh, now_s, send);

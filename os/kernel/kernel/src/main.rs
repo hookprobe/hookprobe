@@ -2775,10 +2775,27 @@ fn sepdiag_boot_selftests() -> bool {
                 let _ = rules::victim_flood_observe(&reply, ip(w), ip(e), t0 + 30 + s);
             }
         }
+        // audit D6: a flood that keeps going alerts again once the cooldown has passed (it alerted once, ever)
+        let (sf, sv) = ([10u8, 99, 0, 65], [10u8, 99, 0, 72]);
+        let mut sustained = 0u32;
+        let span = crate::rules::BEHAVIORAL_COOLDOWN_SECS + 6;
+        for s in 0..span {
+            for _ in 0..502 {
+                if rules::victim_flood_observe(&icmp(sf, sv), ip(sf), ip(sv), t0 + 40 + s).is_some() {
+                    sustained += 1;
+                }
+            }
+        }
         crate::ratelimit::vflood_reset();
-        let pass = !conv_fired && fired_at == [0, 0, 1, 0] && !under_fired && answered_fired;
-        kprint!("   [SEPDIAG-135] packet flood toward one LAN host: inside a conversation fired={} | outside, fires per second {:?} (want [0, 0, 1, 0]) | under the level fired={} | echo flood the victim answers fired={} => {}\n",
-            conv_fired, fired_at, under_fired, answered_fired, if pass { "PASS" } else { "FAIL" });
+        let pass = !conv_fired && fired_at == [0, 0, 1, 0] && !under_fired && answered_fired && sustained == 2;
+        kprint!("   [SEPDIAG-135] packet flood toward one LAN host: inside a conversation fired={} | outside, fires per second {:?} (want [0, 0, 1, 0]) | under the level fired={} | echo flood the victim answers fired={} | sustained past the cooldown fired {}x (want 2) => {}\n",
+            conv_fired, fired_at, under_fired, answered_fired, sustained, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // Audit D7 (2026-12-09): the two-way distinct sets behind rules 111 (MAC flood) and 117 (lateral)
+    {
+        let pass = crate::ratelimit::set2_selftest();
+        kprint!("   [SEPDIAG-D7] distinct-key set: colliding keys counted once each, a third counted, a new window empty => {}\n", if pass { "PASS" } else { "FAIL" });
         all &= pass;
     }
     // F4/F7/L1 structural + exemption: not host-frame-drivable (NICs pad runts to 60 B and enforce MTU 1522; L1 never
