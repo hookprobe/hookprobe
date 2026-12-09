@@ -9,6 +9,36 @@ rule-302 storm fix (#2219) and gap H (#2220). Sources:
 - [the build plan](heqk-kernel-build-plan-2026-12.md);
 - the release-gate scope (`docs/release/g46-review-scope.md`).
 
+## Status, end of 2026-12-09 (main `42f8ba23e` + #2231)
+
+All the kernel MVP items in section 4 are done and proven on metal, except the throughput row's second half.
+
+| Item | PR | Metal |
+|---|---|---|
+| Phase 1: C4, D9 (+ D3 record the drop), H-1 | merged earlier | H-1 rows posted to the Conductor |
+| Phase 1: B4 GEM RX BNA | #2230 | BNA injected; the GEM resumes by itself and keeps its RX pointer across an RE bounce: no re-sync code (`metal-evidence/20261209-gem-rx-bna-metal.md`) |
+| Phase 2: D10 both passes; WAN, IPv6 and L2 classes | #2223, #2226, #2228 | — (CI gate, 27 classes, both passes) |
+| Phase 2: per-layer metal rows | #2227 | every row raised its rule, attributed to the Pi; L2 events now name the sending station (`metal-evidence/20261209-osi-inspection-metal.md`) |
+| Phase 3: ARI M9, M6 (MVP row), M10− | #2231 | all PASS; M6 is one automatic step since G61 (`metal-evidence/20261209-ari-mvp-rows-metal.md`) |
+| Phase 3: shipping headroom on CI | — | `ap-size-gate: payload 2764880 / 3137736 bytes (headroom 372856)` at `42f8ba23e` |
+| Phase 3: throughput row | — | first half done (`metal-evidence/20261209-ap-throughput-metal.md`); the half during a planner model job needs the AP + engine image (task 19) |
+| Phase 4: F1, F3; F2 closed | #2224, #2225 | F1 Time Exceeded and the PMTU path on metal |
+| Phase 6: backend fields | #2229 | `/api/health` → `inspection` live on the CM5 |
+| Found on the way | #2232 | the boot IDS bench put a fake rule-112 "broadcast storm" from 100.64.0.77 into Mission Control at every boot |
+
+**For the UI session (phase 6):**
+- `/api/health` → `inspection`, all integers, at most one beat old: `ids_drop_out`, `ids_drop_in`, `bind_drop`,
+  `eth1_ids_drop`, `chaddr_spoof`, `gw_claims`, `gw_refresh`, `frag_drop`, `too_big`, `icmp_ttl`,
+  `icmp_frag_needed`, `frag_out`, `icmp_limited`, `too_big_drop`, `v6_icmp_err`, `v6_icmp_limited`,
+  `eth1_nolink`, `eth1_busy`, `wan_events_suppressed`.
+- Detections: rule 127 now names the poisoning device as `src_ip`, with the claimed address in `dst_ip`. Rule 102
+  carries the device instead of an empty source.
+
+Still open:
+- the planner half of the throughput row;
+- phase 5 (the HTTP lens, bench only, and the Neuro detector requests);
+- the release gates and the soak, which stay with the operator.
+
 ## 1. What hookprobes asks of the kernel (priority)
 
 There are no open hookprobes PRs and no kernel issue filed. The sync file has two open asks for the kernel:
