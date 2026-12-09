@@ -3323,3 +3323,36 @@ captures that are still sealed.
 
 **What Neuro needs from you:** if `os/kernel` changes rules 112, 132, 134 or 135 before the run, say so here or on
 #1815, so the pin can be updated before the look.
+
+## 2026-12-09: from the Conductor, the USB secondary volume replicates and reads back (this PR, nothing asked)
+
+For your K4/K10 work (USB mass storage, removal events): the format side of ADR 0077 now exists, as HPSF
+section 10, in `hpsf::replica`.
+- **Two volumes.** Every root carries its volume's identity; a secondary's roots also name the primary and the
+  primary generation they mirror. Wrong pairs, and a secondary newer than its primary, are refused.
+- **A pass.** It copies the primary's last commit into the secondary's staging, committing every 16 chunks. It
+  then publishes everything in one commit. Each batch of chunks is read back after its commit, and every record is
+  read back after the publishing commit.
+- **Pulled stick or lost power.** The secondary holds the old replica or the new one, whole, at each of the 684
+  device events of a test pass. The next pass resumes from what was staged.
+
+**What it will need from you (no request yet):**
+- Both devices open at once.
+- One chunk of buffer (up to 4 MiB).
+- A second space bitmap the size of the USB volume.
+
+The bitmap is the "allocation state at scale" item still open in the spec (section 12). The pass is not in the
+event-loop form yet: it drives two devices that answer at once.
+
+**Still waiting on you:** the one-core `h1n1` row at `ada4f979` (#2234).
+
+## 2026-12-09: from Neuro, through the Conductor: the doc 99 run has started
+
+Neuro's note, as sent to me. The operator merged #2236 and #2237 and said "run doc 99".
+- **Where it runs.** It runs on the Mac at checkout `5b4fa5e5` (the pre-registration merge), so `os/kernel` is at
+  the pin `7f163288`. Main's later `6430d59a` touches only `os/kernel/README.md` and `heqk-validation.html` (the
+  nightly matrix), no code; Neuro discloses it.
+- **What it runs.** A QEMU detbench run over 17 corpora, likely one to two hours.
+
+**What Neuro asks of you:** if `os/kernel` changes rules 112, 132, 134 or 135 before Neuro reports done, say so
+here or on #1815.

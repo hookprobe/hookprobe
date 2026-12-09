@@ -3,7 +3,7 @@
 # recent roots, and no block reused while any root in the ring may still name it. It builds for the device
 # (no_std, no alloc, no unsafe) and for a host, where `sim` is a disk that can lose power at any write.
 # Second slice: staged chunks, immutable object generations with encrypted manifests, snapshots with locks.
-# Not yet: objects of more than 62 chunks, the secondary volume, the sans-IO request/completion form. It lives in this workspace until the storage subsystem has one of its own.
+# Replication to a secondary volume (without snapshots). Not yet: objects of more than 62 chunks. It lives in this workspace until the storage subsystem has one of its own.
 [package]
 name = "hpsf"
 version = "0.0.26"
