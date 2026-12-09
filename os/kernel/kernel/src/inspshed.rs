@@ -2,15 +2,17 @@
 //! ADR 0067 D8 — inspection shedding with evidence, step 1.
 //!
 //! Under CPU pressure heqk sheds INSPECTION, never traffic. This first step sheds only the
-//! observe-only behavioural detectors (beaconing, lateral movement, brute force, DNS anomaly): they
-//! can never produce a drop (`FindingClass::Behavioral` is unconditional Observe), so pausing them
+//! observe-only behavioural detectors (beaconing, lateral movement, brute force, DNS anomaly, the
+//! victim-keyed flood meters 130 / 131 / 135, the one-port sweep 133, and the ACK / SYN-ACK crediting
+//! that feeds them; audit 2026-12-09): they can never produce a drop (`FindingClass::Behavioral` is unconditional Observe), so pausing them
 //! changes no wire verdict. Every enforcing tier keeps running: L2, flow, scan, the resource sheds,
 //! the TLS/Shield enforcement, the TCP-flag and port rules.
 //!
 //! What was not inspected is recorded, not hidden: each interval in which anything was shed raises
 //! one event, rule `RULE_INSPECTION_SHED`, which takes the normal path to Mission Control and the
 //! sealed evidence log. RULE-KEYED EXCEPTION (like the IPv6 RA rules): its `src` field is not an
-//! address, it is the number of connection observations skipped in that interval.
+//! address, it is the number of FRAMES whose observers were skipped in that interval (one decision per
+//! frame since the audit of 2026-12-09; it was a per-call multiple).
 //!
 //! Limits, stated plainly: the pressure signal is `ratelimit::under_pressure()` (run-queue depth),
 //! which is near zero in today's single polled product loop, so on current images this rarely

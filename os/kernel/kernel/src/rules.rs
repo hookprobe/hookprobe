@@ -446,7 +446,35 @@ pub static LAST_DROP: core::sync::atomic::AtomicU32 = core::sync::atomic::Atomic
 /// DET-SEP — a detector FIRED: export the SOAR event with the REAL wire verdict
 /// (PASS for an observed finding) and score a QSecBit hit ONLY on an enforced
 /// (wire-DROP) verdict. Shared by the bytecode tiers and the M2.1 stateful L2 tier.
+/// Audit D1 (2026-12-09): the identity of the IPv6 frame being classified (0 = none). `classify` derives `src` from
+/// the IPv4 header only, so every IPv6 hit used to carry source 0.0.0.0 - and, the alert dedup being keyed on
+/// (rule, source), every IPv6 source on the network collapsed into one event per window. The AP's IPv6 paths, which
+/// know the device (`srckey::v6_attrib`) or the internet peer (`srckey::v6_peer`), set it around their verdict call.
+/// Attribution only: the meters keep their IPv4 keys.
+static V6_ATTR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Audit D2: the caller already fingerprinted this frame's TLS ClientHello under the device (`ja4::observe6`).
+static V6_JA4_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Run `f` (a verdict call for an IPv6 frame) with its events attributed to `attr`; `ja4_done` = the caller already
+/// ran `ja4::observe6` on it (D2: it was fingerprinted twice, once as 0.0.0.0).
+pub fn with_v6_attr<R>(attr: u32, ja4_done: bool, f: impl FnOnce() -> R) -> R {
+    use core::sync::atomic::Ordering::Relaxed;
+    V6_ATTR.store(attr, Relaxed);
+    V6_JA4_DONE.store(ja4_done, Relaxed);
+    let r = f();
+    V6_ATTR.store(0, Relaxed);
+    V6_JA4_DONE.store(false, Relaxed);
+    r
+}
+
+/// D2: true inside `with_v6_attr(_, true, _)`.
+pub fn v6_ja4_done() -> bool {
+    V6_JA4_DONE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
+    // D1: an IPv6 frame's hit is attributed to its device / peer, not to 0.0.0.0
+    let src = if src == 0 { V6_ATTR.load(core::sync::atomic::Ordering::Relaxed) } else { src };
     // Alert de-duplication (detection benchmark 2026-11-09: one port scan raised 974 events, one flow to a
     // blocklisted address 9,001 — each evicting the 256-row detection ring). The WIRE verdict is untouched
     // (a drop still drops every packet); only a repeat EVENT for the same (rule, source) within
@@ -793,7 +821,16 @@ pub fn flow_scan_verdict(frame: &[u8], src: u32) -> Option<Verdict> {
 /// exactly as `flow_scan_verdict` does for IPv4 (ADR 0049 D3: no answer, no count). Never a wire action:
 /// IPv6 sources stay observe-only until the separation matrix has its IPv6 rows on metal. Returns true when
 /// `src` is over the scan wall.
+#[allow(dead_code)] // the srckey self-tests count-only entry (QEMU builds)
 pub fn flow_scan_observe6(frame: &[u8], src: u64, dst: u64) -> bool {
+    flow_scan_observe6_at(frame, src, dst, 0)
+}
+
+/// Audit D4 (2026-12-09): `flow_scan_observe6` that also RAISES rule 113 (observe-only) for a source over the wall,
+/// attributed to `attr` (the LAN device's identity, `srckey::v6_attrib`, or an internet peer's `srckey::v6_peer`).
+/// Before, an IPv6 scan only bumped console counters; Mission Control and the SIEM never saw it. `attr == 0` = count
+/// only (the self-tests).
+pub fn flow_scan_observe6_at(frame: &[u8], src: u64, dst: u64, attr: u32) -> bool {
     if src == 0 {
         return false;
     }
@@ -811,7 +848,13 @@ pub fn flow_scan_observe6(frame: &[u8], src: u64, dst: u64) -> bool {
         crate::ratelimit::syn_scan_observe(src, meta.dst_port, false);
     }
     if crate::ratelimit::scan_over_ratelimit(src) {
-        crate::srckey::note_v6_scan(src, crate::ratelimit::scan_confirmed(src));
+        let confirmed = crate::ratelimit::scan_confirmed(src);
+        crate::srckey::note_v6_scan(src, confirmed);
+        if attr != 0 {
+            // observe-only by construction (Behavioral); one event per source per dedup window
+            let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(attr));
+            fire(RULE_PORT_SCAN, if confirmed { SEV_HIGH } else { SEV_MED }, v, attr);
+        }
         return true;
     }
     false
@@ -872,6 +915,21 @@ pub fn ioc_v6_hit(lease: u32, peer: &[u8; 16]) -> bool {
     let v = verdict::decide(FindingClass::IdentityReputation, DecideCtx::for_src(lease));
     if refire_ok(302, lease, crate::behavioral::now_secs()) {
         fire(302, SEV_HIGH, v, lease);
+    }
+    true
+}
+
+/// Audit D5 (2026-12-09): a LAN device sending to an IOC-listed IPv4 address (rule 302, observe-only). The bytecode
+/// IOC program reads only the IP SOURCE, so the device's own connection to a listed C2 was never seen (its reply,
+/// classified before un-NAT, named the C2 instead); IPv6 already checked both ends (`ioc_v6_hit`). Behavioral, so
+/// it never drops: the device is the one to look at, not the flow to cut.
+pub fn ioc_dst_v4(src: u32, dst: u32) -> bool {
+    if src == 0 || dst == 0 || crate::blocklist::ip_blocked(dst.swap_bytes() as u64) == 0 {
+        return false;
+    }
+    let v = verdict::decide(FindingClass::Behavioral, DecideCtx::for_src(src));
+    if refire_ok(302, src, crate::behavioral::now_secs()) {
+        fire(302, SEV_HIGH, v, src);
     }
     true
 }
@@ -1843,7 +1901,9 @@ pub fn victim_flood_observe(nframe: &[u8], src: u32, dst: u32, now: u64) -> Opti
         || crate::ratelimit::conv_answered_at(dst, src, proto, dp, sp, now) {
         return None;
     }
-    if crate::ratelimit::vflood_at(dst, now) != crate::ratelimit::VFLOOD_SECS || !refire_ok(RULE_VICTIM_FLOOD, dst, now) {
+    // audit D6 (2026-12-09): `>=`, not `==` - the run counter passes VFLOOD_SECS once, so a flood that outlived the
+    // refire cooldown never alerted again; now it re-alerts once per cooldown while it lasts
+    if crate::ratelimit::vflood_at(dst, now) < crate::ratelimit::VFLOOD_SECS || !refire_ok(RULE_VICTIM_FLOOD, dst, now) {
         return None;
     }
     let d = dst.to_be_bytes();
@@ -1851,7 +1911,9 @@ pub fn victim_flood_observe(nframe: &[u8], src: u32, dst: u32, now: u64) -> Opti
         " [RULE-135] packet flood toward {}.{}.{}.{}: over {} frames/s outside any conversation it spoke in, {} s running (observe-only)\n",
         d[0], d[1], d[2], d[3], crate::ratelimit::VFLOOD_PPS, crate::ratelimit::VFLOOD_SECS
     ));
-    fire(RULE_VICTIM_FLOOD, SEV_MED, Verdict::Observe, dst);
+    // audit D6: the event's source is the sender of the frame that crossed the level (the victim is its destination,
+    // the event's dst column, set by `packet::classify`); it used to name the victim as the source, so the victim collected the threat score
+    fire(RULE_VICTIM_FLOOD, SEV_MED, Verdict::Observe, if src != 0 { src } else { dst });
     Some(Verdict::Observe)
 }
 
