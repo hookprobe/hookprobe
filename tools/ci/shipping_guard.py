@@ -110,6 +110,7 @@ FORBIDDEN = {
     "membw": "[P-model-membw] bench: sustained read bandwidth on the worker cores; adds a worker read job with no window check",
     "modeltwo": "KR-6 bench: two resident models and one arena on the lead worker (second model window and volume); rides on the enginepair pair",
     "txasync-bench": "ADR 0067 E2 bench: the [P-txasync] measurement, a 2x2000-frame inert broadcast burst on the WAN 150 s after boot",
+    "gem-bna-test": "MVP plan B4 bench: holds the WAN GEM RX ring 3 s on a trigger frame and bounces NCR.RE (BNA injection)",
 }
 
 LINE = re.compile(r"^([A-Za-z0-9_\-]+) v\S+.*?\|([A-Za-z0-9_,\-]*)\|")
