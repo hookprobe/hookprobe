@@ -3,6 +3,8 @@
 //!
 //! Usage:
 //!   httplens-parity <label> [--before-day D] <pcap|pcapng> ...   one JSON line, as http_rules_v5.py prints
+//!   httplens-parity --bounded <label> ...                        the same line from `hal::httplens::agg` (the
+//!                                                                device's fixed-memory windows), not from maps
 //!   httplens-parity --req-vectors <file>                          per request: "<sigs> <ua> <sens> <ncreds> <path hex>"
 //!
 //! The pcap reader and the frame parser follow `tools/neuro-research/unsw_to_d1.py` (`packets`, `_pcapng`, `parse`),
@@ -10,6 +12,7 @@
 //! linktype 1 (Ethernet, with any number of 802.1Q / 802.1ad tags) is read. The windows, thresholds and incidents
 //! follow `analyse_frames` in http_rules_v5.py.
 
+use hal::httplens::agg::{Addr, Agg, Req};
 use hal::httplens::{self as hl, Lens, Scratch};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Read};
@@ -241,6 +244,8 @@ struct State {
     srcs: HashSet<Ip>,
     pend: HashMap<(Ip, Ip, u16), (K1, K1)>,
     creds_overflow: u64,
+    /// `--bounded`: the device's aggregator, fed beside the maps.
+    agg: Option<Box<Agg>>,
 }
 
 fn feed(st: &mut State, lens: &Lens, sc: &mut Scratch, fr: &Frame, before_day: Option<i64>) {
@@ -286,8 +291,18 @@ fn feed(st: &mut State, lens: &Lens, sc: &mut Scratch, fr: &Frame, before_day: O
         if r.creds_overflow {
             st.creds_overflow += 1;
         }
+        if let Some(g) = st.agg.as_mut() {
+            let mut rq = Req { sigs: r.sigs, tool_ua: r.tool_ua, path: hl::hash64(&[r.path]), sensitive: None, creds: r.creds, ncreds: r.ncreds, creds_overflow: r.creds_overflow };
+            if r.sensitive {
+                rq.sensitive = Some(hl::hash64(&[&r.path.to_ascii_lowercase()]));
+            }
+            g.request(Addr::from_slice(&src), Addr::from_slice(&dst), q.sp, m, py_floordiv(fr.ts, 86400.0) as i64, &rq);
+        }
         st.pend.insert((src, dst, q.sp), (k1, k10));
     } else if let Some(c) = hl::response_class(q.pl) {
+        if let Some(g) = st.agg.as_mut() {
+            g.response(Addr::from_slice(&src), Addr::from_slice(&dst), q.dp, m, c);
+        }
         if let Some((a1, a10)) = st.pend.remove(&(dst, src, q.dp)) {
             *st.n.entry("responses").or_default() += 1;
             if let Some(x) = st.w1.get_mut(&a1) {
@@ -300,6 +315,29 @@ fn feed(st: &mut State, lens: &Lens, sc: &mut Scratch, fr: &Frame, before_day: O
             }
         }
     }
+}
+
+/// `--bounded`: v5's JSON line from the device's aggregator.
+fn finish_bounded(g: &mut Agg, label: &str, files: usize, before_day: Option<i64>) -> String {
+    g.flush();
+    let (s, a) = (g.stats, g.alerts());
+    let mut o = format!("{{\"label\": \"{}\", \"files\": {}, \"before_day\": {}", label, files, before_day.map_or("null".into(), |d| d.to_string()));
+    for (k, v) in [("cred_requests", s.cred_requests), ("requests", s.requests), ("responses", s.responses)] {
+        if v > 0 {
+            o += &format!(", \"{k}\": {v}");
+        }
+    }
+    o += &format!(", \"request_sources\": {}, \"private_request_sources\": {}, \"incidents_private_src\": {}, \"pairs10\": {}", s.sources, s.private_sources, a.incidents_private_src, s.pairs10);
+    let aw: Vec<String> = RULES.iter().enumerate().map(|(i, r)| format!("\"{r}\": {}", a.windows[i])).collect();
+    o += &format!(", \"alert_windows\": {{{}}}, \"incidents\": {}", aw.join(", "), a.incidents);
+    let br: Vec<String> = RULES.iter().enumerate().map(|(i, r)| format!("\"{r}\": {}", a.incidents_by_rule[i])).collect();
+    o += &format!(", \"incidents_by_rule\": {{{}}}", br.join(", "));
+    let sh: Vec<String> = hl::SIG_NAMES.iter().enumerate().filter(|(i, _)| a.sig_hits[*i] > 0).map(|(i, n)| format!("\"{n}\": {}", a.sig_hits[i])).collect();
+    o += &format!(", \"sig_hits\": {{{}}}}}", sh.join(", "));
+    if s.dropped > 0 {
+        eprintln!("httplens-parity --bounded: {} entries did not fit the device's tables (the line is not exact)", s.dropped);
+    }
+    o
 }
 
 fn hex(b: &[u8]) -> String {
@@ -378,6 +416,10 @@ fn main() {
         }
         return;
     }
+    let bounded = a.first().map(String::as_str) == Some("--bounded");
+    if bounded {
+        a.remove(0);
+    }
     let mut before_day = None;
     if let Some(i) = a.iter().position(|x| x == "--before-day") {
         before_day = Some(a[i + 1].parse::<i64>().expect("--before-day D"));
@@ -389,6 +431,9 @@ fn main() {
     }
     let label = a.remove(0);
     let mut st = State::default();
+    if bounded {
+        st.agg = Some(Box::new(Agg::new()));
+    }
     for p in &a {
         let mut f = std::io::BufReader::new(std::fs::File::open(p).unwrap_or_else(|e| panic!("{p}: {e}")));
         if let Err(e) = packets(&mut f, &mut |fr| feed(&mut st, &lens, &mut sc, &fr, before_day)) {
@@ -396,5 +441,8 @@ fn main() {
             std::process::exit(1);
         }
     }
-    println!("{}", finish(&mut st, &label, a.len(), before_day));
+    match st.agg.take() {
+        Some(mut g) => println!("{}", finish_bounded(&mut g, &label, a.len(), before_day)),
+        None => println!("{}", finish(&mut st, &label, a.len(), before_day)),
+    }
 }

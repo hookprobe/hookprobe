@@ -12,6 +12,7 @@
 //! Parity (Neuro's condition before any bench look): `tools/build/httplens-parity` runs this module over pcaps and
 //! prints the same JSON line as `http_rules_v5.py`.
 
+pub mod agg;
 pub mod re;
 
 use re::Re;

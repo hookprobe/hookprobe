@@ -6,7 +6,8 @@ Each case is written as a pcap (classic µs, classic ns, big-endian) or pcapng (
 with VLAN / QinQ tags, IPv6, Ethernet padding, keep-alive and pipelined requests, and the window rules exactly at
 and just under their thresholds (H2 50 requests / 40 paths / half 4xx in a minute, H4 3 sensitive paths, H5 20
 paths / half errors or unanswered, H6 10 credential values), across minute and 10-minute boundaries, with and
-without --before-day. Both sides' JSON lines are compared as objects. Exits 1 on any difference.
+without --before-day, and from both the maps and --bounded (hal::httplens::agg, the device's fixed-memory windows).
+Both sides' JSON lines are compared as objects. Exits 1 on any difference.
 Usage: pcap_corpus.py <httplens-parity binary> [seed]
 """
 import json, os, random, struct, subprocess, sys, tempfile
@@ -194,12 +195,13 @@ def main():
                     extra = [] if bd is None else ["--before-day", str(bd)]
                     lab = f"{name}:{fmt}"
                     py = run(["python3", "-I", V5, lab] + extra + [p])
-                    rs = run([binp, lab] + extra + [p])
-                    total += 1
-                    if py != rs:
-                        bad += 1
-                        print(f"MISMATCH {lab} before_day={bd}\n  python: {json.dumps(py, sort_keys=True)}\n  rust:   {json.dumps(rs, sort_keys=True)}")
-                    elif fmt == "pcap" and bd is None:
+                    for mode in ([], ["--bounded"]):  # the maps, and the device's fixed-memory aggregator
+                        rs = run([binp] + mode + [lab] + extra + [p])
+                        total += 1
+                        if py != rs:
+                            bad += 1
+                            print(f"MISMATCH {lab} before_day={bd} {' '.join(mode)}\n  python: {json.dumps(py, sort_keys=True)}\n  rust:   {json.dumps(rs, sort_keys=True)}")
+                    if fmt == "pcap" and bd is None:
                         print(f"  {name}: incidents {py['incidents']} {py['alert_windows']} {py.get('sig_hits')}")
     print(f"pcap_corpus: {total} runs, {bad} mismatches")
     sys.exit(1 if bad else 0)
