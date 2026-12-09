@@ -254,6 +254,12 @@ pub fn ingress_side() -> Option<bool> {
 }
 
 pub fn verdict(frame: &[u8]) -> (u16, u16) {
+    // Bench HTTP lens: every LAN-side or unscoped frame, and WAN-side IPv6 (no NAT). WAN-side IPv4 is tapped after
+    // un-NAT instead (apcore, beside scan_response_hook): here it is still addressed to the WAN IP.
+    #[cfg(feature = "httplens")]
+    if ingress_side() != Some(false) || (frame.len() >= 14 && frame[12..14] == [0x86, 0xDD]) {
+        crate::httplens::tap(frame);
+    }
     let (port, v) = classify(frame);
     // M-segmentation reach gate (C6): a POLICY drop applied AFTER the threat pipeline has
     // PASSed the frame — the kill-switch pattern, NOT a FindingClass. Inert unless the reach

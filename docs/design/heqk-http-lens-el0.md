@@ -137,6 +137,22 @@ bytes) and one class per response. Distinct sets stop at the rule's threshold, a
 it ends (a 10-minute window, two windows after), and every table overflow is counted. `httplens-parity --bounded`
 prints v5's line from it, and the CI corpus compares that too (260 runs, 0 mismatches).
 
+**The bench lens (step 2b, feature `httplens`, in shipping_guard FORBIDDEN):**
+- **Tap:** the IDS entry points (`packet::verdict`: LAN-side and unscoped frames, WAN-side IPv6) and the de-NATed
+  IPv4 inbound frame (beside `rules::scan_response_hook`). v5's frame parser (`agg::parse_frame`) and two prefix
+  checks run there; a request's payload is copied into a 16-entry queue at most 64 requests/s (token bucket); a
+  response is queued as its class. Nothing else runs on the forwarding path.
+- **EL0:** the AP loop drains up to 4 requests per pass into `el0-httplens` (`hal::httplensabi`), one bounded
+  excursion each, in its own address space. On the CM5 that space has a third 2 MiB window block, compiled in only
+  with `httplens` (`mmu_cm5::AS_WINDOW`; the global window and every shipping build are unchanged). The server
+  keeps the compiled patterns in .bss and returns a fixed record of hashes; the queue slot and the shared page are
+  zeroed after each call. A fault or timeout resets the server and the request counts as unanalysed.
+- **Windows:** `hal::httplens::agg` in the kernel (monotonic clock; device-days = distinct source × 24 h since boot).
+- **Shown:** `/api/health` `httplens`: requests, responses, sources, device-days, analysed / unanalysed / skipped
+  (rate, full), server faults and restarts, table overflows. **No alert or incident counts** until the
+  pre-registration and the operator's go.
+- **Gate:** `[P-httplens]` (`HEQK_VALIDATE_FEATX=httplens`).
+
 **Next (bench, after Neuro's parity):** the kernel copy-out and the EL0 server as above, with the bench feature
 `httplens`. Until the criterion-2 pre-registration is merged and the operator says go, the bench lens reports what it
 saw (requests, sources, device-days) and **withholds its alert counts**.
