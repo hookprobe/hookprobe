@@ -84,8 +84,22 @@ fn model<D: BlockDev>(fs: &mut Fs<'_, D>) -> Model {
     m
 }
 
-fn model_of<D: BlockDev>(dev: D) -> (Model, u64, D) {
-    let ((m, mirrors), d) = with_fs(dev, |fs| (model(fs), fs.identity().mirrors));
+/// Everything a volume holds: its current objects, and for each snapshot its number, generation, lock and objects.
+type Full = (Model, Vec<(u64, u64, u64, Model)>);
+
+/// The volume's [`Full`] contents (each snapshot read by restoring it in memory, never committed), and `mirrors`.
+fn model_of<D: BlockDev>(dev: D) -> (Full, u64, D) {
+    let ((m, mirrors), d) = with_fs(dev, |fs| {
+        let cur = model(fs);
+        let mut snaps = vec![];
+        for n in 0..hpsf::object::MAX_SNAPSHOTS {
+            if let Some(i) = fs.snapshot(n).unwrap() {
+                fs.restore_snapshot(n).unwrap();
+                snaps.push((n, i.generation, i.lock_until, model(fs)));
+            }
+        }
+        ((cur, snaps), fs.identity().mirrors)
+    });
     (m, mirrors, d)
 }
 
@@ -111,7 +125,7 @@ fn a_secondary_holds_the_primarys_last_commit_and_follows_its_changes() {
     let (want, _, p) = model_of(p);
     let (got, mirrors, s) = model_of(s);
     assert_eq!(got, want);
-    assert_eq!(got[&10].0, 2, "the primary's generation is kept");
+    assert_eq!(got.0[&10].0, 2, "the primary's generation is kept");
     assert_eq!(mirrors, r.generation);
 
     // Nothing changed: nothing is copied, and the secondary still mirrors the same generation.
@@ -132,8 +146,44 @@ fn a_secondary_holds_the_primarys_last_commit_and_follows_its_changes() {
     let (got, mirrors, _) = model_of(s);
     let (want, _, _) = model_of(p);
     assert_eq!(got, want);
-    assert!(!got.contains_key(&50) && !got.contains_key(&20));
-    assert_eq!((got[&10].0, mirrors), (3, r3.generation));
+    assert!(!got.0.contains_key(&50) && !got.0.contains_key(&20));
+    assert_eq!((got.0[&10].0, mirrors), (3, r3.generation));
+}
+
+#[test]
+fn snapshots_follow_and_cost_only_the_versions_the_secondary_lacks() {
+    let (p, s) = pair();
+    let (_, p) = with_fs(p, |fs| {
+        fs.create_snapshot(0, 0, b"first").unwrap();
+        upload(fs, 10, &[9], 1, b"m10 v3");
+        fs.delete_object(20).unwrap();
+        fs.commit().unwrap();
+        fs.create_snapshot(3, 7, b"second, locked").unwrap();
+        upload(fs, 40, &[41, 42], 1, b"m40");
+        fs.commit().unwrap();
+    });
+    let (r, p, s) = rep(p, s);
+    let r = r.unwrap();
+    // Current: 10 (1 chunk), 30 (2), 40 (2). Snapshot 0 adds 10's second version (3) and 20 (1); snapshot 3
+    // holds nothing the current objects or snapshot 0 do not.
+    assert_eq!((r.objects, r.copied, r.chunks, r.snapshots), (3, 3, 9, 2));
+    let (got, _, s) = model_of(s);
+    let (want, _, p) = model_of(p);
+    assert_eq!(got, want);
+    assert_eq!(got.1.iter().map(|x| (x.0, x.2)).collect::<Vec<_>>(), vec![(0, 0), (3, 7)]);
+    // Nothing changed: nothing is copied or built.
+    let (r2, p, s) = rep(p, s);
+    let r2 = r2.unwrap();
+    assert_eq!((r2.copied, r2.chunks, r2.snapshots, r2.snapshots_removed), (0, 0, 0, 0));
+    // Snapshot 0 removed on the primary goes on the secondary too; snapshot 3 stays as it is.
+    let (_, p) = with_fs(p, |fs| {
+        fs.delete_snapshot(0, 1).unwrap();
+        fs.commit().unwrap();
+    });
+    let (r3, p, s) = rep(p, s);
+    let r3 = r3.unwrap();
+    assert_eq!((r3.snapshots, r3.snapshots_removed, r3.chunks), (0, 1, 0));
+    assert_eq!(model_of(s).0, model_of(p).0);
 }
 
 #[test]
@@ -247,8 +297,10 @@ fn a_loss_of_power_during_a_pass_leaves_one_replica_or_the_other_and_the_pass_re
     let (r, p, s) = rep(p, s);
     let g1 = r.unwrap().generation;
     let (old, _, s) = model_of(s);
-    // More chunks than one batch, so the copy step commits more than once; and a removal.
+    // More chunks than one batch, so the copy step commits more than once; a removal; and a snapshot of the old
+    // state to build, whose old versions are copied too.
     let (_, p) = with_fs(p, |fs| {
+        fs.create_snapshot(1, 0, b"before").unwrap();
         upload(fs, 70, &(30..40).collect::<Vec<u8>>(), 1, b"m70");
         upload(fs, 80, &(40..52).collect::<Vec<u8>>(), 1, b"m80");
         upload(fs, 10, &[60], 1, b"m10 v3");
@@ -298,9 +350,15 @@ fn a_loss_of_power_during_a_pass_leaves_one_replica_or_the_other_and_the_pass_re
     eprintln!("{events} events, {images} images: {seen_old} old, {seen_new} new; {passes} further passes, {resumed} chunks resumed");
 }
 
-/// A primary replicated to its secondary, then a few commits more that the secondary never saw.
-fn replicated_then_lost() -> (Model, u64, Ram) {
+/// A primary with a locked snapshot and a newer version of object 10, replicated to its secondary, then a few
+/// commits more that the secondary never saw.
+fn replicated_then_lost() -> (Full, u64, Ram) {
     let (p, s) = pair();
+    let (_, p) = with_fs(p, |fs| {
+        fs.create_snapshot(0, 100, b"locked label").unwrap();
+        upload(fs, 10, &[99], 1, b"m10 v3");
+        fs.commit().unwrap();
+    });
     let (r, p, s) = rep(p, s);
     let g = r.unwrap().generation;
     let (want, _, _) = model_of(p.clone());
@@ -317,10 +375,15 @@ fn a_replacement_primary_is_rebuilt_from_the_secondary_and_replicates_again() {
     // The lost primary's object 90 was never replicated: the replacement gets the replica, no more.
     let (r, s, p) = back(s, volume(P, None));
     let r = r.unwrap();
-    assert_eq!((r.objects, r.copied, r.chunks, r.removed), (3, 3, 6, 0));
+    // Object 10's snapshot version (3 chunks) is copied besides the current objects (4 chunks); 20 and 30 are the
+    // same in the snapshot and are not copied twice.
+    assert_eq!((r.objects, r.copied, r.chunks, r.removed, r.snapshots), (3, 3, 7, 0, 1));
     assert!(r.generation >= mirrors);
     let (got, _, p) = model_of(p);
     assert_eq!(got, want);
+    assert_eq!(got.1.len(), 1);
+    // The lock came back with the snapshot.
+    let (_, p) = with_fs(p, |fs| assert_eq!(fs.delete_snapshot(0, 50), Err(FsError::Locked)));
     // Restored once is restored: a second restore is refused, and nothing changes.
     let (r2, s, p) = back(s, p);
     assert_eq!(r2, Err(FsError::Exists));
@@ -369,7 +432,7 @@ fn a_loss_of_power_during_a_restore_leaves_nothing_or_everything_and_it_resumes(
         for fate in &fates {
             let image = rec.image_at(cut, &|i| fate.iter().find(|(j, _)| *j == i).map_or(Fate::Lost, |(_, f)| *f));
             let (got, _, image) = model_of(image);
-            if got.is_empty() {
+            if got.0.is_empty() && got.1.is_empty() {
                 empty += 1;
                 // Not restored yet: the restore runs again from here and ends with every object.
                 if cut % 4 == 0 {
