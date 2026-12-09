@@ -38,6 +38,13 @@ def udp(src, dst, sp, dp, data):
     seg = seg[:6] + struct.pack("!H", l4sum(src, dst, 17, seg)) + seg[8:]
     return ip4(src, dst, 17, seg)
 
+def tcp6(src, dst, sp, dp, flags, seq=0, ack=0):
+    """An IPv6 TCP segment (no options) with a correct checksum."""
+    seg = struct.pack("!HHIIBBHHH", sp, dp, seq, ack, 5 << 4, flags, 65535, 0, 0)
+    ph = src + dst + struct.pack("!IxxxB", len(seg), 6)
+    seg = seg[:16] + struct.pack("!H", csum(ph + seg)) + seg[18:]
+    return struct.pack("!IHBB", 6 << 28, len(seg), 6, 64) + src + dst + seg
+
 def eth(dmac, smac, typ, payload):
     return dmac + smac + struct.pack("!H", typ) + payload
 
@@ -192,6 +199,54 @@ def main():
         f.append((t, eth(WAN_MAC, UP_MAC, 0x0800, udp(INET, WAN, 1024 + rw.randrange(60000), 1024 + rw.randrange(60000), b"z" * 64))))
         t += 0.0005
     C["wan_udpflood"] = f
+    # ---- D10 step 3 (2026-12-09): IPv6 and L2 classes. Their own RNG: the classes above stay byte-identical. ----
+    r3 = random.Random(13)
+    L6 = bytes.fromhex("20010db8ff000000")  # the LAN /64 the replay's IPv6 router serves (prefix delegation 2001:db8:ff00::/56)
+    ATT6, VIC6 = L6 + bytes.fromhex("0000000000000066"), L6 + bytes.fromhex("0000000000000020")
+    INET6 = bytes.fromhex("20010db8ee000000" "0000000000000009")
+    # a LAN device port-scans an internet host over IPv6; closed ports answer RST (rule 113 keyed on the device)
+    f, t = [], T0
+    for p in range(1, 301):
+        f.append((t, eth(GW_MAC, ATT_MAC, 0x86DD, tcp6(ATT6, INET6, 40000 + p % 500, p, 0x02, p))))
+        f.append((t + 0.02, eth(ATT_MAC, GW_MAC, 0x86DD, tcp6(INET6, ATT6, p, 40000 + p % 500, 0x14, 0, p + 1))))
+        t += 0.05
+    C["v6_portscan"] = f
+    # an internet /64 port-scans a LAN device over IPv6; the device's RSTs go back out (rule 113 keyed on the /64)
+    f, t = [], T0
+    scan6 = bytes.fromhex("20010db8dd000000") + bytes(7) + b"\x05"
+    for p in range(1, 301):
+        sp = 1024 + r3.randrange(60000)
+        f.append((t, eth(VIC_MAC, GW_MAC, 0x86DD, tcp6(scan6, VIC6, sp, p, 0x02, p))))
+        f.append((t + 0.001, eth(GW_MAC, VIC_MAC, 0x86DD, tcp6(VIC6, scan6, p, sp, 0x14, 0, p + 1))))
+        t += 0.05
+    C["v6_wan_scan"] = f
+    # 802.1ad + 802.1Q double tag from a station (VLAN hopping; rule 110)
+    f, t = [], T0
+    for i in range(20):
+        inner = struct.pack("!HH", 0x0064, 0x0800) + udp(ATT, VIC, 5000 + i, 53, b"q" * 32)
+        f.append((t, eth(VIC_MAC, ATT_MAC, 0x88A8, struct.pack("!H", 0x0001) + struct.pack("!H", 0x8100) + inner)))
+        t += 3
+    C["vlan_stack"] = f
+    # malformed ARP: wrong hardware / protocol address lengths (rule 101)
+    f, t = [], T0
+    for i in range(20):
+        a = struct.pack("!HHBBH", 1, 0x0800, 7, 4, 1) + ATT_MAC + b"\0" + ATT + bytes(7) + GW
+        f.append((t, eth(b"\xff" * 6, ATT_MAC, 0x0806, a)))
+        t += 3
+    C["arp_malformed"] = f
+    # MAC flood: 1,200 who-has from 1,200 random source MACs in 12 s (rule 111, past the 300-MAC AP-port bar)
+    f, t = [], T0
+    for i in range(1200):
+        m = bytes([0x02, r3.randrange(256), r3.randrange(256), r3.randrange(256), r3.randrange(256), r3.randrange(256)])
+        f.append((t, arp(1, m, bytes([10, 99, 0, 100 + i % 100]), bytes(6), GW)))
+        t += 0.01
+    C["mac_flood"] = f
+    # broadcast storm: one station, 3,000 broadcast UDP frames at 500/s (rule 112)
+    f, t = [], T0
+    for i in range(3000):
+        f.append((t, eth(b"\xff" * 6, ATT_MAC, 0x0800, udp(ATT, b"\xff" * 4, 6000, 6000 + i % 50, b"s" * 64))))
+        t += 0.002
+    C["bcast_storm"] = f
     # ---- evasive variants (gen-attacks.py --evasive) ----
     if "--evasive" in sys.argv:
         E = {}
