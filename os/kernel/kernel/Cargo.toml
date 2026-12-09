@@ -110,6 +110,8 @@ ctl-kick-fast = ["apmc", "arch-aarch64/ctl-kick-fast"]
 soctemp-fake = ["soctemp"]
 # BENCH only: the [P-txasync] sync-vs-async burst measurement.
 txasync-bench = ["gem-async-tx", "arch-aarch64/txasync-bench"]
+# BENCH only (MVP plan B4): the [B4-BNA] RX buffer-not-available injection on the WAN GEM.
+gem-bna-test = ["cm5", "arch-aarch64/gem-bna-test"]
 # PH6: compile the smoltcp net-service integration + its [PH6-net] QEMU gate.
 netsvc = ["dep:smoltcp"]
 # ADR 0047 D2 — heqk serves Mission Control itself (QEMU virt today): boots straight into the
