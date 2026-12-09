@@ -3,7 +3,7 @@
 
 Status: specification for review. Five slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
 7, 8), the object layer (sections 5 and 9, with the limits in 5a), the sans-IO form (11a), scrub (section 6) and
-replication to the secondary volume and recovery from it (section 10, without snapshots). No kernel driver exists for either device yet.
+replication to the secondary volume and recovery from it, snapshots included (section 10). No kernel driver exists for either device yet.
 
 ## 1. Principles
 
@@ -167,8 +167,14 @@ As built (`hpsf::replica`, `replicate`):
   primary's identity. The replacement must hold nothing yet (`Exists` otherwise); clients wait until it returns.
   Cut short, it resumes: the primary shows no object until the publishing commit, then all of them. Its
   generation becomes at least the replica's `mirrors`, so the pair replicates again without a `Stale` refusal.
-  What the primary committed after the last pass is lost, and so is its history (snapshots are not replicated).
-- **Not yet:** snapshots on the secondary (it holds the primary's current objects, not their history); copying again a chunk that a scrub of the secondary reports lost; the sans-IO
+  What the primary committed after the last pass is lost; its snapshots and their locks come back.
+- **Snapshots.** A snapshot is (re)built on the secondary when its record there (generation, lock, label) differs
+  or is missing; one the primary no longer has is removed. Its tree is a difference from the secondary's copy of
+  the snapshot numbered just below it (the current objects, for the lowest). Its records are reused where the
+  secondary holds an identical one (the current objects, or that previous snapshot); only other versions are
+  copied. Everything is published by the same single commit, and each snapshot built is read back object by
+  object.
+- **Not yet:** a chunk shared by two versions of an object is copied once per version; copying again a chunk that a scrub of the secondary reports lost; the sans-IO
   form (a pass drives two devices that answer at once); the pool manager itself (discovery, health, safe detach).
 
 ## 11. What the format does not hide
@@ -206,7 +212,6 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 
 ## 12. Open
 
-- Replicating snapshots, so that a restored primary keeps its history (section 10).
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).

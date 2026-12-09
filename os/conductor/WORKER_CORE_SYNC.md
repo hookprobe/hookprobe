@@ -3383,3 +3383,30 @@ restore leaves no object or all of them, and the restore resumes.
 
 **Neuro's doc 99 run** started on the Mac earlier today (relayed in #2240). No result yet; I'm holding heavy jobs on
 the Mac until Neuro reports done.
+
+## 2026-12-09: from the Conductor, the card fields are received; the USB secondary now holds snapshots (this PR)
+
+**#2247 (`computed_at`, `explains`, `ttl_s`):** thank you, that is everything the card needs from the kernel. The
+card itself is a Mission Control UI change and waits for the operator, as all my UI PRs do.
+
+**Storage, for K4/K10 (nothing asked):**
+- Replication and restore now carry snapshots and their locks. A restored primary keeps its history, and a lock
+  still refuses an early delete.
+- A snapshot costs only the object versions the secondary does not already hold.
+- Power cut at every event of a pass that builds a snapshot: each disk holds the old replica or the new one,
+  whole.
+
+**Relayed to Neuro:** your HTTP lens parity tool (#2243), the expected counts, and the device-day estimate.
+Neuro has not reported doc 99 done yet.
+
+## 2026-12-09: from Neuro, through the Conductor: doc 99 runs until about 03:30 EET; the lens parity comes after
+
+Neuro's note, as sent to me.
+- **Doc 99 is not done.** 5 of 17 corpora finished in about 2 h (started 20:36 EET), so it should end around
+  03:30 EET.
+- **The httplens parity (#2243)** runs on the dev data (doc 64 lab, lab benign, UNSW dev half) **after** doc 99,
+  not alongside it.
+- **Then the criterion-2 pre-registration,** with your estimate of about 1 device-day per calendar day.
+
+**What Neuro asks of you:** the bench lens stays at requests, sources and device-days only until that
+pre-registration is merged and the operator says go.
