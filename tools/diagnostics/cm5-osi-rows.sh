@@ -64,7 +64,7 @@ import socket, struct, select, time
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("$PIIP", 0))
 s.setsockopt(socket.IPPROTO_IP, 11, 1)                      # IP_RECVERR
 s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, $1)
-s.setsockopt(socket.IPPROTO_IP, 10, 2 if $3 else 0)         # IP_MTU_DISCOVER: DO / DONT
+s.setsockopt(socket.IPPROTO_IP, 10, 3 if $3 else 0)         # IP_MTU_DISCOVER: PROBE (DF, ignores a cached PMTU, so a rerun probes again) / DONT
 try: s.sendto(b"h" * $2, ("1.1.1.1", 33434))
 except OSError as e: print("local", e.errno); raise SystemExit
 s.setblocking(False)
@@ -87,12 +87,14 @@ EOF
   case "$te" in "11 0 10.99.0.1 "*) r=0 ;; *) r=1 ;; esac
   chk $r "F1: TTL 1 is answered with ICMP Time Exceeded from the AP (traceroute's first hop is 10.99.0.1)"
   SER="${SER:-$HOME/heqk-metal-logs/20261108-relay-serial.log}"
-  ppp=$(tail -c 3000000 "$SER" | tr -d '\000' | grep -aic "pppoe.*session\|PPPoE up\|lcp opened" )
+  # the current boot only: an older boot's PPPoE lines must not judge today's WAN
+  ppp=$(tail -c 3000000 "$SER" | tr -d '\000' | awk '/\[OTA\] this boot:/{n=0} /[Pp][Pp][Pp][Oo][Ee].*[Ss]ession|PPPoE up|[Ll][Cc][Pp] opened/{n++} END{print n+0}')
   fn=$(f1py 64 1472 1); echo "     DF 1500 B -> ${fn:-nothing} (PPPoE lines in the recent serial: $ppp)"
   case "$fn" in
     "3 4 10.99.0.1 "*) chk 0 "F1: a 1500-byte DF datagram over the AP's PPPoE gets Fragmentation Needed from the AP itself, MTU ${fn##* } (no PMTU black hole)" ;;
     "3 4 "*) chk 0 "PMTU: a 1500-byte DF datagram gets Fragmentation Needed from the upstream router ${fn#3 4 } (MTU ${fn##* }), translated back through the AP's NAT (RFC 5508): no black hole" ;;
     none) if [ "${ppp:-0}" = 0 ]; then skp "F1 PMTU: no Fragmentation Needed and the WAN does not look like PPPoE (MTU 1500: nothing to report)"; else chk 1 "F1: DF 1500 B over PPPoE got no Fragmentation Needed (black hole)"; fi ;;
+    "local 90") chk 0 "F1 PMTU: the Pi already holds a path MTU below 1500 for this destination (EMSGSIZE): learned from an earlier Fragmentation Needed" ;;
     *) chk 1 "F1: unexpected answer to a 1500-byte DF datagram: $fn" ;;
   esac
 fi

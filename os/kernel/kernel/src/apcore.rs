@@ -114,20 +114,24 @@ fn icmp_feedback<N: ApNic>(frame: &[u8], mtu: usize, cfg: &FwdCfg, c: &mut FwdCo
     let tot = u16::from_be_bytes([frame[16], frame[17]]) as usize;
     let df = frame[20] & 0x40 != 0;
     let head = if frame[22] <= 1 {
-        c.icmp_ttl += 1;
         [11u8, 0, 0, 0, 0, 0, 0, 0]
     } else if tot > mtu && df {
-        c.icmp_frag_needed += 1;
         let m = (mtu as u16).to_be_bytes();
         [3u8, 4, 0, 0, 0, 0, m[0], m[1]]
     } else {
         return false;
     };
-    // built first: a packet that gets no answer (an ICMP error, a broadcast source) spends no rate budget
+    // built first: a packet that gets no answer (an ICMP error, a broadcast source) spends no rate budget. The
+    // counters count errors SENT (review 2026-12-09: they went up for withheld and rate-limited ones too).
     let mut out = [0u8; 128];
     if let Some(k) = arch_aarch64::reject::icmp4_error(frame, &cfg.our_ip, &cfg.me, head, &mut out) {
         if icmp_ok(c, nic) {
             let _ = reply(&out[..k]);
+            if head[0] == 11 {
+                c.icmp_ttl += 1;
+            } else {
+                c.icmp_frag_needed += 1;
+            }
         }
     }
     true
@@ -1286,9 +1290,16 @@ pub fn client6<N: ApNic>(
     reply: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Client6 {
     use arch_aarch64::ip6lan::LanAction;
-    match v6.on_lan(frame, now_ms, v6buf) {
-        LanAction::Reply(k) => Client6::Reply(k),
-        LanAction::Forward(k) => {
+    // F1 (review 2026-12-09): an ICMPv6 error is judged like the packet it answers. Policy, A-01 and the IDS run first;
+    // only a packet they would let out gets Time Exceeded / Packet Too Big, as `icmp_feedback` on the IPv4 path.
+    let (k, err) = match v6.on_lan(frame, now_ms, v6buf) {
+        LanAction::Reply(k) => return Client6::Reply(k),
+        LanAction::Forward(k) => (k, false),
+        LanAction::Error(k) => (k, true),
+        _ => return Client6::Ignored,
+    };
+    {
+        {
             // A-01 (operator 2026-11-17): an upstream ULA (fc00::/7) is refused unless an owner exception or an explicit
             // POLICY ACL `allow` covers it — the same fast reject as a `lan in` block, attributed for Mission Control
             let mut a01 = false;
@@ -1346,6 +1357,9 @@ pub fn client6<N: ApNic>(
                     };
                     if crate::rules::with_v6_attr(attr, frame.len() >= 54, || crate::packet::verdict_lan(frame)).1 == crate::packet::DROP {
                         Client6::IdsDrop
+                    } else if err {
+                        v6.stats.err_tx += 1;
+                        Client6::Reply(k)
                     } else if wan_usable && nic.wan_tx6(&v6buf[..k]) {
                         v6.commit(now_ms);
                         Client6::Forwarded(true)
@@ -1367,7 +1381,6 @@ pub fn client6<N: ApNic>(
                 }
             }
         }
-        _ => Client6::Ignored,
     }
 }
 
@@ -1661,7 +1674,7 @@ pub fn icmp_selftest() -> bool {
     let ck = hal::inet_csum(&e[14..34], 0);
     e[24..26].copy_from_slice(&ck.to_be_bytes());
     let r0 = replies;
-    let no_err_on_err = !go!(&e[..n]) && replies == r0 && nic.wan_n == 0;
+    let no_err_on_err = !go!(&e[..n]) && replies == r0 && nic.wan_n == 0 && c.icmp_ttl == 1;
     // 3. a 1600-byte DF datagram over the 1500 WAN: Fragmentation Needed with next-hop MTU 1500
     let mut big = [0u8; 1700];
     big[..42].copy_from_slice(&f[..42]);
@@ -1694,7 +1707,8 @@ pub fn icmp_selftest() -> bool {
         let _ = go!(&f[..n]);
     }
     let answered = replies - r2;
-    let limited = answered == 18 && c.icmp_limited == 12; // tests 1 and 3 used 2 of this second's 20
+    // tests 1 and 3 used 2 of this second's 20; only the errors sent are counted (1 + 18)
+    let limited = answered == 18 && c.icmp_limited == 12 && c.icmp_ttl == 19;
     let pass = ttl && no_err_on_err && df && frag && limited;
     arch_aarch64::_print(format_args!(
         " [P-ap-icmp] {} — F1: TTL 1 -> Time Exceeded from the AP={} | ICMP error never answered={} | DF 1600 B over MTU 1500 -> Frag Needed (MTU 1500)={} | no DF -> 2 fragments, last at offset 185, NATed, checksums valid={} | burst of 30: answered {} (18 after 2 earlier), limited {}={}\n",
