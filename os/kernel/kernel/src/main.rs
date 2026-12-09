@@ -2798,6 +2798,68 @@ fn sepdiag_boot_selftests() -> bool {
         kprint!("   [SEPDIAG-D7] distinct-key set: colliding keys counted once each, a third counted, a new window empty => {}\n", if pass { "PASS" } else { "FAIL" });
         all &= pass;
     }
+    // Audit A1 (2026-12-09): the AP DHCP server answers only a station speaking for itself. A DISCOVER whose BOOTP
+    // chaddr is the frame's source MAC passes; one naming another MAC (a forged RELEASE / pool exhaustion) is refused
+    // and counted. (`cyw43::ap_handle_data_into` calls the same check; the radio driver is CM5-only.)
+    {
+        let sta = [0x02u8, 0x11, 0x22, 0x33, 0x44, 0x55];
+        let mut f = [0u8; 300];
+        f[0..6].copy_from_slice(&[0xff; 6]);
+        f[6..12].copy_from_slice(&sta);
+        f[12] = 0x08;
+        f[14] = 0x45;
+        f[23] = 17;
+        f[34..36].copy_from_slice(&68u16.to_be_bytes());
+        f[36..38].copy_from_slice(&67u16.to_be_bytes());
+        f[42] = 1; // BOOTREQUEST
+        f[42 + 28..42 + 34].copy_from_slice(&sta); // chaddr
+        f[42 + 236..42 + 240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
+        f[282..286].copy_from_slice(&[53, 1, 1, 0xff]); // DISCOVER, end
+        let mut dh = arch_aarch64::dhcpd::ApDhcp::new();
+        let req = hal::dhcpwire::parse_client(&f);
+        let own = arch_aarch64::dhcpd::chaddr_ok(&f, &req, &mut dh);
+        f[6..12].copy_from_slice(&[0x02, 0x66, 0x66, 0x66, 0x66, 0x66]); // another station sends it
+        let spoof = arch_aarch64::dhcpd::chaddr_ok(&f, &hal::dhcpwire::parse_client(&f), &mut dh);
+        let pass = req.mt == 1 && own && !spoof && dh.chaddr_spoof == 1;
+        kprint!("   [SEPDIAG-A1] DHCP chaddr must be the sender: DISCOVER parsed mt={} | own accepted={} | spoofed accepted={} chaddr_spoof={} => {}\n",
+            req.mt, own, spoof, dh.chaddr_spoof, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
+    // Audit A4 (2026-12-09): rule 127. An attacker who asks who-has for a victim and then "answers" it himself is not
+    // solicited (fires); a real proxy answer to another host's question stays silent AND leaves the victim's binding,
+    // so the victim's next reply is not flagged.
+    {
+        fn arp(op: u8, sha: [u8; 6], sip: [u8; 4], tha: [u8; 6], tip: [u8; 4]) -> [u8; 42] {
+            let mut f = [0u8; 42];
+            f[0..6].copy_from_slice(&[0xff; 6]);
+            f[6..12].copy_from_slice(&sha);
+            f[12] = 0x08;
+            f[13] = 0x06;
+            f[14..22].copy_from_slice(&[0, 1, 8, 0, 6, 4, 0, op]);
+            f[22..28].copy_from_slice(&sha);
+            f[28..32].copy_from_slice(&sip);
+            f[32..38].copy_from_slice(&tha);
+            f[38..42].copy_from_slice(&tip);
+            f
+        }
+        let (mv, ma, mh, mr) = ([2u8, 0, 0, 0, 0x80, 1], [2u8, 0, 0, 0, 0x81, 1], [2u8, 0, 0, 0, 0x82, 1], [2u8, 0, 0, 0, 0x83, 1]);
+        let (v, a, h) = ([10u8, 99, 0, 80], [10u8, 99, 0, 81], [10u8, 99, 0, 82]);
+        let t = 5_000u64;
+        rules::arp_binding_reset();
+        let _ = rules::arp_binding_conflict(&arp(2, mv, v, [0; 6], v), t); // the victim's address is bound to its MAC
+        let _ = rules::arp_binding_conflict(&arp(1, ma, a, [0; 6], v), t + 1); // the attacker asks for it ...
+        let self_answer = rules::arp_binding_conflict(&arp(2, ma, v, ma, a), t + 1).is_some(); // ... and answers it
+        rules::arp_binding_reset();
+        let _ = rules::arp_binding_conflict(&arp(2, mv, v, [0; 6], v), t + 10);
+        let _ = rules::arp_binding_conflict(&arp(1, mh, h, [0; 6], v), t + 11); // a host asks; a proxy (router) answers
+        let proxy = rules::arp_binding_conflict(&arp(2, mr, v, mh, h), t + 11).is_some();
+        let owner_after = rules::arp_binding_conflict(&arp(2, mv, v, mh, h), t + 12).is_some();
+        rules::arp_binding_reset();
+        let pass = self_answer && !proxy && !owner_after;
+        kprint!("   [SEPDIAG-A4] rule 127: self-solicited forged reply fired={} (want true) | proxy answer fired={} | owner after the proxy fired={} => {}\n",
+            self_answer, proxy, owner_after, if pass { "PASS" } else { "FAIL" });
+        all &= pass;
+    }
     // F4/F7/L1 structural + exemption: not host-frame-drivable (NICs pad runts to 60 B and enforce MTU 1522; L1 never
     // fires), so the DECISION is proven through the real datapath entry `packet::verdict`.
     {
@@ -4119,7 +4181,7 @@ fn cm5_p10_probe() {
                         const NAT_TRACE_N: u32 = 60;
                         let mut nat_trace = 0u32;
                         // eth1 LAN port: same DHCP/ARP server + NAT over the RTL8111 rings.
-                        let (mut lan_frames, mut lan_served, mut lan_tx_fail) = (0u32, 0u32, 0u32);
+                        let (mut lan_frames, mut lan_served, mut lan_tx_fail, mut eth1_ids_drop) = (0u32, 0u32, 0u32, 0u32);
                         let mut ebuf = [0u8; 2048];
                         let mut erep = [0u8; 400];
                         let pool_base = offer_ip; // MAC-bound pool .10 .. .10+AP_LEASES
@@ -5958,7 +6020,16 @@ fn cm5_p10_probe() {
                                                 lan_frames += 1;
                                                 let client_dns = our_ip; // the AP/LAN gateway resolves (forwarded upstream)
                                                 let lan_mac = uplink::ETH1_MAC;
-                                                let (act, m) = cyw43::ap_handle_data_into(&ebuf[..n], &lan_mac, &our_ip, &pool_base, &client_dns, &mut dh, &mut erep);
+                                                // Audit A3 (2026-12-09): the PS-13 gate on the wired port too - ARP / VLAN-tagged frames pass the
+                                                // IDS before anything answers them (rules 101 / 102 / 110 / 112 / 127 judge wired clients); a
+                                                // DROP is not answered, served or forwarded.
+                                                let ids_drop = apcore::lan_ids_first(&ebuf[..n]) && packet::verdict_lan(&ebuf[..n]).1 == packet::DROP;
+                                                let (act, m) = if ids_drop {
+                                                    eth1_ids_drop += 1;
+                                                    (0u8, 0usize)
+                                                } else {
+                                                    cyw43::ap_handle_data_into(&ebuf[..n], &lan_mac, &our_ip, &pool_base, &client_dns, &mut dh, &mut erep)
+                                                };
                                                 discovery::observe(&ebuf[..n]); // D2 on the wired LAN too
                                                 if m > 0 {
                                                     if arch_aarch64::rtl8111::tx_frame(&erep[..m]) {
@@ -6616,12 +6687,12 @@ fn cm5_p10_probe() {
                                                 shield::counter(shield::Verdict::DohSeen) + shield::counter(shield::Verdict::DohBlocked), shield::counter(shield::Verdict::DotRefused),
                                                 core::str::from_utf8(&lb[..ll]).unwrap_or("?"), lc >> 24, (lc >> 16) & 0xff, (lc >> 8) & 0xff, lc & 0xff);
                                         }
-                                        kprint!("   [P11-AP3 beat] assocs={} keyed={} leaves={} wifi_frames={} leases={} arp_replies={} | wan lease={}.{}.{}.{} arp_answered={} gw_refresh={} | nat out={} in={} out_drop={} in_drop={} frag_drop={} too_big={} mss={} alloc={} evict={} dns_redir={} gem_tx_fail={} wifi_tx_fail={} wan_retries={} renewals={} | ids_drop out={} in={} bind_drop={} | lan frames={} served={} tx_fail={} nolink/busy={}/{} pool={}/{}\n",
-                                            assocs, keyed, leaves, wifi_frames, dh.acks_tx, dh.arp_replies,
-                                            up.dhcp.yiaddr[0], up.dhcp.yiaddr[1], up.dhcp.yiaddr[2], up.dhcp.yiaddr[3], wan_arp, wan_gw_refresh,
+                                        kprint!("   [P11-AP3 beat] assocs={} keyed={} leaves={} wifi_frames={} leases={} arp_replies={} chaddr_spoof={} | wan lease={}.{}.{}.{} arp_answered={} gw_refresh={} gw_claims={} | nat out={} in={} out_drop={} in_drop={} frag_drop={} too_big={} mss={} alloc={} evict={} dns_redir={} gem_tx_fail={} wifi_tx_fail={} wan_retries={} renewals={} | ids_drop out={} in={} bind_drop={} | lan frames={} served={} tx_fail={} nolink/busy={}/{} ids_drop={} pool={}/{}\n",
+                                            assocs, keyed, leaves, wifi_frames, dh.acks_tx, dh.arp_replies, dh.chaddr_spoof,
+                                            up.dhcp.yiaddr[0], up.dhcp.yiaddr[1], up.dhcp.yiaddr[2], up.dhcp.yiaddr[3], wan_arp, wan_gw_refresh, uplink::gw_unsolicited(),
                                             nst.out_fwd, nst.in_fwd, nst.out_drop, nst.in_drop, nst.in_frag_drop, nst.in_too_big, nst.mss_clamped, nst.table_alloc, nst.table_evict, nst.dns_redirect,
                                             fc.nat_tx_fail, nat_wifi_tx_fail, wan_retries, wan_renewals, ids_drop_out, ids_drop_in, bind_drop,
-                                            lan_frames, lan_served, lan_tx_fail, arch_aarch64::rtl8111::tx_refused().0, arch_aarch64::rtl8111::tx_refused().1, dh.active(), cyw43::AP_LEASES);
+                                            lan_frames, lan_served, lan_tx_fail, arch_aarch64::rtl8111::tx_refused().0, arch_aarch64::rtl8111::tx_refused().1, eth1_ids_drop, dh.active(), cyw43::AP_LEASES);
                                         #[cfg(feature = "conring")]
                                         arch_aarch64::console_defer::end();
                                         last_beat = t;
