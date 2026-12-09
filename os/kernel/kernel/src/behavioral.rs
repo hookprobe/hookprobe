@@ -68,6 +68,10 @@ pub static NOW_SECS_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic:
 /// so the address is the only signal there. Anything that decides "is the SENDER a LAN device" on a routed path
 /// must use the ingress port (`packet::verdict_lan` / `verdict_wan`, `packet::ingress_side`), as rules 1/2/3 and
 /// rule 126 do.
+///
+/// Audit D9: unlike `net::is_lan_v4` it leaves out CGNAT 100.64/10 on purpose. On this router 100.64/10 is the
+/// ISP side (a CGNAT WAN), so a LAN device sending there is "external" for exfil and not "lateral"; `is_lan_v4`
+/// counts it private because it only keys meters (rules 132/133), where the direction does not matter.
 #[inline]
 pub fn is_internal(ip: u32) -> bool {
     let o = ip.to_be_bytes();
@@ -501,6 +505,9 @@ static BF_WIN: [AtomicU64; BRUTE_SLOTS] = [const { AtomicU64::new(0) }; BRUTE_SL
 static BF_COUNT: [AtomicU64; BRUTE_SLOTS] = [const { AtomicU64::new(0) }; BRUTE_SLOTS];
 static BF_ANSWERED: [AtomicU64; BRUTE_SLOTS] = [const { AtomicU64::new(0) }; BRUTE_SLOTS];
 static BF_FIRED: [AtomicU64; BRUTE_SLOTS] = [const { AtomicU64::new(0) }; BRUTE_SLOTS];
+/// Audit D9: the tuple `BF_FIRED` belongs to. A colliding tuple that takes the slot starts with no cooldown
+/// (before, it inherited the evicted tuple's and stayed silent for up to `BRUTE_COOLDOWN_SECS`).
+static BF_FIRED_KEY: [AtomicU64; BRUTE_SLOTS] = [const { AtomicU64::new(0) }; BRUTE_SLOTS];
 /// Slow tier (detection benchmark 2026-11-09: one attempt every 30 s never reached 20 per minute): the same
 /// (client, server, service) with `BRUTE_SLOW_THRESHOLD` attempts in `BRUTE_SLOW_SECS`, answered.
 pub const BRUTE_SLOW_THRESHOLD: u64 = 30;
@@ -558,9 +565,9 @@ pub fn brute_attempt_at(src: u32, dst: u32, port: u16, now: u64) -> bool {
         BFS_COUNT[s].fetch_add(1, Ordering::Relaxed) + 1 >= BRUTE_SLOW_THRESHOLD && BFS_ANSWERED[s].load(Ordering::Relaxed) != 0
     };
     if slow {
-        let last = BF_FIRED[s].load(Ordering::Relaxed);
+        let last = brute_fired(s, k);
         if last == 0 || now.saturating_sub(last) >= BRUTE_COOLDOWN_SECS {
-            BF_FIRED[s].store(now.max(1), Ordering::Relaxed);
+            brute_set_fired(s, k, now);
             return true;
         }
     }
@@ -575,12 +582,22 @@ pub fn brute_attempt_at(src: u32, dst: u32, port: u16, now: u64) -> bool {
     if n < BRUTE_THRESHOLD || BF_ANSWERED[s].load(Ordering::Relaxed) == 0 {
         return false;
     }
-    let last = BF_FIRED[s].load(Ordering::Relaxed);
+    let last = brute_fired(s, k);
     if last != 0 && now.saturating_sub(last) < BRUTE_COOLDOWN_SECS {
         return false;
     }
-    BF_FIRED[s].store(now.max(1), Ordering::Relaxed);
+    brute_set_fired(s, k, now);
     true
+}
+
+/// When this slot last fired FOR TUPLE `k` (0 = never, or another tuple fired it).
+fn brute_fired(s: usize, k: u64) -> u64 {
+    if BF_FIRED_KEY[s].load(Ordering::Relaxed) == k { BF_FIRED[s].load(Ordering::Relaxed) } else { 0 }
+}
+
+fn brute_set_fired(s: usize, k: u64, now: u64) {
+    BF_FIRED_KEY[s].store(k, Ordering::Relaxed);
+    BF_FIRED[s].store(now.max(1), Ordering::Relaxed);
 }
 
 /// Clear the table (tests).
@@ -588,6 +605,7 @@ pub fn brute_reset() {
     for s in 0..BRUTE_SLOTS {
         BF_KEY[s].store(0, Ordering::Relaxed);
         BF_FIRED[s].store(0, Ordering::Relaxed);
+        BF_FIRED_KEY[s].store(0, Ordering::Relaxed);
         BFS_KEY[s].store(0, Ordering::Relaxed);
     }
 }
@@ -620,10 +638,16 @@ pub fn brute_selftest() -> bool {
     let mut mgmt = false;
     for i in 0..40u64 { mgmt |= brute_attempt_at(fnet | 5, srv, 22, t + i); brute_answer_at(srv, fnet | 5, 22, t + i); }
     brute_reset();
-    let pass = burst && !closed && !few && !spread && !mgmt;
+    // audit D9: a cooldown belongs to the tuple that fired, not to the slot (a colliding tuple starts clean)
+    brute_set_fired(5, 0x1111, t);
+    let own_cooldown = brute_fired(5, 0x1111) == t;
+    let collider_clean = brute_fired(5, 0x2222) == 0;
+    brute_reset();
+    let per_key = own_cooldown && collider_clean;
+    let pass = burst && !closed && !few && !spread && !mgmt && per_key;
     arch_aarch64::_print(format_args!(
-        " [P-brute] {} — rule 124 brute force (T1110, observe-only): answered 40-attempt burst on :22 fires once={} | closed service (never answered) silent={} | 5 legit logins silent={} | one-per-port spread silent={} | management floor exempt={}\n",
-        if pass { "PASS" } else { "FAIL" }, burst, !closed, !few, !spread, !mgmt
+        " [P-brute] {} — rule 124 brute force (T1110, observe-only): answered 40-attempt burst on :22 fires once={} | closed service (never answered) silent={} | 5 legit logins silent={} | one-per-port spread silent={} | management floor exempt={} | cooldown per tuple, not per slot (D9)={}\n",
+        if pass { "PASS" } else { "FAIL" }, burst, !closed, !few, !spread, !mgmt, per_key
     ));
     pass
 }

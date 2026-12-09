@@ -588,8 +588,9 @@ pub const RULE_ROGUE_RA: u16 = 121;
 /// per window) → `FloodRate` → self-reverting `RateLimit` on ANY port — rate reality,
 /// identity-blind, the one RA arm the security-auditor ruling approved to arm now.
 pub const RULE_RA_FLOOD: u16 = 122;
-/// A9-7: an IPv6 frame whose extension chain `parse_ipv6` refuses (evasion made
-/// VISIBLE, observe-only — never a drop).
+/// A9-7: an IPv6 frame whose extension chain `parse_ipv6` refuses (evasion made VISIBLE). Audit D3, operator
+/// 2026-12-09: the frame is DROPPED (fail-closed, as `classify` always did for an unparseable frame) and the event
+/// says so; before, the event said Observe while the same frame was dropped a few lines later.
 pub const RULE_IPV6_UNPARSEABLE: u16 = 123;
 
 /// Distinct-source-MAC-per-window thresholds (ADR 0023 D12). Access is tight; the
@@ -668,11 +669,15 @@ pub fn l2_stateful_verdict(frame: &[u8], src: u32, port: u64, port_role: PortRol
         }
     } else if crate::net::ipv6_unparseable(frame) {
         // A9-7: an IPv6 extension chain parse_ipv6 refuses is INVISIBLE to the RA-guard
-        // (an RA behind a padded Hop-by-Hop chain bypasses it silently). Surface it as
-        // an observe-level finding so evasion is SEEN — never a drop (legit ext-header
-        // users exist; Behavioral is Observe by construction).
-        let v = verdict::decide_l2(FindingClass::Behavioral, ctx);
+        // (an RA behind a padded Hop-by-Hop chain bypasses it silently). Audit D3 (operator
+        // 2026-12-09: record the drop): it is a malformed frame, dropped here with the event
+        // naming the drop. `classify` dropped it anyway (`parse` -> None); the management
+        // floor still never enforces (`decide_l2` -> Allowlisted).
+        let v = verdict::decide_l2(FindingClass::MalformedFrame, ctx);
         fire(RULE_IPV6_UNPARSEABLE, SEV_LOW, v, mac_attr as u32);
+        if v.is_drop() {
+            return Some(v);
+        }
         if observed.is_none() {
             observed = Some(v);
         }
@@ -1355,13 +1360,13 @@ pub fn beacon_verdict(src: u32, dst: u32, dst_port: u16) -> Option<Verdict> {
 
 /// Rule 125 — a TLS ClientHello whose JA4 is in the signed IOC pack (observe-only, like every IOC match).
 pub fn tls_ioc_verdict(src: u32) {
-    let _ = behavioral_verdict(RULE_TLS_IOC, src, crate::corroboration::AXIS_BEACON);
+    let _ = behavioral_verdict(RULE_TLS_IOC, src, crate::corroboration::AXIS_REPUTATION); // audit D9: an IOC match is reputation
 }
 
 /// Rule 126 — TLS to a Shield-blocked name: DNS protection was bypassed (DoH / hard-coded IP / stale
 /// answer). Observe-only; enforcing on SNI would be a separate policy decision.
 pub fn tls_bypass_verdict(src: u32) {
-    let _ = behavioral_verdict(RULE_TLS_BYPASS, src, crate::corroboration::AXIS_BEACON);
+    let _ = behavioral_verdict(RULE_TLS_BYPASS, src, crate::corroboration::AXIS_DNS); // audit D9: a DNS bypass is the DNS axis
 }
 
 /// Rule 124 brute force — a connection ATTEMPT (SYN-only) to an admin service; fires (observe-only) once per
@@ -1370,7 +1375,7 @@ pub fn brute_verdict(src: u32, dst: u32, dst_port: u16) -> Option<Verdict> {
     if !crate::behavioral::brute_attempt_at(src, dst, dst_port, crate::behavioral::now_secs()) {
         return None;
     }
-    Some(behavioral_verdict(RULE_BRUTE, src, crate::corroboration::AXIS_LATERAL))
+    Some(behavioral_verdict(RULE_BRUTE, src, crate::corroboration::AXIS_SCAN)) // audit D9: active probing of one service, not fan-out
 }
 
 /// M2.4 / LATERAL (A10 detection-half) — one internal source fanning out across many
