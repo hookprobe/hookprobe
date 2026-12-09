@@ -64,3 +64,55 @@ if [ -n "$HITS" ]; then
   echo; echo "First hits per rule (rule label t src dst dport):"; echo "$HITS" | sed 's/^/  /'
   [ -n "$REP" ] && { echo; echo "## First hits per rule"; echo; echo '```'; echo "$HITS"; echo '```'; } >> "$REP"
 fi
+# Audit D10: the second pass replays the same corpus through the AP's own entry points (client4 / forward4 with SNAT,
+# lan_ids_first, wan4 after the reply is addressed to the WAN, WAN ARP consumed by the uplink). ci.sh gates both
+# passes; the comparison names any (rule, class) pair the direct replay raises and the AP path does not.
+APOUT=$(grep -a "\[DETBENCH-AP\]" "$RAW")
+if ! grep -q "DETBENCH-AP\] DONE" <<<"$APOUT"; then
+  echo; echo "AP-path pass (audit D10): no DONE marker — it did not finish"; exit 1
+fi
+python3 - "$APOUT" "$OUT" "$REP" <<'PY'
+import re, sys
+ap, gate, rep = sys.argv[1], sys.argv[2], sys.argv[3]
+def parse(out):
+    labels, rows, frames, paths = [], [], {}, []
+    for l in out.splitlines():
+        m = re.search(r"\] path=(\S+)(.*)", l)
+        if m:
+            paths.append((m.group(1), dict((k, int(v)) for k, v in re.findall(r"(\S+)=(\d+)", m.group(2)))))
+            continue
+        if re.search(r"\] drop rule=", l):
+            continue
+        m = re.search(r"label=(\S+) frames=(\d+) drops=(\d+)", l)
+        if m:
+            labels.append(m.group(1)); frames[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+        m = re.search(r'rule=(\d+) msg="([^"]*)"(.*)', l)
+        if m:
+            rows.append((int(m.group(1)), m.group(2), dict((k, int(v)) for k, v in re.findall(r"(\S+)=(\d+)", m.group(3)))))
+    return labels, rows, frames, paths
+labels, rows, frames, paths = parse(ap)
+_, grows, gframes, _ = parse(gate)
+md = ["", "## AP-path pass (audit D10)", "",
+      "The same corpus through the AP's own entry points: `client4` (lease binding, parse, IDS, relay, `forward4` with",
+      "SNAT, exfil and Shield), `lan_ids_first`, `wan4` after a reply is addressed to the WAN address and its SNAT port,",
+      "WAN ARP consumed by the uplink. IPv6 still replays directly.", "",
+      "| label | frames | dropped (gate pass) | dropped (AP path) | alerts (gate pass) | alerts (AP path) |", "|---|---|---|---|---|---|"]
+tot = lambda rs, l: sum(c.get(l, 0) for _, _, c in rs)
+for l in labels:
+    md.append(f"| {l} | {frames[l][0]} | {gframes.get(l, (0, 0))[1]} | {frames[l][1]} | {tot(grows, l)} | {tot(rows, l)} |")
+md += ["", "| rule | " + " | ".join(labels) + " |", "|---" * (len(labels) + 1) + "|"]
+for rid, msg, c in rows:
+    md.append(f"| {rid} {msg} | " + " | ".join(str(c.get(l, 0)) for l in labels) + " |")
+md += ["", "What the AP path did with the frames:", "", "| path | " + " | ".join(labels) + " |", "|---" * (len(labels) + 1) + "|"]
+for name, c in paths:
+    if any(c.values()):
+        md.append(f"| {name} | " + " | ".join(str(c.get(l, 0)) for l in labels) + " |")
+missed = [l for l in labels[1:] if l != "dga" and tot(rows, l) == 0]
+lost = sorted(set((rid, l) for rid, _, gc in grows for l in labels if gc.get(l, 0) and not any(r == rid and c.get(l, 0) for r, _, c in rows)))
+md += ["", f"**Attack classes with no alert on the AP path:** {', '.join(missed) if missed else 'none'}.",
+       f"**(rule, class) pairs the gate pass raises and the AP path does not:** {', '.join(f'{r}/{l}' for r, l in lost) if lost else 'none'}."]
+text = "\n".join(md)
+print(text)
+if rep:
+    open(rep, "a").write(text + "\n")
+PY
