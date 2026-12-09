@@ -6,7 +6,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 python3 -I "$HERE/gen-attacks.py" "$D" >/dev/null || { echo "gen-attacks.py failed"; exit 1; }
 L=""
-for c in dga portscan c2port ssh_brute beacon arp_spoof exfil lateral syn_victim ssdp_reflect udp_flood port_sweep wan_portscan wan_synflood wan_udpflood; do L="$L $c:$D/$c.pcap"; done
+for c in dga portscan c2port ssh_brute beacon arp_spoof exfil lateral syn_victim ssdp_reflect udp_flood port_sweep wan_portscan wan_synflood wan_udpflood v6_portscan v6_wan_scan vlan_stack arp_malformed mac_flood bcast_storm; do L="$L $c:$D/$c.pcap"; done
 python3 -I "$HERE/gen-attacks.py" "$D/ev" --evasive >/dev/null || { echo "gen-attacks.py --evasive failed"; exit 1; }
 for c in slowscan jitterbeacon slowexfil dnstunnel slowbrute; do L="$L $c:$D/ev/$c.pcap"; done
 python3 -I "$HERE/pcap2hqdb.py" "$D/attacks.img" --stagger 7200 $L >/dev/null || { echo "pcap2hqdb.py failed"; exit 1; }
@@ -28,7 +28,10 @@ def check(t, name):
             tot[l] += int(v)
             if int(v) > 30:  # one rule, one episode: the 60 s de-dup allows ~1/min, episodes run <= 2 h with gaps
                 storms.append(f"{name} {l}: {v} x '{cells[0]}' (storm)")
-    bad = [f"{name} {l}: no alert" for l in labels if l != "dga" and tot[l] == 0] + storms
+    # D10 step 3: the IPv6 detectors run on the AP's IPv6 entry points (client6 / wan6); the direct replay has no IPv6
+    # router, so the v6_ classes are gated on the AP-path pass only
+    skip = (lambda l: l.startswith("v6_")) if name == "direct" else (lambda l: False)
+    bad = [f"{name} {l}: no alert" for l in labels if l != "dga" and tot[l] == 0 and not skip(l)] + storms
     if tot.get("dga", 0) == 0:
         bad.append(f"{name} dga: no alert")
     return bad
