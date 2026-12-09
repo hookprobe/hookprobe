@@ -63,6 +63,12 @@ pub fn reject4(f: &[u8], router: &[u8; 4], mac: &[u8; 6], out: &mut [u8]) -> Opt
     if ihl < 20 || tot < ihl || f[30] >= 224 || f[30..34] == [255; 4] {
         return None;
     }
+    // Audit C5 (2026-12-09), RFC 1122 §3.2.2 / RFC 1812 §4.3.2.7: no answer to a non-first fragment (its "TCP header"
+    // is payload bytes - a forged RST built from them), nor to a source that names no single host (0.0.0.0,
+    // limited broadcast, multicast, loopback) - the reply would be a reflection.
+    if u16::from_be_bytes([f[20], f[21]]) & 0x1fff != 0 || f[26] == 0 || f[26] == 127 || f[26] >= 224 {
+        return None;
+    }
     let ip = &f[14..14 + tot];
     let proto = ip[9];
     // PS-38: the longest answer is 14 + 20 + 8 + (60 + 8) = 110 bytes (an ICMP error quoting a 60-byte header + 8);
