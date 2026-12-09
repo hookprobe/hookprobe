@@ -459,7 +459,20 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
                 crate::planner::get(src)
             };
             return match ans {
-                crate::planner::Answer::Done(view) => json(scratch, |w| w.raw(core::str::from_utf8(view).unwrap_or("{}"))),
+                // The owner object with the kernel's two card fields first (Conductor 2026-12-09): `computed_at`, when the
+                // job ended (epoch seconds, as every `ts`), and `explains`, the detection the job answered for.
+                crate::planner::Answer::Done(view, done_ticks, det) => json(scratch, |w| {
+                    use core::fmt::Write as _;
+                    let body = core::str::from_utf8(view).unwrap_or("{}");
+                    let _ = write!(w, "{{\"computed_at\":{},\"ttl_s\":{},\"explains\":{{\"rule\":{},\"device\":\"{}.{}.{}.{}\",\"ts\":{}}}",
+                        crate::mcstate::TsMs(st.epoch_ms(done_ticks)), crate::planner::TTL_S, det.rule_id,
+                        det.src >> 24, (det.src >> 16) & 0xff, (det.src >> 8) & 0xff, det.src & 0xff, crate::mcstate::TsMs(det.ts_ms));
+                    match body.strip_prefix('{').map(str::trim_start) {
+                        Some(rest) if rest.starts_with('}') => w.raw(rest),
+                        Some(rest) => { w.raw(","); w.raw(rest) }
+                        None => w.raw("}"),
+                    }
+                }),
                 crate::planner::Answer::Pending => json(scratch, |w| w.raw("{\"pending\":true}")),
                 crate::planner::Answer::Refused(code, why) => json(scratch, |w| {
                     w.raw("{\"error\":");
