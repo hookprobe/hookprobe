@@ -102,6 +102,9 @@ gate_g1() {
   HOST_TRIPLE="$(rustc +stable -vV 2>/dev/null | sed -n 's/^host: //p')"
   HOST_TRIPLE="${HOST_TRIPLE:-x86_64-unknown-linux-gnu}"
   step "host tests: heqk hal (policy / ACS / routing units)" bash -c "cd os/kernel/hal && CARGO_TARGET_DIR=$(tdir hal) cargo +stable test --release --target $HOST_TRIPLE"
+  # Neuro doc 97: the bench HTTP lens must equal http_rules_v5.py. Per request on 20,000 generated payloads and per
+  # file on a synthetic pcap corpus (both sides' JSON compared as objects); Neuro runs the same tool on its dev data.
+  step "HTTP lens v5 parity (hal::httplens vs http_rules_v5.py, synthetic)" bash -c "cd tools/build/httplens-parity && CARGO_TARGET_DIR=$(tdir httplens-parity) cargo +stable build --release -q && python3 -I check/req_fuzz.py $(tdir httplens-parity)/release/httplens-parity 20000 97 && python3 -I check/pcap_corpus.py $(tdir httplens-parity)/release/httplens-parity 64"
   step "HBoot byte-identity (OTA prefix pin, tools/ci/hboot_pin.txt)" python3 -I tools/ci/hboot_identity.py --root "$ROOT" --target-dir "$(tdir hboot-pin)"
   step "host tests: heqk boot-abi (fdt, SMP CPU_ON validation)" bash -c "cd os/kernel/boot-abi && CARGO_TARGET_DIR=$(tdir boot-abi) cargo +stable test --release --target $HOST_TRIPLE"
   step "host tests: heqk-worker (SMP worker rings + jobs)" bash -c "cd os/kernel/worker && CARGO_TARGET_DIR=$(tdir worker) cargo +stable test --release --target $HOST_TRIPLE"
