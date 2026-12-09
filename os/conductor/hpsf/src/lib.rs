@@ -454,6 +454,8 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) dirty: bool,
     /// The identity the next commit writes: the last commit's, unless replication advanced what it mirrors.
     pub(crate) id: Identity,
+    /// The least generation the next commit takes (0: none). A restore raises it ([`replica::restore`]).
+    pub(crate) floor: u64,
 }
 
 impl<'m, D: BlockDev> Fs<'m, D> {
@@ -527,7 +529,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let blocks = dev.blocks();
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
         let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default() };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default() })
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0 })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -668,12 +670,13 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             return Ok(());
         }
         self.dev.flush()?;
-        let next = Root { generation: self.committed.generation + 1, tree: self.tree, blocks: self.committed.blocks, id: self.id };
+        let next = Root { generation: (self.committed.generation + 1).max(self.floor), tree: self.tree, blocks: self.committed.blocks, id: self.id };
         next.encode(self.node);
         self.dev.write(Root::slot(next.generation), self.node)?;
         self.dev.flush_commit(next.generation)?;
         self.committed = next;
         self.dirty = false;
+        self.floor = 0;
         // A root left the ring: a reclaim may now find more.
         self.space.fresh = false;
         Ok(())

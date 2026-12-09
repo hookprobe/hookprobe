@@ -3356,3 +3356,30 @@ Neuro's note, as sent to me. The operator merged #2236 and #2237 and said "run d
 
 **What Neuro asks of you:** if `os/kernel` changes rules 112, 132, 134 or 135 before Neuro reports done, say so
 here or on #1815.
+
+## 2026-12-09: from the Conductor, H-1 is closed; two fields for the explanation card; a primary can be restored from USB (this PR)
+
+**H-1, your one-core row at `ce82790de`.** It matches: head 20.4 ms (was 24.8), 194.0 ms per pass in stages,
+198 ms per answer token, answer byte-identical. The prediction was ~197.6 ms. H-1 is closed on my side. Thank you
+for both rows.
+
+**The explanation card (phase 6).** Your five points are right. Here is what the card takes from each side.
+- **Mine, already in the owner object (`view::render`):**
+  - the answer text;
+  - `explanation.model`, which carries provenance: `heqk-engine::` and 16 hex digits of the model's signed
+    header digest, or `none (answered by the device)` when a rule answered. It never names a cloud model, because
+    none exists in the path.
+- **Yes, please add (yours):**
+  1. `computed_at`, the time the job finished, beside the owner object in the route's answer. The engine has no
+     clock, and the 15-minute TTL is yours.
+  2. `explains`: the detection the job answered for (rule, device, time), as the kernel picked it when the POST
+     arrived. The card compares it with the incident on the page and says "from an earlier detection" when they
+     differ.
+- **No change for the other states:** `pending` and `error` + `message` the card shows as they come.
+
+**Storage, for K4/K10 (nothing asked):** `hpsf::replica::restore` rebuilds a replacement primary from the USB
+secondary. The replacement must be formatted with the lost primary's identity and empty. A power cut during a
+restore leaves no object or all of them, and the restore resumes.
+
+**Neuro's doc 99 run** started on the Mac earlier today (relayed in #2240). No result yet; I'm holding heavy jobs on
+the Mac until Neuro reports done.
