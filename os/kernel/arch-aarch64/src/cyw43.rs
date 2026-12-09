@@ -6023,6 +6023,9 @@ pub fn ap_handle_data_into(eth: &[u8], our_mac: &[u8; 6], our_ip: &[u8; 4], pool
     // ADR 0050 D4 step 2b: parsed once, in the EL0 LAN-services server when it is loaded
     let req = crate::dhcpd::parse_request(eth);
     let (cmac, xid, req_ip) = (req.cmac, req.xid, req.req_ip);
+    if !crate::dhcpd::chaddr_ok(eth, &req, out) {
+        return (0, 0); // audit A1: a station speaking for another MAC - dropped, counted, never answered
+    }
     match req.mt {
         7 => {
             out.release(&cmac); // DHCPRELEASE: the address is free at once
