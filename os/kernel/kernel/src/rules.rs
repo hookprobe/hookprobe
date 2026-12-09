@@ -491,11 +491,55 @@ fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
     if !alert_ok_rank(rule_id, src, crate::behavioral::now_secs(), (wire as u8) << 4 | (severity.min(15) as u8)) {
         return;
     }
+    // D10 step 2 (2026-12-09): an outside source on the WAN side can be spoofed, so how many sources there are is
+    // the attacker's choice (a SYN flood from 607 blocklisted addresses raised 607 rule-302 events and flushed the
+    // detection ring). Such events are budgeted per rule; the rest are counted. The wire verdict above is untouched,
+    // and a LAN device's events (internal source) are never budgeted.
+    if crate::packet::ingress_side() == Some(false) && src != 0 && !crate::behavioral::is_internal(src) && !wan_event_ok(rule_id, crate::behavioral::now_secs()) {
+        return;
+    }
     crate::events::push_hit(rule_id, severity as u8, wire as u8, v.class_code(), src);
     // Parity G5: every detection scores by SEVERITY, whatever its wire verdict — an observed beacon,
     // lateral sweep or ARP spoof is a threat even though ADR 0023 forbids dropping it. (Behavioral
     // repeats are already throttled by the refire cooldown, so one noisy source cannot pin the score.)
     telemetry::emit_rule_hit(severity);
+}
+
+/// Events per rule per `WAN_EVENT_WINDOW_SECS` from outside sources on the WAN side (`fire`).
+pub const WAN_EVENT_BUDGET: u32 = 10;
+pub const WAN_EVENT_WINDOW_SECS: u64 = 60;
+const WAN_EV_N: usize = 64;
+static WAN_EV_AT: [core::sync::atomic::AtomicU64; WAN_EV_N] = [const { core::sync::atomic::AtomicU64::new(0) }; WAN_EV_N];
+static WAN_EV_N_: [core::sync::atomic::AtomicU32; WAN_EV_N] = [const { core::sync::atomic::AtomicU32::new(0) }; WAN_EV_N];
+static WAN_EV_RULE: [core::sync::atomic::AtomicU32; WAN_EV_N] = [const { core::sync::atomic::AtomicU32::new(0) }; WAN_EV_N];
+/// Events from outside WAN sources held back by the per-rule budget (the wire verdict was applied to each frame).
+pub static WAN_EVENT_SUPPRESSED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// True if one more outside-source WAN event for `rule_id` fits this window (and counts it). Two rules sharing a slot
+/// just restart each other's window: at worst a few extra events, never a lost first one.
+fn wan_event_ok(rule_id: u16, now: u64) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let i = rule_id as usize % WAN_EV_N;
+    let r = rule_id as u32 + 1;
+    if WAN_EV_RULE[i].load(Relaxed) != r || now.saturating_sub(WAN_EV_AT[i].load(Relaxed)) >= WAN_EVENT_WINDOW_SECS {
+        WAN_EV_RULE[i].store(r, Relaxed);
+        WAN_EV_AT[i].store(now, Relaxed);
+        WAN_EV_N_[i].store(1, Relaxed);
+        return true;
+    }
+    if WAN_EV_N_[i].fetch_add(1, Relaxed) < WAN_EVENT_BUDGET {
+        return true;
+    }
+    WAN_EVENT_SUPPRESSED.fetch_add(1, Relaxed);
+    false
+}
+
+/// Clear the WAN event budget (the detection benchmark, between passes).
+#[cfg_attr(not(feature = "detbench"), allow(dead_code))]
+pub fn wan_event_reset() {
+    for r in WAN_EV_RULE.iter() {
+        r.store(0, core::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 // ---- M2.1: the structural + stateful L2 tier (F6/F7/F8 + mac-flood + broadcast-storm)
