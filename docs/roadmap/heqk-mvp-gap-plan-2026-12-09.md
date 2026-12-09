@@ -69,9 +69,15 @@ Each phase ends with a status comment on tracker #1815. Bench rows run one at a 
 
 ### Phase 2: inspection validated end to end, layer by layer
 
-1. **D10:** the detection benchmark replays through the AP entry points (`client4`, `client6`, `wan4`, LAN ARP). The
-   corpus gains L2 classes: DHCP `chaddr` spoof, gateway ARP spoof, rogue RA from a client, and solicited
-   self-poison (127).
+1. **D10, step 1 done (audit-d10-ap-replay):** a second benchmark pass replays through `client4` / `forward4`
+   (SNAT), `lan_ids_first` and `wan4` (each reply addressed to the WAN and its SNAT port); WAN ARP is consumed as on
+   the board. CI gates both passes. First result: identical to the direct pass on all 17 classes, so the
+   benchmark's "detected" figures hold for the AP's own IPv4/L2 path. **Step 2:**
+   - IPv6 through `client6` / `wan6`;
+   - L2 corpus classes: DHCP `chaddr` spoof, gateway ARP spoof on the WAN, rogue RA from a client, and solicited
+     self-poison (127);
+   - an internet-side flood toward the router's WAN address, the case F3 is about. The corpus has none today:
+     its SYN and reflection victims are LAN-to-LAN, so they take the relay path.
 2. **Metal attack rows on the CM5**, from the Pi client (Wi-Fi) and from eth1, one layer per row:
    - L2: 127 and A1;
    - L3: 302 on the destination;
