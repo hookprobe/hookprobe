@@ -229,6 +229,14 @@ pub fn mac_flood_over(port: u64, mac_key: u64, threshold: u64) -> u64 {
 ///
 /// Returns this source's broadcast/multicast frame count in the current window, this frame included (1 at a new
 /// window). Rule 112 alerts above one level and caps only above a far higher one (Neuro doc 94 R-M7).
+/// Clear the per-source broadcast meters (after the boot IDS bench's synthetic frames).
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))] // reached only from the board's boot bench (`idsbench::run`)
+pub fn bcast_reset() {
+    for t in [&BSRC_KEY, &BSRC_WIN, &BSRC_COUNT] {
+        t.iter().flatten().for_each(|a| a.store(0, Ordering::Relaxed));
+    }
+}
+
 pub fn bcast_count_src(port: u64, mac_key: u64) -> u64 {
     let p = (port as usize) % FANOUT_PORTS;
     let i = slot(mac_key, BCAST_SRC);
