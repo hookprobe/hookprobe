@@ -85,7 +85,20 @@ fn build(kind: usize, out: &mut [u8; 1514]) -> usize {
 }
 
 /// Run the bench: `iters` verdicts per kind. Returns the mix-average ns/packet (0 if the timer is unusable).
+/// Its frames are synthetic: the hits they raise are muted (no event, no evidence record), and the meters they filled
+/// are cleared afterwards, so live traffic starts from a clean state. The verdict work being timed is unchanged.
 pub fn run(iters: u32) -> u64 {
+    let m0 = crate::events::mute(true);
+    let r = run_timed(iters);
+    let muted = crate::events::mute(false).wrapping_sub(m0);
+    crate::ratelimit::bcast_reset();
+    crate::ratelimit::scan_reset();
+    arch_aarch64::_print(format_args!(" [IDS-BENCH] {} synthetic hit(s) muted (not exported); broadcast and scan meters cleared\n", muted));
+    r
+}
+
+#[cfg_attr(not(feature = "cm5"), allow(dead_code))] // reached only from the board's boot bench (`idsbench::run`)
+fn run_timed(iters: u32) -> u64 {
     const NAMES: [&str; 5] = ["tcp-data-1400", "tcp-ack", "udp-dns", "ipv6-tcp-1274", "arp"];
     let fr = cntfrq().max(1);
     let mut f = [0u8; 1514];
