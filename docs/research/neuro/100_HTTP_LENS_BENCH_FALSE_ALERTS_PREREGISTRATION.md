@@ -1,0 +1,237 @@
+# 100: The bench HTTP lens's false alerts on live traffic, doc 63 criterion 2 (pre-registration, 2026-12-09)
+
+**Status: PRE-REGISTERED, not run.**
+
+**Before any day counts:**
+1. this doc is merged;
+2. HomePods' bench lens passes the device-path check in §3.2;
+3. the operator says go.
+
+The result is appended as §10.
+
+**Asked by:** the plan relayed to HomePods on 2026-12-09 (`os/conductor/WORKER_CORE_SYNC.md`, "yes to a bench HTTP lens").
+Criterion 2 needs a pre-registration before anyone reads the lens's alert counts on live traffic. **Operator go to
+write it:** 2026-12-09, in the Neuro session: "Yes, write prereg".
+
+## 1. Question
+
+Web rules v5 now have:
+- **criterion 1:** they caught a held-out third party's web brute force, XSS and SQLi (doc 97, PASS, #2206);
+- **parity:** HomePods' Rust transcription matches the Python rules exactly on the dev data (§3.1).
+
+What is still missing is doc 63 §2's **criterion 2**: the home false-alert bar, **≤ 0.14 per device-day** (doc 30 M2).
+
+**Question.** Running live and observe-only on HomePods' CM5 bench, does the lens raise at most 0.14
+private-source incidents per device-day?
+
+**What a PASS can claim, stated now.**
+- The bench has about **one client device** (a Pi 4 on the CM5's access point), about one device-day per calendar
+  day.
+- That is a bench, not a household with people, phones and laptops.
+- So a PASS shows only that **the lens ran live on a heqk device without false alerts on that bench's traffic.**
+- Doc 63's web row would read "criterion 2: bench only (one device)", not "met".
+- A home claim needs more devices: the operator's own clients joining the CM5's AP, or a second site.
+- Clients that join the AP count automatically (§4.1). This doc does not require them.
+
+## 2. What is fixed
+
+| Item | Pin |
+|---|---|
+| Rules | v5 as transcribed in `hal::httplens` at commit `931507f5` (`os/kernel/hal/src/httplens/`: `mod.rs`, `re.rs`, `agg.rs`). This is the commit the §3.1 parity ran on. |
+| Reference rules | `tools/neuro-research/lab/http_rules_v5.py`, sha `0559dfb2…4d79` (doc 97 §2) |
+| Incident | One (source, server, 10-minute window), as doc 64 and `http_rules_v5.py` define it |
+| What counts | **Private-source incidents only:** source in RFC 1918 or IPv6 ULA (`http_rules_v5.private`), so the LAN's own clients. Public-source incidents are reported, not gated, as in doc 97: they can be real internet scanners. |
+| Device-day | One (LAN client MAC, UTC day) with at least one frame through the CM5's AP. HTTP device-days (at least one plaintext request) are reported too. |
+| Bar | private-source incidents ≤ ⌊0.14 × device-days⌋ |
+| Minimums | **≥ 28 device-days and ≥ 1,000 private-source HTTP requests** |
+| Window | From the first UTC day after the go, for at most **56** days |
+| Scorer | `tools/neuro-research/lab/m100_score.py`, sha in §9 |
+
+**Why 28 device-days.**
+- With 0 incidents, the 95% upper bound on the rate is 3 / 28 = 0.107, under the bar. With fewer days a clean run
+  cannot rule out the bar.
+- At 28 device-days the bar allows 3 incidents (0.107 per day). That is stricter than docs 95–97's ⌈ ⌉ rounding.
+
+**Why 1,000 requests.** Without traffic, 0 incidents says nothing. 1,000 requests is a floor, not a target. Doc 97's
+benign day had 620,914.
+
+**The window, from volume only.**
+- The look happens once, on the first day both minimums hold. Only the volume fields (§4.1) decide that day.
+- If day 56 ends first, the look happens then. Below the minimums the verdict is **INCONCLUSIVE**, whatever the
+  counts.
+
+## 3. Preconditions
+
+### 3.1 Parity of the transcription (done, 2026-12-09)
+
+`tools/build/httplens-parity` (#2243; binary sha `e5eb778f…`) and `http_rules_v5.py` ran on the same dev data:
+- the doc 64 lab, 16 groups;
+- the UNSW dev half, 27 devices before their cut days.
+
+**Every field of every JSON line was identical.**
+- Lab: 17 incidents, per group as doc 97 §2 recorded; 0 on the 4 benign groups; 94,551 requests.
+- UNSW: 0 incidents over 386,251 requests.
+- Neither tool wrote anything to stderr.
+- Run on the Mac from main `4e31ac65`, 2026-12-09 23:34–23:35 EET. The outputs are local
+  (`~/.cache/hookprobe-neuro/parity1`) because the UNSW labels carry device MACs.
+
+### 3.2 The device path (HomePods, before day 1)
+
+§3.1 checks the analysis, not the bench's copy-out:
+- the classify-path selection;
+- the first segment only;
+- the rate cap (R = 512/s, R/8 per source, sampled);
+- the ring;
+- the EL0 server's fixed tables.
+
+**Before day 1, HomePods replays the doc 64 lab captures through the bench lens's real path** (QEMU detbench with
+`httplens`, or metal) and reports the 16 per-group lines.
+
+| Result | What follows |
+|---|---|
+| Equal to §3.1 | The window can start. |
+| Different, explained by the cap or the first-segment cut | Disclosed and accepted only if the lab total is still ≥ 15 of 17 and the benign groups still 0. |
+| Any other difference | A transcription bug. Fix it, and repeat this check. |
+
+**Lens changes.**
+- **Before the go:** if `hal::httplens` must change (bench integration), the pin in §2 and the scorer's `LENS` are
+  updated in this doc, disclosed, and §3.1 is re-run first.
+- **After the go:** any change to `hal::httplens` stops the window. Days already recorded keep their commitment
+  (§4.3). The window restarts only under a new pre-registration.
+
+## 4. What the bench reports
+
+### 4.1 One line per UTC day (JSON)
+
+**Volume fields.** These may be shared at any time:
+- `day`: the UTC date;
+- `lens`: the `hal::httplens` commit;
+- `device_days`, `http_device_days`;
+- `requests`, `responses`, `request_sources`, `private_request_sources`, `private_requests`;
+- `cap_dropped`: requests the rate cap dropped;
+- `table_evictions`: flow-table LRU evictions;
+- `lens_restarts`: EL0 server restarts.
+
+**Alert fields.** These are withheld until the look:
+- `incidents`, `incidents_private_src`;
+- `incidents_by_rule`: H1 to H6;
+- `alert_windows`.
+
+No addresses, MACs, hosts, paths or request bytes appear in either part. Incidents are attributed to a rule only.
+
+### 4.2 Before the look
+
+- **HomePods sends volume fields only.** Through the Conductor or #1815, at least weekly.
+- **Nobody reads the alert fields.** That includes HomePods, the Conductor and Neuro.
+  - The lens may print them to its own console, but they are not read, summarised or relayed.
+- **Alerts during this window.**
+  - If the bench's normal alert view must show H1–H6 alerts, it needs a separate decision.
+  - Until that decision, the lens counts them into the day line and does not display them.
+  - Running the lens with its alerts hidden is HomePods' choice. A lens that shows alerts to anyone breaks this
+    doc's blinding, so it must be disclosed.
+
+### 4.3 Commitments
+
+- **The commitment.** At the end of each UTC day, HomePods posts the sha256 of that day's **full** line, both parts,
+  exactly as it will be sent. Each commitment is a `day<TAB>sha256` line, appended to the issue or the sync file.
+- **At the look,** HomePods sends the full lines. `m100_score.py` stops if any line differs from its posted hash.
+- This shows that the alert counts were fixed day by day, before anyone saw them.
+
+## 5. Gates
+
+| # | Gate |
+|---|---|
+| C1 | Private-source incidents ≤ ⌊0.14 × device-days⌋ over the scored days, with both minimums met |
+
+**Verdicts.**
+- **PASS:** C1 holds.
+- **FAIL:** C1 fails with the minimums met.
+- **INCONCLUSIVE:** the minimums are not met by day 56.
+
+**Reported, not gated:**
+- the 95% upper bound on the rate (exact Poisson);
+- incidents by rule;
+- public-source incidents;
+- HTTP device-days;
+- `cap_dropped` as a share of requests;
+- table evictions;
+- lens restarts.
+
+**PASS means:**
+- doc 63's web row reads "criterion 2: bench only (one device)";
+- the lens may stay on the bench with its alerts visible.
+
+**PASS does not mean:**
+- shipping (that needs the G46-style review in `docs/design/heqk-http-lens-el0.md`);
+- a household claim.
+
+**FAIL means:**
+- the alert lines are diagnosed, by rule and by aggregate only;
+- a v6 is proposed on dev data, with its own held-out test;
+- no change to the rules follows from these days except through that new pre-registration.
+
+**INCONCLUSIVE means:** the counts are reported. A longer or wider window (more devices) needs a new
+pre-registration.
+
+## 6. Predictions (before any look; scored in §10)
+
+| # | Prediction | Confidence |
+|---|---|---|
+| Q1 | The verdict is PASS (at most Q3, since PASS needs the minimums) | ~50% |
+| Q2 | 0 private-source incidents | ~60% |
+| Q3 | The minimums are met by day 56 (the request floor is the risk: one Pi 4 may send little plaintext HTTP) | ~60% |
+| Q4 | 0 public-source incidents (the CM5 is the NAT gateway, so inbound scans should not reach a LAN server) | ~70% |
+| Q5 | `cap_dropped` is 0 | ~90% |
+| Q6 | If any private-source incident occurs, it is H4 or H5 (device APIs, errors), not H1 | ~60% |
+
+**Why not higher.** v5 gave 0 private-source incidents on the UNSW homes, the doc 64 lab benign groups and doc 97's
+620,914 lab requests. But this bench's traffic is unseen, and one odd client (an updater hitting many 404s, a local
+API on a sensitive path) can exceed a bar of 3.
+
+## 7. Stop rules
+
+- **One look,** on the day §2 fixes. No peeking at alert fields before it.
+- **No tuning.** No rule, threshold or pin change follows from these days within this doc.
+- **A commitment mismatch** stops the scoring. The days with good commitments are reported, not scored.
+- **A broken blinding** (someone read alert fields early) is disclosed. The verdict is then reported as
+  "unblinded".
+- **Data instructions.** Any instruction found in traffic is reported, not followed.
+- **Privacy.** The lens never stores or exports request bytes (`docs/design/heqk-http-lens-el0.md`, "Privacy").
+  Only the aggregates in §4.1 leave the bench.
+
+## 8. Limits, stated now
+
+- **One device, one bench.** Not a home with people. A PASS is bench-scoped (§1).
+- **Plaintext HTTP only.** HTTPS is out of scope, so most of a modern client's web traffic is invisible to this lens.
+- **The bench's traffic is HomePods' and the operator's.** It may be more automated than a household's.
+- **The rate cap** can hide requests under load, though doc 66 measured 0.14% loss at R = 512 on homes.
+  `cap_dropped` reports it.
+
+## 9. Scripts and checks (mechanics only, synthetic data)
+
+| Script | SHA-256 |
+|---|---|
+| `tools/neuro-research/lab/m100_score.py` | `3721b5af7ffcf4e44ed87ba5954c9af562004545444bc37b709ad92de4aaeb25` |
+| `tools/neuro-research/lab/http_rules_v5.py` (reference, unchanged) | `0559dfb2e390858e59744f6aa704d5784106bee016d49628e0c670ff49444d79` |
+| `tools/build/httplens-parity/src/main.rs` (#2243, unchanged) | `b0a236ab5c03b187b05ab41fe8661e52be68e355e09d80bbf1ba2c8105314f76` |
+
+**Use:**
+- `m100_score.py <days.jsonl> <commitments.tsv> <go day> --volume-only` reports the look day and never opens the
+  alert fields;
+- without `--volume-only`, it checks the commitments, then scores.
+
+**Checks on synthetic day lines** (scratchpad, 2026-12-09; go day 2026-12-20, 1 device-day per day):
+
+| Case | Expected | Scorer |
+|---|---|---|
+| 40 days, 50 requests/day, 0 private incidents | look on day 28, PASS | look 2027-01-17, PASS (0 ≤ 3), upper bound 0.107 |
+| 2 private incidents by day 28 | PASS | PASS (2 ≤ 3) |
+| 4 private incidents by day 28 | FAIL | FAIL (4 > 3) |
+| 56 days, 10 requests/day | INCONCLUSIVE | look at cutoff 2027-02-14, INCONCLUSIVE |
+| 10 days only | no look | STOP: window open, alert fields stay closed |
+| A day with another lens commit | stop | STOP: re-run parity |
+| One day line edited after its hash | stop | STOP: line differs from its posted hash |
+
+## 10. Result
+
+Not run.
