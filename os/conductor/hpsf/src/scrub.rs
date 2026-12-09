@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Scrub (`docs/storage/hpsf-v1-spec.md`, section 6): read every block the ring's roots name and check it against
+//! the sum or hash its parent holds for it. What is stored twice (tree nodes, object and snapshot records) is
+//! repaired from its good copy; what is stored once (a raw data block, a chunk) is reported lost.
+//!
+//! A repair writes the bytes the parent's sum names back into the damaged copy, in place. That changes no state:
+//! the block holds what every root that names it already says it holds, and a loss of power during the write
+//! leaves that copy damaged and the other whole, as before.
+//!
+//! A scrub is long, so it runs in steps like a survey: it keeps what it has checked (in a bitmap the caller gives,
+//! [`Fs::scrub`]) and, under an event loop, carries on where it stopped when a block is missing, even in the middle
+//! of a chunk. Other operations may run between its steps; a reclaim may not ([`FsError::Busy`]), because it would
+//! free blocks the scrub has yet to read.
+use crate::object::{self, Extent, MAX_CHUNKS};
+use crate::root::{Root, RING};
+use crate::{sum, tree, Block, BlockDev, Fs, FsError, IoError, Ptr, Space, BLOCK};
+use sha2::{Digest, Sha256};
+
+/// What a scrub found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScrubReport {
+    /// Blocks found good, or made good by a repair (each copy of a block stored twice counts). A block is counted
+    /// once, when the scrub is done with it, however many times the event loop made it start over.
+    pub checked: u64,
+    /// Damaged copies rewritten from their good copy.
+    pub repaired: u64,
+    /// Things whose contents are lost: a damaged data block or chunk, or a record or tree node with no good copy
+    /// (what it named is not checked).
+    pub lost: u64,
+    /// The first block of the first thing lost, to report.
+    pub first_lost: Option<u64>,
+}
+
+/// A scrub in progress.
+#[derive(Clone)]
+pub(crate) struct Scrub {
+    started: bool,
+    ring: usize,
+    roots: [Option<Root>; RING as usize],
+    tree: usize,
+    report: ScrubReport,
+    /// A chunk partly read when the device made the scrub wait: its first block, the blocks hashed, the hash so far.
+    partial: Option<(u64, u32, Sha256)>,
+}
+
+impl Scrub {
+    pub(crate) fn new() -> Self {
+        Self { started: false, ring: 0, roots: [None; RING as usize], tree: 0, report: ScrubReport::default(), partial: None }
+    }
+}
+
+fn is_seen(seen: &[u64], n: u64) -> bool {
+    usize::try_from(n / 64).ok().and_then(|i| seen.get(i)).is_none_or(|w| w & (1 << (n % 64)) != 0)
+}
+
+fn see(seen: &mut [u64], n: u64) {
+    if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| seen.get_mut(i)) {
+        *w |= 1 << (n % 64);
+    }
+}
+
+fn lost(r: &mut ScrubReport, n: u64) {
+    r.lost += 1;
+    r.first_lost.get_or_insert(n);
+}
+
+/// Read a copy; `Ok(true)` if it matches. A copy the device cannot read is a damaged copy, not an error.
+fn copy_ok<D: BlockDev>(dev: &mut D, n: u64, want: &[u8; 16], out: &mut Block) -> Result<bool, FsError> {
+    match dev.read(n, out) {
+        Ok(()) => Ok(sum(out) == *want),
+        Err(IoError::Pending) => Err(FsError::Io(IoError::Pending)),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Check every copy of the block `p` names, repair a damaged copy from a good one, and leave a good copy in
+/// `out`. The number of copies now good, to count when the block is done; `None` if no copy is good (counted lost).
+fn check<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block, r: &mut ScrubReport) -> Result<Option<u64>, FsError> {
+    let ok_a = copy_ok(dev, p.a, &p.sum, out)?;
+    if p.b == 0 {
+        if !ok_a {
+            lost(r, p.a);
+            return Ok(None);
+        }
+        return Ok(Some(1));
+    }
+    let mut other = [0u8; BLOCK];
+    let ok_b = copy_ok(dev, p.b, &p.sum, &mut other)?;
+    match (ok_a, ok_b) {
+        (true, true) => {}
+        (true, false) => {
+            dev.write(p.b, out)?;
+            r.repaired += 1;
+        }
+        (false, true) => {
+            dev.write(p.a, &other)?;
+            *out = other;
+            r.repaired += 1;
+        }
+        (false, false) => {
+            lost(r, p.a);
+            return Ok(None);
+        }
+    }
+    Ok(Some(2))
+}
+
+/// Hash a chunk's blocks, resuming a chunk the device interrupted.
+fn check_chunk<D: BlockDev>(dev: &mut D, x: Extent, buf: &mut Block, seen: &mut [u64], s: &mut Scrub) -> Result<(), FsError> {
+    if is_seen(seen, x.start) {
+        return Ok(());
+    }
+    let (mut done, mut h) = match s.partial.take() {
+        Some((start, done, h)) if start == x.start => (done, h),
+        _ => (0, Sha256::new()),
+    };
+    let mut readable = true;
+    while done < x.blocks {
+        match dev.read(x.start + u64::from(done), buf) {
+            Ok(()) => h.update(&buf[..]),
+            Err(IoError::Pending) => {
+                s.partial = Some((x.start, done, h));
+                return Err(FsError::Io(IoError::Pending));
+            }
+            Err(_) => {
+                readable = false;
+                break;
+            }
+        }
+        done += 1;
+    }
+    let good = readable && <[u8; 32]>::from(h.finalize()) == x.hash;
+    if good {
+        s.report.checked += u64::from(x.blocks);
+    } else {
+        lost(&mut s.report, x.start);
+    }
+    for b in x.start..x.start + u64::from(x.blocks) {
+        see(seen, b);
+    }
+    Ok(())
+}
+
+/// Walk the tree under `p` as [`crate::mark_tree`] does: a node is marked seen only when its whole subtree has been
+/// checked, so a walk stopped by the device resumes without checking anything twice.
+#[allow(clippy::too_many_arguments)]
+fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &mut [u64], s: &mut Scrub, p: Ptr, level: u32, prefix: u64) -> Result<(), FsError> {
+    if p.is_none() || is_seen(seen, p.a) {
+        return Ok(());
+    }
+    let good = check(dev, p, node, &mut s.report)?;
+    if good.is_some() {
+        for i in 0..tree::FANOUT {
+            let e = tree::entry(node, i);
+            if e.is_none() {
+                continue;
+            }
+            let k = (prefix << tree::BITS) | i as u64;
+            if level > 0 {
+                walk(dev, node, scratch, seen, s, e, level - 1, k)?;
+                tree::reread(dev, p, node)?;
+                continue;
+            }
+            if is_seen(seen, e.a) {
+                continue;
+            }
+            let g = check(dev, e, scratch, &mut s.report)?;
+            match k >> object::TABLE_SHIFT {
+                object::OBJECTS | object::STAGED => {
+                    if g.is_some() {
+                        let mut xs = [Extent::default(); MAX_CHUNKS];
+                        let mut n = 0usize;
+                        let listed = object::each_extent(scratch, &mut |x| {
+                            if let Some(slot) = xs.get_mut(n) {
+                                *slot = x;
+                                n += 1;
+                            }
+                        });
+                        if listed.is_err() {
+                            lost(&mut s.report, e.a);
+                        }
+                        for x in xs.iter().take(n) {
+                            check_chunk(dev, *x, scratch, seen, s)?;
+                        }
+                    }
+                }
+                object::SNAPSHOTS => {
+                    if g.is_some() {
+                        match object::snapshot_tree(scratch) {
+                            Ok(top) => {
+                                walk(dev, node, scratch, seen, s, top, tree::LEVELS - 1, 0)?;
+                                tree::reread(dev, p, node)?;
+                            }
+                            Err(_) => lost(&mut s.report, e.a),
+                        }
+                    }
+                }
+                _ => {}
+            }
+            s.report.checked += g.unwrap_or(0);
+            see(seen, e.a);
+            if e.b != 0 {
+                see(seen, e.b);
+            }
+        }
+    }
+    s.report.checked += good.unwrap_or(0);
+    see(seen, p.a);
+    if p.b != 0 {
+        see(seen, p.b);
+    }
+    Ok(())
+}
+
+impl<D: BlockDev> Fs<'_, D> {
+    /// Check every block the ring's roots name, repair what is stored twice, report what is lost. `seen` is the
+    /// scrub's own map ([`Space::words`] words), and the same one must be given until the scrub ends.
+    ///
+    /// On a synchronous device this runs to the end. Under an event loop ([`Fs::run`]) it may answer
+    /// [`IoError::Pending`]; nothing it did is undone, and run again (with the same `seen`) it carries on.
+    pub fn scrub(&mut self, seen: &mut [u64]) -> Result<ScrubReport, FsError> {
+        if seen.len() < Space::words(self.dev.blocks()) {
+            return Err(FsError::Size);
+        }
+        let mut s = self.scrubbing.take().unwrap_or_else(Scrub::new);
+        if !s.started {
+            seen.fill(0);
+            s.started = true;
+        }
+        match self.scrub_steps(seen, &mut s) {
+            Err(FsError::Io(IoError::Pending)) => {
+                self.scrubbing = Some(s);
+                self.keep = true;
+                Err(FsError::Io(IoError::Pending))
+            }
+            Err(e) => Err(e),
+            Ok(()) => Ok(s.report),
+        }
+    }
+
+    /// Whether a scrub is under way.
+    pub fn scrub_running(&self) -> bool {
+        self.scrubbing.is_some()
+    }
+
+    fn scrub_steps(&mut self, seen: &mut [u64], s: &mut Scrub) -> Result<(), FsError> {
+        while let Some(slot) = s.roots.get_mut(s.ring) {
+            let n = s.ring as u64;
+            self.dev.read(n, self.node)?;
+            *slot = Root::decode(self.node).filter(|r| r.blocks == self.dev.blocks() && Root::slot(r.generation) == n);
+            s.ring += 1;
+        }
+        let mut scratch = [0u8; BLOCK];
+        while let Some(r) = s.roots.get(s.tree).copied() {
+            if let Some(r) = r {
+                walk(&mut self.dev, self.node, &mut scratch, seen, s, r.tree, tree::LEVELS - 1, 0)?;
+            }
+            s.tree += 1;
+        }
+        if s.report.repaired > 0 {
+            self.dev.flush()?;
+        }
+        Ok(())
+    }
+}

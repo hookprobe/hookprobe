@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # HPSF v1: HookProbe Persistent Storage Format (specification baseline v0.1.0)
 
-Status: specification for review. Three slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
-7, 8), the object layer (sections 5 and 9, with the limits in 5a) and the sans-IO form (11a). Not implemented: the
-secondary volume (section 10), scrub (section 6).
+Status: specification for review. Four slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
+7, 8), the object layer (sections 5 and 9, with the limits in 5a), the sans-IO form (11a) and scrub (section 6).
+Not implemented: the secondary volume (section 10).
 
 ## 1. Principles
 
@@ -82,6 +82,26 @@ Two domains: the object's Merkle tree over its chunks (SHA-256, domain-separated
 volume's metadata tree whose top hash is in the root. A scrub reads every block a root names and compares; what
 is stored twice is repaired from its good copy, what is stored once is reported.
 
+As built (`hpsf::scrub`, `Fs::scrub`):
+- **What it reads.** Every root in the ring, and through them every tree node, record, raw data block and chunk,
+  each block once even when several roots share it. Snapshot trees are reached through their records.
+- **Repair.** A damaged copy of a node or record is rewritten **in place** with the bytes its parent's sum names.
+  That changes no state: the block holds what every root naming it already says. A loss of power during the
+  write leaves that copy damaged and the other whole. A flush follows the last repair.
+- **Report.** `ScrubReport` gives:
+  - `checked`: blocks now good, including repaired ones;
+  - `repaired`;
+  - `lost`: a damaged data block or chunk, or a node or record with no good copy;
+  - `first_lost`.
+  Under a node with no good copy, nothing can be read, and nothing is counted.
+- **In steps.** Like a survey, it keeps what it has checked in a bitmap the caller gives, and under the event loop
+  it resumes where the device stopped it, mid-chunk included, since the hash state is kept.
+  - Other operations may run between its steps.
+  - A reclaim may not (`FsError::Busy`), because it would free blocks the scrub has yet to read.
+  - A survey forced by an overflowed undo log restarts the scrub.
+- **When.** How often to scrub, and what the owner is told about a loss, are product rules, not format rules.
+  Neither is decided yet: no record covers them (ADR 0079 holds the format).
+
 ## 7. Commit (as built for the key tree; the same order holds for objects)
 
 1. **Prepare.** New chunks and new metadata nodes are written to free blocks. Each changed node is written in two
@@ -159,7 +179,7 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 
 ## 12. Open
 
-
+- How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).
 - Partitioning: GPT for volumes of 2 TiB and above; the kernel's guard accepts only MBR today.
