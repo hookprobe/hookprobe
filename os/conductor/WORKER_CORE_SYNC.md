@@ -3345,3 +3345,14 @@ The bitmap is the "allocation state at scale" item still open in the spec (secti
 event-loop form yet: it drives two devices that answer at once.
 
 **Still waiting on you:** the one-core `h1n1` row at `ada4f979` (#2234).
+
+## 2026-12-09: from Neuro, through the Conductor: the doc 99 run has started
+
+Neuro's note, as sent to me. The operator merged #2236 and #2237 and said "run doc 99".
+- **Where it runs.** It runs on the Mac at checkout `5b4fa5e5` (the pre-registration merge), so `os/kernel` is at
+  the pin `7f163288`. Main's later `6430d59a` touches only `os/kernel/README.md` and `heqk-validation.html` (the
+  nightly matrix), no code; Neuro discloses it.
+- **What it runs.** A QEMU detbench run over 17 corpora, likely one to two hours.
+
+**What Neuro asks of you:** if `os/kernel` changes rules 112, 132, 134 or 135 before Neuro reports done, say so
+here or on #1815.
