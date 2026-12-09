@@ -856,6 +856,10 @@ pub fn sync_speed() -> Option<(bool, bool)> {
 pub fn poll_rx(out: &mut [u8]) -> Option<(usize, u32, u32, u32, u32)> {
     // Rotating consumer index across calls.
     static mut IDX: usize = 0;
+    #[cfg(feature = "gem-bna-test")]
+    if bna_test::step(unsafe { &mut *core::ptr::addr_of_mut!(IDX) }) {
+        return None; // the test holds the ring (BNA injection)
+    }
     let i = unsafe { IDX % NRX };
     let dphys = unsafe { core::ptr::addr_of!(RXRING.desc[i]) as usize };
     let dptr = nc_desc(dphys); // Non-Cacheable alias — coherent with the GEM, no cache maintenance
@@ -884,6 +888,8 @@ pub fn poll_rx(out: &mut [u8]) -> Option<(usize, u32, u32, u32, u32)> {
         out[k] = unsafe { read_volatile((bufpa + k) as *const u8) };
     }
     let len = copy_n;
+    #[cfg(feature = "gem-bna-test")]
+    bna_test::count();
     // Recycle: clear USED in word0 through the NC alias — the write goes straight
     // to DRAM (coherent), so there is no cache clean and no false-sharing clobber
     // of a neighbour's status. Leave word1 for the GEM to overwrite next RX.
@@ -898,6 +904,135 @@ pub fn poll_rx(out: &mut [u8]) -> Option<(usize, u32, u32, u32, u32)> {
         IDX = IDX.wrapping_add(1);
     }
     Some((len, w0, ctrl, w2, w3))
+}
+
+/// MVP plan B4 (BENCH only, feature `gem-bna-test`): does this GEM reset its RX queue pointer to the ring base when
+/// NCR.RE is bounced? `rx_bna_recover` bounces RE after a drain; if the hardware restarts at descriptor 0 while the
+/// software index is elsewhere, the poll would wait on the wrong slot. Triggered by one 1248-byte frame (a
+/// `ping -s 1206` to the WAN address) under a ping flood:
+/// 1. RX is held until the ring has been full for 1 s (3-15 s): BNA latches (`rsr`, used descriptors);
+/// 2. 3 s of normal polling with no recovery: do frames keep coming once the ring is drained?
+/// 3. with the software index away from 0 and caught up, RE is bounced and the ring is held 200 ms: which slot did
+///    the hardware fill first, the software index or 0? A reset to 0 re-syncs the index (and says so).
+#[cfg(feature = "gem-bna-test")]
+mod bna_test {
+    use super::*;
+    static mut ST: u8 = 0;
+    static mut T: u64 = 0;
+    static mut FRAMES: u32 = 0;
+    static mut R1: (u32, usize, usize) = (0, 0, 0);
+    static mut IDXB: usize = 0;
+
+    fn ms() -> u64 {
+        let (c, f): (u64, u64);
+        unsafe {
+            core::arch::asm!("isb", "mrs {}, cntpct_el0", out(reg) c, options(nomem, nostack));
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack));
+        }
+        c.saturating_mul(1000) / f.max(1)
+    }
+    fn desc0(i: usize) -> u32 {
+        let d = nc_desc(unsafe { core::ptr::addr_of!(RXRING.desc[i]) as usize });
+        unsafe { read_volatile(d.add(0)) }
+    }
+    fn desc1(i: usize) -> u32 {
+        let d = nc_desc(unsafe { core::ptr::addr_of!(RXRING.desc[i]) as usize });
+        unsafe { read_volatile(d.add(1)) }
+    }
+    fn used(i: usize) -> bool {
+        desc0(i) & RXD_USED != 0
+    }
+    fn nused() -> usize {
+        (0..NRX).filter(|&i| used(i)).count()
+    }
+
+    /// A frame was handed to the caller (phase 2 counts them).
+    pub fn count() {
+        unsafe {
+            if ST == 2 {
+                FRAMES += 1;
+            }
+        }
+    }
+
+    /// True = hold the ring (the poll returns no frame).
+    pub fn step(idx: &mut usize) -> bool {
+        let now = ms();
+        let i = *idx % NRX;
+        unsafe {
+            match ST {
+                0 => {
+                    if used(i) && (desc1(i) & RXD_FRMLEN) as usize == 1248 {
+                        ST = 1;
+                        T = now;
+                        crate::_print(format_args!(" [B4-BNA] trigger seen at slot {}: holding RX until the ring is full (3-15 s)\n", i));
+                    }
+                    false
+                }
+                1 => {
+                    // hold until the ring is full and has stayed full 1 s (BNA latched), at least 3 s, at most 15 s
+                    static mut FULL_AT: u64 = 0;
+                    if FULL_AT == 0 && nused() == NRX {
+                        FULL_AT = now;
+                    }
+                    if now < T + 15_000 && (now < T + 3000 || FULL_AT == 0 || now < FULL_AT + 1000) {
+                        return true;
+                    }
+                    R1 = (r(GEM, RSR), nused(), i);
+                    w(GEM, RSR, RSR_BNA | RSR_REC); // W1C: phase 2 sees only new conditions
+                    ST = 2;
+                    T = now;
+                    FRAMES = 0;
+                    false
+                }
+                2 => {
+                    if now < T + 3000 {
+                        return false;
+                    }
+                    ST = 3;
+                    T = now;
+                    let rsr2 = r(GEM, RSR);
+                    crate::_print(format_args!(" [B4-BNA] held: rsr=0x{:x} used={}/{} at slot {} | then 3 s with no recovery: {} frames, rsr=0x{:x}\n",
+                        R1.0, R1.1, NRX, R1.2, FRAMES, rsr2));
+                    false
+                }
+                3 => {
+                    // wait until the software index is away from 0 and caught up (the hardware waits at it)
+                    if i == 0 || used(i) {
+                        if now > T + 10_000 {
+                            ST = 5;
+                            crate::_print(format_args!(" [B4-BNA] INCONCLUSIVE: the ring never caught up away from slot 0 in 10 s\n"));
+                        }
+                        return false;
+                    }
+                    let ncr = r(GEM, NCR);
+                    w(GEM, NCR, ncr & !NCR_RE);
+                    core::arch::asm!("dsb sy");
+                    w(GEM, NCR, ncr | NCR_RE);
+                    IDXB = i;
+                    T = now;
+                    ST = 4;
+                    true
+                }
+                4 => {
+                    if now < T + 200 {
+                        return true;
+                    }
+                    ST = 5;
+                    let (at_idx, at_0, n) = (used(IDXB), used(0), nused());
+                    let reset = !at_idx && at_0;
+                    if reset {
+                        *idx = 0; // re-sync to where the hardware restarted
+                    }
+                    crate::_print(format_args!(" [B4-BNA] RE bounced with the index at slot {}: after 200 ms {} slots filled, slot {} filled={} slot 0 filled={} => {}\n",
+                        IDXB, n, IDXB, at_idx, at_0,
+                        if reset { "the hardware RESTARTED AT THE RING BASE (index re-synced to 0)" } else if at_idx { "the hardware KEPT ITS POINTER (no re-sync needed)" } else { "INCONCLUSIVE (no frame in 200 ms)" }));
+                    false
+                }
+                _ => false,
+            }
+        }
+    }
 }
 
 /// RX "buffer not available" recovery. The 128-slot ring is armed in P8 and nobody drains

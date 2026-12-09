@@ -105,6 +105,8 @@ gem-deep-rx = ["cm5"]
 gem-async-tx = ["cm5"]
 # BENCH only: the [P-txasync] measurement (a synchronous then an asynchronous 2,000-frame inert burst on the WAN at 150 s).
 txasync-bench = ["gem-async-tx"]
+# BENCH only (MVP plan B4): inject an RX BNA on the WAN GEM and record where the hardware restarts after an RE bounce.
+gem-bna-test = ["cm5"]
 hboot = ["cm5"] # entered by HBoot (heqk-boot) at EL1, console already up
 # P15 eMMC WRITE path — OFF by default (read-only, no brick risk). The only
 # sectors ever writable are 2016..2047; LBA 0 + partitions are never touched.
