@@ -3,7 +3,7 @@
 
 Status: specification for review. Five slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
 7, 8), the object layer (sections 5 and 9, with the limits in 5a), the sans-IO form (11a), scrub (section 6) and
-replication to the secondary volume (section 10, without snapshots). No kernel driver exists for either device yet.
+replication to the secondary volume and recovery from it (section 10, without snapshots). No kernel driver exists for either device yet.
 
 ## 1. Principles
 
@@ -163,8 +163,12 @@ As built (`hpsf::replica`, `replicate`):
   no other object. Only then does `replicate` return the report. The root's `mirrors` records what was published;
   the pool manager treats a replica as current only after `replicate` has returned.
 - **Reconnection.** A scrub of the secondary (section 6), then a pass.
-- **Not yet:** snapshots on the secondary (it holds the primary's current objects, not their history); restoring
-  the primary from the secondary; copying again a chunk that a scrub of the secondary reports lost; the sans-IO
+- **Recovery** (`restore`). The same pass the other way round, onto a replacement primary formatted with the lost
+  primary's identity. The replacement must hold nothing yet (`Exists` otherwise); clients wait until it returns.
+  Cut short, it resumes: the primary shows no object until the publishing commit, then all of them. Its
+  generation becomes at least the replica's `mirrors`, so the pair replicates again without a `Stale` refusal.
+  What the primary committed after the last pass is lost, and so is its history (snapshots are not replicated).
+- **Not yet:** snapshots on the secondary (it holds the primary's current objects, not their history); copying again a chunk that a scrub of the secondary reports lost; the sans-IO
   form (a pass drives two devices that answer at once); the pool manager itself (discovery, health, safe detach).
 
 ## 11. What the format does not hide
@@ -202,7 +206,7 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 
 ## 12. Open
 
-- Replicating snapshots, and the recovery path from the secondary (section 10).
+- Replicating snapshots, so that a restored primary keeps its history (section 10).
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).
