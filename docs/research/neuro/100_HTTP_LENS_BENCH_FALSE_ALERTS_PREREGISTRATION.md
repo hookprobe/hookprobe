@@ -79,7 +79,7 @@ benign day had 620,914.
 - **Lab:** the tables overflowed on two scanner groups only, `nuclei1` (213 entries) and `cves2` (22). On
   `nuclei1` one incident lost its H6 attribution: H6 windows went from 2 to 1, and H6 incidents from 2 to 1. The
   incident total is unchanged because the same incident also carries other rules. No benign group overflowed.
-- **UNSW:** 5 of 27 devices overflowed, with 2 to 1,539 entries each. Only `pairs10` moved, by +2 to −17 of up to
+- **UNSW:** 5 of 27 devices overflowed, with 2 to 1,539 entries each. Only `pairs10` moved, by −17 to +6, against counts of up to
   13,499. No alert field changed.
 - **What this means for this doc.**
   - Overflow can only lose window state (distinct sets stop at the threshold), so it can hide an alert. It is not
