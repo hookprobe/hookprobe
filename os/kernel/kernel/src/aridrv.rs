@@ -193,6 +193,8 @@ pub struct Driver {
     /// reported wrong, so the verify fails and the rollback path runs — the radio itself is untouched.
     fail_until_s: u64,
     fail_pending_s: u32,
+    /// G61 bench: the injection falsifies only targets at least this wide, MHz (0 = every target).
+    fail_min_mhz: u16,
     /// Bench: run the scheduled window at the next idle tick (identical gates to a due window).
     window_now: bool,
     /// Second after which an unserved window-now request is dropped (0 = not yet seen by a tick).
@@ -248,6 +250,7 @@ impl Driver {
             target: None,
             fail_until_s: 0,
             fail_pending_s: 0,
+            fail_min_mhz: 0,
             window_now: false,
             window_now_until: 0,
             neigh: [(0, 0); NEIGH_N],
@@ -342,8 +345,9 @@ impl Driver {
 
     /// Bench fault injection (the pure part; the public entry is `bench_readback_fail`, `wifi-diag` only): for the
     /// next `secs` seconds a readback equal to the target of the move in flight is reported wrong.
-    pub fn bench_fault_readback(&mut self, secs: u32) {
+    pub fn bench_fault_readback(&mut self, secs: u32, min_mhz: u16) {
         self.fail_pending_s = secs.min(600);
+        self.fail_min_mhz = min_mhz;
     }
 
     /// Bench (the pure part; the public entry is `bench_scheduled_now`, `wifi-diag` only): the scheduled window runs at
@@ -466,7 +470,7 @@ impl Driver {
     }
 
     fn evaluate(&mut self, o: &Obs, trigger: Trigger) -> Act {
-        let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
+        let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0, weak: 0 }; CAND_N];
         // a request_to target narrows only an OPERATOR evaluation: a scheduled run (even one that started while the
         // request arrived) keeps its full candidate set and its own DFS rules (code review 2026-11-30)
         let n = self.candidates(o, &mut cands, trigger == Trigger::Operator);
@@ -516,7 +520,9 @@ impl Driver {
         match v.decision {
             Decision::Change { to, method, .. } => {
                 let cac = if hal::chanspec_is_dfs(to) { hal::DfsWatch::CAC_MAX_S } else { 0 };
-                let exec = Exec::new(o.chosen, to, method, o.now_s, o.stations, cac, &self.ari.profile);
+                // G61: a refused width steps down on the same primary before any rollback (non-DFS steps only)
+                let ladder = self.ari.ladder(to, &self.constraints(o), o.now_s);
+                let exec = Exec::new(o.chosen, to, method, o.now_s, o.stations, cac, &self.ari.profile).with_ladder(ladder);
                 self.phase = Phase::Executing { exec, target: to, started_s: o.now_s };
                 match method {
                     Method::Csa => Act::Csa(to),
@@ -616,7 +622,11 @@ impl Driver {
         }
         let faulty;
         let o = match self.phase {
-            Phase::Executing { target, .. } if o.now_s < self.fail_until_s && o.current.is_some_and(|c| readback_matches(target, c)) => {
+            Phase::Executing { target, .. }
+                if o.now_s < self.fail_until_s
+                    && hal::ari::chanspec_mhz(target) >= self.fail_min_mhz
+                    && o.current.is_some_and(|c| readback_matches(target, c)) =>
+            {
                 faulty = Obs { current: Some(0xffff), ..*o };
                 &faulty
             }
@@ -674,6 +684,20 @@ impl Driver {
                         self.outcome(at, Outcome::Yielded(f));
                         self.phase = Phase::Idle;
                         Act::None
+                    }
+                    ExecAct::StepDown(next) => {
+                        // G61: the radio refused `target`'s width; the same move goes on narrower (one client-visible
+                        // event). The refused width is cooled; its record closes as stepped_down and a follow-on record
+                        // holds the step, so a restore books exactly this (no change for the step, one for the end).
+                        self.ari.refused(target, o.now_s);
+                        let prev = self.log.newest().find(|r| matches!(r.verdict.decision, Decision::Change { .. }) && r.outcome == Outcome::None).copied();
+                        self.outcome(at, Outcome::SteppedDown(Fail::Readback));
+                        if let Some(p) = prev {
+                            let decision = Decision::Change { to: next, method: Method::Restart, forced: false };
+                            self.log.record(CalRecord { at_s: at, from: exec.lkg, verdict: hal::ari::Verdict { decision, ..p.verdict }, outcome: Outcome::None, ..p });
+                        }
+                        self.phase = Phase::Executing { exec, target: next, started_s };
+                        Act::Move { cs: next, dfs: false }
                     }
                 }
             }
@@ -739,7 +763,7 @@ impl Driver {
                     self.target = None;
                     return a;
                 }
-                let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0 }; CAND_N];
+                let mut cands = [Cand { cs: 0, phy_mbps: 0, free_pct: 0, quality: Quality::Modelled, samples: 0, weak: 0 }; CAND_N];
                 let n = self.candidates(o, &mut cands, false);
                 let mut ranked = [0u16; CAND_N];
                 let mut order = [0usize; CAND_N];
@@ -851,8 +875,8 @@ pub fn bench_scheduled_now() -> bool {
 /// BENCH ONLY (`wifi-diag`, forbidden in the shipping flavour): `wifi diag ari-fail <secs 1..600>` (op 8) — for the
 /// next `secs` seconds the move in flight reads back wrong, so ARI rolls it back (metal rows M9 / M6).
 #[cfg(feature = "wifi-diag")]
-pub fn bench_readback_fail(secs: u32) -> bool {
-    drv().map(|d| d.bench_fault_readback(secs)).is_some()
+pub fn bench_readback_fail(secs: u32, min_mhz: u16) -> bool {
+    drv().map(|d| d.bench_fault_readback(secs, min_mhz)).is_some()
 }
 
 /// The AP loop's driver (single-threaded: the AP loop writes, the device server reads the log between iterations).
@@ -1093,7 +1117,7 @@ pub fn selftest() -> bool {
     let d = fresh(cs44);
     d.seed(&boot);
     d.request_to(cs36);
-    d.bench_fault_readback(120);
+    d.bench_fault_readback(120, 0);
     let mv = d.tick(&base(1001, None, Some(cs44), cs44, ScanObs::Idle));
     let mut rb8 = Act::None;
     for t in 1002..1100 {
