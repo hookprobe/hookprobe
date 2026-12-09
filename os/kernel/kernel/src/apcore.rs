@@ -1294,15 +1294,7 @@ pub fn wan6(frame: &[u8], v6: &mut arch_aarch64::ip6lan::V6Lan, now_ms: u64, pol
                     c.block_as_drop += 1;
                 }
                 Wan6::PolicyDrop
-            } else if {
-                // audit D1: an internet IPv6 source's hits carry its peer identity, not 0.0.0.0
-                let mut s6 = [0u8; 16];
-                if k >= 54 {
-                    s6.copy_from_slice(&v6buf[22..38]);
-                }
-                crate::rules::with_v6_attr(if k >= 54 { crate::srckey::v6_peer(&s6) } else { 0 }, false, || crate::packet::verdict_wan(&v6buf[..k])).1
-                    == crate::packet::DROP
-            } {
+            } else if wan6_ids_drop(&v6buf[..k]) {
                 Wan6::IdsDrop
             } else {
                 Wan6::Deliver(k)
@@ -1353,6 +1345,19 @@ pub fn wan6_selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, ignored_v4, runt, new_in, no_policy_counted
     ));
     pass
+}
+
+/// Audit D1: the IDS verdict on an IPv6 frame delivered from the internet, its hits attributed to the internet peer
+/// (`srckey::v6_peer`), not 0.0.0.0.
+fn wan6_ids_drop(f: &[u8]) -> bool {
+    let mut s6 = [0u8; 16];
+    let attr = if f.len() >= 54 {
+        s6.copy_from_slice(&f[22..38]);
+        crate::srckey::v6_peer(&s6)
+    } else {
+        0
+    };
+    crate::rules::with_v6_attr(attr, false, || crate::packet::verdict_wan(f)).1 == crate::packet::DROP
 }
 
 // ---- step 3c: station-to-station (G10) ------------------------------------------------------------------

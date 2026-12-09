@@ -179,6 +179,7 @@ pub fn set2_new(gens: &[AtomicU64], keys: &[AtomicU64], i: usize, gen: u64, key:
 
 /// `[SEPDIAG-D7]`: two keys sharing a slot are each counted once (they alternated +1 forever); a third on the full
 /// pair is counted; a new generation starts empty; a zeroed table is empty in generation 0.
+#[cfg_attr(not(any(feature = "sepdiag", feature = "apsepdiag")), allow(dead_code))]
 pub fn set2_selftest() -> bool {
     let g: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
     let k: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
