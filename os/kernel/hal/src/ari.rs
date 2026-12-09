@@ -1109,8 +1109,7 @@ pub fn weak_overlap(cs: u16, neigh: &[(u16, i16)]) -> u32 {
     neigh
         .iter()
         .filter(|&&(ncs, rssi)| {
-            rssi < super::ACS_STRONG_DBM
-                && rssi >= WEAK_FLOOR_DBM
+            (WEAK_FLOOR_DBM..super::ACS_STRONG_DBM).contains(&rssi)
                 && if five {
                     ncs & 0xc000 == 0xc000 && {
                         let (a, an) = occ5(cs);
