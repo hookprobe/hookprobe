@@ -719,12 +719,32 @@ pub fn rx_next(out: &mut [u8]) -> Option<usize> {
     r
 }
 
+/// Audit B3: transmits refused because the link was down / the descriptor was still NIC-owned.
+static mut TX_NOLINK: u32 = 0;
+static mut TX_BUSY: u32 = 0;
+/// Audit B3: (no link, descriptor busy) transmit refusals, for the console beat.
+pub fn tx_refused() -> (u32, u32) {
+    unsafe { (TX_NOLINK, TX_BUSY) }
+}
+
 /// Stage 5: transmit one frame via TX descriptor 0 + the NPQ doorbell; polls
 /// OWN-cleared. Returns true on completion.
 pub fn tx_frame(frame: &[u8]) -> bool {
     let n = frame.len().min(RXBUF);
+    // Audit B3 (2026-12-09): no link, no transmit. With the cable out every reply for an eth1 flow used to spin up to
+    // 1,000,000 descriptor reads (the AP loop stalled per frame) and then reuse the buffer the NIC might still own.
+    if !link_up() {
+        unsafe { TX_NOLINK = TX_NOLINK.wrapping_add(1) };
+        return false;
+    }
     unsafe {
         let tx_desc_pa = core::ptr::addr_of!(TX.desc) as usize;
+        // Audit B3: the previous frame timed out and the NIC still owns the descriptor: never overwrite the buffer it
+        // may be reading. Refused and counted; the slot frees when the NIC finishes.
+        if read_volatile(nc_desc(tx_desc_pa).add(0)) & OWN != 0 {
+            TX_BUSY = TX_BUSY.wrapping_add(1);
+            return false;
+        }
         let bufpa = core::ptr::addr_of!(TX.buf[0]) as usize;
         core::ptr::copy_nonoverlapping(frame.as_ptr(), bufpa as *mut u8, n);
         // Clean the buffer to DRAM for the NIC.
@@ -739,6 +759,7 @@ pub fn tx_frame(frame: &[u8]) -> bool {
         write_volatile(d.add(2), bus as u32);
         write_volatile(d.add(3), (bus >> 32) as u32);
         write_volatile(d.add(1), 0);
+        core::arch::asm!("dmb oshst", options(nostack, preserves_flags)); // audit B2: address words before OWN
         write_volatile(d.add(0), OWN | FS | LS | EOR | (n as u32 & LEN_MASK));
         core::arch::asm!("dsb sy");
         wm8(TXPOLL, 0x40); // NPQ doorbell

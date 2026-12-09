@@ -937,7 +937,10 @@ pub fn facts(f: &[u8]) -> Option<Pkt> {
         }
         _ => return None,
     };
-    let dport = if (proto == 6 || proto == 17) && f.len() >= l4 + 4 { u16::from_be_bytes([f[l4 + 2], f[l4 + 3]]) } else { 0 };
+    // audit C5 (2026-12-09): a non-first IPv4 fragment carries no port - its "header" bytes are payload, and a policy
+    // match on them would be decided by whatever the sender put there
+    let frag = et == 0x0800 && u16::from_be_bytes([f[20], f[21]]) & 0x1fff != 0;
+    let dport = if (proto == 6 || proto == 17) && !frag && f.len() >= l4 + 4 { u16::from_be_bytes([f[l4 + 2], f[l4 + 3]]) } else { 0 };
     Some(Pkt { proto, src, dst, dport })
 }
 

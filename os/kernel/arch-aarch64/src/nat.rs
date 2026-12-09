@@ -202,6 +202,9 @@ pub struct NatStats {
     /// Inbound ICMP errors (unreachable / frag-needed / time-exceeded / param-problem) translated back
     /// to the client whose flow they quote (RFC 5508) — PMTU discovery + traceroute through the NAT.
     pub icmp_err_in: u32,
+    /// Audit C2 (2026-12-09): inbound IPv4 fragments for the WAN address, dropped (no reassembly yet). They were
+    /// dropped silently; a path that black-holes fragmented UDP (DNSSEC, IKE, some VPNs) is now visible.
+    pub in_frag_drop: u32,
 }
 
 #[inline]
@@ -522,7 +525,10 @@ pub fn outbound_redirect(f: &[u8], in_if: u8, inside_net: &[u8; 3], dns: Option<
     }
     let l4 = 14 + ihl;
     let in_port = match proto {
-        6 | 17 if l4 + 8 <= ip_end => u16::from_be_bytes([f[l4], f[l4 + 1]]),
+        // audit C3 (2026-12-09): TCP needs its full 20-byte header - an 8..19-byte one had its ports rewritten but its
+        // checksum skipped (fix_csums_incr adjusts TCP only when l4 + 20 fits), so a stale checksum left the device
+        6 if l4 + 20 <= ip_end => u16::from_be_bytes([f[l4], f[l4 + 1]]),
+        17 if l4 + 8 <= ip_end => u16::from_be_bytes([f[l4], f[l4 + 1]]),
         1 if l4 + 8 <= ip_end && f[l4] == 8 => u16::from_be_bytes([f[l4 + 4], f[l4 + 5]]), // echo request id
         _ => {
             st.out_drop += 1;
@@ -593,7 +599,13 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
     }
     let (ihl, ip_end, proto) = match parse_v4(f) {
         Some(t) => t,
-        None => return None,
+        None => {
+            // audit C2: count a fragment addressed to us (parse_v4 refuses every fragment); other refusals stay silent
+            if f.len() >= 34 && f[12..14] == [0x08, 0x00] && f[30..34] == wan_ip[..] && u16::from_be_bytes([f[20], f[21]]) & 0x3fff != 0 {
+                st.in_frag_drop = st.in_frag_drop.wrapping_add(1);
+            }
+            return None;
+        }
     };
     if f[30..34] != wan_ip[..] {
         return None;
@@ -652,7 +664,32 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
         if e.dnat_from != [0; 4] && qproto == 17 && u16::from_be_bytes([f[ql4 + 2], f[ql4 + 3]]) == 53 && f[q + 16..q + 20] == e.dnat_to {
             out[q + 16..q + 20].copy_from_slice(&e.dnat_from);
         }
-        // quoted IP header checksum; the (truncated) quoted L4 checksum is left as received
+        // audit C7 (2026-12-09): the quoted L4 checksum follows the rewrite when it was quoted (UDP and ICMP always fit
+        // in the 8 quoted bytes; TCP when the router quoted 18+): a client stack that checks it (RFC 5508 §7) would
+        // otherwise drop the error. UDP checksum 0 = none.
+        let ck = match qproto {
+            17 => Some(ql4 + 6),
+            6 if ql4 + 18 <= ip_end => Some(ql4 + 16),
+            1 => Some(ql4 + 2),
+            _ => None,
+        };
+        if let Some(k) = ck {
+            let c0 = u16::from_be_bytes([f[k], f[k + 1]]);
+            if !(qproto == 17 && c0 == 0) {
+                let mut c = c0;
+                if qproto != 1 {
+                    c = csum_adjust(c, &f[q + 12..q + 20], &out[q + 12..q + 20]); // pseudo-header addresses
+                    c = csum_adjust(c, &f[ql4..ql4 + 2], &out[ql4..ql4 + 2]);
+                } else {
+                    c = csum_adjust(c, &f[ql4 + 4..ql4 + 6], &out[ql4 + 4..ql4 + 6]); // echo id
+                }
+                if qproto == 17 && c == 0 {
+                    c = 0xffff;
+                }
+                out[k..k + 2].copy_from_slice(&c.to_be_bytes());
+            }
+        }
+        // quoted IP header checksum
         out[q + 10] = 0;
         out[q + 11] = 0;
         let qc = inet_csum(&out[q..q + qihl], 0);
@@ -663,7 +700,8 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
         return Some((ip_end, e.in_if));
     }
     let ext = match proto {
-        6 | 17 if l4 + 8 <= ip_end => u16::from_be_bytes([f[l4 + 2], f[l4 + 3]]),
+        6 if l4 + 20 <= ip_end => u16::from_be_bytes([f[l4 + 2], f[l4 + 3]]), // audit C3: the full TCP header
+        17 if l4 + 8 <= ip_end => u16::from_be_bytes([f[l4 + 2], f[l4 + 3]]),
         1 if l4 + 8 <= ip_end && f[l4] == 0 => u16::from_be_bytes([f[l4 + 4], f[l4 + 5]]), // echo reply id
         _ => {
             st.in_drop += 1;
