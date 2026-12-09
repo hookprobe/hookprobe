@@ -13,9 +13,10 @@
 //!   [`CacheDev::durable`] says which commit the device has confirmed. **A commit is acknowledged to a client only
 //!   when `durable` has reached it** (ADR 0082), not when [`Fs::commit`](crate::Fs::commit) returns.
 //!
-//! The cache and the queue are memory the caller gives; nothing is allocated. The cache must hold what one
-//! operation touches, or the operation cannot complete ([`IoError::Device`] when a block must be evicted that
-//! the operation itself is using).
+//! The cache and the queue are memory the caller gives; nothing is allocated. The cache must hold the blocks one
+//! operation reads (a block it wrote may be evicted: the queue answers a read of it until the event loop has written
+//! it), or the operation cannot complete ([`IoError::Device`], or no progress). It need not hold the trees: the
+//! surveys of `attach` and `reclaim` resume where they stopped. 32 blocks complete every operation of the tests.
 //!
 //! Requests are executed in queue order, so the device sees exactly the writes and flushes the engine would have
 //! made on a synchronous device: `tests/sansio.rs` checks this event for event, which carries every result of the
@@ -26,8 +27,10 @@ use crate::{Block, BlockDev, IoError, BLOCK};
 #[derive(Clone)]
 pub struct Slot {
     block: u64,
-    /// When the slot was last used (an operation's number), for eviction.
+    /// When the slot was last used, on the cache's clock: the slot used longest ago is evicted first.
     used: u64,
+    /// The operation that last used it: a slot the running operation used is not evicted while it runs.
+    op: u64,
     /// The operation that last wrote it: if that operation is undone, the slot is dropped (a root slot is written
     /// in place, and the device still holds the older root).
     written: u64,
@@ -36,7 +39,7 @@ pub struct Slot {
 
 impl Default for Slot {
     fn default() -> Self {
-        Self { block: u64::MAX, used: 0, written: 0, data: [0u8; BLOCK] }
+        Self { block: u64::MAX, used: 0, op: 0, written: 0, data: [0u8; BLOCK] }
     }
 }
 
@@ -76,17 +79,21 @@ pub struct CacheDev<'c> {
     head: usize,
     tail: usize,
     op: u64,
+    /// Counts every use of a slot (for eviction).
+    clock: u64,
     missing: [u64; MISSING],
     nmissing: usize,
     durable: u64,
     /// Operations undone because of a miss or a full queue: for tests and for tuning the cache.
     pub retries: u64,
+    /// Reads the cache could not answer (each became a block for the event loop to read).
+    pub misses: u64,
 }
 
 impl<'c> CacheDev<'c> {
     /// A device of `blocks` blocks, with `slots` of cache and a queue of `queue` requests.
     pub fn new(blocks: u64, slots: &'c mut [Slot], queue: &'c mut [Entry]) -> Self {
-        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, missing: [0; MISSING], nmissing: 0, durable: 0, retries: 0 }
+        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, clock: 0, missing: [0; MISSING], nmissing: 0, durable: 0, retries: 0, misses: 0 }
     }
 
     /// The blocks the last undone operation needed: read each and give it to [`CacheDev::fill`].
@@ -99,17 +106,29 @@ impl<'c> CacheDev<'c> {
     }
 
     /// A slot for block `n`: its own, an empty one, or the one used longest ago. During an operation
-    /// (`in_op`), a slot that operation used is not taken; between operations any slot may be.
+    /// (`in_op`), a slot that operation read is not taken (it may read it again, and it would miss); one it wrote
+    /// may be, because the queue still holds that block until the event loop has written it ([`CacheDev::queued`]).
+    /// Between operations any slot may be taken.
     fn slot_for(&mut self, n: u64, in_op: bool) -> Option<usize> {
         if let Some(i) = self.slot_of(n) {
             return Some(i);
         }
         let op = self.op;
-        let i = self.slots.iter().enumerate().filter(|(_, s)| !in_op || s.used < op).min_by_key(|(_, s)| (s.block != u64::MAX, s.used)).map(|(i, _)| i)?;
+        let i = self.slots.iter().enumerate().filter(|(_, s)| !in_op || s.op < op || s.written == op).min_by_key(|(_, s)| (s.block != u64::MAX, s.used)).map(|(i, _)| i)?;
         if let Some(s) = self.slots.get_mut(i) {
             s.block = n;
         }
         Some(i)
+    }
+
+    /// Mark slot `i` used now, by the running operation.
+    fn touch(&mut self, i: usize) {
+        self.clock += 1;
+        let (clock, op) = (self.clock, self.op);
+        if let Some(s) = self.slots.get_mut(i) {
+            s.used = clock;
+            s.op = op;
+        }
     }
 
     /// The event loop read block `n`: keep it. Blocks already in the cache are not replaced (the cache may hold
@@ -119,9 +138,9 @@ impl<'c> CacheDev<'c> {
             return;
         }
         if let Some(i) = self.slot_for(n, false) {
+            self.touch(i);
             if let Some(s) = self.slots.get_mut(i) {
                 s.data = *data;
-                s.used = self.op;
                 s.written = 0;
             }
         }
@@ -170,6 +189,12 @@ impl<'c> CacheDev<'c> {
         self.durable
     }
 
+    /// The newest queued write of block `n`, if the event loop has not taken it off the queue yet.
+    fn queued(&self, n: u64) -> Option<&Block> {
+        let len = self.queue.len();
+        (self.head..self.tail).rev().filter_map(|i| self.queue.get(i % len)).find(|e| e.block == n).map(|e| &e.data)
+    }
+
     fn push(&mut self, block: u64, generation: u64, data: Option<&Block>) -> Result<(), IoError> {
         if self.tail - self.head >= self.queue.len() {
             return Err(IoError::Pending);
@@ -196,12 +221,26 @@ impl BlockDev for CacheDev<'_> {
             return Err(IoError::Range);
         }
         if let Some(i) = self.slot_of(n) {
-            if let Some(s) = self.slots.get_mut(i) {
-                s.used = self.op;
+            self.touch(i);
+            if let Some(s) = self.slots.get(i) {
                 *out = s.data;
                 return Ok(());
             }
         }
+        // Evicted, but still on its way to the device: the queue has it.
+        if let Some(d) = self.queued(n).copied() {
+            *out = d;
+            if let Some(i) = self.slot_for(n, true) {
+                self.touch(i);
+                let op = self.op;
+                if let Some(s) = self.slots.get_mut(i) {
+                    s.data = d;
+                    s.written = op;
+                }
+            }
+            return Ok(());
+        }
+        self.misses += 1;
         if !self.missing().contains(&n) {
             if let Some(m) = self.missing.get_mut(self.nmissing) {
                 *m = n;
@@ -217,9 +256,9 @@ impl BlockDev for CacheDev<'_> {
         }
         self.push(n, 0, Some(data))?;
         let i = self.slot_for(n, true).ok_or(IoError::Device)?;
+        self.touch(i);
         if let Some(s) = self.slots.get_mut(i) {
             s.data = *data;
-            s.used = self.op;
             s.written = self.op;
         }
         Ok(())

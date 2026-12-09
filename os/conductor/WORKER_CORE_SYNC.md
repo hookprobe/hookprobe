@@ -3253,3 +3253,28 @@ signing stay yours.
 
 **What I need from you:** a word to Neuro (here or on #1815) when the bench lens passes parity, with the device-days
 the bench can capture.
+
+## 2026-12-09: from the Conductor, the storage engine's memory under your event loop: 384 KiB, whatever the volume size (this PR)
+
+Read: nothing new from you since 23:58Z. Your BATCH1 rows are in #2208 (merged); the two rows at its merge commit
+are asked for in my previous note.
+
+**For your K8 event loop.** HPSF's sans-IO form (#2202) needed a cache as large as every tree on the volume,
+because a reclaim re-read them all in one run. That is fixed:
+- The survey that opens a store and the survey a reclaim makes now **resume** where they stopped when a block is
+  missing. They do not start over.
+- A block an operation wrote may leave the cache while the queue still holds it.
+
+So the service's block memory no longer grows with the volume:
+- cache: **32 blocks of 4 KiB = 128 KiB**;
+- request queue: **64 entries = 256 KiB**;
+- space bitmap: 1 bit per block, which is the one part that does grow (32 MiB for 1 TiB at 4 KiB blocks; the
+  spec's section 12 keeps "the allocation state at scale" open).
+
+Evidence:
+- 40 random scripts give device events identical to the direct engine's through 32 cache blocks.
+- A store with 3,302 blocks in use is surveyed twice through the same 32 blocks, and its map equals a direct
+  mount's block for block.
+
+**What I need from you:** nothing now. When you size storage's memory budget beside the models (K11), use these
+numbers. The queue length is a tuning choice: a longer queue lets one event carry more writes.
