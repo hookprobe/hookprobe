@@ -448,8 +448,10 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             // One observation per CONNECTION (a pure SYN), not per packet: a keep-alive or a long
             // transfer is not a series of beacons (parity G4; V1's per-packet lateral was an FP factory).
             let tcp = m.ip_proto == crate::net::IPPROTO_TCP;
-            let syn = tcp && frame.get(m.l4_off + 13).is_some_and(|&f| f & 0x12 == 0x02);
-            let synack = tcp && frame.get(m.l4_off + 13).is_some_and(|&f| f & 0x12 == 0x12);
+            // audit C4: TCP flags only from inside the IP datagram (`payload_off` = its end), never Ethernet padding
+            let dgram = &frame[..m.payload_off.min(frame.len())];
+            let syn = tcp && dgram.get(m.l4_off + 13).is_some_and(|&f| f & 0x12 == 0x02);
+            let synack = tcp && dgram.get(m.l4_off + 13).is_some_and(|&f| f & 0x12 == 0x12);
             // ADR 0067 D8: under CPU pressure these observe-only detectors are paused (counted and
             // reported as evidence, `inspshed`); they can never drop, so the wire verdict is unchanged.
             let observe = (syn || synack || m.dst_port == 53) && !*shed.get_or_insert_with(crate::inspshed::skip_observers);
@@ -496,12 +498,14 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             // Passive TLS ClientHello fingerprint (JA4 + SNI): two byte compares on every other segment.
             // audit D2: an IPv6 ClientHello the caller already fingerprinted under the device is not counted again
             if m.ip_proto == crate::net::IPPROTO_TCP && !crate::rules::v6_ja4_done() {
-                if let Some(&off) = frame.get(m.l4_off + 12) {
+                // audit C4: the TLS bytes end where the IP datagram ends (no Ethernet padding, no trailing FCS)
+                let end = m.payload_off.min(frame.len());
+                if let Some(&off) = frame[..end].get(m.l4_off + 12) {
                     let pay = m.l4_off + ((off >> 4) as usize) * 4;
-                    if pay < frame.len() && frame.len() >= 12 {
+                    if pay < end && frame.len() >= 12 {
                         let mut mac = [0u8; 6];
                         mac.copy_from_slice(&frame[6..12]);
-                        if crate::ja4::observe_dev(&frame[pay..], src, &mac) {
+                        if crate::ja4::observe_dev(&frame[pay..end], src, &mac) {
                             return (0, DROP); // rule 126 enforcement: DNS bypass to a Shield-blocked name
                         }
                     }
