@@ -73,7 +73,36 @@ pub fn set_ctx(dst: u32, dport: u16) {
 
 /// Producer (in the TCB): record a rule hit. Non-blocking — full ring ⇒ count an
 /// overrun and drop the export. Stamps the timestamp internally.
+/// While set, hits are counted in `MUTED` and not exported (the boot IDS cost bench, `idsbench`: its synthetic frames
+/// tripped rule 112 at every boot and reached Mission Control and the evidence log as a real broadcast storm).
+static MUTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static MUTED: AtomicU32 = AtomicU32::new(0);
+
+/// Mute (or unmute) the export of hits; returns the hits muted so far.
+pub fn mute(on: bool) -> u32 {
+    MUTE.store(on, Ordering::Relaxed);
+    MUTED.load(Ordering::Relaxed)
+}
+
+/// `[P-ev-mute]`: a hit raised while muted is counted and never reaches the ring (nothing is pushed for real here, so
+/// the ring is left exactly as found).
+pub fn mute_selftest() -> bool {
+    let p0 = pending();
+    let m0 = mute(true);
+    push_hit(112, 2, 0, 0, 0x6440_004d);
+    let counted = mute(false).wrapping_sub(m0) == 1;
+    let not_queued = pending() == p0;
+    let pass = counted && not_queued;
+    arch_aarch64::_print(format_args!(" [P-ev-mute] {} — the boot IDS bench mutes its synthetic hits: a muted hit is counted={} and not queued={}\n",
+        if pass { "PASS" } else { "FAIL" }, counted, not_queued));
+    pass
+}
+
 pub fn push_hit(rule_id: u16, severity: u8, verdict: u8, class: u8, src: u32) {
+    if MUTE.load(Ordering::Relaxed) {
+        MUTED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
     let h = HEAD.load(Ordering::Relaxed);
     let t = TAIL.load(Ordering::Acquire);
     if h.wrapping_sub(t) >= RING as u32 {
