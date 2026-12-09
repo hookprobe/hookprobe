@@ -5369,6 +5369,7 @@ fn cm5_p10_probe() {
                                                 Some(hal::ari::Outcome::RolledBack(f)) => kprint!("   [ARI] outcome rolled_back ({})\n", hal::ari::fail_name(f)),
                                                 Some(hal::ari::Outcome::Escalated(f)) => kprint!("   [ARI] outcome escalated ({}) -> AP restart on the last-known-good\n", hal::ari::fail_name(f)),
                                                 Some(hal::ari::Outcome::Yielded(f)) => kprint!("   [ARI] outcome yielded ({})\n", hal::ari::fail_name(f)),
+                                                Some(hal::ari::Outcome::SteppedDown(f)) => kprint!("   [ARI] outcome stepped_down ({}) -> the same move goes on at the next narrower width (G61)\n", hal::ari::fail_name(f)),
                                                 _ => {}
                                             }
                                         }

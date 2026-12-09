@@ -97,6 +97,9 @@ def wifi_diag_arg(words):
         return 11 << 28
     if op == "ari-fail" and len(words) == 2 and 1 <= int(words[1]) <= 600:
         return 8 << 28 | int(words[1])
+    # G61: `ari-fail <secs> <mhz>` refuses only targets at least that wide (40 / 80), for the width step-down row
+    if op == "ari-fail" and len(words) == 3 and 1 <= int(words[1]) <= 600 and int(words[2]) in (40, 80):
+        return 8 << 28 | int(words[2]) << 16 | int(words[1])
     return None
 
 

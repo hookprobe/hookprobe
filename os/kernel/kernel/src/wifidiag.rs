@@ -68,7 +68,8 @@ pub enum Req {
     /// ARI: an operator move to this chanspec
     AriTo(u16),
     /// ARI: the next N seconds (1..=600) of readbacks of the move in flight read wrong
-    AriFail(u16),
+    /// (seconds, minimum width in MHz: 0 = every target; 40 / 80 = only targets at least that wide, G61)
+    AriFail(u16, u8),
     /// ARI: run the scheduled window at the next idle tick
     AriWindow,
     /// ARI: the bench reset between metal rows
@@ -103,7 +104,7 @@ pub fn arg_for(r: &Req) -> Option<u64> {
         Req::Scan(cs, dwell) => OP_SCAN << 28 | (dwell as u64 & 0xfff) << 16 | cs as u64,
         Req::AriRequest => OP_ARI << 28,
         Req::AriTo(cs) => OP_ARI_TO << 28 | cs as u64,
-        Req::AriFail(secs) => OP_ARI_FAIL << 28 | secs as u64,
+        Req::AriFail(secs, mhz) => OP_ARI_FAIL << 28 | (mhz as u64) << 16 | secs as u64,
         Req::AriWindow => OP_ARI_WINDOW << 28,
         Req::AriReset => OP_ARI_RESET << 28,
         Req::Radar => OP_RADAR << 28,
@@ -168,7 +169,11 @@ pub fn parse(words: &[&[u8]]) -> Result<Req, ()> {
         b"ari-window" if words.len() == 1 => Req::AriWindow,
         b"ari-reset" if words.len() == 1 => Req::AriReset,
         b"radar" if words.len() == 1 => Req::Radar,
-        b"ari-fail" => Req::AriFail(decval(a(1)).filter(|&v| (1..=600).contains(&v)).ok_or(())? as u16),
+        b"ari-fail" => {
+            let secs = decval(a(1)).filter(|&v| (1..=600).contains(&v)).ok_or(())? as u16;
+            let mhz = if words.len() > 2 { decval(a(2)).filter(|&m| m == 40 || m == 80).ok_or(())? as u8 } else { 0 };
+            Req::AriFail(secs, mhz)
+        }
         b"scan" => {
             let cs = hexval(a(1)).filter(|&c| c <= 0xffff && c != 0).ok_or(())? as u16;
             let dwell = decval(a(2)).filter(|&d| (20..=1000).contains(&d)).ok_or(())? as u16;
@@ -342,15 +347,15 @@ pub fn run(cur_cs: u16, now_ms: u64) -> After {
             #[cfg(not(feature = "ari"))]
             let _ = writeln!(w, "ari-to {:#06x}: refused, this image is built without the `ari` feature", cs);
         }
-        Req::AriFail(secs) => {
+        Req::AriFail(secs, mhz) => {
             #[cfg(feature = "ari")]
             {
-                let up = crate::aridrv::bench_readback_fail(secs as u32);
-                let _ = writeln!(w, "ari-fail {} s: {} (the move in flight reads back wrong for that long: ARI rolls it back)",
-                    secs, if up { "armed" } else { "refused, the ARI driver is not running yet" });
+                let up = crate::aridrv::bench_readback_fail(secs as u32, mhz as u16);
+                let _ = writeln!(w, "ari-fail {} s (targets >= {} MHz): {} (the move in flight reads back wrong for that long: ARI steps down or rolls back)",
+                    secs, mhz, if up { "armed" } else { "refused, the ARI driver is not running yet" });
             }
             #[cfg(not(feature = "ari"))]
-            let _ = writeln!(w, "ari-fail {} s: refused, this image is built without the `ari` feature", secs);
+            let _ = writeln!(w, "ari-fail {} s ({} MHz): refused, this image is built without the `ari` feature", secs, mhz);
         }
         Req::AriWindow => {
             #[cfg(feature = "ari")]
