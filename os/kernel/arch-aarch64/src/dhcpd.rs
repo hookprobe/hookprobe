@@ -49,6 +49,10 @@ pub struct ApDhcp {
     /// Slots ever used (high-water mark); see `active` for live clients.
     pub nleases: usize,
     pub pool_full: u32,
+    /// Audit A1 (2026-12-09): DHCP messages whose BOOTP `chaddr` is not the frame's source MAC, dropped. An AP has no
+    /// relay agent in front of it, so a mismatch is a station speaking for another (a forged RELEASE frees the
+    /// victim's lease; random `chaddr`s empty the pool).
+    pub chaddr_spoof: u32,
     /// Current time in seconds (monotonic), set by the caller before each use.
     pub now: u64,
 }
@@ -63,7 +67,7 @@ impl ApDhcp {
     pub fn new() -> Self {
         ApDhcp {
             arp_replies: 0, discovers: 0, offers_tx: 0, requests: 0, acks_tx: 0, naks_tx: 0, releases: 0, reclaimed: 0,
-            client_mac: [0; 6], leased_ip: [0; 4], leases: [LEASE0; LEASES], nleases: 0, pool_full: 0, now: 0,
+            client_mac: [0; 6], leased_ip: [0; 4], leases: [LEASE0; LEASES], nleases: 0, pool_full: 0, chaddr_spoof: 0, now: 0,
         }
     }
 
@@ -191,6 +195,17 @@ pub use hal::dhcpwire::{client_identity, ClientId};
 /// server then parses every client frame through it (`None` = the server faulted / refused: treated exactly like
 /// an unparseable frame — no reply, the client retries). Unset = parse in-kernel with the same `hal::dhcpwire`.
 pub static mut EL0_PARSE: Option<fn(&[u8]) -> Option<hal::dhcpwire::ClientReq>> = None;
+
+/// Audit A1 (2026-12-09): the lease table is keyed on BOOTP `chaddr`; it must be the frame's own source MAC (no
+/// relay agent sits in front of an AP), or one station could release, renew or claim leases for another. False =
+/// drop it unanswered; the refusal is counted in `chaddr_spoof`. A non-DHCP frame (`mt == 0`) is not judged here.
+pub fn chaddr_ok(eth: &[u8], req: &hal::dhcpwire::ClientReq, out: &mut ApDhcp) -> bool {
+    if req.mt == 0 || eth.len() < 12 || req.cmac[..] == eth[6..12] {
+        return true;
+    }
+    out.chaddr_spoof = out.chaddr_spoof.wrapping_add(1);
+    false
+}
 
 pub fn parse_request(eth: &[u8]) -> hal::dhcpwire::ClientReq {
     match unsafe { EL0_PARSE } {

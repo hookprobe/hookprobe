@@ -510,6 +510,9 @@ const ARP_N: usize = 128;
 const ARP_REQ_N: usize = 64;
 static ARP_REQ_IP: [core::sync::atomic::AtomicU64; ARP_REQ_N] = [const { core::sync::atomic::AtomicU64::new(0) }; ARP_REQ_N];
 static ARP_REQ_AT: [core::sync::atomic::AtomicU64; ARP_REQ_N] = [const { core::sync::atomic::AtomicU64::new(0) }; ARP_REQ_N];
+/// Audit A4 (2026-12-09): who asked (src-MAC hash of the who-has). A reply is solicited only when it goes back to the
+/// asker and comes from someone else: before, an attacker could send his own who-has and then "answer" it.
+static ARP_REQ_BY: [core::sync::atomic::AtomicU64; ARP_REQ_N] = [const { core::sync::atomic::AtomicU64::new(0) }; ARP_REQ_N];
 fn now_ms() -> u64 {
     crate::clock::ticks().saturating_mul(1000) / crate::clock::freq().max(1)
 }
@@ -534,21 +537,29 @@ pub fn arp_binding_conflict(f: &[u8], now: u64) -> Option<u32> {
         let j = crate::ratelimit::slot(tip as u64 | (2 << 40), ARP_REQ_N);
         ARP_REQ_IP[j].store(tip as u64 | (2 << 40), Relaxed);
         ARP_REQ_AT[j].store(now_ms(), Relaxed);
+        ARP_REQ_BY[j].store(crate::ratelimit::mac_hash(&f[22..28]), Relaxed);
         return None;
     }
     if sip == 0 || !(op == 2 || (op == 1 && sip == tip)) {
         return None;
     }
+    let mac = crate::ratelimit::mac_hash(&f[22..28]);
     let solicited = op == 2 && {
         let j = crate::ratelimit::slot(sip as u64 | (2 << 40), ARP_REQ_N);
-        ARP_REQ_IP[j].load(Relaxed) == sip as u64 | (2 << 40) && now_ms().saturating_sub(ARP_REQ_AT[j].load(Relaxed)) < 2_000
+        let asker = ARP_REQ_BY[j].load(Relaxed);
+        ARP_REQ_IP[j].load(Relaxed) == sip as u64 | (2 << 40)
+            && now_ms().saturating_sub(ARP_REQ_AT[j].load(Relaxed)) < 2_000
+            && crate::ratelimit::mac_hash(&f[32..38]) == asker // answers the asker (target hardware address)
+            && mac != asker // and is not the asker answering itself
     };
-    let mac = crate::ratelimit::mac_hash(&f[22..28]);
     let i = crate::ratelimit::slot(sip as u64 | (1 << 40), ARP_N);
     let (kip, kmac, kat) = (ARP_IP[i].load(Relaxed), ARP_MAC[i].load(Relaxed), ARP_AT[i].load(Relaxed));
     let key = sip as u64 | (1 << 40);
-    let conflict = kip == key && kmac != mac && now.saturating_sub(kat) < ARP_BIND_SECS && !solicited;
-    if !conflict {
+    let bound_other = kip == key && kmac != mac && now.saturating_sub(kat) < ARP_BIND_SECS;
+    let conflict = bound_other && !solicited;
+    // Audit A4: a solicited proxy answer does not alert, but it does not take the binding over either; before, it
+    // did, and the genuine owner's next reply was then the one flagged as poisoning
+    if !bound_other {
         ARP_IP[i].store(key, Relaxed);
         ARP_MAC[i].store(mac, Relaxed);
         ARP_AT[i].store(now, Relaxed);
