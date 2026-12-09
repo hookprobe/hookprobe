@@ -1,6 +1,6 @@
 # 63: Attack coverage map, and the plan to close the gaps
 
-**Status: MAP + PLAN; M1a-2 (Kitsune on the current kernel) run 2026-12-01 (§5); D1-fix confirmed for precision, not breadth (doc 61 §11); held-out evidence from CICIoT2023 added 2026-12-08 (§6, doc 94).** 2026-12-01, updated 2026-12-08.
+**Status: MAP + PLAN; M1a-2 (Kitsune on the current kernel) run 2026-12-01 (§5); D1-fix confirmed for precision, not breadth (doc 61 §11); held-out evidence from CICIoT2023 added 2026-12-08 (§6, doc 94); flood gaps closed by rules 134/135 on held-out CICIoT2023, 2026-12-09 (§8, doc 99).** 2026-12-01, updated 2026-12-09.
 
 **Operator, 2026-12-01:** "we should have a working model catching intruders, exploits, botnets, AI that tries to
 check vulnerabilities, or any other type of attack", and when a step fails, investigate and fix it.
@@ -181,3 +181,32 @@ real internet scanners.
 - The rule set is still offline; heqk has no HTTP lens yet.
 - CSE-CIC-IDS2018 Thursday is now spent for web rules, and Friday was never acquired. A later web claim needs a new
   held-out set.
+
+## 8. Held-out evidence for the flood gaps (doc 99, 2026-12-09)
+
+**Source.** Doc 99 §10: kernel `7f163288`, with HomePods' rules 112 (R-M7), 134 (R-M9) and 135 (R-M8) merged and
+observe-only. It ran on 16 unread CICIoT2023 flood captures and the last benign capture. They were pre-registered
+(#2236) and unsealed (#2237), in one run. Doc 94's noise rules (1, 2, 3, 111, 121) did not count. Result: **PASS**
+on all four gates.
+
+This updates two §6 rows:
+
+| §1 class | Doc 99 evidence | Criterion 1 |
+|---|---|---|
+| TCP odd-flag floods | RST-FIN, PSH-ACK and ACK-fragment floods: rule 135. Flagless TCP floods: rule 134 in both (201 still fires beside it). | **met** |
+| ICMP / GRE / fragment floods | ICMP flood, ICMP fragmentation, UDP fragmentation, Mirai greeth and greip: rule 135 in all five | **met** |
+
+**Regression.** The SYN floods are still caught by 301/130 (88–98% dropped), and the UDP floods and Mirai udpplain
+by 132.
+
+**Separation.**
+- Benign lab traffic: 0 frames dropped (doc 94: 0.0105%), so R-M7 is met.
+- Rule 135 raised no benign event.
+- The lab rate is 19.1 events an hour, from 116, 119 and one 112.
+
+**Limits.**
+- One lab. The files are later parts of the same recordings doc 94 sampled.
+- Criterion 2 (the home false-alert bar) is not measured. Doc 98 checked only rule 135's benign peak on UNSW homes
+  (25/s against 500/s).
+- Rules 132, 134 and 135 alert only. They do not drop.
+- CICIoT2023 has no benign capture left.
