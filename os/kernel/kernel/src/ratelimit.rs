@@ -501,6 +501,31 @@ static SLOW_SRC: [AtomicU64; SLOW_N] = [const { AtomicU64::new(0) }; SLOW_N];
 static SLOW_AT: [AtomicU64; SLOW_N] = [const { AtomicU64::new(0) }; SLOW_N];
 static SLOW_CNT: [AtomicU64; SLOW_N] = [const { AtomicU64::new(0) }; SLOW_N];
 static SLOW_BITS: [[AtomicU64; 16]; SLOW_N] = [const { [const { AtomicU64::new(0) }; 16] }; SLOW_N];
+
+/// Clear the port-scan tracker, fast tier and slow tier (the detection benchmark, between its passes: audit D10).
+#[cfg_attr(not(feature = "detbench"), allow(dead_code))]
+pub fn scan_reset() {
+    for s in 0..FLOW_SRCS {
+        SCAN_WIN[s].store(0, Ordering::Relaxed);
+        SCAN_GEN[s].store(1, Ordering::Relaxed);
+        SCAN_SRC[s].store(0, Ordering::Relaxed);
+        SCAN_DISTINCT[s].store(0, Ordering::Relaxed);
+        SCAN_EST[s].store(0, Ordering::Relaxed);
+        for i in 0..SCAN_PORT_SET {
+            SCAN_PORT_GEN[s][i].store(0, Ordering::Relaxed);
+            SCAN_PORT_KEY[s][i].store(0, Ordering::Relaxed);
+            SCAN_PORT_FLAGS[s][i].store(0, Ordering::Relaxed);
+        }
+    }
+    for s in 0..SLOW_N {
+        SLOW_SRC[s].store(0, Ordering::Relaxed);
+        SLOW_AT[s].store(0, Ordering::Relaxed);
+        SLOW_CNT[s].store(0, Ordering::Relaxed);
+        for b in &SLOW_BITS[s] {
+            b.store(0, Ordering::Relaxed);
+        }
+    }
+}
 /// Distinct closed-port answers counted for `scanner` in its current slow-scan window (0 = none / evicted).
 pub fn slow_scan_count(scanner: u64) -> u64 {
     let s = slot(scanner | (3 << 40), SLOW_N);
