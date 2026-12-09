@@ -83,8 +83,9 @@ pub fn lookup_or_generic(id: u16) -> RuleInfo {
         .unwrap_or(r("heqk rule (uncatalogued)", "heqk", "", SEV_MEDIUM))
 }
 
-/// heqk rule ids whose event `src` is a src-MAC hash, never an IPv4 address (IPv6 RA rules —
-/// see `events::Event::src`).
+/// heqk rule ids whose event `src` is NOT an IPv4 address: a src-MAC hash (IPv6 RA rules, see
+/// `events::Event::src`) or, for rule 129 (inspection shed), a count of frames (audit D8, 2026-12-09: it was
+/// rendered and attributed as an address).
 pub fn src_is_mac_hash(id: u16) -> bool {
-    matches!(id, 121..=123)
+    matches!(id, 121..=123 | 129)
 }

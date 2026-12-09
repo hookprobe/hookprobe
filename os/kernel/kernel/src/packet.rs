@@ -378,6 +378,10 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
     // per-port role table (`port_role_for`, manifest seam) instead of a hardcoded stub —
     // an Access port's genuine mac-flood DROPs (A1), an Uplink's stays Observe (A2/D12).
     // Port 0 defaults to the fail-safe `Uplink` until a manifest narrows it.
+    // audit D5: a LAN device's packet to an IOC-listed IPv4 destination (observe-only, rule 302)
+    if dst != 0 && src != 0 && ingress_is_lan() {
+        let _ = crate::rules::ioc_dst_v4(src, dst);
+    }
     let port: u64 = 0;
     let port_role = crate::verdict::port_role_for(port);
     if let Some(v) = crate::rules::l2_stateful_verdict(frame, src, port, port_role) {
@@ -427,7 +431,10 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
     // Neuro doc 94 R-M8: rule 135, a packet flood toward one LAN host on any IPv4 protocol (ICMP, fragments, GRE and
     // flag-shaped TCP included, so it runs before the ports-only observers below). Observe-only; paused with the other
     // observers under CPU pressure (ADR 0067 D8), so it never changes the wire verdict.
-    if src != 0 && !crate::inspshed::skip_observers() {
+    // audit D8 (2026-12-09): ONE shed decision per frame. skip_observers() counts every call as an observation, and it
+    // was called up to three times per frame - the shed counters and rule 129's figure were per-call multiples.
+    let mut shed: Option<bool> = None;
+    if src != 0 && !*shed.get_or_insert_with(crate::inspshed::skip_observers) {
         let _ = crate::rules::victim_flood_observe(nframe, src, dst, crate::behavioral::now_secs());
     }
     match meta {
@@ -445,7 +452,7 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             let synack = tcp && frame.get(m.l4_off + 13).is_some_and(|&f| f & 0x12 == 0x12);
             // ADR 0067 D8: under CPU pressure these observe-only detectors are paused (counted and
             // reported as evidence, `inspshed`); they can never drop, so the wire verdict is unchanged.
-            let observe = (syn || synack || m.dst_port == 53) && !crate::inspshed::skip_observers();
+            let observe = (syn || synack || m.dst_port == 53) && !*shed.get_or_insert_with(crate::inspshed::skip_observers);
             // Rule 132 (enforced, operator 2026-12-01): a LAN device flooding UDP to the internet with no conversation is
             // capped (self-reverting RateLimit). Metered OUTSIDE the inspshed pause: a flood must never be able to switch
             // its own enforcement off by loading the CPU.
@@ -459,7 +466,7 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
             // R-M1 (Neuro doc 60): victim-keyed flood meters, observe-only (rules 130 / 131) — a SYN flood under the
             // per-source caps or from many sources, and UDP reflection from a service port, are invisible to the
             // source-keyed rules above. Paused with the other observers under CPU pressure.
-            if !crate::inspshed::skip_observers() {
+            if !*shed.get_or_insert_with(crate::inspshed::skip_observers) {
                 if syn {
                     let _ = crate::rules::victim_syn_verdict(src, dst, m.dst_port);
                     // Neuro doc 62 R-M4: one source probing one port across many addresses (rule 133)
@@ -487,7 +494,8 @@ fn classify_tiers_n(frame: &[u8], nframe: &[u8], meta: Option<crate::net::Packet
                 }
             }
             // Passive TLS ClientHello fingerprint (JA4 + SNI): two byte compares on every other segment.
-            if m.ip_proto == crate::net::IPPROTO_TCP {
+            // audit D2: an IPv6 ClientHello the caller already fingerprinted under the device is not counted again
+            if m.ip_proto == crate::net::IPPROTO_TCP && !crate::rules::v6_ja4_done() {
                 if let Some(&off) = frame.get(m.l4_off + 12) {
                     let pay = m.l4_off + ((off >> 4) as usize) * 4;
                     if pay < frame.len() && frame.len() >= 12 {

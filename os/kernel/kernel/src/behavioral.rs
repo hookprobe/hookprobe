@@ -290,12 +290,8 @@ pub fn lateral_observe(src: u32, dst: u32, dst_port: u16) -> bool {
     let gen = LAT_GEN[s].load(Ordering::Relaxed);
     let pk = (dst as u64) | (1u64 << 48); // non-zero peer key
     let i = crate::ratelimit::slot(dst as u64, LAT_PEER_SET);
-    let seen = LAT_PEER_GEN[s][i].load(Ordering::Relaxed) == gen
-        && LAT_PEER_KEY[s][i].load(Ordering::Relaxed) == pk;
-    if !seen {
-        LAT_PEER_GEN[s][i].store(gen, Ordering::Relaxed);
-        LAT_PEER_KEY[s][i].store(pk, Ordering::Relaxed);
-        LAT_DISTINCT[s].fetch_add(1, Ordering::Relaxed);
+    if crate::ratelimit::set2_new(&LAT_PEER_GEN[s], &LAT_PEER_KEY[s], i, gen, pk) {
+        LAT_DISTINCT[s].fetch_add(1, Ordering::Relaxed); // audit D7: two-way set, no re-count on a collision
     }
     LAT_DISTINCT[s].load(Ordering::Relaxed) > LATERAL_THRESHOLD
 }
