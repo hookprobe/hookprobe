@@ -15,6 +15,9 @@ framemap = []
 # P4 model phase 2 (PR #1838): hal::modelplan, the segment-geometry and GB3 worker-arena checks. Off by default so the
 # shipping image is byte-identical; the kernel's `smpboot` (QEMU) and `smpengine` (CM5 bench) enable it.
 model = []
+# Neuro doc 97 (operator go 2026-12-09, bench only): hal::httplens, the HTTP lens's v5 rules. Off by default so the
+# shipping hal is unchanged; the kernel's bench `httplens` and tools/build/httplens-parity enable it.
+httplens = []
 modelsig = ["boot-abi/model"]  # P4 phase 2 (bench `modelup` only): hal::modelsig; off = the shipping hal is unchanged
 
 [dependencies]

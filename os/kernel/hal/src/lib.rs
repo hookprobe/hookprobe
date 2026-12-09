@@ -1090,6 +1090,12 @@ pub mod workload;
 /// `framefree`); the host tests always build it.
 #[cfg(any(test, feature = "framemap"))]
 pub mod framemap;
+
+/// Neuro's web rules v5 (doc 97) for the observe-only bench HTTP lens: the per-message analysis and a small Pike-VM
+/// regex engine that reads the lab's patterns unchanged. Behind the `httplens` feature (bench); the host tests and
+/// the parity tool (`tools/build/httplens-parity`) always build it.
+#[cfg(any(test, feature = "httplens"))]
+pub mod httplens;
 /// P4 model phase 2 (PR #1838): segment geometry from the HNX header and the GB3 worker-arena planner (pure).
 /// Behind the `model` feature (the host tests always build it).
 #[cfg(any(test, feature = "model"))]
