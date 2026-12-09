@@ -113,8 +113,7 @@ This shows that a failed width rolls back and that a narrower width on the same 
 | 2 | M10 negative | **operator: IN1 reboot**, WAN unplugged (no SNTP) | WAN back, **operator: IN1 reboot**, `ari-reset` |
 | 3 | M9 | SNTP, Pi 4 associated + ping | `ari-reset` |
 | 4 | clients-active (+ optional one-client check) | SNTP, `wlan0` + `wlan1` (dongle lock) | `ari-reset` |
-| 5 | M6 step A | SNTP, Pi 4 associated | `ari-reset` |
-| 6 | M6 step B | SNTP, Pi 4 associated | — |
+| 5 | M6 (since G61: one step, `ari-fail 120 80`, then `ari-to 0xe02a` from a start where 36/80 clears min-improvement, e.g. `bounce 1006`) | SNTP, Pi 4 associated | — |
 
 At each reboot, check that `[ARI] calibration history: N record(s) restored…` grows (G56) and that `[ARI] state restored from … (G59)` matches what the rows did. Record the raw logs in `~/heqk-metal-logs/<date>-ari-rows/` and the results in a new `metal-evidence/` file.
 
@@ -129,6 +128,9 @@ At each reboot, check that `[ARI] calibration history: N record(s) restored…` 
 | clients-active | 2026-12-02 | same | **PASS** | `decision keep (clients_active)`, no move, ping gaps 0.62 / 0.61 s |
 | M6 A / B | — | — | **blocked by G63** | — |
 | M10− | — | — | **needs operator** | WAN unplug + IN1 |
+| M9 (re-run, G61) | 2026-12-09 | `b4b-409094b7d` (shipping line + `wifi-diag`) | **PASS** | every width refused: 36/80 → 36/40 → 36/20 stepped down, then `outcome rolled_back (readback)` to 44/20; `metal-evidence/20261209-ari-mvp-rows-metal.md` |
+| M6 (G61, one step) | 2026-12-09 | same | **PASS** | `ari-fail 120 80` from 2.4 GHz ch 6: 36/80 `stepped_down (readback)`, 36/40 `outcome committed (clients back after 20 s)` |
+| M10− | 2026-12-09 | same | **PASS** | NTP blocked on the fortress + IN1 reboot: fail-safe at boot; `window-now dropped: no synced wall clock within 60 s`; no record; G59 restore once NTP returned |
 
 M10+ in full:
 1. Setup: `wifi diag bounce d02c`, then `ari-window`.
