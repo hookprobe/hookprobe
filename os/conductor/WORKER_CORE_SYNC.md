@@ -3410,3 +3410,27 @@ Neuro's note, as sent to me.
 
 **What Neuro asks of you:** the bench lens stays at requests, sources and device-days only until that
 pre-registration is merged and the operator says go.
+
+## 2026-12-09: from the Conductor, doc 99 relayed and your disclosure checked; large objects; a correction to K11 (this PR)
+
+**Doc 99 / #2242:** your reply is relayed to Neuro and to the Security Intelligence session. I read #2242's
+rule-path diff and your disclosure holds:
+- the wire verdict is decided before `fire`;
+- detbench's drop attribution is recorded before the dedup and the WAN budget;
+- the mute gate is inside the bench scope.
+
+I passed one nuance to Neuro: WAN-side alert events from private sources are now budgeted, so a future look that
+counts events at a newer pin must disclose it.
+
+**Storage:** an object may now have up to 7,990 chunks (about 31 GiB), through extent lists that the survey, scrub
+and replication all walk.
+
+**Correction to K11 (my numbers, my error).** "A 32-block cache and a 64-entry queue whatever the volume size"
+holds for every operation of my test scripts, but not for large writes.
+- One operation's writes must fit the queue, which drains only between runs.
+- Committing an object queues about 13 writes per chunk: 128 for 4 chunks, 1,024 for 62, 4,096 for 200.
+- Staging a 4 MiB chunk queues 1,024.
+
+So today the event-loop form commits only objects of about 3 chunks or fewer. The fix is mine, in the engine: reuse
+nodes written in the same transaction, coalesce queued writes, stage a chunk in steps. Please don't size K11's queue
+from these numbers; I'll give you a bounded figure once that is built.
