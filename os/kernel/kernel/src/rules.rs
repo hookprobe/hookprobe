@@ -1092,8 +1092,17 @@ pub const BEHAVIORAL_COOLDOWN_SECS: u64 = 300;
 /// alert is held for an hour per source; every suppressed trip still feeds corroboration and the counter.
 pub const BEACON_COOLDOWN_SECS: u64 = 3600;
 fn cooldown_for(rule_id: u16) -> u64 {
-    if rule_id == RULE_BEACON { BEACON_COOLDOWN_SECS } else { BEHAVIORAL_COOLDOWN_SECS }
+    match rule_id {
+        RULE_BEACON => BEACON_COOLDOWN_SECS,
+        302 => IOC_DEVICE_COOLDOWN_SECS,
+        _ => BEHAVIORAL_COOLDOWN_SECS,
+    }
 }
+/// Rule 302 keyed on the LAN DEVICE (`ioc_dst_v4`, `ioc_v6_hit`): "this device talks to a listed address" is one
+/// finding per hour, not one per connection. A beacon every few minutes otherwise re-raised it each time past the
+/// 300 s behavioural cooldown (detection bench 2026-12-09: jitterbeacon 302 went 24 -> 40, an alert storm). The
+/// address-keyed 302 (the bytecode IOC program, the C2's own frames) keeps the normal 60 s dedup.
+const IOC_DEVICE_COOLDOWN_SECS: u64 = 3600;
 const COOL_N: usize = 128;
 static COOL_KEY: [core::sync::atomic::AtomicU64; COOL_N] = [const { core::sync::atomic::AtomicU64::new(0) }; COOL_N];
 static COOL_AT: [core::sync::atomic::AtomicU64; COOL_N] = [const { core::sync::atomic::AtomicU64::new(0) }; COOL_N];
