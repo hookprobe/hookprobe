@@ -29,8 +29,13 @@
 //! **Object ids** are 40 bits, chosen at random by the client: a collision is a different object with the same
 //! id, which the protocol layer detects ([`Fs::object`]) before it stages, and answers by asking for another id.
 //!
-//! Limits of this slice: at most [`MAX_CHUNKS`] chunks per object (the record holds them inline); a manifest of
-//! at most [`MANIFEST_MAX`] bytes; at most [`MAX_SNAPSHOTS`] snapshots. Larger objects need an extent tree, the
+//! **Large objects.** A record holds up to [`INLINE_CHUNKS`] extents itself. A larger object's record (`HPSFREC2`)
+//! names up to [`MAX_LISTS`] extent lists instead: metadata blocks of [`LIST_EXTENTS`] extents each, stored twice
+//! like every record. So an object has at most [`MAX_CHUNKS`] chunks (about 31 GiB at 4 MiB a chunk). A record is
+//! built in one pass in fixed memory, its Merkle root accumulated as it goes ([`Merkle`]).
+//!
+//! Limits of this slice: at most [`MAX_CHUNKS`] chunks per object; a manifest of
+//! at most [`MANIFEST_MAX`] bytes; at most [`MAX_SNAPSHOTS`] snapshots. Larger objects need a deeper extent tree, the
 //! next slice.
 use crate::{read_checked, tree, write_meta, Block, BlockDev, Fs, FsError, Ptr, BLOCK};
 use sha2::{Digest, Sha256};
@@ -49,14 +54,23 @@ pub const MAX_CHUNK_BLOCKS: u32 = 1024;
 pub const MANIFEST_MAX: usize = 1024;
 const REC_HEAD: usize = 64;
 const EXT_BYTES: usize = 48;
-/// Chunks an object record holds.
-pub const MAX_CHUNKS: usize = (BLOCK - REC_HEAD - MANIFEST_MAX) / EXT_BYTES;
+/// Chunks a record holds itself.
+pub const INLINE_CHUNKS: usize = (BLOCK - REC_HEAD - MANIFEST_MAX) / EXT_BYTES;
+/// Extents in one extent list block.
+pub const LIST_EXTENTS: usize = BLOCK / EXT_BYTES;
+/// Extent lists a large object's record names.
+pub const MAX_LISTS: usize = (BLOCK - REC_HEAD - MANIFEST_MAX) / Ptr::BYTES;
+/// Chunks an object may have.
+pub const MAX_CHUNKS: usize = MAX_LISTS * LIST_EXTENTS;
+/// Where a large record's list pointers start.
+const LISTS_AT: usize = REC_HEAD + MANIFEST_MAX;
 /// Snapshot numbers are `0..MAX_SNAPSHOTS`.
 pub const MAX_SNAPSHOTS: u64 = 64;
 /// The largest snapshot label (encrypted by the client).
 pub const LABEL_MAX: usize = 512;
 
 const REC: &[u8; 8] = b"HPSFREC1";
+const REC2: &[u8; 8] = b"HPSFREC2";
 const STG: &[u8; 8] = b"HPSFSTG1";
 const SNP: &[u8; 8] = b"HPSFSNP1";
 
@@ -79,6 +93,52 @@ fn rd32(b: &[u8], at: usize) -> u32 {
 fn put(b: &mut [u8], at: usize, src: &[u8]) {
     if let Some(d) = b.get_mut(at..at + src.len()) {
         d.copy_from_slice(src);
+    }
+}
+
+/// The RFC 9162 Merkle root of [`merkle_root`], computed one hash at a time in fixed memory: a stack of the
+/// roots of complete subtrees (at most one per height), folded right to left at the end.
+pub struct Merkle {
+    stack: [([u8; 32], u32); 64],
+    n: usize,
+}
+
+impl Default for Merkle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Merkle {
+    pub fn new() -> Self {
+        Self { stack: [([0; 32], 0); 64], n: 0 }
+    }
+
+    fn node(l: &[u8; 32], r: &[u8; 32]) -> [u8; 32] {
+        Sha256::new().chain_update([1u8]).chain_update(l).chain_update(r).finalize().into()
+    }
+
+    pub fn push(&mut self, h: &[u8; 32]) {
+        let mut cur: ([u8; 32], u32) = (Sha256::new().chain_update([0u8]).chain_update(h).finalize().into(), 0);
+        while let Some(top) = self.n.checked_sub(1).and_then(|i| self.stack.get(i)) {
+            if top.1 != cur.1 {
+                break;
+            }
+            cur = (Self::node(&top.0, &cur.0), cur.1 + 1);
+            self.n -= 1;
+        }
+        if let Some(slot) = self.stack.get_mut(self.n) {
+            *slot = cur;
+            self.n += 1;
+        }
+    }
+
+    pub fn root(&self) -> [u8; 32] {
+        let mut it = self.stack.iter().take(self.n).rev();
+        let Some(first) = it.next() else {
+            return hash(&[]);
+        };
+        it.fold(first.0, |acc, l| Self::node(&l.0, &acc))
     }
 }
 
@@ -162,7 +222,7 @@ pub(crate) fn each_extent(b: &Block, f: &mut dyn FnMut(Extent)) -> Result<(), Fs
         }
         Some(m) if m == REC => {
             let n = rd32(b, 24) as usize;
-            if n > MAX_CHUNKS {
+            if n > INLINE_CHUNKS {
                 return Err(FsError::Corrupt);
             }
             for i in 0..n {
@@ -178,6 +238,53 @@ pub(crate) fn each_extent(b: &Block, f: &mut dyn FnMut(Extent)) -> Result<(), Fs
     Ok(())
 }
 
+/// How many extents the staged-chunk descriptor or small record in `b` holds itself ([`inline_extent`]).
+pub(crate) fn inline_extents(b: &Block) -> Result<usize, FsError> {
+    let mut n = 0usize;
+    each_extent(b, &mut |_| n += 1)?;
+    Ok(n)
+}
+
+/// Extent `k` of the staged-chunk descriptor or small record in `b`.
+pub(crate) fn inline_extent(b: &Block, k: usize) -> Extent {
+    if b.get(..8) == Some(&STG[..]) {
+        Extent::get(b, 8)
+    } else {
+        Extent::get(b, REC_HEAD + MANIFEST_MAX + k * EXT_BYTES)
+    }
+}
+
+/// A large object's record in `b`: its chunk count (its extents are in lists, [`list_ptr`]). `None` for any other
+/// block.
+pub(crate) fn big_record(b: &Block) -> Option<usize> {
+    (b.get(..8) == Some(&REC2[..])).then(|| rd32(b, 24) as usize).filter(|n| *n > INLINE_CHUNKS && *n <= MAX_CHUNKS)
+}
+
+/// Extent lists a large object of `chunks` chunks has.
+pub(crate) fn lists(chunks: usize) -> usize {
+    chunks.div_ceil(LIST_EXTENTS)
+}
+
+/// The pointer to extent list `j` of the large record in `b`.
+pub(crate) fn list_ptr(b: &Block, j: usize) -> Ptr {
+    Ptr::get(b.get(LISTS_AT + j * Ptr::BYTES..LISTS_AT + (j + 1) * Ptr::BYTES).unwrap_or(&[]))
+}
+
+/// Extent `k` of an extent list block.
+pub(crate) fn list_extent(list: &Block, k: usize) -> Result<Extent, FsError> {
+    let x = Extent::get(list, k * EXT_BYTES);
+    if x.ok() {
+        Ok(x)
+    } else {
+        Err(FsError::Corrupt)
+    }
+}
+
+/// Extents of list `j` of an object of `chunks` chunks.
+pub(crate) fn list_len(chunks: usize, j: usize) -> usize {
+    chunks.saturating_sub(j * LIST_EXTENTS).min(LIST_EXTENTS)
+}
+
 /// The tree a snapshot record in `b` names.
 pub(crate) fn snapshot_tree(b: &Block) -> Result<Ptr, FsError> {
     if b.get(..8) != Some(&SNP[..]) {
@@ -187,13 +294,15 @@ pub(crate) fn snapshot_tree(b: &Block) -> Result<Ptr, FsError> {
 }
 
 fn record_info(b: &Block) -> Result<ObjectInfo, FsError> {
-    if b.get(..8) != Some(&REC[..]) {
-        return Err(FsError::Corrupt);
-    }
+    let max = match b.get(..8) {
+        Some(m) if m == REC => INLINE_CHUNKS,
+        Some(m) if m == REC2 => MAX_CHUNKS,
+        _ => return Err(FsError::Corrupt),
+    };
     let mut merkle_root = [0u8; 32];
     merkle_root.copy_from_slice(b.get(32..64).unwrap_or(&[0; 32]));
     let (chunks, manifest_len) = (rd32(b, 24) as usize, rd32(b, 28) as usize);
-    if chunks > MAX_CHUNKS || manifest_len > MANIFEST_MAX {
+    if chunks > max || manifest_len > MANIFEST_MAX || (max == MAX_CHUNKS && chunks <= INLINE_CHUNKS) {
         return Err(FsError::Corrupt);
     }
     Ok(ObjectInfo { id: rd64(b, 8), generation: rd64(b, 16), chunks, merkle_root, manifest_len })
@@ -269,13 +378,23 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(len)
     }
 
-    /// The chunk hashes of object `id`'s record, into `out`: how many.
-    pub(crate) fn object_hashes(&mut self, id: u64, out: &mut [[u8; 32]; MAX_CHUNKS]) -> Result<usize, FsError> {
+    /// The extent of chunk `index` of object `id`.
+    fn extent_of(&mut self, id: u64, index: usize) -> Result<Extent, FsError> {
         let info = self.object(id)?.ok_or(FsError::Missing)?;
-        for (i, o) in out.iter_mut().take(info.chunks).enumerate() {
-            *o = Extent::get(&self.scratch, REC_HEAD + MANIFEST_MAX + i * EXT_BYTES).hash;
+        if index >= info.chunks {
+            return Err(FsError::Missing);
         }
-        Ok(info.chunks)
+        if big_record(&self.scratch).is_none() {
+            return Ok(Extent::get(&self.scratch, REC_HEAD + MANIFEST_MAX + index * EXT_BYTES));
+        }
+        let mut list = [0u8; BLOCK];
+        read_checked(&mut self.dev, list_ptr(&self.scratch, index / LIST_EXTENTS), &mut list)?;
+        list_extent(&list, index % LIST_EXTENTS)
+    }
+
+    /// The hash the record of object `id` holds for chunk `index`.
+    pub(crate) fn chunk_hash(&mut self, id: u64, index: usize) -> Result<[u8; 32], FsError> {
+        Ok(self.extent_of(id, index)?.hash)
     }
 
     /// Forget the first `count` staged chunks of an abandoned transfer. Their blocks are freed once no root
@@ -291,7 +410,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// chunk must be there and hash to the value the client declares for it, or nothing changes. If `id` exists,
     /// this is its next generation. Returns the generation; the next commit makes it durable.
     pub fn commit_object(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<u64, FsError> {
-        let (p, generation) = self.build_record(id, transfer, hashes, manifest, None)?;
+        let (p, generation) = self.build_record(id, transfer, hashes.len(), &mut |i| hashes.get(i).copied().ok_or(FsError::Size), manifest, None)?;
         self.set(key(OBJECTS, id), p)?;
         for i in 0..hashes.len() {
             self.set(staged_key(transfer, i as u16), Ptr::NONE)?;
@@ -299,23 +418,45 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(generation)
     }
 
-    /// Write object `id`'s record from chunks `0..hashes.len()` of `transfer` as staged in this tree, with
-    /// `generation` (or the next one for `id`): the pointer to it and the generation. The tree does not change.
-    fn build_record(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8], generation: Option<u64>) -> Result<(Ptr, u64), FsError> {
+    /// Write object `id`'s record from chunks `0..n` of `transfer` as staged in this tree, chunk `i` having to hash
+    /// to `hash_of(i)`, with `generation` (or the next one for `id`): the pointer to it and the generation. The tree
+    /// does not change. A large object's extent lists are written as they fill: fixed memory, whatever `n`.
+    #[allow(clippy::type_complexity)]
+    fn build_record(&mut self, id: u64, transfer: u32, n: usize, hash_of: &mut dyn FnMut(usize) -> Result<[u8; 32], FsError>, manifest: &[u8], generation: Option<u64>) -> Result<(Ptr, u64), FsError> {
         if id >> TABLE_SHIFT != 0 || transfer >> 24 != 0 {
             return Err(FsError::Key);
         }
-        if hashes.len() > MAX_CHUNKS || manifest.len() > MANIFEST_MAX || hashes.len() > usize::from(u16::MAX) {
+        if n > MAX_CHUNKS || manifest.len() > MANIFEST_MAX || n > usize::from(u16::MAX) + 1 {
             return Err(FsError::TooLarge);
         }
-        let mut ext = [Extent::default(); MAX_CHUNKS];
-        for (i, (want, slot)) in hashes.iter().zip(ext.iter_mut()).enumerate() {
+        let big = n > INLINE_CHUNKS;
+        let mut rec = [0u8; BLOCK];
+        let mut list = [0u8; BLOCK];
+        let mut merkle = Merkle::new();
+        for i in 0..n {
+            let want = hash_of(i)?;
             if !self.load(staged_key(transfer, i as u16))? {
                 return Err(FsError::Missing);
             }
-            each_extent(&self.scratch, &mut |x| *slot = x)?;
-            if slot.hash != *want {
+            let mut x = Extent::default();
+            each_extent(&self.scratch, &mut |e| x = e)?;
+            if x.hash != want {
                 return Err(FsError::Mismatch);
+            }
+            merkle.push(&want);
+            if !big {
+                x.put(&mut rec, REC_HEAD + MANIFEST_MAX + i * EXT_BYTES);
+                continue;
+            }
+            let k = i % LIST_EXTENTS;
+            x.put(&mut list, k * EXT_BYTES);
+            if k == LIST_EXTENTS - 1 || i == n - 1 {
+                let p = write_meta(&mut self.dev, &mut self.space, &list)?;
+                let j = i / LIST_EXTENTS;
+                if let Some(d) = rec.get_mut(LISTS_AT + j * Ptr::BYTES..LISTS_AT + (j + 1) * Ptr::BYTES) {
+                    p.put(d);
+                }
+                list.fill(0);
             }
         }
         let generation = match generation {
@@ -323,25 +464,21 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             None if self.load(key(OBJECTS, id))? => record_info(&self.scratch)?.generation + 1,
             None => 1,
         };
-        let b = &mut self.scratch;
-        b.fill(0);
-        put(b, 0, REC);
-        put(b, 8, &id.to_le_bytes());
-        put(b, 16, &generation.to_le_bytes());
-        put(b, 24, &(hashes.len() as u32).to_le_bytes());
-        put(b, 28, &(manifest.len() as u32).to_le_bytes());
-        put(b, 32, &merkle_root(hashes));
-        put(b, REC_HEAD, manifest);
-        for (i, x) in ext.iter().take(hashes.len()).enumerate() {
-            x.put(b, REC_HEAD + MANIFEST_MAX + i * EXT_BYTES);
-        }
-        Ok((write_meta(&mut self.dev, &mut self.space, &self.scratch)?, generation))
+        put(&mut rec, 0, if big { REC2 } else { REC });
+        put(&mut rec, 8, &id.to_le_bytes());
+        put(&mut rec, 16, &generation.to_le_bytes());
+        put(&mut rec, 24, &(n as u32).to_le_bytes());
+        put(&mut rec, 28, &(manifest.len() as u32).to_le_bytes());
+        put(&mut rec, 32, &merkle.root());
+        put(&mut rec, REC_HEAD, manifest);
+        Ok((write_meta(&mut self.dev, &mut self.space, &rec)?, generation))
     }
 
     /// Replication's record: as [`Fs::commit_object`] writes it, with the primary's `generation`, from chunks
     /// staged in the tree `staged` (a committed tree). Returns the pointer; no tree changes ([`crate::replica`]).
-    pub(crate) fn replica_record(&mut self, staged: Ptr, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8], generation: u64) -> Result<Ptr, FsError> {
-        self.with_tree(staged, |fs| fs.build_record(id, transfer, hashes, manifest, Some(generation))).map(|(p, _)| p)
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn replica_record(&mut self, staged: Ptr, id: u64, transfer: u32, n: usize, hash_of: &mut dyn FnMut(usize) -> Result<[u8; 32], FsError>, manifest: &[u8], generation: u64) -> Result<Ptr, FsError> {
+        self.with_tree(staged, |fs| fs.build_record(id, transfer, n, hash_of, manifest, Some(generation))).map(|(p, _)| p)
     }
 
     /// Run `f` with the tree `top` in place of the working tree, then put the working tree back (and whatever
@@ -430,11 +567,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Read chunk `index` of object `id` into `out` and check it against its hash: its length in bytes. A chunk
     /// that does not hash to the record's value is an error; nothing of it is to be trusted.
     pub fn read_chunk(&mut self, id: u64, index: usize, out: &mut [u8]) -> Result<usize, FsError> {
-        let info = self.object(id)?.ok_or(FsError::Missing)?;
-        if index >= info.chunks {
-            return Err(FsError::Missing);
-        }
-        let x = Extent::get(&self.scratch, REC_HEAD + MANIFEST_MAX + index * EXT_BYTES);
+        let x = self.extent_of(id, index)?;
         self.read_extent(x, out)
     }
 

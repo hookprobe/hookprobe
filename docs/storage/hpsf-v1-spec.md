@@ -73,8 +73,12 @@ cannot check plaintext and does not try.
 - **Object ids are 40 bits chosen at random by the client**; a collision is detected before staging and answered by
   choosing another id.
 - **Reading a chunk** checks its SHA-256 against the record; a mismatch is an error, never data.
-- **Limits of this slice:** 62 chunks per object (about 248 MiB at 4 MiB a chunk); manifests up to 1,024 bytes; 64
-  snapshots. Larger objects need an extent tree.
+- **Large objects.** A record holds up to 62 extents itself. A larger object's record (`HPSFREC2`) names up to 94
+  extent lists instead: metadata blocks of 85 extents each, stored twice like every record. The survey and scrub
+  walk them (scrub repairs a damaged copy), and replication compares records by their Merkle root, which commits
+  to every chunk hash. A record is built in one pass in fixed memory; its Merkle root is accumulated as it goes.
+- **Limits of this slice:** 7,990 chunks per object (about 31 GiB at 4 MiB a chunk; more needs a deeper extent
+  tree); manifests up to 1,024 bytes; 64 snapshots.
 
 ## 6. Integrity
 
@@ -209,9 +213,28 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   - 24 do not.
   - A store with 3,302 blocks in use (three snapshots) is surveyed twice through those 32 blocks, with about
     one miss per tree node.
+- **Not yet bounded: the writes of one operation.** An operation's queued writes must fit the request queue, since
+  the queue drains only between runs. Committing an object queues about 13 writes per chunk: removing each staged
+  entry rewrites a whole tree path, and the same nodes are rewritten again within the transaction. Measured
+  (`tests/big.rs`, ignored test `measure_the_cache_a_commit_needs`):
+
+  | Chunks | Queue entries | Cache blocks |
+  |---|---|---|
+  | 1 | 32 | 32 |
+  | 4 | 128 | 32 |
+  | 10 | 256 | 32 |
+  | 62 | 1,024 | 128 |
+  | 200 | 4,096 | 256 |
+
+  So with the 64-entry queue of K11, an object of more than about 3 chunks cannot be committed under the event loop
+  today; nor can a 4 MiB chunk be staged in one operation (1,024 writes). The direct engine and every crash result
+  are unaffected. The fix is in the engine, not the budget: reuse a node already written in the same
+  transaction, coalesce queued writes to one block, and stage a chunk in steps (section 12).
 
 ## 12. Open
 
+- Bounding one operation's writes under the event loop (section 11a): node reuse within a transaction, write
+  coalescing in the queue, chunk staging in steps.
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).
