@@ -1020,13 +1020,17 @@ mod bna_test {
                     }
                     ST = 5;
                     let (at_idx, at_0, n) = (used(IDXB), used(0), nused());
-                    let reset = !at_idx && at_0;
+                    // Decisive only when the two cases cannot overlap (review 2026-12-09): n frames from slot 0 must
+                    // not reach slot IDXB, and n frames from IDXB must not wrap round to slot 0.
+                    let decisive = n > 0 && n < IDXB && IDXB + n <= NRX;
+                    let reset = decisive && !at_idx && at_0;
+                    let kept = decisive && at_idx && !at_0;
                     if reset {
                         *idx = 0; // re-sync to where the hardware restarted
                     }
                     crate::_print(format_args!(" [B4-BNA] RE bounced with the index at slot {}: after 200 ms {} slots filled, slot {} filled={} slot 0 filled={} => {}\n",
                         IDXB, n, IDXB, at_idx, at_0,
-                        if reset { "the hardware RESTARTED AT THE RING BASE (index re-synced to 0)" } else if at_idx { "the hardware KEPT ITS POINTER (no re-sync needed)" } else { "INCONCLUSIVE (no frame in 200 ms)" }));
+                        if reset { "the hardware RESTARTED AT THE RING BASE (index re-synced to 0)" } else if kept { "the hardware KEPT ITS POINTER (no re-sync needed)" } else if n == 0 { "INCONCLUSIVE (no frame in 200 ms)" } else { "INCONCLUSIVE (the frame count lets both cases fill these slots; rerun with fewer frames or a later index)" }));
                     false
                 }
                 _ => false,

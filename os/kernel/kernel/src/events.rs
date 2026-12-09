@@ -71,10 +71,9 @@ pub fn set_ctx(dst: u32, dport: u16) {
     CTX_DPORT.store(dport, Ordering::Relaxed);
 }
 
-/// Producer (in the TCB): record a rule hit. Non-blocking — full ring ⇒ count an
-/// overrun and drop the export. Stamps the timestamp internally.
-/// While set, hits are counted in `MUTED` and not exported (the boot IDS cost bench, `idsbench`: its synthetic frames
-/// tripped rule 112 at every boot and reached Mission Control and the evidence log as a real broadcast storm).
+/// While set, hits are counted in `MUTED` and have no effect at all: no event, no alert de-duplication entry, no
+/// QSecBit score (the boot IDS cost bench, `idsbench`: its synthetic frames tripped rule 112 at every boot and reached
+/// Mission Control and the evidence log as a real broadcast storm).
 static MUTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static MUTED: AtomicU32 = AtomicU32::new(0);
 
@@ -84,23 +83,36 @@ pub fn mute(on: bool) -> u32 {
     MUTED.load(Ordering::Relaxed)
 }
 
-/// `[P-ev-mute]`: a hit raised while muted is counted and never reaches the ring (nothing is pushed for real here, so
-/// the ring is left exactly as found).
+/// `[P-ev-mute]`: a hit raised while muted, directly or through `rules::fire`, is counted and has no effect: it never
+/// reaches the ring and adds nothing to the QSecBit score (nothing is pushed for real here; the ring is left as found).
 pub fn mute_selftest() -> bool {
-    let p0 = pending();
+    let (p0, h0, s0) = (pending(), crate::telemetry::rule_hits(), crate::telemetry::score());
     let m0 = mute(true);
     push_hit(112, 2, 0, 0, 0x6440_004d);
-    let counted = mute(false).wrapping_sub(m0) == 1;
+    crate::rules::fire_muted_probe();
+    let counted = mute(false).wrapping_sub(m0) == 2;
     let not_queued = pending() == p0;
-    let pass = counted && not_queued;
-    arch_aarch64::_print(format_args!(" [P-ev-mute] {} — the boot IDS bench mutes its synthetic hits: a muted hit is counted={} and not queued={}\n",
-        if pass { "PASS" } else { "FAIL" }, counted, not_queued));
+    let no_score = crate::telemetry::rule_hits() == h0 && crate::telemetry::score() == s0;
+    let pass = counted && not_queued && no_score;
+    arch_aarch64::_print(format_args!(" [P-ev-mute] {} — the boot IDS bench mutes its synthetic hits: muted hits counted={} | not queued={} | no QSecBit score or rule-hit count={}\n",
+        if pass { "PASS" } else { "FAIL" }, counted, not_queued, no_score));
     pass
 }
 
-pub fn push_hit(rule_id: u16, severity: u8, verdict: u8, class: u8, src: u32) {
+/// True (and counted) while muted: `rules::fire` checks this before any side effect of a hit, and `push_hit` for the
+/// hits raised outside `fire`.
+pub fn muted_hit() -> bool {
     if MUTE.load(Ordering::Relaxed) {
         MUTED.fetch_add(1, Ordering::Relaxed);
+        return true;
+    }
+    false
+}
+
+/// Producer (in the TCB): record a rule hit. Non-blocking — full ring ⇒ count an
+/// overrun and drop the export. Stamps the timestamp internally.
+pub fn push_hit(rule_id: u16, severity: u8, verdict: u8, class: u8, src: u32) {
+    if muted_hit() {
         return;
     }
     let h = HEAD.load(Ordering::Relaxed);

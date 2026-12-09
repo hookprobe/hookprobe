@@ -32,7 +32,7 @@ pub struct PacketMeta {
     pub l4_off: usize, // byte offset of the L4 header within the frame (0 if none)
     pub src_port: u16,
     pub dst_port: u16,
-    pub payload_off: usize, // start of L4 payload (== frame.len() if none)
+    pub payload_off: usize, // end of the IP datagram (== frame.len() if no IP); not the L4 payload start (audit C4)
 }
 
 impl PacketMeta {
