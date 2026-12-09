@@ -747,11 +747,29 @@ pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mu
             match k >> object::TABLE_SHIFT {
                 object::OBJECTS | object::STAGED => {
                     read_checked(dev, e, scratch)?;
-                    object::each_extent(scratch, &mut |x| {
+                    let mut mark = |x: object::Extent| {
                         for b in x.start..x.start.saturating_add(u64::from(x.blocks)) {
                             space.mark(b);
                         }
-                    })?;
+                    };
+                    match object::big_record(scratch) {
+                        // A large object: its extent lists (read into `node`, which is read again after).
+                        Some(n) => {
+                            for j in 0..object::lists(n) {
+                                let l = object::list_ptr(scratch, j);
+                                read_checked(dev, l, node)?;
+                                for k in 0..object::list_len(n, j) {
+                                    mark(object::list_extent(node, k)?);
+                                }
+                                mark(object::Extent { start: l.a, blocks: 1, hash: [0; 32] });
+                                if l.b != 0 {
+                                    mark(object::Extent { start: l.b, blocks: 1, hash: [0; 32] });
+                                }
+                            }
+                            tree::reread(dev, p, node)?;
+                        }
+                        None => object::each_extent(scratch, &mut mark)?,
+                    }
                 }
                 object::SNAPSHOTS => {
                     read_checked(dev, e, scratch)?;
