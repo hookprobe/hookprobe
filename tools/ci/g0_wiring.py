@@ -46,6 +46,7 @@ SKIP_DIRS = {".git", "node_modules", "target", "out", ".claude", "dist"}
 CARGO_NOT_IN_GATES = {
     "os/kernel/el0-hsh": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "os/kernel/el0-lansvc": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
+    "os/kernel/el0-httplens": "bench EL0 server (feature httplens): built by os/kernel/kernel/build.rs, [P-httplens] with HEQK_VALIDATE_FEATX=httplens; its logic (hal::httplens) is host-tested in gates.sh",
     "os/kernel/el0-tlshost": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "os/kernel/el0-wasmhost": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",
     "os/kernel/el0-wifi": "EL0 server: built by os/kernel/kernel/build.rs, exercised by validate.sh (g2)",

@@ -75,6 +75,9 @@ mod ja4id;
 mod dnswire;
 // ADR 0050 D4 step 2: Shield DNS parsing in the EL0 LAN-services server.
 mod lansvc;
+// Bench HTTP lens (Neuro web rules v5, observe-only): request heads analysed in el0-httplens.
+#[cfg(feature = "httplens")]
+mod httplens;
 mod fpdb;
 mod devid;
 mod oui;
@@ -4591,6 +4594,8 @@ fn cm5_p10_probe() {
                                 let _ = el0_keys_ok;
                                 let _ = crate::lansvc::excursion_cost(2000); // out-of-kernel Wi-Fi driver ADR, step 1 (once, ~tens of ms)
                                 let _ = crate::lansvc::selftest(); // ADR 0050 D4 step 2 on metal (incl. the 2A PMK-wipe check)
+                                #[cfg(feature = "httplens")]
+                                let _ = crate::httplens::selftest(); // bench HTTP lens: loads el0-httplens, clears its windows after
                                 // Image budget (2026-11-12): [P-lansvc-sae] and the hsh self-test run on QEMU / mc-e2e only
                                 // (mcserve.rs); on metal the SAE path is proven by real stations (cm5-wpa3-check) and the
                                 // management shell by the live-apply / cfgd checks. ~18 KB of test vectors off the device.
@@ -4766,6 +4771,8 @@ fn cm5_p10_probe() {
                             rtwdog::pet(now(), freq);
                             #[cfg(feature = "ctdudect")]
                             ctdudect::step(now(), freq); // PS-31 bench: ~20 ms of SAE timing measurements per iteration
+                            #[cfg(feature = "httplens")]
+                            httplens::drain(now() / (freq / 1000).max(1)); // bench HTTP lens: up to 4 request excursions per pass
                             // G19: drive the super-PoP tunnel (handshake / keepalive / re-handshake); idle without a policy.
                             #[cfg(all(feature = "securechannel", feature = "hboot"))]
                             if g19::enabled() {
@@ -8757,6 +8764,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = harness::selftest(); #[cfg(all(feature = "kr3", feature = "smpboot", feature = "netsvc"))] let _ = condsign::selftest(); // kr3: [P-cond-sign]
+        #[cfg(all(feature = "httplens", not(feature = "cm5")))]
+        let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
         let _ = artstore::selftest(); #[cfg(feature = "kr2")] let _ = artstore::wl_selftest(); // kr2: K1 + the HQW1 store verifier
         #[cfg(not(feature = "cm5"))]
         let _ = cfgbundle::selftest(); // ADR 0059 step 2: HQCFG1 against the shared vectors

@@ -1096,6 +1096,8 @@ pub mod framemap;
 /// the parity tool (`tools/build/httplens-parity`) always build it.
 #[cfg(any(test, feature = "httplens"))]
 pub mod httplens;
+#[cfg(any(test, feature = "httplens"))]
+pub mod httplensabi;
 /// P4 model phase 2 (PR #1838): segment geometry from the HNX header and the GB3 worker-arena planner (pure).
 /// Behind the `model` feature (the host tests always build it).
 #[cfg(any(test, feature = "model"))]
