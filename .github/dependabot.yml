@@ -81,7 +81,7 @@ updates:
       # 1.x patches still flow. Lift once @astrojs/solid-js supports solid-js 2.
       - dependency-name: "solid-js"
         versions: [">=2"]
-      # @astrojs/solid-js 8 peers solid-js "^2.0.0", so it is blocked with it: bumped and reverted twice, as
-      # #2071/#2086 and #2246 (g3 red on every PR, `npm ci` ERESOLVE). Lift both together.
+      # @astrojs/solid-js 8.x peers solid-js 2 (above): npm ci fails with ERESOLVE, and g3 + the Mission Control e2e with
+      # it. Merged twice (#2071, reverted #2086; #2246, reverted here). Lift together with the solid-js entry.
       - dependency-name: "@astrojs/solid-js"
         versions: [">=8"]

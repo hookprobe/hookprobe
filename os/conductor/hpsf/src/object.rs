@@ -291,11 +291,17 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// chunk must be there and hash to the value the client declares for it, or nothing changes. If `id` exists,
     /// this is its next generation. Returns the generation; the next commit makes it durable.
     pub fn commit_object(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<u64, FsError> {
-        self.commit_record(id, transfer, hashes, manifest, None)
+        let (p, generation) = self.build_record(id, transfer, hashes, manifest, None)?;
+        self.set(key(OBJECTS, id), p)?;
+        for i in 0..hashes.len() {
+            self.set(staged_key(transfer, i as u16), Ptr::NONE)?;
+        }
+        Ok(generation)
     }
 
-    /// [`Fs::commit_object`] with the generation given: replication keeps the primary's ([`crate::replica`]).
-    pub(crate) fn commit_record(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8], generation: Option<u64>) -> Result<u64, FsError> {
+    /// Write object `id`'s record from chunks `0..hashes.len()` of `transfer` as staged in this tree, with
+    /// `generation` (or the next one for `id`): the pointer to it and the generation. The tree does not change.
+    fn build_record(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8], generation: Option<u64>) -> Result<(Ptr, u64), FsError> {
         if id >> TABLE_SHIFT != 0 || transfer >> 24 != 0 {
             return Err(FsError::Key);
         }
@@ -329,12 +335,77 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         for (i, x) in ext.iter().take(hashes.len()).enumerate() {
             x.put(b, REC_HEAD + MANIFEST_MAX + i * EXT_BYTES);
         }
-        let p = write_meta(&mut self.dev, &mut self.space, &self.scratch)?;
-        self.set(key(OBJECTS, id), p)?;
-        for i in 0..hashes.len() {
-            self.set(staged_key(transfer, i as u16), Ptr::NONE)?;
+        Ok((write_meta(&mut self.dev, &mut self.space, &self.scratch)?, generation))
+    }
+
+    /// Replication's record: as [`Fs::commit_object`] writes it, with the primary's `generation`, from chunks
+    /// staged in the tree `staged` (a committed tree). Returns the pointer; no tree changes ([`crate::replica`]).
+    pub(crate) fn replica_record(&mut self, staged: Ptr, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8], generation: u64) -> Result<Ptr, FsError> {
+        self.with_tree(staged, |fs| fs.build_record(id, transfer, hashes, manifest, Some(generation))).map(|(p, _)| p)
+    }
+
+    /// Run `f` with the tree `top` in place of the working tree, then put the working tree back (and whatever
+    /// `f` made of `top` is returned beside its result).
+    pub(crate) fn with_tree<R>(&mut self, top: Ptr, f: impl FnOnce(&mut Self) -> Result<R, FsError>) -> Result<R, FsError> {
+        let (tree, dirty) = (self.tree, self.dirty);
+        self.tree = top;
+        let r = f(self);
+        (self.tree, self.dirty) = (tree, dirty);
+        r
+    }
+
+    /// The pointer object `id`'s record has in this tree.
+    pub(crate) fn object_ptr(&mut self, id: u64) -> Result<Ptr, FsError> {
+        tree::lookup(&mut self.dev, self.node, self.tree, key(OBJECTS, id))
+    }
+
+    /// Set object `id`'s record pointer in this tree ([`Ptr::NONE`] removes it).
+    pub(crate) fn set_object_ptr(&mut self, id: u64, p: Ptr) -> Result<(), FsError> {
+        self.set(key(OBJECTS, id), p)
+    }
+
+    /// The tree snapshot `number` names, if it exists.
+    pub(crate) fn snapshot_top(&mut self, number: u64) -> Result<Option<Ptr>, FsError> {
+        if !self.load(key(SNAPSHOTS, number))? {
+            return Ok(None);
         }
-        Ok(generation)
+        snapshot_tree(&self.scratch).map(Some)
+    }
+
+    /// Copy snapshot `number`'s encrypted label into `out`: its length.
+    pub(crate) fn snapshot_label(&mut self, number: u64, out: &mut [u8; LABEL_MAX]) -> Result<usize, FsError> {
+        let info = self.snapshot(number)?.ok_or(FsError::Missing)?;
+        let src = self.scratch.get(68..68 + info.label_len).ok_or(FsError::Corrupt)?;
+        out.get_mut(..src.len()).ok_or(FsError::Corrupt)?.copy_from_slice(src);
+        Ok(src.len())
+    }
+
+    /// Record snapshot `number` of the tree `top` (generation `generation`), in this tree.
+    pub(crate) fn put_snapshot(&mut self, number: u64, generation: u64, lock_until: u64, label: &[u8], top: Ptr) -> Result<(), FsError> {
+        if number >= MAX_SNAPSHOTS {
+            return Err(FsError::Key);
+        }
+        if label.len() > LABEL_MAX {
+            return Err(FsError::TooLarge);
+        }
+        let b = &mut self.scratch;
+        b.fill(0);
+        put(b, 0, SNP);
+        put(b, 8, &number.to_le_bytes());
+        put(b, 16, &generation.to_le_bytes());
+        put(b, 24, &lock_until.to_le_bytes());
+        let mut t = [0u8; Ptr::BYTES];
+        top.put(&mut t);
+        put(b, 32, &t);
+        put(b, 64, &(label.len() as u32).to_le_bytes());
+        put(b, 68, label);
+        let p = write_meta(&mut self.dev, &mut self.space, &self.scratch)?;
+        self.set(key(SNAPSHOTS, number), p)
+    }
+
+    /// Remove snapshot `number` from this tree, lock or none: replication mirrors a removal the primary made.
+    pub(crate) fn drop_snapshot(&mut self, number: u64) -> Result<(), FsError> {
+        self.set(key(SNAPSHOTS, number), Ptr::NONE)
     }
 
     /// The record of object `id`, if it exists in the current tree.
@@ -411,19 +482,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         self.commit()?;
         let generation = self.committed.generation;
-        let b = &mut self.scratch;
-        b.fill(0);
-        put(b, 0, SNP);
-        put(b, 8, &number.to_le_bytes());
-        put(b, 16, &generation.to_le_bytes());
-        put(b, 24, &lock_until.to_le_bytes());
-        let mut t = [0u8; Ptr::BYTES];
-        self.tree.put(&mut t);
-        put(b, 32, &t);
-        put(b, 64, &(label.len() as u32).to_le_bytes());
-        put(b, 68, label);
-        let p = write_meta(&mut self.dev, &mut self.space, &self.scratch)?;
-        self.set(key(SNAPSHOTS, number), p)?;
+        let top = self.tree;
+        self.put_snapshot(number, generation, lock_until, label, top)?;
         self.commit()?;
         Ok(generation)
     }
