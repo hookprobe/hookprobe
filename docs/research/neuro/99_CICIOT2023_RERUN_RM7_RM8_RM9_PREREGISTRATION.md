@@ -1,5 +1,7 @@
 # 99: Doc 94's rerun: rules 112, 134 and 135 on still-sealed CICIoT2023 captures (pre-registration, 2026-12-09)
 
+**Result (2026-12-09, one run): PASS.** G1–G4 all pass, and all 8 predictions were right (§10).
+
 **Status: PRE-REGISTERED, not run.**
 
 **Before the one run:**
@@ -211,6 +213,126 @@ changes: the kernel pin, the selection (`m99_select.py`, §3) and the scorer (`m
 - **Background-only members score MISS,** as expected. So G1 and G3 FAIL on the synthetic zip by construction
   (1 of 8 and 2 of 6), which shows the gates can fail.
 
-## 10. Result
+## 10. Result (2026-12-09, one run)
 
-Not run.
+**Overall: PASS.** All four gates pass and all eight predictions were right.
+
+### 10.1 The run
+
+- **When:** 2026-12-09, 20:36:05 → 23:30:08 EET.
+- **Go:** the operator, in the Neuro session, after #2236 and #2237 merged: "merged #2236 and #2237, run doc 99".
+- **Unseal record:** intel-data, #2237.
+- **Checkout:** `5b4fa5e5`, the merge of this doc (#2236). There `os/kernel` equals the pin `7f163288`, so the
+  runner's stop check passed.
+  - `origin/main` later gained one `os/kernel` commit, `6430d59a`. It is the nightly validation-matrix refresh,
+    touching only `os/kernel/README.md` and `os/kernel/heqk-validation.html`, with no code. The pin was not changed.
+- **Kernel:** built at `7f163288` as §4 says, sha `11f4e9dd…5de8` (`data/m99/kernel.sha256`).
+- **Scripts:** all six §9 hashes match the files that ran.
+- **Selection:** all 17 members matched doc 94's listing by name, size and method. No amendment.
+- **Replay:** 17 of 17 corpora replayed to `DONE`. No crash, no timeout, no re-run.
+
+### 10.2 What was read
+
+- **Eleven members stopped at the 3,000,000-frame cap**, as §4 set:
+  - ICMP flood, PSH-ACK, RST-FIN, Mirai greeth;
+  - both TCP floods;
+  - DDoS SYN, SynonymousIP, DoS SYN;
+  - DDoS UDP, DoS UDP.
+  - The rest of each of those files was not read and stays unread.
+- **Six members were read whole:**
+  - benign;
+  - ACK fragmentation, ICMP fragmentation, UDP fragmentation;
+  - Mirai greip, Mirai udpplain.
+  - An independent header walk of those six, after the run, counted the same records the converter read. Each ended
+    exactly at the file's end with no partial record (`data/m99/walk.json`).
+
+| Member | Records (walk) | Read by the converter | Bytes = file size |
+|---|---|---|---|
+| `Benign_Final/BenignTraffic3.pcap` | 1,311,897 | 1,311,897 | yes (853,841,091) |
+| `DDoS-ACK_Fragmentation/DDoS-ACK_Fragmentation12.pcap` | 946,023 | 946,023 | yes (855,541,523) |
+| `DDoS-ICMP_Fragmentation/DDoS-ICMP_Fragmentation19.pcap` | 1,982,935 | 1,982,935 | yes (1,792,257,656) |
+| `DDoS-UDP_Fragmentation/DDoS-UDP_Fragmentation12.pcap` | 1,549,042 | 1,549,042 | yes (1,400,059,971) |
+| `Mirai-greip_flood/Mirai-greip_flood21.pcap` | 1,196,296 | 1,196,296 | yes (704,513,741) |
+| `Mirai-udpplain/Mirai-udpplain24.pcap` | 1,506,334 | 1,506,334 | yes (839,868,044) |
+
+### 10.3 Gates
+
+| Gate | Result |
+|---|---|
+| G1 (R-M8) | **PASS.** Rule 135 fired on attack frames in **8 of 8** R-M8 corpora, and is not in B. |
+| G2 (R-M9) | **PASS.** Rule 134 fired on both TCP floods: 21 events (DDoS) and 5 (DoS). |
+| G3 (REG) | **PASS.** All 6 regression floods are HITs with their doc 94 family: SYN floods 301 and 130; UDP floods and Mirai udpplain 132. |
+| G4 (R-M7) | **PASS.** 0 of 1,230,215 benign frames dropped. |
+
+The full tables are in `data/m99/score.md` and `data/m99/report.md`.
+
+**Rule 135 on the R-M8 corpora:**
+
+| Class | Attack frames | Rule 135 events | Other rules |
+|---|---|---|---|
+| DDoS ICMP flood | 2,993,956 | 1 | — |
+| DDoS ICMP fragmentation | 1,679,882 | 9 | 111 (N), 112 |
+| DDoS UDP fragmentation | 1,103,074 | 7 | — |
+| DDoS RST-FIN flood | 2,804,535 | 1 | — |
+| DDoS PSH-ACK flood | 2,989,237 | 2 | 1, 2 (N) |
+| DDoS ACK fragmentation | 740,764 | 2 | — |
+| Mirai greeth flood | 2,043,383 | 4 | — |
+| Mirai greip flood | 1,066,058 | 2 | — |
+
+Events are counted after the kernel's deduplication: one per rule and source per 60 s. So one event can cover a
+whole flood.
+
+### 10.4 Reported, not gated
+
+- **Benign corpus.**
+  - B = {112, 116, 119}: 66 events in 3.46 capture hours, **19.1 an hour** (doc 94: 19.6).
+  - The counts are 119 DGA 45, 116 beaconing 20 and 112 broadcast 1.
+  - Rule 112 now only observes below 500, so its one event dropped nothing. Doc 94's cap at 50 dropped 0.0105%.
+  - **Rule 135: 0 events on benign.**
+- **Rule 135 on the regression floods.** It fired on 4 of 6: DDoS SYN, DDoS UDP, DoS UDP and Mirai udpplain. It did
+  not fire on SynonymousIP or DoS SYN. Those two are still caught by 301 and 130.
+- **Rule 201 on the TCP floods.** It still fires, with the same event counts as 134 (21 and 5). So 134 adds the right
+  name to the alert; 201's "NULL scan" event still appears beside it.
+- **Attack frames dropped.**
+  - The SYN floods were rate-limited by 301: DDoS SYN 91.23%, SynonymousIP 98.12%, DoS SYN 87.76%.
+  - Every other corpus: 0. Rules 132, 134 and 135 alert only, as merged.
+
+### 10.5 Predictions
+
+| # | Prediction | Confidence | Outcome |
+|---|---|---|---|
+| V1 | G1 passes | ~70% | **Right** (8 of 8) |
+| V2 | Rule 135 fires on all 8 R-M8 corpora | ~45% | **Right** |
+| V3 | G2 passes | ~85% | **Right** |
+| V4 | G3 passes | ~80% | **Right** |
+| V5 | G4 passes (no benign drop at all) | ~75% | **Right** (0 dropped) |
+| V6 | Rule 135 is not in B | ~75% | **Right** |
+| V7 | Overall PASS | ~40% | **Right** |
+| V8 | At least one regression corpus shows rule 135 as well | ~80% | **Right** (4 of 6) |
+
+**Calibration.** All eight right, with a mean confidence of about 69%. That is underconfident. The low guesses (V2,
+V7) assumed the tail files might hold little flood, but every selected file was flood-heavy.
+
+### 10.6 What PASS means (as §5 fixed)
+
+- **Doc 63** (§8): criterion 1 is now met for the flood classes doc 94 missed:
+  - ICMP flood, ICMP fragmentation and UDP fragmentation;
+  - Mirai greeth and greip;
+  - RST-FIN, PSH-ACK and ACK-fragment floods;
+  - the flagless TCP floods now carry their own name (134).
+- **Rules 112, 134 and 135 stand as merged.** No kernel change is asked for.
+
+**Limits.** §8 holds as stated:
+- one lab, and only the first 3 M frames of the capped files;
+- these files are later parts of the same recordings doc 94 sampled, so the test is held out from the rules, not
+  from the lab;
+- one benign capture from a 105-device lab, so criterion 2 (the home false-alert bar) is not measured here;
+- debug kernel under QEMU.
+
+### 10.7 Data now spent
+
+- **The 17 members in §3 are spent:** evaluation only, and any further look must be disclosed. That includes the
+  unread tails of the eleven capped files.
+- **BenignTraffic3** was the last unread benign file (doc 94 spent the other three). CICIoT2023 has no unread
+  benign capture left.
+- The flood classes keep their other unread members, still sealed.
