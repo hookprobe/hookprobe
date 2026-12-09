@@ -465,10 +465,9 @@ pub fn forward4<N: ApNic>(
             };
             let resolver = if w.dns != [0u8; 4] { w.dns } else { [8u8, 8, 8, 8] };
             let mtu = nic.wan_mtu();
-            if icmp_feedback(frame, mtu, cfg, c, nic, reply) {
+            // F1 answered it (TTL / DF over the MTU), or the next hop is not resolved yet (ARP sent): drop, TCP retries
+            if icmp_feedback(frame, mtu, cfg, c, nic, reply) || gw_mac == [0u8; 6] {
                 false
-            } else if gw_mac == [0u8; 6] {
-                false // next hop not resolved yet (ARP sent): drop, TCP retries
             } else if let Some(k) = nat::outbound_redirect(frame, nif, &cfg.inside_net, Some((&cfg.our_ip, &resolver)), &w.ip, &w.mac, &gw_mac, nbuf, nic.ticks(), nst) {
                 let big = k >= 18 && u16::from_be_bytes([nbuf[16], nbuf[17]]) as usize > mtu;
                 let ok = if big {
