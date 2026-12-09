@@ -82,6 +82,16 @@ fn ts(out: &mut JsonBuf, ms: u64) {
     let _ = write!(out, "{}.{:03}", ms / 1000, ms % 1000);
 }
 
+/// Epoch milliseconds written as `ts` writes them (seconds with three decimals), for other modules' JSON.
+#[cfg(feature = "planner")]
+pub struct TsMs(pub u64);
+#[cfg(feature = "planner")]
+impl core::fmt::Display for TsMs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}.{:03}", self.0 / 1000, self.0 % 1000)
+    }
+}
+
 /// Dotted IPv4 into a small stack buffer.
 fn ipv4(src: u32, tmp: &mut [u8; 16]) -> &str {
     let mut w = JsonBuf::new(&mut tmp[..]);
