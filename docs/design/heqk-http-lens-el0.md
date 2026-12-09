@@ -129,7 +129,13 @@ half: 0). A mismatch is a transcription bug, not a rule change. That overrides t
   compares 20,000 generated requests one by one (200,000 run locally across four seeds: 0 mismatches). Then
   `check/pcap_corpus.py` compares 13 scenarios × 5 file formats, with and without `--before-day`, file by file. The
   scenarios cover every window rule at and just under its threshold, VLAN, QinQ, IPv6, padding and keep-alive
-  (130 runs: 0 mismatches).
+  (130 runs: 0 mismatches; 260 with `--bounded`).
+
+**The device's windows (step 2a):** `hal::httplens::agg` holds v5's windows and incidents in fixed memory
+(about 85 KiB). It is fed one record per request (signature bits, path hashes, credential hashes, never request
+bytes) and one class per response. Distinct sets stop at the rule's threshold, a minute closes two minutes after
+it ends (a 10-minute window, two windows after), and every table overflow is counted. `httplens-parity --bounded`
+prints v5's line from it, and the CI corpus compares that too (260 runs, 0 mismatches).
 
 **Next (bench, after Neuro's parity):** the kernel copy-out and the EL0 server as above, with the bench feature
 `httplens`. Until the criterion-2 pre-registration is merged and the operator says go, the bench lens reports what it
