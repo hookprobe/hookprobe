@@ -1111,32 +1111,46 @@ pub fn selftest() -> bool {
             && r.log.months().next().is_some_and(|mo| mo.changes == 1 && mo.committed == 1)
     };
 
-    // (8) bench hooks for metal M9 / M6: request_to + an injected readback fault → the move is verified false, rolled
-    // back to last-known-good (whose readback is true), the target cools down; a targeted DFS request is refused
+    // (8) bench hooks for metal M9 / M6: request_to + an injected readback fault. G61: every width refused (min 0) →
+    // the 80 MHz move steps down to 40, then 20 (one restart each), then rolls back to last-known-good, the target
+    // cooling; only 80 MHz refused (the M6 row, `ari-fail <s> 80`) → it steps down to 40 and commits there. A targeted
+    // DFS request is refused.
     let cs44: u16 = 44 | 0x1000 | 0xc000;
-    let d = fresh(cs44);
-    d.seed(&boot);
-    d.request_to(cs36);
-    d.bench_fault_readback(120, 0);
-    let mv = d.tick(&base(1001, None, Some(cs44), cs44, ScanObs::Idle));
-    let mut rb8 = Act::None;
-    for t in 1002..1100 {
-        rb8 = d.tick(&base(t, None, Some(cs36), cs36, ScanObs::Idle));
-        if rb8 != Act::None {
-            break;
+    let n40 = hal::ari::chanspec_narrower(cs36).unwrap_or(0);
+    let n20 = hal::ari::chanspec_narrower(n40).unwrap_or(0);
+    // drive one requested move to its end; the mock radio reports the last chanspec it was told to use
+    let run8 = |min_mhz: u16| {
+        let d = fresh(cs44);
+        d.seed(&boot);
+        d.request_to(cs36);
+        d.bench_fault_readback(120, min_mhz);
+        let mut moves = [0u16; 4];
+        let mut k = 0;
+        let mut cur = cs44;
+        for t in 1001..1600 {
+            if let Act::Move { cs, .. } = d.tick(&base(t, None, Some(cur), cur, ScanObs::Idle)) {
+                if k < moves.len() {
+                    moves[k] = cs;
+                }
+                k += 1;
+                cur = cs;
+            }
+            if t > 1001 && !d.busy() {
+                break;
+            }
         }
-    }
-    let mut back8 = false;
-    for t in 1100..1200 {
-        let _ = d.tick(&base(t, None, Some(cs44), cs44, ScanObs::Idle));
-        if !d.busy() {
-            back8 = true;
-            break;
-        }
-    }
-    let rolled8 = mv == Act::Move { cs: cs36, dfs: false } && rb8 == Act::Move { cs: cs44, dfs: false } && back8
-        && d.ari.cooling(cs36, 1200)
+        (d, moves, k)
+    };
+    let (d, moves, k) = run8(0);
+    let rolled8 = n40 != 0 && n20 != 0 && k == 4 && moves == [cs36, n40, n20, cs44]
+        && d.ari.cooling(cs36, 1600)
         && d.log.newest().next().is_some_and(|r| r.outcome == Outcome::RolledBack(Fail::Readback));
+    let (d, moves, k) = run8(80);
+    let stepped8 = k == 2 && moves[..2] == [cs36, n40]
+        && d.log.newest().next().is_some_and(|r| matches!(r.outcome, Outcome::Committed { .. })
+            && matches!(r.verdict.decision, Decision::Change { to, .. } if to == n40))
+        && d.log.newest().any(|r| r.outcome == Outcome::SteppedDown(Fail::Readback));
+    let rolled8 = rolled8 && stepped8;
     let d = fresh(cs36);
     d.seed(&boot);
     d.request_to(cs52);
