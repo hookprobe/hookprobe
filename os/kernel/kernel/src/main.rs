@@ -5706,7 +5706,10 @@ fn cm5_p10_probe() {
                                         // ADR 0058 rule 7 (metal batch 58): a frame TO the device (Mission Control, ping on the AP
                                         // address) is always handled — management over Wi-Fi must survive a WAN change that takes the
                                         // uplink AND the management VLAN away; only FORWARDING waits for an uplink
-                                        && (up.usable() || unsafe { uplink::MGMT }.is_some() || frame[30..34] == our_ip) {
+                                        // audit C1 (2026-12-09): station-to-station IPv4 (the relay) needs no uplink either - it
+                                        // stopped with the WAN; only a frame to a live station is let through, never a forward
+                                        && (up.usable() || unsafe { uplink::MGMT }.is_some() || frame[30..34] == our_ip
+                                            || crate::lanrelay::relay_target(frame, &dh)) {
                                         // Not ours to answer → the forwarding path. Three gates, in order:
                                         // (1) (MAC,IP) must be a lease we handed out — anti-hijack;
                                         // (2) the signed rule plane (IDS/IPS) — a threat verdict DROPs here;
@@ -5928,7 +5931,10 @@ fn cm5_p10_probe() {
                                     // the same NAT (in_if = eth1 so replies return on the RTL rings). The first
                                     // real exercise of rtl8111::tx_frame.
                                     if arch_aarch64::rtl8111::started() && arch_aarch64::rtl8111::link_up() {
-                                        if let Some(n) = arch_aarch64::rtl8111::rx_next(&mut ebuf) {
+                                        // audit C6 (2026-12-09): a budget per loop pass, like the WAN's (one frame per pass capped the wired port)
+                                        const ETH1_RX_BUDGET: usize = 16; // the RTL ring holds 64; 16 keeps one pass short when Wi-Fi is busy
+                                        for _ in 0..ETH1_RX_BUDGET {
+                                            let Some(n) = arch_aarch64::rtl8111::rx_next(&mut ebuf) else { break };
                                             let n = n.min(ebuf.len());
                                             if n >= 14 {
                                                 lan_frames += 1;
@@ -6592,12 +6598,12 @@ fn cm5_p10_probe() {
                                                 shield::counter(shield::Verdict::DohSeen) + shield::counter(shield::Verdict::DohBlocked), shield::counter(shield::Verdict::DotRefused),
                                                 core::str::from_utf8(&lb[..ll]).unwrap_or("?"), lc >> 24, (lc >> 16) & 0xff, (lc >> 8) & 0xff, lc & 0xff);
                                         }
-                                        kprint!("   [P11-AP3 beat] assocs={} keyed={} leaves={} wifi_frames={} leases={} arp_replies={} | wan lease={}.{}.{}.{} arp_answered={} gw_refresh={} | nat out={} in={} out_drop={} in_drop={} too_big={} mss={} alloc={} evict={} dns_redir={} gem_tx_fail={} wifi_tx_fail={} wan_retries={} renewals={} | ids_drop out={} in={} bind_drop={} | lan frames={} served={} tx_fail={} pool={}/{}\n",
+                                        kprint!("   [P11-AP3 beat] assocs={} keyed={} leaves={} wifi_frames={} leases={} arp_replies={} | wan lease={}.{}.{}.{} arp_answered={} gw_refresh={} | nat out={} in={} out_drop={} in_drop={} frag_drop={} too_big={} mss={} alloc={} evict={} dns_redir={} gem_tx_fail={} wifi_tx_fail={} wan_retries={} renewals={} | ids_drop out={} in={} bind_drop={} | lan frames={} served={} tx_fail={} nolink/busy={}/{} pool={}/{}\n",
                                             assocs, keyed, leaves, wifi_frames, dh.acks_tx, dh.arp_replies,
                                             up.dhcp.yiaddr[0], up.dhcp.yiaddr[1], up.dhcp.yiaddr[2], up.dhcp.yiaddr[3], wan_arp, wan_gw_refresh,
-                                            nst.out_fwd, nst.in_fwd, nst.out_drop, nst.in_drop, nst.in_too_big, nst.mss_clamped, nst.table_alloc, nst.table_evict, nst.dns_redirect,
+                                            nst.out_fwd, nst.in_fwd, nst.out_drop, nst.in_drop, nst.in_frag_drop, nst.in_too_big, nst.mss_clamped, nst.table_alloc, nst.table_evict, nst.dns_redirect,
                                             fc.nat_tx_fail, nat_wifi_tx_fail, wan_retries, wan_renewals, ids_drop_out, ids_drop_in, bind_drop,
-                                            lan_frames, lan_served, lan_tx_fail, dh.active(), cyw43::AP_LEASES);
+                                            lan_frames, lan_served, lan_tx_fail, arch_aarch64::rtl8111::tx_refused().0, arch_aarch64::rtl8111::tx_refused().1, dh.active(), cyw43::AP_LEASES);
                                         #[cfg(feature = "conring")]
                                         arch_aarch64::console_defer::end();
                                         last_beat = t;
@@ -16168,6 +16174,8 @@ fn dnsfwd_selftest() {
             Some((k, _)) => back[30..34] == cli_ip && back[42 + 12..42 + 16] == cli_ip
                 && u16::from_be_bytes([back[42 + 20], back[42 + 21]]) == 51002 && back[0..6] == cli_mac
                 && csum16(&back[14..34], 0) == 0 && csum16(&back[34..k], 0) == 0 && csum16(&back[42..62], 0) == 0
+                // audit C7: the quoted UDP checksum, translated back, is the one the client itself sent
+                && back[68..70] == q[40..42]
                 && st.icmp_err_in == before + 1,
             None => false,
         }
