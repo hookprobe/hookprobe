@@ -883,6 +883,9 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             let r = crate::lanrelay::stats();
             let _ = write!(w, ",\"lan_relay\":{{\"arp_proxied\":{},\"relayed\":{},\"refused_policy\":{},\"refused_not_leased\":{},\"discovery_copies\":{},\"discovery_rate_limited\":{}}}",
                 r[0], r[1], r[2], r[3], r[4], r[5]);
+            // MVP plan phase 6: the inspection counters (IDS / L2 trust / ICMP feedback / fragments), at most one beat old
+            w.raw(",\"inspection\":");
+            crate::inspstats::write_json(w);
             // Phase 3b: how the previous run ended — a watchdog-type reset means the unit recovered from a hang or
             // a crash (power-on = a normal power cycle / first boot). Last, so existing field order is unchanged.
             // L-02: the Mission Control certificate's names / addresses / expiry, and whether the address this browser
@@ -1759,6 +1762,19 @@ pub fn mc_selftest() -> bool {
         sw.set_wan(crate::mcstate::WanFacts { up: true, ip: [100, 71, 11, 24], mode: 2, ipv6: true, clients: 3, pkts_out: 10, pkts_in: 20, dns_inspected: 7, dns_blocked: 2, blocklist: 3 });
         let hw = handle(&parse(b"GET /api/health HTTP/1.1\r\nCookie: hq_session=5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\r\n\r\n").unwrap(), &sw, &mut auth, 1, || Some([0; 16]), &mut scratch);
         let wan_ok = matches!(hw.body, Body::Scratch(n) if has(&scratch[..n], "\"wan\":{\"up\":true,\"ip\":\"100.71.11.24\",\"mode\":\"pppoe\",\"ipv6\":true,\"clients\":3,\"pkts_out\":10,\"pkts_in\":20,\"dns_inspected\":7,\"dns_blocked\":2,\"blocklist\":3},\"lan_relay\":{\"arp_proxied\":"));
+        // MVP plan phase 6: the loop's inspection counters reach /api/health, by name and in slot order
+        let mut iv = [0u64; crate::inspstats::N];
+        for (i, x) in iv.iter_mut().enumerate() {
+            *x = i as u64 + 1;
+        }
+        crate::inspstats::publish(&iv);
+        let hi = handle(&parse(b"GET /api/health HTTP/1.1\r\nCookie: hq_session=5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\r\n\r\n").unwrap(), &sw, &mut auth, 1, || Some([0; 16]), &mut scratch);
+        let insp = matches!(hi.body, Body::Scratch(n) if has(&scratch[..n], ",\"inspection\":{\"ids_drop_out\":1,\"ids_drop_in\":2,")
+            && has(&scratch[..n], "\"chaddr_spoof\":5,\"gw_claims\":6,") && has(&scratch[..n], "\"icmp_ttl\":10,\"icmp_frag_needed\":11,")
+            && has(&scratch[..n], "\"eth1_busy\":18,\"wan_events_suppressed\":"));
+        crate::inspstats::publish(&[0; crate::inspstats::N]);
+        kprint!(" [P-mc-insp] {} — phase 6: /api/health carries the inspection counters (IDS, L2 trust, ICMP feedback, fragments, WAN event budget)\n",
+            if insp { "PASS" } else { "FAIL" });
         // H-01: security headers; the worst-case head (HTML + Location + cookie + gzip + keep-alive) fits HEAD_MAX
         let hdrs = has(&hh[..k], "Referrer-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\n") && !has(&hh[..k], "Content-Security-Policy");
         let worst = Response { status: 303, ctype: "text/html; charset=utf-8", body: Body::StaticGz(LOGIN_HTML), location: Some("/setup/wifi/advanced/security?step=confirm&from=overview"), set_cookie: Some([b'f'; 32]) };
@@ -1768,7 +1784,7 @@ pub fn mc_selftest() -> bool {
             && !has(&big[..w], "Strict-Transport-Security");
         kprint!(" [P-mc-hdr] {} — H-01 security headers: Referrer-Policy + COOP on every response={} CSP + Permissions-Policy on HTML, no HSTS (local CA), worst-case head {} of {} B={}\n",
             if hdrs && fits { "PASS" } else { "FAIL" }, hdrs, w, HEAD_MAX, fits);
-        red && v6 && bad && sec && plain && ka && kept && closed && wan_ok && hdrs && fits
+        red && v6 && bad && sec && plain && ka && kept && closed && wan_ok && hdrs && fits && insp
     };
     // ADR 0073 G56: /api/wifi/calibration — honest when ARI is not running, the bounded CalLog JSON when it is
     let ari_ok = {

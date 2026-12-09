@@ -79,6 +79,7 @@ mod fpdb;
 mod devid;
 mod oui;
 mod lanrelay;
+mod inspstats;
 mod mdnsresp;
 mod lanaccess;
 mod apcore;
@@ -6697,6 +6698,18 @@ fn cm5_p10_probe() {
                                             nst.out_fwd, nst.in_fwd, nst.out_drop, nst.in_drop, nst.in_frag_drop, nst.in_too_big, nst.mss_clamped, nst.table_alloc, nst.table_evict, nst.dns_redirect,
                                             fc.nat_tx_fail, nat_wifi_tx_fail, wan_retries, wan_renewals, ids_drop_out, ids_drop_in, bind_drop,
                                             lan_frames, lan_served, lan_tx_fail, arch_aarch64::rtl8111::tx_refused().0, arch_aarch64::rtl8111::tx_refused().1, eth1_ids_drop, dh.active(), cyw43::AP_LEASES);
+                                        {
+                                            // phase 6: the same counters for Mission Control (`/api/health` -> `inspection`)
+                                            let v6l = unsafe { &*core::ptr::addr_of!(V6) };
+                                            let v6s = &v6l.stats;
+                                            let (nolink, busy) = arch_aarch64::rtl8111::tx_refused();
+                                            inspstats::publish(&[
+                                                ids_drop_out as u64, ids_drop_in as u64, bind_drop as u64, eth1_ids_drop as u64, dh.chaddr_spoof as u64,
+                                                uplink::gw_unsolicited() as u64, wan_gw_refresh as u64, nst.in_frag_drop as u64, nst.in_too_big as u64,
+                                                fc.icmp_ttl as u64, fc.icmp_frag_needed as u64, fc.frag_out as u64, fc.icmp_limited as u64, fc.too_big_drop as u64,
+                                                v6s.err_tx as u64, v6s.err_limited as u64, nolink as u64, busy as u64,
+                                            ]);
+                                        }
                                         #[cfg(feature = "conring")]
                                         arch_aarch64::console_defer::end();
                                         last_beat = t;
