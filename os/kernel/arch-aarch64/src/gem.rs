@@ -863,8 +863,10 @@ pub fn poll_rx(out: &mut [u8]) -> Option<(usize, u32, u32, u32, u32)> {
     if w0 & RXD_USED == 0 {
         return None; // still HW-owned: no frame yet
     }
-    // NC memory is coherent: once USED is seen, the status word (word1: len/SOF/EOF)
-    // written by the GEM before it set USED is already visible — no spin, no clobber.
+    // NC memory is coherent: the status word (word1: len/SOF/EOF) written by the GEM before it set USED is visible
+    // once USED is - but only if word1 is READ after word0. Audit B1 (2026-12-09): two loads from Normal memory may be
+    // satisfied out of order, so without a barrier word1 could be sampled before the USED word (a stale length).
+    unsafe { core::arch::asm!("dmb oshld", options(nostack, preserves_flags)) };
     let ctrl = unsafe { read_volatile(dptr.add(1)) };
     let w2 = unsafe { read_volatile(dptr.add(2)) };
     let w3 = unsafe { read_volatile(dptr.add(3)) };
@@ -1013,6 +1015,9 @@ pub fn tx_frame(bytes: &[u8]) -> Option<u32> {
     unsafe {
         write_volatile(d.add(0), bus as u32); // word0 addr_lo
         write_volatile(d.add(2), (bus >> 32) as u32); // word2 addr_hi
+        // Audit B2 (2026-12-09): the address words are visible before the ownership word. Normal Non-Cacheable stores
+        // may be reordered; a GEM already walking the ring (async TX, a prefetch) could see USED=0 with a stale address.
+        core::arch::asm!("dmb oshst", options(nostack, preserves_flags));
         // word1: length | LAST | (WRAP only on the last slot), USED=0 — hand the
         // descriptor to HW. The GEM auto-pads to the 60B minimum and appends the FCS.
         write_volatile(d.add(1), (n as u32 & RXD_FRMLEN) | TXD_LAST | wrap);
@@ -1954,6 +1959,7 @@ pub fn rx_desc_status(i: usize) -> Option<usize> {
     if w0 & RXD_USED == 0 {
         return None; // GEM still owns it — no frame here
     }
+    unsafe { core::arch::asm!("dmb oshld", options(nostack, preserves_flags)) }; // audit B1: USED before the length
     let ctrl = unsafe { read_volatile(d.add(1)) };
     let len = (ctrl & RXD_FRMLEN) as usize;
     if (14..=RXBUF).contains(&len) {
@@ -2276,6 +2282,7 @@ pub mod txa {
             let wrap = if slot == NTX - 1 { TXD_WRAP } else { 0 };
             write_volatile(d.add(0), bus as u32);
             write_volatile(d.add(2), (bus >> 32) as u32);
+            core::arch::asm!("dmb oshst", options(nostack, preserves_flags)); // audit B2: address before ownership
             write_volatile(d.add(1), (n as u32 & RXD_FRMLEN) | TXD_LAST | wrap); // USED=0: hand it to the GEM
             core::arch::asm!("dsb sy");
         }
