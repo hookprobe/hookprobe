@@ -169,7 +169,7 @@ fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &
                 object::OBJECTS | object::STAGED => {
                     if g.is_some() {
                         // Chunks are read through `node`, which is read again after.
-                        match object::big_record(scratch) {
+                        match object::listed(scratch) {
                             Some(n) => {
                                 for j in 0..object::lists(n) {
                                     let l = object::list_ptr(scratch, j);

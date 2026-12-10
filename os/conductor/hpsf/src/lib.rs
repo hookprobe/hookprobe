@@ -752,7 +752,7 @@ pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mu
                             space.mark(b);
                         }
                     };
-                    match object::big_record(scratch) {
+                    match object::listed(scratch) {
                         // A large object: its extent lists (read into `node`, which is read again after).
                         Some(n) => {
                             for j in 0..object::lists(n) {

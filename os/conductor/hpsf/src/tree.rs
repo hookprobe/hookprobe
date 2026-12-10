@@ -87,6 +87,73 @@ pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>,
     Ok(child)
 }
 
+/// The tree `top` without any key in `lo..hi`: the pointer to its new top ([`Ptr::NONE`] if nothing is left). Each
+/// node that changes is written once, in two copies, however many keys go; a node left empty is dropped. So the
+/// writes are bounded by the two edges of the range (at most two paths), not by the number of keys.
+pub fn clear_range<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>, top: Ptr, lo: u64, hi: u64) -> Result<Ptr, FsError> {
+    key_ok(lo)?;
+    if lo >= hi {
+        return Ok(top);
+    }
+    clear_level(dev, node, space, top, LEVELS - 1, 0, lo, hi)
+}
+
+/// The keys under entry `i` of a node at `level` whose own prefix is `prefix`: `first..end`.
+fn span(prefix: u64, level: u32, i: usize) -> (u64, u64) {
+    let k = (prefix << BITS) | i as u64;
+    (k << (BITS * level), (k + 1) << (BITS * level))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn clear_level<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>, p: Ptr, level: u32, prefix: u64, lo: u64, hi: u64) -> Result<Ptr, FsError> {
+    if p.is_none() {
+        return Ok(p);
+    }
+    read_checked(dev, p, node)?;
+    // The children the range covers whole go; at most two (its edges) are covered in part and change below.
+    let mut edges = [(usize::MAX, Ptr::NONE, Ptr::NONE); 2];
+    let mut changed = false;
+    for i in 0..FANOUT {
+        let (first, end) = span(prefix, level, i);
+        let c = entry(node, i);
+        if end <= lo || first >= hi || c.is_none() {
+            continue;
+        }
+        if first >= lo && end <= hi {
+            changed = true;
+        } else if let Some(e) = edges.iter_mut().find(|e| e.0 == usize::MAX) {
+            *e = (i, c, c);
+        }
+    }
+    for e in edges.iter_mut().filter(|e| e.0 != usize::MAX) {
+        e.2 = clear_level(dev, node, space, e.1, level - 1, (prefix << BITS) | e.0 as u64, lo, hi)?;
+        changed |= e.2 != e.1;
+    }
+    if !changed {
+        return Ok(p);
+    }
+    reread(dev, p, node)?;
+    let mut left = false;
+    for i in 0..FANOUT {
+        let (first, end) = span(prefix, level, i);
+        let mut c = entry(node, i);
+        if end > lo && first < hi {
+            c = edges.iter().find(|e| e.0 == i).map_or(Ptr::NONE, |e| e.2);
+            if let Some(d) = node.get_mut(i * Ptr::BYTES..(i + 1) * Ptr::BYTES) {
+                c.put(d);
+            }
+        }
+        left |= !c.is_none();
+    }
+    if !left {
+        return Ok(Ptr::NONE);
+    }
+    let (a, b) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
+    dev.write(a, node)?;
+    dev.write(b, node)?;
+    Ok(Ptr { a, b, sum: sum(node) })
+}
+
 /// Call `visit(key, value)` for every key in `lo..hi` that the tree `top` holds, in key order. `visit` must not
 /// use `node` (it is the walk's scratch).
 pub fn for_each<D: BlockDev>(dev: &mut D, node: &mut Block, top: Ptr, lo: u64, hi: u64, visit: &mut dyn FnMut(u64, Ptr)) -> Result<(), FsError> {
