@@ -108,6 +108,9 @@ idle-deep = ["cm5"]
 ctl-kick-fast = ["apmc", "arch-aarch64/ctl-kick-fast"]
 # A fire-and-forget control frame when the AP queue waits on a shut SDPCM credit window (metal 2026-12-10, one-way UDP).
 credit-probe = ["apmc", "arch-aarch64/credit-probe"]
+# Audit F5 (bench, 2026-12-10): the wired LAN port (eth1) and the radio as one LAN (wired <-> Wi-Fi relay, IPv6 on the
+# wired port, RTL8111 accept-all-unicast). QEMU proof only ([P-lanport]); not shipped before a metal row.
+lanbridge = ["apmc"]
 # BENCH ONLY: the reading is the build-time status word HEQK_SOCTEMP_FAKE_RAW, to walk the shed path on a cool board.
 soctemp-fake = ["soctemp"]
 # BENCH only: the [P-txasync] sync-vs-async burst measurement.

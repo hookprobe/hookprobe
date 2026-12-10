@@ -908,6 +908,10 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             let r = crate::lanrelay::stats();
             let _ = write!(w, ",\"lan_relay\":{{\"arp_proxied\":{},\"relayed\":{},\"refused_policy\":{},\"refused_not_leased\":{},\"discovery_copies\":{},\"discovery_rate_limited\":{}}}",
                 r[0], r[1], r[2], r[3], r[4], r[5]);
+            // audit F5: the wired port's clients (the relay above carries wired <-> Wi-Fi too)
+            let lp = crate::lanport::stats();
+            let _ = write!(w, ",\"lan_ports\":{{\"wired_now\":{},\"wired_learned\":{},\"refused_station_mac\":{},\"moved_to_wifi\":{},\"replaced\":{},\"not_ours\":{}}}",
+                lp[4], lp[0], lp[1], lp[2], lp[3], crate::lanport::not_ours());
             // MVP plan phase 6: the inspection counters (IDS / L2 trust / ICMP feedback / fragments), at most one beat old
             w.raw(",\"inspection\":");
             crate::inspstats::write_json(w);

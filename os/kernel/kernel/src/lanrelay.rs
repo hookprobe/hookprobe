@@ -20,6 +20,12 @@ pub fn stats() -> [u64; 6] {
     unsafe { STATS }
 }
 
+/// # Safety
+/// Self-tests only (single core, before the AP loop).
+pub unsafe fn reset_stats() {
+    STATS = [0; 6];
+}
+
 fn bump(i: usize) {
     unsafe { STATS[i] += 1 };
 }
@@ -42,6 +48,9 @@ pub fn proxy_arp(frame: &[u8], dh: &ApDhcp, out: &mut [u8]) -> usize {
     let Some(tmac) = dh.mac_for_ip(&tip) else { return 0 }; // not one of our stations: stay silent
     if tmac == smac {
         return 0; // a gratuitous / duplicate-address probe for its own address
+    }
+    if crate::lanport::same_wire(&smac, &tmac) {
+        return 0; // audit F5: both behind the wired port's switch, the target answers itself
     }
     if frame[6..12] != smac || dh.mac_for_ip(&sip) != Some(smac) {
         bump(3); // sender hardware != ARP sender, or the sender's IP is not its lease: never vouch for it
@@ -82,7 +91,11 @@ pub fn relay_target(frame: &[u8], dh: &ApDhcp) -> bool {
     let mut dip = [0u8; 4];
     dip.copy_from_slice(&frame[30..34]);
     match dh.mac_for_ip(&dip) {
-        Some(m) if m == dmac && m != smac => {}
+        Some(m) if m == dmac && m != smac => {
+            if crate::lanport::same_wire(&smac, &dmac) {
+                return false; // audit F5: wired to wired is the switch's, never relayed
+            }
+        }
         Some(_) => {
             bump(3);
             return false;
@@ -140,8 +153,8 @@ pub fn relay_target6(frame: &[u8], dh: &ApDhcp) -> bool {
     dmac.copy_from_slice(&frame[0..6]);
     let mut smac = [0u8; 6];
     smac.copy_from_slice(&frame[6..12]);
-    if dmac == smac || dh.lease_for(&dmac).is_none() {
-        return false; // not a station: the router path (heqk's own IPv6 LAN) decides
+    if dmac == smac || dh.lease_for(&dmac).is_none() || crate::lanport::same_wire(&smac, &dmac) {
+        return false; // not a station (or wired to wired): the router path (heqk's own IPv6 LAN) decides
     }
     if dh.lease_for(&smac).is_none() {
         bump(3);
@@ -196,8 +209,8 @@ pub fn relay_discovery(frame: &[u8], dh: &ApDhcp, now_s: u64, send: &mut dyn FnM
     copy[..n].copy_from_slice(frame);
     let mut sent = 0u32;
     dh.for_each_live(&mut |mac, _| {
-        if *mac == smac || !crate::devpolicy::check(mac, crate::devpolicy::Dest::Lan) {
-            return;
+        if *mac == smac || !crate::devpolicy::check(mac, crate::devpolicy::Dest::Lan) || crate::lanport::same_wire(&smac, mac) {
+            return; // (audit F5: a wired receiver already heard a wired sender's multicast)
         }
         if unsafe { MC_COPIES } >= MC_COPIES_PER_SEC {
             return;
