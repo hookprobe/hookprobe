@@ -82,6 +82,7 @@ mod fpdb;
 mod devid;
 mod oui;
 mod lanrelay;
+mod lanport;
 mod inspstats;
 mod mdnsresp;
 mod lanaccess;
@@ -4486,6 +4487,33 @@ fn cm5_p10_probe() {
                                 arch_aarch64::rtl8111::tx_frame($f)
                             }};
                         }
+                        // Audit F5 (bench feature `lanbridge`, no metal row yet): wired <-> Wi-Fi and IPv6 on the wired port.
+                        // Without it nothing is learned on the wire, so `lan_send!` and `lan_all!` are `wifi_send!`.
+                        const LANBRIDGE: bool = cfg!(feature = "lanbridge");
+                        if LANBRIDGE {
+                            arch_aarch64::rtl8111::set_bridge();
+                        }
+                        // Audit F5: a frame for the whole LAN (RA, prefix withdrawal, a solicited-node NS) goes out both ports.
+                        macro_rules! lan_all {
+                            ($f:expr) => {{
+                                let f: &[u8] = $f;
+                                if LANBRIDGE && arch_aarch64::rtl8111::started() && arch_aarch64::rtl8111::link_up() {
+                                    let _ = eth1_send!(f);
+                                }
+                                wifi_send!(f)
+                            }};
+                        }
+                        // Audit F5: a relayed LAN frame leaves by the port its destination MAC is on (wired: eth1; else the radio).
+                        macro_rules! lan_send {
+                            ($f:expr) => {{
+                                let f: &[u8] = $f;
+                                if lanport::is_wired(f) {
+                                    eth1_send!(f)
+                                } else {
+                                    wifi_send!(f)
+                                }
+                            }};
+                        }
                         let mut loop_t0 = 0u64; // profiler: start of the current loop iteration
                         const WAN_BUDGET: usize = 32; // WAN frames drained per loop (NAPI-style; wq is 128 deep)
                         let mut rx_busy = false;
@@ -5748,6 +5776,9 @@ fn cm5_p10_probe() {
                                     // rules 101 / 102 / 110 never judged a Wi-Fi client. Those frames pass the IDS first now; a
                                     // DROP is not answered, proxied or relayed.
                                     'data: {
+                                    if frame.len() >= 12 {
+                                        lanport::heard_wifi(&[frame[6], frame[7], frame[8], frame[9], frame[10], frame[11]]); // audit F5
+                                    }
                                     if apcore::lan_l2_ids(frame, &dh) {
                                         break 'data;
                                     }
@@ -5755,7 +5786,7 @@ fn cm5_p10_probe() {
                                     // G10: an IPv6 Neighbour Solicitation from one station also goes to the others (as the
                                     // firmware's isolation would swallow it); the frame still continues to heqk's IPv6 LAN below.
                                     if act == 0 && lanrelay::is_ns_mcast(frame) && packet::verdict(frame).1 != packet::DROP {
-                                        let _ = lanrelay::relay_discovery(frame, &dh, cyw43::now_secs(), &mut |f| wifi_send!(f));
+                                        let _ = lanrelay::relay_discovery(frame, &dh, cyw43::now_secs(), &mut |f| lan_send!(f));
                                     }
                                     discovery::observe(frame); // D2: what the device announces (mDNS / SSDP), passive
                                     // The Mission Control node (smoltcp) learns a client's MAC ONLY from ARP (smoltcp 0.13
@@ -5780,7 +5811,7 @@ fn cm5_p10_probe() {
                                             dh.discovers, dh.offers_tx, dh.requests, dh.acks_tx, dh.active(), dh.arp_replies);
                                         #[cfg(feature = "conring")]
                                         arch_aarch64::console_defer::end();
-                                    } else if act == 0 && apcore::station_relay(frame, &dh, cyw43::now_secs(), &mut |f: &[u8]| wifi_send!(f)) {
+                                    } else if act == 0 && apcore::station_relay(frame, &dh, cyw43::now_secs(), &mut |f: &[u8]| lan_send!(f)) {
                                         // G10 station-to-station (discovery relay / IPv6 relay / proxy-ARP): G0 step 3c
                                         // L-02: an mDNS question for the device's own names is answered here (the relay above
                                         // still copies the query to the other stations, unchanged)
@@ -5844,7 +5875,7 @@ fn cm5_p10_probe() {
                                                 }
                                             }
                                             apcore::Client4::Relay => {
-                                                let _ = wifi_send!(frame); // G10: station -> station, after the lease + IDS gates
+                                                let _ = lan_send!(frame); // G10: station -> station (audit F5: or -> wired), after the lease + IDS gates
                                             }
                                             apcore::Client4::Forwarded(true) if nst.out_fwd == 1 => {
                                                 kprint!(" [M-NAT1] first client frame forwarded out end0 (proto {})\n", nbuf[23]);
@@ -6046,7 +6077,12 @@ fn cm5_p10_probe() {
                                         for _ in 0..ETH1_RX_BUDGET {
                                             let Some(n) = arch_aarch64::rtl8111::rx_next(&mut ebuf) else { break };
                                             let n = n.min(ebuf.len());
-                                            if n >= 14 {
+                                            // Audit F5: learn the wired source; a wired host using an associated station's MAC is not served
+                                            let wired_ok = n >= 14 && (!LANBRIDGE || (lanport::wire_dst_ok(&ebuf[..n], &uplink::ETH1_MAC, &ap.bssid, &dh) && {
+                                                let sm = [ebuf[6], ebuf[7], ebuf[8], ebuf[9], ebuf[10], ebuf[11]];
+                                                lanport::heard_wired(&sm, stas.macs().contains(&sm))
+                                            }));
+                                            if wired_ok {
                                                 lan_frames += 1;
                                                 let client_dns = our_ip; // the AP/LAN gateway resolves (forwarded upstream)
                                                 let lan_mac = uplink::ETH1_MAC;
@@ -6060,6 +6096,11 @@ fn cm5_p10_probe() {
                                                 } else {
                                                     cyw43::ap_handle_data_into(&ebuf[..n], &lan_mac, &our_ip, &pool_base, &client_dns, &mut dh, &mut erep)
                                                 };
+                                                // audit F5: a wired client's Neighbour Solicitation also goes to the stations (as G10 does
+                                                // between stations), with or without a delegated prefix: link-local works across the ports
+                                                if LANBRIDGE && act == 0 && !ids_drop && lanrelay::is_ns_mcast(&ebuf[..n]) && packet::verdict(&ebuf[..n]).1 != packet::DROP {
+                                                    let _ = lanrelay::relay_discovery(&ebuf[..n], &dh, cyw43::now_secs(), &mut |f| lan_send!(f));
+                                                }
                                                 discovery::observe(&ebuf[..n]); // D2 on the wired LAN too
                                                 if m > 0 {
                                                     if arch_aarch64::rtl8111::tx_frame(&erep[..m]) {
@@ -6072,7 +6113,27 @@ fn cm5_p10_probe() {
                                                     } else {
                                                         lan_tx_fail += 1;
                                                     }
-                                                } else if act == 0 && (up.usable() || unsafe { uplink::MGMT }.is_some()) && n >= 34 && ebuf[12] == 0x08 && ebuf[13] == 0x00 {
+                                                } else if LANBRIDGE && act == 0 && !ids_drop && apcore::station_relay(&ebuf[..n], &dh, cyw43::now_secs(), &mut |f: &[u8]| lan_send!(f)) {
+                                                    // audit F5: wired -> Wi-Fi discovery multicast, IPv6 unicast and proxy-ARP (as G10 on the radio)
+                                                } else if LANBRIDGE && act == 0 && !ids_drop && n >= 54 && ebuf[12] == 0x86 && ebuf[13] == 0xdd && unsafe { V6.up } {
+                                                    // audit F5: IPv6 from a wired client, as from a station: the LAN router (RS / NS / echo
+                                                    // answered, the rest routed out the WAN)
+                                                    let v6 = unsafe { &mut *core::ptr::addr_of_mut!(V6) };
+                                                    let nms = now() * 1000 / freq;
+                                                    let mut hw = ApHw { up: &up, wh: &whealth };
+                                                    let pol = unsafe { &mut *core::ptr::addr_of_mut!(POLICY) };
+                                                    let dhr = &dh;
+                                                    let r = apcore::client6(&ebuf[..n], v6, nms, up.usable(), &ap.bssid, pol, &mut fc, &mut v6buf, &mut hw,
+                                                        &|m| dhr.lease_for(m).map_or(0, u32::from_be_bytes), &mut |f: &[u8]| eth1_send!(f));
+                                                    match r {
+                                                        apcore::Client6::Reply(k) => {
+                                                            let _ = eth1_send!(&v6buf[..k]);
+                                                        }
+                                                        apcore::Client6::IdsDrop => v6_ids_drop[0] += 1,
+                                                        _ => {}
+                                                    }
+                                                } else if act == 0 && !ids_drop && n >= 34 && ebuf[12] == 0x08 && ebuf[13] == 0x00
+                                                    && (up.usable() || unsafe { uplink::MGMT }.is_some() || (LANBRIDGE && crate::lanrelay::relay_target(&ebuf[..n], &dh))) {
                                                     // G0 step 3d: the wired port takes the same gate chain as Wi-Fi (apcore::client4) — now
                                                     // incl. the truncation fail-close it used to skip; no Mission Control / relay on eth1
                                                     let cfg = apcore::FwdCfg { our_ip, me: uplink::ETH1_MAC, inside_net };
@@ -6082,6 +6143,9 @@ fn cm5_p10_probe() {
                                                         apcore::Client4::BindDrop => bind_drop += 1,
                                                         apcore::Client4::Trunc => trunc_drop += 1,
                                                         apcore::Client4::IdsDrop => ids_drop_out += 1,
+                                                        apcore::Client4::Relay => {
+                                                            let _ = lan_send!(&ebuf[..n]); // audit F5: wired -> station, after the lease + IDS gates
+                                                        }
                                                         _ => {}
                                                     }
                                                 }
@@ -6199,10 +6263,11 @@ fn cm5_p10_probe() {
                                                 match apcore::wan6(&wbuf[..n], v6, nms, unsafe { &mut *core::ptr::addr_of_mut!(POLICY) }, &mut fc, &mut v6buf, &lease_of) {
                                                     apcore::Wan6::NewInbound => wan_in_new!(),
                                                     apcore::Wan6::Solicit(k) => {
-                                                        let _ = wifi_send!(&v6buf[..k]); // re-learn an evicted client (SEC-M5)
+                                                        // re-learn an evicted client (SEC-M5); audit F5: it may be on either port
+                                                        let _ = if v6buf[0] & 1 != 0 { lan_all!(&v6buf[..k]) } else { lan_send!(&v6buf[..k]) };
                                                     }
                                                     apcore::Wan6::Deliver(k) => {
-                                                        let _ = wifi_send!(&v6buf[..k]);
+                                                        let _ = lan_send!(&v6buf[..k]); // audit F5: by the client's port
                                                     }
                                                     apcore::Wan6::IdsDrop => v6_ids_drop[1] += 1,
                                                     apcore::Wan6::PolicyDrop | apcore::Wan6::Ignored => {}
@@ -6285,7 +6350,7 @@ fn cm5_p10_probe() {
                                         if matches!(step, apcore::V6Step::Withdraw { .. } | apcore::V6Step::Renumber) {
                                             let k = v6.withdraw(&[0x33, 0x33, 0, 0, 0, 1], &[0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], &mut v6buf);
                                             if k > 0 {
-                                                let _ = wifi_send!(&v6buf[..k]);
+                                                let _ = lan_all!(&v6buf[..k]);
                                             }
                                             kprint!(" [V6LAN] delegated prefix {} — final RA with zero lifetimes sent for the old prefix\n",
                                                 match step { apcore::V6Step::Renumber => "renumbered by the ISP", apcore::V6Step::Withdraw { expired: true } => "expired / withdrawn", _ => "unusable (WAN down)" });
@@ -6347,7 +6412,7 @@ fn cm5_p10_probe() {
                                         }
                                         if v6.ra_due(t * 1000 / freq) {
                                             let k = v6.build_ra(&[0x33, 0x33, 0, 0, 0, 1], &[0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], &mut v6buf);
-                                            let _ = wifi_send!(&v6buf[..k]);
+                                            let _ = lan_all!(&v6buf[..k]);
                                         }
                                     }
                                     // REL-08: a firmware HALT (mailbox FWHALT) is acted on at once by wifiheal (above): trap registers
@@ -8790,6 +8855,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = ioc::selftest();
         let _ = oui::selftest();
         let _ = lanrelay::selftest();
+        let _ = lanport::selftest();
         let _ = lanaccess::selftest();
         let _ = datavol::selftest();
         #[cfg(not(feature = "cm5"))]

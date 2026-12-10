@@ -29,6 +29,7 @@ FORBIDDEN = {
     "securechannel-selftest": "seeded / deterministic secure-channel entropy and test keys",
     "securechannel-host-responder": "seeded responder static (host PoP / responder-sim only)",
     "wpa3probe": "WPA3 feasibility probe (bench)",
+    "lanbridge": "wired <-> Wi-Fi LAN bridge and IPv6 on eth1 (audit F5): QEMU proof only, no metal row yet",
     "wifi-pmkid-noexpire": "PMKID never-expire bench mode (REL-08)",
     "p15-bench": "eMMC write self-tests that clobber production LBAs",
     "crashtest": "deliberate kernel panic (metal test J10)",

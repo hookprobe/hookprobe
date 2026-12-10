@@ -680,7 +680,9 @@ pub struct LanPort {
     pub relay: bool,
 }
 pub const WIFI_PORT: LanPort = LanPort { pif: If::Lan, nif: nat::IF_WIFI, mc: true, relay: true };
-pub const ETH1_PORT: LanPort = LanPort { pif: If::Eth1, nif: nat::IF_ETH1, mc: false, relay: false };
+/// Audit F5 (bench feature `lanbridge`): the wired port relays to Wi-Fi stations too (wired to wired is the
+/// switch's: `lanport::same_wire`).
+pub const ETH1_PORT: LanPort = LanPort { pif: If::Eth1, nif: nat::IF_ETH1, mc: false, relay: cfg!(feature = "lanbridge") };
 
 /// Lease binding → parse → IDS → Mission Control (device policy) → station relay → `forward4`, in that order.
 #[allow(clippy::too_many_arguments)]
@@ -1129,9 +1131,9 @@ pub fn lan_selftest() -> bool {
     ab[30..34].copy_from_slice(&b_ip);
     let w0 = nic.wan_n;
     let relay = go(&ab[..n], &mut dh, &mut nic, &mut pol) == Client4::Relay && nic.wan_n == w0;
-    // eth1: the same gates, but no Mission Control and no station relay on the wired port
+    // eth1: the same gates, no Mission Control; no station relay either, except under `lanbridge` (audit F5)
     let r_eth = client4(&ab[..n], ETH1_PORT, 100, &mut dh, &cfg, &mut pol, &mut nst, &mut c, &mut nbuf, &mut nic, &mut |_| true);
-    let eth1 = matches!(r_eth, Client4::Forwarded(_)) && client4(&tr[..n], ETH1_PORT, 100, &mut dh, &cfg, &mut pol, &mut nst, &mut c, &mut nbuf, &mut nic, &mut |_| true) == Client4::Trunc;
+    let eth1 = (if cfg!(feature = "lanbridge") { r_eth == Client4::Relay } else { matches!(r_eth, Client4::Forwarded(_)) }) && client4(&tr[..n], ETH1_PORT, 100, &mut dh, &cfg, &mut pol, &mut nst, &mut c, &mut nbuf, &mut nic, &mut |_| true) == Client4::Trunc;
     // ping the AP: an echo reply comes back to the client (checksums valid), nothing goes to the WAN
     let mut pg = [0u8; 400];
     let pn = frame4(1, cfg.our_ip, 0, &[0xab; 16], &mut pg);
