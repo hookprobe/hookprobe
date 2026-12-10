@@ -4220,6 +4220,9 @@ fn cm5_p10_probe() {
                         let mut pq_len = [0usize; PQ_N];
                         let (mut pq_head, mut pq_n, mut pq_fail) = (0usize, 0usize, 0u32);
                         let (mut prio_direct, mut prio_queued, mut prio_dropped) = (0u32, 0u32, 0u32);
+                        // credit-probe: when the shut window began (cntpct; 0 = open) and the last probe
+                        #[cfg(feature = "credit-probe")]
+                        let (mut starve_at, mut probe_at) = (0u64, 0u64);
                         let mut trunc_drop = 0u32; // frames `net::parse` refuses (truncated/oversize) — not a rule
                         let mut wedge = apcore::WedgeWatch::default(); // G0 step 5c
                         // REL-08 (soak 2026-11-11): a firmware halt (mailbox FWHALT) is acted on at once, not after the
@@ -5120,6 +5123,20 @@ fn cm5_p10_probe() {
                                     }
                                     break;
                                 }
+                            }
+                            // credit-probe (metal 2026-12-10): frames wait and the data window has been shut for 2 ms — prompt the
+                            // firmware for a header with the current window (one control frame, not waited for).
+                            #[cfg(feature = "credit-probe")]
+                            if (wq_n > 0 || pq_n > 0) && !cyw43::tx_credit_ok() {
+                                let t = now();
+                                let gap = freq / 500;
+                                if starve_at == 0 {
+                                    starve_at = t;
+                                } else if t.wrapping_sub(starve_at) >= gap && t.wrapping_sub(probe_at) >= gap && cyw43::credit_probe() {
+                                    probe_at = t;
+                                }
+                            } else {
+                                starve_at = 0;
                             }
                             // Audit A7 self-heal (wifiheal): one classification per iteration. The Kick stage is the metal-proven
                             // TX-to-station stall kick (2026-11-05, img 6ed4833: one control frame restarted it 2/2, a bare
@@ -6537,6 +6554,8 @@ fn cm5_p10_probe() {
                                             wifi_tx_queued, wq_flushed, wifi_tx_dropped, wq_head_drop, wq_n, trunc_drop, prio_direct, prio_queued, prio_dropped, pq_n,
                                             rule_drops[0].0, rule_drops[0].1, rule_drops[1].0, rule_drops[1].1,
                                             rule_drops[2].0, rule_drops[2].1, rule_drops[3].0, rule_drops[3].1);
+                                        #[cfg(feature = "credit-probe")]
+                                        kprint!("   [CREDIT-PROBE] probes={}\n", unsafe { cyw43::CREDIT_PROBES });
                                         ratelimit::set_local_ip(1, u32::from_be_bytes(up.dhcp.yiaddr));
                                         #[cfg(feature = "mcserve")]
                                         {

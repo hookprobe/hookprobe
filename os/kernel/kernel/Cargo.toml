@@ -106,6 +106,8 @@ soctemp = ["cm5"]
 idle-deep = ["cm5"]
 # Shipping (operator 2026-12-06): a control reply the firmware holds is kicked loose after 20 ms, not 150 ms.
 ctl-kick-fast = ["apmc", "arch-aarch64/ctl-kick-fast"]
+# A fire-and-forget control frame when the AP queue waits on a shut SDPCM credit window (metal 2026-12-10, one-way UDP).
+credit-probe = ["apmc", "arch-aarch64/credit-probe"]
 # BENCH ONLY: the reading is the build-time status word HEQK_SOCTEMP_FAKE_RAW, to walk the shed path on a cool board.
 soctemp-fake = ["soctemp"]
 # BENCH only: the [P-txasync] sync-vs-async burst measurement.

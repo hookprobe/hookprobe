@@ -7776,6 +7776,23 @@ fn ctl_kick() -> bool {
     ok
 }
 
+/// Credit probes written (feature `credit-probe`): fire-and-forget control frames while data waits on a shut window.
+pub static mut CREDIT_PROBES: u32 = 0;
+/// The SDPCM credit window is refreshed only from the header of a frame the host READS. Under one-way downstream
+/// traffic (UDP to a station that sends nothing back) the firmware frees its buffers but has nothing to send, so the
+/// window stays shut until some frame arrives — metal 2026-12-10: UDP internet -> station lost 40-60 % from 50 Mbit/s
+/// offered, with a heal kick every 100 ms; the same stream with a 300 datagram/s trickle from the station lost 0.0 %
+/// at 100 Mbit/s. One harmless control frame (the reserved control credit, never waited for) makes the firmware send
+/// its reply, whose header carries the current window; the serve loop reads it like any other frame.
+#[cfg(feature = "credit-probe")]
+pub fn credit_probe() -> bool {
+    let ok = ctl_kick();
+    if ok {
+        unsafe { CREDIT_PROBES = CREDIT_PROBES.wrapping_add(1) };
+    }
+    ok
+}
+
 /// Control requests whose reply never came; the request being sent and the last one that timed out (cmd, iovar name).
 pub static mut CTL_TIMEOUTS: u32 = 0;
 /// Control frames for another request id seen while waiting: a late reply to a request that already timed out.
