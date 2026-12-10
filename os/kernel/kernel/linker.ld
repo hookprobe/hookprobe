@@ -1,6 +1,6 @@
 /* HookProbe microkernel image layout for QEMU `virt` (RAM base 0x4000_0000;
    `-kernel` loads at 0x4008_0000). Keeps the boot stub first, reserves a
-   512 KiB stack after .bss, and exports the symbols boot.s needs. */
+   2 MiB stack after .bss, and exports the symbols boot.s needs. */
 ENTRY(_start)
 
 SECTIONS
@@ -31,7 +31,8 @@ SECTIONS
     }
 
     . = ALIGN(16);
-    . = . + 0x80000;             /* 512 KiB boot stack */
+    __stack_bottom = .;          /* bootstack.rs: painted at boot, canary + high-water mark */
+    . = . + 0x200000;             /* 2 MiB boot stack (QEMU: the self-test frames; [P-bootstack] gates the high-water mark) */
     __stack_top = .;
 
     /DISCARD/ : { *(.comment) *(.note .note.*) *(.eh_frame*) }

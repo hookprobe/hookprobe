@@ -30,6 +30,7 @@ SECTIONS
     }
 
     . = ALIGN(16);
+    __stack_bottom = .;          /* bootstack.rs: painted at boot, canary + high-water mark */
     . = . + 0x80000;             /* 512 KiB boot stack */
     __stack_top = .;
 
