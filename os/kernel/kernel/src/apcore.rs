@@ -1723,9 +1723,12 @@ pub fn icmp_selftest() -> bool {
 // ---- AP TX priority (soak 2026-11-10: DNS lost / 2-s tails under a saturating download) -----------------------
 
 /// A frame to a Wi-Fi station that must not wait behind a bulk backlog: ARP, DHCP, DNS answers (UDP from port 53),
-/// ICMP / ICMPv6 (incl. neighbour discovery), and TCP segments with NO payload (pure ACK / SYN / FIN / RST — they
-/// pace the sender; delaying them throttles every flow). Narrow on purpose: generic small UDP (QUIC, games) stays
-/// in order with its flow — reordering it would look like loss to its congestion control.
+/// ICMP / ICMPv6 (incl. neighbour discovery), and TCP segments with NO payload and neither FIN nor RST (pure ACK /
+/// SYN / SYN-ACK — they pace the sender; delaying them throttles every flow). Narrow on purpose: generic small UDP
+/// (QUIC, games) stays in order with its flow — reordering it would look like loss to its congestion control. A
+/// FIN or RST stays in order too (audit F7): on the priority lane it overtook the data of its own flow still in the
+/// bulk queue — an RST then aborts the connection before the station has the last segments, a FIN arrives out of
+/// order. An ACK may overtake (it is cumulative); the end of a flow may not.
 pub fn tx_priority(f: &[u8]) -> bool {
     if f.len() < 14 {
         return false;
@@ -1742,9 +1745,9 @@ pub fn tx_priority(f: &[u8]) -> bool {
                     let (sp, dp) = (u16::from_be_bytes([f[l4], f[l4 + 1]]), u16::from_be_bytes([f[l4 + 2], f[l4 + 3]]));
                     sp == 53 || sp == 67 || dp == 68
                 }
-                6 if f.len() >= l4 + 13 && ihl >= 20 => {
+                6 if f.len() >= l4 + 14 && ihl >= 20 => {
                     let thl = ((f[l4 + 12] >> 4) as usize) * 4;
-                    total > 0 && total <= ihl + thl // no payload
+                    total > 0 && total <= ihl + thl && f[l4 + 13] & 0x05 == 0 // no payload, not FIN / RST
                 }
                 _ => false,
             }
@@ -1757,9 +1760,9 @@ pub fn tx_priority(f: &[u8]) -> bool {
                     let (sp, dp) = (u16::from_be_bytes([f[54], f[55]]), u16::from_be_bytes([f[56], f[57]]));
                     sp == 53 || sp == 547 || dp == 546
                 }
-                6 if f.len() >= 67 => {
+                6 if f.len() >= 68 => {
                     let thl = ((f[66] >> 4) as usize) * 4;
-                    plen > 0 && plen <= thl
+                    plen > 0 && plen <= thl && f[67] & 0x05 == 0
                 }
                 _ => false,
             }
@@ -1785,7 +1788,17 @@ pub fn txprio_selftest() -> bool {
     let quic = !tx_priority(&f[..94]);
     // pure TCP ACK (20 + 20 header, no payload) vs a 1460-byte segment
     v4(&mut f, 6, 40); f[46] = 0x50;
+    f[47] = 0x10;
     let ack = tx_priority(&f[..54]);
+    f[47] = 0x12; // SYN-ACK
+    let synack = tx_priority(&f[..54]);
+    // audit F7: FIN-ACK and RST keep their place in the flow (never ahead of its queued data)
+    f[47] = 0x11;
+    let fin = !tx_priority(&f[..54]);
+    f[47] = 0x04;
+    let rst = !tx_priority(&f[..54]);
+    f[47] = 0x14;
+    let rstack = !tx_priority(&f[..54]);
     v4(&mut f, 6, 1500); f[46] = 0x50;
     let bulk = !tx_priority(&f[..1514]);
     // ARP, ICMP, DHCP offer (dst 68)
@@ -1801,11 +1814,17 @@ pub fn txprio_selftest() -> bool {
     f[20] = 6; f[18..20].copy_from_slice(&1440u16.to_be_bytes()); f[66] = 0x50;
     let v6bulk = !tx_priority(&f[..1494]);
     f[18..20].copy_from_slice(&20u16.to_be_bytes());
+    f[67] = 0x10;
     let v6ack = tx_priority(&f[..74]);
-    let pass = dns && quic && ack && bulk && arp && icmp && dhcp && nd && v6bulk && v6ack;
+    f[67] = 0x11;
+    let v6fin = !tx_priority(&f[..74]);
+    f[67] = 0x04;
+    let v6rst = !tx_priority(&f[..74]);
+    let order = fin && rst && rstack && v6fin && v6rst;
+    let pass = dns && quic && ack && synack && bulk && arp && icmp && dhcp && nd && v6bulk && v6ack && order;
     arch_aarch64::_print(format_args!(
-        " [P-txprio] {} — AP TX priority class: DNS answer={} generic small UDP stays bulk={} pure TCP ACK={} full segment stays bulk={} ARP={} ICMP={} DHCP={} ICMPv6={} v6 segment bulk={} v6 ACK={}\n",
-        if pass { "PASS" } else { "FAIL" }, dns, quic, ack, bulk, arp, icmp, dhcp, nd, v6bulk, v6ack));
+        " [P-txprio] {} — AP TX priority class: DNS answer={} generic small UDP stays bulk={} pure TCP ACK={} full segment stays bulk={} ARP={} ICMP={} DHCP={} ICMPv6={} v6 segment bulk={} v6 ACK={} SYN-ACK={} | FIN / RST stay in order with their flow (v4 FIN, RST, RST-ACK, v6 FIN, RST)={}\n",
+        if pass { "PASS" } else { "FAIL" }, dns, quic, ack, bulk, arp, icmp, dhcp, nd, v6bulk, v6ack, synack, order));
     pass
 }
 

@@ -672,6 +672,7 @@ static mut WASMI_ISO_SKS: KStack = KStack([0; KSTACK_SIZE]);
 #[cfg(feature = "cm5")]
 #[no_mangle]
 pub extern "C" fn kmain(bootinfo_pa: u64) -> ! {
+    arch_aarch64::bootstack::paint(); // before any deep frame: the high-water mark and the canary start here
     let console = arch_aarch64::console();
     // Console is ALREADY UP: firmware-direct boot stub or HBoot owns bring-up
     // (clock/pinmux/PL011 with barrier discipline); init() is a no-op on cm5.
@@ -4210,7 +4211,7 @@ fn cm5_p10_probe() {
                         let mut wq_len = [0usize; WQ_N];
                         let (mut wq_head, mut wq_n) = (0usize, 0usize);
                         // AP TX priority (soak 2026-11-10: DNS answers lost / 2-s tails behind a saturating download):
-                        // control frames (`apcore::tx_priority`: ARP, DHCP, DNS answers, ICMP, payload-less TCP) skip
+                        // control frames (`apcore::tx_priority`: ARP, DHCP, DNS answers, ICMP, payload-less TCP ACK/SYN, never a FIN/RST) skip
                         // the bulk backlog — sent at once when credit allows, else from this queue, drained first.
                         const PQ_N: usize = 32;
                         const PQ_SZ: usize = 600;
@@ -6556,6 +6557,12 @@ fn cm5_p10_probe() {
                                             rule_drops[2].0, rule_drops[2].1, rule_drops[3].0, rule_drops[3].1);
                                         #[cfg(feature = "credit-probe")]
                                         kprint!("   [CREDIT-PROBE] probes={}\n", unsafe { cyw43::CREDIT_PROBES });
+                                        {
+                                            // boot stack (2026-12-10): the high-water mark on every beat; loud once the canary is gone
+                                            let bs = arch_aarch64::bootstack::used();
+                                            kprint!("   [BOOTSTACK] used {} of {} KiB{}\n", bs / 1024, arch_aarch64::bootstack::size() / 1024,
+                                                if arch_aarch64::bootstack::canary_ok() { "" } else { " — OVERFLOW: the canary under the stack was overwritten (statics after .bss are suspect)" });
+                                        }
                                         ratelimit::set_local_ip(1, u32::from_be_bytes(up.dhcp.yiaddr));
                                         #[cfg(feature = "mcserve")]
                                         {
@@ -8356,6 +8363,7 @@ fn cm5_sec2_mailbox_carve_test() {
 #[cfg(not(feature = "cm5"))]
 #[no_mangle]
 pub extern "C" fn kmain() -> ! {
+    arch_aarch64::bootstack::paint(); // before any deep frame: the high-water mark and the canary start here
     let console = arch_aarch64::console();
     let el = arch_aarch64::current_el();
 
@@ -13179,6 +13187,14 @@ pub extern "C" fn handle_irq(sp: usize) -> usize { #[cfg(feature = "framefree")]
                     arch_aarch64::perfctr::emit("wasm_events_per_round_trip", if t1.1 == 0 && pos1 { n1 as u64 } else { 0 });
                     kprint!(" [P-wasmevt] {} — a VECTOR of flow-event records per EL0 round trip (ADR 0067 D6, X2a step 2): 20 events queued, drain_batch -> a signed wasm32-wasip1 batch module run ONCE per batch by the wasmi host in batch mode -> ONE packed verdict word (2 bits per record) over the Endpoint-cap IPC; (a) round trip 1: {} records -> word {:#010x}, alerts/faults={}/{} (want 3/0), alert exactly at records 2,5,11 and pass elsewhere={} => {}; (b) round trip 2: {} records -> word {:#010x}, alerts/faults={}/{} (want 1/0), alert exactly at record 1, no answer past record 3={} => {}; (c) a BAD-SIGNATURE copy of the module REFUSED by the kernel before any host is spawned={} [QEMU-proven, ONE module; the host is SPAWNED PER BATCH here, not resident; a module alert would map to an observe-class event, which is NOT wired yet; nothing here is on a packet path]\n",
                         if ev_a && ev_b && ev_c { "PASS" } else { "FAIL" }, n1, w1, t1.0, t1.1, pos1, ev_a, n2, w2, t2.0, t2.1, pos2, ev_b, ev_c);
+                }
+                {
+                    // Boot stack (2026-12-10): every self-test above ran on it. A release build once overflowed it unseen
+                    // (kmain 127 KiB + http::mc_selftest 430 KiB on 512 KiB) and corrupted the statics under it.
+                    use arch_aarch64::bootstack as bs;
+                    let (used, size, canary) = (bs::used(), bs::size(), bs::canary_ok());
+                    kprint!(" [P-bootstack] {} — boot stack painted at boot: high-water mark {} of {} KiB ({} %, gate: at most 75 %), canary under the stack intact={}\n",
+                        if canary && used * 4 <= size * 3 { "PASS" } else { "FAIL" }, used / 1024, size / 1024, used * 100 / size.max(1), canary);
                 }
                 #[cfg(feature = "wasmhost")]
                 kprint!(" [ALL] P0 P1 P1b P2 P3 P4 P5 P5b P6 P6b DRV P7c P12 P-r1-ipc P-elf P-wasm P-wasm-el0 P-wasmi-el0 P-wasm-parity P-wasip1 P-wasip1-cat GREEN\n");
