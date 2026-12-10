@@ -264,7 +264,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `alienvault-otx` | [LevelBlue (AlienVault) Open Threat Exchange (OTX)](https://otx.alienvault.com/) | LevelBlue (formerly AT&T Cybersecurity / / US | RESTRICTED | — | — | — | api_key | 2 | partially_verified |
 | `blocklist-de` | [blocklist.de attacker lists](https://www.blocklist.de/en/export.html) | blocklist.de (volunteer project) / DE | UNKNOWN | — | — | — | public_download | 2 | partially_verified |
 | `dshield-isc` | [SANS ISC / DShield data and API](https://isc.sans.edu/api/) | SANS Internet Storm Center / US | RESEARCH | — | — | — | public_download | 2 | verified |
-| `et-compromised-ips` | [Emerging Threats compromised-ips / block rules](https://rules.emergingthreats.net/blockrules/) | Proofpoint (Emerging Threats) / US | UNKNOWN | — | — | — | public_download | 2 | unverified |
+| `et-compromised-ips` | [Emerging Threats compromised-ips / block rules](https://rules.emergingthreats.net/blockrules/) | Proofpoint (Emerging Threats) / US | UNKNOWN | — | — | — | public_download | 2 | partially_verified |
 | `firehol-blocklist-ipsets` | [FireHOL IP lists (blocklist-ipsets)](https://github.com/firehol/blocklist-ipsets) | FireHOL (Costa Tsaousis) / GR | UNKNOWN | — | — | — | public_download | 2 | verified |
 | `google-threat-intel-virustotal` | [Google Threat Intelligence / VirusTotal (Mandiant)](https://docs.virustotal.com/reference/public-vs-premium-api) | Google (Mandiant, VirusTotal) / US | COMMERCIAL | — | — | — | commercial_contract | 2 | partially_verified |
 | `hf-cti-bench` | [CTIBench](https://huggingface.co/datasets/AI4Sec/cti-bench) | AI4Sec (Rochester Institute of Technolog / US | RESEARCH | — | — | — | public_download | 2 | partially_verified |
@@ -331,7 +331,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `bccc-cic-ids2017-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
 | `bccc-cira-cic-dohbrw-2020-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
 | `bccc-cse-cic-ids2018-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
-| `blocklist-de-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the feeds research pass. |
+| `blocklist-de-terms` | UNKNOWN | unclear | unclear | unclear | no | Terms page (2026-12-10) covers reporter accounts only; no grant for list use, redistribution or training. |
 | `bot-iot-terms` | RESEARCH | requires_agreement | requires_agreement | unclear | no | Per-source terms from the academic research pass. |
 | `caida-anonymized-passive-traces-terms` | RESTRICTED | no | requires_agreement | no | no | Per-source terms from the academic research pass. |
 | `cc-by-4.0` | OPEN | yes | yes | yes | no | Training permitted; attribution is kept in the dataset manifest and model card. |
@@ -370,7 +370,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `dshield-isc-terms` | RESEARCH | unclear | no | no | no | Per-source terms from the feeds research pass. |
 | `elastic-license-2.0` | RESTRICTED | yes | unclear | yes | no | From the 2026-11-21 licence check of an operator-supplied source list. Source-available, not OSI: no providing the software to third parties as a hosted or mana |
 | `eset-malware-ioc-terms` | OPEN | yes | yes | yes | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
-| `et-compromised-ips-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the feeds research pass. |
+| `et-compromised-ips-terms` | UNKNOWN | unclear | unclear | unclear | no | ET Team (staff) on forum thread 676, 2023-06-20: third-party sourced, 'free to download and use via GPL 2.0'. Not reclassified: a forum answer, no licence file, |
 | `et-open-terms` | OPEN | yes | unclear | yes | no | Per-source terms from the feeds research pass. |
 | `et-pro-terms` | COMMERCIAL | requires_agreement | no | no | no | Per-source terms from the feeds research pass. |
 | `eu-cybersecurity-atlas-terms` | RESTRICTED | unclear | unclear | unclear | no | Per-source terms from the regional research pass. |
@@ -434,7 +434,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `phishing-army-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. Reclassified from OPEN: the data's own terms do not gr |
 | `phishing-database-mitchellkrogza-terms` | UNKNOWN | unclear | unclear | yes | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. Reclassified from OPEN: the data's own terms do not gr |
 | `phishstats-terms` | RESTRICTED | unclear | requires_agreement | no | no | Per-source terms from the feeds research pass. |
-| `phishtank-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the feeds research pass. |
+| `phishtank-terms` | UNKNOWN | unclear | unclear | unclear | no | FAQ (2026-12-10): data free via the API; commercial use of the API 'is OK'. Silent on redistribution and training. Operator decision 2026-12-10: keep UNKNOWN. |
 | `pl-certpl-warning-list-terms` | RESTRICTED | yes | yes | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. Classed RESTRICTED because redistribution is not addre |
 | `ransomware-live-terms` | RESTRICTED | requires_agreement | requires_agreement | no | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
 | `ransomwhere-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |

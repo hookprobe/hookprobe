@@ -804,12 +804,13 @@
    ],
    "priority": 2,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-10",
    "verification_status": "partially_verified",
    "evidence": [
-    "https://www.blocklist.de/en/export.html"
+    "https://www.blocklist.de/en/export.html",
+    "https://www.blocklist.de/en/terms.html"
    ],
-   "notes": "Terms/Privacy page not read. 48-hour window; regenerated every 30 minutes. German volunteer service - GDPR considerations for IP data."
+   "notes": "Terms/Privacy page read 2026-12-10 (German only). It covers reporter accounts and report handling: the service is free for reporters (except list downloads at excessive volume); attacker IPs are shown publicly for up to 14 days, the export list holds the last 48 hours; logs are forwarded to abuse desks, StopForumSpam and AbuseIPDB; deletion on request after the risk is fixed. It grants no licence for using, redistributing or training on the lists, and activating an account creates no rights or duties either way. German volunteer service: GDPR considerations for IP data. 48-hour window, regenerated every 30 minutes."
   },
   {
    "id": "bot-iot",
@@ -3105,10 +3106,12 @@
    ],
    "priority": 2,
    "acquisition": null,
-   "verified_on": "2026-11-18",
-   "verification_status": "unverified",
-   "evidence": [],
-   "notes": "Forum thread 'Licensing: Is the Compromised-IPs list also Open?' exists - licence not stated with the file. Included in MISP default feeds."
+   "verified_on": "2026-12-10",
+   "verification_status": "partially_verified",
+   "evidence": [
+    "https://community.emergingthreats.net/t/licensing-is-the-compromised-ips-list-also-open/676"
+   ],
+   "notes": "Forum thread 676 (2023-06-20), read 2026-12-10 via the forum's JSON: asked whether companies may use compromised-ips.txt on a gateway, an ET Team member (staff, admin) answered that the list is 'sourced from a third-party' and 'free to download and use via GPL 2.0'. No licence text ships with the file, and the third-party source is not named, so the statement is a vendor forum answer, not a licence file. Included in MISP default feeds."
   },
   {
    "id": "et-open",
@@ -8049,13 +8052,14 @@
    ],
    "priority": 2,
    "acquisition": null,
-   "verified_on": "2026-11-18",
+   "verified_on": "2026-12-10",
    "verification_status": "partially_verified",
    "evidence": [
     "https://phishtank.org/",
-    "https://www.phishtank.com/developer_info.php"
+    "https://phishtank.org/developer_info.php",
+    "https://phishtank.org/faq.php"
    ],
-   "notes": "Site still advertises free registration and application keys; no closure banner seen 2026-11-18, but whether new key registrations are actually processed was not tested (registration repeatedly reported unavailable in 2023-2024 - unverified). Terms link points to generic Cisco EULA; no data licence found."
+   "notes": "Read 2026-12-10. The FAQ says PhishTank is 'free to everyone, both the website and the data (via the API)', and answers 'Is it OK to use the API for both commercial and non-commercial uses?' with 'Yes, it is OK.' The developer page offers hourly database files (XML/CSV/JSON) without a key at 'a few downloads per day', more with a free application key, and asks for a descriptive User-Agent. Nothing addresses redistribution or model training; the terms_of_use.php link now redirects to the home page. Operated by Cisco Talos. Whether new key registrations are processed was not tested."
   },
   {
    "id": "phiusiil-phishing-url",
