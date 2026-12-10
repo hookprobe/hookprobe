@@ -258,7 +258,7 @@ pub fn verdict(frame: &[u8]) -> (u16, u16) {
     // un-NAT instead (apcore, beside scan_response_hook): here it is still addressed to the WAN IP.
     #[cfg(feature = "httplens")]
     if ingress_side() != Some(false) || (frame.len() >= 14 && frame[12..14] == [0x86, 0xDD]) {
-        crate::httplens::tap(frame);
+        crate::httplens::tap(frame, ingress_side() == Some(true)); // LAN side: a station (doc 100 device-days)
     }
     let (port, v) = classify(frame);
     // M-segmentation reach gate (C6): a POLICY drop applied AFTER the threat pipeline has
