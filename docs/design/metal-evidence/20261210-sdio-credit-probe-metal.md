@@ -38,3 +38,21 @@ The trickle column is the proof: when the client sends anything at all, the host
 **Shipping:** adding `credit-probe` to the shipping line is the operator's decision.
 
 Raw logs: `~/heqk-metal-logs/20261210-{stress,udp-sweep,credit-probe}/` on the bench host.
+
+## The ship row: 2 h stress on shipping + `credit-probe` (2026-12-10, 06:36–08:40)
+
+The image was `cprobe-ed3782b1a`: exactly the shipping line plus `credit-probe`, installed by OTA and committed. The
+cycles were the same as the stress row on main (TCP up 60 s, TCP down 60 s, UDP down 60M 30 s, 8 HTTP clients 45 s,
+50 DNS lookups), 36 cycles.
+
+| | main (row of 2026-12-10, 01:03–03:06) | shipping + `credit-probe` |
+|---|---|---|
+| Panics, reboots | 0, 0 | 0, 0 |
+| UDP down 60M, loss | about 52 % (24.4–32.0 Mbit/s arrived) | **mean 0.09 %, max 1.36 %** |
+| Heal kicks in 2 h | 6,987 | **0** |
+| Credit probes | — | 63,497 (about 9 a second) |
+| TCP up / down, lowest cycle | 107.6 / 99.0 Mbit/s | 101.7 / 102.3 Mbit/s |
+| Frames used (memory) | constant | constant (2,252,800 B) |
+| Worst loop gap (watchdog beat) | 821 ms | 486 ms |
+
+**Verdict:** pass. The bench went back to main by OTA afterwards.
