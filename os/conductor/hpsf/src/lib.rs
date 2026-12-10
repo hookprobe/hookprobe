@@ -83,6 +83,9 @@ pub trait BlockDev {
     fn rollback(&mut self, checkpoint: usize) {
         let _ = checkpoint;
     }
+    /// Drop every cached copy of a block, so the next reads come from the medium: what a read-back needs to
+    /// check (a write still queued is answered by the queue). Default: nothing cached.
+    fn forget(&mut self) {}
 }
 
 impl<T: BlockDev + ?Sized> BlockDev for &mut T {
@@ -106,6 +109,9 @@ impl<T: BlockDev + ?Sized> BlockDev for &mut T {
     }
     fn rollback(&mut self, checkpoint: usize) {
         (**self).rollback(checkpoint)
+    }
+    fn forget(&mut self) {
+        (**self).forget()
     }
 }
 
@@ -394,7 +400,7 @@ impl Survey {
 
     /// Carry the survey on as far as the device allows. Done: the newest whole root, and the newest root's
     /// generation (whole or not).
-    fn step<D: BlockDev>(&mut self, dev: &mut D, space: &mut Space<'_>, node: &mut Block, working: Ptr) -> Result<(Root, u64), FsError> {
+    fn step<D: BlockDev>(&mut self, dev: &mut D, space: &mut Space<'_>, node: &mut Block, working: Ptr, pinned: Ptr) -> Result<(Root, u64), FsError> {
         if !self.started {
             space.clear();
             self.started = true;
@@ -423,6 +429,8 @@ impl Survey {
         if self.goal == Goal::Check {
             // Blocks of the working tree that no commit names yet.
             mark_tree(dev, node, &mut scratch, space, working, tree::LEVELS - 1, 0)?;
+            // A tree a replication pass is still reading, which may have left the ring.
+            mark_tree(dev, node, &mut scratch, space, pinned, tree::LEVELS - 1, 0)?;
         }
         let newest = self.roots.iter().flatten().map(|r| r.generation).max().ok_or(FsError::NoRoot)?;
         let best = self.roots.iter().zip(self.whole).filter(|(_, w)| *w).filter_map(|(r, _)| *r).max_by_key(|r| r.generation).ok_or(FsError::NoRoot)?;
@@ -456,6 +464,9 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) id: Identity,
     /// The least generation the next commit takes (0: none). A restore raises it ([`replica::restore`]).
     pub(crate) floor: u64,
+    /// A tree a stepped replication pass is reading ([`replica::Copier`]): kept by a reclaim like a root in the
+    /// ring, so commits made between its steps cannot free it. `Ptr::NONE`: none.
+    pub(crate) pinned: Ptr,
 }
 
 impl<'m, D: BlockDev> Fs<'m, D> {
@@ -529,7 +540,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let blocks = dev.blocks();
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
         let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default() };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0 })
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -538,7 +549,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let Some(mut sv) = self.survey else {
             return Ok(());
         };
-        match sv.step(&mut self.dev, &mut self.space, self.node, self.tree) {
+        match sv.step(&mut self.dev, &mut self.space, self.node, self.tree, self.pinned) {
             Err(FsError::Io(IoError::Pending)) => {
                 self.survey = Some(sv);
                 Err(FsError::Io(IoError::Pending))
