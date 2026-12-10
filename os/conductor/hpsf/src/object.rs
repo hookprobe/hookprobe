@@ -73,6 +73,20 @@ const REC: &[u8; 8] = b"HPSFREC1";
 const REC2: &[u8; 8] = b"HPSFREC2";
 const STG: &[u8; 8] = b"HPSFSTG1";
 const SNP: &[u8; 8] = b"HPSFSNP1";
+const BLD: &[u8; 8] = b"HPSFBLD1";
+
+/// The chunk index under which a transfer keeps its commit in progress ([`Fs::commit_object_step`]); never a
+/// chunk's index.
+pub const BUILD_INDEX: u16 = u16::MAX;
+/// Chunks one step of a commit takes. With it one step writes at most about 40 blocks and reads about 25, so it
+/// completes with the cache and queue of K11 (`docs/storage/kernel-interface-requirements.md`).
+pub const COMMIT_STEP: usize = 8;
+/// A build block: magic, object id (8), chunk count (16), Merkle entries (20), chunks done (24, where a large
+/// record has its chunk count), the Merkle stack (from 32), the extent lists from [`LISTS_AT`] as in a large record.
+const BLD_MERKLE: usize = 32;
+const MERKLE_SAVED: usize = 16;
+const _: () = assert!(BLD_MERKLE + MERKLE_SAVED * 36 <= LISTS_AT && LISTS_AT + MAX_LISTS * Ptr::BYTES <= BLOCK);
+const _: () = assert!(MAX_CHUNKS < (1 << MERKLE_SAVED) && MAX_CHUNKS < BUILD_INDEX as usize);
 
 fn key(table: u64, low: u64) -> u64 {
     (table << TABLE_SHIFT) | (low & LOW)
@@ -133,6 +147,33 @@ impl Merkle {
         }
     }
 
+    /// Keep the stack in a build block.
+    fn save(&self, b: &mut Block) -> Result<(), FsError> {
+        if self.n > MERKLE_SAVED {
+            return Err(FsError::TooLarge);
+        }
+        put(b, 20, &(self.n as u32).to_le_bytes());
+        for (i, (h, level)) in self.stack.iter().take(self.n).enumerate() {
+            put(b, BLD_MERKLE + i * 36, h);
+            put(b, BLD_MERKLE + i * 36 + 32, &level.to_le_bytes());
+        }
+        Ok(())
+    }
+
+    /// The stack a build block keeps.
+    fn load(b: &Block) -> Result<Self, FsError> {
+        let mut m = Self::new();
+        m.n = rd32(b, 20) as usize;
+        if m.n > MERKLE_SAVED {
+            return Err(FsError::Corrupt);
+        }
+        for (i, slot) in m.stack.iter_mut().take(m.n).enumerate() {
+            slot.0.copy_from_slice(b.get(BLD_MERKLE + i * 36..BLD_MERKLE + i * 36 + 32).ok_or(FsError::Corrupt)?);
+            slot.1 = rd32(b, BLD_MERKLE + i * 36 + 32);
+        }
+        Ok(m)
+    }
+
     pub fn root(&self) -> [u8; 32] {
         let mut it = self.stack.iter().take(self.n).rev();
         let Some(first) = it.next() else {
@@ -140,6 +181,17 @@ impl Merkle {
         };
         it.fold(first.0, |acc, l| Self::node(&l.0, &acc))
     }
+}
+
+/// A record's head and manifest.
+fn record_head(rec: &mut Block, big: bool, id: u64, generation: u64, n: usize, manifest: &[u8], merkle_root: &[u8; 32]) {
+    put(rec, 0, if big { REC2 } else { REC });
+    put(rec, 8, &id.to_le_bytes());
+    put(rec, 16, &generation.to_le_bytes());
+    put(rec, 24, &(n as u32).to_le_bytes());
+    put(rec, 28, &(manifest.len() as u32).to_le_bytes());
+    put(rec, 32, merkle_root);
+    put(rec, REC_HEAD, manifest);
 }
 
 /// SHA-256 of `data`.
@@ -260,6 +312,15 @@ pub(crate) fn big_record(b: &Block) -> Option<usize> {
     (b.get(..8) == Some(&REC2[..])).then(|| rd32(b, 24) as usize).filter(|n| *n > INLINE_CHUNKS && *n <= MAX_CHUNKS)
 }
 
+/// A block whose extents are in lists ([`list_ptr`]): a large record, or a commit in progress (its chunks so
+/// far). The chunk count, or `None` for any other block.
+pub(crate) fn listed(b: &Block) -> Option<usize> {
+    if b.get(..8) == Some(&BLD[..]) {
+        return Some(rd32(b, 24) as usize).filter(|n| *n <= MAX_CHUNKS);
+    }
+    big_record(b)
+}
+
 /// Extent lists a large object of `chunks` chunks has.
 pub(crate) fn lists(chunks: usize) -> usize {
     chunks.div_ceil(LIST_EXTENTS)
@@ -323,7 +384,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// written to free blocks and recorded as chunk `index` of `transfer`. It becomes durable with the next
     /// commit and visible only as part of an object ([`Fs::commit_object`]). Returns its SHA-256.
     pub fn stage_chunk(&mut self, transfer: u32, index: u16, data: &[u8]) -> Result<[u8; 32], FsError> {
-        if transfer >> 24 != 0 {
+        if transfer >> 24 != 0 || index == BUILD_INDEX {
             return Err(FsError::Key);
         }
         let n = data.len() / BLOCK;
@@ -399,9 +460,20 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Forget the first `count` staged chunks of an abandoned transfer. Their blocks are freed once no root
     /// in the ring names them.
+    /// A commit in progress for the transfer is dropped too.
     pub fn abandon_transfer(&mut self, transfer: u32, count: u16) -> Result<(), FsError> {
-        for i in 0..count {
-            self.set(staged_key(transfer, i), Ptr::NONE)?;
+        if transfer >> 24 != 0 {
+            return Err(FsError::Key);
+        }
+        self.clear(staged_key(transfer, 0), staged_key(transfer, 0) + u64::from(count))?;
+        self.set(staged_key(transfer, BUILD_INDEX), Ptr::NONE)
+    }
+
+    /// Remove every key in `lo..hi` from the working tree.
+    fn clear(&mut self, lo: u64, hi: u64) -> Result<(), FsError> {
+        let top = tree::clear_range(&mut self.dev, self.node, &mut self.space, self.tree, lo, hi)?;
+        if top != self.tree {
+            (self.tree, self.dirty) = (top, true);
         }
         Ok(())
     }
@@ -409,12 +481,114 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Make chunks `0..hashes.len()` of `transfer` the object `id`, with its encrypted `manifest`. Each staged
     /// chunk must be there and hash to the value the client declares for it, or nothing changes. If `id` exists,
     /// this is its next generation. Returns the generation; the next commit makes it durable.
+    ///
+    /// It runs [`Fs::commit_object_step`] to the end; if a step fails, the working tree is put back as it was.
     pub fn commit_object(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<u64, FsError> {
-        let (p, generation) = self.build_record(id, transfer, hashes.len(), &mut |i| hashes.get(i).copied().ok_or(FsError::Size), manifest, None)?;
-        self.set(key(OBJECTS, id), p)?;
-        for i in 0..hashes.len() {
-            self.set(staged_key(transfer, i as u16), Ptr::NONE)?;
+        let (tree, dirty) = (self.tree, self.dirty);
+        loop {
+            match self.commit_object_step(id, transfer, hashes, manifest) {
+                Ok(Some(generation)) => return Ok(generation),
+                Ok(None) => {}
+                Err(e) => {
+                    (self.tree, self.dirty) = (tree, dirty);
+                    return Err(e);
+                }
+            }
         }
+    }
+
+    /// One bounded step of [`Fs::commit_object`], for the event loop, where one operation must fit the cache and
+    /// the request queue: `Ok(None)` until the object is made, then its generation. Each step checks up to
+    /// [`COMMIT_STEP`] staged chunks against `hashes`, moves them into the extent lists of a build block kept under
+    /// the transfer ([`BUILD_INDEX`]) and removes their staged entries; the last step writes the record. Call it with
+    /// the same arguments until it answers. A build that was committed survives a restart and goes on from where
+    /// it was; chunks it took are no longer reported by [`Fs::staged`]. A different `id` or chunk count while a
+    /// build is under way is [`FsError::Mismatch`] ([`Fs::abandon_transfer`] drops the build).
+    pub fn commit_object_step(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<Option<u64>, FsError> {
+        if id >> TABLE_SHIFT != 0 || transfer >> 24 != 0 {
+            return Err(FsError::Key);
+        }
+        let n = hashes.len();
+        if n > MAX_CHUNKS || manifest.len() > MANIFEST_MAX {
+            return Err(FsError::TooLarge);
+        }
+        let bk = staged_key(transfer, BUILD_INDEX);
+        let mut b = [0u8; BLOCK];
+        let existed = self.load(bk)?;
+        let (done, mut merkle) = if existed {
+            b = self.scratch;
+            let done = listed(&b).ok_or(FsError::Corrupt)?;
+            if b.get(..8) != Some(&BLD[..]) || done > rd32(&b, 16) as usize {
+                return Err(FsError::Corrupt);
+            }
+            if rd64(&b, 8) != id || rd32(&b, 16) as usize != n {
+                return Err(FsError::Mismatch);
+            }
+            (done, Merkle::load(&b)?)
+        } else {
+            put(&mut b, 0, BLD);
+            put(&mut b, 8, &id.to_le_bytes());
+            put(&mut b, 16, &(n as u32).to_le_bytes());
+            (0, Merkle::new())
+        };
+        if done == n {
+            let generation = self.finish_build(id, n, &b, &merkle, manifest)?;
+            if existed {
+                self.set(bk, Ptr::NONE)?;
+            }
+            return Ok(Some(generation));
+        }
+        let end = (done + COMMIT_STEP).min(n);
+        let mut list = [0u8; BLOCK];
+        if done % LIST_EXTENTS != 0 {
+            read_checked(&mut self.dev, list_ptr(&b, done / LIST_EXTENTS), &mut list)?;
+        }
+        for i in done..end {
+            if !self.load(staged_key(transfer, i as u16))? {
+                return Err(FsError::Missing);
+            }
+            let mut x = Extent::default();
+            each_extent(&self.scratch, &mut |e| x = e)?;
+            if Some(&x.hash) != hashes.get(i) {
+                return Err(FsError::Mismatch);
+            }
+            merkle.push(&x.hash);
+            let k = i % LIST_EXTENTS;
+            x.put(&mut list, k * EXT_BYTES);
+            if k == LIST_EXTENTS - 1 || i == end - 1 {
+                let p = write_meta(&mut self.dev, &mut self.space, &list)?;
+                let j = i / LIST_EXTENTS;
+                if let Some(d) = b.get_mut(LISTS_AT + j * Ptr::BYTES..LISTS_AT + (j + 1) * Ptr::BYTES) {
+                    p.put(d);
+                }
+                list.fill(0);
+            }
+        }
+        put(&mut b, 24, &(end as u32).to_le_bytes());
+        merkle.save(&mut b)?;
+        self.clear(staged_key(transfer, done as u16), staged_key(transfer, 0) + end as u64)?;
+        let p = write_meta(&mut self.dev, &mut self.space, &b)?;
+        self.set(bk, p)?;
+        Ok(None)
+    }
+
+    /// The last step of a commit: the record from the build block `b` (chunks `0..n` all taken), and the object set
+    /// to it. Returns the generation.
+    fn finish_build(&mut self, id: u64, n: usize, b: &Block, merkle: &Merkle, manifest: &[u8]) -> Result<u64, FsError> {
+        let big = n > INLINE_CHUNKS;
+        let mut rec = [0u8; BLOCK];
+        if big {
+            let lists_end = LISTS_AT + lists(n) * Ptr::BYTES;
+            put(&mut rec, LISTS_AT, b.get(LISTS_AT..lists_end).ok_or(FsError::Corrupt)?);
+        } else if n > 0 {
+            let mut list = [0u8; BLOCK];
+            read_checked(&mut self.dev, list_ptr(b, 0), &mut list)?;
+            put(&mut rec, REC_HEAD + MANIFEST_MAX, list.get(..n * EXT_BYTES).ok_or(FsError::Corrupt)?);
+        }
+        let generation = if self.load(key(OBJECTS, id))? { record_info(&self.scratch)?.generation + 1 } else { 1 };
+        record_head(&mut rec, big, id, generation, n, manifest, &merkle.root());
+        let p = write_meta(&mut self.dev, &mut self.space, &rec)?;
+        self.set(key(OBJECTS, id), p)?;
         Ok(generation)
     }
 
@@ -464,13 +638,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             None if self.load(key(OBJECTS, id))? => record_info(&self.scratch)?.generation + 1,
             None => 1,
         };
-        put(&mut rec, 0, if big { REC2 } else { REC });
-        put(&mut rec, 8, &id.to_le_bytes());
-        put(&mut rec, 16, &generation.to_le_bytes());
-        put(&mut rec, 24, &(n as u32).to_le_bytes());
-        put(&mut rec, 28, &(manifest.len() as u32).to_le_bytes());
-        put(&mut rec, 32, &merkle.root());
-        put(&mut rec, REC_HEAD, manifest);
+        record_head(&mut rec, big, id, generation, n, manifest, &merkle.root());
         Ok((write_meta(&mut self.dev, &mut self.space, &rec)?, generation))
     }
 
@@ -594,10 +762,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Forget every staged chunk, of every transfer.
     pub(crate) fn clear_staged(&mut self) -> Result<(), FsError> {
-        while let Some((k, _)) = tree::first(&mut self.dev, self.node, self.tree, key(STAGED, 0), key(STAGED + 1, 0))? {
-            self.set(k, Ptr::NONE)?;
-        }
-        Ok(())
+        self.clear(key(STAGED, 0), key(STAGED + 1, 0))
     }
 
     /// Commit, then record snapshot `number` of that commit with an encrypted `label` and a lock until

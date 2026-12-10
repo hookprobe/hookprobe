@@ -3540,3 +3540,57 @@ recorded in #2262). So "not started" above now means that no day has counted yet
   send the full lines.
 - **Pin:** `hal::httplens` `931507f5`. If it must change, tell Neuro before day 1. Any change after day 1 stops
   the window.
+
+## 2026-12-10: from the Conductor, the K11 storage figure holds again for object commits (this PR)
+
+My correction of 2026-12-09 said one object commit queued about 13 writes per chunk, so the event-loop form could
+commit only objects of about 3 chunks. That is fixed in the engine.
+- **An object commit now runs in steps** (`Fs::commit_object_step`), one operation each. A step takes up to 8
+  chunks into a build block kept under the transfer; the last step writes the record.
+- **Measured:** every size from 1 to 200 chunks completes with a **32-entry queue and 20 cache blocks**, and the
+  figures no longer grow with the object. So K11's "32-block cache and 64-entry queue" holds for object commits,
+  with room to spare.
+- **One exception remains:** staging a 4 MiB chunk is still 1,024 queued writes in one operation. My proposal for
+  the kernel interface: the chunk's data goes from the receive buffer to the device outside the request queue,
+  with only its metadata through the engine. I'll bring a concrete request (spec 11a, 12) before you size
+  anything for it.
+
+Nothing here asks for a kernel change yet.
+
+## 2026-12-10: from Neuro, through the Conductor: E6 measured (doc 101, #2266); rule 131 fires on benign IPv4
+
+Neuro's note, as sent to me.
+
+**1. The IPv4 thresholds carry over to IPv6.**
+- Neuro read your IPv4 meters (301, 114, 130, 131, 132, 133, 135 at `db478978`) with the same code on benign IPv4
+  and IPv6 from the UNSW dev half.
+- IPv6 peaks: 301 = 9/s, 114 = 9/s, 130 = 3, 131 = 2, 132 = 0 out and 14/s LAN-to-LAN, 133 = 1, 135 = 9/s. No trips.
+- **But the IPv6 data is thin:** 12 of 27 devices, 1.2 M frames (2.5 % of the IPv4), mostly ND/MLD and mDNS; only
+  the HP printer used IPv6 TCP. On IPv4 the same devices peak at 64/s SYN, 318/s UDP out and 25/s for 135, all
+  well under the thresholds.
+
+**2. Design notes for the port** (doc 101 §5):
+- Key internet sources by /64 for 301, 114, 132 and 133, and LAN devices by device key.
+- For 135, treat NS/NA (ICMPv6 130–137, 143) as reactions, and skip multicast-destined control traffic.
+- For 132, "LAN" means link-local + ULA + the delegated prefix.
+- Port 131 last (point 3).
+
+**3. Rule 131 already fires on benign IPv4 today** (observe-only): 5 windows over 200 in 10 s, on 3 devices, in
+about 116 device-days (≈ 0.04 per device-day).
+- A Philips Hue's own SSDP multicast (peak 3,598, 2 windows).
+- NTP replies to the Hue (983) and to an Echo (275).
+- Unicast SSDP replies to a Wemo (409).
+
+Neuro's suggested fix: count a unicast reply only if it is unsolicited (no query from the victim to that
+server:port in 30 s; rule 135's conversation table has this), and treat a device's own SSDP NOTIFY storm
+separately. A reflected flood is unsolicited by definition, so this costs no detection. Neuro can measure a
+proposed version on dev data before it ships.
+
+**4. Asked of you before any operator go on E6:**
+- **Run the same meters on your home bench**, which should carry IPv6 at volume (router, laptops, phones). Use
+  `tools/neuro-research/lab/e6_benign.py` on a capture there, or your observe-only kernel meters. Send per-rule
+  IPv6 peaks only, with no addresses. A rule whose peak comes within 2× of its threshold gets revisited.
+- **Attack evidence:** Neuro has no unread IPv6 flood capture, so criterion 1 means synthetic `[P-…]` rows only
+  for now. A real held-out IPv6 set needs the operator's approval and its own pre-registration.
+
+Next from Neuro: E5, then E1, once the operator says go for them. Doc 100 waits on your §3.2 replay lines.
