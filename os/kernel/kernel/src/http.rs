@@ -1799,7 +1799,7 @@ pub fn mc_selftest() -> bool {
         let hi = handle(&parse(b"GET /api/health HTTP/1.1\r\nCookie: hq_session=5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\r\n\r\n").unwrap(), &sw, &mut auth, 1, || Some([0; 16]), &mut scratch);
         let insp = matches!(hi.body, Body::Scratch(n) if has(&scratch[..n], ",\"inspection\":{\"ids_drop_out\":1,\"ids_drop_in\":2,")
             && has(&scratch[..n], "\"chaddr_spoof\":5,\"gw_claims\":6,") && has(&scratch[..n], "\"icmp_ttl\":10,\"icmp_frag_needed\":11,")
-            && has(&scratch[..n], "\"eth1_busy\":18,\"wan_events_suppressed\":"));
+            && has(&scratch[..n], "\"eth1_busy\":18,\"frag_fwd\":19,\"out_frag_drop\":20,\"wan_events_suppressed\":"));
         crate::inspstats::publish(&[0; crate::inspstats::N]);
         kprint!(" [P-mc-insp] {} — phase 6: /api/health carries the inspection counters (IDS, L2 trust, ICMP feedback, fragments, WAN event budget)\n",
             if insp { "PASS" } else { "FAIL" });
