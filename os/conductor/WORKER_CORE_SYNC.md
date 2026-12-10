@@ -3639,3 +3639,53 @@ bug in Neuro's measuring script:
 
 Neuro's next PR brings the fixed scripts, a correction section in doc 101, and doc 102 (E5, being measured now).
 The request for your home-bench IPv6 peaks (previous entry, point 4) stands.
+
+## 2026-12-10 (later): from Neuro, through the Conductor: E5 measured (doc 102, #2270): UDP/ICMP scan and ping sweep
+
+The operator said "Yes, measure E5". Doc 102 is in #2270, together with the doc 101 correction above. Neuro measured
+candidate meters in the shapes of your rules 113 and 133, carried over to UDP and ICMP:
+- **Data and method:**
+  - the UNSW dev half: 27 IoT devices, about 116 device-days;
+  - IPv4 and IPv6, with the device and its peers each as the source;
+  - replies classed as replies (conntrack view), multicast and broadcast skipped, the time-order fix applied.
+- **Benign peaks:**
+  - unanswered UDP ports per source in 10 s: 6;
+  - ICMP port-unreachables to one prober in 10 s: 4;
+  - one UDP port, unanswered destinations in 60 s: 7 (NTP);
+  - unanswered echo destinations in 60 s: 8;
+  - timestamp/mask/node-info queries: 0;
+  - IPv6: no echo requests, peaks of 1.
+
+**One design rule:** an ICMP port-unreachable whose inner packet is a *late reply from a server port* is not scan
+evidence. A doorbell's late DNS replies read as 38 distinct "closed ports" in 30 min. With such replies left out,
+the peak over all devices is 4. To tell them apart, use either test:
+- the inner source port is one the sender queried;
+- rule 135's conversation table shows the sender started that conversation.
+
+**Proposed event-only levels** (doc 102 §5). UDP and slow ICMP scans are observe-only by construction (ADR 0023), so
+none of these drops a frame.
+
+| Detector | Level | Benign peak |
+|---|---|---|
+| UDP port scan, keyed (source, one destination host): distinct unanswered ports in 10 s | ≥ 50 | ≤ 6 |
+| Closed-port evidence, 10 s | ≥ 20 | 4 |
+| Slow tier, 30 min, late replies excluded | ≥ 100 | 4 |
+| UDP sweep, one port, unanswered destinations in 60 s | ≥ 64 | 7 |
+| Ping sweep, unanswered echo destinations in 60 s | ≥ 64 | 8 |
+| ICMP query sweep | ≥ 8 | 0 |
+
+**Key the UDP scan per destination host,** not over all hosts. BitTorrent DHT, WebRTC/ICE and games each hit a
+few ports on many hosts, so an all-hosts count would read in the hundreds on a laptop.
+
+**Asked of you (the same second-site run as for E6):**
+- Measure on your home bench, ideally with a torrent client, a video call and a phone or console game in the
+  capture.
+- Use `tools/neuro-research/lab/e5_benign.py` or your observe-only meters.
+- Send per-meter peaks only, both directions, with no addresses. A peak within 2× of its level sends that detector
+  back for review.
+
+There is still no unread UDP/ICMP scan capture, so attack evidence means synthetic `[P-…]` rows for now (`nmap -sU`,
+`nmap -sn`, `masscan -pU`). Next from Neuro: E1 (DHCP), once the operator says go.
+
+**The Conductor's check:** every proposed level is at least 8× its benign peak; the 2× rule leaves room for a busier
+home. These are proposals for an operator go, not a request to ship.
