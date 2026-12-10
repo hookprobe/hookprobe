@@ -205,6 +205,10 @@ pub struct NatStats {
     /// Audit C2 (2026-12-09): inbound IPv4 fragments for the WAN address, dropped (no reassembly yet). They were
     /// dropped silently; a path that black-holes fragmented UDP (DNSSEC, IKE, some VPNs) is now visible.
     pub in_frag_drop: u32,
+    /// Audit F4 (2026-12-10): outbound fragments refused (TCP, out of order, an overlap, no first fragment seen).
+    pub out_frag_drop: u32,
+    /// Audit F4: fragments forwarded with their first fragment's mapping (both directions; first fragments included).
+    pub frag_fwd: u32,
 }
 
 #[inline]
@@ -467,8 +471,140 @@ fn fix_csums_incr(f: &[u8], out: &mut [u8], ihl: usize, ip_end: usize) {
     unsafe { CSUM_BYTES = summed as u32 };
 }
 
+// ---- IPv4 fragments through the NAT (audit F4, 2026-12-10) ------------------------------------------------------
+// Fragments were dropped in both directions (counted since C2): fragmented UDP (large DNS / DNSSEC answers, IKE, some
+// VPNs and games) black-holed. Now a fragmented UDP datagram or ICMP echo passes WITHOUT reassembly:
+// - the FIRST fragment (offset 0, MF) takes the normal path: it holds the whole L4 header, so the mapping, the port
+//   rewrite and the incremental checksums are exactly an unfragmented packet's (the UDP checksum lives in it; the
+//   address / port deltas need no payload). Its (direction, source, destination, protocol, IP id) is remembered with
+//   the translation and the next expected offset;
+// - a LATER fragment is forwarded only when it continues that datagram: same key, offset == the next expected one.
+//   Only the addresses, the TTL and the IP header checksum change.
+// Strictly in order, no gaps, no overlaps: an overlapping or out-of-order fragment (teardrop-style evasion, or a
+// last-first sender) is dropped and counted, and so is the rest of that datagram. A fragment whose first fragment
+// was refused (policy, IDS, no mapping) finds no entry. TCP fragments stay dropped: fragmented TCP is rare (DF is
+// the rule) and forwarding it would let a signature be split across fragments the IDS reads one at a time.
+// Not for the tunnel path or IPv6 (which is routed, not NATed).
+const FRAG_N: usize = 32;
+const FRAG_SECS: u64 = 10;
+#[derive(Clone, Copy)]
+struct FragTrack {
+    used: bool,
+    out: bool,
+    proto: u8,
+    src: [u8; 4],
+    dst: [u8; 4],
+    id: u16,
+    /// Next expected fragment offset, in 8-byte units.
+    next: u16,
+    exp: u64,
+    /// Outbound: the destination after a DNS redirect (zero = unchanged). Inbound: the inside client's address.
+    ip: [u8; 4],
+    /// Inbound: the source the client must see (the AP address after a DNS redirect; zero = unchanged).
+    from: [u8; 4],
+    mac: [u8; 6],
+    in_if: u8,
+}
+const FRAG0: FragTrack = FragTrack { used: false, out: false, proto: 0, src: [0; 4], dst: [0; 4], id: 0, next: 0, exp: 0, ip: [0; 4], from: [0; 4], mac: [0; 6], in_if: 0 };
+// SAFETY: the NAT's single writer (the forwarding path on core 0), as TABLE.
+static mut FRAGS: [FragTrack; FRAG_N] = [FRAG0; FRAG_N];
+fn frags() -> &'static mut [FragTrack; FRAG_N] {
+    unsafe { &mut *core::ptr::addr_of_mut!(FRAGS) }
+}
+
+/// (offset in 8-byte units, more-fragments) of an IPv4 frame already known to be at least 34 bytes.
+fn frag_bits(f: &[u8]) -> (u16, bool) {
+    let v = u16::from_be_bytes([f[20], f[21]]);
+    (v & 0x1fff, v & 0x2000 != 0)
+}
+
+/// Remember a forwarded FIRST fragment. `f` is the frame as received (the key is pre-translation).
+fn frag_note(f: &[u8], out: bool, ihl: usize, ip_end: usize, ip: [u8; 4], from: [u8; 4], mac: [u8; 6], in_if: u8, now: u64) {
+    let t = frags();
+    let key = |e: &FragTrack| e.used && e.out == out && e.proto == f[23] && e.id == u16::from_be_bytes([f[18], f[19]]) && e.src == f[26..30] && e.dst == f[30..34];
+    let i = match t.iter().position(|e| key(e)) {
+        Some(i) => i,
+        None => match t.iter().position(|e| !e.used || e.exp <= now) {
+            Some(i) => i,
+            None => (0..FRAG_N).min_by_key(|&i| t[i].exp).unwrap_or(0),
+        },
+    };
+    let mut e = FRAG0;
+    e.used = true;
+    e.out = out;
+    e.proto = f[23];
+    e.src.copy_from_slice(&f[26..30]);
+    e.dst.copy_from_slice(&f[30..34]);
+    e.id = u16::from_be_bytes([f[18], f[19]]);
+    e.next = ((ip_end - 14 - ihl) / 8) as u16;
+    e.exp = now.saturating_add(ticks_secs(FRAG_SECS));
+    e.ip = ip;
+    e.from = from;
+    e.mac = mac;
+    e.in_if = in_if;
+    t[i] = e;
+}
+
+/// A first fragment the NAT may carry: UDP or ICMP only, a payload of whole 8-byte units (RFC 791) that holds the L4
+/// header, and nothing cut off by the frame.
+fn frag_first_ok(f: &[u8], ihl: usize, ip_end: usize) -> bool {
+    let tot = u16::from_be_bytes([f[16], f[17]]) as usize;
+    let pl = tot.saturating_sub(ihl);
+    matches!(f[23], 17 | 1) && 14 + tot == ip_end && pl >= 8 && pl % 8 == 0
+}
+
+/// A later fragment: the entry it continues (consumed or advanced), or None (dropped by the caller, counted).
+fn frag_next(f: &[u8], out: bool, ihl: usize, now: u64) -> Option<FragTrack> {
+    let tot = u16::from_be_bytes([f[16], f[17]]) as usize;
+    if 14 + tot > f.len() || tot <= ihl {
+        return None;
+    }
+    let pl = tot - ihl;
+    let (off, mf) = frag_bits(f);
+    let t = frags();
+    let i = t.iter().position(|e| e.used && e.out == out && e.proto == f[23] && e.id == u16::from_be_bytes([f[18], f[19]]) && e.src == f[26..30] && e.dst == f[30..34])?;
+    let e = t[i];
+    // in order, no overlap, no gap; every fragment but the last is whole 8-byte units; never past 65,535 bytes
+    let ok = e.exp > now && off == e.next && (!mf || pl % 8 == 0) && (off as usize) * 8 + pl + ihl <= 65_535;
+    if !ok {
+        t[i].used = false; // the datagram cannot complete: forget it (its remaining fragments find no entry)
+        return None;
+    }
+    if mf {
+        t[i].next = off + (pl / 8) as u16;
+    } else {
+        t[i].used = false;
+    }
+    Some(e)
+}
+
+/// The IPv4 header checksum after a TTL / address rewrite (a later fragment has no L4 header to touch).
+fn fix_ip_csum_incr(f: &[u8], out: &mut [u8]) {
+    let mut c = u16::from_be_bytes([f[24], f[25]]);
+    c = csum_adjust(c, &f[22..24], &out[22..24]);
+    c = csum_adjust(c, &f[26..34], &out[26..34]);
+    out[24..26].copy_from_slice(&c.to_be_bytes());
+}
+
+/// Parse an IPv4 frame, fragments included: (ihl, ip_end bounded by the frame, proto). None if not IPv4 / truncated.
+fn parse_v4f(f: &[u8]) -> Option<(usize, usize, u8)> {
+    if f.len() < 34 || f[12] != 0x08 || f[13] != 0x00 || f[14] >> 4 != 4 {
+        return None;
+    }
+    let ihl = ((f[14] & 0x0f) as usize) * 4;
+    if ihl < 20 || 14 + ihl > f.len() {
+        return None;
+    }
+    let tot = u16::from_be_bytes([f[16], f[17]]) as usize;
+    if tot < ihl {
+        return None;
+    }
+    Some((ihl, (14 + tot).min(f.len()), f[23]))
+}
+
 /// Parse an IPv4 frame: (ihl, ip_end bounded by the frame, proto). None if not IPv4 /
-/// truncated / fragmented (fragments are not NATed in v1).
+/// truncated / fragmented (the callers that carry fragments use `parse_v4f`).
+#[allow(dead_code)]
 fn parse_v4(f: &[u8]) -> Option<(usize, usize, u8)> {
     if f.len() < 34 || f[12] != 0x08 || f[13] != 0x00 || f[14] >> 4 != 4 {
         return None;
@@ -502,13 +638,40 @@ pub fn outbound(f: &[u8], in_if: u8, inside_net: &[u8; 3], wan_ip: &[u8; 4], wan
 /// the AP address as the reply's source. Every gate before NAT (lease binding, IDS verdict) has
 /// already run on the client's original frame.
 pub fn outbound_redirect(f: &[u8], in_if: u8, inside_net: &[u8; 3], dns: Option<(&[u8; 4], &[u8; 4])>, wan_ip: &[u8; 4], wan_mac: &[u8; 6], gw_mac: &[u8; 6], out: &mut [u8], now: u64, st: &mut NatStats) -> Option<usize> {
-    let (ihl, ip_end, proto) = match parse_v4(f) {
+    let (ihl, ip_end, proto) = match parse_v4f(f) {
         Some(t) => t,
         None => {
             st.out_drop += 1;
             return None;
         }
     };
+    let (foff, fmf) = frag_bits(f);
+    if foff != 0 {
+        // audit F4: a later fragment follows its first fragment's translation (addresses + TTL only)
+        let ok = f[30..33] != inside_net[..] && f[22] > 1 && ip_end <= out.len();
+        let Some(e) = (if ok { frag_next(f, true, ihl, now) } else { None }) else {
+            st.out_frag_drop = st.out_frag_drop.wrapping_add(1);
+            st.out_drop += 1;
+            return None;
+        };
+        out[..ip_end].copy_from_slice(&f[..ip_end]);
+        out[0..6].copy_from_slice(gw_mac);
+        out[6..12].copy_from_slice(wan_mac);
+        out[22] -= 1;
+        out[26..30].copy_from_slice(wan_ip);
+        if e.ip != [0; 4] {
+            out[30..34].copy_from_slice(&e.ip);
+        }
+        fix_ip_csum_incr(f, out);
+        st.out_fwd += 1;
+        st.frag_fwd = st.frag_fwd.wrapping_add(1);
+        return Some(ip_end);
+    }
+    if fmf && !frag_first_ok(f, ihl, ip_end) {
+        st.out_frag_drop = st.out_frag_drop.wrapping_add(1);
+        st.out_drop += 1;
+        return None;
+    }
     let l4p = 14 + ihl;
     let redirect = match dns {
         Some((ap_ip, resolver)) if proto == 17 && f[30..34] == ap_ip[..] && l4p + 4 <= ip_end
@@ -584,6 +747,11 @@ pub fn outbound_redirect(f: &[u8], in_if: u8, inside_net: &[u8; 3], dns: Option<
         }
     }
     fix_csums_incr(f, out, ihl, ip_end);
+    if fmf {
+        let to = match redirect { Some((_, r)) => r, None => [0; 4] };
+        frag_note(f, true, ihl, ip_end, to, [0; 4], [0; 6], in_if, now);
+        st.frag_fwd = st.frag_fwd.wrapping_add(1);
+    }
     st.out_fwd += 1;
     Some(ip_end)
 }
@@ -597,17 +765,34 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
     if f.len() < 14 || (f[0..6] != wan_mac[..]) {
         return None; // promiscuous GEM: not addressed to us (no stat — that's the wire's noise)
     }
-    let (ihl, ip_end, proto) = match parse_v4(f) {
-        Some(t) => t,
-        None => {
-            // audit C2: count a fragment addressed to us (parse_v4 refuses every fragment); other refusals stay silent
-            if f.len() >= 34 && f[12..14] == [0x08, 0x00] && f[30..34] == wan_ip[..] && u16::from_be_bytes([f[20], f[21]]) & 0x3fff != 0 {
-                st.in_frag_drop = st.in_frag_drop.wrapping_add(1);
-            }
-            return None;
-        }
-    };
+    let (ihl, ip_end, proto) = parse_v4f(f)?;
     if f[30..34] != wan_ip[..] {
+        return None;
+    }
+    let (foff, fmf) = frag_bits(f);
+    if foff != 0 {
+        // audit F4: a later fragment follows its first fragment's translation (addresses + TTL only)
+        let ok = f[22] > 1 && ip_end <= out.len();
+        let Some(e) = (if ok { frag_next(f, false, ihl, now) } else { None }) else {
+            st.in_frag_drop = st.in_frag_drop.wrapping_add(1); // audit C2: counted, never silent
+            return None;
+        };
+        out[..ip_end].copy_from_slice(&f[..ip_end]);
+        out[0..6].copy_from_slice(&e.mac);
+        out[6..12].copy_from_slice(inside_macs[(e.in_if as usize).min(1)]);
+        out[22] -= 1;
+        out[30..34].copy_from_slice(&e.ip);
+        if e.from != [0; 4] {
+            out[26..30].copy_from_slice(&e.from);
+        }
+        fix_ip_csum_incr(f, out);
+        st.in_fwd += 1;
+        st.frag_fwd = st.frag_fwd.wrapping_add(1);
+        return Some((ip_end, e.in_if));
+    }
+    // a first fragment: UDP / ICMP echo only (an ICMP error is never carried in pieces: its checksum covers all of it)
+    if fmf && (!frag_first_ok(f, ihl, ip_end) || (proto == 1 && 14 + ihl < ip_end && f[14 + ihl] != 0)) {
+        st.in_frag_drop = st.in_frag_drop.wrapping_add(1);
         return None;
     }
     if f[22] <= 1 || ip_end > out.len() {
@@ -735,6 +920,11 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
         out[26..30].copy_from_slice(&e.dnat_from);
     }
     fix_csums_incr(f, out, ihl, ip_end);
+    if fmf {
+        let from = if out[26..30] != f[26..30] { [out[26], out[27], out[28], out[29]] } else { [0; 4] };
+        frag_note(f, false, ihl, ip_end, e.in_ip, from, e.in_mac, e.in_if, now);
+        st.frag_fwd = st.frag_fwd.wrapping_add(1);
+    }
     if let Some(i) = (ext as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
         let e = unsafe { &mut (*core::ptr::addr_of_mut!(TABLE))[i] };
         e.bytes_in += (ip_end - 14) as u64;
@@ -773,6 +963,112 @@ pub fn flush_wan(old: [u8; 4]) -> usize {
         }
     }
     n
+}
+
+/// `[P-nat-frag]` (audit F4): a fragmented UDP datagram through the NAT both ways without reassembly — the first
+/// fragment maps as an unfragmented packet, later ones follow it in order; overlap / out of order / TCP / a missing
+/// first fragment are dropped and counted. Leaves no entries.
+#[cfg(not(feature = "cm5"))]
+pub fn frag_selftest() -> bool {
+    let wan_ip = [192u8, 0, 2, 9];
+    let (wan_mac, gw_mac, ap_mac, cl_mac) = ([2u8, 0, 0, 0, 0, 9], [2u8, 0, 0, 0, 0, 1], [2u8, 0, 0, 0, 0, 2], [2u8, 0, 0, 0, 0, 0x77]);
+    let inside = [10u8, 99, 0];
+    let (cl_ip, srv) = ([10u8, 99, 0, 77], [203u8, 0, 113, 5]);
+    let now = ticks_secs(1000);
+    let mut st = NatStats::default();
+    // one IPv4 fragment: `payload` bytes at `off8`; a first UDP fragment carries the UDP header (sport, dport, len, csum)
+    let mk = |f: &mut [u8; 600], src: [u8; 4], dst: [u8; 4], dmac: [u8; 6], smac: [u8; 6], proto: u8, id: u16, off8: u16, mf: bool, payload: usize, ports: Option<(u16, u16)>| -> usize {
+        *f = [0; 600];
+        f[0..6].copy_from_slice(&dmac);
+        f[6..12].copy_from_slice(&smac);
+        f[12] = 0x08;
+        f[14] = 0x45;
+        f[16..18].copy_from_slice(&((20 + payload) as u16).to_be_bytes());
+        f[18..20].copy_from_slice(&id.to_be_bytes());
+        f[20..22].copy_from_slice(&(off8 | if mf { 0x2000 } else { 0 }).to_be_bytes());
+        f[22] = 64;
+        f[23] = proto;
+        f[26..30].copy_from_slice(&src);
+        f[30..34].copy_from_slice(&dst);
+        for i in 0..payload {
+            f[34 + i] = (i as u8) ^ (off8 as u8);
+        }
+        if let Some((sp, dp)) = ports {
+            f[34..36].copy_from_slice(&sp.to_be_bytes());
+            f[36..38].copy_from_slice(&dp.to_be_bytes());
+            f[38..40].copy_from_slice(&1208u16.to_be_bytes());
+            f[40..42].copy_from_slice(&0x1234u16.to_be_bytes());
+        }
+        let c = inet_csum(&f[14..34], 0);
+        f[24..26].copy_from_slice(&c.to_be_bytes());
+        34 + payload
+    };
+    let ip_ok = |o: &[u8]| inet_csum(&o[14..34], 0) == 0;
+    let (mut f, mut o) = ([0u8; 600], [0u8; 600]);
+    // 1. outbound: three fragments of one datagram (400 + 400 + 400 bytes of IP payload), in order
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x4242, 0, true, 400, Some((5000, 4500)));
+    let a = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st);
+    let ext = u16::from_be_bytes([o[34], o[35]]);
+    let first_out = a == Some(n) && o[26..30] == wan_ip && ext >= EXT_BASE && o[20] & 0x20 != 0 && ip_ok(&o) && o[42..n] == f[42..n];
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x4242, 50, true, 400, None);
+    let b = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st);
+    let mid_out = b == Some(n) && o[26..30] == wan_ip && o[30..34] == srv && o[0..6] == gw_mac && o[22] == 63 && ip_ok(&o) && o[34..n] == f[34..n] && o[20..22] == f[20..22];
+    // an overlap (offset 60 after 400 + 400 bytes = 100 units) and a replay of the middle fragment: refused
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x4242, 60, true, 400, None);
+    let overlap = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st).is_none();
+    // ... and the datagram is forgotten: its real last fragment no longer passes
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x4242, 100, false, 400, None);
+    let forgotten = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st).is_none();
+    // a complete second datagram: first, last
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x4243, 0, true, 400, Some((5000, 4500)));
+    let c1 = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st).is_some();
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x4243, 50, false, 133, None);
+    let c2 = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st) == Some(n) && ip_ok(&o);
+    let again = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st).is_none(); // consumed
+    // 2. refused: a later fragment with no first one; out of order (last before first); a TCP fragment; a first
+    //    fragment whose payload is not whole 8-byte units; one that outlived its entry
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x5000, 50, false, 100, None);
+    let orphan = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st).is_none();
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 6, 0x5001, 0, true, 400, Some((5000, 443)));
+    let tcp = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st).is_none();
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x5002, 0, true, 203, Some((5000, 4500)));
+    let odd = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st).is_none();
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x5003, 0, true, 400, Some((5000, 4500)));
+    let _ = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st);
+    let n = mk(&mut f, cl_ip, srv, ap_mac, cl_mac, 17, 0x5003, 50, false, 100, None);
+    let stale = outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now + ticks_secs(FRAG_SECS + 1), &mut st).is_none();
+    // 3. inbound: the server's fragmented answer to the mapping, back to the client
+    let n = mk(&mut f, srv, wan_ip, wan_mac, gw_mac, 17, 0x7001, 0, true, 400, Some((4500, ext)));
+    let r1 = inbound(&f[..n], &wan_ip, &wan_mac, [&ap_mac, &ap_mac], &mut o, now, &mut st);
+    let first_in = r1 == Some((n, 0)) && o[30..34] == cl_ip && o[0..6] == cl_mac && u16::from_be_bytes([o[36], o[37]]) == 5000 && ip_ok(&o);
+    let n = mk(&mut f, srv, wan_ip, wan_mac, gw_mac, 17, 0x7001, 50, false, 77, None);
+    let r2 = inbound(&f[..n], &wan_ip, &wan_mac, [&ap_mac, &ap_mac], &mut o, now, &mut st);
+    let last_in = r2 == Some((n, 0)) && o[30..34] == cl_ip && o[0..6] == cl_mac && o[6..12] == ap_mac && ip_ok(&o) && o[34..n] == f[34..n];
+    // an inbound later fragment from a stranger (no entry) and one to an unknown mapping: dropped, counted
+    let d0 = st.in_frag_drop;
+    let n = mk(&mut f, [198, 51, 100, 66], wan_ip, wan_mac, gw_mac, 17, 0x7002, 50, false, 77, None);
+    let stranger = inbound(&f[..n], &wan_ip, &wan_mac, [&ap_mac, &ap_mac], &mut o, now, &mut st).is_none() && st.in_frag_drop == d0 + 1;
+    let counted = st.frag_fwd == 7 && st.out_frag_drop == 7;
+    // leave nothing behind
+    for e in frags().iter_mut() {
+        *e = FRAG0;
+    }
+    if let Some(i) = (ext as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
+        let t = unsafe { &mut *core::ptr::addr_of_mut!(TABLE) };
+        if t[i].used {
+            index_remove(t, i);
+            t[i] = EMPTY;
+            unsafe {
+                (*core::ptr::addr_of_mut!(FREE))[NFREE as usize] = i as u16;
+                NFREE += 1;
+            }
+        }
+    }
+    let pass = first_out && mid_out && overlap && forgotten && c1 && c2 && again && orphan && tcp && odd && stale && first_in && last_in && stranger && counted;
+    crate::_print(format_args!(
+        " [P-nat-frag] {} — audit F4, IPv4 fragments through the NAT without reassembly (UDP / ICMP echo): outbound first fragment mapped like a whole packet={} later fragment follows it (addresses + TTL + IP checksum only)={} | refused: overlap={} the rest of that datagram={} a replayed last fragment={} no first fragment={} TCP={} a first fragment not in 8-byte units={} after {} s={} | a second datagram complete={} | inbound answer: first={} last={} a stranger's fragment dropped + counted={} | counters (forwarded {}, outbound refused {})={}\n",
+        if pass { "PASS" } else { "FAIL" }, first_out, mid_out, overlap, forgotten, again, orphan, tcp, odd, FRAG_SECS, stale, c1 && c2, first_in, last_in, stranger, st.frag_fwd, st.out_frag_drop, counted));
+    pass
 }
 
 /// `flush_wan` on the live table (for [P-cfgd-wan]): mappings on two WAN addresses, the old one flushed — only its

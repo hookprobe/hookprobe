@@ -6741,6 +6741,7 @@ fn cm5_p10_probe() {
                                                 uplink::gw_unsolicited() as u64, wan_gw_refresh as u64, nst.in_frag_drop as u64, nst.in_too_big as u64,
                                                 fc.icmp_ttl as u64, fc.icmp_frag_needed as u64, fc.frag_out as u64, fc.icmp_limited as u64, fc.too_big_drop as u64,
                                                 v6s.err_tx as u64, v6s.err_limited as u64, nolink as u64, busy as u64,
+                                                nst.frag_fwd as u64, nst.out_frag_drop as u64,
                                             ]);
                                         }
                                         #[cfg(feature = "conring")]
@@ -8791,6 +8792,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = jobissue::selftest();
         #[cfg(all(feature = "smpboot", feature = "netsvc"))]
         let _ = harness::selftest(); #[cfg(all(feature = "kr3", feature = "smpboot", feature = "netsvc"))] let _ = condsign::selftest(); // kr3: [P-cond-sign]
+        #[cfg(not(feature = "cm5"))]
+        let _ = arch_aarch64::nat::frag_selftest(); // audit F4: [P-nat-frag]
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
         #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
