@@ -279,6 +279,13 @@ impl BlockDev for CacheDev<'_> {
         self.tail
     }
 
+    fn forget(&mut self) {
+        for s in self.slots.iter_mut() {
+            s.block = u64::MAX;
+            s.written = 0;
+        }
+    }
+
     fn rollback(&mut self, checkpoint: usize) {
         self.retries += 1;
         self.tail = checkpoint.max(self.head);

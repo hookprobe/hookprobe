@@ -178,8 +178,27 @@ As built (`hpsf::replica`, `replicate`):
   secondary holds an identical one (the current objects, or that previous snapshot); only other versions are
   copied. Everything is published by the same single commit, and each snapshot built is read back object by
   object.
-- **Not yet:** a chunk shared by two versions of an object is copied once per version; copying again a chunk that a scrub of the secondary reports lost; the sans-IO
-  form (a pass drives two devices that answer at once); the pool manager itself (discovery, health, safe detach).
+- **The copy step in bounded steps** (`hpsf::replica::Copier`). The copy is a state machine the caller keeps
+  (about 2 KiB). Each step runs on one volume only, inside that volume's `Fs::run`, so the event loop drives it
+  like any operation:
+  - a source step reads (a record, an extent, or up to 16 chunk blocks into the caller's buffer);
+  - a destination step writes from that buffer with the stepped upload (section 11a), or reads back;
+  - the copier changes only when a step completes, so an undone step runs again unchanged.
+
+  Its first step **pins** the source's last commit: a reclaim marks the pinned tree as it marks the ring's roots,
+  so clients may commit, delete and reuse space on the primary while the copy runs (`Copier::release` unpins).
+  **Read-back reads the medium:** after each landing commit the destination drops its cache (`BlockDev::forget`),
+  so the chunks are read again from the device, not from the cache that wrote them. `replicate` and `restore` run
+  the same steps on volumes that answer at once.
+
+  Measured (`tests/replica_loop.rs`, ignored test `measure_the_cache_the_copy_step_needs`; 44 chunks including a
+  4 MiB one and a snapshot's older version): **a 32-entry queue and 24 cache blocks** on each volume, inside K11's
+  32-block cache. The step that reads 16 blocks of a chunk also reads the tree path to its extent.
+- **Not yet:**
+  - the publish and read-back steps under the event loop (section 12);
+  - a chunk shared by two versions of an object is copied once per version;
+  - copying again a chunk that a scrub of the secondary reports lost;
+  - the pool manager itself (discovery, health, safe detach).
 
 ## 11. What the format does not hide
 
@@ -268,8 +287,11 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 
 ## 12. Open
 
-- Replication under the event loop: a pass still stages each chunk with `stage_chunk`, in one operation
-  (section 11a); it should use the stepped upload.
+- Replication under the event loop, the rest of the pass (section 10). The copy step is stepped. Still to do:
+  - **Publish:** it builds every copied record and snapshot tree in one operation. It is to be built in steps,
+    like the stepped commit, taking the source's chunk hashes a few at a time, with nothing committed until the end.
+  - **Read-back:** it compares the records of both volumes object by object, in one operation.
+  Both need a source step and a destination step per object.
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).
