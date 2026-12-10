@@ -178,8 +178,8 @@ As built (`hpsf::replica`, `replicate`):
   secondary holds an identical one (the current objects, or that previous snapshot); only other versions are
   copied. Everything is published by the same single commit, and each snapshot built is read back object by
   object.
-- **A pass in bounded steps** (`hpsf::replica::Pass`). The copy and the publish are one state machine that the
-  caller keeps (about 3 KiB). Each step runs on one volume only, inside that volume's `Fs::run`, so the event loop
+- **A pass in bounded steps** (`hpsf::replica::Pass`). The copy, the publish and the read-back are one state
+  machine that the caller keeps (about 3 KiB). Each step runs on one volume only, inside that volume's `Fs::run`, so the event loop
   drives it like any operation:
   - a source step only reads: a record, an extent, up to 16 chunk blocks into the caller's buffer, or up to 8 chunk
     hashes;
@@ -203,13 +203,18 @@ As built (`hpsf::replica`, `replicate`):
   - the last step empties the staging table, records `mirrors` (or the generation floor) and commits.
 
   A loss of power during a publish leaves the previous replica. Out of space, the destination drops the transaction,
-  reclaims, and publishes again once. `replicate` and `restore` run the same steps on volumes that answer at once.
+  reclaims, and publishes again once.
+
+  **Read-back of the records** follows the publishing commit, from the medium (the cache is dropped again), one
+  object per step pair: every source object must be held identically by the destination and every destination
+  object by the source; then each snapshot record must match, and each snapshot built this pass is compared object
+  by object, both ways. Any difference fails the pass with `Corrupt`. `replicate` and `restore` run the same steps
+  on volumes that answer at once: there is no synchronous part left.
 
   Measured (`tests/replica_loop.rs`, ignored test `measure_the_cache_a_pass_needs`; 44 chunks including a 4 MiB one
-  and a snapshot's older version, copied and published): **a 32-entry queue and 24 cache blocks** on each volume,
+  and a snapshot's older version, copied, published and read back): **a 32-entry queue and 24 cache blocks** on each volume,
   inside K11's 32-block cache.
 - **Not yet:**
-  - the record read-back (step 3) under the event loop (section 12);
   - a chunk shared by two versions of an object is copied once per version;
   - copying again a chunk that a scrub of the secondary reports lost;
   - the pool manager itself (discovery, health, safe detach).
@@ -303,9 +308,6 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 
 ## 12. Open
 
-- Replication under the event loop, the last step (section 10). The copy and the publish are stepped. The record
-  read-back still compares both volumes' records object by object in one operation, for the current objects and
-  for each snapshot built. It needs a source step and a destination step per object, like the publish.
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).

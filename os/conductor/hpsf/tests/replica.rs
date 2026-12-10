@@ -285,6 +285,61 @@ fn a_drive_that_drops_chunk_writes_is_caught_by_the_read_back() {
     assert_eq!(model_of(s).0, model_of(p).0);
 }
 
+/// A drive that acknowledges, and drops, every write of a block that holds `mark`.
+struct Mute {
+    ram: Ram,
+    mark: &'static [u8],
+    dropped: usize,
+}
+
+impl BlockDev for Mute {
+    fn blocks(&self) -> u64 {
+        self.ram.blocks()
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), IoError> {
+        self.ram.read(n, out)
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), IoError> {
+        if data.windows(self.mark.len()).any(|w| w == self.mark) {
+            self.dropped += 1;
+            return Ok(());
+        }
+        self.ram.write(n, data)
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_drive_that_drops_the_published_record_is_caught_by_the_record_read_back() {
+    const MARK: &[u8] = b"manifest of object 60, the one the drive loses";
+    let (p, s) = pair();
+    let (_, p, s) = rep(p, s);
+    let (_, p) = with_fs(p, |fs| {
+        upload(fs, 60, &[21], 1, MARK);
+        fs.commit().unwrap();
+    });
+    // The chunk lands and reads back; the record holding the manifest never reaches the medium, so the
+    // publishing commit names a block that does not hold it.
+    let (r, p, mute) = rep(p, Mute { ram: s, mark: MARK, dropped: 0 });
+    assert!(mute.dropped > 0);
+    assert_eq!(r, Err(FsError::Corrupt));
+    // The secondary's newest commit names a block it never received: it does not mount as if nothing happened
+    // (the owner is told), and the explicit recovery opens the replica before it.
+    let mut m = Mem::new();
+    assert_eq!(Fs::mount(mute.ram.clone(), &mut m.bitmap, &mut m.node).err(), Some(FsError::Damaged));
+    let (mut fs, newest) = Fs::mount_recover(mute.ram, &mut m.bitmap, &mut m.node).unwrap();
+    assert!(fs.generation() < newest);
+    // Asked for explicitly, a pass onto that recovered replica repairs it: its publish is the newest commit.
+    let mut mp = Mem::new();
+    let mut fp = Fs::mount(p, &mut mp.bitmap, &mut mp.node).unwrap();
+    let r = replicate(&mut fp, &mut fs, &mut vec![0u8; 4 * BLOCK]);
+    assert!(r.is_ok(), "{r:?}");
+    let (p, s) = (fp.into_dev(), fs.into_dev());
+    assert_eq!(model_of(s).0, model_of(p).0);
+}
+
 /// Simple deterministic randomness for the sampled subsets.
 fn lcg(x: &mut u64) -> u64 {
     *x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
