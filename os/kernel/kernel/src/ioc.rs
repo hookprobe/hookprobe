@@ -83,7 +83,7 @@ pub fn set_now_unix(t: u32) {
     }
 }
 /// The expiry clock now: the last accepted time plus the counter time since (0 = never set).
-fn now_unix() -> u32 {
+pub fn now_unix() -> u32 {
     let (t, at) = unsafe { (NOW_UNIX, NOW_TICKS) };
     if t == 0 {
         return 0;

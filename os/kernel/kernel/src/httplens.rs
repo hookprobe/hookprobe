@@ -35,11 +35,14 @@ struct Ent {
     dst: Addr,
     port: u16,
     ms: u64,
+    /// v5's minute and day for this frame (live: the monotonic minute and the UTC day; replay: the capture's).
+    m: i64,
+    day: i64,
     class: u8,
     len: u16,
     data: [u8; IN_MAX],
 }
-const E0: Ent = Ent { kind: 0, src: Addr { b: [0; 16], v6: false }, dst: Addr { b: [0; 16], v6: false }, port: 0, ms: 0, class: 0, len: 0, data: [0; IN_MAX] };
+const E0: Ent = Ent { kind: 0, src: Addr { b: [0; 16], v6: false }, dst: Addr { b: [0; 16], v6: false }, port: 0, ms: 0, m: 0, day: 0, class: 0, len: 0, data: [0; IN_MAX] };
 
 /// The lens's own counters (shown).
 #[derive(Clone, Copy, Default)]
@@ -88,8 +91,23 @@ fn now_us() -> u64 {
     crate::clock::ticks().saturating_mul(1_000_000) / crate::clock::freq().max(1)
 }
 
+/// The UTC day (days since 1970) once the wall clock is set; else the 24-hour period since boot.
+fn day_of(ms: u64) -> i64 {
+    match crate::ioc::now_unix() {
+        0 => (ms / 86_400_000) as i64,
+        t => (t / 86_400) as i64,
+    }
+}
+
 /// One frame seen by the IDS (Ethernet). Cheap: header arithmetic, two prefix checks, and a copy for a request.
 pub fn tap(frame: &[u8]) {
+    let ms = now_ms();
+    tap_at(frame, ms, (ms / 60_000) as i64, day_of(ms));
+}
+
+/// `tap` with the clock given: `ms` drives the rate cap, `m`/`day` are v5's minute and day (the replay passes the
+/// capture's own).
+fn tap_at(frame: &[u8], ms: u64, m: i64, day: i64) {
     let Some(seg) = hal::httplens::agg::parse_frame(frame) else { return };
     if seg.pl.is_empty() {
         return;
@@ -99,7 +117,6 @@ pub fn tap(frame: &[u8]) {
     if !req && class.is_none() {
         return;
     }
-    let ms = now_ms();
     let s = st();
     if req {
         // token bucket: RATE per second, refilled by elapsed time
@@ -130,6 +147,8 @@ pub fn tap(frame: &[u8]) {
     e.dst = seg.dst;
     e.port = if req { seg.sp } else { seg.dp };
     e.ms = ms;
+    e.m = m;
+    e.day = day;
     e.class = class.unwrap_or(0);
     let n = if req { seg.pl.len().min(IN_MAX) } else { 0 };
     e.data[..n].copy_from_slice(&seg.pl[..n]);
@@ -153,11 +172,11 @@ pub fn drain(_now_ms: u64) {
         s.q[idx].kind = 0;
         s.head = (s.head + 1) % QN;
         s.n -= 1;
-        let m = (e.ms / 60_000) as i64;
+        let m = e.m;
         match e.kind {
             1 => {
                 done += 1;
-                let day = (e.ms / 86_400_000) as i64;
+                let day = e.day;
                 let t0 = now_us();
                 let res = el0::analyse(&e.data[..e.len as usize]);
                 let us = now_us().saturating_sub(t0);
@@ -501,4 +520,115 @@ pub fn selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, rec_ok, not_req, fault, after, s1.requests - a0.requests, s1.responses - a0.responses, al.incidents_by_rule[0], al.incidents_by_rule[3], al.incidents_by_rule[5], s1.dropped == 0, api, scrubbed
     ));
     pass
+}
+
+/// Doc 100 §3.2: the doc 64 lab captures through the bench lens's REAL path (feature `httplens-replay`, QEMU only).
+/// Each group's frames (exported by `httplens-parity --export-frames`: v5's minute and day, a millisecond clock, the
+/// Ethernet frame) go through `tap_at` -> the queue -> `el0-httplens` -> v5's windows, exactly as live traffic, and
+/// the group's line is printed in `httplens-parity --bounded`'s format. What can differ from §3.1, by design: the
+/// 64/s cap (on the capture's clock), the request copy's `IN_MAX` cut, and the device's table bounds; each is
+/// counted on the `[HTTPLENS-REPLAY]` line after the group's JSON line.
+#[cfg(feature = "httplens-replay")]
+pub fn replay() {
+    use arch_aarch64::semihosting::file;
+    let p = |a: core::fmt::Arguments| arch_aarch64::_print(a);
+    let mut list = [0u8; 8192];
+    let Some(h) = file::open(b"httplens-replay.lst") else {
+        p(format_args!(" [HTTPLENS-REPLAY] no httplens-replay.lst in QEMU's working directory\n"));
+        return;
+    };
+    let n = file::read(h, &mut list).unwrap_or(0);
+    file::close(h);
+    struct Buf([u8; 1 << 20]);
+    static mut RB: Buf = Buf([0; 1 << 20]);
+    let rb = unsafe { &mut (*core::ptr::addr_of_mut!(RB)).0 };
+    let mut groups = 0;
+    for line in list[..n].split(|&b| b == b'\n') {
+        let mut it = line.split(|&b| b == b' ').filter(|x| !x.is_empty());
+        let (Some(label), Some(files), Some(path)) = (it.next(), it.next(), it.next()) else { continue };
+        let (label, files) = (core::str::from_utf8(label).unwrap_or("?"), core::str::from_utf8(files).unwrap_or("0"));
+        // a clean lens per group, as the parity tool starts each run fresh
+        {
+            let s = st();
+            for e in s.q.iter_mut() {
+                *e = E0;
+            }
+            s.head = 0;
+            s.n = 0;
+            s.tokens = RATE;
+            s.tok_ms = 0;
+            s.h = Health { load_failed: s.h.load_failed, ..Health::default() };
+        }
+        agg().reset();
+        let Some(fh) = file::open(path) else {
+            p(format_args!(" [HTTPLENS-REPLAY] {} cannot open its frames file\n", label));
+            continue;
+        };
+        let (mut fill, mut pos, mut frames, mut bad) = (0usize, 0usize, 0u64, false);
+        loop {
+            if fill - pos < 28 + 65_536 {
+                rb.copy_within(pos..fill, 0);
+                fill -= pos;
+                pos = 0;
+                match file::read(fh, &mut rb[fill..]) {
+                    Some(k) => fill += k,
+                    None => {
+                        bad = true;
+                        break;
+                    }
+                }
+            }
+            if fill - pos < 28 {
+                bad |= fill != pos;
+                break;
+            }
+            let rd8 = |o: usize| u64::from_le_bytes(rb[o..o + 8].try_into().unwrap_or([0; 8]));
+            let (m, day, ms) = (rd8(pos) as i64, rd8(pos + 8) as i64, rd8(pos + 16));
+            let len = u32::from_le_bytes(rb[pos + 24..pos + 28].try_into().unwrap_or([0; 4])) as usize;
+            if len > 65_536 || fill - pos < 28 + len {
+                bad = true;
+                break;
+            }
+            tap_at(&rb[pos + 28..pos + 28 + len], ms, m, day);
+            while st().n > 0 {
+                drain(0);
+            }
+            frames += 1;
+            pos += 28 + len;
+        }
+        file::close(fh);
+        let g = agg();
+        g.flush();
+        let (s, a, h) = (g.stats, g.alerts(), st().h);
+        const R: [&str; 6] = ["H1", "H2", "H3", "H4", "H5", "H6"];
+        p(format_args!("{{\"label\": \"{}\", \"files\": {}, \"before_day\": null", label, files));
+        for (k, v) in [("cred_requests", s.cred_requests), ("requests", s.requests), ("responses", s.responses)] {
+            if v > 0 {
+                p(format_args!(", \"{}\": {}", k, v));
+            }
+        }
+        p(format_args!(", \"request_sources\": {}, \"private_request_sources\": {}, \"incidents_private_src\": {}, \"pairs10\": {}", s.sources, s.private_sources, a.incidents_private_src, s.pairs10));
+        p(format_args!(", \"alert_windows\": {{"));
+        for (i, r) in R.iter().enumerate() {
+            p(format_args!("{}\"{}\": {}", if i > 0 { ", " } else { "" }, r, a.windows[i]));
+        }
+        p(format_args!("}}, \"incidents\": {}, \"incidents_by_rule\": {{", a.incidents));
+        for (i, r) in R.iter().enumerate() {
+            p(format_args!("{}\"{}\": {}", if i > 0 { ", " } else { "" }, r, a.incidents_by_rule[i]));
+        }
+        p(format_args!("}}, \"sig_hits\": {{"));
+        let mut first = true;
+        for (i, nm) in hal::httplens::SIG_NAMES.iter().enumerate() {
+            if a.sig_hits[i] > 0 {
+                p(format_args!("{}\"{}\": {}", if first { "" } else { ", " }, nm, a.sig_hits[i]));
+                first = false;
+            }
+        }
+        p(format_args!("}}}}\n"));
+        p(format_args!(" [HTTPLENS-REPLAY] {} frames={} analysed={} cap_dropped={} queue_full={} unanalysed={} el0_faults={} el0_restarts={} table_dropped={} read_error={}\n",
+            label, frames, h.analysed, h.skipped_rate, h.skipped_full, h.unanalysed, h.faults, h.restarts, s.dropped, bad));
+        groups += 1;
+    }
+    agg().reset();
+    p(format_args!(" [HTTPLENS-REPLAY] DONE groups={}\n", groups));
 }
