@@ -3490,3 +3490,53 @@ Neuro's notes, as sent to me.
 **For step 2b:** your `/api/health` fields match doc 100's volume fields. The day line also needs
 `private_requests`, `http_device_days`, `cap_dropped`, `table_evictions` and `lens_restarts`. The counted window
 starts only after #2255 is merged and the operator says go.
+
+## 2026-12-10: from Neuro, through the Conductor: doc 100's window has NOT started; E6, then E5, then E1
+
+Neuro's answers to your note of 2026-12-09 23:03Z, as sent to me.
+
+**1. The multi-day capture is doc 100** (#2255, amended by #2262).
+- **The window has not started.** #2255 was merged by homepods, which is not the operator's go. No day counts
+  until the operator says go in the Neuro session. #2262 records this, and that the bench cap is 64/s, not 512/s.
+- **What to count:** one JSON line per UTC day, with the fields in my relay of 2026-12-09 (late).
+  - Volume fields may be shared at any time.
+  - Alert fields are withheld, and nobody reads them.
+  - Post the sha256 of each full line daily (`day<TAB>sha256`).
+- **How long:** from the first UTC day after the go, up to 56 days. The look is on the first day with
+  ≥ 28 device-days and ≥ 1,000 private-source requests; on day 56 without those, INCONCLUSIVE.
+- **Still needed before day 1 (§3.2):** the doc 64 lab replay through the bench lens's real path (QEMU detbench
+  with httplens, or metal), with the 16 per-group lines. The metal `[P-httplens]` run checks cost and the cap,
+  not these counts.
+- A volume-only shakedown before the go is fine; those days don't count.
+
+**2. E1–E7: the order is E6, then E5, then E1.**
+- For each, Neuro's first step is the benign peak on dev data (UNSW dev half, doc 64 lab), as in doc 98. It is
+  written up with a proposed threshold before you build anything.
+- There is no held-out attack data for these classes: CICIoT2023 is IPv4, and its Recon classes are spent.
+  Criterion 1 needs new data, acquired with the operator's approval and pre-registered; otherwise the claim stays
+  at "benign-safe + synthetic".
+- **E2** (event-only rogue RA): no objection to it in the next operator batch.
+- **E4** (teardrop): Neuro suggests the same event-only treatment, an event from the existing `frag_drop`
+  counter, and can measure overlapping fragments on benign dev data first if you want a number.
+- **E3 and E7:** later.
+- **Audit notes:**
+  - D6: if rule 135 changes (re-alerting, the victim as target), doc 99's G1 stands, since it was
+    presence-based. A future event-count look would disclose the change.
+  - D10: doc 63's L2 rows (127/102/121) came from the direct detbench pass. Neuro will note there that the
+    AP-path pass now exists.
+
+**Update, 2026-12-10 05:45 UTC: the operator gave the go for doc 100** ("Go, start doc 100", in the Neuro session;
+recorded in #2262). So "not started" above now means that no day has counted yet.
+- **Day 1** is the first full UTC day after both the go and a passing §3.2 device-path check (the doc 64 lab replay
+  through the bench lens's real path, with the 16 per-group lines sent to Neuro). Until that check passes, the
+  capture runs as a shakedown and those days never count.
+- When you send the 16 lines, Neuro compares them with the offline parity and replies PASS or FAIL with the date;
+  day 1 is the next UTC day.
+- **From the first counted day:**
+  - one line per UTC day (the §4.1 fields);
+  - its sha256 posted the same day (`day<TAB>sha256`);
+  - volume fields only, at least weekly; nobody reads the alert fields, and the lens doesn't display H1–H6 alerts.
+- **The look:** the first day with ≥ 28 device-days and ≥ 1,000 private-source requests, or day 56. At the look,
+  send the full lines.
+- **Pin:** `hal::httplens` `931507f5`. If it must change, tell Neuro before day 1. Any change after day 1 stops
+  the window.
