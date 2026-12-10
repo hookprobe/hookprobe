@@ -21,8 +21,9 @@ The status column in the tables below is the audit's own ("verified" = the findi
 | F1, F3 | fixed, metal rows | #2224, #2225 |
 | F2 | closed | — |
 | F7 | fixed: a FIN or RST no longer takes the priority lane | #2275 |
-| F4 | fixed: UDP and ICMP echo fragments pass the NAT without reassembly, strictly in order; `[P-nat-frag]`; metal row in `docs/design/metal-evidence/20261210-nat-fragments-metal.md` | the F4 PR |
-| F5, F6 | open (F6 is an operator policy choice) | — |
+| F4 | fixed: UDP and ICMP echo fragments pass the NAT without reassembly, strictly in order; `[P-nat-frag]`; metal row in `docs/design/metal-evidence/20261210-nat-fragments-metal.md` | #2279 |
+| F5 | built, QEMU proof only (`[P-lanport]`): wired <-> Wi-Fi unicast, proxy-ARP and discovery through the G10 relay rules; IPv6 on the wired port (RA, neighbour discovery, routing). Behind the bench feature `lanbridge` (not in the shipping line). **No metal row yet**: the bench has no wired client on eth1, and the change turns on the RTL8111 accept-all-unicast bit, which only metal can confirm | the F5 PR |
+| F6 | open (an operator policy choice) | — |
 | G61, G62, M6/M9/M10− | done, metal rows | #2217, #2231 |
 | H | done (−118,784 B) | #2220 |
 

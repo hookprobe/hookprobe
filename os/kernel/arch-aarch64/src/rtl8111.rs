@@ -578,7 +578,9 @@ pub fn mac_start() {
         wm32(RXCFG, 0x0000_CF00);
         wm32(0x08, 0xFFFF_FFFF); // MAR0 all-multicast
         wm32(0x0C, 0xFFFF_FFFF);
-        wm32(RXCFG, (read_volatile((RTL_MMIO + RXCFG) as *const u32) & !0xF) | 0x0E); // B|MyPhys|Mcast
+        // B|MyPhys|Mcast, plus AAP when the wired port is a bridge port (`set_bridge`, audit F5)
+        let aap = if core::ptr::read_volatile(core::ptr::addr_of!(BRIDGE)) { RXCFG_AAP } else { 0 };
+        wm32(RXCFG, (read_volatile((RTL_MMIO + RXCFG) as *const u32) & !0xF) | 0x0E | aap);
         wm16(IMR as usize, 0); // polled
 
         // LED config (RTL8168H/8111H LED_CTRL @ 0x18). Empirically narrowed (operator,
@@ -602,6 +604,24 @@ pub fn mac_start() {
 static mut STARTED: bool = false;
 /// True once `mac_start` has built the rings and enabled RX/TX (the uplink code
 /// must not touch the NIC before the P9 bring-up has run + the link was up).
+/// RXCFG bit 0, "accept all packets with a physical destination address" (RTL8168/8111 datasheet, RCR.AAP).
+const RXCFG_AAP: u32 = 1;
+static mut BRIDGE: bool = false;
+
+/// Audit F5 (2026-12-10, bench feature `lanbridge`): the wired port becomes one port of a two-port bridge with the
+/// radio. A wired host addresses a Wi-Fi station by the station's own MAC (proxy-ARP hands it out) and the router's
+/// IPv6 side answers under the radio's MAC; with MyPhys alone the NIC discards both. This turns on AAP, now if the
+/// NIC is running and at every later start. The caller filters what it handles (`lanport::wire_dst_ok`).
+/// NOT yet confirmed on metal (no wired client on the bench).
+pub fn set_bridge() {
+    unsafe {
+        core::ptr::write_volatile(core::ptr::addr_of_mut!(BRIDGE), true);
+        if started() {
+            wm32(RXCFG, read_volatile((RTL_MMIO + RXCFG) as *const u32) | RXCFG_AAP);
+        }
+    }
+}
+
 pub fn started() -> bool {
     unsafe { STARTED }
 }
