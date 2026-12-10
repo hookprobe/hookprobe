@@ -150,13 +150,37 @@ It also captures `dmesg`, `/proc/iomem`, the live DTB, `lspci -vvv`, regulators 
 Keep the stock microSD: with the switch on UFS/SD it always brings back a known-good Linux.
 
 **Getting the stock SD card.** FriendlyElec's HTTP mirror carries only partition-image sets (`*-images-*.tgz`). The
-verified Debian trixie core and FriendlyWrt sets are already on the bench host in `~/heqk-m5-bench/vendor/`. To make a
-bootable card, either:
-- download `rk3576-sd-debian-trixie-core-6.1-arm64-20260721.img.gz` from FriendlyElec's Google Drive
-  ("01_Official images / 01_SD card images", linked from dl.friendlyelec.com/nanopim5) **in a browser** (scripted
-  downloads hit Drive's quota), check it against `sha256sum.txt` in the same folder, then
-  `zcat … | sudo dd of=/dev/sdX bs=4M conv=fsync`; or
-- build the card from the partition set with FriendlyElec's `sd-fuse_rk3576` tool (`mk-sd-image.sh debian-trixie-core-arm64`).
+verified Debian trixie core and FriendlyWrt sets are already on the bench host in `~/heqk-m5-bench/vendor/`.
+
+**Recommended:** build the card image from the verified set with `tools/diagnostics/m5-make-stock-sd.py`. It needs no
+root and none of FriendlyElec's prebuilt binaries: a GPT from `parameter.txt` in the same partition order and names,
+`idbloader` at sector 64, and Android-sparse expansion. Then write it to the card:
+
+```
+tools/diagnostics/m5-make-stock-sd.py ~/heqk-m5-bench/vendor/debian-trixie-core-arm64-images-20280806.tgz \
+    ~/heqk-m5-bench/vendor/sd/m5-stock-debian-trixie-core-20280806.img
+lsblk                                   # find the card: /dev/sdX, the right size, nothing mounted from it
+sudo dd if=~/heqk-m5-bench/vendor/sd/m5-stock-debian-trixie-core-20280806.img of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+Built and checked 2026-12-10:
+- the set's sha256 matches FriendlyElec's
+- the GPT matches `parameter.txt` (9 partitions)
+- `RKNS` at sector 64, and an ext4 superblock in rootfs
+- the rootfs region is byte-identical to an independent sparse expansion
+
+The image is 2,388 MiB; the userdata partition grows on first boot.
+
+Alternatives:
+- download `rk3576-sd-debian-trixie-core-6.1-arm64-20260721.img.gz` from FriendlyElec's Google Drive ("01_Official
+  images / 01_SD card images", linked from dl.friendlyelec.com/nanopim5) **in a browser** (scripted downloads hit Drive's
+  quota, twice), check it against `sha256sum.txt` in the same folder, then `zcat … | sudo dd of=/dev/sdX bs=4M conv=fsync`; or
+- FriendlyElec's `sd-fuse_rk3576` `mk-sd-image.sh`, which runs their prebuilt `tools/sd_update` binary.
+
+**Without a serial adapter yet:** boot this card with the switch on **UFS/SD** and ETH0 on your LAN, find the board's
+address in the router's DHCP list, and SSH in (FriendlyElec's default accounts are on their wiki). Checks 1–5 and 7
+(`m5-dayone-linux.sh`, then `--watchdog`) and check 6 (maskrom by hand: hold MASK, power on, `lsusb` → `2207:350e`) all
+work without a console. The probe (M5-0) and the U-Boot console need the serial adapter.
 
 ## 6. Flashing paths (SPI-NOR first stage)
 
