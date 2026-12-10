@@ -122,11 +122,13 @@ fn reclaim_keeps_what_a_large_object_names_and_frees_it_after_its_delete() {
     });
 }
 
-/// The blocks holding a copy of extent list `j` of an object written with `salt`: the list's first extent is
-/// chunk `j * LIST_EXTENTS`, whose hash sits at bytes 16..48.
-fn list_copies(d: &Ram, j: usize, salt: u8) -> Vec<usize> {
+/// The blocks holding a copy of the final extent list `j` of an object of `chunks` chunks written with `salt`: the
+/// list's first extent is chunk `j * LIST_EXTENTS`, whose hash sits at bytes 16..48, and its last extent is filled.
+/// (The commit's steps leave older, partly filled versions of a list on the disk until a reclaim.)
+fn list_copies(d: &Ram, j: usize, chunks: usize, salt: u8) -> Vec<usize> {
     let h = hash(&chunk(j * LIST_EXTENTS, salt));
-    d.blocks.iter().enumerate().filter(|(_, b)| b[16..48] == h && b[..8] != [0; 8]).map(|(n, _)| n).collect()
+    let last = (chunks - j * LIST_EXTENTS).min(LIST_EXTENTS) - 1;
+    d.blocks.iter().enumerate().filter(|(_, b)| b[16..48] == h && b[..8] != [0; 8] && b[last * 48..last * 48 + 48] != [0; 48]).map(|(n, _)| n).collect()
 }
 
 /// The block holding chunk `i` (salt `salt`).
@@ -145,7 +147,7 @@ fn scrub_repairs_extent_lists_and_reports_a_lost_chunk_of_a_large_object() {
     });
     // One copy of each of the three lists damaged, and one chunk in the last list.
     for j in 0..3 {
-        let copies = list_copies(&d, j, 5);
+        let copies = list_copies(&d, j, 200, 5);
         assert_eq!(copies.len(), 2, "list {j} is stored twice");
         d.blocks[copies[j % 2]][100] ^= 0xff;
     }
@@ -157,7 +159,7 @@ fn scrub_repairs_extent_lists_and_reports_a_lost_chunk_of_a_large_object() {
     });
     assert_eq!((r.repaired, r.lost, r.first_lost), (3, 1, Some(lost as u64)));
     for j in 0..3 {
-        let copies = list_copies(&d, j, 5);
+        let copies = list_copies(&d, j, 200, 5);
         assert_eq!(d.blocks[copies[0]], d.blocks[copies[1]], "list {j} repaired");
     }
     // A second scrub repairs nothing more and still reports the chunk.
@@ -250,8 +252,9 @@ mod event_loop {
         }
     }
 
-    /// Commit an object of `n` staged chunks through a cache of `slots` blocks: whether it completes.
-    pub fn commit_completes(n: usize, slots: usize, queue: usize) -> bool {
+    /// Commit an object of `n` staged chunks through a cache of `slots` blocks and a queue of `queue` requests, one
+    /// step per operation as the kernel's loop will: the disk afterwards, or `None` if an operation never completes.
+    pub fn commit_by_steps(n: usize, slots: usize, queue: usize) -> Option<Ram> {
         let mut disk = Ram::new(DISK);
         Fs::format(&mut disk).unwrap();
         let mut hashes = vec![];
@@ -271,26 +274,122 @@ mod event_loop {
         let mut bitmap = vec![0u64; Space::words(DISK as u64)];
         let mut node = [0u8; BLOCK];
         let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
-        for _ in 0..2_000 {
-            match fs.run(|f| {
-                f.commit_object(1, T, &hashes, b"m")?;
-                f.commit()
-            }) {
-                Ok(()) => return true,
-                Err(FsError::Io(IoError::Pending)) => serve(fs.dev_mut(), &mut disk),
-                Err(e) => panic!("{e:?}"),
+        // Each call is one operation, run until it completes; a stuck one gives up.
+        let mut op = |fs: &mut Fs<'_, &mut CacheDev<'_>>, disk: &mut Ram, f: &mut dyn FnMut(&mut Fs<'_, &mut CacheDev<'_>>) -> Result<bool, FsError>| -> Option<bool> {
+            // The attach survey runs in the first operations, one missing block per run, so allow many runs.
+            for _ in 0..100_000 {
+                match fs.run(&mut *f) {
+                    Ok(done) => {
+                        serve(fs.dev_mut(), disk);
+                        return Some(done);
+                    }
+                    // Stopped with no block to read: its writes do not fit the queue, and never will.
+                    Err(FsError::Io(IoError::Pending)) if fs.dev_mut().missing().iter().all(|m| *m == u64::MAX) => return None,
+                    Err(FsError::Io(IoError::Pending)) => serve(fs.dev_mut(), disk),
+                    // The cache cannot hold what the operation reads.
+                    Err(FsError::Io(IoError::Device)) => return None,
+                    Err(e) => panic!("{e:?}"),
+                }
             }
-        }
-        false
+            None
+        };
+        while !op(&mut fs, &mut disk, &mut |f| Ok(f.commit_object_step(1, T, &hashes, b"manifest")?.is_some()))? {}
+        op(&mut fs, &mut disk, &mut |f| f.commit().map(|_| true))?;
+        Some(disk)
     }
 }
 
 #[test]
-#[ignore = "measurement: the cache an object commit needs under the event loop"]
+fn a_large_object_commits_through_the_event_loop_with_the_k11_budget() {
+    for n in [1, 8, 9, 62, 63, 85, 86, 200] {
+        let disk = event_loop::commit_by_steps(n, 32, 64).unwrap_or_else(|| panic!("{n} chunks: a step did not fit 32 cache blocks and 64 requests"));
+        with_fs(disk, |fs| check(fs, 1, n, 4));
+    }
+}
+
+#[test]
+#[ignore = "measurement: the smallest queue, then cache, a stepped commit completes with"]
 fn measure_the_cache_a_commit_needs() {
-    for n in [1, 4, 10, 62, 63, 200] {
-        let q = [16, 32, 64, 128, 256, 512, 1024, 4096].into_iter().find(|q| event_loop::commit_completes(n, 4096, *q));
-        let s = q.and_then(|q| [32, 64, 128, 256, 512, 1024, 2048, 4096].into_iter().find(|s| event_loop::commit_completes(n, *s, q)));
+    for n in [1, 8, 62, 63, 200] {
+        let q = [16, 24, 32, 48, 64, 128].into_iter().find(|q| event_loop::commit_by_steps(n, 4096, *q).is_some());
+        let s = q.and_then(|q| [8, 12, 16, 20, 24, 32, 64].into_iter().find(|s| event_loop::commit_by_steps(n, *s, q).is_some()));
         eprintln!("{n} chunks: queue {q:?}, then cache {s:?}");
     }
+}
+
+#[test]
+fn a_commit_under_way_survives_a_restart_and_a_reclaim_and_goes_on() {
+    let n = 100;
+    let mut d = Ram::new(DISK);
+    Fs::format(&mut d).unwrap();
+    let mut hashes = vec![];
+    let (_, d) = with_fs(d, |fs| {
+        for i in 0..n {
+            hashes.push(fs.stage_chunk(T, i as u16, &chunk(i, 6)).unwrap());
+        }
+        // Five steps: 40 chunks moved into the build; their staged entries are gone.
+        for _ in 0..5 {
+            assert_eq!(fs.commit_object_step(9, T, &hashes, b"manifest").unwrap(), None);
+        }
+        assert_eq!(fs.staged(T, 0).unwrap(), None);
+        assert_eq!(fs.staged(T, 40).unwrap(), Some(hashes[40]));
+        fs.commit().unwrap();
+        // The chunks taken are named only by the build's lists now: a reclaim must keep them.
+        fs.reclaim().unwrap();
+        assert!(fs.object(9).unwrap().is_none(), "not an object until the last step");
+    });
+    let (_, d) = with_fs(d, |fs| {
+        // A different chunk count while the build is under way is refused, and changes nothing.
+        assert_eq!(fs.commit_object_step(9, T, &hashes[..50], b"manifest"), Err(FsError::Mismatch));
+        // After a remount the commit goes on, here to its end in one call, and the build is gone.
+        assert_eq!(fs.commit_object(9, T, &hashes, b"manifest").unwrap(), 1);
+        fs.commit().unwrap();
+        fs.reclaim().unwrap();
+        check(fs, 9, n, 6);
+    });
+    // The same object committed in one go has the same record.
+    let mut e = Ram::new(DISK);
+    Fs::format(&mut e).unwrap();
+    let (once, _) = with_fs(e, |fs| {
+        upload_salted(fs, 9, n, 6);
+        fs.object(9).unwrap().unwrap()
+    });
+    let (stepped, _) = with_fs(d, |fs| fs.object(9).unwrap().unwrap());
+    assert_eq!(stepped, once);
+}
+
+fn upload_salted<D: BlockDev>(fs: &mut Fs<'_, D>, id: u64, n: usize, salt: u8) {
+    upload(fs, id, n, salt).unwrap();
+}
+
+#[test]
+fn an_abandoned_commit_frees_what_it_built() {
+    let n = 120;
+    let mut d = Ram::new(DISK);
+    Fs::format(&mut d).unwrap();
+    with_fs(&mut d, |fs| {
+        let mut hashes = vec![];
+        for i in 0..n {
+            hashes.push(fs.stage_chunk(T, i as u16, &chunk(i, 8)).unwrap());
+        }
+        for _ in 0..6 {
+            fs.commit_object_step(4, T, &hashes, b"manifest").unwrap();
+        }
+        fs.commit().unwrap();
+        fs.reclaim().unwrap();
+        let built = fs.space().count();
+        fs.abandon_transfer(T, n as u16).unwrap();
+        // The build is gone: a new commit of the transfer starts from nothing, and finds its chunks gone too.
+        assert_eq!(fs.commit_object_step(4, T, &hashes, b"manifest"), Err(FsError::Missing));
+        fs.commit().unwrap();
+        // Twice: the ring still names the older roots for a few commits.
+        for _ in 0..8 {
+            fs.put(1, &[1; BLOCK]).unwrap();
+            fs.commit().unwrap();
+        }
+        fs.reclaim().unwrap();
+        let after = fs.space().count();
+        // The 120 chunks, the build's lists and the build block itself, at least.
+        assert!(after + n as u64 + 4 <= built, "chunks and lists freed: {after} in use, {built} with the build");
+    });
 }
