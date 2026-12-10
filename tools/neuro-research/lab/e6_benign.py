@@ -19,7 +19,10 @@ dev half used by docs 61-98). The meters, per family (4 or 6):
   135  frames to the device outside every conversation it spoke in (doc 98's kernel reading) (> 500/s for 3 s)
 Windows open at a key's first event and close W seconds later (the kernel's VictimMeter shape). Reply credits (rule
 132's reply ratio, 130's ACKs from other traffic) are counted only where stated, so the readings are at or above the
-kernel's. IPv6 "LAN": link-local fe80::/10, ULA fc00::/7, and the device's own addresses. Multicast is ff00::/8.
+kernel's. The UNSW files are not in time order (doc 102: 19 of 27 jump backwards, by a day or to 1970, between
+stretches that are in order), so a frame earlier than a window's start opens a new window, and a negative time gap is
+never "within" a conversation (fixed 2026-12-10 for doc 101 section 8; the first run let windows span the jumps).
+IPv6 "LAN": link-local fe80::/10, ULA fc00::/7, and the device's own addresses. Multicast is ff00::/8.
 Usage: e6_benign.py <device> <cut day> <pcap or pcapng>  -> one JSON line of aggregates (no addresses)
 """
 import collections, json, os, struct, sys
@@ -91,7 +94,7 @@ class Win:
 
     def add(self, k, t, d=1):
         s = self.start.get(k)
-        if s is None or t - s >= self.w:
+        if s is None or not 0 <= t - s < self.w:
             self.start[k], self.n[k] = t, 0
         self.n[k] += d
         if self.n[k] > self.peak:
@@ -148,7 +151,7 @@ def main(dev, cut, path):
             elif pr == 17:
                 k5 = (src, dst, sp, dp)
                 last = S["udp_last"].get(k5)
-                if last is None or ts - last >= 60:
+                if last is None or not 0 <= ts - last < 60:
                     S["new_s"][(src, t)] += 1
                 S["udp_last"][k5] = ts
             # 130: half-open SYNs to (dst, dport), credited by ACKs (no SYN) to the same key
@@ -168,7 +171,7 @@ def main(dev, cut, path):
                 if pure_syn:
                     k = (src, dp)
                     e = S["w133"].get(k)
-                    if e is None or ts - e[0] >= 60:
+                    if e is None or not 0 <= ts - e[0] < 60:
                         e = S["w133"][k] = [ts, set(), set()]
                     e[1].add(dst)
                     c = len(e[1] - e[2])
@@ -188,7 +191,7 @@ def main(dev, cut, path):
                         S["pair"][(dst, pr)] = ts
             elif to_dev and not mc:
                 fl, pa = S["flow"].get((src, pr, dp, sp)), S["pair"].get((src, pr))
-                if not ((fl is not None and ts - fl <= 30) or (pa is not None and ts - pa <= 30)):
+                if not ((fl is not None and 0 <= ts - fl <= 30) or (pa is not None and 0 <= ts - pa <= 30)):
                     S["out135"][t] += 1
     out = {"device": dev.rsplit("_", 1)[0]}
     for fam in (4, 6):
