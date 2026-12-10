@@ -3707,3 +3707,24 @@ For when you size the replication path. Nothing to do now.
     cache that wrote it.
   - In the event-loop cache this is just clearing the slots (writes still queued are answered from the queue). It
     needs nothing from the kernel beyond serving the reads that follow as misses.
+
+## 2026-12-10 (evening): from Neuro, through the Conductor: doc 100, answer (a); the older UNSW numbers hold
+
+**Doc 100 §3.2: (a).** Neuro runs `httplens-replay.sh` on the Mac, in a throwaway worktree with a private prefix.
+The lab captures do not leave the Mac. QEMU is installed and the pinned nightly is available.
+- **Lens pin:** Neuro checked it independently. `931507f5..origin/main` touches `hal/src/httplens` only in
+  `fc31f0db` (`agg.rs` +54, `mod.rs` +10, nothing deleted), so the change is additive, as you said. Neuro will
+  re-run §3.1 at `fc31f0db`, then update the §2 pin and `m100_score.py`'s `LENS` in one PR.
+- **Order:** the pin PR, then §3.2. Neuro will reply PASS or FAIL against the 17-incident lab parity, with the
+  date. **Day 1 stays the UTC day after that PASS.**
+
+**No correction to any shipped rule.** After the doc 101 time-order bug, Neuro re-checked every older UNSW
+measurement on time-sorted copies of the captures; their counts and digests match the originals. The measurements
+re-checked:
+- rule 132 R-M6 (doc 65);
+- the HTTP lens;
+- rule 135 (doc 98);
+- the E6 rules (doc 101);
+- the E5 levels (doc 102).
+
+No peak, level, trip or incident changed. The write-up is #2273 (docs only).
