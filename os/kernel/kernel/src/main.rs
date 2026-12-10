@@ -6563,6 +6563,12 @@ fn cm5_p10_probe() {
                                             kprint!("   [BOOTSTACK] used {} of {} KiB{}\n", bs / 1024, arch_aarch64::bootstack::size() / 1024,
                                                 if arch_aarch64::bootstack::canary_ok() { "" } else { " — OVERFLOW: the canary under the stack was overwritten (statics after .bss are suspect)" });
                                         }
+                                        #[cfg(feature = "gem-async-tx")]
+                                        {
+                                            let (st, sv) = (arch_aarch64::gem::txa::stats(), arch_aarch64::gem::txa::service_stats());
+                                            kprint!("   [TXA] frames={} polls={} ring_waits={} kicks={} resyncs={} dropped={} | re-kicked by service={} tail re-aligned={}\n",
+                                                st[0], st[1], st[2], st[3], st[4], st[5], sv[0], sv[1]);
+                                        }
                                         ratelimit::set_local_ip(1, u32::from_be_bytes(up.dhcp.yiaddr));
                                         #[cfg(feature = "mcserve")]
                                         {
