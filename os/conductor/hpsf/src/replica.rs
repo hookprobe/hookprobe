@@ -39,13 +39,12 @@
 //! New snapshot trees, their records and the current objects are all published by the same single commit, and
 //! each snapshot built is read back object by object after it.
 //!
-//! **Under the event loop**, the copy step runs as [`Copier`]: bounded steps, each on one volume, the source's
-//! commit pinned while it runs. [`replicate`] and [`restore`] drive the same steps.
+//! **Under the event loop**, the copy and publish steps run as a [`Pass`]: bounded steps, each on one volume, the
+//! source's commit pinned while it runs. [`replicate`] and [`restore`] drive the same steps.
 //!
-//! Not in this slice: the publish and read-back steps under the event loop (each is one operation on volumes that
-//! answer at once); re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions of an
+//! Not in this slice: the record read-back under the event loop (one operation on volumes that answer at once); re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions of an
 //! object are copied once per version.
-use crate::object::{Extent, ObjectInfo, SnapshotInfo, Upload, LABEL_MAX, MANIFEST_MAX, MAX_SNAPSHOTS, STAGE_STEP};
+use crate::object::{Extent, ObjectInfo, SnapshotInfo, Upload, COMMIT_STEP, LABEL_MAX, MANIFEST_MAX, MAX_SNAPSHOTS, STAGE_STEP};
 use crate::root::Identity;
 use crate::{BlockDev, Fs, FsError, Ptr, BLOCK};
 use sha2::{Digest, Sha256};
@@ -232,8 +231,8 @@ pub fn restore<A: BlockDev, B: BlockDev>(secondary: &mut Fs<'_, A>, primary: &mu
 }
 
 fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mut [u8], dir: Dir) -> Result<ReplicaReport, FsError> {
-    // 1. Copy, in steps (the same steps the event loop runs, [`Copier`]).
-    let mut c = Copier::new();
+    // 1 and 2. Copy, then publish, in steps (the same steps the event loop runs, [`Pass`]).
+    let mut c = Pass::new(dir);
     let r: Result<(), FsError> = (|| {
         while let Some(side) = c.side() {
             match side {
@@ -246,17 +245,6 @@ fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mu
     let (plan, mut report) = c.finish(p);
     r?;
     let cur = p.tree;
-
-    // 2. Publish, as one transaction. Out of space: free what older roots held, and try once more.
-    report.copied = match publish(p, s, &mut report, dir, plan) {
-        Err(FsError::Full) => {
-            s.discard();
-            s.reclaim()?;
-            (report.removed, report.snapshots, report.snapshots_removed) = (0, 0, 0);
-            publish(p, s, &mut report, dir, plan)?
-        }
-        r => r?,
-    };
 
     // 3. Read back every record after the commit that published it: the current objects, every snapshot record,
     // and every object of each snapshot built. (Their chunks were read back in step 1.)
@@ -307,92 +295,6 @@ fn same_objects<X: BlockDev, Y: BlockDev>(x: &mut Fs<'_, X>, a: Ptr, y: &mut Fs<
     Ok(true)
 }
 
-/// Step 2: the current records, the removals, the snapshots, the empty staging table and the new `mirrors` (or
-/// generation floor), in one commit. Returns the current objects it wrote.
-fn publish<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, report: &mut ReplicaReport, dir: Dir, plan: Plan) -> Result<u64, FsError> {
-    // The chunks the copy step staged, as its last commit holds them.
-    let staged = s.committed.tree;
-    let cur = p.tree;
-    let (mut t, mut from, mut copied) = (0u32, 0u64, 0u64);
-    while let Some(id) = p.next_object(from)? {
-        from = id + 1;
-        let want = Want::read(p, id)?.ok_or(FsError::Corrupt)?;
-        if want.held_by(s)? {
-            continue;
-        }
-        let r = s.replica_record(staged, id, t, want.info.chunks, &mut |i| p.chunk_hash(id, i), want.manifest(), want.info.generation)?;
-        s.set_object_ptr(id, r)?;
-        copied += 1;
-        t += 1;
-    }
-    let mut from = 0u64;
-    while let Some(id) = s.next_object(from)? {
-        from = id + 1;
-        if p.object(id)?.is_none() {
-            s.set_object_ptr(id, Ptr::NONE)?;
-            report.removed += 1;
-        }
-    }
-    s.clear_staged()?;
-    for n in 0..MAX_SNAPSHOTS {
-        if plan.have & (1 << n) == 0 && s.snapshot(n)?.is_some() {
-            s.drop_snapshot(n)?;
-            report.snapshots_removed += 1;
-        }
-    }
-    // The working tree now holds exactly the current objects of the source, and only its snapshots.
-    for n in plan.builds() {
-        let ps = Snap::read(p, n)?.ok_or(FsError::Corrupt)?;
-        let w = s.tree;
-        let (base, strip) = match plan.prev(n) {
-            Some(m) => (s.snapshot_top(m)?.ok_or(FsError::Corrupt)?, false),
-            None => (w, true),
-        };
-        let top = s.with_tree(base, |s| {
-            if strip {
-                for m in 0..MAX_SNAPSHOTS {
-                    if s.snapshot(m)?.is_some() {
-                        s.drop_snapshot(m)?;
-                    }
-                }
-            }
-            let mut from = 0u64;
-            while let Some(id) = s.next_object(from)? {
-                from = id + 1;
-                if Want::read_in(p, ps.top, id)?.is_none() {
-                    s.set_object_ptr(id, Ptr::NONE)?;
-                }
-            }
-            let mut from = 0u64;
-            while let Some(id) = p.with_tree(ps.top, |f| f.next_object(from))? {
-                from = id + 1;
-                let want = Want::read_in(p, ps.top, id)?.ok_or(FsError::Corrupt)?;
-                if want.held_by(s)? {
-                    continue;
-                }
-                let r = if want.same(&Want::read_in(p, cur, id)?) {
-                    s.with_tree(w, |f| f.object_ptr(id))?
-                } else {
-                    let r = s.replica_record(staged, id, t, want.info.chunks, &mut |i| p.with_tree(ps.top, |f| f.chunk_hash(id, i)), want.manifest(), want.info.generation)?;
-                    t += 1;
-                    r
-                };
-                s.set_object_ptr(id, r)?;
-            }
-            Ok(s.tree)
-        })?;
-        s.put_snapshot(n, ps.info.generation, ps.info.lock_until, ps.label(), top)?;
-        report.snapshots += 1;
-    }
-    match dir {
-        Dir::Out => s.id = Identity { mirrors: p.generation(), ..s.committed.id },
-        Dir::Back { floor } => s.floor = floor,
-    }
-    s.dirty = true;
-    s.commit()?;
-    Ok(copied)
-}
-
 impl<'m, D: BlockDev> Fs<'m, D> {
     /// Drop every change since the last commit.
     pub(crate) fn discard(&mut self) {
@@ -411,7 +313,7 @@ fn step_buf(buf: &mut [u8]) -> Result<&mut [u8], FsError> {
     buf.get_mut(..n * BLOCK).ok_or(FsError::Size)
 }
 
-/// Which volume the next step of a [`Copier`] runs on.
+/// Which volume the next step of a [`Pass`] runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     /// The volume copied from: the primary for [`replicate`], the secondary for [`restore`]. Its steps only read.
@@ -420,12 +322,13 @@ pub enum Side {
     Dest,
 }
 
-/// Where a [`Copier`] stands: what its next step does.
+/// Where a [`Pass`] stands: what its next step does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum At {
-    /// Source: take its last commit as the copy's source, and pin it.
+    // The copy step.
+    /// Source: take its last commit as the pass's source, and pin it.
     Start,
-    /// Dest: commit, and drop the cache, so what is read back comes from the medium.
+    /// Dest: check the pair, commit, and drop the cache, so what is read back comes from the medium.
     Begin,
     /// Source: snapshot `n`'s record (`n` = [`MAX_SNAPSHOTS`]: planning is done).
     PlanRead(u64),
@@ -453,6 +356,43 @@ enum At {
     Verify(usize),
     /// Dest: out of space: reclaim, then begin chunk `i` again.
     Reclaim(usize),
+    // The publish step: one transaction on the destination, committed by its last step.
+    /// Source: the next current object, and its record.
+    PubNext,
+    /// Dest: whether it holds that record already; if not, build it.
+    PubHeld,
+    /// Source: the declared hashes of the next chunks the record build takes.
+    Hashes,
+    /// Dest: one step of the record build; the record goes into the current objects or the snapshot being built.
+    Build,
+    /// Dest: the next object the destination holds, to remove it if the source has none.
+    RmNext,
+    /// Source: whether it has that object.
+    RmCheck,
+    /// Dest: remove it.
+    Rm,
+    /// Dest: remove snapshot `n` if the source has none (`n` = [`MAX_SNAPSHOTS`]: on to the builds).
+    DropSnap(u64),
+    /// Source: the record of the next snapshot to build, after snapshot `n - 1` (or the first, for 0).
+    SnSrc(u64),
+    /// Dest: the base of snapshot `n`'s tree: its copy of the snapshot below, or the current objects.
+    SnBase(u64),
+    /// Dest: the next object of the tree being built, to remove it if the source's snapshot has none.
+    SnRmNext,
+    /// Source: whether the source's snapshot has that object.
+    SnRmCheck,
+    /// Dest: remove it from the tree being built.
+    SnRm,
+    /// Source: the next object of the source's snapshot.
+    SnAddNext,
+    /// Dest: put it into the tree being built: held already, the current record, or a record built now.
+    SnAdd,
+    /// Dest: record snapshot `n` with the tree built.
+    SnPut(u64),
+    /// Dest: empty the staging table, record what the replica mirrors, and commit.
+    Publish,
+    /// Dest: out of space while publishing: reclaim, then publish again from the start.
+    PubReclaim,
     Done,
 }
 
@@ -463,28 +403,37 @@ enum List {
     Snap(u64),
 }
 
-/// The copy step of a pass, as bounded steps for the kernel's event loop (`docs/storage/kernel-interface-requirements.md`,
-/// section 4): each step runs on one volume ([`Copier::side`]), inside that volume's [`Fs::run`], and touches at
-/// most [`STAGE_STEP`] chunk blocks. Data moves between the volumes in the caller's buffer (whole blocks, up to
-/// [`STAGE_STEP`] of them used): a source step reads into it, the next destination step writes from it.
+/// A replication pass ([`replicate`]) or a recovery ([`restore`]) as bounded steps for the kernel's event loop
+/// (`docs/storage/kernel-interface-requirements.md`, section 4): each step runs on one volume ([`Pass::side`]),
+/// inside that volume's [`Fs::run`], and touches at most [`STAGE_STEP`] chunk blocks or [`COMMIT_STEP`] chunk
+/// hashes. Data moves between the volumes in the caller's buffer (whole blocks, up to [`STAGE_STEP`] of them used)
+/// and in the pass itself (a record, a snapshot record, up to [`COMMIT_STEP`] hashes: about 3 KiB in all).
 ///
-/// A step changes the copier only when it completes, so a step that [`Fs::run`] undid is run again unchanged.
+/// A step changes the pass only when it completes, so a step that [`Fs::run`] undid is run again unchanged.
 /// [`replicate`] and [`restore`] drive the same steps on volumes that answer at once.
 ///
-/// What it does is the copy step described in the module documentation: every object version the destination
-/// lacks has its chunks staged there under transfers numbered in a fixed order, committed every
-/// [`COMMIT_EVERY`] chunks and then read back from the medium; a chunk an earlier pass staged with the right hash
-/// is read back instead of copied, and copied again if that fails. The source's last commit at the first step is
-/// pinned (a reclaim keeps it) until [`Copier::release`], so the source may take commits between steps.
+/// - **Copy** (the module documentation's step 1): every object version the destination lacks has its chunks
+///   staged there under transfers numbered in a fixed order, committed every [`COMMIT_EVERY`] chunks and then read
+///   back from the medium; a chunk an earlier pass staged with the right hash is read back instead of copied, and
+///   copied again if that fails.
+/// - **Publish** (step 2): records are built from the staged chunks a few at a time ([`COMMIT_STEP`] hashes from
+///   the source per step), objects the source lacks are removed, snapshot trees are built object by object, and
+///   nothing is committed until the last step: the destination shows the previous replica or this one, whole.
+///   Out of space, the destination drops the transaction, reclaims, and publishes again once.
+///
+/// The source's last commit at the first step is pinned (a reclaim keeps it) until [`Pass::release`], so the source
+/// may take commits between steps. The read-back of the records (step 3) is not yet in steps.
 #[derive(Clone)]
-pub struct Copier {
+pub struct Pass {
+    dir: Dir,
     at: At,
     /// The state after the batch lands.
     after: At,
-    /// The source's last commit as of [`Copier::new`]: its current objects.
+    /// The source's last commit as of the first step: its current objects, and its generation.
     cur: Ptr,
+    generation: u64,
     list: List,
-    /// The tree whose objects are being copied, and (for a snapshot) the source's snapshot just below it.
+    /// The tree whose objects are being copied or published, and (for a snapshot) the source's snapshot just below.
     src: Ptr,
     prev: Ptr,
     from: u64,
@@ -494,29 +443,39 @@ pub struct Copier {
     t: u32,
     x: Extent,
     up: Option<Upload>,
-    /// Blocks read or written of the chunk in hand, and its hash so far (a read-back).
+    /// Blocks read or written of the chunk in hand, and its hash so far (a read-back); or chunks a record build took.
     done: u32,
     h: Sha256,
     reclaimed: bool,
     batch: [(u32, u16); COMMIT_EVERY as usize],
     batched: usize,
+    /// Publish: the hashes the next build step takes, the object a removal is about, the tree being built.
+    window: [[u8; 32]; COMMIT_STEP],
+    windowed: usize,
+    id: u64,
+    flag: bool,
+    tree: Ptr,
     report: ReplicaReport,
 }
 
-impl Default for Copier {
-    fn default() -> Self {
-        Self::new()
+impl Pass {
+    /// A replication pass, from a primary (the source) to its secondary.
+    pub fn replicate() -> Self {
+        Self::new(Dir::Out)
     }
-}
 
-impl Copier {
-    /// A copy of the source's last commit as its first step finds it ([`Fs::reclaim`] keeps that commit's tree from
-    /// then until [`Copier::release`]).
-    pub fn new() -> Self {
+    /// A recovery, from a secondary (the source) to a replacement primary that holds nothing yet.
+    pub fn restore() -> Self {
+        Self::new(Dir::Back { floor: 0 })
+    }
+
+    fn new(dir: Dir) -> Self {
         Self {
+            dir,
             at: At::Start,
             after: At::Done,
             cur: Ptr::NONE,
+            generation: 0,
             list: List::Current,
             src: Ptr::NONE,
             prev: Ptr::NONE,
@@ -532,22 +491,27 @@ impl Copier {
             reclaimed: false,
             batch: [(0, 0); COMMIT_EVERY as usize],
             batched: 0,
+            window: [[0; 32]; COMMIT_STEP],
+            windowed: 0,
+            id: 0,
+            flag: false,
+            tree: Ptr::NONE,
             report: ReplicaReport::default(),
         }
     }
 
-    /// The volume the next step runs on; `None` when the copy is done.
+    /// The volume the next step runs on; `None` when the pass is done.
     pub fn side(&self) -> Option<Side> {
         match self.at {
             At::Done => None,
-            At::Start | At::PlanRead(_) | At::Next | At::Extent(_) | At::Read(_) => Some(Side::Source),
+            At::Start | At::PlanRead(_) | At::Next | At::Extent(_) | At::Read(_) | At::PubNext | At::Hashes | At::RmCheck | At::SnSrc(_) | At::SnRmCheck | At::SnAddNext => Some(Side::Source),
             _ => Some(Side::Dest),
         }
     }
 
-    /// Chunks copied, and chunks found staged and read back, so far.
-    pub fn progress(&self) -> (u64, u64) {
-        (self.report.chunks, self.report.resumed)
+    /// What the pass has done so far (complete once [`Pass::side`] is `None`, except the counts the read-back adds).
+    pub fn report(&self) -> ReplicaReport {
+        self.report
     }
 
     /// Unpin the source (done, or given up): the plan and the counts.
@@ -556,8 +520,8 @@ impl Copier {
         (self.plan, self.report)
     }
 
-    /// Give the copy up (or end it): unpin the source. Chunks it committed stay staged on the destination, and the
-    /// next pass finds them.
+    /// End the pass, or give it up: unpin the source. A pass given up before its last step leaves the destination at
+    /// its last commit: the previous replica, with the chunks the copy committed staged for the next pass.
     pub fn release<A: BlockDev>(self, source: &mut Fs<'_, A>) {
         self.finish(source);
     }
@@ -570,12 +534,32 @@ impl Copier {
         Ok(())
     }
 
-    /// One step on the destination.
+    /// One step on the destination. On an error the destination should drop its uncommitted changes (a publish under
+    /// way): [`replicate`] and [`restore`] do.
     pub fn step_dest<B: BlockDev>(&mut self, s: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<(), FsError> {
         let mut c = self.clone();
-        c.dest(s, buf)?;
-        *self = c;
-        Ok(())
+        match c.dest(s, buf) {
+            // Out of space while publishing: drop the transaction, reclaim, and publish again, once.
+            Err(FsError::Full) if c.publishing() && !self.reclaimed => {
+                s.discard();
+                let mut c = self.clone();
+                c.at = At::PubReclaim;
+                *self = c;
+                Ok(())
+            }
+            Err(e) => Err(e),
+            Ok(()) => {
+                *self = c;
+                Ok(())
+            }
+        }
+    }
+
+    fn publishing(&self) -> bool {
+        !matches!(
+            self.at,
+            At::Start | At::Begin | At::PlanRead(_) | At::PlanCmp(_) | At::Next | At::Held | At::Extent(_) | At::Check(_) | At::Resume(_) | At::Stage(_) | At::Read(_) | At::Write(..) | At::Land | At::Verify(_) | At::Reclaim(_) | At::Done
+        )
     }
 
     fn want(&self) -> Result<&Want, FsError> {
@@ -612,10 +596,27 @@ impl Copier {
         Ok((self.t, u16::try_from(i).map_err(|_| FsError::TooLarge)?))
     }
 
+    /// The object in hand needs its record built on the destination, under the next transfer.
+    fn start_build(&mut self) {
+        (self.done, self.windowed) = (0, 0);
+        self.at = At::Hashes;
+    }
+
+    /// Publish from the start: the current objects first.
+    fn start_publish(&mut self) {
+        (self.list, self.src, self.prev, self.from, self.t) = (List::Current, self.cur, Ptr::NONE, 0, 0);
+        let r = &mut self.report;
+        (r.copied, r.removed, r.snapshots, r.snapshots_removed) = (0, 0, 0, 0);
+        self.at = At::PubNext;
+    }
+
     fn source<A: BlockDev>(&mut self, p: &mut Fs<'_, A>, buf: &mut [u8]) -> Result<(), FsError> {
         match self.at.clone() {
             At::Start => {
-                (self.cur, self.src) = (p.committed.tree, p.committed.tree);
+                (self.cur, self.src, self.generation) = (p.committed.tree, p.committed.tree, p.committed.generation);
+                if let Dir::Back { .. } = self.dir {
+                    self.dir = Dir::Back { floor: p.committed.id.mirrors };
+                }
                 p.pinned = self.cur;
                 self.at = At::Begin;
             }
@@ -666,7 +667,7 @@ impl Copier {
                                 (self.list, self.from) = (List::Snap(n), 0);
                             }
                             None => {
-                                self.after = At::Done;
+                                self.after = At::PubNext;
                                 self.at = At::Land;
                             }
                         }
@@ -684,6 +685,71 @@ impl Copier {
                 let out = step_buf(buf)?;
                 let (n, _) = p.with_tree(src, |f| f.chunk_part(id, i, done, out))?;
                 self.at = At::Write(i, n);
+            }
+            At::PubNext => {
+                let (cur, from) = (self.cur, self.from);
+                match p.with_tree(cur, |f| f.next_object(from))? {
+                    Some(id) => {
+                        self.from = id + 1;
+                        self.want = Some(Want::read_in(p, cur, id)?.ok_or(FsError::Corrupt)?);
+                        self.at = At::PubHeld;
+                    }
+                    None => {
+                        self.from = 0;
+                        self.at = At::RmNext;
+                    }
+                }
+            }
+            At::Hashes => {
+                let (id, n) = (self.want()?.info.id, self.want()?.info.chunks);
+                let (src, first) = (self.src, self.done as usize);
+                let k = COMMIT_STEP.min(n - first.min(n));
+                let mut window = self.window;
+                p.with_tree(src, |f| {
+                    for (j, w) in window.iter_mut().enumerate().take(k) {
+                        *w = f.chunk_hash(id, first + j)?;
+                    }
+                    Ok(())
+                })?;
+                (self.window, self.windowed) = (window, k);
+                self.at = At::Build;
+            }
+            At::RmCheck => {
+                let (cur, id) = (self.cur, self.id);
+                self.flag = p.with_tree(cur, |f| f.object(id))?.is_none();
+                self.at = if self.flag { At::Rm } else { At::RmNext };
+            }
+            At::SnSrc(after) => match self.plan.builds().find(|n| *n >= after) {
+                Some(n) => {
+                    let cur = self.cur;
+                    let snap = p.with_tree(cur, |f| Snap::read(f, n))?.ok_or(FsError::Corrupt)?;
+                    (self.src, self.list) = (snap.top, List::Snap(n));
+                    self.snap = Some(snap);
+                    self.at = At::SnBase(n);
+                }
+                None => self.at = At::Publish,
+            },
+            At::SnRmCheck => {
+                let (src, id) = (self.src, self.id);
+                self.flag = Want::read_in(p, src, id)?.is_none();
+                self.at = if self.flag { At::SnRm } else { At::SnRmNext };
+            }
+            At::SnAddNext => {
+                let (src, from) = (self.src, self.from);
+                match p.with_tree(src, |f| f.next_object(from))? {
+                    Some(id) => {
+                        self.from = id + 1;
+                        let want = Want::read_in(p, src, id)?.ok_or(FsError::Corrupt)?;
+                        // The current record serves if it is the same version.
+                        self.flag = want.same(&Want::read_in(p, self.cur, id)?);
+                        self.want = Some(want);
+                        self.at = At::SnAdd;
+                    }
+                    None => match self.list {
+                        List::Snap(n) => self.at = At::SnPut(n),
+                        List::Current => return Err(FsError::Corrupt),
+                    },
+                }
             }
             _ => return Err(FsError::Busy),
         }
@@ -778,6 +844,10 @@ impl Copier {
             At::Verify(k) if k >= self.batched => {
                 self.batched = 0;
                 self.at = core::mem::replace(&mut self.after, At::Done);
+                if self.at == At::PubNext {
+                    self.reclaimed = false;
+                    self.start_publish();
+                }
             }
             At::Verify(k) => {
                 let (t, i) = self.batch.get(k).copied().ok_or(FsError::Corrupt)?;
@@ -796,6 +866,127 @@ impl Copier {
                 s.reclaim()?;
                 self.reclaimed = true;
                 self.at = At::Stage(i);
+            }
+            At::PubHeld => {
+                if self.want()?.held_by(s)? {
+                    self.at = At::PubNext;
+                } else {
+                    self.start_build();
+                }
+            }
+            At::Build => {
+                let w = self.want.clone().ok_or(FsError::Corrupt)?;
+                let (first, n) = (self.done as usize, w.info.chunks);
+                let window = self.window.get(..self.windowed).ok_or(FsError::Corrupt)?;
+                match s.build_step(w.info.id, self.t, n, first, window, w.manifest(), Some(w.info.generation))? {
+                    None => {
+                        self.done = (first + COMMIT_STEP).min(n) as u32;
+                        self.at = At::Hashes;
+                    }
+                    Some((r, _)) => {
+                        self.t += 1;
+                        match self.list {
+                            List::Current => {
+                                s.set_object_ptr(w.info.id, r)?;
+                                self.report.copied += 1;
+                                self.at = At::PubNext;
+                            }
+                            List::Snap(_) => {
+                                self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(w.info.id, r).map(|_| f.tree))?;
+                                self.at = At::SnAddNext;
+                            }
+                        }
+                    }
+                }
+            }
+            At::RmNext => match s.next_object(self.from)? {
+                Some(id) => {
+                    (self.id, self.from) = (id, id + 1);
+                    self.at = At::RmCheck;
+                }
+                None => self.at = At::DropSnap(0),
+            },
+            At::Rm => {
+                s.set_object_ptr(self.id, Ptr::NONE)?;
+                self.report.removed += 1;
+                self.at = At::RmNext;
+            }
+            At::DropSnap(n) if n >= MAX_SNAPSHOTS => self.at = At::SnSrc(0),
+            At::DropSnap(n) => {
+                if self.plan.have & (1 << n) == 0 && s.snapshot(n)?.is_some() {
+                    s.drop_snapshot(n)?;
+                    self.report.snapshots_removed += 1;
+                }
+                self.at = At::DropSnap(n + 1);
+            }
+            At::SnBase(n) => {
+                // The copy of the snapshot just below, or the current objects without the snapshots and the staging
+                // table (which the published tree does not have).
+                self.tree = match self.plan.prev(n) {
+                    Some(m) => s.snapshot_top(m)?.ok_or(FsError::Corrupt)?,
+                    None => {
+                        let w = s.tree;
+                        s.with_tree(w, |f| {
+                            f.clear_table(crate::object::SNAPSHOTS)?;
+                            f.clear_table(crate::object::STAGED)?;
+                            Ok(f.tree)
+                        })?
+                    }
+                };
+                self.from = 0;
+                self.at = At::SnRmNext;
+            }
+            At::SnRmNext => {
+                let (tree, from) = (self.tree, self.from);
+                match s.with_tree(tree, |f| f.next_object(from))? {
+                    Some(id) => {
+                        (self.id, self.from) = (id, id + 1);
+                        self.at = At::SnRmCheck;
+                    }
+                    None => {
+                        self.from = 0;
+                        self.at = At::SnAddNext;
+                    }
+                }
+            }
+            At::SnRm => {
+                let id = self.id;
+                self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(id, Ptr::NONE).map(|_| f.tree))?;
+                self.at = At::SnRmNext;
+            }
+            At::SnAdd => {
+                let w = self.want.clone().ok_or(FsError::Corrupt)?;
+                let id = w.info.id;
+                if s.with_tree(self.tree, |f| w.held_by(f))? {
+                    self.at = At::SnAddNext;
+                } else if self.flag {
+                    let r = s.object_ptr(id)?;
+                    self.tree = s.with_tree(self.tree, |f| f.set_object_ptr(id, r).map(|_| f.tree))?;
+                    self.at = At::SnAddNext;
+                } else {
+                    self.start_build();
+                }
+            }
+            At::SnPut(n) => {
+                let snap = self.snap.clone().ok_or(FsError::Corrupt)?;
+                s.put_snapshot(n, snap.info.generation, snap.info.lock_until, snap.label(), self.tree)?;
+                self.report.snapshots += 1;
+                self.at = At::SnSrc(n + 1);
+            }
+            At::Publish => {
+                s.clear_staged()?;
+                match self.dir {
+                    Dir::Out => s.id = Identity { mirrors: self.generation, ..s.committed.id },
+                    Dir::Back { floor } => s.floor = floor,
+                }
+                s.dirty = true;
+                s.commit()?;
+                self.at = At::Done;
+            }
+            At::PubReclaim => {
+                s.reclaim()?;
+                self.reclaimed = true;
+                self.start_publish();
             }
             _ => return Err(FsError::Busy),
         }
