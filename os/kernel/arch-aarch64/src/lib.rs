@@ -270,6 +270,9 @@ pub fn on_panic(info: &core::panic::PanicInfo) -> ! {
     }
 }
 
+/// The boot core's stack: painted at boot, canary + high-water mark (every target).
+pub mod bootstack;
+
 /// ADR 0061 M3/D3 (gap PS-27), BENCH feature `framefree`: the frame allocator with free shared by both MMU backends.
 #[cfg(feature = "framefree")]
 pub mod framefree;
