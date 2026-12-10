@@ -111,6 +111,17 @@ fn main() {
         build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-httplens", "el0httplens-target", feat, "el0_httplens.elf");
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/httplensabi.rs").display());
         println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/httplens").display());
+        // doc 100 §4.1 "lens": the last commit that touched hal::httplens (the pin the scorer checks)
+        let lens = std::process::Command::new("git")
+            .args(["log", "-1", "--format=%h", "--abbrev=8", "--", "../hal/src/httplens"])
+            .current_dir(&dir)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".into());
+        println!("cargo:rustc-env=HTTPLENS_COMMIT={lens}");
     }
     if std::env::var("CARGO_FEATURE_MCTLS").is_ok() {
         build_el0_tlshost(&dir, &std::env::var("OUT_DIR").unwrap());

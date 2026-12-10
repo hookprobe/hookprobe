@@ -823,6 +823,18 @@ pub fn handle(req: &Req, st: &McState, auth: &mut Auth, now_ms: u64, rand16: imp
             arch_aarch64::nat::for_each_flow(st.ticks_at_ms(now_ms), &mut |_| nf += 1);
             st.render_evidence_stats(nf, crate::shield::totals().0, w)
         }),
+        // doc 100 (bench HTTP lens): each closed UTC day's volume fields + the sha256 of its full line; today so far
+        #[cfg(feature = "httplens")]
+        "/api/httplens/days" => json(scratch, crate::httplens::dayline::render_days),
+        // the full committed line of a closed day, for the collector (stored unread until the look, doc 100 §4.2)
+        #[cfg(feature = "httplens")]
+        "/api/httplens/day" => {
+            let mut db = [0u8; 96];
+            match query_str(req.query, "d", &mut db).and_then(|d| crate::httplens::dayline::full_line(d.as_bytes())) {
+                Some((line, _)) => json(scratch, |w| w.raw(core::str::from_utf8(line).unwrap_or("{}"))),
+                None => json(scratch, |w| w.raw("{\"error\":\"no such day kept (d=YYYY-MM-DD, the last 8 closed UTC days)\"}")).with_status(404),
+            }
+        }
         "/api/evidence/graph" => {
             let mut nb = [0u8; 96];
             match query_str(req.query, "node", &mut nb) {
