@@ -178,8 +178,8 @@
    "derivatives": "unclear",
    "share_alike": false,
    "attribution_required": true,
-   "notes": "Per-source terms from the feeds research pass.",
-   "verified_on": "2026-11-18"
+   "notes": "Terms page (2026-12-10) covers reporter accounts only; no grant for list use, redistribution or training.",
+   "verified_on": "2026-12-10"
   },
   {
    "id": "bot-iot-terms",
@@ -753,7 +753,7 @@
   },
   {
    "id": "et-compromised-ips-terms",
-   "name": "Unclear (question raised on ET community forum; answer not read)",
+   "name": "GPL-2.0 per an ET Team forum answer (no licence text with the file; third-party source)",
    "spdx": null,
    "url": "https://community.emergingthreats.net/t/licensing-is-the-compromised-ips-list-also-open/676",
    "class": "UNKNOWN",
@@ -763,8 +763,8 @@
    "derivatives": "unclear",
    "share_alike": false,
    "attribution_required": true,
-   "notes": "Per-source terms from the feeds research pass.",
-   "verified_on": "2026-11-18"
+   "notes": "ET Team (staff) on forum thread 676, 2023-06-20: third-party sourced, 'free to download and use via GPL 2.0'. Not reclassified: a forum answer, no licence file, upstream unnamed. Reclassifying is the operator's call.",
+   "verified_on": "2026-12-10"
   },
   {
    "id": "et-open-terms",
@@ -1713,7 +1713,7 @@
   },
   {
    "id": "phishtank-terms",
-   "name": "Cisco end-user licence agreement linked as Terms of Use",
+   "name": "PhishTank FAQ: free; API use OK for commercial and non-commercial use (no data licence)",
    "spdx": null,
    "url": "https://www.phishtank.com/developer_info.php",
    "class": "UNKNOWN",
@@ -1723,8 +1723,8 @@
    "derivatives": "unclear",
    "share_alike": false,
    "attribution_required": true,
-   "notes": "Per-source terms from the feeds research pass.",
-   "verified_on": "2026-11-18"
+   "notes": "FAQ (2026-12-10): data free via the API; commercial use of the API 'is OK'. Silent on redistribution and training. Not reclassified; reclassifying is the operator's call.",
+   "verified_on": "2026-12-10"
   },
   {
    "id": "pl-certpl-warning-list-terms",
