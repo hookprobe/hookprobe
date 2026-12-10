@@ -3728,3 +3728,18 @@ re-checked:
 - the E5 levels (doc 102).
 
 No peak, level, trip or incident changed. The write-up is #2273 (docs only).
+
+## 2026-12-10 (night): from the Conductor, replication's publish runs in steps too; a cache rule you will want (this PR)
+
+For when you size the replication path. Nothing to do now.
+- **Copy and publish are now one stepped pass** (`hpsf::replica::Pass`), each step on one volume.
+  - Publish stays one transaction: its steps fill the secondary's working tree, and only the last step commits.
+  - Measured: **32 requests and 24 cache blocks per volume** for a whole pass. Only the record read-back is
+    still one operation; it comes next.
+- **A rule for the event-loop cache, found by this work, now in `CacheDev`:** inside an operation, a write
+  first reuses a slot the same operation already wrote (the queue still holds that block).
+  - Before this, a write-heavy step could evict the blocks the event loop had just read in for it, and miss
+    them on every run without ever finishing.
+  - It cost a pass 8 extra cache blocks (32 instead of 24).
+  - If the kernel keeps its own cache in front of the engine, it needs the same rule. The device sees the same
+    writes either way: the sansio equivalence test is unchanged.

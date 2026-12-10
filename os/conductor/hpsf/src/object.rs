@@ -587,6 +587,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         self.set(staged_key(transfer, BUILD_INDEX), Ptr::NONE)
     }
 
+    /// Remove every key of `table` from the working tree (one range removal: bounded, whatever it held).
+    pub(crate) fn clear_table(&mut self, table: u64) -> Result<(), FsError> {
+        self.clear(key(table, 0), key(table + 1, 0))
+    }
+
     /// Remove every key in `lo..hi` from the working tree.
     fn clear(&mut self, lo: u64, hi: u64) -> Result<(), FsError> {
         let top = tree::clear_range(&mut self.dev, self.node, &mut self.space, self.tree, lo, hi)?;
@@ -623,10 +628,25 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// it was; chunks it took are no longer reported by [`Fs::staged`]. A different `id` or chunk count while a
     /// build is under way is [`FsError::Mismatch`] ([`Fs::abandon_transfer`] drops the build).
     pub fn commit_object_step(&mut self, id: u64, transfer: u32, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<Option<u64>, FsError> {
+        match self.build_step(id, transfer, hashes.len(), 0, hashes, manifest, None)? {
+            Some((p, generation)) => {
+                self.set(key(OBJECTS, id), p)?;
+                Ok(Some(generation))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// One step of building object `id`'s record from staged chunks `0..n` of `transfer` (see
+    /// [`Fs::commit_object_step`]), without setting the object: `Some((record, generation))` when it is written.
+    /// `window` holds the declared hashes of chunks `first..first + window.len()`, which must cover the chunks this
+    /// step takes (up to [`COMMIT_STEP`] from where the build stands). `generation`: the record's, or `None` for
+    /// the next of `id` in this tree.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_step(&mut self, id: u64, transfer: u32, n: usize, first: usize, window: &[[u8; 32]], manifest: &[u8], generation: Option<u64>) -> Result<Option<(Ptr, u64)>, FsError> {
         if id >> TABLE_SHIFT != 0 || transfer >> 24 != 0 {
             return Err(FsError::Key);
         }
-        let n = hashes.len();
         if n > MAX_CHUNKS || manifest.len() > MANIFEST_MAX {
             return Err(FsError::TooLarge);
         }
@@ -650,11 +670,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             (0, Merkle::new())
         };
         if done == n {
-            let generation = self.finish_build(id, n, &b, &merkle, manifest)?;
+            let r = self.finish_build(id, n, &b, &merkle, manifest, generation)?;
             if existed {
                 self.set(bk, Ptr::NONE)?;
             }
-            return Ok(Some(generation));
+            return Ok(Some(r));
         }
         let end = (done + COMMIT_STEP).min(n);
         let mut list = [0u8; BLOCK];
@@ -666,7 +686,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 return Err(FsError::Missing);
             }
             let x = staged_extent(&self.scratch)?.ok_or(FsError::Missing)?;
-            if Some(&x.hash) != hashes.get(i) {
+            if Some(&x.hash) != i.checked_sub(first).and_then(|k| window.get(k)) {
                 return Err(FsError::Mismatch);
             }
             merkle.push(&x.hash);
@@ -689,9 +709,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(None)
     }
 
-    /// The last step of a commit: the record from the build block `b` (chunks `0..n` all taken), and the object set
-    /// to it. Returns the generation.
-    fn finish_build(&mut self, id: u64, n: usize, b: &Block, merkle: &Merkle, manifest: &[u8]) -> Result<u64, FsError> {
+    /// The last step of a build: the record from the build block `b` (chunks `0..n` all taken), with `generation`
+    /// (or the next of `id` in this tree). Returns the record and its generation; the caller sets it.
+    fn finish_build(&mut self, id: u64, n: usize, b: &Block, merkle: &Merkle, manifest: &[u8], generation: Option<u64>) -> Result<(Ptr, u64), FsError> {
         let big = n > INLINE_CHUNKS;
         let mut rec = [0u8; BLOCK];
         if big {
@@ -702,68 +722,14 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             read_checked(&mut self.dev, list_ptr(b, 0), &mut list)?;
             put(&mut rec, REC_HEAD + MANIFEST_MAX, list.get(..n * EXT_BYTES).ok_or(FsError::Corrupt)?);
         }
-        let generation = if self.load(key(OBJECTS, id))? { record_info(&self.scratch)?.generation + 1 } else { 1 };
-        record_head(&mut rec, big, id, generation, n, manifest, &merkle.root());
-        let p = write_meta(&mut self.dev, &mut self.space, &rec)?;
-        self.set(key(OBJECTS, id), p)?;
-        Ok(generation)
-    }
-
-    /// Write object `id`'s record from chunks `0..n` of `transfer` as staged in this tree, chunk `i` having to hash
-    /// to `hash_of(i)`, with `generation` (or the next one for `id`): the pointer to it and the generation. The tree
-    /// does not change. A large object's extent lists are written as they fill: fixed memory, whatever `n`.
-    #[allow(clippy::type_complexity)]
-    fn build_record(&mut self, id: u64, transfer: u32, n: usize, hash_of: &mut dyn FnMut(usize) -> Result<[u8; 32], FsError>, manifest: &[u8], generation: Option<u64>) -> Result<(Ptr, u64), FsError> {
-        if id >> TABLE_SHIFT != 0 || transfer >> 24 != 0 {
-            return Err(FsError::Key);
-        }
-        if n > MAX_CHUNKS || manifest.len() > MANIFEST_MAX || n > usize::from(u16::MAX) + 1 {
-            return Err(FsError::TooLarge);
-        }
-        let big = n > INLINE_CHUNKS;
-        let mut rec = [0u8; BLOCK];
-        let mut list = [0u8; BLOCK];
-        let mut merkle = Merkle::new();
-        for i in 0..n {
-            let want = hash_of(i)?;
-            if !self.load(staged_key(transfer, i as u16))? {
-                return Err(FsError::Missing);
-            }
-            let mut x = Extent::default();
-            each_extent(&self.scratch, &mut |e| x = e)?;
-            if x.hash != want {
-                return Err(FsError::Mismatch);
-            }
-            merkle.push(&want);
-            if !big {
-                x.put(&mut rec, REC_HEAD + MANIFEST_MAX + i * EXT_BYTES);
-                continue;
-            }
-            let k = i % LIST_EXTENTS;
-            x.put(&mut list, k * EXT_BYTES);
-            if k == LIST_EXTENTS - 1 || i == n - 1 {
-                let p = write_meta(&mut self.dev, &mut self.space, &list)?;
-                let j = i / LIST_EXTENTS;
-                if let Some(d) = rec.get_mut(LISTS_AT + j * Ptr::BYTES..LISTS_AT + (j + 1) * Ptr::BYTES) {
-                    p.put(d);
-                }
-                list.fill(0);
-            }
-        }
         let generation = match generation {
             Some(g) => g,
             None if self.load(key(OBJECTS, id))? => record_info(&self.scratch)?.generation + 1,
             None => 1,
         };
         record_head(&mut rec, big, id, generation, n, manifest, &merkle.root());
-        Ok((write_meta(&mut self.dev, &mut self.space, &rec)?, generation))
-    }
-
-    /// Replication's record: as [`Fs::commit_object`] writes it, with the primary's `generation`, from chunks
-    /// staged in the tree `staged` (a committed tree). Returns the pointer; no tree changes ([`crate::replica`]).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn replica_record(&mut self, staged: Ptr, id: u64, transfer: u32, n: usize, hash_of: &mut dyn FnMut(usize) -> Result<[u8; 32], FsError>, manifest: &[u8], generation: u64) -> Result<Ptr, FsError> {
-        self.with_tree(staged, |fs| fs.build_record(id, transfer, n, hash_of, manifest, Some(generation))).map(|(p, _)| p)
+        let p = write_meta(&mut self.dev, &mut self.space, &rec)?;
+        Ok((p, generation))
     }
 
     /// Run `f` with the tree `top` in place of the working tree, then put the working tree back (and whatever

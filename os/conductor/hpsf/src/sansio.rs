@@ -105,16 +105,20 @@ impl<'c> CacheDev<'c> {
         self.slots.iter().position(|s| s.block == n)
     }
 
-    /// A slot for block `n`: its own, an empty one, or the one used longest ago. During an operation
-    /// (`in_op`), a slot that operation read is not taken (it may read it again, and it would miss); one it wrote
-    /// may be, because the queue still holds that block until the event loop has written it ([`CacheDev::queued`]).
+    /// A slot for block `n`: its own, an empty one, one the running operation wrote, or the one used longest ago.
+    /// During an operation (`in_op`), a slot that operation read is not taken (it may read it again, and it would
+    /// miss); one it wrote may be, and is taken first, because the queue still holds that block until the event loop
+    /// has written it ([`CacheDev::queued`]).
     /// Between operations any slot may be taken.
     fn slot_for(&mut self, n: u64, in_op: bool) -> Option<usize> {
         if let Some(i) = self.slot_of(n) {
             return Some(i);
         }
         let op = self.op;
-        let i = self.slots.iter().enumerate().filter(|(_, s)| !in_op || s.op < op || s.written == op).min_by_key(|(_, s)| (s.block != u64::MAX, s.used)).map(|(i, _)| i)?;
+        // Within an operation, a slot it wrote goes first (the queue still answers for it), so its writes do not
+        // evict the blocks the event loop just read in for it; otherwise an operation that writes more than the
+        // cache holds before reading those blocks would miss them on every run.
+        let i = self.slots.iter().enumerate().filter(|(_, s)| !in_op || s.op < op || s.written == op).min_by_key(|(_, s)| (s.block != u64::MAX, !(in_op && s.written == op), s.used)).map(|(i, _)| i)?;
         if let Some(s) = self.slots.get_mut(i) {
             s.block = n;
         }

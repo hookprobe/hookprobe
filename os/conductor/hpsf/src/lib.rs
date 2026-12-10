@@ -464,7 +464,7 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) id: Identity,
     /// The least generation the next commit takes (0: none). A restore raises it ([`replica::restore`]).
     pub(crate) floor: u64,
-    /// A tree a stepped replication pass is reading ([`replica::Copier`]): kept by a reclaim like a root in the
+    /// A tree a stepped replication pass is reading ([`replica::Pass`]): kept by a reclaim like a root in the
     /// ring, so commits made between its steps cannot free it. `Ptr::NONE`: none.
     pub(crate) pinned: Ptr,
 }
