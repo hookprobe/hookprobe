@@ -252,6 +252,10 @@ API on a sensitive path) can exceed a bar of 3.
   gate, pin, minimum or prediction. It is recorded before the go and before any day counts.
 - **#2255 was merged by `homepods` on 2026-12-09 at 22:05Z.** A merge is not the operator's go (§ "Before any day
   counts", step 3). No day counts until the operator says go in the Neuro session.
+- **Operator go:** 2026-12-10 07:45 EET (05:45 UTC), in the Neuro session: "Go, start doc 100".
+- **Day 1.** The go came before the §3.2 device-path check, so day 1 is the **first full UTC day after both the go and
+  a passing §3.2 check**. The scorer's `<go day>` argument is the UTC date of the later of the two. Days before it are
+  shakedown, and never counted.
 
 ## 10. Result
 
