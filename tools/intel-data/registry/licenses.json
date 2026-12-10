@@ -763,7 +763,7 @@
    "derivatives": "unclear",
    "share_alike": false,
    "attribution_required": true,
-   "notes": "ET Team (staff) on forum thread 676, 2023-06-20: third-party sourced, 'free to download and use via GPL 2.0'. Not reclassified: a forum answer, no licence file, upstream unnamed. Reclassifying is the operator's call.",
+   "notes": "ET Team (staff) on forum thread 676, 2023-06-20: third-party sourced, 'free to download and use via GPL 2.0'. Not reclassified: a forum answer, no licence file, upstream unnamed. Operator decision 2026-12-10: keep UNKNOWN.",
    "verified_on": "2026-12-10"
   },
   {
@@ -1723,7 +1723,7 @@
    "derivatives": "unclear",
    "share_alike": false,
    "attribution_required": true,
-   "notes": "FAQ (2026-12-10): data free via the API; commercial use of the API 'is OK'. Silent on redistribution and training. Not reclassified; reclassifying is the operator's call.",
+   "notes": "FAQ (2026-12-10): data free via the API; commercial use of the API 'is OK'. Silent on redistribution and training. Operator decision 2026-12-10: keep UNKNOWN.",
    "verified_on": "2026-12-10"
   },
   {

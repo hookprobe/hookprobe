@@ -434,7 +434,7 @@ Sources: COMMERCIAL 11, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `phishing-army-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. Reclassified from OPEN: the data's own terms do not gr |
 | `phishing-database-mitchellkrogza-terms` | UNKNOWN | unclear | unclear | yes | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. Reclassified from OPEN: the data's own terms do not gr |
 | `phishstats-terms` | RESTRICTED | unclear | requires_agreement | no | no | Per-source terms from the feeds research pass. |
-| `phishtank-terms` | UNKNOWN | unclear | unclear | unclear | no | FAQ (2026-12-10): data free via the API; commercial use of the API 'is OK'. Silent on redistribution and training. Not reclassified; reclassifying is the operat |
+| `phishtank-terms` | UNKNOWN | unclear | unclear | unclear | no | FAQ (2026-12-10): data free via the API; commercial use of the API 'is OK'. Silent on redistribution and training. Operator decision 2026-12-10: keep UNKNOWN. |
 | `pl-certpl-warning-list-terms` | RESTRICTED | yes | yes | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. Classed RESTRICTED because redistribution is not addre |
 | `ransomware-live-terms` | RESTRICTED | requires_agreement | requires_agreement | no | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
 | `ransomwhere-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the CIRCL-like sources research pass (2026-11-21); see the source entry's evidence. |
