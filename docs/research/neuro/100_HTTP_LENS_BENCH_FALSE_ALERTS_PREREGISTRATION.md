@@ -94,7 +94,7 @@ benign day had 620,914.
 §3.1 checks the analysis, not the bench's copy-out:
 - the classify-path selection;
 - the first segment only;
-- the rate cap (R = 512/s, R/8 per source, sampled);
+- the rate cap. The design note says R = 512/s; the bench lens runs **64/s** (metal evidence `docs/design/metal-evidence/20261210-httplens-metal.md`, #2260: 800 requests at ~85/s gave 626 analysed, 274 skipped);
 - the ring;
 - the EL0 server's fixed tables.
 
@@ -218,7 +218,7 @@ API on a sensitive path) can exceed a bar of 3.
 - **One device, one bench.** Not a home with people. A PASS is bench-scoped (§1).
 - **Plaintext HTTP only.** HTTPS is out of scope, so most of a modern client's web traffic is invisible to this lens.
 - **The bench's traffic is HomePods' and the operator's.** It may be more automated than a household's.
-- **The rate cap** can hide requests under load, though doc 66 measured 0.14% loss at R = 512 on homes.
+- **The rate cap** can hide requests under load. The bench runs 64/s, below doc 66's R = 512, where homes lost 0.14%; at 64/s more can be skipped in bursts. `cap_dropped` reports it every day. Skipped requests are not analysed, so they can hide an alert but cannot raise one.
   `cap_dropped` reports it.
 
 ## 9. Scripts and checks (mechanics only, synthetic data)
@@ -245,6 +245,17 @@ API on a sensitive path) can exceed a bar of 3.
 | 10 days only | no look | STOP: window open, alert fields stay closed |
 | A day with another lens commit | stop | STOP: re-run parity |
 | One day line edited after its hash | stop | STOP: line differs from its posted hash |
+
+## 9a. Amendment before the go (2026-12-10)
+
+- **The bench's rate cap is 64/s, not the design note's 512/s** (#2260). §3.2 and §8 now say so. This changes no
+  gate, pin, minimum or prediction. It is recorded before the go and before any day counts.
+- **#2255 was merged by `homepods` on 2026-12-09 at 22:05Z.** A merge is not the operator's go (§ "Before any day
+  counts", step 3). No day counts until the operator says go in the Neuro session.
+- **Operator go:** 2026-12-10 07:45 EET (05:45 UTC), in the Neuro session: "Go, start doc 100".
+- **Day 1.** The go came before the §3.2 device-path check, so day 1 is the **first full UTC day after both the go and
+  a passing §3.2 check**. The scorer's `<go day>` argument is the UTC date of the later of the two. Days before it are
+  shakedown, and never counted.
 
 ## 10. Result
 
