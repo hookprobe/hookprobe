@@ -305,6 +305,8 @@ planner = ["apmodel"]
 # from the IDS entry points analysed in el0-httplens (its own address space, a third per-AS 2 MiB window block on the
 # CM5), v5's windows in fixed memory (hal::httplens::agg). /api/health shows counts only, no alerts. Gate [P-httplens].
 httplens = ["netsvc", "hal/httplens", "arch-aarch64/httplens"]
+# BENCH ONLY, QEMU: doc 100 §3.2 replay of exported capture frames through the real lens path (semihosting reads).
+httplens-replay = ["httplens"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:

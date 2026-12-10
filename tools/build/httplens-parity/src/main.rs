@@ -217,6 +217,9 @@ struct State {
     creds_overflow: u64,
     /// `--bounded`: the device's aggregator, fed beside the maps.
     agg: Option<Box<Agg>>,
+    /// `--export-frames FILE` (doc 100 §3.2): every frame the lens parses with a payload, for the device-path replay
+    /// (`el0-httplens` in QEMU, feature `httplens-replay`): minute i64, day i64, ms u64, len u32 (LE), the frame.
+    export: Option<std::io::BufWriter<std::fs::File>>,
 }
 
 fn feed(st: &mut State, lens: &Lens, sc: &mut Scratch, fr: &Frame, before_day: Option<i64>) {
@@ -233,6 +236,17 @@ fn feed(st: &mut State, lens: &Lens, sc: &mut Scratch, fr: &Frame, before_day: O
     let (src, dst) = (ip(&q.src), ip(&q.dst));
     let m = py_floordiv(fr.ts, 60.0) as i64;
     let w = py_floordiv(fr.ts, 600.0) as i64;
+    if let Some(x) = st.export.as_mut() {
+        use std::io::Write;
+        let day = py_floordiv(fr.ts, 86400.0) as i64;
+        let ms = (fr.ts * 1000.0).max(0.0) as u64;
+        let mut h = [0u8; 28];
+        h[..8].copy_from_slice(&m.to_le_bytes());
+        h[8..16].copy_from_slice(&day.to_le_bytes());
+        h[16..24].copy_from_slice(&ms.to_le_bytes());
+        h[24..].copy_from_slice(&(fr.data.len() as u32).to_le_bytes());
+        x.write_all(&h).and_then(|_| x.write_all(&fr.data)).expect("--export-frames write");
+    }
     let (k1, k10) = ((src.clone(), dst.clone(), m), (src.clone(), dst.clone(), w));
     if hl::is_request(q.pl) {
         *st.n.entry("requests").or_default() += 1;
@@ -396,11 +410,16 @@ fn main() {
         a.drain(i..i + 2);
     }
     if a.is_empty() {
-        eprintln!("usage: httplens-parity <label> [--before-day D] <pcap> ...");
+        eprintln!("usage: httplens-parity [--bounded] <label> [--before-day D] [--export-frames FILE] <pcap> ...");
         std::process::exit(2);
     }
+    let mut export = None;
+    if let Some(i) = a.iter().position(|x| x == "--export-frames") {
+        export = Some(std::io::BufWriter::new(std::fs::File::create(&a[i + 1]).expect("--export-frames FILE")));
+        a.drain(i..i + 2);
+    }
     let label = a.remove(0);
-    let mut st = State::default();
+    let mut st = State { export, ..State::default() };
     if bounded {
         st.agg = Some(Box::new(Agg::new()));
     }

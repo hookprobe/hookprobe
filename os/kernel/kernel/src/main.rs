@@ -8785,6 +8785,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = harness::selftest(); #[cfg(all(feature = "kr3", feature = "smpboot", feature = "netsvc"))] let _ = condsign::selftest(); // kr3: [P-cond-sign]
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
+        #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
+        httplens::replay(); // doc 100 §3.2: lab captures through the real lens path (bench, QEMU only)
         let _ = artstore::selftest(); #[cfg(feature = "kr2")] let _ = artstore::wl_selftest(); // kr2: K1 + the HQW1 store verifier
         #[cfg(not(feature = "cm5"))]
         let _ = cfgbundle::selftest(); // ADR 0059 step 2: HQCFG1 against the shared vectors

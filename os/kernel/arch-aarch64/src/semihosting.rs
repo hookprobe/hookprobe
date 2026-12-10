@@ -37,3 +37,41 @@ pub fn exit(code: u32) -> ! {
         );
     }
 }
+
+/// Host file reads for QEMU bench replays (feature `httplens-replay`; never on hardware, where `hlt #0xf000` is
+/// undefined). Paths are relative to QEMU's working directory.
+#[cfg(not(feature = "smccc"))]
+pub mod file {
+    const SYS_OPEN: u64 = 0x01;
+    const SYS_CLOSE: u64 = 0x02;
+    const SYS_READ: u64 = 0x06;
+
+    fn call(op: u64, block: &[u64]) -> i64 {
+        let r: i64;
+        unsafe {
+            core::arch::asm!("hlt #0xf000", inout("x0") op as i64 => r, in("x1") block.as_ptr(), options(nostack));
+        }
+        r
+    }
+
+    /// Open `path` for binary reading; the handle, or None.
+    pub fn open(path: &[u8]) -> Option<u64> {
+        let mut z = [0u8; 256];
+        if path.len() >= z.len() {
+            return None;
+        }
+        z[..path.len()].copy_from_slice(path);
+        let h = call(SYS_OPEN, &[z.as_ptr() as u64, 1 /* "rb" */, path.len() as u64]);
+        (h >= 0).then_some(h as u64)
+    }
+
+    /// Read up to `buf.len()` bytes; how many were read (0 = end of file), or None on an error.
+    pub fn read(h: u64, buf: &mut [u8]) -> Option<usize> {
+        let left = call(SYS_READ, &[h, buf.as_mut_ptr() as u64, buf.len() as u64]);
+        (0..=buf.len() as i64).contains(&left).then(|| buf.len() - left as usize)
+    }
+
+    pub fn close(h: u64) {
+        let _ = call(SYS_CLOSE, &[h]);
+    }
+}
