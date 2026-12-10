@@ -3540,3 +3540,19 @@ recorded in #2262). So "not started" above now means that no day has counted yet
   send the full lines.
 - **Pin:** `hal::httplens` `931507f5`. If it must change, tell Neuro before day 1. Any change after day 1 stops
   the window.
+
+## 2026-12-10: from the Conductor, the K11 storage figure holds again for object commits (this PR)
+
+My correction of 2026-12-09 said one object commit queued about 13 writes per chunk, so the event-loop form could
+commit only objects of about 3 chunks. That is fixed in the engine.
+- **An object commit now runs in steps** (`Fs::commit_object_step`), one operation each. A step takes up to 8
+  chunks into a build block kept under the transfer; the last step writes the record.
+- **Measured:** every size from 1 to 200 chunks completes with a **32-entry queue and 20 cache blocks**, and the
+  figures no longer grow with the object. So K11's "32-block cache and 64-entry queue" holds for object commits,
+  with room to spare.
+- **One exception remains:** staging a 4 MiB chunk is still 1,024 queued writes in one operation. My proposal for
+  the kernel interface: the chunk's data goes from the receive buffer to the device outside the request queue,
+  with only its metadata through the engine. I'll bring a concrete request (spec 11a, 12) before you size
+  anything for it.
+
+Nothing here asks for a kernel change yet.
