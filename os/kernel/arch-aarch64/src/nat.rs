@@ -518,11 +518,19 @@ fn frag_bits(f: &[u8]) -> (u16, bool) {
     (v & 0x1fff, v & 0x2000 != 0)
 }
 
+/// Where the later fragments of a datagram go (the `ip`, `from`, `mac` and `in_if` fields of [`FragTrack`]).
+struct FragTo {
+    ip: [u8; 4],
+    from: [u8; 4],
+    mac: [u8; 6],
+    in_if: u8,
+}
+
 /// Remember a forwarded FIRST fragment. `f` is the frame as received (the key is pre-translation).
-fn frag_note(f: &[u8], out: bool, ihl: usize, ip_end: usize, ip: [u8; 4], from: [u8; 4], mac: [u8; 6], in_if: u8, now: u64) {
+fn frag_note(f: &[u8], out: bool, ihl: usize, ip_end: usize, to: FragTo, now: u64) {
     let t = frags();
     let key = |e: &FragTrack| e.used && e.out == out && e.proto == f[23] && e.id == u16::from_be_bytes([f[18], f[19]]) && e.src == f[26..30] && e.dst == f[30..34];
-    let i = match t.iter().position(|e| key(e)) {
+    let i = match t.iter().position(key) {
         Some(i) => i,
         None => match t.iter().position(|e| !e.used || e.exp <= now) {
             Some(i) => i,
@@ -538,10 +546,10 @@ fn frag_note(f: &[u8], out: bool, ihl: usize, ip_end: usize, ip: [u8; 4], from: 
     e.id = u16::from_be_bytes([f[18], f[19]]);
     e.next = ((ip_end - 14 - ihl) / 8) as u16;
     e.exp = now.saturating_add(ticks_secs(FRAG_SECS));
-    e.ip = ip;
-    e.from = from;
-    e.mac = mac;
-    e.in_if = in_if;
+    e.ip = to.ip;
+    e.from = to.from;
+    e.mac = to.mac;
+    e.in_if = to.in_if;
     t[i] = e;
 }
 
@@ -550,7 +558,7 @@ fn frag_note(f: &[u8], out: bool, ihl: usize, ip_end: usize, ip: [u8; 4], from: 
 fn frag_first_ok(f: &[u8], ihl: usize, ip_end: usize) -> bool {
     let tot = u16::from_be_bytes([f[16], f[17]]) as usize;
     let pl = tot.saturating_sub(ihl);
-    matches!(f[23], 17 | 1) && 14 + tot == ip_end && pl >= 8 && pl % 8 == 0
+    matches!(f[23], 17 | 1) && 14 + tot == ip_end && pl >= 8 && pl.is_multiple_of(8)
 }
 
 /// A later fragment: the entry it continues (consumed or advanced), or None (dropped by the caller, counted).
@@ -565,7 +573,7 @@ fn frag_next(f: &[u8], out: bool, ihl: usize, now: u64) -> Option<FragTrack> {
     let i = t.iter().position(|e| e.used && e.out == out && e.proto == f[23] && e.id == u16::from_be_bytes([f[18], f[19]]) && e.src == f[26..30] && e.dst == f[30..34])?;
     let e = t[i];
     // in order, no overlap, no gap; every fragment but the last is whole 8-byte units; never past 65,535 bytes
-    let ok = e.exp > now && off == e.next && (!mf || pl % 8 == 0) && (off as usize) * 8 + pl + ihl <= 65_535;
+    let ok = e.exp > now && off == e.next && (!mf || pl.is_multiple_of(8)) && (off as usize) * 8 + pl + ihl <= 65_535;
     if !ok {
         t[i].used = false; // the datagram cannot complete: forget it (its remaining fragments find no entry)
         return None;
@@ -749,7 +757,7 @@ pub fn outbound_redirect(f: &[u8], in_if: u8, inside_net: &[u8; 3], dns: Option<
     fix_csums_incr(f, out, ihl, ip_end);
     if fmf {
         let to = match redirect { Some((_, r)) => r, None => [0; 4] };
-        frag_note(f, true, ihl, ip_end, to, [0; 4], [0; 6], in_if, now);
+        frag_note(f, true, ihl, ip_end, FragTo { ip: to, from: [0; 4], mac: [0; 6], in_if }, now);
         st.frag_fwd = st.frag_fwd.wrapping_add(1);
     }
     st.out_fwd += 1;
@@ -922,7 +930,7 @@ pub fn inbound(f: &[u8], wan_ip: &[u8; 4], wan_mac: &[u8; 6], inside_macs: [&[u8
     fix_csums_incr(f, out, ihl, ip_end);
     if fmf {
         let from = if out[26..30] != f[26..30] { [out[26], out[27], out[28], out[29]] } else { [0; 4] };
-        frag_note(f, false, ihl, ip_end, e.in_ip, from, e.in_mac, e.in_if, now);
+        frag_note(f, false, ihl, ip_end, FragTo { ip: e.in_ip, from, mac: e.in_mac, in_if: e.in_if }, now);
         st.frag_fwd = st.frag_fwd.wrapping_add(1);
     }
     if let Some(i) = (ext as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
