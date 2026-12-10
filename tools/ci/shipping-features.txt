@@ -23,5 +23,9 @@
 # before: 100 % busy at idle; now 91 % waiting, SoC about 2 C cooler, throughput level). `ctl-kick-fast` = a control reply
 # the firmware holds is kicked loose after 20 ms, not 150 ms (loop gaps of 100 ms or more: 34 -> 5 an hour). CM5 metal on
 # this exact line: docs/design/metal-evidence/20261206-ship-idle-kick-metal.md.
+# Operator 2026-12-10 (go conditional on a 2 h stress row on this exact line): `credit-probe` = when frames wait in the
+# AP queue on a shut SDPCM credit window for 2 ms, one fire-and-forget control frame brings the current window (one-way
+# downstream UDP lost 40-60 % from 50 Mbit/s before; now 0.0 % at 30-100 Mbit/s, TCP unchanged). CM5 metal:
+# docs/design/metal-evidence/20261210-sdio-credit-probe-metal.md.
 # ONE flavour line only: readers join every non-comment line (two lines glued `emmchs` to `hboot`, #1959 + #1960).
-hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx,smp,conring,idle-deep,ctl-kick-fast
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx,smp,conring,idle-deep,ctl-kick-fast,credit-probe
