@@ -15,7 +15,8 @@
 //! checks it against the hash the client declared; it never sees plaintext (ADR 0076).
 //!
 //! **An upload is staged, then committed.** [`Fs::stage_chunk`] writes a chunk and records it under the
-//! transfer's key; it is invisible as an object. [`Fs::commit_object`] checks every staged chunk against the
+//! transfer's key; it is invisible as an object. Under the event loop a chunk is
+//! uploaded in steps instead ([`Fs::stage_begin`], [`Fs::stage_part`], at most [`STAGE_STEP`] blocks a step). [`Fs::commit_object`] checks every staged chunk against the
 //! hash the client declares for it, writes the object record (a new generation if the id exists), removes the
 //! staged entries, all in the working tree: the next commit makes it the device's state. A staged chunk that
 //! was committed (by any commit) survives a restart of the node, so an upload can resume after one.
@@ -74,6 +75,11 @@ const REC2: &[u8; 8] = b"HPSFREC2";
 const STG: &[u8; 8] = b"HPSFSTG1";
 const SNP: &[u8; 8] = b"HPSFSNP1";
 const BLD: &[u8; 8] = b"HPSFBLD1";
+/// A chunk being uploaded in steps ([`Fs::stage_begin`]): its extent, reserved, with no hash yet.
+const STP: &[u8; 8] = b"HPSFSTP1";
+
+/// Blocks [`Fs::stage_part`] writes at most in one step: what bounds one step of an upload under the event loop.
+pub const STAGE_STEP: usize = 16;
 
 /// The chunk index under which a transfer keeps its commit in progress ([`Fs::commit_object_step`]); never a
 /// chunk's index.
@@ -265,7 +271,7 @@ pub struct SnapshotInfo {
 /// Call `f` for every extent the record or chunk descriptor in `b` names. Fails on a block that is neither.
 pub(crate) fn each_extent(b: &Block, f: &mut dyn FnMut(Extent)) -> Result<(), FsError> {
     match b.get(..8) {
-        Some(m) if m == STG => {
+        Some(m) if m == STG || m == STP => {
             let x = Extent::get(b, 8);
             if !x.ok() {
                 return Err(FsError::Corrupt);
@@ -299,10 +305,49 @@ pub(crate) fn inline_extents(b: &Block) -> Result<usize, FsError> {
 
 /// Extent `k` of the staged-chunk descriptor or small record in `b`.
 pub(crate) fn inline_extent(b: &Block, k: usize) -> Extent {
-    if b.get(..8) == Some(&STG[..]) {
+    if b.get(..8) == Some(&STG[..]) || b.get(..8) == Some(&STP[..]) {
         Extent::get(b, 8)
     } else {
         Extent::get(b, REC_HEAD + MANIFEST_MAX + k * EXT_BYTES)
+    }
+}
+
+/// The extent of a chunk upload under way ([`Fs::stage_begin`]) whose descriptor is in `b`: reserved, partly
+/// written, no hash yet. `None` for any other block.
+pub(crate) fn partial(b: &Block) -> Option<Extent> {
+    (b.get(..8) == Some(&STP[..])).then(|| Extent::get(b, 8)).filter(Extent::ok)
+}
+
+/// The chunk a staged-chunk descriptor in `b` names, once whole: `None` while it is being uploaded.
+fn staged_extent(b: &Block) -> Result<Option<Extent>, FsError> {
+    match b.get(..8) {
+        Some(m) if m == STP => Ok(None),
+        Some(m) if m == STG => {
+            let mut x = Extent::default();
+            each_extent(b, &mut |e| x = e)?;
+            Ok(Some(x))
+        }
+        _ => Err(FsError::Corrupt),
+    }
+}
+
+/// A chunk upload under way, from [`Fs::stage_begin`]: what the protocol layer keeps for it between steps (about
+/// 130 bytes, no device state). It names the extent reserved for the chunk; each step checks that the tree still
+/// does, so a handle that outlived its upload (abandoned, begun again) writes nothing.
+#[derive(Clone)]
+pub struct Upload {
+    transfer: u32,
+    index: u16,
+    start: u64,
+    blocks: u32,
+    done: u32,
+    h: Sha256,
+}
+
+impl Upload {
+    /// Blocks written so far, and the chunk's length in blocks.
+    pub fn progress(&self) -> (u32, u32) {
+        (self.done, self.blocks)
     }
 }
 
@@ -405,14 +450,72 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(x.hash)
     }
 
+    /// Begin uploading chunk `index` of `transfer` in steps, for the event loop, where [`Fs::stage_chunk`] of a
+    /// large chunk does not fit one operation: `blocks` (at most [`MAX_CHUNK_BLOCKS`]) contiguous free blocks are
+    /// reserved and named under the chunk's key, so a reclaim keeps them, and [`Fs::stage_part`] fills them. Until the
+    /// last part the chunk is not staged ([`Fs::staged`] answers `None`). An upload begun again, or one that a
+    /// restart cut short, starts over: the hash so far lives only in the [`Upload`].
+    pub fn stage_begin(&mut self, transfer: u32, index: u16, blocks: u32) -> Result<Upload, FsError> {
+        if transfer >> 24 != 0 || index == BUILD_INDEX {
+            return Err(FsError::Key);
+        }
+        if blocks == 0 || blocks > MAX_CHUNK_BLOCKS {
+            return Err(FsError::TooLarge);
+        }
+        let start = self.space.take_run(u64::from(blocks)).ok_or(FsError::Full)?;
+        self.scratch.fill(0);
+        put(&mut self.scratch, 0, STP);
+        Extent { start, blocks, hash: [0; 32] }.put(&mut self.scratch, 8);
+        let p = write_meta(&mut self.dev, &mut self.space, &self.scratch)?;
+        self.set(staged_key(transfer, index), p)?;
+        Ok(Upload { transfer, index, start, blocks, done: 0, h: Sha256::new() })
+    }
+
+    /// One step of an upload: write `data` (a whole number of blocks, at most [`STAGE_STEP`]) after what is written
+    /// already. A step that is not the last changes no metadata. The last part (the one that fills the chunk) records
+    /// the chunk as staged, as [`Fs::stage_chunk`] does, and answers its SHA-256; until then `None`. `up` changes only
+    /// when the step completes, so a step undone by [`Fs::run`] is run again with the same `up` and `data`.
+    /// [`FsError::Mismatch`] if the tree no longer names this upload's extent under its key.
+    pub fn stage_part(&mut self, up: &mut Upload, data: &[u8]) -> Result<Option<[u8; 32]>, FsError> {
+        let n = data.len() / BLOCK;
+        if data.is_empty() || data.len() % BLOCK != 0 || n > STAGE_STEP || up.done as usize + n > up.blocks as usize {
+            return Err(FsError::TooLarge);
+        }
+        let k = staged_key(up.transfer, up.index);
+        if !self.load(k)? {
+            return Err(FsError::Missing);
+        }
+        match partial(&self.scratch) {
+            Some(x) if x.start == up.start && x.blocks == up.blocks => {}
+            _ => return Err(FsError::Mismatch),
+        }
+        for (i, b) in data.chunks_exact(BLOCK).enumerate() {
+            let b: &Block = b.try_into().map_err(|_| FsError::Size)?;
+            self.dev.write(up.start + u64::from(up.done) + i as u64, b)?;
+        }
+        let mut h = up.h.clone();
+        h.update(data);
+        let done = up.done + n as u32;
+        if done < up.blocks {
+            (up.h, up.done) = (h, done);
+            return Ok(None);
+        }
+        let x = Extent { start: up.start, blocks: up.blocks, hash: h.finalize().into() };
+        self.scratch.fill(0);
+        put(&mut self.scratch, 0, STG);
+        x.put(&mut self.scratch, 8);
+        let p = write_meta(&mut self.dev, &mut self.space, &self.scratch)?;
+        self.set(k, p)?;
+        up.done = done;
+        Ok(Some(x.hash))
+    }
+
     /// The hash of chunk `index` of `transfer`, if it is staged: what an upload that resumes asks for.
     pub fn staged(&mut self, transfer: u32, index: u16) -> Result<Option<[u8; 32]>, FsError> {
         if !self.load(staged_key(transfer, index))? {
             return Ok(None);
         }
-        let mut h = None;
-        each_extent(&self.scratch, &mut |x| h = Some(x.hash))?;
-        Ok(h)
+        Ok(staged_extent(&self.scratch)?.map(|x| x.hash))
     }
 
     /// Read staged chunk `index` of `transfer` into `out` and check it against its hash: the hash.
@@ -420,8 +523,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if !self.load(staged_key(transfer, index))? {
             return Err(FsError::Missing);
         }
-        let mut x = Extent::default();
-        each_extent(&self.scratch, &mut |e| x = e)?;
+        let x = staged_extent(&self.scratch)?.ok_or(FsError::Missing)?;
         self.read_extent(x, out)?;
         Ok(x.hash)
     }
@@ -547,8 +649,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             if !self.load(staged_key(transfer, i as u16))? {
                 return Err(FsError::Missing);
             }
-            let mut x = Extent::default();
-            each_extent(&self.scratch, &mut |e| x = e)?;
+            let x = staged_extent(&self.scratch)?.ok_or(FsError::Missing)?;
             if Some(&x.hash) != hashes.get(i) {
                 return Err(FsError::Mismatch);
             }

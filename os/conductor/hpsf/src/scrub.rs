@@ -198,13 +198,19 @@ fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &
                                     }
                                 }
                             }
-                            None => match object::inline_extents(scratch) {
-                                Ok(n) => {
+                            None => match (object::partial(scratch), object::inline_extents(scratch)) {
+                                // An upload under way has no hash to check yet: its blocks are only accounted for.
+                                (Some(x), _) => {
+                                    for b in x.start..x.start + u64::from(x.blocks) {
+                                        see(seen, b);
+                                    }
+                                }
+                                (None, Ok(n)) => {
                                     for k in 0..n {
                                         check_chunk(dev, object::inline_extent(scratch, k), node, seen, s)?;
                                     }
                                 }
-                                Err(_) => lost(&mut s.report, e.a),
+                                (None, Err(_)) => lost(&mut s.report, e.a),
                             },
                         }
                         tree::reread(dev, p, node)?;

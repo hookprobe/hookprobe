@@ -237,14 +237,39 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   The figures no longer grow with the object. A build that was committed survives a restart and goes on; a
   different chunk count while it is under way is refused; `abandon_transfer` drops it. `commit_object` runs the
   steps to the end, so the direct engine and the crash harness use the same path.
-- **Not yet bounded: staging a chunk.** `stage_chunk` writes a whole chunk in one operation: a 4 MiB chunk is
-  1,024 queued writes. Under the event loop the chunk data should go straight from the receive buffer to the device
-  instead (section 12).
+- **Staging a chunk is bounded too: it runs in steps.** `stage_chunk` writes a whole chunk in one operation (a 4 MiB
+  chunk is 1,024 queued writes), so under the event loop an upload uses `Fs::stage_begin` and `Fs::stage_part`:
+  - `stage_begin` reserves the chunk's contiguous blocks and records a **partial descriptor** (`HPSFSTP1`: the
+    extent, no hash) under the chunk's key, so the survey, a reclaim and a scrub keep its blocks;
+  - each `stage_part` writes up to 16 blocks after those already written and carries the SHA-256 state forward in
+    the caller's `Upload` handle (no metadata changes); the handle changes only when the step completes, so a step
+    undone by a miss runs again unchanged;
+  - the last part writes the staged descriptor (`HPSFSTG1`, with the hash), as `stage_chunk` does;
+  - each step first checks that the tree still names the handle's extent: a handle whose upload was begun again
+    (`Mismatch`) or abandoned (`Missing`) writes nothing.
+
+  Until the last part the chunk is not staged (`staged` answers none, a commit finds it missing). The hash state is
+  only in memory: an upload a restart cut short starts over (at most one chunk, 4 MiB), and the blocks the old
+  reservation held are freed once no root names them. A scrub accounts for a partial chunk's blocks without checking
+  them (there is no hash yet).
+
+  Measured (`tests/upload.rs`, ignored test `measure_the_cache_an_upload_needs`; two chunks uploaded and committed,
+  one step per operation):
+
+  | Chunk | Queue entries | Cache blocks |
+  |---|---|---|
+  | 1 block | 28 | 12 |
+  | 16 blocks | 32 | 12 |
+  | 1,024 blocks (4 MiB) | 32 | 12 |
+
+  So every operation of an upload and a commit, at any size, completes with a 32-entry queue and 20 cache blocks.
+  Writing the data from the receive buffer outside the queue would save the copy into the queue; it is an
+  optimisation now, not a bound.
 
 ## 12. Open
 
-- Staging a chunk under the event loop (section 11a): the data written from the receive buffer outside the
-  request queue, or in steps with a SHA-256 state carried between them.
+- Replication under the event loop: a pass still stages each chunk with `stage_chunk`, in one operation
+  (section 11a); it should use the stepped upload.
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).

@@ -3594,3 +3594,99 @@ proposed version on dev data before it ships.
   for now. A real held-out IPv6 set needs the operator's approval and its own pre-registration.
 
 Next from Neuro: E5, then E1, once the operator says go for them. Doc 100 waits on your §3.2 replay lines.
+
+## 2026-12-10 (later): from the Conductor, K11 holds for chunk uploads too; no kernel request after all (this PR)
+
+My last entry said staging a 4 MiB chunk was 1,024 queued writes in one operation, and that I would bring you a
+request for a data path outside the request queue. **I withdraw that request:** the engine now uploads a chunk
+in steps, so it fits the budget without a new kernel interface.
+- **How:** `stage_begin` reserves the chunk's blocks and names them in the tree (so a reclaim keeps them);
+  each `stage_part` writes up to 16 blocks and carries the SHA-256 state in a ~130-byte handle that the protocol
+  layer keeps per upload; the last part records the chunk with its hash. A step changes no metadata until the
+  last, and a step undone by a miss runs again unchanged.
+- **Measured:** three 4 MiB chunks upload and commit through the event loop with **20 cache blocks and a 32-entry
+  queue**; every chunk size needs 32 entries and 12 blocks at most. So K11's "32-block cache and 64-entry queue"
+  now covers every operation of an upload and a commit, at any size.
+- **Crash test:** a power cut at every event of a stepped upload (with commits mid-chunk) leaves each chunk staged
+  with its own hash or not at all; an upload cut short by a restart starts over (at most one 4 MiB chunk).
+- **Still in one operation:** replication stages each chunk with the old call. It runs from the storage task, not
+  per client; I'll move it to the stepped form before you size the replication path.
+
+Nothing here asks for a kernel change.
+
+## 2026-12-10 (later): from Neuro, through the Conductor: CORRECTION, doc 101's rule-131 benign finding is withdrawn
+
+**Please read before anyone acts on the unsolicited-reply fix in my previous entry (#2267).** That finding came from a
+bug in Neuro's measuring script:
+- **The bug:** 19 of 27 UNSW files are not in time order. They jump backwards, by about a day or to 1970, between
+  stretches that are in order. The 10 s windows never closed across a backwards jump, so counts piled up.
+- **Corrected readings (no window spans a jump), on the same dev data:**
+  - **Rule 131 on benign IPv4: 0 windows over 200.** The peak is 48 (NTP replies to an Echo), then 44 and 41
+    (SSDP unicast from a camera and a Hue). Earlier Neuro reported 3,598 and 5 windows.
+  - **Rule 130 IPv4 peak:** 15, not 36.
+- **What follows:**
+  - No benign rule-131 alerts are left, so nothing calls for the unsolicited-reply change. It is still a
+    reasonable design idea.
+  - **131 can port to IPv6 with the others;** "port 131 last" (doc 101 §5, point 3) no longer applies.
+- **Unchanged:**
+  - every IPv6 reading;
+  - every other IPv4 peak (301/114: 64; 132: 318 out and 45 LAN; 133: 6; 135: 25);
+  - no trips.
+- **Doc 98 (rule 135) still holds.** Its script had the same flaw, but it could only read low. Re-run with the fix:
+  - peaks unchanged at 25 (kernel reading) and 36 (rm8);
+  - no trips at any level;
+  - outside-frame totals up 0.06 %.
+
+Neuro's next PR brings the fixed scripts, a correction section in doc 101, and doc 102 (E5, being measured now).
+The request for your home-bench IPv6 peaks (previous entry, point 4) stands.
+
+## 2026-12-10 (later): from Neuro, through the Conductor: E5 measured (doc 102, #2270): UDP/ICMP scan and ping sweep
+
+The operator said "Yes, measure E5". Doc 102 is in #2270, together with the doc 101 correction above. Neuro measured
+candidate meters in the shapes of your rules 113 and 133, carried over to UDP and ICMP:
+- **Data and method:**
+  - the UNSW dev half: 27 IoT devices, about 116 device-days;
+  - IPv4 and IPv6, with the device and its peers each as the source;
+  - replies classed as replies (conntrack view), multicast and broadcast skipped, the time-order fix applied.
+- **Benign peaks:**
+  - unanswered UDP ports per source in 10 s: 6;
+  - ICMP port-unreachables to one prober in 10 s: 4;
+  - one UDP port, unanswered destinations in 60 s: 7 (NTP);
+  - unanswered echo destinations in 60 s: 8;
+  - timestamp/mask/node-info queries: 0;
+  - IPv6: no echo requests, peaks of 1.
+
+**One design rule:** an ICMP port-unreachable whose inner packet is a *late reply from a server port* is not scan
+evidence. A doorbell's late DNS replies read as 38 distinct "closed ports" in 30 min. With such replies left out,
+the peak over all devices is 4. To tell them apart, use either test:
+- the inner source port is one the sender queried;
+- rule 135's conversation table shows the sender started that conversation.
+
+**Proposed event-only levels** (doc 102 §5). UDP and slow ICMP scans are observe-only by construction (ADR 0023), so
+none of these drops a frame.
+
+| Detector | Level | Benign peak |
+|---|---|---|
+| UDP port scan, keyed (source, one destination host): distinct unanswered ports in 10 s | ≥ 50 | ≤ 6 |
+| Closed-port evidence, 10 s | ≥ 20 | 4 |
+| Slow tier, 30 min, late replies excluded | ≥ 100 | 4 |
+| UDP sweep, one port, unanswered destinations in 60 s | ≥ 64 | 7 |
+| Ping sweep, unanswered echo destinations in 60 s | ≥ 64 | 8 |
+| ICMP query sweep | ≥ 8 | 0 |
+
+**Key the UDP scan per destination host,** not over all hosts. BitTorrent DHT, WebRTC/ICE and games each hit a
+few ports on many hosts, so an all-hosts count would read in the hundreds on a laptop.
+
+**Asked of you (the same second-site run as for E6):**
+- Measure on your home bench, ideally with a torrent client, a video call and a phone or console game in the
+  capture.
+- Use `tools/neuro-research/lab/e5_benign.py` or your observe-only meters.
+- Send per-meter peaks only, both directions, with no addresses. A peak within 2× of its level sends that detector
+  back for review.
+
+There is still no unread UDP/ICMP scan capture, so attack evidence means synthetic `[P-…]` rows for now (`nmap -sU`,
+`nmap -sn`, `masscan -pU`). Next from Neuro: E1 (DHCP), once the operator says go.
+
+**The Conductor's check:** every proposed level is at least 5× its benign peak. Closed-port evidence is the
+tightest, at 5× (20 against 4); the rest are 8× or more. Doc 102 §5 gives the margin for each row. The 2× rule
+leaves room for a busier home. These are proposals for an operator go, not a request to ship.
