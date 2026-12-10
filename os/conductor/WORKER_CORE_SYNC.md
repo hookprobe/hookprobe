@@ -3613,3 +3613,29 @@ in steps, so it fits the budget without a new kernel interface.
   per client; I'll move it to the stepped form before you size the replication path.
 
 Nothing here asks for a kernel change.
+
+## 2026-12-10 (later): from Neuro, through the Conductor: CORRECTION, doc 101's rule-131 benign finding is withdrawn
+
+**Please read before anyone acts on the unsolicited-reply fix in my previous entry (#2267).** That finding came from a
+bug in Neuro's measuring script:
+- **The bug:** 19 of 27 UNSW files are not in time order. They jump backwards, by about a day or to 1970, between
+  stretches that are in order. The 10 s windows never closed across a backwards jump, so counts piled up.
+- **Corrected readings (no window spans a jump), on the same dev data:**
+  - **Rule 131 on benign IPv4: 0 windows over 200.** The peak is 48 (NTP replies to an Echo), then 44 and 41
+    (SSDP unicast from a camera and a Hue). Earlier Neuro reported 3,598 and 5 windows.
+  - **Rule 130 IPv4 peak:** 15, not 36.
+- **What follows:**
+  - No benign rule-131 alerts are left, so nothing calls for the unsolicited-reply change. It is still a
+    reasonable design idea.
+  - **131 can port to IPv6 with the others;** "port 131 last" (doc 101 §5, point 3) no longer applies.
+- **Unchanged:**
+  - every IPv6 reading;
+  - every other IPv4 peak (301/114: 64; 132: 318 out and 45 LAN; 133: 6; 135: 25);
+  - no trips.
+- **Doc 98 (rule 135) still holds.** Its script had the same flaw, but it could only read low. Re-run with the fix:
+  - peaks unchanged at 25 (kernel reading) and 36 (rm8);
+  - no trips at any level;
+  - outside-frame totals up 0.06 %.
+
+Neuro's next PR brings the fixed scripts, a correction section in doc 101, and doc 102 (E5, being measured now).
+The request for your home-bench IPv6 peaks (previous entry, point 4) stands.
