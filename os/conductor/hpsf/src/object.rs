@@ -518,14 +518,30 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         Ok(staged_extent(&self.scratch)?.map(|x| x.hash))
     }
 
-    /// Read staged chunk `index` of `transfer` into `out` and check it against its hash: the hash.
-    pub(crate) fn read_staged(&mut self, transfer: u32, index: u16, out: &mut [u8]) -> Result<[u8; 32], FsError> {
+    /// Read blocks `first..` of the extent `x` into `out`, as many as it holds up to the extent's end, unchecked
+    /// (the caller hashes them): how many.
+    fn read_part(&mut self, x: Extent, first: u32, out: &mut [u8]) -> Result<usize, FsError> {
+        let n = (out.len() / BLOCK).min(x.blocks.saturating_sub(first) as usize);
+        for (k, b) in out.chunks_exact_mut(BLOCK).take(n).enumerate() {
+            let b: &mut Block = b.try_into().map_err(|_| FsError::Size)?;
+            self.dev.read(x.start + u64::from(first) + k as u64, b)?;
+        }
+        Ok(n)
+    }
+
+    /// Blocks `first..` of chunk `index` of object `id`, unchecked, into `out`: how many, and the chunk's extent.
+    pub(crate) fn chunk_part(&mut self, id: u64, index: usize, first: u32, out: &mut [u8]) -> Result<(usize, Extent), FsError> {
+        let x = self.extent_of(id, index)?;
+        Ok((self.read_part(x, first, out)?, x))
+    }
+
+    /// Blocks `first..` of staged chunk `index` of `transfer`, unchecked, into `out`: how many, and its extent.
+    pub(crate) fn staged_part(&mut self, transfer: u32, index: u16, first: u32, out: &mut [u8]) -> Result<(usize, Extent), FsError> {
         if !self.load(staged_key(transfer, index))? {
             return Err(FsError::Missing);
         }
         let x = staged_extent(&self.scratch)?.ok_or(FsError::Missing)?;
-        self.read_extent(x, out)?;
-        Ok(x.hash)
+        Ok((self.read_part(x, first, out)?, x))
     }
 
     fn read_extent(&mut self, x: Extent, out: &mut [u8]) -> Result<usize, FsError> {
@@ -542,7 +558,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 
     /// The extent of chunk `index` of object `id`.
-    fn extent_of(&mut self, id: u64, index: usize) -> Result<Extent, FsError> {
+    pub(crate) fn extent_of(&mut self, id: u64, index: usize) -> Result<Extent, FsError> {
         let info = self.object(id)?.ok_or(FsError::Missing)?;
         if index >= info.chunks {
             return Err(FsError::Missing);
