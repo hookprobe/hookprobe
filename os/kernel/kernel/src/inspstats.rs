@@ -16,7 +16,7 @@ pub const NAMES: [&str; N] = [
     "chaddr_spoof",     // DHCP requests refused: chaddr is not the sender's MAC (audit A1)
     "gw_claims",        // unsolicited ARP claims of the WAN gateway's address, not learned (audit A2)
     "gw_refresh",       // the WAN gateway's MAC re-learned from a solicited reply
-    "frag_drop",        // inbound IPv4 fragments dropped by NAT
+    "frag_drop",        // inbound IPv4 fragments dropped by NAT (F4: TCP, out of order, overlap, no first fragment)
     "too_big",          // inbound frames larger than the LAN MTU
     "icmp_ttl",         // F1: ICMP Time Exceeded sent (TTL 1 through the AP)
     "icmp_frag_needed", // F1: ICMP Fragmentation Needed sent (DF larger than the WAN MTU)
@@ -27,8 +27,10 @@ pub const NAMES: [&str; N] = [
     "v6_icmp_limited",  // F1: ICMPv6 errors withheld by the budget
     "eth1_nolink",      // wired LAN port: frames refused, no link
     "eth1_busy",        // wired LAN port: frames refused, ring full
+    "frag_fwd",         // F4: IPv4 fragments forwarded through the NAT (UDP / ICMP echo, in order)
+    "out_frag_drop",    // F4: outbound IPv4 fragments refused (TCP, out of order, overlap, no first fragment)
 ];
-pub const N: usize = 18;
+pub const N: usize = 20;
 
 static S: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 

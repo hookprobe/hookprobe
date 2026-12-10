@@ -20,8 +20,9 @@ The status column in the tables below is the audit's own ("verified" = the findi
 | E (new detectors) | with Neuro: E6 measured (doc 101), E5 measured (doc 102); each waits for the operator's go. The HTTP lens runs on the bench (doc 100). | — |
 | F1, F3 | fixed, metal rows | #2224, #2225 |
 | F2 | closed | — |
-| F7 | fixed: a FIN or RST no longer takes the priority lane | this PR |
-| F4, F5, F6 | open (F6 is an operator policy choice) | — |
+| F7 | fixed: a FIN or RST no longer takes the priority lane | #2275 |
+| F4 | fixed: UDP and ICMP echo fragments pass the NAT without reassembly, strictly in order; `[P-nat-frag]`; metal row in `docs/design/metal-evidence/20261210-nat-fragments-metal.md` | the F4 PR |
+| F5, F6 | open (F6 is an operator policy choice) | — |
 | G61, G62, M6/M9/M10− | done, metal rows | #2217, #2231 |
 | H | done (−118,784 B) | #2220 |
 
