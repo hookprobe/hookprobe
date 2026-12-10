@@ -39,10 +39,10 @@
 //! New snapshot trees, their records and the current objects are all published by the same single commit, and
 //! each snapshot built is read back object by object after it.
 //!
-//! **Under the event loop**, the copy and publish steps run as a [`Pass`]: bounded steps, each on one volume, the
-//! source's commit pinned while it runs. [`replicate`] and [`restore`] drive the same steps.
+//! **Under the event loop**, a whole pass (copy, publish, read-back) runs as a [`Pass`]: bounded steps, each on one
+//! volume, the source's commit pinned while it runs. [`replicate`] and [`restore`] drive the same steps.
 //!
-//! Not in this slice: the record read-back under the event loop (one operation on volumes that answer at once); re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions of an
+//! Not in this slice: re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions of an
 //! object are copied once per version.
 use crate::object::{Extent, ObjectInfo, SnapshotInfo, Upload, COMMIT_STEP, LABEL_MAX, MANIFEST_MAX, MAX_SNAPSHOTS, STAGE_STEP};
 use crate::root::Identity;
@@ -231,7 +231,7 @@ pub fn restore<A: BlockDev, B: BlockDev>(secondary: &mut Fs<'_, A>, primary: &mu
 }
 
 fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mut [u8], dir: Dir) -> Result<ReplicaReport, FsError> {
-    // 1 and 2. Copy, then publish, in steps (the same steps the event loop runs, [`Pass`]).
+    // Copy, publish and read back, in steps (the same steps the event loop runs, [`Pass`]).
     let mut c = Pass::new(dir);
     let r: Result<(), FsError> = (|| {
         while let Some(side) = c.side() {
@@ -242,57 +242,9 @@ fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mu
         }
         Ok(())
     })();
-    let (plan, mut report) = c.finish(p);
+    let (_, report) = c.finish(p);
     r?;
-    let cur = p.tree;
-
-    // 3. Read back every record after the commit that published it: the current objects, every snapshot record,
-    // and every object of each snapshot built. (Their chunks were read back in step 1.)
-    let (mut from, mut objects) = (0u64, 0u64);
-    while let Some(id) = p.next_object(from)? {
-        from = id + 1;
-        objects += 1;
-        if !Want::read(p, id)?.ok_or(FsError::Corrupt)?.held_by(s)? {
-            return Err(FsError::Corrupt);
-        }
-    }
-    let st = s.tree;
-    if !same_objects(s, st, p, cur)? {
-        return Err(FsError::Corrupt);
-    }
-    for n in 0..MAX_SNAPSHOTS {
-        let ps = Snap::read(p, n)?;
-        let ss = Snap::read(s, n)?;
-        match (&ps, &ss) {
-            (None, None) => {}
-            (Some(x), _) if x.same(&ss) => {}
-            _ => return Err(FsError::Corrupt),
-        }
-        if let (Some(x), Some(y)) = (ps, ss) {
-            if plan.build & (1 << n) != 0 && !(same_objects(p, x.top, s, y.top)? && same_objects(s, y.top, p, x.top)?) {
-                return Err(FsError::Corrupt);
-            }
-        }
-    }
-    report.objects = objects;
-    report.generation = match dir {
-        Dir::Out => p.generation(),
-        Dir::Back { .. } => s.generation(),
-    };
     Ok(report)
-}
-
-/// Whether every object of the tree `a` on `x` is held, identically, by the tree `b` on `y`.
-fn same_objects<X: BlockDev, Y: BlockDev>(x: &mut Fs<'_, X>, a: Ptr, y: &mut Fs<'_, Y>, b: Ptr) -> Result<bool, FsError> {
-    let mut from = 0u64;
-    while let Some(id) = x.with_tree(a, |f| f.next_object(from))? {
-        from = id + 1;
-        let want = Want::read_in(x, a, id)?.ok_or(FsError::Corrupt)?;
-        if !want.same(&Want::read_in(y, b, id)?) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 impl<'m, D: BlockDev> Fs<'m, D> {
@@ -393,6 +345,27 @@ enum At {
     Publish,
     /// Dest: out of space while publishing: reclaim, then publish again from the start.
     PubReclaim,
+    // The read-back of the records, after the publishing commit (their chunks were read back by the copy).
+    /// Source: the next current object, and its record.
+    RbNext,
+    /// Dest: it must hold that record.
+    RbHeld,
+    /// Dest: the next object it holds, and its record.
+    RbDestNext,
+    /// Source: it must hold that record.
+    RbDestCheck,
+    /// Source: snapshot `n`'s record (`n` = [`MAX_SNAPSHOTS`]: the read-back is done).
+    RbSnap(u64),
+    /// Dest: its snapshot `n` must be the same, or both absent.
+    RbSnapCmp(u64),
+    /// Source: the next object of its snapshot `n` (built this pass), and its record.
+    RbSrcObj(u64),
+    /// Dest: its copy of snapshot `n` must hold that record.
+    RbSrcHeld(u64),
+    /// Dest: the next object of its copy of snapshot `n`, and its record.
+    RbDstObj(u64),
+    /// Source: its snapshot `n` must hold that record.
+    RbDstHeld(u64),
     Done,
 }
 
@@ -420,9 +393,12 @@ enum List {
 ///   the source per step), objects the source lacks are removed, snapshot trees are built object by object, and
 ///   nothing is committed until the last step: the destination shows the previous replica or this one, whole.
 ///   Out of space, the destination drops the transaction, reclaims, and publishes again once.
+/// - **Read-back** (step 3): after the publishing commit, from the medium, one object per pair of steps: every
+///   source record must be on the destination and every destination record on the source; then the snapshot
+///   records, and each snapshot built this pass object by object, both ways.
 ///
 /// The source's last commit at the first step is pinned (a reclaim keeps it) until [`Pass::release`], so the source
-/// may take commits between steps. The read-back of the records (step 3) is not yet in steps.
+/// may take commits between steps.
 #[derive(Clone)]
 pub struct Pass {
     dir: Dir,
@@ -504,7 +480,7 @@ impl Pass {
     pub fn side(&self) -> Option<Side> {
         match self.at {
             At::Done => None,
-            At::Start | At::PlanRead(_) | At::Next | At::Extent(_) | At::Read(_) | At::PubNext | At::Hashes | At::RmCheck | At::SnSrc(_) | At::SnRmCheck | At::SnAddNext => Some(Side::Source),
+            At::Start | At::PlanRead(_) | At::Next | At::Extent(_) | At::Read(_) | At::PubNext | At::Hashes | At::RmCheck | At::SnSrc(_) | At::SnRmCheck | At::SnAddNext | At::RbNext | At::RbDestCheck | At::RbSnap(_) | At::RbSrcObj(_) | At::RbDstHeld(_) => Some(Side::Source),
             _ => Some(Side::Dest),
         }
     }
@@ -559,6 +535,7 @@ impl Pass {
         !matches!(
             self.at,
             At::Start | At::Begin | At::PlanRead(_) | At::PlanCmp(_) | At::Next | At::Held | At::Extent(_) | At::Check(_) | At::Resume(_) | At::Stage(_) | At::Read(_) | At::Write(..) | At::Land | At::Verify(_) | At::Reclaim(_) | At::Done
+                | At::RbNext | At::RbHeld | At::RbDestNext | At::RbDestCheck | At::RbSnap(_) | At::RbSnapCmp(_) | At::RbSrcObj(_) | At::RbSrcHeld(_) | At::RbDstObj(_) | At::RbDstHeld(_)
         )
     }
 
@@ -750,6 +727,55 @@ impl Pass {
                         List::Current => return Err(FsError::Corrupt),
                     },
                 }
+            }
+            At::RbNext => {
+                let (cur, from) = (self.cur, self.from);
+                match p.with_tree(cur, |f| f.next_object(from))? {
+                    Some(id) => {
+                        self.from = id + 1;
+                        self.want = Some(Want::read_in(p, cur, id)?.ok_or(FsError::Corrupt)?);
+                        self.report.objects += 1;
+                        self.at = At::RbHeld;
+                    }
+                    None => {
+                        self.from = 0;
+                        self.at = At::RbDestNext;
+                    }
+                }
+            }
+            At::RbDestCheck => {
+                let (cur, w) = (self.cur, self.want.clone().ok_or(FsError::Corrupt)?);
+                if !w.same(&Want::read_in(p, cur, w.info.id)?) {
+                    return Err(FsError::Corrupt);
+                }
+                self.at = At::RbDestNext;
+            }
+            At::RbSnap(n) if n >= MAX_SNAPSHOTS => return Err(FsError::Busy),
+            At::RbSnap(n) => {
+                let cur = self.cur;
+                self.snap = p.with_tree(cur, |f| Snap::read(f, n))?;
+                self.at = At::RbSnapCmp(n);
+            }
+            At::RbSrcObj(n) => {
+                let (src, from) = (self.src, self.from);
+                match p.with_tree(src, |f| f.next_object(from))? {
+                    Some(id) => {
+                        self.from = id + 1;
+                        self.want = Some(Want::read_in(p, src, id)?.ok_or(FsError::Corrupt)?);
+                        self.at = At::RbSrcHeld(n);
+                    }
+                    None => {
+                        self.from = 0;
+                        self.at = At::RbDstObj(n);
+                    }
+                }
+            }
+            At::RbDstHeld(n) => {
+                let (src, w) = (self.src, self.want.clone().ok_or(FsError::Corrupt)?);
+                if !w.same(&Want::read_in(p, src, w.info.id)?) {
+                    return Err(FsError::Corrupt);
+                }
+                self.at = At::RbDstObj(n);
             }
             _ => return Err(FsError::Busy),
         }
@@ -981,12 +1007,70 @@ impl Pass {
                 }
                 s.dirty = true;
                 s.commit()?;
-                self.at = At::Done;
+                // What is read back next comes from the medium.
+                s.dev.forget();
+                self.report.generation = match self.dir {
+                    Dir::Out => self.generation,
+                    Dir::Back { .. } => s.committed.generation,
+                };
+                (self.from, self.report.objects) = (0, 0);
+                self.at = At::RbNext;
             }
             At::PubReclaim => {
                 s.reclaim()?;
                 self.reclaimed = true;
                 self.start_publish();
+            }
+            At::RbHeld => {
+                if !self.want()?.held_by(s)? {
+                    return Err(FsError::Corrupt);
+                }
+                self.at = At::RbNext;
+            }
+            At::RbDestNext => match s.next_object(self.from)? {
+                Some(id) => {
+                    self.from = id + 1;
+                    let t = s.tree;
+                    self.want = Some(Want::read_in(s, t, id)?.ok_or(FsError::Corrupt)?);
+                    self.at = At::RbDestCheck;
+                }
+                None => self.at = At::RbSnap(0),
+            },
+            At::RbSnapCmp(n) => {
+                let theirs = Snap::read(s, n)?;
+                let ours = self.snap.take();
+                match (&ours, &theirs) {
+                    (None, None) => {}
+                    (Some(x), _) if x.same(&theirs) => {}
+                    _ => return Err(FsError::Corrupt),
+                }
+                // A snapshot built this pass is compared object by object, both ways.
+                self.at = match (ours, theirs) {
+                    (Some(x), Some(y)) if self.plan.build & (1 << n) != 0 => {
+                        (self.src, self.tree, self.from) = (x.top, y.top, 0);
+                        At::RbSrcObj(n)
+                    }
+                    _ if n + 1 >= MAX_SNAPSHOTS => At::Done,
+                    _ => At::RbSnap(n + 1),
+                };
+            }
+            At::RbSrcHeld(n) => {
+                let w = self.want.clone().ok_or(FsError::Corrupt)?;
+                if !s.with_tree(self.tree, |f| w.held_by(f))? {
+                    return Err(FsError::Corrupt);
+                }
+                self.at = At::RbSrcObj(n);
+            }
+            At::RbDstObj(n) => {
+                let (tree, from) = (self.tree, self.from);
+                match s.with_tree(tree, |f| f.next_object(from))? {
+                    Some(id) => {
+                        self.from = id + 1;
+                        self.want = Some(Want::read_in(s, tree, id)?.ok_or(FsError::Corrupt)?);
+                        self.at = At::RbDstHeld(n);
+                    }
+                    None => self.at = if n + 1 >= MAX_SNAPSHOTS { At::Done } else { At::RbSnap(n + 1) },
+                }
             }
             _ => return Err(FsError::Busy),
         }

@@ -3743,3 +3743,13 @@ For when you size the replication path. Nothing to do now.
   - It cost a pass 8 extra cache blocks (32 instead of 24).
   - If the kernel keeps its own cache in front of the engine, it needs the same rule. The device sees the same
     writes either way: the sansio equivalence test is unchanged.
+
+## 2026-12-10 (late night): from the Conductor, a whole replication pass is stepped now (this PR)
+
+For when you size the replication path. Nothing to do now.
+- The record read-back (the last step of a pass) now runs as bounded steps too, one object per pair of steps,
+  after the publishing commit and from the medium (the cache is dropped first).
+- So a whole pass (copy, publish, read-back) runs under the event loop: **32 requests and 24 cache blocks per
+  volume**, unchanged by the read-back. Nothing in replication runs as one long operation any more.
+- `replicate` and `restore` drive the same steps on volumes that answer at once, so every replication test,
+  including the power cut at every event of a pass and of a restore, exercises them.
