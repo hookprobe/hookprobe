@@ -69,19 +69,8 @@ fn apply<D: BlockDev>(fs: &mut Fs<'_, D>, op: Op) -> Result<(), FsError> {
         Op::Put(k, f) => fs.put(k, &[f; BLOCK]),
         Op::Delete(k) => fs.delete(k),
         Op::Stage(i, f) => fs.stage_chunk(T, i, &chunk(f)).map(|_| ()),
-        Op::CommitObject(n) => {
-            let mut hashes = vec![];
-            for i in 0..n {
-                match fs.staged(T, u16::from(i))? {
-                    Some(h) => hashes.push(h),
-                    None => return Ok(()),
-                }
-            }
-            if hashes.is_empty() {
-                return Ok(());
-            }
-            fs.commit_object(ID, T, &hashes, b"manifest").map(|_| ())
-        }
+        // Run one step at a time by `commit_steps`, as the event loop must.
+        Op::CommitObject(_) => Ok(()),
         Op::DeleteObject => fs.delete_object(ID),
         Op::Snapshot(n) => match fs.create_snapshot(n, 100, b"label") {
             Ok(_) | Err(FsError::Exists) => Ok(()),
@@ -94,6 +83,45 @@ fn apply<D: BlockDev>(fs: &mut Fs<'_, D>, op: Op) -> Result<(), FsError> {
         Op::Commit => fs.commit(),
         Op::Reclaim => fs.reclaim(),
     }
+}
+
+/// The hashes of chunks `0..n` of the transfer, if all are staged: what an object commit is asked with.
+fn staged_hashes<D: BlockDev>(fs: &mut Fs<'_, D>, n: u8) -> Result<Option<Vec<[u8; 32]>>, FsError> {
+    let mut hashes = vec![];
+    for i in 0..n {
+        match fs.staged(T, u16::from(i))? {
+            Some(h) => hashes.push(h),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(hashes))
+}
+
+/// Run one op of a script with `$run!(fs, closure)`, which runs one operation (directly, or by the event loop
+/// until it completes). An object commit is several operations: the hashes, then one per step of the commit.
+macro_rules! run_script_op {
+    ($fs:ident, $op:expr, $run:ident) => {
+        match $op {
+            Op::CommitObject(n) => {
+                if let Some(h) = $run!($fs, |fs| staged_hashes(fs, n)) {
+                    while $run!($fs, |fs| fs.commit_object_step(ID, T, &h, b"manifest")).is_none() {}
+                }
+            }
+            op => {
+                $run!($fs, |fs| apply(fs, op));
+            }
+        }
+    };
+}
+
+macro_rules! direct {
+    ($fs:ident, $f:expr) => {
+        call(&mut $fs, $f)
+    };
+}
+
+fn call<D: BlockDev, R>(fs: &mut Fs<'_, D>, mut f: impl FnMut(&mut Fs<'_, D>) -> Result<R, FsError>) -> R {
+    f(fs).unwrap()
 }
 
 fn script(seed: u64) -> Vec<Op> {
@@ -143,7 +171,7 @@ fn the_device_sees_exactly_the_writes_and_flushes_of_the_direct_engine() {
             let mut node = [0u8; BLOCK];
             let mut fs = Fs::mount(Recorder::new(base()), &mut bitmap, &mut node).unwrap();
             for op in &ops {
-                apply(&mut fs, *op).unwrap();
+                run_script_op!(fs, *op, direct);
             }
             (fs.generation(), fs.into_dev())
         };
@@ -158,8 +186,13 @@ fn the_device_sees_exactly_the_writes_and_flushes_of_the_direct_engine() {
         let mut node = [0u8; BLOCK];
         let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
         assert_eq!(fs.generation(), 0, "nothing read yet");
+        macro_rules! via_loop {
+            ($fs2:ident, $f:expr) => {
+                drive(&mut $fs2, &mut disk, $f)
+            };
+        }
         for op in &ops {
-            drive(&mut fs, &mut disk, |fs| apply(fs, *op));
+            run_script_op!(fs, *op, via_loop);
         }
         let generation = fs.generation();
         drop(fs);

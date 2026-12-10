@@ -213,28 +213,38 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   - 24 do not.
   - A store with 3,302 blocks in use (three snapshots) is surveyed twice through those 32 blocks, with about
     one miss per tree node.
-- **Not yet bounded: the writes of one operation.** An operation's queued writes must fit the request queue, since
-  the queue drains only between runs. Committing an object queues about 13 writes per chunk: removing each staged
-  entry rewrites a whole tree path, and the same nodes are rewritten again within the transaction. Measured
-  (`tests/big.rs`, ignored test `measure_the_cache_a_commit_needs`):
+- **An object commit is bounded: it runs in steps.** An operation's reads must fit the cache and its writes the
+  request queue, since the queue drains only between runs. Committing an object in one operation grew with its
+  size (about 13 queued writes and one cache block per chunk: 1,024 queue entries for 62 chunks). So the commit runs
+  in steps (`Fs::commit_object_step`), one operation each:
+  - each step takes up to 8 staged chunks, checks them against the declared hashes, writes their extents into the
+    extent lists of a **build block** kept under the transfer (chunk index 65,535, never a chunk's), and removes
+    their staged entries with one range removal (`tree::clear_range`, which writes each changed node once);
+  - the build block keeps the chunk count, the chunks done, the Merkle stack (at most 16 entries) and the lists, in
+    the same place as a large record, so the survey and scrub walk it like one and keep its chunks;
+  - the last step writes the record (inline when it has at most 62 chunks), sets the object and drops the build.
+
+  Measured (`tests/big.rs`, ignored test `measure_the_cache_a_commit_needs`; the smallest queue, then the
+  smallest cache, every step completes with):
 
   | Chunks | Queue entries | Cache blocks |
   |---|---|---|
-  | 1 | 32 | 32 |
-  | 4 | 128 | 32 |
-  | 10 | 256 | 32 |
-  | 62 | 1,024 | 128 |
-  | 200 | 4,096 | 256 |
+  | 1 | 32 | 12 |
+  | 8 | 32 | 16 |
+  | 62 | 32 | 20 |
+  | 200 | 32 | 20 |
 
-  So with the 64-entry queue of K11, an object of more than about 3 chunks cannot be committed under the event loop
-  today; nor can a 4 MiB chunk be staged in one operation (1,024 writes). The direct engine and every crash result
-  are unaffected. The fix is in the engine, not the budget: reuse a node already written in the same
-  transaction, coalesce queued writes to one block, and stage a chunk in steps (section 12).
+  The figures no longer grow with the object. A build that was committed survives a restart and goes on; a
+  different chunk count while it is under way is refused; `abandon_transfer` drops it. `commit_object` runs the
+  steps to the end, so the direct engine and the crash harness use the same path.
+- **Not yet bounded: staging a chunk.** `stage_chunk` writes a whole chunk in one operation: a 4 MiB chunk is
+  1,024 queued writes. Under the event loop the chunk data should go straight from the receive buffer to the device
+  instead (section 12).
 
 ## 12. Open
 
-- Bounding one operation's writes under the event loop (section 11a): node reuse within a transaction, write
-  coalescing in the queue, chunk staging in steps.
+- Staging a chunk under the event loop (section 11a): the data written from the receive buffer outside the
+  request queue, or in steps with a SHA-256 state carried between them.
 - How often to scrub, and how the owner is told of a loss (section 6).
 - The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
   not scale to terabytes without a persistent structure that is itself verified against the roots).
