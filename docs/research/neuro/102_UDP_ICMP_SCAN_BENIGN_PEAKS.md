@@ -157,6 +157,6 @@ levels, never drops.
 - **Dev half only.** Measured per device file, so traffic between other hosts is not seen.
 - **Meters, not a kernel.** No kernel code exists for these detectors; slot tables and refire cooldowns are not
   modelled. Answers after a window closes are not credited, so readings are upper bounds.
-- **Older UNSW scripts were not re-checked for time order.** The shared converter (`unsw_to_d1.py`) already guards
-  its windows against negative gaps, and docs 98 and 101 are re-checked in doc 101 §8. The other UNSW readers under
-  `tools/neuro-research/bench/` were not checked here.
+- **Older UNSW scripts: re-checked 2026-12-10.** The other UNSW readers were re-run on time-sorted copies of the
+  captures. No peak, level, trip or incident changed, including this doc's. See
+  [`data/unsw-time-order-recheck.md`](data/unsw-time-order-recheck.md).
