@@ -4,6 +4,27 @@ Scope: the AP product's frame path end to end. That covers Wi-Fi (CYW43455 SDIO/
 
 Method: a static read of origin/main `07c0833fd`, in two sweeps (data path and drivers; detection coverage), plus the open rows of the build plan and the gap register. Every finding below marked **verified** was re-read in the code by the kernel architect before it entered this plan. Line numbers are from `07c0833fd`.
 
+## Status, 2026-12-10
+
+The status column in the tables below is the audit's own ("verified" = the finding was re-read in the code). What has been fixed since:
+
+| Batch | State | PR |
+|---|---|---|
+| A1–A4 (L2 trust) | fixed; A1, A2, A4 with metal rows (A3 needs a wired eth1 client) | #2215, #2227 |
+| B1–B3, C1–C3, C5–C7 | fixed, QEMU rows; B3, C1 and C6 still want a metal row (eth1 unplugged, WAN down with two stations) | #2214 |
+| B4 (GEM RX BNA) | checked on metal: no re-sync needed | #2230 |
+| C4 | fixed | `322564d43` |
+| D1, D2, D4–D8 | fixed | #2216 |
+| D3, D9 | fixed (rule 123 records its drop) | #2222 |
+| D10 | fixed: the benchmark replays through the AP's entry points | #2223, #2226, #2228 |
+| E (new detectors) | with Neuro: E6 measured (doc 101), E5 measured (doc 102); each waits for the operator's go. The HTTP lens runs on the bench (doc 100). | — |
+| F1, F3 | fixed, metal rows | #2224, #2225 |
+| F2 | closed | — |
+| F7 | fixed: a FIN or RST no longer takes the priority lane | this PR |
+| F4, F5, F6 | open (F6 is an operator policy choice) | — |
+| G61, G62, M6/M9/M10− | done, metal rows | #2217, #2231 |
+| H | done (−118,784 B) | #2220 |
+
 ## Trace (what was followed)
 
 - **Wi-Fi → WAN:** `cyw43::ap_poll` (SDPCM / glom) → AP loop → `lan_ids_first` + `verdict_lan` (ARP, VLAN) → `ap_handle_data` (DHCP, ARP) → `station_relay` → `client4` (lease bind, `net::parse`, `verdict_lan`, classify) → `forward4` (policy, Shield, `nat::outbound_redirect`, MSS clamp, incremental checksums) → `uplink::wan_tx` (PPPoE / VLAN) → `gem::tx_frame`.
