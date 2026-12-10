@@ -1092,6 +1092,11 @@ pub fn tx_init() {
         core::arch::asm!("dsb sy");
         core::ptr::write_volatile(core::ptr::addr_of_mut!(TX_SLOT), 0);
     }
+    // 2026-12-10: the asynchronous transmitter's tail and in-flight count restart with the ring. `tx_init` runs
+    // again at uplink bring-up, after frames were already sent; only the head went back to slot 0, so the tail
+    // pointed at idle slots ahead of it from then on (see `txa::service`).
+    #[cfg(feature = "gem-async-tx")]
+    txa::ring_reset();
     let ringbus = dphys as u64 + DMA_BUS_OFFSET;
     w(GEM, TBQPH, (ringbus >> 32) as u32); // high FIRST
     w(GEM, TBQP, ringbus as u32);
@@ -2278,6 +2283,18 @@ pub mod txa {
     static mut TX_INFL: usize = 0;
     /// frames, completion polls, full-ring waits, kicks, resyncs, frames dropped by a resync
     static mut ST: [u32; 6] = [0; 6];
+    /// [kicks issued by `service` (the transmitter had stopped with frames queued), tail re-aligned to the head]
+    static mut SVC: [u32; 2] = [0; 2];
+    pub fn service_stats() -> [u32; 2] {
+        unsafe { *core::ptr::addr_of!(SVC) }
+    }
+    fn svc(i: usize) {
+        unsafe { (*core::ptr::addr_of_mut!(SVC))[i] = (*core::ptr::addr_of!(SVC))[i].wrapping_add(1) };
+    }
+    /// The ring was re-initialised (`tx_init`): head, tail and the in-flight count all start at slot 0.
+    pub fn ring_reset() {
+        set(0, 0, 0);
+    }
     #[cfg(feature = "txasync-bench")]
     static mut BENCH_AT: u64 = 0;
 
@@ -2444,12 +2461,23 @@ pub mod txa {
         #[cfg(feature = "txasync-bench")]
         bench_tick();
         if infl() == 0 {
+            // Nothing in flight means tail == head. Found 2026-12-10 on metal: `tx_init` (run again at uplink
+            // bring-up) put the head back to slot 0 and left the tail where it was. `reap` then read idle slots
+            // ahead of the head, counted every new frame complete at once, and this pass never saw a frame pending:
+            // a frame armed just as the GEM stopped on the previous one (TGO still set at `send`'s one TSR read, so
+            // no kick) stayed in the ring until the next send, seconds later (the last frame of a burst from a
+            // Wi-Fi client; half of all fragmented UDP echoes lost to a 2 s timeout). Re-align and count it.
+            if tail() != head() {
+                set(head(), head(), 0);
+                svc(1);
+            }
             return;
         }
         check_errors();
         reap();
         if infl() > 0 && r(GEM, TSR) & TSR_TGO == 0 {
             kick();
+            svc(0);
         }
     }
 
