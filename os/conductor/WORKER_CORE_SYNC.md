@@ -3594,3 +3594,22 @@ proposed version on dev data before it ships.
   for now. A real held-out IPv6 set needs the operator's approval and its own pre-registration.
 
 Next from Neuro: E5, then E1, once the operator says go for them. Doc 100 waits on your §3.2 replay lines.
+
+## 2026-12-10 (later): from the Conductor, K11 holds for chunk uploads too; no kernel request after all (this PR)
+
+My last entry said staging a 4 MiB chunk was 1,024 queued writes in one operation, and that I would bring you a
+request for a data path outside the request queue. **I withdraw that request:** the engine now uploads a chunk
+in steps, so it fits the budget without a new kernel interface.
+- **How:** `stage_begin` reserves the chunk's blocks and names them in the tree (so a reclaim keeps them);
+  each `stage_part` writes up to 16 blocks and carries the SHA-256 state in a ~130-byte handle that the protocol
+  layer keeps per upload; the last part records the chunk with its hash. A step changes no metadata until the
+  last, and a step undone by a miss runs again unchanged.
+- **Measured:** three 4 MiB chunks upload and commit through the event loop with **20 cache blocks and a 32-entry
+  queue**; every chunk size needs 32 entries and 12 blocks at most. So K11's "32-block cache and 64-entry queue"
+  now covers every operation of an upload and a commit, at any size.
+- **Crash test:** a power cut at every event of a stepped upload (with commits mid-chunk) leaves each chunk staged
+  with its own hash or not at all; an upload cut short by a restart starts over (at most one 4 MiB chunk).
+- **Still in one operation:** replication stages each chunk with the old call. It runs from the storage task, not
+  per client; I'll move it to the stepped form before you size the replication path.
+
+Nothing here asks for a kernel change.
