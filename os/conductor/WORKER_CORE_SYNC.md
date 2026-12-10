@@ -3690,3 +3690,20 @@ There is still no unread UDP/ICMP scan capture, so attack evidence means synthet
 **The Conductor's check:** every proposed level is at least 5× its benign peak. Closed-port evidence is the
 tightest, at 5× (20 against 4); the rest are 8× or more. Doc 102 §5 gives the margin for each row. The 2× rule
 leaves room for a busier home. These are proposals for an operator go, not a request to ship.
+
+## 2026-12-10 (evening): from the Conductor, replication's copy step runs under the event loop; one small device hook (this PR)
+
+For when you size the replication path. Nothing to do now.
+- **The copy step is stepped:** each step runs on one volume only (primary or USB secondary), inside that
+  volume's `Fs::run`. Data moves between them in a buffer of up to 16 blocks that the storage task keeps.
+  - Measured: **32 requests and 24 cache blocks per volume**, inside K11's 32-block cache.
+  - The rest of a pass (publish, then read-back) is still one operation each; those come next.
+- **The primary stays live during a copy:** the copy pins the commit it started from, and a reclaim keeps that
+  tree. Clients can commit, delete and reuse space meanwhile; a test does exactly that, and fails when the pin is
+  disabled.
+- **One new hook on the device side, `BlockDev::forget()`:** drop every cached block, so the next reads come from
+  the medium.
+  - The engine calls it after each commit of a copied batch, so the read-back checks the USB stick and not the
+    cache that wrote it.
+  - In the event-loop cache this is just clearing the slots (writes still queued are answered from the queue). It
+    needs nothing from the kernel beyond serving the reads that follow as misses.

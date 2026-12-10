@@ -39,11 +39,16 @@
 //! New snapshot trees, their records and the current objects are all published by the same single commit, and
 //! each snapshot built is read back object by object after it.
 //!
-//! Not in this slice: re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions
-//! of an object are copied once per version; the sans-IO form (this runs against two devices that answer at once).
-use crate::object::{ObjectInfo, SnapshotInfo, LABEL_MAX, MANIFEST_MAX, MAX_SNAPSHOTS};
+//! **Under the event loop**, the copy step runs as [`Copier`]: bounded steps, each on one volume, the source's
+//! commit pinned while it runs. [`replicate`] and [`restore`] drive the same steps.
+//!
+//! Not in this slice: the publish and read-back steps under the event loop (each is one operation on volumes that
+//! answer at once); re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions of an
+//! object are copied once per version.
+use crate::object::{Extent, ObjectInfo, SnapshotInfo, Upload, LABEL_MAX, MANIFEST_MAX, MAX_SNAPSHOTS, STAGE_STEP};
 use crate::root::Identity;
-use crate::{BlockDev, Fs, FsError, Ptr};
+use crate::{BlockDev, Fs, FsError, Ptr, BLOCK};
+use sha2::{Digest, Sha256};
 
 /// Chunks the copy step stages on the secondary between two of its commits: what a pass cut short loses at most.
 pub const COMMIT_EVERY: u64 = 16;
@@ -73,6 +78,7 @@ pub struct ReplicaReport {
 /// One object as a record has it: what the other volume must hold. The chunk hashes are not kept (an object may
 /// have thousands): the Merkle root in [`ObjectInfo`] commits to every one of them, and they are read one at a
 /// time where they are needed.
+#[derive(Clone)]
 struct Want {
     info: ObjectInfo,
     manifest: [u8; MANIFEST_MAX],
@@ -108,6 +114,7 @@ impl Want {
 }
 
 /// A snapshot record and the tree it names.
+#[derive(Clone)]
 struct Snap {
     info: SnapshotInfo,
     label: [u8; LABEL_MAX],
@@ -137,26 +144,13 @@ impl Snap {
 
 /// Which snapshots the source has, and which the destination must (re)build: decided once per pass, so that
 /// the copy and publish steps agree.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Plan {
     have: u64,
     build: u64,
 }
 
 impl Plan {
-    fn new<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>) -> Result<Self, FsError> {
-        let mut plan = Plan { have: 0, build: 0 };
-        for n in 0..MAX_SNAPSHOTS {
-            if let Some(ps) = Snap::read(p, n)? {
-                plan.have |= 1 << n;
-                if !ps.same(&Snap::read(s, n)?) {
-                    plan.build |= 1 << n;
-                }
-            }
-        }
-        Ok(plan)
-    }
-
     /// The source's snapshot numbered just below `n`.
     fn prev(&self, n: u64) -> Option<u64> {
         let below = self.have & ((1u64 << n) - 1);
@@ -237,106 +231,21 @@ pub fn restore<A: BlockDev, B: BlockDev>(secondary: &mut Fs<'_, A>, primary: &mu
     r
 }
 
-/// The copy step's state: the next transfer, the batch awaiting its commit, the counts.
-struct Copier {
-    t: u32,
-    batch: Batch,
-}
-
-impl Copier {
-    /// Stage every chunk of `want` (read from `p`'s working tree, which must hold it) on `s` under the next
-    /// transfer, reading back each batch after its commit.
-    fn copy<A: BlockDev, B: BlockDev>(&mut self, p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, want: &Want, buf: &mut [u8], report: &mut ReplicaReport) -> Result<(), FsError> {
-        let (t, id) = (self.t, want.info.id);
-        if t >> 24 != 0 {
-            return Err(FsError::TooLarge);
-        }
-        for i in 0..want.info.chunks {
-            let h = &p.chunk_hash(id, i)?;
-            let i = i as u16;
-            if s.staged(t, i)? == Some(*h) {
-                // Staged by a pass cut short, perhaps before its read-back: read it back now. One that fails it (a
-                // drive that lost the write) is copied again, or the secondary could never catch up.
-                match s.read_staged(t, i, buf) {
-                    Ok(_) => {
-                        report.resumed += 1;
-                        continue;
-                    }
-                    Err(FsError::Corrupt) => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            let n = p.read_chunk(id, usize::from(i), buf)?;
-            let data = buf.get(..n).ok_or(FsError::Size)?;
-            let got = match s.stage_chunk(t, i, data) {
-                Err(FsError::Full) => {
-                    self.batch.land(s, buf)?;
-                    s.reclaim()?;
-                    let n = p.read_chunk(id, usize::from(i), buf)?;
-                    s.stage_chunk(t, i, buf.get(..n).ok_or(FsError::Size)?)?
-                }
-                r => r?,
-            };
-            if got != *h {
-                return Err(FsError::Corrupt);
-            }
-            report.chunks += 1;
-            self.batch.push(t, i);
-            if self.batch.n == self.batch.at.len() {
-                self.batch.land(s, buf)?;
-            }
-        }
-        self.t += 1;
-        Ok(())
-    }
-}
-
 fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mut [u8], dir: Dir) -> Result<ReplicaReport, FsError> {
-    let mut report = ReplicaReport::default();
-    s.commit()?;
-    let plan = Plan::new(p, s)?;
-    let cur = p.tree;
-
-    // 1. Copy. Transfer `t` is the t-th object version of this pass that must be copied: the current objects in
-    // id order, then each snapshot to build, in number order. The publish step walks the same order.
-    let mut c = Copier { t: 0, batch: Batch { at: [(0, 0); COMMIT_EVERY as usize], n: 0 } };
-    let mut from = 0u64;
-    while let Some(id) = p.next_object(from)? {
-        from = id + 1;
-        let want = Want::read(p, id)?.ok_or(FsError::Corrupt)?;
-        if want.held_by(s)? {
-            continue;
-        }
-        c.copy(p, s, &want, buf, &mut report)?;
-    }
-    for n in plan.builds() {
-        let top = p.snapshot_top(n)?.ok_or(FsError::Corrupt)?;
-        let prev = match plan.prev(n) {
-            Some(m) => Some(p.snapshot_top(m)?.ok_or(FsError::Corrupt)?),
-            None => None,
-        };
-        let mut from = 0u64;
-        p.tree = top;
-        let r: Result<(), FsError> = (|| {
-            while let Some(id) = p.next_object(from)? {
-                from = id + 1;
-                let want = Want::read(p, id)?.ok_or(FsError::Corrupt)?;
-                if want.same(&Want::read_in(p, cur, id)?) {
-                    continue;
-                }
-                if let Some(pt) = prev {
-                    if want.same(&Want::read_in(p, pt, id)?) {
-                        continue;
-                    }
-                }
-                c.copy(p, s, &want, buf, &mut report)?;
+    // 1. Copy, in steps (the same steps the event loop runs, [`Copier`]).
+    let mut c = Copier::new();
+    let r: Result<(), FsError> = (|| {
+        while let Some(side) = c.side() {
+            match side {
+                Side::Source => c.step_source(p, buf)?,
+                Side::Dest => c.step_dest(s, buf)?,
             }
-            Ok(())
-        })();
-        p.tree = cur;
-        r?;
-    }
-    c.batch.land(s, buf)?;
+        }
+        Ok(())
+    })();
+    let (plan, mut report) = c.finish(p);
+    r?;
+    let cur = p.tree;
 
     // 2. Publish, as one transaction. Out of space: free what older roots held, and try once more.
     report.copied = match publish(p, s, &mut report, dir, plan) {
@@ -396,31 +305,6 @@ fn same_objects<X: BlockDev, Y: BlockDev>(x: &mut Fs<'_, X>, a: Ptr, y: &mut Fs<
         }
     }
     Ok(true)
-}
-
-/// Chunks staged since the secondary's last commit.
-struct Batch {
-    at: [(u32, u16); COMMIT_EVERY as usize],
-    n: usize,
-}
-
-impl Batch {
-    fn push(&mut self, t: u32, i: u16) {
-        if let Some(slot) = self.at.get_mut(self.n) {
-            *slot = (t, i);
-            self.n += 1;
-        }
-    }
-
-    /// Commit the secondary, then read every chunk of the batch back from it.
-    fn land<B: BlockDev>(&mut self, s: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<(), FsError> {
-        s.commit()?;
-        for &(t, i) in self.at.iter().take(self.n) {
-            s.read_staged(t, i, buf)?;
-        }
-        self.n = 0;
-        Ok(())
-    }
 }
 
 /// Step 2: the current records, the removals, the snapshots, the empty staging table and the new `mirrors` (or
@@ -515,5 +399,406 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         (self.tree, self.dirty, self.id, self.floor) = (self.committed.tree, false, self.committed.id, 0);
         // The blocks they took stay marked until a survey: let the next reclaim run one.
         self.space.fresh = false;
+    }
+}
+
+/// The part of the caller's buffer one step moves: its whole blocks, at most [`STAGE_STEP`].
+fn step_buf(buf: &mut [u8]) -> Result<&mut [u8], FsError> {
+    let n = (buf.len() / BLOCK).min(STAGE_STEP);
+    if n == 0 {
+        return Err(FsError::Size);
+    }
+    buf.get_mut(..n * BLOCK).ok_or(FsError::Size)
+}
+
+/// Which volume the next step of a [`Copier`] runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// The volume copied from: the primary for [`replicate`], the secondary for [`restore`]. Its steps only read.
+    Source,
+    /// The volume copied to.
+    Dest,
+}
+
+/// Where a [`Copier`] stands: what its next step does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum At {
+    /// Source: take its last commit as the copy's source, and pin it.
+    Start,
+    /// Dest: commit, and drop the cache, so what is read back comes from the medium.
+    Begin,
+    /// Source: snapshot `n`'s record (`n` = [`MAX_SNAPSHOTS`]: planning is done).
+    PlanRead(u64),
+    /// Dest: whether its snapshot `n` is the same; if not, it is to be built.
+    PlanCmp(u64),
+    /// Source: the next object of the list being copied, and whether it must be copied.
+    Next,
+    /// Dest: whether it holds the current object already.
+    Held,
+    /// Source: chunk `i`'s extent.
+    Extent(usize),
+    /// Dest: whether chunk `i` is staged already, by a pass cut short, with the right hash.
+    Check(usize),
+    /// Dest: read the chunk found staged back from the medium, a step at a time.
+    Resume(usize),
+    /// Dest: begin the upload of chunk `i`.
+    Stage(usize),
+    /// Source: the next blocks of chunk `i`, into the buffer.
+    Read(usize),
+    /// Dest: write the `n` blocks the buffer holds.
+    Write(usize, usize),
+    /// Dest: commit the batch, then drop the cache.
+    Land,
+    /// Dest: read batch entry `k` back from the medium, a step at a time.
+    Verify(usize),
+    /// Dest: out of space: reclaim, then begin chunk `i` again.
+    Reclaim(usize),
+    Done,
+}
+
+/// Which object list the copy is in: the current objects, or snapshot `n`'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum List {
+    Current,
+    Snap(u64),
+}
+
+/// The copy step of a pass, as bounded steps for the kernel's event loop (`docs/storage/kernel-interface-requirements.md`,
+/// section 4): each step runs on one volume ([`Copier::side`]), inside that volume's [`Fs::run`], and touches at
+/// most [`STAGE_STEP`] chunk blocks. Data moves between the volumes in the caller's buffer (whole blocks, up to
+/// [`STAGE_STEP`] of them used): a source step reads into it, the next destination step writes from it.
+///
+/// A step changes the copier only when it completes, so a step that [`Fs::run`] undid is run again unchanged.
+/// [`replicate`] and [`restore`] drive the same steps on volumes that answer at once.
+///
+/// What it does is the copy step described in the module documentation: every object version the destination
+/// lacks has its chunks staged there under transfers numbered in a fixed order, committed every
+/// [`COMMIT_EVERY`] chunks and then read back from the medium; a chunk an earlier pass staged with the right hash
+/// is read back instead of copied, and copied again if that fails. The source's last commit at the first step is
+/// pinned (a reclaim keeps it) until [`Copier::release`], so the source may take commits between steps.
+#[derive(Clone)]
+pub struct Copier {
+    at: At,
+    /// The state after the batch lands.
+    after: At,
+    /// The source's last commit as of [`Copier::new`]: its current objects.
+    cur: Ptr,
+    list: List,
+    /// The tree whose objects are being copied, and (for a snapshot) the source's snapshot just below it.
+    src: Ptr,
+    prev: Ptr,
+    from: u64,
+    want: Option<Want>,
+    snap: Option<Snap>,
+    plan: Plan,
+    t: u32,
+    x: Extent,
+    up: Option<Upload>,
+    /// Blocks read or written of the chunk in hand, and its hash so far (a read-back).
+    done: u32,
+    h: Sha256,
+    reclaimed: bool,
+    batch: [(u32, u16); COMMIT_EVERY as usize],
+    batched: usize,
+    report: ReplicaReport,
+}
+
+impl Default for Copier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Copier {
+    /// A copy of the source's last commit as its first step finds it ([`Fs::reclaim`] keeps that commit's tree from
+    /// then until [`Copier::release`]).
+    pub fn new() -> Self {
+        Self {
+            at: At::Start,
+            after: At::Done,
+            cur: Ptr::NONE,
+            list: List::Current,
+            src: Ptr::NONE,
+            prev: Ptr::NONE,
+            from: 0,
+            want: None,
+            snap: None,
+            plan: Plan::default(),
+            t: 0,
+            x: Extent::default(),
+            up: None,
+            done: 0,
+            h: Sha256::new(),
+            reclaimed: false,
+            batch: [(0, 0); COMMIT_EVERY as usize],
+            batched: 0,
+            report: ReplicaReport::default(),
+        }
+    }
+
+    /// The volume the next step runs on; `None` when the copy is done.
+    pub fn side(&self) -> Option<Side> {
+        match self.at {
+            At::Done => None,
+            At::Start | At::PlanRead(_) | At::Next | At::Extent(_) | At::Read(_) => Some(Side::Source),
+            _ => Some(Side::Dest),
+        }
+    }
+
+    /// Chunks copied, and chunks found staged and read back, so far.
+    pub fn progress(&self) -> (u64, u64) {
+        (self.report.chunks, self.report.resumed)
+    }
+
+    /// Unpin the source (done, or given up): the plan and the counts.
+    fn finish<A: BlockDev>(self, source: &mut Fs<'_, A>) -> (Plan, ReplicaReport) {
+        source.pinned = Ptr::NONE;
+        (self.plan, self.report)
+    }
+
+    /// Give the copy up (or end it): unpin the source. Chunks it committed stay staged on the destination, and the
+    /// next pass finds them.
+    pub fn release<A: BlockDev>(self, source: &mut Fs<'_, A>) {
+        self.finish(source);
+    }
+
+    /// One step on the source.
+    pub fn step_source<A: BlockDev>(&mut self, p: &mut Fs<'_, A>, buf: &mut [u8]) -> Result<(), FsError> {
+        let mut c = self.clone();
+        c.source(p, buf)?;
+        *self = c;
+        Ok(())
+    }
+
+    /// One step on the destination.
+    pub fn step_dest<B: BlockDev>(&mut self, s: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<(), FsError> {
+        let mut c = self.clone();
+        c.dest(s, buf)?;
+        *self = c;
+        Ok(())
+    }
+
+    fn want(&self) -> Result<&Want, FsError> {
+        self.want.as_ref().ok_or(FsError::Corrupt)
+    }
+
+    /// The object in hand is to be copied, under the next transfer.
+    fn start_object(&mut self) -> Result<(), FsError> {
+        if self.t >> 24 != 0 {
+            return Err(FsError::TooLarge);
+        }
+        self.at = if self.want()?.info.chunks == 0 { self.end_object() } else { At::Extent(0) };
+        Ok(())
+    }
+
+    fn end_object(&mut self) -> At {
+        self.t += 1;
+        At::Next
+    }
+
+    /// Chunk `i` is on the destination: the next chunk, or the next object; landing the batch first if it is full.
+    fn end_chunk(&mut self, i: usize) -> Result<(), FsError> {
+        let next = if i + 1 < self.want()?.info.chunks { At::Extent(i + 1) } else { self.end_object() };
+        if self.batched == self.batch.len() {
+            self.after = next;
+            self.at = At::Land;
+        } else {
+            self.at = next;
+        }
+        Ok(())
+    }
+
+    fn key(&self, i: usize) -> Result<(u32, u16), FsError> {
+        Ok((self.t, u16::try_from(i).map_err(|_| FsError::TooLarge)?))
+    }
+
+    fn source<A: BlockDev>(&mut self, p: &mut Fs<'_, A>, buf: &mut [u8]) -> Result<(), FsError> {
+        match self.at.clone() {
+            At::Start => {
+                (self.cur, self.src) = (p.committed.tree, p.committed.tree);
+                p.pinned = self.cur;
+                self.at = At::Begin;
+            }
+            At::PlanRead(n) if n >= MAX_SNAPSHOTS => self.at = At::Next,
+            At::PlanRead(n) => match p.with_tree(self.cur, |f| Snap::read(f, n))? {
+                Some(snap) => {
+                    self.plan.have |= 1 << n;
+                    self.snap = Some(snap);
+                    self.at = At::PlanCmp(n);
+                }
+                None => self.at = At::PlanRead(n + 1),
+            },
+            At::Next => {
+                let (src, from) = (self.src, self.from);
+                match p.with_tree(src, |f| f.next_object(from))? {
+                    Some(id) => {
+                        self.from = id + 1;
+                        let want = Want::read_in(p, src, id)?.ok_or(FsError::Corrupt)?;
+                        match self.list {
+                            List::Current => {
+                                self.want = Some(want);
+                                self.at = At::Held;
+                            }
+                            // A version the current objects or the snapshot below have is taken from there.
+                            List::Snap(_) => {
+                                let shared = want.same(&Want::read_in(p, self.cur, id)?) || (!self.prev.is_none() && want.same(&Want::read_in(p, self.prev, id)?));
+                                if !shared {
+                                    self.want = Some(want);
+                                    self.start_object()?;
+                                }
+                            }
+                        }
+                    }
+                    // This list is done: the next snapshot to build, or the end.
+                    None => {
+                        let after = match self.list {
+                            List::Current => 0,
+                            List::Snap(n) => n + 1,
+                        };
+                        match self.plan.builds().find(|n| *n >= after) {
+                            Some(n) => {
+                                let cur = self.cur;
+                                self.src = p.with_tree(cur, |f| f.snapshot_top(n))?.ok_or(FsError::Corrupt)?;
+                                self.prev = match self.plan.prev(n) {
+                                    Some(m) => p.with_tree(cur, |f| f.snapshot_top(m))?.ok_or(FsError::Corrupt)?,
+                                    None => Ptr::NONE,
+                                };
+                                (self.list, self.from) = (List::Snap(n), 0);
+                            }
+                            None => {
+                                self.after = At::Done;
+                                self.at = At::Land;
+                            }
+                        }
+                    }
+                }
+            }
+            At::Extent(i) => {
+                let id = self.want()?.info.id;
+                self.x = p.with_tree(self.src, |f| f.extent_of(id, i))?;
+                self.at = At::Check(i);
+            }
+            At::Read(i) => {
+                let id = self.want()?.info.id;
+                let (src, done) = (self.src, self.done);
+                let out = step_buf(buf)?;
+                let (n, _) = p.with_tree(src, |f| f.chunk_part(id, i, done, out))?;
+                self.at = At::Write(i, n);
+            }
+            _ => return Err(FsError::Busy),
+        }
+        Ok(())
+    }
+
+    fn dest<B: BlockDev>(&mut self, s: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<(), FsError> {
+        let buf = step_buf(buf)?;
+        match self.at.clone() {
+            At::Begin => {
+                s.commit()?;
+                s.dev.forget();
+                self.at = At::PlanRead(0);
+            }
+            At::PlanCmp(n) => {
+                let theirs = Snap::read(s, n)?;
+                if !self.snap.take().is_some_and(|x| x.same(&theirs)) {
+                    self.plan.build |= 1 << n;
+                }
+                self.at = At::PlanRead(n + 1);
+            }
+            At::Held => {
+                if self.want()?.held_by(s)? {
+                    self.at = At::Next;
+                } else {
+                    self.start_object()?;
+                }
+            }
+            At::Check(i) => {
+                let (t, k) = self.key(i)?;
+                (self.done, self.h) = (0, Sha256::new());
+                self.at = if s.staged(t, k)? == Some(self.x.hash) { At::Resume(i) } else { At::Stage(i) };
+            }
+            At::Resume(i) => {
+                let (t, k) = self.key(i)?;
+                let (n, x) = s.staged_part(t, k, self.done, buf)?;
+                self.h.update(buf.get(..n * BLOCK).ok_or(FsError::Size)?);
+                self.done += n as u32;
+                if self.done >= x.blocks || n == 0 {
+                    if <[u8; 32]>::from(core::mem::take(&mut self.h).finalize()) == self.x.hash {
+                        self.report.resumed += 1;
+                        self.end_chunk(i)?;
+                    } else {
+                        // The drive lost what an earlier pass wrote: copy it again, or it could never catch up.
+                        self.at = At::Stage(i);
+                    }
+                }
+            }
+            At::Stage(i) => {
+                let (t, k) = self.key(i)?;
+                match s.stage_begin(t, k, self.x.blocks) {
+                    Ok(up) => {
+                        (self.up, self.done, self.reclaimed) = (Some(up), 0, false);
+                        self.at = At::Read(i);
+                    }
+                    // Out of space: land the batch, free what older roots held, and try once more.
+                    Err(FsError::Full) if !self.reclaimed => {
+                        self.after = At::Reclaim(i);
+                        self.at = At::Land;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            At::Write(i, n) => {
+                let up = self.up.as_mut().ok_or(FsError::Corrupt)?;
+                match s.stage_part(up, buf.get(..n * BLOCK).ok_or(FsError::Size)?)? {
+                    None => {
+                        self.done += n as u32;
+                        self.at = At::Read(i);
+                    }
+                    Some(h) => {
+                        if h != self.x.hash {
+                            return Err(FsError::Corrupt);
+                        }
+                        self.up = None;
+                        self.report.chunks += 1;
+                        let key = self.key(i)?;
+                        if let Some(b) = self.batch.get_mut(self.batched) {
+                            *b = key;
+                            self.batched += 1;
+                        }
+                        self.end_chunk(i)?;
+                    }
+                }
+            }
+            At::Land => {
+                s.commit()?;
+                s.dev.forget();
+                (self.done, self.h) = (0, Sha256::new());
+                self.at = At::Verify(0);
+            }
+            At::Verify(k) if k >= self.batched => {
+                self.batched = 0;
+                self.at = core::mem::replace(&mut self.after, At::Done);
+            }
+            At::Verify(k) => {
+                let (t, i) = self.batch.get(k).copied().ok_or(FsError::Corrupt)?;
+                let (n, x) = s.staged_part(t, i, self.done, buf)?;
+                self.h.update(buf.get(..n * BLOCK).ok_or(FsError::Size)?);
+                self.done += n as u32;
+                if self.done >= x.blocks || n == 0 {
+                    if <[u8; 32]>::from(core::mem::take(&mut self.h).finalize()) != x.hash {
+                        return Err(FsError::Corrupt);
+                    }
+                    self.done = 0;
+                    self.at = At::Verify(k + 1);
+                }
+            }
+            At::Reclaim(i) => {
+                s.reclaim()?;
+                self.reclaimed = true;
+                self.at = At::Stage(i);
+            }
+            _ => return Err(FsError::Busy),
+        }
+        Ok(())
     }
 }
