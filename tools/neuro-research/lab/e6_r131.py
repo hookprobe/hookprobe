@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Doc 101 section 4: why rule 131 (UDP reflection, > 200 frames in 10 s) reads high on benign IPv4 UNSW devices.
 Splits the meter by key kind (multicast destination keys on the source, unicast on the destination), source port and
-direction relative to the device. Usage: e6_r131.py <device> <cut day> <pcap>  -> one line: device {kind: [peak, windows over 200]}
+direction relative to the device. A frame earlier than its window's start opens a new window (the UNSW files jump
+backwards in time; fixed 2026-12-10, doc 101 section 8: the first run let windows span the jumps and read far too high). Usage: e6_r131.py <device> <cut day> <pcap>  -> one line: device {kind: [peak, windows over 200]}
 """
 import sys, os, json, collections
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +21,7 @@ for ts, fr, lt in u.packets(open(path, "rb")):
     kind = ("mcast-src" if mc else "ucast-dst") + f":{sp}" + (":from-dev" if smac == mac else ":to-dev" if dmac == mac else ":other")
     k = (kind, src if mc else dst)
     s = W.get(k)
-    if s is None or ts - s[0] >= 10: s = W[k] = [ts, 0, False]
+    if s is None or not 0 <= ts - s[0] < 10: s = W[k] = [ts, 0, False]
     s[1] += 1
     peak[kind] = max(peak[kind], s[1])
     if s[1] > 200 and not s[2]: s[2] = True; win_over[kind] += 1
