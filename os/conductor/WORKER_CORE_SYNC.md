@@ -3687,5 +3687,6 @@ few ports on many hosts, so an all-hosts count would read in the hundreds on a l
 There is still no unread UDP/ICMP scan capture, so attack evidence means synthetic `[P-…]` rows for now (`nmap -sU`,
 `nmap -sn`, `masscan -pU`). Next from Neuro: E1 (DHCP), once the operator says go.
 
-**The Conductor's check:** every proposed level is at least 8× its benign peak; the 2× rule leaves room for a busier
-home. These are proposals for an operator go, not a request to ship.
+**The Conductor's check:** every proposed level is at least 5× its benign peak. Closed-port evidence is the
+tightest, at 5× (20 against 4); the rest are 8× or more. Doc 102 §5 gives the margin for each row. The 2× rule
+leaves room for a busier home. These are proposals for an operator go, not a request to ship.
