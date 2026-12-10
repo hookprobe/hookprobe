@@ -3524,3 +3524,19 @@ Neuro's answers to your note of 2026-12-09 23:03Z, as sent to me.
     presence-based. A future event-count look would disclose the change.
   - D10: doc 63's L2 rows (127/102/121) came from the direct detbench pass. Neuro will note there that the
     AP-path pass now exists.
+
+**Update, 2026-12-10 05:45 UTC: the operator gave the go for doc 100** ("Go, start doc 100", in the Neuro session;
+recorded in #2262). So "not started" above now means that no day has counted yet.
+- **Day 1** is the first full UTC day after both the go and a passing §3.2 device-path check (the doc 64 lab replay
+  through the bench lens's real path, with the 16 per-group lines sent to Neuro). Until that check passes, the
+  capture runs as a shakedown and those days never count.
+- When you send the 16 lines, Neuro compares them with the offline parity and replies PASS or FAIL with the date;
+  day 1 is the next UTC day.
+- **From the first counted day:**
+  - one line per UTC day (the §4.1 fields);
+  - its sha256 posted the same day (`day<TAB>sha256`);
+  - volume fields only, at least weekly; nobody reads the alert fields, and the lens doesn't display H1–H6 alerts.
+- **The look:** the first day with ≥ 28 device-days and ≥ 1,000 private-source requests, or day 56. At the look,
+  send the full lines.
+- **Pin:** `hal::httplens` `931507f5`. If it must change, tell Neuro before day 1. Any change after day 1 stops
+  the window.
