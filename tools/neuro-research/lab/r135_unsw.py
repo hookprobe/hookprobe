@@ -10,6 +10,9 @@ A reaction (TCP RST, ICMP other than echo request) marks nothing. The rule fires
 
 Each UNSW file holds one device's frames (the capture filtered by its MAC), so the host is that device, keyed by MAC;
 frames are taken before the device's cut day only (the dev half used by docs 61-97).
+The UNSW files are not in time order (doc 102: 19 of 27 jump backwards between in-order stretches), so a send with a
+LATER timestamp than the frame never makes that frame part of a conversation (fixed 2026-12-10, doc 102 section 6;
+the doc 98 run counted negative gaps as live, which can only lower the readings).
 Two readings:
   - kernel: a frame is outside if it matches neither the flow nor the pair (the design's text);
   - rm8:    tools/detbench/rm8-measure.py's literal check (flow key if the frame has ports, else the pair key),
@@ -101,12 +104,12 @@ def main(dev, cut, path):
                 allin[sec] += 1
                 lf = flow.get((s, pr, dp, sp)) if (sp or dp) else None
                 lp = pair.get((s, pr))
-                live_f = lf is not None and ts - lf <= WIN
-                live_p = lp is not None and ts - lp <= WIN
+                live_f = lf is not None and 0 <= ts - lf <= WIN
+                live_p = lp is not None and 0 <= ts - lp <= WIN
                 if not (live_f or live_p):
                     out_k[sec] += 1
                 lr = lf if (sp or dp) else lp                      # rm8-measure.py's literal key
-                if lr is None or ts - lr > WIN:
+                if lr is None or not 0 <= ts - lr <= WIN:
                     out_r[sec] += 1
     res = {"device": dev, **n, "seconds_with_frames_to_host": len(allin),
            "peak_all_in": max(allin.values(), default=0)}

@@ -1,5 +1,10 @@
 # 101: IPv6 flood rules (audit E6): benign peaks on dev data, and a rule-131 finding on IPv4 (2026-12-10)
 
+> **Correction (2026-12-10, §8): the rule-131 finding in §1 and §4 is withdrawn.** The UNSW files are not in time
+> order, and the first run let 10 s windows span backwards jumps. Re-run with windows that never span a jump, rule 131
+> has **0 windows over 200** on benign IPv4 (peak 48), and rule 130's IPv4 peak is 15, not 36. Every other reading, and
+> every IPv6 reading, is unchanged. So 131 ports with the other rules, and the §4 fix is not needed on this evidence.
+
 **Asked by:** HomePods, through the Conductor. It is item E6 of `docs/roadmap/heqk-kernel-audit-2026-12-09.md`: no
 IPv6 flood rules. Rules 114, 130, 131, 132, 133, 135 and 301 return early on IPv6. Each new detector waits for Neuro's
 measurement and the operator's go, as rules 132–135 did.
@@ -163,3 +168,63 @@ can measure a proposed version on this dev data before it ships.
 - **Dev half only.** Measured per device file, so traffic between other hosts is not seen.
 - **Meters, not the kernel.** The script mirrors the kernel's meters, but the kernel's slot tables and refire
   cooldowns are not modelled. The readings are upper bounds of what the kernel counts.
+
+## 8. Correction: the UNSW files are not in time order (2026-12-10)
+
+**Found by** doc 102 (audit E5), when a 10 s meter read 417 on a device whose real peak, sorted by time, was 3.
+
+**The cause.** 19 of the 27 UNSW device files jump backwards in time between stretches that are in order:
+- usually by about a day (daily captures stitched out of order);
+- in five files, also to timestamps near 1970.
+
+`e6_benign.py` opened a new window only when a frame was W seconds **after** the window's start. A frame from before
+the start (after a backwards jump) joined the old window, so a window could gather many days of traffic. Rule 135's and
+114's conversation checks had the mirror flaw: a negative time gap counted as "within 30 s" (or 60 s), which can only
+lower those readings.
+
+**The fix** (`e6_benign.py` and `e6_r131.py`, this commit):
+- a frame earlier than its key's window start opens a new window;
+- a negative gap is never "within" a conversation.
+
+On an in-order synthetic capture the fixed and the first script print the same line. On a copy with a second stretch
+a day earlier, the first script doubles rule 131 (10 against 5) and the fixed one does not.
+
+Fixed scripts (SHA-256): `e6_benign.py` `16da25d62c764f4cec93b9db6cf97319d5315d58ccc19f7a7be0225b0b48af8e`;
+`e6_r131.py` `dd109b2857299db83d9428bac2670e49910b9fe57a5887ba52ea63b48c31bddf`; `r135_unsw.py`
+`f64c8ca30b043dfc48bdc172ead57028e730b49d67b2c67967189f82e5b34a91`. The first run's `e6_benign.py` was
+`5384c558963ee38304a94daa96e34863a0070f536be29f838623e9f8bc855db5`.
+
+**Re-run** 2026-12-10, 09:58–09:59 EET, all 27 devices, no errors. Output without MACs:
+`data/e6/unsw_dev_fixed.jsonl`. The first run's file is kept as it was.
+
+| Rule | IPv4 peak, first run | IPv4 peak, fixed | IPv6 |
+|---|---|---|---|
+| 130 | 36 (Philips Hue) | **15** | unchanged (3) |
+| 131 | 3,598 (Philips Hue) | **48** (NTP replies to the Amazon Echo) | unchanged (2) |
+| 301, 114, 132, 133, 135 | as §3 | unchanged | unchanged |
+
+Rule 135's seconds with any outside frame rose slightly (at most 81 seconds on one device, under 2% on any). Its peak stays 25.
+
+**Rule 131, fixed** (`e6_r131.py`): **0 windows over 200.** The highest keys are:
+
+| Device | What filled the meter | Peak in 10 s |
+|---|---|---|
+| Amazon Echo | NTP (123) replies to it | 48 |
+| Samsung camera | SSDP (1900) unicast it sent | 44 |
+| Philips Hue | SSDP (1900) unicast it sent | 41 |
+| Samsung camera | WS-Discovery (3702) unicast it sent | 32 |
+
+The Hue's SSDP multicast, 3,598 in the first run, does not reach the top keys.
+
+**What changes in this doc:**
+- §1, §4: rule 131 does not fire on benign IPv4 here. The §4 fix is a design idea with no evidence behind it on this
+  data.
+- §1, §5 order: port 131 with the others; "after the §4 fix" no longer applies.
+- §5: the narrowest benign IPv4 margin is now rule 131's (48 against 200, about 4 times), then 132 to the internet
+  (318 against 2,000).
+- HomePods had the wrong finding through the Conductor (WORKER_CORE_SYNC, #2267); the correction was sent on
+  2026-12-10 at about 10:02 EET, before any kernel change.
+
+**Doc 98 also checked.** `r135_unsw.py` had the negative-gap flaw (it could only read low). Fixed and re-run
+(10:00–10:01 EET): peaks unchanged at 25 (kernel reading) and 36 (rm8 reading), 0 trips at every level, outside-frame
+totals up 0.06%. Doc 98's conclusion stands.
