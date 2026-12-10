@@ -148,6 +148,8 @@ wifi-vec = ["cm5"]
 wifi-vec-rx = ["wifi-vec"]
 # Bench: the control path writes its no-reply kick after 20 ms instead of 150 ms.
 ctl-kick-fast = []
+# A fire-and-forget control frame when TX waits on a shut SDPCM credit window for 2 ms (one-way downstream traffic).
+credit-probe = []
 # M3.5d (bench): el0-wifi as a stream on a worker core of its own (the driver's hold / settle hooks)
 wifi-core = ["wifi-vec-rx"]
 wifi-bigtx = ["cm5", "wifi-bigrx"]
