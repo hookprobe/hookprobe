@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The copy step of replication under the event loop (spec section 10a): bounded steps, one volume each.
+//! Replication under the event loop (spec section 10): the copy and publish steps, bounded, one volume each.
 use hpsf::object::STAGE_STEP;
-use hpsf::replica::{replicate, Copier, Side};
+use hpsf::replica::{replicate, Pass, ReplicaReport, Side};
 use hpsf::sansio::{CacheDev, Entry, Request, Slot};
 use hpsf::sim::Ram;
 use hpsf::{BlockDev, Fs, FsError, IoError, Space, BLOCK};
@@ -83,10 +83,10 @@ fn op(fs: &mut Fs<'_, &mut CacheDev<'_>>, disk: &mut Ram, f: Op<'_>) -> Option<(
     None
 }
 
-/// Run the copy step through two event loops of `slots` cache blocks and `queue` requests each. With `busy`, the
+/// Run a pass (copy and publish) through two event loops of `slots` cache blocks and `queue` requests each. With `busy`, the
 /// primary takes a client's commit and a reclaim every few steps. The disks afterwards, the copier's counts, or
 /// `None` if a step never completes.
-fn copy_by_steps(slots: usize, queue: usize, busy: bool) -> Option<(Ram, Ram, (u64, u64))> {
+fn copy_by_steps(slots: usize, queue: usize, busy: bool) -> Option<(Ram, Ram, ReplicaReport)> {
     let (mut pd, _) = primary();
     let mut sd = volume(S, Some(P));
     let (mut psl, mut ssl) = (vec![Slot::default(); slots], vec![Slot::default(); slots]);
@@ -98,7 +98,7 @@ fn copy_by_steps(slots: usize, queue: usize, busy: bool) -> Option<(Ram, Ram, (u
     let mut pfs = Fs::attach(&mut pc, &mut pbm, &mut pn).unwrap();
     let mut sfs = Fs::attach(&mut sc, &mut sbm, &mut sn).unwrap();
     let mut buf = vec![0u8; STAGE_STEP * BLOCK];
-    let mut c = Copier::new();
+    let mut c = Pass::replicate();
     let mut steps = 0u64;
     while let Some(side) = c.side() {
         match side {
@@ -122,47 +122,70 @@ fn copy_by_steps(slots: usize, queue: usize, busy: bool) -> Option<(Ram, Ram, (u
             op(&mut pfs, &mut pd, &mut |f| f.reclaim())?;
         }
     }
-    let counts = c.progress();
+    let counts = c.report();
     c.release(&mut pfs);
     drop((pfs, sfs));
     Some((pd, sd, counts))
 }
 
 #[test]
-fn the_copy_step_runs_through_the_event_loop_with_the_k11_budget() {
-    let (p, s, (copied, resumed)) = copy_by_steps(32, 32, false).expect("a step did not fit 32 cache blocks and 32 requests");
+fn a_pass_copies_and_publishes_through_the_event_loop_with_the_k11_budget() {
+    let (p, s, r) = copy_by_steps(32, 32, false).expect("a step did not fit 32 cache blocks and 32 requests");
     let (_, total) = primary();
-    assert_eq!((copied, resumed), (total, 0));
-    // The pass that follows finds every chunk staged and read back: it copies nothing.
+    assert_eq!((r.chunks, r.resumed, r.copied, r.snapshots, r.removed), (total, 0, 2, 1, 0));
+    // The secondary holds the replica: a synchronous pass after it finds nothing to copy or publish, and its
+    // read-back (every record of both volumes, every snapshot tree) passes.
     let mut bm = (vec![0u64; Space::words(DISK as u64)], vec![0u64; Space::words(DISK as u64)]);
     let (mut na, mut nb) = ([0u8; BLOCK], [0u8; BLOCK]);
     let mut fp = Fs::mount(p, &mut bm.0, &mut na).unwrap();
     let mut fs = Fs::mount(s, &mut bm.1, &mut nb).unwrap();
+    assert_eq!(fs.identity().mirrors, fp.generation());
     let mut buf = vec![0u8; STAGE_STEP * BLOCK];
     let r = replicate(&mut fp, &mut fs, &mut buf).unwrap();
-    assert_eq!((r.chunks, r.resumed, r.objects, r.snapshots), (0, total, 2, 1));
+    assert_eq!((r.chunks, r.resumed, r.copied, r.snapshots, r.objects), (0, 0, 0, 0, 2));
     let mut out = vec![0u8; 1024 * BLOCK];
     assert_eq!(fs.read_chunk(2, 0, &mut out).unwrap(), 1024 * BLOCK);
     assert_eq!(out, data(200, 1024));
+    // Nothing is left staged.
+    assert_eq!(fs.staged(0, 0).unwrap(), None);
+}
+
+/// What a volume holds: every object's info and manifest length, and every snapshot's info.
+fn held(d: Ram) -> (Vec<String>, Ram) {
+    mount(d, |fs| {
+        let mut out = vec![];
+        let mut from = 0;
+        while let Some(id) = fs.next_object(from).unwrap() {
+            from = id + 1;
+            out.push(format!("{:?}", fs.object(id).unwrap()));
+        }
+        for n in 0..64 {
+            if let Some(i) = fs.snapshot(n).unwrap() {
+                out.push(format!("{i:?}"));
+            }
+        }
+        out.push(format!("mirrors {}", fs.identity().mirrors));
+        out
+    })
 }
 
 #[test]
-fn a_primary_that_deletes_and_reuses_what_is_being_copied_does_not_reach_the_copy() {
+fn a_primary_that_deletes_and_reuses_what_is_being_copied_does_not_reach_the_pass() {
     let (_, quiet, _) = copy_by_steps(32, 32, false).unwrap();
-    let (_, busy, counts) = copy_by_steps(32, 32, true).expect("the copy completes while the primary changes");
+    let (_, busy, r) = copy_by_steps(32, 32, true).expect("the pass completes while the primary changes");
     let (_, total) = primary();
-    assert_eq!(counts, (total, 0));
-    // Every chunk staged is the one the quiet run staged: the copy read the commit it started from.
-    let staged = |d: Ram| mount(d, |fs| (0..4u32).flat_map(|t| (0..40u16).map(move |i| (t, i))).map(|(t, i)| fs.staged(t, i).unwrap()).collect::<Vec<_>>()).0;
-    let (a, b) = (staged(quiet), staged(busy));
-    assert_eq!(a.iter().flatten().count() as u64, total);
+    assert_eq!((r.chunks, r.copied, r.snapshots), (total, 2, 1));
+    // The replica is the commit the pass started from, whatever the primary did meanwhile.
+    let (a, _) = held(quiet);
+    let (b, _) = held(busy);
+    assert_eq!(a.len(), 4);
     assert_eq!(a, b);
 }
 
 #[test]
-#[ignore = "measurement: the smallest queue, then cache, the copy step completes with"]
-fn measure_the_cache_the_copy_step_needs() {
+#[ignore = "measurement: the smallest queue, then cache, a pass completes with"]
+fn measure_the_cache_a_pass_needs() {
     let q = [16, 20, 24, 28, 32, 48, 64].into_iter().find(|q| copy_by_steps(4096, *q, false).is_some());
     let s = q.and_then(|q| [8, 12, 16, 20, 24, 32].into_iter().find(|s| copy_by_steps(*s, q, false).is_some()));
-    eprintln!("copy step: queue {q:?}, then cache {s:?}");
+    eprintln!("a pass: queue {q:?}, then cache {s:?}");
 }
