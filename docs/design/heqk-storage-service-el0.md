@@ -100,8 +100,28 @@ Measured in QEMU: at most 15 calls for one command, 128 block requests for the w
 read does not, so an owner would be told "corrupt" for a bus error that passes. The gate checks only what holds
 either way: an error, and the same read served when asked again.
 
+## Step 3: a real block device with a write cache (`[P-stor-disk]`)
+
+- **The driver.** QEMU's virtio block device, under the arch feature `storvol`: `VIRTIO_BLK_F_FLUSH` is taken
+  when offered; `flush` sends the flush command and returns on the device's status; `write_sector` refuses
+  sector 0. Without the feature the driver negotiates what it did before.
+- **A named volume.** Sector 0 of a storage disk is a label made with the disk (`HQSTORV1`, a volume id, the
+  first sector, the number of 4096-byte blocks). The kernel never writes it. The service addresses blocks of the
+  volume; the kernel adds the offset after its range check.
+- **A device that cannot flush is refused as a volume** (requirements section 2, ADR 0082). QEMU offers the
+  flush here, so this path is written but not exercised.
+- **Errors.** virtio answers "I/O error" or nothing; it never names the medium. Every failed request is
+  therefore retried and then `BLK_UNAVAILABLE`, never `BLK_DEVICE`.
+- **The gate: two boots of the kernel on one disk file.** Boot 1 formats, commits two blocks (49 block writes,
+  4 confirmed flushes) and leaves a third block uncommitted; the kernel ends with no shutdown of the service.
+  Boot 2 opens the volume at the committed generation with both blocks and without the third, and commits
+  again. The host then compares the disk file: the label, the sectors before the volume and everything after
+  it are as made.
+
+Each 4096-byte block is eight single-sector requests, polled. That is enough for a gate, not for a product.
+
 ## Next steps
 
-1. A real block device under the volume on QEMU (virtio-blk), with a write cache flush.
-2. The live port: UDP 7443 from the AP and Mission Control paths, IPv6.
+1. The live port: UDP 7443 from the AP and Mission Control paths, IPv6.
+2. K3 under QEMU: NVMe writes and flush, multi-sector requests, completions that do not block the loop.
 3. The CM5: a window for the service, then the hardware items of K1 to K3.

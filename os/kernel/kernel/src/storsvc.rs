@@ -706,45 +706,188 @@ pub fn selftest() -> bool {
     pass
 }
 
+/// An answer of the engine exerciser: its tag, its status, its values, and the calls it took.
+type Ans = (u8, u32, [u64; 4], u32);
+
+/// One command from the gate's peer to the engine in the service, the loop run until it is idle.
+fn engine_ask<V: Volume>(vol: &mut V, pl: &[u8], now: u64) -> Ans {
+    const US: ([u8; 4], [u8; 6]) = ([10, 99, 0, 1], [0x02, 0, 0, 0, 0, 0x01]);
+    const PEER: ([u8; 4], [u8; 6], u16) = ([10, 99, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_053);
+    let ident = |iface: u8| (iface == 0).then_some(US);
+    let mut frame = [0u8; 42 + 64];
+    let p = Udp4Path { dst_mac: &US.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: &US.0, src_port: PEER.2, dst_port: PORT, ident: 9 };
+    let n = udp4_out(&p, pl, &mut frame).unwrap_or(0);
+    let mut ans: Ans = (0u8, u32::MAX, [0u64; 4], 0u32);
+    if !on_frame(&frame[..n], &US.0, 0, now) {
+        return ans;
+    }
+    while ans.3 < 600
+        && poll(now, Some(&mut *vol), &ident, &mut |_, f: &[u8]| {
+            if let Some((_, _, pl)) = udp4_in(f, &PEER.0, PEER.2) {
+                if pl.len() >= 5 {
+                    ans.0 = pl[0];
+                    ans.1 = u32::from_le_bytes([pl[1], pl[2], pl[3], pl[4]]);
+                    for (v, c) in ans.2.iter_mut().zip(pl[5..].chunks_exact(8)) {
+                        *v = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+                    }
+                }
+            }
+            true
+        })
+    {
+        ans.3 += 1;
+    }
+    ans
+}
+
+fn engine_key(tag: u8, k: u64, fill: u8) -> [u8; 10] {
+    let mut c = [0u8; 10];
+    c[0] = tag;
+    c[1..9].copy_from_slice(&k.to_le_bytes());
+    c[9] = fill;
+    c
+}
+
+/// The label a storage disk carries in sector 0, written when the disk is made (the kernel never writes sector 0).
+pub const DISK_LABEL: &[u8; 8] = b"HQSTORV1";
+
+/// One named volume on a real block device: `blocks` blocks of 4096 bytes from sector `first`, as the label says.
+/// The service addresses blocks of the volume; nothing here can reach a sector outside it.
+struct DiskVol {
+    dev: arch_aarch64::virtio_blk::VirtioBlk,
+    first: u64,
+    blocks: u64,
+    id: u64,
+    flushes: u32,
+    writes: u32,
+}
+impl DiskVol {
+    /// The first data disk with the label. Refused if the label does not fit the device, or the device cannot
+    /// flush its write cache (a commit could never be confirmed: not a storage volume, ADR 0082).
+    fn open() -> Result<Option<DiskVol>, &'static str> {
+        use hal::BlockDev as _;
+        let Some(dev) = arch_aarch64::virtio_blk::open_data_where(|s| &s[..8] == DISK_LABEL) else { return Ok(None) };
+        let mut s = [0u8; 512];
+        dev.read_block(0, &mut s).map_err(|_| "the label cannot be read")?;
+        let le = |o: usize| u64::from_le_bytes([s[o], s[o + 1], s[o + 2], s[o + 3], s[o + 4], s[o + 5], s[o + 6], s[o + 7]]);
+        let (id, first, blocks) = (le(8), le(24), le(32));
+        let end = blocks.checked_mul(8).and_then(|n| n.checked_add(first));
+        if first == 0 || blocks == 0 || end.is_none_or(|e| e > dev.block_count()) {
+            return Err("the label names sectors the device does not have");
+        }
+        if !dev.can_flush() {
+            return Err("the device cannot flush its write cache");
+        }
+        Ok(Some(DiskVol { dev, first, blocks, id, flushes: 0, writes: 0 }))
+    }
+    fn err(e: hal::BlockErr) -> VolErr {
+        match e {
+            // virtio says "I/O error" or nothing at all; it never names the medium. So it is never damage here.
+            hal::BlockErr::Io => VolErr::Transient,
+            hal::BlockErr::NotReady => VolErr::Removed,
+            hal::BlockErr::OutOfRange | hal::BlockErr::WriteRefused => VolErr::Refused,
+        }
+    }
+}
+impl Volume for DiskVol {
+    fn blocks(&self) -> u64 {
+        self.blocks
+    }
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), VolErr> {
+        use hal::BlockDev as _;
+        if n >= self.blocks {
+            return Err(VolErr::Refused);
+        }
+        let mut sec = [0u8; 512];
+        for (i, c) in out.chunks_exact_mut(512).enumerate() {
+            self.dev.read_block(self.first + n * 8 + i as u64, &mut sec).map_err(Self::err)?;
+            c.copy_from_slice(&sec);
+        }
+        Ok(())
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr> {
+        if n >= self.blocks {
+            return Err(VolErr::Refused);
+        }
+        let mut sec = [0u8; 512];
+        for (i, c) in data.chunks_exact(512).enumerate() {
+            sec.copy_from_slice(c);
+            self.dev.write_sector(self.first + n * 8 + i as u64, &sec).map_err(Self::err)?;
+        }
+        self.writes += 1;
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), VolErr> {
+        self.dev.flush().map_err(Self::err)?;
+        self.flushes += 1;
+        Ok(())
+    }
+}
+
+/// `[P-stor-disk]` — step 3: the engine on a real block device with a write cache, across two boots of the kernel.
+/// Runs only when a labelled storage disk is attached (the two-boot stage of validate.sh); silent otherwise.
+/// - Boot 1 (nothing on the volume): format, two blocks, commit; a third block is left uncommitted. The kernel
+///   then ends without any shutdown of the service: a power cut with a change in flight.
+/// - Boot 2 (the volume holds a store): open it; the commit is there, the uncommitted block is not; a further
+///   commit works.
+pub fn disk_selftest() -> bool {
+    let mut vol = match DiskVol::open() {
+        Ok(Some(v)) => v,
+        Ok(None) => return true,
+        Err(why) => {
+            arch_aarch64::_print(format_args!(" [P-stor-disk] FAIL — the storage disk is not a volume: {}\n", why));
+            return false;
+        }
+    };
+    let now = 900_000u64;
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(&mut vol, b"P", now); // the service starts from its signed image: no store open
+    let a = engine_ask(&mut vol, b"a", now);
+    if a.0 == b'a' && a.1 == 10 {
+        // no root on the volume: the first boot
+        let f = engine_ask(&mut vol, b"f", now);
+        let p1 = engine_ask(&mut vol, &engine_key(b'p', 5, 0x5A), now);
+        let p2 = engine_ask(&mut vol, &engine_key(b'p', 9, 0xC3), now);
+        let fl0 = vol.flushes;
+        let c = engine_ask(&mut vol, b"c", now);
+        let p3 = engine_ask(&mut vol, &engine_key(b'p', 7, 0x11), now);
+        let ok = f.1 == 0 && p1.1 == 0 && p2.1 == 0 && c.0 == b'c' && c.1 == 0 && c.2[0] == 2 && c.2[1] == 2 && vol.flushes == fl0 + 2 && p3.1 == 0;
+        arch_aarch64::_print(format_args!(
+            " [P-stor-disk] boot 1 {} — volume {:#x}, {} blocks from sector {}: formatted, two blocks committed as generation {} ({} writes, {} flushes confirmed by the device), a third block left uncommitted\n",
+            if ok { "written" } else { "FAIL" }, vol.id, vol.blocks, vol.first, c.2[0], vol.writes, vol.flushes
+        ));
+        return ok;
+    }
+    let (g5, g9, g7) = (engine_ask(&mut vol, &engine_key(b'g', 5, 0), now), engine_ask(&mut vol, &engine_key(b'g', 9, 0), now), engine_ask(&mut vol, &engine_key(b'g', 7, 0), now));
+    let held = a.0 == b'a' && a.1 == 0 && a.2[0] == 2 && g5.2 == [1, 0x5A, 1, 0] && g9.2 == [1, 0xC3, 1, 0] && g7.1 == 0 && g7.2[0] == 0;
+    let p = engine_ask(&mut vol, &engine_key(b'p', 7, 0x22), now);
+    let c = engine_ask(&mut vol, b"c", now);
+    let g7b = engine_ask(&mut vol, &engine_key(b'g', 7, 0), now);
+    let onward = p.1 == 0 && c.1 == 0 && c.2[0] == 3 && c.2[1] == 3 && vol.flushes == 2 && g7b.2 == [1, 0x22, 1, 0];
+    let pass = held && onward;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-disk] {} — the storage engine on a real block device with a write cache (virtio-blk, flush negotiated), second boot of the kernel: the volume opens at generation {} with both committed blocks, the block that was never committed is absent={} | a further block commits as generation {} after 2 confirmed flushes={} (open answer {}, {} writes)\n",
+        if pass { "PASS" } else { "FAIL" }, a.2[0], held, c.2[0], onward, a.1, vol.writes
+    ));
+    pass
+}
+
 /// `[P-stor-engine]` — step 2: the storage engine itself (`hpsf`) in the service, run by the kernel's event loop.
 /// Run after `[P-stor-svc]` (the service is loaded and the peer is known to it).
 pub fn engine_selftest() -> bool {
-    const US: ([u8; 4], [u8; 6]) = ([10, 99, 0, 1], [0x02, 0, 0, 0, 0, 0x01]);
-    const PEER: ([u8; 4], [u8; 6], u16) = ([10, 99, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_053);
     RamVol::mem().fill(GUARD);
     RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
     let mut vol = RamVol { flushes: 0, writes: 0, stuck: false, transient: 0, bad_block: None };
-    let ident = |iface: u8| (iface == 0).then_some(US);
     let now = 500_000u64;
-    let mut frame = [0u8; 42 + 64];
     let s0 = stats();
     let mut max_calls = 0u32;
-    // One command, the loop run until it is idle: (the answer's tag, its status, its values, calls).
-    let mut ask = |vol: &mut RamVol, pl: &[u8]| -> (u8, u32, [u64; 4], u32) {
-        let p = Udp4Path { dst_mac: &US.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: &US.0, src_port: PEER.2, dst_port: PORT, ident: 9 };
-        let n = udp4_out(&p, pl, &mut frame).unwrap_or(0);
-        let mut ans = (0u8, u32::MAX, [0u64; 4], 0u32);
-        if !on_frame(&frame[..n], &US.0, 0, now) {
-            return ans;
-        }
-        while ans.3 < 600
-            && poll(now, Some(&mut *vol), &ident, &mut |_, f: &[u8]| {
-                if let Some((_, _, pl)) = udp4_in(f, &PEER.0, PEER.2) {
-                    if pl.len() >= 5 {
-                        ans.0 = pl[0];
-                        ans.1 = u32::from_le_bytes([pl[1], pl[2], pl[3], pl[4]]);
-                        for (v, c) in ans.2.iter_mut().zip(pl[5..].chunks_exact(8)) {
-                            *v = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
-                        }
-                    }
-                }
-                true
-            })
-        {
-            ans.3 += 1;
-        }
-        max_calls = max_calls.max(ans.3);
-        ans
+    let mut ask = |vol: &mut RamVol, pl: &[u8]| -> Ans {
+        let a = engine_ask(vol, pl, now);
+        max_calls = max_calls.max(a.3);
+        a
     };
     let key = |tag: u8, k: u64, fill: u8| {
         let mut c = [0u8; 10];
