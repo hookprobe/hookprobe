@@ -54,22 +54,34 @@ Block counts follow from the table; device times are estimates, stated as such.
 
 ## What would change it
 
-1. **An incremental reclaim (engine only; no format change).** The trees are copy-on-write. When a root leaves the
-   ring, the blocks it alone named are those of its tree that the next root's tree no longer names. Walking the
-   two trees together and skipping every subtree whose pointer is the same in both visits only what changed
-   between them. The map in memory is then updated, not rebuilt.
-   - The rule it relies on: a block that the leaving root and any newer root both name is also named by the root
-     just after the leaving one. A copy-on-write tree never takes back a block it dropped. A snapshot keeps its
-     tree named through the snapshot table, so restoring it does not break the rule.
-   - Two trees need care:
-     - the tree a replication pass has pinned, which may be older than every root in the ring;
-     - the working tree, which is not committed.
-   - Cost: proportional to what changed since the last reclaim, not to the volume.
-   - The mount still walks everything, once per boot.
+1. **An incremental reclaim from dead lists (engine only; no format change).** The engine knows, at each change,
+   which blocks it stops naming:
+   - the old nodes of a tree path it rewrites;
+   - a record it replaces or removes, and that record's extents and extent lists.
+
+   It notes them in memory, with the generation of the commit that stopped naming them. A block is dead once no
+   root in the ring names it, so a reclaim frees the blocks whose last naming root has left the ring. That costs
+   what changed since the last reclaim, not the size of the volume.
+   - **Why comparing two roots' trees is not enough.** Two things defeat it:
+     - A transaction can write a node and replace it before it commits. No root ever names that node, so no
+       comparison of roots finds it, and it would leak. The full walk frees it today.
+     - A snapshot shares subtrees and records with the current tree by pointer, so one block can be reached by
+       several paths, and a skipped subtree says nothing about a block reached another way.
+   - **Snapshots.** Before a block of the current tree is noted dead, it is looked up at the same position in each
+     snapshot tree (at most 64, one path each). A block a snapshot still names is not dead; it dies with the
+     snapshot, whose tree is walked once when the snapshot is deleted.
+   - **What still takes a full walk:**
+     - the mount (the dead lists live in memory);
+     - a reclaim after an undo that could not be exact;
+     - a reclaim while a replication pass holds a pin, since the pinned tree may be older than the ring;
+     - a reclaim after the dead lists overflow their memory.
+
+     The full walk stays the fallback, and it is the test oracle. In every test, including every state the crash
+     harness reaches, the map after an incremental reclaim must equal the map a full walk builds.
 2. **A persistent allocation map (a format change: needs ADR 0079 amended, so it waits for the operator).**
    - **The idea:** the map is written to the volume, checkpointed at a commit, and named and summed from the root.
      A mount reads the map instead of walking the trees: for 2 TiB, 16,384 blocks read in order, against 720,000
-     at random. It then applies only the changes since the checkpoint, the same walk as option 1.
+     at random. Changes after the checkpoint are carried by option 1's dead lists, so option 2 builds on it.
    - **Why it must be verified:** the map is then something the volume trusts that the trees do not prove. A
      damaged or stale map would free blocks still in use. So it must be checked: by its sum from the root, and by
      a full walk at a scrub, which compares the map with the trees.
@@ -83,9 +95,10 @@ Block counts follow from the table; device times are estimates, stated as such.
 
 ## Proposed order
 
-- **Option 1 next, as an engine change**, with its own tests:
-  - the incremental reclaim must free exactly what the full walk frees;
-  - this must hold in every state the crash harness reaches.
+- **Option 1 next, as an engine change.** Its oracle: in every test and every state the crash harness reaches,
+  the map after an incremental reclaim equals the map a full walk builds. It is the larger engine change of the
+  two engine-side items so far, so it lands in steps: the dead lists and the oracle first, then the reclaim that
+  uses them.
 - **Option 2 is for the operator to decide**, after option 1. It is the only one of the three that makes attaching
   a large secondary fast, and it changes the format.
 - **Option 3 waits** until measurements on real libraries ask for it.
