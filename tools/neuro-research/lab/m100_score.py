@@ -10,7 +10,7 @@ the look day; it never opens the alert fields.
 """
 import datetime, hashlib, json, math, sys
 
-LENS = "931507f5"                      # hal::httplens commit that passed parity (doc 100 section 3)
+LENS = "fc31f0db"                      # hal::httplens commit that passed parity (doc 100 sections 3.1 and 9b)
 BAR = 0.14                             # doc 30 M2: false alerts per device-day
 MIN_DD, MIN_REQ, MAX_DAYS = 28, 1000, 56
 RULES = ("H1", "H2", "H3", "H4", "H5", "H6")
