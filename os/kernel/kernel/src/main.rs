@@ -8878,6 +8878,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = storsvc::engine_selftest(); // storage step 2: [P-stor-engine]
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::disk_selftest(); // storage step 3: [P-stor-disk], only with a labelled storage disk attached
+        #[cfg(all(feature = "storsvc", feature = "smpboot", not(feature = "cm5")))]
+        let _ = storsvc::nvme_selftest(); // storage step 4: [P-stor-nvme], only with a labelled NVMe namespace attached
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
         #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
@@ -20535,7 +20537,13 @@ enum ModelDisk {
 #[cfg(feature = "smpboot")]
 impl ModelDisk {
     fn open() -> Option<ModelDisk> {
+        // An NVMe namespace is the model disk only if it starts like one: a storage volume (bench `storsvc`, its
+        // own label in sector 0) on the same controller is not a model that "declares 0 B".
         arch_aarch64::nvme::Nvme::open_model()
+            .filter(|n| {
+                let mut s = [0u8; 512];
+                n.read_sector(0, &mut s).is_ok() && s[..8] == arch_aarch64::virtio_blk::MODEL_MAGIC[..]
+            })
             .map(ModelDisk::Nvme)
             .or_else(|| arch_aarch64::virtio_blk::VirtioBlk::open_model().map(ModelDisk::Virtio))
     }

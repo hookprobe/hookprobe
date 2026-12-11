@@ -827,52 +827,190 @@ impl Volume for DiskVol {
     }
 }
 
+/// What a gate reads off a volume after the fact.
+trait Counted {
+    /// (block writes, confirmed flushes, reads the medium refused)
+    fn counts(&self) -> (u32, u32, u32);
+}
+impl Counted for DiskVol {
+    fn counts(&self) -> (u32, u32, u32) {
+        (self.writes, self.flushes, 0)
+    }
+}
+
 /// `[P-stor-disk]` — step 3: the engine on a real block device with a write cache, across two boots of the kernel.
 /// Runs only when a labelled storage disk is attached (the two-boot stage of validate.sh); silent otherwise.
-/// - Boot 1 (nothing on the volume): format, two blocks, commit; a third block is left uncommitted. The kernel
-///   then ends without any shutdown of the service: a power cut with a change in flight.
-/// - Boot 2 (the volume holds a store): open it; the commit is there, the uncommitted block is not; a further
-///   commit works.
 pub fn disk_selftest() -> bool {
-    let mut vol = match DiskVol::open() {
+    match DiskVol::open() {
+        Ok(Some(mut v)) => disk_gate(&mut v, "P-stor-disk", "virtio-blk, flush negotiated").0,
+        Ok(None) => true,
+        Err(why) => {
+            arch_aarch64::_print(format_args!(" [P-stor-disk] FAIL — the storage disk is not a volume: {}\n", why));
+            false
+        }
+    }
+}
+
+/// The gate of a real volume, told apart by what the volume holds:
+/// - nothing (boot 1): format, two blocks, commit; a third block is left uncommitted. The kernel then ends without
+///   any shutdown of the service: a power cut with a change in flight.
+/// - generation 2 (boot 2): the commit is there, the uncommitted block is not; a further commit works.
+/// - generation 3 (boot 3, only run where the host can make one block unreadable): the read of that block is an
+///   error the medium itself gave, the other block is served.
+///
+/// Returns (passed, the generation found at open).
+fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str) -> (bool, u64) {
+    let now = 900_000u64;
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(vol, b"P", now); // the service starts from its signed image: no store open
+    let a = engine_ask(vol, b"a", now);
+    if a.0 == b'a' && a.1 == 10 {
+        // no root on the volume: the first boot
+        let f = engine_ask(vol, b"f", now);
+        let p1 = engine_ask(vol, &engine_key(b'p', 5, 0x5A), now);
+        let p2 = engine_ask(vol, &engine_key(b'p', 9, 0xC3), now);
+        let fl0 = vol.counts().1;
+        let c = engine_ask(vol, b"c", now);
+        let p3 = engine_ask(vol, &engine_key(b'p', 7, 0x11), now);
+        let (writes, flushes, _) = vol.counts();
+        let ok = f.1 == 0 && p1.1 == 0 && p2.1 == 0 && c.0 == b'c' && c.1 == 0 && c.2[0] == 2 && c.2[1] == 2 && flushes == fl0 + 2 && p3.1 == 0;
+        arch_aarch64::_print(format_args!(
+            " [{}] boot 1 {} — volume {:#x}, {} blocks ({}): formatted, two blocks committed as generation {} ({} writes, {} flushes confirmed by the device), a third block left uncommitted\n",
+            tag, if ok { "written" } else { "FAIL" }, vol.id(), vol.blocks(), what, c.2[0], writes, flushes
+        ));
+        return (ok, 0);
+    }
+    if a.0 == b'a' && a.1 == 0 && a.2[0] == 3 {
+        // the third boot: the host made the block of key 5 unreadable
+        let (d1, d2) = (engine_ask(vol, &engine_key(b'g', 5, 0), now), engine_ask(vol, &engine_key(b'g', 5, 0), now));
+        let g9 = engine_ask(vol, &engine_key(b'g', 9, 0), now);
+        let medium = vol.counts().2;
+        let pass = d1.1 != 0 && d1.1 != u32::MAX && d2.1 == d1.1 && medium >= 1 && g9.2 == [1, 0xC3, 1, 0];
+        arch_aarch64::_print(format_args!(
+            " [{}] boot 3 {} — a block the medium cannot read ({}): the device's own verdict reached the kernel {} time(s) and the engine as BLK_DEVICE, the read is an error every time (answer {}), never data; the other block is served={}\n",
+            tag, if pass { "PASS" } else { "FAIL" }, what, medium, d1.1, g9.2 == [1, 0xC3, 1, 0]
+        ));
+        return (pass, 3);
+    }
+    let (g5, g9, g7) = (engine_ask(vol, &engine_key(b'g', 5, 0), now), engine_ask(vol, &engine_key(b'g', 9, 0), now), engine_ask(vol, &engine_key(b'g', 7, 0), now));
+    let held = a.0 == b'a' && a.1 == 0 && a.2[0] == 2 && g5.2 == [1, 0x5A, 1, 0] && g9.2 == [1, 0xC3, 1, 0] && g7.1 == 0 && g7.2[0] == 0;
+    let p = engine_ask(vol, &engine_key(b'p', 7, 0x22), now);
+    let c = engine_ask(vol, b"c", now);
+    let g7b = engine_ask(vol, &engine_key(b'g', 7, 0), now);
+    let (writes, flushes, _) = vol.counts();
+    let onward = p.1 == 0 && c.1 == 0 && c.2[0] == 3 && c.2[1] == 3 && flushes == 2 && g7b.2 == [1, 0x22, 1, 0];
+    let pass = held && onward;
+    arch_aarch64::_print(format_args!(
+        " [{}] {} — the storage engine on a real block device with a write cache ({}), second boot of the kernel: the volume opens at generation {} with both committed blocks, the block that was never committed is absent={} | a further block commits as generation {} after 2 confirmed flushes={} (open answer {}, {} writes)\n",
+        tag, if pass { "PASS" } else { "FAIL" }, what, a.2[0], held, c.2[0], onward, a.1, writes
+    ));
+    (pass, a.2[0])
+}
+
+/// The same label, on an NVMe namespace (step 4, K3 under QEMU). 4096-byte blocks are one command each.
+#[cfg(feature = "smpboot")]
+struct NvmeVol {
+    dev: arch_aarch64::nvme::Nvme,
+    first: u64,
+    blocks: u64,
+    id: u64,
+    flushes: u32,
+    writes: u32,
+    /// Reads the controller failed with a media error status.
+    medium: u32,
+}
+#[cfg(feature = "smpboot")]
+impl NvmeVol {
+    fn open() -> Result<Option<NvmeVol>, &'static str> {
+        let Some(dev) = arch_aarch64::nvme::Nvme::open() else { return Ok(None) };
+        let mut s = [0u8; 512];
+        if dev.read_sector(0, &mut s).is_err() || &s[..8] != DISK_LABEL {
+            return Ok(None); // a model disk, or no storage label: not ours
+        }
+        let le = |o: usize| u64::from_le_bytes([s[o], s[o + 1], s[o + 2], s[o + 3], s[o + 4], s[o + 5], s[o + 6], s[o + 7]]);
+        let (id, first, blocks) = (le(8), le(24), le(32));
+        let end = blocks.checked_mul(8).and_then(|n| n.checked_add(first));
+        if first < 8 || blocks == 0 || end.is_none_or(|e| e > dev.sectors()) {
+            return Err("the label names sectors the namespace does not have");
+        }
+        Ok(Some(NvmeVol { dev, first, blocks, id, flushes: 0, writes: 0, medium: 0 }))
+    }
+    fn err(&mut self, e: arch_aarch64::nvme::NvmeErr) -> VolErr {
+        use arch_aarch64::nvme::NvmeErr;
+        if arch_aarch64::nvme::Nvme::is_media_error(e) {
+            self.medium += 1;
+            return VolErr::Unreadable; // the one case that is damage
+        }
+        match e {
+            NvmeErr::Timeout => VolErr::Timeout,
+            NvmeErr::Refused => VolErr::Refused,
+            NvmeErr::Status(_) | NvmeErr::WrongCid => VolErr::Transient,
+        }
+    }
+}
+#[cfg(feature = "smpboot")]
+impl Volume for NvmeVol {
+    fn blocks(&self) -> u64 {
+        self.blocks
+    }
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), VolErr> {
+        if n >= self.blocks {
+            return Err(VolErr::Refused);
+        }
+        self.dev.read_4k(self.first + n * 8, out).map_err(|e| self.err(e))
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr> {
+        if n >= self.blocks {
+            return Err(VolErr::Refused);
+        }
+        self.dev.write_4k(self.first + n * 8, data).map_err(|e| self.err(e))?;
+        self.writes += 1;
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), VolErr> {
+        self.dev.flush().map_err(|e| self.err(e))?;
+        self.flushes += 1;
+        Ok(())
+    }
+}
+#[cfg(feature = "smpboot")]
+impl Counted for NvmeVol {
+    fn counts(&self) -> (u32, u32, u32) {
+        (self.writes, self.flushes, self.medium)
+    }
+}
+
+/// `[P-stor-nvme]` — step 4 (K3 under QEMU): the same gate on an NVMe namespace: block writes, the flush, the
+/// health log, a clean shutdown of the controller, and (third boot) the medium's own verdict on a failed read.
+/// Runs only when an NVMe namespace with the storage label is attached; silent otherwise.
+#[cfg(feature = "smpboot")]
+pub fn nvme_selftest() -> bool {
+    let mut vol = match NvmeVol::open() {
         Ok(Some(v)) => v,
         Ok(None) => return true,
         Err(why) => {
-            arch_aarch64::_print(format_args!(" [P-stor-disk] FAIL — the storage disk is not a volume: {}\n", why));
+            arch_aarch64::_print(format_args!(" [P-stor-nvme] FAIL — the NVMe namespace is not a volume: {}\n", why));
             return false;
         }
     };
-    let now = 900_000u64;
-    host().budget_us = BUDGET_US;
-    let _ = engine_ask(&mut vol, b"P", now); // the service starts from its signed image: no store open
-    let a = engine_ask(&mut vol, b"a", now);
-    if a.0 == b'a' && a.1 == 10 {
-        // no root on the volume: the first boot
-        let f = engine_ask(&mut vol, b"f", now);
-        let p1 = engine_ask(&mut vol, &engine_key(b'p', 5, 0x5A), now);
-        let p2 = engine_ask(&mut vol, &engine_key(b'p', 9, 0xC3), now);
-        let fl0 = vol.flushes;
-        let c = engine_ask(&mut vol, b"c", now);
-        let p3 = engine_ask(&mut vol, &engine_key(b'p', 7, 0x11), now);
-        let ok = f.1 == 0 && p1.1 == 0 && p2.1 == 0 && c.0 == b'c' && c.1 == 0 && c.2[0] == 2 && c.2[1] == 2 && vol.flushes == fl0 + 2 && p3.1 == 0;
-        arch_aarch64::_print(format_args!(
-            " [P-stor-disk] boot 1 {} — volume {:#x}, {} blocks from sector {}: formatted, two blocks committed as generation {} ({} writes, {} flushes confirmed by the device), a third block left uncommitted\n",
-            if ok { "written" } else { "FAIL" }, vol.id, vol.blocks, vol.first, c.2[0], vol.writes, vol.flushes
-        ));
-        return ok;
+    let cache = vol.dev.volatile_cache();
+    let (pass, generation) = disk_gate(&mut vol, "P-stor-nvme", "NVMe namespace 1, one command per block");
+    if generation != 2 {
+        return pass; // boot 1 ends as a power cut; boot 3 only reads
     }
-    let (g5, g9, g7) = (engine_ask(&mut vol, &engine_key(b'g', 5, 0), now), engine_ask(&mut vol, &engine_key(b'g', 9, 0), now), engine_ask(&mut vol, &engine_key(b'g', 7, 0), now));
-    let held = a.0 == b'a' && a.1 == 0 && a.2[0] == 2 && g5.2 == [1, 0x5A, 1, 0] && g9.2 == [1, 0xC3, 1, 0] && g7.1 == 0 && g7.2[0] == 0;
-    let p = engine_ask(&mut vol, &engine_key(b'p', 7, 0x22), now);
-    let c = engine_ask(&mut vol, b"c", now);
-    let g7b = engine_ask(&mut vol, &engine_key(b'g', 7, 0), now);
-    let onward = p.1 == 0 && c.1 == 0 && c.2[0] == 3 && c.2[1] == 3 && vol.flushes == 2 && g7b.2 == [1, 0x22, 1, 0];
-    let pass = held && onward;
+    // the second boot ends as a product would: the health log read, then a normal shutdown the controller confirms
+    let health = vol.dev.health();
+    let down = vol.dev.shutdown();
+    let ok = pass && health.is_some() && down;
+    let h = health.unwrap_or_default();
     arch_aarch64::_print(format_args!(
-        " [P-stor-disk] {} — the storage engine on a real block device with a write cache (virtio-blk, flush negotiated), second boot of the kernel: the volume opens at generation {} with both committed blocks, the block that was never committed is absent={} | a further block commits as generation {} after 2 confirmed flushes={} (open answer {}, {} writes)\n",
-        if pass { "PASS" } else { "FAIL" }, a.2[0], held, c.2[0], onward, a.1, vol.writes
+        " [P-stor-nvme] shutdown {} — volatile write cache reported={:?} | health log read={} (critical warning {:#x}, {} K, {} % used, {} unsafe shutdowns, {} media errors) | normal shutdown confirmed by the controller={}\n",
+        if ok { "PASS" } else { "FAIL" }, cache, health.is_some(), h.warning, h.kelvin, h.used_pct, h.unsafe_shutdowns, h.media_errors, down
     ));
-    pass
+    ok
 }
 
 /// `[P-stor-engine]` — step 2: the storage engine itself (`hpsf`) in the service, run by the kernel's event loop.
