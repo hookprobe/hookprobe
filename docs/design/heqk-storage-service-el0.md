@@ -150,6 +150,25 @@ and the kernel's real NIC driver: echo, state across calls, then format, put, ge
 generation 2, confirmed) and a 1285-byte datagram. The volume is the RAM disk. It is a script beside
 `mc-e2e.sh`, not a row of validate.sh.
 
+## Step 6: reclaim, with the allocation ledger (`[P-stor-reclaim]`)
+
+The service can keep the engine's allocation ledger (`Fs::keep_ledger`): 4,096 events, 4,096 dead runs and three
+scratch blocks, about 170 KiB more of its own memory. The exerciser gains delete, reclaim and the ledger switch.
+
+The gate runs the same 16 rounds of put, delete, commit, reclaim on 24 live blocks twice, with a 32-slot cache:
+
+| | with the walk | with the ledger |
+|---|---|---|
+| every operation completes | yes | yes |
+| used blocks, first round to last | 57 to 135 | 57 to 135 |
+| block reads in the 16 reclaims | 694 | 45 |
+
+So 32 slots do not fall short with the ledger on, on this small store. The gate's volume is now 4 MiB: a put
+copies its whole tree path and nothing is freed before a reclaim, so 24 puts in one transaction do not fit 1 MiB.
+
+Also checked against the engine of 2026-12-11 night: a read the device did not answer is now answered
+`Unavailable` (3) by a plain `get`, no longer `Corrupt`.
+
 ## Next steps
 
 1. The same on the product paths: the AP and Mission Control loops of the CM5 image, and IPv6.
