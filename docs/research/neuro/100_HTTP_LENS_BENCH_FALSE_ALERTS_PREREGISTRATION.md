@@ -37,7 +37,7 @@ private-source incidents per device-day?
 
 | Item | Pin |
 |---|---|
-| Rules | v5 as transcribed in `hal::httplens` at commit `931507f5` (`os/kernel/hal/src/httplens/`: `mod.rs`, `re.rs`, `agg.rs`). This is the commit the §3.1 parity ran on. |
+| Rules | v5 as transcribed in `hal::httplens` at commit **`fc31f0db`** (`os/kernel/hal/src/httplens/`: `mod.rs`, `re.rs`, `agg.rs`). §3.1's parity ran on `931507f5` and was re-run at `fc31f0db` with identical results (§9b). |
 | Reference rules | `tools/neuro-research/lab/http_rules_v5.py`, sha `0559dfb2…4d79` (doc 97 §2) |
 | Incident | One (source, server, 10-minute window), as doc 64 and `http_rules_v5.py` define it |
 | What counts | **Private-source incidents only:** source in RFC 1918 or IPv6 ULA (`http_rules_v5.private`), so the LAN's own clients. Public-source incidents are reported, not gated, as in doc 97: they can be real internet scanners. |
@@ -225,9 +225,9 @@ API on a sensitive path) can exceed a bar of 3.
 
 | Script | SHA-256 |
 |---|---|
-| `tools/neuro-research/lab/m100_score.py` | `3721b5af7ffcf4e44ed87ba5954c9af562004545444bc37b709ad92de4aaeb25` |
+| `tools/neuro-research/lab/m100_score.py` | `a0a162acf6bf3923f5e5dd8b5ed1fbdb7e901b45b21843730f3cb02b71af6ffe` (§9b: `LENS` only; was `3721b5af…eb25`) |
 | `tools/neuro-research/lab/http_rules_v5.py` (reference, unchanged) | `0559dfb2e390858e59744f6aa704d5784106bee016d49628e0c670ff49444d79` |
-| `tools/build/httplens-parity/src/main.rs` (#2243, unchanged) | `b0a236ab5c03b187b05ab41fe8661e52be68e355e09d80bbf1ba2c8105314f76` |
+| `tools/build/httplens-parity/src/main.rs` (#2243; at main `59222c85` after #2257 and #2271, §9b) | `f147444357a4802f369f9b128ad7896e6d9cc1d98c1a342b68a5a166a40e03e9` (was `b0a236ab…4d76` at #2243) |
 
 **Use:**
 - `m100_score.py <days.jsonl> <commitments.tsv> <go day> --volume-only` reports the look day and never opens the
@@ -256,6 +256,36 @@ API on a sensitive path) can exceed a bar of 3.
 - **Day 1.** The go came before the §3.2 device-path check, so day 1 is the **first full UTC day after both the go and
   a passing §3.2 check**. The scorer's `<go day>` argument is the UTC date of the later of the two. Days before it are
   shakedown, and never counted.
+
+## 9b. Lens pin update (2026-12-11, before day 1)
+
+HomePods asked for this through §3.2's "Lens changes" (relayed in #2274).
+
+**What changed in the lens.**
+- **#2257** changed `hal::httplens` after the §2 pin `931507f5`. It merged on 2026-12-09 at 22:08Z, before the go
+  (2026-12-10 05:45Z). It landed as `fc31f0db`.
+- The change only adds code: `agg.rs` gains 54 lines (`parse_frame`/`Seg`, moved from the parity tool, and
+  `reset()`), and `mod.rs` gains 10 (`hash64_lower`). 0 lines were removed (`git diff --stat 931507f5 origin/main`).
+- No commit after `fc31f0db` touches `hal::httplens` (main `59222c85`, 2026-12-11).
+- The bench's day lines report `lens` = `fc31f0db`.
+
+**§3.1 re-run, as "Lens changes" requires.**
+- `httplens-parity` was built at main `59222c85` (lens `fc31f0db`; binary sha `2420bd84…`, private target dir).
+- It ran on the same data and with the same commands as §3.1, both exact and `--bounded`, on 2026-12-11 at
+  10:49–10:50 EET.
+- **Every output line is identical to the 2026-12-09 run** (compared as sorted line sets, since the UNSW lines finish in parallel):
+  - lab and UNSW, exact: identical, and every field still equals `http_rules_v5.py`: lab 16 of 16 groups,
+    UNSW 27 of 27;
+  - lab and UNSW, `--bounded`: identical, including the stderr overflow notes.
+- Outputs are local in `~/.cache/hookprobe-neuro/parity2`, because the UNSW labels carry device MACs.
+
+**What changes in this doc.**
+- §2 now pins `fc31f0db`.
+- `m100_score.py`'s `LENS` becomes `fc31f0db`. Nothing else in the scorer changes. Its new sha is in §9, and so is
+  the parity tool's (its `main.rs` changed in #2257 and #2271).
+- Scorer check on synthetic day lines: `fc31f0db` lines pass the lens check, and `931507f5` lines STOP.
+- No gate, minimum, window, prediction or rule changes.
+- **Day 1 is unchanged:** it is the first full UTC day after a passing §3.2 check (§9a).
 
 ## 10. Result
 
