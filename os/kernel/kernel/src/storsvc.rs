@@ -27,7 +27,7 @@ pub const PORT: u16 = 7443;
 const BASE: usize = BASE_QEMU;
 const IO_PAGES: usize = IO_SIZE / 0x1000;
 const STACK_PAGES: usize = STACK_SIZE / 0x1000;
-const RW_MAX: usize = 64;
+const RW_MAX: usize = 160; // step 2: the engine's cache and queue live in the service's .bss (about 100 pages)
 /// One call. QEMU runs much slower than the CM5; the real budget is set with the service (K8: 20 ms).
 const BUDGET_US: u64 = 2_000_000;
 /// A read or write the device fails in a way that may pass is tried this many times before it is reported.
@@ -458,16 +458,19 @@ fn run<V: Volume>(s: &Server, v: &mut V, r: &BlkReq, blk: &mut [u8; BLOCK]) -> u
 
 // ---- [P-stor-svc] ----------------------------------------------------------------------------------------------------
 
-/// The gate's disk: 96 blocks of RAM. The volume the service holds is blocks 16..80 of it; the 16 blocks before and
-/// after are guards that must never change.
-const DISK: usize = 96;
+/// The gate's disk: 288 blocks of RAM. The volume the service holds is blocks 16..272 of it (1 MiB); the 16 blocks
+/// before and after are guards that must never change.
+const DISK: usize = 288;
 const VOL_BASE: usize = 16;
-const VOL_BLOCKS: usize = 64;
+const VOL_BLOCKS: usize = 256;
 const GUARD: u8 = 0xA5;
 static mut DISK_MEM: [u8; DISK * BLOCK] = [0; DISK * BLOCK];
 
 struct RamVol {
     flushes: u32,
+    writes: u32,
+    /// Writes and flushes fail (the device does not take them).
+    stuck: bool,
     /// The next `n` reads fail with a condition that passes.
     transient: u32,
     /// Reads of this block always fail.
@@ -501,10 +504,17 @@ impl Volume for RamVol {
         Ok(())
     }
     fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr> {
+        if self.stuck {
+            return Err(VolErr::Timeout);
+        }
         Self::mem()[Self::at(n)].copy_from_slice(data);
+        self.writes += 1;
         Ok(())
     }
     fn flush(&mut self) -> Result<(), VolErr> {
+        if self.stuck {
+            return Err(VolErr::Timeout);
+        }
         self.flushes += 1;
         Ok(())
     }
@@ -522,7 +532,7 @@ pub fn selftest() -> bool {
     const PEER: ([u8; 4], [u8; 6], u16) = ([10, 99, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_053);
     RamVol::mem().fill(GUARD);
     RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
-    let mut vol = RamVol { flushes: 0, transient: 0, bad_block: None };
+    let mut vol = RamVol { flushes: 0, writes: 0, stuck: false, transient: 0, bad_block: None };
     let ident = |iface: u8| (iface == 0).then_some(US);
     let mut now = 1_000u64;
     // replies of one exchange: (payload length, first 32 payload bytes), and frames to anyone but the peer
@@ -692,6 +702,114 @@ pub fn selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-stor-svc] {} — storage service ABI v1 with the exerciser in its own address space (K8 event loop): no event, no call={} | K7: a datagram for port {} is answered to its sender={} another port / a bad checksum is not taken={} state lives across calls={} eight datagrams in one call, the ninth counted={} a peer that never wrote gets nothing={} | K6: write + flush + read back on the volume across calls={} outside the volume refused={} forged requests refused, guard blocks untouched={} a passing read error retried, one that does not pass reported unavailable, an unreadable block reported as such={} | the deadline calls it once, on time={} | a panic and a budget overrun reset the service only={} ({} calls, {} restarts, {} block requests run, {} refused)\n",
         if pass { "PASS" } else { "FAIL" }, idle, PORT, echo, filtered, persistent, batch, reply_only, write, range, forged, device, deadline, isolated, st.calls, st.restarts, st.blk_ok, st.blk_refused
+    ));
+    pass
+}
+
+/// `[P-stor-engine]` — step 2: the storage engine itself (`hpsf`) in the service, run by the kernel's event loop.
+/// Run after `[P-stor-svc]` (the service is loaded and the peer is known to it).
+pub fn engine_selftest() -> bool {
+    const US: ([u8; 4], [u8; 6]) = ([10, 99, 0, 1], [0x02, 0, 0, 0, 0, 0x01]);
+    const PEER: ([u8; 4], [u8; 6], u16) = ([10, 99, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_053);
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, writes: 0, stuck: false, transient: 0, bad_block: None };
+    let ident = |iface: u8| (iface == 0).then_some(US);
+    let now = 500_000u64;
+    let mut frame = [0u8; 42 + 64];
+    let s0 = stats();
+    let mut max_calls = 0u32;
+    // One command, the loop run until it is idle: (the answer's tag, its status, its values, calls).
+    let mut ask = |vol: &mut RamVol, pl: &[u8]| -> (u8, u32, [u64; 4], u32) {
+        let p = Udp4Path { dst_mac: &US.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: &US.0, src_port: PEER.2, dst_port: PORT, ident: 9 };
+        let n = udp4_out(&p, pl, &mut frame).unwrap_or(0);
+        let mut ans = (0u8, u32::MAX, [0u64; 4], 0u32);
+        if !on_frame(&frame[..n], &US.0, 0, now) {
+            return ans;
+        }
+        while ans.3 < 600
+            && poll(now, Some(&mut *vol), &ident, &mut |_, f: &[u8]| {
+                if let Some((_, _, pl)) = udp4_in(f, &PEER.0, PEER.2) {
+                    if pl.len() >= 5 {
+                        ans.0 = pl[0];
+                        ans.1 = u32::from_le_bytes([pl[1], pl[2], pl[3], pl[4]]);
+                        for (v, c) in ans.2.iter_mut().zip(pl[5..].chunks_exact(8)) {
+                            *v = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+                        }
+                    }
+                }
+                true
+            })
+        {
+            ans.3 += 1;
+        }
+        max_calls = max_calls.max(ans.3);
+        ans
+    };
+    let key = |tag: u8, k: u64, fill: u8| {
+        let mut c = [0u8; 10];
+        c[0] = tag;
+        c[1..9].copy_from_slice(&k.to_le_bytes());
+        c[9] = fill;
+        c
+    };
+    let guards = || RamVol::mem()[..VOL_BASE * BLOCK].iter().all(|&b| b == GUARD) && RamVol::mem()[(VOL_BASE + VOL_BLOCKS) * BLOCK..].iter().all(|&b| b == GUARD);
+    // the device block that holds one block of `fill` (the engine chose it; the gate finds it by its bytes)
+    let find = |fill: u8| (0..VOL_BLOCKS as u64).find(|n| RamVol::mem()[RamVol::at(*n)].iter().all(|&b| b == fill));
+    host().budget_us = BUDGET_US;
+
+    // ---- format and open: the engine's own blocks reach the volume through block requests, flushed ----
+    let f = ask(&mut vol, b"f");
+    let formatted = f.0 == b'f' && f.1 == 0 && f.2[0] == 1 && vol.writes >= 9 && vol.flushes >= 2;
+    // ---- store, read back, commit: the commit is answered when the device has confirmed it ----
+    let p1 = ask(&mut vol, &key(b'p', 5, 0x5A));
+    let p2 = ask(&mut vol, &key(b'p', 9, 0xC3));
+    let g1 = ask(&mut vol, &key(b'g', 5, 0));
+    let fl0 = vol.flushes;
+    let c1 = ask(&mut vol, b"c");
+    let stored = p1.1 == 0 && p2.1 == 0 && g1.1 == 0 && g1.2 == [1, 0x5A, 1, 0];
+    let committed = c1.0 == b'c' && c1.1 == 0 && c1.2[0] == 2 && c1.2[1] == 2 && vol.flushes == fl0 + 2 && find(0x5A).is_some() && find(0xC3).is_some();
+    // ---- the service dies with a change it had not committed: the volume holds the last commit, no more ----
+    let p3 = ask(&mut vol, &key(b'p', 7, 0x11));
+    let r0 = stats().restarts;
+    let _ = ask(&mut vol, b"P");
+    let q = ask(&mut vol, b"q");
+    let lost_memory = p3.1 == 0 && stats().restarts == r0 + 1 && q.0 == b'q' && q.1 == 20;
+    let a = ask(&mut vol, b"a");
+    let (g5, g9, g7) = (ask(&mut vol, &key(b'g', 5, 0)), ask(&mut vol, &key(b'g', 9, 0)), ask(&mut vol, &key(b'g', 7, 0)));
+    let recovered = lost_memory && a.0 == b'a' && a.1 == 0 && a.2[0] == 2 && g5.2 == [1, 0x5A, 1, 0] && g9.2 == [1, 0xC3, 1, 0] && g7.1 == 0 && g7.2[0] == 0;
+    // ---- a device that does not answer is not damage: the same read asked again is served ----
+    let _ = ask(&mut vol, b"P");
+    let a2 = ask(&mut vol, b"a");
+    vol.transient = TRIES; // the kernel's retries do not clear it: BLK_UNAVAILABLE
+    let u1 = ask(&mut vol, &key(b'g', 9, 0));
+    let u2 = ask(&mut vol, &key(b'g', 9, 0));
+    let unavailable = a2.1 == 0 && u1.1 != 0 && u1.1 != u32::MAX && vol.transient == 0 && u2.1 == 0 && u2.2 == [1, 0xC3, 1, 0];
+    // ---- a block the medium cannot read is answered as an error every time, and never as data ----
+    let _ = ask(&mut vol, b"P");
+    let a3 = ask(&mut vol, b"a");
+    vol.bad_block = find(0x5A);
+    let (d1, d2) = (ask(&mut vol, &key(b'g', 5, 0)), ask(&mut vol, &key(b'g', 5, 0)));
+    let other = ask(&mut vol, &key(b'g', 9, 0));
+    vol.bad_block = None;
+    let unreadable = a3.1 == 0 && d1.1 != 0 && d1.1 != u32::MAX && d2.1 == d1.1 && other.2 == [1, 0xC3, 1, 0];
+    // ---- a device that takes no writes: the commit is NOT answered as done; the store closes; the last commit stands ----
+    let _ = ask(&mut vol, &key(b'p', 11, 0x77));
+    vol.stuck = true;
+    let c2 = ask(&mut vol, b"c");
+    vol.stuck = false;
+    let q2 = ask(&mut vol, b"q");
+    let a4 = ask(&mut vol, b"a");
+    let g11 = ask(&mut vol, &key(b'g', 11, 0));
+    let g5b = ask(&mut vol, &key(b'g', 5, 0));
+    let refused = c2.0 == b'!' && c2.1 == 3 && q2.1 == 20 && a4.1 == 0 && a4.2[0] == 2 && g11.1 == 0 && g11.2[0] == 0 && g5b.2 == [1, 0x5A, 1, 0];
+
+    let st = stats();
+    let pass = formatted && stored && committed && recovered && unavailable && unreadable && refused && guards();
+    arch_aarch64::_print(format_args!(
+        " [P-stor-engine] {} — the storage engine (hpsf, sans-IO) in the EL0 service under the kernel's event loop, one block request per call: format + open, its blocks on the volume and flushed={} | put / get={} a commit answered only after the device confirmed it (generation 2, 2 flushes)={} | the service reset with an uncommitted change: the volume holds the last commit and no more={} | a device that does not answer is not damage, the same read asked again is served (first answer {})={} | an unreadable block is an error every time, never data (answer {})={} | a device that takes no writes: the commit is not answered as done, the store closes, the last commit stands={} | guard blocks untouched={} ({} calls, at most {} for one command, {} block requests, {} restarts)\n",
+        if pass { "PASS" } else { "FAIL" }, formatted, stored, committed, recovered, u1.1, unavailable, d1.1, unreadable, refused, guards(),
+        st.calls - s0.calls, max_calls, st.blk_ok - s0.blk_ok, st.restarts - s0.restarts
     ));
     pass
 }

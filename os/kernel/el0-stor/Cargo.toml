@@ -20,6 +20,8 @@ cm5 = []
 
 [dependencies]
 hal = { path = "../hal", features = ["storsvc"] }
+# Step 2: the storage engine itself (sans-IO, no_std, no alloc), run under the kernel's event loop.
+hpsf = { path = "../../conductor/hpsf" }
 
 [profile.release]
 panic = "abort"

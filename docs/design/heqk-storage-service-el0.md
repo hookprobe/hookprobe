@@ -77,9 +77,31 @@ service: its writable pages are restored from the signed image, its queues are d
    32-block cache, a 64-entry queue) fits the image part; K11's budget table is not built.
 4. **Entropy (K9)** has no call yet.
 
+## Step 2: the storage engine under the loop (`[P-stor-engine]`)
+
+The exerciser now links `os/conductor/hpsf` unchanged (no_std, no alloc) and runs it on `hpsf::sansio::CacheDev`
+with the engine's measured need: 32 cache blocks and a queue of 64, in the service's own memory (about 400 KiB).
+
+- **One block request per call.** Between two runs of an operation the driver sends the head of the engine's
+  queue (a write or a flush), or else reads the first block the undone operation missed. The completion arrives
+  in a later call and the operation is run again (`Fs::run`).
+- **A commit is answered when the device has confirmed it**, not when the engine returns.
+- **A reset loses the service's memory and nothing else.** The service opens the volume again (`Fs::attach`); it
+  holds the last commit and no change made after it.
+- **Read errors.** `BLK_DEVICE` goes to `CacheDev::fail(block, Device)`, every other failed read to
+  `fail(block, Unavailable)`.
+- **A device that takes no writes.** A refused write or flush is sent again three times; then the store closes
+  and the waiting operation is answered `!`. Nothing is answered as done; the volume holds its last commit.
+
+Measured in QEMU: at most 15 calls for one command, 128 block requests for the whole gate.
+
+**For the storage track:** through `Fs::get` both kinds of failed read are answered `FsError::Corrupt`
+(`read_checked` folds every error but `Pending` into it). The scrub and the repair keep the two apart; a plain
+read does not, so an owner would be told "corrupt" for a bus error that passes. The gate checks only what holds
+either way: an error, and the same read served when asked again.
+
 ## Next steps
 
 1. A real block device under the volume on QEMU (virtio-blk), with a write cache flush.
-2. The storage engine (`hpsf`, sans-IO) under this loop: format, commit, durable, reopen after a reset.
-3. The live port: UDP 7443 from the AP and Mission Control paths, IPv6.
-4. The CM5: a window for the service, then the hardware items of K1 to K3.
+2. The live port: UDP 7443 from the AP and Mission Control paths, IPv6.
+3. The CM5: a window for the service, then the hardware items of K1 to K3.
