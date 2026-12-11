@@ -98,6 +98,7 @@ As built (`hpsf::scrub`, `Fs::scrub`):
   - `lost`: a damaged data block or chunk, or a node or record with no good copy;
   - `first_lost`.
   Under a node with no good copy, nothing can be read, and nothing is counted.
+  On a secondary, a lost chunk is copied again from the primary by a repair (section 10).
 - **In steps.** Like a survey, it keeps what it has checked in a bitmap the caller gives, and under the event loop
   it resumes where the device stopped it, mid-chunk included, since the hash state is kept.
   - Other operations may run between its steps.
@@ -166,7 +167,19 @@ As built (`hpsf::replica`, `replicate`):
   after the publishing commit, every record is read again and must equal the primary's, and the secondary must hold
   no other object. Only then does `replicate` return the report. The root's `mirrors` records what was published;
   the pool manager treats a replica as current only after `replicate` has returned.
-- **Reconnection.** A scrub of the secondary (section 6), then a pass.
+- **Reconnection.** A scrub of the secondary (section 6), then a pass; a repair if the scrub reported a loss.
+- **Repair** (`repair`, `Pass::repair`). A pass trusts the records the secondary holds: an object whose record
+  equals the primary's is not read, so a chunk the secondary lost (bit rot, a sector it can no longer read) would
+  stay lost. A repair is a pass that also reads back, on the secondary, every chunk of the objects it holds, 16
+  blocks a step with the hash state kept. A chunk that fails its hash, or that the drive cannot read, makes its
+  object damaged: the whole object is copied again from the primary and published like a changed one, its record
+  the same, its chunks on fresh blocks. A reclaim frees the damaged blocks once no root names them. As in a scrub,
+  a block the drive cannot read is damage, not an error.
+  - At most 16 objects (`REPAIR_MAX`) per repair, because the publish must know them; `unrepaired` counts the
+    rest, and the next repair takes them.
+  - A loss of power during a repair leaves the damaged replica or the repaired one, with the same records and
+    `mirrors` either way; a repair run again ends whole.
+  - Not repaired: damage to an older version that only a snapshot holds on the secondary.
 - **Recovery** (`restore`). The same pass the other way round, onto a replacement primary formatted with the lost
   primary's identity. The replacement must hold nothing yet (`Exists` otherwise); clients wait until it returns.
   Cut short, it resumes: the primary shows no object until the publishing commit, then all of them. Its
@@ -213,10 +226,11 @@ As built (`hpsf::replica`, `replicate`):
 
   Measured (`tests/replica_loop.rs`, ignored test `measure_the_cache_a_pass_needs`; 44 chunks including a 4 MiB one
   and a snapshot's older version, copied, published and read back): **a 32-entry queue and 24 cache blocks** on each volume,
-  inside K11's 32-block cache.
+  inside K11's 32-block cache. A repair of the same replica, with damage in the 4 MiB chunk and a small one, needs
+  the same (`measure_the_cache_a_repair_needs`).
 - **Not yet:**
   - a chunk shared by two versions of an object is copied once per version;
-  - copying again a chunk that a scrub of the secondary reports lost;
+  - repairing an older version that only a snapshot holds on the secondary;
   - the pool manager itself (discovery, health, safe detach).
 
 ## 11. What the format does not hide

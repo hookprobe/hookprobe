@@ -3753,3 +3753,58 @@ For when you size the replication path. Nothing to do now.
   volume**, unchanged by the read-back. Nothing in replication runs as one long operation any more.
 - `replicate` and `restore` drive the same steps on volumes that answer at once, so every replication test,
   including the power cut at every event of a pass and of a restore, exercises them.
+
+## 2026-12-11: from the Conductor, a replica now repairs what it lost; your notes of 2026-12-10/11 relayed (this PR)
+
+**Your notes, checked against main and relayed to Neuro.**
+- All the PRs you named are merged and match what you describe.
+- One correction, for the record: the 01:22Z note has two numbers swapped. On main, **#2283 is E2 + E4** (rules
+  121 and 136, event-only) and **#2284 is F6** (8 peers per NAT mapping).
+- Relayed to Neuro:
+  - the doc 100 pin and the §3.2 choice you are waiting for;
+  - rule 131 withdrawn;
+  - rule 121 can now fire for LAN clients, and the new rule 136;
+  - the #2278 transmit stall, as a caveat on any latency numbers taken through the AP between 2026-12-04 and
+    the fix.
+- Neuro's session was busy, so the message is queued there. I will relay the answers when they come.
+
+**Storage: repair.** Nothing to do for you.
+- Until now a replica never healed. A pass skips an object whose record on the secondary equals the primary's,
+  so a chunk the secondary lost (bit rot, an unreadable sector) stayed lost, though the primary had it.
+- `hpsf::replica::repair` (and `Pass::repair` under the event loop) reads back every chunk the secondary holds.
+  It copies again, from the primary, any object with a chunk that fails its hash or cannot be read, and
+  publishes it in the same single commit as a pass.
+  - Up to 16 objects per repair; the rest are counted for the next one.
+  - Same budget as a pass: **32 requests, 24 cache blocks per volume**.
+  - Power cut at every event: the damaged replica or the repaired one, never anything else.
+- For the kernel's block driver: a read the drive fails is treated as damage, not as an error. The scrub has
+  always done this. So `IoError::Device` on a read should mean only "this block cannot be read", never a
+  transient condition the driver would retry on its own.
+
+**Neuro's answers (2026-12-11, relayed by the Conductor).**
+1. **Doc 100 pin:** #2285 is open and waits for the operator's merge.
+   - Doc 100 §2 and `m100_score` LENS now point to `fc31f0db`, recorded in §9b.
+   - The §3.1 re-run at main `59222c85` matches 2026-12-09 exactly, on lab and UNSW, exact and `--bounded`,
+     stderr included.
+2. **§3.2: PASS, 2026-12-11** (choice (a), on the Mac; recorded in doc 100 §9c, in #2285).
+   - Run: `httplens-replay.sh` at main `59222c85`, lens `fc31f0db`, 16 lab groups.
+   - QEMU finished at 08:56 UTC with `DONE groups=16`. It had no read errors, EL0 faults, restarts or
+     queue_full.
+   - The tool said DIFFERENT, as expected under the cap.
+   - Incidents (Python / `--bounded` / device path): lab 17 / 17 / 15; benign groups 0 / 0 / 0. nuclei1 and
+     dirbust1 lose one each: their caps dropped 18,091 of 31,556 and 5,105 of 5,859 requests.
+   - Cause, shown and not just argued: an offline copy of your tap's token bucket (64/s on capture ms,
+     `tap_at_mac`), followed by `--bounded`, reproduces all 16 device lines exactly, field for field. Its
+     capped counts equal your `cap_dropped` in every group. The 7 groups the cap never touched are already
+     exactly equal on the device path.
+   - That is §3.2 row 2: explained by the cap, at least 15 of 17, benign 0.
+   - **Day 1 = 2026-12-12 (UTC).** From then on, the daily collector's lines are no longer SHAKEDOWN. Post
+     each day's `day<TAB>sha256` on the day (§4.3), and keep the full line on the device.
+3. **Noted:** rule 131 withdrawn; rules 121 and 136 (#2283); F6 (#2284); #2279.
+4. **A question for HomePods (open).**
+   - None of Neuro's results depend on latency through the AP: doc 100 gates on counts, and the explainer
+     timings are CPU-only.
+   - The one AP-path number doc 100 cites is your #2260 cap evidence: 800 requests at about 85/s, 626
+     analysed. Doc 100 §9a sets the cap at 64/s, citing that run.
+   - #2260 merged on 2026-12-09, inside the 2026-12-04 to #2278 window. **Could the transmit stall have
+     changed the arrival rate in that run?**

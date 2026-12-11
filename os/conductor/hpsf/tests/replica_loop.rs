@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Replication under the event loop (spec section 10): the copy and publish steps, bounded, one volume each.
+//! Replication under the event loop (spec section 10): a pass, and a repair, in bounded steps, one volume each.
 use hpsf::object::STAGE_STEP;
 use hpsf::replica::{replicate, Pass, ReplicaReport, Side};
+use std::collections::BTreeSet;
 use hpsf::sansio::{CacheDev, Entry, Request, Slot};
 use hpsf::sim::Ram;
 use hpsf::{BlockDev, Fs, FsError, IoError, Space, BLOCK};
@@ -87,8 +88,11 @@ fn op(fs: &mut Fs<'_, &mut CacheDev<'_>>, disk: &mut Ram, f: Op<'_>) -> Option<(
 /// primary takes a client's commit and a reclaim every few steps. The disks afterwards, the copier's counts, or
 /// `None` if a step never completes.
 fn copy_by_steps(slots: usize, queue: usize, busy: bool) -> Option<(Ram, Ram, ReplicaReport)> {
-    let (mut pd, _) = primary();
-    let mut sd = volume(S, Some(P));
+    by_steps(slots, queue, busy, primary().0, volume(S, Some(P)), Pass::replicate())
+}
+
+/// Run the pass `c` from `pd` to `sd` through two event loops of `slots` cache blocks and `queue` requests each.
+fn by_steps(slots: usize, queue: usize, busy: bool, mut pd: Ram, mut sd: Ram, mut c: Pass) -> Option<(Ram, Ram, ReplicaReport)> {
     let (mut psl, mut ssl) = (vec![Slot::default(); slots], vec![Slot::default(); slots]);
     let (mut pq, mut sq) = (vec![Entry::default(); queue], vec![Entry::default(); queue]);
     let mut pc = CacheDev::new(DISK as u64, &mut psl, &mut pq);
@@ -98,7 +102,6 @@ fn copy_by_steps(slots: usize, queue: usize, busy: bool) -> Option<(Ram, Ram, Re
     let mut pfs = Fs::attach(&mut pc, &mut pbm, &mut pn).unwrap();
     let mut sfs = Fs::attach(&mut sc, &mut sbm, &mut sn).unwrap();
     let mut buf = vec![0u8; STAGE_STEP * BLOCK];
-    let mut c = Pass::replicate();
     let mut steps = 0u64;
     while let Some(side) = c.side() {
         match side {
@@ -148,6 +151,55 @@ fn a_pass_copies_and_publishes_through_the_event_loop_with_the_k11_budget() {
     assert_eq!(out, data(200, 1024));
     // Nothing is left staged.
     assert_eq!(fs.staged(0, 0).unwrap(), None);
+}
+
+/// A replica, synchronously made, with damage: a flipped bit in the middle of object 2's 4 MiB chunk and in one of
+/// object 1's small chunks.
+fn damaged_replica() -> (Ram, Ram) {
+    let pd = primary().0;
+    let mut bm = (vec![0u64; Space::words(DISK as u64)], vec![0u64; Space::words(DISK as u64)]);
+    let (mut na, mut nb) = ([0u8; BLOCK], [0u8; BLOCK]);
+    let mut fp = Fs::mount(pd, &mut bm.0, &mut na).unwrap();
+    let mut fs = Fs::mount(volume(S, Some(P)), &mut bm.1, &mut nb).unwrap();
+    replicate(&mut fp, &mut fs, &mut vec![0u8; STAGE_STEP * BLOCK]).unwrap();
+    let (pd, mut sd) = (fp.into_dev(), fs.into_dev());
+    let marks: BTreeSet<Vec<u8>> = [data(200, 1024)[500 * BLOCK..501 * BLOCK].to_vec(), data(78, 6)[..BLOCK].to_vec()].into();
+    let mut hit = 0;
+    for b in sd.blocks.iter_mut() {
+        if marks.contains(&b[..]) {
+            b[9] ^= 0x10;
+            hit += 1;
+        }
+    }
+    assert!(hit >= 2);
+    (pd, sd)
+}
+
+#[test]
+fn a_repair_through_the_event_loop_copies_again_what_the_secondary_lost_with_the_k11_budget() {
+    let (pd, sd) = damaged_replica();
+    let (_, s, r) = by_steps(32, 32, false, pd, sd, Pass::repair()).expect("a step did not fit 32 cache blocks and 32 requests");
+    assert_eq!((r.repaired, r.unrepaired, r.copied), (2, 0, 2));
+    let mut bm = vec![0u64; Space::words(DISK as u64)];
+    let mut n = [0u8; BLOCK];
+    let mut fs = Fs::mount(s, &mut bm, &mut n).unwrap();
+    let mut out = vec![0u8; 1024 * BLOCK];
+    assert_eq!(fs.read_chunk(2, 0, &mut out).unwrap(), 1024 * BLOCK);
+    assert_eq!(out, data(200, 1024));
+    assert_eq!(fs.read_chunk(1, 1, &mut out).unwrap(), 6 * BLOCK);
+    assert_eq!(out[..6 * BLOCK], data(78, 6)[..]);
+}
+
+#[test]
+#[ignore = "measurement: the smallest queue, then cache, a repair completes with"]
+fn measure_the_cache_a_repair_needs() {
+    let run = |sl: usize, q: usize| {
+        let (pd, sd) = damaged_replica();
+        by_steps(sl, q, false, pd, sd, Pass::repair()).is_some()
+    };
+    let q = [16, 20, 24, 28, 32, 48, 64].into_iter().find(|q| run(4096, *q));
+    let s = q.and_then(|q| [8, 12, 16, 20, 24, 32].into_iter().find(|s| run(*s, q)));
+    eprintln!("a repair: queue {q:?}, then cache {s:?}");
 }
 
 /// What a volume holds: every object's info and manifest length, and every snapshot's info.
