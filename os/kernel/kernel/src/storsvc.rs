@@ -458,17 +458,20 @@ fn run<V: Volume>(s: &Server, v: &mut V, r: &BlkReq, blk: &mut [u8; BLOCK]) -> u
 
 // ---- [P-stor-svc] ----------------------------------------------------------------------------------------------------
 
-/// The gate's disk: 288 blocks of RAM. The volume the service holds is blocks 16..272 of it (1 MiB); the 16 blocks
-/// before and after are guards that must never change.
-const DISK: usize = 288;
+/// The gate's disk: 1056 blocks of RAM. The volume the service holds is blocks 16..1040 of it (4 MiB); the 16
+/// blocks before and after are guards that must never change. (A put copies its whole tree path, about ten
+/// blocks, and nothing is freed before a reclaim: 24 puts in one transaction do not fit 256 blocks.)
+const DISK: usize = 1056;
 const VOL_BASE: usize = 16;
-const VOL_BLOCKS: usize = 256;
+const VOL_BLOCKS: usize = 1024;
 const GUARD: u8 = 0xA5;
 static mut DISK_MEM: [u8; DISK * BLOCK] = [0; DISK * BLOCK];
 
 struct RamVol {
     flushes: u32,
     writes: u32,
+    /// Blocks read from the volume.
+    reads: u32,
     /// Writes and flushes fail (the device does not take them).
     stuck: bool,
     /// The next `n` reads fail with a condition that passes.
@@ -501,6 +504,7 @@ impl Volume for RamVol {
             return Err(VolErr::Transient);
         }
         out.copy_from_slice(&Self::mem()[Self::at(n)]);
+        self.reads += 1;
         Ok(())
     }
     fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr> {
@@ -532,7 +536,7 @@ pub fn selftest() -> bool {
     const PEER: ([u8; 4], [u8; 6], u16) = ([10, 99, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_053);
     RamVol::mem().fill(GUARD);
     RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
-    let mut vol = RamVol { flushes: 0, writes: 0, stuck: false, transient: 0, bad_block: None };
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None };
     let ident = |iface: u8| (iface == 0).then_some(US);
     let mut now = 1_000u64;
     // replies of one exchange: (payload length, first 32 payload bytes), and frames to anyone but the peer
@@ -722,7 +726,7 @@ pub fn live_init() {
 /// never starved. Returns the number of calls made.
 pub fn live_poll(now_ms: u64, ip: [u8; 4], mac: [u8; 6], send: &mut dyn FnMut(&[u8]) -> bool) -> u32 {
     const LIVE_CALLS: u32 = 16;
-    let mut vol = RamVol { flushes: 0, writes: 0, stuck: false, transient: 0, bad_block: None };
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None };
     let ident = |iface: u8| (iface == 0).then_some((ip, mac));
     let mut calls = 0;
     while calls < LIVE_CALLS && poll(now_ms, Some(&mut vol), &ident, &mut |_, f: &[u8]| send(f)) {
@@ -1043,7 +1047,7 @@ pub fn nvme_selftest() -> bool {
 pub fn engine_selftest() -> bool {
     RamVol::mem().fill(GUARD);
     RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
-    let mut vol = RamVol { flushes: 0, writes: 0, stuck: false, transient: 0, bad_block: None };
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None };
     let now = 500_000u64;
     let s0 = stats();
     let mut max_calls = 0u32;
@@ -1118,4 +1122,72 @@ pub fn engine_selftest() -> bool {
         st.calls - s0.calls, max_calls, st.blk_ok - s0.blk_ok, st.restarts - s0.restarts
     ));
     pass
+}
+
+/// `[P-stor-reclaim]` — the engine's reclaim under the event loop, with and without the allocation ledger
+/// (`Fs::keep_ledger`, the storage track's ask of 2026-12-11): the same rounds of put, delete, commit, reclaim on
+/// the RAM volume, first with the walk, then with the ledger. Checked: every operation completes within the cache
+/// (32 slots), the used-block count does not grow from round to round, the data is intact, the ledger is still on
+/// at the end. Reported: block reads and calls per reclaim, both ways.
+pub fn reclaim_selftest() -> bool {
+    const KEEP: u64 = 24;
+    const ROUNDS: u64 = 16;
+    let now = 700_000u64;
+    host().budget_us = BUDGET_US;
+    // one pass: (all ok, used blocks after each round, reads in reclaims, fewest and most calls for one reclaim, ledger valid at the end)
+    let mut pass = |ledger: bool| -> (bool, [u64; ROUNDS as usize], u32, (u32, u32), bool) {
+        let mut dbg = |what: &str, k: u64, a: &Ans, good: bool| if !good { arch_aarch64::_print(format_args!("   [stor-reclaim: not as expected] ledger={} {} {} -> tag {} status {} vals {:?} calls {}\n", ledger, what, k, a.0 as char, a.1, a.2, a.3)); };
+        RamVol::mem().fill(GUARD);
+        RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+        let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None };
+        let _ = engine_ask(&mut vol, b"P", now);
+        let mut ok = engine_ask(&mut vol, b"f", now).1 == 0;
+        for k in 0..KEEP {
+            let x = engine_ask(&mut vol, &engine_key(b'p', k, k as u8 + 1), now);
+            dbg("first put", k, &x, x.1 == 0);
+            ok &= x.1 == 0;
+        }
+        ok &= engine_ask(&mut vol, b"c", now).1 == 0;
+        if ledger {
+            let l = engine_ask(&mut vol, b"l", now);
+            ok &= l.1 == 0 && l.2[0] == 1;
+            ok &= engine_ask(&mut vol, b"r", now).1 == 0; // the first reclaim after the call walks: it turns the ledger on
+        }
+        let mut used = [0u64; ROUNDS as usize];
+        let (mut reads, mut calls, mut valid) = (0u32, (u32::MAX, 0u32), false);
+        for r in 0..ROUNDS {
+            // a new key in, the oldest out: the store keeps KEEP blocks
+            let x = engine_ask(&mut vol, &engine_key(b'p', KEEP + r, (KEEP + r) as u8 + 1), now); dbg("put", r, &x, x.1 == 0); ok &= x.1 == 0;
+            let x = engine_ask(&mut vol, &engine_key(b'd', r, 0), now); dbg("del", r, &x, x.1 == 0); ok &= x.1 == 0;
+            let x = engine_ask(&mut vol, b"c", now); dbg("commit", r, &x, x.1 == 0); ok &= x.1 == 0;
+            let r0 = vol.reads;
+            let a = engine_ask(&mut vol, b"r", now);
+            dbg("reclaim", r, &a, a.0 == b'r' && a.1 == 0);
+            ok &= a.0 == b'r' && a.1 == 0;
+            reads += vol.reads - r0;
+            calls = (calls.0.min(a.3), calls.1.max(a.3));
+            used[r as usize] = a.2[0];
+            valid = a.2[1] == 1;
+        }
+        // the data: the oldest ROUNDS keys are gone, every other key holds its own block
+        for k in 0..KEEP + ROUNDS {
+            let g = engine_ask(&mut vol, &engine_key(b'g', k, 0), now);
+            let good = if k < ROUNDS { g.1 == 0 && g.2[0] == 0 } else { g.2 == [1, k + 1, 1, 0] };
+            dbg("get", k, &g, good);
+            ok &= good;
+        }
+        (ok, used, reads, calls, valid)
+    };
+    let (ok_w, used_w, reads_w, calls_w, _) = pass(false);
+    let (ok_l, used_l, reads_l, calls_l, valid_l) = pass(true);
+    // steady: once the ring has turned (8 roots), the count no longer rises
+    let steady = |u: &[u64; ROUNDS as usize]| u[ROUNDS as usize - 1] <= u[ROUNDS as usize - 2] && u[ROUNDS as usize - 1] > 0;
+    // the ledger frees exactly what the walk frees
+    let same = used_w[ROUNDS as usize - 1] == used_l[ROUNDS as usize - 1];
+    let pass_all = ok_w && ok_l && steady(&used_w) && steady(&used_l) && valid_l && same;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-reclaim] {} — reclaim under the event loop, {} rounds of put + delete + commit + reclaim on {} live blocks (cache 32 slots): with the walk every operation completes={} used blocks do not grow={} ({} -> {}) | with the allocation ledger every operation completes={} used blocks do not grow={} ({} -> {}) the ledger is still on={} | block reads in the {} reclaims: walk {}, ledger {} | calls for one reclaim, fewest to most: walk {} to {}, ledger {} to {}\n",
+        if pass_all { "PASS" } else { "FAIL" }, ROUNDS, KEEP, ok_w, steady(&used_w), used_w[0], used_w[ROUNDS as usize - 1], ok_l, steady(&used_l), used_l[0], used_l[ROUNDS as usize - 1], valid_l, ROUNDS, reads_w, reads_l, calls_w.0, calls_w.1, calls_l.0, calls_l.1
+    ));
+    pass_all
 }
