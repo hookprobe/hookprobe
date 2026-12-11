@@ -518,16 +518,22 @@ fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
 /// other RA events (A9-5: the low 32 bits of `mac_hash`). It decides nothing: the caller drops the frame as before.
 pub fn lan_ra_dropped(frame: &[u8]) {
     if frame.len() >= 12 {
-        fire(RULE_ROGUE_RA, SEV_HIGH, Verdict::FrameDrop, crate::ratelimit::mac_hash(&frame[6..12]) as u32);
+        // the frame never reached the IDS: without this the event would carry the destination of the frame judged last
+        crate::events::set_ctx(0, 0);
+        crate::packet::with_ingress(crate::packet::ING_LAN, || fire(RULE_ROGUE_RA, SEV_HIGH, Verdict::FrameDrop, crate::ratelimit::mac_hash(&frame[6..12]) as u32));
     }
 }
 
 /// Audit E4 (operator 2026-12-11, event-only): the NAT refused `frame` as an overlapping fragment
-/// (`nat::frag_overlaps` moved). Attributed to the IPv4 source; from the WAN side the per-rule event budget applies.
+/// (`nat::frag_overlaps` moved). Attributed to the IPv4 source, with the frame's own destination (a later fragment
+/// has no port). `from_wan` names the side it came in on: `fire` budgets WAN-side events per rule only inside that
+/// scope, and the NAT runs after the IDS call, outside it (review 2026-12-11: the budget did not apply).
 /// It decides nothing: the frame was already refused.
-pub fn frag_overlap_dropped(frame: &[u8]) {
+pub fn frag_overlap_dropped(frame: &[u8], from_wan: bool) {
     if frame.len() >= 34 {
-        fire(RULE_FRAG_OVERLAP, SEV_LOW, Verdict::FrameDrop, u32::from_be_bytes([frame[26], frame[27], frame[28], frame[29]]));
+        crate::events::set_ctx(u32::from_be_bytes([frame[30], frame[31], frame[32], frame[33]]), 0);
+        let side = if from_wan { crate::packet::ING_WAN } else { crate::packet::ING_LAN };
+        crate::packet::with_ingress(side, || fire(RULE_FRAG_OVERLAP, SEV_LOW, Verdict::FrameDrop, u32::from_be_bytes([frame[26], frame[27], frame[28], frame[29]])));
     }
 }
 
