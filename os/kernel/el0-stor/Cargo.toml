@@ -1,0 +1,28 @@
+# Storage service exerciser (kernel bench feature `storsvc`, never shipped): a small EL0 service that drives every
+# part of the storage call ABI (`hal::storabi`: datagrams, block requests, the deadline) so the kernel's side can be
+# proven before the real storage service exists. A detached crate (own [workspace]) built by the kernel's build.rs
+# like el0-httplens and loaded by the ELF loader into its own address space. Allocation-free. QEMU only for now.
+[package]
+name = "el0-stor"
+version = "0.0.26"
+edition = "2021"
+publish = false  # first-party: never published to crates.io (ADR 0063 G4)
+license = "AGPL-3.0-only"
+
+[workspace]
+
+[[bin]]
+name = "el0-stor"
+path = "src/main.rs"
+
+[features]
+cm5 = []
+
+[dependencies]
+hal = { path = "../hal", features = ["storsvc"] }
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
