@@ -38,7 +38,7 @@ const TRIES: u32 = 3;
 pub enum VolErr {
     /// A condition that may pass (a bus error, a CRC error on the wire): the kernel retries it.
     Transient,
-    /// The device says this block cannot be read or written.
+    /// The medium says this block cannot be read or written.
     Unreadable,
     Timeout,
     Removed,
@@ -407,15 +407,16 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
 
 fn status_of(e: VolErr) -> u32 {
     match e {
-        VolErr::Transient | VolErr::Unreadable => BLK_DEVICE,
-        VolErr::Timeout => BLK_TIMEOUT,
+        VolErr::Unreadable => BLK_DEVICE,
+        // a condition that did not pass within the retries is still not damage (sync file 2026-12-11)
+        VolErr::Transient | VolErr::Timeout => BLK_UNAVAILABLE,
         VolErr::Removed => BLK_REMOVED,
         VolErr::Refused => BLK_REFUSED,
     }
 }
 
-/// A condition that may pass is tried `TRIES` times; `BLK_DEVICE` then means "this block cannot be read", which is
-/// what the storage engine's scrub and repair take it to mean.
+/// A condition that may pass is tried `TRIES` times. If it does not pass the request ends `BLK_UNAVAILABLE`, never
+/// `BLK_DEVICE`: only the medium's own "cannot read this block" is damage to the storage engine's scrub and repair.
 fn tried<T>(mut op: impl FnMut() -> Result<T, VolErr>) -> Result<T, VolErr> {
     let mut left = TRIES;
     loop {
@@ -655,7 +656,7 @@ pub fn selftest() -> bool {
     vol.bad_block = None;
     vol.transient = TRIES; // every attempt fails
     let (_, _) = ask!(&rd(3, 1));
-    let gave_up = status(&got[0], b'R') == BLK_DEVICE && vol.transient == 0;
+    let gave_up = status(&got[0], b'R') == BLK_UNAVAILABLE && vol.transient == 0; // not damage: it may be asked again
     let device = retried && unreadable && gave_up;
 
     // ---- K8: the deadline ----
@@ -689,7 +690,7 @@ pub fn selftest() -> bool {
     let st = stats();
     let pass = idle && echo && filtered && persistent && batch && write && range && forged && device && deadline && reply_only && isolated;
     arch_aarch64::_print(format_args!(
-        " [P-stor-svc] {} — storage service ABI v1 with the exerciser in its own address space (K8 event loop): no event, no call={} | K7: a datagram for port {} is answered to its sender={} another port / a bad checksum is not taken={} state lives across calls={} eight datagrams in one call, the ninth counted={} a peer that never wrote gets nothing={} | K6: write + flush + read back on the volume across calls={} outside the volume refused={} forged requests refused, guard blocks untouched={} a passing read error retried, an unreadable block reported={} | the deadline calls it once, on time={} | a panic and a budget overrun reset the service only={} ({} calls, {} restarts, {} block requests run, {} refused)\n",
+        " [P-stor-svc] {} — storage service ABI v1 with the exerciser in its own address space (K8 event loop): no event, no call={} | K7: a datagram for port {} is answered to its sender={} another port / a bad checksum is not taken={} state lives across calls={} eight datagrams in one call, the ninth counted={} a peer that never wrote gets nothing={} | K6: write + flush + read back on the volume across calls={} outside the volume refused={} forged requests refused, guard blocks untouched={} a passing read error retried, one that does not pass reported unavailable, an unreadable block reported as such={} | the deadline calls it once, on time={} | a panic and a budget overrun reset the service only={} ({} calls, {} restarts, {} block requests run, {} refused)\n",
         if pass { "PASS" } else { "FAIL" }, idle, PORT, echo, filtered, persistent, batch, reply_only, write, range, forged, device, deadline, isolated, st.calls, st.restarts, st.blk_ok, st.blk_refused
     ));
     pass

@@ -202,10 +202,12 @@ impl BlkReq {
 pub const BLK_OK: u32 = 0;
 /// Outside the volume.
 pub const BLK_RANGE: u32 = 1;
-/// The device cannot read or write this block: every attempt failed. Never a condition that passes by itself.
+/// The MEDIUM says this block cannot be read or written (eMMC: the card's uncorrectable-ECC status; USB mass
+/// storage: sense key MEDIUM ERROR). Nothing else: the storage engine counts such a block lost and repairs it.
 pub const BLK_DEVICE: u32 = 2;
-/// The device did not answer in time; the request was cancelled and may be sent again.
-pub const BLK_TIMEOUT: u32 = 3;
+/// The device did not answer this request: a timeout, or a bus error the kernel's bounded retries did not clear.
+/// Nothing is lost; the same request may be sent again later (the engine's `IoError::Unavailable`).
+pub const BLK_UNAVAILABLE: u32 = 3;
 /// The device is gone; outstanding requests fail with this.
 pub const BLK_REMOVED: u32 = 4;
 /// Malformed (unknown operation, buffers out of range).
