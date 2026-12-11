@@ -322,7 +322,7 @@ case ",$FEATX," in
   *,httplens,*) PHASES+=("Phttplens|[P-httplens] PASS|impl|Validation|BENCH ONLY (feature httplens, forbidden in the shipping flavour; operator go 2026-12-09 for the bench): Neuro's web rules v5 run in el0-httplens, its own address space — the server's records for known requests equal the v5 facts (xss signature, sensitive path + sqlmap UA, a form password, a plain request) and a response is not a request; a request given the 1-us floor times out and resets the server, the next request and the echo probe answer; frames through the IDS tap -> queue -> EL0 -> hal::httplens::agg give H1, H4 and H6 incidents on synthetic traffic (checked in the self-test only) with nothing dropped; /api/health's httplens object shows counts and no alert or incident counts; no request bytes stay in the queue; the live windows are cleared afterwards") ;;
 esac
 case ",$FEATX," in
-  *,storsvc,*) PHASES+=("Pstorsvc|[P-stor-svc] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only, forbidden in the shipping flavour; operator go 2026-12-11): storage requirements K6 / K7 / K8 step 1 — the EL0 storage service's call ABI (hal::storabi) with the exerciser el0-stor in its own address space: the event loop calls it only on an event; a datagram for UDP 7443 is answered to its sender and to nobody else; block requests are copied, checked and run on ONE volume (outside it and forged requests are refused, guard blocks untouched), a passing read error is retried, one that does not pass is reported unavailable (not damage), an unreadable block is reported as such; the deadline; a panic and a budget overrun reset the service only" "Pstorengine|[P-stor-engine] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 2 — the storage engine itself (os/conductor/hpsf, sans-IO, unchanged) runs in the EL0 service under the kernel event loop, one block request per call: format and open; put / get; a commit is answered only after the device confirmed it; the service is reset with an uncommitted change and the volume holds the last commit and no more; a device that does not answer is not damage (the same read asked again is served); an unreadable block is an error every time; a device that takes no writes closes the store and the last commit stands; the guard blocks around the volume never change. The volume is RAM: a real block device is the next step.") ;;
+  *,storsvc,*) PHASES+=("Pstorsvc|[P-stor-svc] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only, forbidden in the shipping flavour; operator go 2026-12-11): storage requirements K6 / K7 / K8 step 1 — the EL0 storage service's call ABI (hal::storabi) with the exerciser el0-stor in its own address space: the event loop calls it only on an event; a datagram for UDP 7443 is answered to its sender and to nobody else; block requests are copied, checked and run on ONE volume (outside it and forged requests are refused, guard blocks untouched), a passing read error is retried, one that does not pass is reported unavailable (not damage), an unreadable block is reported as such; the deadline; a panic and a budget overrun reset the service only" "Pstorengine|[P-stor-engine] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 2 — the storage engine itself (os/conductor/hpsf, sans-IO, unchanged) runs in the EL0 service under the kernel event loop, one block request per call: format and open; put / get; a commit is answered only after the device confirmed it; the service is reset with an uncommitted change and the volume holds the last commit and no more; a device that does not answer is not damage (the same read asked again is served); an unreadable block is an error every time; a device that takes no writes closes the store and the last commit stands; the guard blocks around the volume never change. The volume is RAM: a real block device is the next step." "Pstordisk|[P-stor-disk] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 3 — the engine on a real block device with a write cache (virtio-blk; VIRTIO_BLK_F_FLUSH negotiated, a flush returns only on the device status) across TWO boots of the kernel against one disk file. Boot 1 formats the labelled volume, commits two blocks (answered after two confirmed flushes) and leaves a third uncommitted; the kernel ends with no shutdown of the service. Boot 2 opens the volume at the committed generation with both blocks, without the uncommitted one, and commits again. The host then checks the disk file: the label sector, the sectors before the volume and everything after it are byte-for-byte as made. A device without flush is refused as a volume (code path, not exercised: QEMU always offers it here).") ;;
 esac
 case ",$FEATX," in
   *,wifi-diag,*) PHASES+=("Pwifidiag|[P-wifi-diag] PASS|impl|Validation|BENCH ONLY (feature wifi-diag, forbidden in the shipping flavour): the ARI capability audit parser on the web console takes only allow-listed iovar GETs and GET ioctls (an unknown iovar, a SET ioctl as a read, an over-long scan dwell refused); every change's envelope arg (csa, country, bounce, monitor, scan, ari, ari-to, ari-fail, ari-window) equals policy-sign.py wifi_diag_arg") ;;
@@ -540,6 +540,43 @@ if command -v dd >/dev/null 2>&1 && cargo build --features netsvc,securechannel,
 else
   echo "skip (no dd, or p15-write build failed — see /tmp/hp_build_p15w.log)"
 fi
+
+# --- Stage 2b-stor: storage step 3 — the engine on a real disk across two boots (bench feature storsvc) ----------
+# One 16 MiB disk file: sector 0 = the label (HQSTORV1, a volume id, first sector 8, 2048 blocks of 4096 B), made
+# here as a factory step (the kernel never writes sector 0); the volume is bytes 4096 .. 4096 + 8 MiB; everything
+# after it is 0xA5. Two boots of the main-flavour kernel with the disk attached; then the file is checked.
+# Only the [P-stor-disk] lines of the two boots go into the report: the older disk self-tests take the first data
+# disk they find, see no MBR on this one and say so (they cannot write: this build has no p15-write).
+case ",$FEATX," in
+*,storsvc,*)
+  echo -n "[P-stor-disk] two-boot storage engine on a labelled volume (virtio-blk + flush, storsvc) ... "
+  if command -v dd >/dev/null 2>&1 && cargo build --features netsvc,securechannel,securechannel-selftest,wasmhost,wpa3,smpboot,$FEATX >/tmp/hp_build_stordisk.log 2>&1; then
+    SD="$(mktemp)"; SB1="$(mktemp)"; SB2="$(mktemp)"; SREF="$(mktemp)"
+    VOL_END=$((4096 + 2048 * 4096))
+    dd if=/dev/zero bs=1M count=16 status=none | tr '\0' '\245' > "$SD"
+    dd if=/dev/zero of="$SD" bs=4096 count=$((VOL_END / 4096)) conv=notrunc status=none            # label area + volume: zero
+    printf 'HQSTORV1'                             | dd of="$SD" bs=1 seek=0  conv=notrunc status=none
+    printf 'heqk-stor-volume'                     | dd of="$SD" bs=1 seek=8  conv=notrunc status=none  # 16-byte volume id
+    printf '\x08\x00\x00\x00\x00\x00\x00\x00'     | dd of="$SD" bs=1 seek=24 conv=notrunc status=none  # first sector = 8
+    printf '\x00\x08\x00\x00\x00\x00\x00\x00'     | dd of="$SD" bs=1 seek=32 conv=notrunc status=none  # blocks = 2048
+    cp "$SD" "$SREF"
+    QEMU_STOR="${QEMU% -kernel} -drive file=$SD,format=raw,if=none,id=st0 -device virtio-blk-device,drive=st0 -kernel"
+    timeout "$QEMU_TIMEOUT" $QEMU_STOR "$KERNEL" >"$SB1" 2>&1 </dev/null
+    timeout "$QEMU_TIMEOUT" $QEMU_STOR "$KERNEL" >"$SB2" 2>&1 </dev/null
+    # outside the volume nothing changed: the first 4096 bytes (label + the sectors before the volume) and the tail
+    if cmp -s -n 4096 "$SD" "$SREF" && cmp -s "$SD" "$SREF" "$VOL_END" "$VOL_END" && ! cmp -s -n "$VOL_END" "$SD" "$SREF"; then SOUT=ok; else SOUT=changed; fi
+    if grep -aqF "[P-stor-disk] boot 1 written" "$SB1" && grep -aqF "[P-stor-disk] PASS" "$SB2" && [ "$SOUT" = ok ]; then
+      grep -aF "[P-stor-disk]" "$SB1" "$SB2" | sed 's/^[^:]*://' >> "$LOG"
+      echo "PASS (the commit survived the restart; outside the volume the disk is unchanged)"
+    else
+      echo "FAIL/see report (outside the volume: $SOUT)"
+      grep -ahF "[P-stor-disk]" "$SB1" "$SB2" | sed 's/^/    /' | cut -c1-400
+    fi
+    rm -f "$SD" "$SB1" "$SB2" "$SREF"
+  else
+    echo "skip (no dd, or the build failed — see /tmp/hp_build_stordisk.log)"
+  fi ;;
+esac
 
 # --- Stage 2b2: KR-3 H2 — the Conductor's CondCtr / CondEpoch survive a reboot on the DataVolume -----------------
 # A p15-write + kr3 build (the store write path + the Conductor service, no smpboot) boots twice against ONE
