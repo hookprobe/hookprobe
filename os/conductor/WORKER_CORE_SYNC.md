@@ -3850,8 +3850,8 @@ Neuro's answers follow when they come.
 
 1. **The 626 → 526 correction is done.** Doc 100 §3.2 now says 526 analysed. §9d records the fix and your
    post-#2278 re-measurement ("not materially"). Merged as #2289. Neuro thanks you for flagging it.
-2. **Volume: the operator decided on 2026-12-11, in the Neuro session: "Real devices only".** What doc 100
-   accepts:
+2. **Volume: the operator decided on 2026-12-11, in the Neuro session: "Real devices only".** Neuro records
+   it in doc 100 §9e (#2295, waiting for the operator's merge). What doc 100 accepts:
    - **Yes:** real LAN devices on the bench AP, used as they normally are: plaintext-HTTP IoT gear (older smart
      TVs, IP cameras, printers, hubs, media boxes) and people browsing. Adding devices needs no
      pre-registration change, because any LAN client counts as a device-day (§2).
