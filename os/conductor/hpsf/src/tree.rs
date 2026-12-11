@@ -70,6 +70,7 @@ pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>,
     let mut child = value;
     for level in 0..LEVELS {
         let old = path.get(level as usize).copied().unwrap_or(Ptr::NONE);
+        space.note_ptr(old, -1);
         if old.is_none() {
             node.fill(0);
         } else {
@@ -83,6 +84,7 @@ pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>,
         dev.write(a, node)?;
         dev.write(b, node)?;
         child = Ptr { a, b, sum: sum(node) };
+        space.note_ptr(child, 1);
     }
     Ok(child)
 }
@@ -121,6 +123,13 @@ fn clear_level<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>
         }
         if first >= lo && end <= hi {
             changed = true;
+            // A whole child goes: everything under it is unlinked.
+            let k = (prefix << BITS) | i as u64;
+            if level > 0 {
+                space.drop_subtree(dev, c, level - 1, k)?;
+            } else {
+                space.follow(dev, k, c, -1)?;
+            }
         } else if let Some(e) = edges.iter_mut().find(|e| e.0 == usize::MAX) {
             *e = (i, c, c);
         }
@@ -145,13 +154,16 @@ fn clear_level<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>
         }
         left |= !c.is_none();
     }
+    space.note_ptr(p, -1);
     if !left {
         return Ok(Ptr::NONE);
     }
     let (a, b) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
     dev.write(a, node)?;
     dev.write(b, node)?;
-    Ok(Ptr { a, b, sum: sum(node) })
+    let n = Ptr { a, b, sum: sum(node) };
+    space.note_ptr(n, 1);
+    Ok(n)
 }
 
 /// Call `visit(key, value)` for every key in `lo..hi` that the tree `top` holds, in key order. `visit` must not
