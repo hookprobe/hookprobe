@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The secondary volume (spec section 10): replication, read-back, and a loss of power at every event of a pass.
-use hpsf::replica::{replicate, restore, ReplicaReport, COMMIT_EVERY};
+use hpsf::replica::{repair, replicate, restore, ReplicaReport, COMMIT_EVERY, REPAIR_MAX};
 use hpsf::sim::{Event, Fate, Ram, Recorder};
 use hpsf::{BlockDev, Fs, FsError, IoError, Space, BLOCK};
 use std::collections::BTreeMap;
@@ -338,6 +338,189 @@ fn a_drive_that_drops_the_published_record_is_caught_by_the_record_read_back() {
     assert!(r.is_ok(), "{r:?}");
     let (p, s) = (fp.into_dev(), fs.into_dev());
     assert_eq!(model_of(s).0, model_of(p).0);
+}
+
+/// [`repair`] `p` to `s`, as [`rep`] does a pass.
+fn fix<A: BlockDev, B: BlockDev>(p: A, s: B) -> (Result<ReplicaReport, FsError>, A, B) {
+    let (mut mp, mut ms) = (Mem::new(), Mem::new());
+    let mut fp = Fs::mount(p, &mut mp.bitmap, &mut mp.node).expect("primary mounts");
+    let mut fs = Fs::mount(s, &mut ms.bitmap, &mut ms.node).expect("secondary mounts");
+    let r = repair(&mut fp, &mut fs, &mut vec![0u8; 4 * BLOCK]);
+    (r, fp.into_dev(), fs.into_dev())
+}
+
+/// The blocks of `disk` that hold block `k` of `chunk(fill, blocks)` (a freed older copy may hold it too).
+fn holding(disk: &Ram, fill: u8, blocks: usize, k: usize) -> Vec<usize> {
+    let c = chunk(fill, blocks);
+    let want = &c[k * BLOCK..(k + 1) * BLOCK];
+    disk.blocks.iter().enumerate().filter(|(_, b)| b[..] == want[..]).map(|(i, _)| i).collect()
+}
+
+/// Whether every current object of `disk` reads back whole.
+fn reads_whole<D: BlockDev>(disk: D) -> (bool, D) {
+    with_fs(disk, |fs| {
+        let (mut from, mut buf) = (0, vec![0u8; 4 * BLOCK]);
+        while let Some(id) = fs.next_object(from).unwrap() {
+            from = id + 1;
+            for i in 0..fs.object(id).unwrap().unwrap().chunks {
+                if fs.read_chunk(id, i, &mut buf).is_err() {
+                    return false;
+                }
+            }
+        }
+        true
+    })
+}
+
+/// A drive that fails every read of the blocks in `bad`, as a drive with unreadable sectors does.
+struct Sectors {
+    ram: Ram,
+    bad: Vec<u64>,
+}
+
+impl BlockDev for Sectors {
+    fn blocks(&self) -> u64 {
+        self.ram.blocks()
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), IoError> {
+        if self.bad.contains(&n) {
+            return Err(IoError::Device);
+        }
+        self.ram.read(n, out)
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), IoError> {
+        self.ram.write(n, data)
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_chunk_the_secondary_lost_is_copied_again_by_a_repair() {
+    let (p, s) = pair();
+    let (_, p, mut s) = rep(p, s);
+    // Bit rot in object 20's only chunk on the secondary.
+    for b in holding(&s, 6, 1, 0) {
+        s.blocks[b][7] ^= 0x40;
+    }
+    assert!(!reads_whole(s.clone()).0);
+    // A plain pass trusts the record the secondary holds: it copies nothing and the loss stays.
+    let (r, p, s) = rep(p, s);
+    assert_eq!((r.unwrap().copied, false), (0, reads_whole(s.clone()).0));
+    // A repair reads back what the secondary holds, and copies object 20 again: one chunk.
+    let (r, p, s) = fix(p, s);
+    let r = r.unwrap();
+    assert_eq!((r.repaired, r.unrepaired, r.copied, r.chunks), (1, 0, 1, 1));
+    let (whole, s) = reads_whole(s);
+    assert!(whole);
+    let (want, _, p) = model_of(p);
+    let (got, mirrors, s) = model_of(s);
+    assert_eq!((got, mirrors), (want, r.generation));
+    // The replica is whole: another repair finds nothing.
+    let (r, _, _) = fix(p, s);
+    assert_eq!((r.unwrap().repaired, 0), (0, 0));
+}
+
+#[test]
+fn a_sector_the_secondary_cannot_read_is_repaired_not_an_error() {
+    let (p, s) = pair();
+    let (_, p, s) = rep(p, s);
+    // Object 30's second chunk (4 blocks): its third block becomes unreadable.
+    let bad: Vec<u64> = holding(&s, 8, 4, 2).into_iter().map(|b| b as u64).collect();
+    assert!(!bad.is_empty());
+    let s = Sectors { ram: s, bad };
+    let (r, p, s) = fix(p, s);
+    let r = r.unwrap();
+    assert_eq!((r.repaired, r.copied, r.chunks), (1, 1, 2), "the whole object is copied again: both its chunks");
+    let (whole, s) = reads_whole(s);
+    assert!(whole, "the record now names fresh blocks");
+    let (want, _, _) = model_of(p);
+    assert_eq!(model_of(s).0 .0, want.0);
+}
+
+#[test]
+fn a_repair_takes_a_bounded_number_of_objects_and_the_next_one_the_rest() {
+    let extra = REPAIR_MAX as u8 + 2;
+    let (_, p) = with_fs(volume(P, None), |fs| {
+        for k in 0..extra {
+            upload(fs, 100 + u64::from(k), &[100 + k], 1, b"m");
+        }
+        fs.commit().unwrap();
+    });
+    let (_, p, mut s) = rep(p, volume(S, Some(P)));
+    for k in 0..extra {
+        for b in holding(&s, 100 + k, 1, 0) {
+            s.blocks[b][0] ^= 1;
+        }
+    }
+    let (r, p, s) = fix(p, s);
+    let r = r.unwrap();
+    assert_eq!((r.repaired, r.unrepaired), (REPAIR_MAX as u64, 2));
+    assert!(!reads_whole(s.clone()).0);
+    let (r, p, s) = fix(p, s);
+    let r = r.unwrap();
+    assert_eq!((r.repaired, r.unrepaired), (2, 0));
+    let (whole, s) = reads_whole(s);
+    assert!(whole);
+    assert_eq!(model_of(s).0, model_of(p).0);
+}
+
+/// Every current object's id, generation and manifest, and `mirrors`: what a volume says, its chunks unread.
+fn records<D: BlockDev>(disk: D) -> ((Vec<(u64, u64, Vec<u8>)>, u64), D) {
+    with_fs(disk, |fs| {
+        let (mut from, mut out, mut man) = (0, vec![], [0u8; 1024]);
+        while let Some(id) = fs.next_object(from).unwrap() {
+            from = id + 1;
+            let g = fs.object(id).unwrap().unwrap().generation;
+            let n = fs.read_manifest(id, &mut man).unwrap();
+            out.push((id, g, man[..n].to_vec()));
+        }
+        (out, fs.identity().mirrors)
+    })
+}
+
+#[test]
+fn a_loss_of_power_during_a_repair_leaves_the_damaged_replica_or_the_repaired_one() {
+    let (p, s) = pair();
+    let (_, p, mut s) = rep(p, s);
+    for (fill, blocks, k) in [(6, 1, 0), (7, 4, 3)] {
+        for b in holding(&s, fill, blocks, k) {
+            s.blocks[b][1] ^= 2;
+        }
+    }
+    let (said, s) = records(s);
+    let (r, p, rec) = fix(p, Recorder::new(s));
+    assert_eq!(r.unwrap().repaired, 2);
+    let events = rec.events.len();
+    let (mut damaged, mut whole, mut images, mut seed) = (0, 0, 0, 11u64);
+    for cut in 0..=events {
+        let pending = rec.pending(cut);
+        let mut fates: Vec<Vec<(usize, Fate)>> = vec![vec![], pending.iter().map(|i| (*i, Fate::Kept)).collect()];
+        for _ in 0..2 {
+            fates.push(pending.iter().filter(|_| lcg(&mut seed) % 2 == 0).map(|i| (*i, Fate::Kept)).collect());
+        }
+        for fate in &fates {
+            let image = rec.image_at(cut, &|i| fate.iter().find(|(j, _)| *j == i).map_or(Fate::Lost, |(_, f)| *f));
+            // Mounted (no step back), the same records and `mirrors`: only the chunks behind two of them differ.
+            let (now, image) = records(image);
+            assert_eq!(now, said, "cut {cut}");
+            let (ok, image) = reads_whole(image);
+            if ok {
+                whole += 1;
+            } else {
+                damaged += 1;
+            }
+            images += 1;
+            if images % 4 == 0 || cut == events {
+                let (r, _, image) = fix(p.clone(), image);
+                r.unwrap_or_else(|e| panic!("cut {cut}: the repair does not resume: {e:?}"));
+                assert!(reads_whole(image).0, "cut {cut}");
+            }
+        }
+    }
+    assert!(damaged > 0 && whole > 0);
+    eprintln!("repair: {events} events, {images} images: {damaged} damaged, {whole} repaired");
 }
 
 /// Simple deterministic randomness for the sampled subsets.
