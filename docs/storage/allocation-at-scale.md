@@ -5,6 +5,10 @@ use by walking every tree the ring's roots name. This note measures that walk an
 **One of the two changes is a format change, so it waits for a decision** (ADR 0079 holds the format). The other
 changes only the engine.
 
+**Update, same day: option 1 is built** (`hpsf::ledger`; section "Option 1 as built" below). With it, a reclaim on a
+64,000-object volume reads a median of 131 blocks for a round of one upload, one delete and a commit, against
+67,027 for the walk. Mount still walks; that is option 2's part.
+
 ## What was measured
 
 `os/conductor/hpsf/tests/scale.rs` (ignored test `measure_the_walk_against_the_number_of_objects_and_chunks`).
@@ -93,12 +97,84 @@ Block counts follow from the table; device times are estimates, stated as such.
    manifest (1 KiB), more with smaller ones. It is a smaller gain than option 2 and a larger change
    to the format.
 
+## Option 1 as built (2026-12-11)
+
+`os/conductor/hpsf/src/ledger.rs`, enabled by `Fs::keep_ledger(events, dead, scratch)`. The memory is the caller's.
+Without it the engine behaves as before.
+
+- **Counts, not lookups.** The design above checked each dead block against every snapshot. As built, the ledger
+  counts instead. Every run of blocks a change links into the working tree, unlinks from it, or takes from the
+  allocator is an event:
+  - tree nodes on a rewritten path;
+  - a value set or removed, with everything it names, exactly as the full walk marks it;
+  - whole subtrees a range removal drops.
+
+  At a commit the events are summed per run. A run the transaction took starts at 0; any other run starts at 1,
+  since the last commit named it. A run that ends at 0 is dead:
+  - one the transaction took was never named by a root, and is free at the next reclaim;
+  - one the last commit named is free once every root older than that commit has left the ring.
+
+  Counting is what makes ownership moves right. A staged chunk that becomes an object's is unlinked by the staging
+  table and linked by the record within one commit, so it stays at 1.
+- **What turns it off until the next walk**, so the next reclaim walks (the walk is always correct, and the ledger
+  only makes it rarer):
+  - any snapshot on the volume (a count above 1);
+  - a change to a tree other than the working one (a replication pass writing its own tree);
+  - a restore;
+  - a dropped transaction, or a change that failed half way;
+  - a full buffer;
+  - a value with more than 8 extent lists (an object of more than 680 chunks, about 2.7 GB in 4 MiB chunks);
+  - a range removal that would read more than 16 blocks to name what it drops.
+- **What still walks:**
+  - mount;
+  - the first reclaim after the ledger is given (it turns it on);
+  - one catch-up walk once the ring has moved past the point the ledger came on, which frees what died before it
+    came on;
+  - a reclaim while a replication pass holds a pin;
+  - a reclaim after an undo that could not be exact, including one that had already given blocks back.
+- **Undo under the event loop.** Settling moves no event, so an operation that `Fs::run` undoes puts the ledger's
+  counters back. A full buffer is first folded: each run's events from the running operation are summed. Nothing is
+  judged dead in a fold, since a run unlinked may be linked again before the commit.
+- **After a walk**, a dead run leaves the list unless the walk kept all its blocks. Without this, a block the walk
+  freed could be freed again from the list after it was taken again. The oracle found exactly that before the rule
+  was added.
+
+### Tests
+
+- `tests/ledger.rs`, the oracle:
+  - 400 rounds of random changes on 8,192 blocks: raw blocks, small and large objects with extent lists, deletes,
+    abandoned transfers. After every reclaim, a fresh mount of the same device (the full walk) is the truth.
+  - The store never hands out a block the walk keeps.
+  - Once the ring has moved past every death, it keeps nothing the walk frees.
+  - 194 of 200 reclaims freed without walking.
+  - Two more tests: snapshots, and a ledger too small (falls back to the walk, still safe).
+- `tests/sansio.rs`: with a ledger on both sides, the 40 event-loop scripts give the device exactly the writes and
+  flushes of the direct engine. That is through 4,121 undone runs, with the ledger on at the end of all 40.
+- `tests/crash.rs`: the crash harness again with the ledger, on a store whose ring is full. It covers 93,695 disk
+  images, each mounted at the right generation with the right keys.
+
+### Measured
+
+`tests/scale.rs`, ignored test `measure_the_ledger_against_the_walk`. Each round is one new one-chunk object, one
+deleted, a commit, then a reclaim. It counts every block the round reads, 24 rounds per volume.
+
+| Objects | Walk: reads per round (median) | Ledger: reads per round (median) | Ledger: rounds that walked |
+|---:|---:|---:|---:|
+| 1,000 | 1,348 | 131 | 1 of 24 (the catch-up walk) |
+| 16,000 | 17,410 | 131 | 1 of 24 |
+| 64,000 | 67,027 | 131 | 1 of 24 |
+
+The round's cost no longer grows with the volume. The 131 reads are the round's own: the upload, the delete
+(reading the record it drops) and the commit. On a 700,000-object photo library, a reclaim goes from about 720,000
+reads (an hour or two on a USB hard disk) to about the cost of the change.
+
 ## Proposed order
 
-- **Option 1 next, as an engine change.** Its oracle: in every test and every state the crash harness reaches,
-  the map after an incremental reclaim equals the map a full walk builds. It is the larger engine change of the
-  two engine-side items so far, so it lands in steps: the dead lists and the oracle first, then the reclaim that
-  uses them.
+- **Option 1: built** (above). Still open in it:
+  - snapshots (they turn it off; counting snapshot trees, or the lookup the first design proposed, is the next step
+    if snapshots are common);
+  - objects above 680 chunks;
+  - the secondary's writes during a replication pass.
 - **Option 2 is for the operator to decide**, after option 1. It is the only one of the three that makes attaching
   a large secondary fast, and it changes the format.
 - **Option 3 waits** until measurements on real libraries ask for it.

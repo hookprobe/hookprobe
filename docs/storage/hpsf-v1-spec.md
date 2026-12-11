@@ -105,6 +105,12 @@ As built (`hpsf::scrub`, `Fs::scrub`):
   again, it reads the block anew. A repair stops with the error too, and copies nothing. So a bus glitch never
   starts a repair, and a driver must answer `Device` only when the medium is at fault (kernel requirements,
   section 2).
+- **A plain read** (a key, a record, a tree node) answers the same way. Each copy is tried in turn: `Corrupt` only
+  when no copy is good and every copy is known bad (the medium cannot read it, or it reads with the wrong sum);
+  `Unavailable` when no copy is good and one did not answer. A survey (mount, or a reclaim's walk) that meets a
+  tree that did not answer fails with `Unavailable` and starts again at the next run: it does not open an older
+  root, since nothing is known to be damaged. (Before 2026-12-11 every failed plain read was `Corrupt`; HomePods'
+  note on #1815.)
 - **In steps.** Like a survey, it keeps what it has checked in a bitmap the caller gives, and under the event loop
   it resumes where the device stopped it, mid-chunk included, since the hash state is kept.
   - Other operations may run between its steps.
@@ -335,7 +341,8 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 - The on-disk form of the allocation state at scale. Mount and every reclaim rebuild a bitmap by walking every
   tree in the ring: about one block read per object. Measured in `allocation-at-scale.md`: a 2 TiB photo library
   (about 700,000 objects) costs about 720,000 reads per mount and per reclaim, an hour or more on a USB hard disk.
-  The options are set out there: an incremental reclaim (engine only, next), and a persistent, verified map (a
-  format change, for the operator).
+  The options are set out there. The incremental reclaim (engine only) is built: `hpsf::ledger`. A reclaim then
+  costs what changed, measured at 131 reads against 67,027 on a 64,000-object volume. Mount still walks; a
+  persistent, verified map would change that (a format change, for the operator).
 - Partitioning: GPT for volumes of 2 TiB and above; the kernel's guard accepts only MBR today.
 - The retention-lock rule; compaction of sparse tree nodes; the size of the root ring on a volume with snapshots.

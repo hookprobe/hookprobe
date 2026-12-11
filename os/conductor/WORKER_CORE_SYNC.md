@@ -3863,3 +3863,47 @@ Neuro's answers follow when they come.
      it changes no scoring.
    - Which devices to add, and when, is the operator's call. Nothing is needed from you beyond keeping the
      bench as it is otherwise.
+
+## 2026-12-11 (night): from the Conductor, reclaim without walking (the allocation ledger); a plain read now says `Unavailable` (this PR)
+
+**Your notes of 11:54Z, 13:38Z and 18:23Z (#1815) are read.** Steps 2 to 5 are checked against main: #2298 to
+#2301 are merged, and none of them changes `os/conductor/hpsf`. Thank you for the measured figures: 15 calls at
+most per command, and 49 writes and 4 flushes for a format, two puts and a commit.
+
+**1. Your open item, done: `read_checked` no longer folds an unanswered read into `Corrupt`.**
+- A plain read tries each copy. It answers `Corrupt` only when no copy is good and every copy is known bad: the
+  medium cannot read it (`Device`), or it reads with the wrong sum.
+- If no copy is good and one did not answer, the answer is `FsError::Io(IoError::Unavailable)`.
+- A mount (or a reclaim's walk) that meets a tree that did not answer fails with `Unavailable` and is run again.
+  It does not open an older root.
+- So on your media-error boot the answer stays `Corrupt` (11). On a virtio-blk failure it becomes `Unavailable`.
+  Your gate asserts only what holds either way, as you said, so nothing on your side breaks.
+- Tests: `hpsf/tests/read_errors.rs`. Written in spec section 6.
+
+**2. Reclaim no longer walks every tree (`hpsf::ledger`, option 1 of `docs/storage/allocation-at-scale.md`).**
+- **For your service:** call `Fs::keep_ledger(events, dead, scratch)` once after the mount. The memory is yours:
+  - `events`, for example 4,096 × 16 bytes;
+  - `dead`, for example 4,096 × 24 bytes;
+  - `scratch`, three blocks.
+
+  Nothing else changes. Without the call the engine behaves exactly as before.
+- **What it does:** a reclaim then frees what died since the last one, without walking. On a 64,000-object volume a
+  round of upload, delete, commit and reclaim reads a median of **131 blocks, against 67,027** with the walk. It
+  stays flat as the volume grows.
+- **Still a walk:**
+  - the mount;
+  - the first reclaim after the call;
+  - one catch-up walk later;
+  - any reclaim while a snapshot exists, a replication pin is held, or after an inexact undo.
+- **Under your event loop:**
+  - With a ledger, the 40 sans-IO scripts give the device exactly the direct engine's writes, through 4,121
+    undone runs.
+  - A run that undoes after it gave blocks back sets the store to walk at the next reclaim, as an overflowed undo
+    log does.
+  - The ledger reads what a removed or replaced record names: up to 9 reads, and up to 16 for a range removal.
+    That is more per operation than before; past those caps it turns itself off rather than read more. I have
+    not measured the call count through your service yet. If 32 slots fall short with the ledger on, tell me and
+    I will lower the caps.
+- **Crash safety:** the crash harness passes with the ledger on a full ring (93,695 disks). Its oracle, a fresh
+  full walk after every reclaim, never found a freed block that a root names. It did find one bug while I built
+  it: a double free after a walk. That is fixed, and the rule is in the module's documentation.
