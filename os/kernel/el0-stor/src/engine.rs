@@ -14,6 +14,9 @@
 //! - `g` key:u64 -> found:u8, the block's first byte, uniform:u8 (every byte equal).
 //! - `c`: commit -> generation, the generation the device has confirmed.
 //! - `q`: generation, confirmed generation, operations undone, cache misses (answered at once).
+//! - `d` key:u64: remove the key (part of the next commit).
+//! - `r`: reclaim (commits first if needed) -> used blocks, ledger valid:u8, dead runs waiting in the ledger.
+//! - `l`: keep an allocation ledger from now on (`Fs::keep_ledger`; once per open) -> 1.
 //!
 //! `!` with a status is sent when the device refused a write or a flush `WRITE_TRIES` times: the store is closed
 //! and must be opened again (`a`).
@@ -36,6 +39,12 @@ static mut SLOT_MEM: MaybeUninit<[Slot; SLOTS]> = MaybeUninit::uninit();
 static mut QUEUE_MEM: MaybeUninit<[Entry; QUEUE]> = MaybeUninit::uninit();
 static mut BITMAP: [u64; (MAX_BLOCKS / 64) as usize] = [0; (MAX_BLOCKS / 64) as usize];
 static mut NODE: [u8; BLOCK] = [0; BLOCK];
+/// The allocation ledger's memory, the sizes the storage track suggests (sync file 2026-12-11): 64 KiB of events,
+/// 96 KiB of dead runs, three blocks of scratch.
+const LEDGER: usize = 4096;
+static mut EVENTS: MaybeUninit<[hpsf::ledger::Event; LEDGER]> = MaybeUninit::uninit();
+static mut DEAD: MaybeUninit<[hpsf::ledger::Dead; LEDGER]> = MaybeUninit::uninit();
+static mut LEDGER_SCRATCH: [[u8; BLOCK]; 3] = [[0; BLOCK]; 3];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
@@ -46,6 +55,8 @@ enum Op {
     Put(u64, u8),
     Get(u64),
     Commit,
+    Delete(u64),
+    Reclaim,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -68,11 +79,13 @@ struct Eng {
     write_fails: u32,
     /// The store closed on this block status: answered to whoever waits, by the next `pump`.
     closed: u32,
+    /// The open store keeps a ledger (its memory is lent until the store is dropped).
+    ledger: bool,
 }
 /// A write or a flush the device does not take is sent again this often. Then the store closes: what the engine
 /// queued cannot reach the device, and nothing may be answered as if it had. The volume holds its last commit.
 const WRITE_TRIES: u32 = 3;
-static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0 };
+static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false };
 
 fn eng() -> &'static mut Eng {
     // SAFETY: one thread, one call at a time; no reference outlives the call.
@@ -140,7 +153,7 @@ fn dev_blocks(dev: &CacheDev<'static>) -> u64 {
 pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     let e = eng();
     let tag = pl.first().copied().unwrap_or(0);
-    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q') {
+    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l') {
         return false;
     }
     if tag == b'q' {
@@ -165,6 +178,7 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     match tag {
         b'f' | b'a' => {
             e.fs = None;
+            e.ledger = false;
             let mut dev = cache(blocks);
             if tag == b'f' {
                 if let Err(err) = Fs::format(&mut dev) {
@@ -189,6 +203,30 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
             Some(k) => e.op = Op::Get(k),
             None => answer(out, d, tag, 20, &[]),
         },
+        b'd' => match key(pl) {
+            Some(k) => e.op = Op::Delete(k),
+            None => answer(out, d, tag, 20, &[]),
+        },
+        b'r' => e.op = Op::Reclaim,
+        b'l' => {
+            if !e.ledger {
+                if let Some(fs) = e.fs.as_mut() {
+                    // SAFETY: as for `cache`: written element by element before use, and lent to this store only;
+                    // `e.ledger` is cleared where the store is dropped for a new one.
+                    unsafe {
+                        let ev = core::ptr::addr_of_mut!(EVENTS) as *mut hpsf::ledger::Event;
+                        let dd = core::ptr::addr_of_mut!(DEAD) as *mut hpsf::ledger::Dead;
+                        for i in 0..LEDGER {
+                            ev.add(i).write(Default::default());
+                            dd.add(i).write(Default::default());
+                        }
+                        fs.keep_ledger(core::slice::from_raw_parts_mut(ev, LEDGER), core::slice::from_raw_parts_mut(dd, LEDGER), &mut *core::ptr::addr_of_mut!(LEDGER_SCRATCH));
+                    }
+                    e.ledger = true;
+                }
+            }
+            answer(out, d, tag, 0, &[e.ledger as u64]);
+        }
         _ => e.op = Op::Commit,
     }
     true
@@ -207,6 +245,7 @@ pub fn done(status: u32) {
             e.write_fails += 1;
             if e.write_fails >= WRITE_TRIES {
                 e.fs = None;
+                e.ledger = false;
                 e.closed = status;
             }
         }
@@ -287,6 +326,8 @@ pub fn pump(out: &mut Out) {
                 fs.run(|fs| fs.get(k, &mut b)).map(|found| (b'g', [found as u64, b[0] as u64, b.iter().all(|x| *x == b[0]) as u64]))
             }
             Op::Commit => fs.run(|fs| fs.commit().map(|()| fs.generation())).map(|g| (b'c', [g, 0, 0])),
+            Op::Delete(k) => fs.run(|fs| fs.delete(k)).map(|()| (b'd', [0; 3])),
+            Op::Reclaim => fs.run(|fs| fs.reclaim()).map(|()| (b'r', [fs.space().count(), fs.space().ledger_valid() as u64, fs.space().ledger_waiting() as u64])),
         };
         match r {
             // undone: the queue or the missing list says what the device must do first
@@ -298,6 +339,8 @@ pub fn pump(out: &mut Out) {
                     Op::Open => b'a',
                     Op::Put(..) => b'p',
                     Op::Get(_) => b'g',
+                    Op::Delete(_) => b'd',
+                    Op::Reclaim => b'r',
                     _ => b'c',
                 };
                 answer(out, &who, tag, code(err), &[]);
