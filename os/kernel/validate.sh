@@ -322,7 +322,7 @@ case ",$FEATX," in
   *,httplens,*) PHASES+=("Phttplens|[P-httplens] PASS|impl|Validation|BENCH ONLY (feature httplens, forbidden in the shipping flavour; operator go 2026-12-09 for the bench): Neuro's web rules v5 run in el0-httplens, its own address space — the server's records for known requests equal the v5 facts (xss signature, sensitive path + sqlmap UA, a form password, a plain request) and a response is not a request; a request given the 1-us floor times out and resets the server, the next request and the echo probe answer; frames through the IDS tap -> queue -> EL0 -> hal::httplens::agg give H1, H4 and H6 incidents on synthetic traffic (checked in the self-test only) with nothing dropped; /api/health's httplens object shows counts and no alert or incident counts; no request bytes stay in the queue; the live windows are cleared afterwards") ;;
 esac
 case ",$FEATX," in
-  *,storsvc,*) PHASES+=("Pstorsvc|[P-stor-svc] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only, forbidden in the shipping flavour; operator go 2026-12-11): storage requirements K6 / K7 / K8 step 1 — the EL0 storage service's call ABI (hal::storabi) with the exerciser el0-stor in its own address space: the event loop calls it only on an event; a datagram for UDP 7443 is answered to its sender and to nobody else; block requests are copied, checked and run on ONE volume (outside it and forged requests are refused, guard blocks untouched), a passing read error is retried, one that does not pass is reported unavailable (not damage), an unreadable block is reported as such; the deadline; a panic and a budget overrun reset the service only" "Pstorengine|[P-stor-engine] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 2 — the storage engine itself (os/conductor/hpsf, sans-IO, unchanged) runs in the EL0 service under the kernel event loop, one block request per call: format and open; put / get; a commit is answered only after the device confirmed it; the service is reset with an uncommitted change and the volume holds the last commit and no more; a device that does not answer is not damage (the same read asked again is served); an unreadable block is an error every time; a device that takes no writes closes the store and the last commit stands; the guard blocks around the volume never change. The volume is RAM: a real block device is the next step." "Pstordisk|[P-stor-disk] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 3 — the engine on a real block device with a write cache (virtio-blk; VIRTIO_BLK_F_FLUSH negotiated, a flush returns only on the device status) across TWO boots of the kernel against one disk file. Boot 1 formats the labelled volume, commits two blocks (answered after two confirmed flushes) and leaves a third uncommitted; the kernel ends with no shutdown of the service. Boot 2 opens the volume at the committed generation with both blocks, without the uncommitted one, and commits again. The host then checks the disk file: the label sector, the sectors before the volume and everything after it are byte-for-byte as made. A device without flush is refused as a volume (code path, not exercised: QEMU always offers it here).") ;;
+  *,storsvc,*) PHASES+=("Pstorsvc|[P-stor-svc] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only, forbidden in the shipping flavour; operator go 2026-12-11): storage requirements K6 / K7 / K8 step 1 — the EL0 storage service's call ABI (hal::storabi) with the exerciser el0-stor in its own address space: the event loop calls it only on an event; a datagram for UDP 7443 is answered to its sender and to nobody else; block requests are copied, checked and run on ONE volume (outside it and forged requests are refused, guard blocks untouched), a passing read error is retried, one that does not pass is reported unavailable (not damage), an unreadable block is reported as such; the deadline; a panic and a budget overrun reset the service only" "Pstorengine|[P-stor-engine] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 2 — the storage engine itself (os/conductor/hpsf, sans-IO, unchanged) runs in the EL0 service under the kernel event loop, one block request per call: format and open; put / get; a commit is answered only after the device confirmed it; the service is reset with an uncommitted change and the volume holds the last commit and no more; a device that does not answer is not damage (the same read asked again is served); an unreadable block is an error every time; a device that takes no writes closes the store and the last commit stands; the guard blocks around the volume never change. The volume is RAM: a real block device is the next step." "Pstordisk|[P-stor-disk] PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 3 — the engine on a real block device with a write cache (virtio-blk; VIRTIO_BLK_F_FLUSH negotiated, a flush returns only on the device status) across TWO boots of the kernel against one disk file. Boot 1 formats the labelled volume, commits two blocks (answered after two confirmed flushes) and leaves a third uncommitted; the kernel ends with no shutdown of the service. Boot 2 opens the volume at the committed generation with both blocks, without the uncommitted one, and commits again. The host then checks the disk file: the label sector, the sectors before the volume and everything after it are byte-for-byte as made. A device without flush is refused as a volume (code path, not exercised: QEMU always offers it here)." "Pstornvme|[P-stor-nvme] boot 3 PASS|impl|Validation|BENCH ONLY (feature storsvc, QEMU only): storage step 4, K3 under QEMU — the same engine gate on an NVMe namespace across THREE boots against one disk file: block writes (one command per 4096-byte block), the NVM Flush, Identify's volatile-write-cache bit, the SMART / health log, a normal shutdown the controller confirms (CC.SHN, CSTS.SHST). Boot 1 formats and commits, then ends as a power cut; boot 2 opens the commit, commits again, reads the health log and shuts the controller down; boot 3 runs with the host failing every read of one data block (blkdebug): the controller answers a media error (status code type 2h), the kernel reports BLK_DEVICE — the one status the engine counts as damage — and the read is an error every time, never data, while the other block is served. The row needs all three boots and an unchanged disk outside the volume.") ;;
 esac
 case ",$FEATX," in
   *,wifi-diag,*) PHASES+=("Pwifidiag|[P-wifi-diag] PASS|impl|Validation|BENCH ONLY (feature wifi-diag, forbidden in the shipping flavour): the ARI capability audit parser on the web console takes only allow-listed iovar GETs and GET ioctls (an unknown iovar, a SET ioctl as a read, an over-long scan dwell refused); every change's envelope arg (csa, country, bounce, monitor, scan, ari, ari-to, ari-fail, ari-window) equals policy-sign.py wifi_diag_arg") ;;
@@ -566,7 +566,7 @@ case ",$FEATX," in
     # outside the volume nothing changed: the first 4096 bytes (label + the sectors before the volume) and the tail
     if cmp -s -n 4096 "$SD" "$SREF" && cmp -s "$SD" "$SREF" "$VOL_END" "$VOL_END" && ! cmp -s -n "$VOL_END" "$SD" "$SREF"; then SOUT=ok; else SOUT=changed; fi
     if grep -aqF "[P-stor-disk] boot 1 written" "$SB1" && grep -aqF "[P-stor-disk] PASS" "$SB2" && [ "$SOUT" = ok ]; then
-      grep -aF "[P-stor-disk]" "$SB1" "$SB2" | sed 's/^[^:]*://' >> "$LOG"
+      grep -ahF "[P-stor-disk]" "$SB1" "$SB2" >> "$LOG"
       echo "PASS (the commit survived the restart; outside the volume the disk is unchanged)"
     else
       echo "FAIL/see report (outside the volume: $SOUT)"
@@ -575,6 +575,49 @@ case ",$FEATX," in
     rm -f "$SD" "$SB1" "$SB2" "$SREF"
   else
     echo "skip (no dd, or the build failed — see /tmp/hp_build_stordisk.log)"
+  fi ;;
+esac
+
+# --- Stage 2b-stor-nvme: storage step 4 — K3 under QEMU: the engine on an NVMe namespace across three boots -------
+# The same disk layout as the stage above, behind QEMU's NVMe controller (the main flavour has the NVMe driver).
+# Boot 3 attaches the file through blkdebug with every read of the block that holds key 5 failing (EIO): QEMU's
+# controller answers Unrecovered Read Error, a media error. The host finds that block by its bytes (4096 x 0x5A).
+case ",$FEATX," in
+*,storsvc,*)
+  echo -n "[P-stor-nvme] three-boot storage engine on an NVMe volume (write, flush, shutdown, media error) ... "
+  if command -v dd >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && cargo build --features netsvc,securechannel,securechannel-selftest,wasmhost,wpa3,smpboot,$FEATX >/tmp/hp_build_stornvme.log 2>&1; then
+    ND="$(mktemp)"; NB1="$(mktemp)"; NB2="$(mktemp)"; NB3="$(mktemp)"; NREF="$(mktemp)"; NCONF="$(mktemp)"
+    VOL_END=$((4096 + 2048 * 4096))
+    dd if=/dev/zero bs=1M count=16 status=none | tr '\0' '\245' > "$ND"
+    dd if=/dev/zero of="$ND" bs=4096 count=$((VOL_END / 4096)) conv=notrunc status=none
+    printf 'HQSTORV1'                             | dd of="$ND" bs=1 seek=0  conv=notrunc status=none
+    printf 'heqk-stor-volume'                     | dd of="$ND" bs=1 seek=8  conv=notrunc status=none
+    printf '\x08\x00\x00\x00\x00\x00\x00\x00'     | dd of="$ND" bs=1 seek=24 conv=notrunc status=none
+    printf '\x00\x08\x00\x00\x00\x00\x00\x00'     | dd of="$ND" bs=1 seek=32 conv=notrunc status=none
+    cp "$ND" "$NREF"
+    QN="${QEMU% -kernel}"
+    timeout "$QEMU_TIMEOUT" $QN -drive "file=$ND,format=raw,if=none,id=st0" -device nvme,serial=heqkstor,drive=st0 -kernel "$KERNEL" >"$NB1" 2>&1 </dev/null
+    timeout "$QEMU_TIMEOUT" $QN -drive "file=$ND,format=raw,if=none,id=st0" -device nvme,serial=heqkstor,drive=st0 -kernel "$KERNEL" >"$NB2" 2>&1 </dev/null
+    NSEC=$(python3 -I -c 'import sys
+d = open(sys.argv[1], "rb").read()
+end = int(sys.argv[2])
+print(next((o // 512 for o in range(4096, end, 4096) if d[o:o + 4096] == b"\x5a" * 4096), ""))' "$ND" "$VOL_END")
+    if [ -n "$NSEC" ]; then
+      printf '[inject-error]\nevent = "read_aio"\nerrno = "5"\nsector = "%s"\nonce = "off"\n' "$NSEC" > "$NCONF"
+      timeout "$QEMU_TIMEOUT" $QN -drive "file=blkdebug:$NCONF:$ND,format=raw,if=none,id=st0" -device nvme,serial=heqkstor,drive=st0 -kernel "$KERNEL" >"$NB3" 2>&1 </dev/null
+    fi
+    if cmp -s -n 4096 "$ND" "$NREF" && cmp -s "$ND" "$NREF" "$VOL_END" "$VOL_END"; then NOUT=ok; else NOUT=changed; fi
+    if grep -aqF "[P-stor-nvme] boot 1 written" "$NB1" && grep -aqF "[P-stor-nvme] PASS" "$NB2" && grep -aqF "[P-stor-nvme] shutdown PASS" "$NB2" \
+       && grep -aqF "[P-stor-nvme] boot 3 PASS" "$NB3" && [ "$NOUT" = ok ]; then
+      grep -ahF "[P-stor-nvme]" "$NB1" "$NB2" "$NB3" >> "$LOG"
+      echo "PASS (commit survived; clean shutdown; a media error is damage, block at sector $NSEC)"
+    else
+      echo "FAIL/see report (outside the volume: $NOUT, data block sector: ${NSEC:-not found})"
+      grep -ahF "[P-stor-nvme]" "$NB1" "$NB2" "$NB3" | sed 's/^/    /' | cut -c1-400
+    fi
+    rm -f "$ND" "$NB1" "$NB2" "$NB3" "$NREF" "$NCONF"
+  else
+    echo "skip (no dd / python3, or the build failed — see /tmp/hp_build_stornvme.log)"
   fi ;;
 esac
 
