@@ -16,6 +16,7 @@ baseline for review. **They are specifications, not implemented code**, except w
 | `security-validation.md` | The security validation programme and the status report |
 | `kernel-interface-requirements.md` | What storage asks of the heqk kernel, for its owners' review |
 | `testing-and-acceptance.md` | The acceptance criteria, with the evidence that exists for each |
+| `allocation-at-scale.md` | What mount and reclaim cost as a volume grows (measured 2026-12-11), and the options |
 
 Decisions: `docs/adr/0075` to `0082`. Research: `docs/research/heqk-nas-research-2026-12-08.md`.
 
