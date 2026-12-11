@@ -8903,6 +8903,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = apcore::lan_l2_selftest(); // [P-ap-lan-l2] PS-13 finding
         let _ = events::mute_selftest(); // [P-ev-mute] the boot IDS bench mutes its synthetic hits
         let _ = apcore::icmp_selftest(); // [P-ap-icmp] F1: Time Exceeded, Frag Needed, fragmentation, rate limit
+        let _ = apcore::drop_events_selftest(); // [P-drop-events] audit E2 + E4: event-only records of two drops
         #[cfg(all(feature = "apsepdiag", not(feature = "cm5")))] let _ = apcore::sepdiag_selftest(); // [P-apsepdiag] PS-13
         let _ = ownerjournal::selftest();
         let _ = ownerjournal::sweep_selftest(); // release plan A9: replay under 3000 random corruptions

@@ -512,6 +512,25 @@ fn fire(rule_id: u16, severity: u32, v: Verdict, src: u32) {
     telemetry::emit_rule_hit(severity);
 }
 
+/// Audit E2 (operator 2026-12-11, event-only): a Router Advertisement from a LAN client reached the router's own
+/// IPv6 side, which drops it before the IDS (`ip6lan::on_lan`), so rule 121 never recorded it. This records that
+/// drop: one rule-121 event per sending MAC per alert window (`fire`'s de-duplication), attributed like the
+/// other RA events (A9-5: the low 32 bits of `mac_hash`). It decides nothing: the caller drops the frame as before.
+pub fn lan_ra_dropped(frame: &[u8]) {
+    if frame.len() >= 12 {
+        fire(RULE_ROGUE_RA, SEV_HIGH, Verdict::FrameDrop, crate::ratelimit::mac_hash(&frame[6..12]) as u32);
+    }
+}
+
+/// Audit E4 (operator 2026-12-11, event-only): the NAT refused `frame` as an overlapping fragment
+/// (`nat::frag_overlaps` moved). Attributed to the IPv4 source; from the WAN side the per-rule event budget applies.
+/// It decides nothing: the frame was already refused.
+pub fn frag_overlap_dropped(frame: &[u8]) {
+    if frame.len() >= 34 {
+        fire(RULE_FRAG_OVERLAP, SEV_LOW, Verdict::FrameDrop, u32::from_be_bytes([frame[26], frame[27], frame[28], frame[29]]));
+    }
+}
+
 /// `[P-ev-mute]`: one rule-112 hit through `fire` while the caller has muted events.
 #[cfg_attr(not(feature = "securechannel-selftest"), allow(dead_code))] // the QEMU self-test block only
 pub fn fire_muted_probe() {
@@ -663,6 +682,9 @@ pub const RULE_BCAST_STORM: u16 = 112;
 /// (matrix A9); a legit RA on an uplink is Observed (L4). Kept distinct from the L2
 /// tier 110-112 and the truncated/behavioral ids.
 pub const RULE_ROGUE_RA: u16 = 121;
+/// Audit E4 (operator 2026-12-11, event-only): an IPv4 fragment that overlaps bytes of its datagram already
+/// forwarded (teardrop-style, or a replay). The NAT refused it before and after this rule existed.
+pub const RULE_FRAG_OVERLAP: u16 = 136;
 /// A9-3: an RA FLOOD from one source MAC on one port (> `ratelimit::RA_FLOOD_THRESH`
 /// per window) → `FloodRate` → self-reverting `RateLimit` on ANY port — rate reality,
 /// identity-blind, the one RA arm the security-auditor ruling approved to arm now.
