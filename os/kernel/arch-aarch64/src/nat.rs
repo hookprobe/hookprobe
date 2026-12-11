@@ -17,6 +17,10 @@ use hal::{csum_adjust, inet_csum, pseudo_sum};
 /// Concurrent IPv4 mappings (audit 2026-11-10 A7: a household's phones, TVs and IoT easily hold more than
 /// the old 256 flows; the forward lookup is hashed, so the size no longer costs per-packet time).
 const N: usize = 4096;
+/// Remote addresses one mapping remembers (address-dependent filtering, RFC 4787 §5). Audit F6 (2026-12-10): 4 lost
+/// inbound for P2P / ICE with more peers (a client probes several candidates from one socket). 8 keeps the
+/// filtering (never endpoint-independent) and costs 16 bytes per entry: 96 B x 4096 = 384 KiB of .bss (was 320).
+pub const REMOTES: usize = 8;
 /// Forward index: open addressing over `HN` buckets (load <= 50 %), value = entry index + 1 (0 = empty).
 const HN: usize = 2 * N;
 /// First outside port / ICMP id; entry `i` owns `EXT_BASE + i`.
@@ -58,11 +62,11 @@ struct Entry {
     /// DNS redirect: the address the client actually queried (the AP's own IP) when the query
     /// was forwarded to the upstream resolver — replies get it back as their source. 0 = none.
     dnat_from: [u8; 4],
-    /// The remote addresses this mapping has SENT to (last 4, round-robin). Inbound is admitted only
+    /// The remote addresses this mapping has SENT to (the last `REMOTES`, round-robin). Inbound is admitted only
     /// from one of them — address-dependent filtering (RFC 4787 §5). Peer review SEC-M2: with the mapping
     /// keyed on the external port alone, ANY internet host spraying the (sequential) ports 40000.. reached
     /// a client with a live session and bypassed `wan in`.
-    remotes: [[u8; 4]; 4],
+    remotes: [[u8; 4]; REMOTES],
     rnext: u8,
     /// Observe (job issuer evidence): TCP flags seen on this mapping (`TCP_*`). Fits the struct's padding.
     tcp: u8,
@@ -77,10 +81,10 @@ struct Entry {
     /// The WAN address this mapping was translated to (sealed-config step 9: `flush_wan` after a live WAN change).
     wan: [u8; 4],
 }
-const EMPTY: Entry = Entry { used: false, proto: 0, in_if: 0, in_mac: [0; 6], in_ip: [0; 4], in_port: 0, last: 0, dnat_from: [0; 4], remotes: [[0; 4]; 4], rnext: 0, tcp: 0, dnat_to: [0; 4], first: 0, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
+const EMPTY: Entry = Entry { used: false, proto: 0, in_if: 0, in_mac: [0; 6], in_ip: [0; 4], in_port: 0, last: 0, dnat_from: [0; 4], remotes: [[0; 4]; REMOTES], rnext: 0, tcp: 0, dnat_to: [0; 4], first: 0, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
 static mut TABLE: [Entry; N] = [EMPTY; N];
-// The TCP flags byte lives in Entry's padding: the 4096-entry table does not grow (80 B per entry).
-const _: () = assert!(core::mem::size_of::<Entry>() == 80);
+// The TCP flags byte lives in Entry's padding: the 4096-entry table does not grow (96 B per entry since audit F6).
+const _: () = assert!(core::mem::size_of::<Entry>() == 96);
 
 /// `FlowView::tcp` bits: what a mapping's TCP packets showed (observation only; forwarding never reads them).
 pub const TCP_SYNACK_IN: u8 = 1;
@@ -284,7 +288,7 @@ fn lookup_or_alloc(proto: u8, in_if: u8, in_mac: &[u8; 6], in_ip: &[u8; 4], in_p
     if t[i].used {
         index_remove(t, i);
     }
-    t[i] = Entry { used: true, proto, in_if, in_mac: *in_mac, in_ip: *in_ip, in_port, last: now, dnat_from: [0; 4], remotes: [[0; 4]; 4], rnext: 0, tcp: 0, dnat_to: [0; 4], first: now, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
+    t[i] = Entry { used: true, proto, in_if, in_mac: *in_mac, in_ip: *in_ip, in_port, last: now, dnat_from: [0; 4], remotes: [[0; 4]; REMOTES], rnext: 0, tcp: 0, dnat_to: [0; 4], first: now, dport: 0, bytes_out: 0, bytes_in: 0, wan: [0; 4] };
     index_insert(proto, in_ip, in_port, i);
     st.table_alloc += 1;
     i
@@ -297,7 +301,7 @@ fn note_remote(i: usize, remote: &[u8; 4]) {
     if e.remotes.iter().any(|r| r == remote) {
         return;
     }
-    e.remotes[(e.rnext as usize) % 4] = *remote;
+    e.remotes[(e.rnext as usize) % REMOTES] = *remote;
     e.rnext = e.rnext.wrapping_add(1);
 }
 
@@ -1089,6 +1093,88 @@ pub fn frag_selftest() -> bool {
     crate::_print(format_args!(
         " [P-nat-frag] {} — audit F4, IPv4 fragments through the NAT without reassembly (UDP / ICMP echo): outbound first fragment mapped like a whole packet={} later fragment follows it (addresses + TTL + IP checksum only)={} | refused: overlap={} the rest of that datagram={} a replayed last fragment={} no first fragment={} TCP={} a first fragment not in 8-byte units={} after {} s={} | a second datagram complete={} | inbound answer: first={} last={} a stranger's fragment dropped + counted={} | counters (forwarded {}, outbound refused {})={}\n",
         if pass { "PASS" } else { "FAIL" }, first_out, mid_out, overlap, forgotten, again, orphan, tcp, odd, FRAG_SECS, stale, c1 && c2, first_in, last_in, stranger, st.frag_fwd, st.out_frag_drop, counted));
+    pass
+}
+
+/// `[P-nat-peers]` — audit F6: one mapping admits inbound from each of the last `REMOTES` addresses it sent to and
+/// from nobody else. Leaves no test entries.
+pub fn peers_selftest() -> bool {
+    let wan_ip = [192u8, 0, 2, 9];
+    let (wan_mac, gw_mac, ap_mac, cl_mac) = ([2u8, 0, 0, 0, 0, 9], [2u8, 0, 0, 0, 0, 1], [2u8, 0, 0, 0, 0, 2], [2u8, 0, 0, 0, 0, 0x78]);
+    let inside = [10u8, 99, 0];
+    let cl_ip = [10u8, 99, 0, 78];
+    let now = ticks_secs(2000);
+    let mut st = NatStats::default();
+    let mk = |f: &mut [u8; 80], src: [u8; 4], dst: [u8; 4], dmac: [u8; 6], smac: [u8; 6], sp: u16, dp: u16| -> usize {
+        *f = [0; 80];
+        f[0..6].copy_from_slice(&dmac);
+        f[6..12].copy_from_slice(&smac);
+        f[12] = 0x08;
+        f[14] = 0x45;
+        f[16..18].copy_from_slice(&48u16.to_be_bytes());
+        f[22] = 64;
+        f[23] = 17;
+        f[26..30].copy_from_slice(&src);
+        f[30..34].copy_from_slice(&dst);
+        f[34..36].copy_from_slice(&sp.to_be_bytes());
+        f[36..38].copy_from_slice(&dp.to_be_bytes());
+        f[38..40].copy_from_slice(&28u16.to_be_bytes());
+        let c = inet_csum(&f[14..34], 0);
+        f[24..26].copy_from_slice(&c.to_be_bytes());
+        62
+    };
+    let peer = |k: u8| [203u8, 0, 113, k];
+    let (mut f, mut o) = ([0u8; 80], [0u8; 80]);
+    // one client socket (port 6000) sends to REMOTES peers: one mapping, one external port
+    let mut ext = 0u16;
+    let mut one_map = true;
+    for k in 1..=REMOTES as u8 {
+        let n = mk(&mut f, cl_ip, peer(k), ap_mac, cl_mac, 6000, 3478);
+        one_map &= outbound(&f[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o, now, &mut st) == Some(n);
+        let e = u16::from_be_bytes([o[34], o[35]]);
+        one_map &= ext == 0 || e == ext;
+        ext = e;
+    }
+    let mut from = |src: [u8; 4], to_ext: u16, st: &mut NatStats| -> bool {
+        let n = mk(&mut f, src, wan_ip, wan_mac, gw_mac, 3478, to_ext);
+        matches!(inbound(&f[..n], &wan_ip, &wan_mac, [&ap_mac, &ap_mac], &mut o, now, st), Some((_, 0)) if o[30..34] == cl_ip && o[0..6] == cl_mac && u16::from_be_bytes([o[36], o[37]]) == 6000)
+    };
+    // every one of them is admitted back; a host the client never sent to is not
+    let mut all_in = true;
+    for k in 1..=REMOTES as u8 {
+        all_in &= from(peer(k), ext, &mut st);
+    }
+    let stranger = !from([198, 51, 100, 66], ext, &mut st);
+    // a second socket of the same client talks to another host: that host cannot enter through the first mapping
+    let mut g = [0u8; 80];
+    let other = [198u8, 51, 100, 7];
+    let n = mk(&mut g, cl_ip, other, ap_mac, cl_mac, 6001, 3478);
+    let mut o2 = [0u8; 80];
+    let second = outbound(&g[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o2, now, &mut st) == Some(n);
+    let ext2 = u16::from_be_bytes([o2[34], o2[35]]);
+    let no_inherit = second && ext2 != ext && !from(other, ext, &mut st) && !from(peer(1), ext2, &mut st);
+    // one peer more than the mapping holds: the oldest is forgotten, the newest and the rest stay
+    let n = mk(&mut g, cl_ip, peer(REMOTES as u8 + 1), ap_mac, cl_mac, 6000, 3478);
+    let more = outbound(&g[..n], 0, &inside, &wan_ip, &wan_mac, &gw_mac, &mut o2, now, &mut st) == Some(n) && u16::from_be_bytes([o2[34], o2[35]]) == ext;
+    let evict = more && !from(peer(1), ext, &mut st) && from(peer(REMOTES as u8 + 1), ext, &mut st) && from(peer(2), ext, &mut st);
+    // leave nothing behind
+    for x in [ext, ext2] {
+        if let Some(i) = (x as usize).checked_sub(EXT_BASE as usize).filter(|&i| i < N) {
+            let t = unsafe { &mut *core::ptr::addr_of_mut!(TABLE) };
+            if t[i].used {
+                index_remove(t, i);
+                t[i] = EMPTY;
+                unsafe {
+                    (*core::ptr::addr_of_mut!(FREE))[NFREE as usize] = i as u16;
+                    NFREE += 1;
+                }
+            }
+        }
+    }
+    let pass = one_map && all_in && stranger && no_inherit && evict;
+    crate::_print(format_args!(
+        " [P-nat-peers] {} — audit F6, remote peers per NAT mapping (address-dependent filtering kept): one socket to {} peers is one mapping={} inbound admitted from each of them={} | refused: a host never sent to={} another mapping's peer (and this one's peer on the other mapping)={} | one peer more: the oldest is forgotten, the newest and the others stay={} | entry {} B, table {} KiB\n",
+        if pass { "PASS" } else { "FAIL" }, REMOTES, one_map, all_in, stranger, no_inherit, evict, core::mem::size_of::<Entry>(), core::mem::size_of::<Entry>() * N / 1024));
     pass
 }
 

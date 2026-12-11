@@ -8866,6 +8866,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = harness::selftest(); #[cfg(all(feature = "kr3", feature = "smpboot", feature = "netsvc"))] let _ = condsign::selftest(); // kr3: [P-cond-sign]
         #[cfg(not(feature = "cm5"))]
         let _ = arch_aarch64::nat::frag_selftest(); // audit F4: [P-nat-frag]
+        let _ = arch_aarch64::nat::peers_selftest(); // audit F6: [P-nat-peers]
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
         #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
