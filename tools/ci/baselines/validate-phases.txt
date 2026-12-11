@@ -129,6 +129,7 @@ Pjournalsweep
 Pl2clock
 Planrelay
 Planport
+Pdropevents
 Plateral6
 Plazyctx
 Pm6export
@@ -169,7 +170,6 @@ Psniblock
 Psuperv
 Pbootstack
 Pnatfrag
-Pdropevents
 Ptxprio
 Pupload
 Pv6only
