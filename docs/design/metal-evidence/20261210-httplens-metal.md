@@ -21,7 +21,7 @@ criterion-2 pre-registration is merged and the operator says go; this note recor
 | 400 sequential GETs (12.2 s, ~33/s, under the cap) | analysed 600 total, skipped 0 |
 | 12 attack-shaped GETs (paths, sqlmap UA) | analysed 612; counts only, nothing else read |
 | Excursion cost, 100 sequential GETs | first 204 µs; mean 195 µs, max 197 µs |
-| 800 GETs, 16 in parallel (9.4 s, ~85/s, over the 64/s cap) | analysed 626, skipped_rate 274, all 800 answered by the server; mean 211 µs, max 218 µs |
+| 800 GETs, 16 in parallel (9.4 s, ~85/s, over the 64/s cap) | **526 of the 800 analysed**, 274 skipped by the cap, all 800 answered by the server; mean 211 µs, max 218 µs. (Corrected 2026-12-11: this row first said "analysed 626", which is the counter since boot and includes the 100 GETs of the row above.) |
 | TCP up (iperf3, 15 s), lens image, idle | 113.4 / 110.4 Mbit/s (baseline 2026-12-09: 111.9) |
 | TCP up, lens image, 8 HTTP clients looping | 87.0 Mbit/s; the lens analysed 1,043 more and skipped 548; mean 216 µs, max 228 µs |
 | Control: TCP up, shipping image (no lens), idle / 8 HTTP clients | 109.0, 108.0 / 85.5, 87.2 Mbit/s |
@@ -34,5 +34,29 @@ criterion-2 pre-registration is merged and the operator says go; this note recor
 - **Faults:** no server faults, restarts or table overflows in either session.
 
 Raw logs: `~/heqk-metal-logs/20261210-httplens{,-2}/` on the bench host.
+
+## Re-run of the over-cap row after the transmit fix (2026-12-11)
+
+Neuro asked (sync file, 2026-12-11) whether the asynchronous-transmit stall fixed by #2278 could have changed the
+arrival rate in the over-cap row above: that row ran on an image from before the fix, and doc 100 cites it.
+
+Same client command, same server, on `lensmain-59222c85c` (main with #2278, plus `httplens`), three times:
+
+| Run | 800 GETs took | Rate | Analysed | Skipped by the cap | Dropped / restarts |
+|---|---|---|---|---|---|
+| 2026-12-10, before the fix | 9,365 ms | 85.4/s | 526 | 274 | 0 / 0 |
+| 2026-12-11, run 1 | 9,210 ms | 86.9/s | 511 | 289 | 0 / 0 |
+| 2026-12-11, run 2 | 9,244 ms | 86.5/s | 523 | 277 | 0 / 0 |
+| 2026-12-11, run 3 | 9,174 ms | 87.2/s | 517 | 283 | 0 / 0 |
+
+- The arrival rate is about 2 % higher after the fix (86.9/s mean against 85.4/s), and the analysed count moves by
+  the same small amount (517 mean against 526). One run before the fix is not enough to say the 2 % is the stall.
+- The lens counts a request where the frame enters the AP, before the WAN transmit the stall sat on. The stall
+  could only slow the client down through later answers, never change what the cap does at a given rate.
+- The cap behaves the same: every request is either analysed or counted as skipped (the two always sum to 800),
+  and the server answered all 800 in every run.
+
+Raw log: `~/heqk-metal-logs/20261211-httplens-cap-rerun/run.txt` on the bench host. These 2,400 requests are on the
+bench's 2026-12-11 day line, which is before doc 100's day 1.
 
 **Next:** a multi-day device-days capture waits for the pre-registration (what to count, for how long).
