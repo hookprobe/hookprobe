@@ -120,8 +120,23 @@ either way: an error, and the same read served when asked again.
 
 Each 4096-byte block is eight single-sector requests, polled. That is enough for a gate, not for a product.
 
+## Step 4: K3 under QEMU, an NVMe namespace (`[P-stor-nvme]`)
+
+The NVMe driver (until now read-only, for the model disk) gains, under `storvol`: a 4096-byte block write and
+read (one command each, through the driver's bounce page), the NVM Flush, Identify's volatile-write-cache bit,
+the SMART / health log, and a normal shutdown that waits for the controller's confirmation.
+
+- **The medium's verdict exists here.** A completion with status code type 2h (media and data integrity errors)
+  is `BLK_DEVICE`; a timeout is `BLK_UNAVAILABLE`; any other failed status is retried, then `BLK_UNAVAILABLE`.
+- **The gate: three boots on one disk file.** Boots 1 and 2 as in step 3; boot 2 also reads the health log and
+  shuts the controller down. Boot 3 runs with the host failing every read of one data block: the controller
+  answers a media error, the kernel reports `BLK_DEVICE`, the read is an error every time and the other block
+  is served.
+
+Still K3's, not built: more than one command in flight, interrupts, completions that do not block the loop,
+requests longer than one block, discard, cancel on removal. And on metal the controller sits behind K2.
+
 ## Next steps
 
 1. The live port: UDP 7443 from the AP and Mission Control paths, IPv6.
-2. K3 under QEMU: NVMe writes and flush, multi-sector requests, completions that do not block the loop.
-3. The CM5: a window for the service, then the hardware items of K1 to K3.
+2. K3's remaining items (above), then the CM5: a window for the service and the hardware items of K1 to K3.
