@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The storage engine (`hpsf`, sans-IO) under the kernel's event loop: step 2 of the storage service work.
+//!
+//! The engine never calls a disk. It runs on `hpsf::sansio::CacheDev`: a read the cache cannot answer is noted as
+//! missing and the operation is undone; a write and a flush are queued. Between two runs of an operation this
+//! driver turns the head of that queue, or the first missing block, into ONE block request of the storage ABI,
+//! and takes the completion in a later call (`done`). An operation is answered when it completes; a commit is
+//! answered only when the device has confirmed it (`CacheDev::durable`, ADR 0082).
+//!
+//! Commands (first payload byte; the answer is the same byte, a status, then the values named):
+//! - `f`: format the volume and open it -> generation.
+//! - `a`: open what is on the volume -> generation.
+//! - `p` key:u64 fill:u8: store one block of `fill` under `key` (part of the next commit).
+//! - `g` key:u64 -> found:u8, the block's first byte, uniform:u8 (every byte equal).
+//! - `c`: commit -> generation, the generation the device has confirmed.
+//! - `q`: generation, confirmed generation, operations undone, cache misses (answered at once).
+//!
+//! `!` with a status is sent when the device refused a write or a flush `WRITE_TRIES` times: the store is closed
+//! and must be opened again (`a`).
+use crate::{blk_buf, io, Out};
+use core::mem::MaybeUninit;
+use hal::storabi::*;
+use hpsf::sansio::{CacheDev, Entry, Request, Slot};
+use hpsf::{Fs, FsError, IoError, Space, BLOCK as FS_BLOCK};
+
+const _: () = assert!(FS_BLOCK == BLOCK);
+/// The engine's measured need (HPSF spec 11a): every operation completes with these.
+const SLOTS: usize = 32;
+const QUEUE: usize = 64;
+/// The largest volume this exerciser opens: 4096 blocks (16 MiB), one bit each.
+const MAX_BLOCKS: u64 = 4096;
+/// Request ids of the engine (the exerciser's own jobs use small numbers).
+pub const ID_BIT: u32 = 0x8000_0000;
+
+static mut SLOT_MEM: MaybeUninit<[Slot; SLOTS]> = MaybeUninit::uninit();
+static mut QUEUE_MEM: MaybeUninit<[Entry; QUEUE]> = MaybeUninit::uninit();
+static mut BITMAP: [u64; (MAX_BLOCKS / 64) as usize] = [0; (MAX_BLOCKS / 64) as usize];
+static mut NODE: [u8; BLOCK] = [0; BLOCK];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    None,
+    /// Format wrote its blocks into the queue: answer when the device has them.
+    Formatted,
+    Open,
+    Put(u64, u8),
+    Get(u64),
+    Commit,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Flight {
+    None,
+    Write,
+    Flush,
+    Read(u64),
+}
+
+struct Eng {
+    fs: Option<Fs<'static, CacheDev<'static>>>,
+    op: Op,
+    who: Dgram,
+    flight: Flight,
+    next_id: u32,
+    /// A commit of this generation is waiting for the device's confirmation (0: none).
+    wait_durable: u64,
+    /// Writes or flushes the device refused in a row; at `WRITE_TRIES` the store closes.
+    write_fails: u32,
+    /// The store closed on this block status: answered to whoever waits, by the next `pump`.
+    closed: u32,
+}
+/// A write or a flush the device does not take is sent again this often. Then the store closes: what the engine
+/// queued cannot reach the device, and nothing may be answered as if it had. The volume holds its last commit.
+const WRITE_TRIES: u32 = 3;
+static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0 };
+
+fn eng() -> &'static mut Eng {
+    // SAFETY: one thread, one call at a time; no reference outlives the call.
+    unsafe { &mut *core::ptr::addr_of_mut!(ENG) }
+}
+
+fn code(e: FsError) -> u32 {
+    match e {
+        FsError::Io(IoError::Range) => 1,
+        FsError::Io(IoError::Device) => 2,
+        FsError::Io(IoError::Unavailable) => 3,
+        FsError::Io(_) => 4,
+        FsError::NoRoot => 10,
+        FsError::Corrupt => 11,
+        FsError::Damaged => 12,
+        FsError::Full => 13,
+        _ => 20,
+    }
+}
+
+fn answer(out: &mut Out, who: &Dgram, tag: u8, status: u32, vals: &[u64]) {
+    let mut m = [0u8; 5 + 8 * 4];
+    m[0] = tag;
+    m[1..5].copy_from_slice(&status.to_le_bytes());
+    let n = vals.len().min(4);
+    for (i, v) in vals.iter().take(n).enumerate() {
+        m[5 + 8 * i..13 + 8 * i].copy_from_slice(&v.to_le_bytes());
+    }
+    out.send(who, &m[..5 + 8 * n]);
+}
+
+/// A cache over a volume of `blocks` blocks, in this service's own memory.
+fn cache(blocks: u64) -> CacheDev<'static> {
+    // SAFETY: the two arrays are written element by element before they are read (a whole array by value would
+    // not fit the stack), and the engine that borrows them is dropped (`ENG.fs = None`) before they are reused.
+    unsafe {
+        let s = core::ptr::addr_of_mut!(SLOT_MEM) as *mut Slot;
+        for i in 0..SLOTS {
+            s.add(i).write(Slot::default());
+        }
+        let q = core::ptr::addr_of_mut!(QUEUE_MEM) as *mut Entry;
+        for i in 0..QUEUE {
+            q.add(i).write(Entry::default());
+        }
+        CacheDev::new(blocks, core::slice::from_raw_parts_mut(s, SLOTS), core::slice::from_raw_parts_mut(q, QUEUE))
+    }
+}
+
+fn attach(dev: CacheDev<'static>) -> Result<Fs<'static, CacheDev<'static>>, FsError> {
+    let words = Space::words(dev_blocks(&dev));
+    // SAFETY: as for `cache`: the previous engine is gone before its bitmap and node block are lent again.
+    let (bitmap, node) = unsafe {
+        let all: &'static mut [u64; (MAX_BLOCKS / 64) as usize] = &mut *core::ptr::addr_of_mut!(BITMAP);
+        (all.get_mut(..words).ok_or(FsError::Size)?, &mut *core::ptr::addr_of_mut!(NODE))
+    };
+    Fs::attach(dev, bitmap, node)
+}
+
+fn dev_blocks(dev: &CacheDev<'static>) -> u64 {
+    use hpsf::BlockDev as _;
+    dev.blocks()
+}
+
+/// A datagram for the engine. True if the byte is one of its commands.
+pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
+    let e = eng();
+    let tag = pl.first().copied().unwrap_or(0);
+    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q') {
+        return false;
+    }
+    if tag == b'q' {
+        let v = match e.fs.as_mut() {
+            Some(fs) => {
+                let g = fs.generation();
+                let c = fs.dev_mut();
+                [g, c.durable(), c.retries, c.misses]
+            }
+            None => [0; 4],
+        };
+        answer(out, d, b'q', if e.fs.is_some() { 0 } else { 20 }, &v);
+        return true;
+    }
+    if e.op != Op::None || e.flight != Flight::None || e.wait_durable != 0 {
+        out.send(d, b"BUSY");
+        return true;
+    }
+    let key = |pl: &[u8]| pl.get(1..9).map(crate::le64);
+    let blocks = vol_blocks.min(MAX_BLOCKS);
+    e.who = *d;
+    match tag {
+        b'f' | b'a' => {
+            e.fs = None;
+            let mut dev = cache(blocks);
+            if tag == b'f' {
+                if let Err(err) = Fs::format(&mut dev) {
+                    answer(out, d, tag, code(err), &[]);
+                    return true;
+                }
+            }
+            match attach(dev) {
+                Ok(fs) => {
+                    e.fs = Some(fs);
+                    e.op = if tag == b'f' { Op::Formatted } else { Op::Open };
+                }
+                Err(err) => answer(out, d, tag, code(err), &[]),
+            }
+        }
+        _ if e.fs.is_none() => answer(out, d, tag, 20, &[]),
+        b'p' => match (key(pl), pl.get(9)) {
+            (Some(k), Some(&fill)) => e.op = Op::Put(k, fill),
+            _ => answer(out, d, tag, 20, &[]),
+        },
+        b'g' => match key(pl) {
+            Some(k) => e.op = Op::Get(k),
+            None => answer(out, d, tag, 20, &[]),
+        },
+        _ => e.op = Op::Commit,
+    }
+    true
+}
+
+/// The completion of the engine's request in flight.
+pub fn done(status: u32) {
+    let e = eng();
+    let flight = core::mem::replace(&mut e.flight, Flight::None);
+    let Some(fs) = e.fs.as_mut() else { return };
+    let c = fs.dev_mut();
+    match flight {
+        Flight::None => {}
+        // A write or a flush the device did not take stays first in the queue: it is sent again, a few times.
+        Flight::Write | Flight::Flush if status != BLK_OK => {
+            e.write_fails += 1;
+            if e.write_fails >= WRITE_TRIES {
+                e.fs = None;
+                e.closed = status;
+            }
+        }
+        Flight::Write | Flight::Flush => {
+            e.write_fails = 0;
+            c.done()
+        }
+        Flight::Read(n) => match status {
+            BLK_OK => {
+                let mut b = [0u8; BLOCK];
+                b.copy_from_slice(io(blk_buf(1), BLOCK));
+                c.fill(n, &b);
+            }
+            // only the medium's own answer is damage; everything else may be asked again
+            BLK_DEVICE => c.fail(n, IoError::Device),
+            _ => c.fail(n, IoError::Unavailable),
+        },
+    }
+}
+
+/// Carry the engine on as far as this call allows: at most one block request leaves per call.
+pub fn pump(out: &mut Out) {
+    let e = eng();
+    if e.closed != 0 {
+        // the store closed under an operation or a commit: say so, once
+        let status = if core::mem::take(&mut e.closed) == BLK_DEVICE { 2 } else { 3 };
+        let waited = core::mem::replace(&mut e.op, Op::None) != Op::None;
+        if waited || core::mem::take(&mut e.wait_durable) != 0 {
+            answer(out, &e.who, b'!', status, &[]);
+        }
+        e.write_fails = 0;
+    }
+    for _ in 0..8 {
+        if e.flight != Flight::None {
+            return;
+        }
+        let Some(fs) = e.fs.as_mut() else { return };
+        let id = ID_BIT | e.next_id;
+        // 1. what the engine queued goes to the device first, in order
+        let c = fs.dev_mut();
+        match c.next_request() {
+            Some(Request::Write(n, data)) => {
+                io(blk_buf(0), BLOCK).copy_from_slice(data);
+                out.submit(&BlkReq { id, op: OP_WRITE, buf: 0, count: 1, lba: n });
+                e.flight = Flight::Write;
+            }
+            Some(Request::Flush(_)) => {
+                out.submit(&BlkReq { id, op: OP_FLUSH, buf: 0, count: 0, lba: 0 });
+                e.flight = Flight::Flush;
+            }
+            None => {}
+        }
+        // 2. then a block the undone operation needed
+        if e.flight == Flight::None {
+            if let Some(n) = c.missing().iter().copied().find(|n| *n != u64::MAX) {
+                out.submit(&BlkReq { id, op: OP_READ, buf: 1, count: 1, lba: n });
+                e.flight = Flight::Read(n);
+            }
+        }
+        if e.flight != Flight::None {
+            e.next_id = (e.next_id + 1) & !ID_BIT;
+            return;
+        }
+        // 3. the device has everything: a commit waiting for its confirmation, or the operation's next run
+        if e.wait_durable != 0 {
+            // nothing is queued and nothing is in flight: the device has confirmed every flush of that commit
+            let g = core::mem::take(&mut e.wait_durable);
+            answer(out, &e.who, b'c', 0, &[g, c.durable()]);
+            continue;
+        }
+        let (op, who) = (e.op, e.who);
+        let r: Result<(u8, [u64; 3]), FsError> = match op {
+            Op::None => return,
+            Op::Formatted | Op::Open => fs.run(|fs| Ok(fs.generation())).map(|g| (if op == Op::Open { b'a' } else { b'f' }, [g, 0, 0])),
+            Op::Put(k, fill) => fs.run(|fs| fs.put(k, &[fill; BLOCK])).map(|()| (b'p', [0; 3])),
+            Op::Get(k) => {
+                let mut b = [0u8; BLOCK];
+                fs.run(|fs| fs.get(k, &mut b)).map(|found| (b'g', [found as u64, b[0] as u64, b.iter().all(|x| *x == b[0]) as u64]))
+            }
+            Op::Commit => fs.run(|fs| fs.commit().map(|()| fs.generation())).map(|g| (b'c', [g, 0, 0])),
+        };
+        match r {
+            // undone: the queue or the missing list says what the device must do first
+            Err(FsError::Io(IoError::Pending)) => continue,
+            Err(err) => {
+                e.op = Op::None;
+                let tag = match op {
+                    Op::Formatted => b'f',
+                    Op::Open => b'a',
+                    Op::Put(..) => b'p',
+                    Op::Get(_) => b'g',
+                    _ => b'c',
+                };
+                answer(out, &who, tag, code(err), &[]);
+                // what it queued before it failed (nothing, for a read) still goes to the device
+                continue;
+            }
+            Ok((b'c', v)) => {
+                // answered when the device has confirmed it, not when the engine returns
+                e.op = Op::None;
+                e.wait_durable = v[0];
+            }
+            Ok((tag, v)) => {
+                // answered now; the writes it queued leave in the next rounds (they are part of the next commit)
+                e.op = Op::None;
+                answer(out, &who, tag, 0, &v);
+            }
+        }
+    }
+}

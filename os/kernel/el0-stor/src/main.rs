@@ -14,8 +14,12 @@
 //! - `P`: panic. `L`: never return (the call budget).
 //!
 //! One block job runs at a time (`BUSY` otherwise). Allocation-free; all state is in .bss.
+//!
+//! Step 2: the lower-case commands run the real storage engine (`hpsf`) under the same loop: see `engine.rs`.
 #![no_std]
 #![no_main]
+
+mod engine;
 
 use core::ptr::{read_volatile, write_volatile};
 use hal::storabi::*;
@@ -36,7 +40,7 @@ fn wr32(off: usize, v: u32) {
 fn wr64(off: usize, v: u64) {
     unsafe { write_volatile((IO + off) as *mut u64, v) }
 }
-fn io(off: usize, len: usize) -> &'static mut [u8] {
+pub fn io(off: usize, len: usize) -> &'static mut [u8] {
     unsafe { core::slice::from_raw_parts_mut((IO + off) as *mut u8, len) }
 }
 fn exit(status: u32) -> ! {
@@ -73,15 +77,15 @@ struct State {
     tick_to: Dgram,
 }
 static mut ST: State = State { calls: 0, starts: 0, job: Job::Idle, who: Z, lba: 0, count: 0, next_id: 1, waiting: 0, deadline: NO_DEADLINE, tick_to: Z };
-const Z: Dgram = Dgram { addr: [0; 16], port: 0, len: 0, iface: 0, v6: false };
+pub const Z: Dgram = Dgram { addr: [0; 16], port: 0, len: 0, iface: 0, v6: false };
 
 /// What one call returns.
-struct Out {
+pub struct Out {
     ntx: usize,
     nreq: usize,
 }
 impl Out {
-    fn send(&mut self, to: &Dgram, payload: &[u8]) {
+    pub fn send(&mut self, to: &Dgram, payload: &[u8]) {
         if self.ntx == TX_SLOTS || payload.len() > PKT_MAX {
             return;
         }
@@ -90,7 +94,7 @@ impl Out {
         io(tx_slot(self.ntx), payload.len()).copy_from_slice(payload);
         self.ntx += 1;
     }
-    fn submit(&mut self, r: &BlkReq) {
+    pub fn submit(&mut self, r: &BlkReq) {
         if self.nreq < REQ_MAX {
             r.encode(io(REQ + self.nreq * REQ_LEN, REQ_LEN));
             self.nreq += 1;
@@ -113,7 +117,7 @@ fn reply_status(out: &mut Out, who: &Dgram, tag: u8, status: u32, extra: &[u8]) 
     out.send(who, &m[..5 + n]);
 }
 
-fn le64(b: &[u8]) -> u64 {
+pub fn le64(b: &[u8]) -> u64 {
     let mut a = [0u8; 8];
     a.copy_from_slice(&b[..8]);
     u64::from_le_bytes(a)
@@ -137,6 +141,10 @@ pub extern "C" fn _start() -> ! {
     let ndone = (rd32(H_N_DONE) as usize).min(REQ_MAX);
     for i in 0..ndone {
         let (id, status) = done_decode(io(DONE + i * DONE_LEN, DONE_LEN));
+        if id & engine::ID_BIT != 0 {
+            engine::done(status);
+            continue;
+        }
         if st.job == Job::Idle || id != st.waiting {
             continue;
         }
@@ -206,6 +214,9 @@ pub extern "C" fn _start() -> ! {
             }
             true
         };
+        if engine::command(&d, pl, rd64(H_VOL_BLOCKS), &mut out) {
+            continue;
+        }
         match pl.first().copied() {
             Some(b'E') => out.send(&d, pl),
             Some(b'N') => {
@@ -257,6 +268,8 @@ pub extern "C" fn _start() -> ! {
             _ => {}
         }
     }
+
+    engine::pump(&mut out);
 
     wr32(H_N_TX, out.ntx as u32);
     wr32(H_N_REQ, out.nreq as u32);
