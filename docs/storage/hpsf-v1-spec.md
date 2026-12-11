@@ -99,6 +99,12 @@ As built (`hpsf::scrub`, `Fs::scrub`):
   - `first_lost`.
   Under a node with no good copy, nothing can be read, and nothing is counted.
   On a secondary, a lost chunk is copied again from the primary by a repair (section 10).
+- **A read the device fails** is damage only when the device says the block cannot be read (`IoError::Device`).
+  A device that did not answer (`IoError::Unavailable`: a timeout, bus errors after the driver's retries, a
+  removed device) tells nothing about the block. The scrub then stops with that error and keeps its progress; run
+  again, it reads the block anew. A repair stops with the error too, and copies nothing. So a bus glitch never
+  starts a repair, and a driver must answer `Device` only when the medium is at fault (kernel requirements,
+  section 2).
 - **In steps.** Like a survey, it keeps what it has checked in a bitmap the caller gives, and under the event loop
   it resumes where the device stopped it, mid-chunk included, since the hash state is kept.
   - Other operations may run between its steps.
@@ -249,7 +255,10 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 - A read that misses the cache records the block and answers `Pending`. `Fs::run` then undoes the whole operation
   (tree, dirty set, blocks taken from the allocator through an undo log, queued writes, cache slots it wrote) and
   returns `Pending`; the event loop completes the queue in order, reads the missing blocks, and runs the
-  operation again. An operation is therefore all or nothing in memory as well as on disk. If the undo log
+  operation again. A missing block the device fails to read is reported with `CacheDev::fail`, and the next read
+  of it answers what the device said in place of `Pending`. `Device` is answered until the block is written,
+  read or forgotten, so every run of the operation sees the same damage. `Unavailable` is answered once, so a
+  later run asks the device again. An operation is therefore all or nothing in memory as well as on disk. If the undo log
   overflows, the allocator is rebuilt by a survey before the next operation, which must find the same commit or
   the engine reports damage.
 - The flush that confirms a commit carries its generation; `CacheDev::durable` advances only when the event loop
