@@ -113,3 +113,60 @@ fn measure_the_walk_against_the_number_of_objects_and_chunks() {
         println!("{objects:>8} {chunks:>7} {blocks:>6} | {mr:>10} {mm:>8} | {rr:>10} {rm:>9} | {meta:>8}");
     }
 }
+
+/// Rounds of what a photo library does between two reclaims: one new object, one deleted, a commit, a reclaim. On
+/// a volume of `objects` objects, with the ledger or without: (blocks read per round, median and largest; rounds
+/// whose reclaim walked).
+fn rounds(objects: usize, ledger: bool) -> (u64, u64, usize) {
+    let mut d = Sparse::new(TIB2);
+    Fs::format(&mut d).unwrap();
+    let data = chunk(1);
+    let mut bitmap = vec![0u64; Space::words(TIB2)];
+    let mut node = [0u8; BLOCK];
+    let mut events = vec![hpsf::ledger::Event::default(); 4096];
+    let mut dead = vec![hpsf::ledger::Dead::default(); 4096];
+    let mut scratch = [[0u8; BLOCK]; 3];
+    let mut fs = Fs::mount(&mut d, &mut bitmap, &mut node).unwrap();
+    let upload = |fs: &mut Fs<'_, &mut Sparse>, id: u64| {
+        let h = fs.stage_chunk(T, 0, &data).unwrap();
+        fs.commit_object(id, T, &[h], b"manifest").unwrap();
+    };
+    for id in 0..objects as u64 {
+        upload(&mut fs, id + 1);
+        if id % 256 == 255 {
+            fs.commit().unwrap();
+            fs.reclaim().unwrap();
+        }
+    }
+    fs.commit().unwrap();
+    if ledger {
+        fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+    }
+    // The walk that turns the ledger on (and the one a store without a ledger would do anyway).
+    fs.reclaim().unwrap();
+    let (mut per, mut walks) = (vec![], 0);
+    for r in 0..24u64 {
+        let r0 = fs.dev_mut().reads;
+        upload(&mut fs, objects as u64 + 1 + r);
+        fs.delete_object(1 + r).unwrap();
+        fs.commit().unwrap();
+        let before = fs.dev_mut().reads;
+        fs.reclaim().unwrap();
+        // A reclaim that read more than a few hundred blocks walked.
+        walks += usize::from(fs.dev_mut().reads - before > 1_000);
+        per.push(fs.dev_mut().reads - r0);
+    }
+    per.sort_unstable();
+    (per[per.len() / 2], per[per.len() - 1], walks)
+}
+
+#[test]
+#[ignore = "measurement: what a reclaim costs with the allocation ledger, against the walk"]
+fn measure_the_ledger_against_the_walk() {
+    println!("{:>8} | {:>12} {:>10} {:>6} | {:>12} {:>10} {:>6}", "objects", "walk median", "largest", "walks", "ledger median", "largest", "walks");
+    for objects in [1_000, 16_000, 64_000] {
+        let (wm, wl, ww) = rounds(objects, false);
+        let (lm, ll, lw) = rounds(objects, true);
+        println!("{objects:>8} | {wm:>12} {wl:>10} {ww:>6} | {lm:>12} {ll:>10} {lw:>6}");
+    }
+}

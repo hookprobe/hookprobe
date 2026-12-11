@@ -33,6 +33,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod ledger;
 pub mod object;
 pub mod replica;
 pub mod root;
@@ -231,6 +232,10 @@ pub struct Space<'m> {
     /// The map is exactly what a survey of the current ring found, and nothing was taken since: a reclaim now
     /// would find nothing more.
     fresh: bool,
+    /// What each transaction stopped naming, if the caller gave memory for it ([`Fs::keep_ledger`]).
+    ledger: Option<ledger::Ledger<'m>>,
+    /// The survey under way met a snapshot.
+    saw_snapshot: bool,
 }
 
 /// Runs of blocks one operation may take and still be undone.
@@ -243,12 +248,13 @@ impl<'m> Space<'m> {
     }
 
     fn new(bits: &'m mut [u64], blocks: u64) -> Option<Self> {
-        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false })
+        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false })
     }
 
     fn clear(&mut self) {
         self.cleared = true;
         self.fresh = false;
+        self.saw_snapshot = false;
         self.bits.fill(0);
         // The ring is never handed out.
         for n in 0..RING {
@@ -290,6 +296,7 @@ impl<'m> Space<'m> {
                     }
                     self.fresh = false;
                     self.log(first, n);
+                    self.note(first, n, 0);
                     self.next = b + 1;
                     return Some(first);
                 }
@@ -306,11 +313,61 @@ impl<'m> Space<'m> {
                 self.mark(n);
                 self.fresh = false;
                 self.log(n, 1);
+                self.note(n, 1, 0);
                 self.next = n + 1;
                 return Some(n);
             }
         }
         None
+    }
+
+    /// Tell the ledger (if any) that a run was taken (`kind` 0), linked (+1) or unlinked (-1).
+    pub(crate) fn note(&mut self, start: u64, len: u64, kind: i8) {
+        if let Some(l) = self.ledger.as_mut() {
+            l.push(start, len, kind);
+        }
+    }
+
+    pub(crate) fn note_ptr(&mut self, p: Ptr, kind: i8) {
+        if let Some(l) = self.ledger.as_mut() {
+            l.push_ptr(p, kind);
+        }
+    }
+
+    /// Tell the ledger that the value `e` under `key` was linked or unlinked, with all it names.
+    pub(crate) fn follow<D: BlockDev>(&mut self, dev: &mut D, key: u64, e: Ptr, kind: i8) -> Result<(), FsError> {
+        match self.ledger.as_mut() {
+            Some(l) => l.follow(dev, key, e, kind),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn drop_subtree<D: BlockDev>(&mut self, dev: &mut D, p: Ptr, level: u32, prefix: u64) -> Result<(), FsError> {
+        match self.ledger.as_mut() {
+            Some(l) => l.drop_subtree(dev, p, level, prefix),
+            None => Ok(()),
+        }
+    }
+
+    /// The ledger is on and following changes.
+    pub(crate) fn ledger_on(&self) -> bool {
+        self.ledger.as_ref().is_some_and(ledger::Ledger::valid)
+    }
+
+    pub(crate) fn ledger_off(&mut self) {
+        if let Some(l) = self.ledger.as_mut() {
+            l.off();
+        }
+    }
+
+    /// Dead runs the ledger holds until the ring moves on (0 without a ledger).
+    pub fn ledger_waiting(&self) -> usize {
+        self.ledger.as_ref().map_or(0, ledger::Ledger::waiting)
+    }
+
+    /// Whether the ledger is on (a reclaim may then free without walking).
+    pub fn ledger_valid(&self) -> bool {
+        self.ledger_on()
     }
 
     fn unmark(&mut self, n: u64) {
@@ -342,13 +399,17 @@ impl<'m> Space<'m> {
     }
 
     fn begin_op(&mut self) {
+        if let Some(l) = self.ledger.as_mut() {
+            l.begin_op();
+        }
         (self.logging, self.undo_len, self.undo_lost, self.cleared, self.next_at_start, self.fresh_at_start) = (true, 0, false, false, self.next, self.fresh);
     }
 
     /// Give back what the operation took. False if that cannot be done exactly (the bitmap must be rebuilt).
     fn abort_op(&mut self) -> bool {
         self.logging = false;
-        if self.undo_lost || self.cleared {
+        let exact = self.ledger.as_mut().is_none_or(ledger::Ledger::abort_op);
+        if self.undo_lost || self.cleared || !exact {
             return false;
         }
         for i in 0..self.undo_len {
@@ -364,6 +425,9 @@ impl<'m> Space<'m> {
 
     fn end_op(&mut self) {
         self.logging = false;
+        if let Some(l) = self.ledger.as_mut() {
+            l.end_op();
+        }
     }
 
     /// Blocks in use (the ring included).
@@ -422,8 +486,10 @@ impl Survey {
             if let Some(r) = r {
                 // A root counts only if its whole tree can be read: its blocks are then kept from reuse.
                 // A block the device does not have yet is not damage: the survey waits for it.
+                // A block that did not answer is not damage either: the survey fails and starts again at the next
+                // run, rather than open an older root.
                 let whole = match mark_tree(dev, node, &mut scratch, space, r.tree, tree::LEVELS - 1, 0) {
-                    Err(FsError::Io(IoError::Pending)) => return Err(FsError::Io(IoError::Pending)),
+                    Err(FsError::Io(e @ (IoError::Pending | IoError::Unavailable))) => return Err(FsError::Io(e)),
                     r => r.is_ok(),
                 };
                 if let Some(w) = self.whole.get_mut(self.tree) {
@@ -473,6 +539,8 @@ pub struct Fs<'m, D: BlockDev> {
     /// A tree a stepped replication pass is reading ([`replica::Pass`]): kept by a reclaim like a root in the
     /// ring, so commits made between its steps cannot free it. `Ptr::NONE`: none.
     pub(crate) pinned: Ptr,
+    /// The generation each slot of the ring holds, as far as this store knows (the last walk, and commits since).
+    ring: [Option<u64>; RING as usize],
 }
 
 impl<'m, D: BlockDev> Fs<'m, D> {
@@ -546,7 +614,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let blocks = dev.blocks();
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
         let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default() };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE })
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE, ring: [None; RING as usize] })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -579,6 +647,15 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 }
                 self.survey = None;
                 self.space.fresh = true;
+                for (r, slot) in sv.roots.iter().zip(self.ring.iter_mut()) {
+                    *slot = r.map(|r| r.generation);
+                }
+                let (ring_min, pinned, shared) = (self.ring_min(), !self.pinned.is_none(), self.space.saw_snapshot);
+                if let Some(mut l) = self.space.ledger.take() {
+                    let space = &self.space;
+                    l.after_walk(self.committed.generation, ring_min, shared, pinned, &|start, n| (start..start.saturating_add(n)).all(|b| space.used(b)));
+                    self.space.ledger = Some(l);
+                }
                 // A scrub under way read the ring before this survey: the roots it holds may have left the ring and
                 // their blocks may be free now. It starts again.
                 if self.scrubbing.is_some() {
@@ -674,6 +751,21 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 
     pub(crate) fn set(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
+        let r = self.set_inner(key, p);
+        if r.is_err() {
+            // Half a change: the ledger may hold events the tree does not. (An undone run puts it back.)
+            self.space.ledger_off();
+        }
+        r
+    }
+
+    fn set_inner(&mut self, key: u64, p: Ptr) -> Result<(), FsError> {
+        if self.space.ledger_on() {
+            // The value replaced, and the new one, with everything each names.
+            let old = tree::lookup(&mut self.dev, self.node, self.tree, key)?;
+            self.space.follow(&mut self.dev, key, old, -1)?;
+            self.space.follow(&mut self.dev, key, p, 1)?;
+        }
         self.tree = tree::update(&mut self.dev, self.node, &mut self.space, self.tree, key, p)?;
         self.dirty = true;
         Ok(())
@@ -694,6 +786,12 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         self.committed = next;
         self.dirty = false;
         self.floor = 0;
+        if let Some(r) = usize::try_from(Root::slot(next.generation)).ok().and_then(|i| self.ring.get_mut(i)) {
+            *r = Some(next.generation);
+        }
+        if let Some(l) = self.space.ledger.as_mut() {
+            l.seal(next.generation);
+        }
         // A root left the ring: a reclaim may now find more.
         self.space.fresh = false;
         Ok(())
@@ -709,6 +807,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             self.commit()?;
         }
         if self.survey.is_none() {
+            if self.release_dead() {
+                return Ok(());
+            }
             if self.space.fresh {
                 // Nothing changed since the last survey: it would find the same.
                 return Ok(());
@@ -721,6 +822,39 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     pub fn space(&self) -> &Space<'m> {
         &self.space
+    }
+
+    /// Keep an allocation ledger in the memory given: what each transaction stops naming
+    /// ([`ledger`], `docs/storage/allocation-at-scale.md`), so a reclaim frees it without walking every tree.
+    /// `events` holds what one commit (or a few, between reclaims) links and unlinks; `dead` what waits for the
+    /// ring; `scratch` three blocks for reading what values name. Too little of either only means more walks.
+    /// It is on from the next walk (the first reclaim after this walks).
+    pub fn keep_ledger(&mut self, events: &'m mut [ledger::Event], dead: &'m mut [ledger::Dead], scratch: &'m mut [Block; 3]) {
+        self.space.ledger = Some(ledger::Ledger::new(events, dead, scratch));
+        self.space.fresh = false;
+    }
+
+    /// The oldest generation a root in the ring still has.
+    fn ring_min(&self) -> u64 {
+        self.ring.iter().flatten().copied().min().unwrap_or(0)
+    }
+
+    /// Free what the ledger holds dead and the ring no longer names, if the ledger may stand in for a walk.
+    fn release_dead(&mut self) -> bool {
+        let (ring_min, pinned) = (self.ring_min(), !self.pinned.is_none());
+        let Some(mut l) = self.space.ledger.take() else {
+            return false;
+        };
+        let ok = l.usable(ring_min, pinned);
+        if ok {
+            l.release(ring_min, &mut |start, n| {
+                for b in start..start.saturating_add(n) {
+                    self.space.unmark(b);
+                }
+            });
+        }
+        self.space.ledger = Some(l);
+        ok
     }
 
     /// Give the device back (for a test that then cuts its power).
@@ -789,6 +923,7 @@ pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mu
                     }
                 }
                 object::SNAPSHOTS => {
+                    space.saw_snapshot = true;
                     read_checked(dev, e, scratch)?;
                     let top = object::snapshot_tree(scratch)?;
                     mark_tree(dev, node, scratch, space, top, tree::LEVELS - 1, 0)?;
@@ -818,17 +953,24 @@ pub(crate) fn write_meta<D: BlockDev>(dev: &mut D, space: &mut Space<'_>, b: &Bl
 }
 
 /// Read the block `p` names into `out`, from whichever copy matches its sum.
+///
+/// [`FsError::Corrupt`] only when every copy is known bad: the medium says it cannot be read
+/// ([`IoError::Device`]), or it reads with the wrong sum. If neither copy is good and one did not answer
+/// ([`IoError::Unavailable`]), the answer is that: the block may read when asked again, so it is not damage
+/// (spec section 6). Not read yet ([`IoError::Pending`]) is not corrupt either: the operation waits for it
+/// ([`Fs::run`]).
 pub(crate) fn read_checked<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block) -> Result<(), FsError> {
+    let mut unanswered = false;
     for n in [p.a, p.b] {
         if n == 0 {
             continue;
         }
         match dev.read(n, out) {
             Ok(()) if sum(out) == p.sum => return Ok(()),
-            // Not read yet is not corrupt: the operation waits for it ([`Fs::run`]).
             Err(IoError::Pending) => return Err(FsError::Io(IoError::Pending)),
+            Err(IoError::Unavailable) => unanswered = true,
             _ => {}
         }
     }
-    Err(FsError::Corrupt)
+    Err(if unanswered { FsError::Io(IoError::Unavailable) } else { FsError::Corrupt })
 }
