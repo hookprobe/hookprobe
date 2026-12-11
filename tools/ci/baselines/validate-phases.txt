@@ -169,6 +169,7 @@ Psniblock
 Psuperv
 Pbootstack
 Pnatfrag
+Pnatpeers
 Ptxprio
 Pupload
 Pv6only

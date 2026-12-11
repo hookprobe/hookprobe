@@ -23,7 +23,7 @@ The status column in the tables below is the audit's own ("verified" = the findi
 | F7 | fixed: a FIN or RST no longer takes the priority lane | #2275 |
 | F4 | fixed: UDP and ICMP echo fragments pass the NAT without reassembly, strictly in order; `[P-nat-frag]`; metal row in `docs/design/metal-evidence/20261210-nat-fragments-metal.md` | #2279 |
 | F5 | built, QEMU proof only (`[P-lanport]`): wired <-> Wi-Fi unicast, proxy-ARP and discovery through the G10 relay rules; IPv6 on the wired port (RA, neighbour discovery, routing). Behind the bench feature `lanbridge` (not in the shipping line). **No metal row yet**: the bench has no wired client on eth1, and the change turns on the RTL8111 accept-all-unicast bit, which only metal can confirm | the F5 PR |
-| F6 | open (an operator policy choice) | — |
+| F6 | **approved by the operator, 2026-12-11**: 8 remote peers per mapping (was 4). Scope: address-dependent filtering unchanged; one peer never inherits another peer's mapping; endpoint-independent UDP mapping is NOT the default (a separate decision). Gates before merge: QEMU green, the CM5 row green, the eight-peer case with overflow and eviction tested. `[P-nat-peers]`; +64 KiB .bss; metal row in `docs/design/metal-evidence/20261211-nat-peers-metal.md` | the F6 PR |
 | G61, G62, M6/M9/M10− | done, metal rows | #2217, #2231 |
 | H | done (−118,784 B) | #2220 |
 
@@ -97,7 +97,7 @@ Each batch is one PR (or a short series), gated in QEMU and, where it touches a 
 3. **`wan4` IDS placement:** judge after the destination filter, so other hosts' traffic on a shared WAN segment stops feeding the meters, and after un-NAT for the LAN-keyed rules (130/131/135), as IPv6 already is. **Management path gates:** `ip_held`, Shield reply rewrite, `verdict_wan`, the oversize counter.
 4. Fragment forwarding (reassembly or pass-through with the first fragment's mapping), with counters at least.
 5. eth1 IPv6, and eth1 ↔ Wi-Fi reachability.
-6. NAT address-dependent filtering keeps 4 remotes per mapping; P2P/ICE with more peers loses inbound. Raise it or make it endpoint-independent for UDP (an operator policy choice).
+6. NAT address-dependent filtering keeps 4 remotes per mapping; P2P/ICE with more peers loses inbound. Raise it or make it endpoint-independent for UDP (an operator policy choice). **Decided 2026-12-11: raise it to 8, keep the filtering** (see the status table).
 7. The Wi-Fi TX priority queue lets a payload-less FIN/RST overtake data of the same flow.
 
 ### G. ARI
