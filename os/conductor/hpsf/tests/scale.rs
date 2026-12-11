@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the allocation state costs as a volume grows (spec section 12, "the allocation state at scale").
+//!
+//! Mount and reclaim rebuild the map of blocks in use by walking every tree the ring's roots name. This measures
+//! that walk: blocks read and time, against the number of objects and chunks, on a device that says it holds
+//! 2 TiB. Only metadata takes memory here (chunk contents are shared), so the figures are the walk's, not the data's.
+use hpsf::{Block, BlockDev, Fs, IoError, Space, BLOCK};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+
+/// 2 TiB of 4 KiB blocks.
+const TIB2: u64 = 1 << 29;
+const T: u32 = 5;
+
+/// A sparse disk: blocks never written read as zeros; equal contents share memory. It counts reads and writes.
+struct Sparse {
+    blocks: u64,
+    map: HashMap<u64, Rc<Block>>,
+    interned: HashMap<[u8; 32], Rc<Block>>,
+    reads: u64,
+    writes: u64,
+}
+
+impl Sparse {
+    fn new(blocks: u64) -> Self {
+        Self { blocks, map: HashMap::new(), interned: HashMap::new(), reads: 0, writes: 0 }
+    }
+}
+
+impl BlockDev for Sparse {
+    fn blocks(&self) -> u64 {
+        self.blocks
+    }
+    fn read(&mut self, n: u64, out: &mut Block) -> Result<(), IoError> {
+        if n >= self.blocks {
+            return Err(IoError::Range);
+        }
+        self.reads += 1;
+        *out = self.map.get(&n).map_or([0u8; BLOCK], |b| **b);
+        Ok(())
+    }
+    fn write(&mut self, n: u64, data: &Block) -> Result<(), IoError> {
+        if n >= self.blocks {
+            return Err(IoError::Range);
+        }
+        self.writes += 1;
+        let key = hpsf::object::hash(data);
+        let b = self.interned.entry(key).or_insert_with(|| Rc::new(*data)).clone();
+        self.map.insert(n, b);
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        Ok(())
+    }
+}
+
+/// One chunk's contents: the same for every chunk, so the disk holds it once.
+fn chunk(blocks: usize) -> Vec<u8> {
+    (0..blocks * BLOCK).map(|i| (i % 251) as u8).collect()
+}
+
+/// A volume with `objects` objects of `chunks` chunks each (every chunk `blocks` blocks), committed and reclaimed
+/// as clients would go. Then: (blocks read, ms) for a mount, and for a reclaim after one more object.
+fn measure(objects: usize, chunks: usize, blocks: usize) -> (u64, u128, u64, u128, usize) {
+    let mut d = Sparse::new(TIB2);
+    Fs::format(&mut d).unwrap();
+    let data = chunk(blocks);
+    let mut bitmap = vec![0u64; Space::words(TIB2)];
+    let mut node = [0u8; BLOCK];
+    {
+        let mut fs = Fs::mount(&mut d, &mut bitmap, &mut node).unwrap();
+        for id in 0..objects as u64 {
+            let hashes: Vec<_> = (0..chunks).map(|i| fs.stage_chunk(T, i as u16, &data).unwrap()).collect();
+            fs.commit_object(id + 1, T, &hashes, b"manifest").unwrap();
+            if id % 256 == 255 {
+                fs.commit().unwrap();
+                fs.reclaim().unwrap();
+            }
+        }
+        fs.commit().unwrap();
+        fs.reclaim().unwrap();
+    }
+    let metadata = d.interned.len();
+    // A mount: the walk of every tree the ring names.
+    d.reads = 0;
+    let t = Instant::now();
+    let mut fs = Fs::mount(&mut d, &mut bitmap, &mut node).unwrap();
+    let mount_ms = t.elapsed().as_millis();
+    let mount_reads = fs_reads(&mut fs);
+    // A reclaim after one small change: the same walk again.
+    fs.put(1, &[7u8; BLOCK]).unwrap();
+    fs.commit().unwrap();
+    let r0 = fs_reads(&mut fs);
+    let t = Instant::now();
+    fs.reclaim().unwrap();
+    let reclaim_ms = t.elapsed().as_millis();
+    let reclaim_reads = fs_reads(&mut fs) - r0;
+    (mount_reads, mount_ms, reclaim_reads, reclaim_ms, metadata)
+}
+
+fn fs_reads(fs: &mut Fs<'_, &mut Sparse>) -> u64 {
+    fs.dev_mut().reads
+}
+
+#[test]
+#[ignore = "measurement: the walk mount and reclaim do, against the volume's size"]
+fn measure_the_walk_against_the_number_of_objects_and_chunks() {
+    println!("2 TiB device; bitmap {} MiB", Space::words(TIB2) * 8 >> 20);
+    println!("{:>8} {:>7} {:>6} | {:>10} {:>8} | {:>10} {:>9} | {:>8}", "objects", "chunks", "blocks", "mount rd", "mount ms", "reclaim rd", "recl ms", "meta blk");
+    for (objects, chunks, blocks) in [(1_000, 1, 1), (4_000, 1, 1), (16_000, 1, 1), (64_000, 1, 1), (16, 1_000, 1), (64, 1_000, 1), (16, 4_000, 1)] {
+        let (mr, mm, rr, rm, meta) = measure(objects, chunks, blocks);
+        println!("{objects:>8} {chunks:>7} {blocks:>6} | {mr:>10} {mm:>8} | {rr:>10} {rm:>9} | {meta:>8}");
+    }
+}
