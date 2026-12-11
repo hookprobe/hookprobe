@@ -50,6 +50,12 @@ const VIRTQ_DESC_F_WRITE: u16 = 2;
 const VIRTIO_BLK_T_IN: u32 = 0; // read (device -> memory)
 const VIRTIO_BLK_T_OUT: u32 = 1; // write (memory -> device)
 const VIRTIO_BLK_S_OK: u8 = 0;
+/// Flush the device's write cache: no data, the status says whether everything written before is durable.
+#[cfg(feature = "storvol")]
+const VIRTIO_BLK_T_FLUSH: u32 = 4;
+/// VIRTIO_BLK_F_FLUSH: the device has a write cache and takes the flush command.
+#[cfg(feature = "storvol")]
+const VIRTIO_BLK_F_FLUSH: u32 = 1 << 9;
 
 const QSZ: usize = 8;
 
@@ -128,6 +134,9 @@ pub struct VirtioBlk {
     status: usize,
     avail_idx: u16,
     used_seen: u16,
+    /// The device offered the flush command and the driver took it.
+    #[cfg(feature = "storvol")]
+    flush: bool,
 }
 
 impl VirtioBlk {
@@ -177,8 +186,17 @@ impl VirtioBlk {
             // need no blk-specific features for single-sector PIO-style transfers.
             w(base, DEV_FEAT_SEL, 1);
             let dh = r(base, DEV_FEAT);
+            // `storvol`: also take VIRTIO_BLK_F_FLUSH if the device offers it. Without the feature the low word
+            // stays 0, as before.
+            #[cfg(feature = "storvol")]
+            let low = {
+                w(base, DEV_FEAT_SEL, 0);
+                r(base, DEV_FEAT) & VIRTIO_BLK_F_FLUSH
+            };
+            #[cfg(not(feature = "storvol"))]
+            let low = 0u32;
             w(base, DRV_FEAT_SEL, 0);
-            w(base, DRV_FEAT, 0);
+            w(base, DRV_FEAT, low);
             w(base, DRV_FEAT_SEL, 1);
             w(base, DRV_FEAT, dh & 1); // bit 32 = VERSION_1
             w(base, STATUS, S_ACK | S_DRIVER | S_FEAT_OK);
@@ -224,6 +242,8 @@ impl VirtioBlk {
                 status,
                 avail_idx: 0,
                 used_seen: 0,
+                #[cfg(feature = "storvol")]
+                flush: low != 0,
             })
         }
     }
@@ -247,7 +267,8 @@ impl VirtioBlk {
         write_volatile(self.desc as *mut u64, self.hdr as u64);
         write_volatile((self.desc + 8) as *mut u32, 16);
         write_volatile((self.desc + 12) as *mut u16, VIRTQ_DESC_F_NEXT);
-        write_volatile((self.desc + 14) as *mut u16, 1);
+        // A request without data (a flush, `len` 0) chains the header straight to the status byte.
+        write_volatile((self.desc + 14) as *mut u16, if len == 0 { 2 } else { 1 });
         // desc1 = 512-byte data; device-writable for a READ, readable for a WRITE.
         let d1_flags = VIRTQ_DESC_F_NEXT
             | if data_dev_writable {
@@ -291,6 +312,46 @@ impl VirtioBlk {
             spins += 1;
             if spins > 30_000_000 {
                 return None; // timeout
+            }
+        }
+    }
+}
+
+/// Storage step 3 (bench feature `storvol`, QEMU): what the storage volume needs beyond the read path.
+#[cfg(feature = "storvol")]
+impl VirtioBlk {
+    /// The device takes the flush command. A device that does not is not a storage volume (ADR 0082): a commit
+    /// could never be confirmed.
+    pub fn can_flush(&self) -> bool {
+        self.flush
+    }
+
+    /// Returns only when the device has confirmed that everything written before is durable.
+    pub fn flush(&mut self) -> Result<(), BlockErr> {
+        if !self.flush {
+            return Err(BlockErr::WriteRefused);
+        }
+        match unsafe { self.submit_buf(VIRTIO_BLK_T_FLUSH, 0, false, 0, 0) } {
+            Some(VIRTIO_BLK_S_OK) => Ok(()),
+            _ => Err(BlockErr::Io),
+        }
+    }
+
+    /// Write one sector. LBA 0 (the label) is refused here too, whatever the caller's own range check says.
+    pub fn write_sector(&mut self, lba: u64, buf: &[u8; 512]) -> Result<(), BlockErr> {
+        if lba == 0 {
+            return Err(BlockErr::WriteRefused);
+        }
+        if lba >= self.sectors {
+            return Err(BlockErr::OutOfRange);
+        }
+        unsafe {
+            for (i, b) in buf.iter().enumerate() {
+                write_volatile((self.data + i) as *mut u8, *b);
+            }
+            match self.submit(VIRTIO_BLK_T_OUT, lba, false) {
+                Some(VIRTIO_BLK_S_OK) => Ok(()),
+                _ => Err(BlockErr::Io),
             }
         }
     }
@@ -355,7 +416,7 @@ impl BlockDev for VirtioBlk {
 /// satisfies `pick` — the Conductor's sealed counter opens the disk that carries the DataVolume partition, not just
 /// whichever data disk is first (the two-boot gate attaches a scratch disk for the other disk self-tests too).
 /// Slots follow `open_kind`'s rule: a slot known to hold a model disk is never brought up again.
-#[cfg(feature = "p15-write")]
+#[cfg(any(feature = "p15-write", feature = "storvol"))]
 pub fn open_data_where(pick: impl Fn(&[u8; 512]) -> bool) -> Option<VirtioBlk> {
     use core::sync::atomic::Ordering::Relaxed;
     for (i, base) in blk_slots() {
