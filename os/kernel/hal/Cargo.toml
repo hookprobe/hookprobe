@@ -18,6 +18,8 @@ model = []
 # Neuro doc 97 (operator go 2026-12-09, bench only): hal::httplens, the HTTP lens's v5 rules. Off by default so the
 # shipping hal is unchanged; the kernel's bench `httplens` and tools/build/httplens-parity enable it.
 httplens = []
+# Storage K6/K7/K8 (operator go 2026-12-11, bench only): hal::storabi, the EL0 storage service's call ABI.
+storsvc = []
 modelsig = ["boot-abi/model"]  # P4 phase 2 (bench `modelup` only): hal::modelsig; off = the shipping hal is unchanged
 
 [dependencies]

@@ -1,0 +1,696 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The kernel's side of the EL0 storage service (bench feature `storsvc`, never shipped; operator go 2026-12-11).
+//! Step 1 of `docs/storage/kernel-interface-requirements.md` K6 / K7 / K8, on QEMU:
+//!
+//! - **K8, the event loop.** `poll` calls the service once when a datagram is waiting, a block request has
+//!   completed, or its deadline has passed, and never otherwise. One call is one bounded EL0 excursion.
+//! - **K7, datagrams.** `on_frame` takes an IPv4 UDP frame for the service's port, after the packet path's verdict
+//!   (the caller's duty, as for Mission Control). The service may answer only a peer that wrote to it recently
+//!   (`hal::storabi::PeerTable`): it cannot originate traffic.
+//! - **K6, blocks.** The service holds ONE volume. A request names blocks inside it and buffers inside its own
+//!   window; the kernel copies each request out of the shared page, checks the copy (`BlkReq::check`) and only then
+//!   runs it. Nothing outside the volume can be read or written, whatever the service submits.
+//!
+//! A fault, an overrun of the call budget or a malformed answer resets the service: its writable pages are
+//! restored from the signed image, its queues are dropped, and the next call carries `EV_START`. What it had
+//! written and flushed is on the volume; recovering from that is the storage engine's property, not the kernel's.
+//!
+//! Not in this step: the real storage service (this step runs `el0-stor`, an exerciser), a live port in the AP or
+//! Mission Control path, IPv6, a real block device (the gate uses a RAM volume), asynchronous completions, the CM5.
+
+use hal::storabi::*;
+
+crate::packed::packed_elf!(fn stor_elf = "el0_stor.elf");
+
+/// The service's UDP port (HSP's default, requirements section 3).
+pub const PORT: u16 = 7443;
+const BASE: usize = BASE_QEMU;
+const IO_PAGES: usize = IO_SIZE / 0x1000;
+const STACK_PAGES: usize = STACK_SIZE / 0x1000;
+const RW_MAX: usize = 64;
+/// One call. QEMU runs much slower than the CM5; the real budget is set with the service (K8: 20 ms).
+const BUDGET_US: u64 = 2_000_000;
+/// A read or write the device fails in a way that may pass is tried this many times before it is reported.
+const TRIES: u32 = 3;
+
+/// Why a volume operation failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolErr {
+    /// A condition that may pass (a bus error, a CRC error on the wire): the kernel retries it.
+    Transient,
+    /// The device says this block cannot be read or written.
+    Unreadable,
+    Timeout,
+    Removed,
+    /// Read-only for this service, or the device cannot confirm a flush.
+    Refused,
+}
+
+/// One volume, in blocks of `BLOCK` bytes, numbered from 0. The capability a service holds is one of these.
+pub trait Volume {
+    fn blocks(&self) -> u64;
+    fn id(&self) -> u64;
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), VolErr>;
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr>;
+    /// Returns Ok only when the device has confirmed every earlier write.
+    fn flush(&mut self) -> Result<(), VolErr>;
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Stats {
+    pub calls: u32,
+    pub restarts: u32,
+    pub rx: u32,
+    pub rx_dropped: u32,
+    pub tx: u32,
+    /// Datagrams the service asked to send to an address that had not written to it.
+    pub tx_refused_peer: u32,
+    pub tx_refused_other: u32,
+    pub blk_ok: u32,
+    pub blk_refused: u32,
+    pub blk_failed: u32,
+    pub blk_retries: u32,
+}
+
+struct Server {
+    entry: usize,
+    aspace: crate::el0as::El0As,
+    sp_top: usize,
+    io: [usize; IO_PAGES],
+    rw: [(usize, usize, usize); RW_MAX],
+    nrw: usize,
+}
+
+#[derive(Clone, Copy)]
+struct RxPkt {
+    d: Dgram,
+    data: [u8; PKT_MAX],
+}
+const RX0: RxPkt = RxPkt { d: Dgram { addr: [0; 16], port: 0, len: 0, iface: 0, v6: false }, data: [0; PKT_MAX] };
+
+struct Host {
+    srv: Option<Server>,
+    tried: bool,
+    start: bool,
+    rx: [RxPkt; RX_SLOTS],
+    nrx: usize,
+    done: [(u32, u32); REQ_MAX],
+    ndone: usize,
+    deadline: u64,
+    peers: PeerTable,
+    ident: u16,
+    budget_us: u64,
+    st: Stats,
+}
+static mut HOST: Host = Host {
+    srv: None,
+    tried: false,
+    start: true,
+    rx: [RX0; RX_SLOTS],
+    nrx: 0,
+    done: [(0, 0); REQ_MAX],
+    ndone: 0,
+    deadline: NO_DEADLINE,
+    peers: PeerTable::new(),
+    ident: 1,
+    budget_us: BUDGET_US,
+    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0 },
+};
+fn host() -> &'static mut Host {
+    // SAFETY: core 0 only (the AP loop and the boot self-tests); no reference is held across a call.
+    unsafe { &mut *core::ptr::addr_of_mut!(HOST) }
+}
+
+pub fn stats() -> Stats {
+    host().st
+}
+
+fn alloc() -> usize {
+    use hal::Mmu as _;
+    arch_aarch64::Mmu.alloc_frame()
+}
+
+fn load() -> Result<Server, &'static str> {
+    use crate::el0as::Map;
+    let img = stor_elf();
+    let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
+    let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
+    let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + STACK_OFF + STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0 };
+    for g in parsed.segs[..parsed.nsegs].iter() {
+        if g.vaddr < BASE || g.vaddr + g.memsz > BASE + IMAGE_MAX {
+            return Err("segment outside the window");
+        }
+        for p in 0..(g.memsz + 0xFFF) >> 12 {
+            let f = alloc();
+            if f == 0 {
+                return Err("out of frames (image)");
+            }
+            let voff = p * 0x1000;
+            let n = g.filesz.saturating_sub(voff).min(0x1000);
+            unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
+            if n > 0 {
+                if let Some(src) = img.get(g.offset + voff..g.offset + voff + n) {
+                    unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n) };
+                }
+            }
+            let kind = if g.executable() {
+                arch_aarch64::mmu::sync_instruction_cache(f, 0x1000);
+                Map::Code
+            } else if g.writable() {
+                if s.nrw == RW_MAX {
+                    return Err("too many RW pages");
+                }
+                s.rw[s.nrw] = (f, g.offset + voff, n);
+                s.nrw += 1;
+                Map::Data
+            } else {
+                Map::DataRo
+            };
+            if !aspace.map(g.vaddr + voff, f, kind) {
+                return Err("map image page refused");
+            }
+        }
+    }
+    for p in 0..STACK_PAGES {
+        let f = alloc();
+        if f == 0 || !aspace.map(BASE + STACK_OFF + p * 0x1000, f, Map::Data) {
+            return Err("map stack refused");
+        }
+    }
+    for p in 0..IO_PAGES {
+        let f = alloc();
+        if f == 0 || !aspace.map(BASE + IO_OFF + p * 0x1000, f, Map::Data) {
+            return Err("map IO refused");
+        }
+        unsafe { core::ptr::write_bytes(f as *mut u8, 0, 0x1000) };
+        s.io[p] = f;
+    }
+    crate::el0as::register("el0-stor", s.entry, s.aspace);
+    Ok(s)
+}
+
+impl Server {
+    /// `len` bytes of the IO region at `off`, which must not cross a page (every table entry, packet slot half and
+    /// block buffer the callers name lies inside one page, or is walked page by page with `copy_out` / `copy_in`).
+    fn ptr(&self, off: usize) -> *mut u8 {
+        (self.io[off / 0x1000] + off % 0x1000) as *mut u8
+    }
+    fn copy_out(&self, mut off: usize, out: &mut [u8]) {
+        let mut done = 0;
+        while done < out.len() {
+            let n = (0x1000 - off % 0x1000).min(out.len() - done);
+            unsafe { core::ptr::copy_nonoverlapping(self.ptr(off), out[done..].as_mut_ptr(), n) };
+            done += n;
+            off += n;
+        }
+    }
+    fn copy_in(&self, mut off: usize, data: &[u8]) {
+        let mut done = 0;
+        while done < data.len() {
+            let n = (0x1000 - off % 0x1000).min(data.len() - done);
+            unsafe { core::ptr::copy_nonoverlapping(data[done..].as_ptr(), self.ptr(off), n) };
+            done += n;
+            off += n;
+        }
+    }
+    fn w32(&self, off: usize, v: u32) {
+        self.copy_in(off, &v.to_le_bytes());
+    }
+    fn w64(&self, off: usize, v: u64) {
+        self.copy_in(off, &v.to_le_bytes());
+    }
+    fn r32(&self, off: usize) -> u32 {
+        let mut b = [0u8; 4];
+        self.copy_out(off, &mut b);
+        u32::from_le_bytes(b)
+    }
+    fn r64(&self, off: usize) -> u64 {
+        let mut b = [0u8; 8];
+        self.copy_out(off, &mut b);
+        u64::from_le_bytes(b)
+    }
+    /// Restore the writable pages from the signed image and clear the shared region.
+    fn reset(&mut self) {
+        let img = stor_elf();
+        for i in 0..self.nrw {
+            let (f, off, n) = self.rw[i];
+            unsafe {
+                core::ptr::write_bytes(f as *mut u8, 0, 0x1000);
+                if n > 0 {
+                    if let Some(src) = img.get(off..off + n) {
+                        core::ptr::copy_nonoverlapping(src.as_ptr(), f as *mut u8, n);
+                    }
+                }
+            }
+        }
+        for p in 0..IO_PAGES {
+            unsafe { core::ptr::write_bytes(self.io[p] as *mut u8, 0, 0x1000) };
+        }
+    }
+}
+
+fn server(h: &mut Host) -> Option<&mut Server> {
+    if !h.tried {
+        h.tried = true;
+        match load() {
+            Ok(s) => {
+                h.srv = Some(s);
+                arch_aarch64::_print(format_args!(" [STORSVC] EL0 storage service loaded at {:#x} (bench, ABI v{}, UDP port {})\n", BASE, ABI_VERSION, PORT));
+            }
+            Err(why) => arch_aarch64::_print(format_args!(" [STORSVC] EL0 storage service FAILED to load ({}): storage is off\n", why)),
+        }
+    }
+    h.srv.as_mut()
+}
+
+/// A frame that already passed the packet path's verdict, received on `iface` where the device is `our_ip`.
+/// True if it was a datagram for the service (queued, or counted as dropped when the queue is full).
+pub fn on_frame(frame: &[u8], our_ip: &[u8; 4], iface: u8, now_ms: u64) -> bool {
+    let Some((src, sport, payload)) = udp4_in(frame, our_ip, PORT) else { return false };
+    let h = host();
+    if h.nrx == RX_SLOTS {
+        h.st.rx_dropped = h.st.rx_dropped.wrapping_add(1);
+        return true;
+    }
+    h.peers.note(src, sport, iface, [frame[6], frame[7], frame[8], frame[9], frame[10], frame[11]], now_ms / 1000);
+    let p = &mut h.rx[h.nrx];
+    p.d = Dgram { addr: [0; 16], port: sport, len: payload.len() as u16, iface, v6: false };
+    p.d.addr[..4].copy_from_slice(&src);
+    p.data[..payload.len()].copy_from_slice(payload);
+    h.nrx += 1;
+    h.st.rx = h.st.rx.wrapping_add(1);
+    true
+}
+
+/// True if `poll` would call the service now.
+pub fn due(now_ms: u64) -> bool {
+    let h = host();
+    h.nrx > 0 || h.ndone > 0 || (h.deadline != NO_DEADLINE && now_ms >= h.deadline)
+}
+
+/// One step of the event loop, if there is an event: at most one call of the service, then its datagrams are sent
+/// (`send(iface, frame)`) and its block requests run on `vol`. `ident(iface)` is the device's address and MAC on
+/// that port. Returns true if the service was called.
+pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) -> Option<([u8; 4], [u8; 6])>, send: &mut dyn FnMut(u8, &[u8]) -> bool) -> bool {
+    if !due(now_ms) {
+        return false;
+    }
+    let h = host();
+    let (budget, start) = (h.budget_us, h.start);
+    let (vol_blocks, vol_id) = vol.as_ref().map_or((0, 0), |v| (v.blocks(), v.id()));
+    let mut events = if start { EV_START } else { 0 };
+    if h.nrx > 0 {
+        events |= EV_DATAGRAM;
+    }
+    if h.ndone > 0 {
+        events |= EV_BLOCK;
+    }
+    if h.deadline != NO_DEADLINE && now_ms >= h.deadline {
+        events |= EV_DEADLINE;
+    }
+    let (nrx, ndone) = (h.nrx, h.ndone);
+    let Some(s) = server(h) else {
+        let h = host();
+        (h.nrx, h.ndone, h.deadline) = (0, 0, NO_DEADLINE);
+        return false;
+    };
+    // ---- the call's inputs ----
+    unsafe { core::ptr::write_bytes(s.io[0] as *mut u8, 0, CTRL_SIZE) };
+    s.w32(H_MAGIC, MAGIC);
+    s.w32(H_VERSION, ABI_VERSION);
+    s.w32(H_STATUS, ST_PANIC);
+    s.w32(H_EVENTS, events);
+    s.w64(H_NOW_MS, now_ms);
+    s.w64(H_DEADLINE_MS, NO_DEADLINE);
+    s.w64(H_VOL_BLOCKS, vol_blocks);
+    s.w64(H_VOL_ID, vol_id);
+    s.w32(H_N_RX, nrx as u32);
+    s.w32(H_N_DONE, ndone as u32);
+    let h = host();
+    for i in 0..nrx {
+        let mut d = [0u8; DGRAM_LEN];
+        h.rx[i].d.encode(&mut d);
+        s.copy_in(RX_DESC + i * DGRAM_LEN, &d);
+        s.copy_in(rx_slot(i), &h.rx[i].data[..h.rx[i].d.len as usize]);
+    }
+    for i in 0..ndone {
+        let mut d = [0u8; DONE_LEN];
+        done_encode(h.done[i].0, h.done[i].1, &mut d);
+        s.copy_in(DONE + i * DONE_LEN, &d);
+    }
+    (h.nrx, h.ndone, h.start) = (0, 0, false);
+    h.st.calls = h.st.calls.wrapping_add(1);
+    // ---- the call ----
+    let how = crate::el0as::excursion(&s.aspace, s.entry, s.sp_top, budget);
+    // every count is read from the shared page ONCE; the checks and the loops below use these copies
+    let (status, ntx, nreq, deadline) = (s.r32(H_STATUS), s.r32(H_N_TX) as usize, s.r32(H_N_REQ) as usize, s.r64(H_DEADLINE_MS));
+    if how != crate::Excursion::Exited || status != ST_OK || ntx > TX_SLOTS || nreq > REQ_MAX {
+        s.reset();
+        let h = host();
+        h.st.restarts = h.st.restarts.wrapping_add(1);
+        (h.start, h.deadline) = (true, NO_DEADLINE);
+        return true;
+    }
+    host().deadline = deadline;
+    // ---- datagrams out: only to a peer that wrote to the service, from the device's own address ----
+    let mut frame = [0u8; 42 + PKT_MAX];
+    let mut payload = [0u8; PKT_MAX];
+    for i in 0..ntx {
+        let mut d = [0u8; DGRAM_LEN];
+        s.copy_out(TX_DESC + i * DGRAM_LEN, &mut d);
+        let h = host();
+        let Some(d) = Dgram::decode(&d).filter(|d| !d.v6) else {
+            h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1);
+            continue;
+        };
+        let ip = [d.addr[0], d.addr[1], d.addr[2], d.addr[3]];
+        let Some(mac) = h.peers.lookup(&ip, d.port, d.iface, now_ms / 1000) else {
+            h.st.tx_refused_peer = h.st.tx_refused_peer.wrapping_add(1);
+            continue;
+        };
+        let Some((our_ip, our_mac)) = ident(d.iface) else {
+            h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1);
+            continue;
+        };
+        let pl = &mut payload[..d.len as usize];
+        s.copy_out(tx_slot(i), pl);
+        h.ident = h.ident.wrapping_add(1);
+        let path = Udp4Path { dst_mac: &mac, src_mac: &our_mac, src_ip: &our_ip, dst_ip: &ip, src_port: PORT, dst_port: d.port, ident: h.ident };
+        match udp4_out(&path, pl, &mut frame) {
+            Some(n) if send(d.iface, &frame[..n]) => h.st.tx = h.st.tx.wrapping_add(1),
+            _ => h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1),
+        }
+    }
+    // ---- block requests: copied, checked against the volume, then run; completions go to the next call ----
+    let mut blk = [0u8; BLOCK];
+    for i in 0..nreq {
+        let mut b = [0u8; REQ_LEN];
+        s.copy_out(REQ + i * REQ_LEN, &mut b);
+        let r = BlkReq::decode(&b);
+        let status = match (r.check(vol_blocks), vol.as_deref_mut()) {
+            (Err(Refusal::Range), _) => BLK_RANGE,
+            (Err(_), _) => BLK_BAD_REQUEST,
+            (Ok(()), None) => BLK_REMOVED,
+            (Ok(()), Some(v)) => run(s, v, &r, &mut blk),
+        };
+        let h = host();
+        match status {
+            BLK_OK => h.st.blk_ok = h.st.blk_ok.wrapping_add(1),
+            BLK_RANGE | BLK_BAD_REQUEST => h.st.blk_refused = h.st.blk_refused.wrapping_add(1),
+            _ => h.st.blk_failed = h.st.blk_failed.wrapping_add(1),
+        }
+        h.done[h.ndone] = (r.id, status);
+        h.ndone += 1;
+    }
+    true
+}
+
+fn status_of(e: VolErr) -> u32 {
+    match e {
+        VolErr::Transient | VolErr::Unreadable => BLK_DEVICE,
+        VolErr::Timeout => BLK_TIMEOUT,
+        VolErr::Removed => BLK_REMOVED,
+        VolErr::Refused => BLK_REFUSED,
+    }
+}
+
+/// A condition that may pass is tried `TRIES` times; `BLK_DEVICE` then means "this block cannot be read", which is
+/// what the storage engine's scrub and repair take it to mean.
+fn tried<T>(mut op: impl FnMut() -> Result<T, VolErr>) -> Result<T, VolErr> {
+    let mut left = TRIES;
+    loop {
+        match op() {
+            Err(VolErr::Transient) if left > 1 => {
+                left -= 1;
+                let h = host();
+                h.st.blk_retries = h.st.blk_retries.wrapping_add(1);
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Run one checked request. The first block that fails ends it with that block's status.
+fn run<V: Volume>(s: &Server, v: &mut V, r: &BlkReq, blk: &mut [u8; BLOCK]) -> u32 {
+    match r.op {
+        OP_FLUSH => v.flush().map_or_else(status_of, |()| BLK_OK),
+        OP_READ => {
+            for k in 0..r.count as usize {
+                if let Err(e) = tried(|| v.read(r.lba + k as u64, blk)) {
+                    return status_of(e);
+                }
+                s.copy_in(blk_buf(r.buf as usize + k), blk);
+            }
+            BLK_OK
+        }
+        _ => {
+            for k in 0..r.count as usize {
+                s.copy_out(blk_buf(r.buf as usize + k), blk);
+                if let Err(e) = tried(|| v.write(r.lba + k as u64, blk)) {
+                    return status_of(e);
+                }
+            }
+            BLK_OK
+        }
+    }
+}
+
+// ---- [P-stor-svc] ----------------------------------------------------------------------------------------------------
+
+/// The gate's disk: 96 blocks of RAM. The volume the service holds is blocks 16..80 of it; the 16 blocks before and
+/// after are guards that must never change.
+const DISK: usize = 96;
+const VOL_BASE: usize = 16;
+const VOL_BLOCKS: usize = 64;
+const GUARD: u8 = 0xA5;
+static mut DISK_MEM: [u8; DISK * BLOCK] = [0; DISK * BLOCK];
+
+struct RamVol {
+    flushes: u32,
+    /// The next `n` reads fail with a condition that passes.
+    transient: u32,
+    /// Reads of this block always fail.
+    bad_block: Option<u64>,
+}
+impl RamVol {
+    fn mem() -> &'static mut [u8; DISK * BLOCK] {
+        // SAFETY: the self-test is the only user, on core 0.
+        unsafe { &mut *core::ptr::addr_of_mut!(DISK_MEM) }
+    }
+    fn at(n: u64) -> core::ops::Range<usize> {
+        (VOL_BASE + n as usize) * BLOCK..(VOL_BASE + n as usize + 1) * BLOCK
+    }
+}
+impl Volume for RamVol {
+    fn blocks(&self) -> u64 {
+        VOL_BLOCKS as u64
+    }
+    fn id(&self) -> u64 {
+        0x5354_4f52_5445_5354 // "STORTEST"
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), VolErr> {
+        if self.bad_block == Some(n) {
+            return Err(VolErr::Unreadable);
+        }
+        if self.transient > 0 {
+            self.transient -= 1;
+            return Err(VolErr::Transient);
+        }
+        out.copy_from_slice(&Self::mem()[Self::at(n)]);
+        Ok(())
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr> {
+        Self::mem()[Self::at(n)].copy_from_slice(data);
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), VolErr> {
+        self.flushes += 1;
+        Ok(())
+    }
+}
+
+fn pattern(lba: u64, buf: &mut [u8]) {
+    for (i, w) in buf.chunks_exact_mut(8).enumerate() {
+        w.copy_from_slice(&(lba ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)).to_le_bytes());
+    }
+}
+
+/// `[P-stor-svc]` — the storage call ABI end to end with the exerciser service.
+pub fn selftest() -> bool {
+    const US: ([u8; 4], [u8; 6]) = ([10, 99, 0, 1], [0x02, 0, 0, 0, 0, 0x01]);
+    const PEER: ([u8; 4], [u8; 6], u16) = ([10, 99, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_053);
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, transient: 0, bad_block: None };
+    let ident = |iface: u8| (iface == 0).then_some(US);
+    let mut now = 1_000u64;
+    // replies of one exchange: (payload length, first 32 payload bytes), and frames to anyone but the peer
+    let mut got = [(0usize, [0u8; 32]); 12];
+    let mut ngot = 0usize;
+    let mut stray = 0u32;
+    let mut in_frame = [0u8; 42 + PKT_MAX];
+    macro_rules! pump {
+        // run the loop until it is idle (at most 12 calls); returns the number of calls
+        () => {{
+            let mut calls = 0;
+            while calls < 12
+                && poll(now, Some(&mut vol), &ident, &mut |iface, f: &[u8]| {
+                    match udp4_in(f, &PEER.0, PEER.2) {
+                        Some((src, sport, pl)) if iface == 0 && src == US.0 && sport == PORT && f[0..6] == PEER.1 && f[6..12] == US.1 && ngot < got.len() => {
+                            got[ngot].0 = pl.len();
+                            let n = pl.len().min(32);
+                            got[ngot].1[..n].copy_from_slice(&pl[..n]);
+                            ngot += 1;
+                        }
+                        _ => stray += 1,
+                    }
+                    true
+                })
+            {
+                calls += 1;
+            }
+            calls
+        }};
+    }
+    macro_rules! tell {
+        // one datagram from the peer to the service; true if the kernel took it
+        ($pl:expr) => {{
+            let p = Udp4Path { dst_mac: &US.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: &US.0, src_port: PEER.2, dst_port: PORT, ident: 7 };
+            let n = udp4_out(&p, $pl, &mut in_frame).unwrap_or(0);
+            on_frame(&in_frame[..n], &US.0, 0, now)
+        }};
+    }
+    macro_rules! ask {
+        // one command, the loop run to idle: (calls, replies)
+        ($pl:expr) => {{
+            ngot = 0;
+            let took = tell!($pl);
+            let calls = if took { pump!() } else { 0 };
+            (calls, ngot)
+        }};
+    }
+    let is = |g: &(usize, [u8; 32]), want: &[u8]| g.0 == want.len() && g.1[..want.len().min(32)] == want[..want.len().min(32)];
+    let status = |g: &(usize, [u8; 32]), tag: u8| if g.0 >= 5 && g.1[0] == tag { u32::from_le_bytes([g.1[1], g.1[2], g.1[3], g.1[4]]) } else { u32::MAX };
+    let guards = || RamVol::mem()[..VOL_BASE * BLOCK].iter().all(|&b| b == GUARD) && RamVol::mem()[(VOL_BASE + VOL_BLOCKS) * BLOCK..].iter().all(|&b| b == GUARD);
+    host().budget_us = BUDGET_US;
+
+    // ---- K8: no event, no call ----
+    let idle = !poll(now, Some(&mut vol), &ident, &mut |_, _| true) && stats().calls == 0;
+
+    // ---- K7: a datagram in, the answer out; other traffic is not the service's ----
+    let (c, n) = ask!(b"Ehello storage");
+    let echo = c == 1 && n == 1 && is(&got[0], b"Ehello storage") && stray == 0;
+    let mut other = [0u8; 80];
+    let p = Udp4Path { dst_mac: &US.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: &US.0, src_port: PEER.2, dst_port: PORT + 1, ident: 7 };
+    let k = udp4_out(&p, b"Enot ours", &mut other).unwrap_or(0);
+    let not_port = !on_frame(&other[..k], &US.0, 0, now);
+    let p = Udp4Path { dst_mac: &US.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: &US.0, src_port: PEER.2, dst_port: PORT, ident: 7 };
+    let k = udp4_out(&p, b"Ecorrupt", &mut other).unwrap_or(0);
+    other[k - 1] ^= 0x40;
+    let bad_sum = !on_frame(&other[..k], &US.0, 0, now);
+    let filtered = not_port && bad_sum && !due(now);
+    // state lives across calls: the service has seen two calls since its one start
+    let (_, n) = ask!(b"N");
+    let persistent = n == 1 && got[0].0 == 9 && got[0].1[1..5] == 2u32.to_le_bytes() && got[0].1[5..9] == 1u32.to_le_bytes();
+    // a batch: nine datagrams before the next call; eight are delivered in ONE call, the ninth is counted
+    ngot = 0;
+    let mut took = 0;
+    for i in 0..9u8 {
+        took += tell!(&[b'E', b'0' + i]) as u32;
+    }
+    let calls = pump!();
+    let batch = took == 9 && calls == 1 && ngot == 8 && (0..8).all(|i| is(&got[i], &[b'E', b'0' + i as u8])) && stats().rx_dropped == 1;
+
+    // ---- K6: write, flush, read back, across calls; the bytes are on the volume and nowhere else ----
+    let mut cmd = [0u8; 10];
+    cmd[0] = b'W';
+    cmd[1..9].copy_from_slice(&3u64.to_le_bytes());
+    cmd[9] = 4;
+    let (c, n) = ask!(&cmd);
+    let mut want = [0u8; BLOCK];
+    let on_disk = (0..4u64).all(|k| {
+        pattern(3 + k, &mut want);
+        RamVol::mem()[RamVol::at(3 + k)] == want[..]
+    });
+    let write = c == 4 && n == 1 && status(&got[0], b'W') == BLK_OK && on_disk && vol.flushes == 1 && guards();
+    // outside the volume: refused, whatever the number; the guards stay as they were
+    let rd = |lba: u64, count: u8| {
+        let mut c = [0u8; 10];
+        c[0] = b'R';
+        c[1..9].copy_from_slice(&lba.to_le_bytes());
+        c[9] = count;
+        c
+    };
+    let (_, n1) = ask!(&rd(VOL_BLOCKS as u64, 1));
+    let s1 = status(&got[0], b'R');
+    let (_, n2) = ask!(&rd(VOL_BLOCKS as u64 - 1, 2));
+    let s2 = status(&got[0], b'R');
+    let (_, n3) = ask!(&rd(u64::MAX, 1));
+    let s3 = status(&got[0], b'R');
+    let range = n1 == 1 && n2 == 1 && n3 == 1 && s1 == BLK_RANGE && s2 == BLK_RANGE && s3 == BLK_RANGE;
+    // a forged request, submitted unchanged: a write past the end, buffers past the window, an unknown operation
+    let raw = |op: u8, buf: u8, count: u16, lba: u64| {
+        let mut c = [0u8; 1 + REQ_LEN];
+        c[0] = b'X';
+        BlkReq { id: 0, op, buf, count, lba }.encode(&mut c[1..]);
+        c
+    };
+    let (_, _) = ask!(&raw(OP_WRITE, 0, 2, VOL_BLOCKS as u64 - 1));
+    let f1 = status(&got[0], b'X');
+    let (_, _) = ask!(&raw(OP_READ, 31, 2, 0));
+    let f2 = status(&got[0], b'X');
+    let (_, _) = ask!(&raw(OP_WRITE, 200, 65_535, 0));
+    let f3 = status(&got[0], b'X');
+    let (_, _) = ask!(&raw(9, 0, 1, 0));
+    let f4 = status(&got[0], b'X');
+    let forged = f1 == BLK_RANGE && f2 == BLK_BAD_REQUEST && f3 == BLK_BAD_REQUEST && f4 == BLK_BAD_REQUEST && guards() && stats().blk_refused == 7;
+    // a read that fails twice in a way that passes is retried and succeeds; an unreadable block is reported as such
+    vol.transient = 2;
+    let (_, _) = ask!(&rd(3, 1));
+    pattern(3, &mut want);
+    let retried = status(&got[0], b'R') == BLK_OK && got[0].1[5..13] == want[..8] && stats().blk_retries == 2;
+    vol.bad_block = Some(5);
+    let (_, _) = ask!(&rd(5, 1));
+    let unreadable = status(&got[0], b'R') == BLK_DEVICE;
+    vol.bad_block = None;
+    vol.transient = TRIES; // every attempt fails
+    let (_, _) = ask!(&rd(3, 1));
+    let gave_up = status(&got[0], b'R') == BLK_DEVICE && vol.transient == 0;
+    let device = retried && unreadable && gave_up;
+
+    // ---- K8: the deadline ----
+    let mut t = [b'T', 0, 0, 0, 0];
+    t[1..5].copy_from_slice(&50u32.to_le_bytes());
+    let (_, n) = ask!(&t);
+    now += 20;
+    let early = n == 0 && !poll(now, Some(&mut vol), &ident, &mut |_, _| true);
+    now += 30;
+    ngot = 0;
+    let calls = pump!();
+    let deadline = early && calls == 1 && ngot == 1 && is(&got[0], b"TICK") && !due(now + 1000);
+
+    // ---- a service cannot originate traffic: only a peer that wrote to it is answered ----
+    let (_, n) = ask!(&[b'S', 203, 0, 113, 9, 0x39, 0x30]);
+    let reply_only = n == 1 && is(&got[0], b"S-SENT") && stray == 0 && stats().tx_refused_peer == 1;
+
+    // ---- a fault and an overrun cost the service, not the kernel ----
+    let r0 = stats().restarts;
+    let (c, n) = ask!(b"P");
+    let panicked = c == 1 && n == 0 && stats().restarts == r0 + 1;
+    let (_, n) = ask!(b"N");
+    let fresh = n == 1 && got[0].1[1..5] == 1u32.to_le_bytes() && got[0].1[5..9] == 1u32.to_le_bytes(); // its memory is the signed image again
+    host().budget_us = 150_000;
+    let (c, n) = ask!(b"L");
+    host().budget_us = BUDGET_US;
+    let overran = c == 1 && n == 0 && stats().restarts == r0 + 2;
+    let (_, n) = ask!(b"Estill here");
+    let isolated = panicked && fresh && overran && n == 1 && is(&got[0], b"Estill here") && guards();
+
+    let st = stats();
+    let pass = idle && echo && filtered && persistent && batch && write && range && forged && device && deadline && reply_only && isolated;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-svc] {} — storage service ABI v1 with the exerciser in its own address space (K8 event loop): no event, no call={} | K7: a datagram for port {} is answered to its sender={} another port / a bad checksum is not taken={} state lives across calls={} eight datagrams in one call, the ninth counted={} a peer that never wrote gets nothing={} | K6: write + flush + read back on the volume across calls={} outside the volume refused={} forged requests refused, guard blocks untouched={} a passing read error retried, an unreadable block reported={} | the deadline calls it once, on time={} | a panic and a budget overrun reset the service only={} ({} calls, {} restarts, {} block requests run, {} refused)\n",
+        if pass { "PASS" } else { "FAIL" }, idle, PORT, echo, filtered, persistent, batch, reply_only, write, range, forged, device, deadline, isolated, st.calls, st.restarts, st.blk_ok, st.blk_refused
+    ));
+    pass
+}
