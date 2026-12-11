@@ -346,6 +346,21 @@ Outputs are local (`~/.cache/hookprobe-neuro/replay3`: parity, device, diff, QEM
 - **Nothing in this doc depended on the figure.** The 64/s cap is the bench's setting (§9a), and §9c's PASS rests on
   the lab replay and the offline copy of the bucket, not on #2260.
 
+## 9e. Bench traffic (operator, 2026-12-11, before day 1)
+
+**Volume.** On 2026-12-11 the bench had 3 device-days but 1 private-source HTTP request. At that rate the 1,000-request
+minimum would not be met in 56 days.
+
+**The operator's decision, in the Neuro session:** "Real devices only".
+- **Counted:** real LAN devices on the bench AP, used as they normally are. For example, plaintext-HTTP IoT devices
+  and people browsing. §2 already counts any LAN client, so this changes nothing in the doc.
+- **Not counted, and not to be added:** scripted or generated HTTP, such as request loops, load generators or
+  replayed captures. It would raise the request count without testing the rules on real benign traffic.
+- **Unchanged:** the minimums, the window, the gates and the predictions. If volume still falls short by day 56, the
+  verdict is INCONCLUSIVE (§2).
+- **Disclosure:** the day each device joins is noted on #1815. It goes in the §8 limits only and does not affect
+  scoring.
+
 ## 10. Result
 
 Not run.
