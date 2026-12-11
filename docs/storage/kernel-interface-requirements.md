@@ -46,6 +46,23 @@ What storage needs to be true:
 - `flush` returning success means the device confirmed it. If the device cannot flush, the kernel says so and the
   volume is not qualified (ADR 0082).
 - A request can time out and be cancelled; removal of the device fails outstanding requests with a distinct error.
+- **A failed read is one of two answers, and the storage engine acts on the difference** (`hpsf::IoError`):
+  - `Device`: the medium says this block cannot be read. A scrub counts the block lost, and a repair copies its
+    object again from the other volume.
+  - `Unavailable`: no answer. This covers a timeout, bus errors (a CRC on the data lines, say) that the driver's
+    own retries did not clear, or a removed device. Nothing is known about the block, so nothing is counted lost:
+    the operation fails and is run again later.
+
+  A driver that answers `Device` for a bus glitch makes the engine report damage that is not there and copy data
+  that needs no copy. A bounded retry in the driver is the driver's choice. Its count is not part of this
+  interface, but a few attempts are enough to clear a glitch without hiding a dying device for long. Examples of
+  the line, to check against the specifications:
+  - eMMC: an error the card reports in its status for the read (an uncorrectable ECC error) is `Device`; a data
+    CRC error or a timeout on the host side is a retry, then `Unavailable`.
+  - USB mass storage: a sense key of MEDIUM ERROR is `Device`; a transport error, a reset or a stall is a retry,
+    then `Unavailable`.
+- Under the event loop, the kernel passes a failed read to the engine with `CacheDev::fail(block, answer)`. It
+  must not leave the block missing, or the operation that needs it waits for ever.
 - Multi-block transfers: a 4 MiB chunk is 1,024 blocks of 4 KiB; one block per call is not enough.
 
 To be settled with you: synchronous or asynchronous completion; how buffers are pinned and mapped for DMA; how

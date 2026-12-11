@@ -68,7 +68,7 @@ fn lost(r: &mut ScrubReport, n: u64) {
 fn copy_ok<D: BlockDev>(dev: &mut D, n: u64, want: &[u8; 16], out: &mut Block) -> Result<bool, FsError> {
     match dev.read(n, out) {
         Ok(()) => Ok(sum(out) == *want),
-        Err(IoError::Pending) => Err(FsError::Io(IoError::Pending)),
+        Err(e @ (IoError::Pending | IoError::Unavailable)) => Err(FsError::Io(e)),
         Err(_) => Ok(false),
     }
 }
@@ -118,9 +118,9 @@ fn check_chunk<D: BlockDev>(dev: &mut D, x: Extent, buf: &mut Block, seen: &mut 
     while done < x.blocks {
         match dev.read(x.start + u64::from(done), buf) {
             Ok(()) => h.update(&buf[..]),
-            Err(IoError::Pending) => {
+            Err(e @ (IoError::Pending | IoError::Unavailable)) => {
                 s.partial = Some((x.start, done, h));
-                return Err(FsError::Io(IoError::Pending));
+                return Err(FsError::Io(e));
             }
             Err(_) => {
                 readable = false;
@@ -249,7 +249,8 @@ impl<D: BlockDev> Fs<'_, D> {
     /// scrub's own map ([`Space::words`] words), and the same one must be given until the scrub ends.
     ///
     /// On a synchronous device this runs to the end. Under an event loop ([`Fs::run`]) it may answer
-    /// [`IoError::Pending`]; nothing it did is undone, and run again (with the same `seen`) it carries on.
+    /// [`IoError::Pending`]; nothing it did is undone, and run again (with the same `seen`) it carries on. The same
+    /// holds for [`IoError::Unavailable`]: a block the device did not answer for is read again, not counted lost.
     pub fn scrub(&mut self, seen: &mut [u64]) -> Result<ScrubReport, FsError> {
         if seen.len() < Space::words(self.dev.blocks()) {
             return Err(FsError::Size);
@@ -264,6 +265,12 @@ impl<D: BlockDev> Fs<'_, D> {
                 self.scrubbing = Some(s);
                 self.keep = true;
                 Err(FsError::Io(IoError::Pending))
+            }
+            // The device did not answer: nothing is known about the block, so the scrub stops where it is, and
+            // carries on from there when it is run again.
+            Err(FsError::Io(IoError::Unavailable)) => {
+                self.scrubbing = Some(s);
+                Err(FsError::Io(IoError::Unavailable))
             }
             Err(e) => Err(e),
             Ok(()) => Ok(s.report),

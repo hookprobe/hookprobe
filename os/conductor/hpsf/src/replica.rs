@@ -878,7 +878,7 @@ impl Pass {
                 for (k, b) in out.as_chunks_mut::<BLOCK>().0.iter_mut().take(n).enumerate() {
                     match s.dev.read(x.start + u64::from(self.done) + k as u64, b) {
                         Ok(()) => {}
-                        Err(IoError::Pending) => return Err(FsError::Io(IoError::Pending)),
+                        Err(e @ (IoError::Pending | IoError::Unavailable)) => return Err(FsError::Io(e)),
                         Err(_) => {
                             readable = false;
                             break;

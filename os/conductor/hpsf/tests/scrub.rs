@@ -240,3 +240,128 @@ fn through_a_small_cache_the_scrub_finds_and_repairs_the_same() {
     assert!(misses > 300, "{misses}");
     println!("scrub: {direct:?}; through 32 cache blocks, {misses} blocks read on a miss, same report and same disk");
 }
+
+/// A drive whose reads of `sector` fail with `answer`, `times` times (then succeed; `usize::MAX`: always).
+struct Flaky {
+    ram: Ram,
+    sector: u64,
+    answer: IoError,
+    times: usize,
+}
+
+impl BlockDev for Flaky {
+    fn blocks(&self) -> u64 {
+        self.ram.blocks()
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), IoError> {
+        if n == self.sector && self.times > 0 {
+            self.times = self.times.saturating_sub(1);
+            return Err(self.answer);
+        }
+        self.ram.read(n, out)
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), IoError> {
+        self.ram.write(n, data)
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        Ok(())
+    }
+}
+
+/// A clean store, and one block of its 40-block chunk.
+fn store_and_chunk_block() -> (Ram, u64) {
+    let d = store();
+    let big = chunk(2, 40);
+    let cb = find(&d, |b| b[..] == big[BLOCK * 20..BLOCK * 21])[0] as u64;
+    (d, cb)
+}
+
+#[test]
+fn a_block_the_device_does_not_answer_for_is_not_lost_and_the_scrub_carries_on() {
+    let (mut clean, cb) = store_and_chunk_block();
+    let want = scrub_direct(&mut clean);
+    assert_eq!(want.lost, 0);
+    // No answer twice: the scrub stops twice with the error, keeps its progress, and ends with the clean report.
+    let mut d = Flaky { ram: clean.clone(), sector: cb, answer: IoError::Unavailable, times: 2 };
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut seen = vec![0u64; Space::words(DISK as u64)];
+    let mut fs = Fs::mount(&mut d, &mut bitmap, &mut node).unwrap();
+    assert_eq!(fs.scrub(&mut seen), Err(FsError::Io(IoError::Unavailable)));
+    assert!(fs.scrub_running());
+    assert_eq!(fs.scrub(&mut seen), Err(FsError::Io(IoError::Unavailable)));
+    assert_eq!(fs.scrub(&mut seen), Ok(want));
+    // The device says the block cannot be read: that is damage, counted once.
+    let mut d = Flaky { ram: clean, sector: cb, answer: IoError::Device, times: usize::MAX };
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut seen = vec![0u64; Space::words(DISK as u64)];
+    let mut fs = Fs::mount(&mut d, &mut bitmap, &mut node).unwrap();
+    let r = fs.scrub(&mut seen).unwrap();
+    assert_eq!((r.lost, r.first_lost), (1, Some(cb - 20)), "the chunk is lost, named by its first block");
+}
+
+/// [`serve`], with the device's failures passed to the cache ([`CacheDev::fail`]).
+fn serve_failing<B: BlockDev>(cache: &mut CacheDev<'_>, disk: &mut B) {
+    while let Some(r) = cache.next_request() {
+        match r {
+            Request::Write(n, d) => {
+                let d = *d;
+                disk.write(n, &d).unwrap()
+            }
+            Request::Flush(_) => disk.flush().unwrap(),
+        }
+        cache.done();
+    }
+    let missing: Vec<u64> = cache.missing().to_vec();
+    for n in missing {
+        let mut b = [0u8; BLOCK];
+        match disk.read(n, &mut b) {
+            Ok(()) => cache.fill(n, &b),
+            Err(e) => cache.fail(n, e),
+        }
+    }
+}
+
+/// Run `op` through the event loop to its end: its result, or the first error other than `Pending`.
+fn drive_failing<'c, B: BlockDev, R>(fs: &mut Fs<'_, &mut CacheDev<'c>>, disk: &mut B, mut op: impl FnMut(&mut Fs<'_, &mut CacheDev<'c>>) -> Result<R, FsError>) -> Result<R, FsError> {
+    for _ in 0..100_000 {
+        match fs.run(&mut op) {
+            Err(FsError::Io(IoError::Pending)) => serve_failing(fs.dev_mut(), disk),
+            r => {
+                serve_failing(fs.dev_mut(), disk);
+                return r;
+            }
+        }
+    }
+    panic!("never completed")
+}
+
+#[test]
+fn through_the_event_loop_a_block_the_device_fails_is_damage_or_a_retry_as_it_answered() {
+    let (mut clean, cb) = store_and_chunk_block();
+    let want = scrub_direct(&mut clean);
+    for (answer, times) in [(IoError::Unavailable, 1), (IoError::Unavailable, 3), (IoError::Device, usize::MAX)] {
+        let mut d = Flaky { ram: clean.clone(), sector: cb, answer, times };
+        let mut slots = vec![Slot::default(); 32];
+        let mut queue = vec![Entry::default(); 64];
+        let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
+        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut seen = vec![0u64; Space::words(DISK as u64)];
+        let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+        let mut stops = 0;
+        let r = loop {
+            match drive_failing(&mut fs, &mut d, |fs| fs.scrub(&mut seen)) {
+                Err(FsError::Io(IoError::Unavailable)) => stops += 1,
+                r => break r.unwrap(),
+            }
+            assert!(stops < 10);
+        };
+        if answer == IoError::Unavailable {
+            // Each failed read stopped the scrub once; run again, it read the block anew and lost nothing.
+            assert_eq!((r, stops), (want, times), "{answer:?} x{times}");
+        } else {
+            assert_eq!((r.lost, r.first_lost, stops), (1, Some(cb - 20), 0));
+        }
+    }
+}
