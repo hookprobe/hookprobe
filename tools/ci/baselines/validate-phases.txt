@@ -129,6 +129,7 @@ Pjournalsweep
 Pl2clock
 Planrelay
 Planport
+Pdropevents
 Plateral6
 Plazyctx
 Pm6export
