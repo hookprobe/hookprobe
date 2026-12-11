@@ -48,9 +48,11 @@ its own memory between calls.
   with real queueing changes the timing, not the contract.
 - `flush` completes only when the device has confirmed every earlier write of the service. A device that cannot
   confirm a flush answers `BLK_REFUSED`.
-- **`BLK_DEVICE` means "this block cannot be read or written".** A condition that may pass (a bus or CRC error) is
-  retried three times by the kernel first. A timeout and a removed device have their own codes. This is the rule
-  the storage engine's scrub and repair rely on (sync file, 2026-12-11).
+- **`BLK_DEVICE` means only "the medium says this block cannot be read or written"** (eMMC: uncorrectable ECC;
+  USB: MEDIUM ERROR). A condition that may pass (a bus or CRC error) is retried three times by the kernel; if it
+  does not pass, or the device does not answer in time, the request ends `BLK_UNAVAILABLE` and may be sent again.
+  A removed device has its own code. This maps one to one to the storage engine's `IoError::Device` and
+  `IoError::Unavailable` (sync file, 2026-12-11).
 
 **Faults.** A fault, an overrun of the call budget or a malformed answer (a count past its table) resets the
 service: its writable pages are restored from the signed image, its queues are dropped, and the next call says so
