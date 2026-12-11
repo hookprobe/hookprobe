@@ -394,6 +394,100 @@ impl Nvme {
     }
 }
 
+/// What the controller's SMART / health log says (NVM Express Base 2.0, log page 02h), as far as storage uses it.
+#[cfg(feature = "storvol")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Health {
+    /// Critical warning bits (0 = none).
+    pub warning: u8,
+    /// Composite temperature in kelvin.
+    pub kelvin: u16,
+    /// Percentage of the rated endurance used (may exceed 100).
+    pub used_pct: u8,
+    pub unsafe_shutdowns: u64,
+    pub media_errors: u64,
+}
+
+/// Storage step 4 (bench feature `storvol`, QEMU): what a storage volume needs beyond the model read path: block
+/// writes, the flush, the medium's own verdict on a failed read, the health log and a clean shutdown. One command
+/// in flight, polled, through the driver's own bounce page: a gate, not a product path.
+#[cfg(feature = "storvol")]
+impl Nvme {
+    /// The controller, brought up as for the model disk (the bring-up does not depend on what the namespace holds).
+    pub fn open() -> Option<Nvme> {
+        Self::open_model()
+    }
+
+    /// True if a failed command's status is the medium's own (status code type 2h, media and data integrity
+    /// errors: unrecovered read error, write fault, ...). Anything else may pass.
+    pub fn is_media_error(e: NvmeErr) -> bool {
+        matches!(e, NvmeErr::Status(s) if (s >> 8) & 7 == 2)
+    }
+
+    /// Identify Controller byte 525 bit 0: a volatile write cache is present (a flush is then what makes a write
+    /// durable). `None` if the controller does not answer.
+    pub fn volatile_cache(&self) -> Option<bool> {
+        let bounce = pa(core::ptr::addr_of!(BOUNCE));
+        civac(bounce, PAGE);
+        self.admin_cmd([0x06, 0, 0, 0, 0, 0, bounce as u32, (bounce >> 32) as u32, 0, 0, 1, 0, 0, 0, 0, 0]).ok()?;
+        ivac(bounce, PAGE);
+        Some(unsafe { &*core::ptr::addr_of!(BOUNCE) }.0[525] & 1 == 1)
+    }
+
+    /// Read the eight sectors from `lba` (one 4096-byte block).
+    pub fn read_4k(&self, lba: u64, out: &mut [u8; 4096]) -> Result<(), NvmeErr> {
+        if lba.checked_add(8).is_none_or(|e| e > self.sectors) {
+            return Err(NvmeErr::Refused);
+        }
+        self.read(lba, pa(core::ptr::addr_of!(BOUNCE)), 4096)?;
+        out.copy_from_slice(&unsafe { &*core::ptr::addr_of!(BOUNCE) }.0);
+        Ok(())
+    }
+
+    /// Write the eight sectors from `lba`. The first 4096 bytes of the namespace (the label) are refused here too,
+    /// whatever the caller's own range check says.
+    pub fn write_4k(&self, lba: u64, data: &[u8; 4096]) -> Result<(), NvmeErr> {
+        if lba < 8 || lba.checked_add(8).is_none_or(|e| e > self.sectors) {
+            return Err(NvmeErr::Refused);
+        }
+        let bounce = pa(core::ptr::addr_of!(BOUNCE));
+        unsafe { &mut *core::ptr::addr_of_mut!(BOUNCE) }.0.copy_from_slice(data);
+        civac(bounce, PAGE); // the device reads the data from memory
+        self.submit(&self.io, [0x01, NSID, 0, 0, 0, 0, bounce as u32, (bounce >> 32) as u32, 0, 0, lba as u32, (lba >> 32) as u32, 7, 0, 0, 0]).map(|_| ())
+    }
+
+    /// NVM Flush: returns when the controller has confirmed that everything written before is on the medium.
+    pub fn flush(&self) -> Result<(), NvmeErr> {
+        self.submit(&self.io, [0x00, NSID, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).map(|_| ())
+    }
+
+    /// The SMART / health log (Get Log Page, log 02h, the controller's own: NSID FFFFFFFFh).
+    pub fn health(&self) -> Option<Health> {
+        let bounce = pa(core::ptr::addr_of!(BOUNCE));
+        civac(bounce, PAGE);
+        let numd = 512 / 4 - 1;
+        self.admin_cmd([0x02, 0xffff_ffff, 0, 0, 0, 0, bounce as u32, (bounce >> 32) as u32, 0, 0, (numd << 16) | 0x02, 0, 0, 0, 0, 0]).ok()?;
+        ivac(bounce, PAGE);
+        let l = &unsafe { &*core::ptr::addr_of!(BOUNCE) }.0;
+        let u64_at = |o: usize| l.get(o..o + 8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+        Some(Health { warning: l[0], kelvin: u16::from_le_bytes([l[1], l[2]]), used_pct: l[5], unsafe_shutdowns: u64_at(144)?, media_errors: u64_at(160)? })
+    }
+
+    /// A normal shutdown (CC.SHN = 01b), waited for (CSTS.SHST = 10b): the controller has put its own state away.
+    /// No command may follow.
+    pub fn shutdown(&self) -> bool {
+        self.w32(CC, (self.r32(CC) & !(3 << 14)) | (1 << 14));
+        let t0 = now();
+        while (self.r32(CSTS) >> 2) & 3 != 2 {
+            if now().wrapping_sub(t0) > self.timeout {
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+        true
+    }
+}
+
 /// Size BAR0 (64-bit memory) and place it at the start of QEMU virt's 32-bit window. Only for a BAR nobody assigned.
 fn assign_bar0(ecam: &Ecam, b: Bdf) -> Option<u64> {
     let lo = ecam.r32(b, 0x10);

@@ -8878,6 +8878,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = storsvc::engine_selftest(); // storage step 2: [P-stor-engine]
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::disk_selftest(); // storage step 3: [P-stor-disk], only with a labelled storage disk attached
+        #[cfg(all(feature = "storsvc", feature = "smpboot", not(feature = "cm5")))]
+        let _ = storsvc::nvme_selftest(); // storage step 4: [P-stor-nvme], only with a labelled NVMe namespace attached
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
         #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
