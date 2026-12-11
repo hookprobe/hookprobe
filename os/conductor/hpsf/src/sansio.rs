@@ -71,6 +71,9 @@ pub enum Request<'a> {
 /// read-ahead adds).
 const MISSING: usize = 16;
 
+/// Blocks the event loop could not read, remembered at once ([`CacheDev::fail`]).
+const FAILED: usize = 8;
+
 pub struct CacheDev<'c> {
     blocks: u64,
     slots: &'c mut [Slot],
@@ -83,6 +86,9 @@ pub struct CacheDev<'c> {
     clock: u64,
     missing: [u64; MISSING],
     nmissing: usize,
+    /// Blocks the event loop could not read, and what the device answered, oldest first.
+    failed: [(u64, IoError); FAILED],
+    nfailed: usize,
     durable: u64,
     /// Operations undone because of a miss or a full queue: for tests and for tuning the cache.
     pub retries: u64,
@@ -93,7 +99,7 @@ pub struct CacheDev<'c> {
 impl<'c> CacheDev<'c> {
     /// A device of `blocks` blocks, with `slots` of cache and a queue of `queue` requests.
     pub fn new(blocks: u64, slots: &'c mut [Slot], queue: &'c mut [Entry]) -> Self {
-        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, clock: 0, missing: [0; MISSING], nmissing: 0, durable: 0, retries: 0, misses: 0 }
+        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, clock: 0, missing: [0; MISSING], nmissing: 0, failed: [(u64::MAX, IoError::Device); FAILED], nfailed: 0, durable: 0, retries: 0, misses: 0 }
     }
 
     /// The blocks the last undone operation needed: read each and give it to [`CacheDev::fill`].
@@ -135,9 +141,53 @@ impl<'c> CacheDev<'c> {
         }
     }
 
+    /// The event loop could not read block `n`: the device answered `e`. The next read of it answers `e` too, in
+    /// place of [`IoError::Pending`]:
+    /// - [`IoError::Device`] (the device says the block cannot be read) is answered to every read until the block
+    ///   is written, filled or forgotten, so an operation run again sees the same damage;
+    /// - [`IoError::Unavailable`] (no answer) is answered once, so the next run reads the device again.
+    ///
+    /// At most [`FAILED`] blocks are remembered; the oldest is dropped first (a read of it then misses again).
+    pub fn fail(&mut self, n: u64, e: IoError) {
+        self.forget_missing(n);
+        self.drop_failed(n);
+        if self.nfailed == FAILED {
+            self.failed.copy_within(1.., 0);
+            self.nfailed -= 1;
+        }
+        if let Some(f) = self.failed.get_mut(self.nfailed) {
+            *f = (n, e);
+            self.nfailed += 1;
+        }
+    }
+
+    /// What the event loop recorded for block `n` ([`CacheDev::fail`]), taking an [`IoError::Unavailable`] off.
+    fn failure(&mut self, n: u64) -> Option<IoError> {
+        let e = self.failed.iter().take(self.nfailed).find(|(b, _)| *b == n).map(|(_, e)| *e)?;
+        if e == IoError::Unavailable {
+            self.drop_failed(n);
+        }
+        Some(e)
+    }
+
+    fn drop_failed(&mut self, n: u64) {
+        let mut k = 0;
+        for i in 0..self.nfailed {
+            let f = self.failed.get(i).copied().unwrap_or((n, IoError::Device));
+            if f.0 != n {
+                if let Some(d) = self.failed.get_mut(k) {
+                    *d = f;
+                }
+                k += 1;
+            }
+        }
+        self.nfailed = k;
+    }
+
     /// The event loop read block `n`: keep it. Blocks already in the cache are not replaced (the cache may hold
     /// writes the device has not seen yet).
     pub fn fill(&mut self, n: u64, data: &Block) {
+        self.drop_failed(n);
         if self.slot_of(n).is_some() {
             return;
         }
@@ -244,6 +294,9 @@ impl BlockDev for CacheDev<'_> {
             }
             return Ok(());
         }
+        if let Some(e) = self.failure(n) {
+            return Err(e);
+        }
         self.misses += 1;
         if !self.missing().contains(&n) {
             if let Some(m) = self.missing.get_mut(self.nmissing) {
@@ -259,6 +312,7 @@ impl BlockDev for CacheDev<'_> {
             return Err(IoError::Range);
         }
         self.push(n, 0, Some(data))?;
+        self.drop_failed(n);
         let i = self.slot_for(n, true).ok_or(IoError::Device)?;
         self.touch(i);
         if let Some(s) = self.slots.get_mut(i) {
@@ -284,6 +338,7 @@ impl BlockDev for CacheDev<'_> {
     }
 
     fn forget(&mut self) {
+        self.nfailed = 0;
         for s in self.slots.iter_mut() {
             s.block = u64::MAX;
             s.written = 0;

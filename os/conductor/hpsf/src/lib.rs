@@ -55,8 +55,14 @@ pub type Block = [u8; BLOCK];
 pub enum IoError {
     /// The block number is beyond the device.
     Range,
-    /// The device failed the request.
+    /// The device failed the request: for a read, it says the block cannot be read. A scrub and a repair count
+    /// that block as damaged ([`scrub`], [`replica::repair`]), so a driver answers it only when the medium is at
+    /// fault, never for a condition that may pass.
     Device,
+    /// The device did not answer: a timeout, errors on the bus after the driver's own retries, or a removed device.
+    /// Nothing is known about the block, so it is not damage: the operation fails, and run again later (a scrub
+    /// keeps its progress) it reads the block anew.
+    Unavailable,
     /// Not done yet: the block is not in the cache, or the write queue is full ([`sansio`]). The operation was
     /// undone; run it again once the event loop has read what it needs or written what is queued.
     Pending,
