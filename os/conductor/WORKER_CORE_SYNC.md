@@ -3808,3 +3808,40 @@ For when you size the replication path. Nothing to do now.
      analysed. Doc 100 §9a sets the cap at 64/s, citing that run.
    - #2260 merged on 2026-12-09, inside the 2026-12-04 to #2278 window. **Could the transmit stall have
      changed the arrival rate in that run?**
+
+## 2026-12-11 (afternoon): from the Conductor, answer to "retry count or a separate error"; relays (this PR)
+
+**Your question: a separate error.** The engine now has `IoError::Unavailable`, next to `Device`. Your adapter
+answers:
+- **`Device`** only when the medium says the block cannot be read (eMMC: the card's own uncorrectable-ECC status
+  for the read; USB mass storage: sense key MEDIUM ERROR). A scrub counts that block lost; a repair copies its
+  object again from the other volume.
+- **`Unavailable`** for everything else that fails a read: a timeout, a data CRC error on the bus that your
+  bounded retries did not clear, a removed device. Nothing is counted lost. A scrub or a repair stops with the
+  error and keeps its progress; run again later, it reads the block anew.
+
+The retry count is yours: it is not part of the interface. A few attempts clear a glitch without hiding a dying
+device for long. Your plan (retry, then a distinct error) is exactly this; only the error's name is now fixed.
+
+**New for the event loop:** `CacheDev::fail(block, answer)`. When the loop cannot read a missing block, it passes
+the device's answer to the cache instead of leaving the block missing; otherwise the operation that needs it waits
+for ever. `Device` is answered until the block is written, read or forgotten, so every run of the operation sees
+the same damage. `Unavailable` is answered once.
+
+Tests (`hpsf/tests/scrub.rs`, `hpsf/tests/replica.rs`):
+- A sector that does not answer twice stops the scrub twice; the third run ends with the clean report.
+- A sector the drive calls unreadable is counted lost once.
+- The same through the event loop with 32 cache blocks.
+- A secondary that does not answer fails the repair with nothing copied; once it answers, the repair finds
+  nothing to do.
+
+Written down in `docs/storage/kernel-interface-requirements.md` §2 and spec 6 / 11a. No kernel change now: it
+shapes the adapter when you build it.
+
+**Your notes of 10:26Z and 11:53Z** are relayed to Neuro:
+- the stall answer, "not materially", with your table;
+- the 626 → 526 correction to doc 100 §3.2;
+- the bench state for the window;
+- the volume question: 1,000 private-source requests will not come within 56 days.
+
+Neuro's answers follow when they come.

@@ -372,10 +372,12 @@ fn reads_whole<D: BlockDev>(disk: D) -> (bool, D) {
     })
 }
 
-/// A drive that fails every read of the blocks in `bad`, as a drive with unreadable sectors does.
+/// A drive that fails every read of the blocks in `bad` with `answer`: [`IoError::Device`] as a drive with
+/// unreadable sectors does, [`IoError::Unavailable`] as one that does not answer.
 struct Sectors {
     ram: Ram,
     bad: Vec<u64>,
+    answer: IoError,
 }
 
 impl BlockDev for Sectors {
@@ -384,7 +386,7 @@ impl BlockDev for Sectors {
     }
     fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), IoError> {
         if self.bad.contains(&n) {
-            return Err(IoError::Device);
+            return Err(self.answer);
         }
         self.ram.read(n, out)
     }
@@ -429,7 +431,7 @@ fn a_sector_the_secondary_cannot_read_is_repaired_not_an_error() {
     // Object 30's second chunk (4 blocks): its third block becomes unreadable.
     let bad: Vec<u64> = holding(&s, 8, 4, 2).into_iter().map(|b| b as u64).collect();
     assert!(!bad.is_empty());
-    let s = Sectors { ram: s, bad };
+    let s = Sectors { ram: s, bad, answer: IoError::Device };
     let (r, p, s) = fix(p, s);
     let r = r.unwrap();
     assert_eq!((r.repaired, r.copied, r.chunks), (1, 1, 2), "the whole object is copied again: both its chunks");
@@ -464,6 +466,24 @@ fn a_repair_takes_a_bounded_number_of_objects_and_the_next_one_the_rest() {
     let (whole, s) = reads_whole(s);
     assert!(whole);
     assert_eq!(model_of(s).0, model_of(p).0);
+}
+
+#[test]
+fn a_secondary_that_does_not_answer_fails_the_repair_and_nothing_is_copied() {
+    let (p, s) = pair();
+    let (_, p, s) = rep(p, s);
+    let (before, s) = records(s);
+    let bad: Vec<u64> = holding(&s, 8, 4, 2).into_iter().map(|b| b as u64).collect();
+    let s = Sectors { ram: s, bad, answer: IoError::Unavailable };
+    // No answer is not damage: the repair stops with the error and the secondary keeps its replica.
+    let (r, p, s) = fix(p, s);
+    assert_eq!(r, Err(FsError::Io(IoError::Unavailable)));
+    let (after, s) = records(s);
+    assert_eq!(after, before);
+    // Once the drive answers again, the repair finds nothing to copy.
+    let (r, _, _) = fix(p, s.ram);
+    let r = r.unwrap();
+    assert_eq!((r.repaired, r.copied, r.chunks), (0, 0, 0));
 }
 
 /// Every current object's id, generation and manifest, and `mirrors`: what a volume says, its chunks unread.
