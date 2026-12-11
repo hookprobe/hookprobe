@@ -332,7 +332,10 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
 ## 12. Open
 
 - How often to scrub, and how the owner is told of a loss (section 6).
-- The on-disk form of the allocation state at scale (the slice rebuilds a bitmap by walking the ring, which does
-  not scale to terabytes without a persistent structure that is itself verified against the roots).
+- The on-disk form of the allocation state at scale. Mount and every reclaim rebuild a bitmap by walking every
+  tree in the ring: about one block read per object. Measured in `allocation-at-scale.md`: a 2 TiB photo library
+  (about 700,000 objects) costs about 720,000 reads per mount and per reclaim, an hour or more on a USB hard disk.
+  The options are set out there: an incremental reclaim (engine only, next), and a persistent, verified map (a
+  format change, for the operator).
 - Partitioning: GPT for volumes of 2 TiB and above; the kernel's guard accepts only MBR today.
 - The retention-lock rule; compaction of sparse tree nodes; the size of the root ring on a volume with snapshots.
