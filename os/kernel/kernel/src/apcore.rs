@@ -436,7 +436,7 @@ pub fn forward4<N: ApNic>(
                 Some(nmac) => {
                     let fo = nat::frag_overlaps();
                     let sent = nat::outbound_redirect(frame, nif, &cfg.inside_net, None, &mg.ip, &mg.mac, &nmac, nbuf, nic.ticks(), nst);
-                    frag_overlap_watch(fo, frame);
+                    frag_overlap_watch(fo, frame, false);
                     if let Some(k) = sent {
                         c.pol_via_mgmt += 1;
                         nic.mgmt_tx(&nbuf[..k])
@@ -478,7 +478,7 @@ pub fn forward4<N: ApNic>(
             } else if let Some(k) = {
                 let fo = nat::frag_overlaps();
                 let sent = nat::outbound_redirect(frame, nif, &cfg.inside_net, Some((&cfg.our_ip, &resolver)), &w.ip, &w.mac, &gw_mac, nbuf, nic.ticks(), nst);
-                frag_overlap_watch(fo, frame);
+                frag_overlap_watch(fo, frame, false);
                 sent
             } {
                 let big = k >= 18 && u16::from_be_bytes([nbuf[16], nbuf[17]]) as usize > mtu;
@@ -606,7 +606,7 @@ pub fn wan4<N: ApNic>(f: &[u8], inside_macs: [&[u8; 6]; 2], v6: &V6Us, pol: &mut
     let w = nic.wan();
     let fo = nat::frag_overlaps();
     let inb = nat::inbound(f, &w.ip, &w.mac, inside_macs, nbuf, nic.now(), nst);
-    frag_overlap_watch(fo, f);
+    frag_overlap_watch(fo, f, true);
     let Some((m, in_if)) = inb else {
         wan_in_new(f, v6, pol, rej, c, nic);
         return Wan4::New;
@@ -682,9 +682,9 @@ pub enum Client4 {
 
 /// Audit E4 (event-only): the NAT call just made refused `frame` as an overlapping fragment: record it (rule 136).
 #[inline]
-fn frag_overlap_watch(before: u32, frame: &[u8]) {
+fn frag_overlap_watch(before: u32, frame: &[u8], from_wan: bool) {
     if nat::frag_overlaps() != before {
-        crate::rules::frag_overlap_dropped(frame);
+        crate::rules::frag_overlap_dropped(frame, from_wan);
     }
 }
 
@@ -695,9 +695,9 @@ pub fn drop_events_selftest() -> bool {
     let mut evs = [Event::EMPTY; 32];
     while events::drain(&mut evs) > 0 {} // only this test's events below
     crate::rules::alert_dedup(true); // the boot self-tests run with it off; "once per alert window" is the point here
-    let mut take = |want_rule: u16| -> (usize, usize, u32, u8) {
-        // (events, events of `want_rule`, that rule's source, its verdict)
-        let (mut n, mut k, mut src, mut v) = (0, 0, 0, 0);
+    let mut take = |want_rule: u16| -> (usize, usize, u32, u8, (u32, u16)) {
+        // (events, events of `want_rule`, that rule's source, its verdict, its destination and port)
+        let (mut n, mut k, mut src, mut v, mut to) = (0, 0, 0, 0, (0, 0));
         loop {
             let m = events::drain(&mut evs);
             if m == 0 {
@@ -709,10 +709,11 @@ pub fn drop_events_selftest() -> bool {
                     k += 1;
                     src = e.src;
                     v = e.verdict;
+                    to = (e.dst, e.dport);
                 }
             }
         }
-        (n, k, src, v)
+        (n, k, src, v, to)
     };
     let wan = WanView { ip: [100, 64, 7, 9], mac: [0x02, 0x77, 0, 0, 0, 0x09], gw_mac: [0x02, 0x77, 0, 0, 0, 0x01], dns: [1, 1, 1, 1] };
     let mut nic = FakeNic { t: 9000, wan_up: true, wan, nexthop: None, mgmt: None, wan_ok: true, wan_n: 0, mgmt_n: 0, last: [0; 1600], last_len: 0 };
@@ -751,11 +752,12 @@ pub fn drop_events_selftest() -> bool {
     let mut f6 = [0u8; 86];
     let n = nd(134, &mut f6);
     let mut replies = 0u32;
+    events::set_ctx(0x0a63_0042, 4444); // what the IDS left behind from an unrelated frame
     let r1 = client6(&f6[..n], &mut v6, 1000, true, &me, &mut pol, &mut c, &mut v6buf, &mut nic, &none, &mut |_| { replies += 1; true });
-    let (n_ev, n121, src121, v121) = take(crate::rules::RULE_ROGUE_RA);
+    let (n_ev, n121, src121, v121, to121) = take(crate::rules::RULE_ROGUE_RA);
     let want = crate::ratelimit::mac_hash(&cl) as u32;
     // dropped exactly as before (nothing sent, nothing answered), and now on the record: one event, the sender's MAC key
-    let ra_event = matches!(r1, Client6::Ignored) && nic.wan_n == 0 && replies == 0 && n_ev == 1 && n121 == 1 && src121 == want && v121 == crate::packet::DROP as u8;
+    let ra_event = matches!(r1, Client6::Ignored) && nic.wan_n == 0 && replies == 0 && n_ev == 1 && n121 == 1 && src121 == want && v121 == crate::packet::DROP as u8 && to121 == (0, 0);
     // the same client again within the alert window: still dropped, no second event
     let r2 = client6(&f6[..n], &mut v6, 1010, true, &me, &mut pol, &mut c, &mut v6buf, &mut nic, &none, &mut |_| true);
     let ra_dedup = matches!(r2, Client6::Ignored) && take(crate::rules::RULE_ROGUE_RA).0 == 0;
@@ -802,8 +804,8 @@ pub fn drop_events_selftest() -> bool {
     let n = frag(&mut f, 0x4e01, 40, true, 400, false); // 400 bytes were forwarded (50 units): this one starts at unit 40
     let w0 = nic.wan_n;
     let refused = !go!(n) && nic.wan_n == w0 && nst.out_frag_drop == d0 + 1;
-    let (n_ev, n136, src136, v136) = take(crate::rules::RULE_FRAG_OVERLAP);
-    let overlap_event = first && refused && n_ev == 1 && n136 == 1 && src136 == u32::from_be_bytes(cl_ip) && v136 == crate::packet::DROP as u8;
+    let (n_ev, n136, src136, v136, to136) = take(crate::rules::RULE_FRAG_OVERLAP);
+    let overlap_event = first && refused && n_ev == 1 && n136 == 1 && src136 == u32::from_be_bytes(cl_ip) && v136 == crate::packet::DROP as u8 && to136 == (u32::from_be_bytes([203, 0, 113, 5]), 0);
     // a later fragment with no first one is refused as before, and is not an overlap: no event
     let n = frag(&mut f, 0x4e02, 50, false, 100, false);
     let orphan = !go!(n) && take(crate::rules::RULE_FRAG_OVERLAP).1 == 0;
@@ -812,11 +814,22 @@ pub fn drop_events_selftest() -> bool {
     let a = go!(n);
     let n = frag(&mut f, 0x4e03, 50, false, 100, false);
     let in_order = a && go!(n) && take(crate::rules::RULE_FRAG_OVERLAP).0 == 0;
+    // review 2026-12-11: the side the frame came in on decides the event budget. Fourteen spoofed WAN sources leave
+    // WAN_EVENT_BUDGET events; fourteen LAN devices leave fourteen (a LAN device's events are never budgeted).
+    let mut burst = |from_wan: bool, net: u8| -> usize {
+        for i in 0..14u8 {
+            f[26..30].copy_from_slice(&[net, 51, 100, 1 + i]);
+            crate::rules::frag_overlap_dropped(&f[..n], from_wan);
+        }
+        take(crate::rules::RULE_FRAG_OVERLAP).1
+    };
+    let (wan_n, lan_n) = (burst(true, 198), burst(false, 10));
+    let budget = wan_n == crate::rules::WAN_EVENT_BUDGET as usize && lan_n == 14;
     crate::rules::alert_dedup(false);
-    let pass = ra_event && ra_dedup && not_ra && overlap_event && orphan && in_order;
+    let pass = ra_event && ra_dedup && not_ra && overlap_event && orphan && in_order && budget;
     arch_aarch64::_print(format_args!(
-        " [P-drop-events] {} — audit E2 + E4 (event-only): a LAN client's Router Advertisement is dropped by the router as before and recorded as rule 121 under the sender's MAC key={} once per alert window={} another ND message is not={} | an overlapping IPv4 fragment is refused by the NAT as before and recorded as rule 136 under its source={} an orphan fragment is refused without that event={} a datagram in order passes without one={}\n",
-        if pass { "PASS" } else { "FAIL" }, ra_event, ra_dedup, not_ra, overlap_event, orphan, in_order
+        " [P-drop-events] {} — audit E2 + E4 (event-only): a LAN client's Router Advertisement is dropped by the router as before and recorded as rule 121 under the sender's MAC key={} once per alert window={} another ND message is not={} | an overlapping IPv4 fragment is refused by the NAT as before and recorded as rule 136 under its source={} an orphan fragment is refused without that event={} a datagram in order passes without one={} | each event carries its own frame's destination; 14 spoofed WAN sources leave {} events (the per-rule budget), 14 LAN devices {}\n",
+        if pass { "PASS" } else { "FAIL" }, ra_event, ra_dedup, not_ra, overlap_event, orphan, in_order, wan_n, lan_n
     ));
     pass
 }
@@ -1114,7 +1127,7 @@ pub fn on_mgmt_frame(frame: &[u8], mgmt_ip: &[u8; 4], mgmt_mac: &[u8; 6], inside
     }
     let fo = nat::frag_overlaps();
     let inb = nat::inbound(frame, mgmt_ip, mgmt_mac, inside, nbuf, now, nst);
-    frag_overlap_watch(fo, frame);
+    frag_overlap_watch(fo, frame, true);
     let Some((mm, in_if)) = inb else {
         // DET-03: a reply on the node's own outbound connection (the alert hook) is not new inbound traffic: the
         // stateless `mgmt in` ACL is for connections TO the device; the IDS verdict below still applies
