@@ -18,6 +18,7 @@ The status column in the tables below is the audit's own ("verified" = the findi
 | D3, D9 | fixed (rule 123 records its drop) | #2222 |
 | D10 | fixed: the benchmark replays through the AP's entry points | #2223, #2226, #2228 |
 | E (new detectors) | with Neuro: E6 measured (doc 101), E5 measured (doc 102); each waits for the operator's go. The HTTP lens runs on the bench (doc 100). | — |
+| E2, E4 | **approved by the operator, 2026-12-11, event-only** (events and evidence; no drop, block, quarantine, rate limit, NAT or forwarding change). E2: a LAN client's Router Advertisement, dropped by the router before the IDS, is recorded as rule 121. E4: an overlapping IPv4 fragment, refused by the NAT, is recorded as rule 136. `[P-drop-events]`; QEMU proof | the E2/E4 PR |
 | F1, F3 | fixed, metal rows | #2224, #2225 |
 | F2 | closed | — |
 | F7 | fixed: a FIN or RST no longer takes the priority lane | #2275 |

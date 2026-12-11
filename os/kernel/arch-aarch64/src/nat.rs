@@ -512,6 +512,14 @@ fn frags() -> &'static mut [FragTrack; FRAG_N] {
     unsafe { &mut *core::ptr::addr_of_mut!(FRAGS) }
 }
 
+// SAFETY: the NAT's single writer, as FRAGS.
+static mut FRAG_OVERLAPS: u32 = 0;
+/// Later fragments refused because they overlapped bytes of their datagram already forwarded (audit E4). The
+/// caller compares it around a NAT call to raise the event for that frame.
+pub fn frag_overlaps() -> u32 {
+    unsafe { FRAG_OVERLAPS }
+}
+
 /// (offset in 8-byte units, more-fragments) of an IPv4 frame already known to be at least 34 bytes.
 fn frag_bits(f: &[u8]) -> (u16, bool) {
     let v = u16::from_be_bytes([f[20], f[21]]);
@@ -574,6 +582,11 @@ fn frag_next(f: &[u8], out: bool, ihl: usize, now: u64) -> Option<FragTrack> {
     let e = t[i];
     // in order, no overlap, no gap; every fragment but the last is whole 8-byte units; never past 65,535 bytes
     let ok = e.exp > now && off == e.next && (!mf || pl.is_multiple_of(8)) && (off as usize) * 8 + pl + ihl <= 65_535;
+    if e.exp > now && off < e.next {
+        // audit E4: this fragment starts inside bytes already forwarded (an overlap, or a replay): counted apart
+        // from the other refusals so the caller can record it (`frag_overlaps`). The refusal itself is unchanged.
+        unsafe { FRAG_OVERLAPS = FRAG_OVERLAPS.wrapping_add(1) };
+    }
     if !ok {
         t[i].used = false; // the datagram cannot complete: forget it (its remaining fragments find no entry)
         return None;
