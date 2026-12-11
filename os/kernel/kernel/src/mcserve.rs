@@ -820,6 +820,9 @@ pub fn run() -> ! {
     let mut frame = [0u8; MTU];
     let mut last_sample = 0i64;
     let mut last_hb = 0i64;
+    // Storage step 5 (bench `storsvc`, QEMU): the storage service's UDP port on this loop's real NIC.
+    #[cfg(feature = "storsvc")]
+    crate::storsvc::live_init();
     // QEMU integration-test profile: the G19 tunnel to the build-time PoP (S1 / E2 evidence)
     #[cfg(feature = "qemu-itest")]
     let mut g19p = crate::itest::G19Probe::start(now_ms());
@@ -846,6 +849,11 @@ pub fn run() -> ! {
                 continue;
             }
             st.forwarded += 1;
+            // after the ingress gate, before the node: a datagram for the storage port is the service's
+            #[cfg(feature = "storsvc")]
+            if crate::storsvc::on_frame(&frame[..n], &node.ip, 0, now as u64) {
+                continue;
+            }
             if node.wants(&frame[..n]) {
                 node.ingress(&frame[..n], now);
             }
@@ -870,6 +878,9 @@ pub fn run() -> ! {
                 node.ip[0], node.ip[1], node.ip[2], node.ip[3], HTTP_PORT, if node.leased { "DHCP lease" } else { "link-local fallback" });
         }
         node.flush(|f| nic.tx(f));
+        // the storage service's turn; what it sends passes the same egress verdict as every other frame
+        #[cfg(feature = "storsvc")]
+        crate::storsvc::live_poll(now as u64, node.ip, mac, &mut |f| packet::verdict(f).1 == packet::PASS && nic.tx(f));
         if now - last_hb >= 10_000 {
             last_hb = now;
             let (lost, gated) = node.tx_stats();

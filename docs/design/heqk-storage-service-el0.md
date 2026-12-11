@@ -136,7 +136,21 @@ the SMART / health log, and a normal shutdown that waits for the controller's co
 Still K3's, not built: more than one command in flight, interrupts, completions that do not block the loop,
 requests longer than one block, discard, cancel on removal. And on metal the controller sits behind K2.
 
+## Step 5: the port, live, on QEMU (`tools/stor-live-qemu.sh`)
+
+The Mission Control QEMU loop (`mcserve::run`, never built for the CM5) now gives the storage service its turn:
+
+- A received frame passes the ingress verdict first; a datagram for UDP 7443 then goes to the service and not
+  to the node's own stack.
+- The service's answers pass the same egress verdict as every other frame before the NIC sends them.
+- At most 16 service calls per loop turn, so Mission Control is never starved.
+
+The test boots that flavour with `storsvc` and a host UDP client talks to it through QEMU's user-mode network
+and the kernel's real NIC driver: echo, state across calls, then format, put, get, commit (answered at
+generation 2, confirmed) and a 1285-byte datagram. The volume is the RAM disk. It is a script beside
+`mc-e2e.sh`, not a row of validate.sh.
+
 ## Next steps
 
-1. The live port: UDP 7443 from the AP and Mission Control paths, IPv6.
+1. The same on the product paths: the AP and Mission Control loops of the CM5 image, and IPv6.
 2. K3's remaining items (above), then the CM5: a window for the service and the hardware items of K1 to K3.
