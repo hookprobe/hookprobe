@@ -105,6 +105,11 @@ fn main() {
     if std::env::var("CARGO_FEATURE_SMPBOOT").is_ok() && std::env::var("CARGO_FEATURE_CM5").is_err() {
         gen_wl_packages(&dir, &std::env::var("OUT_DIR").unwrap());
     }
+    // Storage step 1 (bench, QEMU only): the exerciser service el0-stor for the storage call ABI (hal::storabi)
+    if std::env::var("CARGO_FEATURE_STORSVC").is_ok() {
+        build_el0_crate(&dir, &std::env::var("OUT_DIR").unwrap(), "el0-stor", "el0stor-target", None, "el0_stor.elf");
+        println!("cargo:rerun-if-changed={}", std::path::Path::new(&dir).join("../hal/src/storabi.rs").display());
+    }
     // Bench HTTP lens: el0-httplens (Neuro web rules v5); needs only the EL0 substrate every build has (el0as, elf)
     if std::env::var("CARGO_FEATURE_HTTPLENS").is_ok() {
         let feat = std::env::var("CARGO_FEATURE_CM5").is_ok().then_some("cm5");

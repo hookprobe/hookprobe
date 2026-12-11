@@ -1098,6 +1098,10 @@ pub mod framemap;
 pub mod httplens;
 #[cfg(any(test, feature = "httplens"))]
 pub mod httplensabi;
+/// The EL0 storage service's call ABI (bench feature `storsvc`): the event loop of
+/// `docs/storage/kernel-interface-requirements.md` K6 / K7 / K8. The host tests always build it.
+#[cfg(any(test, feature = "storsvc"))]
+pub mod storabi;
 /// P4 model phase 2 (PR #1838): segment geometry from the HNX header and the GB3 worker-arena planner (pure).
 /// Behind the `model` feature (the host tests always build it).
 #[cfg(any(test, feature = "model"))]
