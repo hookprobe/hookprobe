@@ -343,6 +343,7 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   (about 700,000 objects) costs about 720,000 reads per mount and per reclaim, an hour or more on a USB hard disk.
   The options are set out there. The incremental reclaim (engine only) is built: `hpsf::ledger`. A reclaim then
   costs what changed, measured at 131 reads against 67,027 on a 64,000-object volume. Mount still walks; a
-  persistent, verified map would change that (a format change, for the operator).
+  persistent, verified map would change that (a format change, for the operator; proposed in
+  `persistent-allocation-map.md`).
 - Partitioning: GPT for volumes of 2 TiB and above; the kernel's guard accepts only MBR today.
 - The retention-lock rule; compaction of sparse tree nodes; the size of the root ring on a volume with snapshots.
