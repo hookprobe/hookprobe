@@ -20537,7 +20537,13 @@ enum ModelDisk {
 #[cfg(feature = "smpboot")]
 impl ModelDisk {
     fn open() -> Option<ModelDisk> {
+        // An NVMe namespace is the model disk only if it starts like one: a storage volume (bench `storsvc`, its
+        // own label in sector 0) on the same controller is not a model that "declares 0 B".
         arch_aarch64::nvme::Nvme::open_model()
+            .filter(|n| {
+                let mut s = [0u8; 512];
+                n.read_sector(0, &mut s).is_ok() && s[..8] == arch_aarch64::virtio_blk::MODEL_MAGIC[..]
+            })
             .map(ModelDisk::Nvme)
             .or_else(|| arch_aarch64::virtio_blk::VirtioBlk::open_model().map(ModelDisk::Virtio))
     }
