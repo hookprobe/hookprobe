@@ -287,6 +287,53 @@ HomePods asked for this through §3.2's "Lens changes" (relayed in #2274).
 - No gate, minimum, window, prediction or rule changes.
 - **Day 1 is unchanged:** it is the first full UTC day after a passing §3.2 check (§9a).
 
+## 9c. §3.2 device-path check: PASS (2026-12-11)
+
+**Run.** `tools/build/httplens-replay.sh` (from #2271) ran on the Mac:
+- main `59222c85`, lens `fc31f0db`;
+- a throwaway worktree, private target dir, the pinned `nightly-2026-07-20`;
+- the 16 doc 64 lab groups (3 pcaps each);
+- the QEMU debug kernel with `httplens-replay`, finished 2026-12-11 10:56 EET (08:56 UTC).
+
+The kernel reported `DONE groups=16` with no read errors, EL0 faults, restarts or queue-full drops. The tool's
+verdict was `DIFFERENT` from `httplens-parity --bounded`.
+
+**Per group (incidents: Python / bounded / device path).**
+- **Benign groups:** benign1, h-benign2, x-benign3 and x-browser: **0 / 0 / 0**.
+- **Lab total: 17 / 17 / 15.** Two incidents are lost:
+  - `nuclei1`, 2 → 1: 18,091 of 31,556 requests over the cap;
+  - `dirbust1`, 2 → 1: 5,105 of 5,859 requests over the cap.
+- **The 7 groups the cap never touched are exactly equal**, field for field: benign1, sqlmap1, log4shell1, log4shell2,
+  h-agent, x-agentS, x-agentB. **The 9 it touched all differ.**
+
+**Why: the cap, nothing else.**
+- `tools/neuro-research/lab/m100_capsim.py` (sha `7363e3c6…1e6c`) copies the tap's token bucket: 64 requests/s,
+  refilled by elapsed capture milliseconds (`httplens.rs` `tap_at_mac`). It drops the request frames the bucket
+  would skip.
+- `httplens-parity --bounded` was run on what remains.
+- **That reproduces all 16 device-path lines exactly:** every field except `files` (1 merged pcap instead of 3).
+  The capped counts also equal the kernel's `cap_dropped` in all 16 groups.
+- So the only difference between the device path and §3.1 is the 64/s cap (§9a). The 1,984-byte request cut changed
+  nothing on these captures.
+- The 14 `table_dropped` entries on `nuclei1` appear in the simulation too. They are the bounded tables, counted as
+  in §3.1.
+
+**Verdict.**
+- It falls in §3.2's second row: different, explained by the cap.
+- The lab total is 15 of 17 (needed ≥ 15) and the benign groups are 0.
+- **PASS.** This is disclosed here, as that row requires.
+- **The window can start.** By §9a, day 1 is the first full UTC day after both the go (2026-12-10) and this PASS
+  (2026-12-11), so **day 1 = 2026-12-12 (UTC)**. The scorer's `<go day>` is `2026-12-11`.
+
+**What this means for the result, stated now.**
+- On the lab, the bench lens finds 15 of 17 incidents at a 64/s cap.
+- On a home network, the cap matters only for clients sending more than 64 HTTP requests per second. Days with
+  `cap_dropped` > 0 are reported (§4.1).
+- Criterion 2 counts false alerts, and the cap can only remove alerts (§8). So a PASS here is not weakened by the
+  cap. A FAIL would be stronger evidence than it is on the lab.
+
+Outputs are local (`~/.cache/hookprobe-neuro/replay3`: parity, device, diff, QEMU log, cap simulation).
+
 ## 10. Result
 
 Not run.
