@@ -706,6 +706,31 @@ pub fn selftest() -> bool {
     pass
 }
 
+#[cfg(feature = "mcserve")]
+/// Step 5, QEMU: the live loop's volume (the gate's RAM disk, zeroed inside its guards). Call once before
+/// [`live_poll`].
+pub fn live_init() {
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    host().budget_us = BUDGET_US;
+}
+
+#[cfg(feature = "mcserve")]
+/// Step 5, QEMU: one turn of the service from a serving loop that owns a real NIC. Datagrams the loop handed to
+/// [`on_frame`] are delivered, the service's block requests run on the RAM volume, its answers leave through `send`
+/// (which applies the loop's own egress gate). At most `LIVE_CALLS` calls per turn, so the loop's other work is
+/// never starved. Returns the number of calls made.
+pub fn live_poll(now_ms: u64, ip: [u8; 4], mac: [u8; 6], send: &mut dyn FnMut(&[u8]) -> bool) -> u32 {
+    const LIVE_CALLS: u32 = 16;
+    let mut vol = RamVol { flushes: 0, writes: 0, stuck: false, transient: 0, bad_block: None };
+    let ident = |iface: u8| (iface == 0).then_some((ip, mac));
+    let mut calls = 0;
+    while calls < LIVE_CALLS && poll(now_ms, Some(&mut vol), &ident, &mut |_, f: &[u8]| send(f)) {
+        calls += 1;
+    }
+    calls
+}
+
 /// An answer of the engine exerciser: its tag, its status, its values, and the calls it took.
 type Ans = (u8, u32, [u64; 4], u32);
 
