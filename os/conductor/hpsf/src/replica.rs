@@ -42,11 +42,12 @@
 //! **Under the event loop**, a whole pass (copy, publish, read-back) runs as a [`Pass`]: bounded steps, each on one
 //! volume, the source's commit pinned while it runs. [`replicate`] and [`restore`] drive the same steps.
 //!
-//! Not in this slice: re-copying a chunk a scrub of the secondary reports lost; chunks shared between versions of an
-//! object are copied once per version.
+//! **Repair** ([`repair`]): a pass that also reads back what the secondary holds, and copies again an object whose
+//! chunk it lost. Not in this slice: repairing an older version that only a snapshot holds on the secondary; chunks
+//! shared between versions of an object are copied once per version.
 use crate::object::{Extent, ObjectInfo, SnapshotInfo, Upload, COMMIT_STEP, LABEL_MAX, MANIFEST_MAX, MAX_SNAPSHOTS, STAGE_STEP};
 use crate::root::Identity;
-use crate::{BlockDev, Fs, FsError, Ptr, BLOCK};
+use crate::{BlockDev, Fs, FsError, IoError, Ptr, BLOCK};
 use sha2::{Digest, Sha256};
 
 /// Chunks the copy step stages on the secondary between two of its commits: what a pass cut short loses at most.
@@ -72,7 +73,15 @@ pub struct ReplicaReport {
     pub snapshots: u64,
     /// Snapshots removed because the primary no longer has them.
     pub snapshots_removed: u64,
+    /// [`repair`]: objects the secondary held with a chunk that failed its hash or could not be read, copied again
+    /// from the primary (counted in `copied` too).
+    pub repaired: u64,
+    /// [`repair`]: damaged objects found beyond the [`REPAIR_MAX`] one pass repairs; the next repair takes them.
+    pub unrepaired: u64,
 }
+
+/// Damaged objects one [`repair`] pass copies again (the publish must know them, so the pass keeps their ids).
+pub const REPAIR_MAX: usize = 16;
 
 /// One object as a record has it: what the other volume must hold. The chunk hashes are not kept (an object may
 /// have thousands): the Merkle root in [`ObjectInfo`] commits to every one of them, and they are read one at a
@@ -166,6 +175,10 @@ impl Plan {
 /// (up to [`crate::object::MAX_CHUNK_BLOCKS`] blocks). On any error the secondary keeps its last commit: the
 /// previous replica, with whatever chunks the copy step had committed to staging.
 pub fn replicate<A: BlockDev, B: BlockDev>(primary: &mut Fs<'_, A>, secondary: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<ReplicaReport, FsError> {
+    replicate_with(primary, secondary, buf, false)
+}
+
+fn replicate_with<A: BlockDev, B: BlockDev>(primary: &mut Fs<'_, A>, secondary: &mut Fs<'_, B>, buf: &mut [u8], verify: bool) -> Result<ReplicaReport, FsError> {
     let (p, s) = (primary.identity(), secondary.identity());
     if p.volume == [0; 16] || p.is_secondary() || s.primary != p.volume || s.volume == p.volume {
         return Err(FsError::Foreign);
@@ -176,12 +189,22 @@ pub fn replicate<A: BlockDev, B: BlockDev>(primary: &mut Fs<'_, A>, secondary: &
     // The primary's last commit, not the changes since: put its working tree aside for the pass (reads only).
     let (tree, dirty) = (primary.tree, primary.dirty);
     primary.tree = primary.committed.tree;
-    let r = pass(primary, secondary, buf, Dir::Out);
+    let r = pass(primary, secondary, buf, Dir::Out, verify);
     (primary.tree, primary.dirty) = (tree, dirty);
     if r.is_err() {
         secondary.discard();
     }
     r
+}
+
+/// [`replicate`], and also read back, on the secondary, every chunk of the objects it holds already: an object
+/// with a chunk that fails its hash or that the drive cannot read is copied again from the primary and published
+/// like a changed one, on fresh blocks (a reclaim frees the damaged ones once no root names them). Run it when a
+/// scrub of the secondary reports a loss (section 6): a plain pass trusts what the secondary holds and would
+/// never repair it. At most [`REPAIR_MAX`] objects per pass; `unrepaired` counts the rest. Damage to an older
+/// version that only a snapshot holds on the secondary is not repaired.
+pub fn repair<A: BlockDev, B: BlockDev>(primary: &mut Fs<'_, A>, secondary: &mut Fs<'_, B>, buf: &mut [u8]) -> Result<ReplicaReport, FsError> {
+    replicate_with(primary, secondary, buf, true)
 }
 
 /// Which way a pass goes.
@@ -222,7 +245,7 @@ pub fn restore<A: BlockDev, B: BlockDev>(secondary: &mut Fs<'_, A>, primary: &mu
     }
     let (tree, dirty) = (secondary.tree, secondary.dirty);
     secondary.tree = secondary.committed.tree;
-    let r = pass(secondary, primary, buf, Dir::Back { floor: s.mirrors });
+    let r = pass(secondary, primary, buf, Dir::Back { floor: s.mirrors }, false);
     (secondary.tree, secondary.dirty) = (tree, dirty);
     if r.is_err() {
         primary.discard();
@@ -230,9 +253,10 @@ pub fn restore<A: BlockDev, B: BlockDev>(secondary: &mut Fs<'_, A>, primary: &mu
     r
 }
 
-fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mut [u8], dir: Dir) -> Result<ReplicaReport, FsError> {
+fn pass<A: BlockDev, B: BlockDev>(p: &mut Fs<'_, A>, s: &mut Fs<'_, B>, buf: &mut [u8], dir: Dir, verify: bool) -> Result<ReplicaReport, FsError> {
     // Copy, publish and read back, in steps (the same steps the event loop runs, [`Pass`]).
     let mut c = Pass::new(dir);
+    c.verify = verify;
     let r: Result<(), FsError> = (|| {
         while let Some(side) = c.side() {
             match side {
@@ -290,6 +314,8 @@ enum At {
     Next,
     /// Dest: whether it holds the current object already.
     Held,
+    /// Dest (a repair): its own chunk `i` of the object it holds, read back and hashed, up to 16 blocks a step.
+    Own(usize),
     /// Source: chunk `i`'s extent.
     Extent(usize),
     /// Dest: whether chunk `i` is staged already, by a pass cut short, with the right hash.
@@ -432,12 +458,21 @@ pub struct Pass {
     flag: bool,
     tree: Ptr,
     report: ReplicaReport,
+    /// A repair: the objects held are read back too, and the damaged ones (`fix`) are copied again.
+    verify: bool,
+    fix: [u64; REPAIR_MAX],
+    nfix: usize,
 }
 
 impl Pass {
     /// A replication pass, from a primary (the source) to its secondary.
     pub fn replicate() -> Self {
         Self::new(Dir::Out)
+    }
+
+    /// A [`repair`]: a replication pass that also reads back what the secondary holds and copies again what is damaged.
+    pub fn repair() -> Self {
+        Self { verify: true, ..Self::new(Dir::Out) }
     }
 
     /// A recovery, from a secondary (the source) to a replacement primary that holds nothing yet.
@@ -473,6 +508,9 @@ impl Pass {
             flag: false,
             tree: Ptr::NONE,
             report: ReplicaReport::default(),
+            verify: false,
+            fix: [0; REPAIR_MAX],
+            nfix: 0,
         }
     }
 
@@ -534,9 +572,32 @@ impl Pass {
     fn publishing(&self) -> bool {
         !matches!(
             self.at,
-            At::Start | At::Begin | At::PlanRead(_) | At::PlanCmp(_) | At::Next | At::Held | At::Extent(_) | At::Check(_) | At::Resume(_) | At::Stage(_) | At::Read(_) | At::Write(..) | At::Land | At::Verify(_) | At::Reclaim(_) | At::Done
+            At::Start | At::Begin | At::PlanRead(_) | At::PlanCmp(_) | At::Next | At::Held | At::Own(_) | At::Extent(_) | At::Check(_) | At::Resume(_) | At::Stage(_) | At::Read(_) | At::Write(..) | At::Land | At::Verify(_) | At::Reclaim(_) | At::Done
                 | At::RbNext | At::RbHeld | At::RbDestNext | At::RbDestCheck | At::RbSnap(_) | At::RbSnapCmp(_) | At::RbSrcObj(_) | At::RbSrcHeld(_) | At::RbDstObj(_) | At::RbDstHeld(_)
         )
+    }
+
+    /// Whether the publish must build object `id` although the destination holds its record: a repair copied it.
+    fn fixing(&self, id: u64) -> bool {
+        self.fix.iter().take(self.nfix).any(|f| *f == id)
+    }
+
+    /// The destination's copy of the object in hand is damaged: copy it again, or count it for the next repair.
+    fn damaged(&mut self) -> Result<(), FsError> {
+        let id = self.want()?.info.id;
+        match self.fix.get_mut(self.nfix) {
+            Some(f) => {
+                *f = id;
+                self.nfix += 1;
+                self.report.repaired += 1;
+                self.start_object()
+            }
+            None => {
+                self.report.unrepaired += 1;
+                self.at = At::Next;
+                Ok(())
+            }
+        }
     }
 
     fn want(&self) -> Result<&Want, FsError> {
@@ -798,10 +859,46 @@ impl Pass {
                 self.at = At::PlanRead(n + 1);
             }
             At::Held => {
-                if self.want()?.held_by(s)? {
-                    self.at = At::Next;
-                } else {
+                if !self.want()?.held_by(s)? {
                     self.start_object()?;
+                } else if self.verify && self.want()?.info.chunks > 0 {
+                    (self.done, self.h) = (0, Sha256::new());
+                    self.at = At::Own(0);
+                } else {
+                    self.at = At::Next;
+                }
+            }
+            At::Own(i) => {
+                let id = self.want()?.info.id;
+                let x = s.extent_of(id, i)?;
+                let out = step_buf(buf)?;
+                let n = (out.len() / BLOCK).min(x.blocks.saturating_sub(self.done) as usize);
+                // As in a scrub, a block the drive cannot read is damage, not an error.
+                let mut readable = true;
+                for (k, b) in out.as_chunks_mut::<BLOCK>().0.iter_mut().take(n).enumerate() {
+                    match s.dev.read(x.start + u64::from(self.done) + k as u64, b) {
+                        Ok(()) => {}
+                        Err(IoError::Pending) => return Err(FsError::Io(IoError::Pending)),
+                        Err(_) => {
+                            readable = false;
+                            break;
+                        }
+                    }
+                }
+                if readable {
+                    self.h.update(out.get(..n * BLOCK).ok_or(FsError::Size)?);
+                    self.done += n as u32;
+                }
+                if !readable || self.done >= x.blocks || n == 0 {
+                    let good = readable && <[u8; 32]>::from(core::mem::take(&mut self.h).finalize()) == x.hash;
+                    self.done = 0;
+                    if !good {
+                        self.damaged()?;
+                    } else if i + 1 < self.want()?.info.chunks {
+                        self.at = At::Own(i + 1);
+                    } else {
+                        self.at = At::Next;
+                    }
                 }
             }
             At::Check(i) => {
@@ -894,7 +991,7 @@ impl Pass {
                 self.at = At::Stage(i);
             }
             At::PubHeld => {
-                if self.want()?.held_by(s)? {
+                if self.want()?.held_by(s)? && !self.fixing(self.want()?.info.id) {
                     self.at = At::PubNext;
                 } else {
                     self.start_build();
