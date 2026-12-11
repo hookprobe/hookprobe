@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }   # clippy ratchet lints the base commit (needs history)
       - uses: dtolnay/rust-toolchain@stable
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8   # master; toolchain = os/kernel/rust-toolchain.toml pin
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         with:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools, clippy
@@ -67,7 +67,7 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 (main only — trusted; create-pull-request pushes with these credentials)
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8   # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master
         with:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools
@@ -105,7 +105,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8   # master; toolchain = os/kernel/rust-toolchain.toml pin
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         with:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools
@@ -147,7 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 1 }
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8   # master; toolchain = os/kernel/rust-toolchain.toml pin
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master; toolchain = os/kernel/rust-toolchain.toml pin
         with:
           toolchain: nightly-2026-07-20
           components: rust-src, llvm-tools
