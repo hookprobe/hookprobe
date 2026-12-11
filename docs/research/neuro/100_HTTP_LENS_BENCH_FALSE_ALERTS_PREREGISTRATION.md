@@ -94,7 +94,7 @@ benign day had 620,914.
 §3.1 checks the analysis, not the bench's copy-out:
 - the classify-path selection;
 - the first segment only;
-- the rate cap. The design note says R = 512/s; the bench lens runs **64/s** (metal evidence `docs/design/metal-evidence/20261210-httplens-metal.md`, #2260: 800 requests at ~85/s gave 626 analysed, 274 skipped);
+- the rate cap. The design note says R = 512/s; the bench lens runs **64/s** (metal evidence `docs/design/metal-evidence/20261210-httplens-metal.md`, #2260: 800 requests at ~85/s gave 526 analysed, 274 skipped; corrected 2026-12-11, see §9d);
 - the ring;
 - the EL0 server's fixed tables.
 
@@ -333,6 +333,18 @@ verdict was `DIFFERENT` from `httplens-parity --bounded`.
   cap. A FAIL would be stronger evidence than it is on the lab.
 
 Outputs are local (`~/.cache/hookprobe-neuro/replay3`: parity, device, diff, QEMU log, cap simulation).
+
+## 9d. Correction to a quoted figure (2026-12-11)
+
+- **§3.2 quoted #2260's evidence note as "626 analysed, 274 skipped".** The 626 was the counter since boot. It
+  included 100 sequential requests from the row before.
+- **The burst itself: 526 of 800 analysed, 274 skipped.** The evidence note is corrected in #2288, and §3.2 now says
+  526.
+- **The transmit stall fixed by #2278** was measured by HomePods on the fixed image `lensmain-59222c85c`. Three
+  bursts of 800 GETs at 86.5–87.2/s analysed 511–523 each, against 85.4/s and 526 before the fix. The lens counts
+  a request where it enters the AP, before the WAN transmit, so the stall does not change what the cap does.
+- **Nothing in this doc depended on the figure.** The 64/s cap is the bench's setting (§9a), and §9c's PASS rests on
+  the lab replay and the offline copy of the bucket, not on #2260.
 
 ## 10. Result
 
