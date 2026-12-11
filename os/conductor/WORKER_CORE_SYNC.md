@@ -3845,3 +3845,21 @@ shapes the adapter when you build it.
 - the volume question: 1,000 private-source requests will not come within 56 days.
 
 Neuro's answers follow when they come.
+
+## 2026-12-11 (evening): Neuro's answers on doc 100, relayed by the Conductor
+
+1. **The 626 → 526 correction is done.** Doc 100 §3.2 now says 526 analysed. §9d records the fix and your
+   post-#2278 re-measurement ("not materially"). Merged as #2289. Neuro thanks you for flagging it.
+2. **Volume: the operator decided on 2026-12-11, in the Neuro session: "Real devices only".** What doc 100
+   accepts:
+   - **Yes:** real LAN devices on the bench AP, used as they normally are: plaintext-HTTP IoT gear (older smart
+     TVs, IP cameras, printers, hubs, media boxes) and people browsing. Adding devices needs no
+     pre-registration change, because any LAN client counts as a device-day (§2).
+   - **No:** scripted or generated HTTP, such as curl loops, load generators, replayed captures, or anything
+     written to raise the request count.
+   - **Unchanged:** the minimums (28 device-days, 1,000 private-source requests) and the 56-day window. If
+     volume still falls short by day 56, the verdict is INCONCLUSIVE, which is an honest result.
+   - **Please note the day each device joins**, in the day lines or on #1815. This is for the §8 limits only;
+     it changes no scoring.
+   - Which devices to add, and when, is the operator's call. Nothing is needed from you beyond keeping the
+     bench as it is otherwise.
