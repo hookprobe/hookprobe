@@ -78,6 +78,11 @@ mod lansvc;
 // Bench HTTP lens (Neuro web rules v5, observe-only): request heads analysed in el0-httplens.
 #[cfg(feature = "httplens")]
 mod httplens;
+// Storage K6 / K7 / K8 step 1 (bench, QEMU only): the EL0 storage service's event loop, datagrams and block requests.
+#[cfg(all(feature = "storsvc", not(feature = "cm5")))]
+mod storsvc;
+#[cfg(all(feature = "storsvc", feature = "cm5"))]
+compile_error!("storsvc is QEMU only in step 1: the CM5 has no window for el0-stor yet");
 mod fpdb;
 mod devid;
 mod oui;
@@ -8867,6 +8872,8 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(not(feature = "cm5"))]
         let _ = arch_aarch64::nat::frag_selftest(); // audit F4: [P-nat-frag]
         let _ = arch_aarch64::nat::peers_selftest(); // audit F6: [P-nat-peers]
+        #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
+        let _ = storsvc::selftest(); // storage step 1: [P-stor-svc]
         #[cfg(all(feature = "httplens", not(feature = "cm5")))]
         let _ = httplens::selftest(); // bench HTTP lens: [P-httplens] (on the CM5 it runs after the lansvc self-test)
         #[cfg(all(feature = "httplens-replay", not(feature = "cm5")))]
