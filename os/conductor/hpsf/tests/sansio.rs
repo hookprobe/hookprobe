@@ -350,3 +350,77 @@ fn a_small_cache_surveys_trees_many_times_its_size() {
     assert!(misses > 1000, "{misses}: the trees went through the cache, not around it");
     println!("sans-IO survey: {used} blocks in use, surveyed twice through {SLOTS} cache blocks; {misses} blocks read on a miss");
 }
+
+/// The scripts above without snapshots (a snapshot turns the ledger off), and with more reclaims.
+fn script_for_ledger(seed: u64) -> Vec<Op> {
+    script(seed)
+        .into_iter()
+        .enumerate()
+        .map(|(i, op)| match op {
+            Op::Snapshot(_) | Op::Restore => Op::Put(i as u64 % 50, 7),
+            Op::Commit if i % 2 == 0 => Op::Reclaim,
+            op => op,
+        })
+        .collect()
+}
+
+#[test]
+fn with_an_allocation_ledger_the_device_still_sees_exactly_the_writes_of_the_direct_engine() {
+    use hpsf::ledger::{Dead, Event as LEvent};
+    let (mut total_retries, mut on_at_end) = (0u64, 0);
+    for seed in 1..=40u64 {
+        let ops = script_for_ledger(seed * 7919);
+        let direct = {
+            let mut events = vec![LEvent::default(); 2048];
+            let mut dead = vec![Dead::default(); 1024];
+            let mut scratch = [[0u8; BLOCK]; 3];
+            let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+            let mut node = [0u8; BLOCK];
+            let mut fs = Fs::mount(Recorder::new(base()), &mut bitmap, &mut node).unwrap();
+            fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+            for op in &ops {
+                run_script_op!(fs, *op, direct);
+            }
+            (fs.generation(), fs.space().ledger_valid(), fs.into_dev())
+        };
+        let mut disk = Recorder::new(base());
+        let mut slots = vec![Slot::default(); slots_n()];
+        let mut queue = vec![Entry::default(); 64];
+        let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
+        let mut events = vec![LEvent::default(); 2048];
+        let mut dead = vec![Dead::default(); 1024];
+        let mut scratch = [[0u8; BLOCK]; 3];
+        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+        // The opening survey first, as a mount does it, then the ledger: the same state as the direct store.
+        drive(&mut fs, &mut disk, |_| Ok(()));
+        fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+        macro_rules! via_loop {
+            ($fs2:ident, $f:expr) => {
+                drive(&mut $fs2, &mut disk, $f)
+            };
+        }
+        for op in &ops {
+            run_script_op!(fs, *op, via_loop);
+        }
+        let (generation, on) = (fs.generation(), fs.space().ledger_valid());
+        drop(fs);
+        total_retries += cache.retries;
+        on_at_end += usize::from(on);
+        assert_eq!((generation, on), (direct.0, direct.1), "seed {seed}");
+        let (a, b) = (&direct.2.events, &disk.events);
+        assert_eq!(a.len(), b.len(), "seed {seed}: number of device events");
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            let same = match (x, y) {
+                (Event::Write(n, d), Event::Write(m, e)) => n == m && d[..] == e[..],
+                (Event::Flush, Event::Flush) => true,
+                _ => false,
+            };
+            assert!(same, "seed {seed}: event {i} differs");
+        }
+    }
+    println!("ledger through the event loop: {on_at_end} of 40 scripts ended with the ledger on; {total_retries} runs stopped and run again");
+    assert!(total_retries > 100);
+    assert!(on_at_end >= 30, "the ledger stays on through undone runs: {on_at_end} of 40");
+}

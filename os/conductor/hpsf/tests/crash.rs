@@ -75,19 +75,34 @@ impl Rng {
 
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write() {
-    // The store every sequence starts from: key 0 committed with fill 100.
+    harness(false);
+}
+
+/// The same with an allocation ledger (`hpsf::ledger`): a reclaim then frees what died without walking, on a store
+/// whose ring is full, so the frees are real. Any block freed too early is overwritten by a later write of the
+/// sequence, and the cut that mounts an older root finds it damaged.
+#[test]
+fn every_short_sequence_survives_a_cut_at_every_write_with_the_ledger() {
+    harness(true);
+}
+
+fn harness(ledger: bool) {
+    // The store every sequence starts from: key 0 committed with fill 100 (with the ledger, ten times, so every
+    // slot of the ring holds a root).
     let mut base = Ram::new(DISK);
     Fs::format(&mut base).unwrap();
     let base = {
         let mut bitmap = vec![0u64; Space::words(DISK as u64)];
         let mut node = [0u8; BLOCK];
         let mut fs = Fs::mount(base, &mut bitmap, &mut node).unwrap();
-        fs.put(KEYS[0], &block(100)).unwrap();
-        fs.commit().unwrap();
+        for _ in 0..if ledger { 10 } else { 1 } {
+            fs.put(KEYS[0], &block(100)).unwrap();
+            fs.commit().unwrap();
+        }
         fs.into_dev()
     };
     let (base_gen, base_model, base) = read_back(base).unwrap();
-    assert_eq!((base_gen, base_model.get(&KEYS[0])), (2, Some(&100)));
+    assert_eq!((base_gen, base_model.get(&KEYS[0])), (if ledger { 11 } else { 2 }, Some(&100)));
 
     let ops = alphabet();
     let mut sequences: Vec<Vec<Op>> = vec![];
@@ -112,7 +127,16 @@ fn every_short_sequence_survives_a_cut_at_every_write() {
         // the number of events at which each commit was confirmed.
         let mut bitmap = vec![0u64; Space::words(DISK as u64)];
         let mut node = [0u8; BLOCK];
+        let mut events = vec![hpsf::ledger::Event::default(); 512];
+        let mut dead = vec![hpsf::ledger::Dead::default(); 256];
+        let mut scratch = [[0u8; BLOCK]; 3];
         let mut fs = Fs::mount(Recorder::new(base.clone()), &mut bitmap, &mut node).unwrap();
+        if ledger {
+            // On from a walk: nothing changed yet, so it writes nothing.
+            fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+            fs.reclaim().unwrap();
+            assert!(fs.space().ledger_valid());
+        }
         for (oi, op) in seq.iter().chain([&Op::Commit]).enumerate() {
             let fill = (si * 4 + oi) as u8 % 90 + 1;
             match *op {
@@ -193,7 +217,7 @@ fn every_short_sequence_survives_a_cut_at_every_write() {
             }
         }
     }
-    println!("crash harness: {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight", sequences.len());
+    println!("crash harness (ledger {ledger}): {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight", sequences.len());
     assert!(in_flight_seen > 0 && older_seen > 0);
 }
 

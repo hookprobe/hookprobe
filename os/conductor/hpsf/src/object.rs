@@ -594,7 +594,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Remove every key in `lo..hi` from the working tree.
     fn clear(&mut self, lo: u64, hi: u64) -> Result<(), FsError> {
-        let top = tree::clear_range(&mut self.dev, self.node, &mut self.space, self.tree, lo, hi)?;
+        if let Some(l) = self.space.ledger.as_mut() {
+            l.start_drop();
+        }
+        let top = tree::clear_range(&mut self.dev, self.node, &mut self.space, self.tree, lo, hi).inspect_err(|_| self.space.ledger_off())?;
         if top != self.tree {
             (self.tree, self.dirty) = (top, true);
         }
@@ -738,6 +741,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let (tree, dirty) = (self.tree, self.dirty);
         self.tree = top;
         let r = f(self);
+        if self.tree != top {
+            // A change to a tree other than the working one: the ledger does not follow it.
+            self.space.ledger_off();
+        }
         (self.tree, self.dirty) = (tree, dirty);
         r
     }
@@ -901,6 +908,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             *d = tree::lookup(&mut self.dev, self.node, old, key(SNAPSHOTS, n))? != *s;
         }
         self.tree = old;
+        self.space.ledger_off();
         for ((n, s), d) in (0..MAX_SNAPSHOTS).zip(snaps).zip(differs) {
             if d {
                 self.set(key(SNAPSHOTS, n), s)?;

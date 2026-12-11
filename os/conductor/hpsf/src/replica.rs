@@ -275,6 +275,9 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Drop every change since the last commit.
     pub(crate) fn discard(&mut self) {
         (self.tree, self.dirty, self.id, self.floor) = (self.committed.tree, false, self.committed.id, 0);
+        if let Some(l) = self.space.ledger.as_mut() {
+            l.drop_transaction();
+        }
         // The blocks they took stay marked until a survey: let the next reclaim run one.
         self.space.fresh = false;
     }
