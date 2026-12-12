@@ -218,8 +218,11 @@ change: a call always carried up to 32 requests, run in order.
   counted as that commit's confirmation.
 - A block an operation missed is still read one per call: an operation stops at its first missing block.
 
-Measured in `[P-stor-engine]` (QEMU, RAM volume): the same 128 block requests take 102 calls instead of 160, at
-most 13 requests in one call. The most calls for one command (15) and the reclaim figures do not move: those are
+The gate has that case: a write fails once with a flush behind it in the same call; the flush runs on the
+device, is not taken as the confirmation, the write goes again, and the commit completes and survives a reset.
+
+Measured in `[P-stor-engine]` (QEMU, RAM volume, before that case was added to the gate): the same 128 block
+requests take 102 calls instead of 160, at most 13 requests in one call. The most calls for one command (15) and the reclaim figures do not move: those are
 bound by reads.
 
 ## Next steps
