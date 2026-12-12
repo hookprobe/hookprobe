@@ -216,7 +216,10 @@ change: a call always carried up to 32 requests, run in order.
 - Completions are taken in order. Up to the first failure each one comes off the engine's queue; the failed one
   and everything after it stay queued and go out again. A flush that ran after a failed write is therefore never
   counted as that commit's confirmation.
-- A block an operation missed is still read one per call: an operation stops at its first missing block.
+- Every block the engine lists as missing is read in one call (up to 20). Since the engine's read-ahead
+  (the Conductor's #2314) that list holds up to 17: the block an operation stopped at and those it will read
+  next. Measured in `[P-stor-hsp]`: reading a 16-block chunk takes 2 service calls instead of 17. The small
+  trees of the other gates list one block at a time, so their figures do not move.
 
 The gate has that case: a write fails once with a flush behind it in the same call; the flush runs on the
 device, is not taken as the confirmation, the write goes again, and the commit completes and survives a reset.

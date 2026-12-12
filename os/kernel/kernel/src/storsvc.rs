@@ -73,6 +73,8 @@ pub struct Stats {
     /// Seeds handed to the service, reseed requests refused as too frequent, and times the source gave nothing.
     /// The most block requests one call of the service handed over.
     pub req_max: u32,
+    /// The most block reads one call of the service handed over.
+    pub read_max: u32,
     pub seed_given: u32,
     pub seed_refused: u32,
     pub seed_failed: u32,
@@ -134,7 +136,7 @@ static mut HOST: Host = Host {
     seeds: 0,
     seed_fail_next: false,
     last_fold: 0,
-    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, req_max: 0, seed_given: 0, seed_refused: 0, seed_failed: 0 },
+    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, req_max: 0, read_max: 0, seed_given: 0, seed_refused: 0, seed_failed: 0 },
 };
 fn host() -> &'static mut Host {
     // SAFETY: core 0 only (the AP loop and the boot self-tests); no reference is held across a call.
@@ -478,10 +480,15 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
     }
     // ---- block requests: copied, checked against the volume, then run; completions go to the next call ----
     let mut blk = [0u8; BLOCK];
+    let mut nread = 0u32;
     for i in 0..nreq {
         let mut b = [0u8; REQ_LEN];
         s.copy_out(REQ + i * REQ_LEN, &mut b);
         let r = BlkReq::decode(&b);
+        if r.op == OP_READ {
+            nread += 1;
+            host().st.read_max = host().st.read_max.max(nread);
+        }
         let status = match (r.check(vol_blocks), vol.as_deref_mut()) {
             (Err(Refusal::Range), _) => BLK_RANGE,
             (Err(_), _) => BLK_BAD_REQUEST,
@@ -1598,7 +1605,7 @@ pub fn hsp_selftest() -> bool {
     let began = fmt.1 == 0 && b.0 == 0 && transfer != u64::MAX && tlen > 0;
     let mut hashes = [[0u8; 32]; 2];
     let mut staged = began;
-    for (i, len) in [(0u8, 2 * BLOCK), (1u8, BLOCK)] {
+    for (i, len) in [(0u8, 16 * BLOCK), (1u8, BLOCK)] {
         staged &= upload(&mut vol, i, len);
         let p = call(&mut vol, 0x21, NS, len as u32, &mut |w| {
             w.map(3);
@@ -1652,7 +1659,9 @@ pub fn hsp_selftest() -> bool {
     let manifest_ok = matches!(field(&ir.0[..ir.1], 5, 2), Some(Item::Bytes(m)) if m == b"gate manifest");
     let listed = opened.1 == 0 && info.0 == 0 && uint(&ir, 5, 0) == Some(generation) && uint(&ir, 5, 1) == Some(2) && manifest_ok;
     let mut read_back = listed;
-    for (i, len) in [(0u8, 2 * BLOCK), (1u8, BLOCK)] {
+    let (mut chunk_calls, calls0) = (0u32, stats().calls);
+    host().st.read_max = 0;
+    for (i, len) in [(0u8, 16 * BLOCK), (1u8, BLOCK)] {
         let g = call(&mut vol, 0x30, NS, 0, &mut |w| {
             w.map(2);
             w.uint(0);
@@ -1661,6 +1670,9 @@ pub fn hsp_selftest() -> bool {
             w.uint(i as u64);
         });
         let gr = (g.2, g.3);
+        if i == 0 {
+            chunk_calls = stats().calls - calls0;
+        }
         read_back &= g.0 == 0 && g.1 == len && bytes32(&gr, 2) == hashes[i as usize];
         let mut off = 0usize;
         while off < len {
@@ -1675,6 +1687,28 @@ pub fn hsp_selftest() -> bool {
             off += n;
         }
     }
+    let read_max1 = stats().read_max;
+    // ---- one read of a batch is not answered by the device: not damage; asked again, the chunk is served ----
+    let _ = engine_ask(&mut vol, b"P", now);
+    let _ = engine_ask(&mut vol, b"a", now);
+    let get0 = |w: &mut Writer<'_>| {
+        w.map(2);
+        w.uint(0);
+        w.uint(OBJECT);
+        w.uint(1);
+        w.uint(0);
+    };
+    let warm = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    host().st.read_max = 0;
+    vol.transient = TRIES; // the first block of the next batch of reads fails every retry
+    let u1 = call(&mut vol, 0x30, NS, 0, &mut |w| get0(w));
+    let batch_reads = stats().read_max;
+    let u2 = call(&mut vol, 0x30, NS, 0, &mut |w| get0(w));
+    let unanswered = warm.0 == 0 && batch_reads > 1 && vol.transient == 0 && u1.0 == 0 && uint(&(u1.2, u1.3), 7, 0) == Some(15) && u1.1 == 0 && u2.0 == 0 && uint(&(u2.2, u2.3), 7, 0).is_none() && u2.1 == 16 * BLOCK && bytes32(&(u2.2, u2.3), 2) == hashes[0];
     // ---- what the core refuses ----
     // a put that names a generation the object is not at: an explicit conflict, with the one it is at
     let x = call(&mut vol, 0x20, NS, 0, &mut |w| {
@@ -1711,10 +1745,10 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
-    let pass = began && staged && committed && duplicate && read_back && conflict && denied && bad && deleted;
+    let pass = began && staged && committed && duplicate && read_back && unanswered && conflict && denied && bad && deleted;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (2 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, conflict, denied, bad, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, conflict, denied, bad, deleted
     ));
     pass
 }
