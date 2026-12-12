@@ -13,7 +13,7 @@
 //! free blocks the scrub has yet to read.
 use crate::object::{self, Extent};
 use crate::root::{Root, RING};
-use crate::{sum, tree, Block, BlockDev, Fs, FsError, IoError, Ptr, Space, BLOCK};
+use crate::{tree, Block, BlockDev, Fs, FsError, IoError, Ptr, Space, BLOCK};
 use sha2::{Digest, Sha256};
 
 /// What a scrub found.
@@ -29,6 +29,14 @@ pub struct ScrubReport {
     pub lost: u64,
     /// The first block of the first thing lost, to report.
     pub first_lost: Option<u64>,
+    /// Blocks of an allocation map or dead list with no good copy ([`crate::map`]). Nothing is lost: both are
+    /// derived state, and a mount that meets one walks instead.
+    pub map_damaged: u64,
+    /// Blocks a root's tree names that the store's map held free: an engine fault, never a disk fault. Each is
+    /// marked in use at once, so it is not handed out; the next commit writes the corrected map. The owner is told.
+    pub map_missing: u64,
+    /// The first such block, to report.
+    pub first_missing: Option<u64>,
 }
 
 /// A scrub in progress.
@@ -65,9 +73,9 @@ fn lost(r: &mut ScrubReport, n: u64) {
 }
 
 /// Read a copy; `Ok(true)` if it matches. A copy the device cannot read is a damaged copy, not an error.
-fn copy_ok<D: BlockDev>(dev: &mut D, n: u64, want: &[u8; 16], out: &mut Block) -> Result<bool, FsError> {
+fn copy_ok<D: BlockDev>(dev: &mut D, n: u64, p: &Ptr, out: &mut Block) -> Result<bool, FsError> {
     match dev.read(n, out) {
-        Ok(()) => Ok(sum(out) == *want),
+        Ok(()) => Ok(p.matches(out)),
         Err(e @ (IoError::Pending | IoError::Unavailable)) => Err(FsError::Io(e)),
         Err(_) => Ok(false),
     }
@@ -76,7 +84,7 @@ fn copy_ok<D: BlockDev>(dev: &mut D, n: u64, want: &[u8; 16], out: &mut Block) -
 /// Check every copy of the block `p` names, repair a damaged copy from a good one, and leave a good copy in
 /// `out`. The number of copies now good, to count when the block is done; `None` if no copy is good (counted lost).
 fn check<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block, r: &mut ScrubReport) -> Result<Option<u64>, FsError> {
-    let ok_a = copy_ok(dev, p.a, &p.sum, out)?;
+    let ok_a = copy_ok(dev, p.a, &p, out)?;
     if p.b == 0 {
         if !ok_a {
             lost(r, p.a);
@@ -85,7 +93,7 @@ fn check<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block, r: &mut ScrubReport)
         return Ok(Some(1));
     }
     let mut other = [0u8; BLOCK];
-    let ok_b = copy_ok(dev, p.b, &p.sum, &mut other)?;
+    let ok_b = copy_ok(dev, p.b, &p, &mut other)?;
     match (ok_a, ok_b) {
         (true, true) => {}
         (true, false) => {
@@ -244,6 +252,53 @@ fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &
     Ok(())
 }
 
+/// Check the allocation map under `p` (a node at `level`) and the leaves it names, as [`walk`] checks a tree:
+/// copies repaired, blocks seen. A block with no good copy is counted in `map_damaged`, not as lost data.
+#[allow(clippy::too_many_arguments)]
+fn walk_map<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &mut [u64], s: &mut Scrub, p: Ptr, level: u32) -> Result<(), FsError> {
+    if p.is_none() || is_seen(seen, p.a) {
+        return Ok(());
+    }
+    let good = check_derived(dev, p, node, s)?;
+    if good.is_some() && level > 0 {
+        for i in 0..tree::FANOUT {
+            let e = tree::entry(node, i);
+            if e.is_none() || is_seen(seen, e.a) {
+                continue;
+            }
+            if level == 1 {
+                let g = check_derived(dev, e, scratch, s)?;
+                s.report.checked += g.unwrap_or(0);
+                see(seen, e.a);
+                see(seen, e.b);
+            } else {
+                walk_map(dev, node, scratch, seen, s, e, level - 1)?;
+                tree::reread(dev, p, node)?;
+            }
+        }
+    }
+    s.report.checked += good.unwrap_or(0);
+    see(seen, p.a);
+    see(seen, p.b);
+    Ok(())
+}
+
+/// [`check`] for a block of derived state: one with no good copy is counted as damaged map, not as lost data.
+fn check_derived<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block, s: &mut Scrub) -> Result<Option<u64>, FsError> {
+    let (lost_before, first_before) = (s.report.lost, s.report.first_lost);
+    let g = check(dev, p, out, &mut s.report)?;
+    if g.is_none() {
+        (s.report.lost, s.report.first_lost) = (lost_before, first_before);
+        s.report.map_damaged += 1;
+    }
+    Ok(g)
+}
+
+/// Check a dead list: its node, then each block it names.
+fn walk_dead<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &mut [u64], s: &mut Scrub, p: Ptr) -> Result<(), FsError> {
+    walk_map(dev, node, scratch, seen, s, p, 1)
+}
+
 impl<D: BlockDev> Fs<'_, D> {
     /// Check every block the ring's roots name, repair what is stored twice, report what is lost. `seen` is the
     /// scrub's own map ([`Space::words`] words), and the same one must be given until the scrub ends.
@@ -293,11 +348,27 @@ impl<D: BlockDev> Fs<'_, D> {
         while let Some(r) = s.roots.get(s.tree).copied() {
             if let Some(r) = r {
                 walk(&mut self.dev, self.node, &mut scratch, seen, s, r.tree, tree::LEVELS - 1, 0)?;
+                walk_map(&mut self.dev, self.node, &mut scratch, seen, s, r.map, crate::map::height(r.blocks))?;
+                walk_dead(&mut self.dev, self.node, &mut scratch, seen, s, r.dead)?;
             }
             s.tree += 1;
         }
         if s.report.repaired > 0 {
             self.dev.flush()?;
+        }
+        // Everything the ring names must be in use in the store's map: no reclaim ran while the scrub did
+        // ([`FsError::Busy`]), so a block seen and free is one the map lost.
+        for (i, w) in seen.iter().enumerate() {
+            let mut bits = *w;
+            while bits != 0 {
+                let b = (i as u64) * 64 + u64::from(bits.trailing_zeros());
+                bits &= bits - 1;
+                if b < self.space.blocks() && !self.space.used(b) {
+                    self.space.mark(b);
+                    s.report.map_missing += 1;
+                    s.report.first_missing.get_or_insert(b);
+                }
+            }
         }
         Ok(())
     }

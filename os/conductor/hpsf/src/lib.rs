@@ -34,6 +34,7 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod ledger;
+pub mod map;
 pub mod object;
 pub mod replica;
 pub mod root;
@@ -164,9 +165,21 @@ impl From<IoError> for FsError {
     }
 }
 
-/// The first 16 bytes of SHA-256: what a parent stores about a block.
-pub fn sum(block: &[u8]) -> [u8; 16] {
-    let d = Sha256::digest(block);
+/// The domain of a data block's sum: a raw block a client stored (ADR 0081 suite 1: SHA-256 with leaf and node
+/// hashing separated as in RFC 9162; data is the leaf).
+pub const DATA: u8 = 0x00;
+/// The domain of a metadata block's sum: tree nodes, records, extent lists, map blocks (RFC 9162's node).
+pub const META: u8 = 0x01;
+/// The domain of a root's own sum.
+pub const ROOT: u8 = 0x02;
+
+/// The first 16 bytes of SHA-256 over the domain byte and the block: what a parent stores about a block. A data
+/// block can never pass for metadata with the same sum, nor the other way.
+pub fn sum_in(domain: u8, block: &[u8]) -> [u8; 16] {
+    let mut h = Sha256::new();
+    h.update([domain]);
+    h.update(block);
+    let d = h.finalize();
     let mut s = [0u8; 16];
     for (o, b) in s.iter_mut().zip(d.iter()) {
         *o = *b;
@@ -189,6 +202,21 @@ impl Ptr {
 
     pub fn is_none(&self) -> bool {
         self.a == 0
+    }
+
+    /// The domain of the sum this pointer holds. Metadata is always stored twice and data once (spec principle 4),
+    /// so the copies say which: a pointer with a second copy names metadata.
+    pub fn domain(&self) -> u8 {
+        if self.b != 0 {
+            META
+        } else {
+            DATA
+        }
+    }
+
+    /// Whether `block` is what this pointer names.
+    pub fn matches(&self, block: &[u8]) -> bool {
+        sum_in(self.domain(), block) == self.sum
     }
 
     pub fn put(&self, out: &mut [u8]) {
@@ -236,6 +264,15 @@ pub struct Space<'m> {
     ledger: Option<ledger::Ledger<'m>>,
     /// The survey under way met a snapshot.
     saw_snapshot: bool,
+    /// One bit per map leaf whose blocks changed since the map was last written ([`map`]); empty when no map is
+    /// kept.
+    dirty: &'m mut [u64],
+    /// Leaves the running operation wrote: dirty again if it is undone.
+    written: &'m mut [u64],
+    /// A survey is marking: what it marks does not make leaves dirty (a walk only frees what the map holds).
+    quiet: bool,
+    /// Something was taken or freed since the store was opened.
+    touched: bool,
 }
 
 /// Runs of blocks one operation may take and still be undone.
@@ -248,7 +285,7 @@ impl<'m> Space<'m> {
     }
 
     fn new(bits: &'m mut [u64], blocks: u64) -> Option<Self> {
-        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false })
+        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false, dirty: Default::default(), written: Default::default(), quiet: false, touched: false })
     }
 
     fn clear(&mut self) {
@@ -268,6 +305,95 @@ impl<'m> Space<'m> {
             if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| self.bits.get_mut(i)) {
                 *w |= 1 << (n % 64);
             }
+            self.changed(n);
+        }
+    }
+
+    /// Block `n` changed: its map leaf must be written again, unless a survey is marking.
+    fn changed(&mut self, n: u64) {
+        if self.quiet {
+            return;
+        }
+        self.touched = true;
+        let leaf = n / map::LEAF_BLOCKS;
+        if let Some(w) = usize::try_from(leaf / 64).ok().and_then(|i| self.dirty.get_mut(i)) {
+            *w |= 1 << (leaf % 64);
+        }
+    }
+
+    pub(crate) fn blocks(&self) -> u64 {
+        self.blocks
+    }
+
+    /// Whether a leaf in `lo..hi` is dirty.
+    pub(crate) fn dirty_in(&self, lo: u64, hi: u64) -> bool {
+        let mut i = lo;
+        while i < hi {
+            let w = usize::try_from(i / 64).ok().and_then(|k| self.dirty.get(k)).copied().unwrap_or(0);
+            if i.is_multiple_of(64) && i + 64 <= hi {
+                if w != 0 {
+                    return true;
+                }
+                i += 64;
+                continue;
+            }
+            if w & (1 << (i % 64)) != 0 {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Leaf `i` is being written: not dirty, and dirty again if the operation is undone.
+    pub(crate) fn clean_leaf(&mut self, i: u64) {
+        let (k, bit) = (usize::try_from(i / 64).unwrap_or(usize::MAX), 1u64 << (i % 64));
+        if let Some(w) = self.dirty.get_mut(k) {
+            *w &= !bit;
+        }
+        if let Some(w) = self.written.get_mut(k) {
+            *w |= bit;
+        }
+    }
+
+    /// The bits of leaf `i` into `out`: false if every block it covers is free.
+    pub(crate) fn leaf_image(&self, i: u64, out: &mut Block) -> bool {
+        let from = usize::try_from(i).unwrap_or(usize::MAX).saturating_mul(map::LEAF_WORDS);
+        let mut any = false;
+        for (k, chunk) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            let w = self.bits.get(from.saturating_add(k)).copied().unwrap_or(0);
+            any |= w != 0;
+            *chunk = w.to_le_bytes();
+        }
+        any
+    }
+
+    /// Add the bits of leaf `i` from `b` (a mount from the map).
+    pub(crate) fn or_leaf(&mut self, i: u64, b: &Block) {
+        let from = usize::try_from(i).unwrap_or(usize::MAX).saturating_mul(map::LEAF_WORDS);
+        let words = Self::words(self.blocks);
+        for (k, chunk) in b.as_chunks::<8>().0.iter().enumerate() {
+            let at = from.saturating_add(k);
+            if at >= words {
+                break;
+            }
+            if let Some(w) = self.bits.get_mut(at) {
+                *w |= u64::from_le_bytes(*chunk);
+            }
+        }
+        // Bits past the end of the device stay clear.
+        if let Some(w) = self.bits.get_mut(words.saturating_sub(1)) {
+            let tail = self.blocks % 64;
+            if tail != 0 {
+                *w &= (1u64 << tail) - 1;
+            }
+        }
+    }
+
+    /// The leaves an undone operation wrote are dirty again.
+    fn map_abort(&mut self) {
+        for (d, w) in self.dirty.iter_mut().zip(self.written.iter_mut()) {
+            *d |= core::mem::take(w);
         }
     }
 
@@ -360,6 +486,11 @@ impl<'m> Space<'m> {
         }
     }
 
+    /// Dead run `i` of the ledger's list.
+    pub(crate) fn dead_at(&self, i: usize) -> Option<(u64, u32, u64)> {
+        self.ledger.as_ref().and_then(|l| l.dead_at(i))
+    }
+
     /// Dead runs the ledger holds until the ring moves on (0 without a ledger).
     pub fn ledger_waiting(&self) -> usize {
         self.ledger.as_ref().map_or(0, ledger::Ledger::waiting)
@@ -375,6 +506,7 @@ impl<'m> Space<'m> {
             if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| self.bits.get_mut(i)) {
                 *w &= !(1 << (n % 64));
             }
+            self.changed(n);
         }
     }
 
@@ -403,11 +535,13 @@ impl<'m> Space<'m> {
             l.begin_op();
         }
         (self.logging, self.undo_len, self.undo_lost, self.cleared, self.next_at_start, self.fresh_at_start) = (true, 0, false, false, self.next, self.fresh);
+        self.written.fill(0);
     }
 
     /// Give back what the operation took. False if that cannot be done exactly (the bitmap must be rebuilt).
     fn abort_op(&mut self) -> bool {
         self.logging = false;
+        self.map_abort();
         let exact = self.ledger.as_mut().is_none_or(ledger::Ledger::abort_op);
         if self.undo_lost || self.cleared || !exact {
             return false;
@@ -440,8 +574,9 @@ impl<'m> Space<'m> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
     /// Opening a store: the newest whole root becomes the last commit. `strict`: it must also be the newest root
-    /// the ring has (no silent step back, [`Fs::mount`]).
-    Mount { strict: bool },
+    /// the ring has (no silent step back, [`Fs::mount`]). `map`: the newest root's allocation map may stand in for
+    /// the walk ([`map`]); not on a recovery mount.
+    Mount { strict: bool, map: bool },
     /// Rebuilding the space map of an open store (a reclaim, or after an undo that could not be exact): the survey
     /// must find the store's own last commit, and the working tree is kept too.
     Check,
@@ -461,11 +596,17 @@ struct Survey {
     /// Trees walked so far, and whether each was whole.
     tree: usize,
     whole: [bool; RING as usize],
+    /// The next map leaf to read, on a mount from the map.
+    map_next: u64,
+    /// The map could not be read: the survey walks.
+    no_map: bool,
+    /// Done from the map, without a walk.
+    from_map: bool,
 }
 
 impl Survey {
     const fn new(goal: Goal) -> Self {
-        Self { goal, started: false, ring: 0, roots: [None; RING as usize], tree: 0, whole: [false; RING as usize] }
+        Self { goal, started: false, ring: 0, roots: [None; RING as usize], tree: 0, whole: [false; RING as usize], map_next: 0, no_map: false, from_map: false }
     }
 
     /// Carry the survey on as far as the device allows. Done: the newest whole root, and the newest root's
@@ -482,6 +623,27 @@ impl Survey {
             self.ring += 1;
         }
         let mut scratch = [0u8; BLOCK];
+        if let (Goal::Mount { map: true, .. }, false) = (self.goal, self.no_map) {
+            let newest = self.roots.iter().flatten().max_by_key(|r| r.generation).copied();
+            if let Some(r) = newest.filter(|r| !r.map.is_none()) {
+                let height = map::height(dev.blocks());
+                match map::load(dev, node, &mut scratch, space, r.map, height, 0, &mut self.map_next) {
+                    Ok(()) => {
+                        // The dead list's own blocks.
+                        mark_dead(dev, node, space, r.dead)?;
+                        self.from_map = true;
+                        return Ok((r, r.generation));
+                    }
+                    Err(FsError::Io(e @ (IoError::Pending | IoError::Unavailable))) => return Err(FsError::Io(e)),
+                    // No good copy of a map block: the map is derived state, so the mount walks.
+                    Err(_) => {
+                        self.no_map = true;
+                        space.clear();
+                    }
+                }
+            }
+        }
+        let height = map::height(dev.blocks());
         while let Some(r) = self.roots.get(self.tree).copied() {
             if let Some(r) = r {
                 // A root counts only if its whole tree can be read: its blocks are then kept from reuse.
@@ -495,6 +657,9 @@ impl Survey {
                 if let Some(w) = self.whole.get_mut(self.tree) {
                     *w = whole;
                 }
+                // The root's allocation map and dead list are its blocks too.
+                map::mark(dev, node, space, r.map, height)?;
+                mark_dead(dev, node, space, r.dead)?;
             }
             self.tree += 1;
         }
@@ -541,6 +706,24 @@ pub struct Fs<'m, D: BlockDev> {
     pub(crate) pinned: Ptr,
     /// The generation each slot of the ring holds, as far as this store knows (the last walk, and commits since).
     ring: [Option<u64>; RING as usize],
+    /// The allocation map this store writes in every commit, if the caller gave memory for it ([`Fs::keep_map`]).
+    map: Option<MapKeep<'m>>,
+    /// The store was opened from its map, and its root's dead list was whole.
+    map_mounted: bool,
+    mount_dead_whole: bool,
+    /// A dead list still to read into the ledger ([`Ptr::NONE`]: none).
+    dead_load: Ptr,
+    /// The next reclaim walks: the store was opened from a map that may keep blocks a walk freed.
+    walk_wanted: bool,
+}
+
+/// What [`Fs::keep_map`] keeps.
+struct MapKeep<'m> {
+    bufs: &'m mut [Block],
+    /// The next commit writes every leaf (the map is built from nothing).
+    all: bool,
+    /// The next leaf to refresh after a walk (past the last leaf: none).
+    sweep: u64,
 }
 
 impl<'m, D: BlockDev> Fs<'m, D> {
@@ -571,7 +754,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         dev.flush()?;
         let mut b = [0u8; BLOCK];
-        Root { generation: 1, tree: Ptr::NONE, blocks, id }.encode(&mut b);
+        Root { generation: 1, tree: Ptr::NONE, blocks, id, map: Ptr::NONE, dead: Ptr::NONE, dead_whole: false, sweep: u64::MAX }.encode(&mut b);
         dev.write(Root::slot(1), &b)?;
         dev.flush()?;
         Ok(())
@@ -583,9 +766,13 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// normal case after a crash. But if the newest *whole* root names something that cannot be read (damage,
     /// or a drive that lost what it had confirmed), this fails with [`FsError::Damaged`]: an owner is never
     /// moved back to an older state without being told. [`Fs::mount_recover`] is the explicit way back.
+    ///
+    /// The newest root's allocation map stands in for walking every tree, when it has one and it reads
+    /// ([`map`]); otherwise every tree in the ring is walked.
     pub fn mount(dev: D, bitmap: &'m mut [u64], node: &'m mut Block) -> Result<Self, FsError> {
-        let (fs, newest) = Self::mount_recover(dev, bitmap, node)?;
-        if fs.committed.generation == newest {
+        let mut fs = Self::open(dev, bitmap, node, false, true)?;
+        fs.step_survey()?;
+        if fs.committed.generation == fs.newest {
             Ok(fs)
         } else {
             Err(FsError::Damaged)
@@ -594,8 +781,11 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// Open the newest state on `dev` that is whole, and say which generation the newest root claimed. The two
     /// differ when the newest root's tree is damaged; the caller then decides what to tell the owner.
+    ///
+    /// It always walks every tree: an older root's map does not know what newer roots took, and the newer trees
+    /// are kept as evidence.
     pub fn mount_recover(dev: D, bitmap: &'m mut [u64], node: &'m mut Block) -> Result<(Self, u64), FsError> {
-        let mut fs = Self::open(dev, bitmap, node, false)?;
+        let mut fs = Self::open(dev, bitmap, node, false, false)?;
         fs.step_survey()?;
         let newest = fs.newest;
         Ok((fs, newest))
@@ -607,14 +797,15 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// it is done the store has no generation (0). The same rule as [`Fs::mount`]: a damaged newest root is
     /// [`FsError::Damaged`], from every run.
     pub fn attach(dev: D, bitmap: &'m mut [u64], node: &'m mut Block) -> Result<Self, FsError> {
-        Self::open(dev, bitmap, node, true)
+        Self::open(dev, bitmap, node, true, true)
     }
 
-    fn open(dev: D, bitmap: &'m mut [u64], node: &'m mut Block, strict: bool) -> Result<Self, FsError> {
+    fn open(dev: D, bitmap: &'m mut [u64], node: &'m mut Block, strict: bool, map: bool) -> Result<Self, FsError> {
         let blocks = dev.blocks();
         let space = Space::new(bitmap, blocks).ok_or(FsError::Size)?;
-        let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default() };
-        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(Goal::Mount { strict })), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE, ring: [None; RING as usize] })
+        let none = Root { generation: 0, tree: Ptr::NONE, blocks, id: Identity::default(), map: Ptr::NONE, dead: Ptr::NONE, dead_whole: false, sweep: u64::MAX };
+        let goal = Goal::Mount { strict, map };
+        Ok(Self { dev, space, node, scratch: [0u8; BLOCK], committed: none, needs_survey: false, survey: Some(Survey::new(goal)), newest: 0, scrubbing: None, keep: false, tree: Ptr::NONE, dirty: false, id: Identity::default(), floor: 0, pinned: Ptr::NONE, ring: [None; RING as usize], map: None, map_mounted: false, mount_dead_whole: false, dead_load: Ptr::NONE, walk_wanted: false })
     }
 
     /// Carry the survey under way (if any) on as far as the device allows, and apply its result when it is done.
@@ -623,7 +814,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         let Some(mut sv) = self.survey else {
             return Ok(());
         };
-        match sv.step(&mut self.dev, &mut self.space, self.node, self.tree, self.pinned) {
+        self.space.quiet = true;
+        let r = sv.step(&mut self.dev, &mut self.space, self.node, self.tree, self.pinned);
+        self.space.quiet = false;
+        match r {
             Err(FsError::Io(IoError::Pending)) => {
                 self.survey = Some(sv);
                 Err(FsError::Io(IoError::Pending))
@@ -634,7 +828,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             }
             Ok((best, newest)) => {
                 let ok = match sv.goal {
-                    Goal::Mount { strict } => {
+                    Goal::Mount { strict, .. } => {
                         (self.committed, self.tree, self.newest, self.id) = (best, best.tree, newest, best.id);
                         !strict || best.generation == newest
                     }
@@ -646,15 +840,44 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                     return Err(FsError::Damaged);
                 }
                 self.survey = None;
-                self.space.fresh = true;
                 for (r, slot) in sv.roots.iter().zip(self.ring.iter_mut()) {
                     *slot = r.map(|r| r.generation);
                 }
-                let (ring_min, pinned, shared) = (self.ring_min(), !self.pinned.is_none(), self.space.saw_snapshot);
-                if let Some(mut l) = self.space.ledger.take() {
-                    let space = &self.space;
-                    l.after_walk(self.committed.generation, ring_min, shared, pinned, &|start, n| (start..start.saturating_add(n)).all(|b| space.used(b)));
-                    self.space.ledger = Some(l);
+                if let Goal::Mount { .. } = sv.goal {
+                    (self.map_mounted, self.space.touched) = (sv.from_map, false);
+                    self.mount_dead_whole = sv.from_map && best.dead_whole;
+                    self.dead_load = if self.mount_dead_whole { best.dead } else { Ptr::NONE };
+                    // A map kept from before the mount finished saw every change since: only a walk's map is
+                    // built from nothing.
+                    if let Some(k) = self.map.as_mut() {
+                        k.all = !sv.from_map;
+                    }
+                }
+                if sv.from_map {
+                    // Dead runs wait in the dead list: a reclaim may free them.
+                    self.space.fresh = false;
+                    // Leaves a walk left behind still hold blocks it freed: the next reclaim walks to free them.
+                    self.walk_wanted = best.sweep < map::leaves(best.blocks);
+                    let gen = self.committed.generation;
+                    if let Some(l) = self.space.ledger.as_mut() {
+                        if self.mount_dead_whole {
+                            l.resume(gen);
+                        }
+                    }
+                } else {
+                    self.space.fresh = true;
+                    let (ring_min, pinned, shared) = (self.ring_min(), !self.pinned.is_none(), self.space.saw_snapshot);
+                    if let Some(mut l) = self.space.ledger.take() {
+                        let space = &self.space;
+                        l.after_walk(self.committed.generation, ring_min, shared, pinned, &|start, n| (start..start.saturating_add(n)).all(|b| space.used(b)));
+                        self.space.ledger = Some(l);
+                    }
+                    self.walk_wanted = false;
+                    // The walk freed blocks without rewriting the leaves that hold them: refresh every leaf, a few
+                    // per commit.
+                    if let Some(k) = self.map.as_mut() {
+                        k.sweep = 0;
+                    }
                 }
                 // A scrub under way read the ring before this survey: the roots it holds may have left the ring and
                 // their blocks may be free now. It starts again.
@@ -682,7 +905,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
         // A survey under way comes first; it only reads, so a run that stops in it has nothing to undo.
         self.step_survey()?;
-        let (tree, dirty, committed, id) = (self.tree, self.dirty, self.committed, self.id);
+        let (tree, dirty, committed, id, dead_load) = (self.tree, self.dirty, self.committed, self.id, self.dead_load);
         let cp = self.dev.checkpoint();
         self.space.begin_op();
         self.keep = false;
@@ -694,7 +917,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 Err(FsError::Io(IoError::Pending))
             }
             Err(FsError::Io(IoError::Pending)) => {
-                (self.tree, self.dirty, self.committed, self.id) = (tree, dirty, committed, id);
+                (self.tree, self.dirty, self.committed, self.id, self.dead_load) = (tree, dirty, committed, id, dead_load);
                 self.dev.rollback(cp);
                 if !self.space.abort_op() {
                     self.needs_survey = true;
@@ -740,7 +963,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         raw_key(key)?;
         let n = self.space.take().ok_or(FsError::Full)?;
         self.dev.write(n, data)?;
-        let p = Ptr { a: n, b: 0, sum: sum(data) };
+        let p = Ptr { a: n, b: 0, sum: sum_in(DATA, data) };
         self.set(key, p)
     }
 
@@ -774,12 +997,77 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// Make everything since the last commit the device's state: flush what the new root names, write the
     /// root into the next slot of the ring, flush again. If power is lost before the second flush returns,
     /// the device holds either this commit or the one before it.
+    ///
+    /// With a map kept ([`Fs::keep_map`]), the commit also writes the map's changed leaves and the ledger's dead
+    /// list, before the first flush, so the same root publishes them.
     pub fn commit(&mut self) -> Result<(), FsError> {
         if !self.dirty {
             return Ok(());
         }
+        let r = self.commit_inner();
+        if r.is_err() && !self.space.logging {
+            // Not under [`Fs::run`], which undoes the whole operation: what this commit wrote is not published,
+            // so the leaves it wrote are dirty again, and the ledger cannot know what the next commit holds.
+            self.space.map_abort();
+            self.space.ledger_off();
+        }
+        r
+    }
+
+    fn commit_inner(&mut self) -> Result<(), FsError> {
+        self.load_dead()?;
+        let generation = (self.committed.generation + 1).max(self.floor);
+        if !self.space.logging {
+            self.space.written.fill(0);
+        }
+        let mut map_top = Ptr::NONE;
+        if let Some(k) = self.map.as_mut() {
+            let leaves = map::leaves(self.committed.blocks);
+            let sweep = if k.sweep < leaves { (k.sweep, k.sweep.saturating_add(map::SWEEP)) } else { (0, 0) };
+            let plan = map::Plan { all: k.all, sweep, leaves };
+            let height = map::height(self.committed.blocks);
+            let old = if k.all { Ptr::NONE } else { self.committed.map };
+            map_top = map::update(&mut self.dev, &mut self.space, k.bufs, &plan, height, old, 0)?;
+        }
+        // What this commit stops naming is known now, so the dead list it publishes holds it.
+        if let Some(l) = self.space.ledger.as_mut() {
+            l.seal(generation);
+            l.settle();
+        }
+        let (mut dead, mut dead_whole) = (Ptr::NONE, false);
+        if self.map.is_some() && self.space.ledger_on() {
+            // The last dead list is named only by the roots before this one: its blocks die with this commit. Its
+            // node is read whole before any is noted, so a read that must wait notes nothing.
+            let space = &mut self.space;
+            match map::dead_blocks(&mut self.dev, self.node, self.committed.dead, &mut |p| {
+                for n in [p.a, p.b] {
+                    if n != 0 {
+                        if let Some(l) = space.ledger.as_mut() {
+                            l.add_dead(n, 1, generation);
+                        }
+                    }
+                }
+            }) {
+                Ok(()) => {}
+                Err(FsError::Io(e @ (IoError::Pending | IoError::Unavailable))) => return Err(FsError::Io(e)),
+                // Unreadable: its blocks wait for a walk.
+                Err(_) => self.space.ledger_off(),
+            }
+            let n = self.space.ledger_waiting();
+            if self.space.ledger_on() && n <= map::DEAD_MAX {
+                if n > 0 {
+                    dead = map::write_dead(&mut self.dev, &mut self.space, self.node, &mut self.scratch, n)?;
+                }
+                dead_whole = true;
+            }
+        }
         self.dev.flush()?;
-        let next = Root { generation: (self.committed.generation + 1).max(self.floor), tree: self.tree, blocks: self.committed.blocks, id: self.id };
+        let leaves = map::leaves(self.committed.blocks);
+        let sweep = match self.map.as_ref() {
+            Some(k) if k.sweep < leaves => k.sweep.saturating_add(map::SWEEP),
+            _ => u64::MAX,
+        };
+        let next = Root { generation, tree: self.tree, blocks: self.committed.blocks, id: self.id, map: map_top, dead, dead_whole, sweep };
         next.encode(self.node);
         self.dev.write(Root::slot(next.generation), self.node)?;
         self.dev.flush_commit(next.generation)?;
@@ -789,11 +1077,49 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if let Some(r) = usize::try_from(Root::slot(next.generation)).ok().and_then(|i| self.ring.get_mut(i)) {
             *r = Some(next.generation);
         }
-        if let Some(l) = self.space.ledger.as_mut() {
-            l.seal(next.generation);
+        if let Some(k) = self.map.as_mut() {
+            k.all = false;
+            k.sweep = sweep;
+        }
+        if !self.space.logging {
+            self.space.written.fill(0);
         }
         // A root left the ring: a reclaim may now find more.
         self.space.fresh = false;
+        Ok(())
+    }
+
+    /// Read the dead list the store was mounted with into the ledger, once there is one that follows changes.
+    fn load_dead(&mut self) -> Result<(), FsError> {
+        if self.dead_load.is_none() || !self.space.ledger_on() {
+            return Ok(());
+        }
+        let r = self.read_dead();
+        match r {
+            Ok(()) => {}
+            Err(FsError::Io(e @ (IoError::Pending | IoError::Unavailable))) => return Err(FsError::Io(e)),
+            Err(_) => self.space.ledger_off(),
+        }
+        self.dead_load = Ptr::NONE;
+        Ok(())
+    }
+
+    /// The dead list's node goes into `node`, each block of runs into `scratch`.
+    fn read_dead(&mut self) -> Result<(), FsError> {
+        read_checked(&mut self.dev, self.dead_load, self.node)?;
+        let gen = self.committed.generation;
+        for c in 0..tree::FANOUT {
+            let e = tree::entry(self.node, c);
+            if e.is_none() {
+                continue;
+            }
+            read_checked(&mut self.dev, e, &mut self.scratch)?;
+            if let Some(l) = self.space.ledger.as_mut() {
+                // A run cannot have died after the root that lists it.
+                let mut add = |start: u64, len: u32, g: u64| l.add_dead(start, len, g.min(gen));
+                map::decode_dead(&self.scratch, &mut add)?;
+            }
+        }
         Ok(())
     }
 
@@ -807,7 +1133,8 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             self.commit()?;
         }
         if self.survey.is_none() {
-            if self.release_dead() {
+            self.load_dead()?;
+            if !self.walk_wanted && self.release_dead() {
                 return Ok(());
             }
             if self.space.fresh {
@@ -824,14 +1151,61 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         &self.space
     }
 
+    /// Whether the store was opened from its allocation map, without walking the trees ([`map`]).
+    pub fn mounted_from_map(&self) -> bool {
+        self.map_mounted
+    }
+
+    /// Start the allocator's next search at block `n` (tests: to spread a volume's blocks over many map leaves).
+    #[doc(hidden)]
+    pub fn seek_alloc(&mut self, n: u64) {
+        if n >= RING && n < self.space.blocks {
+            self.space.next = n;
+        }
+    }
+
     /// Keep an allocation ledger in the memory given: what each transaction stops naming
     /// ([`ledger`], `docs/storage/allocation-at-scale.md`), so a reclaim frees it without walking every tree.
     /// `events` holds what one commit (or a few, between reclaims) links and unlinks; `dead` what waits for the
     /// ring; `scratch` three blocks for reading what values name. Too little of either only means more walks.
     /// It is on from the next walk (the first reclaim after this walks).
     pub fn keep_ledger(&mut self, events: &'m mut [ledger::Event], dead: &'m mut [ledger::Dead], scratch: &'m mut [Block; 3]) {
-        self.space.ledger = Some(ledger::Ledger::new(events, dead, scratch));
+        let mut l = ledger::Ledger::new(events, dead, scratch);
+        if self.map_mounted && self.mount_dead_whole && !self.space.touched && self.survey.is_none() {
+            // Opened from a map whose dead list was whole: nothing died that the ledger does not know of.
+            l.resume(self.committed.generation);
+        } else {
+            self.dead_load = Ptr::NONE;
+        }
+        self.space.ledger = Some(l);
         self.space.fresh = false;
+    }
+
+    /// Write the allocation map in every commit ([`map`]), so a mount reads it instead of walking every tree.
+    /// `leaves` holds [`map::words`] words for this volume and `bufs` [`map::buffers`] blocks; [`FsError::Size`]
+    /// if either is short. Give a ledger too ([`Fs::keep_ledger`]): without one, the dead list is not kept, a
+    /// mount from the map keeps what waited until a walk, and every reclaim walks.
+    ///
+    /// The first commit after this writes the whole map, unless the store was opened from its map and nothing has
+    /// changed since: then only what changes is written.
+    pub fn keep_map(&mut self, leaves: &'m mut [u64], bufs: &'m mut [Block]) -> Result<(), FsError> {
+        let blocks = self.dev.blocks();
+        let half = map::words(blocks) / 2;
+        if leaves.len() < 2 * half || bufs.len() < map::buffers(blocks) {
+            return Err(FsError::Size);
+        }
+        let (dirty, written) = leaves.split_at_mut(half);
+        dirty.fill(0);
+        written.fill(0);
+        self.space.dirty = dirty;
+        self.space.written = written;
+        let all = !(self.map_mounted && !self.space.touched && self.survey.is_none());
+        if all && !self.committed.map.is_none() {
+            // The old map's blocks are not followed: the ledger cannot free them, and a walk will.
+            self.space.ledger_off();
+        }
+        self.map = Some(MapKeep { bufs, all, sweep: u64::MAX });
+        Ok(())
     }
 
     /// The oldest generation a root in the ring still has.
@@ -944,12 +1318,24 @@ pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mu
     Ok(())
 }
 
+/// Mark the blocks of the dead list `p`. One with no good copy of its node is left (its blocks are free to a
+/// walk; the list is read only by a mount from the map, which then turns the ledger off).
+fn mark_dead<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>, p: Ptr) -> Result<(), FsError> {
+    match map::dead_blocks(dev, node, p, &mut |q| {
+        space.mark(q.a);
+        space.mark(q.b);
+    }) {
+        Err(FsError::Io(e @ (IoError::Pending | IoError::Unavailable))) => Err(FsError::Io(e)),
+        _ => Ok(()),
+    }
+}
+
 /// Write `b` to two free blocks: the pointer to it.
 pub(crate) fn write_meta<D: BlockDev>(dev: &mut D, space: &mut Space<'_>, b: &Block) -> Result<Ptr, FsError> {
     let (a, c) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
     dev.write(a, b)?;
     dev.write(c, b)?;
-    Ok(Ptr { a, b: c, sum: sum(b) })
+    Ok(Ptr { a, b: c, sum: sum_in(META, b) })
 }
 
 /// Read the block `p` names into `out`, from whichever copy matches its sum.
@@ -966,7 +1352,7 @@ pub(crate) fn read_checked<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block) ->
             continue;
         }
         match dev.read(n, out) {
-            Ok(()) if sum(out) == p.sum => return Ok(()),
+            Ok(()) if p.matches(out) => return Ok(()),
             Err(IoError::Pending) => return Err(FsError::Io(IoError::Pending)),
             Err(IoError::Unavailable) => unanswered = true,
             _ => {}

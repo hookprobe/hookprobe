@@ -43,6 +43,8 @@ pub struct Event {
     len: u32,
     /// +1 linked, -1 unlinked, 0 taken from the allocator.
     kind: i8,
+    /// The operation that noted it ([`crate::Fs::run`]), so an undo keeps exactly the events from before it.
+    op: u16,
 }
 
 /// A dead run waiting for the ring: free once no root older than `gen` is left (0: free now).
@@ -86,11 +88,16 @@ pub(crate) struct Ledger<'m> {
     in_op: bool,
     /// Where the running operation started, to undo it.
     at_op: (usize, usize, usize, u64, usize, bool, bool),
+    /// The running operation's tag on the events it notes.
+    op: u16,
+    /// The running operation settled events from before it with its own (a commit settles before its last
+    /// writes, which may still be undone), so they no longer sit where they were.
+    mixed: bool,
 }
 
 impl<'m> Ledger<'m> {
     pub(crate) fn new(events: &'m mut [Event], dead: &'m mut [Dead], scratch: &'m mut [Block; 3]) -> Self {
-        Self { events, base: 0, sealed: 0, n: 0, sealed_gen: 0, dead, nd: 0, scratch, valid: false, from: 0, caught_up: false, drop_reads: 0, released: false, in_op: false, at_op: (0, 0, 0, 0, 0, false, false) }
+        Self { events, base: 0, sealed: 0, n: 0, sealed_gen: 0, dead, nd: 0, scratch, valid: false, from: 0, caught_up: false, drop_reads: 0, released: false, in_op: false, at_op: (0, 0, 0, 0, 0, false, false), op: 0, mixed: false }
     }
 
     pub(crate) fn valid(&self) -> bool {
@@ -104,7 +111,7 @@ impl<'m> Ledger<'m> {
 
     pub(crate) fn push(&mut self, start: u64, len: u64, kind: i8) {
         self.room(1);
-        push_raw(self.events, &mut self.n, &mut self.valid, start, len, kind);
+        push_raw(self.events, &mut self.n, &mut self.valid, start, len, kind, self.op);
     }
 
     /// Make room for `k` more events if the buffer is short of it, by folding the transaction's own events.
@@ -170,7 +177,8 @@ impl<'m> Ledger<'m> {
         self.room(2 + MAX_LISTS * (LIST_EXTENTS + 2));
         let Self { events, n, valid, scratch, .. } = self;
         let [rec, list, _] = &mut **scratch;
-        let r = names(dev, rec, list, key, e, &mut |s, l| push_raw(events, n, valid, s, l, kind));
+        let op = self.op;
+        let r = names(dev, rec, list, key, e, &mut |s, l| push_raw(events, n, valid, s, l, kind, op));
         match r {
             Err(FsError::Io(IoError::Pending)) => Err(FsError::Io(IoError::Pending)),
             Err(_) => {
@@ -247,13 +255,40 @@ impl<'m> Ledger<'m> {
     /// An operation starts ([`crate::Fs::run`]): what is settled is dropped, and where it starts is kept.
     pub(crate) fn begin_op(&mut self) {
         self.compact();
-        (self.released, self.in_op) = (false, true);
+        (self.released, self.in_op, self.mixed) = (false, true, false);
+        self.op = self.op.wrapping_add(1);
+        if self.op == 0 {
+            // The tag wrapped: no event left may carry the new one.
+            for e in self.events.iter_mut().take(self.n) {
+                e.op = 0;
+            }
+            self.op = 1;
+        }
         self.at_op = (self.base, self.sealed, self.n, self.sealed_gen, self.nd, self.valid, self.caught_up);
     }
 
     /// Undo the running operation. False if it gave blocks back, which an undo cannot take again: the space map
     /// is then rebuilt by a walk.
     pub(crate) fn abort_op(&mut self) -> bool {
+        if core::mem::take(&mut self.mixed) {
+            // Put the events from before the operation back in front of its own: they are the ones kept.
+            let (from, op) = (self.at_op.0, self.op);
+            let mut w = from;
+            for r in from..self.n.max(self.at_op.2) {
+                if let Some(e) = self.events.get(r).copied().filter(|e| e.op != op) {
+                    if let Some(slot) = self.events.get_mut(w) {
+                        *slot = e;
+                    }
+                    w += 1;
+                }
+            }
+            if w != self.at_op.2 {
+                (self.base, self.sealed, self.n, self.sealed_gen, self.nd) = (self.at_op.0, self.at_op.1, self.at_op.2, self.at_op.3, self.at_op.4);
+                self.in_op = false;
+                self.off();
+                return false;
+            }
+        }
         (self.base, self.sealed, self.n, self.sealed_gen, self.nd, self.valid, self.caught_up) = self.at_op;
         self.in_op = false;
         if core::mem::take(&mut self.released) {
@@ -293,6 +328,9 @@ impl<'m> Ledger<'m> {
             return;
         }
         if self.valid {
+            if self.in_op && b < self.at_op.2 && k > self.at_op.2 {
+                self.mixed = true;
+            }
             if let Some(ev) = self.events.get_mut(b..k) {
                 ev.sort_unstable_by_key(|e| (e.start, e.len));
             }
@@ -394,15 +432,35 @@ impl<'m> Ledger<'m> {
     pub fn waiting(&self) -> usize {
         self.nd
     }
+
+    /// On from commit `gen`, missing nothing: the store was mounted from a map whose dead list was whole
+    /// ([`crate::map`]), and that list is added by [`Ledger::add_dead`].
+    pub(crate) fn resume(&mut self, gen: u64) {
+        (self.valid, self.from, self.caught_up) = (true, gen, true);
+        (self.base, self.sealed) = (self.n, self.n);
+    }
+
+    /// A run that waits for the ring, known without an event (a dead list read back, or a block of one replaced).
+    pub(crate) fn add_dead(&mut self, start: u64, len: u32, gen: u64) {
+        if self.valid {
+            self.note(start, len, gen);
+        }
+    }
+
+    /// Dead run `i`, as (start, length, generation).
+    pub(crate) fn dead_at(&self, i: usize) -> Option<(u64, u32, u64)> {
+        self.dead.get(i).filter(|_| i < self.nd).map(|d| (d.start, d.len, d.gen))
+    }
 }
 
-fn push_raw(events: &mut [Event], n: &mut usize, valid: &mut bool, start: u64, len: u64, kind: i8) {
+#[allow(clippy::too_many_arguments)]
+fn push_raw(events: &mut [Event], n: &mut usize, valid: &mut bool, start: u64, len: u64, kind: i8, op: u16) {
     if !*valid || len == 0 {
         return;
     }
     match (events.get_mut(*n), u32::try_from(len)) {
         (Some(e), Ok(len)) => {
-            *e = Event { start, len, kind };
+            *e = Event { start, len, kind, op };
             *n += 1;
         }
         _ => {
