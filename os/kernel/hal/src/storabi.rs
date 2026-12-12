@@ -82,6 +82,18 @@ pub const H_N_REQ: usize = 60;
 /// In: block requests the kernel still holds for this service (submitted, not yet completed).
 pub const H_IN_FLIGHT: usize = 64;
 
+/// Out: what the service asks the kernel for (`WANT_*`).
+pub const H_WANT: usize = 68;
+/// Fresh entropy, please: delivered with [`EV_SEED`] in a later call, at most once per [`SEED_MIN_INTERVAL_S`].
+pub const WANT_SEED: u32 = 1;
+/// In, valid only when [`EV_SEED`] is set: `SEED_LEN` bytes of fresh entropy from the kernel's source, for the
+/// service's own DRBG (K9). The kernel wipes them from the page when the call returns.
+pub const H_SEED: usize = 0x80;
+pub const SEED_LEN: usize = 48;
+/// A service that asks more often than this is refused (it is not a way to drain the hardware source).
+pub const SEED_MIN_INTERVAL_S: u64 = 60;
+const _: () = assert!(H_WANT + 4 <= H_SEED && H_SEED + SEED_LEN <= 0x100);
+
 pub const RX_DESC: usize = 0x100;
 pub const TX_DESC: usize = 0x200;
 pub const DONE: usize = 0x300;
@@ -96,6 +108,9 @@ pub const EV_START: u32 = 1; // the first call after a load or a reset: no state
 pub const EV_DATAGRAM: u32 = 2;
 pub const EV_BLOCK: u32 = 4;
 pub const EV_DEADLINE: u32 = 8;
+/// `H_SEED` holds fresh entropy: with every start if the source gave any, and after `WANT_SEED`.
+/// A service that was started without it has no entropy and must generate nothing (fail closed).
+pub const EV_SEED: u32 = 16;
 
 pub const ST_OK: u32 = 0;
 pub const ST_BAD_ABI: u32 = 1;

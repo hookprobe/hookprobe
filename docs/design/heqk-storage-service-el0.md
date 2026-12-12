@@ -75,7 +75,8 @@ service: its writable pages are restored from the signed image, its queues are d
    service, measured on the CM5.
 3. **Memory.** The window is 1 MiB of image, 64 KiB of stack and 164 KiB shared. The engine's measured need (a
    32-block cache, a 64-entry queue) fits the image part; K11's budget table is not built.
-4. **Entropy (K9)** has no call yet.
+4. **Entropy (K9):** built, see "Entropy for the service" below. Whether storage keys may come from a DRBG
+   seeded this way is the operator's decision (it is the pattern accepted for el0-wpa on 2026-11-16, D-c).
 
 ## Step 2: the storage engine under the loop (`[P-stor-engine]`)
 
@@ -185,6 +186,25 @@ change: a datagram descriptor always had 16 address bytes and a family flag.
 The QEMU gate feeds frames to the kernel side directly. No IPv6 stack or NIC is involved yet, and the exerciser
 cannot be told to write to an IPv6 address that never wrote to it: that refusal is covered by the host test of the
 peer table only.
+
+## Entropy for the service (K9, `[P-stor-seed]`)
+
+The service runs its own DRBG; the kernel only seeds it. This is the pattern el0-wpa uses (operator decision D-c,
+2026-11-16), carried in the call page instead of a command:
+
+- **`EV_SEED`:** the call page holds 48 fresh bytes at `H_SEED`. Sent with every start, if the source gave any.
+- **`WANT_SEED`** (out, in `H_WANT`): the service asks for a reseed. It arrives in a later call. At most one per
+  60 s; an earlier request is refused and counted.
+- **Fail closed:** when the source refuses, the service is started without `EV_SEED`. It then has no entropy and
+  must generate nothing; it may ask at once.
+- The kernel wipes the bytes from the shared page when the call returns, and its own copy before the call.
+- **Source:** the hardware TRNG, strict, on the CM5; virtio-rng in the QEMU integration profile. Plain QEMU has no
+  entropy source, so the gate there uses a counter-derived test pattern that no key may come from; that branch is
+  not compiled into a CM5 build.
+
+The ABI version stays 1: the two header fields and the event bit were unused before, and a service that ignores
+them behaves as before. The gate proves the hand-over rules, not the quality of the entropy: the TRNG path is
+compiled for the CM5 but no row exercises it yet.
 
 ## Next steps
 
