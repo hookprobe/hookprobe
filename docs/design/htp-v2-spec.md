@@ -5,6 +5,10 @@ Status: **specification for review, not frozen.** Decided by ADR 0083 (operator,
 protocol for remote access, carried to user devices only by the HookProbe app (`hookprobe-client-app.md`). It
 builds on ADR 0004 (HTP kept, its handshake hardened).
 
+**Session layer built (2026-12-12), host-tested, outside the kernel:** `os/conductor/htp-wire` implements sections
+4 to 7 (the outer header, records bound to it, the window, key epochs, the session table by index, roaming, the
+tunnel contents), sans-IO and no_std, with 8 tests (`tests/session.rs`). The kernel has not adopted it yet.
+
 Each section says what is **built** (in `os/kernel/kernel/src/securechannel.rs` and `edge.rs`, QEMU-proven, not
 yet on metal or on a real network) and what is **new** (specified here, not built).
 

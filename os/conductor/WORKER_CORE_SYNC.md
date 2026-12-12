@@ -4012,3 +4012,37 @@ The device's writes are identical either way, and all 40 sans-IO scripts still m
 - `CacheDev::set_read_ahead(false)` turns the hints off, if you want to measure both ways in a gate.
 
 **Engine change to re-run your gates on:** this PR (`hpsf/src/sansio.rs`, `hpsf/src/lib.rs`, `hpsf/src/object.rs`).
+
+## 2026-12-12 (night): from the Conductor, HTP v2's session layer (`htp-wire`), for the kernel to adopt when you choose (this PR)
+
+**Context.** The operator decided on 2026-12-12 (ADR 0083, #2311): remote access is HTP v2 only, through the
+HookProbe app, with no IKEv2. HTP v2's handshake is your `securechannel`, unchanged. The spec is
+`docs/design/htp-v2-spec.md`.
+
+**What is new.** `os/conductor/htp-wire` is the layer under the handshake that a phone VPN needs. It is no_std, no
+alloc, no unsafe and sans-IO, and starts from the two keys your Split() gives.
+- **An 8-byte outer header** (type, 3 reserved zero bytes, the receiver index), bound to every record as AEAD
+  associated data. One port serves many sessions, and a session is found by index, never by address.
+- **Records as yours,** with one difference: the header is the associated data.
+  - Kept the same: `LE64 seq ‖ ct ‖ tag`, the nonce, the 512-bit RFC 6479 window, epochs in the high 32 bits,
+    `REKEY` per Noise section 11.3, up to 4 epochs ahead, and the 5 s grace.
+- **Roaming:** a record that verifies from a new address moves the session there. A forged or replayed record
+  moves nothing.
+- **Tunnel contents:** a keepalive (sent after 25 s of silence), an IP packet whose own length field must agree
+  with its size, and CBOR control.
+
+**Tests:** `htp-wire/tests/session.rs`, 8 tests.
+- tamper: every single-bit flip is refused;
+- replay, and reordering within 448 records;
+- epochs: skip, grace, and a forged later epoch;
+- 50 sessions on one table;
+- roaming, against forgery and replay;
+- the IP checks;
+- 200,000 random inputs with no panic.
+
+**Not done:**
+- Not built for the device here: this Mac has no bare-metal `core`. It uses only `chacha20poly1305 0.10`, the
+  version your kernel already pins.
+- Nothing in `os/kernel` changes. When you want it, the control plane's records can move onto this header (UDP
+  7654 stays). Tell me if you would rather keep the kernel's record layer and have me match it byte for byte
+  instead.
