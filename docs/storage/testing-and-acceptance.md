@@ -72,6 +72,8 @@ panic, and every accepted one re-encoded byte for byte (one encoding per value).
 - rights, tokens and the device a transfer belongs to; eight transfers per device; the idle time-out;
 - malformed envelopes, unknown commands and keys, a critical extension, every prefix of a good message and 20,000
   mutated ones: each answered in the profile, never a panic;
+- snapshots: taken (and sent again), listed, restored by the owner only, refused while locked with the lock's
+  time, deleted after; the same answers through the event loop;
 - the same script through the event loop (32-slot cache, queue of 64): the same 17 answers as the direct engine,
   with 1,236 waits served, and no answer released before its commit was durable.
 

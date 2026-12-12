@@ -117,7 +117,7 @@ fn measure_the_walk_against_the_number_of_objects_and_chunks() {
 /// Rounds of what a photo library does between two reclaims: one new object, one deleted, a commit, a reclaim. On
 /// a volume of `objects` objects, with the ledger or without: (blocks read per round, median and largest; rounds
 /// whose reclaim walked).
-fn rounds(objects: usize, ledger: bool) -> (u64, u64, usize) {
+fn rounds(objects: usize, ledger: bool, snapshot: bool) -> (u64, u64, usize) {
     let mut d = Sparse::new(TIB2);
     Fs::format(&mut d).unwrap();
     let data = chunk(1);
@@ -139,6 +139,9 @@ fn rounds(objects: usize, ledger: bool) -> (u64, u64, usize) {
         }
     }
     fs.commit().unwrap();
+    if snapshot {
+        fs.create_snapshot(0, 0, b"daily").unwrap();
+    }
     if ledger {
         fs.keep_ledger(&mut events, &mut dead, &mut scratch);
     }
@@ -165,8 +168,8 @@ fn rounds(objects: usize, ledger: bool) -> (u64, u64, usize) {
 fn measure_the_ledger_against_the_walk() {
     println!("{:>8} | {:>12} {:>10} {:>6} | {:>12} {:>10} {:>6}", "objects", "walk median", "largest", "walks", "ledger median", "largest", "walks");
     for objects in [1_000, 16_000, 64_000] {
-        let (wm, wl, ww) = rounds(objects, false);
-        let (lm, ll, lw) = rounds(objects, true);
+        let (wm, wl, ww) = rounds(objects, false, false);
+        let (lm, ll, lw) = rounds(objects, true, false);
         println!("{objects:>8} | {wm:>12} {wl:>10} {ww:>6} | {lm:>12} {ll:>10} {lw:>6}");
     }
 }
@@ -239,5 +242,16 @@ fn measure_the_map_against_the_walk() {
         drop(fs);
         let map_reads = d.reads;
         println!("{objects:>8} | {walk_reads:>11} {walk_ms:>8} | {map_reads:>10} {map_ms:>7} | {plain:>13} {with_map:>13}");
+    }
+}
+
+#[test]
+#[ignore = "measurement: what one snapshot costs a reclaim with the allocation ledger"]
+fn measure_the_ledger_with_a_snapshot() {
+    println!("{:>8} | {:>14} {:>6} | {:>16} {:>6}", "objects", "ledger median", "walks", "+1 snapshot med.", "walks");
+    for objects in [1_000, 16_000, 64_000] {
+        let (lm, _, lw) = rounds(objects, true, false);
+        let (sm, _, sw) = rounds(objects, true, true);
+        println!("{objects:>8} | {lm:>14} {lw:>6} | {sm:>16} {sw:>6}");
     }
 }
