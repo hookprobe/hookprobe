@@ -49,11 +49,21 @@ fn block(fill: u8) -> Block {
 
 type Model = BTreeMap<u64, u8>;
 
-/// What `disk` holds: its generation and every key of the test with its fill byte.
+/// What `disk` holds: its generation and every key of the test with its fill byte. A mount from the allocation
+/// map must keep every block a full walk keeps (a recovery mount walks): the map's oracle, at every cut.
 fn read_back(disk: Ram) -> Result<(u64, Model, Ram), FsError> {
     let mut bitmap = vec![0u64; Space::words(DISK as u64)];
     let mut node = [0u8; BLOCK];
     let mut fs = Fs::mount(disk, &mut bitmap, &mut node)?;
+    if fs.mounted_from_map() {
+        let mut bits = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let (walk, _) = Fs::mount_recover(fs.dev_mut().clone(), &mut bits, &mut node)?;
+        for b in 0..DISK as u64 {
+            assert!(!walk.space().used(b) || fs.space().used(b), "block {b}: the map misses a block the walk keeps");
+        }
+        MAP_MOUNTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let mut got = Model::new();
     let mut out = [0u8; BLOCK];
     for key in KEYS.into_iter().chain([7]) {
@@ -73,9 +83,11 @@ impl Rng {
     }
 }
 
+static MAP_MOUNTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write() {
-    harness(false);
+    harness(false, false);
 }
 
 /// The same with an allocation ledger (`hpsf::ledger`): a reclaim then frees what died without walking, on a store
@@ -83,10 +95,17 @@ fn every_short_sequence_survives_a_cut_at_every_write() {
 /// sequence, and the cut that mounts an older root finds it damaged.
 #[test]
 fn every_short_sequence_survives_a_cut_at_every_write_with_the_ledger() {
-    harness(true);
+    harness(true, false);
 }
 
-fn harness(ledger: bool) {
+/// The same with the allocation map and the ledger (`hpsf::map`, ADR 0079 amendment 1): every disk after every
+/// cut mounts from its map where the root has one, and that mount must keep every block a full walk keeps.
+#[test]
+fn every_short_sequence_survives_a_cut_at_every_write_with_the_map() {
+    harness(true, true);
+}
+
+fn harness(ledger: bool, map: bool) {
     // The store every sequence starts from: key 0 committed with fill 100 (with the ledger, ten times, so every
     // slot of the ring holds a root).
     let mut base = Ram::new(DISK);
@@ -94,7 +113,12 @@ fn harness(ledger: bool) {
     let base = {
         let mut bitmap = vec![0u64; Space::words(DISK as u64)];
         let mut node = [0u8; BLOCK];
+        let mut leaves = vec![0u64; hpsf::map::words(DISK as u64)];
+        let mut bufs = vec![[0u8; BLOCK]; hpsf::map::buffers(DISK as u64)];
         let mut fs = Fs::mount(base, &mut bitmap, &mut node).unwrap();
+        if map {
+            fs.keep_map(&mut leaves, &mut bufs).unwrap();
+        }
         for _ in 0..if ledger { 10 } else { 1 } {
             fs.put(KEYS[0], &block(100)).unwrap();
             fs.commit().unwrap();
@@ -130,12 +154,18 @@ fn harness(ledger: bool) {
         let mut events = vec![hpsf::ledger::Event::default(); 512];
         let mut dead = vec![hpsf::ledger::Dead::default(); 256];
         let mut scratch = [[0u8; BLOCK]; 3];
+        let mut leaves = vec![0u64; hpsf::map::words(DISK as u64)];
+        let mut bufs = vec![[0u8; BLOCK]; hpsf::map::buffers(DISK as u64)];
         let mut fs = Fs::mount(Recorder::new(base.clone()), &mut bitmap, &mut node).unwrap();
+        assert_eq!(fs.mounted_from_map(), map);
         if ledger {
-            // On from a walk: nothing changed yet, so it writes nothing.
+            // On from a walk (or from the map's dead list): nothing changed yet, so it writes nothing.
             fs.keep_ledger(&mut events, &mut dead, &mut scratch);
             fs.reclaim().unwrap();
             assert!(fs.space().ledger_valid());
+        }
+        if map {
+            fs.keep_map(&mut leaves, &mut bufs).unwrap();
         }
         for (oi, op) in seq.iter().chain([&Op::Commit]).enumerate() {
             let fill = (si * 4 + oi) as u8 % 90 + 1;
@@ -217,8 +247,12 @@ fn harness(ledger: bool) {
             }
         }
     }
-    println!("crash harness (ledger {ledger}): {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight", sequences.len());
+    let from_map = MAP_MOUNTS.load(std::sync::atomic::Ordering::Relaxed);
+    println!("crash harness (ledger {ledger}, map {map}): {} sequences, {cuts} cuts, {disks} disks mounted; {older_seen} at the confirmed commit, {in_flight_seen} at the commit in flight; {from_map} mounts from a map checked against the walk (all runs so far)", sequences.len());
     assert!(in_flight_seen > 0 && older_seen > 0);
+    if map {
+        assert!(from_map > 0);
+    }
 }
 
 /// The committed state of every generation the sequence (with its final commit) produces.

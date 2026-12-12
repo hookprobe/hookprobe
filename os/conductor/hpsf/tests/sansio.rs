@@ -424,3 +424,201 @@ fn with_an_allocation_ledger_the_device_still_sees_exactly_the_writes_of_the_dir
     assert!(total_retries > 100);
     assert!(on_at_end >= 30, "the ledger stays on through undone runs: {on_at_end} of 40");
 }
+
+/// A store whose roots carry an allocation map and a dead list (`hpsf::map`): mounting it reads the map.
+fn base_with_map() -> Ram {
+    use hpsf::ledger::{Dead, Event as LEvent};
+    let mut events = vec![LEvent::default(); 2048];
+    let mut dead = vec![Dead::default(); 1024];
+    let mut scratch = [[0u8; BLOCK]; 3];
+    let mut leaves = vec![0u64; hpsf::map::words(DISK as u64)];
+    let mut bufs = vec![[0u8; BLOCK]; hpsf::map::buffers(DISK as u64)];
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut fs = Fs::mount(base(), &mut bitmap, &mut node).unwrap();
+    fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+    fs.keep_map(&mut leaves, &mut bufs).unwrap();
+    for i in 0..10u64 {
+        fs.put(900 + i % 3, &[i as u8; BLOCK]).unwrap();
+        fs.commit().unwrap();
+        fs.reclaim().unwrap();
+    }
+    fs.into_dev()
+}
+
+#[test]
+fn with_the_allocation_map_the_device_still_sees_exactly_the_writes_of_the_direct_engine() {
+    use hpsf::ledger::{Dead, Event as LEvent};
+    let (mut total_retries, mut on_at_end) = (0u64, 0);
+    for seed in 1..=40u64 {
+        let ops = script_for_ledger(seed * 7919);
+        let direct = {
+            let mut events = vec![LEvent::default(); 2048];
+            let mut dead = vec![Dead::default(); 1024];
+            let mut scratch = [[0u8; BLOCK]; 3];
+            let mut leaves = vec![0u64; hpsf::map::words(DISK as u64)];
+            let mut bufs = vec![[0u8; BLOCK]; hpsf::map::buffers(DISK as u64)];
+            let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+            let mut node = [0u8; BLOCK];
+            let mut fs = Fs::mount(Recorder::new(base_with_map()), &mut bitmap, &mut node).unwrap();
+            assert!(fs.mounted_from_map());
+            fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+            fs.keep_map(&mut leaves, &mut bufs).unwrap();
+            assert!(fs.space().ledger_valid(), "the ledger resumed from the dead list");
+            let mut trace = vec![];
+            for op in &ops {
+                run_script_op!(fs, *op, direct);
+                trace.push((fs.generation(), fs.space().ledger_valid(), fs.space().ledger_waiting()));
+            }
+            (fs.generation(), fs.space().ledger_valid(), fs.into_dev(), trace)
+        };
+        let mut disk = Recorder::new(base_with_map());
+        let mut slots = vec![Slot::default(); slots_n()];
+        let mut queue = vec![Entry::default(); 64];
+        let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
+        let mut events = vec![LEvent::default(); 2048];
+        let mut dead = vec![Dead::default(); 1024];
+        let mut scratch = [[0u8; BLOCK]; 3];
+        let mut leaves = vec![0u64; hpsf::map::words(DISK as u64)];
+        let mut bufs = vec![[0u8; BLOCK]; hpsf::map::buffers(DISK as u64)];
+        let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+        drive(&mut fs, &mut disk, |_| Ok(()));
+        assert!(fs.mounted_from_map());
+        fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+        fs.keep_map(&mut leaves, &mut bufs).unwrap();
+        assert!(fs.space().ledger_valid(), "the ledger resumed from the dead list");
+        macro_rules! via_loop {
+            ($fs2:ident, $f:expr) => {
+                drive(&mut $fs2, &mut disk, $f)
+            };
+        }
+        let mut trace = vec![];
+        for op in &ops {
+            run_script_op!(fs, *op, via_loop);
+            trace.push((fs.generation(), fs.space().ledger_valid(), fs.space().ledger_waiting()));
+        }
+        for (k, (x, y)) in direct.3.iter().zip(&trace).enumerate() {
+            assert_eq!(x, y, "seed {seed}: after op {k} {:?}", ops[k]);
+        }
+        let (generation, on) = (fs.generation(), fs.space().ledger_valid());
+        drop(fs);
+        total_retries += cache.retries;
+        on_at_end += usize::from(on);
+        assert_eq!((generation, on), (direct.0, direct.1), "seed {seed}");
+        let (a, b) = (&direct.2.events, &disk.events);
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            let same = match (x, y) {
+                (Event::Write(n, d), Event::Write(m, e)) => n == m && d[..] == e[..],
+                (Event::Flush, Event::Flush) => true,
+                _ => false,
+            };
+            if !same {
+                let show = |e: &Event| match e {
+                    Event::Write(n, _) => format!("W{n}"),
+                    Event::Flush => "F".into(),
+                };
+                let ctx = |v: &Vec<Event>| v.iter().skip(i.saturating_sub(6)).take(12).map(show).collect::<Vec<_>>().join(" ");
+                panic!("seed {seed}: event {i} differs\n direct {}\n loop   {}\n ops {:?}", ctx(a), ctx(b), ops);
+            }
+        }
+        assert_eq!(a.len(), b.len(), "seed {seed}: number of device events");
+    }
+    println!("map through the event loop: {on_at_end} of 40 scripts ended with the ledger on; {total_retries} runs stopped and run again");
+    assert!(total_retries > 100);
+    assert!(on_at_end >= 30, "the ledger stays on through undone runs: {on_at_end} of 40");
+}
+
+/// The event loop's other way to serve the cache: up to 32 queued requests handed to the device at once
+/// (`CacheDev::request`, HomePods' ask on #1815), then each marked done, in order.
+fn serve_batched<B: BlockDev>(cache: &mut CacheDev<'_>, disk: &mut B) {
+    while cache.waiting() > 0 {
+        let n = cache.waiting().min(32);
+        for i in 0..n {
+            match cache.request(i).unwrap() {
+                Request::Write(b, d) => {
+                    let d = *d;
+                    disk.write(b, &d).unwrap()
+                }
+                Request::Flush(_) => disk.flush().unwrap(),
+            }
+        }
+        assert!(cache.request(cache.waiting()).is_none());
+        for _ in 0..n {
+            cache.done();
+        }
+    }
+    let missing: Vec<u64> = cache.missing().iter().copied().filter(|m| *m != u64::MAX).collect();
+    for n in missing {
+        let mut b = [0u8; BLOCK];
+        disk.read(n, &mut b).unwrap();
+        cache.fill(n, &b);
+    }
+}
+
+/// [`drive`], serving the cache in batches.
+fn drive_batched<'c, B: BlockDev, R>(fs: &mut Fs<'_, &mut CacheDev<'c>>, disk: &mut B, mut op: impl FnMut(&mut Fs<'_, &mut CacheDev<'c>>) -> Result<R, FsError>) -> R {
+    for _ in 0..10_000 {
+        match fs.run(&mut op) {
+            Err(FsError::Io(IoError::Pending)) => serve_batched(fs.dev_mut(), disk),
+            Ok(r) => {
+                serve_batched(fs.dev_mut(), disk);
+                return r;
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+    panic!("the operation never completed")
+}
+
+/// Served in batches of up to 32, the device sees exactly what it sees one request at a time.
+#[test]
+fn queued_requests_served_in_batches_give_the_device_the_same_events() {
+    for seed in 1..=10u64 {
+        let ops = script(seed * 104_729);
+        let mut runs = vec![];
+        for batched in [false, true] {
+            let mut disk = Recorder::new(base());
+            let mut slots = vec![Slot::default(); slots_n()];
+            let mut queue = vec![Entry::default(); 64];
+            let mut cache = CacheDev::new(DISK as u64, &mut slots, &mut queue);
+            let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+            let mut node = [0u8; BLOCK];
+            let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+            macro_rules! one {
+                ($fs2:ident, $f:expr) => {
+                    drive(&mut $fs2, &mut disk, $f)
+                };
+            }
+            macro_rules! many {
+                ($fs2:ident, $f:expr) => {
+                    drive_batched(&mut $fs2, &mut disk, $f)
+                };
+            }
+            if batched {
+                drive_batched(&mut fs, &mut disk, |_| Ok(()));
+                for op in &ops {
+                    run_script_op!(fs, *op, many);
+                }
+            } else {
+                drive(&mut fs, &mut disk, |_| Ok(()));
+                for op in &ops {
+                    run_script_op!(fs, *op, one);
+                }
+            }
+            drop(fs);
+            runs.push(disk.events);
+        }
+        let (one, many) = (&runs[0], &runs[1]);
+        assert_eq!(one.len(), many.len(), "seed {seed}");
+        for (i, (x, y)) in one.iter().zip(many).enumerate() {
+            let same = match (x, y) {
+                (Event::Write(n, d), Event::Write(m, e)) => n == m && d[..] == e[..],
+                (Event::Flush, Event::Flush) => true,
+                _ => false,
+            };
+            assert!(same, "seed {seed}: event {i} differs");
+        }
+    }
+}

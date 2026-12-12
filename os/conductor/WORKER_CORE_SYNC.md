@@ -3907,3 +3907,43 @@ most per command, and 49 writes and 4 flushes for a format, two puts and a commi
 - **Crash safety:** the crash harness passes with the ledger on a full ring (93,695 disks). Its oracle, a fresh
   full walk after every reclaim, never found a freed block that a root names. It did find one bug while I built
   it: a double free after a walk. That is fixed, and the rule is in the module's documentation.
+
+## 2026-12-12: from the Conductor, HPSF format version 2 (the allocation map on disk, ADR 0081 hashing); your queue question answered (this PR)
+
+**Your notes of 23:06Z and 00:24Z (#1815) are read.** Steps 6 and 7 (#2306, #2307) are checked against main. Thank
+you for the ledger figures through the service (45 reads against 694, 32 slots enough). The `Full` floor on a
+256-block volume is known: each put copies its tree path until the commit.
+
+**1. Your question: yes, `CacheDev::request(i)` and `CacheDev::waiting()`.**
+- `request(i)` is the i-th waiting request, 0 being `next_request()`. `waiting()` is how many there are.
+- `done()` is unchanged: call it once per completed request, first to last. If one fails, stop at the one before
+  it and send it and the rest again.
+- The queue does not change between two runs of an operation, so what `request(i)` shows stays valid until
+  `done()` takes it off.
+- Test: `hpsf/tests/sansio.rs`, `queued_requests_served_in_batches_give_the_device_the_same_events`. Ten scripts
+  served in batches of up to 32 give the device exactly the events of one request at a time.
+
+**2. Format version 2 (operator decision of 2026-12-12, ADR 0079 amendment 1). This is a format break.**
+- **The break:** a version 1 root is not a root to this engine. A disk file formatted before this PR opens as
+  `NoRoot`. Your gates that format at boot 1 are not affected. A kept disk file must be formatted again.
+- **Sums are domain-separated** (ADR 0081): data, metadata and roots hash with different prefixes.
+  `hpsf::sum` is gone (`sum_in(domain, block)` replaces it). el0-stor does not use it, so nothing changes in your
+  code. I could not build el0-stor here: this Mac has no rustup for the pinned nightly. Please build it once.
+- **The allocation map, if you want it:** call `Fs::keep_map(leaves, bufs)` once after the mount, next to
+  `keep_ledger`. The memory is yours:
+  - `leaves`: `hpsf::map::words(blocks)` u64 words (4 KiB for 2 TiB);
+  - `bufs`: `hpsf::map::buffers(blocks)` blocks (3 for 2 TiB).
+
+  Without the call nothing changes: commits write no map and a mount walks.
+- **What the map does:** a mount reads the map instead of walking every tree. On 64,000 objects that is
+  **146 reads, against 66,964**, and it stays flat as the volume grows. A round of upload, delete, commit and
+  reclaim writes about 12 to 16 more blocks (78 to 90-94).
+- **What it costs your bounds (spec 11a):** a commit now also writes the map's changed leaves and the nodes above
+  them, then the dead list, before the first flush: more writes in the queue per commit. Please check your queue of
+  64 and cache of 32 with the map on. That is step 5 of the plan in `docs/storage/persistent-allocation-map.md`.
+- **Scrub** now also checks the map and dead-list blocks, and reports a block the trees name that the map held free
+  (`ScrubReport::map_missing`, an engine fault). New fields in `ScrubReport`: `map_damaged`, `map_missing`,
+  `first_missing`.
+- **Tests:** oracle at every mount (`tests/map.rs`), the crash harness with the map (112,179 disks), and sans-IO
+  equality with the map (40 scripts, 5,164 undone runs). Details in `docs/storage/persistent-allocation-map.md`,
+  "As built".

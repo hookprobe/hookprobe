@@ -7,7 +7,7 @@
 //! which is what lets an older root in the ring remain whole.
 //!
 //! No node is kept in memory: every step reads the one scratch block again, verified against its parent.
-use crate::{read_checked, sum, Block, BlockDev, FsError, Ptr, Space, BLOCK};
+use crate::{read_checked, sum_in, META, Block, BlockDev, FsError, Ptr, Space, BLOCK};
 
 /// Pointers in a node.
 pub const FANOUT: usize = BLOCK / Ptr::BYTES;
@@ -83,7 +83,7 @@ pub fn update<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>,
         let (a, b) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
         dev.write(a, node)?;
         dev.write(b, node)?;
-        child = Ptr { a, b, sum: sum(node) };
+        child = Ptr { a, b, sum: sum_in(META, node) };
         space.note_ptr(child, 1);
     }
     Ok(child)
@@ -161,7 +161,7 @@ fn clear_level<D: BlockDev>(dev: &mut D, node: &mut Block, space: &mut Space<'_>
     let (a, b) = (space.take().ok_or(FsError::Full)?, space.take().ok_or(FsError::Full)?);
     dev.write(a, node)?;
     dev.write(b, node)?;
-    let n = Ptr { a, b, sum: sum(node) };
+    let n = Ptr { a, b, sum: sum_in(META, node) };
     space.note_ptr(n, 1);
     Ok(n)
 }
@@ -238,7 +238,7 @@ fn each_level<D: BlockDev>(dev: &mut D, node: &mut Block, p: Ptr, level: u32, pr
 /// read.
 pub(crate) fn reread<D: BlockDev>(dev: &mut D, p: Ptr, node: &mut Block) -> Result<(), FsError> {
     match dev.read(p.a, node) {
-        Ok(()) if sum(node) == p.sum => {}
+        Ok(()) if p.matches(node) => {}
         Err(crate::IoError::Pending) => return Err(FsError::Io(crate::IoError::Pending)),
         _ => read_checked(dev, p, node)?,
     }
