@@ -168,11 +168,44 @@ The round's cost no longer grows with the volume. The 131 reads are the round's 
 (reading the record it drops) and the commit. On a 700,000-object photo library, a reclaim goes from about 720,000
 reads (an hour or two on a USB hard disk) to about the cost of the change.
 
+### With one snapshot (measured 2026-12-12)
+
+`tests/scale.rs`, ignored test `measure_the_ledger_with_a_snapshot`: the same rounds, with the ledger kept and one
+snapshot taken before them.
+
+| Objects | Ledger, no snapshot: reads per round (median) | Ledger, one snapshot: reads per round (median) | Rounds that walked |
+|---:|---:|---:|---:|
+| 1,000 | 131 | 1,402 | 24 of 24 |
+| 16,000 | 131 | 17,582 | 24 of 24 |
+| 64,000 | 131 | 67,322 | 24 of 24 |
+
+**One snapshot puts every reclaim back to the full walk.** A snapshot's tree shares blocks with the working tree,
+so the ledger cannot tell whether a block the working tree drops is still named by a snapshot, and turns itself
+off. The product keeps snapshots as its protection against ransomware (locked, taken daily), so this is the
+normal state of a home NAS, not an edge case.
+
+**What would fix it, for the operator's decision (a format change).** Each snapshot keeps the allocation map of
+the commit it names: one pointer, since the map is copy-on-write and already on disk. The rule then follows:
+- A block named by any live snapshot was in use when the newest snapshot was taken. The blocks of older snapshots
+  are never freed while those snapshots live, so they were still in use then.
+- So a block the ledger finds dead is freed only if it is not set in the newest snapshot's map, or if it died
+  before that snapshot was taken.
+- Deleting a snapshot (rare, and done by the owner's schedule) runs one walk, which frees what only it held.
+
+What it costs:
+- a format change: a map pointer in the snapshot record;
+- about one map-leaf read per reclaim round;
+- a bounded leak until the next walk (blocks in use at snapshot time that no snapshot names, such as the map's
+  own blocks).
+
+It is not built: the format is ADR 0079's, and the decision is the operator's.
+
 ## Proposed order
 
 - **Option 1: built** (above). Still open in it:
-  - snapshots (they turn it off; counting snapshot trees, or the lookup the first design proposed, is the next step
-    if snapshots are common);
+  - snapshots: they turn it off, and every reclaim walks (measured above, 67,322 reads per round at 64,000
+    objects). Snapshots are the normal state of the product, so this is the next step, with a format change for the
+    operator to decide (sketched above);
   - objects above 680 chunks;
   - the secondary's writes during a replication pass.
 - **Option 2 is for the operator to decide**, after option 1. It is the only one of the three that makes attaching

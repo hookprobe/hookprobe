@@ -138,12 +138,17 @@ detail is a generation or an index, never a secret.
 | 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data |
 | 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
 | 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent) |
+| 0x50 | `CREATE_SNAPSHOT` | 0 number (0 to 63), 1 locked until (seconds; 0 none), 2 label (encrypted) | 0 number, 1 generation it names, 2 root generation |
+| 0x51 | `RESTORE_SNAPSHOT` | 0 number | 0 root generation |
+| 0x52 | `LIST_SNAPSHOTS` | 0 cursor | 0 `[[number, generation, locked until, label]…]` (at most 8), 1 next cursor or null |
+| 0x53 | `DELETE_SNAPSHOT` | 0 number | 0 root generation |
 
 **Error codes:**
 - 1 bad message, 2 unsupported version, 3 unknown command, 4 unsupported extension;
 - 5 denied, 6 not found, 7 conflict (detail: the generation the object is at), 8 too many transfers;
 - 9 bad transfer, 10 incomplete, 11 mismatch, 12 too large;
-- 13 full, 14 damaged, 15 unavailable (send again), 16 busy (send again).
+- 13 full, 14 damaged, 15 unavailable (send again), 16 busy (send again);
+- 17 exists (another snapshot has that number), 18 locked (detail: the time it is locked until).
 
 **The rules it enforces:**
 - **Concurrent modification.** A commit or a delete names the generation the client last saw (0 for none). If
@@ -154,6 +159,13 @@ detail is a generation or an index, never a secret.
   - After the node forgot the transfer, the object it made is compared with what the client sends (chunk count,
     Merkle root, manifest), and the same generation is answered if they agree.
   - A delete of an object already gone succeeds.
+- **Snapshots are of the whole volume**, every namespace.
+  - Taking or deleting one needs the snapshot right.
+  - Restoring needs the owner's right, because it changes every namespace.
+  - A lock holds against every device: removing a locked snapshot needs the owner's signed recovery request and a
+    notice period (threat model E3), which this slice does not take.
+  - A snapshot request sent again is answered again if the snapshot it made is there (same number, lock and
+    label). A delete of one already gone succeeds.
 - **Answers after durability.** An answer that reports a commit is released only once the device has confirmed
   that commit (section 8).
 - **Transfers.**
