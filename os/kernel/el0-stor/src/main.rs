@@ -75,8 +75,11 @@ struct State {
     waiting: u32,
     deadline: u64,
     tick_to: Dgram,
+    /// K9: seeds received since the start, and the XOR fold of the last (a real service feeds its DRBG instead).
+    seeds: u32,
+    seed_fold: u64,
 }
-static mut ST: State = State { calls: 0, starts: 0, job: Job::Idle, who: Z, lba: 0, count: 0, next_id: 1, waiting: 0, deadline: NO_DEADLINE, tick_to: Z };
+static mut ST: State = State { calls: 0, starts: 0, job: Job::Idle, who: Z, lba: 0, count: 0, next_id: 1, waiting: 0, deadline: NO_DEADLINE, tick_to: Z, seeds: 0, seed_fold: 0 };
 pub const Z: Dgram = Dgram { addr: [0; 16], port: 0, len: 0, iface: 0, v6: false };
 
 /// What one call returns.
@@ -135,6 +138,11 @@ pub extern "C" fn _start() -> ! {
         st.starts += 1;
     }
     st.calls += 1;
+    if events & EV_SEED != 0 {
+        st.seeds += 1;
+        st.seed_fold = (0..SEED_LEN / 8).fold(0u64, |a, k| a.rotate_left(7).wrapping_add(rd64(H_SEED + 8 * k)));
+    }
+    let mut want = 0u32;
     let mut out = Out { ntx: 0, nreq: 0 };
 
     // ---- completions: advance the running job ----
@@ -219,6 +227,17 @@ pub extern "C" fn _start() -> ! {
         }
         match pl.first().copied() {
             Some(b'E') => out.send(&d, pl),
+            Some(b'Z') => {
+                // what it holds, in the engine's answer form: status = seeds received, one value = the fold
+                let mut m = [b'Z'; 13];
+                m[1..5].copy_from_slice(&st.seeds.to_le_bytes());
+                m[5..13].copy_from_slice(&st.seed_fold.to_le_bytes());
+                out.send(&d, &m);
+            }
+            Some(b'z') => {
+                want |= WANT_SEED;
+                out.send(&d, b"z-ASKED");
+            }
             Some(b'N') => {
                 let mut m = [b'N'; 9];
                 m[1..5].copy_from_slice(&st.calls.to_le_bytes());
@@ -271,6 +290,7 @@ pub extern "C" fn _start() -> ! {
 
     engine::pump(&mut out);
 
+    wr32(H_WANT, want);
     wr32(H_N_TX, out.ntx as u32);
     wr32(H_N_REQ, out.nreq as u32);
     wr64(H_DEADLINE_MS, st.deadline);
