@@ -404,6 +404,10 @@ name = "heqk-worker"
 version = "0.0.26"
 
 [[package]]
+name = "hsp-wire"
+version = "0.0.26"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -466,6 +470,7 @@ dependencies = [
  "conductor-worker",
  "ed25519-compact",
  "hal",
+ "hsp-wire",
  "ml-kem",
  "neuro-contract",
  "neuro-dp",

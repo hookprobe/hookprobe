@@ -225,6 +225,35 @@ Measured in `[P-stor-engine]` (QEMU, RAM volume, before that case was added to t
 requests take 102 calls instead of 160, at most 13 requests in one call. The most calls for one command (15) and the reclaim figures do not move: those are
 bound by reads.
 
+## The HSP command core behind the datagrams (`[P-stor-hsp]`)
+
+A bench step asked for by the storage track (sync file, 2026-12-12): `os/conductor/hsp-core`, linked unchanged,
+runs in `el0-stor` behind UDP 7443, so one gate shows the whole path: client datagram, kernel, service, core,
+engine, volume.
+
+**There is no session layer, so there is no authentication.** Every datagram is taken as coming from one test
+device with every right in namespace 1 and none elsewhere, and the transfer-token secret is a fixed test pattern.
+This is why the step is bench only. The real identity is the session layer's (QUIC, pairing, ADR 0078); where the
+secret comes from (the K9 seed is the natural source) is the operator's decision.
+
+A datagram carries at most 1472 bytes (1452 over IPv6) and a chunk is a whole number of 4 KiB blocks, so bulk
+data moves in parts:
+
+| Command | In | Answer |
+|---|---|---|
+| `B` | offset:u32, bytes | status, the offset after them |
+| `H` | data_len:u32, one control message (at most 1400 bytes) | status, the bulk answer's length, the core's answer |
+| `D` | offset:u32, len:u16 | status, offset, bytes of the last bulk answer |
+
+- The answer to `H` is sent only once the device has confirmed the commit the core names (`Reply::durable_after`).
+- When a store is opened the service runs `Fs::forget_transfers` and starts a fresh core.
+- Limits here: chunks of at most 16 blocks, 32 chunk hashes in one commit, one command at a time.
+- The service's writable memory grew to about 730 KiB (limit raised from 160 to 224 pages; the 1 MiB window is
+  unchanged).
+
+Not built: `Core::tick` (idle transfers are never dropped), and no gate for `LIST_OBJECTS`, `RESUME_TRANSFER` or
+a device fault in the middle of a command.
+
 ## Next steps
 
 1. The same on the product paths: the AP and Mission Control loops of the CM5 image (both families).

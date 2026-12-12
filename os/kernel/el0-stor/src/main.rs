@@ -20,6 +20,7 @@
 #![no_main]
 
 mod engine;
+mod hsp;
 
 use core::ptr::{read_volatile, write_volatile};
 use hal::storabi::*;
@@ -288,7 +289,7 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    engine::pump(&mut out);
+    engine::pump(&mut out, now / 1000);
 
     wr32(H_WANT, want);
     wr32(H_N_TX, out.ntx as u32);

@@ -22,6 +22,8 @@ cm5 = []
 hal = { path = "../hal", features = ["storsvc"] }
 # Step 2: the storage engine itself (sans-IO, no_std, no alloc), run under the kernel's event loop.
 hpsf = { path = "../../conductor/hpsf" }
+# The HSP command core on the engine (sans-IO, no_std, no alloc), behind the service datagrams (bench step).
+hsp-core = { path = "../../conductor/hsp-core" }
 
 [profile.release]
 panic = "abort"
