@@ -69,7 +69,8 @@ enum Flight {
     /// Queued writes (and at most one flush, last) are out: `left` completions still to come, the first has
     /// request id `first`; `failed` holds the status of the first one the device did not take.
     Batch { first: u32, left: u8, taken: u8, failed: u32 },
-    Read(u64),
+    /// This many reads are out, all in one call; `Eng::reads` says which.
+    Reads(u8),
 }
 
 struct Eng {
@@ -88,13 +89,19 @@ struct Eng {
     ledger: bool,
     /// The command core's answer waits for this commit: (answer length, bulk length, generation).
     hsp_wait: Option<(usize, usize, u64)>,
+    /// The reads in flight: (request id, block); read `k` lands in block buffer `k`. Id 0: answered.
+    reads: [(u32, u64); READS],
 }
 /// A write or a flush the device does not take is sent again this often. Then the store closes: what the engine
 /// queued cannot reach the device, and nothing may be answered as if it had. The volume holds its last commit.
 const WRITE_TRIES: u32 = 3;
 /// Queued requests handed to the kernel in one call (one block buffer each; the ABI carries 32 requests).
 const BATCH: usize = 16;
-static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false, hsp_wait: None };
+/// Every block an undone operation missed is read in one call. The engine's list holds 17 since its read-ahead
+/// (the sync file, 2026-12-12 evening); one block buffer each.
+const READS: usize = 20;
+const _: () = assert!(READS <= BLK_BUFS && READS <= REQ_MAX);
+static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false, hsp_wait: None, reads: [(0, 0); READS] };
 
 fn eng() -> &'static mut Eng {
     // SAFETY: one thread, one call at a time; no reference outlives the call.
@@ -310,13 +317,23 @@ pub fn done(id: u32, status: u32) {
                 e.closed = failed;
             }
         }
-        Flight::Read(n) => {
+        Flight::Reads(left) => {
+            // one of the reads of a call: the others are answered in this same call
+            let Some(k) = e.reads.iter().position(|r| r.0 == id) else {
+                e.flight = flight;
+                return;
+            };
+            let n = e.reads[k].1;
+            e.reads[k].0 = 0;
+            if left > 1 {
+                e.flight = Flight::Reads(left - 1);
+            }
             let Some(fs) = e.fs.as_mut() else { return };
             let c = fs.dev_mut();
             match status {
                 BLK_OK => {
                     let mut b = [0u8; BLOCK];
-                    b.copy_from_slice(io(blk_buf(0), BLOCK));
+                    b.copy_from_slice(io(blk_buf(k), BLOCK));
                     c.fill(n, &b);
                 }
                 // only the medium's own answer is damage; everything else may be asked again
@@ -328,7 +345,7 @@ pub fn done(id: u32, status: u32) {
 }
 
 /// Carry the engine on as far as this call allows. What the engine queued leaves `BATCH` requests at a time,
-/// up to and including the first flush; a block an undone operation missed is read one per call.
+/// up to and including the first flush; the blocks an undone operation missed are read in one call.
 pub fn pump(out: &mut Out, now_s: u64) {
     let e = eng();
     if e.closed != 0 {
@@ -372,11 +389,17 @@ pub fn pump(out: &mut Out, now_s: u64) {
             e.next_id = first.wrapping_add(n as u32) & !ID_BIT;
             return;
         }
-        // 2. then a block the undone operation needed
-        if let Some(lba) = c.missing().iter().copied().find(|n| *n != u64::MAX) {
-            out.submit(&BlkReq { id: ID_BIT | first, op: OP_READ, buf: 0, count: 1, lba });
-            e.flight = Flight::Read(lba);
-            e.next_id = (first + 1) & !ID_BIT;
+        // 2. then the blocks the undone operation needed, and those the engine says it will read next: all in one call
+        let mut k = 0usize;
+        for lba in c.missing().iter().copied().filter(|n| *n != u64::MAX).take(READS) {
+            let id = ID_BIT | (first.wrapping_add(k as u32) & !ID_BIT);
+            out.submit(&BlkReq { id, op: OP_READ, buf: k as u8, count: 1, lba });
+            e.reads[k] = (id, lba);
+            k += 1;
+        }
+        if k > 0 {
+            e.flight = Flight::Reads(k as u8);
+            e.next_id = first.wrapping_add(k as u32) & !ID_BIT;
             return;
         }
         // 3. the device has everything: a commit waiting for its confirmation, or the operation's next run
