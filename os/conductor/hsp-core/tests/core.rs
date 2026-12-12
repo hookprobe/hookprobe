@@ -4,7 +4,7 @@
 use hpsf::sansio::{CacheDev, Entry, Request, Slot};
 use hpsf::sim::Ram;
 use hpsf::{BlockDev, Fs, BLOCK};
-use hsp_core::{code, msg, Authority, Core, Reply, Rights, Wait};
+use hsp_core::{code, msg, Authority, Core, Reply, Rights, Volume, Wait};
 use hsp_wire::{Item, Limits, Reader, Writer};
 
 const DISK: usize = 8192;
@@ -12,6 +12,7 @@ const DISK: usize = 8192;
 struct Who {
     device: u64,
     rights: Rights,
+    volume: Volume,
 }
 
 impl Authority for Who {
@@ -21,12 +22,15 @@ impl Authority for Who {
     fn rights(&self, _namespace: u8, _capability: Option<&[u8]>) -> Rights {
         self.rights
     }
+    fn volume(&self, _capability: Option<&[u8]>) -> Volume {
+        self.volume
+    }
 }
 
 const ALL: Rights = Rights { read: true, write: true, delete: true, status: true };
 
 fn dev(device: u64) -> Who {
-    Who { device, rights: ALL }
+    Who { device, rights: ALL, volume: Volume { snapshot: true, owner: false } }
 }
 
 /// A value of a request's payload.
@@ -465,7 +469,7 @@ fn a_resumed_transfer_is_told_what_is_missing() {
 fn rights_tokens_and_devices_are_enforced() {
     let mut n = direct();
     let me = dev(1);
-    let reader = Who { device: 1, rights: Rights { read: true, ..Rights::default() } };
+    let reader = Who { device: 1, rights: Rights { read: true, ..Rights::default() }, volume: Volume::default() };
     let (a, _) = n.call(&reader, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(1)), (2, V::U(0))]), &[]);
     assert_eq!(a.error, code::DENIED);
     let (a, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(1)), (2, V::U(0))]), &[]);
@@ -560,4 +564,52 @@ fn malformed_messages_are_refused_and_never_panic() {
         m[i] = (x >> 32) as u8;
         n.call(&me, 0, &m, &[]);
     }
+}
+
+/// Snapshots of the whole volume: taken (and sent again), listed, restored by the owner only, deleted only once
+/// unlocked. The same answers on the direct engine and through the event loop.
+fn snapshots(n: &mut dyn Node) -> Vec<Ans> {
+    let me = dev(1);
+    let owner = Who { device: 9, rights: ALL, volume: Volume { snapshot: true, owner: true } };
+    let mut log = vec![];
+    let first = upload(n, &me, 1, 1, 0, &[chunk(1, 1)], b"v1");
+    assert_eq!(first.u(1), 1);
+    let take = req(msg::CREATE_SNAPSHOT, 1, 1, &[(0, V::U(3)), (1, V::U(1000)), (2, V::B(b"daily".to_vec()))]);
+    let (s1, _) = n.call(&me, 0, &take, &[]);
+    let (s2, _) = n.call(&me, 0, &take, &[]);
+    assert_eq!((s1.error, s1.u(0)), (0, 3), "{s1:?}");
+    assert_eq!(s1, s2, "a snapshot sent again is answered again, not taken twice");
+    let (s3, _) = n.call(&me, 0, &req(msg::CREATE_SNAPSHOT, 2, 1, &[(0, V::U(3)), (1, V::U(1000)), (2, V::B(b"other".to_vec()))]), &[]);
+    assert_eq!(s3.error, code::EXISTS);
+    // The object moves on; the snapshot keeps generation 1.
+    let second = upload(n, &me, 1, 1, 1, &[chunk(1, 2)], b"v2");
+    assert_eq!(second.u(1), 2);
+    let (l, _) = n.call(&me, 0, &req(msg::LIST_SNAPSHOTS, 3, 1, &[]), &[]);
+    assert_eq!((l.error, l.raw(1).as_str()), (0, "null"));
+    assert_eq!(l.raw(0), format!("[[3,{},1000,{}]]", s1.u(1), "6461696c79"));
+    // Only the owner restores (it changes every namespace).
+    let (r1, _) = n.call(&me, 0, &req(msg::RESTORE_SNAPSHOT, 4, 1, &[(0, V::U(3))]), &[]);
+    assert_eq!(r1.error, code::DENIED);
+    let (r2, _) = n.call(&owner, 0, &req(msg::RESTORE_SNAPSHOT, 4, 1, &[(0, V::U(3))]), &[]);
+    assert_eq!(r2.error, 0, "{r2:?}");
+    let (g, _) = n.call(&me, 0, &req(msg::GET_OBJECT, 5, 1, &[(0, V::U(1))]), &[]);
+    assert_eq!((g.u(0), g.b(2)), (1, b"v1".to_vec()), "the object as the snapshot had it");
+    // Locked until 1000: refused before, with the time; removed after; removed again is no error.
+    let del = req(msg::DELETE_SNAPSHOT, 6, 1, &[(0, V::U(3))]);
+    let (d1, _) = n.call(&me, 500, &del, &[]);
+    assert_eq!((d1.error, d1.detail), (code::LOCKED, Some(1000)));
+    let (d2, _) = n.call(&me, 1000, &del, &[]);
+    let (d3, _) = n.call(&me, 1000, &del, &[]);
+    assert_eq!((d2.error, d3.error), (0, 0));
+    let (l2, _) = n.call(&me, 0, &req(msg::LIST_SNAPSHOTS, 7, 1, &[]), &[]);
+    assert_eq!(l2.raw(0), "[]");
+    log.extend([first, s1, s2, s3, second, l, r1, r2, g, d1, d2, d3, l2]);
+    log
+}
+
+#[test]
+fn snapshots_are_taken_listed_restored_by_the_owner_and_deleted_once_unlocked() {
+    let a = snapshots(&mut direct());
+    let b = snapshots(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
 }

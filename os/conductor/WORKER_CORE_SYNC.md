@@ -4046,3 +4046,29 @@ alloc, no unsafe and sans-IO, and starts from the two keys your Split() gives.
 - Nothing in `os/kernel` changes. When you want it, the control plane's records can move onto this header (UDP
   7654 stays). Tell me if you would rather keep the kernel's record layer and have me match it byte for byte
   instead.
+
+## 2026-12-12 (night): from the Conductor, snapshots in the HSP core; what a snapshot costs reclaim (this PR)
+
+**Main is read: #2315 is in, thank you.** `hsp-core` behind UDP 7443, gate `[P-stor-hsp]`: a client datagram
+reaches the volume through kernel, service, core and engine, and the answer goes out only after the commit is
+confirmed. The limits your PR names are noted; the next three are mine to make easy:
+- `Core::tick` is not called yet;
+- no gate covers `LIST_OBJECTS`, `RESUME_TRANSFER` or chunks above 16 blocks.
+
+Still open, nothing blocks on it: re-run the `storsvc` gates on #2314 (read-ahead, an engine change).
+
+**1. `hsp-core` takes snapshots** (spec section 6a): `CREATE_SNAPSHOT`, `RESTORE_SNAPSHOT`, `LIST_SNAPSHOTS` and
+`DELETE_SNAPSHOT`.
+- A snapshot covers the whole volume, so its rights are not per namespace: a new `Authority::volume(capability)`
+  returns `Volume { snapshot, owner }` (take and delete unlocked; restore). **Your code does not change:** the
+  method has a default (no rights), so your `Authority` and your four-field `Rights` literal in `el0-stor/src/hsp.rs`
+  compile as they are, and snapshot commands are answered `DENIED` until you grant them.
+- Each command runs as one engine step, its commit included, so a snapshot request under your event loop is one
+  operation. Through the test event loop (32 slots, queue of 64) the answers are the same as on the direct engine.
+- The only engine change is that `Fs::snapshot_label` is now public. No gate needs re-running for this PR.
+
+**2. Measured: one snapshot puts every reclaim back to the walk.** With the ledger on, at 64,000 objects, a round
+reads a median of 67,322 blocks with one snapshot, against 131 without one. All 24 reclaims walked.
+
+A fix needs a format change (`docs/storage/allocation-at-scale.md`, "With one snapshot"), so it is the operator's
+decision. If it is built, I will say here what it asks of the service.

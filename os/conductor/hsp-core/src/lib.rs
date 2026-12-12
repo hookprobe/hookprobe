@@ -23,7 +23,8 @@
 //! [`Reply::durable_after`]: the caller sends the answer only once the device has confirmed that commit
 //! (`hpsf::sansio::CacheDev::durable`). On a synchronous device the commit is durable when it returns.
 //!
-//! **Not in this slice:** authentication, enrolment, capabilities (the [`Authority`] stands in for them), snapshots,
+//! **Not in this slice:** authentication, enrolment, capabilities (the [`Authority`] stands in for them), the
+//! owner's removal of a locked snapshot (a signed recovery request and a notice period, threat model E3),
 //! replication requests, checkpoints, `LIST_OBJECTS` since a root generation, transfers that outlive a restart (the
 //! node forgets them all at start, [`hpsf::Fs::forget_transfers`]), more than one command at a time, chunk sizes
 //! that are not a whole number of 4 KiB blocks (the client pads; its manifest holds the real length).
@@ -52,6 +53,10 @@ pub mod msg {
     pub const GET_OBJECT: u64 = 0x30;
     pub const DELETE_OBJECT: u64 = 0x31;
     pub const GET_STORAGE_STATUS: u64 = 0x40;
+    pub const CREATE_SNAPSHOT: u64 = 0x50;
+    pub const RESTORE_SNAPSHOT: u64 = 0x51;
+    pub const LIST_SNAPSHOTS: u64 = 0x52;
+    pub const DELETE_SNAPSHOT: u64 = 0x53;
 }
 
 /// Error codes (the error map's key 0). None carries a secret: the detail is a generation or an index.
@@ -84,6 +89,10 @@ pub mod code {
     pub const UNAVAILABLE: u64 = 15;
     /// Another command is under way; send this one again after it.
     pub const BUSY: u64 = 16;
+    /// A snapshot of that number exists, and it is not the one asked for.
+    pub const EXISTS: u64 = 17;
+    /// The snapshot is locked; the detail is the time it is locked until.
+    pub const LOCKED: u64 = 18;
 }
 
 /// What a device may do in a namespace.
@@ -95,12 +104,26 @@ pub struct Rights {
     pub status: bool,
 }
 
+/// What a device may do to the whole volume (every namespace at once).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Volume {
+    /// Take snapshots and delete unlocked ones.
+    pub snapshot: bool,
+    /// The owner's rights: restore a snapshot, which changes every namespace.
+    pub owner: bool,
+}
+
 /// The authenticated device behind a message, from the session layer.
 pub trait Authority {
     /// The device's identifier (its enrolment, ADR 0078).
     fn device(&self) -> u64;
     /// What it may do in `namespace`, given the capability it presented (`None`: the message named none).
     fn rights(&self, namespace: u8, capability: Option<&[u8]>) -> Rights;
+    /// What it may do to the whole volume, given the capability it presented. Default: nothing.
+    fn volume(&self, capability: Option<&[u8]>) -> Volume {
+        let _ = capability;
+        Volume::default()
+    }
 }
 
 /// The answer to a command.
@@ -211,6 +234,8 @@ impl From<FsError> for Refuse {
                 FsError::Mismatch => code::MISMATCH,
                 FsError::Key => code::BAD_MESSAGE,
                 FsError::Busy => code::BUSY,
+                FsError::Exists => code::EXISTS,
+                FsError::Locked => code::LOCKED,
                 _ => code::DAMAGED,
             },
             None,
@@ -357,8 +382,9 @@ impl<'c> Core<'c> {
             return Ok(Reply { len: error(out, Some(env.kind), Some(env.request), code::BUSY, None), data: 0, durable_after: 0 });
         }
         let rights = who.rights(env.namespace, env.capability);
+        let volume = who.volume(env.capability);
         let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start });
-        let r = self.command(fs, &env, rights, device, now, msg, data, out, data_out, &mut work);
+        let r = self.command(fs, &env, rights, volume, device, now, msg, data, out, data_out, &mut work);
         match r {
             Ok(reply) => Ok(reply),
             Err(Stop::Wait) => {
@@ -370,7 +396,7 @@ impl<'c> Core<'c> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn command<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, env: &Env<'_>, rights: Rights, device: u64, now: u64, msg: &[u8], data: &[u8], out: &mut [u8], data_out: &mut [u8], work: &mut Work) -> Result<Reply, Stop> {
+    fn command<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, env: &Env<'_>, rights: Rights, volume: Volume, device: u64, now: u64, msg: &[u8], data: &[u8], out: &mut [u8], data_out: &mut [u8], work: &mut Work) -> Result<Reply, Stop> {
         let need = |ok: bool| if ok { Ok(()) } else { Err(refuse(code::DENIED)) };
         let ns = env.namespace;
         let mut r = payload(msg)?;
@@ -832,6 +858,150 @@ impl<'c> Core<'c> {
                     // The secondary: 0, absent. Never reported healthy when it is not there (section 8).
                     w.uint(3);
                     w.uint(0);
+                }))
+            }
+            msg::CREATE_SNAPSHOT => {
+                need(volume.snapshot)?;
+                let (mut number, mut lock, mut label) = (None, 0u64, None);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => number = Some(uint(r)?),
+                        1 => lock = uint(r)?,
+                        2 => label = Some(bytes(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let (Some(number), Some(label)) = (number, label) else { return Err(refuse(code::BAD_MESSAGE)) };
+                if number >= object::MAX_SNAPSHOTS {
+                    return Err(refuse(code::BAD_MESSAGE));
+                }
+                if label.len() > object::LABEL_MAX {
+                    return Err(refuse(code::TOO_LARGE));
+                }
+                // Sent again: the snapshot it made is there with the same lock and label, and is answered again.
+                let made = step(fs, |fs| {
+                    let Some(info) = fs.snapshot(number)? else { return Ok(None) };
+                    let mut l = [0u8; object::LABEL_MAX];
+                    let n = fs.snapshot_label(number, &mut l)?;
+                    Ok(Some((info, same(l.get(..n).unwrap_or(&[]), label))))
+                })?;
+                let generation = match made {
+                    Some((info, true)) if info.lock_until == lock => info.generation,
+                    Some(_) => return Err(refuse(code::EXISTS)),
+                    None => step(fs, |fs| fs.create_snapshot(number, lock, label))?,
+                };
+                let root = fs.generation();
+                Ok(answer(out, head, root, &mut |w| {
+                    w.map(3);
+                    w.uint(0);
+                    w.uint(number);
+                    w.uint(1);
+                    w.uint(generation);
+                    w.uint(2);
+                    w.uint(root);
+                }))
+            }
+            msg::RESTORE_SNAPSHOT => {
+                need(volume.owner)?;
+                let mut number = None;
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => number = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let number = number.filter(|n| *n < object::MAX_SNAPSHOTS).ok_or(refuse(code::BAD_MESSAGE))?;
+                // Restore and commit as one step: a restore left uncommitted would mix with the next command.
+                step(fs, |fs| {
+                    fs.restore_snapshot(number)?;
+                    fs.commit()
+                })?;
+                let root = fs.generation();
+                Ok(answer(out, head, root, &mut |w| {
+                    w.map(1);
+                    w.uint(0);
+                    w.uint(root);
+                }))
+            }
+            msg::DELETE_SNAPSHOT => {
+                need(volume.snapshot)?;
+                let mut number = None;
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => number = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let number = number.filter(|n| *n < object::MAX_SNAPSHOTS).ok_or(refuse(code::BAD_MESSAGE))?;
+                // A lock holds against every device. Removing a locked snapshot needs the owner's signed recovery
+                // request and a notice period (threat model E3), which this slice does not take.
+                let gone = step(fs, |fs| match fs.snapshot(number)? {
+                    None => Ok(Ok(true)),
+                    Some(info) if now < info.lock_until => Ok(Err(info.lock_until)),
+                    Some(_) => {
+                        fs.delete_snapshot(number, now)?;
+                        fs.commit()?;
+                        Ok(Ok(false))
+                    }
+                })?;
+                if let Err(until) = gone {
+                    return Err(Stop::Refuse(Refuse(code::LOCKED, Some(until))));
+                }
+                let root = fs.generation();
+                Ok(answer(out, head, root, &mut |w| {
+                    w.map(1);
+                    w.uint(0);
+                    w.uint(root);
+                }))
+            }
+            msg::LIST_SNAPSHOTS => {
+                need(rights.read || volume.snapshot || volume.owner)?;
+                let mut cursor = 0u64;
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => cursor = uint(r)?,
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                // A page of snapshots in one step: as many as the event loop's cache holds with their labels.
+                let mut entries = [(0u64, 0u64, 0u64, 0usize); LIST_MAX];
+                let mut labels = [[0u8; object::LABEL_MAX]; LIST_MAX];
+                let (n, next) = step(fs, |fs| {
+                    let mut n = 0;
+                    for number in cursor.min(object::MAX_SNAPSHOTS)..object::MAX_SNAPSHOTS {
+                        let Some(info) = fs.snapshot(number)? else { continue };
+                        if n == LIST_MAX {
+                            return Ok((n, Some(number)));
+                        }
+                        let l = labels.get_mut(n).ok_or(FsError::Size)?;
+                        let len = fs.snapshot_label(number, l)?;
+                        if let Some(e) = entries.get_mut(n) {
+                            *e = (number, info.generation, info.lock_until, len);
+                        }
+                        n += 1;
+                    }
+                    Ok((n, None))
+                })?;
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(2);
+                    w.uint(0);
+                    w.array(n as u64);
+                    for (e, l) in entries.iter().zip(&labels).take(n) {
+                        w.array(4);
+                        w.uint(e.0);
+                        w.uint(e.1);
+                        w.uint(e.2);
+                        w.bytes(l.get(..e.3).unwrap_or(&[]));
+                    }
+                    w.uint(1);
+                    match next {
+                        Some(c) => w.uint(c),
+                        None => w.null(),
+                    }
                 }))
             }
             _ => Err(refuse(code::UNKNOWN_COMMAND)),
