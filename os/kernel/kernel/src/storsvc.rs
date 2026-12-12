@@ -249,6 +249,23 @@ impl Server {
     }
 }
 
+/// As [`on_frame`], for an IPv6 frame addressed to `our_ip6` (step 7). The service answers such a peer from
+/// the address it wrote to, so nothing else has to know the device's IPv6 addresses.
+pub fn on_frame6(frame: &[u8], our_ip6: &[u8; 16], iface: u8, now_ms: u64) -> bool {
+    let Some((src, sport, payload)) = udp6_in(frame, our_ip6, PORT) else { return false };
+    let h = host();
+    if h.nrx == RX_SLOTS {
+        h.st.rx_dropped = h.st.rx_dropped.wrapping_add(1);
+        return true;
+    }
+    h.peers.note6(src, sport, iface, [frame[6], frame[7], frame[8], frame[9], frame[10], frame[11]], *our_ip6, now_ms / 1000);
+    let p = &mut h.rx[h.nrx];
+    p.d = Dgram { addr: src, port: sport, len: payload.len() as u16, iface, v6: true };
+    p.data[..payload.len()].copy_from_slice(payload);
+    h.nrx += 1;
+    h.st.rx = h.st.rx.wrapping_add(1);
+    true
+}
 fn server(h: &mut Host) -> Option<&mut Server> {
     if !h.tried {
         h.tried = true;
@@ -359,10 +376,29 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
         let mut d = [0u8; DGRAM_LEN];
         s.copy_out(TX_DESC + i * DGRAM_LEN, &mut d);
         let h = host();
-        let Some(d) = Dgram::decode(&d).filter(|d| !d.v6) else {
+        let Some(d) = Dgram::decode(&d) else {
             h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1);
             continue;
         };
+        if d.v6 {
+            // IPv6: the same rule (only a peer that wrote), answered from the address that peer wrote to
+            let Some((mac, local)) = h.peers.lookup6(&d.addr, d.port, d.iface, now_ms / 1000) else {
+                h.st.tx_refused_peer = h.st.tx_refused_peer.wrapping_add(1);
+                continue;
+            };
+            let Some((_, our_mac)) = ident(d.iface) else {
+                h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1);
+                continue;
+            };
+            let pl = &mut payload[..d.len as usize];
+            s.copy_out(tx_slot(i), pl);
+            let path = Udp6Path { dst_mac: &mac, src_mac: &our_mac, src_ip: &local, dst_ip: &d.addr, src_port: PORT, dst_port: d.port };
+            match udp6_out(&path, pl, &mut frame) {
+                Some(n) if send(d.iface, &frame[..n]) => h.st.tx = h.st.tx.wrapping_add(1),
+                _ => h.st.tx_refused_other = h.st.tx_refused_other.wrapping_add(1), // also: longer than one IPv6 frame holds
+            }
+            continue;
+        }
         let ip = [d.addr[0], d.addr[1], d.addr[2], d.addr[3]];
         let Some(mac) = h.peers.lookup(&ip, d.port, d.iface, now_ms / 1000) else {
             h.st.tx_refused_peer = h.st.tx_refused_peer.wrapping_add(1);
@@ -1190,4 +1226,71 @@ pub fn reclaim_selftest() -> bool {
         if pass_all { "PASS" } else { "FAIL" }, ROUNDS, KEEP, ok_w, steady(&used_w), used_w[0], used_w[ROUNDS as usize - 1], ok_l, steady(&used_l), used_l[0], used_l[ROUNDS as usize - 1], valid_l, ROUNDS, reads_w, reads_l, calls_w.0, calls_w.1, calls_l.0, calls_l.1
     ));
     pass_all
+}
+
+/// `[P-stor-v6]` — step 7: the service's datagrams over IPv6. The same exerciser, the same rule (it answers only
+/// a peer that wrote to it), and the answer leaves from the address the peer wrote to.
+pub fn v6_selftest() -> bool {
+    const US4: ([u8; 4], [u8; 6]) = ([10, 99, 0, 1], [0x02, 0, 0, 0, 0, 0x01]);
+    const LL: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe, 0, 0, 1];
+    const ULA: [u8; 16] = [0xfd, 0x99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    const PEER: ([u8; 16], [u8; 6], u16) = ([0xfd, 0x99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_066);
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None };
+    let ident = |iface: u8| (iface == 0).then_some(US4);
+    let now = 1_300_000u64;
+    host().budget_us = BUDGET_US;
+    let s0 = stats();
+    // One datagram from the peer to `to`; the loop run to idle. Returns (taken, answers, the last answer's
+    // source address, whether its payload equals `want`, frames that were not a well-formed answer to the peer).
+    let mut ask = |vol: &mut RamVol, to: &[u8; 16], dport: u16, pl: &[u8], want: &[u8], spoil: bool| -> (bool, u32, [u8; 16], bool, u32) {
+        let mut f = [0u8; 62 + PKT_MAX6];
+        let p = Udp6Path { dst_mac: &US4.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: to, src_port: PEER.2, dst_port: dport };
+        let n = udp6_out(&p, pl, &mut f).unwrap_or(0);
+        if spoil && n > 0 {
+            f[n - 1] ^= 0x40;
+        }
+        let taken = on_frame6(&f[..n], to, 0, now);
+        let (mut answers, mut from, mut same, mut stray, mut calls) = (0u32, [0u8; 16], false, 0u32, 0);
+        while taken
+            && calls < 12
+            && poll(now, Some(&mut *vol), &ident, &mut |iface, o: &[u8]| {
+                match udp6_in(o, &PEER.0, PEER.2) {
+                    Some((src, sport, got)) if iface == 0 && sport == PORT && o[0..6] == PEER.1 && o[6..12] == US4.1 => {
+                        answers += 1;
+                        from = src;
+                        same = got == want;
+                    }
+                    _ => stray += 1,
+                }
+                true
+            })
+        {
+            calls += 1;
+        }
+        (taken, answers, from, same, stray)
+    };
+    // echo, answered from the address written to: once to the unique-local address, once to the link-local one
+    let a = ask(&mut vol, &ULA, PORT, b"Ev6 to the unique-local address", b"Ev6 to the unique-local address", false);
+    let b = ask(&mut vol, &LL, PORT, b"Ev6 to the link-local address", b"Ev6 to the link-local address", false);
+    let echo = a == (true, 1, ULA, true, 0) && b == (true, 1, LL, true, 0);
+    // not the service's: another port, a bad checksum
+    let c = ask(&mut vol, &ULA, PORT + 1, b"Enot ours", b"", false);
+    let d = ask(&mut vol, &ULA, PORT, b"Ecorrupt", b"", true);
+    let filtered = !c.0 && !d.0;
+    // the largest payload one IPv6 frame holds comes back whole
+    let mut big = [0x5Au8; PKT_MAX6];
+    big[0] = b'E';
+    let e = ask(&mut vol, &ULA, PORT, &big, &big, false);
+    let full = e == (true, 1, ULA, true, 0);
+    // the engine answers over IPv6 like over IPv4 (its status, no store open after the gates before)
+    let q = ask(&mut vol, &ULA, PORT, b"q", b"", false);
+    let engine = q.0 && q.1 == 1 && q.2 == ULA && q.4 == 0;
+    let st = stats();
+    let counted = st.rx - s0.rx == 4 && st.tx - s0.tx == 4 && st.tx_refused_peer == s0.tx_refused_peer;
+    let pass = echo && filtered && full && engine && counted;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-v6] {} — the storage service over IPv6 (UDP {}): a datagram is answered to its sender, from the address it was sent to (unique-local, then link-local)={} | another port / a bad checksum is not taken={} | the largest payload of one frame ({} B) comes back whole={} | the engine answers over IPv6={} | 4 datagrams in, 4 out, none refused={}\n",
+        if pass { "PASS" } else { "FAIL" }, PORT, echo, filtered, PKT_MAX6, full, engine, counted
+    ));
+    pass
 }
