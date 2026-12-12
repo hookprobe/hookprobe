@@ -844,6 +844,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         if !x.ok() || out.is_empty() || out.len() % BLOCK != 0 || n > STAGE_STEP || first as usize + n > x.blocks as usize {
             return Err(FsError::Size);
         }
+        // The blocks are independent: hinted together, an event loop brings them in one round.
+        for i in 0..n as u64 {
+            self.dev.want(x.start + u64::from(first) + i);
+        }
         for (i, b) in out.chunks_exact_mut(BLOCK).enumerate() {
             let b: &mut Block = b.try_into().map_err(|_| FsError::Size)?;
             self.dev.read(x.start + u64::from(first) + i as u64, b)?;

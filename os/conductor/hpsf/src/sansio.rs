@@ -67,9 +67,14 @@ pub enum Request<'a> {
     Flush(Option<u64>),
 }
 
-/// Blocks one operation may find missing before it is undone (it is undone at the first; the others are what a
-/// read-ahead adds).
-const MISSING: usize = 16;
+/// Blocks one operation may find missing before it is undone: the one it stops at, and what it hinted before
+/// ([`BlockDev::want`], at most [`READ_AHEAD`]).
+const MISSING: usize = 17;
+
+/// Blocks the engine hints at once ([`BlockDev::want`]): one fewer than the missing list holds, so the block an operation
+/// stops at always has room on the list. A step of a chunk read ([`crate::object::STAGE_STEP`] blocks) fits.
+pub const READ_AHEAD: usize = MISSING - 1;
+const _: () = assert!(READ_AHEAD >= crate::object::STAGE_STEP);
 
 /// Blocks the event loop could not read, remembered at once ([`CacheDev::fail`]).
 const FAILED: usize = 8;
@@ -94,12 +99,14 @@ pub struct CacheDev<'c> {
     pub retries: u64,
     /// Reads the cache could not answer (each became a block for the event loop to read).
     pub misses: u64,
+    /// Whether hints ([`BlockDev::want`]) go on the missing list: on by default; off only to measure what they save.
+    read_ahead: bool,
 }
 
 impl<'c> CacheDev<'c> {
     /// A device of `blocks` blocks, with `slots` of cache and a queue of `queue` requests.
     pub fn new(blocks: u64, slots: &'c mut [Slot], queue: &'c mut [Entry]) -> Self {
-        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, clock: 0, missing: [0; MISSING], nmissing: 0, failed: [(u64::MAX, IoError::Device); FAILED], nfailed: 0, durable: 0, retries: 0, misses: 0 }
+        Self { blocks, slots, queue, head: 0, tail: 0, op: 1, clock: 0, missing: [0; MISSING], nmissing: 0, failed: [(u64::MAX, IoError::Device); FAILED], nfailed: 0, durable: 0, retries: 0, misses: 0, read_ahead: true }
     }
 
     /// The blocks the last undone operation needed: read each and give it to [`CacheDev::fill`].
@@ -256,6 +263,11 @@ impl<'c> CacheDev<'c> {
         self.head += 1;
     }
 
+    /// Turn the read-ahead of hints on or off ([`BlockDev::want`]); on by default. For measurement.
+    pub fn set_read_ahead(&mut self, on: bool) {
+        self.read_ahead = on;
+    }
+
     /// The newest commit the device has confirmed durable.
     pub fn durable(&self) -> u64 {
         self.durable
@@ -342,6 +354,22 @@ impl BlockDev for CacheDev<'_> {
 
     fn flush(&mut self) -> Result<(), IoError> {
         self.push(u64::MAX, 0, None)
+    }
+
+    /// Put `n` on the missing list, so the event loop reads it in the same round as the block the operation stops
+    /// at: unless it is at hand (cached, queued), known bad, listed already, or the list has room only for that
+    /// block. Not counted as a miss.
+    fn want(&mut self, n: u64) {
+        if !self.read_ahead || n >= self.blocks || self.nmissing >= READ_AHEAD || self.slot_of(n).is_some() || self.queued(n).is_some() {
+            return;
+        }
+        if self.failed.iter().take(self.nfailed).any(|(b, _)| *b == n) || self.missing().contains(&n) {
+            return;
+        }
+        if let Some(m) = self.missing.get_mut(self.nmissing) {
+            *m = n;
+            self.nmissing += 1;
+        }
     }
 
     fn flush_commit(&mut self, generation: u64) -> Result<(), IoError> {
