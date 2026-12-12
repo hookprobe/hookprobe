@@ -225,6 +225,24 @@ impl<'c> CacheDev<'c> {
         Some(if e.block == u64::MAX { Request::Flush((e.generation != 0).then_some(e.generation)) } else { Request::Write(e.block, &e.data) })
     }
 
+    /// The `i`-th request waiting (0 is [`CacheDev::next_request`]), so the event loop can hand the device several
+    /// in one call (HomePods' ask on #1815, 2026-12-12). The queue does not change between two runs of an
+    /// operation, so what this shows stays valid until [`CacheDev::done`] takes it off. They are carried out in
+    /// order: call [`CacheDev::done`] once per request, first to last, as each completes; if one fails, stop
+    /// there and send it and the rest again.
+    pub fn request(&self, i: usize) -> Option<Request<'_>> {
+        if i >= self.waiting() {
+            return None;
+        }
+        let e = self.queue.get((self.head + i) % self.queue.len())?;
+        Some(if e.block == u64::MAX { Request::Flush((e.generation != 0).then_some(e.generation)) } else { Request::Write(e.block, &e.data) })
+    }
+
+    /// Requests waiting for the device.
+    pub fn waiting(&self) -> usize {
+        self.tail - self.head
+    }
+
     /// The first request is complete on the device.
     pub fn done(&mut self) {
         if self.head == self.tail {
