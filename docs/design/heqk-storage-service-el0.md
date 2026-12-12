@@ -207,6 +207,21 @@ them behaves as before. The gate proves the hand-over rules, not the quality of 
 branch compiles (`qemu-itest,storsvc`) but no row runs it. The CM5 branch is written and has never been
 compiled: `storsvc` still refuses a CM5 build.
 
+## Several writes in one call
+
+The engine's driver in `el0-stor` hands the kernel up to 16 queued requests in one call, up to and including the
+first flush (`CacheDev::request(i)` / `waiting()`, the Conductor's #2309). The ABI and the kernel side did not
+change: a call always carried up to 32 requests, run in order.
+
+- Completions are taken in order. Up to the first failure each one comes off the engine's queue; the failed one
+  and everything after it stay queued and go out again. A flush that ran after a failed write is therefore never
+  counted as that commit's confirmation.
+- A block an operation missed is still read one per call: an operation stops at its first missing block.
+
+Measured in `[P-stor-engine]` (QEMU, RAM volume): the same 128 block requests take 102 calls instead of 160, at
+most 13 requests in one call. The most calls for one command (15) and the reclaim figures do not move: those are
+bound by reads.
+
 ## Next steps
 
 1. The same on the product paths: the AP and Mission Control loops of the CM5 image (both families).

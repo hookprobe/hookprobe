@@ -71,6 +71,8 @@ pub struct Stats {
     pub blk_failed: u32,
     pub blk_retries: u32,
     /// Seeds handed to the service, reseed requests refused as too frequent, and times the source gave nothing.
+    /// The most block requests one call of the service handed over.
+    pub req_max: u32,
     pub seed_given: u32,
     pub seed_refused: u32,
     pub seed_failed: u32,
@@ -132,7 +134,7 @@ static mut HOST: Host = Host {
     seeds: 0,
     seed_fail_next: false,
     last_fold: 0,
-    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, seed_given: 0, seed_refused: 0, seed_failed: 0 },
+    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, req_max: 0, seed_given: 0, seed_refused: 0, seed_failed: 0 },
 };
 fn host() -> &'static mut Host {
     // SAFETY: core 0 only (the AP loop and the boot self-tests); no reference is held across a call.
@@ -416,6 +418,7 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
         return true;
     }
     host().deadline = deadline;
+    host().st.req_max = host().st.req_max.max(nreq as u32);
     if want & WANT_SEED != 0 {
         // at most one reseed per interval: a service is not a way to drain the hardware source
         let h = host();
@@ -1235,9 +1238,9 @@ pub fn engine_selftest() -> bool {
     let st = stats();
     let pass = formatted && stored && committed && recovered && unavailable && unreadable && refused && guards();
     arch_aarch64::_print(format_args!(
-        " [P-stor-engine] {} — the storage engine (hpsf, sans-IO) in the EL0 service under the kernel's event loop, one block request per call: format + open, its blocks on the volume and flushed={} | put / get={} a commit answered only after the device confirmed it (generation 2, 2 flushes)={} | the service reset with an uncommitted change: the volume holds the last commit and no more={} | a device that does not answer is not damage, the same read asked again is served (first answer {})={} | an unreadable block is an error every time, never data (answer {})={} | a device that takes no writes: the commit is not answered as done, the store closes, the last commit stands={} | guard blocks untouched={} ({} calls, at most {} for one command, {} block requests, {} restarts)\n",
+        " [P-stor-engine] {} — the storage engine (hpsf, sans-IO) in the EL0 service under the kernel's event loop, queued writes up to 16 per call: format + open, its blocks on the volume and flushed={} | put / get={} a commit answered only after the device confirmed it (generation 2, 2 flushes)={} | the service reset with an uncommitted change: the volume holds the last commit and no more={} | a device that does not answer is not damage, the same read asked again is served (first answer {})={} | an unreadable block is an error every time, never data (answer {})={} | a device that takes no writes: the commit is not answered as done, the store closes, the last commit stands={} | guard blocks untouched={} ({} calls, at most {} for one command, {} block requests, {} restarts; at most {} block requests in one call)\n",
         if pass { "PASS" } else { "FAIL" }, formatted, stored, committed, recovered, u1.1, unavailable, d1.1, unreadable, refused, guards(),
-        st.calls - s0.calls, max_calls, st.blk_ok - s0.blk_ok, st.restarts - s0.restarts
+        st.calls - s0.calls, max_calls, st.blk_ok - s0.blk_ok, st.restarts - s0.restarts, st.req_max
     ));
     pass
 }
