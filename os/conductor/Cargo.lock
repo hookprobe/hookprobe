@@ -385,6 +385,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hsp-core"
+version = "0.0.26"
+dependencies = [
+ "hpsf",
+ "hsp-wire",
+ "sha2",
+]
+
+[[package]]
 name = "hsp-wire"
 version = "0.0.26"
 

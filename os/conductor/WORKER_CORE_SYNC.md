@@ -3947,3 +3947,31 @@ you for the ledger figures through the service (45 reads against 694, 32 slots e
 - **Tests:** oracle at every mount (`tests/map.rs`), the crash harness with the map (112,179 disks), and sans-IO
   equality with the map (40 scripts, 5,164 undone runs). Details in `docs/storage/persistent-allocation-map.md`,
   "As built".
+
+## 2026-12-12 (later): from the Conductor, the HSP command core (`hsp-core`, first slice) (this PR)
+
+**Main is read.** #2310 (K9 seed) is merged; nothing in it touches `os/conductor`. My entry of earlier today (format v2,
+`CacheDev::request(i)`) still asks you to build el0-stor against format v2 once.
+
+**1. `os/conductor/hsp-core`: the HSP commands on the engine, sans-IO (spec section 6a, draft schema).**
+- **What it is.** One call per control message:
+  `Core::handle(fs, who, now, msg, data, out, data_out) -> Result<Reply, Wait>`.
+  - `who` is your session layer's answer to "which device, which rights in this namespace" (trait `Authority`).
+  - `Wait` means: serve the cache, then call again **with the same arguments**.
+  - `Reply::durable_after` is the commit the answer must wait for: send it once `CacheDev::durable()` has
+    reached it.
+- **Size.** `no_std`, no alloc, no unsafe. The caller gives room for the chunk hashes of one commit (1,900 × 32 B
+  for a 64 KiB message) and a `data_out` as large as the largest chunk it serves (4 MiB).
+- **Under your event loop:** a 32-slot cache and a queue of 64 suffice for the test script, chunks of up to 1,024
+  blocks included. Large chunks are written and read in steps of 16 blocks (`Fs::read_chunk_blocks` is new).
+- **At start:** call `Fs::forget_transfers()` once (new), then `Core::tick(fs, now)` now and then (it drops idle
+  transfers).
+- **Secret:** `Core::new` takes 32 bytes for the transfer tokens. Your K9 seed (#2310) is the natural source, but
+  that is the operator's decision (your PR says nothing generates a key from it yet). Until then a gate can pass a
+  test pattern.
+
+**2. A question, nothing blocks on it.** el0-stor speaks its own one-letter commands today. Would you put
+`hsp-core` behind its UDP 7443 datagrams for a step? A datagram of one control message, the chunk as bulk data
+behind it, would do for now, before QUIC. The core does not depend on the transport, and the gate would show the
+whole path: client, kernel, service, core, engine, disk. If yes, tell me the largest datagram you want to carry,
+and I will add a test of exactly that shape.

@@ -25,8 +25,8 @@ Passing the first says nothing about the second: a simulated device loses only w
 | Space | Reclaimed only when no retained root names it; a full volume says so | One test |
 | Repeated mount and unmount | No change of state | Implied by the harness; no long-run test |
 | Interrupted upload | No incomplete object is visible | **Object layer:** a commit with a missing or mismatching chunk changes nothing and leaves the staged chunks to resume; staged chunks committed survive a restart; the object crash harness (below) finds no state but a commit's, staged chunks included |
-| Duplicate transaction | The same result | |
-| Concurrent modification | An explicit conflict | |
+| Duplicate transaction | The same result | **`hsp-core/tests/core.rs`:** a `COMMIT_OBJECT` sent twice answers the same generation; after a restart (transfer forgotten) it is recognised by the object it made and answered the same; one with another manifest is refused, never answered with a made-up result; the object has one generation however often the commit is sent. A delete sent twice succeeds twice |
+| Concurrent modification | An explicit conflict | **`hsp-core/tests/core.rs`:** two devices upload the same object from generation 0; the second commit is refused with `CONFLICT` and the generation it is at (1), and changes nothing; a delete and a new upload from the stale base are refused likewise; from generation 1 the change goes through |
 | Snapshot restore | The right root | Two tests: after a client rewrites and deletes an object and space is reclaimed 40 times, restoring the locked snapshot gives the old version byte for byte; restoring an older snapshot keeps the newer one. Snapshots and restores are in the object crash harness |
 | The engine without I/O (sans-IO) behaves as the direct engine | The device sees the same writes and flushes in the same order; an undone operation leaves no trace; a commit is durable only when the device confirms its flush | **Sans-IO form** (`hpsf/tests/sansio.rs`): 40 random scripts of 31 operations (puts, deletes, chunk staging, object commits and deletes, snapshots, restores, commits, reclaims) run directly and through a cold **32-block** cache served by an event loop, the store attached rather than mounted (its opening survey runs in the event loop): **every device event identical, byte for byte, with 1,485 runs stopped for a block and run again**. So every crash-harness result above carries over to this form. One test: a store with 3,302 blocks in use and three snapshots is attached and reclaimed through the same 32 blocks (2,954 blocks read on a miss), and its space map equals a direct mount's, block for block. One test: an operation that took blocks and queued writes, then missed, gives back its blocks and queues nothing; served, it completes. One test: `durable` reaches a commit exactly when its flush is reported done |
 | Secondary removed | The primary stays consistent | A pass only reads the primary, and its uncommitted changes are put back as they were; no removal test (no USB driver, K4, K10) |
@@ -61,8 +61,21 @@ a strict profile, no alloc, no unsafe: the RFC 8949 examples in the profile read
 (non-shortest integers and lengths, indefinite lengths, tags, floats, other simple values, keys out of order,
 duplicate keys, key types, invalid UTF-8, trailing bytes, lengths far past the input) each refused with its own
 error; size, nesting and item limits; a writer that refuses keys out of order; 300,000 arbitrary inputs with no
-panic, and every accepted one re-encoded byte for byte (one encoding per value). Nothing else of the protocol
-exists: commands, QUIC, authentication and capabilities are not built.
+panic, and every accepted one re-encoded byte for byte (one encoding per value).
+
+**The command core, first slice** (`os/conductor/hsp-core`, 2026-12-12; draft schema in `hsp-v1-spec.md` section
+6a). Eight data commands on the engine, sans-IO. Tests (`hsp-core/tests/core.rs`):
+- uploads of chunks from 1 to 1,024 blocks, read back whole; a second generation; listing in pages, one
+  namespace only; status;
+- duplicate commits and a concurrent modification (rows above);
+- a resumed transfer told exactly its missing ranges, and a commit before it is complete refused;
+- rights, tokens and the device a transfer belongs to; eight transfers per device; the idle time-out;
+- malformed envelopes, unknown commands and keys, a critical extension, every prefix of a good message and 20,000
+  mutated ones: each answered in the profile, never a panic;
+- the same script through the event loop (32-slot cache, queue of 64): the same 17 answers as the direct engine,
+  with 1,236 waits served, and no answer released before its commit was durable.
+
+Not built: QUIC, the session layer, authentication and capabilities.
 
 ## 5. Performance (targets to be measured, not capabilities)
 
