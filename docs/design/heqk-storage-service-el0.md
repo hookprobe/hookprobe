@@ -169,7 +169,24 @@ copies its whole tree path and nothing is freed before a reclaim, so 24 puts in 
 Also checked against the engine of 2026-12-11 night: a read the device did not answer is now answered
 `Unavailable` (3) by a plain `get`, no longer `Corrupt`.
 
+## Step 7: IPv6 (`[P-stor-v6]`)
+
+`hal::storabi` gains `udp6_in` / `udp6_out` and IPv6 peers; the kernel side gains `on_frame6`. The ABI did not
+change: a datagram descriptor always had 16 address bytes and a family flag.
+
+- **Accepted:** UDP directly after the IPv6 header (no extension header, so no fragment), the two lengths agree,
+  the checksum is present (IPv6 makes it mandatory) and right. At most 1452 payload bytes.
+- **The same peer rule:** only a peer that wrote within 120 s is answered, and the two families never match each
+  other's entries.
+- **The answer leaves from the address the peer wrote to.** So the storage host needs no list of the device's
+  IPv6 addresses: whoever hands it a frame says which of ours it was for.
+- A service that answers an IPv6 peer with more than 1452 bytes is refused that datagram (counted).
+
+The QEMU gate feeds frames to the kernel side directly. No IPv6 stack or NIC is involved yet, and the exerciser
+cannot be told to write to an IPv6 address that never wrote to it: that refusal is covered by the host test of the
+peer table only.
+
 ## Next steps
 
-1. The same on the product paths: the AP and Mission Control loops of the CM5 image, and IPv6.
+1. The same on the product paths: the AP and Mission Control loops of the CM5 image (both families).
 2. K3's remaining items (above), then the CM5: a window for the service and the hardware items of K1 to K3.

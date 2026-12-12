@@ -298,6 +298,79 @@ pub fn udp4_out(p: &Udp4Path<'_>, payload: &[u8], out: &mut [u8]) -> Option<usiz
     Some(n)
 }
 
+/// The largest UDP payload in one IPv6 frame of 1500 bytes.
+pub const PKT_MAX6: usize = 1452;
+
+fn pseudo_sum6(src: &[u8; 16], dst: &[u8; 16], l4len: u16) -> u32 {
+    let mut s = 17u32 + l4len as u32;
+    for c in src.chunks_exact(2).chain(dst.chunks_exact(2)) {
+        s += u16::from_be_bytes([c[0], c[1]]) as u32;
+    }
+    s
+}
+
+/// The UDP payload of an Ethernet + IPv6 frame addressed to `our_ip`:`port`, with its source address and port.
+/// UDP must follow the IPv6 header directly (no extension header, so no fragment), the lengths must agree and the
+/// checksum, which IPv6 makes mandatory, must be present and right.
+pub fn udp6_in<'a>(f: &'a [u8], our_ip: &[u8; 16], port: u16) -> Option<([u8; 16], u16, &'a [u8])> {
+    if f.len() < 62 || f[12] != 0x86 || f[13] != 0xdd || f[14] >> 4 != 6 || f[20] != 17 || f[38..54] != our_ip[..] {
+        return None;
+    }
+    let plen = u16::from_be_bytes([f[18], f[19]]) as usize;
+    if plen < 8 || 54 + plen > f.len() {
+        return None;
+    }
+    let seg = &f[54..54 + plen];
+    let ulen = u16::from_be_bytes([seg[4], seg[5]]) as usize;
+    if u16::from_be_bytes([seg[2], seg[3]]) != port || ulen != plen || ulen - 8 > PKT_MAX6 {
+        return None;
+    }
+    let mut src = [0u8; 16];
+    src.copy_from_slice(&f[22..38]);
+    if (seg[6] == 0 && seg[7] == 0) || crate::inet_csum(seg, pseudo_sum6(&src, our_ip, ulen as u16)) != 0 {
+        return None;
+    }
+    Some((src, u16::from_be_bytes([seg[0], seg[1]]), &seg[8..]))
+}
+
+/// Where an IPv6 datagram goes and from whom.
+pub struct Udp6Path<'a> {
+    pub dst_mac: &'a [u8; 6],
+    pub src_mac: &'a [u8; 6],
+    pub src_ip: &'a [u8; 16],
+    pub dst_ip: &'a [u8; 16],
+    pub src_port: u16,
+    pub dst_port: u16,
+}
+
+/// Build the Ethernet + IPv6 + UDP frame for `payload` into `out`; returns its length (None: it does not fit).
+pub fn udp6_out(p: &Udp6Path<'_>, payload: &[u8], out: &mut [u8]) -> Option<usize> {
+    let n = 62 + payload.len();
+    if payload.len() > PKT_MAX6 || out.len() < n {
+        return None;
+    }
+    let ulen = (8 + payload.len()) as u16;
+    out[0..6].copy_from_slice(p.dst_mac);
+    out[6..12].copy_from_slice(p.src_mac);
+    out[12] = 0x86;
+    out[13] = 0xdd;
+    out[14..18].copy_from_slice(&[0x60, 0, 0, 0]);
+    out[18..20].copy_from_slice(&ulen.to_be_bytes());
+    out[20] = 17;
+    out[21] = 64;
+    out[22..38].copy_from_slice(p.src_ip);
+    out[38..54].copy_from_slice(p.dst_ip);
+    out[54..56].copy_from_slice(&p.src_port.to_be_bytes());
+    out[56..58].copy_from_slice(&p.dst_port.to_be_bytes());
+    out[58..60].copy_from_slice(&ulen.to_be_bytes());
+    out[60] = 0;
+    out[61] = 0;
+    out[62..n].copy_from_slice(payload);
+    let c = crate::inet_csum(&out[54..n], pseudo_sum6(p.src_ip, p.dst_ip, ulen));
+    out[60..62].copy_from_slice(&(if c == 0 { 0xffff } else { c }).to_be_bytes());
+    Some(n)
+}
+
 /// The peers a service may answer: who sent it a datagram that passed the packet path, within `PEER_SECS`.
 /// A service cannot send to an address that never wrote to it (v1: the node answers, it does not call out), so a
 /// compromised service is not a traffic source of its own.
@@ -306,6 +379,10 @@ pub const PEER_SECS: u64 = 120;
 
 #[derive(Clone, Copy)]
 pub struct Peer {
+    /// An IPv6 peer: its address is `ip6`, and it is answered from `local`, the address it wrote to.
+    pub v6: bool,
+    pub ip6: [u8; 16],
+    pub local: [u8; 16],
     pub ip: [u8; 4],
     pub port: u16,
     pub iface: u8,
@@ -313,7 +390,7 @@ pub struct Peer {
     pub seen: u64,
     pub used: bool,
 }
-pub const PEER0: Peer = Peer { ip: [0; 4], port: 0, iface: 0, mac: [0; 6], seen: 0, used: false };
+pub const PEER0: Peer = Peer { v6: false, ip6: [0; 16], local: [0; 16], ip: [0; 4], port: 0, iface: 0, mac: [0; 6], seen: 0, used: false };
 
 pub struct PeerTable(pub [Peer; PEERS]);
 
@@ -327,17 +404,34 @@ impl PeerTable {
         let live = |p: &Peer| p.used && now_s.saturating_sub(p.seen) < PEER_SECS;
         let i = t
             .iter()
-            .position(|p| p.used && p.ip == ip && p.port == port && p.iface == iface)
+            .position(|p| p.used && !p.v6 && p.ip == ip && p.port == port && p.iface == iface)
             .or_else(|| t.iter().position(|p| !live(p)))
             .unwrap_or_else(|| (0..PEERS).min_by_key(|&i| t[i].seen).unwrap_or(0));
-        t[i] = Peer { ip, port, iface, mac, seen: now_s, used: true };
+        t[i] = Peer { ip, port, iface, mac, seen: now_s, used: true, ..PEER0 };
     }
     /// The layer-2 address to answer `(ip, port)` on `iface`, if that peer wrote to the service recently.
     pub fn lookup(&self, ip: &[u8; 4], port: u16, iface: u8, now_s: u64) -> Option<[u8; 6]> {
-        self.0.iter().find(|p| p.used && p.ip == *ip && p.port == port && p.iface == iface && now_s.saturating_sub(p.seen) < PEER_SECS).map(|p| p.mac)
+        self.0.iter().find(|p| p.used && !p.v6 && p.ip == *ip && p.port == port && p.iface == iface && now_s.saturating_sub(p.seen) < PEER_SECS).map(|p| p.mac)
     }
 }
 
+impl PeerTable {
+    /// Note an IPv6 sender and the address of ours it wrote to (the same slot rule as [`PeerTable::note`]).
+    pub fn note6(&mut self, ip6: [u8; 16], port: u16, iface: u8, mac: [u8; 6], local: [u8; 16], now_s: u64) {
+        let t = &mut self.0;
+        let live = |p: &Peer| p.used && now_s.saturating_sub(p.seen) < PEER_SECS;
+        let i = t
+            .iter()
+            .position(|p| p.used && p.v6 && p.ip6 == ip6 && p.port == port && p.iface == iface)
+            .or_else(|| t.iter().position(|p| !live(p)))
+            .unwrap_or_else(|| (0..PEERS).min_by_key(|&i| t[i].seen).unwrap_or(0));
+        t[i] = Peer { v6: true, ip6, local, port, iface, mac, seen: now_s, used: true, ..PEER0 };
+    }
+    /// The layer-2 address to answer the IPv6 peer `(ip6, port)` on `iface`, and the source address to answer from.
+    pub fn lookup6(&self, ip6: &[u8; 16], port: u16, iface: u8, now_s: u64) -> Option<([u8; 6], [u8; 16])> {
+        self.0.iter().find(|p| p.used && p.v6 && p.ip6 == *ip6 && p.port == port && p.iface == iface && now_s.saturating_sub(p.seen) < PEER_SECS).map(|p| (p.mac, p.local))
+    }
+}
 impl Default for PeerTable {
     fn default() -> Self {
         Self::new()
@@ -417,6 +511,56 @@ mod tests {
         assert_eq!(udp4_out(&p, &[0u8; PKT_MAX], &mut f), Some(1514));
     }
 
+    #[test]
+    fn udp6_frames_round_trip_and_bad_ones_are_refused() {
+        let a: [u8; 16] = [0xfd, 0, 0x99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7];
+        let b: [u8; 16] = [0xfd, 0, 0x99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        let (am, bm) = ([2, 0, 0, 0, 0, 7], [2, 0, 0, 0, 0, 1]);
+        let mut f = [0u8; 1600];
+        let p = Udp6Path { dst_mac: &bm, src_mac: &am, src_ip: &a, dst_ip: &b, src_port: 40000, dst_port: 7443 };
+        let n = udp6_out(&p, b"hello storage", &mut f).unwrap();
+        assert_eq!(n, 62 + 13);
+        assert_eq!(udp6_in(&f[..n], &b, 7443), Some((a, 40000, &b"hello storage"[..])));
+        assert_eq!(udp6_in(&f[..n], &b, 7444), None); // another port
+        assert_eq!(udp6_in(&f[..n], &a, 7443), None); // not to us
+        let mut g = f;
+        g[70] ^= 1; // payload bit flip
+        assert_eq!(udp6_in(&g[..n], &b, 7443), None);
+        let mut g = f;
+        g[30] ^= 1; // source address changed: the pseudo-header no longer matches
+        assert_eq!(udp6_in(&g[..n], &b, 7443), None);
+        let mut g = f;
+        g[60] = 0;
+        g[61] = 0; // no checksum: not allowed over IPv6
+        assert_eq!(udp6_in(&g[..n], &b, 7443), None);
+        let mut g = f;
+        g[20] = 44; // a fragment header first
+        assert_eq!(udp6_in(&g[..n], &b, 7443), None);
+        let mut g = f;
+        g[19] = g[19].wrapping_add(1); // IPv6 payload length and UDP length disagree
+        assert_eq!(udp6_in(&g[..n + 1], &b, 7443), None);
+        assert_eq!(udp6_in(&f[..n - 1], &b, 7443), None); // truncated
+        assert!(udp6_out(&p, &[0u8; PKT_MAX6 + 1], &mut f).is_none());
+        assert_eq!(udp6_out(&p, &[0u8; PKT_MAX6], &mut f), Some(1514));
+        // the two families do not read each other's frames
+        let p4 = Udp4Path { dst_mac: &bm, src_mac: &am, src_ip: &[10, 99, 0, 7], dst_ip: &[10, 99, 0, 1], src_port: 40000, dst_port: 7443, ident: 1 };
+        let n4 = udp4_out(&p4, b"v4", &mut f).unwrap();
+        assert_eq!(udp6_in(&f[..n4], &b, 7443), None);
+    }
+    #[test]
+    fn ipv6_peers_are_kept_apart_from_ipv4_ones_and_answered_from_the_address_they_wrote_to() {
+        let a6: [u8; 16] = [0xfd, 0, 0x99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7];
+        let ours: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        let mut t = PeerTable::new();
+        t.note6(a6, 40000, 0, [2, 0, 0, 0, 0, 7], ours, 100);
+        assert_eq!(t.lookup6(&a6, 40000, 0, 150), Some(([2, 0, 0, 0, 0, 7], ours)));
+        assert_eq!(t.lookup6(&a6, 40001, 0, 150), None);
+        assert_eq!(t.lookup6(&a6, 40000, 0, 100 + PEER_SECS), None);
+        // an IPv4 peer whose four bytes equal the start of nothing here: the families never match each other
+        assert_eq!(t.lookup(&[0xfd, 0, 0x99, 0], 40000, 0, 150), None);
+        t.note([0, 0, 0, 0], 40000, 0, [2; 6], 150);
+        assert_eq!(t.lookup6(&[0; 16], 40000, 0, 151), None);
+    }
     #[test]
     fn a_service_answers_only_peers_that_wrote_to_it_recently() {
         let mut t = PeerTable::new();
