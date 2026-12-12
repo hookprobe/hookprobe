@@ -1495,10 +1495,10 @@ pub fn hsp_selftest() -> bool {
     RamVol::mem().fill(GUARD);
     RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
     let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
-    let now = 3_000_000u64;
+    let clock = core::cell::Cell::new(3_000_000u64);
     host().budget_us = BUDGET_US;
-    let _ = engine_ask(&mut vol, b"P", now);
-    let fmt = engine_ask(&mut vol, b"f", now);
+    let _ = engine_ask(&mut vol, b"P", clock.get());
+    let fmt = engine_ask(&mut vol, b"f", clock.get());
     // A request `{0: 1, 1: kind, 2: request, 3: ns, 5: {fields}}`, sent as `H` with `data_len` bytes of bulk.
     // Returns (the service's status, the length of the bulk answer, the core's answer).
     let mut request = 0u64;
@@ -1519,7 +1519,7 @@ pub fn hsp_selftest() -> bool {
             w.finish().map_or(0, |b| b.len())
         };
         let mut a = [0u8; PKT_MAX];
-        let got = raw_ask(vol, &m[..5 + n], now, &mut a);
+        let got = raw_ask(vol, &m[..5 + n], clock.get(), &mut a);
         if got < 9 || a[0] != b'H' {
             return (u32::MAX, 0, a, 0);
         }
@@ -1576,7 +1576,7 @@ pub fn hsp_selftest() -> bool {
                 *b = byte(chunk, off + k);
             }
             let mut a = [0u8; PKT_MAX];
-            let got = raw_ask(vol, &m[..5 + n], now, &mut a);
+            let got = raw_ask(vol, &m[..5 + n], clock.get(), &mut a);
             if got != 13 || a[0] != b'B' || a[1..5] != [0; 4] || a[5..13] != ((off + n) as u64).to_le_bytes() {
                 return false;
             }
@@ -1648,8 +1648,8 @@ pub fn hsp_selftest() -> bool {
     let c2 = commit(&mut vol, 0);
     let duplicate = c2.0 == 0 && uint(&(c2.2, c2.3), 5, 1) == Some(generation);
     // ---- the service restarts; the object is read back from the volume ----
-    let _ = engine_ask(&mut vol, b"P", now);
-    let opened = engine_ask(&mut vol, b"a", now);
+    let _ = engine_ask(&mut vol, b"P", clock.get());
+    let opened = engine_ask(&mut vol, b"a", clock.get());
     let info = call(&mut vol, 0x30, NS, 0, &mut |w| {
         w.map(1);
         w.uint(0);
@@ -1682,15 +1682,15 @@ pub fn hsp_selftest() -> bool {
             m[1..5].copy_from_slice(&(off as u32).to_le_bytes());
             m[5..7].copy_from_slice(&(n as u16).to_le_bytes());
             let mut a = [0u8; PKT_MAX];
-            let got = raw_ask(&mut vol, &m, now, &mut a);
+            let got = raw_ask(&mut vol, &m, clock.get(), &mut a);
             read_back &= got == 9 + n && a[0] == b'D' && a[9..9 + n].iter().enumerate().all(|(k, x)| *x == byte(i, off + k));
             off += n;
         }
     }
     let read_max1 = stats().read_max;
     // ---- one read of a batch is not answered by the device: not damage; asked again, the chunk is served ----
-    let _ = engine_ask(&mut vol, b"P", now);
-    let _ = engine_ask(&mut vol, b"a", now);
+    let _ = engine_ask(&mut vol, b"P", clock.get());
+    let _ = engine_ask(&mut vol, b"a", clock.get());
     let get0 = |w: &mut Writer<'_>| {
         w.map(2);
         w.uint(0);
@@ -1729,8 +1729,42 @@ pub fn hsp_selftest() -> bool {
     let denied = d.0 == 0 && uint(&(d.2, d.3), 7, 0) == Some(5);
     // not a message at all
     let mut a = [0u8; PKT_MAX];
-    let got = raw_ask(&mut vol, b"H\0\0\0\0not cbor", now, &mut a);
+    let got = raw_ask(&mut vol, b"H\0\0\0\0not cbor", clock.get(), &mut a);
     let bad = got > 9 && a[0] == b'H' && uint(&({ let mut r = [0u8; PKT_MAX]; r[..got - 9].copy_from_slice(&a[9..got]); r }, got - 9), 7, 0) == Some(1);
+    // ---- the list; a transfer left idle is dropped ----
+    let ls = call(&mut vol, 0x10, NS, 0, &mut |w| w.map(0));
+    let listed_one = ls.0 == 0 && matches!(field(&ls.2[..ls.3], 5, 0), Some(Item::Array(1)));
+    let b2 = call(&mut vol, 0x20, NS, 0, &mut |w| {
+        w.map(3);
+        for (k, v) in [(0, OBJECT + 1), (1, 3), (2, 0)] {
+            w.uint(k);
+            w.uint(v);
+        }
+    });
+    let t2 = uint(&(b2.2, b2.3), 5, 0).unwrap_or(u64::MAX);
+    let mut token2 = [0u8; 64];
+    let t2len = match field(&b2.2[..b2.3], 5, 1) {
+        Some(Item::Bytes(t)) if t.len() <= 64 => {
+            token2[..t.len()].copy_from_slice(t);
+            t.len()
+        }
+        _ => 0,
+    };
+    let mut resume = |vol: &mut RamVol| {
+        call(vol, 0x23, NS, 0, &mut |w| {
+            w.map(2);
+            w.uint(0);
+            w.uint(t2);
+            w.uint(1);
+            w.bytes(&token2[..t2len]);
+        })
+    };
+    let r1 = resume(&mut vol);
+    // nothing staged: one missing range, all three chunks
+    let known = r1.0 == 0 && uint(&(r1.2, r1.3), 7, 0).is_none() && matches!(field(&r1.2[..r1.3], 5, 0), Some(Item::Array(1)));
+    clock.set(clock.get() + 62_000); // the core drops a transfer idle for more than 60 s, at the next command
+    let r2 = resume(&mut vol);
+    let idle = listed_one && t2 != u64::MAX && known && r2.0 == 0 && uint(&(r2.2, r2.3), 7, 0) == Some(9);
     // a delete at the right generation; then the object is gone
     let del = call(&mut vol, 0x31, NS, 0, &mut |w| {
         w.map(2);
@@ -1745,10 +1779,10 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
-    let pass = began && staged && committed && duplicate && read_back && unanswered && conflict && denied && bad && deleted;
+    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && deleted;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, conflict, denied, bad, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, deleted
     ));
     pass
 }

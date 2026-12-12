@@ -33,6 +33,8 @@ static mut DATA_LEN: usize = 0;
 static mut BULK_IN: [u8; BULK] = [0; BULK];
 static mut DATA_OUT: [u8; BULK] = [0; BULK];
 static mut DATA_OUT_LEN: usize = 0;
+/// The kept message has had its `Core::tick` (idle transfers dropped before it runs).
+static mut TICKED: bool = false;
 static mut OUT: [u8; MSG_MAX] = [0; MSG_MAX];
 
 /// TEST ONLY: the one device every datagram is taken to come from.
@@ -94,6 +96,7 @@ pub fn set(msg: &[u8], data_len: usize) -> bool {
         (&mut *core::ptr::addr_of_mut!(MSG))[..msg.len()].copy_from_slice(msg);
         *core::ptr::addr_of_mut!(MSG_LEN) = msg.len();
         *core::ptr::addr_of_mut!(DATA_LEN) = data_len;
+        *core::ptr::addr_of_mut!(TICKED) = false;
         *core::ptr::addr_of_mut!(DATA_OUT_LEN) = 0;
     }
     true
@@ -104,6 +107,11 @@ pub fn run(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<Reply,
     // SAFETY: as for `open`; the buffers are this module's and nothing else holds them during the call.
     unsafe {
         let Some(core) = (*core::ptr::addr_of_mut!(CORE)).as_mut() else { return Ok(Reply::default()) };
+        // Before each command: drop the transfers idle too long (the core's clock is the kernel's, in seconds).
+        if !*core::ptr::addr_of!(TICKED) {
+            core.tick(fs, now_s)?;
+            *core::ptr::addr_of_mut!(TICKED) = true;
+        }
         let msg = &(&*core::ptr::addr_of!(MSG))[..*core::ptr::addr_of!(MSG_LEN)];
         let data = &(&*core::ptr::addr_of!(BULK_IN))[..*core::ptr::addr_of!(DATA_LEN)];
         let r = core.handle(fs, &TestDevice, now_s, msg, data, &mut *core::ptr::addr_of_mut!(OUT), &mut *core::ptr::addr_of_mut!(DATA_OUT))?;
