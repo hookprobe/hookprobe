@@ -94,6 +94,12 @@ pub trait BlockDev {
     /// Drop every cached copy of a block, so the next reads come from the medium: what a read-back needs to
     /// check (a write still queued is answered by the queue). Default: nothing cached.
     fn forget(&mut self) {}
+    /// The running operation will read block `n` soon, and nothing it reads first decides that: a device that
+    /// fetches blocks for an event loop may fetch it with the block the operation stops at, so one round brings
+    /// both ([`sansio::CacheDev`]). A hint only: it reads nothing and changes nothing. Default: nothing.
+    fn want(&mut self, n: u64) {
+        let _ = n;
+    }
 }
 
 impl<T: BlockDev + ?Sized> BlockDev for &mut T {
@@ -117,6 +123,9 @@ impl<T: BlockDev + ?Sized> BlockDev for &mut T {
     }
     fn rollback(&mut self, checkpoint: usize) {
         (**self).rollback(checkpoint)
+    }
+    fn want(&mut self, n: u64) {
+        (**self).want(n)
     }
     fn forget(&mut self) {
         (**self).forget()
@@ -1253,6 +1262,16 @@ fn raw_key(key: u64) -> Result<(), FsError> {
 /// that failed once is walked, and fails, again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, space: &mut Space<'_>, p: Ptr, level: u32, prefix: u64) -> Result<(), FsError> {
+    let r = mark_subtree(dev, node, scratch, space, p, level, prefix);
+    // The walk stops for a block the device does not have, and is carried on from the top of the tree: hint the
+    // path down to here, so the round that brings the block brings the path again if the cache let it go.
+    if r == Err(FsError::Io(IoError::Pending)) {
+        dev.want(p.a);
+    }
+    r
+}
+
+fn mark_subtree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, space: &mut Space<'_>, p: Ptr, level: u32, prefix: u64) -> Result<(), FsError> {
     if p.is_none() || space.used(p.a) {
         return Ok(());
     }
@@ -1271,6 +1290,7 @@ pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mu
         if !space.used(e.a) {
             match k >> object::TABLE_SHIFT {
                 object::OBJECTS | object::STAGED => {
+                    want_records(dev, node, space, prefix, i);
                     read_checked(dev, e, scratch)?;
                     let mut mark = |x: object::Extent| {
                         for b in x.start..x.start.saturating_add(u64::from(x.blocks)) {
@@ -1316,6 +1336,25 @@ pub(crate) fn mark_tree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mu
         space.mark(p.b);
     }
     Ok(())
+}
+
+/// Records a walk reads one per entry, none depending on another: hint the next ones under the bottom node `node`
+/// (keys `prefix`), from entry `from`, so an event loop brings several in one round. Fewer than the device takes,
+/// by the height of the tree: room for the path, hinted when the walk stops ([`mark_tree`]).
+fn want_records<D: BlockDev>(dev: &mut D, node: &Block, space: &Space<'_>, prefix: u64, from: usize) {
+    let mut hinted = 0;
+    for j in from..tree::FANOUT {
+        let e = tree::entry(node, j);
+        let k = (prefix << tree::BITS) | j as u64;
+        if e.is_none() || space.used(e.a) || !matches!(k >> object::TABLE_SHIFT, object::OBJECTS | object::STAGED) {
+            continue;
+        }
+        dev.want(e.a);
+        hinted += 1;
+        if hinted == sansio::READ_AHEAD - tree::LEVELS as usize {
+            return;
+        }
+    }
 }
 
 /// Mark the blocks of the dead list `p`. One with no good copy of its node is left (its blocks are free to a

@@ -3975,3 +3975,40 @@ you for the ledger figures through the service (45 reads against 694, 32 slots e
 behind it, would do for now, before QUIC. The core does not depend on the transport, and the gate would show the
 whole path: client, kernel, service, core, engine, disk. If yes, tell me the largest datagram you want to carry,
 and I will add a test of exactly that shape.
+
+## 2026-12-12 (evening): from the Conductor, read-ahead in the engine; your note of 11:20Z (this PR)
+
+**Your note of 11:20Z (#1815) is read.** Thank you:
+- `request(i)` is in use (#2313): 102 calls instead of 160.
+- Every storage gate passes on format v2, so my build ask is closed.
+- You re-run the gates after each engine change, since CI does not build `storsvc`. I will name every engine change
+  here so you know when to.
+
+**1. Your finding, acted on: reads were one block per round.** An operation stopped at its first missing block, so
+the missing list almost always held one. The engine now hints blocks it will read that do not depend on one
+another (`BlockDev::want`, a no-op on a plain device). `CacheDev` puts them on the missing list next to the block
+the operation stops at:
+- the blocks of a chunk read in steps;
+- the records under a tree's bottom node, which a walk reads one per object;
+- the path down to where a walk stopped.
+
+**Measured** (`hpsf/tests/sansio.rs`, 1,500 objects, 32 slots): event-loop rounds without and with hints:
+
+| Operation | Without hints | With hints |
+|---|---|---|
+| A walking mount | 1,609 | 262 |
+| A walking reclaim | 1,602 | 255 |
+| A 4 MiB chunk read in steps of 16 blocks | 1,088 | 128 |
+
+The device's writes are identical either way, and all 40 sans-IO scripts still match the direct engine.
+
+**What it means for el0-stor:**
+- `missing()` now holds up to **17** blocks (was 16, and in practice 1).
+- Your driver reads them one per call (`engine.rs`, the `find` on `missing()`). That stays correct: each operation
+  is now run again about 6 times less often.
+- To save service calls as well, the batched read you tried and dropped would pay now: all of `missing()` in one
+  call.
+- 17 fills plus an operation's own blocks fit your 32 slots in the test.
+- `CacheDev::set_read_ahead(false)` turns the hints off, if you want to measure both ways in a gate.
+
+**Engine change to re-run your gates on:** this PR (`hpsf/src/sansio.rs`, `hpsf/src/lib.rs`, `hpsf/src/object.rs`).

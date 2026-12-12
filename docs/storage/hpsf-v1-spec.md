@@ -311,6 +311,18 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   later run asks the device again. An operation is therefore all or nothing in memory as well as on disk. If the undo log
   overflows, the allocator is rebuilt by a survey before the next operation, which must find the same commit or
   the engine reports damage.
+- **Read-ahead (2026-12-12).** Where an operation will read blocks that do not depend on one another, it hints them
+  first (`BlockDev::want`). `CacheDev` puts them on the missing list next to the block the operation stops at, at
+  most 16, so one round of the event loop brings them all. A hint reads nothing and changes nothing; a plain
+  device ignores it.
+  - **Where:** the blocks of a chunk read in steps (`Fs::read_chunk_blocks`); the records under a tree's bottom
+    node, which a walk reads one per object; and the path down to where a walk stopped.
+  - **Measured** (`tests/sansio.rs`; 1,500 objects; 32 slots): rounds without and with hints:
+    - a walking mount: 1,609 and 262;
+    - a walking reclaim: 1,602 and 255;
+    - a 4 MiB chunk read in steps of 16 blocks: 1,088 and 128.
+
+    The device's writes are the same either way.
 - The flush that confirms a commit carries its generation; `CacheDev::durable` advances only when the event loop
   reports that flush done. A commit is acknowledged to a client at that point, not when `commit` returns (ADR 0082).
 - **Surveys resume.** The survey that opens a store (`Fs::attach`, the event-loop form of `mount`) and the one a
