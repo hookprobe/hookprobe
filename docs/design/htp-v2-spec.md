@@ -1,0 +1,205 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# HTP v2: the HookProbe Transport Protocol (specification baseline v0.1.0, 2026-12-12)
+
+Status: **specification for review, not frozen.** Decided by ADR 0083 (operator, 2026-12-12): HTP v2 is the one
+protocol for remote access, carried to user devices only by the HookProbe app (`hookprobe-client-app.md`). It
+builds on ADR 0004 (HTP kept, its handshake hardened).
+
+Each section says what is **built** (in `os/kernel/kernel/src/securechannel.rs` and `edge.rs`, QEMU-proven, not
+yet on metal or on a real network) and what is **new** (specified here, not built).
+
+## 1. Summary
+
+| Attribute | v2 |
+|---|---|
+| Transport | UDP, one port: 7654 by default (the port of the built control channel, `controlplane.rs` `HS_PORT`), configurable |
+| Handshake | Noise, IK-analog, hybrid X25519 + ML-KEM-768 at every key agreement (`Noise_HTP2hybrid_25519+MLKEM768_ChaChaPoly_SHA256`) |
+| Record protection | ChaCha20-Poly1305, explicit 64-bit sequence, RFC 6479 anti-replay window |
+| Authentication | Mutual: the node by its static keys; the device by a signature over the handshake hash |
+| Forward secrecy | Per session (ephemeral `ee`), and per key epoch (one-way rekey) |
+| Carries | IP packets (the VPN), control messages, and HSP for storage |
+| Not used | WireGuard, IKEv2/IPsec, QUIC-as-VPN (ADR 0004); V1's keyless identity, NSE and PSK-only handshake |
+
+## 2. Roles and identities
+
+- **Responder:** the HookProbe node (the home box), or a mesh relay acting for it (section 9).
+  - Static keys: an X25519 key pair and an ML-KEM-768 key pair.
+  - Held under heqk's key custody, outside the protocol service's address space (as ADR 0080 does for storage).
+- **Initiator:** a device. Today that is a HookProbe node (control plane, fleet); with the app, a phone or computer.
+  - Its identity is a signature key enrolled with the node.
+- **Device signature suite (new, needs a decision; see ADR 0083).**
+  - What is built: the handshake verifies Ed25519.
+  - The gap: the hardware key stores of the app platforms do not all hold Ed25519 keys.
+    - The Secure Enclave (iOS, macOS) holds only P-256.
+    - TPMs (Windows, Linux) commonly hold P-256 and RSA.
+    - Android StrongBox reliably holds P-256.
+  - The proposal: suite 2 = ECDSA P-256 for devices whose key lives in hardware; Ed25519 stays for nodes. The
+    suite is named in the handshake payload and bound into the transcript. ML-DSA-65 is the roadmap PQ
+    signature leg (ADR 0004), added as a co-signature when the platforms' key stores support it.
+
+## 3. Handshake (built)
+
+Pre-message: the initiator knows the responder's static X25519 public key and ML-KEM-768 encapsulation key, from
+pairing (section 8).
+
+```
+<- s                    responder static (X25519 + ML-KEM-768 ek), known from pairing
+-> e, es, s, sig        msg1: initiator ephemerals; hybrid es to the responder static;
+                        device identity and its signature over the handshake hash h
+<- e, ee                msg2: responder ephemeral; hybrid ee (forward secrecy)
+```
+
+- **Hybrid steps.** Every `es` and `ee` is a pair:
+  - an X25519 DH;
+  - an ML-KEM-768 encapsulation.
+
+  The two secrets are folded by `hybrid_combine` before one MixKey, so the key holds if either primitive holds.
+- **Construction.** Noise revision 34 SymmetricState and CipherState, exactly. KEM-in-Noise follows
+  "Post-Quantum Noise" (ePrint 2022/539).
+- **Prologue.** `HTP2-hybrid-v1`. Both peers must agree on it. The tenant or enrollment binding goes here.
+- **Sizes.** msg1 is about 2,480 bytes, larger than one datagram, so it is split into framed datagrams of at most
+  1,024 bytes. Each carries a 4-byte header, `total_len u16 LE ‖ offset u16 LE`.
+  - The reassembler fails closed at 4,096 bytes.
+  - Noise's AEAD authenticates the reassembled message.
+- **Flood guard (built, `edge.rs`).** Under load, a responder answers msg1 with a stateless cookie (the WireGuard
+  and DTLS 1.3 pattern), with a token bucket. A forged or replayed msg1 costs it one keyed MAC, never an ML-KEM
+  operation.
+- **Failure.** Any tag that does not verify aborts the handshake. There is no fallback to a weaker mode, ever.
+
+## 4. Records (built)
+
+```
+LE64 seq ‖ ciphertext ‖ tag(16)        nonce = 4 zero bytes ‖ LE64(seq)
+seq = epoch (high 32 bits) ‖ index within the epoch (low 32 bits)
+```
+
+- Each direction has its own key from Noise Split(), with its own counter. No (key, nonce) pair is reused.
+- **Anti-replay:** RFC 6479 redundant bitmap, 512 bits (448 records of reordering).
+  - The window moves only after the tag verifies (RFC 4303 section 3.4.3).
+  - An exact replay, or a record below the window, is refused.
+- **Rekey:**
+  - The sender moves to the next epoch after 2^20 records, 1 GiB or one hour, whichever comes first.
+  - The next epoch's key is `REKEY(k) = ENCRYPT(k, 2^64-1, "", 0^32)[0..32]` (Noise section 11.3). It is one-way
+    and needs no message.
+  - The receiver follows up to 4 epochs ahead, and only on a verified tag. It keeps the previous epoch for 5 s.
+  - The whole session is handshaken again every 24 hours.
+
+## 5. The outer header (new)
+
+The built record has no session identifier: it was made for one channel to one control plane. A node serving
+several devices, and devices that change address, need one.
+
+```
+type u8 ‖ reserved u8 (0) ‖ reserved u16 (0) ‖ receiver index u32 ‖ record (section 4)
+```
+
+| type | Meaning |
+|---|---|
+| 1 | Handshake initiation (msg1 fragments; carries the initiator's index) |
+| 2 | Handshake response (msg2; carries both indices) |
+| 3 | Cookie reply |
+| 4 | Transport record |
+
+- **The receiver index.** Each side picks a random 32-bit value per session and tells the peer in the handshake.
+  An incoming record finds its session by index, never by source address.
+- **The header is bound to the record.** The 8 header bytes are the AEAD associated data of every transport
+  record.
+
+## 6. Inside the tunnel (new)
+
+A transport record's plaintext starts with one byte that says what it carries.
+
+| Byte | Payload |
+|---|---|
+| 0x00 | Keepalive (empty): sent after 25 s without traffic, to hold NAT bindings |
+| 0x01 | An IPv4 or IPv6 packet |
+| 0x02 | Control: deterministic CBOR (RFC 8949 section 4.2), the same encoding as HSP |
+
+**Control messages:**
+- `CONFIG`: from the node. The device's tunnel addresses (IPv6 first, IPv4), the DNS servers (the node's own
+  DNS filter), the routes, the MTU, and whether the tunnel is full or split.
+- `PATH`: the device says its address changed. Nothing is needed for a change to take effect (section 7). This
+  message only lets the node log it.
+- `CLOSE`: either side ends the session. Its keys are wiped.
+
+**Priority.** V1's QoS classes are kept as a sending rule, not on the wire:
+- realtime (voice, video);
+- interactive (SSH, remote desktop);
+- bulk (file transfers, storage);
+- background.
+
+The sender queues by class. The DSCP field of the inner packet is copied to the outer one only for realtime and
+interactive.
+
+**MTU.** The default inner MTU is 1,380 bytes on a 1,500-byte path. Inner IPv6 needs at least 1,280 bytes, so a
+path that cannot carry that is reported, never silently fragmented.
+
+## 7. Roaming and NAT (new)
+
+- **The address follows the last verified record.** A transport record that verifies, from a new source address,
+  moves the session there (as WireGuard does). A record that fails verification moves nothing.
+- **Behind NAT, the device starts the handshake.** The node never needs to reach the device first.
+- **A device moving from Wi-Fi to cellular keeps its session.** No new handshake is needed unless the 24-hour
+  limit is reached.
+
+## 8. Pairing (new; one pairing for VPN and storage)
+
+1. **The QR code.** In Mission Control, the owner opens "Add a device". The node shows a QR code holding:
+   - its address(es);
+   - SHA-256 of its static public keys;
+   - a one-time pairing code, valid 10 minutes.
+2. **First contact.** The app scans it on the home network, connects, and receives the node's static keys. It
+   checks them against the hash in the code, then keeps them.
+   - The 1,184-byte ML-KEM key is too large for a comfortable QR code. That is why only its hash is in the code.
+3. **The device key.** The app creates its key in the platform's hardware key store. It sends the public key and
+   the pairing code in the first handshake's payload.
+   - The node accepts the code once.
+   - It shows the owner the device's name for confirmation, then enrolls the key.
+4. **What enrollment grants.** The same enrolled key authenticates HTP v2 and HSP (`hsp-v1-spec.md` section 4).
+   Revoking the device on the node ends both.
+
+Pairing away from home (through the mesh) is not in v1.
+
+## 9. The mesh relay (new)
+
+When the device cannot reach the node directly, a HookProbe relay forwards **records**, never plaintext.
+- **The relay is not a party to the handshake.** It matches receiver indices and forwards datagrams.
+- **The handshake and every record stay end to end** between the app and the node. The relay sees addresses,
+  sizes and timing only.
+- **The node keeps one HTP v2 session to the relay**, which the relay uses to reach it behind NAT.
+
+This replaces V1's two segments: IKEv2 to the gateway, then HTP to the box, with plaintext at the gateway.
+
+## 10. Kill-switch (built on the node; the app's is new)
+
+- **On the node (built, `edge.rs`, row `[P19-edge]`):** an enrolled node whose tunnel is down cuts WAN egress.
+  LAN, the local SOC and the reconnect path stay up. A never-enrolled or air-gapped node never arms it.
+- **In the app (new):** with "always on", the platform's own VPN lock is used:
+  - on-demand rules and "include all networks" on Apple platforms;
+  - always-on VPN with "block connections without VPN" on Android;
+  - the WFP filter on Windows;
+  - nftables on Linux.
+
+  The home network's LAN is exempt so storage keeps working at home.
+
+## 11. Storage over HTP v2
+
+- **At home:** HSP runs directly on the LAN (QUIC, UDP 7443).
+- **Away:** HSP runs inside the tunnel, to the node's tunnel address. The node then needs no port open for HSP,
+  and exposes one UDP port in all.
+- **The tunnel never replaces HSP's own security.** Files are end-to-end encrypted by the app before HSP sends
+  them (ADR 0076), and HSP still authenticates the device.
+
+## 12. Tests required before v2 is frozen
+
+1. **Existing rows stay green:** `[P19-noise]`, `[P19-noise-over-udp]`, `[P19-edge]`, `[P-rekey]` (QEMU).
+2. **The outer header:**
+   - many sessions on one port;
+   - a record with a wrong index or tampered header bytes is refused.
+3. **Roaming:** an address change mid-transfer loses no inner packet beyond those in flight, and a forged record
+   from a new address moves nothing.
+4. **Interoperation:** the app core (Rust) against the node in QEMU, handshake and records byte for byte, in CI.
+5. **Fuzzing:** every parser (handshake fragments, outer header, control CBOR), before any release. V1's HSG audit
+   is the lesson: an unreviewed state machine skipped its authentication check.
+6. **An external review** of the handshake and the device signature suite (ADR 0004 open question 1), before
+   release.
