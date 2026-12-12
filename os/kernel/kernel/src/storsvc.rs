@@ -70,6 +70,10 @@ pub struct Stats {
     pub blk_refused: u32,
     pub blk_failed: u32,
     pub blk_retries: u32,
+    /// Seeds handed to the service, reseed requests refused as too frequent, and times the source gave nothing.
+    pub seed_given: u32,
+    pub seed_refused: u32,
+    pub seed_failed: u32,
 }
 
 struct Server {
@@ -100,6 +104,15 @@ struct Host {
     peers: PeerTable,
     ident: u16,
     budget_us: u64,
+    /// The service asked for entropy and may have it (K9): the next call carries a seed.
+    want_seed: bool,
+    /// When the last seed was handed over (seconds); `None`: never.
+    last_seed_s: Option<u64>,
+    /// Seeds drawn so far (QEMU's test pattern derives from it).
+    seeds: u32,
+    /// Self-test only: the source refuses the next draw; and the XOR fold of the last seed handed over.
+    seed_fail_next: bool,
+    last_fold: u64,
     st: Stats,
 }
 static mut HOST: Host = Host {
@@ -114,7 +127,12 @@ static mut HOST: Host = Host {
     peers: PeerTable::new(),
     ident: 1,
     budget_us: BUDGET_US,
-    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0 },
+    want_seed: false,
+    last_seed_s: None,
+    seeds: 0,
+    seed_fail_next: false,
+    last_fold: 0,
+    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, seed_given: 0, seed_refused: 0, seed_failed: 0 },
 };
 fn host() -> &'static mut Host {
     // SAFETY: core 0 only (the AP loop and the boot self-tests); no reference is held across a call.
@@ -302,7 +320,7 @@ pub fn on_frame(frame: &[u8], our_ip: &[u8; 4], iface: u8, now_ms: u64) -> bool 
 /// True if `poll` would call the service now.
 pub fn due(now_ms: u64) -> bool {
     let h = host();
-    h.nrx > 0 || h.ndone > 0 || (h.deadline != NO_DEADLINE && now_ms >= h.deadline)
+    h.nrx > 0 || h.ndone > 0 || h.want_seed || (h.deadline != NO_DEADLINE && now_ms >= h.deadline)
 }
 
 /// One step of the event loop, if there is an event: at most one call of the service, then its datagrams are sent
@@ -325,6 +343,28 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
     if h.deadline != NO_DEADLINE && now_ms >= h.deadline {
         events |= EV_DEADLINE;
     }
+    // K9: fresh entropy with every start, and when the service asked and may have it. No entropy, no EV_SEED.
+    let mut seed = None;
+    if start || h.want_seed {
+        h.want_seed = false;
+        seed = fresh_seed(h);
+        match seed {
+            Some(_) => {
+                events |= EV_SEED;
+                h.last_seed_s = Some(now_ms / 1000);
+                h.st.seed_given = h.st.seed_given.wrapping_add(1);
+            }
+            None => {
+                h.st.seed_failed = h.st.seed_failed.wrapping_add(1);
+                if start {
+                    h.last_seed_s = None; // this instance holds no seed: it may ask at once
+                }
+            }
+        }
+    }
+    if events == 0 {
+        return false; // it asked for a seed and the source gave none: nothing to tell it
+    }
     let (nrx, ndone) = (h.nrx, h.ndone);
     let Some(s) = server(h) else {
         let h = host();
@@ -343,6 +383,11 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
     s.w64(H_VOL_ID, vol_id);
     s.w32(H_N_RX, nrx as u32);
     s.w32(H_N_DONE, ndone as u32);
+    if let Some(mut e) = seed.take() {
+        s.copy_in(H_SEED, &e);
+        e.fill(0);
+        let _ = core::hint::black_box(&e);
+    }
     let h = host();
     for i in 0..nrx {
         let mut d = [0u8; DGRAM_LEN];
@@ -361,6 +406,8 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
     let how = crate::el0as::excursion(&s.aspace, s.entry, s.sp_top, budget);
     // every count is read from the shared page ONCE; the checks and the loops below use these copies
     let (status, ntx, nreq, deadline) = (s.r32(H_STATUS), s.r32(H_N_TX) as usize, s.r32(H_N_REQ) as usize, s.r64(H_DEADLINE_MS));
+    let want = s.r32(H_WANT);
+    s.copy_in(H_SEED, &[0u8; SEED_LEN]); // the service has taken its seed: it does not stay in the shared page
     if how != crate::Excursion::Exited || status != ST_OK || ntx > TX_SLOTS || nreq > REQ_MAX {
         s.reset();
         let h = host();
@@ -369,6 +416,15 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
         return true;
     }
     host().deadline = deadline;
+    if want & WANT_SEED != 0 {
+        // at most one reseed per interval: a service is not a way to drain the hardware source
+        let h = host();
+        if h.last_seed_s.is_none_or(|t| (now_ms / 1000).saturating_sub(t) >= SEED_MIN_INTERVAL_S) {
+            h.want_seed = true;
+        } else {
+            h.st.seed_refused = h.st.seed_refused.wrapping_add(1);
+        }
+    }
     // ---- datagrams out: only to a peer that wrote to the service, from the device's own address ----
     let mut frame = [0u8; 42 + PKT_MAX];
     let mut payload = [0u8; PKT_MAX];
@@ -439,6 +495,32 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
         h.ndone += 1;
     }
     true
+}
+
+/// `SEED_LEN` bytes for the service's DRBG, or None (the service then has no entropy: fail closed). The same
+/// source rule as el0-wpa's seed (operator decision D-c, 2026-11-16): the hardware TRNG, strict, on the CM5;
+/// virtio-rng in the QEMU integration profile; otherwise (plain QEMU, which has no entropy source) a counter-derived
+/// TEST pattern that no key may come from. That last branch is not compiled into a CM5 build.
+fn fresh_seed(h: &mut Host) -> Option<[u8; SEED_LEN]> {
+    if core::mem::take(&mut h.seed_fail_next) {
+        return None;
+    }
+    let mut e = [0u8; SEED_LEN];
+    #[cfg(feature = "cm5")]
+    for c in e.chunks_exact_mut(8) {
+        c.copy_from_slice(&arch_aarch64::rng200::next_word_strict()?.to_le_bytes());
+    }
+    #[cfg(all(feature = "qemu-itest", not(feature = "cm5")))]
+    for c in e.chunks_exact_mut(8) {
+        c.copy_from_slice(&arch_aarch64::virtio_rng::next_word_strict()?.to_le_bytes());
+    }
+    #[cfg(not(any(feature = "cm5", feature = "qemu-itest")))]
+    for (i, b) in e.iter_mut().enumerate() {
+        *b = (i as u8).wrapping_mul(29) ^ (h.seeds as u8).wrapping_mul(0x3d).wrapping_add(0x5c);
+    }
+    h.seeds = h.seeds.wrapping_add(1);
+    h.last_fold = e.chunks_exact(8).fold(0u64, |a, c| a.rotate_left(7).wrapping_add(u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])));
+    Some(e)
 }
 
 fn status_of(e: VolErr) -> u32 {
@@ -1291,6 +1373,55 @@ pub fn v6_selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-stor-v6] {} — the storage service over IPv6 (UDP {}): a datagram is answered to its sender, from the address it was sent to (unique-local, then link-local)={} | another port / a bad checksum is not taken={} | the largest payload of one frame ({} B) comes back whole={} | the engine answers over IPv6={} | 4 datagrams in, 4 out, none refused={}\n",
         if pass { "PASS" } else { "FAIL" }, PORT, echo, filtered, PKT_MAX6, full, engine, counted
+    ));
+    pass
+}
+
+/// `[P-stor-seed]` — K9: entropy for the isolated service. The kernel hands the service a seed for its own DRBG
+/// with every start and on request, never more often than once a minute, and nothing when the source refuses.
+pub fn seed_selftest() -> bool {
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None };
+    let mut now = 2_000_000u64;
+    host().budget_us = BUDGET_US;
+    // what the exerciser says it holds: (seeds received since its start, the XOR fold of the last one)
+    let held = |vol: &mut RamVol, now: u64| {
+        let a = engine_ask(vol, b"Z", now);
+        (a.1, a.2[0])
+    };
+    let s0 = stats();
+    // a start carries a seed
+    let _ = engine_ask(&mut vol, b"P", now);
+    let h1 = held(&mut vol, now);
+    let at_start = h1.0 == 1 && h1.1 == host().last_fold && h1.1 != 0;
+    // asked for: a new, different seed arrives in a call of its own
+    let _ = engine_ask(&mut vol, b"z", now + 61_000);
+    now += 61_000;
+    let h2 = held(&mut vol, now);
+    let on_request = h2.0 == 2 && h2.1 == host().last_fold && h2.1 != h1.1;
+    // asked again at once: refused, the service keeps the seed it has
+    let _ = engine_ask(&mut vol, b"z", now + 1_000);
+    let h3 = held(&mut vol, now + 2_000);
+    let limited = h3 == h2 && stats().seed_refused == s0.seed_refused + 1;
+    // a minute later it may ask again
+    now += 62_000;
+    let _ = engine_ask(&mut vol, b"z", now);
+    let h4 = held(&mut vol, now);
+    let again = h4.0 == 3 && h4.1 != h2.1;
+    // the source refuses: the restarted service gets no seed and knows it (fail closed), the kernel survives
+    host().seed_fail_next = true;
+    let _ = engine_ask(&mut vol, b"P", now);
+    let h5 = held(&mut vol, now);
+    let closed = h5.0 == 0 && stats().seed_failed == s0.seed_failed + 1;
+    // and it may ask for one later
+    now += 1_000;
+    let _ = engine_ask(&mut vol, b"z", now);
+    let h6 = held(&mut vol, now);
+    let recovered = h6.0 == 1 && h6.1 == host().last_fold;
+    let st = stats();
+    let pass = at_start && on_request && limited && again && closed && recovered;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-seed] {} — K9, entropy for the isolated service ({} bytes for its own DRBG, in the call page, wiped when the call returns): a start carries a seed={} | asked for, a new one arrives={} | asked again within {} s: refused, the old one stays={} | a minute later: given={} | the source refuses: the restarted service has none and says so, the kernel goes on={} | it asks later and gets one={} ({} given, {} refused, {} failed; QEMU's seed is a test pattern, not entropy)\n",
+        if pass { "PASS" } else { "FAIL" }, SEED_LEN, at_start, on_request, SEED_MIN_INTERVAL_S, limited, again, closed, recovered, st.seed_given - s0.seed_given, st.seed_refused - s0.seed_refused, st.seed_failed - s0.seed_failed
     ));
     pass
 }

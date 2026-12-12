@@ -8881,6 +8881,8 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::v6_selftest(); // storage step 7: [P-stor-v6]
         #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
+        let _ = storsvc::seed_selftest(); // storage K9: [P-stor-seed]
+        #[cfg(all(feature = "storsvc", not(feature = "cm5")))]
         let _ = storsvc::disk_selftest(); // storage step 3: [P-stor-disk], only with a labelled storage disk attached
         #[cfg(all(feature = "storsvc", feature = "smpboot", not(feature = "cm5")))]
         let _ = storsvc::nvme_selftest(); // storage step 4: [P-stor-nvme], only with a labelled NVMe namespace attached
