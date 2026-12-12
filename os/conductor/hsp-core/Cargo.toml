@@ -1,0 +1,25 @@
+# hsp-core: the transport-independent core of HSP, the HookProbe Storage Protocol (docs/storage/hsp-v1-spec.md,
+# sections 6 to 9a), first slice. A sans-IO command processor: it takes one validated control message (hsp-wire)
+# and its bulk data from a session that has already authenticated the device, runs it on the storage engine
+# (hpsf) one undoable operation at a time, and returns the answer and the commit it must wait for. It owns no
+# socket, no clock and no thread. The command schema is a draft: HSP is not frozen until the threat model is
+# reviewed.
+[package]
+name = "hsp-core"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+hpsf = { path = "../hpsf" }
+hsp-wire = { path = "../hsp-wire" }
+sha2 = { version = "0.10.9", default-features = false }
+
+[dev-dependencies]
+hpsf = { path = "../hpsf", features = ["sim"] }
+hsp-wire = { path = "../hsp-wire" }
+sha2 = { version = "0.10.9" }

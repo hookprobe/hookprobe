@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The HSP core on the storage engine: the data commands, a duplicate transaction, a concurrent modification, a
+//! resumed transfer, rights, the idle time-out, malformed input; and the same scripts through the event loop.
+use hpsf::sansio::{CacheDev, Entry, Request, Slot};
+use hpsf::sim::Ram;
+use hpsf::{BlockDev, Fs, BLOCK};
+use hsp_core::{code, msg, Authority, Core, Reply, Rights, Wait};
+use hsp_wire::{Item, Limits, Reader, Writer};
+
+const DISK: usize = 8192;
+
+struct Who {
+    device: u64,
+    rights: Rights,
+}
+
+impl Authority for Who {
+    fn device(&self) -> u64 {
+        self.device
+    }
+    fn rights(&self, _namespace: u8, _capability: Option<&[u8]>) -> Rights {
+        self.rights
+    }
+}
+
+const ALL: Rights = Rights { read: true, write: true, delete: true, status: true };
+
+fn dev(device: u64) -> Who {
+    Who { device, rights: ALL }
+}
+
+/// A value of a request's payload.
+#[derive(Clone)]
+enum V {
+    U(u64),
+    B(Vec<u8>),
+    Hashes(Vec<[u8; 32]>),
+}
+
+/// A request: `{0: 1, 1: kind, 2: request, 3: ns, 5: {fields}}`.
+fn req(kind: u64, request: u64, ns: u64, fields: &[(u64, V)]) -> Vec<u8> {
+    let mut buf = vec![0u8; 70_000];
+    let mut w = Writer::new(&mut buf);
+    w.map(5);
+    for (k, v) in [(0, 1), (1, kind), (2, request), (3, ns)] {
+        w.uint(k);
+        w.uint(v);
+    }
+    w.uint(5);
+    w.map(fields.len() as u64);
+    for (k, v) in fields {
+        w.uint(*k);
+        match v {
+            V::U(x) => w.uint(*x),
+            V::B(b) => w.bytes(b),
+            V::Hashes(hs) => {
+                w.array(hs.len() as u64);
+                for h in hs {
+                    w.bytes(h);
+                }
+            }
+        }
+    }
+    w.finish().unwrap().to_vec()
+}
+
+/// An answer, flattened: the error code (0 for none) and the payload's top-level scalar values by key.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Ans {
+    error: u64,
+    detail: Option<u64>,
+    fields: Vec<(u64, String)>,
+}
+
+impl Ans {
+    fn u(&self, k: u64) -> u64 {
+        self.fields.iter().find(|f| f.0 == k).map(|f| f.1.parse().unwrap()).unwrap()
+    }
+    fn b(&self, k: u64) -> Vec<u8> {
+        let s = &self.fields.iter().find(|f| f.0 == k).unwrap().1;
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+    fn raw(&self, k: u64) -> String {
+        self.fields.iter().find(|f| f.0 == k).unwrap().1.clone()
+    }
+}
+
+/// Render one value as text (nested values too), for comparisons.
+fn render(r: &mut Reader<'_>) -> String {
+    match r.next_item().unwrap() {
+        Item::Uint(v) => v.to_string(),
+        Item::Nint(v) => format!("-{}", v + 1),
+        Item::Bytes(b) => b.iter().map(|x| format!("{x:02x}")).collect(),
+        Item::Text(t) => t.to_string(),
+        Item::Bool(b) => b.to_string(),
+        Item::Null => "null".into(),
+        Item::Array(n) => format!("[{}]", (0..n).map(|_| render(r)).collect::<Vec<_>>().join(",")),
+        Item::Map(n) => format!("{{{}}}", (0..n).map(|_| format!("{}:{}", render(r), render(r))).collect::<Vec<_>>().join(",")),
+    }
+}
+
+fn parse(out: &[u8]) -> Ans {
+    let mut r = Reader::new(out, &Limits::CONTROL).expect("an answer in the profile");
+    let Some(Item::Map(n)) = r.next_item() else { panic!("not a map") };
+    let mut a = Ans::default();
+    for _ in 0..n {
+        let Some(Item::Uint(k)) = r.next_item() else { panic!() };
+        match k {
+            5 => {
+                let Some(Item::Map(m)) = r.next_item() else { panic!() };
+                for _ in 0..m {
+                    let Some(Item::Uint(f)) = r.next_item() else { panic!() };
+                    a.fields.push((f, render(&mut r)));
+                }
+            }
+            7 => {
+                let Some(Item::Map(m)) = r.next_item() else { panic!() };
+                for _ in 0..m {
+                    let Some(Item::Uint(f)) = r.next_item() else { panic!() };
+                    let Some(Item::Uint(v)) = r.next_item() else { panic!() };
+                    if f == 0 {
+                        a.error = v;
+                    } else {
+                        a.detail = Some(v);
+                    }
+                }
+            }
+            _ => {
+                r.skip();
+            }
+        }
+    }
+    a
+}
+
+/// A node: the core and its store, on a direct engine or through the event loop's cache.
+trait Node {
+    fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>);
+    fn tick(&mut self, now: u64);
+}
+
+fn chunk(blocks: usize, seed: u8) -> Vec<u8> {
+    (0..blocks * BLOCK).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect()
+}
+
+fn sha(b: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(b).into()
+}
+
+struct Direct {
+    fs: Fs<'static, Ram>,
+    core: Core<'static>,
+}
+
+fn direct() -> Direct {
+    let mut d = Ram::new(DISK);
+    Fs::format(&mut d).unwrap();
+    let bitmap = Box::leak(vec![0u64; hpsf::Space::words(DISK as u64)].into_boxed_slice());
+    let node = Box::leak(Box::new([0u8; BLOCK]));
+    let mut fs = Fs::mount(d, bitmap, node).unwrap();
+    fs.forget_transfers().unwrap();
+    let hashes = Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
+    Direct { fs, core: Core::new([7; 32], hashes) }
+}
+
+impl Node for Direct {
+    fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>) {
+        let (mut out, mut data_out) = (vec![0u8; 65_536], vec![0u8; 4 << 20]);
+        let r = self.core.handle(&mut self.fs, who, now, msg, data, &mut out, &mut data_out).expect("a direct engine never waits");
+        (parse(&out[..r.len]), data_out[..r.data].to_vec())
+    }
+    fn tick(&mut self, now: u64) {
+        self.core.tick(&mut self.fs, now).unwrap();
+    }
+}
+
+/// The event loop: a 32-slot cache and a queue of 64 in front of the disk, served between calls.
+struct Looped {
+    fs: Fs<'static, CacheDev<'static>>,
+    disk: Ram,
+    core: Core<'static>,
+    waits: u64,
+}
+
+fn looped() -> Looped {
+    let mut disk = Ram::new(DISK);
+    Fs::format(&mut disk).unwrap();
+    let slots = Box::leak(vec![Slot::default(); 32].into_boxed_slice());
+    let queue = Box::leak(vec![Entry::default(); 64].into_boxed_slice());
+    let cache = CacheDev::new(DISK as u64, slots, queue);
+    let bitmap = Box::leak(vec![0u64; hpsf::Space::words(DISK as u64)].into_boxed_slice());
+    let node = Box::leak(Box::new([0u8; BLOCK]));
+    let fs = Fs::attach(cache, bitmap, node).unwrap();
+    let hashes = Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
+    let mut l = Looped { fs, disk, core: Core::new([7; 32], hashes), waits: 0 };
+    l.until(|fs| fs.run(|fs| fs.forget_transfers()).map_err(|_| Wait));
+    l
+}
+
+impl Looped {
+    fn serve(&mut self) {
+        let cache = self.fs.dev_mut();
+        while let Some(r) = cache.next_request() {
+            match r {
+                Request::Write(n, d) => {
+                    let d = *d;
+                    self.disk.write(n, &d).unwrap()
+                }
+                Request::Flush(_) => self.disk.flush().unwrap(),
+            }
+            cache.done();
+        }
+        let missing: Vec<u64> = cache.missing().iter().copied().filter(|m| *m != u64::MAX).collect();
+        for n in missing {
+            let mut b = [0u8; BLOCK];
+            self.disk.read(n, &mut b).unwrap();
+            cache.fill(n, &b);
+        }
+    }
+
+    fn until<R>(&mut self, mut f: impl FnMut(&mut Fs<'static, CacheDev<'static>>) -> Result<R, Wait>) -> R {
+        for _ in 0..100_000 {
+            match f(&mut self.fs) {
+                Ok(r) => {
+                    self.serve();
+                    return r;
+                }
+                Err(Wait) => {
+                    self.waits += 1;
+                    self.serve();
+                }
+            }
+        }
+        panic!("never completed")
+    }
+}
+
+impl Node for Looped {
+    fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>) {
+        let (mut out, mut data_out) = (vec![0u8; 65_536], vec![0u8; 4 << 20]);
+        let core = &mut self.core;
+        let r: Reply = {
+            let mut waits = 0;
+            let r = loop {
+                match core.handle(&mut self.fs, who, now, msg, data, &mut out, &mut data_out) {
+                    Ok(r) => break r,
+                    Err(Wait) => {
+                        waits += 1;
+                        assert!(waits < 100_000, "never completed");
+                        let cache = self.fs.dev_mut();
+                        while let Some(q) = cache.next_request() {
+                            match q {
+                                Request::Write(n, d) => {
+                                    let d = *d;
+                                    self.disk.write(n, &d).unwrap()
+                                }
+                                Request::Flush(_) => self.disk.flush().unwrap(),
+                            }
+                            cache.done();
+                        }
+                        let missing: Vec<u64> = cache.missing().iter().copied().filter(|m| *m != u64::MAX).collect();
+                        for n in missing {
+                            let mut b = [0u8; BLOCK];
+                            self.disk.read(n, &mut b).unwrap();
+                            cache.fill(n, &b);
+                        }
+                    }
+                }
+            };
+            self.waits += waits;
+            r
+        };
+        // The answer may leave only once its commit is durable (section 8): serve the queue, then check.
+        self.serve();
+        assert!(self.fs.dev_mut().durable() >= r.durable_after, "answer before its commit is durable");
+        (parse(&out[..r.len]), data_out[..r.data].to_vec())
+    }
+    fn tick(&mut self, now: u64) {
+        let core = &mut self.core;
+        let (fs, disk) = (&mut self.fs, &mut self.disk);
+        loop {
+            match core.tick(fs, now) {
+                Ok(()) => break,
+                Err(Wait) => {
+                    let cache = fs.dev_mut();
+                    while let Some(q) = cache.next_request() {
+                        if let Request::Write(n, d) = q {
+                            let d = *d;
+                            disk.write(n, &d).unwrap()
+                        } else {
+                            disk.flush().unwrap()
+                        }
+                        cache.done();
+                    }
+                    let missing: Vec<u64> = cache.missing().iter().copied().filter(|m| *m != u64::MAX).collect();
+                    for n in missing {
+                        let mut b = [0u8; BLOCK];
+                        disk.read(n, &mut b).unwrap();
+                        cache.fill(n, &b);
+                    }
+                }
+            }
+        }
+        self.serve();
+    }
+}
+
+/// Upload object `id` of namespace `ns` with `chunks` (from base generation `base`): the commit's answer.
+fn upload(n: &mut dyn Node, who: &Who, ns: u64, id: u64, base: u64, chunks: &[Vec<u8>], manifest: &[u8]) -> Ans {
+    let (a, _) = n.call(who, 0, &req(msg::BEGIN_PUT, 1, ns, &[(0, V::U(id)), (1, V::U(chunks.len() as u64)), (2, V::U(base))]), &[]);
+    if a.error != 0 {
+        return a;
+    }
+    let (t, token) = (a.u(0), a.b(1));
+    for (i, c) in chunks.iter().enumerate() {
+        let (p, _) = n.call(who, 0, &req(msg::PUT_CHUNK, 2, ns, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i as u64))]), c);
+        assert_eq!(p.error, 0, "{p:?}");
+        assert_eq!(p.b(1), sha(c).to_vec());
+    }
+    let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| sha(c)).collect();
+    commit(n, who, ns, t, &token, id, base, &hashes, manifest)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit(n: &mut dyn Node, who: &Who, ns: u64, t: u64, token: &[u8], id: u64, base: u64, hashes: &[[u8; 32]], manifest: &[u8]) -> Ans {
+    n.call(who, 0, &req(msg::COMMIT_OBJECT, 3, ns, &[(0, V::U(t)), (1, V::B(token.to_vec())), (2, V::Hashes(hashes.to_vec())), (3, V::B(manifest.to_vec())), (4, V::U(id)), (5, V::U(base))]), &[]).0
+}
+
+/// The data commands end to end; returns every answer, to compare the two engines.
+fn script(n: &mut dyn Node) -> Vec<Ans> {
+    let me = dev(1);
+    let mut log = vec![];
+    let chunks = vec![chunk(1, 1), chunk(40, 2), chunk(1024, 3), chunk(3, 4)];
+    let c = upload(n, &me, 1, 42, 0, &chunks, b"manifest-42");
+    assert_eq!((c.error, c.u(0), c.u(1), c.u(2)), (0, 42, 1, 1), "{c:?}");
+    log.push(c);
+    // Its manifest, then every chunk, read back whole.
+    let (g, _) = n.call(&me, 0, &req(msg::GET_OBJECT, 4, 1, &[(0, V::U(42))]), &[]);
+    assert_eq!((g.error, g.u(0), g.u(1), g.b(2)), (0, 1, 4, b"manifest-42".to_vec()));
+    log.push(g);
+    for (i, c) in chunks.iter().enumerate() {
+        let (a, d) = n.call(&me, 0, &req(msg::GET_OBJECT, 5, 1, &[(0, V::U(42)), (1, V::U(i as u64))]), &[]);
+        assert_eq!(a.error, 0, "{a:?}");
+        assert!(d == *c, "chunk {i} read back");
+        log.push(a);
+    }
+    // A second generation, from the right base; then a list and the status.
+    let c2 = upload(n, &me, 1, 42, 1, &[chunk(2, 9)], b"manifest-42b");
+    assert_eq!((c2.error, c2.u(1)), (0, 2));
+    log.push(c2);
+    for id in [7u64, 100, 3] {
+        log.push(upload(n, &me, 1, id, 0, &[chunk(1, id as u8)], format!("m{id}").as_bytes()));
+    }
+    log.push(upload(n, &me, 2, 5, 0, &[chunk(1, 50)], b"other namespace"));
+    let (l, _) = n.call(&me, 0, &req(msg::LIST_OBJECTS, 6, 1, &[(1, V::U(3))]), &[]);
+    assert_eq!((l.error, l.raw(1).as_str()), (0, "100"), "{l:?}");
+    assert!(l.raw(0).starts_with("[[3,1,1,") && l.raw(0).contains("[42,2,1,"), "{l:?}");
+    let (l2, _) = n.call(&me, 0, &req(msg::LIST_OBJECTS, 7, 1, &[(0, V::U(100))]), &[]);
+    assert_eq!(l2.raw(1), "null", "the namespace's last page: namespace 2 is not listed");
+    assert!(l2.raw(0).starts_with("[[100,1,1,") && !l2.raw(0).contains("],["), "{l2:?}");
+    log.push(l);
+    log.push(l2);
+    let (s, _) = n.call(&me, 0, &req(msg::GET_STORAGE_STATUS, 8, 1, &[]), &[]);
+    assert_eq!((s.error, s.u(1), s.u(3)), (0, DISK as u64, 0));
+    log.push(s);
+    // Delete with the right base, then again: the same result.
+    let (d1, _) = n.call(&me, 0, &req(msg::DELETE_OBJECT, 9, 1, &[(0, V::U(7)), (1, V::U(1))]), &[]);
+    let (d2, _) = n.call(&me, 0, &req(msg::DELETE_OBJECT, 9, 1, &[(0, V::U(7)), (1, V::U(1))]), &[]);
+    assert_eq!((d1.error, d2.error), (0, 0));
+    let (gone, _) = n.call(&me, 0, &req(msg::GET_OBJECT, 10, 1, &[(0, V::U(7))]), &[]);
+    assert_eq!(gone.error, code::NOT_FOUND);
+    log.extend([d1, d2, gone]);
+    log
+}
+
+#[test]
+fn the_data_commands_end_to_end() {
+    script(&mut direct());
+}
+
+#[test]
+fn through_the_event_loop_the_answers_are_the_same_and_wait_for_their_commit() {
+    let a = script(&mut direct());
+    let mut l = looped();
+    let b = script(&mut l);
+    assert_eq!(a, b);
+    assert!(l.waits > 100, "the event loop really waited ({} times)", l.waits);
+    println!("HSP core through the event loop: {} answers identical to the direct engine, {} waits served", a.len(), l.waits);
+}
+
+#[test]
+fn a_duplicate_commit_has_the_same_result_even_after_a_restart() {
+    let me = dev(1);
+    let mut n = direct();
+    let chunks = [chunk(1, 1), chunk(2, 2)];
+    let (a, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(9)), (1, V::U(2)), (2, V::U(0))]), &[]);
+    let (t, token) = (a.u(0), a.b(1));
+    for (i, c) in chunks.iter().enumerate() {
+        n.call(&me, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i as u64))]), c);
+    }
+    let hashes: Vec<_> = chunks.iter().map(|c| sha(c)).collect();
+    let first = commit(&mut n, &me, 1, t, &token, 9, 0, &hashes, b"m");
+    let again = commit(&mut n, &me, 1, t, &token, 9, 0, &hashes, b"m");
+    assert_eq!(first.error, 0);
+    assert_eq!(first, again, "the answer kept with the transfer");
+    // The node restarts: it forgets the transfer. The same commit is recognised by the object it made.
+    n.core = Core::new([8; 32], Box::leak(vec![[0u8; 32]; 64].into_boxed_slice()));
+    n.fs.forget_transfers().unwrap();
+    let after = commit(&mut n, &me, 1, t, &token, 9, 0, &hashes, b"m");
+    assert_eq!((after.error, after.u(1)), (0, 1), "{after:?}");
+    // Not the same object: no answer is made up.
+    let other = commit(&mut n, &me, 1, t, &token, 9, 0, &hashes, b"another manifest");
+    assert_eq!(other.error, code::BAD_TRANSFER);
+    let (g, _) = n.call(&me, 0, &req(msg::GET_OBJECT, 4, 1, &[(0, V::U(9))]), &[]);
+    assert_eq!(g.u(0), 1, "one generation, however many times the commit was sent");
+}
+
+#[test]
+fn a_concurrent_modification_is_an_explicit_conflict() {
+    let (alice, bob) = (dev(1), dev(2));
+    let mut n = direct();
+    // Both start from "no object"; Alice commits first.
+    let (a, _) = n.call(&alice, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(5)), (1, V::U(1)), (2, V::U(0))]), &[]);
+    let (b, _) = n.call(&bob, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(5)), (1, V::U(1)), (2, V::U(0))]), &[]);
+    let (ca, cb) = (chunk(1, 1), chunk(1, 2));
+    n.call(&alice, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(a.u(0))), (1, V::B(a.b(1))), (2, V::U(0))]), &ca);
+    n.call(&bob, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(b.u(0))), (1, V::B(b.b(1))), (2, V::U(0))]), &cb);
+    let ra = commit(&mut n, &alice, 1, a.u(0), &a.b(1), 5, 0, &[sha(&ca)], b"alice");
+    let rb = commit(&mut n, &bob, 1, b.u(0), &b.b(1), 5, 0, &[sha(&cb)], b"bob");
+    assert_eq!(ra.error, 0);
+    assert_eq!((rb.error, rb.detail), (code::CONFLICT, Some(1)), "Bob is told the generation it is at");
+    let (g, _) = n.call(&alice, 0, &req(msg::GET_OBJECT, 3, 1, &[(0, V::U(5))]), &[]);
+    assert_eq!((g.u(0), g.b(2)), (1, b"alice".to_vec()), "Bob's commit changed nothing");
+    // A delete from a stale base is refused too; a new upload from a stale base is refused at once.
+    let (d, _) = n.call(&bob, 0, &req(msg::DELETE_OBJECT, 4, 1, &[(0, V::U(5)), (1, V::U(0))]), &[]);
+    assert_eq!((d.error, d.detail), (code::CONFLICT, Some(1)));
+    let (s, _) = n.call(&bob, 0, &req(msg::BEGIN_PUT, 5, 1, &[(0, V::U(5)), (1, V::U(1)), (2, V::U(0))]), &[]);
+    assert_eq!((s.error, s.detail), (code::CONFLICT, Some(1)));
+    // From the generation it is at, Bob's change goes through.
+    let ok = upload(&mut n, &bob, 1, 5, 1, &[cb.clone()], b"bob");
+    assert_eq!((ok.error, ok.u(1)), (0, 2));
+}
+
+#[test]
+fn a_resumed_transfer_is_told_what_is_missing() {
+    let me = dev(1);
+    for node in [&mut direct() as &mut dyn Node, &mut looped()] {
+        let (a, _) = node.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(300)), (2, V::U(0))]), &[]);
+        let (t, token) = (a.u(0), a.b(1));
+        for i in [0u64, 2, 5, 6, 299] {
+            node.call(&me, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i))]), &chunk(1, i as u8));
+        }
+        let (r, _) = node.call(&me, 0, &req(msg::RESUME_TRANSFER, 3, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+        assert_eq!(r.raw(0), "[[1,2],[3,5],[7,299]]");
+        assert_eq!(r.raw(1), "false");
+        // Committing now is refused as incomplete, and changes nothing.
+        let hashes: Vec<_> = (0..300).map(|i| sha(&chunk(1, i as u8))).collect();
+        let c = commit(node, &me, 1, t, &token, 1, 0, &hashes, b"m");
+        assert_eq!(c.error, code::INCOMPLETE, "{c:?}");
+    }
+}
+
+#[test]
+fn rights_tokens_and_devices_are_enforced() {
+    let mut n = direct();
+    let me = dev(1);
+    let reader = Who { device: 1, rights: Rights { read: true, ..Rights::default() } };
+    let (a, _) = n.call(&reader, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(1)), (2, V::U(0))]), &[]);
+    assert_eq!(a.error, code::DENIED);
+    let (a, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(1)), (2, V::U(0))]), &[]);
+    let (t, mut token) = (a.u(0), a.b(1));
+    // Another device cannot use this transfer, even with its token; a changed token is refused.
+    let (p, _) = n.call(&dev(2), 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(0))]), &chunk(1, 0));
+    assert_eq!(p.error, code::BAD_TRANSFER);
+    token[0] ^= 1;
+    let (p, _) = n.call(&me, 0, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token)), (2, V::U(0))]), &chunk(1, 0));
+    assert_eq!(p.error, code::BAD_TRANSFER);
+    // Eight uploads at once per device; the ninth waits for one to finish.
+    for i in 0..7 {
+        let (b, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(10 + i)), (1, V::U(1)), (2, V::U(0))]), &[]);
+        assert_eq!(b.error, 0);
+    }
+    let (b, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(20)), (1, V::U(1)), (2, V::U(0))]), &[]);
+    assert_eq!(b.error, code::TOO_MANY);
+    let (s, _) = n.call(&reader, 0, &req(msg::GET_STORAGE_STATUS, 1, 1, &[]), &[]);
+    assert_eq!(s.error, code::DENIED);
+}
+
+#[test]
+fn an_idle_transfer_is_dropped_with_its_chunks() {
+    let me = dev(1);
+    for node in [&mut direct() as &mut dyn Node, &mut looped()] {
+        let (a, _) = node.call(&me, 100, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(2)), (2, V::U(0))]), &[]);
+        let (t, token) = (a.u(0), a.b(1));
+        node.call(&me, 110, &req(msg::PUT_CHUNK, 2, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(0))]), &chunk(1, 0));
+        node.tick(170);
+        let (r, _) = node.call(&me, 170, &req(msg::RESUME_TRANSFER, 3, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+        assert_eq!(r.error, 0, "60 s idle is not over the limit");
+        node.tick(231);
+        let (r, _) = node.call(&me, 231, &req(msg::RESUME_TRANSFER, 3, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+        assert_eq!(r.error, code::BAD_TRANSFER);
+    }
+}
+
+#[test]
+fn malformed_messages_are_refused_and_never_panic() {
+    let mut n = direct();
+    let me = dev(1);
+    let good = req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(1)), (1, V::U(1)), (2, V::U(0))]);
+    // Version 2, namespace 0, an unknown command, an unknown payload key, a critical extension.
+    let cases: Vec<(Vec<u8>, u64)> = vec![
+        ({
+            let mut b = good.clone();
+            b[2] = 2;
+            b
+        }, code::UNSUPPORTED_VERSION),
+        (req(msg::BEGIN_PUT, 1, 0, &[]), code::BAD_MESSAGE),
+        (req(0x99, 1, 1, &[]), code::UNKNOWN_COMMAND),
+        (req(msg::GET_OBJECT, 1, 1, &[(0, V::U(1)), (9, V::U(1))]), code::BAD_MESSAGE),
+        (req(msg::GET_STORAGE_STATUS, 1, 1, &[(0, V::U(1))]), code::BAD_MESSAGE),
+        (vec![0xa0], code::BAD_MESSAGE),
+        (vec![], code::BAD_MESSAGE),
+    ];
+    for (m, want) in cases {
+        let (a, _) = n.call(&me, 0, &m, &[]);
+        assert_eq!(a.error, want, "{m:02x?}");
+    }
+    {
+        let mut buf = vec![0u8; 256];
+        let mut w = Writer::new(&mut buf);
+        w.map(6);
+        for (k, v) in [(0, 1), (1, msg::GET_STORAGE_STATUS), (2, 1), (3, 1)] {
+            w.uint(k);
+            w.uint(v);
+        }
+        w.uint(5);
+        w.map(0);
+        w.uint(6);
+        w.map(1);
+        w.uint(77);
+        w.array(2);
+        w.bool(true);
+        w.null();
+        let m = w.finish().unwrap().to_vec();
+        assert_eq!(n.call(&me, 0, &m, &[]).0.error, code::UNSUPPORTED_EXTENSION);
+    }
+    // Every prefix and many single-byte changes of a good message: an answer in the profile, never a panic.
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    for cut in 0..good.len() {
+        let (a, _) = n.call(&me, 0, &good[..cut], &[]);
+        assert_ne!(a.error, 0);
+    }
+    for _ in 0..20_000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let mut m = good.clone();
+        let i = (x as usize) % m.len();
+        m[i] = (x >> 32) as u8;
+        n.call(&me, 0, &m, &[]);
+    }
+}

@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # HSP v1: HookProbe Storage Protocol (specification baseline v0.1.0)
 
-Status: specification for review, **not frozen** until the threat model (`threat-model.md`) has been reviewed. No
-implementation exists. Published: its security does not depend on secrecy.
+Status: specification for review, **not frozen** until the threat model (`threat-model.md`) has been reviewed.
+Published: its security does not depend on secrecy. What exists: the control-message encoding (`os/conductor/hsp-wire`)
+and the first slice of the transport-independent core (`os/conductor/hsp-core`, 2026-12-12, section 6a). No
+session layer, QUIC, authentication or capabilities yet.
 
 ## 1. Summary
 
@@ -103,6 +105,69 @@ attempts and connection attempts per unauthenticated address; memory bounded for
 | `GET_STORAGE_STATUS` | Health, capacity, replication state | Status capability |
 | `REPLICATE_OBJECT` | Copies ciphertext to another volume or node | Replication capability |
 | `GET_CHECKPOINT`, `PUT_CHECKPOINT` | Owner-signed root checkpoints (section 9) | Read; owner |
+
+## 6a. Draft wire schema (`hsp-core`, first slice, 2026-12-12; not frozen)
+
+Every map has integer keys, in the strict deterministic CBOR of `hsp-wire`. Unknown keys are refused, not ignored;
+new fields come as extensions.
+
+**Envelope (request):**
+
+| Key | Field | Notes |
+|---|---|---|
+| 0 | protocol version | 1 |
+| 1 | message type | below |
+| 2 | request id | echoed in the answer |
+| 3 | namespace | 1 to 255 |
+| 4 | capability reference | bytes, optional; resolved by the session layer |
+| 5 | payload | a map, per command |
+| 6 | extensions | optional; a map of id to `[critical, value]`. A critical one the node does not know is refused |
+
+**Answer:** keys 0, 1 and 2 as asked, then either 5 (the result) or 7 (an error: `{0: code, 1: detail}`). The
+detail is a generation or an index, never a secret.
+
+**Commands of the first slice:**
+
+| Type | Command | Payload | Result |
+|---|---|---|---|
+| 0x10 | `LIST_OBJECTS` | 0 cursor, 1 limit (at most 8) | 0 `[[id, generation, chunks, manifest]…]`, 1 next cursor or null, 2 root generation |
+| 0x20 | `BEGIN_PUT` | 0 object, 1 chunks, 2 base generation | 0 transfer, 1 token (16 bytes) |
+| 0x21 | `PUT_CHUNK` | 0 transfer, 1 token, 2 index; the chunk as bulk data | 0 index, 1 SHA-256 |
+| 0x22 | `COMMIT_OBJECT` | 0 transfer, 1 token, 2 chunk hashes, 3 manifest, 4 object, 5 base generation | 0 object, 1 generation, 2 state (1: primary), 3 root generation |
+| 0x23 | `RESUME_TRANSFER` | 0 transfer, 1 token | 0 missing ranges `[[from, to)…]` (at most 128), 1 more |
+| 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data |
+| 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
+| 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent) |
+
+**Error codes:**
+- 1 bad message, 2 unsupported version, 3 unknown command, 4 unsupported extension;
+- 5 denied, 6 not found, 7 conflict (detail: the generation the object is at), 8 too many transfers;
+- 9 bad transfer, 10 incomplete, 11 mismatch, 12 too large;
+- 13 full, 14 damaged, 15 unavailable (send again), 16 busy (send again).
+
+**The rules it enforces:**
+- **Concurrent modification.** A commit or a delete names the generation the client last saw (0 for none). If
+  the object is at another one, nothing changes and the answer is a conflict with the generation it is at.
+  `BEGIN_PUT` checks it too, so a stale upload fails before any chunk is sent.
+- **Duplicate transaction.**
+  - A commit sent again gets the same answer: kept with the transfer while the node knows it.
+  - After the node forgot the transfer, the object it made is compared with what the client sends (chunk count,
+    Merkle root, manifest), and the same generation is answered if they agree.
+  - A delete of an object already gone succeeds.
+- **Answers after durability.** An answer that reports a commit is released only once the device has confirmed
+  that commit (section 8).
+- **Transfers.**
+  - At most 8 under way per device and 64 on the node; one idle 60 s is dropped with its chunks.
+  - The token is an HMAC of the transfer, device, namespace and object under a node secret from the DRBG (K9).
+    Another device's transfer is refused, even with its token.
+
+**Limits of this slice:**
+- A chunk is a whole number of 4 KiB blocks, up to 4 MiB (the engine's largest). The section 7 table says 16 MiB.
+- One commit names as many chunks as fit one 64 KiB message, about 1,900. The engine takes 7,990.
+- Transfers do not survive a restart: the node forgets them at start, and a client begins again.
+- Object generations count per object, so a deleted and recreated object starts again at 1.
+- `LIST_OBJECTS` does not filter by root generation.
+- One command runs at a time.
 
 ## 7. Transfer
 
