@@ -57,6 +57,10 @@ enum Op {
     Commit,
     Delete(u64),
     Reclaim,
+    /// The store was opened: forget every transfer, then give the command core a fresh start.
+    Forget(u8, u64),
+    /// One control message of the command core (`crate::hsp`).
+    Hsp,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,13 +86,15 @@ struct Eng {
     closed: u32,
     /// The open store keeps a ledger (its memory is lent until the store is dropped).
     ledger: bool,
+    /// The command core's answer waits for this commit: (answer length, bulk length, generation).
+    hsp_wait: Option<(usize, usize, u64)>,
 }
 /// A write or a flush the device does not take is sent again this often. Then the store closes: what the engine
 /// queued cannot reach the device, and nothing may be answered as if it had. The volume holds its last commit.
 const WRITE_TRIES: u32 = 3;
 /// Queued requests handed to the kernel in one call (one block buffer each; the ABI carries 32 requests).
 const BATCH: usize = 16;
-static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false };
+static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false, hsp_wait: None };
 
 fn eng() -> &'static mut Eng {
     // SAFETY: one thread, one call at a time; no reference outlives the call.
@@ -156,7 +162,7 @@ fn dev_blocks(dev: &CacheDev<'static>) -> u64 {
 pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     let e = eng();
     let tag = pl.first().copied().unwrap_or(0);
-    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l') {
+    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l' | b'H' | b'B' | b'D') {
         return false;
     }
     if tag == b'q' {
@@ -171,8 +177,34 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
         answer(out, d, b'q', if e.fs.is_some() { 0 } else { 20 }, &v);
         return true;
     }
-    if e.op != Op::None || e.flight != Flight::None || e.wait_durable != 0 {
+    if tag == b'D' {
+        // the bulk answer of the last control message, in parts
+        let (off, len) = (pl.get(1..5).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize), pl.get(5..7).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize));
+        let mut m = [0u8; PKT_MAX];
+        m[0] = b'D';
+        match (off, len) {
+            (Some(off), Some(len)) if len <= PKT_MAX - 9 => match crate::hsp::data(off, len) {
+                Some(b) => {
+                    m[5..9].copy_from_slice(&(off as u32).to_le_bytes());
+                    m[9..9 + len].copy_from_slice(b);
+                    out.send(d, &m[..9 + len]);
+                }
+                None => answer(out, d, tag, 1, &[]),
+            },
+            _ => answer(out, d, tag, 20, &[]),
+        }
+        return true;
+    }
+    if e.op != Op::None || e.flight != Flight::None || e.wait_durable != 0 || e.hsp_wait.is_some() {
         out.send(d, b"BUSY");
+        return true;
+    }
+    if tag == b'B' {
+        let off = pl.get(1..5).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        match off.and_then(|off| crate::hsp::bulk(off, pl.get(5..).unwrap_or(&[]))) {
+            Some(end) => answer(out, d, tag, 0, &[end as u64]),
+            None => answer(out, d, tag, 1, &[]),
+        }
         return true;
     }
     let key = |pl: &[u8]| pl.get(1..9).map(crate::le64);
@@ -182,6 +214,7 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
         b'f' | b'a' => {
             e.fs = None;
             e.ledger = false;
+            crate::hsp::close();
             let mut dev = cache(blocks);
             if tag == b'f' {
                 if let Err(err) = Fs::format(&mut dev) {
@@ -198,6 +231,13 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
             }
         }
         _ if e.fs.is_none() => answer(out, d, tag, 20, &[]),
+        b'H' => {
+            let data_len = pl.get(1..5).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+            match (data_len, pl.get(5..)) {
+                (Some(n), Some(msg)) if crate::hsp::ready() && crate::hsp::set(msg, n) => e.op = Op::Hsp,
+                _ => answer(out, d, tag, 20, &[]),
+            }
+        }
         b'p' => match (key(pl), pl.get(9)) {
             (Some(k), Some(&fill)) => e.op = Op::Put(k, fill),
             _ => answer(out, d, tag, 20, &[]),
@@ -289,13 +329,15 @@ pub fn done(id: u32, status: u32) {
 
 /// Carry the engine on as far as this call allows. What the engine queued leaves `BATCH` requests at a time,
 /// up to and including the first flush; a block an undone operation missed is read one per call.
-pub fn pump(out: &mut Out) {
+pub fn pump(out: &mut Out, now_s: u64) {
     let e = eng();
     if e.closed != 0 {
         // the store closed under an operation or a commit: say so, once
         let status = if core::mem::take(&mut e.closed) == BLK_DEVICE { 2 } else { 3 };
         let waited = core::mem::replace(&mut e.op, Op::None) != Op::None;
-        if waited || core::mem::take(&mut e.wait_durable) != 0 {
+        let hsp = e.hsp_wait.take().is_some();
+        crate::hsp::close();
+        if waited || hsp || core::mem::take(&mut e.wait_durable) != 0 {
             answer(out, &e.who, b'!', status, &[]);
         }
         e.write_fails = 0;
@@ -344,9 +386,34 @@ pub fn pump(out: &mut Out) {
             answer(out, &e.who, b'c', 0, &[g, c.durable()]);
             continue;
         }
+        if let Some((len, data, after)) = e.hsp_wait.take() {
+            // as for a commit: the queue is empty, so every flush is confirmed; the answer may go
+            if c.durable() >= after {
+                send_hsp(out, &e.who, len, data);
+            } else {
+                answer(out, &e.who, b'H', 3, &[]);
+            }
+            continue;
+        }
+        if e.op == Op::Hsp {
+            match crate::hsp::run(fs, now_s) {
+                // undone: the queue or the missing list says what the device must do first
+                Err(hsp_core::Wait) => {}
+                Ok(r) => {
+                    e.op = Op::None;
+                    if r.durable_after != 0 {
+                        e.hsp_wait = Some((r.len, r.data, r.durable_after));
+                    } else {
+                        send_hsp(out, &e.who, r.len, r.data);
+                    }
+                }
+            }
+            continue;
+        }
         let (op, who) = (e.op, e.who);
         let r: Result<(u8, [u64; 3]), FsError> = match op {
-            Op::None => return,
+            Op::None | Op::Hsp => return,
+            Op::Forget(tag, g) => fs.run(|fs| fs.forget_transfers()).map(|()| (tag, [g, 0, 0])),
             Op::Formatted | Op::Open => fs.run(|fs| Ok(fs.generation())).map(|g| (if op == Op::Open { b'a' } else { b'f' }, [g, 0, 0])),
             Op::Put(k, fill) => fs.run(|fs| fs.put(k, &[fill; BLOCK])).map(|()| (b'p', [0; 3])),
             Op::Get(k) => {
@@ -365,6 +432,7 @@ pub fn pump(out: &mut Out) {
                 let tag = match op {
                     Op::Formatted => b'f',
                     Op::Open => b'a',
+                    Op::Forget(tag, _) => tag,
                     Op::Put(..) => b'p',
                     Op::Get(_) => b'g',
                     Op::Delete(_) => b'd',
@@ -380,11 +448,28 @@ pub fn pump(out: &mut Out) {
                 e.op = Op::None;
                 e.wait_durable = v[0];
             }
+            Ok((_, v)) if matches!(op, Op::Formatted | Op::Open) => {
+                // open: one more step before the answer (no transfer outlives a start)
+                e.op = Op::Forget(if op == Op::Open { b'a' } else { b'f' }, v[0]);
+            }
             Ok((tag, v)) => {
+                if matches!(op, Op::Forget(..)) {
+                    crate::hsp::open();
+                }
                 // answered now; the writes it queued leave in the next rounds (they are part of the next commit)
                 e.op = Op::None;
                 answer(out, &who, tag, 0, &v);
             }
         }
     }
+}
+
+/// The command core's answer: `H`, status 0, the length of its bulk answer, then its bytes.
+fn send_hsp(out: &mut Out, who: &Dgram, len: usize, data: usize) {
+    let mut m = [0u8; PKT_MAX];
+    let a = crate::hsp::answer(len);
+    m[0] = b'H';
+    m[5..9].copy_from_slice(&(data as u32).to_le_bytes());
+    m[9..9 + a.len()].copy_from_slice(a);
+    out.send(who, &m[..9 + a.len()]);
 }

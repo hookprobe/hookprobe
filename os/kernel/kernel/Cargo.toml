@@ -7,6 +7,8 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 
 [dependencies]
 sae = { path = "../sae", optional = true }
+# The storage gate builds and reads HSP control messages (bench feature storsvc, QEMU only).
+hsp-wire = { path = "../../conductor/hsp-wire", optional = true }
 hal          = { path = "../hal" }
 # HookProbe Neuro: the data-plane adapter (EL1; frames -> fingerprints), only with the feature `neuro`
 neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }
@@ -313,7 +315,7 @@ httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's
 # call ABI (hal::storabi) and the kernel's side of it (storsvc.rs: event loop, datagrams for UDP 7443, block requests
 # on one volume), proven with the exerciser service el0-stor. Gate [P-stor-svc] (HEQK_VALIDATE_FEATX=storsvc).
-storsvc = ["hal/storsvc", "arch-aarch64/storvol"]
+storsvc = ["hal/storsvc", "arch-aarch64/storvol", "dep:hsp-wire"]
 # ADR 0061 M3/D3 (gap PS-27), BENCH only (never shipped; tools/ci/shipping_guard.py forbids it): the runtime frame pool
 # gets a real free (hal::framemap bitmap, scrub on free, pinned DMA frames, a use-after-unmap walker, IRQ-context
 # refusal) on BOTH backends, plus the [P-frame-free] gate. QEMU via `smpboot` (validate.sh); CM5 bench:
