@@ -27,7 +27,7 @@ pub const PORT: u16 = 7443;
 const BASE: usize = BASE_QEMU;
 const IO_PAGES: usize = IO_SIZE / 0x1000;
 const STACK_PAGES: usize = STACK_SIZE / 0x1000;
-const RW_MAX: usize = 160; // step 2: the engine's cache and queue live in the service's .bss (about 100 pages)
+const RW_MAX: usize = 224; // the engine cache, queue and ledger, and the command core with its bulk buffers, live in the service .bss (about 180 pages)
 /// One call. QEMU runs much slower than the CM5; the real budget is set with the service (K8: 20 ms).
 const BUDGET_US: u64 = 2_000_000;
 /// A read or write the device fails in a way that may pass is tried this many times before it is reported.
@@ -1448,6 +1448,273 @@ pub fn seed_selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-stor-seed] {} — K9, entropy for the isolated service ({} bytes for its own DRBG, in the call page, wiped when the call returns): a start carries a seed={} | asked for, a new one arrives={} | asked again within {} s: refused, the old one stays={} | a minute later: given={} | the source refuses: the restarted service has none and says so, the kernel goes on={} | it asks later and gets one={} ({} given, {} refused, {} failed; QEMU's seed is a test pattern, not entropy)\n",
         if pass { "PASS" } else { "FAIL" }, SEED_LEN, at_start, on_request, SEED_MIN_INTERVAL_S, limited, again, closed, recovered, st.seed_given - s0.seed_given, st.seed_refused - s0.seed_refused, st.seed_failed - s0.seed_failed
+    ));
+    pass
+}
+
+/// One datagram from the gate's peer to the service, the loop run until it is idle: the last answer's payload
+/// into `ans`, its length returned (0: none).
+fn raw_ask<V: Volume>(vol: &mut V, pl: &[u8], now: u64, ans: &mut [u8; PKT_MAX]) -> usize {
+    const US: ([u8; 4], [u8; 6]) = ([10, 99, 0, 1], [0x02, 0, 0, 0, 0, 0x01]);
+    const PEER: ([u8; 4], [u8; 6], u16) = ([10, 99, 0, 0x53], [0x02, 0x53, 0, 0, 0, 0x53], 40_053);
+    let ident = |iface: u8| (iface == 0).then_some(US);
+    let mut frame = [0u8; 42 + PKT_MAX];
+    let p = Udp4Path { dst_mac: &US.1, src_mac: &PEER.1, src_ip: &PEER.0, dst_ip: &US.0, src_port: PEER.2, dst_port: PORT, ident: 9 };
+    let n = udp4_out(&p, pl, &mut frame).unwrap_or(0);
+    if !on_frame(&frame[..n], &US.0, 0, now) {
+        return 0;
+    }
+    let (mut len, mut calls) = (0usize, 0);
+    while calls < 600
+        && poll(now, Some(&mut *vol), &ident, &mut |_, f: &[u8]| {
+            if let Some((_, _, pl)) = udp4_in(f, &PEER.0, PEER.2) {
+                ans[..pl.len()].copy_from_slice(pl);
+                len = pl.len();
+            }
+            true
+        })
+    {
+        calls += 1;
+    }
+    len
+}
+
+/// `[P-stor-hsp]` — the HSP command core (`os/conductor/hsp-core`) behind the service's datagrams: the whole
+/// path, client datagram to disk, with a TEST identity (there is no session layer, so no authentication).
+pub fn hsp_selftest() -> bool {
+    use hsp_wire::{Item, Limits, Reader, Writer};
+    const NS: u64 = 1;
+    const OBJECT: u64 = 7;
+    RamVol::mem().fill(GUARD);
+    RamVol::mem()[VOL_BASE * BLOCK..(VOL_BASE + VOL_BLOCKS) * BLOCK].fill(0);
+    let mut vol = RamVol { flushes: 0, writes: 0, reads: 0, stuck: false, transient: 0, bad_block: None, skip_writes: 0, fail_writes: 0 };
+    let now = 3_000_000u64;
+    host().budget_us = BUDGET_US;
+    let _ = engine_ask(&mut vol, b"P", now);
+    let fmt = engine_ask(&mut vol, b"f", now);
+    // A request `{0: 1, 1: kind, 2: request, 3: ns, 5: {fields}}`, sent as `H` with `data_len` bytes of bulk.
+    // Returns (the service's status, the length of the bulk answer, the core's answer).
+    let mut request = 0u64;
+    let mut call = |vol: &mut RamVol, kind: u64, ns: u64, data_len: u32, fields: &mut dyn FnMut(&mut Writer<'_>)| -> (u32, usize, [u8; PKT_MAX], usize) {
+        request += 1;
+        let mut m = [0u8; PKT_MAX];
+        m[0] = b'H';
+        m[1..5].copy_from_slice(&data_len.to_le_bytes());
+        let n = {
+            let mut w = Writer::new(&mut m[5..]);
+            w.map(5);
+            for (k, v) in [(0, 1), (1, kind), (2, request), (3, ns)] {
+                w.uint(k);
+                w.uint(v);
+            }
+            w.uint(5);
+            fields(&mut w);
+            w.finish().map_or(0, |b| b.len())
+        };
+        let mut a = [0u8; PKT_MAX];
+        let got = raw_ask(vol, &m[..5 + n], now, &mut a);
+        if got < 9 || a[0] != b'H' {
+            return (u32::MAX, 0, a, 0);
+        }
+        let (st, dl) = (u32::from_le_bytes([a[1], a[2], a[3], a[4]]), u32::from_le_bytes([a[5], a[6], a[7], a[8]]) as usize);
+        let mut r = [0u8; PKT_MAX];
+        r[..got - 9].copy_from_slice(&a[9..got]);
+        (st, dl, r, got - 9)
+    };
+    // The value under `key` in the answer's map `top` (5: the payload, 7: the error).
+    fn field<'a>(ans: &'a [u8], top: u64, key: u64) -> Option<Item<'a>> {
+        let mut r = Reader::new(ans, &Limits::CONTROL).ok()?;
+        let Some(Item::Map(n)) = r.next_item() else { return None };
+        for _ in 0..n {
+            let Some(Item::Uint(k)) = r.next_item() else { return None };
+            if k != top {
+                r.skip()?;
+                continue;
+            }
+            let Some(Item::Map(m)) = r.next_item() else { return None };
+            for _ in 0..m {
+                let Some(Item::Uint(f)) = r.next_item() else { return None };
+                if f == key {
+                    return r.next_item();
+                }
+                r.skip()?;
+            }
+            return None;
+        }
+        None
+    }
+    let uint = |a: &([u8; PKT_MAX], usize), top: u64, key: u64| match field(&a.0[..a.1], top, key) {
+        Some(Item::Uint(v)) => Some(v),
+        _ => None,
+    };
+    let bytes32 = |a: &([u8; PKT_MAX], usize), key: u64| -> [u8; 32] {
+        let mut o = [0u8; 32];
+        if let Some(Item::Bytes(b)) = field(&a.0[..a.1], 5, key) {
+            if b.len() == 32 {
+                o.copy_from_slice(b);
+            }
+        }
+        o
+    };
+    // chunk bytes: a pattern of the chunk and the position
+    let byte = |chunk: u8, i: usize| (i as u8).wrapping_mul(31) ^ (i >> 8) as u8 ^ chunk.wrapping_mul(0x5b);
+    let mut upload = |vol: &mut RamVol, chunk: u8, len: usize| -> bool {
+        let mut off = 0usize;
+        while off < len {
+            let n = (len - off).min(1024);
+            let mut m = [0u8; 5 + 1024];
+            m[0] = b'B';
+            m[1..5].copy_from_slice(&(off as u32).to_le_bytes());
+            for (k, b) in m[5..5 + n].iter_mut().enumerate() {
+                *b = byte(chunk, off + k);
+            }
+            let mut a = [0u8; PKT_MAX];
+            let got = raw_ask(vol, &m[..5 + n], now, &mut a);
+            if got != 13 || a[0] != b'B' || a[1..5] != [0; 4] || a[5..13] != ((off + n) as u64).to_le_bytes() {
+                return false;
+            }
+            off += n;
+        }
+        true
+    };
+    // ---- a put of two chunks (two blocks, one block), then the commit ----
+    let b = call(&mut vol, 0x20, NS, 0, &mut |w| {
+        w.map(3);
+        for (k, v) in [(0, OBJECT), (1, 2), (2, 0)] {
+            w.uint(k);
+            w.uint(v);
+        }
+    });
+    let br = (b.2, b.3);
+    let transfer = uint(&br, 5, 0).unwrap_or(u64::MAX);
+    let mut token = [0u8; 64];
+    let tlen = match field(&br.0[..br.1], 5, 1) {
+        Some(Item::Bytes(t)) if t.len() <= 64 => {
+            token[..t.len()].copy_from_slice(t);
+            t.len()
+        }
+        _ => 0,
+    };
+    let began = fmt.1 == 0 && b.0 == 0 && transfer != u64::MAX && tlen > 0;
+    let mut hashes = [[0u8; 32]; 2];
+    let mut staged = began;
+    for (i, len) in [(0u8, 2 * BLOCK), (1u8, BLOCK)] {
+        staged &= upload(&mut vol, i, len);
+        let p = call(&mut vol, 0x21, NS, len as u32, &mut |w| {
+            w.map(3);
+            w.uint(0);
+            w.uint(transfer);
+            w.uint(1);
+            w.bytes(&token[..tlen]);
+            w.uint(2);
+            w.uint(i as u64);
+        });
+        let pr = (p.2, p.3);
+        hashes[i as usize] = bytes32(&pr, 1);
+        staged &= p.0 == 0 && uint(&pr, 5, 0) == Some(i as u64) && hashes[i as usize] != [0; 32];
+    }
+    let fl0 = vol.flushes;
+    let mut commit = |vol: &mut RamVol, base: u64| {
+        call(vol, 0x22, NS, 0, &mut |w| {
+            w.map(6);
+            w.uint(0);
+            w.uint(transfer);
+            w.uint(1);
+            w.bytes(&token[..tlen]);
+            w.uint(2);
+            w.array(2);
+            w.bytes(&hashes[0]);
+            w.bytes(&hashes[1]);
+            w.uint(3);
+            w.bytes(b"gate manifest");
+            w.uint(4);
+            w.uint(OBJECT);
+            w.uint(5);
+            w.uint(base);
+        })
+    };
+    let c = commit(&mut vol, 0);
+    let cr = (c.2, c.3);
+    let generation = uint(&cr, 5, 1).unwrap_or(0);
+    let committed = staged && c.0 == 0 && uint(&cr, 7, 0).is_none() && uint(&cr, 5, 0) == Some(OBJECT) && generation != 0 && vol.flushes > fl0;
+    // the same commit again (its answer was lost): the same generation, not a second object
+    let c2 = commit(&mut vol, 0);
+    let duplicate = c2.0 == 0 && uint(&(c2.2, c2.3), 5, 1) == Some(generation);
+    // ---- the service restarts; the object is read back from the volume ----
+    let _ = engine_ask(&mut vol, b"P", now);
+    let opened = engine_ask(&mut vol, b"a", now);
+    let info = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    let ir = (info.2, info.3);
+    let manifest_ok = matches!(field(&ir.0[..ir.1], 5, 2), Some(Item::Bytes(m)) if m == b"gate manifest");
+    let listed = opened.1 == 0 && info.0 == 0 && uint(&ir, 5, 0) == Some(generation) && uint(&ir, 5, 1) == Some(2) && manifest_ok;
+    let mut read_back = listed;
+    for (i, len) in [(0u8, 2 * BLOCK), (1u8, BLOCK)] {
+        let g = call(&mut vol, 0x30, NS, 0, &mut |w| {
+            w.map(2);
+            w.uint(0);
+            w.uint(OBJECT);
+            w.uint(1);
+            w.uint(i as u64);
+        });
+        let gr = (g.2, g.3);
+        read_back &= g.0 == 0 && g.1 == len && bytes32(&gr, 2) == hashes[i as usize];
+        let mut off = 0usize;
+        while off < len {
+            let n = (len - off).min(1024);
+            let mut m = [0u8; 7];
+            m[0] = b'D';
+            m[1..5].copy_from_slice(&(off as u32).to_le_bytes());
+            m[5..7].copy_from_slice(&(n as u16).to_le_bytes());
+            let mut a = [0u8; PKT_MAX];
+            let got = raw_ask(&mut vol, &m, now, &mut a);
+            read_back &= got == 9 + n && a[0] == b'D' && a[9..9 + n].iter().enumerate().all(|(k, x)| *x == byte(i, off + k));
+            off += n;
+        }
+    }
+    // ---- what the core refuses ----
+    // a put that names a generation the object is not at: an explicit conflict, with the one it is at
+    let x = call(&mut vol, 0x20, NS, 0, &mut |w| {
+        w.map(3);
+        for (k, v) in [(0, OBJECT), (1, 1), (2, 0)] {
+            w.uint(k);
+            w.uint(v);
+        }
+    });
+    let xr = (x.2, x.3);
+    let conflict = x.0 == 0 && uint(&xr, 7, 0) == Some(7) && uint(&xr, 7, 1) == Some(generation);
+    // another namespace: the test device has no right there
+    let d = call(&mut vol, 0x30, 2, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    let denied = d.0 == 0 && uint(&(d.2, d.3), 7, 0) == Some(5);
+    // not a message at all
+    let mut a = [0u8; PKT_MAX];
+    let got = raw_ask(&mut vol, b"H\0\0\0\0not cbor", now, &mut a);
+    let bad = got > 9 && a[0] == b'H' && uint(&({ let mut r = [0u8; PKT_MAX]; r[..got - 9].copy_from_slice(&a[9..got]); r }, got - 9), 7, 0) == Some(1);
+    // a delete at the right generation; then the object is gone
+    let del = call(&mut vol, 0x31, NS, 0, &mut |w| {
+        w.map(2);
+        w.uint(0);
+        w.uint(OBJECT);
+        w.uint(1);
+        w.uint(generation);
+    });
+    let gone = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
+    let pass = began && staged && committed && duplicate && read_back && conflict && denied && bad && deleted;
+    arch_aarch64::_print(format_args!(
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (2 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, conflict, denied, bad, deleted
     ));
     pass
 }
