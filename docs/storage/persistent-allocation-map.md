@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # A persistent allocation map: proposal for decision (2026-12-11)
 
-Status: **proposal; the operator decides.** It changes the HPSF format, which ADR 0079 holds. Nothing here is
+Status: **approved by the operator on 2026-12-12, both questions** (ADR 0079 amendment 1); being built. Was: proposal; the operator decides. It changes the HPSF format, which ADR 0079 holds. Nothing here is
 built. The measurements behind it are in `allocation-at-scale.md`, which calls this "option 2".
 
 ## The decision asked for

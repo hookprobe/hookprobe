@@ -25,7 +25,7 @@ replication to the secondary volume and recovery from it, snapshots included (se
 | Object record | Generation, the encrypted manifest's location, the chunk list, the object's ciphertext Merkle root |
 | Chunks | Authenticated ciphertext written by clients, stored as it arrived |
 | Snapshot index | Named roots that do not expire |
-| Allocation state | Which blocks are free; derived from the roots, never trusted on its own |
+| Allocation state | Which blocks are free. Kept on disk in every commit and read at mount; checked against the trees by scrub and in every test (ADR 0079 amendment 1, 2026-12-12; being built) |
 
 The allocation unit is 4 KiB. Chunks are larger (HSP's default is 4 MiB) and occupy runs of blocks.
 
@@ -343,7 +343,7 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   (about 700,000 objects) costs about 720,000 reads per mount and per reclaim, an hour or more on a USB hard disk.
   The options are set out there. The incremental reclaim (engine only) is built: `hpsf::ledger`. A reclaim then
   costs what changed, measured at 131 reads against 67,027 on a 64,000-object volume. Mount still walks; a
-  persistent, verified map would change that (a format change, for the operator; proposed in
-  `persistent-allocation-map.md`).
+  persistent, verified map changes that: approved by the operator on 2026-12-12 (ADR 0079 amendment 1, with
+  ADR 0081's hashing as one format break), being built. Design: `persistent-allocation-map.md`.
 - Partitioning: GPT for volumes of 2 TiB and above; the kernel's guard accepts only MBR today.
 - The retention-lock rule; compaction of sparse tree nodes; the size of the root ring on a volume with snapshots.

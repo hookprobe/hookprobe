@@ -176,6 +176,6 @@ reads (an hour or two on a USB hard disk) to about the cost of the change.
   - objects above 680 chunks;
   - the secondary's writes during a replication pass.
 - **Option 2 is for the operator to decide**, after option 1. It is the only one of the three that makes attaching
-  a large secondary fast, and it changes the format. Written up for decision in `persistent-allocation-map.md`
-  (2026-12-11).
+  a large secondary fast, and it changes the format. Written up in `persistent-allocation-map.md` (2026-12-11);
+  approved 2026-12-12 with ADR 0081's hashing as one format break, being built.
 - **Option 3 waits** until measurements on real libraries ask for it.

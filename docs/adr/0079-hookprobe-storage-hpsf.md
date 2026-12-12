@@ -43,3 +43,24 @@ release gate (0082).
 - What does not exist: objects, chunks, manifests, snapshots, the secondary's replication, and any run on a device.
 - The implemented ring of eight roots is the general form of the baseline's two alternating superblocks; the
   specification states the ring and why.
+
+## Amendment 1: a persistent allocation map (operator, 2026-12-12)
+
+Approved from `docs/storage/persistent-allocation-map.md` (#2305), both questions:
+
+- **The volume keeps its allocation map on disk.** The map is written in every commit, copy-on-write, stored
+  twice and summed from the root. It is published by the same root write as the tree. The ledger's dead list is
+  stored beside it.
+  - Mount reads the map instead of walking every tree.
+  - Mount still walks when the root has no map, when no copy of a map block is good, and on a recovery mount.
+- **This replaces the earlier rule** that the allocation state is "derived from the roots, never trusted on its
+  own". The map is now trusted at mount, and checked:
+  - against a full walk at every mount in every test, the crash harness included;
+  - by scrub, which compares it with the trees and reports any difference as an engine fault.
+- **What it means for the owner.** Damage in the newest tree is found by the read that meets it, or by scrub,
+  rather than at mount.
+  - The rule that a damaged newer state is never replaced silently by an older one is unchanged.
+  - A volume mounted from its map is not reported as verified until a scrub has run since it was attached.
+- **One format break.** The map lands with ADR 0081's domain-separated hashing, as root version 2, before any
+  volume is kept. Volumes of version 1 are test volumes only, and are not migrated.
+
