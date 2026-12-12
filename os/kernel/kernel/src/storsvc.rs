@@ -1765,6 +1765,29 @@ pub fn hsp_selftest() -> bool {
     clock.set(clock.get() + 62_000); // the core drops a transfer idle for more than 60 s, at the next command
     let r2 = resume(&mut vol);
     let idle = listed_one && t2 != u64::MAX && known && r2.0 == 0 && uint(&(r2.2, r2.3), 7, 0) == Some(9);
+    // ---- the device takes no writes during a command: no answer says it was done, the store closes, the object stands ----
+    vol.stuck = true;
+    let no = call(&mut vol, 0x31, NS, 0, &mut |w| {
+        w.map(2);
+        w.uint(0);
+        w.uint(OBJECT);
+        w.uint(1);
+        w.uint(generation);
+    });
+    vol.stuck = false;
+    let shut = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    let reopened = engine_ask(&mut vol, b"a", clock.get());
+    let still = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    // `call` answers u32::MAX when what came back is not the core's answer (here: `!`, or the closed store's refusal)
+    let refused = no.0 == u32::MAX && shut.0 == u32::MAX && reopened.1 == 0 && still.0 == 0 && uint(&(still.2, still.3), 5, 0) == Some(generation);
     // a delete at the right generation; then the object is gone
     let del = call(&mut vol, 0x31, NS, 0, &mut |w| {
         w.map(2);
@@ -1779,10 +1802,10 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
-    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && deleted;
+    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && deleted;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, deleted
     ));
     pass
 }

@@ -257,8 +257,9 @@ data moves in parts:
 - `Core::tick` runs before each command, with the kernel's clock in seconds: a transfer idle for more than 60 s
   is dropped then. With no command arriving, nothing is dropped until the next one.
 
-The gate also covers `LIST_OBJECTS`, `RESUME_TRANSFER`, the idle drop, and one unanswered read in a batch. Not
-covered: a refused write in the middle of a command, and the snapshot commands (the test identity has no volume
+The gate also covers `LIST_OBJECTS`, `RESUME_TRANSFER`, the idle drop, one unanswered read in a batch, and a
+device that takes no writes during a delete (not answered as done, the store closes, the object stands). Not
+covered: chunks above 16 blocks, and the snapshot commands (the test identity has no volume
 rights, so they are answered `DENIED`).
 
 ## Next steps
