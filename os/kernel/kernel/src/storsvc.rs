@@ -1687,6 +1687,28 @@ pub fn hsp_selftest() -> bool {
             off += n;
         }
     }
+    let read_max1 = stats().read_max;
+    // ---- one read of a batch is not answered by the device: not damage; asked again, the chunk is served ----
+    let _ = engine_ask(&mut vol, b"P", now);
+    let _ = engine_ask(&mut vol, b"a", now);
+    let get0 = |w: &mut Writer<'_>| {
+        w.map(2);
+        w.uint(0);
+        w.uint(OBJECT);
+        w.uint(1);
+        w.uint(0);
+    };
+    let warm = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    host().st.read_max = 0;
+    vol.transient = TRIES; // the first block of the next batch of reads fails every retry
+    let u1 = call(&mut vol, 0x30, NS, 0, &mut |w| get0(w));
+    let batch_reads = stats().read_max;
+    let u2 = call(&mut vol, 0x30, NS, 0, &mut |w| get0(w));
+    let unanswered = warm.0 == 0 && batch_reads > 1 && vol.transient == 0 && u1.0 == 0 && uint(&(u1.2, u1.3), 7, 0) == Some(15) && u1.1 == 0 && u2.0 == 0 && uint(&(u2.2, u2.3), 7, 0).is_none() && u2.1 == 16 * BLOCK && bytes32(&(u2.2, u2.3), 2) == hashes[0];
     // ---- what the core refuses ----
     // a put that names a generation the object is not at: an explicit conflict, with the one it is at
     let x = call(&mut vol, 0x20, NS, 0, &mut |w| {
@@ -1723,10 +1745,10 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
-    let pass = began && staged && committed && duplicate && read_back && conflict && denied && bad && deleted;
+    let pass = began && staged && committed && duplicate && read_back && unanswered && conflict && denied && bad && deleted;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, stats().read_max, conflict, denied, bad, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, conflict, denied, bad, deleted
     ));
     pass
 }
