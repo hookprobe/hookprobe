@@ -150,7 +150,7 @@ pub extern "C" fn _start() -> ! {
     for i in 0..ndone {
         let (id, status) = done_decode(io(DONE + i * DONE_LEN, DONE_LEN));
         if id & engine::ID_BIT != 0 {
-            engine::done(status);
+            engine::done(id, status);
             continue;
         }
         if st.job == Job::Idle || id != st.waiting {

@@ -62,8 +62,9 @@ enum Op {
 #[derive(Clone, Copy, PartialEq)]
 enum Flight {
     None,
-    Write,
-    Flush,
+    /// Queued writes (and at most one flush, last) are out: `left` completions still to come, the first has
+    /// request id `first`; `failed` holds the status of the first one the device did not take.
+    Batch { first: u32, left: u8, taken: u8, failed: u32 },
     Read(u64),
 }
 
@@ -85,6 +86,8 @@ struct Eng {
 /// A write or a flush the device does not take is sent again this often. Then the store closes: what the engine
 /// queued cannot reach the device, and nothing may be answered as if it had. The volume holds its last commit.
 const WRITE_TRIES: u32 = 3;
+/// Queued requests handed to the kernel in one call (one block buffer each; the ABI carries 32 requests).
+const BATCH: usize = 16;
 static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false };
 
 fn eng() -> &'static mut Eng {
@@ -232,41 +235,60 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     true
 }
 
-/// The completion of the engine's request in flight.
-pub fn done(status: u32) {
+/// The completion of one of the engine's requests in flight.
+pub fn done(id: u32, status: u32) {
     let e = eng();
     let flight = core::mem::replace(&mut e.flight, Flight::None);
-    let Some(fs) = e.fs.as_mut() else { return };
-    let c = fs.dev_mut();
     match flight {
         Flight::None => {}
-        // A write or a flush the device did not take stays first in the queue: it is sent again, a few times.
-        Flight::Write | Flight::Flush if status != BLK_OK => {
+        Flight::Batch { first, left, mut taken, mut failed } => {
+            // The kernel ran them in order and answers in order. Up to the first failure each one is off the
+            // engine's queue; from there on nothing is: the failed one and the rest stay queued and go out again.
+            if failed == 0 && id == ID_BIT | (first.wrapping_add(taken as u32) & !ID_BIT) {
+                if status == BLK_OK {
+                    if let Some(fs) = e.fs.as_mut() {
+                        fs.dev_mut().done();
+                    }
+                    taken += 1;
+                } else {
+                    failed = status;
+                }
+            }
+            if left > 1 {
+                e.flight = Flight::Batch { first, left: left - 1, taken, failed };
+                return;
+            }
+            if failed == 0 {
+                e.write_fails = 0;
+                return;
+            }
+            // A write or a flush the device did not take is sent again, a few times.
             e.write_fails += 1;
             if e.write_fails >= WRITE_TRIES {
                 e.fs = None;
                 e.ledger = false;
-                e.closed = status;
+                e.closed = failed;
             }
         }
-        Flight::Write | Flight::Flush => {
-            e.write_fails = 0;
-            c.done()
-        }
-        Flight::Read(n) => match status {
-            BLK_OK => {
-                let mut b = [0u8; BLOCK];
-                b.copy_from_slice(io(blk_buf(1), BLOCK));
-                c.fill(n, &b);
+        Flight::Read(n) => {
+            let Some(fs) = e.fs.as_mut() else { return };
+            let c = fs.dev_mut();
+            match status {
+                BLK_OK => {
+                    let mut b = [0u8; BLOCK];
+                    b.copy_from_slice(io(blk_buf(0), BLOCK));
+                    c.fill(n, &b);
+                }
+                // only the medium's own answer is damage; everything else may be asked again
+                BLK_DEVICE => c.fail(n, IoError::Device),
+                _ => c.fail(n, IoError::Unavailable),
             }
-            // only the medium's own answer is damage; everything else may be asked again
-            BLK_DEVICE => c.fail(n, IoError::Device),
-            _ => c.fail(n, IoError::Unavailable),
-        },
+        }
     }
 }
 
-/// Carry the engine on as far as this call allows: at most one block request leaves per call.
+/// Carry the engine on as far as this call allows. What the engine queued leaves `BATCH` requests at a time,
+/// up to and including the first flush; a block an undone operation missed is read one per call.
 pub fn pump(out: &mut Out) {
     let e = eng();
     if e.closed != 0 {
@@ -283,30 +305,36 @@ pub fn pump(out: &mut Out) {
             return;
         }
         let Some(fs) = e.fs.as_mut() else { return };
-        let id = ID_BIT | e.next_id;
-        // 1. what the engine queued goes to the device first, in order
+        // 1. what the engine queued goes to the device first, in order: several in one call, a flush last
         let c = fs.dev_mut();
-        match c.next_request() {
-            Some(Request::Write(n, data)) => {
-                io(blk_buf(0), BLOCK).copy_from_slice(data);
-                out.submit(&BlkReq { id, op: OP_WRITE, buf: 0, count: 1, lba: n });
-                e.flight = Flight::Write;
+        let first = e.next_id;
+        let mut n = 0usize;
+        while n < BATCH {
+            let id = ID_BIT | (first.wrapping_add(n as u32) & !ID_BIT);
+            match c.request(n) {
+                Some(Request::Write(lba, data)) => {
+                    io(blk_buf(n), BLOCK).copy_from_slice(data);
+                    out.submit(&BlkReq { id, op: OP_WRITE, buf: n as u8, count: 1, lba });
+                    n += 1;
+                }
+                Some(Request::Flush(_)) => {
+                    out.submit(&BlkReq { id, op: OP_FLUSH, buf: 0, count: 0, lba: 0 });
+                    n += 1;
+                    break;
+                }
+                None => break,
             }
-            Some(Request::Flush(_)) => {
-                out.submit(&BlkReq { id, op: OP_FLUSH, buf: 0, count: 0, lba: 0 });
-                e.flight = Flight::Flush;
-            }
-            None => {}
+        }
+        if n > 0 {
+            e.flight = Flight::Batch { first, left: n as u8, taken: 0, failed: 0 };
+            e.next_id = first.wrapping_add(n as u32) & !ID_BIT;
+            return;
         }
         // 2. then a block the undone operation needed
-        if e.flight == Flight::None {
-            if let Some(n) = c.missing().iter().copied().find(|n| *n != u64::MAX) {
-                out.submit(&BlkReq { id, op: OP_READ, buf: 1, count: 1, lba: n });
-                e.flight = Flight::Read(n);
-            }
-        }
-        if e.flight != Flight::None {
-            e.next_id = (e.next_id + 1) & !ID_BIT;
+        if let Some(lba) = c.missing().iter().copied().find(|n| *n != u64::MAX) {
+            out.submit(&BlkReq { id: ID_BIT | first, op: OP_READ, buf: 0, count: 1, lba });
+            e.flight = Flight::Read(lba);
+            e.next_id = (first + 1) & !ID_BIT;
             return;
         }
         // 3. the device has everything: a commit waiting for its confirmation, or the operation's next run
