@@ -1,0 +1,19 @@
+# htp-wire: the session layer of HTP v2, the HookProbe Transport Protocol (docs/design/htp-v2-spec.md, sections 4
+# to 7; ADR 0083): the outer header, records sealed under it, the anti-replay window, key epochs, the session table
+# by receiver index, roaming by last verified address, and the tunnel contents. Sans-IO: it reads and writes byte
+# slices and is told the time. The handshake (section 3) is not here: it is built in the kernel's securechannel,
+# and this crate starts from the two keys its Split() gives. It is the first code that meets bytes from the
+# network before any authentication, so: no_std, no alloc, no unsafe, every length checked before use, and a test
+# that no input makes it panic. Shared by the node and the app core.
+[package]
+name = "htp-wire"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+chacha20poly1305 = { version = "0.10.1", default-features = false }
