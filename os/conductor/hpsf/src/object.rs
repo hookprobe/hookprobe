@@ -768,7 +768,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     }
 
     /// Copy snapshot `number`'s encrypted label into `out`: its length.
-    pub(crate) fn snapshot_label(&mut self, number: u64, out: &mut [u8; LABEL_MAX]) -> Result<usize, FsError> {
+    pub fn snapshot_label(&mut self, number: u64, out: &mut [u8; LABEL_MAX]) -> Result<usize, FsError> {
         let info = self.snapshot(number)?.ok_or(FsError::Missing)?;
         let src = self.scratch.get(68..68 + info.label_len).ok_or(FsError::Corrupt)?;
         out.get_mut(..src.len()).ok_or(FsError::Corrupt)?.copy_from_slice(src);
