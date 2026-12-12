@@ -254,8 +254,12 @@ data moves in parts:
 - The service's writable memory grew to about 730 KiB (limit raised from 160 to 224 pages; the 1 MiB window is
   unchanged).
 
-Not built: `Core::tick` (idle transfers are never dropped), and no gate for `LIST_OBJECTS`, `RESUME_TRANSFER` or
-a device fault in the middle of a command.
+- `Core::tick` runs before each command, with the kernel's clock in seconds: a transfer idle for more than 60 s
+  is dropped then. With no command arriving, nothing is dropped until the next one.
+
+The gate also covers `LIST_OBJECTS`, `RESUME_TRANSFER`, the idle drop, and one unanswered read in a batch. Not
+covered: a refused write in the middle of a command, and the snapshot commands (the test identity has no volume
+rights, so they are answered `DENIED`).
 
 ## Next steps
 
