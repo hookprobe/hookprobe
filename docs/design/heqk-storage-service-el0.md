@@ -203,8 +203,9 @@ The service runs its own DRBG; the kernel only seeds it. This is the pattern el0
   not compiled into a CM5 build.
 
 The ABI version stays 1: the two header fields and the event bit were unused before, and a service that ignores
-them behaves as before. The gate proves the hand-over rules, not the quality of the entropy: the TRNG path is
-compiled for the CM5 but no row exercises it yet.
+them behaves as before. The gate proves the hand-over rules, not the quality of the entropy. The virtio-rng
+branch compiles (`qemu-itest,storsvc`) but no row runs it. The CM5 branch is written and has never been
+compiled: `storsvc` still refuses a CM5 build.
 
 ## Next steps
 
