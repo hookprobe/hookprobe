@@ -829,6 +829,34 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         self.read_extent(x, out)
     }
 
+    /// Where chunk `index` of object `id` lies and the hash it must have: for a reader that reads it in steps
+    /// ([`Fs::read_chunk_blocks`]), as the event loop must for a chunk larger than its cache.
+    pub fn chunk(&mut self, id: u64, index: usize) -> Result<Extent, FsError> {
+        self.extent_of(id, index)
+    }
+
+    /// Read blocks `first..first + out.len() / BLOCK` of the chunk `x` ([`Fs::chunk`]) into `out`: at most
+    /// [`STAGE_STEP`] blocks, inside the chunk. Nothing is checked here: the caller hashes the whole chunk and
+    /// compares it with `x.hash` before it trusts any of it (the blocks may have been freed and reused since `x`
+    /// was read, if the object was removed and space reclaimed in between).
+    pub fn read_chunk_blocks(&mut self, x: &Extent, first: u32, out: &mut [u8]) -> Result<(), FsError> {
+        let n = out.len() / BLOCK;
+        if !x.ok() || out.is_empty() || out.len() % BLOCK != 0 || n > STAGE_STEP || first as usize + n > x.blocks as usize {
+            return Err(FsError::Size);
+        }
+        for (i, b) in out.chunks_exact_mut(BLOCK).enumerate() {
+            let b: &mut Block = b.try_into().map_err(|_| FsError::Size)?;
+            self.dev.read(x.start + u64::from(first) + i as u64, b)?;
+        }
+        Ok(())
+    }
+
+    /// Forget every staged chunk of every transfer, and every commit in progress: what a node does when it starts,
+    /// since it keeps no transfer across a restart. The blocks are freed once no root in the ring names them.
+    pub fn forget_transfers(&mut self) -> Result<(), FsError> {
+        self.clear_staged()
+    }
+
     /// Remove object `id` from the current tree. Every snapshot that holds it keeps it.
     pub fn delete_object(&mut self, id: u64) -> Result<(), FsError> {
         if id >> TABLE_SHIFT != 0 {
