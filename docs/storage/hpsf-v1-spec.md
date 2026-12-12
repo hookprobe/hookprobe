@@ -3,7 +3,9 @@
 
 Status: specification for review. Five slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,
 7, 8), the object layer (sections 5 and 9, with the limits in 5a), the sans-IO form (11a), scrub (section 6) and
-replication to the secondary volume and recovery from it, snapshots included (section 10). No kernel driver exists for either device yet.
+replication to the secondary volume and recovery from it, snapshots included (section 10). Format version 2
+(2026-12-12, ADR 0079 amendment 1 and ADR 0081): domain-separated sums (section 4) and the allocation map on disk
+(sections 3, 7, 8). No kernel driver exists for either device yet.
 
 ## 1. Principles
 
@@ -25,7 +27,7 @@ replication to the secondary volume and recovery from it, snapshots included (se
 | Object record | Generation, the encrypted manifest's location, the chunk list, the object's ciphertext Merkle root |
 | Chunks | Authenticated ciphertext written by clients, stored as it arrived |
 | Snapshot index | Named roots that do not expire |
-| Allocation state | Which blocks are free. Kept on disk in every commit and read at mount; checked against the trees by scrub and in every test (ADR 0079 amendment 1, 2026-12-12; being built) |
+| Allocation state | Which blocks are free. Kept on disk in every commit and read at mount; checked against the trees by scrub and in every test (ADR 0079 amendment 1, 2026-12-12; `hpsf::map`) |
 
 The allocation unit is 4 KiB. Chunks are larger (HSP's default is 4 MiB) and occupy runs of blocks.
 
@@ -40,12 +42,32 @@ if its magic, its position and its checksum are right, so a root torn by a loss 
 The baseline described two alternating superblocks. The ring is the same rule with eight slots: the newest root
 never overwrites the one before it, and seven earlier states stay whole for a drive that loses its last writes.
 
+**A root, format version 2** (magic `HPSF\0\0\0\x02`; a version 1 root is not a root to this engine, since
+version 1 volumes were test volumes only). In order, little-endian:
+- the magic, the generation, and the volume's size in blocks;
+- the key tree's top pointer;
+- the identity: the volume, the primary it mirrors (zero for a primary), and the generation it mirrors;
+- the suite (ADR 0081; 1 is SHA-256, domain-separated);
+- the allocation map's top pointer (none: no map, and a mount walks);
+- the dead list's pointer, and whether it holds every run that waits;
+- the sweep: the first map leaf not refreshed since a walk (section 8).
+
+The root's own sum, over everything before it, fills its last 16 bytes.
+
 ## 4. Pointers and checksums (as built)
 
 A pointer is two block numbers and a checksum: the block, its second copy (or none for a chunk), and the first 16
-bytes of the SHA-256 of the block's contents. A read takes the first copy; if it does not match, the second. If
-neither matches the read fails with an integrity error. v1 hashes with domain separation between leaf and node
-(ADR 0081); the slice built so far hashes raw blocks and will change before any volume is kept.
+bytes of a SHA-256. A read takes the first copy; if it does not match, the second. If neither matches the read
+fails with an integrity error.
+
+**Domain separation (ADR 0081, suite 1; built 2026-12-12).** The sum is SHA-256 over one domain byte and then the
+block, as RFC 9162 separates leaves from nodes:
+- 0x00 for data (a raw block a client stored);
+- 0x01 for metadata (tree nodes, records, extent lists, map and dead-list blocks);
+- 0x02 for a root's own sum.
+
+The copies say which: metadata is always stored twice and data once (principle 4), so a pointer with a second copy
+names metadata. A data block can therefore never pass for metadata with the same sum, nor the other way.
 
 ## 5. Objects
 
@@ -111,6 +133,13 @@ As built (`hpsf::scrub`, `Fs::scrub`):
   tree that did not answer fails with `Unavailable` and starts again at the next run: it does not open an older
   root, since nothing is known to be damaged. (Before 2026-12-11 every failed plain read was `Corrupt`; HomePods'
   note on #1815.)
+- **The allocation map** (format version 2). Scrub also checks each root's map and dead list, and repairs their
+  copies. A block of either with no good copy is counted in `map_damaged`, not as lost data. Then every block the
+  ring names must be in use in the store's map. One that is not is an engine fault, never a disk fault:
+  - it is marked in use at once, and the next commit writes the corrected map;
+  - it is counted in `map_missing`, with the first such block, for the owner to be told.
+
+  Proposed product rule: a volume mounted from its map is not reported as verified until a scrub has run since.
 - **In steps.** Like a survey, it keeps what it has checked in a bitmap the caller gives, and under the event loop
   it resumes where the device stopped it, mid-chunk included, since the hash state is kept.
   - Other operations may run between its steps.
@@ -122,23 +151,38 @@ As built (`hpsf::scrub`, `Fs::scrub`):
 ## 7. Commit (as built for the key tree; the same order holds for objects)
 
 1. **Prepare.** New chunks and new metadata nodes are written to free blocks. Each changed node is written in two
-   copies, bottom up, to the top of the tree.
+   copies, bottom up, to the top of the tree. With a map kept, the map's changed leaves and the nodes above them
+   are written too, and then the dead list (section 8), all in two copies.
 2. **Persist.** The device is flushed.
 3. **Publish.** The new root is written into the next slot of the ring.
 4. **Persist.** The device is flushed again. Only now is the commit acknowledged.
-5. **Retire.** Blocks that only older roots name stay untouched until those roots have left the ring; they are
-   then found by walking the ring (and discarded with TRIM some commits later, never at once).
+5. **Retire.** Blocks that only older roots name stay untouched until those roots have left the ring. They are
+   then freed from the ledger's dead list, or found by walking the ring, and discarded with TRIM some commits
+   later, never at once.
 
 If power is lost before step 4 completes, the volume holds either this commit or the previous one, whole.
 
 ## 8. Mount and recovery
 
 1. Read every root slot; keep those that are whole.
-2. For each, walk its metadata tree (both copies available to every read).
-3. The volume's state is the newest root. If its tree cannot be read, mounting **fails with a damage report**;
-   it does not fall back.
-4. Recovery is an explicit action: it opens the newest root whose tree is whole, records which generation was
-   lost, and raises an event the owner sees. Diagnostic evidence (the unreadable root and the failing blocks) is
+2. **From the map** (format version 2, `hpsf::map`). If the newest root has a map, read it instead of the trees:
+   - the leaves (32,768 bits each; one not stored is all free), with the map's own blocks and the dead list's;
+   - the dead list, into the ledger, so the runs that waited are freed as before.
+
+   The map at a commit holds every bit the in-memory map held when its leaves were written: everything any root
+   in the ring names, every snapshot, every run not yet freed. It is published by the same root write as the
+   tree, so no root names a map that was not whole.
+   - **It stays a superset, never less.** A walk frees blocks without rewriting the leaves that hold them; those
+     leaves are refreshed eight per commit afterwards. A mount from a map whose refresh had not finished keeps
+     blocks that are free, and its next reclaim walks once to free them.
+   - **When the mount walks instead:** the root has no map; a block of the map has no good copy (the map is
+     derived state, so this costs time, never data); or it is a recovery mount (step 4).
+3. **Otherwise, walk** every root's metadata tree (both copies available to every read). The volume's state is the
+   newest root. If its tree cannot be read, mounting **fails with a damage report**; it does not fall back.
+   - With the map, damage in the newest tree is found by the read that meets it, or by scrub (section 6), not at
+     mount. The rule does not change: a read that meets damage fails, and nothing falls back silently.
+4. Recovery is an explicit action: it always walks (an older root's map does not know what newer roots took), opens
+   the newest root whose tree is whole, records which generation was lost, and raises an event the owner sees. Diagnostic evidence (the unreadable root and the failing blocks) is
    kept.
 5. Incomplete transactions have no root and are ignored; their blocks are free.
 
@@ -344,6 +388,8 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
   The options are set out there. The incremental reclaim (engine only) is built: `hpsf::ledger`. A reclaim then
   costs what changed, measured at 131 reads against 67,027 on a 64,000-object volume. Mount still walks; a
   persistent, verified map changes that: approved by the operator on 2026-12-12 (ADR 0079 amendment 1, with
-  ADR 0081's hashing as one format break), being built. Design: `persistent-allocation-map.md`.
+  ADR 0081's hashing as one format break) and built (`hpsf::map`, format version 2). A mount of a
+  64,000-object volume reads 146 blocks against 66,964 for the walk. Design and results:
+  `persistent-allocation-map.md`.
 - Partitioning: GPT for volumes of 2 TiB and above; the kernel's guard accepts only MBR today.
 - The retention-lock rule; compaction of sparse tree nodes; the size of the root ring on a volume with snapshots.

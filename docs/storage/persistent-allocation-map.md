@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # A persistent allocation map: proposal for decision (2026-12-11)
 
-Status: **approved by the operator on 2026-12-12, both questions** (ADR 0079 amendment 1); being built. Was: proposal; the operator decides. It changes the HPSF format, which ADR 0079 holds. Nothing here is
-built. The measurements behind it are in `allocation-at-scale.md`, which calls this "option 2".
+Status: **approved by the operator on 2026-12-12, both questions** (ADR 0079 amendment 1), and **built** (format
+version 2, `os/conductor/hpsf/src/map.rs`; see "As built" at the end). Was: proposal; the operator decided. The measurements behind it are in `allocation-at-scale.md`, which calls this "option 2".
 
 ## The decision asked for
 
@@ -193,3 +193,41 @@ What holds it:
 5. **HomePods:**
    - storsvc keeps its memory sizes, so nothing changes in its interface;
    - the kernel's queue and cache bounds (spec 11a) are checked again with the map's writes.
+
+## As built (2026-12-12)
+
+Steps 1 to 3 are done; steps 4 and 5 are open.
+
+**What differs from the proposal:**
+- **The dead list is a node of up to 128 blocks** (26,112 runs), not one block: on a busy volume more than one
+  block's worth of runs waits at once, and a ledger that could not write them all would walk at every mount.
+- **The root carries a `sweep` position.** A walk frees blocks without dirtying their leaves, so the map on disk
+  stays a superset; the leaves are then refreshed eight per commit. A mount from a root whose refresh had not
+  finished walks once at its next reclaim, so nothing stays kept that a walk frees.
+- **Ledger events carry the operation that made them.** Under the event loop, a commit settles events before
+  writes that may wait; an undo must then drop only its own operation's events. Found by the sans-IO equality test.
+
+**Results (`os/conductor/hpsf`):**
+
+| Test | Result |
+|---|---|
+| `tests/map.rs`, the oracle | 24 mounts on a 2-level map, each compared with a fresh walk: 23 from the map, 23 ledgers resumed, never a block a root names held free; after the sweep and one reclaim, nothing kept that the walk frees |
+| `tests/map.rs`, damage | a map block with no good copy: the mount walks; a recovery mount always walks |
+| `tests/map.rs`, scrub | a map whose sums agree but that misses a block a tree names (an engine fault made by hand): scrub reports it in `map_missing` and marks it in use |
+| `tests/crash.rs` | the harness with the map and ledger on a full ring: 3,231 cuts, 112,179 disks, every map mount checked against the walk |
+| `tests/sansio.rs` | 40 scripts with map and ledger: the device sees exactly the direct engine's writes, 5,164 undone runs, the ledger on at the end of all 40 |
+| `tests/format.rs` | the three hash domains differ; a version 1 root is not a root |
+
+**Measured** (`tests/scale.rs`, ignored; 2 TiB sparse device; one-chunk objects; Mac M5 Pro, release build):
+
+| Objects | Mount by walk: reads, ms | Mount from the map: reads, ms | Writes per round, without / with the map |
+|---|---|---|---|
+| 1,000 | 1,286, 9 | 140, 1 | 78 / 90 |
+| 16,000 | 17,347, 121 | 141, 1 | 78 / 90 |
+| 64,000 | 66,964, 491 | 146, 1 | 78 / 94 |
+
+A round is one upload, one delete, a commit and a reclaim. The map costs about 12 to 16 writes per round (two
+copies of a leaf and its parents, and the dead list); the mount stops growing with the volume.
+
+**Memory the caller gives** (`Fs::keep_map`): `map::words(blocks)` words for the dirty bits (4 KiB for 2 TiB) and
+`map::buffers(blocks)` blocks (3 for 2 TiB). Without the call, commits write no map and a mount walks, as before.

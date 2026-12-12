@@ -170,3 +170,74 @@ fn measure_the_ledger_against_the_walk() {
         println!("{objects:>8} | {wm:>12} {wl:>10} {ww:>6} | {lm:>12} {ll:>10} {lw:>6}");
     }
 }
+
+/// A volume of `objects` one-chunk objects built as clients would (with the ledger, and the map if `map`), then
+/// 24 rounds of one upload, one delete, a commit and a reclaim: (the device, writes per round, median).
+fn library(objects: usize, map: bool) -> (Sparse, u64) {
+    let mut d = Sparse::new(TIB2);
+    Fs::format(&mut d).unwrap();
+    let data = chunk(1);
+    let mut bitmap = vec![0u64; Space::words(TIB2)];
+    let mut node = [0u8; BLOCK];
+    let mut events = vec![hpsf::ledger::Event::default(); 4096];
+    let mut dead = vec![hpsf::ledger::Dead::default(); 4096];
+    let mut scratch = [[0u8; BLOCK]; 3];
+    let mut leaves = vec![0u64; hpsf::map::words(TIB2)];
+    let mut bufs = vec![[0u8; BLOCK]; hpsf::map::buffers(TIB2)];
+    let mut fs = Fs::mount(&mut d, &mut bitmap, &mut node).unwrap();
+    fs.keep_ledger(&mut events, &mut dead, &mut scratch);
+    if map {
+        fs.keep_map(&mut leaves, &mut bufs).unwrap();
+    }
+    let upload = |fs: &mut Fs<'_, &mut Sparse>, id: u64| {
+        let h = fs.stage_chunk(T, 0, &data).unwrap();
+        fs.commit_object(id, T, &[h], b"manifest").unwrap();
+    };
+    for id in 0..objects as u64 {
+        upload(&mut fs, id + 1);
+        if id % 256 == 255 {
+            fs.commit().unwrap();
+            fs.reclaim().unwrap();
+        }
+    }
+    fs.commit().unwrap();
+    fs.reclaim().unwrap();
+    let mut per = vec![];
+    for r in 0..24u64 {
+        let w0 = fs.dev_mut().writes;
+        upload(&mut fs, objects as u64 + 1 + r);
+        fs.delete_object(1 + r).unwrap();
+        fs.commit().unwrap();
+        fs.reclaim().unwrap();
+        per.push(fs.dev_mut().writes - w0);
+    }
+    drop(fs);
+    per.sort_unstable();
+    (d, per[per.len() / 2])
+}
+
+#[test]
+#[ignore = "measurement: what a mount reads with the allocation map, against the walk; what the map adds to a commit"]
+fn measure_the_map_against_the_walk() {
+    println!("{:>8} | {:>11} {:>8} | {:>10} {:>7} | {:>13} {:>13}", "objects", "walk reads", "walk ms", "map reads", "map ms", "writes/round", "with the map");
+    for objects in [1_000, 16_000, 64_000] {
+        let (_, plain) = library(objects, false);
+        let (mut d, with_map) = library(objects, true);
+        let mut bitmap = vec![0u64; Space::words(TIB2)];
+        let mut node = [0u8; BLOCK];
+        d.reads = 0;
+        let t = Instant::now();
+        let fs = Fs::mount_recover(&mut d, &mut bitmap, &mut node).unwrap().0;
+        let walk_ms = t.elapsed().as_millis();
+        drop(fs);
+        let walk_reads = d.reads;
+        d.reads = 0;
+        let t = Instant::now();
+        let fs = Fs::mount(&mut d, &mut bitmap, &mut node).unwrap();
+        let map_ms = t.elapsed().as_millis();
+        assert!(fs.mounted_from_map());
+        drop(fs);
+        let map_reads = d.reads;
+        println!("{objects:>8} | {walk_reads:>11} {walk_ms:>8} | {map_reads:>10} {map_ms:>7} | {plain:>13} {with_map:>13}");
+    }
+}
