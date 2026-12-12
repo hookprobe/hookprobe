@@ -622,3 +622,80 @@ fn queued_requests_served_in_batches_give_the_device_the_same_events() {
         }
     }
 }
+
+/// Event-loop rounds (one per `Pending`, plus the run that completes) for `op`, serving the cache between.
+fn rounds<'c, B: BlockDev, R>(fs: &mut Fs<'_, &mut CacheDev<'c>>, disk: &mut B, mut op: impl FnMut(&mut Fs<'_, &mut CacheDev<'c>>) -> Result<R, FsError>) -> (R, u64) {
+    let mut n = 0;
+    loop {
+        n += 1;
+        match fs.run(&mut op) {
+            Err(FsError::Io(IoError::Pending)) => serve(fs.dev_mut(), disk),
+            Ok(r) => {
+                serve(fs.dev_mut(), disk);
+                return (r, n);
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+}
+
+/// Hints let the event loop bring independent blocks in one round: the records a walk reads one per object, and
+/// the blocks of a chunk read in steps. Same answers, same writes; fewer rounds.
+#[test]
+fn read_ahead_brings_independent_blocks_in_one_round() {
+    const SIZE: usize = 16_384;
+    let mut base = Ram::new(SIZE);
+    Fs::format(&mut base).unwrap();
+    let big: Vec<u8> = (0..1024 * BLOCK).map(|i| (i % 253) as u8).collect();
+    {
+        let mut bitmap = vec![0u64; Space::words(SIZE as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::mount(&mut base, &mut bitmap, &mut node).unwrap();
+        for id in 1..=1500u64 {
+            let h = fs.stage_chunk(T, 0, &[id as u8; BLOCK]).unwrap();
+            fs.commit_object(id, T, &[h], b"m").unwrap();
+            if id % 100 == 0 {
+                fs.commit().unwrap();
+                fs.reclaim().unwrap();
+            }
+        }
+        let h = fs.stage_chunk(T, 0, &big).unwrap();
+        fs.commit_object(9999, T, &[h], b"big").unwrap();
+        fs.commit().unwrap();
+    }
+    let mut results = vec![];
+    for ahead in [false, true] {
+        let mut disk = Recorder::new(base.clone());
+        let mut slots = vec![Slot::default(); 32];
+        let mut queue = vec![Entry::default(); 64];
+        let mut cache = CacheDev::new(SIZE as u64, &mut slots, &mut queue);
+        cache.set_read_ahead(ahead);
+        let mut bitmap = vec![0u64; Space::words(SIZE as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+        // The mount's walk (format v2 without a map kept: every tree, one record per object).
+        let (_, mount) = rounds(&mut fs, &mut disk, |_| Ok(()));
+        // A 4 MiB chunk read in steps of 16 blocks, as the HSP core reads it.
+        let x = rounds(&mut fs, &mut disk, |fs| fs.chunk(9999, 0)).0;
+        let mut data = vec![0u8; 1024 * BLOCK];
+        let mut read = 0;
+        for at in (0..1024u32).step_by(16) {
+            let dst = &mut data[at as usize * BLOCK..(at as usize + 16) * BLOCK];
+            read += rounds(&mut fs, &mut disk, |fs| fs.read_chunk_blocks(&x, at, dst)).1;
+        }
+        assert!(data == big);
+        // A reclaim that walks, after one delete.
+        rounds(&mut fs, &mut disk, |fs| fs.delete_object(7));
+        rounds(&mut fs, &mut disk, |fs| fs.commit());
+        let (_, reclaim) = rounds(&mut fs, &mut disk, |fs| fs.reclaim());
+        let used = fs.space().count();
+        drop(fs);
+        results.push((mount, read, reclaim, used, disk.events.len()));
+    }
+    let (off, on) = (results[0], results[1]);
+    println!("event-loop rounds without / with read-ahead: walk mount {} / {}, 4 MiB chunk read {} / {}, walking reclaim {} / {}", off.0, on.0, off.1, on.1, off.2, on.2);
+    assert_eq!((off.3, off.4), (on.3, on.4), "the same space in use and the same device writes");
+    // A step that needs its blocks takes two rounds: the one that asks for all 16, and the one that completes.
+    assert_eq!(on.1, 2 * 64, "every block of a step in one round");
+    assert!(on.0 * 5 < off.0 && on.2 * 5 < off.2, "the walk takes far fewer rounds");
+}
