@@ -1,0 +1,959 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The transport-independent core of HSP (`docs/storage/hsp-v1-spec.md`, sections 6 to 9a), first slice: the data
+//! commands of one namespace's objects, on the storage engine.
+//!
+//! **What it is.** A sans-IO command processor. The session layer (QUIC, pairing, device authentication: not here)
+//! hands it one control message that came from an authenticated device, with the bulk data that came with it, and
+//! an [`Authority`] that says what that device may do in each namespace. [`Core::handle`] answers into the caller's
+//! buffers. It never waits: when the engine needs a block the device does not have yet, it answers [`Wait`], the
+//! caller serves the device and calls again **with the same arguments**, and the command goes on from where it
+//! was. Each engine step runs through [`hpsf::Fs::run`], so a step either completes or changes nothing.
+//!
+//! **The two rules it adds to the engine** (`docs/storage/testing-and-acceptance.md`):
+//! - **A duplicate transaction has the same result.** A client that lost the answer to `COMMIT_OBJECT` sends it
+//!   again and gets the same object generation, not a second one. While the transfer is known, its result is kept;
+//!   after the node forgot it (a restart, a time-out), the object is compared with what the client sends (its
+//!   chunks' Merkle root and its manifest) and, if they are the same, the same generation is answered. A
+//!   `DELETE_OBJECT` of an object that is already gone succeeds.
+//! - **A concurrent modification is an explicit conflict.** `COMMIT_OBJECT` and `DELETE_OBJECT` carry the object
+//!   generation the client last saw (`base`, 0 for none). If the object is not at that generation, nothing
+//!   changes and the answer is [`code::CONFLICT`] with the generation it is at.
+//!
+//! **Durability** (section 8, ADR 0082). A command that commits answers with the generation of that commit in
+//! [`Reply::durable_after`]: the caller sends the answer only once the device has confirmed that commit
+//! (`hpsf::sansio::CacheDev::durable`). On a synchronous device the commit is durable when it returns.
+//!
+//! **Not in this slice:** authentication, enrolment, capabilities (the [`Authority`] stands in for them), snapshots,
+//! replication requests, checkpoints, `LIST_OBJECTS` since a root generation, transfers that outlive a restart (the
+//! node forgets them all at start, [`hpsf::Fs::forget_transfers`]), more than one command at a time, chunk sizes
+//! that are not a whole number of 4 KiB blocks (the client pads; its manifest holds the real length).
+//!
+//! **The wire schema is a draft** (`docs/storage/hsp-v1-spec.md`, section 6a): integer keys for every map, in
+//! the strict deterministic CBOR of `hsp-wire`.
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use hpsf::object::{self, Extent, Upload, MANIFEST_MAX, MAX_CHUNKS, MAX_CHUNK_BLOCKS, STAGE_STEP};
+use hpsf::{BlockDev, Fs, FsError, IoError, BLOCK};
+use hsp_wire::{Item, Limits, Reader, Writer};
+use sha2::{Digest, Sha256};
+
+/// The protocol version this core speaks.
+pub const VERSION: u64 = 1;
+
+/// Message types (the envelope's key 1).
+pub mod msg {
+    pub const LIST_OBJECTS: u64 = 0x10;
+    pub const BEGIN_PUT: u64 = 0x20;
+    pub const PUT_CHUNK: u64 = 0x21;
+    pub const COMMIT_OBJECT: u64 = 0x22;
+    pub const RESUME_TRANSFER: u64 = 0x23;
+    pub const GET_OBJECT: u64 = 0x30;
+    pub const DELETE_OBJECT: u64 = 0x31;
+    pub const GET_STORAGE_STATUS: u64 = 0x40;
+}
+
+/// Error codes (the error map's key 0). None carries a secret: the detail is a generation or an index.
+pub mod code {
+    /// Not a message of this profile and schema.
+    pub const BAD_MESSAGE: u64 = 1;
+    pub const UNSUPPORTED_VERSION: u64 = 2;
+    pub const UNKNOWN_COMMAND: u64 = 3;
+    /// An extension marked critical that this node does not know.
+    pub const UNSUPPORTED_EXTENSION: u64 = 4;
+    /// The device may not do this in this namespace.
+    pub const DENIED: u64 = 5;
+    pub const NOT_FOUND: u64 = 6;
+    /// The object is not at the generation the client gave; the detail is the one it is at (0: none).
+    pub const CONFLICT: u64 = 7;
+    /// Too many transfers under way (for this device, or on the node).
+    pub const TOO_MANY: u64 = 8;
+    /// No such transfer for this device, or the token is wrong, or the transfer is over.
+    pub const BAD_TRANSFER: u64 = 9;
+    /// A chunk the commit names is not staged; the client resumes the transfer.
+    pub const INCOMPLETE: u64 = 10;
+    /// A staged chunk does not hash to the value the client gives for it.
+    pub const MISMATCH: u64 = 11;
+    pub const TOO_LARGE: u64 = 12;
+    /// No free space (after reclaim).
+    pub const FULL: u64 = 13;
+    /// The volume cannot read what it must: nothing it holds is to be trusted until a scrub or a restore.
+    pub const DAMAGED: u64 = 14;
+    /// The device did not answer: the same request may be sent again.
+    pub const UNAVAILABLE: u64 = 15;
+    /// Another command is under way; send this one again after it.
+    pub const BUSY: u64 = 16;
+}
+
+/// What a device may do in a namespace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rights {
+    pub read: bool,
+    pub write: bool,
+    pub delete: bool,
+    pub status: bool,
+}
+
+/// The authenticated device behind a message, from the session layer.
+pub trait Authority {
+    /// The device's identifier (its enrolment, ADR 0078).
+    fn device(&self) -> u64;
+    /// What it may do in `namespace`, given the capability it presented (`None`: the message named none).
+    fn rights(&self, namespace: u8, capability: Option<&[u8]>) -> Rights;
+}
+
+/// The answer to a command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reply {
+    /// Bytes of the answer, at the start of `out`.
+    pub len: usize,
+    /// Bytes of bulk data, at the start of `data_out` (a chunk read).
+    pub data: usize,
+    /// Send the answer only once this commit is durable (0: at once).
+    pub durable_after: u64,
+}
+
+/// The engine needs the device: serve it, then call [`Core::handle`] again with the same arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wait;
+
+/// Transfers under way on the node at once.
+pub const TRANSFERS: usize = 64;
+/// Transfers under way per device (section 7: concurrent uploads per device).
+pub const PER_DEVICE: usize = 8;
+/// A transfer idle this long is dropped, in the caller's time unit as given to [`Core::handle`] (section 7: 60 s;
+/// the caller's unit is seconds).
+pub const IDLE: u64 = 60;
+/// Entries one `LIST_OBJECTS` answers at most: one engine step reads them all, and must fit the event loop's cache.
+pub const LIST_MAX: usize = 8;
+/// Missing ranges one `RESUME_TRANSFER` answers at most; the answer says whether there are more.
+pub const RANGES: usize = 128;
+/// Staged chunks one step of `RESUME_TRANSFER` looks up.
+const RESUME_STEP: usize = 32;
+/// Chunk hashes one `COMMIT_OBJECT` may name: what fits a 64 KiB control message, as the caller's buffer holds.
+pub const fn max_hashes(buf: usize) -> usize {
+    if buf < MAX_CHUNKS {
+        buf
+    } else {
+        MAX_CHUNKS
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Transfer {
+    id: u32,
+    device: u64,
+    namespace: u8,
+    object: u32,
+    chunks: u16,
+    base: u64,
+    last: u64,
+    /// The commit's answer, kept for a client that sends it again: (object generation, root generation).
+    done: Option<(u64, u64)>,
+}
+
+/// A command under way across [`Wait`]s.
+#[derive(Clone)]
+struct Work {
+    device: u64,
+    request: u64,
+    kind: u64,
+    stage: Stage,
+}
+
+// One command is under way at a time, so one stage is kept: no allocator to box the large one into.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
+enum Stage {
+    Start,
+    /// A chunk being written in steps.
+    Upload(Upload, usize),
+    /// A chunk being read in steps: where, the generation, the blocks read, the hash so far.
+    Read(Extent, u64, u32, Sha256),
+    /// A commit that has built its object and must now commit (its generation).
+    Built(u64),
+    /// A delete that has removed its object and must now commit.
+    Deleted,
+    /// A resume: the next index, the missing ranges so far.
+    Resume(u16, [(u16, u16); RANGES], usize, bool),
+}
+
+/// The HSP core of one node.
+pub struct Core<'c> {
+    secret: [u8; 32],
+    transfers: [Option<Transfer>; TRANSFERS],
+    next: u32,
+    /// Chunk hashes of the `COMMIT_OBJECT` under way (the caller's memory).
+    hashes: &'c mut [[u8; 32]],
+    work: Option<Work>,
+}
+
+/// The fields of a request's envelope.
+struct Env<'a> {
+    kind: u64,
+    request: u64,
+    namespace: u8,
+    capability: Option<&'a [u8]>,
+}
+
+/// A request that cannot be answered as asked: the code and its detail.
+struct Refuse(u64, Option<u64>);
+
+impl From<FsError> for Refuse {
+    fn from(e: FsError) -> Self {
+        Refuse(
+            match e {
+                FsError::Io(IoError::Unavailable) => code::UNAVAILABLE,
+                FsError::Full => code::FULL,
+                FsError::TooLarge | FsError::Size => code::TOO_LARGE,
+                FsError::Missing => code::NOT_FOUND,
+                FsError::Mismatch => code::MISMATCH,
+                FsError::Key => code::BAD_MESSAGE,
+                FsError::Busy => code::BUSY,
+                _ => code::DAMAGED,
+            },
+            None,
+        )
+    }
+}
+
+/// Why a step stopped: the device must be served, or the command is refused.
+enum Stop {
+    Wait,
+    Refuse(Refuse),
+}
+
+impl From<Refuse> for Stop {
+    fn from(r: Refuse) -> Self {
+        Stop::Refuse(r)
+    }
+}
+
+fn refuse(code: u64) -> Stop {
+    Stop::Refuse(Refuse(code, None))
+}
+
+/// One engine step through [`Fs::run`].
+fn step<D: BlockDev, R>(fs: &mut Fs<'_, D>, op: impl FnMut(&mut Fs<'_, D>) -> Result<R, FsError>) -> Result<R, Stop> {
+    match fs.run(op) {
+        Ok(r) => Ok(r),
+        Err(FsError::Io(IoError::Pending)) => Err(Stop::Wait),
+        Err(e) => Err(Stop::Refuse(e.into())),
+    }
+}
+
+/// The engine's object id for object `id` of `namespace`.
+fn oid(namespace: u8, id: u32) -> u64 {
+    (u64::from(namespace) << 32) | u64::from(id)
+}
+
+/// HMAC-SHA256 (RFC 2104) over the parts, one after another.
+fn mac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
+    let mut k = [0u8; 64];
+    k.iter_mut().zip(key).for_each(|(d, s)| *d = *s);
+    let mut inner = Sha256::new();
+    inner.update(k.map(|b| b ^ 0x36));
+    parts.iter().for_each(|p| inner.update(p));
+    let mut outer = Sha256::new();
+    outer.update(k.map(|b| b ^ 0x5c));
+    outer.update(inner.finalize());
+    outer.finalize().into()
+}
+
+/// Equal, in time that does not depend on where they differ.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+// Reading values from a validated message.
+
+fn uint(r: &mut Reader<'_>) -> Result<u64, Stop> {
+    match r.next_item() {
+        Some(Item::Uint(v)) => Ok(v),
+        _ => Err(refuse(code::BAD_MESSAGE)),
+    }
+}
+
+fn bytes<'a>(r: &mut Reader<'a>) -> Result<&'a [u8], Stop> {
+    match r.next_item() {
+        Some(Item::Bytes(b)) => Ok(b),
+        _ => Err(refuse(code::BAD_MESSAGE)),
+    }
+}
+
+/// A map of `n` entries with integer keys: `f(key, reader)` reads each value. Text keys are refused.
+fn fields<'a>(r: &mut Reader<'a>, f: &mut dyn FnMut(u64, &mut Reader<'a>) -> Result<(), Stop>) -> Result<(), Stop> {
+    let n = match r.next_item() {
+        Some(Item::Map(n)) => n,
+        _ => return Err(refuse(code::BAD_MESSAGE)),
+    };
+    for _ in 0..n {
+        let k = uint(r)?;
+        f(k, r)?;
+    }
+    Ok(())
+}
+
+impl<'c> Core<'c> {
+    /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
+    /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
+    pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
+        Self { secret, transfers: [None; TRANSFERS], next: 1, hashes, work: None }
+    }
+
+    /// Transfers under way.
+    pub fn transfers(&self) -> usize {
+        self.transfers.iter().flatten().count()
+    }
+
+    fn token(&self, t: &Transfer) -> [u8; 16] {
+        let m = mac(&self.secret, &[&t.id.to_le_bytes(), &t.device.to_le_bytes(), &[t.namespace], &t.object.to_le_bytes()]);
+        let mut out = [0u8; 16];
+        out.iter_mut().zip(m).for_each(|(d, s)| *d = s);
+        out
+    }
+
+    /// The transfer `id` of this device, if the token is its own.
+    fn transfer(&self, id: u64, device: u64, token: &[u8]) -> Option<usize> {
+        let i = self.transfers.iter().position(|t| t.is_some_and(|t| u64::from(t.id) == id && t.device == device))?;
+        let t = self.transfers.get(i).copied().flatten()?;
+        same(&self.token(&t), token).then_some(i)
+    }
+
+    /// Drop transfers idle since before `now - IDLE`, one engine step each: their staged chunks are forgotten.
+    pub fn tick<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Wait> {
+        for i in 0..TRANSFERS {
+            let Some(t) = self.transfers.get(i).copied().flatten() else { continue };
+            if now.saturating_sub(t.last) <= IDLE {
+                continue;
+            }
+            match step(fs, |fs| fs.abandon_transfer(t.id, t.chunks)) {
+                Err(Stop::Wait) => return Err(Wait),
+                // A failure leaves its chunks for the next start; the transfer is over either way.
+                Ok(()) | Err(Stop::Refuse(_)) => {}
+            }
+            if let Some(slot) = self.transfers.get_mut(i) {
+                *slot = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Answer one control message `msg` from the device `who`, with its bulk `data` (a chunk to store; empty
+    /// otherwise), at time `now` (seconds). The answer goes into `out`, a chunk read into `data_out`.
+    ///
+    /// [`Wait`]: the engine needs the device; serve it and call again with the same arguments. Only one command is
+    /// under way at a time: another one meanwhile is answered [`code::BUSY`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, who: &dyn Authority, now: u64, msg: &[u8], data: &[u8], out: &mut [u8], data_out: &mut [u8]) -> Result<Reply, Wait> {
+        let env = match envelope(msg) {
+            Ok(e) => e,
+            Err(Refuse(c, d)) => return Ok(Reply { len: error(out, None, None, c, d), data: 0, durable_after: 0 }),
+        };
+        let device = who.device();
+        let mine = |w: &Work| w.device == device && w.request == env.request && w.kind == env.kind;
+        if self.work.as_ref().is_some_and(|w| !mine(w)) {
+            return Ok(Reply { len: error(out, Some(env.kind), Some(env.request), code::BUSY, None), data: 0, durable_after: 0 });
+        }
+        let rights = who.rights(env.namespace, env.capability);
+        let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start });
+        let r = self.command(fs, &env, rights, device, now, msg, data, out, data_out, &mut work);
+        match r {
+            Ok(reply) => Ok(reply),
+            Err(Stop::Wait) => {
+                self.work = Some(work);
+                Err(Wait)
+            }
+            Err(Stop::Refuse(Refuse(c, d))) => Ok(Reply { len: error(out, Some(env.kind), Some(env.request), c, d), data: 0, durable_after: 0 }),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn command<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, env: &Env<'_>, rights: Rights, device: u64, now: u64, msg: &[u8], data: &[u8], out: &mut [u8], data_out: &mut [u8], work: &mut Work) -> Result<Reply, Stop> {
+        let need = |ok: bool| if ok { Ok(()) } else { Err(refuse(code::DENIED)) };
+        let ns = env.namespace;
+        let mut r = payload(msg)?;
+        let head = (env.kind, env.request);
+        match env.kind {
+            msg::BEGIN_PUT => {
+                need(rights.write)?;
+                let (mut object, mut chunks, mut base) = (None, None, None);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => object = Some(uint(r)?),
+                        1 => chunks = Some(uint(r)?),
+                        2 => base = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let (Some(object), Some(chunks), Some(base)) = (object, chunks, base) else { return Err(refuse(code::BAD_MESSAGE)) };
+                let object = u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?;
+                if chunks == 0 || chunks > MAX_CHUNKS as u64 || chunks > self.hashes.len() as u64 {
+                    return Err(refuse(code::TOO_LARGE));
+                }
+                let current = step(fs, |fs| Ok(fs.object(oid(ns, object))?.map_or(0, |i| i.generation)))?;
+                if current != base {
+                    return Err(Stop::Refuse(Refuse(code::CONFLICT, Some(current))));
+                }
+                // A finished transfer only keeps its answer for a client that sends its commit again: it does not
+                // count against the device, and the oldest one gives its place when the table is full.
+                let mine = self.transfers.iter().flatten().filter(|t| t.device == device && t.done.is_none()).count();
+                let oldest_done = self.transfers.iter().enumerate().filter_map(|(i, t)| t.filter(|t| t.done.is_some()).map(|t| (t.last, i))).min().map(|(_, i)| i);
+                let free = self.transfers.iter().position(Option::is_none).or(oldest_done);
+                let (true, Some(free)) = (mine < PER_DEVICE, free) else { return Err(refuse(code::TOO_MANY)) };
+                let id = self.new_id();
+                let t = Transfer { id, device, namespace: ns, object, chunks: chunks as u16, base, last: now, done: None };
+                if let Some(slot) = self.transfers.get_mut(free) {
+                    *slot = Some(t);
+                }
+                let token = self.token(&t);
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(2);
+                    w.uint(0);
+                    w.uint(u64::from(id));
+                    w.uint(1);
+                    w.bytes(&token);
+                }))
+            }
+            msg::PUT_CHUNK => {
+                need(rights.write)?;
+                let (mut transfer, mut token, mut index) = (None, None, None);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => transfer = Some(uint(r)?),
+                        1 => token = Some(bytes(r)?),
+                        2 => index = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let (Some(transfer), Some(token), Some(index)) = (transfer, token, index) else { return Err(refuse(code::BAD_MESSAGE)) };
+                let i = self.transfer(transfer, device, token).ok_or(refuse(code::BAD_TRANSFER))?;
+                let t = self.transfers.get(i).copied().flatten().ok_or(refuse(code::BAD_TRANSFER))?;
+                if t.done.is_some() || t.namespace != ns {
+                    return Err(refuse(code::BAD_TRANSFER));
+                }
+                if index >= u64::from(t.chunks) {
+                    return Err(refuse(code::BAD_MESSAGE));
+                }
+                let blocks = data.len() / BLOCK;
+                if data.is_empty() || !data.len().is_multiple_of(BLOCK) || blocks > MAX_CHUNK_BLOCKS as usize {
+                    return Err(refuse(code::TOO_LARGE));
+                }
+                let index = index as u16;
+                let hash = if blocks <= STAGE_STEP {
+                    step(fs, |fs| fs.stage_chunk(t.id, index, data))?
+                } else {
+                    loop {
+                        let (up, at) = match &work.stage {
+                            Stage::Upload(up, at) => (up.clone(), *at),
+                            _ => {
+                                let up = step(fs, |fs| fs.stage_begin(t.id, index, blocks as u32))?;
+                                work.stage = Stage::Upload(up.clone(), 0);
+                                (up, 0)
+                            }
+                        };
+                        let part = data.get(at..(at + STAGE_STEP * BLOCK).min(data.len())).ok_or(refuse(code::BAD_MESSAGE))?;
+                        let (up, h) = step(fs, |fs| {
+                            let mut u = up.clone();
+                            let h = fs.stage_part(&mut u, part)?;
+                            Ok((u, h))
+                        })?;
+                        if let Some(h) = h {
+                            break h;
+                        }
+                        work.stage = Stage::Upload(up, at + part.len());
+                    }
+                };
+                self.touch(i, now);
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(2);
+                    w.uint(0);
+                    w.uint(u64::from(index));
+                    w.uint(1);
+                    w.bytes(&hash);
+                }))
+            }
+            msg::RESUME_TRANSFER => {
+                need(rights.write)?;
+                let (mut transfer, mut token) = (None, None);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => transfer = Some(uint(r)?),
+                        1 => token = Some(bytes(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let (Some(transfer), Some(token)) = (transfer, token) else { return Err(refuse(code::BAD_MESSAGE)) };
+                let i = self.transfer(transfer, device, token).ok_or(refuse(code::BAD_TRANSFER))?;
+                let t = self.transfers.get(i).copied().flatten().ok_or(refuse(code::BAD_TRANSFER))?;
+                if t.done.is_some() || t.namespace != ns {
+                    return Err(refuse(code::BAD_TRANSFER));
+                }
+                if !matches!(work.stage, Stage::Resume(..)) {
+                    work.stage = Stage::Resume(0, [(0, 0); RANGES], 0, false);
+                }
+                loop {
+                    let Stage::Resume(next, ranges, n, more) = &mut work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                    if *next >= t.chunks || *more {
+                        break;
+                    }
+                    let to = (*next as usize + RESUME_STEP).min(t.chunks as usize) as u16;
+                    let from = *next;
+                    let mut found = [false; RESUME_STEP];
+                    step(fs, |fs| {
+                        for (j, f) in (from..to).zip(found.iter_mut()) {
+                            *f = fs.staged(t.id, j)?.is_some();
+                        }
+                        Ok(())
+                    })?;
+                    for (j, f) in (from..to).zip(found) {
+                        if f {
+                            continue;
+                        }
+                        match n.checked_sub(1).and_then(|l| ranges.get_mut(l)) {
+                            Some(last) if last.1 == j => last.1 = j + 1,
+                            _ if *n == RANGES => {
+                                *more = true;
+                                break;
+                            }
+                            _ => {
+                                if let Some(r) = ranges.get_mut(*n) {
+                                    *r = (j, j + 1);
+                                }
+                                *n += 1;
+                            }
+                        }
+                    }
+                    *next = to;
+                }
+                let Stage::Resume(_, ranges, n, more) = &work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                self.touch(i, now);
+                let list = ranges.get(..*n).unwrap_or(&[]);
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(2);
+                    w.uint(0);
+                    w.array(list.len() as u64);
+                    for (a, b) in list {
+                        w.array(2);
+                        w.uint(u64::from(*a));
+                        w.uint(u64::from(*b));
+                    }
+                    w.uint(1);
+                    w.bool(*more);
+                }))
+            }
+            msg::COMMIT_OBJECT => {
+                need(rights.write)?;
+                let (mut transfer, mut token, mut manifest, mut object, mut base, mut count) = (None, None, None, None, None, None);
+                let hashes = &mut *self.hashes;
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => transfer = Some(uint(r)?),
+                        1 => token = Some(bytes(r)?),
+                        2 => {
+                            let n = match r.next_item() {
+                                Some(Item::Array(n)) => n,
+                                _ => return Err(refuse(code::BAD_MESSAGE)),
+                            };
+                            if n == 0 || n > hashes.len() as u64 || n > MAX_CHUNKS as u64 {
+                                return Err(refuse(code::TOO_LARGE));
+                            }
+                            for h in hashes.iter_mut().take(n as usize) {
+                                *h = bytes(r)?.try_into().map_err(|_| refuse(code::BAD_MESSAGE))?;
+                            }
+                            count = Some(n as usize);
+                        }
+                        3 => manifest = Some(bytes(r)?),
+                        4 => object = Some(uint(r)?),
+                        5 => base = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let (Some(transfer), Some(token), Some(manifest), Some(object), Some(base), Some(count)) = (transfer, token, manifest, object, base, count) else {
+                    return Err(refuse(code::BAD_MESSAGE));
+                };
+                let object = u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?;
+                if manifest.len() > MANIFEST_MAX {
+                    return Err(refuse(code::TOO_LARGE));
+                }
+                let hashes = self.hashes.get(..count).ok_or(refuse(code::TOO_LARGE))?;
+                let id = oid(ns, object);
+                let commit_answer = |out: &mut [u8], generation: u64, root: u64| {
+                    let len = answer(out, head, root, &mut |w| {
+                        w.map(4);
+                        w.uint(0);
+                        w.uint(u64::from(object));
+                        w.uint(1);
+                        w.uint(generation);
+                        // The state the answer reports (section 8): 1, durable on the primary.
+                        w.uint(2);
+                        w.uint(1);
+                        w.uint(3);
+                        w.uint(root);
+                    });
+                    Ok(len)
+                };
+                let Some(i) = self.transfer(transfer, device, token) else {
+                    // The node does not know the transfer (a restart, a time-out): a client sending again a commit
+                    // that was made gets the same answer, if the object is what it sends.
+                    let root = fs.generation();
+                    let same_object = step(fs, |fs| {
+                        let Some(info) = fs.object(id)? else { return Ok(None) };
+                        if info.generation <= base || info.chunks != hashes.len() || info.merkle_root != object::merkle_root(hashes) {
+                            return Ok(None);
+                        }
+                        let mut m = [0u8; MANIFEST_MAX];
+                        let n = fs.read_manifest(id, &mut m)?;
+                        Ok(same(m.get(..n).unwrap_or(&[]), manifest).then_some(info.generation))
+                    })?;
+                    return match same_object {
+                        Some(generation) => commit_answer(out, generation, root),
+                        None => Err(refuse(code::BAD_TRANSFER)),
+                    };
+                };
+                let t = self.transfers.get(i).copied().flatten().ok_or(refuse(code::BAD_TRANSFER))?;
+                if let Some((generation, root)) = t.done {
+                    return commit_answer(out, generation, root);
+                }
+                if t.namespace != ns || t.object != object || t.base != base || usize::from(t.chunks) != hashes.len() {
+                    return Err(refuse(code::BAD_MESSAGE));
+                }
+                let generation = match work.stage {
+                    Stage::Built(g) => g,
+                    _ => {
+                        let current = step(fs, |fs| Ok(fs.object(id)?.map_or(0, |i| i.generation)))?;
+                        if current != base {
+                            return Err(Stop::Refuse(Refuse(code::CONFLICT, Some(current))));
+                        }
+                        let g = loop {
+                            match step(fs, |fs| fs.commit_object_step(id, t.id, hashes, manifest)) {
+                                Ok(Some(g)) => break g,
+                                Ok(None) => {}
+                                Err(Stop::Refuse(Refuse(code::NOT_FOUND, _))) => return Err(refuse(code::INCOMPLETE)),
+                                Err(e) => return Err(e),
+                            }
+                        };
+                        work.stage = Stage::Built(g);
+                        g
+                    }
+                };
+                step(fs, |fs| fs.commit())?;
+                let root = fs.generation();
+                if let Some(Some(t)) = self.transfers.get_mut(i) {
+                    t.done = Some((generation, root));
+                    t.last = now;
+                }
+                commit_answer(out, generation, root)
+            }
+            msg::DELETE_OBJECT => {
+                need(rights.delete)?;
+                let (mut object, mut base) = (None, None);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => object = Some(uint(r)?),
+                        1 => base = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let (Some(object), Some(base)) = (object, base) else { return Err(refuse(code::BAD_MESSAGE)) };
+                let id = oid(ns, u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?);
+                if !matches!(work.stage, Stage::Deleted) {
+                    let current = step(fs, |fs| Ok(fs.object(id)?.map_or(0, |i| i.generation)))?;
+                    if current != 0 {
+                        if current != base {
+                            return Err(Stop::Refuse(Refuse(code::CONFLICT, Some(current))));
+                        }
+                        step(fs, |fs| fs.delete_object(id))?;
+                        work.stage = Stage::Deleted;
+                    }
+                }
+                // Already gone (a delete sent again): the same result, with nothing to commit.
+                if matches!(work.stage, Stage::Deleted) {
+                    step(fs, |fs| fs.commit())?;
+                }
+                let root = fs.generation();
+                Ok(answer(out, head, root, &mut |w| {
+                    w.map(1);
+                    w.uint(0);
+                    w.uint(root);
+                }))
+            }
+            msg::GET_OBJECT => {
+                need(rights.read)?;
+                let (mut object, mut index) = (None, None);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => object = Some(uint(r)?),
+                        1 => index = Some(uint(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let Some(object) = object else { return Err(refuse(code::BAD_MESSAGE)) };
+                let id = oid(ns, u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?);
+                let Some(index) = index else {
+                    let mut m = [0u8; MANIFEST_MAX];
+                    let (info, n) = step(fs, |fs| {
+                        let info = fs.object(id)?.ok_or(FsError::Missing)?;
+                        Ok((info, fs.read_manifest(id, &mut m)?))
+                    })?;
+                    let manifest = m.get(..n).unwrap_or(&[]);
+                    return Ok(answer(out, head, 0, &mut |w| {
+                        w.map(4);
+                        w.uint(0);
+                        w.uint(info.generation);
+                        w.uint(1);
+                        w.uint(info.chunks as u64);
+                        w.uint(2);
+                        w.bytes(manifest);
+                        w.uint(3);
+                        w.bytes(&info.merkle_root);
+                    }));
+                };
+                let index = usize::try_from(index).map_err(|_| refuse(code::BAD_MESSAGE))?;
+                if !matches!(work.stage, Stage::Read(..)) {
+                    let (x, g) = step(fs, |fs| {
+                        let info = fs.object(id)?.ok_or(FsError::Missing)?;
+                        Ok((fs.chunk(id, index)?, info.generation))
+                    })?;
+                    if x.blocks as usize * BLOCK > data_out.len() {
+                        return Err(refuse(code::TOO_LARGE));
+                    }
+                    work.stage = Stage::Read(x, g, 0, Sha256::new());
+                }
+                loop {
+                    let Stage::Read(x, g, at, h) = &mut work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                    if *at >= x.blocks {
+                        break;
+                    }
+                    let n = (x.blocks - *at).min(STAGE_STEP as u32);
+                    let from = *at as usize * BLOCK;
+                    let dst = data_out.get_mut(from..from + n as usize * BLOCK).ok_or(refuse(code::TOO_LARGE))?;
+                    let (xx, first) = (*x, *at);
+                    let _ = g;
+                    step(fs, |fs| fs.read_chunk_blocks(&xx, first, dst))?;
+                    h.update(&*dst);
+                    *at += n;
+                }
+                let Stage::Read(x, g, _, h) = &work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                let len = x.blocks as usize * BLOCK;
+                if <[u8; 32]>::from(h.clone().finalize()) != x.hash {
+                    // What was read is not the chunk the record names: none of it is sent.
+                    data_out.iter_mut().take(len).for_each(|b| *b = 0);
+                    return Err(refuse(code::DAMAGED));
+                }
+                let (g, hash) = (*g, x.hash);
+                let len_out = answer(out, head, 0, &mut |w| {
+                    w.map(3);
+                    w.uint(0);
+                    w.uint(g);
+                    w.uint(1);
+                    w.uint(index as u64);
+                    w.uint(2);
+                    w.bytes(&hash);
+                });
+                Ok(Reply { data: len, ..len_out })
+            }
+            msg::LIST_OBJECTS => {
+                need(rights.read)?;
+                let (mut cursor, mut limit) = (0u64, LIST_MAX as u64);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => cursor = uint(r)?,
+                        1 => limit = uint(r)?,
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let cursor = u32::try_from(cursor).map_err(|_| refuse(code::BAD_MESSAGE))?;
+                let limit = (limit as usize).clamp(1, LIST_MAX);
+                let mut entries = [(0u32, 0u64, 0usize, 0usize); LIST_MAX];
+                let mut manifests = [[0u8; MANIFEST_MAX]; LIST_MAX];
+                let (n, next) = step(fs, |fs| {
+                    let mut from = oid(ns, cursor);
+                    let mut n = 0;
+                    while let Some(id) = fs.next_object(from)? {
+                        if id >> 32 != u64::from(ns) {
+                            return Ok((n, None));
+                        }
+                        if n == limit {
+                            return Ok((n, Some(id as u32)));
+                        }
+                        let info = fs.object(id)?.ok_or(FsError::Corrupt)?;
+                        let m = manifests.get_mut(n).ok_or(FsError::Size)?;
+                        let len = fs.read_manifest(id, m)?;
+                        if let Some(e) = entries.get_mut(n) {
+                            *e = (id as u32, info.generation, info.chunks, len);
+                        }
+                        n += 1;
+                        from = id + 1;
+                    }
+                    Ok((n, None))
+                })?;
+                let root = fs.generation();
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(3);
+                    w.uint(0);
+                    w.array(n as u64);
+                    for (e, m) in entries.iter().zip(&manifests).take(n) {
+                        w.array(4);
+                        w.uint(u64::from(e.0));
+                        w.uint(e.1);
+                        w.uint(e.2 as u64);
+                        w.bytes(m.get(..e.3).unwrap_or(&[]));
+                    }
+                    w.uint(1);
+                    match next {
+                        Some(c) => w.uint(u64::from(c)),
+                        None => w.null(),
+                    }
+                    w.uint(2);
+                    w.uint(root);
+                }))
+            }
+            msg::GET_STORAGE_STATUS => {
+                need(rights.status)?;
+                fields(&mut r, &mut |_, _| Err(refuse(code::BAD_MESSAGE)))?;
+                let (root, used, total) = (fs.generation(), fs.space().count(), fs.dev_mut().blocks());
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(4);
+                    w.uint(0);
+                    w.uint(root);
+                    w.uint(1);
+                    w.uint(total);
+                    w.uint(2);
+                    w.uint(used);
+                    // The secondary: 0, absent. Never reported healthy when it is not there (section 8).
+                    w.uint(3);
+                    w.uint(0);
+                }))
+            }
+            _ => Err(refuse(code::UNKNOWN_COMMAND)),
+        }
+    }
+
+    fn new_id(&mut self) -> u32 {
+        loop {
+            let id = self.next;
+            self.next = if self.next >= (1 << 24) - 1 { 1 } else { self.next + 1 };
+            if !self.transfers.iter().flatten().any(|t| t.id == id) {
+                return id;
+            }
+        }
+    }
+
+    fn touch(&mut self, i: usize, now: u64) {
+        if let Some(Some(t)) = self.transfers.get_mut(i) {
+            t.last = now;
+        }
+    }
+}
+
+/// The envelope of `msg`: version, type, request id, namespace, capability; extensions checked.
+fn envelope(msg: &[u8]) -> Result<Env<'_>, Refuse> {
+    let bad = || Refuse(code::BAD_MESSAGE, None);
+    let mut r = Reader::new(msg, &Limits::CONTROL).map_err(|_| bad())?;
+    let n = match r.next_item() {
+        Some(Item::Map(n)) => n,
+        _ => return Err(bad()),
+    };
+    let (mut version, mut kind, mut request, mut namespace, mut capability, mut payload) = (None, None, None, None, None, false);
+    for _ in 0..n {
+        let Some(Item::Uint(k)) = r.next_item() else { return Err(bad()) };
+        match k {
+            0 => version = Some(uint(&mut r).map_err(|_| bad())?),
+            1 => kind = Some(uint(&mut r).map_err(|_| bad())?),
+            2 => request = Some(uint(&mut r).map_err(|_| bad())?),
+            3 => namespace = Some(uint(&mut r).map_err(|_| bad())?),
+            4 => capability = Some(bytes(&mut r).map_err(|_| bad())?),
+            5 => {
+                payload = true;
+                r.skip().ok_or_else(bad)?;
+            }
+            6 => {
+                // Extensions: a map of id → [critical, value]. None is known yet, so a critical one is refused.
+                let Some(Item::Map(m)) = r.next_item() else { return Err(bad()) };
+                for _ in 0..m {
+                    let Some(Item::Uint(_)) = r.next_item() else { return Err(bad()) };
+                    let (Some(Item::Array(2)), Some(Item::Bool(critical))) = (r.next_item(), r.next_item()) else { return Err(bad()) };
+                    r.skip().ok_or_else(bad)?;
+                    if critical {
+                        return Err(Refuse(code::UNSUPPORTED_EXTENSION, None));
+                    }
+                }
+            }
+            _ => return Err(bad()),
+        }
+    }
+    let (Some(version), Some(kind), Some(request), Some(namespace), true) = (version, kind, request, namespace, payload) else { return Err(bad()) };
+    if version != VERSION {
+        return Err(Refuse(code::UNSUPPORTED_VERSION, Some(VERSION)));
+    }
+    let namespace = u8::try_from(namespace).ok().filter(|n| *n != 0).ok_or_else(bad)?;
+    Ok(Env { kind, request, namespace, capability })
+}
+
+/// A reader at the payload (key 5) of a message [`envelope`] accepted.
+fn payload(msg: &[u8]) -> Result<Reader<'_>, Stop> {
+    let bad = || refuse(code::BAD_MESSAGE);
+    let mut r = Reader::new(msg, &Limits::CONTROL).map_err(|_| bad())?;
+    let Some(Item::Map(n)) = r.next_item() else { return Err(bad()) };
+    for _ in 0..n {
+        let Some(Item::Uint(k)) = r.next_item() else { return Err(bad()) };
+        if k == 5 {
+            return Ok(r);
+        }
+        r.skip().ok_or_else(bad)?;
+    }
+    Err(bad())
+}
+
+/// Write an answer: `{0: version, 1: type, 2: request id, 5: payload}`, the payload written by `f`.
+fn answer(out: &mut [u8], (kind, request): (u64, u64), durable_after: u64, f: &mut dyn FnMut(&mut Writer<'_>)) -> Reply {
+    let mut w = Writer::new(out);
+    w.map(4);
+    w.uint(0);
+    w.uint(VERSION);
+    w.uint(1);
+    w.uint(kind);
+    w.uint(2);
+    w.uint(request);
+    w.uint(5);
+    f(&mut w);
+    match w.finish() {
+        Ok(b) => Reply { len: b.len(), data: 0, durable_after },
+        // The caller's buffer is too small for the answer: say so, in what fits.
+        Err(_) => Reply { len: error(out, Some(kind), Some(request), code::TOO_LARGE, None), data: 0, durable_after },
+    }
+}
+
+/// Write an error: `{0: version, 1: type, 2: request id, 7: {0: code, 1: detail}}` (type and id if known).
+fn error(out: &mut [u8], kind: Option<u64>, request: Option<u64>, c: u64, detail: Option<u64>) -> usize {
+    let mut w = Writer::new(out);
+    w.map(2 + u64::from(kind.is_some()) + u64::from(request.is_some()));
+    w.uint(0);
+    w.uint(VERSION);
+    if let Some(k) = kind {
+        w.uint(1);
+        w.uint(k);
+    }
+    if let Some(r) = request {
+        w.uint(2);
+        w.uint(r);
+    }
+    w.uint(7);
+    w.map(1 + u64::from(detail.is_some()));
+    w.uint(0);
+    w.uint(c);
+    if let Some(d) = detail {
+        w.uint(1);
+        w.uint(d);
+    }
+    w.finish().map_or(0, <[u8]>::len)
+}
