@@ -430,26 +430,43 @@ impl<'m> Space<'m> {
             return None;
         }
         // From where the last search ended to the end, then from the start of the data area.
-        for (from, to) in [(self.next, self.blocks), (RING, self.next.min(self.blocks))] {
-            let mut run = 0u64;
-            for b in from..to {
-                if self.used(b) {
-                    run = 0;
-                    continue;
-                }
-                run += 1;
-                if run == n {
-                    let first = b + 1 - n;
-                    for x in first..=b {
-                        self.mark(x);
+        let first = self.find_run(n, self.next, self.blocks).or_else(|| self.find_run(n, RING, self.next.min(self.blocks)))?;
+        for x in first..first + n {
+            self.mark(x);
+        }
+        self.fresh = false;
+        self.log(first, n);
+        self.note(first, n, 0);
+        self.next = first + n;
+        Some(first)
+    }
+
+    /// The first run of `n` free blocks that lies within `from..to`.
+    ///
+    /// It goes by words of the bitmap where it can: a word wholly in use is stepped over, and so is a wholly free
+    /// one while the run is still more than a word short. On a nearly full volume that is what the search meets,
+    /// and block by block a 2 TiB volume (537 million blocks) took seconds for one chunk.
+    fn find_run(&self, n: u64, from: u64, to: u64) -> Option<u64> {
+        let (mut run, mut b) = (0u64, from);
+        while b < to {
+            if b % 64 == 0 && b + 64 <= to {
+                match usize::try_from(b / 64).ok().and_then(|i| self.bits.get(i)) {
+                    Some(&u64::MAX) => {
+                        (run, b) = (0, b + 64);
+                        continue;
                     }
-                    self.fresh = false;
-                    self.log(first, n);
-                    self.note(first, n, 0);
-                    self.next = b + 1;
-                    return Some(first);
+                    Some(0) if run + 64 < n => {
+                        (run, b) = (run + 64, b + 64);
+                        continue;
+                    }
+                    _ => {}
                 }
             }
+            run = if self.used(b) { 0 } else { run + 1 };
+            if run == n {
+                return Some(b + 1 - n);
+            }
+            b += 1;
         }
         None
     }
@@ -1432,4 +1449,84 @@ pub(crate) fn read_checked<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block) ->
         }
     }
     Err(if unanswered { FsError::Io(IoError::Unavailable) } else { FsError::Corrupt })
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::*;
+
+    /// The search as it was, block by block: the reference.
+    fn slow(s: &Space<'_>, n: u64, from: u64, to: u64) -> Option<u64> {
+        let mut run = 0u64;
+        for b in from..to {
+            run = if s.used(b) { 0 } else { run + 1 };
+            if run == n {
+                return Some(b + 1 - n);
+            }
+        }
+        None
+    }
+
+    fn rnd(seed: &mut u64, m: u64) -> u64 {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*seed >> 33) % m
+    }
+
+    /// The search by words finds exactly the run the search by blocks finds: random maps of long and short runs,
+    /// every run length that matters around a word, ranges that start and end inside words.
+    #[test]
+    fn the_run_search_by_words_finds_what_the_search_by_blocks_finds() {
+        const BLOCKS: u64 = 5000;
+        let mut seed = 7u64;
+        let mut compared = 0u32;
+        for map in 0..300 {
+            let mut bits = vec![0u64; Space::words(BLOCKS)];
+            let mut s = Space::new(&mut bits, BLOCKS).unwrap();
+            // Runs of used and free blocks; the lengths lean long in some maps and short in others.
+            let scale = [3, 40, 200, 700][map % 4];
+            let (mut b, mut used) = (RING, map % 2 == 0);
+            while b < BLOCKS {
+                let len = 1 + rnd(&mut seed, scale);
+                if used {
+                    for x in b..(b + len).min(BLOCKS) {
+                        s.mark(x);
+                    }
+                }
+                (b, used) = (b + len, !used);
+            }
+            for n in [1, 2, 63, 64, 65, 127, 128, 129, 200, 600] {
+                for _ in 0..8 {
+                    let from = RING + rnd(&mut seed, BLOCKS - RING);
+                    let to = from + rnd(&mut seed, BLOCKS - from + 1);
+                    assert_eq!(s.find_run(n, from, to), slow(&s, n, from, to), "map {map}, n {n}, {from}..{to}");
+                    compared += 1;
+                }
+                assert_eq!(s.find_run(n, RING, BLOCKS), slow(&s, n, RING, BLOCKS), "map {map}, n {n}, whole");
+            }
+        }
+        assert_eq!(compared, 24_000);
+    }
+
+    /// A measurement: one 4 MiB chunk on a 2 TiB volume that is full but for one place at its far end.
+    /// `cargo test --release --lib measure_the_run_search -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_the_run_search_on_a_full_2_tib_volume() {
+        const BLOCKS: u64 = 2 << 28;
+        let mut bits = vec![u64::MAX; Space::words(BLOCKS)];
+        let mut s = Space::new(&mut bits, BLOCKS).unwrap();
+        s.quiet = true;
+        let hole = BLOCKS - 5000;
+        for x in hole..hole + 1024 {
+            s.unmark(x);
+        }
+        let t = std::time::Instant::now();
+        let by_words = s.find_run(1024, RING, BLOCKS);
+        let words = t.elapsed();
+        let t = std::time::Instant::now();
+        let by_blocks = slow(&s, 1024, RING, BLOCKS);
+        let blocks = t.elapsed();
+        assert_eq!((by_words, by_blocks), (Some(hole), Some(hole)));
+        println!("one 1,024-block run on a full 2 TiB volume: by blocks {blocks:?}, by words {words:?}");
+    }
 }
