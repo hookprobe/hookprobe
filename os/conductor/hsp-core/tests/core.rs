@@ -137,6 +137,11 @@ fn parse(out: &[u8]) -> Ans {
     a
 }
 
+thread_local! {
+    /// The answer buffer's size in this test: a datagram's worth where a test sets it.
+    static OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(65_536) };
+}
+
 /// A node: the core and its store, on a direct engine or through the event loop's cache.
 trait Node {
     fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>);
@@ -170,7 +175,7 @@ fn direct() -> Direct {
 
 impl Node for Direct {
     fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>) {
-        let (mut out, mut data_out) = (vec![0u8; 65_536], vec![0u8; 4 << 20]);
+        let (mut out, mut data_out) = (vec![0u8; OUT.with(|o| o.get())], vec![0u8; 4 << 20]);
         let r = self.core.handle(&mut self.fs, who, now, msg, data, &mut out, &mut data_out).expect("a direct engine never waits");
         (parse(&out[..r.len]), data_out[..r.data].to_vec())
     }
@@ -242,7 +247,7 @@ impl Looped {
 
 impl Node for Looped {
     fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>) {
-        let (mut out, mut data_out) = (vec![0u8; 65_536], vec![0u8; 4 << 20]);
+        let (mut out, mut data_out) = (vec![0u8; OUT.with(|o| o.get())], vec![0u8; 4 << 20]);
         let core = &mut self.core;
         let r: Reply = {
             let mut waits = 0;
@@ -612,4 +617,71 @@ fn snapshots_are_taken_listed_restored_by_the_owner_and_deleted_once_unlocked() 
     let a = snapshots(&mut direct());
     let b = snapshots(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
+}
+
+/// What the kernel's service gives an answer: one datagram (1400 bytes). Lists page by size, so every answer fits
+/// and every entry is listed once.
+fn lists_in_a_datagram(n: &mut dyn Node) -> Vec<Ans> {
+    const DATAGRAM: usize = 1400;
+    let me = dev(1);
+    let mut log = vec![];
+    // Ten objects with manifests of 100 to 1,000 bytes; three snapshots with full labels.
+    for id in 1..=10u64 {
+        let a = upload(n, &me, 1, id, 0, &[chunk(1, id as u8)], &vec![id as u8; 100 * id as usize]);
+        assert_eq!(a.error, 0, "{a:?}");
+    }
+    for number in 0..3u64 {
+        let (a, _) = n.call(&me, 0, &req(msg::CREATE_SNAPSHOT, 50 + number, 1, &[(0, V::U(number)), (1, V::U(0)), (2, V::B(vec![number as u8; 512]))]), &[]);
+        assert_eq!(a.error, 0, "{a:?}");
+    }
+    // A transfer of 300 chunks with every other one staged: 150 missing ranges.
+    let (t, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 60, 1, &[(0, V::U(11)), (1, V::U(300)), (2, V::U(0))]), &[]);
+    assert_eq!(t.error, 0, "{t:?}");
+    let (transfer, token) = (t.u(0), t.b(1));
+    for j in (0..300u64).step_by(2) {
+        let c = chunk(1, j as u8);
+        let (a, _) = n.call(&me, 0, &req(msg::PUT_CHUNK, 100 + j, 1, &[(0, V::U(transfer)), (1, V::B(token.clone())), (2, V::U(j))]), &c);
+        assert_eq!(a.error, 0, "{a:?}");
+    }
+    OUT.with(|o| o.set(DATAGRAM));
+    let (mut seen, mut cursor, mut pages) = (vec![], 0u64, 0);
+    loop {
+        let (l, _) = n.call(&me, 0, &req(msg::LIST_OBJECTS, 500 + pages, 1, &[(0, V::U(cursor))]), &[]);
+        assert_eq!(l.error, 0, "a page fits the datagram: {l:?}");
+        let page = l.raw(0);
+        seen.extend(page.trim_matches(|c| c == '[' || c == ']').split("],[").filter(|e| !e.is_empty()).map(|e| e.split(',').next().unwrap().parse::<u64>().unwrap()));
+        pages += 1;
+        log.push(l.clone());
+        match l.raw(1).as_str() {
+            "null" => break,
+            c => cursor = c.parse().unwrap(),
+        }
+    }
+    assert_eq!(seen, (1..=10).collect::<Vec<u64>>(), "every object once, in order");
+    assert!(pages > 2, "more than one page: {pages}");
+    let (mut snaps, mut cursor) = (0, 0u64);
+    loop {
+        let (l, _) = n.call(&me, 0, &req(msg::LIST_SNAPSHOTS, 600 + snaps, 1, &[(0, V::U(cursor))]), &[]);
+        assert_eq!(l.error, 0, "{l:?}");
+        snaps += l.raw(0).matches("],[").count() as u64 + u64::from(l.raw(0) != "[]");
+        log.push(l.clone());
+        match l.raw(1).as_str() {
+            "null" => break,
+            c => cursor = c.parse().unwrap(),
+        }
+    }
+    assert_eq!(snaps, 3);
+    let (r, _) = n.call(&me, 0, &req(msg::RESUME_TRANSFER, 700, 1, &[(0, V::U(transfer)), (1, V::B(token))]), &[]);
+    assert_eq!((r.error, r.raw(1).as_str()), (0, "true"), "{r:?}");
+    assert!(r.raw(0).starts_with("[[1,2],[3,4],"));
+    log.push(r);
+    OUT.with(|o| o.set(65_536));
+    log
+}
+
+#[test]
+fn lists_page_by_size_so_every_answer_fits_one_datagram() {
+    let a = lists_in_a_datagram(&mut direct());
+    let b = lists_in_a_datagram(&mut looped());
+    assert_eq!(a, b, "the same pages through the event loop");
 }
