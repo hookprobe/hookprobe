@@ -3,16 +3,16 @@
 #
 #   a person with write access labels an issue `factory:<type>`
 #     claim    trusted code only: label → type (tools/factory/types/<type>.json), the labeller's
-#              permission, the monthly run cap and the monthly dollar cap. Reads the tracker; holds
-#              no model key, writes nothing.
+#              permission, the two model gateway variables (if set), the monthly run cap and the
+#              monthly dollar cap. Reads the tracker; holds no model credential, writes nothing.
 #     agent    runs the model on a brief built from the EVENT PAYLOAD (the issue as it was when the
-#              label was applied). Holds ONLY the model key: no write token, no persisted git
-#              credentials. Output: a patch.
+#              label was applied). Holds ONLY the model credentials (the API key and, optionally, the
+#              gateway token): no write token, no persisted git credentials. Output: a patch.
 #     regate   applies the patch to a clean default-branch checkout; trusted guard + scope check
 #              (copied out BEFORE the patch is applied); the type's gates. Holds NO secrets.
 #     review   the independent review (D2): a second model call with NO tools. It reads the patch artifact
 #              as text, with the type's rules and the issue; it does not check out or run the patched
-#              tree. Holds ONLY the model key. It can refuse (the run ends flawed); it cannot approve.
+#              tree. Holds ONLY the model credentials. It can refuse (the run ends flawed); it cannot approve.
 #     propose  only after `no-objection`. Never executes agent-written code: applies the patch, re-runs guard + scope from
 #              trusted copies, refuses a change that shares a file with another OPEN factory/* or
 #              autofix/* pull request (D3), rewrites the commit, pushes factory/*, opens a DRAFT PR
@@ -27,7 +27,13 @@
 # `env:` or through the event file ($GITHUB_EVENT_PATH), which tools/factory/run.py reads itself.
 #
 # Needs secrets.ANTHROPIC_API_KEY (a dedicated, spend-limited key); without it the run ends `blocked`
-# and is not counted. Optional secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs. Repository
+# and is not counted. Optional secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs.
+# Optional model gateway (docs/factory/README.md, "Running on a gateway"): secrets.FACTORY_GATEWAY_TOKEN
+# with the variables FACTORY_MODEL_BASE_URL and FACTORY_MODEL. All three set and valid: the model is
+# reached through the gateway, even if ANTHROPIC_API_KEY is set too. A variable set and the whole not
+# complete and valid: the run ends `blocked`; it never falls back to the other credential. Both
+# variables unset: the gateway is off. Only the `agent` and `review` jobs may hold either model
+# credential. Repository
 # variables: FACTORY_MAX_RUNS_PER_MONTH (default 20), FACTORY_MAX_BUDGET_USD (default 3, the author's cap per
 # run), FACTORY_REVIEW_BUDGET_USD (default 1, the review's cap per run; a number in (0, 5]),
 # FACTORY_MAX_USD_PER_MONTH (default 300: recorded model cost of heal and factory runs together; a soft
@@ -79,6 +85,8 @@ jobs:
           FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}   # unset or not a number in (0, 5000] = 300
           FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}         # what a run with no reported cost counts at ...
           FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus this: the review's cap
+          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
         run: python3 -I tools/factory/run.py claim --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH"
 
   # ---------------------------------------------------------------- 1/3 agent (model key only)
@@ -96,14 +104,20 @@ jobs:
       reason: ${{ steps.run.outputs.reason }}
       proposed: ${{ steps.run.outputs.proposed }}
       cost: ${{ steps.run.outputs.cost }}           # written by run.py: the reported cost, a number, or absent
+      gateway: ${{ steps.run.outputs.gateway }}     # written by run.py: 'true' = the model was reached through the gateway
     env:
       FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD || '3' }}
       TYPE: ${{ needs.claim.outputs.type }}
     steps:
+      # Is a model credential configured at all? The API key, or a gateway variable (the gateway's switch):
+      # run.py then requires the gateway settings to be complete and valid, and ends the run blocked if not.
       - id: key
-        env: { K: "${{ secrets.ANTHROPIC_API_KEY }}" }
+        env:
+          K: "${{ secrets.ANTHROPIC_API_KEY }}"
+          U: "${{ vars.FACTORY_MODEL_BASE_URL }}"
+          M: "${{ vars.FACTORY_MODEL }}"
         run: |
-          if [ -z "$K" ]; then echo "no ANTHROPIC_API_KEY: the run ends blocked and is not counted"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway: the run ends blocked and is not counted"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.key.outputs.ok == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
@@ -116,7 +130,10 @@ jobs:
       - if: steps.key.outputs.ok == 'true'
         id: run
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # the ONLY secret in this job; run.py hands it to the model process alone
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets in this job;
+          FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
+          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway: on only when all three are set and
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise run.py ends the run blocked
         run: |
           set +e
           python3 -I tools/factory/run.py agent --type "$TYPE" --event "$GITHUB_EVENT_PATH" --agent claude \
@@ -208,7 +225,7 @@ jobs:
           read -ra G <<< "$GATES"
           tools/ci/gates.sh "${G[@]}"
 
-  # ---------------------------------------------------------------- independent review (model key only; reads, never runs)
+  # ---------------------------------------------------------------- independent review (model credentials only; reads, never runs)
   # ADR 0084 D2: a different role from the author, with no shared context. It can refuse; it cannot approve.
   # This job checks out the DEFAULT BRANCH for trusted code (run.py, the type file, the prompts). The patch
   # is downloaded and read as text: it is never applied, and nothing from it is executed here. The model is
@@ -228,14 +245,18 @@ jobs:
       verdict: ${{ steps.run.outputs.verdict }}     # `no-objection` is the only value that lets propose run
       notes: ${{ steps.run.outputs.notes }}         # one line, cut and defused by run.py; defused again in the PR body
       cost: ${{ steps.run.outputs.cost }}           # the reported cost of the review, a number, or absent
+      gateway: ${{ steps.run.outputs.gateway }}     # 'true' = the reviewer was reached through the gateway
     env:
       FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD || '1' }}
       TYPE: ${{ needs.claim.outputs.type }}
     steps:
-      - id: key
-        env: { K: "${{ secrets.ANTHROPIC_API_KEY }}" }
+      - id: key   # the same question as in the agent job: is a model credential configured at all?
+        env:
+          K: "${{ secrets.ANTHROPIC_API_KEY }}"
+          U: "${{ vars.FACTORY_MODEL_BASE_URL }}"
+          M: "${{ vars.FACTORY_MODEL }}"
         run: |
-          if [ -z "$K" ]; then echo "no ANTHROPIC_API_KEY in the review job: nothing is proposed"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway in the review job: nothing is proposed"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.key.outputs.ok == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 — default branch: trusted code only, never the patched tree
@@ -253,7 +274,10 @@ jobs:
       - if: steps.key.outputs.ok == 'true'
         id: run
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # this job's one secret; run.py hands it to the model process alone
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # this job's only secrets are the model credentials;
+          FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
+          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway, as in the agent job
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
         run: |
           set +e
           python3 -I tools/factory/run.py review --type "$TYPE" --event "$GITHUB_EVENT_PATH" \
@@ -348,6 +372,7 @@ jobs:
           R_KEY_OK: ${{ needs.agent.outputs.key_ok }}
           R_INVOKED: ${{ needs.agent.outputs.invoked }}     # only then does the comment carry the run marker
           R_COST: ${{ needs.agent.outputs.cost }}           # used only if it is a plain number (cost.checked)
+          R_GATEWAY: ${{ needs.agent.outputs.gateway }}     # 'true' = a free model through the gateway: the cost line is 0
           R_AGENT_RESULT: ${{ needs.agent.result }}
           R_AGENT_STATE: ${{ needs.agent.outputs.state }}
           R_AGENT_REASON: ${{ needs.agent.outputs.reason }}
@@ -361,6 +386,7 @@ jobs:
           R_REVIEW_KEY_OK: ${{ needs.review.outputs.key_ok }}
           R_REVIEW_INVOKED: ${{ needs.review.outputs.invoked }}   # the review's cost is added only then
           R_REVIEW_COST: ${{ needs.review.outputs.cost }}         # used only if it is a plain number (cost.checked)
+          R_REVIEW_GATEWAY: ${{ needs.review.outputs.gateway }}   # the same flag for the review's model call
           R_REVIEW_STATE: ${{ needs.review.outputs.state }}
           R_REVIEW_REASON: ${{ needs.review.outputs.reason }}
           R_REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
