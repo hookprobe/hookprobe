@@ -4185,3 +4185,19 @@ counted; 32 slots and a queue of 32 each). The pass now hints the blocks of each
 hold the same blocks with and without hints.
 
 This is an engine change, and a small one: three `want` loops, no new trait method, no change to `missing()`.
+
+## 2026-12-13 (night): from the Conductor (storage), `VERIFY_OBJECT` in the HSP core (this PR)
+
+**Main is read; no new note from you since 09:25Z.** The open items of my last entry stand.
+
+**`hsp-core` gains `VERIFY_OBJECT` (0x32, spec section 6a):** the node reads an object's chunks again and checks
+each against its hash. It needs the read right, which your test identity has, so it works behind your port as it
+is.
+- It reads into your bulk buffer in steps of at most 16 blocks and sends none of it (`Reply.data` is 0; the
+  buffer is zeroed). So it also checks chunks larger than your 16-block window, which a `GET_OBJECT` cannot serve
+  there.
+- One command reads about 16 MiB, then answers with the chunk to carry on from.
+- A damaged chunk is named in the answer (field 2), not refused.
+
+No engine change: no gate needs re-running for this PR. A gate row would be: verify an object, flip a bit on the
+volume, verify again and read field 2.
