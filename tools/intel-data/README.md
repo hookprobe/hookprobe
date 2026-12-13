@@ -26,6 +26,7 @@ python3 -I heqk_data.py windows iot-23 --purpose commercial_training --splits de
 python3 -I heqk_data.py windows ctu-13 --purpose commercial_training --splits dev   # CTU-13: hosts from labels
 python3 -I heqk_data.py lookup --purpose live_intel                            # CVE, ATT&CK, CWE, CAPEC lookup tables (facts only)
 python3 -I doc92_acceptance.py OLD_BUILD NEW_BUILD                   # doc 92 A5/A6/A7 on a new lookup build
+python3 -I heqk_data.py notice BUILD/manifest.json --out NOTICE.txt  # attribution to ship with a lookup build; refuses eval/caveat/non-redistributable builds
 python3 -I heqk_data.py dga xjw3kq9vzt2lmpr8.com                     # heqk dga.rs, bit-exact
 python3 -I heqk_data.py dga-eval                                     # dga.rs FP/recall sweep on the store
 python3 -I heqk_data.py catalog --out ../../docs/research/intel-data/CATALOGUE.md

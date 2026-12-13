@@ -10,6 +10,7 @@
   python3 -I heqk_data.py normalize [<source_id>]       raw -> validated normalised records
   python3 -I heqk_data.py build --purpose P [--cap N] [--collections a,b]
   python3 -I heqk_data.py validate FILE.jsonl --schema training-example
+  python3 -I heqk_data.py notice BUILD/manifest.json [--out NOTICE.txt]   attribution for shipping a lookup build
   python3 -I heqk_data.py dga NAME [NAME ...]           score names with the heqk dga.rs reference
 
 Purposes: commercial_training | evaluation | research | live_intel.
@@ -149,6 +150,21 @@ def cmd_lookup(a):
     return 0
 
 
+def cmd_notice(a):
+    from heqkdata import notice
+    try:
+        text = notice.render(a.manifest, registry.Registry())
+    except notice.NotShippable as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+    if a.out:
+        notice.write(a.manifest, registry.Registry(), a.out)
+        print(f"notice -> {a.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def cmd_validate(a):
     v = schema.default()
     name = SCHEMA_IDS.get(a.schema, a.schema)
@@ -285,6 +301,10 @@ def main(argv=None):
     s.add_argument("--purpose", required=True, choices=licensing.PURPOSES)
     s.add_argument("--out")
     s.set_defaults(fn=cmd_lookup)
+    s = sub.add_parser("notice", help="attribution NOTICE for a lookup build shipped in an image; refuses unshippable builds")
+    s.add_argument("manifest")
+    s.add_argument("--out")
+    s.set_defaults(fn=cmd_notice)
     s = sub.add_parser("validate")
     s.add_argument("file")
     s.add_argument("--schema", default="training-example")
