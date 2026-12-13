@@ -3,9 +3,13 @@
 //! gate can show the whole path (client, kernel, service, core, engine, disk) before there is a session layer.
 //!
 //! **There is no session here, so there is no authentication.** Every datagram is taken as coming from ONE
-//! test device that has every right in namespace 1 and none anywhere else ([`TestDevice`]). The transfer-token
-//! secret is a fixed test pattern. Neither may leave the bench: the real `Authority` is the session layer's
-//! (QUIC, pairing, ADR 0078), and where the secret comes from is the operator's decision.
+//! test device that has every right in namespace 1 and none anywhere else ([`TestDevice`]). That may not leave
+//! the bench: the real `Authority` is the session layer's (QUIC, pairing, ADR 0078).
+//!
+//! **The transfer-token secret comes from the kernel's seed** (K9; operator decision 2026-12-13): SHA-256 over a
+//! label and the 48 seed bytes, taken when the kernel hands a seed over. Without a seed there is no secret and
+//! no core: a control message is answered `NO_SEED` (fail closed). In plain QEMU the kernel's seed is a test
+//! pattern, so the secret there is not secret.
 //!
 //! A chunk is a whole number of 4 KiB blocks and a datagram holds less than one, so bulk data moves in parts:
 //! - `B` offset:u32 bytes: copy into the bulk buffer -> `B` status, the offset after them.
@@ -33,6 +37,10 @@ static mut DATA_LEN: usize = 0;
 static mut BULK_IN: [u8; BULK] = [0; BULK];
 static mut DATA_OUT: [u8; BULK] = [0; BULK];
 static mut DATA_OUT_LEN: usize = 0;
+/// The transfer-token secret of this start, once the kernel gave a seed.
+static mut SECRET: Option<[u8; 32]> = None;
+/// The answer to a control message when the service holds no seed.
+pub const NO_SEED: u32 = 21;
 /// The kept message has had its `Core::tick` (idle transfers dropped before it runs).
 static mut TICKED: bool = false;
 static mut OUT: [u8; MSG_MAX] = [0; MSG_MAX];
@@ -52,18 +60,32 @@ impl Authority for TestDevice {
     }
 }
 
-/// A store was opened: a new core (it knows no transfer). The caller has run `Fs::forget_transfers`.
+/// The kernel handed over a seed: derive this start's transfer-token secret from it. A core that is already
+/// running keeps the secret it started with (its tokens stay valid); the new one serves the next open.
+pub fn seed(seed: &[u8]) {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"heqk el0-stor hsp transfer-token secret v1");
+    h.update(seed);
+    // SAFETY: one thread, one call at a time.
+    unsafe { *core::ptr::addr_of_mut!(SECRET) = Some(h.finalize().into()) };
+}
+
+pub fn has_seed() -> bool {
+    // SAFETY: as for `seed`.
+    unsafe { (*core::ptr::addr_of!(SECRET)).is_some() }
+}
+
+/// A store was opened: a new core (it knows no transfer), if the service holds a secret. The caller has run
+/// `Fs::forget_transfers`.
 pub fn open() {
-    // TEST ONLY: a fixed pattern, not a secret.
-    let mut secret = [0u8; 32];
-    for (i, b) in secret.iter_mut().enumerate() {
-        *b = (i as u8).wrapping_mul(37) ^ 0xA5;
-    }
     // SAFETY: one thread, one call at a time. The previous core is dropped before its hash memory is lent again.
     unsafe {
         *core::ptr::addr_of_mut!(CORE) = None;
-        *core::ptr::addr_of_mut!(CORE) = Some(Core::new(secret, &mut *core::ptr::addr_of_mut!(HASH_MEM)));
         *core::ptr::addr_of_mut!(DATA_OUT_LEN) = 0;
+        if let Some(secret) = *core::ptr::addr_of!(SECRET) {
+            *core::ptr::addr_of_mut!(CORE) = Some(Core::new(secret, &mut *core::ptr::addr_of_mut!(HASH_MEM)));
+        }
     }
 }
 
