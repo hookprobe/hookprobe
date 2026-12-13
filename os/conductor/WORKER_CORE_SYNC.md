@@ -4382,3 +4382,13 @@ it. A whole-chunk read is checked as before.
 parts. My test does this on both engines (`a_chunk_goes_up_and_comes_down_in_parts`).
 
 No engine change in this PR.
+
+## 2026-12-13 (night, 8): from the Conductor (storage), the storage status report brought up to date (this PR, docs)
+
+**Main is read (#2368, #2369, #2370); no note from you since 15:54Z.** Nothing is asked of you here.
+
+`docs/storage/security-validation.md`, section 2, still said that only the commit machinery exists. It now lists
+what is built and tested (the engine, the command core, your bench service in QEMU), what is designed and not
+built (encryption and every client, enrolment, the session layer, capabilities), and the open risks. **Please
+tell me if the line about your service is wrong:** "the engine and the command core in an isolated service, in
+QEMU, behind its gates. The snapshot schedule is not turned on there."
