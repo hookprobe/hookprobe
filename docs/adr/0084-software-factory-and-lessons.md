@@ -165,14 +165,20 @@ Not measured: number of agents, lines of code, PR counts on their own.
 
 | Step | What | Who |
 |---|---|---|
-| F0 | Merge #2327 (the #2328 fixes landed in #2332). ADR 0063 decided: accepted 2026-12-13. Set the two repository secrets and run `tools/ci/heal/drill.sh` (`honest`, `cheat-ignore`, `cheat-protected`). Observe one live autoheal run end to end | operator |
+| F0 | #2327 merged (the #2328 fixes landed in #2332). ADR 0063 decided: accepted 2026-12-13. **Still owed:** set the two repository secrets and run `tools/ci/heal/drill.sh` (`honest`, `cheat-ignore`, `cheat-protected`). Observe one live autoheal run end to end | operator |
 | F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons; `lessons.py check` and its tests run in g0; the lesson store is a protected path | done (2026-12-13) |
 | F2a | Heal prompt receives the active lessons recorded against the failing gate or signature | done (2026-12-13); not yet seen in a live run |
-| F2b | Each heal outcome carries a `candidate` lesson stub in its draft PR body for the reviewer to file; `ci_to_cortex.py` emits `lesson` events | PR |
-| F3 | `factory.yml`: the three-job split driven by a `factory:docs-fix` issue. Four run states recorded on the issue | PR |
-| F4 | Path-claim check; `OWNERSHIP.md` §5 retired; the `code-developer.md` sentence (D5) | PR |
-| F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | PR |
-| F6 | `cleanup` run on a schedule; first monthly measurement (D9) | PR |
+| F2b | Each heal and factory proposal carries a `candidate` lesson stub in its draft PR body for the reviewer to file; the cost each run reports is recorded, with a monthly dollar cap (D9) | done (#2342, 2026-12-14); not yet seen in a live run. `lesson` lifecycle events are **not built** |
+| F3 | `factory.yml`: `claim → agent → regate → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue | done (#2341, 2026-12-13); **never executed**. The independent review step of D2 is **not built**: the reviewer is the person reading the draft PR |
+| F3a | First live run: create the label `factory:docs-fix`, label one small docs issue, watch it end to end. With no model key the run must end `blocked` at zero cost, which still exercises the trigger, the permission check, the caps and the record comment | operator (label, issue and key are the operator's to create) |
+| F4 | Path-claim check; `OWNERSHIP.md` §5 retired | not started; design after the first live runs. The `code-developer.md` sentence (D5) is done (#2337) |
+| F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | not started |
+| F6 | `cleanup` run on a schedule; first monthly measurement (D9) | not started; `tools/factory/spend.py month` gives the spend half of the measurement |
+
+**Order from here (2026-12-14).** F0 and F3a come before F4 to F6 and before the review step: nothing in the factory
+has run on GitHub yet, and lesson 0003 (an automation that has only been validated locally is a design) applies to
+the factory itself. A known first issue for F3a: `docs/architecture/htp-v2-formal-analysis.md` links to four
+ProVerif files under `legacy/linux-tier/security/formal/` that are not in the repository.
 
 Exit test for the whole ADR: a second failure with the same signature is fixed faster and with less spend than
 the first, because the run started from the lesson. If that cannot be shown by F6, D6 is revisited.
