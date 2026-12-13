@@ -39,3 +39,21 @@ Each datagram is three parts, shown with spaces in the table:
    - **Associated data:** the 8 header bytes.
    - **Key for epoch `e`:** `REKEY` applied `e` times to the sending key, where
      `REKEY(k) = ChaCha20-Poly1305(k, nonce = 0^4 ‖ LE64(2^64 - 1), aad = "", 0^32)`, first 32 bytes.
+
+## Device signature, suite 2 (ECDSA P-256; ADR 0083 amendment 1)
+
+Asserted by `os/conductor/htp-wire/tests/device.rs`. Also checked by an independent P-256 ECDSA verifier
+written in plain Python, which derives the same public key from the private scalar.
+
+| | |
+|---|---|
+| Private scalar (test only) | `11` × 32 |
+| Public key, SEC 1 uncompressed | `040217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed194a7debcb97712d2dda3ca85aa8765a56f45fc758599652f2897c65306e5794` |
+| Public key, SEC 1 compressed | `020217e617f0b6443928278f96999e69a23a4f2c152bdf6d6cdf66e5b80282d4ed` |
+| Handshake hash `h` | `48` × 32 |
+| Signature `r ‖ s` (RFC 6979, low S) | `9ddd2bd5712b25a2f5055d3858ffa0cdfa1c88e07581b05b2ef418212a632f1f71df68e53c51f03db43bc9c7a97c64c4dd09c62945820759619e93465f7bd795` |
+
+The message signed is the 32 bytes of `h`; ECDSA hashes it with SHA-256 internally. A verifier must refuse:
+- the same signature with `s` replaced by `n − s` (high S);
+- any DER encoding;
+- anything not exactly 64 bytes.
