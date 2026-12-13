@@ -201,7 +201,12 @@ the **client** netns and captures `port 53` (what a home resolver would see). Ra
 - A5 dnscat2 slow: add `--delay 10000 --steady` (dnscat2 documents no maximum; 10 s/packet chosen as a slow
   representative). Report only.
 
-**Set A capture hashes (recorded before scoring; sent to intel-data for an independent timestamp before any look).**
+**Set A capture hashes (recorded before scoring).** The hashes were sent to the intel-data session before any
+capture was scored, and intel-data re-hashed all five read-only with matching results. The order — hashes before the
+look — rests on: the message that carried the hashes (sent before scoring), and the capture file mtimes, which all
+predate the scorer's output (`setA.jsonl`, 22:49:20 EET). intel-data's audit rows are timestamped 22:49:25 EET,
+about 5 s *after* the scorer ran, so they corroborate the order but do not independently prove it. Nothing changed
+after capture.
 
 | Run | File | bytes | SHA-256 |
 |---|---|---|---|
