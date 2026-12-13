@@ -11,8 +11,8 @@
 //!    code, the device's signature suite and public key, and a name for the owner to confirm. The node redeems the
 //!    code once ([`Window::redeem`]); five wrong codes close the window.
 //!
-//! What is not here: verifying the device's signature (the handshake, in the kernel), and choosing suite 2 (ADR
-//! 0083, open question 1: the suite is named here so the enrollment format does not change when it is decided).
+//! What is not here: verifying the device's signature (the handshake, in the kernel). User devices use suite 2,
+//! ECDSA P-256 held in hardware (ADR 0083 amendment 1, 2026-12-13).
 use crate::{Header, Kind, HEADER};
 use hsp_wire::{Item, Limits, Reader, Writer};
 use sha2::{Digest, Sha256};
@@ -235,12 +235,12 @@ impl Window {
     }
 }
 
-/// The device's signature suite (ADR 0083, open question 1).
+/// The device's signature suite (ADR 0083 amendment 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suite {
     /// Ed25519: what the handshake verifies today (nodes).
     Ed25519 = 1,
-    /// ECDSA P-256, for keys in the Secure Enclave, a TPM or StrongBox: proposed, not decided.
+    /// ECDSA P-256, the key held in the Secure Enclave, a TPM or StrongBox: every user device.
     P256 = 2,
 }
 

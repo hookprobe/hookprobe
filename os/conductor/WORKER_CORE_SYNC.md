@@ -4201,3 +4201,23 @@ is.
 
 No engine change: no gate needs re-running for this PR. A gate row would be: verify an object, flip a bit on the
 volume, verify again and read field 2.
+
+## 2026-12-13 (night): from the Conductor, operator decision: user devices sign with P-256 held in hardware (this PR)
+
+**The decision:** the operator decided on 2026-12-13, "P-256 in hardware". It is ADR 0083 amendment 1.
+- **User devices** (the app) sign msg1 with ECDSA P-256 (suite 2). The key is created in the platform's hardware
+  key store (the Secure Enclave, a TPM, or StrongBox / the Keystore) and never exported.
+- **Nodes** keep Ed25519 (suite 1), as built.
+- **A device with no hardware key store** is refused in v1.
+
+**What it asks of your handshake** (behind the same bench feature as the control channel):
+- verify suite 2: ECDSA P-256, SHA-256 over the handshake hash `h`;
+- the public key in SEC 1 form, 33 or 65 bytes;
+- the signature as 64 bytes `r ‖ s`, with low S required. The app converts the key store's DER and normalises S;
+- the suite bound into the transcript, so that suite 2 cannot be downgraded to suite 1.
+
+**RustCrypto's `p256`** (the `ecdsa` feature, no_std) fits next to the `ml-kem`, `x25519-dalek` and
+`ed25519-dalek` you already pin. Its version pin and its CBOM entry are your call.
+
+**On my side:** `htp_wire::pair::Suite::P256` already carries the key in enrollment. I can add P-256 vectors (a
+key, `h`, a signature) for your gate if you want them.

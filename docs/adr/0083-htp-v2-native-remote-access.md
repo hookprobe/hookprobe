@@ -67,9 +67,8 @@ own cryptography.
   - pairing;
   - the relay;
   - the app's kill-switch.
-- **The device signature suite needs a decision.** The handshake verifies Ed25519 today. The Secure Enclave
-  (Apple), common TPMs and Android StrongBox hold P-256. The proposal is ECDSA P-256 for hardware-held device
-  keys, Ed25519 for nodes, and ML-DSA-65 as a co-signature later (ADR 0004 roadmap).
+- **The device signature suite (decided, amendment 1 below).** ECDSA P-256 with the key in hardware for user
+  devices, Ed25519 for nodes. The kernel's handshake must verify P-256 before the app can enroll.
 - **Before release:**
   - every parser is fuzzed;
   - the handshake and the device suite are reviewed externally;
@@ -79,6 +78,30 @@ own cryptography.
 
 ## Open
 
-1. The device signature suite (above).
+1. ~~The device signature suite~~: decided 2026-12-13 (amendment 1).
 2. Store accounts and signing keys (App Store, Play Store, Windows code signing, Linux packages): operator steps.
 3. Whether the App Store builds need the commercial licence (`LICENSING.md`), since the code is HRL-1.0.
+
+## Amendment 1 (operator, 2026-12-13): device keys are ECDSA P-256, held in hardware
+
+Decision: "P-256 in hardware".
+
+- **User devices** (the app on iOS, iPadOS, macOS, Windows, Linux, Android) sign the handshake with an **ECDSA
+  P-256** key (suite 2) created in the platform's hardware key store and never exported:
+  - the Secure Enclave (Apple);
+  - the TPM (Windows; Linux where present);
+  - StrongBox, or the TEE-backed Keystore where StrongBox is absent (Android).
+- **Nodes** keep Ed25519 (suite 1), as built.
+- **Why:** those key stores hold P-256 and not Ed25519. A key in ordinary app storage could be copied with a
+  backup, and the copy could impersonate the device.
+- **A device with no hardware key store** (some Linux machines) is refused enrollment in v1, rather than given a
+  software key silently. Whether to allow a software key with a visible warning is left open.
+- **Consequence for the kernel:** the handshake's device signature (msg1 `sig`) must verify suite 2:
+  - ECDSA P-256 with SHA-256 over the handshake hash `h`;
+  - the public key in SEC 1 form, compressed or uncompressed;
+  - the signature in fixed 64-byte `r ‖ s` form, low-S required. Platform key stores return DER and may
+    return a high S, so the app converts and normalises before sending.
+
+  The suite is bound into the transcript, so a downgrade from suite 2 to suite 1 fails the handshake. This is
+  HomePods' work, behind the same bench feature as the HTP v2 control channel.
+- **ML-DSA-65** stays the roadmap post-quantum co-signature (ADR 0004), added when the key stores support it.
