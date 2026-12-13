@@ -14,7 +14,9 @@
 #
 # Autofix only for failures of code already ON the default branch (push/schedule, head_sha
 # verified reachable from the tip — triage_run.autofix_eligible). Max 2 attempts per signature,
-# counted across open AND closed issues; per-attempt spend cap. Merge is always a human.
+# counted across open AND closed issues; per-attempt spend cap; a monthly dollar cap on the recorded
+# model cost of heal and factory runs together (vars.FACTORY_MAX_USD_PER_MONTH, default 300: a soft
+# control, checked by triage; the hard limit is the one on the model key). Merge is always a human.
 # Every action is pinned to a commit SHA here (jobs hold secrets / write tokens — G0 W2b).
 # Needs secrets.ANTHROPIC_API_KEY (a dedicated, spend-limited key) for autofix; optional
 # secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs (GITHUB_TOKEN PRs trigger nothing).
@@ -51,12 +53,15 @@ jobs:
       issue: ${{ steps.t.outputs.issue }}
       is_default_branch: ${{ steps.t.outputs.is_default_branch }}
       run_attempt: ${{ steps.t.outputs.run_attempt }}
+      spend_ok: ${{ steps.t.outputs.spend_ok }}   # 'true' = this month's recorded model cost is under the cap
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
         with: { persist-credentials: false }
       - id: t
         env:
           GH_TOKEN: ${{ github.token }}
+          FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}   # unset or not a number in (0, 5000] = 300
+          FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}         # what an unreported factory run counts at
         run: python3 -I tools/ci/heal/triage_run.py --repo "${{ github.repository }}" --run-id "${{ github.event.workflow_run.id }}"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
@@ -79,6 +84,7 @@ jobs:
     if: >-
       needs.triage.outputs.action == 'autofix' &&
       needs.triage.outputs.is_default_branch == 'true' &&
+      needs.triage.outputs.spend_ok == 'true' &&
       fromJSON(needs.triage.outputs.attempts) < 2
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -93,6 +99,7 @@ jobs:
       proposed: ${{ steps.heal.outputs.proposed }}
       key_ok: ${{ steps.key.outputs.ok }}
       invoked: ${{ steps.heal.outputs.invoked }}   # written by heal.py: a model process was started
+      cost: ${{ steps.heal.outputs.cost }}         # written by heal.py: the reported cost, a number, or empty
     env:
       HEQK_QEMU_TIMEOUT: "900"
       HEAL_MAX_BUDGET_USD: "5"
@@ -221,6 +228,7 @@ jobs:
         run: |
           set -euo pipefail
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
+          cp tools/factory/run.py "$RUNNER_TEMP/factory_run.py"   # trusted copy, taken before the patch is applied
           BASE=$(git rev-parse HEAD)
           BR="autofix/${SIG}-r${GITHUB_RUN_ID}"
           git checkout -q -b "$BR"
@@ -240,7 +248,10 @@ jobs:
             if [ -s "$RUNNER_TEMP/flags.md" ]; then
               echo; echo "**Reviewer: this change edits assertions — check each still tests something.**"; echo
               cat "$RUNNER_TEMP/flags.md"
-            fi; } > "$RUNNER_TEMP/body.md"
+            fi
+            # ADR 0084 F2b: a lesson skeleton for the reviewer to file. Text only; no lesson file is written.
+            echo; python3 -I "$RUNNER_TEMP/factory_run.py" lesson-stub --base "$BASE" --gate "$GATE" --signature "$SIG" || true
+          } > "$RUNNER_TEMP/body.md"
           gh pr create --draft --base "${{ github.event.repository.default_branch }}" --head "$BR" \
             --title "autofix: heal $GATE ($SIG)" --body-file "$RUNNER_TEMP/body.md"
 
@@ -261,7 +272,19 @@ jobs:
           R_PROPOSED: ${{ needs.agent.outputs.proposed }}
           R_REGATE: ${{ needs.regate.result }}
           R_PROPOSE: ${{ needs.propose.result }}
+          R_COST: ${{ needs.agent.outputs.cost }}
         run: |
+          # The reported model cost (ADR 0084 D9) crosses the job boundary only as a plain number. Anything
+          # else, an empty value included, is recorded as `unreported`, never as 0: tools/factory/spend.py
+          # then counts the run at its per-run cap.
+          # (A bash pattern match, not grep: grep matches line by line, and a value must match as a whole.)
+          if [[ "$R_COST" =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]]; then
+            COST_LINE="<!-- factory-cost $R_COST -->"; COST_TEXT="model cost: \$$R_COST (the agent's own estimate, not the bill)"
+          else
+            COST_LINE="<!-- factory-cost unreported -->"; COST_TEXT="model cost: not reported"
+          fi
           { echo "<!-- autofix-attempt -->"
-            echo "**Autofix attempt** (run ${{ github.run_id }}): agent=$R_AGENT proposed=$R_PROPOSED regate=$R_REGATE propose=$R_PROPOSE"; } > "$RUNNER_TEMP/a.md"
+            echo "$COST_LINE"
+            echo "**Autofix attempt** (run ${{ github.run_id }}): agent=$R_AGENT proposed=$R_PROPOSED regate=$R_REGATE propose=$R_PROPOSE"
+            echo; echo "$COST_TEXT"; } > "$RUNNER_TEMP/a.md"
           gh issue comment "${{ needs.triage.outputs.issue }}" --repo "${{ github.repository }}" --body-file "$RUNNER_TEMP/a.md"
