@@ -102,19 +102,20 @@ fn info(label: u8, place: &Place, index: u16) -> [u8; 40] {
     i
 }
 
-fn derive(salt: Option<&[u8]>, secret: &Key, info: &[u8; 40]) -> Key {
+/// A derived key. A failure of the derivation is an error, never a key of zeros (32 bytes is within HKDF's limit,
+/// so none is expected).
+fn derive(salt: Option<&[u8]>, secret: &Key, info: &[u8; 40]) -> Result<Key, Error> {
     let mut k = Key([0; 32]);
-    // 32 bytes is within HKDF's limit: this cannot fail.
-    let _ = Hkdf::<Sha256>::new(salt, &secret.0).expand(info, &mut k.0);
-    k
+    Hkdf::<Sha256>::new(salt, &secret.0).expand(info, &mut k.0).map_err(|_| Error::Size)?;
+    Ok(k)
 }
 
-fn cipher(object_key: &Key, place: &Place, what: Use) -> ChaCha20Poly1305 {
+fn cipher(object_key: &Key, place: &Place, what: Use) -> Result<ChaCha20Poly1305, Error> {
     let i = match what {
         Use::Chunk(index) => info(1, place, index),
         Use::Manifest => info(2, place, 0),
     };
-    ChaCha20Poly1305::new((&derive(None, object_key, &i).0).into())
+    Ok(ChaCha20Poly1305::new((&derive(None, object_key, &i)?.0).into()))
 }
 
 /// The fixed nonce: every key here encrypts once.
@@ -141,7 +142,7 @@ pub fn seal_chunk(object_key: &Key, place: &Place, index: u16, data: &[u8], out:
     let (d, pad) = rest.split_at_mut(data.len());
     d.copy_from_slice(data);
     pad.fill(0);
-    let t = cipher(object_key, place, Use::Chunk(index)).encrypt_in_place_detached(&nonce(), &[], body).map_err(|_| Error::Size)?;
+    let t = cipher(object_key, place, Use::Chunk(index))?.encrypt_in_place_detached(&nonce(), &[], body).map_err(|_| Error::Size)?;
     tag.copy_from_slice(&t);
     Ok(n)
 }
@@ -153,7 +154,7 @@ pub fn open_chunk<'a>(object_key: &Key, place: &Place, index: u16, sealed: &'a m
         return Err(Error::Open);
     }
     let (body, tag) = sealed.split_at_mut(sealed.len() - TAG);
-    cipher(object_key, place, Use::Chunk(index)).decrypt_in_place_detached(&nonce(), &[], body, Tag::from_slice(tag)).map_err(|_| Error::Open)?;
+    cipher(object_key, place, Use::Chunk(index))?.decrypt_in_place_detached(&nonce(), &[], body, Tag::from_slice(tag)).map_err(|_| Error::Open)?;
     let (len, rest) = body.split_at(4);
     let len = u32::from_le_bytes(len.try_into().map_err(|_| Error::Open)?) as usize;
     // A length the sealer would not have written: the last block must be needed.
@@ -165,8 +166,8 @@ pub fn open_chunk<'a>(object_key: &Key, place: &Place, index: u16, sealed: &'a m
 
 /// The key that wraps an object key: from the namespace key, a fresh salt and the place. The salt makes the key
 /// new even when the same generation is uploaded again with another object key.
-fn wrapper(namespace_key: &Key, salt: &[u8; 32], place: &Place) -> ChaCha20Poly1305 {
-    ChaCha20Poly1305::new((&derive(Some(salt), namespace_key, &info(3, place, 0)).0).into())
+fn wrapper(namespace_key: &Key, salt: &[u8; 32], place: &Place) -> Result<ChaCha20Poly1305, Error> {
+    Ok(ChaCha20Poly1305::new((&derive(Some(salt), namespace_key, &info(3, place, 0))?.0).into()))
 }
 
 /// What wraps an object key: the namespace key of `epoch`, and `salt`, 32 fresh random bytes never used before.
@@ -193,13 +194,13 @@ pub fn seal_manifest(wrap: &Wrap<'_>, object_key: &Key, place: &Place, chunks: u
     s.copy_from_slice(salt);
     let (k, t) = kt.split_at_mut(32);
     k.copy_from_slice(&object_key.0);
-    let tag = wrapper(namespace_key, salt, place).encrypt_in_place_detached(&nonce(), head, k).map_err(|_| Error::Size)?;
+    let tag = wrapper(namespace_key, salt, place)?.encrypt_in_place_detached(&nonce(), head, k).map_err(|_| Error::Size)?;
     t.copy_from_slice(&tag);
     // The manifest: the number of chunks, then the caller's bytes.
     let (body, t) = sealed.split_at_mut(2 + manifest.len());
     body[..2].copy_from_slice(&chunks.to_be_bytes());
     body[2..].copy_from_slice(manifest);
-    let tag = cipher(object_key, place, Use::Manifest).encrypt_in_place_detached(&nonce(), &[], body).map_err(|_| Error::Size)?;
+    let tag = cipher(object_key, place, Use::Manifest)?.encrypt_in_place_detached(&nonce(), &[], body).map_err(|_| Error::Size)?;
     t.copy_from_slice(&tag);
     Ok(n)
 }
@@ -227,9 +228,9 @@ pub fn open_manifest<'a>(namespace_key: &Key, place: &Place, stored: &'a mut [u8
     let salt: [u8; 32] = salt.try_into().map_err(|_| Error::Open)?;
     let mut key = Key([0; 32]);
     key.0.copy_from_slice(&kt[..32]);
-    wrapper(namespace_key, &salt, place).decrypt_in_place_detached(&nonce(), head, &mut key.0, Tag::from_slice(&kt[32..])).map_err(|_| Error::Open)?;
+    wrapper(namespace_key, &salt, place)?.decrypt_in_place_detached(&nonce(), head, &mut key.0, Tag::from_slice(&kt[32..])).map_err(|_| Error::Open)?;
     let (body, tag) = sealed.split_at_mut(sealed.len() - TAG);
-    cipher(&key, place, Use::Manifest).decrypt_in_place_detached(&nonce(), &[], body, Tag::from_slice(tag)).map_err(|_| Error::Open)?;
+    cipher(&key, place, Use::Manifest)?.decrypt_in_place_detached(&nonce(), &[], body, Tag::from_slice(tag)).map_err(|_| Error::Open)?;
     let (chunks, manifest) = body.split_at(2);
     Ok((key, u16::from_be_bytes([chunks[0], chunks[1]]), manifest))
 }
