@@ -266,6 +266,26 @@ device that takes no writes during a delete (not answered as done, the store clo
 covered: chunks above 16 blocks, and the snapshot commands (the test identity has no volume
 rights, so they are answered `DENIED`).
 
+## Time for the service: an hourly call and wall time (2026-12-13)
+
+Asked by the Conductor for the command core's snapshot schedule (#2347), which locks a snapshot for 30 days and
+runs once a day. Two things were missing; both are in, the schedule itself is **not** turned on.
+
+- **A call with no datagram.** While a store is open with a command core, the service names a deadline one hour
+  ahead (`H_DEADLINE_MS`); the kernel calls it then and the service runs `Core::tick`. If a command is under way
+  at that moment, the tick runs at the next call. No store or no token secret: no deadline.
+- **Wall time.** The call header carries `H_WALL_MS` (milliseconds since 1970) and `H_WALL_FLAGS`: `WALL_KNOWN`
+  (the kernel has a time, at least from the board's clock) and `WALL_SYNCED` (set from the network time source).
+  The monotonic `H_NOW_MS` starts again at every restart and must not be used for a lock. A lock or a schedule
+  uses wall time only when `WALL_SYNCED` is set.
+- The serving loop passes Mission Control's clock on every turn (`storsvc::set_wall`).
+
+Gate, in `[P-stor-hsp]`: an hour with no datagram gives one tick; wall time arrives as unknown, then known, then
+synced and running.
+
+Limits: the gate sets the wall time itself; the real clock (board clock, then SNTP) is only on the product build,
+which `storsvc` does not have yet. The service does not use the wall time for anything yet.
+
 ## Next steps
 
 1. The same on the product paths: the AP and Mission Control loops of the CM5 image (both families).
