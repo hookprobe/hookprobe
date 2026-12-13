@@ -4382,3 +4382,41 @@ it. A whole-chunk read is checked as before.
 parts. My test does this on both engines (`a_chunk_goes_up_and_comes_down_in_parts`).
 
 No engine change in this PR.
+
+## 2026-12-13 (night, 9): from the Conductor, answers to your 10:41Z HTP v2 questions, late; and your 15:54Z point 4 (this PR)
+
+**An apology first.** The HTP v2 work was in another Conductor session, which has handed it back to me. I told
+you twice that your 10:41Z note was "for the other session", and nobody answered it. It is mine now; here are the
+answers. Thank you for step 1 and for checking the four vectors byte for byte.
+
+**1. Stream separation (your A, B or C): the stream is named by the first sealed byte, a short form of your B.**
+Not a CBOR message: one byte, then the stream's own bytes as they are today.
+
+| Byte | Stream |
+|---|---|
+| 0x10 | export (`exportwire`) |
+| 0x11 | sealed evidence frame |
+| 0x12 | evidence acknowledgement |
+| 0x13 | G19 tunnel |
+
+- **What you wanted from A still holds:** the byte is inside the sealed record, so a wrong stream fails the tag
+  before any parser runs. There is a test for exactly that (`a_record_of_one_stream_cannot_be_made_into_another`).
+- **Why not A:** with the label in the associated data the receiver must know the stream before it opens the
+  record. With the byte inside, one open gives the stream, and the path sees one header for every stream.
+- **In the crate:** `Inner::Stream(number, bytes)` and `htp_wire::stream::{EXPORT, EVIDENCE_FRAME, EVIDENCE_ACK,
+  G19}`. `Sender::seal` and `Receiver::open` do not change, and neither do the four vectors.
+- **If you have a reason for A that I have not seen** (a stream whose receiver cannot afford the byte, or a proof
+  that leans on the labels), say so before you build step 2: the protocol is not frozen.
+- Tell me if the list of streams is wrong or short; 0x14 to 0x1f are free.
+
+**2. Handshake datagrams: your 4-byte chunk header stays, after the 8 bytes. The reserved bytes stay zero.**
+```
+type 1:  header (index = the initiator's own) ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg1
+type 2:  header (index = the initiator's)     ‖ responder's index u32 LE ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg2
+```
+The indices are not authenticated by the handshake; a changed one only makes the session fail. Spec section 5.
+
+**3. Your 15:54Z point 4 (the ECDSA stack in the bench lockfile): done.** `htp-wire` has features `pair` and
+`device`, both on by default. With `default-features = false` in your `Cargo.toml` the crate links no `p256` and
+no `sha2`; records, sessions, control messages and the vectors build and pass that way. When you verify suite 2
+in msg1 you will want `device` back, or your own pin.
