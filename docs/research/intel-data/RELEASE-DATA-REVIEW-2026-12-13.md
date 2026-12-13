@@ -15,7 +15,7 @@ Lineage comes from Neuro (message of 2026-12-13). Everything marked *checked* wa
 | Vulnerability lookup `lookup-a5ea4de22a2b` (purpose `live_intel`) | **shippable** with its NOTICE | ship `heqk_data.py notice` output next to the tables (#2325) |
 | Base model `Qwen/Qwen3-1.7B` @ `70d244cc` | **shippable** (Apache-2.0) | ship its LICENSE |
 | ftN (`ftN-q4_k_m.gguf`) | **shippable** | carry the attribution lines below in the image NOTICE |
-| ftFg (`ftFg-q4_k_m.gguf`) | **not cleared yet** | its training set no longer exists, so the synthetic-only claim cannot be re-verified (operator decision) |
+| ftFg (`ftFg-q4_k_m.gguf`) | **shippable, with disclosures** (2026-12-13 update) | its training set no longer exists; prompts rebuilt and scanned clean; includes 301 anonymised UNSW-IoTraffic windows (CC0); teacher answers cannot be re-verified |
 
 ## Vulnerability lookup
 
@@ -62,6 +62,42 @@ A model trained on facts is not plainly a copy of the data. But these lines are 
   2. Accept the in-tree record (docs plus generator code) as the provenance, and say so in the release notes.
 
   Until one of these is done, intel-data does not mark ftFg cleared.
+  Until one of these is done, intel-data does not mark ftFg cleared.
+
+### Update, 2026-12-13: prompts rebuilt and scanned
+
+- **Operator's choices:**
+  - "Regenerate mixF" (in this session);
+  - after Neuro showed the teacher answers cannot be reproduced (all teacher files are lost; batched llama.cpp output is not byte-stable), "Rebuild prompts, scan".
+  - No teacher or model ran; ftFg is unchanged.
+- **Rebuilt by Neuro** from `git archive` at each commit. *Checked:* intel-data re-hashed every output.
+
+  | Part | Generator, commit | Lines | SHA-256 | Recorded hash |
+  |---|---|---|---|---|
+  | contrast `t0v3c` | `gen_t0_v3.py --n 900 --seed 47 --fams f_contrast` @ 4a82b97c | 900 | `78572160e904d80d…` | **matches** doc 26 |
+  | main templates `t0v3_templ` | `gen_t0_v3.py --n 3000 --seed 31` @ c3c5ea44 | 3,000 | `5cdc1458eb3d86d8…` | none recorded |
+  | injection `t0v3i` | `gen_t0_v3.py --n 700 --seed 37 --fams f_injection` @ ae0f8ff7 | 700 | `95e1f4eb03f124db…` | none recorded |
+  | v2-injection source, T0 v1 | `gen_t0.py --n 2000 --seed 1` @ 634a737e | 2,000 | `a8ee7900c80a7b88…` | **matches** doc 21 |
+  | v2-injection source, T0 v2 templates | `gen_t0.py --v2 --n 3400 --seed 2` @ 634a737e | 3,400 | `f14bdc129832cf0d…` | not comparable (the recorded file also held replay windows) |
+
+  Every generator rejected 0 collisions, so the lost dev2 forbid set cannot have removed anything.
+- **Scan:** *checked* by intel-data on all six rebuilt files, read-only. Found:
+  - 0 public IPv4 or IPv6 addresses;
+  - 0 domain names outside reserved TLDs (`.example` and similar; filename extensions ignored);
+  - 0 CVE ids, 0 hex hashes, 0 e-mail addresses.
+
+  The only URLs are 40 `https://*.example/?q=…` links inside the prompt-injection templates.
+- **Real traffic in mixF (corrected lineage):** mixF's main part also held **301 windows of real benign IoT traffic** (`t0_unsw_big.jsonl`, `gen_t0_unsw.py … --n 1200 --seed 6` @ c3c5ea44). It was built from the D1 history half of **UNSW-IoTraffic**.
+  - Neuro reports every address and name was anonymised to 192.168.10.x / 198.51.100.x / `<hash>.<hash>.example`.
+  - *Checked:* registry `unsw-iotraffic` is CC0-1.0 (OPEN) and `gate unsw-iotraffic commercial_training` = ALLOW.
+  - It is not in `sealed.json`. It is a different dataset from the sealed `unsw-iot-homes-ipfix` (12 homes, KDDI) holdout.
+  - These 301 windows cannot be rebuilt byte for byte: their `macs.tsv` and `d1.jsonl` inputs were lost. intel-data holds no acquisition of the UNSW pcaps; Neuro reads the operator's local copy.
+- **IoT-23 windows (CC BY 4.0) in the T0 v2 file:** Neuro shows they cannot reach mixF. mixF keeps only `!instr-like` rows; that flag is set only for an instruction-like DNS query name, and the IoT-23 replay emits flow events only.
+- **Verdict: shippable, with these disclosures in the release notes:**
+  1. ftFg's training set is lost. Its prompts were rebuilt from generator code (two parts hash-exact) and scanned clean.
+  2. It includes 301 anonymised windows of UNSW-IoTraffic (CC0; cite Wannigama, Sivanathan, Habibi Gharakheili 2025, doi:10.5061/dryad.w0vt4b94b).
+  3. The answers were written by Qwen3-14B (Apache-2.0) and cannot be re-verified.
+- **Recommended follow-up (not blocking):** register the operator's local UNSW-IoTraffic copy in intel-data with per-file SHA-256, so later builds from it have an audited acquisition.
 
 ## What the release-time pass adds
 
