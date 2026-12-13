@@ -397,9 +397,10 @@ still has to be closed before `mc-ui-fix` is enabled.
 - **Eval fixture per type (D3).** A type has a prompt, a scope and gates, and no eval fixture.
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
-- **A live run.** Nothing in `factory.yml` has executed on GitHub. The drill above is the evidence so far.
-- **A turn limit for gateway runs.** The free tier's 50 requests a day would be better protected by a cap on
-  the number of turns. The installed client's help lists no such option, and none was invented.
+- **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).
+- **A turn limit.** The CLI has one, `--max-turns`, documented in the CLI reference but missing from
+  `claude --help` (checked in 2.1.319 and 2.1.346 on 2026-12-13; an earlier note here said none existed). No run
+  passes it yet; ADR 0085 D6/T2 adds it with a tool-call limit read from the stream.
 - **A credential check on heal output.** `factory.yml` refuses output that holds a model credential;
   `heal.py` has no such check for the API key, and none was added for the gateway token.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.
