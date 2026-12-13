@@ -274,6 +274,10 @@ pub struct Space<'m> {
     /// The bitmap was rebuilt (cleared) during the operation.
     cleared: bool,
     next_at_start: u64,
+    /// No block above this one is free: where the search for one block starts, going down. Metadata is taken from
+    /// the top of the volume and chunks from the bottom ([`Space::take`]).
+    top: u64,
+    top_at_start: u64,
     fresh_at_start: bool,
     /// The map is exactly what a survey of the current ring found, and nothing was taken since: a reclaim now
     /// would find nothing more.
@@ -303,7 +307,7 @@ impl<'m> Space<'m> {
     }
 
     fn new(bits: &'m mut [u64], blocks: u64) -> Option<Self> {
-        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false, dirty: Default::default(), written: Default::default(), quiet: false, touched: false })
+        (bits.len() >= Self::words(blocks) && blocks > RING).then_some(Self { bits, blocks, next: RING, top: blocks - 1, top_at_start: blocks - 1, undo: [(0, 0); UNDO], undo_len: 0, logging: false, undo_lost: false, cleared: false, next_at_start: RING, fresh_at_start: false, fresh: false, ledger: None, saw_snapshot: false, dirty: Default::default(), written: Default::default(), quiet: false, touched: false })
     }
 
     fn clear(&mut self) {
@@ -316,6 +320,7 @@ impl<'m> Space<'m> {
             self.mark(n);
         }
         self.next = RING;
+        self.top = self.blocks - 1;
     }
 
     pub(crate) fn mark(&mut self, n: u64) {
@@ -449,18 +454,29 @@ impl<'m> Space<'m> {
         None
     }
 
-    /// A free block, marked used.
+    /// A free block, marked used. Single blocks are metadata (tree nodes, records, map leaves), rewritten at every
+    /// commit; chunks are runs ([`Space::take_run`]). Metadata is taken from the top of the volume downwards and
+    /// chunks from the bottom upwards, so the holes metadata leaves behind do not cut the space chunks need into
+    /// pieces too small for a chunk. (Sharing one search position, a volume of 64-block chunks answered `Full` at
+    /// half its size: no free run was longer than 52 blocks.)
     fn take(&mut self) -> Option<u64> {
-        for step in 0..self.blocks {
-            let n = RING + (self.next - RING + step) % (self.blocks - RING);
+        // The highest free block: none is free above `top` (a block freed above it raises it, [`Space::unmark`]).
+        let mut n = self.top.min(self.blocks - 1);
+        while n >= RING {
+            // A whole word in use: skip it.
+            if n % 64 == 63 && n >= RING + 64 && usize::try_from(n / 64).ok().and_then(|i| self.bits.get(i)).is_some_and(|w| *w == u64::MAX) {
+                n -= 64;
+                continue;
+            }
             if !self.used(n) {
                 self.mark(n);
                 self.fresh = false;
                 self.log(n, 1);
                 self.note(n, 1, 0);
-                self.next = n + 1;
+                self.top = n.saturating_sub(1).max(RING);
                 return Some(n);
             }
+            n -= 1;
         }
         None
     }
@@ -524,6 +540,7 @@ impl<'m> Space<'m> {
             if let Some(w) = usize::try_from(n / 64).ok().and_then(|i| self.bits.get_mut(i)) {
                 *w &= !(1 << (n % 64));
             }
+            self.top = self.top.max(n);
             self.changed(n);
         }
     }
@@ -553,6 +570,7 @@ impl<'m> Space<'m> {
             l.begin_op();
         }
         (self.logging, self.undo_len, self.undo_lost, self.cleared, self.next_at_start, self.fresh_at_start) = (true, 0, false, false, self.next, self.fresh);
+        self.top_at_start = self.top;
         self.written.fill(0);
     }
 
@@ -571,6 +589,7 @@ impl<'m> Space<'m> {
             }
         }
         self.next = self.next_at_start;
+        self.top = self.top_at_start;
         self.fresh = self.fresh_at_start;
         true
     }

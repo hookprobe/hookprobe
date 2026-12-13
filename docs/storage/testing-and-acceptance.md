@@ -77,6 +77,9 @@ panic, and every accepted one re-encoded byte for byte (one encoding per value).
 - `VERIFY_OBJECT`: an object of five 4 MiB chunks and a small one is checked in two commands; after one bit
   flips on the disk, the damaged chunk is named, the chunks after it still check, and a read of it is refused; no
   data is sent; the same answers through the event loop;
+- a full volume: uploads fill it (at 71% or more of its size in chunks); with nothing deleted the answer stays
+  `FULL`; after twelve deletes, and no one asking for a reclaim, the next uploads succeed and an object that was
+  not deleted reads back whole; the same answers through the event loop;
 - lists in a 1,400-byte answer (one datagram of the kernel's service): ten objects with manifests up to 1,000
   bytes and three snapshots with full labels are each listed once, over several pages; 150 missing ranges are
   answered in part, with `more`; the same pages through the event loop;

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Reclaim on a volume with snapshots: proposal for decision (2026-12-13)
 
-Status: **proposal; the operator decides.** Nothing here is built. The measurement behind it is in
-`allocation-at-scale.md`, "With one snapshot".
+Status: **decided by the operator on 2026-12-13: option 0** (one scheduled walk a day; no format change). A1 and
+A2 are not built; they come back only if the bench-disk measurement asks for them. See "As decided" at the end.
+The measurement behind the proposal is in `allocation-at-scale.md`, "With one snapshot".
 
 ## The decision asked for
 
@@ -181,3 +182,25 @@ What would hold it:
    object library with snapshots, on NVMe and on a USB hard disk.
 3. **Decide A1 + A2 on that number.** If the daily walk on the secondary is too long, the answer is both
    together, as one format step. A1 alone is not worth a format change.
+
+## As decided (2026-12-13): option 0
+
+**Built with the decision** (`hsp-core`):
+- **A command that finds the volume full has the store reclaim once, then carries on from where it stopped.** If
+  it finds the volume full again, it answers `FULL`. So space that deletes and overwrites gave back is used without
+  anyone asking for a reclaim. On a volume with snapshots that reclaim is a walk, and the command waits for it.
+- **Chunks and metadata are taken from opposite ends of the volume** (`hpsf-v1-spec.md`, section 2). Found while
+  testing the point above: with a reclaim only at "full", a volume of small chunks was full at 45% of its size,
+  because freed metadata had left only holes too small for a chunk.
+
+**Still to do:**
+- **The daily reclaim is the service's call** (`Fs::reclaim`, after the day's snapshot is taken and the expired one
+  deleted). The kernel's storage service has a reclaim operation; nothing runs it on a schedule yet.
+- **The snapshot schedule itself does not exist.** The threat model (E3) says the node takes snapshots on a
+  schedule and locks each for a retention period. Nothing takes them yet. How often, how many are kept and how
+  long each is locked are the owner's settings within limits the operator sets; those limits are not decided.
+- **The bench-disk measurement** of one walk, on NVMe and on a USB hard disk.
+
+**Why the daily reclaim matters more than it looked.** An upload of one small object leaves about 77 blocks
+(300 KiB) of rewritten metadata behind until a reclaim. A day of 1,000 uploads is about 300 MiB held until the
+night's reclaim. That is acceptable; a volume left without a reclaim for long is not.
