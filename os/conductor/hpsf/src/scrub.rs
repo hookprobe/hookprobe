@@ -49,11 +49,17 @@ pub(crate) struct Scrub {
     report: ScrubReport,
     /// A chunk partly read when the device made the scrub wait: its first block, the blocks hashed, the hash so far.
     partial: Option<(u64, u32, Sha256)>,
+    /// The tree nodes on the way down to where the scrub is, by level: the first copy's block and how many copies
+    /// were good. A scrub run again after a wait reads one copy of each instead of checking both again.
+    path: [(u64, u64); tree::LEVELS as usize],
+    /// The blocks the chunk being read was reached through, besides the path: the record's copies and its extent
+    /// list (0 for none). Hinted with the chunk's blocks, so the round that brings those does not push these out.
+    near: [u64; 3],
 }
 
 impl Scrub {
     pub(crate) fn new() -> Self {
-        Self { started: false, ring: 0, roots: [None; RING as usize], tree: 0, report: ScrubReport::default(), partial: None }
+        Self { started: false, ring: 0, roots: [None; RING as usize], tree: 0, report: ScrubReport::default(), partial: None, path: [(0, 0); tree::LEVELS as usize], near: [0; 3] }
     }
 }
 
@@ -84,6 +90,10 @@ fn copy_ok<D: BlockDev>(dev: &mut D, n: u64, p: &Ptr, out: &mut Block) -> Result
 /// Check every copy of the block `p` names, repair a damaged copy from a good one, and leave a good copy in
 /// `out`. The number of copies now good, to count when the block is done; `None` if no copy is good (counted lost).
 fn check<D: BlockDev>(dev: &mut D, p: Ptr, out: &mut Block, r: &mut ScrubReport) -> Result<Option<u64>, FsError> {
+    // Both copies are read whatever the first holds: an event loop may bring them in one round.
+    if p.b != 0 {
+        dev.want(p.b);
+    }
     let ok_a = copy_ok(dev, p.a, &p, out)?;
     if p.b == 0 {
         if !ok_a {
@@ -127,6 +137,17 @@ fn check_chunk<D: BlockDev>(dev: &mut D, x: Extent, buf: &mut Block, seen: &mut 
         match dev.read(x.start + u64::from(done), buf) {
             Ok(()) => h.update(&buf[..]),
             Err(e @ (IoError::Pending | IoError::Unavailable)) => {
+                // The chunk's next blocks are read whatever this one holds: an event loop may bring them with it.
+                if e == IoError::Pending {
+                    for n in s.near {
+                        if n != 0 {
+                            dev.want(n);
+                        }
+                    }
+                    for b in (done + 1..x.blocks).take(crate::sansio::READ_AHEAD - 1) {
+                        dev.want(x.start + u64::from(b));
+                    }
+                }
                 s.partial = Some((x.start, done, h));
                 return Err(FsError::Io(e));
             }
@@ -153,10 +174,59 @@ fn check_chunk<D: BlockDev>(dev: &mut D, x: Extent, buf: &mut Block, seen: &mut 
 /// checked, so a walk stopped by the device resumes without checking anything twice.
 #[allow(clippy::too_many_arguments)]
 fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &mut [u64], s: &mut Scrub, p: Ptr, level: u32, prefix: u64) -> Result<(), FsError> {
+    let r = walk_subtree(dev, node, scratch, seen, s, p, level, prefix);
+    // The walk stopped for a block under this node. When it runs again it reads this node first: hint the whole
+    // path down to here, so the round that brings the block brings the path again if the cache let it go.
+    if r == Err(FsError::Io(IoError::Pending)) {
+        dev.want(p.a);
+    }
+    r
+}
+
+/// The next records a walk of the bottom node `node` will check (keys `prefix`, from entry `from`): both copies of
+/// each, so an event loop brings several in one round. Fewer than the device takes, by the height of the tree: room
+/// for the path, hinted when the walk stops ([`walk`]).
+fn want_records<D: BlockDev>(dev: &mut D, node: &Block, seen: &[u64], prefix: u64, from: usize) {
+    let mut ahead = [0u8; BLOCK];
+    let mut hinted = 0;
+    for j in from..tree::FANOUT {
+        let e = tree::entry(node, j);
+        let k = (prefix << tree::BITS) | j as u64;
+        if e.is_none() || is_seen(seen, e.a) || !matches!(k >> object::TABLE_SHIFT, object::OBJECTS | object::STAGED) {
+            continue;
+        }
+        dev.want(e.a);
+        if e.b != 0 {
+            dev.want(e.b);
+        }
+        // A record already at hand names its chunks: the first block of each small one comes with the round too
+        // (a photo library is one small chunk per object). A hint only: the record is checked when its turn comes.
+        if dev.peek(e.a, &mut ahead) && e.matches(&ahead) && object::listed(&ahead).is_none() && object::partial(&ahead).is_none() {
+            for c in 0..object::inline_extents(&ahead).unwrap_or(0).min(2) {
+                dev.want(object::inline_extent(&ahead, c).start);
+            }
+        }
+        hinted += 3;
+        if hinted + 3 > crate::sansio::READ_AHEAD - tree::LEVELS as usize {
+            return;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_subtree<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &mut [u64], s: &mut Scrub, p: Ptr, level: u32, prefix: u64) -> Result<(), FsError> {
     if p.is_none() || is_seen(seen, p.a) {
         return Ok(());
     }
-    let good = check(dev, p, node, &mut s.report)?;
+    // A node checked before the device made the scrub wait is read again, not checked again.
+    let known = s.path.get(level as usize).copied().filter(|k| k.0 == p.a && k.1 != 0);
+    let good = match known {
+        Some(k) if crate::read_checked(dev, p, node).is_ok() => Some(k.1),
+        _ => check(dev, p, node, &mut s.report)?,
+    };
+    if let Some(slot) = s.path.get_mut(level as usize) {
+        *slot = (p.a, good.unwrap_or(0));
+    }
     if good.is_some() {
         for i in 0..tree::FANOUT {
             let e = tree::entry(node, i);
@@ -172,7 +242,12 @@ fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &
             if is_seen(seen, e.a) {
                 continue;
             }
+            // Not while a large chunk is being read: its blocks take the round.
+            if s.partial.is_none() {
+                want_records(dev, node, seen, prefix, i + 1);
+            }
             let g = check(dev, e, scratch, &mut s.report)?;
+            s.near = [e.a, e.b, 0];
             match k >> object::TABLE_SHIFT {
                 object::OBJECTS | object::STAGED => {
                     if g.is_some() {
@@ -185,6 +260,7 @@ fn walk<D: BlockDev>(dev: &mut D, node: &mut Block, scratch: &mut Block, seen: &
                                         continue;
                                     }
                                     let lg = check(dev, l, node, &mut s.report)?;
+                                    s.near = [e.a, e.b, l.a];
                                     if lg.is_some() {
                                         for k in 0..object::list_len(n, j) {
                                             match object::list_extent(node, k) {

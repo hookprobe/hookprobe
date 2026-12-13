@@ -323,6 +323,13 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
     - a 4 MiB chunk read in steps of 16 blocks: 1,088 and 128.
 
     The device's writes are the same either way.
+  - **Scrub (2026-12-13).** A scrub hints the blocks of the chunk it is hashing, both copies of a block stored
+    twice, the next records under a bottom node, and the first block of each small chunk those records name
+    (`BlockDev::peek` reads a record already in the cache). Run again after a wait, it reads one copy of each node
+    on its path and does not check both again. A hint for a block already in the cache marks it as used, so the
+    blocks a round brings do not push out the path.
+    - **Measured** (`tests/sansio.rs`; 600 one-block objects and three 4 MiB chunks, one damaged; 32 slots):
+      5,049 rounds without hints, 589 with. The report, the blocks seen and the device's writes are the same.
 - The flush that confirms a commit carries its generation; `CacheDev::durable` advances only when the event loop
   reports that flush done. A commit is acknowledged to a client at that point, not when `commit` returns (ADR 0082).
 - **Surveys resume.** The survey that opens a store (`Fs::attach`, the event-loop form of `mount`) and the one a

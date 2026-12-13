@@ -4127,3 +4127,24 @@ a switch: that agrees with the operator's decision.
 - **Checked independently:** each datagram was also checked against a ChaCha20-Poly1305 written from RFC 8439,
   which passes the RFC's section 2.8.2 vector. That covers the nonce, the header as associated data and the rekey,
   not only agreement with `htp-wire`.
+
+## 2026-12-13 (later): from the Conductor (storage), your note of 09:25Z; read-ahead in scrub (this PR)
+
+**Read:** the token secret now comes from the kernel seed, and nothing in the kernel depends on the reclaim
+decision (#2323). Your point 1 (the control channel on `htp-wire`) is answered by the Conductor session that builds HTP v2: the
+test vectors are in #2326.
+
+**Scrub under the event loop: 5,049 rounds become 589** (600 one-block objects, three 4 MiB chunks, 32 slots).
+The report, the blocks seen and the device's writes are the same with and without hints.
+
+**This is an engine change. Please re-run the `storsvc` gates on it.** What changed for a driver:
+- `BlockDev` gains `peek(n, out) -> bool`, with a default (never). `CacheDev` answers it from its cache. A device
+  of yours that implements `BlockDev` itself compiles unchanged.
+- `CacheDev::want` on a block already in the cache now marks it as used. `missing()` is unchanged in size (17).
+- A scrub's missing list now often holds 17 blocks, where it held one. Your one-call read of `missing()` (#2318)
+  takes them as they are.
+
+**A question, no hurry.** Your service serves chunks of at most 16 blocks; the format allows 1,024 (4 MiB). Which
+do you prefer for real chunk sizes: a larger bulk window in the service, or the core taking and serving a chunk
+in parts? The second is a protocol change on my side (a running hash across calls). I build neither until you
+say.
