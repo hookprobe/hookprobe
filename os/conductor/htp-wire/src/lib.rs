@@ -26,7 +26,12 @@
 #![forbid(unsafe_code)]
 
 pub mod control;
+/// Device signatures (ECDSA P-256). Behind the feature `device`, so a build that only needs records and sessions
+/// does not link an ECDSA stack.
+#[cfg(feature = "device")]
 pub mod device;
+/// Pairing. Behind the feature `pair`.
+#[cfg(feature = "pair")]
 pub mod pair;
 
 use chacha20poly1305::aead::AeadInPlace;
@@ -437,6 +442,25 @@ pub enum Inner<'a> {
     Ip(&'a [u8]),
     /// A control message in deterministic CBOR (read by the caller).
     Control(&'a [u8]),
+    /// A record of one of the node's own streams to its control plane ([`stream`]): the stream's number and its
+    /// bytes, which this crate does not read. The number is inside the sealed record, so a record of one stream
+    /// cannot be made into a record of another, and nobody on the path sees which stream it is.
+    Stream(u8, &'a [u8]),
+}
+
+/// The node's streams to its control plane (spec section 6): the first byte of the record's plaintext, 0x10 to
+/// 0x1f. Only a session with the control plane carries them; one from a user device that does is closed.
+pub mod stream {
+    /// The first and the last stream number.
+    pub const FIRST: u8 = 0x10;
+    pub const LAST: u8 = 0x1f;
+    /// The export stream (the kernel's `exportwire`).
+    pub const EXPORT: u8 = 0x10;
+    /// A sealed evidence frame, and its acknowledgement (`evidence_export::wire`).
+    pub const EVIDENCE_FRAME: u8 = 0x11;
+    pub const EVIDENCE_ACK: u8 = 0x12;
+    /// The G19 tunnel (`g19.rs`).
+    pub const G19: u8 = 0x13;
 }
 
 impl<'a> Inner<'a> {
@@ -446,6 +470,7 @@ impl<'a> Inner<'a> {
             0 if rest.is_empty() => Ok(Inner::Keepalive),
             1 if ip_ok(rest) => Ok(Inner::Ip(rest)),
             2 if !rest.is_empty() => Ok(Inner::Control(rest)),
+            stream::FIRST..=stream::LAST => Ok(Inner::Stream(t, rest)),
             _ => Err(Error::Malformed),
         }
     }
@@ -456,6 +481,8 @@ impl<'a> Inner<'a> {
             Inner::Keepalive => (0, &[]),
             Inner::Ip(b) => (1, b),
             Inner::Control(b) => (2, b),
+            Inner::Stream(n @ stream::FIRST..=stream::LAST, b) => (*n, b),
+            Inner::Stream(..) => return Err(Error::Malformed),
         };
         let o = out.get_mut(..1 + b.len()).ok_or(Error::Malformed)?;
         o[0] = t;

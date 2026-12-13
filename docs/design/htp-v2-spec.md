@@ -115,7 +115,21 @@ type u8 ‖ reserved u8 (0) ‖ reserved u16 (0) ‖ receiver index u32 ‖ reco
 - **The receiver index.** Each side picks a random 32-bit value per session and tells the peer in the handshake.
   An incoming record finds its session by index, never by source address.
 - **The header is bound to the record.** The 8 header bytes are the AEAD associated data of every transport
-  record.
+  record, and nothing else is: what a record carries is named inside it (section 6).
+- **Handshake datagrams (types 1 and 2).** The 4-byte fragment header of section 3 stays, after the outer header.
+  The reserved bytes stay zero in every type.
+
+  ```
+  type 1:  header (index = the initiator's own) ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg1
+  type 2:  header (index = the initiator's)     ‖ responder's index u32 LE ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg2
+  ```
+
+  - A type 1 datagram is at most 8 + 4 + 1,024 = 1,036 bytes; a type 2 datagram at most 1,040.
+  - The responder reassembles msg1 by the initiator's index and source address; the initiator finds its
+    handshake by its own index in type 2.
+  - **The indices are not authenticated by the handshake.** One changed on the path makes the first transport
+    record find no session, so the handshake fails; someone on the path can do that anyway by dropping
+    datagrams. No key depends on an index, and every transport record authenticates its header.
 
 ## 6. Inside the tunnel (new)
 
@@ -126,6 +140,31 @@ A transport record's plaintext starts with one byte that says what it carries.
 | 0x00 | Keepalive (empty): sent after 25 s without traffic, to hold NAT bindings |
 | 0x01 | An IPv4 or IPv6 packet |
 | 0x02 | Control: deterministic CBOR (RFC 8949 section 4.2), the same encoding as HSP |
+| 0x10 to 0x1f | One of the node's own streams to its control plane (below) |
+
+**The node's streams (2026-12-13; answer to the kernel's question on #1815).** The kernel's channel to its
+control plane carries several streams, and until now each sealed its records with its own label as associated
+data. With the 8 header bytes as the associated data, the stream is named by this first byte instead.
+
+| Byte | Stream |
+|---|---|
+| 0x10 | The export stream (`exportwire`) |
+| 0x11 | A sealed evidence frame (`evidence_export::wire`) |
+| 0x12 | An evidence acknowledgement |
+| 0x13 | The G19 tunnel |
+| 0x14 to 0x1f | Not assigned |
+
+- **The separation holds as before.** The byte is inside the sealed record: changing it fails the tag before
+  anything is parsed, so a record of one stream cannot be made into a record of another. What follows the byte is
+  the stream's own bytes, unchanged; this layer does not read them.
+- **Why not the label in the associated data.** The receiver would have to know the stream before it can open
+  the record, from something outside the record. With the byte inside, one open gives the stream. And the path
+  sees the same header for every stream: it cannot tell an evidence frame from an export record (TLS 1.3 hides
+  its record type the same way).
+- **Cost:** one byte a record.
+- **Only a session with the control plane carries these.** A session of a user device that sends one is closed.
+- The old labels are not sent. A peer that still seals with a label as associated data fails the tag here, so
+  the two formats cannot be confused.
 
 **Control messages:**
 - `CONFIG`: from the node. The device's tunnel addresses (IPv6 first, IPv4), the DNS servers (the node's own
