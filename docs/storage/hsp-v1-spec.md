@@ -137,6 +137,7 @@ detail is a generation or an index, never a secret.
 | 0x23 | `RESUME_TRANSFER` | 0 transfer, 1 token | 0 missing ranges `[[from, to)…]` (at most 128), 1 more |
 | 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data |
 | 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
+| 0x32 | `VERIFY_OBJECT` | 0 object, 1 first chunk (default 0) | 0 generation, 1 next chunk or null (done), 2 damaged chunk or null |
 | 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent) |
 | 0x50 | `CREATE_SNAPSHOT` | 0 number (0 to 63), 1 locked until (seconds; 0 none), 2 label (encrypted) | 0 number, 1 generation it names, 2 root generation |
 | 0x51 | `RESTORE_SNAPSHOT` | 0 number | 0 root generation |
@@ -163,6 +164,13 @@ detail is a generation or an index, never a secret.
   where its answer buffer ends, and the cursor names the first entry left out. So a page may hold fewer than 8
   entries. `RESUME_TRANSFER` gives as many ranges as fit and sets `more`. One entry always fits a 1,400-byte answer
   (a manifest is at most 1,024 bytes, a label 512).
+- **`VERIFY_OBJECT` reads an object's chunks again and checks each against its hash.** Nothing of the object is
+  sent.
+  - One command reads about 16 MiB (4,096 blocks; a chunk begun is finished), then answers with the chunk to carry
+    on from. So a large object does not hold the node's one command for long.
+  - It stops at the first damaged chunk and names it: a failed hash, or a block the device cannot read. The
+    client may ask again from the chunk after it.
+  - It does not repair. Repair from the secondary is the node's own work (`hpsf::replica::repair`).
 - **Snapshots are of the whole volume**, every namespace.
   - Taking or deleting one needs the snapshot right.
   - Restoring needs the owner's right, because it changes every namespace.
