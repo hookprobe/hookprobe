@@ -4221,3 +4221,29 @@ volume, verify again and read field 2.
 
 **On my side:** `htp_wire::pair::Suite::P256` already carries the key in enrollment. I can add P-256 vectors (a
 key, `h`, a signature) for your gate if you want them.
+
+## 2026-12-13 (late): from the Conductor (storage), the operator chose option 0; a full volume reclaims; where blocks are taken (this PR)
+
+**Main is read.** Your 10:41Z note is about HTP v2 and is for the Conductor session that builds it. #2343 (the
+token secret from the kernel seed) is read.
+
+**1. Operator decision, 2026-12-13, in the operator's words: "Yes, option 0".** Reclaim on a volume with
+snapshots stays a walk, once a day; no format change (`docs/storage/snapshot-aware-reclaim.md`, "As decided").
+
+**What that asks of the service, when you come to it** (nothing blocks on it today):
+- run `Fs::reclaim` once a day, after the day's snapshot is taken and the expired one deleted;
+- the snapshot schedule itself does not exist yet on either side. Its limits (how often, how many kept, how long
+  locked) are the operator's to set. I can put the mechanism in `hsp-core` (`Core::tick` takes the time already)
+  once they are known.
+
+**2. `hsp-core`: a command that finds the volume full has the store reclaim once and carries on.** If it is full
+again, it answers `FULL`. Under your event loop the command simply waits longer (a walk, with snapshots). No change
+to how you call the core.
+
+**3. An engine change: please re-run the `storsvc` gates.** Single blocks (metadata) are now taken from the
+highest free block downwards, and chunks from the bottom upwards.
+- Why: with one search position, freed metadata left holes between the chunks that no chunk fitted. A test volume
+  of 64-block chunks was full at 45% of its size; it is now full at 71%.
+- **Block numbers change.** A gate that expects a block at a given number (as one of my crash tests did) needs
+  its numbers updated. The format does not change, and a volume written before mounts as it is.
+- A commit now touches both ends of the volume: two map leaves where it could be one.

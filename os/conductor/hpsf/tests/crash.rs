@@ -293,19 +293,20 @@ fn a_damaged_tree_node_is_read_from_its_second_copy() {
     fs.put(KEYS[1], &block(9)).unwrap();
     fs.commit().unwrap();
     let used: Vec<u64> = (hpsf::root::RING..DISK as u64).filter(|n| fs.space().used(*n)).collect();
-    // One data block, then six tree nodes in two copies each.
+    // One data block and six tree nodes in two copies each. Single blocks are taken from the top of the volume
+    // downwards, so the data block (taken first) is the highest and the nodes lie below it in pairs.
     assert_eq!(used.len(), 13);
     let disk = fs.into_dev();
-    // Damage the first copy of every node (the data block is first; nodes follow in pairs).
+    // Damage one copy of every node.
     let mut one = disk.clone();
-    for n in used.iter().skip(1).step_by(2) {
+    for n in used.iter().take(12).step_by(2) {
         one.blocks[*n as usize][100] ^= 0xff;
     }
     assert_eq!(read_back(one).unwrap().1, Model::from([(KEYS[1], 9)]));
     // Damage both copies of one node: the root's tree cannot be read, and that is an error, not wrong data.
     let mut both = disk.clone();
+    both.blocks[used[0] as usize][100] ^= 0xff;
     both.blocks[used[1] as usize][100] ^= 0xff;
-    both.blocks[used[2] as usize][100] ^= 0xff;
     assert_eq!(read_back(both.clone()).err(), Some(FsError::Damaged), "the newest root's tree is unreadable: no silent step back");
     // Asked for explicitly, the older whole state is opened, and the caller is told which generation was lost.
     {
@@ -317,7 +318,7 @@ fn a_damaged_tree_node_is_read_from_its_second_copy() {
     }
     // Damage the data block: the key's read fails; the store still mounts.
     let mut data = disk.clone();
-    data.blocks[used[0] as usize][5] ^= 1;
+    data.blocks[used[12] as usize][5] ^= 1;
     let mut bitmap = vec![0u64; Space::words(DISK as u64)];
     let mut node = [0u8; BLOCK];
     let mut fs = Fs::mount(data, &mut bitmap, &mut node).unwrap();
