@@ -880,6 +880,11 @@ pub fn run() -> ! {
         node.flush(|f| nic.tx(f));
         // the storage service's turn; what it sends passes the same egress verdict as every other frame
         #[cfg(feature = "storsvc")]
+        if st.epoch_at_ms(0) != 0 {
+            // wall time for the service (snapshot locks, schedules): usable by it only once SNTP has set the clock
+            crate::storsvc::set_wall(st.epoch_at_ms(now as u64), now as u64, st.clock_synced);
+        }
+        #[cfg(feature = "storsvc")]
         crate::storsvc::live_poll(now as u64, node.ip, mac, &mut |f| packet::verdict(f).1 == packet::PASS && nic.tx(f));
         if now - last_hb >= 10_000 {
             last_hb = now;

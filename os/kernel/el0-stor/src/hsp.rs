@@ -142,6 +142,18 @@ pub fn run(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<Reply,
     }
 }
 
+/// The core's housekeeping with no command (idle transfers; later its snapshot schedule). `Wait`: serve the
+/// cache and call again.
+pub fn tick(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<(), Wait> {
+    // SAFETY: as for `open`.
+    unsafe {
+        match (*core::ptr::addr_of_mut!(CORE)).as_mut() {
+            Some(core) => core.tick(fs, now_s),
+            None => Ok(()),
+        }
+    }
+}
+
 /// The first `len` bytes of the core's answer.
 pub fn answer(len: usize) -> &'static [u8] {
     // SAFETY: as for `open`.
