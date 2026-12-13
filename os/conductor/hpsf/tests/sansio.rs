@@ -699,3 +699,61 @@ fn read_ahead_brings_independent_blocks_in_one_round() {
     assert_eq!(on.1, 2 * 64, "every block of a step in one round");
     assert!(on.0 * 5 < off.0 && on.2 * 5 < off.2, "the walk takes far fewer rounds");
 }
+
+/// A scrub reads both copies of every metadata block and every block of every chunk. With hints the event loop
+/// brings a chunk's blocks 16 at a time and a record's two copies together. The same report, the same writes.
+#[test]
+fn a_scrub_reads_ahead_and_reports_the_same() {
+    const SIZE: usize = 16_384;
+    let mut base = Ram::new(SIZE);
+    Fs::format(&mut base).unwrap();
+    let big: Vec<u8> = (0..1024 * BLOCK).map(|i| (i % 251) as u8).collect();
+    let at = {
+        let mut bitmap = vec![0u64; Space::words(SIZE as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::mount(&mut base, &mut bitmap, &mut node).unwrap();
+        for id in 1..=600u64 {
+            let h = fs.stage_chunk(T, 0, &[id as u8; BLOCK]).unwrap();
+            fs.commit_object(id, T, &[h], b"m").unwrap();
+            if id % 100 == 0 {
+                fs.commit().unwrap();
+                fs.reclaim().unwrap();
+            }
+        }
+        for id in 0..3u64 {
+            let h = fs.stage_chunk(T, 0, &big).unwrap();
+            fs.commit_object(9000 + id, T, &[h], b"big").unwrap();
+        }
+        fs.commit().unwrap();
+        fs.reclaim().unwrap();
+        fs.chunk(9001, 0).unwrap().start + 500
+    };
+    // One block of a big chunk is damaged: a loss, to compare as well.
+    let mut bad = [0u8; BLOCK];
+    base.read(at, &mut bad).unwrap();
+    bad[7] ^= 1;
+    base.write(at, &bad).unwrap();
+    let mut results = vec![];
+    for ahead in [false, true] {
+        let mut disk = Recorder::new(base.clone());
+        let mut slots = vec![Slot::default(); 32];
+        let mut queue = vec![Entry::default(); 64];
+        let mut cache = CacheDev::new(SIZE as u64, &mut slots, &mut queue);
+        cache.set_read_ahead(ahead);
+        let mut bitmap = vec![0u64; Space::words(SIZE as u64)];
+        let mut node = [0u8; BLOCK];
+        let mut fs = Fs::attach(&mut cache, &mut bitmap, &mut node).unwrap();
+        rounds(&mut fs, &mut disk, |_| Ok(()));
+        let before = disk.events.len();
+        let mut seen = vec![0u64; Space::words(SIZE as u64)];
+        let (report, n) = rounds(&mut fs, &mut disk, |fs| fs.scrub(&mut seen));
+        drop(fs);
+        results.push((n, report, disk.events.len() - before, seen));
+    }
+    let (off, on) = (&results[0], &results[1]);
+    println!("event-loop rounds for a scrub without / with read-ahead: {} / {} ({} blocks checked)", off.0, on.0, on.1.checked);
+    assert_eq!(off.1, on.1, "the same report");
+    assert_eq!(on.1.lost, 1, "the damaged chunk is found: {:?}", on.1);
+    assert_eq!((off.2, &off.3), (on.2, &on.3), "the same device writes and the same blocks seen");
+    assert!(on.0 * 8 < off.0, "far fewer rounds: {} against {}", on.0, off.0);
+}
