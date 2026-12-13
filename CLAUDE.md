@@ -9,7 +9,7 @@ The canonical architecture lives in:
 - `docs/adr/0047-heqk-everywhere-on-device-mission-control.md` + `os/kernel/ARCHITECTURE.md` — the current product: heqk replaces Linux everywhere, Mission Control served on-device.
 - `docs/architecture/MissionControl.md` — **the target dashboard/UI spec.** This is what Mission Control should look like; all UI work adapts to it (workspaces, evidence graph, telemetry fabric, route map).
 - Status source of truth: `docs/design/heqk-parity-gaps.md` (gap register) + `docs/design/heqk-decisions-2026-11-08.md` (decision register). Gates: `os/kernel/validate.sh` (QEMU) + `os/kernel/tools/mc-e2e.sh` (API + browser).
-- `docs/architecture/Readme.md` — the **legacy Linux-tier** OS architecture (bootc, Podman, cosign). Historical; not canon for heqk.
+- The **legacy Linux-tier** OS architecture (bootc, Podman, cosign) was `docs/architecture/Readme.md`, removed 2026-11-20 (#1386); read it from history with `git show 2600afdb3^:docs/architecture/Readme.md`. Historical; not canon for heqk.
 
 When these docs and this file disagree, **the docs win** — update this file to match.
 
@@ -121,7 +121,7 @@ in `appliance/`. No UI, installer, or API change.
 Eleven personas drive the V2 lifecycle (**ADR 0011 — Product Cortex**: agentic PLM as a lens on the evidence graph; roster **capped at 11 (ADR 0013)** — the requirement→retirement extension; new roles need an ADR). Delegate by role:
 - **`product-steward`** — PLM brain: `docs/roadmap/BuildPlan.md` status truth, ADR hygiene, cross-doc reconciliation, traceability, roadmap reviews. Canon: `docs/roadmap/BuildPlan.md` + `docs/adr/0011-product-cortex.md`.
 - **`ux-architect`** — interaction design, flows, wireframes, navigation, "fewer-steps" simplification, competitive UX positioning. Canon: `docs/architecture/MissionControl.md` (the target dashboard).
-- **`os-architect`** — OS/RTOS architecture: heqk substrate (legacy: bootc image), Wasm module model, Platform Manifest, supervisor/reconciler, data plane, retention, supply chain/PQC, fleet. Canon: ADR 0047 + `os/kernel/ARCHITECTURE.md` (legacy tier: `docs/architecture/Readme.md`).
+- **`os-architect`** — OS/RTOS architecture: heqk substrate (legacy: bootc image), Wasm module model, Platform Manifest, supervisor/reconciler, data plane, retention, supply chain/PQC, fleet. Canon: ADR 0047 + `os/kernel/ARCHITECTURE.md` (legacy tier: the removed `docs/architecture/Readme.md`, in git history).
 - **`code-developer`** — implements Mission Control + modules; benchmarks the stack before committing (see below).
 - **`security-auditor`** — adversarial reviews: threat models, supply chain (cosign/SBOM/CBOM/SLSA), PQC posture, eBPF/Wasm privilege boundaries, RBAC/encryption.
 - **`verification-engineer`** — the gates (`os/kernel/validate.sh` QEMU + `os/kernel/tools/mc-e2e.sh` API/browser → CM5 metal; legacy Linux tier: `builder/gate-ladder.sh`), CI, benchmark honesty.
@@ -143,7 +143,7 @@ Mission Control's stack is **locked: Astro + SolidJS** (ADR 0001, 2026-06-27). T
 
 ## Working conventions for this repo
 
-- Treat ADR 0047 + `docs/architecture/MissionControl.md` as canonical (`docs/architecture/Readme.md` is the legacy Linux tier); keep them and this file in sync, and flag (don't silently resolve) any new contradictions.
+- Treat ADR 0047 + `docs/architecture/MissionControl.md` as canonical (the legacy Linux-tier doc was removed; see the canon list above); keep them and this file in sync, and flag (don't silently resolve) any new contradictions.
 - Capability-gate, don't hardware-branch. Manifest is the single source of truth.
 - Default to `runtime: wasm` for detection/policy/enrichment. *(Legacy Linux tier only: `container` for heavy stateful services, `sysext`/image layer for host-integral pieces; on heqk, heavy services are native-on-heqk or off-device per ADR 0044 D3.)*
 - Everything signed (heqk: Ed25519 + SLH-DSA via `os/build/heqk-sign`; legacy Linux tier: cosign); every image carries a CBOM; crypto choices are policy, not hardcoded.
