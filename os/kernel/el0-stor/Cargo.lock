@@ -57,6 +57,7 @@ dependencies = [
  "hal",
  "hpsf",
  "hsp-core",
+ "sha2",
 ]
 
 [[package]]

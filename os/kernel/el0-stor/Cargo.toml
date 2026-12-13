@@ -24,6 +24,8 @@ hal = { path = "../hal", features = ["storsvc"] }
 hpsf = { path = "../../conductor/hpsf" }
 # The HSP command core on the engine (sans-IO, no_std, no alloc), behind the service datagrams (bench step).
 hsp-core = { path = "../../conductor/hsp-core" }
+# The transfer-token secret is derived from the kernel seed (operator, 2026-12-13); the version the engine uses.
+sha2 = { version = "0.10.9", default-features = false }
 
 [profile.release]
 panic = "abort"

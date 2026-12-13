@@ -242,6 +242,7 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
             let data_len = pl.get(1..5).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
             match (data_len, pl.get(5..)) {
                 (Some(n), Some(msg)) if crate::hsp::ready() && crate::hsp::set(msg, n) => e.op = Op::Hsp,
+                _ if !crate::hsp::has_seed() => answer(out, d, tag, crate::hsp::NO_SEED, &[]),
                 _ => answer(out, d, tag, 20, &[]),
             }
         }

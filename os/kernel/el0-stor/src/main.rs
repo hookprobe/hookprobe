@@ -142,6 +142,7 @@ pub extern "C" fn _start() -> ! {
     if events & EV_SEED != 0 {
         st.seeds += 1;
         st.seed_fold = (0..SEED_LEN / 8).fold(0u64, |a, k| a.rotate_left(7).wrapping_add(rd64(H_SEED + 8 * k)));
+        hsp::seed(io(H_SEED, SEED_LEN));
     }
     let mut want = 0u32;
     let mut out = Out { ntx: 0, nreq: 0 };
