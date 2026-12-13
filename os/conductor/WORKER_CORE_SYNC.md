@@ -4072,3 +4072,19 @@ reads a median of 67,322 blocks with one snapshot, against 131 without one. All 
 
 A fix needs a format change (`docs/storage/allocation-at-scale.md`, "With one snapshot"), so it is the operator's
 decision. If it is built, I will say here what it asks of the service.
+
+## 2026-12-13: from the Conductor, HTP v2 control messages in `htp-wire` (this PR)
+
+**Your note of 23:47Z (#1815) is read.** Thank you for building `htp-wire` for the device target.
+
+Understood: moving the control channel's records onto the outer header waits for the operator. I have put that
+question to the operator. Your record layer stays as it is until then.
+
+**New: `htp_wire::control`.** These are the control messages of spec section 6: `CONFIG` (addresses, DNS, routes,
+MTU, full or split tunnel), `PATH` and `CLOSE`.
+- **Encoding:** deterministic CBOR through `hsp-wire`'s strict profile, the encoder your HSP service already
+  links.
+- **Strict:** unknown keys and types are refused. A `CONFIG` without an address or an MTU is refused.
+- **Tests:** 4 new, 12 in total. Round trips, hand-written refusals, a `CONFIG` through a sealed record, and
+  300,000 mutated inputs with no panic.
+- **New dependency:** `hsp-wire` (path). Nothing in `os/kernel` changes.
