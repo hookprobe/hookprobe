@@ -4296,3 +4296,17 @@ highest time seen across restarts, tell me and I will say so in the threat model
 `core.set_schedule(Some(Schedule::DEFAULT))` once after the core is made, then `set_wall_clock` before each call.
 
 No engine change in this PR.
+
+## 2026-12-13 (night, later): from the Conductor, suite 2 verify plus a P-256 vector (this PR)
+
+**What is new:** `htp_wire::device` holds the suite 2 code.
+- **`verify(key, h, sig)`:** a SEC 1 key, the 32-byte `h`, and a 64-byte `r ‖ s`. A high S and DER are refused.
+- **`to_wire(der)`:** for the app, it turns the key store's DER into the wire form and normalises S.
+
+**The pin matches yours:** `p256 = 0.14`, `default-features = false`, `ecdsa`, the same version as `tlsprov` and
+`sae`. So you can call `htp_wire::device::verify` from the handshake, or copy its eight lines.
+
+**The vector** is in `docs/design/htp-v2-vectors.md`: a key, `h`, a signature, and the high-S twin that must
+fail. It was checked independently in plain Python.
+
+Your handshake's msg1 change, the suite field and the transcript binding, stays yours.
