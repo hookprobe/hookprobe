@@ -165,6 +165,16 @@ fn sha(b: &[u8]) -> [u8; 32] {
     sha2::Sha256::digest(b).into()
 }
 
+thread_local! {
+    /// The node does not know the time: the harness gives the core no wall clock.
+    static NO_CLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The wall clock the harness gives the core: the same number as `now`, unless the node has none.
+fn wall(now: u64) -> Option<u64> {
+    (!NO_CLOCK.with(|c| c.get())).then_some(now)
+}
+
 struct Direct {
     fs: Fs<'static, Ram>,
     core: Core<'static>,
@@ -184,10 +194,12 @@ fn direct() -> Direct {
 impl Node for Direct {
     fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>) {
         let (mut out, mut data_out) = (vec![0u8; OUT.with(|o| o.get())], vec![0u8; 4 << 20]);
+        self.core.set_wall_clock(wall(now));
         let r = self.core.handle(&mut self.fs, who, now, msg, data, &mut out, &mut data_out).expect("a direct engine never waits");
         (parse(&out[..r.len]), data_out[..r.data].to_vec())
     }
     fn tick(&mut self, now: u64) {
+        self.core.set_wall_clock(wall(now));
         self.core.tick(&mut self.fs, now).unwrap();
     }
     fn damage(&mut self, block: &[u8]) {
@@ -263,6 +275,7 @@ impl Node for Looped {
     fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>) {
         let (mut out, mut data_out) = (vec![0u8; OUT.with(|o| o.get())], vec![0u8; 4 << 20]);
         let core = &mut self.core;
+        core.set_wall_clock(wall(now));
         let r: Reply = {
             let mut waits = 0;
             let r = loop {
@@ -310,6 +323,7 @@ impl Node for Looped {
     }
     fn tick(&mut self, now: u64) {
         let core = &mut self.core;
+        core.set_wall_clock(wall(now));
         let (fs, disk) = (&mut self.fs, &mut self.disk);
         loop {
             match core.tick(fs, now) {
@@ -824,6 +838,11 @@ fn scheduled(n: &mut dyn Node) -> Vec<Ans> {
     n.tick(1000);
     assert_eq!(list(n, 1).raw(0), "[]");
     n.schedule(Some(sch));
+    // The node does not know the time: nothing is taken.
+    NO_CLOCK.with(|c| c.set(true));
+    n.tick(1000);
+    assert_eq!(list(n, 1).raw(0), "[]");
+    NO_CLOCK.with(|c| c.set(false));
     // Period 10: its snapshot, number 32 + 10, locked until 1300, labelled with the period.
     n.tick(1000);
     let l = list(n, 2);
@@ -839,6 +858,17 @@ fn scheduled(n: &mut dyn Node) -> Vec<Ans> {
     assert_eq!(c.error, code::DENIED);
     let (d, _) = n.call(&me, 1100, &req(msg::DELETE_SNAPSHOT, 5, 1, &[(0, V::U(SCHEDULED + 10))]), &[]);
     assert_eq!((d.error, d.detail), (code::LOCKED, Some(1300)));
+    // Without the time, a lock that has run out by the node's other clock still holds, and the node says why; a
+    // snapshot that was never locked can go.
+    NO_CLOCK.with(|c| c.set(true));
+    let (d2, _) = n.call(&me, 5000, &req(msg::DELETE_SNAPSHOT, 6, 1, &[(0, V::U(SCHEDULED + 10))]), &[]);
+    assert_eq!((d2.error, d2.detail), (code::NO_CLOCK, Some(1300)));
+    let (c2, _) = n.call(&me, 5000, &req(msg::CREATE_SNAPSHOT, 7, 1, &[(0, V::U(3)), (1, V::U(0)), (2, V::B(b"x".to_vec()))]), &[]);
+    let (d3, _) = n.call(&me, 5000, &req(msg::DELETE_SNAPSHOT, 8, 1, &[(0, V::U(3))]), &[]);
+    assert_eq!((c2.error, d3.error), (0, 0), "{c2:?} {d3:?}");
+    n.tick(5000);
+    NO_CLOCK.with(|c| c.set(false));
+    log.extend([d2, c2, d3]);
     // A new version of the object in each of the next periods.
     let mut gens = vec![];
     for (i, now) in [1100u64, 1200, 1300, 1400].into_iter().enumerate() {

@@ -94,6 +94,9 @@ pub mod code {
     pub const EXISTS: u64 = 17;
     /// The snapshot is locked; the detail is the time it is locked until.
     pub const LOCKED: u64 = 18;
+    /// The node does not know the time (its clock is not set yet), so it cannot say whether a lock has run out.
+    /// Send the request again later.
+    pub const NO_CLOCK: u64 = 19;
 }
 
 /// What a device may do in a namespace.
@@ -223,8 +226,7 @@ enum Stage {
 /// The node's own snapshots (threat model E3): one every `every` seconds, each locked for `lock` seconds, removed
 /// once it is `keep` periods old. A scheduled snapshot is taken by [`Core::tick`], by no device.
 ///
-/// `now` must then be wall-clock seconds that do not start again at a restart: a lock is a time, and a clock that
-/// starts at zero would put every lock in the future for years.
+/// It runs on the wall clock ([`Core::set_wall_clock`]), and does nothing while the node does not know the time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedule {
     pub every: u64,
@@ -277,6 +279,8 @@ pub struct Core<'c> {
     due: Option<(u64, Due)>,
     /// No scheduled work before this time (after a failure).
     not_before: u64,
+    /// Wall-clock seconds, if the node knows the time ([`Core::set_wall_clock`]).
+    wall: Option<u64>,
 }
 
 /// The fields of a request's envelope.
@@ -391,7 +395,22 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0 }
+        Self { secret, transfers: [None; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None }
+    }
+
+    /// The time for locks and the schedule: wall-clock seconds since 1970, or `None` while the node does not know
+    /// the time (not set from the network yet). Call it before [`Core::tick`] and [`Core::handle`] whenever it
+    /// changes. Until it is given:
+    /// - no scheduled snapshot is taken and none removed;
+    /// - no locked snapshot is deleted ([`code::NO_CLOCK`]).
+    ///
+    /// The `now` of `tick` and `handle` is a different clock: seconds that only go forward (since the node
+    /// started is enough), used for idle transfers. A lock is a date, and a clock that starts again at a restart
+    /// would hold every lock for years or, started late, release none; hence two clocks.
+    ///
+    /// Limit: whoever can set the node's clock forward can run a lock out early. The core cannot tell.
+    pub fn set_wall_clock(&mut self, seconds: Option<u64>) {
+        self.wall = seconds;
     }
 
     /// Take the node's own snapshots on `schedule` from the next [`Core::tick`] on (`None`: stop; the snapshots
@@ -400,10 +419,10 @@ impl<'c> Core<'c> {
         (self.schedule, self.scheduled, self.due, self.not_before) = (schedule.filter(|s| s.every > 0), None, None, 0);
     }
 
-    /// The scheduled work due at `now`, one engine step at a time: expired scheduled snapshots removed, this
+    /// The scheduled work due at the wall-clock time, one engine step at a time: expired scheduled snapshots removed, this
     /// period's snapshot taken and locked, then one reclaim. Nothing if this period's snapshot is there already.
-    fn run_schedule<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Stop> {
-        let Some(sch) = self.schedule else { return Ok(()) };
+    fn run_schedule<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>) -> Result<(), Stop> {
+        let (Some(sch), Some(now)) = (self.schedule, self.wall) else { return Ok(()) };
         let period = now / sch.every;
         // A command under way keeps the store; and a period is done once.
         if self.work.is_some() || self.scheduled == Some(period) || now < self.not_before {
@@ -482,12 +501,12 @@ impl<'c> Core<'c> {
     /// Then the node's own snapshots, if a schedule is set ([`Core::set_schedule`]).
     pub fn tick<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Wait> {
         self.drop_idle(fs, now)?;
-        match self.run_schedule(fs, now) {
+        match self.run_schedule(fs) {
             Ok(()) => Ok(()),
             Err(Stop::Wait) => Err(Wait),
             // A step failed: the schedule tries again later, from where it was. Commands are not held up.
             Err(Stop::Refuse(_)) => {
-                self.not_before = now.saturating_add(SCHEDULE_RETRY);
+                self.not_before = self.wall.unwrap_or(0).saturating_add(SCHEDULE_RETRY);
                 Ok(())
             }
         }
@@ -1194,17 +1213,20 @@ impl<'c> Core<'c> {
                 let number = number.filter(|n| *n < object::MAX_SNAPSHOTS).ok_or(refuse(code::BAD_MESSAGE))?;
                 // A lock holds against every device. Removing a locked snapshot needs the owner's signed recovery
                 // request and a notice period (threat model E3), which this slice does not take.
-                let gone = step(fs, |fs| match fs.snapshot(number)? {
-                    None => Ok(Ok(true)),
-                    Some(info) if now < info.lock_until => Ok(Err(info.lock_until)),
-                    Some(_) => {
-                        fs.delete_snapshot(number, now)?;
+                // A lock is a date: without the time, a locked snapshot stays (one never locked can go).
+                let wall = self.wall;
+                let gone = step(fs, |fs| match (fs.snapshot(number)?, wall) {
+                    (None, _) => Ok(Ok(true)),
+                    (Some(info), None) if info.lock_until > 0 => Ok(Err((code::NO_CLOCK, info.lock_until))),
+                    (Some(info), Some(t)) if t < info.lock_until => Ok(Err((code::LOCKED, info.lock_until))),
+                    (Some(_), _) => {
+                        fs.delete_snapshot(number, wall.unwrap_or(0))?;
                         fs.commit()?;
                         Ok(Ok(false))
                     }
                 })?;
-                if let Err(until) = gone {
-                    return Err(Stop::Refuse(Refuse(code::LOCKED, Some(until))));
+                if let Err((why, until)) = gone {
+                    return Err(Stop::Refuse(Refuse(why, Some(until))));
                 }
                 let root = fs.generation();
                 Ok(answer(out, head, root, &mut |w| {
