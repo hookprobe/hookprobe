@@ -10,14 +10,17 @@
 #              credentials. Output: a patch.
 #     regate   applies the patch to a clean default-branch checkout; trusted guard + scope check
 #              (copied out BEFORE the patch is applied); the type's gates. Holds NO secrets.
-#     propose  never executes agent-written code: applies the patch, re-runs guard + scope from
+#     review   the independent review (D2): a second model call with NO tools. It reads the patch artifact
+#              as text, with the type's rules and the issue; it does not check out or run the patched
+#              tree. Holds ONLY the model key. It can refuse (the run ends flawed); it cannot approve.
+#     propose  only after `no-objection`. Never executes agent-written code: applies the patch, re-runs guard + scope from
 #              trusted copies, refuses a change that shares a file with another OPEN factory/* or
 #              autofix/* pull request (D3), rewrites the commit, pushes factory/*, opens a DRAFT PR
 #              (`Refs #N`).
 #     record   always: ONE issue comment with the final state — success / flawed / blocked / manual —
-#              the reason, the PR link, and what the model reported it cost.
+#              the reason, the PR link, and what the two model calls reported they cost.
 #
-# One agent run and one gate round per run; there is no retry loop. Merge is always a person.
+# One author run, one gate round and one review per run; there is no retry loop. Merge is always a person.
 #
 # The issue title and body are untrusted (a public repository). They never appear in a `run:` script:
 # no `${{ }}` expression is written inside any `run:` block of this file. Values reach scripts through
@@ -25,7 +28,8 @@
 #
 # Needs secrets.ANTHROPIC_API_KEY (a dedicated, spend-limited key); without it the run ends `blocked`
 # and is not counted. Optional secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs. Repository
-# variables: FACTORY_MAX_RUNS_PER_MONTH (default 20), FACTORY_MAX_BUDGET_USD (default 3, per run),
+# variables: FACTORY_MAX_RUNS_PER_MONTH (default 20), FACTORY_MAX_BUDGET_USD (default 3, the author's cap per
+# run), FACTORY_REVIEW_BUDGET_USD (default 1, the review's cap per run; a number in (0, 5]),
 # FACTORY_MAX_USD_PER_MONTH (default 300: recorded model cost of heal and factory runs together; a soft
 # control, the hard limit is the one on the model key).
 # Every action is pinned to a commit SHA, the same pins as autoheal.yml (G0 W2b).
@@ -73,7 +77,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FACTORY_MAX_RUNS_PER_MONTH: ${{ vars.FACTORY_MAX_RUNS_PER_MONTH }}
           FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}   # unset or not a number in (0, 5000] = 300
-          FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}         # what a run with no reported cost counts at
+          FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}         # what a run with no reported cost counts at ...
+          FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus this: the review's cap
         run: python3 -I tools/factory/run.py claim --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH"
 
   # ---------------------------------------------------------------- 1/3 agent (model key only)
@@ -203,16 +208,64 @@ jobs:
           read -ra G <<< "$GATES"
           tools/ci/gates.sh "${G[@]}"
 
-  # TODO(ADR 0084 D2, independent review): NOT BUILT. The run contract puts an independent review step
-  # here, between the gates and the proposal: a different role from the author, with no shared context,
-  # that can refuse but cannot approve. No second model call is made today. The review role is the
-  # person who reviews the draft PR, and nobody else. When it is built it is a job of its own, with the
-  # model key and no write token, that reads the patch as data.
+  # ---------------------------------------------------------------- independent review (model key only; reads, never runs)
+  # ADR 0084 D2: a different role from the author, with no shared context. It can refuse; it cannot approve.
+  # This job checks out the DEFAULT BRANCH for trusted code (run.py, the type file, the prompts). The patch
+  # is downloaded and read as text: it is never applied, and nothing from it is executed here. The model is
+  # started with no tools at all (run.py REVIEW_FLAGS), in an empty directory. No write token, no `gh`.
+  review:
+    needs: [claim, agent, regate]
+    if: needs.regate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      key_ok: ${{ steps.key.outputs.ok }}
+      invoked: ${{ steps.run.outputs.invoked }}     # written by run.py: the reviewer process was started
+      state: ${{ steps.run.outputs.state }}         # success (no objection) | flawed (refused, or no usable answer) | blocked
+      reason: ${{ steps.run.outputs.reason }}
+      verdict: ${{ steps.run.outputs.verdict }}     # `no-objection` is the only value that lets propose run
+      notes: ${{ steps.run.outputs.notes }}         # one line, cut and defused by run.py; defused again in the PR body
+      cost: ${{ steps.run.outputs.cost }}           # the reported cost of the review, a number, or absent
+    env:
+      FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD || '1' }}
+      TYPE: ${{ needs.claim.outputs.type }}
+    steps:
+      - id: key
+        env: { K: "${{ secrets.ANTHROPIC_API_KEY }}" }
+        run: |
+          if [ -z "$K" ]; then echo "no ANTHROPIC_API_KEY in the review job: nothing is proposed"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.key.outputs.ok == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 — default branch: trusted code only, never the patched tree
+        with: { persist-credentials: false }
+      - if: steps.key.outputs.ok == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: factory-patch
+          path: ${{ runner.temp }}/patch
+      - if: steps.key.outputs.ok == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
+        with: { node-version: "24" }
+      - if: steps.key.outputs.ok == 'true'
+        run: npm install -g @anthropic-ai/claude-code@2.1.319
+      - if: steps.key.outputs.ok == 'true'
+        id: run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # this job's one secret; run.py hands it to the model process alone
+        run: |
+          set +e
+          python3 -I tools/factory/run.py review --type "$TYPE" --event "$GITHUB_EVENT_PATH" \
+            --patch "$RUNNER_TEMP/patch/factory.patch" --reviewer claude --log-dir "$RUNNER_TEMP/review-log"
+          exit 0
 
   # ---------------------------------------------------------------- 3/3 propose (write; runs NO agent code)
   propose:
-    needs: [claim, agent, regate]
-    if: needs.regate.result == 'success'
+    needs: [claim, agent, regate, review]
+    # Only when the gates passed AND the review said `no-objection`. A refusal, an unusable answer, a review
+    # that did not run: nothing is proposed.
+    if: needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -238,6 +291,7 @@ jobs:
           ISSUE: ${{ needs.claim.outputs.issue }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REVIEW_NOTES: ${{ needs.review.outputs.notes }}   # data for the PR body; run.py pr-body defuses it again
         run: |
           set -euo pipefail
           case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
@@ -271,7 +325,7 @@ jobs:
 
   # ---------------------------------------------------------------- record (always: one comment, one state)
   record:
-    needs: [claim, agent, regate, propose]
+    needs: [claim, agent, regate, review, propose]
     # Whenever the label named a task type, or the claim itself broke. Never a silent stop (D2).
     if: always() && (needs.claim.outputs.type != '' || needs.claim.result == 'failure')
     runs-on: ubuntu-24.04
@@ -303,6 +357,13 @@ jobs:
           R_REGATE_GUARD: ${{ needs.regate.outputs.guard }}
           R_REGATE_SCOPE: ${{ needs.regate.outputs.scope }}
           R_REGATE_GATES: ${{ needs.regate.outputs.gates }}
+          R_REVIEW_RESULT: ${{ needs.review.result }}
+          R_REVIEW_KEY_OK: ${{ needs.review.outputs.key_ok }}
+          R_REVIEW_INVOKED: ${{ needs.review.outputs.invoked }}   # the review's cost is added only then
+          R_REVIEW_COST: ${{ needs.review.outputs.cost }}         # used only if it is a plain number (cost.checked)
+          R_REVIEW_STATE: ${{ needs.review.outputs.state }}
+          R_REVIEW_REASON: ${{ needs.review.outputs.reason }}
+          R_REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
           R_PROPOSE_RESULT: ${{ needs.propose.result }}
           R_PR: ${{ needs.propose.outputs.pr }}
           R_OVERLAP: ${{ needs.propose.outputs.overlap }}   # checked again by run.py (overlap_reason) before it is posted

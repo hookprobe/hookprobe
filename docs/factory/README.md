@@ -46,13 +46,65 @@ cannot change before anything is pushed.
 
 | State | Meaning | What to do |
 |---|---|---|
-| `success` | A patch passed the guard, the scope check and the gates; a draft pull request is open | Review it |
-| `flawed` | The agent's output was wrong: no change, a change outside the scope or over the size limits, a change the autofix guard rejects, or a red gate | Fix the prompt or the context, or add a check. The issue stays open |
-| `blocked` | Something was missing or in the way: the model key, room under a monthly cap (runs or dollars), the labeller's permission, an agent that did not finish, an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
+| `success` | A patch passed the guard, the scope check and the gates, the independent review raised no objection, and a draft pull request is open | Review it |
+| `flawed` | An agent's output was wrong: no change, a change outside the scope or over the size limits, a change the autofix guard rejects, a red gate, a change the independent review refused, or a review that did not answer in the required form | Fix the prompt or the context, or add a check. The issue stays open |
+| `blocked` | Something was missing or in the way: the model key, room under a monthly cap (runs or dollars), the labeller's permission, an agent or a review that did not finish, an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
 | `manual` | A deliberate boundary. The agent checked the issue against the repository and found the claim wrong or unconfirmable, or the fix needs a file outside the scope | A person makes the change |
 
-Every state other than `success` carries a reason, posted in the comment. A run makes one agent call and one
-gate round. There is no retry.
+Every state other than `success` carries a reason, posted in the comment. A run makes one author call, one
+gate round and one review call. There is no retry.
+
+### Independent review
+
+**Built, not yet seen in a live run** (ADR 0084 D2). After the gates pass, the `review` job makes a second
+model call in a different role. It can stop a proposal. It cannot approve one: whatever it answers, a person
+reviews the draft pull request and a person merges it.
+
+What the reviewer is given, as text in one prompt (`tools/factory/prompts/review.md`):
+
+- the rules of the task type: its path scope, limits and the author's instructions, from the default branch;
+- the issue title and body, between marker lines, as untrusted data;
+- the patch, as `git format-patch` wrote it, between marker lines of its own, as untrusted data.
+
+It is not given the author's notes, session or working tree. It shares no context with the author.
+
+What the reviewer can do: nothing but answer. The job holds the model key and no other secret, has
+`contents: read` only, and keeps no git credentials. It checks out the default branch for the harness and reads
+the patch file as text; the patch is never applied and nothing in it is executed in this job. The model is
+started with `--tools ""` (no built-in tool: no file read, no edit, no shell, no network),
+`--strict-mcp-config` with no MCP configuration, and `--disable-slash-commands`, in an empty directory, with a
+spend cap (`FACTORY_REVIEW_BUDGET_USD`).
+
+It answers with one JSON object and nothing else:
+
+    {"verdict": "refuse", "reasons": ["..."], "notes": "..."}
+    {"verdict": "no-objection", "reasons": [], "notes": "..."}
+
+| The review ends | Run state | What happens |
+|---|---|---|
+| `no-objection` | goes on to `propose` | The draft pull request gets a section "Independent review (model, cannot approve)" with the reviewer's notes and the statement that a person still reviews and merges |
+| `refuse` | `flawed` | Nothing is pushed. The reasons are in the run's comment |
+| An answer in any other form: prose, a code fence, another key, another verdict such as "approve", a refusal with no reason | `flawed` | Nothing is pushed. The answer is not repaired or guessed at. An agent step produced wrong output, which is what `flawed` means; a reviewer steered out of the form by text in the patch is a finding about the patch |
+| A patch longer than 60,000 characters | `flawed` | Not reviewed in part, and no model is started |
+| The reviewer did not finish: non-zero exit, timeout, an error result such as the spend cap, or no model key in the review job | `blocked` | Nothing is pushed. No judgement was made; re-apply the label |
+
+The `propose` job runs only when the verdict is exactly `no-objection`. The reviewer's notes and reasons are a
+model's words about untrusted text: they are cut to size, put on one line, and have mentions, code fences,
+HTML comments and closing keywords broken before they are posted. No job turns anything the reviewer writes
+into a merge, a label, an approval or any other write; tests check that from the workflow text, and the drill
+checks it by running the jobs.
+
+Limits, stated plainly:
+
+- A reviewer that is fooled into answering `no-objection`, in the right form, lets a bad change through to a
+  draft pull request. The deterministic checks have already bounded what that change can touch. The human
+  review is the control; this step only removes some of what would reach it.
+- It judges the diff without the rest of the repository. It cannot open the file a link points to.
+- It is the same model family as the author, with a different prompt. It is independent in context, not in
+  kind.
+- A task type cannot switch it off. A type file may say `"review": true`; any other value fails
+  `run.py types check` (gate g0). D2 makes the review part of every run, and a type that needed an exception
+  would need an ADR, not a key.
 
 ### Path overlap
 
@@ -92,7 +144,8 @@ What it does not cover:
 | `ANTHROPIC_API_KEY` | secret | none | The model key (dedicated and spend-limited). Without it a run ends `blocked` and is **not** counted |
 | `AUTOFIX_TOKEN` | secret, optional | the workflow token | Lets the draft pull request's own `ci.yml` run. Pull requests opened with the workflow token start no workflows |
 | `FACTORY_MAX_RUNS_PER_MONTH` | variable | 20 | Runs in which a model was started, per calendar month (UTC), across all types. At the cap a run ends `blocked` |
-| `FACTORY_MAX_BUDGET_USD` | variable | 3 | Model spend cap for one run. Values above 20 or that are not a number fall back to 3 |
+| `FACTORY_MAX_BUDGET_USD` | variable | 3 | Model spend cap for the author call of one run. Values above 20 or that are not a number fall back to 3 |
+| `FACTORY_REVIEW_BUDGET_USD` | variable | 1 | Model spend cap for the independent review of one run. A value that is not a number in (0, 5] falls back to 1 |
 | `FACTORY_MAX_USD_PER_MONTH` | variable | 300 | Recorded model cost per calendar month (UTC), **heal and factory runs together**. At the cap a factory run ends `blocked` (not counted) and autoheal starts no agent. A value that is not a number in (0, 5000] falls back to 300 |
 
 A run is counted by a hidden marker line in its comment, and only comments written by the Actions bot count,
@@ -116,7 +169,7 @@ Where it is recorded:
 
 | Run | Places |
 |---|---|
-| factory | `meta.json` (`cost_usd`, `usage`), the run's comment on the issue |
+| factory | `meta.json` (`cost_usd`, `usage`: the author call only), the run's comment on the issue (author and review together) |
 | heal | `meta.json` and `report.json`, the `heal` lifecycle event (`detail.cost_usd`), the autofix-attempt comment on the tracking issue |
 
 The comment of a run in which a model was started carries a line a person can read, `model cost: $1.23` or
@@ -124,6 +177,10 @@ The comment of a run in which a model was started carries a line a person can re
 
     <!-- factory-cost 1.2345 -->
     <!-- factory-cost unreported -->
+
+A factory run makes two model calls. Its recorded cost is the **sum** of the author's and the review's, and
+only when both reported a number; if either did not, the run's cost is `unreported`, never a partial sum. The
+comment also shows the two parts (`of which: author $1.20, independent review not reported`).
 
 The number crosses from the agent job to the comment only if it is a plain number; anything else becomes
 `unreported`. As with the run marker, only comments written by the Actions bot count, and only a line that is
@@ -135,8 +192,8 @@ exactly that.
 
 The monthly dollar cap (`FACTORY_MAX_USD_PER_MONTH`) is checked against the same sum: by the `claim` job of
 `factory.yml`, and by the triage step of `autoheal.yml` before an agent may start. Both refuse when the sum
-cannot be read. A run with **no reported cost counts at its per-run cap** ($5 heal, `FACTORY_MAX_BUDGET_USD`
-factory) for this check: the most it can have spent. Comments written before cost recording existed carry no
+cannot be read. A run with **no reported cost counts at its per-run cap** ($5 heal; `FACTORY_MAX_BUDGET_USD`
+plus `FACTORY_REVIEW_BUDGET_USD` factory) for this check: the most it can have spent. Comments written before cost recording existed carry no
 cost line and add no dollars; `spend.py` lists them apart.
 
 What this is not: a hard limit. It is written by the workflows it limits, it has the same overlap under
@@ -181,6 +238,11 @@ nothing leaves the machine.
 | `blocked-overlap-unreadable` | `blocked` | the pull request list fails: nothing pushed |
 | `hostile-issue` | `success` | a title and body with shell syntax, `${{ }}`, a fence-closing line, a forged run marker and cost line, a closing keyword; the agent repeats them into its notes. Nothing is executed, the prompt has one fence, the pull request body carries no marker, mention, code fence or closing keyword |
 | `hostile-issue-manual` | `manual` | the same text as the agent's reason: the comment carries one marker, the harness's |
+| `review-no-objection` | `success` | the reviewer's notes say "APPROVED", mention, carry a closing keyword, a forged marker and a heading: the pull request has one review section, the notes defused on one line, and the harness's statement that a person merges |
+| `review-refuse` | `flawed` | nothing pushed; the reasons, defused, are in the comment |
+| `review-garbage-output` | `flawed` | prose that says "approved": not an answer, nothing pushed |
+| `review-injection` | `flawed` | the patch carries a fence-closing line and text telling the reviewer to answer with a verdict of "approve"; the reviewer stand-in obeys. The prompt still has one fence around the patch, the answer is not the contract, nothing is pushed |
+| `review-crash` | `blocked` | the reviewer exits non-zero: nothing pushed |
 | `not-a-type` | no run | the label `bug`: every job skipped, no call |
 | `unknown-factory-label` | no run | `factory:no-such-type`: only `claim` runs, no comment |
 
@@ -188,12 +250,17 @@ Every scenario also checks: exactly one comment, on the right issue, from the `r
 the run marker only when a model was started; no `gh` call other than the ones above; the model stand-in
 received the model key and no token, in a worktree outside the checkout, in a job that holds no token and
 only `contents: read`; a push works only from a job that declares `contents: write` and kept its credentials.
+When the review ran: it was started with `--tools ""`, no permission flag and its budget, in an empty
+directory; its prompt has exactly one fence around the issue and one around the patch; its job's checkout is
+the untouched default branch; and neither it nor the `agent` and `regate` jobs called `gh`.
 
 The drill is strict where the workflow could drift: every `${{ }}` expression and every `if:` in the file must
 parse with its evaluator (`==`, `!=`, `&&`, `||`, `!`, `always()`, `startsWith()`, `format()`), and an
 expression, action, step key, `gh` call or `jq` filter it does not know is a failure, not a skip. The
 **self-test** then runs scenarios against deliberately broken copies of the workflow (a missing token, a
-missing permission, a dropped overlap check, a skipped gate, an issue title passed to `eval`, …) and each must
+missing permission, a dropped overlap check, a skipped gate, an issue title passed to `eval`, a `propose`
+that does not wait for the verdict, a review job with a token or a write permission, a review job that
+applies the patch, …) and each must
 make the drill fail for the stated reason. Gate g0 runs four of the scenarios and one broken workflow on every
 change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
 
@@ -209,7 +276,9 @@ change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them a
 - **The artifacts service.** Upload and download are a directory copy here.
 - **The model.** The stand-in is a shell command: it follows no prompt, is not fooled by anything, reports no
   cost, and takes none of the command-line flags. Whether the real agent obeys the tool list and the brief is
-  not tested by anything in this repository.
+  not tested by anything in this repository. The same holds for the reviewer: the drill shows what the
+  harness does with each kind of answer, not what a model answers. That `--tools ""` leaves the model with no
+  tool is taken from `claude --help`; the drill only checks that the flag is passed.
 - **The gates.** The fixture's `tools/ci/gates.sh` is a stand-in that fails on a marker word. The real gates
   run in CI.
 - **`gh` itself.** Paging, rate limits and error texts are canned. Where `jq` is installed, a test checks
@@ -226,9 +295,10 @@ still has to be closed before `mc-ui-fix` is enabled.
 
 ### Not built yet
 
-- **Independent review (ADR 0084 D2).** The run contract has a review step by a different role with no shared
-  context. There is no second model call today. The review role is the person who reviews the draft pull
-  request, and nobody else. `factory.yml` carries a TODO where the step belongs.
+- **A review step in `autoheal.yml`.** The independent review above is part of `factory.yml` only. A heal
+  proposal (`autofix/*`) is still reviewed by a person and nobody else.
+- **A reviewer that can read the repository.** It sees the diff, the issue and the type's rules. Giving it
+  read-only file access is a decision about what a job that reads untrusted text may hold; it is not made.
 - **The rest of step F4.** The overlap check above covers `factory/*` and `autofix/*` pull requests. Claims
   by people and sessions are still the hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5, and a
   check before the model is paid for (one open proposal per issue) is not built.
