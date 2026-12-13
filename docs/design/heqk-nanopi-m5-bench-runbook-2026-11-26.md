@@ -190,6 +190,18 @@ work without a console. The probe (M5-0) and the U-Boot console need the serial 
 | **B. Maskrom** (recovery) | bad loader, empty SPI, first time | `tools/diagnostics/m5-spi-flash.sh` (relay MASK → `rkdeveloptool db usbplug_fspi1` → `wl 0` → read-back compare → `rd`); `--in-maskrom` if entered by hand; `--dry-run` to see the steps |
 | C. microSD fallback | SPI path unavailable | switch **UFS/SD** + FriendlyElec's SD image (their loader carries the boost fix for BootROM SD boot) |
 
+**USB maskrom path: the CM5 `rpiboot` equivalent, no card reader, no SD swap, no RKDevTool.exe**
+(`docs/design/heqk-nanopi-m5-maskrom-usb-2026-12-13.md`). Mainline U-Boot is loaded over USB into RAM and runs a
+baked job. The only closed piece is the rkbin DDR init.
+
+| Job | Command | Effect |
+|---|---|---|
+| write the SD / UFS / NVMe | `tools/diagnostics/m5-usb-flash.sh --target sd\|ufs\|nvme --image IMG[.gz\|.xz]` | relay maskrom → `rkdeveloptool db maskrom/m5-maskrom-ums-<t>.bin` → the board appears as a USB disk (vendor 2207) → `dd` → sha256 read-back → eject (U-Boot resets) |
+| run the probe / heqk with nothing written | `rkdeveloptool db ~/heqk-m5-bench/fw/maskrom/m5-maskrom-netboot.bin` | U-Boot from RAM → DHCP → TFTP `boot.scr` → `booti` (the §7 loop, without SPI U-Boot) |
+
+`--in-maskrom` if MASK was held by hand. A board with nothing bootable falls to maskrom by itself. The maskrom U-Boot
+never drives VBUS on the OTG port (the build asserts it).
+
 Never erase or rewrite the SPI-NOR from heqk itself until A/B is designed for it (the same guarded-write discipline as the
 CM5 `flashstub`).
 
