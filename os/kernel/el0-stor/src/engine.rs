@@ -61,6 +61,8 @@ enum Op {
     Forget(u8, u64),
     /// One control message of the command core (`crate::hsp`).
     Hsp,
+    /// The command core's housekeeping, on the service's own deadline (no client asked).
+    Tick,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -91,17 +93,22 @@ struct Eng {
     hsp_wait: Option<(usize, usize, u64)>,
     /// The reads in flight: (request id, block); read `k` lands in block buffer `k`. Id 0: answered.
     reads: [(u32, u64); READS],
+    /// When the command core is next ticked without a command (ms; `NO_DEADLINE`: no core), and how often it was.
+    tick_at: u64,
+    ticks: u32,
 }
 /// A write or a flush the device does not take is sent again this often. Then the store closes: what the engine
 /// queued cannot reach the device, and nothing may be answered as if it had. The volume holds its last commit.
 const WRITE_TRIES: u32 = 3;
 /// Queued requests handed to the kernel in one call (one block buffer each; the ABI carries 32 requests).
 const BATCH: usize = 16;
+/// The command core is ticked this often when no command arrives (the kernel calls on the service's deadline).
+const TICK_MS: u64 = 3_600_000;
 /// Every block an undone operation missed is read in one call. The engine's list holds 17 since its read-ahead
 /// (the sync file, 2026-12-12 evening); one block buffer each.
 const READS: usize = 20;
 const _: () = assert!(READS <= BLK_BUFS && READS <= REQ_MAX);
-static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false, hsp_wait: None, reads: [(0, 0); READS] };
+static mut ENG: Eng = Eng { fs: None, op: Op::None, who: crate::Z, flight: Flight::None, next_id: 1, wait_durable: 0, write_fails: 0, closed: 0, ledger: false, hsp_wait: None, reads: [(0, 0); READS], tick_at: NO_DEADLINE, ticks: 0 };
 
 fn eng() -> &'static mut Eng {
     // SAFETY: one thread, one call at a time; no reference outlives the call.
@@ -169,7 +176,7 @@ fn dev_blocks(dev: &CacheDev<'static>) -> u64 {
 pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
     let e = eng();
     let tag = pl.first().copied().unwrap_or(0);
-    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l' | b'H' | b'B' | b'D') {
+    if !matches!(tag, b'f' | b'a' | b'p' | b'g' | b'c' | b'q' | b'd' | b'r' | b'l' | b'H' | b'B' | b'D' | b'k') {
         return false;
     }
     if tag == b'q' {
@@ -182,6 +189,10 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
             None => [0; 4],
         };
         answer(out, d, b'q', if e.fs.is_some() { 0 } else { 20 }, &v);
+        return true;
+    }
+    if tag == b'k' {
+        answer(out, d, b'k', 0, &[e.ticks as u64, e.tick_at]);
         return true;
     }
     if tag == b'D' {
@@ -222,6 +233,7 @@ pub fn command(d: &Dgram, pl: &[u8], vol_blocks: u64, out: &mut Out) -> bool {
             e.fs = None;
             e.ledger = false;
             crate::hsp::close();
+            e.tick_at = NO_DEADLINE;
             let mut dev = cache(blocks);
             if tag == b'f' {
                 if let Err(err) = Fs::format(&mut dev) {
@@ -355,6 +367,7 @@ pub fn pump(out: &mut Out, now_s: u64) {
         let waited = core::mem::replace(&mut e.op, Op::None) != Op::None;
         let hsp = e.hsp_wait.take().is_some();
         crate::hsp::close();
+        e.tick_at = NO_DEADLINE;
         if waited || hsp || core::mem::take(&mut e.wait_durable) != 0 {
             answer(out, &e.who, b'!', status, &[]);
         }
@@ -419,6 +432,13 @@ pub fn pump(out: &mut Out, now_s: u64) {
             }
             continue;
         }
+        if e.op == Op::Tick {
+            if crate::hsp::tick(fs, now_s).is_ok() {
+                e.op = Op::None;
+                e.ticks = e.ticks.wrapping_add(1);
+            }
+            continue;
+        }
         if e.op == Op::Hsp {
             match crate::hsp::run(fs, now_s) {
                 // undone: the queue or the missing list says what the device must do first
@@ -436,7 +456,7 @@ pub fn pump(out: &mut Out, now_s: u64) {
         }
         let (op, who) = (e.op, e.who);
         let r: Result<(u8, [u64; 3]), FsError> = match op {
-            Op::None | Op::Hsp => return,
+            Op::None | Op::Hsp | Op::Tick => return,
             Op::Forget(tag, g) => fs.run(|fs| fs.forget_transfers()).map(|()| (tag, [g, 0, 0])),
             Op::Formatted | Op::Open => fs.run(|fs| Ok(fs.generation())).map(|g| (if op == Op::Open { b'a' } else { b'f' }, [g, 0, 0])),
             Op::Put(k, fill) => fs.run(|fs| fs.put(k, &[fill; BLOCK])).map(|()| (b'p', [0; 3])),
@@ -479,6 +499,7 @@ pub fn pump(out: &mut Out, now_s: u64) {
             Ok((tag, v)) => {
                 if matches!(op, Op::Forget(..)) {
                     crate::hsp::open();
+                    e.tick_at = if crate::hsp::ready() { now_s * 1000 + TICK_MS } else { NO_DEADLINE };
                 }
                 // answered now; the writes it queued leave in the next rounds (they are part of the next commit)
                 e.op = Op::None;
@@ -496,4 +517,25 @@ fn send_hsp(out: &mut Out, who: &Dgram, len: usize, data: usize) {
     m[5..9].copy_from_slice(&(data as u32).to_le_bytes());
     m[9..9 + a.len()].copy_from_slice(a);
     out.send(who, &m[..9 + a.len()]);
+}
+
+/// When the service wants to be called with no event: the command core's next tick.
+pub fn deadline() -> u64 {
+    eng().tick_at
+}
+
+/// The service's own deadline passed: tick the command core, if nothing else is under way (else at the next call).
+pub fn on_time(now_ms: u64) {
+    let e = eng();
+    if e.tick_at == NO_DEADLINE || now_ms < e.tick_at {
+        return;
+    }
+    if e.fs.is_none() || !crate::hsp::ready() {
+        e.tick_at = NO_DEADLINE;
+        return;
+    }
+    if e.op == Op::None && e.flight == Flight::None && e.wait_durable == 0 && e.hsp_wait.is_none() {
+        e.op = Op::Tick;
+        e.tick_at = now_ms + TICK_MS;
+    }
 }

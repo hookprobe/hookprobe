@@ -229,6 +229,10 @@ pub extern "C" fn _start() -> ! {
         }
         match pl.first().copied() {
             Some(b'E') => out.send(&d, pl),
+            Some(b'w') => {
+                // the wall time the kernel gave with this call: status = its flags, one value = epoch ms
+                reply_status(&mut out, &d, b'w', rd32(H_WALL_FLAGS), &rd64(H_WALL_MS).to_le_bytes());
+            }
             Some(b'Z') => {
                 // what it holds, in the engine's answer form: status = seeds received, one value = the fold
                 let mut m = [b'Z'; 13];
@@ -290,11 +294,12 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    engine::on_time(now);
     engine::pump(&mut out, now / 1000);
 
     wr32(H_WANT, want);
     wr32(H_N_TX, out.ntx as u32);
     wr32(H_N_REQ, out.nreq as u32);
-    wr64(H_DEADLINE_MS, st.deadline);
+    wr64(H_DEADLINE_MS, st.deadline.min(engine::deadline()));
     exit(ST_OK)
 }
