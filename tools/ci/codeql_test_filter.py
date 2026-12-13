@@ -73,19 +73,61 @@ def _mask(src: str) -> str:
     return "".join(out)
 
 
-def _block_end(code: str, start: int):
-    """Offset just past the item that begins at `start`: its `{...}` body, or the `;` of a body-less item."""
+def _attr_end(code: str, hash_off: int):
+    """Offset just past the `]` closing the attribute whose `#` is at `hash_off` (None if it never closes)."""
     depth = 0
-    for j in range(start, len(code)):
+    for j in range(hash_off, len(code)):
         ch = code[j]
-        if ch == "{":
+        if ch == "[":
             depth += 1
-        elif ch == "}":
+        elif ch == "]":
             depth -= 1
             if depth == 0:
                 return j + 1
-        elif ch == ";" and depth == 0:
+    return None
+
+
+def _block_end(code: str, start: int):
+    """Offset just past the item that begins at `start`: its `{...}` body, the `;` of a body-less item, or the `,`
+    that ends a struct field / enum variant / match arm. `start` must be OUTSIDE the item's own brackets.
+
+    A brace-less item ended by a comma used to run on, past the enclosing `}`, to the first `;` of the next
+    function - production code was then marked as test code and its alerts dropped. So: a `,` outside every
+    bracket ends the item, and so does the closer of an ENCLOSING bracket (the last field has no comma). Commas
+    inside `()`, `[]`, `{}` and generics `<>` do not count, nor do the ones of a `where` clause."""
+    brace = paren = angle = 0  # paren counts () and [] together
+    where = False
+    for j in range(start, len(code)):
+        ch = code[j]
+        if ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace -= 1
+            if brace < 0:
+                return j
+            if brace == 0 and paren == 0:
+                return j + 1
+        elif ch in "([":
+            paren += 1
+        elif ch in ")]":
+            paren -= 1
+            if paren < 0:
+                return j
+        elif brace or paren:
+            continue
+        elif ch == ";":
             return j + 1
+        elif ch == "<":
+            angle += 1
+        elif ch == ">":
+            if code[j - 1] == "=":
+                angle = 0  # `=>` of a match arm: what came before was a pattern / guard, not generics
+            elif code[j - 1] != "-" and angle:
+                angle -= 1
+        elif ch == "," and angle == 0 and not where:
+            return j + 1
+        elif ch == "w" and re.match(r"where\b", code[j:j + 6]) and not (code[j - 1].isalnum() or code[j - 1] == "_"):
+            where = True
     return None
 
 
@@ -96,7 +138,13 @@ def test_ranges(src: str):
     out = []
     for rx, kind in ((TEST_ATTR, "test"), (SELFTEST_FN, "selftest"), (SELFTEST_MOD, "selftest")):
         for m in rx.finditer(code):
-            end = _block_end(code, m.end())
+            if kind == "test":      # the match stops inside `#[cfg(test`: the item starts after the attribute
+                start = _attr_end(code, m.start())
+            elif rx is SELFTEST_FN:  # the match took the `<` / `(` that opens the signature: count it
+                start = m.end() - 1
+            else:
+                start = m.end()
+            end = _block_end(code, start) if start is not None else None
             if end:
                 out.append((line_at(m.start()), line_at(end), kind))
     # the feature NAME is a string literal, which _mask blanks: match the raw source, but only where the masked
