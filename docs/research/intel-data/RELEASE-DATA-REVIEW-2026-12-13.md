@@ -97,7 +97,7 @@ A model trained on facts is not plainly a copy of the data. But these lines are 
   1. ftFg's training set is lost. Its prompts were rebuilt from generator code (two parts hash-exact) and scanned clean.
   2. It includes 301 anonymised windows of UNSW-IoTraffic (CC0; cite Wannigama, Sivanathan, Habibi Gharakheili 2025, doi:10.5061/dryad.w0vt4b94b).
   3. The answers were written by Qwen3-14B (Apache-2.0) and cannot be re-verified.
-- **Recommended follow-up (not blocking):** register the operator's local UNSW-IoTraffic copy in intel-data with per-file SHA-256, so later builds from it have an audited acquisition.
+- **Follow-up done 2026-12-13:** the operator's UNSW-IoTraffic copy is recorded in place (pcaps.zip matches Dryad's published SHA-256; the 27 extracted pcaps match its CRC-32; audit acquisition `feb647d4…`). The 301 windows still cannot be rebuilt, because their own inputs were lost.
 
 ## What the release-time pass adds
 
