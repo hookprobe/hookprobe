@@ -125,7 +125,10 @@ service's 64 KiB stack (#2369; HomePods' note of 2026-12-13 19:01Z).
 - **Kept off the stack:** a list page's manifests and labels are built in the caller's `data_out` (a list sends
   no bulk data); the record of a finished upload is built from the engine's own scratch block.
 - **Enforced:** `hsp-core`'s test `the_core_runs_on_a_small_stack` runs every script through the event loop on a
-  32 KiB stack, and checks the `Core` is at most 16 KiB. A change that grows either fails the gate.
+  32 KiB stack, and checks the `Core` is at most 16 KiB.
+- **The test runs on aarch64 hosts only, so CI (x86-64) does not run it.** On CI's x86-64 host the same scripts
+  overflow 32 KiB; what x86-64 needs is not measured. Until it is, the guard is a local one: run
+  `cargo test --release -p hsp-core` on an aarch64 machine before a change to `hsp-core` or `hpsf` is pushed.
 
 ## 6. What storage does not ask
 
