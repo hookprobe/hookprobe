@@ -26,6 +26,7 @@
 #![forbid(unsafe_code)]
 
 pub mod control;
+pub mod pair;
 
 use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
@@ -79,6 +80,10 @@ pub enum Kind {
     Cookie = 3,
     /// A transport record.
     Transport = 4,
+    /// Pairing: a device asks for the node's static keys ([`pair`]); index 0, padded to the answer's size.
+    KeyRequest = 5,
+    /// Pairing: the node's static keys, checked by the device against the hash in the QR code.
+    KeyAnswer = 6,
 }
 
 /// The outer header.
@@ -107,6 +112,8 @@ impl Header {
             2 => Kind::Response,
             3 => Kind::Cookie,
             4 => Kind::Transport,
+            5 => Kind::KeyRequest,
+            6 => Kind::KeyAnswer,
             _ => return Err(Error::Malformed),
         };
         Ok(Header { kind, index: u32::from_le_bytes([h[4], h[5], h[6], h[7]]) })
