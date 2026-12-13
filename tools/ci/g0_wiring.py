@@ -12,7 +12,7 @@ that class of regression loud. It checks:
       memory rows fail, #1678)
       (@vN / @<sha>, never @main/@master/@latest), never uses `pull_request_target`, and
       never lets a `pull_request` reach a self-hosted (metal) runner
-  W3  every script a workflow runs from tools/ci or os/ exists
+  W3  every script a workflow runs from tools/ci, tools/factory or os/ exists
   W4  every live Cargo.lock / package-lock.json is listed in tools/ci/lockfiles.txt (G4 scope)
   W5  the root dependabot.yml covers every listed lockfile dir + github-actions
   W6  every gate of the ladder is wired into at least one workflow
@@ -85,6 +85,7 @@ REQUIRED_WIRING = {
     "secrets scan": r"gitleaks",
     "heal loop (workflow_run on failure)": r"workflow_run",
     "autofix guard": r"autofix_guard\.py",
+    "factory run (ADR 0084: claim, scope, record)": r"(?s)factory/run\.py claim.*run\.py\"? scope.*factory/run\.py record",
 }
 PROTECTED_MUST_COVER = [".github/workflows/", "tools/ci/", ".gitleaks.toml", "os/kernel/validate.sh"]
 PIN_OK = re.compile(r"@(v\d+(\.\d+)*|[0-9a-f]{40})$")
@@ -223,7 +224,7 @@ def check_workflow(name, text):
 
 
 def script_refs(text):
-    return sorted(set(re.findall(r"\b((?:tools/ci|os/kernel/tools|os/build)/[\w./-]+\.(?:sh|py))\b", text)))
+    return sorted(set(re.findall(r"\b((?:tools/ci|tools/factory|os/kernel/tools|os/build)/[\w./-]+\.(?:sh|py))\b", text)))
 
 
 def is_protected(path, protected):
