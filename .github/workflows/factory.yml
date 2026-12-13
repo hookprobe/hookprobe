@@ -1,0 +1,291 @@
+# =============================================================================
+# factory.yml — issue-driven factory runs (ADR 0084 D2–D4, build step F3).
+#
+#   a person with write access labels an issue `factory:<type>`
+#     claim    trusted code only: label → type (tools/factory/types/<type>.json), the labeller's
+#              permission, the monthly cap. Reads the tracker; holds no model key, writes nothing.
+#     agent    runs the model on a brief built from the EVENT PAYLOAD (the issue as it was when the
+#              label was applied). Holds ONLY the model key: no write token, no persisted git
+#              credentials. Output: a patch.
+#     regate   applies the patch to a clean default-branch checkout; trusted guard + scope check
+#              (copied out BEFORE the patch is applied); the type's gates. Holds NO secrets.
+#     propose  never executes agent-written code: applies the patch, re-runs guard + scope from
+#              trusted copies, rewrites the commit, pushes factory/*, opens a DRAFT PR (`Refs #N`).
+#     record   always: ONE issue comment with the final state — success / flawed / blocked / manual —
+#              the reason, and the PR link.
+#
+# One agent run and one gate round per run; there is no retry loop. Merge is always a person.
+#
+# The issue title and body are untrusted (a public repository). They never appear in a `run:` script:
+# no `${{ }}` expression is written inside any `run:` block of this file. Values reach scripts through
+# `env:` or through the event file ($GITHUB_EVENT_PATH), which tools/factory/run.py reads itself.
+#
+# Needs secrets.ANTHROPIC_API_KEY (a dedicated, spend-limited key); without it the run ends `blocked`
+# and is not counted. Optional secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs. Repository
+# variables: FACTORY_MAX_RUNS_PER_MONTH (default 20), FACTORY_MAX_BUDGET_USD (default 3, per run).
+# Every action is pinned to a commit SHA, the same pins as autoheal.yml (G0 W2b).
+# =============================================================================
+name: factory
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+# One run per issue. Any other label event gets a group of its own: a shared group keeps one PENDING
+# run and a newer event replaces it, so an unrelated label must never queue behind a factory run.
+concurrency:
+  group: ${{ startsWith(github.event.label.name, 'factory:') && format('factory-{0}', github.event.issue.number) || format('factory-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------- claim (trusted code; no model key)
+  claim:
+    if: startsWith(github.event.label.name, 'factory:')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      proceed: ${{ steps.c.outputs.proceed }}
+      type: ${{ steps.c.outputs.type }}       # empty = the label is not a task type: the run says nothing
+      issue: ${{ steps.c.outputs.issue }}
+      gates: ${{ steps.c.outputs.gates }}
+      toolchain: ${{ steps.c.outputs.toolchain }}
+      state: ${{ steps.c.outputs.state }}     # set when the claim refuses; the record job posts it
+      reason: ${{ steps.c.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_MAX_RUNS_PER_MONTH: ${{ vars.FACTORY_MAX_RUNS_PER_MONTH }}
+        run: python3 -I tools/factory/run.py claim --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH"
+
+  # ---------------------------------------------------------------- 1/3 agent (model key only)
+  agent:
+    needs: claim
+    if: needs.claim.outputs.proceed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      key_ok: ${{ steps.key.outputs.ok }}
+      invoked: ${{ steps.run.outputs.invoked }}     # written by run.py: a model process was started
+      state: ${{ steps.run.outputs.state }}
+      reason: ${{ steps.run.outputs.reason }}
+      proposed: ${{ steps.run.outputs.proposed }}
+    env:
+      FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD || '3' }}
+      TYPE: ${{ needs.claim.outputs.type }}
+    steps:
+      - id: key
+        env: { K: "${{ secrets.ANTHROPIC_API_KEY }}" }
+        run: |
+          if [ -z "$K" ]; then echo "no ANTHROPIC_API_KEY: the run ends blocked and is not counted"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.key.outputs.ok == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
+        with: { fetch-depth: 0, persist-credentials: false }
+      - if: steps.key.outputs.ok == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
+        with: { node-version: "24" }
+      - if: steps.key.outputs.ok == 'true'
+        run: npm install -g @anthropic-ai/claude-code@2.1.319
+      - if: steps.key.outputs.ok == 'true'
+        id: run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # the ONLY secret in this job; run.py hands it to the model process alone
+        run: |
+          set +e
+          python3 -I tools/factory/run.py agent --type "$TYPE" --event "$GITHUB_EVENT_PATH" --agent claude \
+            --emit out/factory/patch --log-dir "$RUNNER_TEMP/factory-log"
+          exit 0
+      # Only the patch and its notes leave this job. The prompt and the model's raw output stay on the runner.
+      - if: always() && steps.key.outputs.ok == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-patch, path: out/factory/patch, if-no-files-found: ignore }
+
+  # ---------------------------------------------------------------- 2/3 regate (NO secrets)
+  regate:
+    needs: [claim, agent]
+    if: needs.agent.outputs.proposed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      apply: ${{ steps.apply.outcome }}
+      guard: ${{ steps.guard.outcome }}
+      scope: ${{ steps.scope.outcome }}
+      gates: ${{ steps.gates.outcome }}
+    env:
+      CI_STRICT: "1"
+      HEQK_QEMU_TIMEOUT: "900"
+      TYPE: ${{ needs.claim.outputs.type }}
+      GATES: ${{ needs.claim.outputs.gates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: factory-patch
+          path: ${{ runner.temp }}/patch
+      # A type with `"toolchain": "heqk"` gets what autoheal.yml's regate job installs. `base` (docs-fix)
+      # needs nothing beyond the runner image for g0.
+      - if: needs.claim.outputs.toolchain == 'heqk'
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master
+        with: { toolchain: stable }
+      - if: needs.claim.outputs.toolchain == 'heqk'
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master
+        with:
+          toolchain: nightly-2026-07-20
+          components: rust-src, llvm-tools, clippy
+          targets: aarch64-unknown-none-softfloat, wasm32-wasip1
+      - if: needs.claim.outputs.toolchain == 'heqk'
+        uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2   # v2
+        with: { tool: cargo-deny }
+      - if: needs.claim.outputs.toolchain == 'heqk'
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56   # v0.24.4
+        continue-on-error: true   # GitHub release CDN 5xx (2026-11-08) — container fallback below
+      - if: needs.claim.outputs.toolchain == 'heqk' && steps.syft.outcome == 'failure'
+        run: tools/ci/syft-fallback.sh
+      - if: needs.claim.outputs.toolchain == 'heqk'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
+        with: { node-version: "24" }
+      - if: needs.claim.outputs.toolchain == 'heqk'
+        run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler
+      - name: Trusted guard, protected list, scope check and type file (copied out BEFORE the patch is applied)
+        run: |
+          set -euo pipefail
+          case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/trusted"
+          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt tools/factory/run.py \
+            "tools/factory/types/$TYPE.json" "$RUNNER_TEMP/trusted/"
+          git rev-parse HEAD > "$RUNNER_TEMP/trusted/base"
+      - id: apply
+        name: Apply the patch
+        run: |
+          set -euo pipefail
+          git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com \
+            am --no-verify "$RUNNER_TEMP/patch/factory.patch"
+          git checkout -q -b factory/regate
+      - id: guard
+        name: Autofix guard (protected paths, weakened checks, suppressions)
+        run: |
+          python3 -I "$RUNNER_TEMP/trusted/autofix_guard.py" --protected "$RUNNER_TEMP/trusted/protected-paths.txt" \
+            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --branch factory/regate
+      - id: scope
+        name: Path scope and size limits of the task type
+        run: |
+          python3 -I "$RUNNER_TEMP/trusted/run.py" scope --type-file "$RUNNER_TEMP/trusted/$TYPE.json" \
+            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD
+      - id: gates
+        name: The type's gates must pass with the change (no secrets present)
+        run: |
+          read -ra G <<< "$GATES"
+          tools/ci/gates.sh "${G[@]}"
+
+  # TODO(ADR 0084 D2, independent review): NOT BUILT. The run contract puts an independent review step
+  # here, between the gates and the proposal: a different role from the author, with no shared context,
+  # that can refuse but cannot approve. No second model call is made today. The review role is the
+  # person who reviews the draft PR, and nobody else. When it is built it is a job of its own, with the
+  # model key and no write token, that reads the patch as data.
+
+  # ---------------------------------------------------------------- 3/3 propose (write; runs NO agent code)
+  propose:
+    needs: [claim, agent, regate]
+    if: needs.regate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: factory-patch
+          path: ${{ runner.temp }}/patch
+      - id: pr
+        name: Apply, re-guard, re-scope, push factory/*, open a DRAFT PR
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN || github.token }}
+          TYPE: ${{ needs.claim.outputs.type }}
+          ISSUE: ${{ needs.claim.outputs.issue }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
+          case "$ISSUE" in ''|*[!0-9]*) echo "bad issue number"; exit 1 ;; esac
+          T="$RUNNER_TEMP/trusted"; mkdir -p "$T"
+          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt tools/factory/run.py \
+            "tools/factory/types/$TYPE.json" "$T/"
+          BASE=$(git rev-parse HEAD)
+          BR="factory/${TYPE}-${ISSUE}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ID=(-c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com)
+          git checkout -q -b "$BR"
+          git "${ID[@]}" am --no-verify "$RUNNER_TEMP/patch/factory.patch"
+          python3 -I "$T/autofix_guard.py" --protected "$T/protected-paths.txt" \
+            --base "$BASE" --head HEAD --branch "$BR" | tee "$RUNNER_TEMP/guard.out"
+          python3 -I "$T/run.py" scope --type-file "$T/$TYPE.json" --base "$BASE" --head HEAD
+          # One commit, written here: its author, committer and message do not come from the artifact.
+          git reset -q --soft "$BASE"
+          git "${ID[@]}" commit -q --no-verify -m "factory($TYPE): issue #$ISSUE" \
+            -m "Proposed by tools/factory (ADR 0084). Notes are in the pull request."
+          git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
+          python3 -I "$T/run.py" pr-body --type-file "$T/$TYPE.json" --meta "$RUNNER_TEMP/patch/meta.json" \
+            --guard-out "$RUNNER_TEMP/guard.out" --issue "$ISSUE" --out "$RUNNER_TEMP/body.md"
+          URL=$(gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BR" \
+            --title "factory($TYPE): issue #$ISSUE" --body-file "$RUNNER_TEMP/body.md" | tail -n 1)
+          echo "pr=$URL" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------- record (always: one comment, one state)
+  record:
+    needs: [claim, agent, regate, propose]
+    # Whenever the label named a task type, or the claim itself broke. Never a silent stop (D2).
+    if: always() && (needs.claim.outputs.type != '' || needs.claim.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          R_TYPE: ${{ needs.claim.outputs.type }}
+          R_GATES: ${{ needs.claim.outputs.gates }}
+          R_CLAIM_RESULT: ${{ needs.claim.result }}
+          R_CLAIM_STATE: ${{ needs.claim.outputs.state }}
+          R_CLAIM_REASON: ${{ needs.claim.outputs.reason }}
+          R_PROCEED: ${{ needs.claim.outputs.proceed }}
+          R_KEY_OK: ${{ needs.agent.outputs.key_ok }}
+          R_INVOKED: ${{ needs.agent.outputs.invoked }}     # only then does the comment carry the run marker
+          R_AGENT_RESULT: ${{ needs.agent.result }}
+          R_AGENT_STATE: ${{ needs.agent.outputs.state }}
+          R_AGENT_REASON: ${{ needs.agent.outputs.reason }}
+          R_PROPOSED: ${{ needs.agent.outputs.proposed }}
+          R_REGATE_RESULT: ${{ needs.regate.result }}
+          R_REGATE_APPLY: ${{ needs.regate.outputs.apply }}
+          R_REGATE_GUARD: ${{ needs.regate.outputs.guard }}
+          R_REGATE_SCOPE: ${{ needs.regate.outputs.scope }}
+          R_REGATE_GATES: ${{ needs.regate.outputs.gates }}
+          R_PROPOSE_RESULT: ${{ needs.propose.result }}
+          R_PR: ${{ needs.propose.outputs.pr }}
+          R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I tools/factory/run.py record --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
