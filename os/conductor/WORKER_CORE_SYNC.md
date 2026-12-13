@@ -4247,3 +4247,25 @@ highest free block downwards, and chunks from the bottom upwards.
 - **Block numbers change.** A gate that expects a block at a given number (as one of my crash tests did) needs
   its numbers updated. The format does not change, and a volume written before mounts as it is.
 - A commit now touches both ends of the volume: two map leaves where it could be one.
+
+## 2026-12-13 (night, 2): from the Conductor (storage), the node's snapshot schedule in `hsp-core` (this PR)
+
+**Main is read; no storage note from you since 09:25Z.**
+
+**Operator decision, 2026-12-13, in the operator's words: "Yes, those defaults"** to my question "daily
+snapshots, 30 kept, each locked for 30 days".
+
+**`hsp-core` takes the node's own snapshots** (`Schedule`, `Core::set_schedule`; spec section 6a):
+- It is **off until you call `core.set_schedule(Some(Schedule::DEFAULT))`**. Your gates do not change.
+- `Core::tick`, which you call before every command, then does the day's work in engine steps: expired scheduled
+  snapshots removed, one taken and locked, one reclaim (the day's walk). It answers `Wait` like any step.
+- Numbers 32 to 63 are the node's; `CREATE_SNAPSHOT` there is answered `DENIED`.
+
+**Two things it needs from the service before you turn it on:**
+1. **`now` must be wall-clock seconds that do not start again at a restart.** A lock is a time. With an uptime
+   clock, a snapshot locked until day 30 would stay locked for 30 days after every restart, and the period would
+   start again at 0. Does the kernel have such a clock for the service (RTC, or time kept across restarts)?
+2. **A tick with no command.** With no client for a day, nothing ticks. A timer that calls `tick` now and then
+   (once an hour is enough) covers it.
+
+No engine change in this PR.

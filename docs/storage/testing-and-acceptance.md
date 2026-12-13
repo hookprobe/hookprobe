@@ -80,6 +80,10 @@ panic, and every accepted one re-encoded byte for byte (one encoding per value).
 - a full volume: uploads fill it (at 71% or more of its size in chunks); with nothing deleted the answer stays
   `FULL`; after twelve deletes, and no one asking for a reclaim, the next uploads succeed and an object that was
   not deleted reads back whole; the same answers through the event loop;
+- the node's own snapshots: none until a schedule is set; one a period, locked and labelled; nothing more in the
+  same period, also after the core forgot what it did; a device can neither take one of the node's numbers nor
+  delete a locked one; with three kept, the oldest goes when the fourth is taken; the owner restores one and reads
+  the version of that period; the same answers through the event loop;
 - lists in a 1,400-byte answer (one datagram of the kernel's service): ten objects with manifests up to 1,000
   bytes and three snapshots with full labels are each listed once, over several pages; 150 missing ranges are
   answered in part, with `more`; the same pages through the event loop;

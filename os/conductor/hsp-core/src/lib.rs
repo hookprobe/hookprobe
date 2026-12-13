@@ -220,6 +220,49 @@ enum Stage {
     Resume(u16, [(u16, u16); RANGES], usize, bool),
 }
 
+/// The node's own snapshots (threat model E3): one every `every` seconds, each locked for `lock` seconds, removed
+/// once it is `keep` periods old. A scheduled snapshot is taken by [`Core::tick`], by no device.
+///
+/// `now` must then be wall-clock seconds that do not start again at a restart: a lock is a time, and a clock that
+/// starts at zero would put every lock in the future for years.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Schedule {
+    pub every: u64,
+    pub keep: u64,
+    pub lock: u64,
+}
+
+impl Schedule {
+    /// The operator's limits (2026-12-13): daily, 30 kept, each locked for 30 days.
+    pub const DEFAULT: Schedule = Schedule { every: 86_400, keep: 30, lock: 30 * 86_400 };
+}
+
+/// The first snapshot number the schedule uses: numbers `SCHEDULED..MAX_SNAPSHOTS` are the node's, and a device
+/// cannot create one there. Period `p` uses number `SCHEDULED + p % SLOTS`.
+pub const SCHEDULED: u64 = 32;
+const SLOTS: u64 = object::MAX_SNAPSHOTS - SCHEDULED;
+/// A scheduled snapshot's label: this mark, then the period it was taken in (8 bytes, little-endian). Not
+/// encrypted: the node wrote it and it says nothing about the data.
+pub const SCHEDULE_MARK: &[u8; 8] = b"hp-sched";
+/// After a step of the schedule failed (a damaged block, a scrub under way), it is tried again this much later.
+const SCHEDULE_RETRY: u64 = 60;
+
+/// Where the schedule's work for one period is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Due {
+    /// Removing expired scheduled snapshots: the next slot to look at.
+    Expire(u64),
+    Take,
+    /// The day's reclaim (a walk, on a volume with snapshots).
+    Reclaim,
+}
+
+/// The period a scheduled snapshot's label names, if it is one.
+fn scheduled_period(label: &[u8]) -> Option<u64> {
+    let (mark, period) = label.split_at_checked(8)?;
+    (mark == SCHEDULE_MARK).then(|| period.try_into().ok().map(u64::from_le_bytes)).flatten()
+}
+
 /// The HSP core of one node.
 pub struct Core<'c> {
     secret: [u8; 32],
@@ -228,6 +271,12 @@ pub struct Core<'c> {
     /// Chunk hashes of the `COMMIT_OBJECT` under way (the caller's memory).
     hashes: &'c mut [[u8; 32]],
     work: Option<Work>,
+    schedule: Option<Schedule>,
+    /// The period whose scheduled work is done, and the work under way for a later one (the period, where).
+    scheduled: Option<u64>,
+    due: Option<(u64, Due)>,
+    /// No scheduled work before this time (after a failure).
+    not_before: u64,
 }
 
 /// The fields of a request's envelope.
@@ -342,7 +391,72 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], next: 1, hashes, work: None }
+        Self { secret, transfers: [None; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0 }
+    }
+
+    /// Take the node's own snapshots on `schedule` from the next [`Core::tick`] on (`None`: stop; the snapshots
+    /// taken stay, with their locks). Off until this is called.
+    pub fn set_schedule(&mut self, schedule: Option<Schedule>) {
+        (self.schedule, self.scheduled, self.due, self.not_before) = (schedule.filter(|s| s.every > 0), None, None, 0);
+    }
+
+    /// The scheduled work due at `now`, one engine step at a time: expired scheduled snapshots removed, this
+    /// period's snapshot taken and locked, then one reclaim. Nothing if this period's snapshot is there already.
+    fn run_schedule<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Stop> {
+        let Some(sch) = self.schedule else { return Ok(()) };
+        let period = now / sch.every;
+        // A command under way keeps the store; and a period is done once.
+        if self.work.is_some() || self.scheduled == Some(period) || now < self.not_before {
+            return Ok(());
+        }
+        let slot = SCHEDULED + period % SLOTS;
+        let mut label = [0u8; 16];
+        if let Some((mark, p)) = label.split_at_mut_checked(8) {
+            mark.copy_from_slice(SCHEDULE_MARK);
+            p.copy_from_slice(&period.to_le_bytes());
+        }
+        let mut due = match self.due {
+            Some((p, d)) if p == period => d,
+            _ => Due::Expire(SCHEDULED),
+        };
+        loop {
+            self.due = Some((period, due));
+            due = match due {
+                Due::Expire(n) if n >= object::MAX_SNAPSHOTS => Due::Take,
+                Due::Expire(n) => {
+                    step(fs, |fs| {
+                        let Some(info) = fs.snapshot(n)? else { return Ok(()) };
+                        let mut l = [0u8; object::LABEL_MAX];
+                        let len = fs.snapshot_label(n, &mut l)?;
+                        let Some(taken) = scheduled_period(l.get(..len).unwrap_or(&[])) else { return Ok(()) };
+                        // Expired, or in the way of this period's: removed once its lock has run out. One still
+                        // locked stays (the clock went back, or the lock is longer than the periods kept).
+                        let old = period.saturating_sub(taken) >= sch.keep || (n == slot && taken != period);
+                        if old && now >= info.lock_until {
+                            fs.delete_snapshot(n, now)?;
+                            fs.commit()?;
+                        }
+                        Ok(())
+                    })?;
+                    Due::Expire(n + 1)
+                }
+                Due::Take => {
+                    // There already (taken before a restart), or its number still held by a locked one: no
+                    // snapshot and no reclaim for this period.
+                    if step(fs, |fs| Ok(fs.snapshot(slot)?.is_some()))? {
+                        break;
+                    }
+                    step(fs, |fs| fs.create_snapshot(slot, now.saturating_add(sch.lock), &label))?;
+                    Due::Reclaim
+                }
+                Due::Reclaim => {
+                    step(fs, |fs| fs.reclaim())?;
+                    break;
+                }
+            };
+        }
+        (self.scheduled, self.due) = (Some(period), None);
+        Ok(())
     }
 
     /// Transfers under way.
@@ -365,7 +479,21 @@ impl<'c> Core<'c> {
     }
 
     /// Drop transfers idle since before `now - IDLE`, one engine step each: their staged chunks are forgotten.
+    /// Then the node's own snapshots, if a schedule is set ([`Core::set_schedule`]).
     pub fn tick<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Wait> {
+        self.drop_idle(fs, now)?;
+        match self.run_schedule(fs, now) {
+            Ok(()) => Ok(()),
+            Err(Stop::Wait) => Err(Wait),
+            // A step failed: the schedule tries again later, from where it was. Commands are not held up.
+            Err(Stop::Refuse(_)) => {
+                self.not_before = now.saturating_add(SCHEDULE_RETRY);
+                Ok(())
+            }
+        }
+    }
+
+    fn drop_idle<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Wait> {
         for i in 0..TRANSFERS {
             let Some(t) = self.transfers.get(i).copied().flatten() else { continue };
             if now.saturating_sub(t.last) <= IDLE {
@@ -999,6 +1127,10 @@ impl<'c> Core<'c> {
                 let (Some(number), Some(label)) = (number, label) else { return Err(refuse(code::BAD_MESSAGE)) };
                 if number >= object::MAX_SNAPSHOTS {
                     return Err(refuse(code::BAD_MESSAGE));
+                }
+                // The node's own numbers: a device cannot take one, so it cannot stand in the schedule's way.
+                if number >= SCHEDULED {
+                    return Err(refuse(code::DENIED));
                 }
                 if label.len() > object::LABEL_MAX {
                     return Err(refuse(code::TOO_LARGE));
