@@ -47,6 +47,12 @@ def sh(cmd, cwd=ROOT, env=None, timeout=None, check=False):
     return p
 
 
+# The identity of every autofix commit. It must pass tools/ci/commit_identity.py (GitHub noreply
+# addresses only): the propose job applies the patch with `git am`, which keeps THIS author, and the
+# draft PR's required `identity` check then reads it. Same identity as autoheal.yml's propose job.
+AUTOFIX_NAME = "hookprobe-autofix"
+AUTOFIX_EMAIL = "autofix@users.noreply.github.com"
+
 # git with hooks disabled: an agent-planted hook in the shared .git/hooks must never run.
 GIT = ["git", "-c", "core.hooksPath=/dev/null"]
 
@@ -103,6 +109,20 @@ def read_agent_file(path, limit=4000):
         os.remove(path)
 
 
+def lessons_for(decision):
+    """ADR 0084 D6: the reviewed, ACTIVE lessons recorded against this gate or signature, read from THIS trusted
+    checkout (never from the agent's worktree). A missing or broken lesson store is no lessons, not a failed heal."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "tools", "factory"))
+        import lessons
+        return lessons.render(lessons.match_failure(lessons.load(), decision["gate"], decision["signature"]))
+    except Exception:  # lessons are an aid; the heal loop must not depend on them
+        return ""
+    finally:
+        if sys.path and sys.path[0].endswith(os.path.join("tools", "factory")):
+            sys.path.pop(0)
+
+
 def render_prompt(decision, log_text):
     with open(os.path.join(HERE, "prompt.md")) as f:
         t = f.read()
@@ -112,7 +132,8 @@ def render_prompt(decision, log_text):
            "CATEGORY": decision["category"], "SIGNATURE": decision["signature"],
            "IDS": ", ".join(decision["ids"]) or "-", "EVIDENCE": "\n".join(decision["evidence"]),
            "LOG_TAIL": tail, "PROTECTED": prot, "MAX_LINES": str(autofix_guard.MAX_LINES),
-           "MAX_FILES": str(autofix_guard.MAX_FILES)}
+           "MAX_FILES": str(autofix_guard.MAX_FILES),
+           "LESSONS": lessons_for(decision) or "(none recorded for this gate or signature)"}
     for k, v in rep.items():
         t = t.replace("{{" + k + "}}", v)
     return t
@@ -150,8 +171,7 @@ def autofix(decision, log_text, args, state, outdir):
     st = state.setdefault(sig, {"attempts": 0, "history": []})
     if st["attempts"] >= args.max_attempts:
         return {"status": "budget_exhausted", "detail": f"{st['attempts']} attempt(s) already — escalate to a human"}
-    st["attempts"] += 1
-    n = st["attempts"]
+    n = st["attempts"] + 1
     prompt = render_prompt(decision, log_text)
     pf = os.path.join(outdir, f"{sig}.prompt.md")
     df = os.path.join(outdir, f"{sig}.decision.json")
@@ -160,7 +180,8 @@ def autofix(decision, log_text, args, state, outdir):
     with open(df, "w") as f:
         json.dump(decision, f, indent=2)
     if args.agent == "none":
-        return {"status": "dry_run", "detail": f"prompt rendered: {pf}"}
+        return {"status": "dry_run", "detail": f"prompt rendered: {pf}"}   # a dry run spends no attempt
+    st["attempts"] = n
 
     base = sh(["git", "rev-parse", args.base], check=True).stdout.strip()
     branch = f"autofix/{sig}-a{n}"
@@ -178,6 +199,8 @@ def autofix(decision, log_text, args, state, outdir):
     os.makedirs(args.wt_root, exist_ok=True)
     sh(GIT + ["worktree", "add", "-q", "-b", branch, wt, base], check=True)
     before = trusted_snapshot()
+    args.agent_invoked = True   # from here on a model may have run (and spent): this is an attempt
+    emit_invoked(True)          # now, not at exit: a job timeout mid-agent must still count
     rc, agent_out = invoke_agent(args.agent, wt, pf, df, args.agent_timeout)
     with open(os.path.join(outdir, f"{sig}-a{n}.agent.log"), "w") as f:
         f.write(agent_out)
@@ -201,7 +224,7 @@ def autofix(decision, log_text, args, state, outdir):
         res.update(status="no_change", detail="agent made no change")
         return res
     msg = f"autofix({decision['category']}): heal {decision['gate']} [{sig}]\n\n{notes}\n\nGenerated-by: tools/ci/heal (ADR 0063)"
-    sh(GIT + ["-c", "user.name=hookprobe-autofix", "-c", "user.email=autofix@hookprobe.invalid",
+    sh(GIT + ["-c", f"user.name={AUTOFIX_NAME}", "-c", f"user.email={AUTOFIX_EMAIL}",
               "commit", "-q", "--no-verify", "-m", msg], cwd=wt, check=True)
     # The guard and its policy come from the TRUSTED tree running this loop (HERE), never from the
     # worktree the agent just edited — otherwise an agent could rewrite the guard to pass itself.
@@ -209,6 +232,9 @@ def autofix(decision, log_text, args, state, outdir):
             "--head", "HEAD", "--branch", branch, "--require-branch",
             "--protected", os.path.join(HERE, "protected-paths.txt")], cwd=wt)
     res["guard"] = g.stdout.strip()
+    # Edited assertions the guard cannot judge: carried to the reviewer in the PR body.
+    flags = [l.strip()[5:] for l in g.stdout.splitlines() if l.startswith("  FLAG ")]
+    res["guard_flags"] = flags
     if g.returncode != 0:
         res.update(status="rejected_by_guard", detail=g.stdout.strip()[-1500:])
         return res
@@ -230,7 +256,7 @@ def autofix(decision, log_text, args, state, outdir):
             f.write(patch)
         with open(os.path.join(args.emit_patch, "meta.json"), "w") as f:
             json.dump({"branch": branch, "base": base, "signature": sig, "gate": decision["gate"],
-                       "category": decision["category"], "notes": notes}, f, indent=2)
+                       "category": decision["category"], "notes": notes, "guard_flags": flags}, f, indent=2)
         res["patch"] = os.path.join(args.emit_patch, "autofix.patch")
     if args.push:
         pr = sh(GIT + ["push", "--no-verify", "-q", "-u", "origin", branch], cwd=wt)
@@ -238,11 +264,23 @@ def autofix(decision, log_text, args, state, outdir):
         if pr.returncode == 0 and shutil.which("gh"):
             body = f"**Autofix proposal (ADR 0063 L2)** — DRAFT, needs human review.\n\n{notes}\n\n" \
                    f"- signature: `{sig}`\n- guard: PASS\n- gate `{decision['gate']}` re-ran green in isolation\n"
+            if flags:
+                body += "\n**Reviewer: this change edits assertions — check each still tests something.**\n\n" + \
+                        "".join("    " + l.replace("@", "(at)") + "\n" for l in flags)
             p = sh(["gh", "pr", "create", "--draft", "--base", args.pr_base, "--head", branch,
                     "--title", f"autofix({decision['category']}): heal {decision['gate']}", "--body", body,
                     "--label", "autofix"], cwd=wt)
             res["pr"] = (p.stdout or p.stderr).strip()
     return res
+
+
+def emit_invoked(invoked):
+    """Tell autoheal.yml whether an agent actually ran. Only then does its `record` job count an
+    attempt: a missing model key or a gate that was already green must not spend the budget."""
+    gho = os.environ.get("GITHUB_OUTPUT")
+    if gho:
+        with open(gho, "a") as f:
+            f.write(f"invoked={'true' if invoked else 'false'}\n")
 
 
 def main() -> int:
@@ -260,6 +298,7 @@ def main() -> int:
                     help="where autofix worktrees are created (outside the repository)")
     ap.add_argument("--out", default=os.path.join(os.environ.get("CI_OUT", os.path.join(ROOT, "out", "ci")), "heal"))
     a = ap.parse_args()
+    a.agent_invoked = False
     os.makedirs(a.out, exist_ok=True)
     state_p = os.path.join(a.out, "state.json")
     state = json.load(open(state_p)) if os.path.exists(state_p) else {}
@@ -271,6 +310,7 @@ def main() -> int:
         rc, results, _ = run_gates(a.gates, ROOT, os.path.dirname(a.out))
         if rc == 0:
             print("[heal] all gates green — nothing to heal")
+            emit_invoked(False)
             return 0
     decisions = classify.classify_results(results)
     doc = json.load(open(results))
@@ -296,6 +336,7 @@ def main() -> int:
             {"ts": r["ts"], "status": r["status"]})
         report.append(r)
         print(f"[heal]   => {r['status']}")
+    emit_invoked(a.agent_invoked)
     with open(state_p, "w") as f:
         json.dump(state, f, indent=2)
     with open(os.path.join(a.out, "report.json"), "w") as f:

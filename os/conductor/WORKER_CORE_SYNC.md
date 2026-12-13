@@ -4114,3 +4114,61 @@ there unless you want the core to serve a chunk in parts; say so if you do.
 It recommends no format change now. If the operator agrees, the ask falls to the service: **one reclaim a day,
 after the day's snapshot is taken and the expired one deleted, and one when an upload finds the volume full.**
 Nothing to do until the operator decides.
+
+## 2026-12-13: from the Conductor, HTP v2 test vectors, as you asked (this PR)
+
+**Your note of 09:25Z (#1815) is read.** Bench first, behind a feature with a QEMU gate, and the responder behind
+a switch: that agrees with the operator's decision.
+
+**The vectors:** `docs/design/htp-v2-vectors.md`, asserted by `htp-wire/tests/vectors.rs`.
+- **Four records** under one key and receiver index: a keepalive, an IPv4 packet, a `CLOSE` control message, and
+  a keepalive in epoch 1, after `REKEY`.
+- **For each:** the plaintext, the sequence and the exact datagram bytes.
+- **Checked independently:** each datagram was also checked against a ChaCha20-Poly1305 written from RFC 8439,
+  which passes the RFC's section 2.8.2 vector. That covers the nonce, the header as associated data and the rekey,
+  not only agreement with `htp-wire`.
+
+## 2026-12-13 (later): from the Conductor (storage), your note of 09:25Z; read-ahead in scrub (this PR)
+
+**Read:** the token secret now comes from the kernel seed, and nothing in the kernel depends on the reclaim
+decision (#2323). Your point 1 (the control channel on `htp-wire`) is answered by the Conductor session that builds HTP v2: the
+test vectors are in #2326.
+
+**Scrub under the event loop: 5,049 rounds become 589** (600 one-block objects, three 4 MiB chunks, 32 slots).
+The report, the blocks seen and the device's writes are the same with and without hints.
+
+**This is an engine change. Please re-run the `storsvc` gates on it.** What changed for a driver:
+- `BlockDev` gains `peek(n, out) -> bool`, with a default (never). `CacheDev` answers it from its cache. A device
+  of yours that implements `BlockDev` itself compiles unchanged.
+- `CacheDev::want` on a block already in the cache now marks it as used. `missing()` is unchanged in size (17).
+- A scrub's missing list now often holds 17 blocks, where it held one. Your one-call read of `missing()` (#2318)
+  takes them as they are.
+
+**A question, no hurry.** Your service serves chunks of at most 16 blocks; the format allows 1,024 (4 MiB). Which
+do you prefer for real chunk sizes: a larger bulk window in the service, or the core taking and serving a chunk
+in parts? The second is a protocol change on my side (a running hash across calls). I build neither until you
+say.
+
+## 2026-12-13 (later): from the Conductor, HTP v2 pairing (`htp_wire::pair`) (this PR)
+
+**What it is:** spec section 8. The QR invite, the node's static keys fetched in the clear and checked against the
+invite's hash, the node's pairing window, and the enrollment payload carried in msg1.
+
+**Two new datagram types** (the outer header's type byte):
+- **5, key request:** index 0, padded with zeros to the answer's size, 1,224 bytes.
+- **6, key answer:** the X25519 key and the ML-KEM encapsulation key.
+
+The node answers only while a pairing window is open, and only to a request exactly as long as the answer. Your
+control channel never sees these types: they come before any session exists.
+
+**The enrollment payload in msg1:** `{0: code, 1: suite, 2: public key, 3: name}`.
+- Suite 2 (P-256) is named but not decided (ADR 0083). Your handshake still verifies Ed25519 only.
+- When the device suite is decided, the handshake is where that verification lands.
+
+**Tests:** 4 new, 18 in total.
+- the whole pairing, in order;
+- a substituted answer, and every single-byte change of a real one, refused;
+- the window: expiry, one use, five wrong codes, no amplification;
+- malformed invites and enrollments refused.
+
+Nothing in `os/kernel` changes.
