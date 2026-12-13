@@ -41,7 +41,7 @@ node. A client shell uses the platform's own interfaces because the system loads
 | Part | What it does |
 |---|---|
 | `Client`, `Answer` | Writes requests, reads answers and refusals |
-| `Upload` | `BEGIN_PUT`, every chunk in parts no larger than the caller's window, `COMMIT_OBJECT`. Checks the hash the node answers for each chunk against what it read. Sends a request again, with the same number, when the answer was lost. Gives the transfer up at the node (`ABORT_TRANSFER`) when it fails |
+| `Upload` | `BEGIN_PUT`, every chunk in parts no larger than the caller's window, `COMMIT_OBJECT`. Checks the hash the node answers for each chunk against what it read. Sends a request again, with the same number, when the answer was lost. Gives the transfer up at the node (`ABORT_TRANSFER`) when it fails. Taken up again after a restart (`Upload::resume`): it asks the node what is missing (`RESUME_TRANSFER`), sends only that, and hashes the rest from the source for the commit |
 | `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
 
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
@@ -50,10 +50,12 @@ node. A client shell uses the platform's own interfaces because the system loads
 - **Object encryption, a draft** (module `seal`, `key-management.md` section 2a): chunks and the manifest sealed
   on the client. No cryptographic review has looked at it. The transfers themselves still send whatever bytes
   they are given.
-- **Not in it:** key distribution, revocation and recovery, taking a transfer up
-  again after the client restarted (`RESUME_TRANSFER`), lists, deletes, snapshots, the local index, and any
-  transport. The download's hash check catches damage between the node's disk and the client; it does not show
-  the bytes are the owner's, because the hash comes from the same node.
+- **Not in it:** key distribution, revocation and recovery, lists, deletes, snapshots, the local index, and any
+  transport. The download's own hash check catches damage between the node's disk and the client; that the
+  bytes are the owner's is shown by opening them with `seal` (each chunk, the chunk count and the root).
+- **Taking an upload up again needs two things kept across the restart:** the transfer's number and its token
+  (`Upload::transfer`). Where a platform keeps them is the shell's work. A download is not taken up again by
+  this crate: the caller starts it anew.
 - No shell exists. The platform decisions that block one are unchanged.
 
 ## 3. How the extension maps to HSP
