@@ -4,7 +4,7 @@
 use hpsf::sansio::{CacheDev, Entry, Request, Slot};
 use hpsf::sim::Ram;
 use hpsf::{BlockDev, Fs, BLOCK};
-use hsp_core::{code, msg, Authority, Core, Reply, Rights, Volume, Wait};
+use hsp_core::{code, msg, Authority, Core, Reply, Rights, Schedule, Volume, Wait, SCHEDULED};
 use hsp_wire::{Item, Limits, Reader, Writer};
 
 const DISK: usize = 8192;
@@ -146,6 +146,7 @@ thread_local! {
 trait Node {
     fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>);
     fn tick(&mut self, now: u64);
+    fn schedule(&mut self, s: Option<Schedule>);
     /// Flip one bit of the stored block that holds exactly `block`.
     fn damage(&mut self, block: &[u8]);
 }
@@ -191,6 +192,9 @@ impl Node for Direct {
     }
     fn damage(&mut self, block: &[u8]) {
         flip(self.fs.dev_mut(), block);
+    }
+    fn schedule(&mut self, s: Option<Schedule>) {
+        self.core.set_schedule(s);
     }
 }
 
@@ -294,6 +298,9 @@ impl Node for Looped {
         self.serve();
         assert!(self.fs.dev_mut().durable() >= r.durable_after, "answer before its commit is durable");
         (parse(&out[..r.len]), data_out[..r.data].to_vec())
+    }
+    fn schedule(&mut self, s: Option<Schedule>) {
+        self.core.set_schedule(s);
     }
     fn damage(&mut self, block: &[u8]) {
         self.serve();
@@ -800,5 +807,65 @@ fn full_volume(n: &mut dyn Node) -> Vec<Ans> {
 fn a_full_volume_reclaims_once_and_takes_the_upload() {
     let a = full_volume(&mut direct());
     let b = full_volume(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+}
+
+/// The node's own snapshots: one a period, locked, the expired one removed; no device can take their numbers or
+/// delete a locked one. (Periods of 100 s here; three kept; each locked for 300 s.)
+fn scheduled(n: &mut dyn Node) -> Vec<Ans> {
+    let me = dev(1);
+    let owner = Who { device: 9, rights: ALL, volume: Volume { snapshot: true, owner: true } };
+    let sch = Schedule { every: 100, keep: 3, lock: 300 };
+    let mut log = vec![];
+    let list = |n: &mut dyn Node, r: u64| n.call(&me, 0, &req(msg::LIST_SNAPSHOTS, r, 1, &[]), &[]).0;
+    let mark = |period: u64| -> String { b"hp-sched".iter().copied().chain(period.to_le_bytes()).map(|b| format!("{b:02x}")).collect() };
+    // Off until it is set: a tick takes nothing.
+    assert_eq!(upload(n, &me, 1, 1, 0, &[chunk(2, 1)], b"v1").error, 0);
+    n.tick(1000);
+    assert_eq!(list(n, 1).raw(0), "[]");
+    n.schedule(Some(sch));
+    // Period 10: its snapshot, number 32 + 10, locked until 1300, labelled with the period.
+    n.tick(1000);
+    let l = list(n, 2);
+    let first = l.raw(0);
+    assert!(first.starts_with(&format!("[[{},", SCHEDULED + 10)) && first.ends_with(&format!(",1300,{}]]", mark(10))), "{first}");
+    // The same period again, and after the core forgot what it did (a restart): nothing more is taken.
+    n.tick(1050);
+    n.schedule(Some(sch));
+    n.tick(1060);
+    assert_eq!(list(n, 3).raw(0), first);
+    // A device can neither take one of the node's numbers nor delete a locked scheduled snapshot.
+    let (c, _) = n.call(&me, 1100, &req(msg::CREATE_SNAPSHOT, 4, 1, &[(0, V::U(SCHEDULED + 5)), (1, V::U(0)), (2, V::B(b"x".to_vec()))]), &[]);
+    assert_eq!(c.error, code::DENIED);
+    let (d, _) = n.call(&me, 1100, &req(msg::DELETE_SNAPSHOT, 5, 1, &[(0, V::U(SCHEDULED + 10))]), &[]);
+    assert_eq!((d.error, d.detail), (code::LOCKED, Some(1300)));
+    // A new version of the object in each of the next periods.
+    let mut gens = vec![];
+    for (i, now) in [1100u64, 1200, 1300, 1400].into_iter().enumerate() {
+        let base = 1 + i as u64;
+        let a = upload(n, &me, 1, 1, base, &[chunk(2, 10 + i as u8)], format!("v{}", base + 1).as_bytes());
+        assert_eq!(a.error, 0, "{a:?}");
+        n.tick(now);
+        let l = list(n, 10 + i as u64);
+        gens.push(l.raw(0).matches(&mark(0)[..16]).count());
+        log.push(l);
+    }
+    // Three are kept: period 10's goes when period 13's is taken (three periods old, its lock run out).
+    assert_eq!(gens, [2, 3, 3, 3], "scheduled snapshots after periods 11 to 14");
+    let last = list(n, 20).raw(0);
+    assert!(!last.contains(&mark(10)) && !last.contains(&mark(11)) && last.contains(&mark(12)) && last.contains(&mark(14)), "{last}");
+    // The owner restores period 12's: the object as it was then (the version uploaded at 1200).
+    let (r, _) = n.call(&owner, 1400, &req(msg::RESTORE_SNAPSHOT, 21, 1, &[(0, V::U(SCHEDULED + 12))]), &[]);
+    assert_eq!(r.error, 0, "{r:?}");
+    let (g, _) = n.call(&me, 1400, &req(msg::GET_OBJECT, 22, 1, &[(0, V::U(1))]), &[]);
+    assert_eq!(g.b(2), b"v3".to_vec());
+    log.extend([l, c, d, r, g]);
+    log
+}
+
+#[test]
+fn the_node_takes_its_own_snapshots_on_a_schedule_and_removes_expired_ones() {
+    let a = scheduled(&mut direct());
+    let b = scheduled(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
 }

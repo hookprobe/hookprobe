@@ -194,11 +194,13 @@ What would hold it:
   because freed metadata had left only holes too small for a chunk.
 
 **Still to do:**
-- **The daily reclaim is the service's call** (`Fs::reclaim`, after the day's snapshot is taken and the expired one
-  deleted). The kernel's storage service has a reclaim operation; nothing runs it on a schedule yet.
-- **The snapshot schedule itself does not exist.** The threat model (E3) says the node takes snapshots on a
-  schedule and locks each for a retention period. Nothing takes them yet. How often, how many are kept and how
-  long each is locked are the owner's settings within limits the operator sets; those limits are not decided.
+- **The daily reclaim** now runs inside the schedule above, so the service has only to turn the schedule on and
+  call `Core::tick`, which it does before every command. With no command for a day, nothing ticks: the service
+  needs a timer for that.
+- **The snapshot schedule: built in `hsp-core`** (operator's limits, 2026-12-13: one a day, 30 kept, each locked
+  for 30 days). `Core::tick` removes the expired ones, takes the day's, and runs the day's reclaim. It is off
+  until the service sets it, and it needs a wall-clock time from the service. Letting the owner change the limits
+  is a management command, not built.
 - **The bench-disk measurement** of one walk, on NVMe and on a USB hard disk.
 
 **Why the daily reclaim matters more than it looked.** An upload of one small object leaves about 77 blocks

@@ -172,6 +172,15 @@ detail is a generation or an index, never a secret.
   - It stops at the first damaged chunk and names it: a failed hash, or a block the device cannot read. The
     client may ask again from the chunk after it.
   - It does not repair. Repair from the secondary is the node's own work (`hpsf::replica::repair`).
+- **The node takes its own snapshots on a schedule** (threat model E3; `hsp_core::Schedule`, off until the
+  service sets it). The operator's limits (2026-12-13): one a day, 30 kept, each locked for 30 days.
+  - Each period the node removes the scheduled snapshots that are 30 periods old and unlocked, takes one, locks it,
+    and reclaims once. That reclaim is the day's walk (`snapshot-aware-reclaim.md`, option 0).
+  - Scheduled snapshots use numbers 32 to 63. A device cannot create a snapshot there (`DENIED`), so it cannot
+    stand in the schedule's way; devices use 0 to 31.
+  - A scheduled snapshot's label is `hp-sched` and the period number. It is not encrypted: the node wrote it.
+  - The node's clock must be wall-clock seconds that do not start again at a restart, because a lock is a time.
+  - A period whose snapshot is there already (taken before a restart) takes nothing and does not reclaim again.
 - **Snapshots are of the whole volume**, every namespace.
   - Taking or deleting one needs the snapshot right.
   - Restoring needs the owner's right, because it changes every namespace.
