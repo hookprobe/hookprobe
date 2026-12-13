@@ -8,7 +8,10 @@
 > comment in `os/kernel/kernel/src/main.rs`, `docs/compliance/cra-matrix.md`, `docs/adr/README.md`). An older
 > commit, issue or PR that says "ADR 0052" about the gate spine, the heal loop or G0–G6 / L1–L5 means this ADR.
 
-**Status:** 🟡 **Proposed (2026-11-08)** — operator review. Implementation landed on branch
+**Status:** ✅ **Accepted by the operator 2026-12-13** — was 🟡 Proposed (2026-11-08). The heal loop (D5) had not
+completed a live run at acceptance: a review that day found ten defects in it (fixed in PR #2332), and the
+one-time setup plus a watched live run are still owed ([ADR 0084](0084-software-factory-and-lessons.md) F0).
+*Original status text:* Proposed (2026-11-08) — operator review. Implementation landed on branch
 `worktree-autonomous-cicd` (tools/ci/**, 5 new workflows, root dependabot) and was validated
 locally (see *Evidence*); GitHub-side behaviour (autoheal issues/PRs, metal runner) activates
 after merge + the one-time setup in `tools/ci/README.md`.
