@@ -14,7 +14,8 @@ Governance (ADR 0011 C9 / CLAUDE.md tiers): the agent works in its OWN git workt
 (1) the deterministic autofix guard passes AND (2) the originally-red gate re-runs green in that
 worktree. Merging is always a human (Red tier). Every failure signature has an attempt budget
 so the loop cannot thrash; everything is reported to out/ci/heal/report.{json,md} and fed to the
-Cortex lifecycle log.
+Cortex lifecycle log. What each agent run reported it cost (ADR 0084 D9, tools/factory/cost.py) goes to
+the same places and to the job output `cost`; a cost that was not reported is null there, never 0.
 """
 import argparse
 import datetime
@@ -31,6 +32,32 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))   # tools/ci/heal â
 sys.path.insert(0, HERE)
 import classify  # noqa: E402  (sibling module)
 import autofix_guard  # noqa: E402
+
+
+
+def _factory_module(name):
+    """A module of tools/factory, or None. Imported HERE, when the loop starts and before any agent runs, from
+    this trusted checkout, so neither is first loaded after an agent has had the machine. These modules
+    are aids. If one is missing or broken the heal loop runs as it did before it existed."""
+    fdir = os.path.join(ROOT, "tools", "factory")
+    try:
+        sys.path.insert(0, fdir)
+        return __import__(name)
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if sys.path and sys.path[0] == fdir:
+            sys.path.pop(0)
+
+
+def _cost_module():
+    """tools/factory/cost.py (ADR 0084 D9): reads what the agent reports it cost. Without it every cost is
+    "not reported" and the agent is started exactly as before."""
+    return _factory_module("cost")
+
+
+COST = _cost_module()
+FACTORY_RUN = _factory_module("run")   # tools/factory/run.py, for the reviewer's lesson skeleton (F2b)
 
 GATE_DESC = {"g0": "hygiene + CI wiring", "g1": "static + unit", "g2": "QEMU boot gate",
              "g3": "Mission Control e2e", "g4": "supply chain", "g4r": "reproducibility", "g6": "metal"}
@@ -140,6 +167,9 @@ def render_prompt(decision, log_text):
 
 
 def invoke_agent(agent, wt, prompt_file, decision_file, timeout):
+    """(exit code, log tail, spend). `spend` is {"cost_usd", "usage"}: what the agent REPORTED it cost, or
+    None for each when it reported nothing (a `cmd:` agent, a crash, output that is not the expected JSON).
+    None is "not reported". It is never 0."""
     env = safe_env(HEAL_PROMPT_FILE=prompt_file, HEAL_DECISION_FILE=decision_file, HEAL_WORKTREE=wt)
     if agent == "claude":
         # The model key is the ONLY secret the agent process gets (use a dedicated, spend-limited key).
@@ -158,12 +188,17 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout):
                "--max-budget-usd", os.environ.get("HEAL_MAX_BUDGET_USD", "5"),
                "--allowedTools", "Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(python3:*),"
                "Bash(tools/ci/gates.sh:*),Bash(./validate.sh),Bash(git diff:*),Bash(git status),Bash(rg:*),Bash(grep:*)"]
+        # JSON output carries the run's reported cost (tools/factory/cost.py names the documentation).
+        cmd += COST.OUTPUT_FLAGS if COST else []
     elif agent.startswith("cmd:"):
         cmd = ["bash", "-c", agent[4:]]
     else:
         raise ValueError(agent)
     p = subprocess.run(cmd, cwd=wt, env=env, capture_output=True, text=True, timeout=timeout)
-    return p.returncode, (p.stdout or "")[-4000:] + (p.stderr or "")[-2000:]
+    if COST is None:
+        return p.returncode, (p.stdout or "")[-4000:] + (p.stderr or "")[-2000:], {"cost_usd": None, "usage": None}
+    log, cost_usd, usage = COST.agent_log(p.stdout, p.stderr, json_output=agent == "claude")
+    return p.returncode, log, {"cost_usd": cost_usd, "usage": usage}
 
 
 def autofix(decision, log_text, args, state, outdir):
@@ -201,11 +236,14 @@ def autofix(decision, log_text, args, state, outdir):
     before = trusted_snapshot()
     args.agent_invoked = True   # from here on a model may have run (and spent): this is an attempt
     emit_invoked(True)          # now, not at exit: a job timeout mid-agent must still count
-    rc, agent_out = invoke_agent(args.agent, wt, pf, df, args.agent_timeout)
+    rc, agent_out, spend = invoke_agent(args.agent, wt, pf, df, args.agent_timeout)
     with open(os.path.join(outdir, f"{sig}-a{n}.agent.log"), "w") as f:
         f.write(agent_out)
+    args.agent_costs = getattr(args, "agent_costs", []) + [spend["cost_usd"]]
+    emit_cost(args.agent_costs)   # now, like `invoked`: whatever happens next, the money is already spent
 
-    res = {"branch": branch, "worktree": wt, "base": base, "agent_rc": rc}
+    res = {"branch": branch, "worktree": wt, "base": base, "agent_rc": rc,
+           "cost_usd": spend["cost_usd"], "usage": spend["usage"]}
     if rc != 0:
         # An agent that errored (auth, credit, crash, budget cap) must never read as "no_change".
         res.update(status="agent_failed", detail=agent_out.strip()[-1500:] or f"agent exited {rc}")
@@ -256,7 +294,9 @@ def autofix(decision, log_text, args, state, outdir):
             f.write(patch)
         with open(os.path.join(args.emit_patch, "meta.json"), "w") as f:
             json.dump({"branch": branch, "base": base, "signature": sig, "gate": decision["gate"],
-                       "category": decision["category"], "notes": notes, "guard_flags": flags}, f, indent=2)
+                       "category": decision["category"], "notes": notes, "guard_flags": flags,
+                       # null = the agent reported no cost. Never 0 for "unknown".
+                       "cost_usd": spend["cost_usd"], "usage": spend["usage"]}, f, indent=2)
         res["patch"] = os.path.join(args.emit_patch, "autofix.patch")
     if args.push:
         pr = sh(GIT + ["push", "--no-verify", "-q", "-u", "origin", branch], cwd=wt)
@@ -267,11 +307,35 @@ def autofix(decision, log_text, args, state, outdir):
             if flags:
                 body += "\n**Reviewer: this change edits assertions â€” check each still tests something.**\n\n" + \
                         "".join("    " + l.replace("@", "(at)") + "\n" for l in flags)
+            body += lesson_stub(wt, base, decision["gate"], sig)
             p = sh(["gh", "pr", "create", "--draft", "--base", args.pr_base, "--head", branch,
                     "--title", f"autofix({decision['category']}): heal {decision['gate']}", "--body", body,
                     "--label", "autofix"], cwd=wt)
             res["pr"] = (p.stdout or p.stderr).strip()
     return res
+
+
+def lesson_stub(wt, base, gate, sig):
+    """The "Lesson to file (reviewer)" block for a draft PR body (ADR 0084 F2b), from tools/factory/run.py.
+    Text for a person to copy; nothing is written to the lesson store. "" when it cannot be built."""
+    try:
+        paths = [c["path"] for c in FACTORY_RUN.changed_files(base, "HEAD", cwd=wt)]
+        return "\n" + FACTORY_RUN.lesson_stub(paths, gate=gate, signature=sig)
+    except Exception:  # noqa: BLE001  (an aid; the proposal does not depend on it)
+        return ""
+
+
+def emit_cost(costs):
+    """Tell autoheal.yml what the agent run(s) of this job reported they cost: `cost=<number>`, or `cost=`
+    (empty). A total is written only when EVERY agent run reported one: a partial total would read as the
+    whole cost. Empty means "not reported": the record job writes `unreported`, never 0, and the monthly
+    dollar check (tools/factory/spend.py) then counts the run at its per-run cap."""
+    gho = os.environ.get("GITHUB_OUTPUT")
+    if not gho or not costs:
+        return
+    total = "" if COST is None or any(c is None for c in costs) else COST.fmt(sum(costs))
+    with open(gho, "a") as f:
+        f.write(f"cost={total}\n")   # an empty value replaces an earlier total: the last line wins
 
 
 def emit_invoked(invoked):
@@ -351,8 +415,11 @@ def main() -> int:
             d = r["decision"]
             f.write(json.dumps({"schema": 1, "kind": "heal", "session": "ci-heal", "ts": r["ts"],
                                 "summary": f"{d['gate']} {d['category']} -> {r['status']}"[:200],
-                                "detail": json.dumps({"sig": d["signature"], "ids": d["ids"],
-                                                      "branch": r.get("branch")})[:500]}) + "\n")
+                                # cost first: `detail` is cut at 500 characters and the cost must survive.
+                                # null = not reported (or no agent ran); it is never written as 0.
+                                "detail": json.dumps({"cost_usd": r.get("cost_usd"), "usage": r.get("usage"),
+                                                      "sig": d["signature"], "branch": r.get("branch"),
+                                                      "ids": d["ids"]})[:500]}) + "\n")
     ok = all(r["status"] in ("proposed", "transient_cleared", "dry_run") for r in report)
     return 0 if ok else 3
 

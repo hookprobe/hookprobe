@@ -49,6 +49,11 @@ clippy and QEMU signatures go to a person instead: about 10 of the 20. Gate-heal
    start. The workflow counters (`attempts < 2`, runs per month) are soft controls written by the workflows
    they limit; the key's limit is the only one an error in those workflows cannot exceed.
 2. Keep the per-run caps as they are ($5 heal, $3 docs-fix).
-3. **Record the cost of every run** (the agent's reported cost, or tokens) in the run's lifecycle event, so the
-   next estimate is measured. Not built yet; it belongs with ADR 0084 F2b.
+3. **Record the cost of every run** (the agent's reported cost, or tokens), so the next estimate is measured.
+   **Built, unverified against a live run** (2026-12-13): each heal and factory run records the cost its agent
+   reports (`tools/factory/cost.py`) in its `meta.json`, in the heal lifecycle event and in its issue comment;
+   `tools/factory/spend.py month` sums a month; and both workflows refuse to start a model once the recorded
+   month reaches `FACTORY_MAX_USD_PER_MONTH` (default 300). That cap is a second soft control, not a
+   replacement for recommendation 1. The recorded figure is the agent's client-side estimate, not the bill,
+   and no run has yet produced one. See `README.md`, "What a run cost".
 4. Re-estimate after 30 days of live runs and before enabling `mc-ui-fix` or the review step.

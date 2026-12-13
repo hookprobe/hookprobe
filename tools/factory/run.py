@@ -3,14 +3,18 @@
 """Factory run harness (ADR 0084 D2-D4): one issue-driven run of one task type. Trusted code; no model in here.
 
     run.py types check                      every tools/factory/types/*.json is a valid task type (gate g0)
-    run.py claim  --repo R --event FILE     label -> type, sender permission, monthly cap (factory.yml `claim`)
+    run.py claim  --repo R --event FILE     label -> type, sender permission, the monthly run cap and the monthly
+                                            dollar cap (factory.yml `claim`)
     run.py brief  --type T --event FILE     print the agent prompt: template + fenced issue text + active lessons
     run.py agent  --type T --event FILE --emit DIR [--agent claude|none|cmd:<shell>] [--run-gates]
                                             worktree outside the repo, agent, then the HARNESS commits, checks
                                             guard + scope, and writes factory.patch + meta.json
     run.py scope  --type-file F --base SHA  every changed file is inside the type's path scope and size limits
-    run.py pr-body --type-file F --meta M   the draft PR text (notes, evidence, guard FLAG lines, Refs #N)
-    run.py record --repo R --issue N        the one issue comment that states how the run ended
+    run.py pr-body --type-file F --meta M   the draft PR text (notes, evidence, guard FLAG lines, Refs #N, and a
+                                            lesson skeleton for the reviewer)
+    run.py lesson-stub --base SHA           that skeleton alone (autoheal.yml's propose job)
+    run.py record --repo R --issue N        the one issue comment that states how the run ended, and what the
+                                            model reported it cost
 
 A run ends in exactly one of four states (D2): success, flawed, blocked, manual. Every state but success
 carries a reason, and the reason is posted on the issue.
@@ -21,8 +25,9 @@ The issue title and body are UNTRUSTED (anyone can file an issue in a public rep
 the event file or the environment, never placed on a command line, cut to size, stripped of control
 characters, and fenced in the prompt between markers that carry a per-run random value.
 
-`scope`, `pr-body` and `types` need nothing but this file and the standard library, so factory.yml can copy
-this file out of the checkout before an agent-written patch is applied and run that copy.
+`scope`, `pr-body`, `lesson-stub` and `types` need nothing but this file and the standard library, so a
+workflow can copy this file out of the checkout before an agent-written patch is applied and run that copy.
+`agent`, `record` and `claim` also use tools/factory/cost.py (the reported cost of a run, ADR 0084 D9).
 """
 import argparse
 import datetime
@@ -46,10 +51,16 @@ HEAL_DIR = os.path.join(ROOT, "tools", "ci", "heal")
 STATES = ("success", "flawed", "blocked", "manual")
 RUN_MARK = "<!-- factory-run -->"      # a run in which a model was started: counted toward the monthly cap
 NOTE_MARK = "<!-- factory-note -->"    # a run that stopped before any model started: never counted
+HEAL_MARK = "<!-- autofix-attempt -->"   # autoheal.yml's record comment: a heal run in which a model was started
 BOT_LOGIN = "github-actions[bot]"      # the only author whose RUN_MARK comments count
 DEFAULT_MAX_RUNS = 20
 DEFAULT_BUDGET_USD = "3"
 MAX_BUDGET_USD = 20.0
+HEAL_BUDGET_USD = 5.0                  # autoheal.yml HEAL_MAX_BUDGET_USD, the cap of one heal run (kept in step by a test)
+DEFAULT_MAX_USD_PER_MONTH = 300.0      # docs/factory/spend-estimate-2026-12.md, recommendation 1
+MAX_USD_PER_MONTH = 5000.0
+# The words a comment must hold to be fetched at all; which comments COUNT is decided by exact lines.
+COMMENT_WORDS = ("factory-run", "autofix-attempt", "factory-cost")
 
 NOTES_FILE = "FACTORY-NOTES.md"
 MANUAL_FILE = "FACTORY-MANUAL.md"
@@ -385,10 +396,12 @@ def count_runs(comments: list, since: str) -> int:
 
 
 def fetch_comments(repo: str, since: str, gh_fn=None) -> list:
-    """Every issue comment in the repository touched since `since` that mentions the marker word. The listing
-    API, not search: search is a full-text index that lags and does not promise to index HTML comments."""
+    """Every issue comment in the repository touched since `since` that mentions a marker word (a factory run,
+    a heal attempt, a cost line). The listing API, not search: search is a full-text index that lags and does
+    not promise to index HTML comments."""
+    words = " or ".join(f'contains("{w}")' for w in COMMENT_WORDS)
     out = (gh_fn or gh)("api", "--paginate", f"repos/{repo}/issues/comments?since={since}&per_page=100", "-q",
-                        '.[] | select((.body // "") | contains("factory-run")) '
+                        f'.[] | select((.body // "") | ({words})) '
                         "| {body, created_at, login: .user.login, type: .user.type}")
     found, dec, pos = [], json.JSONDecoder(), 0
     while True:
@@ -398,6 +411,85 @@ def fetch_comments(repo: str, since: str, gh_fn=None) -> list:
             return found
         obj, pos = dec.raw_decode(out, pos)
         found.append(obj)
+
+
+def _cost():
+    """tools/factory/cost.py. Imported on first use, so the subcommands that run from a lone copy of this file
+    (scope, pr-body, lesson-stub, types) never need it."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import cost
+    return cost
+
+
+def run_caps(env=None) -> dict:
+    """The spend cap of ONE run, per kind, in dollars: what a run that reported no cost is counted at."""
+    env = os.environ if env is None else env
+    return {"factory": float(budget_usd(env.get("FACTORY_MAX_BUDGET_USD", ""))), "heal": HEAL_BUDGET_USD}
+
+
+def month_spend(comments: list, since: str, until: str = None, caps: dict = None) -> dict:
+    """Pure. What the runs recorded in `comments` cost, heal and factory apart, for created_at in
+    [since, until). The same rule as count_runs for what a run is: a comment the Actions bot wrote, with the
+    run marker (RUN_MARK, or HEAL_MARK for a heal attempt) alone on a line. Its cost is the `factory-cost`
+    line, alone on a line, exactly (cost.read_line). Per kind:
+
+      runs        comments with the run marker
+      reported    ... whose cost line holds a number; `usd` is their sum
+      unreported  ... whose cost line says `unreported`: a model ran and its cost is unknown
+      legacy      ... with no cost line at all: written before cost recording existed (no heal or factory run
+                  had started a model by then), so they are listed and add no dollars
+
+    `usd` is the sum of what was reported. `usd_capped` is the figure the monthly dollar cap is checked
+    against: it adds every UNREPORTED run at its per-run cap (the most it can have spent), because an unknown
+    cost must never be treated as zero."""
+    cost, caps = _cost(), run_caps() if caps is None else caps
+    out = {k: {"runs": 0, "reported": 0, "unreported": 0, "legacy": 0, "usd": 0.0} for k in ("heal", "factory")}
+    for c in comments:
+        if c.get("login") != BOT_LOGIN or str(c.get("type")) != "Bot":
+            continue
+        created = str(c.get("created_at") or "")
+        if created < since or (until and created >= until):
+            continue
+        lines = [ln.strip() for ln in str(c.get("body") or "").splitlines()]
+        kind = "factory" if RUN_MARK in lines else "heal" if HEAL_MARK in lines else None
+        if kind is None:
+            continue   # a cost line without a run marker records no run
+        k = out[kind]
+        k["runs"] += 1
+        found, usd = cost.read_line(c.get("body"))
+        if not found:
+            k["legacy"] += 1
+        elif usd is None:
+            k["unreported"] += 1
+        else:
+            k["reported"] += 1
+            k["usd"] += usd
+    out["usd"] = out["heal"]["usd"] + out["factory"]["usd"]
+    out["usd_capped"] = out["usd"] + sum(out[k]["unreported"] * caps[k] for k in ("heal", "factory"))
+    out["caps"] = dict(caps)
+    return out
+
+
+def max_usd(raw) -> float:
+    """The monthly dollar cap from vars.FACTORY_MAX_USD_PER_MONTH: a plain number in (0, 5000]. Unset, or
+    anything else, is the default (300). Unlike the run cap, a mistyped value cannot raise the cap or remove
+    it: it falls back to the default, which is a cap."""
+    raw = (raw or "").strip()
+    if re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,2})?", raw) and 0 < float(raw) <= MAX_USD_PER_MONTH:
+        return float(raw)
+    return DEFAULT_MAX_USD_PER_MONTH
+
+
+def usd_cap_reason(spend: dict, limit: float) -> str:
+    """"" while the month's recorded dollars are under `limit`; otherwise the reason a run is refused."""
+    if spend["usd_capped"] < limit:
+        return ""
+    unrep = spend["heal"]["unreported"] + spend["factory"]["unreported"]
+    return (f"monthly dollar cap reached: ${spend['usd_capped']:.2f} recorded this calendar month across heal and "
+            f"factory runs ({unrep} run(s) reported no cost and are counted at their per-run cap), cap "
+            f"${limit:.2f} (repository variable FACTORY_MAX_USD_PER_MONTH). This is a soft control; the hard "
+            f"limit is the one set on the model key")
 
 
 def sender_may_run(repo: str, login: str, gh_fn=None) -> tuple:
@@ -427,7 +519,7 @@ def max_runs(raw) -> int:
 
 
 def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types_dir: str = TYPES_DIR,
-          root: str = ROOT) -> dict:
+          root: str = ROOT, usd_raw: str = "", env=None) -> dict:
     """Decide whether this label event starts a run. `type` empty = the label is not a factory type: say
     nothing. Otherwise `proceed` true, or a state and a reason for the record job to post."""
     res = {"proceed": "false", "type": "", "issue": "", "gates": "", "toolchain": "", "state": "", "reason": ""}
@@ -453,12 +545,21 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         return stop("blocked", "not authorised: " + why)
     try:
         cap = max_runs(cap_raw)
-        used = count_runs(fetch_comments(repo, month_start(now), gh_fn), month_start(now))
+        comments = fetch_comments(repo, month_start(now), gh_fn)
+        used = count_runs(comments, month_start(now))
     except Exception as e:  # noqa: BLE001  (fail closed: an uncounted month is a refused run)
         return stop("blocked", f"the monthly run count could not be established: {public(str(e), 200)}")
     if used >= cap:
         return stop("blocked", f"monthly cap reached: {used} factory run(s) started this calendar month, "
                                f"cap {cap} (repository variable FACTORY_MAX_RUNS_PER_MONTH)")
+    # The dollar cap, heal and factory runs together. A refusal here stops before any model starts, so the
+    # run is not counted. Fail closed: a sum that cannot be established is a refused run.
+    try:
+        over = usd_cap_reason(month_spend(comments, month_start(now), None, run_caps(env)), max_usd(usd_raw))
+    except Exception as e:  # noqa: BLE001
+        return stop("blocked", f"the monthly spend could not be established: {public(str(e), 200)}")
+    if over:
+        return stop("blocked", over)
     res["proceed"] = "true"
     return res
 
@@ -516,7 +617,9 @@ def leaked(texts: list, env=None) -> bool:
 
 def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: int) -> tuple:
     """Start the agent the way heal.invoke_agent does (same env allow-list, same key rule, same permission
-    mode and spend cap), with this type's tool list instead of the heal loop's."""
+    mode and spend cap), with this type's tool list instead of the heal loop's. Returns (exit code, log tail,
+    {"cost_usd", "usage"}): what the agent REPORTED it cost, None when it reported nothing. Never 0 for unknown."""
+    cost = _cost()
     env = heal.safe_env(FACTORY_PROMPT_FILE=prompt_file, FACTORY_WORKTREE=wt)
     if agent == "claude":
         # The model key is the ONLY secret the agent process gets. In CI it is the auth; locally it is
@@ -531,6 +634,7 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
                "--allowedTools", t["agent_tools"]]
         if t.get("agent_deny_tools"):
             cmd += ["--disallowedTools", t["agent_deny_tools"]]
+        cmd += cost.OUTPUT_FLAGS   # JSON output carries the reported cost (cost.py names the documentation)
     elif agent.startswith("cmd:"):
         cmd = ["bash", "-c", agent[4:]]
     else:
@@ -538,8 +642,10 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
     try:
         p = subprocess.run(cmd, cwd=wt, env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return 124, f"the agent did not finish in {timeout} s"
-    return p.returncode, (p.stdout or "")[-4000:] + (p.stderr or "")[-2000:]
+        # It spent something before it was stopped, and said nothing: not reported.
+        return 124, f"the agent did not finish in {timeout} s", {"cost_usd": None, "usage": None}
+    log, cost_usd, usage = cost.agent_log(p.stdout, p.stderr, json_output=agent == "claude")
+    return p.returncode, log, {"cost_usd": cost_usd, "usage": usage}
 
 
 INVOKED = [False]   # set the moment an agent process is about to start; survives a later harness error
@@ -551,7 +657,7 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     `--agent none`. `emit` receives factory.patch + meta.json, and only when the state is success: it is the
     one directory factory.yml hands to the next job. The prompt and the agent's output go to `log_dir`,
     which stays on the runner (a model's raw output is not published)."""
-    heal = _heal()
+    heal, cost = _heal(), _cost()   # both loaded from the trusted tree BEFORE any agent runs
     log_dir = log_dir or os.path.join(emit, os.pardir, "log")
     os.makedirs(emit, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
@@ -590,9 +696,13 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
 
     res["invoked"] = INVOKED[0] = True
     emit_outputs(invoked="true")   # now, not at exit: a job that times out mid-agent still spent a run
-    rc, agent_out = invoke_agent(heal, agent, wt, prompt_file, t, timeout)
+    rc, agent_out, spend = invoke_agent(heal, agent, wt, prompt_file, t, timeout)
     with open(os.path.join(log_dir, "agent.log"), "w", encoding="utf-8") as f:
         f.write(agent_out)
+    # None = the agent reported no cost. It stays None all the way to the record comment (`unreported`).
+    res.update(cost_usd=spend["cost_usd"], usage=spend["usage"])
+    if cost.fmt(spend["cost_usd"]):
+        emit_outputs(cost=cost.fmt(spend["cost_usd"]))   # now, like `invoked`: the money is already spent
 
     def end(state, reason):
         res.update(state=state, reason=public(reason) or "(no reason given)")
@@ -649,13 +759,45 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
         f.write(patch)
     with open(os.path.join(emit, "meta.json"), "w", encoding="utf-8") as f:
         json.dump({"type": t["name"], "issue": issue["number"], "base": base_sha, "notes": notes,
-                   "guard_flags": flags}, f, indent=2)
+                   "guard_flags": flags, "cost_usd": spend["cost_usd"], "usage": spend["usage"]}, f, indent=2)
     res.update(state="success", reason="patch produced; guard and scope passed", patch=os.path.join(emit, "factory.patch"))
     return res
 
 
 # ---------------------------------------------------------------- propose / record
-def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "") -> str:
+SIG_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
+
+
+def lesson_stub(paths, gate: str = "", signature: str = "", issue: int = None, today: str = None) -> str:
+    """The "Lesson to file (reviewer)" block that ends a draft PR body (ADR 0084 F2b): a front matter skeleton
+    in the format of docs/factory/README.md, status `candidate`, for a PERSON to copy into a lesson file.
+
+    Nothing is written to the lesson store here (docs/factory/ is a protected path) and this text is given to
+    no run: a lesson reaches a prompt only as a reviewed file with status `active` (D6). The skeleton is an
+    indented code block, and the file names in it, which an agent chose, are defused like any other
+    agent-written text."""
+    today = today or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    shown = [public(p, 200) for p in list(paths or [])[:GUARD_MAX_FILES] if isinstance(p, str) and p.strip()]
+    fm = ["---", "id: NNNN", "title: (one sentence, the rule itself)", "status: candidate", f"date: {today}", "paths:"]
+    fm += [f"  - {p}" for p in shown] or ["  - (the paths this lesson applies to)"]
+    fm += ["evidence:", "  - PR #NNNN (this pull request)"]
+    if issue:
+        fm.append(f"  - issue #{int(issue)}")
+    if gate in KNOWN_GATES:
+        fm.append(f"gate: {gate}")
+    if SIG_RX.fullmatch(signature or ""):
+        fm.append(f"signature: {signature}")
+    fm += ["---", "**What happened.** (the reviewer writes this)", "**Rule.**", "**How to apply.**"]
+    return "\n".join(
+        ["### Lesson to file (reviewer)", "",
+         "Did this run show something a later run should start from? If so, copy the block below to",
+         "`docs/factory/lessons/NNNN-short-slug.md` (the next free number), write the body, and open a pull",
+         "request of your own. If not, ignore it. Nothing was written to the lesson store, and this block is",
+         "given to no run.", ""]
+        + ["    " + ln for ln in fm] + [""])
+
+
+def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=None) -> str:
     """The draft PR text. `meta` came out of the agent job, so it is data: only a string `notes` is used,
     cut to size, with mentions and HTML comments defused. FLAG lines are agent-written text as well."""
     notes = meta.get("notes") if isinstance(meta, dict) else None
@@ -676,7 +818,7 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "") -> str
         out += ["", "**Reviewer: this change edits assertions. Check each still tests something.**", ""]
         out += ["    " + f for f in flags]
     out += ["", f"Refs #{int(issue)}", ""]
-    return "\n".join(out)
+    return "\n".join(out) + lesson_stub(paths, issue=issue)
 
 
 def final_state(f: dict) -> tuple:
@@ -721,17 +863,28 @@ FOLLOW_UP = {
 
 
 def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_url: str = "",
-                   counted: bool = False) -> str:
+                   counted: bool = False, cost_raw: str = "") -> str:
     """The one comment a run leaves on its issue. The run marker is on its own line, and only when a model
-    was started; everything a job produced is defused before it is posted."""
+    was started; everything a job produced is defused before it is posted.
+
+    A counted run also carries what the model reported it cost: one `factory-cost` line of its own, built here
+    from `cost_raw`, which came out of the agent job and is used only if it is a plain number (cost.checked).
+    Anything else, an empty value included, is written `unreported`. It is never written as 0."""
     assert state in STATES, state
-    out = [RUN_MARK if counted else NOTE_MARK,
-           f"**Factory run `{public(type_name, 60)}`: {state}**", "", public(reason) or "(no reason recorded)", ""]
+    out = [RUN_MARK if counted else NOTE_MARK]
+    usd = None
+    if counted:
+        cost = _cost()
+        usd = cost.valid_cost(float(cost.checked(cost_raw))) if cost.checked(cost_raw) else None
+        out.append(cost.cost_line(usd))
+    out += [f"**Factory run `{public(type_name, 60)}`: {state}**", "", public(reason) or "(no reason recorded)", ""]
     if PR_RX.fullmatch(pr or ""):
         out.append(f"- draft pull request: {pr}")
     if re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/attempts/\d+)?", run_url or ""):
         out.append(f"- run: {run_url}")
     out.append(f"- counted toward the monthly cap: {'yes' if counted else 'no (no model was started)'}")
+    if counted:
+        out.append(f"- {_cost().human_line(usd)} (the agent's own estimate, not the bill)")
     out += ["", FOLLOW_UP[state]]
     return "\n".join(out) + "\n"
 
@@ -773,6 +926,11 @@ def main(argv=None) -> int:
         g.add_argument("--type-file", help="a trusted copy of the type file, taken before a patch was applied")
     sp.add_argument("--base", required=True)
     sp.add_argument("--head", default="HEAD")
+    pb.add_argument("--base", help="the commit the change sits on: its changed paths go into the lesson skeleton")
+    ls = sub.add_parser("lesson-stub", help="print the reviewer's lesson skeleton for the change base..HEAD")
+    ls.add_argument("--base", required=True)
+    ls.add_argument("--gate", default="")
+    ls.add_argument("--signature", default="")
     pb.add_argument("--meta", required=True)
     pb.add_argument("--guard-out")
     pb.add_argument("--issue", required=True, type=int)
@@ -796,7 +954,8 @@ def main(argv=None) -> int:
 
     if a.cmd == "claim":
         with open(a.event, encoding="utf-8") as f:
-            res = claim(json.load(f), a.repo, os.environ.get("FACTORY_MAX_RUNS_PER_MONTH", ""))
+            res = claim(json.load(f), a.repo, os.environ.get("FACTORY_MAX_RUNS_PER_MONTH", ""),
+                        usd_raw=os.environ.get("FACTORY_MAX_USD_PER_MONTH", ""))
         emit_outputs(**res)
         print("claim:", json.dumps(res))
         return 0
@@ -818,7 +977,7 @@ def main(argv=None) -> int:
                             run_gates=a.run_gates, log_dir=log_dir)
         except Exception as e:  # noqa: BLE001  (a harness failure is still a recorded outcome, never a silent stop)
             res = {"state": "blocked", "reason": public(f"harness error: {type(e).__name__}: {e}"),
-                   "invoked": INVOKED[0]}
+                   "invoked": INVOKED[0], "cost_usd": None}
         os.makedirs(log_dir, exist_ok=True)
         with open(os.path.join(log_dir, "result.json"), "w", encoding="utf-8") as f:
             json.dump(res, f, indent=2)
@@ -850,8 +1009,20 @@ def main(argv=None) -> int:
         if a.guard_out and os.path.isfile(a.guard_out):
             with open(a.guard_out, encoding="utf-8", errors="replace") as f:
                 guard_out = f.read()
+        try:
+            paths = [c["path"] for c in changed_files(a.base, "HEAD")] if a.base else []
+        except Exception:  # noqa: BLE001  (the skeleton is an aid; the PR body does not depend on it)
+            paths = []
         with open(a.out, "w", encoding="utf-8") as f:
-            f.write(pr_body(t, meta, guard_out, a.issue, os.environ.get("R_RUN_URL", "")))
+            f.write(pr_body(t, meta, guard_out, a.issue, os.environ.get("R_RUN_URL", ""), paths))
+        return 0
+
+    if a.cmd == "lesson-stub":
+        try:
+            paths = [c["path"] for c in changed_files(a.base, "HEAD")]
+        except Exception:  # noqa: BLE001
+            paths = []
+        sys.stdout.write(lesson_stub(paths, gate=a.gate, signature=a.signature))
         return 0
 
     if a.cmd == "record":
@@ -861,7 +1032,7 @@ def main(argv=None) -> int:
         f = {k[2:].lower(): v for k, v in os.environ.items() if k.startswith("R_")}
         state, reason = final_state(f)
         body = record_comment(state, reason, f.get("type", ""), f.get("pr", ""), f.get("run_url", ""),
-                              counted=f.get("invoked") == "true")
+                              counted=f.get("invoked") == "true", cost_raw=f.get("cost", ""))
         print(body)
         if not a.dry_run:
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tf:
