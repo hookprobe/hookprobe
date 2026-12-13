@@ -541,6 +541,10 @@ impl<'c> Core<'c> {
     /// Answer one control message `msg` from the device `who`, with its bulk `data` (a chunk to store; empty
     /// otherwise), at time `now` (seconds). The answer goes into `out`, a chunk read into `data_out`.
     ///
+    /// `data_out` is also the core's scratch for a list page (the manifests or labels on their way into the
+    /// answer), so it holds at least [`MANIFEST_MAX`] bytes. Only the first [`Reply::data`] bytes of it are to be
+    /// sent; a list answers 0.
+    ///
     /// [`Wait`]: the engine needs the device; serve it and call again with the same arguments. Only one command is
     /// under way at a time: another one meanwhile is answered [`code::BUSY`].
     #[allow(clippy::too_many_arguments)]
@@ -1240,9 +1244,14 @@ impl<'c> Core<'c> {
                     Ok(())
                 })?;
                 let cursor = u32::try_from(cursor).map_err(|_| refuse(code::BAD_MESSAGE))?;
-                let limit = (limit as usize).clamp(1, LIST_MAX);
+                // The manifests of the page are kept in `data_out` while it is built (a list sends no bulk data):
+                // not on the stack, which in the kernel's service is small. As many entries as it holds.
+                let page = &mut *data_out;
+                let limit = (limit as usize).clamp(1, LIST_MAX).min(page.len() / MANIFEST_MAX);
+                if limit == 0 {
+                    return Err(refuse(code::TOO_LARGE));
+                }
                 let mut entries = [(0u32, 0u64, 0usize, 0usize); LIST_MAX];
-                let mut manifests = [[0u8; MANIFEST_MAX]; LIST_MAX];
                 // A page ends where the answer's buffer does: the cursor names the first entry left out.
                 let fit = out.len().saturating_sub(ROOM);
                 let (n, next) = step(fs, |fs| {
@@ -1256,7 +1265,7 @@ impl<'c> Core<'c> {
                             return Ok((n, Some(id as u32)));
                         }
                         let info = fs.object(id)?.ok_or(FsError::Corrupt)?;
-                        let m = manifests.get_mut(n).ok_or(FsError::Size)?;
+                        let m = page.get_mut(n * MANIFEST_MAX..(n + 1) * MANIFEST_MAX).ok_or(FsError::Size)?;
                         let len = fs.read_manifest(id, m)?;
                         used += ENTRY + len;
                         if n > 0 && used > fit {
@@ -1275,7 +1284,7 @@ impl<'c> Core<'c> {
                     w.map(3);
                     w.uint(0);
                     w.array(n as u64);
-                    for (e, m) in entries.iter().zip(&manifests).take(n) {
+                    for (e, m) in entries.iter().zip(page.chunks(MANIFEST_MAX)).take(n) {
                         w.array(4);
                         w.uint(u64::from(e.0));
                         w.uint(e.1);
@@ -1423,17 +1432,23 @@ impl<'c> Core<'c> {
                     Ok(())
                 })?;
                 // A page of snapshots in one step: as many as the event loop's cache holds with their labels.
+                // The labels are kept in `data_out` while the page is built, as a list of objects keeps manifests.
+                let page = &mut *data_out;
+                let limit = LIST_MAX.min(page.len() / object::LABEL_MAX);
+                if limit == 0 {
+                    return Err(refuse(code::TOO_LARGE));
+                }
                 let mut entries = [(0u64, 0u64, 0u64, 0usize); LIST_MAX];
-                let mut labels = [[0u8; object::LABEL_MAX]; LIST_MAX];
                 let fit = out.len().saturating_sub(ROOM);
                 let (n, next) = step(fs, |fs| {
                     let (mut n, mut used) = (0, 0usize);
                     for number in cursor.min(object::MAX_SNAPSHOTS)..object::MAX_SNAPSHOTS {
                         let Some(info) = fs.snapshot(number)? else { continue };
-                        if n == LIST_MAX {
+                        if n == limit {
                             return Ok((n, Some(number)));
                         }
-                        let l = labels.get_mut(n).ok_or(FsError::Size)?;
+                        let l = page.get_mut(n * object::LABEL_MAX..(n + 1) * object::LABEL_MAX).ok_or(FsError::Size)?;
+                        let l: &mut [u8; object::LABEL_MAX] = l.try_into().map_err(|_| FsError::Size)?;
                         let len = fs.snapshot_label(number, l)?;
                         used += ENTRY + len;
                         if n > 0 && used > fit {
@@ -1450,7 +1465,7 @@ impl<'c> Core<'c> {
                     w.map(2);
                     w.uint(0);
                     w.array(n as u64);
-                    for (e, l) in entries.iter().zip(&labels).take(n) {
+                    for (e, l) in entries.iter().zip(page.chunks(object::LABEL_MAX)).take(n) {
                         w.array(4);
                         w.uint(e.0);
                         w.uint(e.1);
