@@ -5,13 +5,19 @@
     lessons.py check                         every file under docs/factory/lessons/ is well-formed
     lessons.py match [--all-states] PATH...  lessons whose `paths` globs match any PATH (active only by default)
     lessons.py match --gate g1 --signature S active lessons recorded against a gate or a failure signature
+    lessons.py events --base REV --head REV [--out FILE]
+                                             one schema-1 `lesson` lifecycle event per lesson file added,
+                                             changed or removed between two revisions (D6: the graph is an index)
 
 Deterministic on purpose: no model, no index, no network. The files are the source of truth.
 """
 import argparse
+import datetime
 import fnmatch
+import json
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -147,6 +153,85 @@ def check(directory: str = LESSONS) -> list:
     return out
 
 
+# ---------------------------------------------------------------- lifecycle events (ADR 0084 D6, ADR 0013)
+LESSONS_REL = "docs/factory/lessons"
+ZERO_REV = re.compile(r"^0{40}$|^0{64}$")     # what a push event gives as `before` when the branch is new
+DETAIL_CAP = 500                              # the schema-1 `detail` length every other producer keeps to
+SUMMARY_CAP = 200
+
+
+def _git(cwd: str, *args) -> str:
+    p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=cwd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError(f"git {args[0]}: {p.stderr.strip()[:300]}")
+    return p.stdout
+
+
+def _front_matter(name: str, text):
+    """The front matter of one revision of a lesson file, or None when the file is absent or not valid."""
+    if text is None or problems(name, text):
+        return None
+    return parse(text)[0]
+
+
+def _detail(doc: dict) -> str:
+    """`detail` as JSON that still parses after the 500-character limit: paths are dropped from the end, and
+    counted, until it fits. (A cut JSON string is not JSON.)"""
+    doc = dict(doc)
+    while True:
+        text = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+        if len(text) <= DETAIL_CAP:
+            return text
+        if doc.get("paths"):
+            doc["paths"] = doc["paths"][:-1]
+            doc["paths_cut"] = doc.get("paths_cut", 0) + 1
+        elif doc.get("enforced_by") or doc.get("signature"):
+            doc["enforced_by"] = doc["signature"] = ""
+        else:
+            return json.dumps({"id": doc["id"], "change": doc["change"], "status": doc["status"], "sha": doc["sha"]})
+
+
+def lesson_events(base: str, head: str, cwd: str = ROOT, session: str = None) -> list:
+    """Pure with respect to the repository: the schema-1 events for base..head, in file order. One event per
+    lesson file that was added, changed or removed. The envelope is the one tools/ci/cortex/ci_to_cortex.py
+    writes: schema, kind, session, ts, summary, detail (a JSON string).
+
+    `ts` is the commit time of `head`, so the same range always gives the same events. A revision of a file
+    that does not pass `problems` has status `invalid`: the event records that a change happened, not what an
+    unreadable file claims."""
+    sha = _git(cwd, "rev-parse", "--verify", f"{head}^{{commit}}").strip()
+    _git(cwd, "rev-parse", "--verify", f"{base}^{{commit}}")
+    when = _git(cwd, "show", "-s", "--format=%cI", sha).strip()
+    ts = datetime.datetime.fromisoformat(when).astimezone(datetime.timezone.utc).isoformat(timespec="seconds")
+    if session is None:
+        session = f"ci-{os.environ.get('GITHUB_WORKFLOW') or 'local'}-{os.environ.get('GITHUB_RUN_ID') or 'local'}"
+    raw = _git(cwd, "diff", "--name-status", "--no-renames", "-z", base, sha, "--", LESSONS_REL).split("\0")
+    out = []
+    for code, path in sorted(zip(raw[0::2], raw[1::2]), key=lambda cp: cp[1]):
+        name = os.path.basename(path)
+        m = NAME.match(name)
+        if not m or os.path.dirname(path) != LESSONS_REL:
+            continue
+        change = {"A": "added", "D": "removed"}.get(code[:1], "changed")
+        before = _front_matter(name, _git(cwd, "show", f"{base}:{path}")) if change != "added" else None
+        after = _front_matter(name, _git(cwd, "show", f"{sha}:{path}")) if change != "removed" else None
+        status = "removed" if change == "removed" else (after["status"] if after else "invalid")
+        shown = after or before or {}
+        detail = {"id": m.group(1), "change": change, "status": status}
+        if change != "added":
+            detail["previous"] = before["status"] if before else "invalid"
+        detail.update(paths=list(shown.get("paths") or []), gate=shown.get("gate", ""),
+                      signature=shown.get("signature", ""), enforced_by=shown.get("enforced_by", ""),
+                      sha=sha, file=path)
+        moved = change == "changed" and detail["previous"] != status
+        summary = (f"lesson {m.group(1)} {change}: "
+                   + (f"{detail['previous']} -> {status}" if moved else status)
+                   + f" — {shown.get('title', '(no readable title)')}")
+        out.append({"schema": 1, "kind": "lesson", "session": session[:40], "ts": ts,
+                    "summary": summary[:SUMMARY_CAP], "detail": _detail(detail)})
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -156,7 +241,29 @@ def main(argv=None) -> int:
     mp.add_argument("--gate", default="", help="also lessons recorded against this gate (active only)")
     mp.add_argument("--signature", default="", help="also lessons recorded against this failure signature")
     mp.add_argument("paths", nargs="*")
+    ep = sub.add_parser("events", help="records only: nothing reads these events to act")
+    ep.add_argument("--base", required=True, help="the revision before the change (a push event's `before`)")
+    ep.add_argument("--head", required=True)
+    ep.add_argument("--out", help="append the events to this JSONL file (default: print them)")
     a = ap.parse_args(argv)
+    if a.cmd == "events":
+        if ZERO_REV.match(a.base):
+            print("lessons: no base revision (a new branch); no events")
+            return 0
+        try:
+            evs = lesson_events(a.base, a.head)
+        except Exception as e:  # noqa: BLE001
+            print(f"FAIL: lesson events for {a.base[:40]}..{a.head[:40]} could not be built: {e}", file=sys.stderr)
+            return 1
+        lines = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in evs)
+        if a.out:
+            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+            with open(a.out, "a", encoding="utf-8") as f:
+                f.write(lines)
+            print(f"lessons: {len(evs)} lesson event(s) -> {a.out}")
+        else:
+            sys.stdout.write(lines)
+        return 0
     if a.cmd == "check":
         bad = check()
         for b in bad:
