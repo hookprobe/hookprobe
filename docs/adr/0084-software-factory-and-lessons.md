@@ -168,17 +168,27 @@ Not measured: number of agents, lines of code, PR counts on their own.
 | F0 | #2327 merged (the #2328 fixes landed in #2332). ADR 0063 decided: accepted 2026-12-13. **Still owed:** set the two repository secrets and run `tools/ci/heal/drill.sh` (`honest`, `cheat-ignore`, `cheat-protected`). Observe one live autoheal run end to end | operator |
 | F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons; `lessons.py check` and its tests run in g0; the lesson store is a protected path | done (2026-12-13) |
 | F2a | Heal prompt receives the active lessons recorded against the failing gate or signature | done (2026-12-13); not yet seen in a live run |
-| F2b | Each heal and factory proposal carries a `candidate` lesson stub in its draft PR body for the reviewer to file; the cost each run reports is recorded, with a monthly dollar cap (D9) | done (#2342, 2026-12-14); not yet seen in a live run. `lesson` lifecycle events are **not built** |
-| F3 | `factory.yml`: `claim → agent → regate → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue | done (#2341, 2026-12-13); **never executed**. The independent review step of D2 is **not built**: the reviewer is the person reading the draft PR |
+| F2b | Each heal and factory proposal carries a `candidate` lesson stub in its draft PR body for the reviewer to file; the cost each run reports is recorded, with a monthly dollar cap (D9); `lesson` lifecycle events on every push that changes a lesson file | done (#2342 and #2356, 2026-12-13); not yet seen in a live run |
+| F3 | `factory.yml`: `claim → agent → regate → review → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue. The independent review of D2 is a second model call with no tools that can refuse and cannot approve | done (#2341, #2357, 2026-12-13); **never executed on GitHub**. Exercised only by `tools/factory/drill.sh` (20 scenarios, the workflow's own job scripts with stand-ins for `gh` and the model). The review step is not in `autoheal.yml` |
 | F3a | First live run: create the label `factory:docs-fix`, label one small docs issue, watch it end to end. With no model key the run must end `blocked` at zero cost, which still exercises the trigger, the permission check, the caps and the record comment | operator (label, issue and key are the operator's to create) |
-| F4 | Path-claim check; `OWNERSHIP.md` §5 retired | not started; design after the first live runs. The `code-developer.md` sentence (D5) is done (#2337) |
+| F4 | Path-claim check; `OWNERSHIP.md` §5 retired | first half done (#2356, 2026-12-13): a proposal that shares a file with another open `factory/*` or `autofix/*` pull request is not pushed. It runs after the model is paid for, is racy for simultaneous runs and does not see people's branches. §5 not retired. The `code-developer.md` sentence (D5) is done (#2337) |
 | F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | not started |
 | F6 | `cleanup` run on a schedule; first monthly measurement (D9) | not started; `tools/factory/spend.py month` gives the spend half of the measurement |
 
-**Order from here (2026-12-14).** F0 and F3a come before F4 to F6 and before the review step: nothing in the factory
-has run on GitHub yet, and lesson 0003 (an automation that has only been validated locally is a design) applies to
-the factory itself. A known first issue for F3a: `docs/architecture/htp-v2-formal-analysis.md` links to four
-ProVerif files under `legacy/linux-tier/security/formal/` that are not in the repository.
+**Order from here (2026-12-13, after an outside audit of `main` the same day).** Prove before building:
+
+1. **P0, operator.** F3a (label, one blocked run without a key, then one real `docs-fix` run through review to a
+   draft PR) and F0 (the two secrets, the three heal drills, one watched autoheal run). The D5 kernel question
+   below. Nothing else is added to the factory until these are done: lesson 0003 applies to the factory itself.
+2. **P1.** Promote evidence-backed lessons by reviewed PR and see one retrieved in a live run; show the ADR's exit
+   test (a repeated signature fixed faster and cheaper); add the review step to `autoheal.yml`; move the overlap
+   check ahead of the model call.
+3. **P2.** A per-type evaluation fixture that the run cannot edit (acceptance criteria outside the writable scope,
+   D7) before any type beyond `docs-fix`; then `mc-ui-fix` (F5), `cleanup` (F6) and the D9 report. Scheduling
+   across tasks, product-incident intake and hardware-test requests stay out of scope (D10, D4) until then.
+
+A known first issue for F3a: `docs/architecture/htp-v2-formal-analysis.md` links to four ProVerif files under
+`legacy/linux-tier/security/formal/` that are not in the repository.
 
 Exit test for the whole ADR: a second failure with the same signature is fixed faster and with less spend than
 the first, because the run started from the lesson. If that cannot be shown by F6, D6 is revisited.
