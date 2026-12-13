@@ -1131,3 +1131,63 @@ fn a_chunk_goes_up_and_comes_down_in_parts() {
     let b = in_parts(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
 }
+
+/// A node on the heap, carried to the one thread that uses it.
+struct Carry(Box<Looped>);
+// SAFETY: the node is moved to one thread and never touched by another.
+unsafe impl Send for Carry {}
+
+/// Run one of the scripts through the event loop on a thread whose stack is `kb` KiB. The node is made outside
+/// it: making one (format, mount, the `Core` returned by value) is the service's start-up, on a shallow stack.
+/// A stack too small ends the process: that is the failure.
+fn on_a_stack_of(kb: usize, which: &'static str) {
+    let carry = Carry(Box::new(looped()));
+    std::thread::Builder::new()
+        .stack_size(kb << 10)
+        .spawn(move || {
+            let carry = carry;
+            let mut n = carry.0;
+            let n = &mut *n;
+            match which {
+                "parts" => drop(in_parts(n)),
+                "lists" => drop(lists_in_a_datagram(n)),
+                "schedule" => drop(scheduled(n)),
+                "verify" => drop(verify(n)),
+                "full" => drop(full_volume(n)),
+                "snapshots" => drop(snapshots(n)),
+                "abort" => drop(aborted(n)),
+                _ => drop(script(n)),
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// The stack the command core and the engine under it need, kept under a bound: the kernel's storage service
+/// runs them on a stack of its own (64 KiB when #2369 overflowed it, with the service's own frames on top).
+/// Every script runs through the event loop on a 32 KiB stack; measured, each passes on 20 KiB and the two
+/// deepest needed 36 KiB before the list pages and a build's blocks came off the stack. This is the host's
+/// build, not the kernel's: the bound there is the kernel's to measure. Release builds only: a debug build keeps
+/// every temporary on the stack and says nothing about the service.
+#[test]
+#[cfg(not(debug_assertions))]
+fn the_core_runs_on_a_small_stack() {
+    for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort"] {
+        on_a_stack_of(32, which);
+    }
+    // The `Core` itself is the caller's to place (a static in the service); it is returned by value once.
+    let size = std::mem::size_of::<Core<'static>>();
+    assert!(size <= 16 << 10, "the Core is {size} bytes");
+}
+
+/// A measurement: the smallest stack a script passes on, found from outside (too small ends the process):
+/// `for k in 12 16 20 24 28 32; do STACK_KB=$k SCRIPT=parts cargo test --release --test core measure_the_stack -- --ignored; done`
+#[test]
+#[ignore = "a measurement"]
+fn measure_the_stack_the_core_needs() {
+    let kb: usize = std::env::var("STACK_KB").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
+    let which: &'static str = Box::leak(std::env::var("SCRIPT").unwrap_or_default().into_boxed_str());
+    on_a_stack_of(kb, which);
+    println!("the Core is {} bytes", std::mem::size_of::<Core<'static>>());
+}
