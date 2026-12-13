@@ -49,9 +49,10 @@ job, so no job depends on another to learn it:
 
     trace_id = "trc_" + sha256("github:" + repository + ":" + workflow_run_id)[:32]
 
-A run attempt (`GITHUB_RUN_ATTEMPT`) is a span under the trace, not a new trace. Each job is a span; work inside
-a job (a model call, a guard check, a gate) is a child span. `span_id` is random per span; `parent_span_id` names
-the enclosing span. Issue, PR, branch, commit SHAs, failure signature and merge commit are **attributes** of the
+A run attempt (`GITHUB_RUN_ATTEMPT`) is a span under the trace, not a new trace. Its id is derived too, so every
+job can name it as a parent unaided: `"spn_" + sha256(trace_id + ":attempt:" + n)[:16]`; it is the only span
+with a null `parent_span_id`. Each job is a span under the attempt; work inside a job (a model call, a guard
+check, a gate) is a child span of the job. Other `span_id`s are random; `parent_span_id` names the enclosing span. Issue, PR, branch, commit SHAs, failure signature and merge commit are **attributes** of the
 trace, recorded when they become known, not part of its identity. `correlation_id` is the work item:
 `issue:<n>` for a factory run, `signature:<s>` for a heal run.
 
@@ -62,7 +63,8 @@ One JSON object per line. Required fields:
 |---|---|
 | `schema` | `"hookprobe.factory.event/1"` |
 | `event_id` | random, unique (`evt_` + 26 hex) |
-| `seq` | monotonic per producer within the trace; with `occurred_at` it orders events that arrive out of order |
+| `producer` | the file or job that wrote the event (`claim`, `agent`, …, `reconstruct`); `seq` and `prev` are counted per producer, so a merged trace can still be checked |
+| `seq` | 1, 2, 3 … per producer, no gaps; with `occurred_at` it orders events that arrive out of order |
 | `trace` | `{trace_id, span_id, parent_span_id}` |
 | `run` | `{kind: factory\|heal, type, attempt, correlation_id}` |
 | `actor` | `{kind: job\|agent\|reviewer\|guard\|gate\|person\|bot, id, model?, credential_scope?}` |
@@ -79,7 +81,9 @@ Event names in v1 are a closed list, checked by the validator: `run.claimed`, `r
 (D4), `model.result` (usage, D5), `tool.invoked`, `tool.completed` (D6), `patch.created`, `scope.checked`,
 `guard.checked` (each rule's verdict), `gate.ran` (gate, substrate, result), `review.ended`, `pr.opened`,
 `human.merged`, `human.closed`, `budget.checked`, `lesson.proposed`, `trace.incomplete`. A new name is an
-envelope change: it is added here and in the schema, in one reviewed PR.
+envelope change: it is added here and in the schema, in one reviewed PR. T1 is expected to add `job.started` and
+`job.ended`, so a job's span has its own events; until then (T0) the claim, propose and record jobs are
+represented by `run.claimed`, `pr.opened` and `run.ended`, with the job's times and conclusion in `attrs.job`.
 
 **Compatibility.** Schema-1 consumers keep working: every v1 event has a schema-1 projection
 (`kind: "factory"`, `summary: "<op.name> <op.status>"`, `detail: <the envelope as JSON>`), produced by the same
@@ -167,7 +171,7 @@ it (ADR 0084 lesson 0003).
 
 | Step | What | Done when |
 |---|---|---|
-| T0 | `tools/factory/trace.py` (envelope, ids, hash chain, schema-1 projection, validator) and `tools/factory/schema/factory-event-1.json`; `trace.py reconstruct --issue N` rebuilds a trace from GitHub's records | the #2361 → #2363 trace is reconstructed, validates, and marks every hop it cannot see as `not_recorded`; committed under `docs/factory/traces/` |
+| T0 ✅ | `tools/factory/trace.py` (envelope, ids, hash chain, schema-1 projection, validator) and `tools/factory/schema/factory-event-1.json`; `trace.py reconstruct --issue N` rebuilds a trace from GitHub's records | the #2361 → #2363 trace is reconstructed, validates, and marks every hop it cannot see as `not_recorded`; committed under `docs/factory/traces/` |
 | T1 | `factory.yml`: every job emits; `record` merges, validates, uploads, states the head digest | the drill asserts continuity, ordering and duplicate handling; one live run produces a complete trace |
 | T2 | D6: `--max-turns` and the stream-read tool-call limit in `run.py` and `heal.py`; correct the "no turn limit" note in `gateway.py` and `docs/factory/README.md` | drill scenarios: an agent at the turn limit and one past the tool-call limit both end `blocked` with nothing kept |
 | T3 | `autoheal.yml` emits the same envelope | the first live heal run (ADR 0084 F0) produces a trace |
