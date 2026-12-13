@@ -10,12 +10,14 @@ This is the §6.2 / §7 / §8 gate the spec set before HTP v2 goes to final impl
 
 ## 1. Files
 
-| File | What it models |
+> **Note:** the model files listed below are **not in this repository** — no file with these names is tracked in the tree. They are named here only to identify the models the results in §3 refer to; they cannot be run or inspected from this repository.
+
+| File (not in this repository) | What it models |
 |---|---|
-| [`security/formal/htp_v2_ik.pv`](../../legacy/linux-tier/security/formal/htp_v2_ik.pv) | IK handshake, **public-gateway** variant. Mutual auth (both directions, injective), session-key secrecy, **forward secrecy** (phase-1 long-term + PSK reveal), **KCI** (adaptive phase-0 guarded key reveal), **UKS**, **downgrade**. |
-| [`security/formal/htp_v2_ik_hidden.pv`](../../legacy/linux-tier/security/formal/htp_v2_ik_hidden.pv) | IK handshake, **hidden-responder** variant (gateway identity encrypted under `k_hs_g2c`). Adds the **responder-identity-secrecy** query (Finding 1), plus mutual auth + key secrecy. |
-| [`security/formal/htp_v2_ik_negctrl.pv`](../../legacy/linux-tier/security/formal/htp_v2_ik_negctrl.pv) | **Negative control**: identical to the hidden variant but the gateway identity is sent in **cleartext**. Responder-identity secrecy is *expected to fail* here — proving the model has teeth. |
-| [`security/formal/run.sh`](../../legacy/linux-tier/security/formal/run.sh) | Runs all three models (`PROVERIF=/path/to/proverif ./run.sh`). |
+| `security/formal/htp_v2_ik.pv` | IK handshake, **public-gateway** variant. Mutual auth (both directions, injective), session-key secrecy, **forward secrecy** (phase-1 long-term + PSK reveal), **KCI** (adaptive phase-0 guarded key reveal), **UKS**, **downgrade**. |
+| `security/formal/htp_v2_ik_hidden.pv` | IK handshake, **hidden-responder** variant (gateway identity encrypted under `k_hs_g2c`). Adds the **responder-identity-secrecy** query (Finding 1), plus mutual auth + key secrecy. |
+| `security/formal/htp_v2_ik_negctrl.pv` | **Negative control**: identical to the hidden variant but the gateway identity is sent in **cleartext**. Responder-identity secrecy is *expected to fail* here — proving the model has teeth. |
+| `security/formal/run.sh` | Runs all three models (`PROVERIF=/path/to/proverif ./run.sh`). |
 
 Two files are used because the compromise scenarios genuinely conflict: the hidden-responder property requires the gateway's public identity to stay secret, which is incompatible with the adaptive *gateway*-key reveal that the KCI test needs in the same run. Splitting keeps each query meaningful. The split is standard practice; the protocol logic is identical across files.
 
@@ -110,7 +112,7 @@ ProVerif was **not** pre-installed and there is **no root** on this machine (`ap
 3. Download `proverif2.05.tar.gz` from `bblanche.gitlabpages.inria.fr` and build the core verifier with `./build -nointeract native` (skips the lablgtk2 GUI). Produces a working native `proverif` binary.
 4. `proverif <file>.pv` for each model.
 
-Reproduce with `security/formal/run.sh` once any `proverif` ≥ 2.05 is on PATH (`opam install proverif` is the easy route on a machine with OCaml). The models are plain ProVerif 2.05 syntax with no external libraries. Each model verifies in well under a second.
+Reproduce with `security/formal/run.sh` once any `proverif` ≥ 2.05 is on PATH (`opam install proverif` is the easy route on a machine with OCaml) — noting that, as stated in §1, `run.sh` and the `.pv` models are not present in this repository, so this cannot be done from this checkout alone. The models are plain ProVerif 2.05 syntax with no external libraries. Each model verifies in well under a second.
 
 ---
 
