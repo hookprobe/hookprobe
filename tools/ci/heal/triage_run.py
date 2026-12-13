@@ -4,7 +4,8 @@
 Called by .github/workflows/autoheal.yml on `workflow_run: completed` (failure). It:
 
   1. downloads the logs of every failed job of that run (gh api),
-  2. maps each job to its gate (job name `gN · …`, or the workflow: build-heqk → g2),
+  2. maps each job to its gate by JOB name (`gN · …`; build-heqk's QEMU job → g2, its Mission
+     Control end-to-end job → g3); a job with no gates.sh gate stays `?` and is never autofixed,
   3. classifies each with tools/ci/heal/classify.py (deterministic, no model),
   4. opens ONE issue per failure signature (deduped; a recurrence adds a comment with the run
      link instead of a new issue) and counts prior autofix attempts from that issue,
@@ -28,7 +29,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import classify  # noqa: E402
 
-WORKFLOW_GATE = {"build-heqk": "g2", "secrets-scan": "secrets", "metal": "g6"}
+# Jobs whose name carries no `gN` prefix, by job name. A workflow is not a gate: build-heqk holds the QEMU
+# gate (g2), the Mission Control end-to-end job (g3) and a fuzzing job no gates.sh gate reproduces.
+JOB_GATE = [(re.compile(r"QEMU gate|validate\.sh"), "g2"),
+            (re.compile(r"Mission Control end-to-end|mc-e2e"), "g3")]
+WORKFLOW_GATE = {"secrets-scan": "secrets", "metal": "g6"}
+# The gates the agent + regate jobs can re-run on a hosted runner (tools/ci/gates.sh). Not g6: with no
+# metal bench it SKIPS, so "the red gate is green again" would be true of any patch.
+AUTOFIX_GATES = {"g0", "g1", "g2", "g3", "g4", "g4r"}
 ATTEMPT_MARK = "<!-- autofix-attempt -->"
 SEVERITY = ["secret_leak", "vulnerable_dependency", "supply_chain_policy", "ci_wiring", "driver_provenance", "shipping_guard",
             "phase_downgrade", "shell_lint", "build_error", "qemu_phase_regression", "e2e_failure", "test_failure",
@@ -42,7 +50,25 @@ def gate_for(workflow: str, job_name: str) -> str:
         return m.group(1)
     if "autofix guard" in (job_name or ""):
         return "autofix-guard"
+    for rx, gate in JOB_GATE:
+        if rx.search(job_name or ""):
+            return gate
     return WORKFLOW_GATE.get(workflow, "?")
+
+
+def follow_up_action(d: dict) -> str:
+    """Pure: the action the next jobs take. An autofix needs a gate the regate job can re-run to prove
+    the fix; for `?`, `secrets`, `autofix-guard` (and g6) there is none, so a person takes it."""
+    if d["action"] == "autofix" and d["gate"] not in AUTOFIX_GATES:
+        return "human"
+    return d["action"]
+
+
+def same_signature(issues: list, signature: str) -> list:
+    """Pure: the issues that track exactly this signature. `gh issue list --search` is a full-text search:
+    it also returns issues that merely quote the signature (or share a word of it), and their attempt
+    markers and numbers must not be taken for this failure's."""
+    return [i for i in issues if f"({signature})" in (i.get("title") or "")]
 
 
 def pick(decisions: list) -> dict:
@@ -174,8 +200,9 @@ def main() -> int:
                 continue
             title = issue_title(d)
             # ALL states: closing the issue must not reset the attempt budget (security-auditor L2).
-            hist = json.loads(gh("issue", "list", "--repo", a.repo, "--state", "all", "--label", "ci-autoheal",
-                                 "--search", d["signature"], "--json", "number,title,state,comments"))
+            hist = same_signature(json.loads(gh("issue", "list", "--repo", a.repo, "--state", "all", "--label", "ci-autoheal",
+                                                "--search", d["signature"], "--json", "number,title,state,comments")),
+                                  d["signature"])
             found = [i for i in hist if i.get("state", "").upper() == "OPEN"]
             body = issue_body(d, run_url, run)
             n_att = sum(1 for i in hist for c in i.get("comments", []) if ATTEMPT_MARK in (c.get("body") or ""))
@@ -192,7 +219,10 @@ def main() -> int:
                 created += 1
             if d is top:
                 issue, attempts = str(num), n_att
-    out = {"action": top["action"], "gate": top["gate"], "category": top["category"],
+    action = follow_up_action(top)
+    if action != top["action"]:
+        print(f"{top['signature']}: gate '{top['gate']}' is not one the heal loop can re-run — no agent, a person takes it")
+    out = {"action": action, "gate": top["gate"], "category": top["category"],
            "signature": top["signature"], "attempts": str(attempts), "issue": issue,
            "is_default_branch": "true" if is_default else "false", "run_attempt": str(run.get("run_attempt", 1))}
     for d in decisions:
