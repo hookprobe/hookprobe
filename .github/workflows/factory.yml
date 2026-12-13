@@ -11,7 +11,9 @@
 #     regate   applies the patch to a clean default-branch checkout; trusted guard + scope check
 #              (copied out BEFORE the patch is applied); the type's gates. Holds NO secrets.
 #     propose  never executes agent-written code: applies the patch, re-runs guard + scope from
-#              trusted copies, rewrites the commit, pushes factory/*, opens a DRAFT PR (`Refs #N`).
+#              trusted copies, refuses a change that shares a file with another OPEN factory/* or
+#              autofix/* pull request (D3), rewrites the commit, pushes factory/*, opens a DRAFT PR
+#              (`Refs #N`).
 #     record   always: ONE issue comment with the final state — success / flawed / blocked / manual —
 #              the reason, the PR link, and what the model reported it cost.
 #
@@ -27,6 +29,9 @@
 # FACTORY_MAX_USD_PER_MONTH (default 300: recorded model cost of heal and factory runs together; a soft
 # control, the hard limit is the one on the model key).
 # Every action is pinned to a commit SHA, the same pins as autoheal.yml (G0 W2b).
+#
+# NOT YET RUN ON GITHUB. What has been run is tools/factory/drill.sh: this file's own `run:` scripts, job by
+# job, in scratch clones with stand-ins for gh, npm and the model (docs/factory/README.md, "The drill").
 # =============================================================================
 name: factory
 
@@ -215,6 +220,7 @@ jobs:
       pull-requests: write
     outputs:
       pr: ${{ steps.pr.outputs.pr }}
+      overlap: ${{ steps.pr.outputs.overlap }}   # written by run.py overlap: set = nothing was pushed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -225,7 +231,7 @@ jobs:
           name: factory-patch
           path: ${{ runner.temp }}/patch
       - id: pr
-        name: Apply, re-guard, re-scope, push factory/*, open a DRAFT PR
+        name: Apply, re-guard, re-scope, check for a path overlap, push factory/*, open a DRAFT PR
         env:
           GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN || github.token }}
           TYPE: ${{ needs.claim.outputs.type }}
@@ -247,6 +253,11 @@ jobs:
           python3 -I "$T/autofix_guard.py" --protected "$T/protected-paths.txt" \
             --base "$BASE" --head HEAD --branch "$BR" | tee "$RUNNER_TEMP/guard.out"
           python3 -I "$T/run.py" scope --type-file "$T/$TYPE.json" --base "$BASE" --head HEAD
+          # ADR 0084 D3: two open proposals may not touch the same file. Exit 3 = an overlap, or a list that
+          # could not be read: run.py wrote the `overlap` output, nothing is pushed, the record job says why.
+          OV=0; python3 -I "$T/run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD || OV=$?
+          if [ "$OV" -eq 3 ]; then echo "path overlap with an open proposal: not pushing"; exit 0; fi
+          if [ "$OV" -ne 0 ]; then echo "the overlap check failed (exit $OV)"; exit 1; fi
           # One commit, written here: its author, committer and message do not come from the artifact.
           git reset -q --soft "$BASE"
           git "${ID[@]}" commit -q --no-verify -m "factory($TYPE): issue #$ISSUE" \
@@ -294,5 +305,6 @@ jobs:
           R_REGATE_GATES: ${{ needs.regate.outputs.gates }}
           R_PROPOSE_RESULT: ${{ needs.propose.result }}
           R_PR: ${{ needs.propose.outputs.pr }}
+          R_OVERLAP: ${{ needs.propose.outputs.overlap }}   # checked again by run.py (overlap_reason) before it is posted
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -I tools/factory/run.py record --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
