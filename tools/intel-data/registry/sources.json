@@ -10488,14 +10488,15 @@
    ],
    "priority": 4,
    "acquisition": null,
-   "verified_on": "2026-11-22",
+   "verified_on": "2026-12-13",
    "verification_status": "verified",
    "evidence": [
-    "https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b",
+    "https://creativecommons.org/publicdomain/zero/1.0/",
     "https://datadryad.org/api/v2/datasets/doi%3A10.5061%2Fdryad.w0vt4b94b",
-    "https://creativecommons.org/publicdomain/zero/1.0/"
+    "https://datadryad.org/api/v2/versions/392848/files",
+    "https://datadryad.org/dataset/doi:10.5061/dryad.w0vt4b94b"
    ],
-   "notes": "Licence checked 2026-11-22 by reading pages only, no download. The Dryad API licence field is https://spdx.org/licenses/CC0-1.0.html, and the dataset page links 'Public domain' to creativecommons.org/publicdomain/zero/1.0/. The README on the page states no further terms; it asks for a citation of the IEEE descriptor. Anonymous curl/API file downloads returned 401/403 on 2026-11-22; the files were downloaded earlier by the operator through the page. personal_data is set to payloads because the PCAPs carry full payloads; the devices are lab devices (judgement). intel-data holds no acquisition: Neuro reads the operator's local copy."
+   "notes": "Licence checked 2026-11-22 by reading pages only, no download. The Dryad API licence field is https://spdx.org/licenses/CC0-1.0.html, and the dataset page links 'Public domain' to creativecommons.org/publicdomain/zero/1.0/. The README on the page states no further terms; it asks for a citation of the IEEE descriptor. Anonymous curl/API file downloads returned 401/403 on 2026-11-22; the files were downloaded earlier by the operator through the page. personal_data is set to payloads because the PCAPs carry full payloads; the devices are lab devices (judgement). Recorded in place 2026-12-13 (operator: \"Yes, register it\"): the operator's copy in Neuro's cache (~/.cache/hookprobe-neuro/dna-v2/data/unsw-iotraffic, not copied). pcaps.zip (13,919,387,057 bytes) matches Dryad's published sha-256 feb647d4…0e68 (version 392848); the 27 extracted pcaps match the zip's names, sizes and CRC-32; per-file SHA-256 in intel-data raw/unsw-iotraffic/SHA256SUMS; audit acquisition feb647d4…. Used for training: 301 anonymised benign windows in Neuro's mixF (ftFg), see RELEASE-DATA-REVIEW-2026-12-13.md."
   },
   {
    "id": "unsw-nb15",
