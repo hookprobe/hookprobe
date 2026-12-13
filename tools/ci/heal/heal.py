@@ -16,6 +16,11 @@ worktree. Merging is always a human (Red tier). Every failure signature has an a
 so the loop cannot thrash; everything is reported to out/ci/heal/report.{json,md} and fed to the
 Cortex lifecycle log. What each agent run reported it cost (ADR 0084 D9, tools/factory/cost.py) goes to
 the same places and to the job output `cost`; a cost that was not reported is null there, never 0.
+
+The model can optionally be reached through a gateway (tools/factory/gateway.py: FACTORY_GATEWAY_TOKEN,
+FACTORY_MODEL_BASE_URL, FACTORY_MODEL). All three set and valid: the agent is started on the gateway, and its
+cost is recorded as 0 (only a free model is accepted). A variable set and the whole not complete and valid: no
+agent is started and no attempt is spent; the loop never falls back to the API key on its own.
 """
 import argparse
 import datetime
@@ -58,6 +63,8 @@ def _cost_module():
 
 COST = _cost_module()
 FACTORY_RUN = _factory_module("run")   # tools/factory/run.py, for the reviewer's lesson skeleton (F2b)
+GATEWAY = _factory_module("gateway")   # tools/factory/gateway.py, the optional model gateway
+GATEWAY_VARIABLES = ("FACTORY_MODEL_BASE_URL", "FACTORY_MODEL")   # the gateway's switch (a test keeps them in step)
 
 GATE_DESC = {"g0": "hygiene + CI wiring", "g1": "static + unit", "g2": "QEMU boot gate",
              "g3": "Mission Control e2e", "g4": "supply chain", "g4r": "reproducibility", "g6": "metal"}
@@ -166,17 +173,40 @@ def render_prompt(decision, log_text):
     return t
 
 
+def gateway_config(env=None):
+    """The optional model gateway, as tools/factory/gateway.py resolves it: {"on", "problem", ...}.
+
+    `problem` set = gateway settings are present and the whole is not usable (incomplete, a base URL that is
+    not allow-listed, a model that is not free, a malformed token): no agent may be started, and the API key
+    is NOT used in its place. If the gateway module itself could not be loaded, settings that are present are
+    a problem as well; with none present the loop runs as it did before the module existed."""
+    env = os.environ if env is None else env
+    if GATEWAY is not None:
+        return GATEWAY.resolve(env)
+    if any((env.get(k) or "").strip() for k in GATEWAY_VARIABLES):
+        return {"on": False, "problem": "model gateway settings are present but tools/factory/gateway.py could not "
+                                        "be loaded; no agent is started on another credential in its place"}
+    return {"on": False, "problem": ""}
+
+
 def invoke_agent(agent, wt, prompt_file, decision_file, timeout):
     """(exit code, log tail, spend). `spend` is {"cost_usd", "usage"}: what the agent REPORTED it cost, or
     None for each when it reported nothing (a `cmd:` agent, a crash, output that is not the expected JSON).
-    None is "not reported". It is never 0."""
+    None is "not reported". It is never 0. In gateway mode `spend` also holds "gateway": True."""
     env = safe_env(HEAL_PROMPT_FILE=prompt_file, HEAL_DECISION_FILE=decision_file, HEAL_WORKTREE=wt)
+    gw = gateway_config() if agent == "claude" else {"on": False, "problem": ""}
+    if gw["problem"]:
+        raise RuntimeError(gw["problem"])   # autofix() checks first; this is the second line
+    if agent == "claude" and gw["on"]:
+        # Gateway mode: the token reaches the model process alone, as ANTHROPIC_AUTH_TOKEN, and
+        # ANTHROPIC_API_KEY is present and EMPTY even when this job also holds an API key.
+        env.update(GATEWAY.model_env(gw))
     if agent == "claude":
         # The model key is the ONLY secret the agent process gets (use a dedicated, spend-limited key).
         # In CI it is the auth. Locally it is forwarded only on request: a stray key in a dev shell
         # silently outranks the operator's logged-in Claude Code session (drill 2026-11-08 failed
         # with "Credit balance is too low" on an unfunded key while the login was fine).
-        if os.environ.get("ANTHROPIC_API_KEY") and (os.environ.get("CI") or os.environ.get("HEAL_USE_API_KEY") == "1"):
+        if not gw["on"] and os.environ.get("ANTHROPIC_API_KEY") and (os.environ.get("CI") or os.environ.get("HEAL_USE_API_KEY") == "1"):
             env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
         for k in ("CLAUDE_CONFIG_DIR",):   # where the local login lives, if relocated
             if os.environ.get(k):
@@ -196,8 +226,11 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout):
         raise ValueError(agent)
     p = subprocess.run(cmd, cwd=wt, env=env, capture_output=True, text=True, timeout=timeout)
     if COST is None:
-        return p.returncode, (p.stdout or "")[-4000:] + (p.stderr or "")[-2000:], {"cost_usd": None, "usage": None}
+        return p.returncode, (p.stdout or "")[-4000:] + (p.stderr or "")[-2000:], \
+            dict({"cost_usd": None, "usage": None}, **({"gateway": True} if gw["on"] else {}))
     log, cost_usd, usage = COST.agent_log(p.stdout, p.stderr, json_output=agent == "claude")
+    if gw["on"]:
+        return p.returncode, log, {"cost_usd": cost_usd, "usage": usage, "gateway": True}
     return p.returncode, log, {"cost_usd": cost_usd, "usage": usage}
 
 
@@ -216,6 +249,11 @@ def autofix(decision, log_text, args, state, outdir):
         json.dump(decision, f, indent=2)
     if args.agent == "none":
         return {"status": "dry_run", "detail": f"prompt rendered: {pf}"}   # a dry run spends no attempt
+    # The optional model gateway, checked before an attempt is spent: a configuration that is incomplete or
+    # not valid starts no agent. It is never a reason to use the API key instead.
+    gw = gateway_config() if args.agent == "claude" else {"on": False, "problem": ""}
+    if gw["problem"]:
+        return {"status": "gateway_misconfigured", "detail": gw["problem"] + " (no model was started, no attempt spent)"}
     st["attempts"] = n
 
     base = sh(["git", "rev-parse", args.base], check=True).stdout.strip()
@@ -236,7 +274,11 @@ def autofix(decision, log_text, args, state, outdir):
     before = trusted_snapshot()
     args.agent_invoked = True   # from here on a model may have run (and spent): this is an attempt
     emit_invoked(True)          # now, not at exit: a job timeout mid-agent must still count
+    if gw["on"]:
+        emit_gateway()          # now as well: a free model is not charged, whatever happens next
     rc, agent_out, spend = invoke_agent(args.agent, wt, pf, df, args.agent_timeout)
+    if gw["on"]:
+        spend = dict(spend, cost_usd=0.0)   # recorded as 0 whatever the client estimated (gateway.py says why)
     with open(os.path.join(outdir, f"{sig}-a{n}.agent.log"), "w") as f:
         f.write(agent_out)
     args.agent_costs = getattr(args, "agent_costs", []) + [spend["cost_usd"]]
@@ -247,6 +289,8 @@ def autofix(decision, log_text, args, state, outdir):
     if rc != 0:
         # An agent that errored (auth, credit, crash, budget cap) must never read as "no_change".
         res.update(status="agent_failed", detail=agent_out.strip()[-1500:] or f"agent exited {rc}")
+        if gw["on"]:   # a rate limit, the day's allowance, an upstream error: say where it stopped
+            res["detail"] = GATEWAY.failed_reason(rc, "", res["detail"])
         return res
     if trusted_snapshot() != before:
         res.update(status="tamper_detected",
@@ -336,6 +380,15 @@ def emit_cost(costs):
     total = "" if COST is None or any(c is None for c in costs) else COST.fmt(sum(costs))
     with open(gho, "a") as f:
         f.write(f"cost={total}\n")   # an empty value replaces an earlier total: the last line wins
+
+
+def emit_gateway():
+    """Tell autoheal.yml that the agent of this job was started through the model gateway, on a free model:
+    its `record` job then writes the cost line as 0.0000 and says why, instead of `unreported`."""
+    gho = os.environ.get("GITHUB_OUTPUT")
+    if gho:
+        with open(gho, "a") as f:
+            f.write("gateway=true\n")
 
 
 def emit_invoked(invoked):

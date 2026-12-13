@@ -1471,7 +1471,8 @@ class Review(unittest.TestCase):
         self.assertEqual(j["needs"], ["claim", "agent", "regate"])
         self.assertEqual(j["if"], "needs.regate.result == 'success'")
         b = blob(j)
-        self.assertEqual(re.findall(r"secrets\.(\w+)", b), ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"])
+        # the API key in the key check and the model step, the gateway token in the model step only; no other secret
+        self.assertEqual(re.findall(r"secrets\.(\w+)", b), ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"])
         for never in ("github.token", "GH_TOKEN", "GITHUB_TOKEN", "AUTOFIX_TOKEN", "write", "id-token"):
             self.assertNotIn(never, b, never)
         script = "\n".join(runs(j))
@@ -1489,6 +1490,7 @@ class Review(unittest.TestCase):
         for st in j["steps"][1:]:
             self.assertEqual(st["if"], "steps.key.outputs.ok == 'true'")
         self.assertEqual([st.get("id") for st in j["steps"] if "ANTHROPIC_API_KEY" in json.dumps(st.get("env", {}))], ["key", "run"])
+        self.assertEqual([st.get("id") for st in j["steps"] if "FACTORY_GATEWAY_TOKEN" in json.dumps(st.get("env", {}))], ["run"])
         self.assertIn("@anthropic-ai/claude-code@2.1.319", script)              # the same pin as the author's job
         self.assertEqual(text.count("claude-code@2.1.319"), 2)
 
@@ -1598,6 +1600,7 @@ class Workflow(unittest.TestCase):
         j = self.jobs["claim"]
         self.assertNotIn("write", j["permissions"].values())
         self.assertNotIn("secrets.", blob(j))
+        self.assertNotIn("FACTORY_GATEWAY_TOKEN", blob(j))  # it checks the two gateway variables, never the token
         self.assertIs(j["steps"][0]["with"]["persist-credentials"], False)
         self.assertNotIn("ref", j["steps"][0]["with"])      # the default branch, nothing else
         self.assertIn("run.py claim", runs(j)[0])
@@ -1606,7 +1609,8 @@ class Workflow(unittest.TestCase):
     def test_agent_holds_the_model_key_and_nothing_that_can_write(self):
         j = self.jobs["agent"]
         self.assertEqual(j["permissions"], {"contents": "read"})
-        self.assertEqual(set(re.findall(r"secrets\.(\w+)", blob(j))), {"ANTHROPIC_API_KEY"})
+        # the model credentials (the API key and the optional gateway token) and no other secret
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", blob(j))), {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})
         for word in ("AUTOFIX_TOKEN", "github.token", "GH_TOKEN", "GITHUB_TOKEN"):
             self.assertNotIn(word, blob(j), word)
         co = [st for st in j["steps"] if str(st.get("uses", "")).startswith("actions/checkout@")]
@@ -1640,7 +1644,8 @@ class Workflow(unittest.TestCase):
     def test_regate_references_no_secret_and_no_token(self):
         j = self.jobs["regate"]
         self.assertEqual(j["permissions"], {"contents": "read"})
-        for word in ("secrets.", "github.token", "GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC", "AUTOFIX_TOKEN"):
+        for word in ("secrets.", "github.token", "GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC", "AUTOFIX_TOKEN",
+                     "FACTORY_GATEWAY", "FACTORY_MODEL"):
             self.assertNotIn(word, blob(j), word)
         self.assertIs(j["steps"][0]["with"]["persist-credentials"], False)
         self.assertEqual(j["env"]["CI_STRICT"], "1")
@@ -1672,6 +1677,8 @@ class Workflow(unittest.TestCase):
         for word in ("claude", "npm", "gates.sh", "cargo", "ANTHROPIC", "bash ", "sh -c", "make "):
             self.assertNotIn(word, script + blob(j).replace("claim", ""), word)
         self.assertNotIn("ANTHROPIC_API_KEY", blob(j))
+        for word in ("FACTORY_GATEWAY", "FACTORY_MODEL"):
+            self.assertNotIn(word, blob(j), word)
         self.assertEqual(j["if"], "needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'")
         self.assertEqual(j["needs"], ["claim", "agent", "regate", "review"])
         # every python it runs is a trusted copy outside the checkout
@@ -1718,7 +1725,10 @@ class Workflow(unittest.TestCase):
         src = inspect.getsource(run.final_state)
         wanted = set(re.findall(r"""g\(["'](\w+)["']\)""", src)) | set(re.findall(r'\("(regate_\w+)",', src))
         self.assertEqual(wanted - given, set())
-        self.assertEqual(given - wanted, {"type", "invoked", "run_url", "cost", "review_invoked", "review_cost"})
+        self.assertEqual(given - wanted, {"type", "invoked", "run_url", "cost", "review_invoked", "review_cost",
+                                          "gateway", "review_gateway"})
+        for word in ("FACTORY_GATEWAY", "FACTORY_MODEL", "ANTHROPIC"):   # it is told a flag, and holds no setting
+            self.assertNotIn(word, blob(j), word)
         self.assertIn("run.py record", runs(j)[-1])
         self.assertEqual(len(runs(j)), 1)                    # one comment
 
@@ -1741,6 +1751,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(blob(self.jobs).count("secrets.ANTHROPIC_API_KEY"), 4)
         for jid, job in self.jobs.items():
             self.assertEqual(blob(job).count("secrets.ANTHROPIC_API_KEY"), 2 if jid in ("agent", "review") else 0, jid)
+            # the gateway token: in the model step of the same two jobs, and nowhere else
+            self.assertEqual(blob(job).count("secrets.FACTORY_GATEWAY_TOKEN"), 1 if jid in ("agent", "review") else 0, jid)
+        self.assertEqual(self.text.count("secrets.FACTORY_GATEWAY_TOKEN"), 2 + 1)    # and once in the header comment
         self.assertNotIn("TODO(ADR 0084 D2", self.text)
         self.assertNotIn("NOT BUILT", self.text)
         with open(os.path.join(ROOT, "docs", "factory", "README.md")) as f:
