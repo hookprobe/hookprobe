@@ -12,7 +12,7 @@
 #   tools/diagnostics/m5-usb-flash.sh --target sd|ufs|nvme --image IMG[.gz|.xz] [--in-maskrom] [--relay-dev DEV]
 #        [--fw DIR] [--no-verify] [--dry-run]
 #
-# The OTG port (top USB-A, DRD0) must be cabled to this host (USB A-A). sudo is needed for the raw write
+# The OTG port (upper USB-A socket, DRD0; USB-C is power-only) must be cabled to this host (USB A-A). sudo is needed for the raw write
 # (cached ticket, or SUDO_PASS_FILE = a 0600 file holding the password, as cm5-metal-loop.sh).
 # docs/design/heqk-nanopi-m5-maskrom-usb-2026-12-13.md
 set -u -o pipefail
