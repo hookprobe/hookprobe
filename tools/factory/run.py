@@ -13,6 +13,8 @@
     run.py pr-body --type-file F --meta M   the draft PR text (notes, evidence, guard FLAG lines, Refs #N, and a
                                             lesson skeleton for the reviewer)
     run.py lesson-stub --base SHA           that skeleton alone (autoheal.yml's propose job)
+    run.py overlap --repo R --base SHA      does base..HEAD touch a file that an OPEN factory/* or autofix/* pull
+                                            request also touches? (D3: two open claims may not overlap in paths)
     run.py record --repo R --issue N        the one issue comment that states how the run ended, and what the
                                             model reported it cost
 
@@ -25,7 +27,7 @@ The issue title and body are UNTRUSTED (anyone can file an issue in a public rep
 the event file or the environment, never placed on a command line, cut to size, stripped of control
 characters, and fenced in the prompt between markers that carry a per-run random value.
 
-`scope`, `pr-body`, `lesson-stub` and `types` need nothing but this file and the standard library, so a
+`scope`, `overlap`, `pr-body`, `lesson-stub` and `types` need nothing but this file and the standard library, so a
 workflow can copy this file out of the checkout before an agent-written patch is applied and run that copy.
 `agent`, `record` and `claim` also use tools/factory/cost.py (the reported cost of a run, ADR 0084 D9).
 """
@@ -61,6 +63,21 @@ DEFAULT_MAX_USD_PER_MONTH = 300.0      # docs/factory/spend-estimate-2026-12.md,
 MAX_USD_PER_MONTH = 5000.0
 # The words a comment must hold to be fetched at all; which comments COUNT is decided by exact lines.
 COMMENT_WORDS = ("factory-run", "autofix-attempt", "factory-cost")
+
+# What `gh api -q` is asked for. Constants, so that tools/factory/drill.py can serve the same questions.
+COMMENTS_JQ = ('.[] | select((.body // "") | (' + " or ".join(f'contains("{w}")' for w in COMMENT_WORDS) + ")) "
+               "| {body, created_at, login: .user.login, type: .user.type}")
+PULLS_JQ = '.[] | {number, ref: .head.ref, repo: (.head.repo.full_name // "")}'
+PULL_FILES_JQ = ".[] | {filename, previous_filename}"
+
+# Path overlap between open proposals (ADR 0084 D3). The branches the factory and the heal loop push.
+OVERLAP_PREFIXES = ("factory/", "autofix/")
+OVERLAP_UNREADABLE = "unreadable"
+OVERLAP_SHOW_PRS = 5
+OVERLAP_SHOW_FILES = 5
+OVERLAP_EXIT = 3                       # `run.py overlap`: an overlap, or a list that could not be read
+# A file name that may be shown in a comment: plain repository path characters, nothing else.
+PLAIN_PATH_RX = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
 NOTES_FILE = "FACTORY-NOTES.md"
 MANUAL_FILE = "FACTORY-MANUAL.md"
@@ -257,6 +274,26 @@ def public(text, cap: int = REASON_CAP) -> str:
             .replace("<!--", "<! --").replace("-->", "-- >"))
 
 
+CLOSING_RX = re.compile(r"(?i)\b(clos(?:e|es|ed)|fix(?:es|ed)?|resolv(?:e|es|ed))\b(?=\s*:?\s*(?:#\d|[\w.-]+/[\w.-]+#\d|https?://))")
+
+
+def no_closing(text: str) -> str:
+    """Agent-written text for a pull request body, with GitHub's closing keywords broken: `Fixes #12` in the
+    body of a merged pull request closes issue 12, and the notes are the agent's words (which may repeat an
+    issue's). The harness's own line is `Refs #N`; nothing else in the body may close an issue."""
+    return CLOSING_RX.sub(lambda m: m.group(1) + " (ref)", text)
+
+
+def defuse_notes(text: str, limit: int = 4000) -> str:
+    """Agent-written notes for a pull request body (factory and heal proposals alike): cut to size, with
+    mentions, HTML comments, code fences and closing keywords defused. No code fence: an unclosed one would
+    turn whatever the harness writes below the notes (run evidence, a reviewer warning, `Refs #N`) into a
+    code block."""
+    text = clean(text, limit)
+    return no_closing(text.replace("@", "(at)").replace("<!--", "<! --").replace("-->", "-- >")
+                      .replace("```", "` ` `").replace("~~~", "~ ~ ~"))
+
+
 def read_issue(event_path: str = None, env=None) -> dict:
     """{number, title, body, state} from an `issues` event payload, from a bare issue JSON file, or from
     FACTORY_ISSUE_NUMBER / FACTORY_ISSUE_TITLE / FACTORY_ISSUE_BODY. Never from a command line."""
@@ -395,14 +432,8 @@ def count_runs(comments: list, since: str) -> int:
     return n
 
 
-def fetch_comments(repo: str, since: str, gh_fn=None) -> list:
-    """Every issue comment in the repository touched since `since` that mentions a marker word (a factory run,
-    a heal attempt, a cost line). The listing API, not search: search is a full-text index that lags and does
-    not promise to index HTML comments."""
-    words = " or ".join(f'contains("{w}")' for w in COMMENT_WORDS)
-    out = (gh_fn or gh)("api", "--paginate", f"repos/{repo}/issues/comments?since={since}&per_page=100", "-q",
-                        f'.[] | select((.body // "") | ({words})) '
-                        "| {body, created_at, login: .user.login, type: .user.type}")
+def json_stream(out: str) -> list:
+    """The JSON values `gh api --paginate -q` prints, one after another (one per line, in practice)."""
     found, dec, pos = [], json.JSONDecoder(), 0
     while True:
         while pos < len(out) and out[pos].isspace():
@@ -411,6 +442,14 @@ def fetch_comments(repo: str, since: str, gh_fn=None) -> list:
             return found
         obj, pos = dec.raw_decode(out, pos)
         found.append(obj)
+
+
+def fetch_comments(repo: str, since: str, gh_fn=None) -> list:
+    """Every issue comment in the repository touched since `since` that mentions a marker word (a factory run,
+    a heal attempt, a cost line). The listing API, not search: search is a full-text index that lags and does
+    not promise to index HTML comments."""
+    return json_stream((gh_fn or gh)("api", "--paginate", f"repos/{repo}/issues/comments?since={since}&per_page=100",
+                                     "-q", COMMENTS_JQ))
 
 
 def _cost():
@@ -562,6 +601,92 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         return stop("blocked", over)
     res["proceed"] = "true"
     return res
+
+
+# ---------------------------------------------------------------- path overlap between open proposals (D3)
+def open_proposals(repo: str, gh_fn=None, prefixes=OVERLAP_PREFIXES) -> list:
+    """The numbers of the OPEN pull requests whose head is a branch of THIS repository named with one of
+    `prefixes`. A fork's branch is not a claim: anyone can open a pull request from a fork with any branch
+    name, and that must not be able to block a run. Raises when the list cannot be read or is not the
+    expected shape."""
+    out = []
+    for pr in json_stream((gh_fn or gh)("api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100",
+                                        "-q", PULLS_JQ)):
+        if not isinstance(pr, dict) or type(pr.get("number")) is not int or pr["number"] <= 0 \
+                or not isinstance(pr.get("ref"), str):
+            raise ValueError("the pull request list is not in the expected shape")
+        if pr.get("repo") == repo and pr["ref"].startswith(tuple(prefixes)):
+            out.append(pr["number"])
+    return sorted(set(out))
+
+
+def proposal_files(repo: str, number: int, gh_fn=None) -> set:
+    """Every path pull request `number` touches; a rename counts under both names. Raises when unreadable."""
+    files = set()
+    for f in json_stream((gh_fn or gh)("api", "--paginate", f"repos/{repo}/pulls/{int(number)}/files?per_page=100",
+                                       "-q", PULL_FILES_JQ)):
+        if not isinstance(f, dict) or not isinstance(f.get("filename"), str):
+            raise ValueError(f"the file list of pull request {int(number)} is not in the expected shape")
+        files.add(f["filename"])
+        if isinstance(f.get("previous_filename"), str):
+            files.add(f["previous_filename"])
+    return files
+
+
+def find_overlap(repo: str, paths, gh_fn=None, prefixes=OVERLAP_PREFIXES) -> str:
+    """"" when no open factory/* or autofix/* pull request touches any of `paths`. Otherwise the token that
+    crosses the job boundary: OVERLAP_UNREADABLE, or one line of JSON naming the pull requests and the shared
+    files. Fail closed: a list that cannot be read is not "no overlap"."""
+    mine = {p for p in paths if isinstance(p, str)}
+    if not REPO_RX.match(repo or ""):
+        return OVERLAP_UNREADABLE
+    try:
+        hits = []
+        for n in open_proposals(repo, gh_fn, prefixes):
+            shared = sorted(mine & proposal_files(repo, n, gh_fn))
+            if shared:
+                hits.append((n, shared))
+    except Exception:  # noqa: BLE001  (fail closed)
+        return OVERLAP_UNREADABLE
+    if not hits:
+        return ""
+    prs = []
+    for n, shared in hits[:OVERLAP_SHOW_PRS]:
+        plain = [p for p in shared if PLAIN_PATH_RX.fullmatch(p) and len(p) <= 200]
+        prs.append({"n": n, "files": plain[:OVERLAP_SHOW_FILES], "more": len(shared) - len(plain[:OVERLAP_SHOW_FILES])})
+    return json.dumps({"prs": prs, "more": len(hits) - len(prs)}, separators=(",", ":"))
+
+
+def overlap_reason(raw: str) -> str:
+    """Pure. The reason a run is blocked, from the token `run.py overlap` wrote in the propose job. The token
+    is checked again here, in the job that posts it: only pull request numbers and plain repository paths are
+    shown; anything else is reported without its details."""
+    tail = ("Two open proposals may not touch the same file (ADR 0084 D3), so nothing was pushed. Merge or "
+            "close the other pull request, then remove and re-apply the label")
+    if raw == OVERLAP_UNREADABLE:
+        return ("the open factory/* and autofix/* pull requests could not be read, so a path overlap could not be "
+                "ruled out; nothing was pushed")
+    try:
+        doc = json.loads(raw)
+        parts = []
+        for pr in doc["prs"]:
+            n, files, more = pr["n"], pr["files"], pr["more"]
+            if type(n) is not int or not 0 < n < 10 ** 9 or type(more) is not int or more < 0 \
+                    or not isinstance(files, list) or len(files) > OVERLAP_SHOW_FILES \
+                    or not all(isinstance(p, str) and PLAIN_PATH_RX.fullmatch(p) and len(p) <= 200 for p in files):
+                raise ValueError
+            if not files and not more:
+                raise ValueError
+            shown = ", ".join(files) + (f" and {more} more" if more and files else f"{more} file(s)" if more else "")
+            parts.append(f"#{n} ({shown})")
+        rest = doc["more"]
+        if type(rest) is not int or rest < 0 or not parts or len(parts) > OVERLAP_SHOW_PRS:
+            raise ValueError
+    except Exception:  # noqa: BLE001
+        return ("a path overlap with an open proposal was reported, but its details did not pass validation; "
+                "nothing was pushed")
+    return (f"path overlap with open pull request(s): {'; '.join(parts)}"
+            + (f"; and {rest} more pull request(s)" if rest else "") + ". " + tail)
 
 
 # ---------------------------------------------------------------- agent
@@ -799,11 +924,12 @@ def lesson_stub(paths, gate: str = "", signature: str = "", issue: int = None, t
 
 def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=None) -> str:
     """The draft PR text. `meta` came out of the agent job, so it is data: only a string `notes` is used,
-    cut to size, with mentions and HTML comments defused. FLAG lines are agent-written text as well."""
+    cut to size, with mentions, HTML comments, code fences and closing keywords defused. FLAG lines are
+    agent-written text as well."""
     notes = meta.get("notes") if isinstance(meta, dict) else None
-    notes = clean(notes if isinstance(notes, str) else "(no notes)", 4000)
-    notes = notes.replace("@", "(at)").replace("<!--", "<! --").replace("-->", "-- >")
-    flags = [public(ln[len("  FLAG "):], 200) for ln in (guard_out or "").splitlines() if ln.startswith("  FLAG ")][:40]
+    notes = defuse_notes(notes if isinstance(notes, str) else "(no notes)")
+    flags = [no_closing(public(ln[len("  FLAG "):], 200))
+             for ln in (guard_out or "").splitlines() if ln.startswith("  FLAG ")][:40]
     out = [f"**Factory proposal, type `{t['name']}` (ADR 0084). DRAFT: a person reviews and merges.**", "",
            "### Notes from the agent", "", notes, "",
            "### Run evidence", "",
@@ -848,6 +974,10 @@ def final_state(f: dict) -> tuple:
             if g(step) == "failure":
                 return "flawed", why
         return "blocked", f"the regate job did not complete (result: {g('regate_result') or 'none'})"
+    if g("overlap"):
+        # The propose job found that the change shares a file with another open proposal (or could not read
+        # the list) and pushed nothing. Something is in the way, not something the agent got wrong.
+        return "blocked", overlap_reason(g("overlap"))
     if g("propose_result") != "success" or not PR_RX.fullmatch(g("pr")):
         return "blocked", (f"every check passed, but the draft pull request was not opened (result: "
                            f"{g('propose_result') or 'none'}); the patch is in the run's artifacts")
@@ -927,10 +1057,18 @@ def main(argv=None) -> int:
     sp.add_argument("--base", required=True)
     sp.add_argument("--head", default="HEAD")
     pb.add_argument("--base", help="the commit the change sits on: its changed paths go into the lesson skeleton")
+    sub.add_parser("defuse", help="stdin: agent-written notes; stdout: the same, safe to put in a pull request body")
     ls = sub.add_parser("lesson-stub", help="print the reviewer's lesson skeleton for the change base..HEAD")
     ls.add_argument("--base", required=True)
     ls.add_argument("--gate", default="")
     ls.add_argument("--signature", default="")
+    op = sub.add_parser("overlap", help="exit 3 when base..head shares a file with an open factory/* or autofix/* "
+                                        "pull request, or when that cannot be established")
+    op.add_argument("--repo", required=True)
+    op.add_argument("--base", required=True)
+    op.add_argument("--head", default="HEAD")
+    op.add_argument("--prefix", action="append",
+                    help=f"head-branch prefix that counts as a proposal (default: {' and '.join(OVERLAP_PREFIXES)})")
     pb.add_argument("--meta", required=True)
     pb.add_argument("--guard-out")
     pb.add_argument("--issue", required=True, type=int)
@@ -1017,6 +1155,11 @@ def main(argv=None) -> int:
             f.write(pr_body(t, meta, guard_out, a.issue, os.environ.get("R_RUN_URL", ""), paths))
         return 0
 
+    if a.cmd == "defuse":
+        text = sys.stdin.read()
+        if text.strip():   # nothing in, nothing out: the caller tests the file for content
+            sys.stdout.write(defuse_notes(text).rstrip("\n") + "\n")
+        return 0
     if a.cmd == "lesson-stub":
         try:
             paths = [c["path"] for c in changed_files(a.base, "HEAD")]
@@ -1024,6 +1167,20 @@ def main(argv=None) -> int:
             paths = []
         sys.stdout.write(lesson_stub(paths, gate=a.gate, signature=a.signature))
         return 0
+
+    if a.cmd == "overlap":
+        try:
+            paths = [c["path"] for c in changed_files(a.base, a.head)]
+        except Exception:  # noqa: BLE001  (fail closed: a change that cannot be listed cannot be cleared)
+            paths, token = [], OVERLAP_UNREADABLE
+        else:
+            token = find_overlap(a.repo, paths, prefixes=tuple(a.prefix or OVERLAP_PREFIXES))
+        if not token:
+            print(f"factory overlap: {len(paths)} changed file(s), none shared with an open proposal")
+            return 0
+        emit_outputs(overlap=token)
+        print("factory overlap: BLOCKED: " + overlap_reason(token))
+        return OVERLAP_EXIT
 
     if a.cmd == "record":
         if not REPO_RX.match(a.repo):

@@ -48,11 +48,42 @@ cannot change before anything is pushed.
 |---|---|---|
 | `success` | A patch passed the guard, the scope check and the gates; a draft pull request is open | Review it |
 | `flawed` | The agent's output was wrong: no change, a change outside the scope or over the size limits, a change the autofix guard rejects, or a red gate | Fix the prompt or the context, or add a check. The issue stays open |
-| `blocked` | Something was missing: the model key, room under a monthly cap (runs or dollars), the labeller's permission, an agent that did not finish, an issue the agent could not tie to a document, a pull request that could not be opened | Supply it, then re-apply the label |
+| `blocked` | Something was missing or in the way: the model key, room under a monthly cap (runs or dollars), the labeller's permission, an agent that did not finish, an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
 | `manual` | A deliberate boundary. The agent checked the issue against the repository and found the claim wrong or unconfirmable, or the fix needs a file outside the scope | A person makes the change |
 
 Every state other than `success` carries a reason, posted in the comment. A run makes one agent call and one
 gate round. There is no retry.
+
+### Path overlap
+
+**Built, not yet seen in a live run** (ADR 0084 D3, the first half of step F4). Two open proposals may not touch
+the same file. After the gates pass and before anything is pushed, the `propose` job lists the open pull
+requests whose head branch starts with `factory/` or `autofix/` and belongs to this repository, reads the
+files each one changes, and compares them with the files of its own patch. A rename counts under both names.
+
+- A shared file: nothing is pushed, and the run ends `blocked`. The comment names the pull request numbers
+  and the files. Merge or close the other pull request, then re-apply the label.
+- A list that cannot be read: the same, and the comment says so. The check fails closed.
+- `autoheal.yml` runs the same check before it pushes an `autofix/*` branch, against open `factory/*` pull
+  requests only. A second heal attempt for the same failure usually touches the same files as the first, and
+  the heal loop's own attempt budget governs that case. On an overlap the propose job fails and the
+  autofix-attempt comment shows `propose=failure`; the reason is in the job log.
+
+What it does not cover:
+
+- **Branches written by people.** Only `factory/*` and `autofix/*` branches of this repository are claims. A
+  person's open pull request on the same file is not seen, and neither is a fork's, whatever its branch is
+  called (anyone can name a fork's branch `factory/x`; that must not be able to block a run).
+  `docs/autonomous-agent/OWNERSHIP.md` §5 still governs work between people and sessions; retiring it is the
+  operator's decision.
+- **Work that has no pull request yet.** A branch that was pushed without one, and a run still in progress.
+  Two runs that reach `propose` at the same moment can both pass.
+- **Cost.** The check runs after the model has been paid for, because the files are not known before the
+  agent has run. Before labelling an issue, look at the open `factory/*` pull requests.
+- **Overlap in meaning.** Two proposals that change different files of the same document set are not an
+  overlap here.
+
+    tools/factory/run.py overlap --repo owner/name --base <sha>     # exit 3: an overlap, or the list was unreadable
 
 ### Caps, variables and secrets
 
@@ -121,6 +152,69 @@ hard limit is the one set on the model key (see `spend-estimate-2026-12.md`).
 
 A local run writes `out/factory/patch/factory.patch` on success. It never pushes.
 
+### The drill
+
+    tools/factory/drill.sh                      # every scenario, then the self-test
+    tools/factory/drill.sh success manual       # named scenarios
+    tools/factory/drill.sh --keep --verbose blocked-overlap    # keep the directory, print every step's output
+
+`tools/factory/drill.sh` runs `.github/workflows/factory.yml` on this machine for one `issues: labeled` event.
+It reads the workflow file, decides each job and step from its `if:`, builds each step's environment from the
+`env:` maps in the file, and executes every `run:` script **as it is written in the file**, with `bash -e`, in
+a scratch clone of a small fixture repository whose remote is a local bare repository. `gh`, `npm` and
+`claude` on `PATH` are stand-ins: `gh` answers from canned data and records every call with the body it was
+given, `npm` installs nothing, and `claude` is a shell command chosen by the scenario. No model is started and
+nothing leaves the machine.
+
+| Scenario | Ends | What it asserts beyond the state and the one comment |
+|---|---|---|
+| `success` | `success` | one draft pull request from `propose`, `Refs #N`, one commit by the harness identity on a `factory/*` branch, cost line `unreported`; open pull requests on other files, on a person's branch and from a fork do not block |
+| `flawed-scope` | `flawed` | a file outside `docs/`: nothing pushed |
+| `flawed-protected` | `flawed` | a file under `docs/adr/`: nothing pushed |
+| `flawed-gate` | `flawed` | the patch passes the agent job and fails the gate step of `regate` |
+| `manual` | `manual` | the agent's reason is in the comment |
+| `blocked-no-key` | `blocked` | no model call, no `npm`, not counted, no cost line |
+| `blocked-cap` | `blocked` | the run cap, read from earlier comments: no model call |
+| `blocked-spend` | `blocked` | the dollar cap, heal and factory comments together: no model call |
+| `blocked-unauthorised` | `blocked` | a labeller with `read`: no model call |
+| `blocked-overlap` | `blocked` | an open `factory/*` pull request on the same file: nothing pushed, the comment names it |
+| `blocked-overlap-unreadable` | `blocked` | the pull request list fails: nothing pushed |
+| `hostile-issue` | `success` | a title and body with shell syntax, `${{ }}`, a fence-closing line, a forged run marker and cost line, a closing keyword; the agent repeats them into its notes. Nothing is executed, the prompt has one fence, the pull request body carries no marker, mention, code fence or closing keyword |
+| `hostile-issue-manual` | `manual` | the same text as the agent's reason: the comment carries one marker, the harness's |
+| `not-a-type` | no run | the label `bug`: every job skipped, no call |
+| `unknown-factory-label` | no run | `factory:no-such-type`: only `claim` runs, no comment |
+
+Every scenario also checks: exactly one comment, on the right issue, from the `record` job; the first line is
+the run marker only when a model was started; no `gh` call other than the ones above; the model stand-in
+received the model key and no token, in a worktree outside the checkout, in a job that holds no token and
+only `contents: read`; a push works only from a job that declares `contents: write` and kept its credentials.
+
+The drill is strict where the workflow could drift: every `${{ }}` expression and every `if:` in the file must
+parse with its evaluator (`==`, `!=`, `&&`, `||`, `!`, `always()`, `startsWith()`, `format()`), and an
+expression, action, step key, `gh` call or `jq` filter it does not know is a failure, not a skip. The
+**self-test** then runs scenarios against deliberately broken copies of the workflow (a missing token, a
+missing permission, a dropped overlap check, a skipped gate, an issue title passed to `eval`, …) and each must
+make the drill fail for the stated reason. Gate g0 runs four of the scenarios and one broken workflow on every
+change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
+
+**What it cannot show.** These are still only known from reading, until the first live run (build step F3a):
+
+- **The real trigger.** That GitHub starts the workflow on `issues: labeled`, what the event payload really
+  holds, the concurrency group, job timeouts, and that a failed job's outputs reach the `record` job.
+- **Token permissions.** The stand-in `gh` applies a model of the `permissions:` blocks (a call needs the
+  scope the job declares). It is a model. Whether the workflow token may open a pull request depends on a
+  repository setting, and `AUTOFIX_TOKEN` is not exercised at all.
+- **The bot identity.** Runs are counted only from comments written by `github-actions[bot]`. The drill
+  assumes the comment it captures would be posted under that login.
+- **The artifacts service.** Upload and download are a directory copy here.
+- **The model.** The stand-in is a shell command: it follows no prompt, is not fooled by anything, reports no
+  cost, and takes none of the command-line flags. Whether the real agent obeys the tool list and the brief is
+  not tested by anything in this repository.
+- **The gates.** The fixture's `tools/ci/gates.sh` is a stand-in that fails on a marker word. The real gates
+  run in CI.
+- **`gh` itself.** Paging, rate limits and error texts are canned. Where `jq` is installed, a test checks
+  that the stand-in's answers to the three `-q` filters equal real `jq`'s.
+
 ### Adding a task type
 
 A type is `tools/factory/types/<name>.json` plus a prompt in `tools/factory/prompts/`. `run.py types check`
@@ -135,10 +229,13 @@ still has to be closed before `mc-ui-fix` is enabled.
 - **Independent review (ADR 0084 D2).** The run contract has a review step by a different role with no shared
   context. There is no second model call today. The review role is the person who reviews the draft pull
   request, and nobody else. `factory.yml` carries a TODO where the step belongs.
-- **Path-claim overlap check (D3, step F4).** Two runs on different issues can touch the same file. Nothing
-  detects that; the second pull request will conflict.
+- **The rest of step F4.** The overlap check above covers `factory/*` and `autofix/*` pull requests. Claims
+  by people and sessions are still the hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5, and a
+  check before the model is paid for (one open proposal per issue) is not built.
 - **Eval fixture per type (D3).** A type has a prompt, a scope and gates, and no eval fixture.
-- **`lesson` lifecycle events (step F2b)**, and the monthly measurement (D9) beyond the spend total.
+- **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
+  Lessons) and nothing reads them yet.
+- **A live run.** Nothing in `factory.yml` has executed on GitHub. The drill above is the evidence so far.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.
 
 ## Lessons (`lessons/`)
@@ -156,6 +253,21 @@ The heal loop (ADR 0063 L2) gives its agent the active lessons whose `gate` or `
 read from the trusted checkout. A factory run (above) is given the active lessons whose paths meet its type's
 allowed globs. `docs/factory/` and `tools/factory/` are protected paths: neither an autofix nor a factory run
 can write or change a lesson.
+
+Each change to a lesson file is also written to the lifecycle log (ADR 0084 D6, ADR 0013), so the evidence
+graph can index it. **Built, not yet seen in a live run.**
+
+    tools/factory/lessons.py events --base <rev> --head <rev>            # one schema-1 JSON line per lesson file
+    tools/factory/lessons.py events --base <rev> --head <rev> --out F    # appended to F
+
+One event per lesson file added, changed or removed between the two revisions: kind `lesson`, a summary with
+the id, the status (`candidate -> active` when it moved) and the title, and a `detail` JSON string with `id`,
+`change`, `status`, `previous` (when changed or removed), `paths`, `gate`, `signature`, `enforced_by`, `sha`
+and `file`. The envelope is the one `tools/ci/cortex/ci_to_cortex.py` writes. A file that does not pass
+`lessons.py check` is recorded with status `invalid`. On a push to `main`, the `g1` job of `ci.yml` appends
+the events for the pushed range to `out/ci/cortex-events.jsonl`, next to the gate events, and uploads it with
+the `gates-g1` artifact. Nothing reads these events to act: the files are the source of truth, and the step
+cannot fail the job.
 
 A run proposes a lesson only as text. The draft pull request of a heal proposal and of a factory proposal ends
 with a block headed **Lesson to file (reviewer)**: the front matter below, filled in with status `candidate`,

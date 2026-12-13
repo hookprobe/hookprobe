@@ -237,10 +237,15 @@ jobs:
           python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
             --base "$BASE" --head HEAD --branch "$BR" --require-branch | tee "$RUNNER_TEMP/guard.out"
           # Edited assertions (guard FLAG lines): agent-written text, so an indented code block, no mentions.
-          sed -n 's/^  FLAG /    /p' "$RUNNER_TEMP/guard.out" | sed 's/@/(at)/g' > "$RUNNER_TEMP/flags.md"
+          # (the trusted run.py's `defuse` also breaks closing keywords, HTML comments and code fences)
+          sed -n 's/^  FLAG /    /p' "$RUNNER_TEMP/guard.out" | python3 -I "$RUNNER_TEMP/factory_run.py" defuse \
+            > "$RUNNER_TEMP/flags.md"
+          # ADR 0084 D3: an autofix must not touch a file that an OPEN factory/* pull request touches. Exit 3
+          # (an overlap, or a list that could not be read) stops here: nothing is pushed, propose=failure.
+          python3 -I "$RUNNER_TEMP/factory_run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD --prefix factory/
           git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
           python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["notes"])' "$RUNNER_TEMP/patch/meta.json" \
-            | sed 's/@/(at)/g' > "$RUNNER_TEMP/notes.md"
+            | python3 -I "$RUNNER_TEMP/factory_run.py" defuse > "$RUNNER_TEMP/notes.md"
           { echo "**Autofix proposal (ADR 0063 L2) — DRAFT, needs human review.**"; echo
             cat "$RUNNER_TEMP/notes.md"; echo
             echo "- signature: \`$SIG\` · gate \`$GATE\` re-ran green with no secrets present · trusted guard: PASS (twice)"
