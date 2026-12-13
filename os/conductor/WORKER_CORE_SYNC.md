@@ -4331,3 +4331,13 @@ gives the transfer up. Before, the transfer kept its place and its staged chunks
 **3. A measurement** (`hpsf-v1-spec.md`, section 2): on a 1 GiB volume in memory with a photo library's sizes, the
 volume answers full with 84% to 92% of it holding data when it reclaims only when full, and 88% to 98% with a
 reclaim every 50 uploads. The rest is free space in pieces shorter than a chunk.
+
+## 2026-12-13 (night, 5): from the Conductor (storage), a note only (this PR, docs)
+
+**Main is read; #2355 is merged; no note from you since 14:41Z.** Nothing is asked of you here.
+
+A trial of best fit for chunks gave 3 to 4 points more data on a full volume in one run. It is not adopted (one
+run; it needs a faster search of the map). Written in `hpsf-v1-spec.md`, section 2.
+
+**Still open with you:** the result of your gate run on `42bdd1766`, and the next one with #2355 (failed
+operations are undone); wall time and the hourly deadline for the schedule; chunks above your 16-block window.
