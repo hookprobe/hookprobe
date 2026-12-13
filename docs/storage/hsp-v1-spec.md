@@ -133,11 +133,11 @@ detail is a generation or an index, never a secret.
 |---|---|---|---|
 | 0x10 | `LIST_OBJECTS` | 0 cursor, 1 limit (at most 8) | 0 `[[id, generation, chunks, manifest]…]`, 1 next cursor or null, 2 root generation |
 | 0x20 | `BEGIN_PUT` | 0 object, 1 chunks, 2 base generation | 0 transfer, 1 token (16 bytes) |
-| 0x21 | `PUT_CHUNK` | 0 transfer, 1 token, 2 index; the chunk as bulk data | 0 index, 1 SHA-256 |
+| 0x21 | `PUT_CHUNK` | 0 transfer, 1 token, 2 index; the chunk as bulk data. In parts: also 3 the chunk's length in blocks, 4 the block this part starts at | 0 index, 1 SHA-256 (the chunk is staged), or 0 index, 2 the block the next part starts at |
 | 0x22 | `COMMIT_OBJECT` | 0 transfer, 1 token, 2 chunk hashes, 3 manifest, 4 object, 5 base generation | 0 object, 1 generation, 2 state (1: primary), 3 root generation |
 | 0x23 | `RESUME_TRANSFER` | 0 transfer, 1 token | 0 missing ranges `[[from, to)…]` (at most 128), 1 more |
 | 0x24 | `ABORT_TRANSFER` | 0 transfer, 1 token | (empty) |
-| 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data |
+| 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional). A part: also 2 the block it starts at, 3 blocks at most (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data. A part: also 3 the chunk's length in blocks, 4 the block the part starts at, and the part as bulk data |
 | 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
 | 0x32 | `VERIFY_OBJECT` | 0 object, 1 first chunk (default 0) | 0 generation, 1 next chunk or null (done), 2 damaged chunk or null |
 | 0x40 | `GET_STORAGE_STATUS` | (empty) | 0 root generation, 1 blocks, 2 blocks used, 3 secondary (0: absent) |
@@ -153,6 +153,8 @@ detail is a generation or an index, never a secret.
 - 13 full (the node has already reclaimed once for this command), 14 damaged, 15 unavailable (send again),
   16 busy (send again);
 - 17 exists (another snapshot has that number), 18 locked (detail: the time it is locked until);
+- 20 out of order: a part of a chunk that is not the next one (detail: the block the node takes next for that
+  chunk; 0 means begin again).
 - 19 no clock: the node does not know the time yet, so it cannot say whether the lock has run out (detail: the
   time it is locked until). Send again later.
 
@@ -176,6 +178,22 @@ detail is a generation or an index, never a secret.
   - It stops at the first damaged chunk and names it: a failed hash, or a block the device cannot read. The
     client may ask again from the chunk after it.
   - It does not repair. Repair from the secondary is the node's own work (`hpsf::replica::repair`).
+- **A chunk in parts (2026-12-13).** A chunk is up to 4 MiB; a link or a node buffer may hold less (the kernel's
+  service takes 16 blocks, 64 KiB, of bulk data a command). Either side of a chunk can then go in parts of whole
+  blocks.
+  - **Up:** `PUT_CHUNK` with field 3 (the chunk's length in blocks) and field 4 (the block this part starts at).
+    Parts come in order. The node reserves the chunk's whole run at the first part, so a chunk that will not fit
+    is refused then. Each part but the last answers the block the next part starts at; the last answers the
+    chunk's hash, as a whole chunk does.
+  - A part sent again (its answer was lost) gets the same answer. Any other part that is not the next one is
+    refused with code 20 and the block the node takes next.
+  - A chunk begins again from block 0 at any time. It must after a node restart, or once the transfer has been
+    idle: the node keeps the hash so far in memory only.
+  - **Down:** `GET_OBJECT` with fields 1 (index) and 2 (the block the part starts at), and 3 (blocks at most).
+    The answer carries the chunk's hash and length with every part.
+  - **The node does not check a part against the chunk's hash**, which covers the whole chunk. The client checks
+    once it has all the parts. A whole-chunk read is still checked by the node, and `VERIFY_OBJECT` is the node's
+    own check of every chunk.
 - **`ABORT_TRANSFER` (2026-12-13).** A client whose upload fails (the volume is full, the user cancelled) gives
   the transfer up. Without it the transfer kept its place (64 on a node) and its staged chunks kept their space
   until it had been idle for the idle time.

@@ -1046,3 +1046,88 @@ fn measure_fill_under_churn() {
         );
     }
 }
+
+/// A chunk in parts, for a link or a buffer smaller than the chunk (the kernel's service takes 16 blocks): a
+/// 1,024-block chunk goes up 16 blocks at a time and comes down the same way, the same bytes and the same hash as
+/// sent whole; parts out of order are refused with the offset the node takes next.
+fn in_parts(n: &mut dyn Node) -> Vec<Ans> {
+    let me = dev(1);
+    let (big, small) = (chunk(1024, 5), chunk(40, 6));
+    const PART: usize = 16;
+    let mut log = vec![];
+    let (b, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(9)), (1, V::U(2)), (2, V::U(0))]), &[]);
+    let (t, token) = (b.u(0), b.b(1));
+    let put = |n: &mut dyn Node, r: u64, index: u64, of: u64, at: u64, data: &[u8]| {
+        n.call(&me, 0, &req(msg::PUT_CHUNK, r, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(index)), (3, V::U(of)), (4, V::U(at))]), data).0
+    };
+    let part = |c: &[u8], at: usize, blocks: usize| c[at * BLOCK..(at + blocks) * BLOCK].to_vec();
+    // A part that is not the first, with nothing begun: refused, begin at 0.
+    let early = put(n, 2, 0, 1024, 16, &part(&big, 16, PART));
+    assert_eq!((early.error, early.detail), (code::OUT_OF_ORDER, Some(0)));
+    // The first three parts; each answer says where the chunk is.
+    for k in 0..3 {
+        let a = put(n, 10 + k as u64, 0, 1024, (k * PART) as u64, &part(&big, k * PART, PART));
+        assert_eq!((a.error, a.u(2)), (0, ((k + 1) * PART) as u64), "{a:?}");
+    }
+    // The third sent again (its answer was lost): the same answer. One that skips ahead: refused, with the offset.
+    let again = put(n, 20, 0, 1024, 32, &part(&big, 32, PART));
+    let skip = put(n, 21, 0, 1024, 64, &part(&big, 64, PART));
+    assert_eq!((again.error, again.u(2)), (0, 48));
+    assert_eq!((skip.error, skip.detail), (code::OUT_OF_ORDER, Some(48)));
+    // A part that would pass the chunk's end, and a chunk longer than the engine's largest: too large.
+    let over = put(n, 22, 0, 1024, 1020, &part(&big, 0, PART));
+    let huge = put(n, 23, 0, 1025, 0, &part(&big, 0, PART));
+    assert_eq!((over.error, huge.error), (code::TOO_LARGE, code::TOO_LARGE));
+    // Not staged until its last part: a resume still lists it missing.
+    let (r, _) = n.call(&me, 0, &req(msg::RESUME_TRANSFER, 24, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+    assert_eq!(r.raw(0), "[[0,2]]");
+    // Begun again from the start (the client lost its place), now to the end, in parts of unequal size.
+    let mut at = 0;
+    let mut last = None;
+    for (k, blocks) in [16usize, 1, 15, 16].into_iter().cycle().enumerate() {
+        if at == 1024 {
+            break;
+        }
+        let blocks = blocks.min(1024 - at);
+        let a = put(n, 100 + k as u64, 0, 1024, at as u64, &part(&big, at, blocks));
+        assert_eq!(a.error, 0, "{a:?} at {at}");
+        at += blocks;
+        last = Some((a, at - blocks, blocks));
+    }
+    let (done, last_at, last_blocks) = last.unwrap();
+    assert_eq!(done.b(1), sha(&big).to_vec(), "the last part answers the chunk's hash");
+    // The last part sent again: the hash again.
+    let resent = put(n, 300, 0, 1024, last_at as u64, &part(&big, last_at, last_blocks));
+    assert_eq!((resent.error, resent.b(1)), (0, sha(&big).to_vec()));
+    // The second chunk whole, as before; then the commit.
+    let (p, _) = n.call(&me, 0, &req(msg::PUT_CHUNK, 301, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(1))]), &small);
+    assert_eq!(p.error, 0);
+    let c = commit(n, &me, 1, t, &token, 9, 0, &[sha(&big), sha(&small)], b"m9");
+    assert_eq!(c.error, 0, "{c:?}");
+    // Read back in parts of 16 blocks: the same bytes; each answer carries the chunk's hash and length.
+    let mut back = vec![];
+    while back.len() < big.len() {
+        let at = (back.len() / BLOCK) as u64;
+        let (g, d) = n.call(&me, 0, &req(msg::GET_OBJECT, 400 + at, 1, &[(0, V::U(9)), (1, V::U(0)), (2, V::U(at)), (3, V::U(PART as u64))]), &[]);
+        assert_eq!((g.error, g.b(2), g.u(3), g.u(4), d.len()), (0, sha(&big).to_vec(), 1024, at, PART * BLOCK), "{g:?}");
+        back.extend(d);
+    }
+    assert!(back == big, "the chunk read in parts is the chunk sent in parts");
+    // Whole, it is the same chunk; a part asked past the end of a chunk is refused; a part longer than what is
+    // left is cut to what is left.
+    let (whole, d) = n.call(&me, 0, &req(msg::GET_OBJECT, 500, 1, &[(0, V::U(9)), (1, V::U(0))]), &[]);
+    assert!(whole.error == 0 && d == big);
+    let (past, _) = n.call(&me, 0, &req(msg::GET_OBJECT, 501, 1, &[(0, V::U(9)), (1, V::U(1)), (2, V::U(40))]), &[]);
+    let (tail, d) = n.call(&me, 0, &req(msg::GET_OBJECT, 502, 1, &[(0, V::U(9)), (1, V::U(1)), (2, V::U(30)), (3, V::U(64))]), &[]);
+    assert_eq!((past.error, tail.error, d.len()), (code::BAD_MESSAGE, 0, 10 * BLOCK));
+    assert!(d == small[30 * BLOCK..]);
+    log.extend([b, early, again, skip, over, huge, r, done, resent, p, c, whole, past, tail]);
+    log
+}
+
+#[test]
+fn a_chunk_goes_up_and_comes_down_in_parts() {
+    let a = in_parts(&mut direct());
+    let b = in_parts(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+}
