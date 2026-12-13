@@ -254,3 +254,126 @@ fn a_sealed_file_goes_through_the_node() {
     assert_eq!(tree.root(), content.root, "the root the manifest names");
     assert!(back == file, "the file");
 }
+
+/// Drive `u` to its end; returns the generation and how many requests of each kind went out.
+fn finish(n: &mut Node, u: &mut Upload<'_>, src: &mut Chunks) -> (Result<u64, Error>, usize) {
+    let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+    let mut sent = 0;
+    loop {
+        let s = match u.next(src, &mut msg, &mut bulk) {
+            Ok(s) => s,
+            Err(e) => return (Err(e), sent),
+        };
+        sent += 1;
+        let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+        match u.answer(&answer) {
+            Ok(Sent::More) => {}
+            Ok(Sent::Done { generation }) => return (Ok(generation), sent),
+            Err(e) => return (Err(e), sent),
+        }
+    }
+}
+
+#[test]
+fn an_upload_is_taken_up_again_after_a_restart() {
+    let mut n = node();
+    let mut src = Chunks(vec![chunk(40, 1), chunk(100, 2), chunk(64, 3), chunk(5, 4)]);
+    // The first client: the begin, chunk 0 (3 parts), and 4 of chunk 1's 7 parts. Then it is gone.
+    let (transfer, token, client) = {
+        let mut hashes = vec![[0u8; 32]; 4];
+        let mut u = Upload::new(Client::new(1), 7, 0, WINDOW, b"m", &mut hashes);
+        assert!(u.transfer().is_none(), "no transfer before the node began one");
+        let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+        for _ in 0..8 {
+            let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+            let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+            assert_eq!(u.answer(&answer), Ok(Sent::More));
+        }
+        let (t, k) = u.transfer().unwrap();
+        (t, k.to_vec(), u.client())
+    };
+    // The second: the same object and source, the transfer and token the first kept.
+    let mut hashes = vec![[0u8; 32]; 4];
+    let mut u = Upload::resume(client, 7, 0, WINDOW, b"m", &mut hashes, transfer, &token).unwrap();
+    let (g, sent) = finish(&mut n, &mut u, &mut src);
+    assert_eq!(g, Ok(1));
+    // One question, chunk 1 from its start (7 parts), chunks 2 and 3 (4 and 1), the commit. Chunk 0 is not sent.
+    assert_eq!(sent, 1 + 7 + 4 + 1 + 1);
+    let client = u.client();
+    assert!(down(&mut n, client, 7, |_| false).unwrap().2 == src.0);
+    // Taken up once more: the node has no such transfer now, and says so. Nothing is aborted or changed.
+    let mut hashes = vec![[0u8; 32]; 4];
+    let mut u = Upload::resume(client, 7, 0, WINDOW, b"m", &mut hashes, transfer, &token).unwrap();
+    assert_eq!(finish(&mut n, &mut u, &mut src), (Err(Error::Refused(hsp_core::code::BAD_TRANSFER, None)), 1));
+    assert!(down(&mut n, u.client(), 7, |_| false).unwrap().2 == src.0);
+    // A token too long to be one.
+    assert!(Upload::resume(client, 7, 0, WINDOW, b"m", &mut hashes, transfer, &[0; 33]).is_none());
+}
+
+#[test]
+fn a_transfer_with_many_gaps_is_taken_up_in_several_questions() {
+    use hsp_wire::Writer;
+    let mut n = node();
+    let mut src = Chunks((0..60).map(|i| chunk(1, i as u8)).collect());
+    // Begin, then every second chunk put by hand: 30 gaps, more than one answer's list is kept for.
+    let mut hashes = vec![[0u8; 32]; 60];
+    let (transfer, token, client) = {
+        let mut u = Upload::new(Client::new(1), 8, 0, WINDOW, b"m", &mut hashes);
+        let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+        let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+        let (answer, _) = n.call(&msg[..s.msg], &[]);
+        u.answer(&answer).unwrap();
+        let (t, k) = u.transfer().unwrap();
+        (t, k.to_vec(), u.client())
+    };
+    let by_hand = Client::new(1);
+    for index in (0..60u64).step_by(2) {
+        let mut msg = vec![0u8; 512];
+        let len = by_hand
+            .write(&mut msg, hsp_client::msg::PUT_CHUNK, 1000 + index, &mut |w: &mut Writer<'_>| {
+                w.map(3);
+                w.uint(0);
+                w.uint(transfer);
+                w.uint(1);
+                w.bytes(&token);
+                w.uint(2);
+                w.uint(index);
+            })
+            .unwrap();
+        n.call(&msg[..len], &src.0[index as usize]);
+    }
+    let before = n.calls;
+    let mut u = Upload::resume(client, 8, 0, WINDOW, b"m", &mut hashes, transfer, &token).unwrap();
+    let (g, sent) = finish(&mut n, &mut u, &mut src);
+    assert_eq!(g, Ok(1));
+    // The 30 missing chunks, the commit, and two questions (16 gaps are kept from one answer).
+    assert_eq!((sent, n.calls - before), (30 + 1 + 2, 33));
+    assert!(down(&mut n, u.client(), 8, |_| false).unwrap().2 == src.0);
+}
+
+#[test]
+fn a_source_that_changed_since_is_refused_at_the_commit() {
+    let mut n = node();
+    let mut src = Chunks(vec![chunk(3, 1), chunk(3, 2)]);
+    let (transfer, token, client) = {
+        let mut hashes = vec![[0u8; 32]; 2];
+        let mut u = Upload::new(Client::new(1), 9, 0, WINDOW, b"m", &mut hashes);
+        let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+        for _ in 0..2 {
+            let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+            let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+            u.answer(&answer).unwrap();
+        }
+        let (t, k) = u.transfer().unwrap();
+        (t, k.to_vec(), u.client())
+    };
+    // Chunk 0 is at the node; the file's first chunk then changes on the client.
+    src.0[0] = chunk(3, 99);
+    let mut hashes = vec![[0u8; 32]; 2];
+    let mut u = Upload::resume(client, 9, 0, WINDOW, b"m", &mut hashes, transfer, &token).unwrap();
+    let (r, _) = finish(&mut n, &mut u, &mut src);
+    assert!(matches!(r, Err(Error::Refused(..))), "{r:?}");
+    // Nothing of it is stored, and the transfer's place is free: the changed file goes up whole.
+    assert_eq!(down(&mut n, u.client(), 9, |_| false).err(), Some(Error::Refused(hsp_core::code::NOT_FOUND, None)));
+    assert_eq!(up(&mut n, u.client(), 9, 0, &mut src, |_, _| false).0, Ok(1));
+}

@@ -13,7 +13,6 @@
 //! **The transfers encrypt nothing:** they send the bytes they are given. [`seal`] is a draft of the end-to-end
 //! layer's object encryption (what to give them); it has had no cryptographic review. Keys' distribution, the
 //! roster, revocation and recovery (`docs/storage/key-management.md`, sections 3 to 5) are not here.
-//! Also not here: taking a transfer up again after the client restarted (`RESUME_TRANSFER`).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -230,6 +229,8 @@ impl Token {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Up {
     Begin,
+    /// Asking the node which chunks of a transfer begun earlier are still missing.
+    Resume,
     /// Sending chunk `index` from block `at`.
     Chunk(u16, u32),
     Commit,
@@ -272,13 +273,64 @@ pub struct Upload<'h> {
     hasher: Sha256,
     hashed: u32,
     failed: Option<Error>,
+    /// A transfer taken up again: the chunks the node said are missing, as ranges, and the chunk up to which
+    /// that list is whole (from there on the node is asked again).
+    resumed: bool,
+    missing: [(u16, u16); RANGES],
+    ranges: usize,
+    known: usize,
 }
+
+/// The missing ranges an upload keeps from one `RESUME_TRANSFER` answer; past them it asks again.
+const RANGES: usize = 16;
 
 impl<'h> Upload<'h> {
     /// An upload of `object` as generation `base + 1` (`base` 0: it must not exist) with `manifest`, in chunks
     /// whose hashes go into `hashes` (one entry a chunk), in parts of at most `window` blocks.
     pub fn new(client: Client, object: u32, base: u64, window: u32, manifest: &'h [u8], hashes: &'h mut [[u8; 32]]) -> Self {
-        Self { client, object: u64::from(object), base, window: window.max(1), manifest, hashes, state: Up::Begin, request: None, transfer: 0, token: Token([0; 32], 0), hasher: Sha256::new(), hashed: 0, failed: None }
+        Self { client, object: u64::from(object), base, window: window.max(1), manifest, hashes, state: Up::Begin, request: None, transfer: 0, token: Token([0; 32], 0), hasher: Sha256::new(), hashed: 0, failed: None, resumed: false, missing: [(0, 0); RANGES], ranges: 0, known: 0 }
+    }
+
+    /// Take up again a transfer that an earlier `Upload` began (the client restarted, or the link was down for
+    /// long): the same object, base, manifest and chunks, with the transfer and token [`Upload::transfer`] gave.
+    ///
+    /// - The node is asked which chunks are missing, and only those are sent.
+    /// - The others are read from the source and hashed here, for the commit. If the source has changed since,
+    ///   the commit is refused and the transfer given up.
+    /// - A transfer the node no longer has (it went idle, or was committed) is refused: begin a new upload.
+    ///
+    /// `None` if the token is longer than a token can be.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resume(client: Client, object: u32, base: u64, window: u32, manifest: &'h [u8], hashes: &'h mut [[u8; 32]], transfer: u64, token: &[u8]) -> Option<Self> {
+        let mut u = Self::new(client, object, base, window, manifest, hashes);
+        u.token.0.get_mut(..token.len())?.copy_from_slice(token);
+        u.token.1 = token.len();
+        (u.transfer, u.resumed, u.state) = (transfer, true, Up::Resume);
+        Some(u)
+    }
+
+    /// The transfer and its token, once the node has begun it: what [`Upload::resume`] needs. Keep them where a
+    /// restart finds them. The token lets its holder write into this one transfer and nothing else.
+    pub fn transfer(&self) -> Option<(u64, &[u8])> {
+        (!matches!(self.state, Up::Begin) && self.token.1 > 0).then(|| (self.transfer, self.token.bytes()))
+    }
+
+    /// Whether chunk `index` is to be sent: always, except in a transfer taken up again where the node has it.
+    fn wanted(&self, index: u16) -> bool {
+        !self.resumed || self.missing.get(..self.ranges).unwrap_or(&[]).iter().any(|r| r.0 <= index && index < r.1)
+    }
+
+    /// Chunk `index` is next: begin it, or ask the node again where its list ended, or commit after the last.
+    fn at_chunk(&mut self, index: usize) {
+        match u16::try_from(index) {
+            Ok(i) if index < self.hashes.len() && (!self.resumed || index < self.known) => self.chunk(i),
+            Ok(_) if index < self.hashes.len() => {
+                // The node's list ended here: it is asked again, and the upload goes on from this chunk.
+                self.known = index;
+                self.go(Up::Resume);
+            }
+            _ => self.go(Up::Commit),
+        }
     }
 
     /// The client, with its request numbers moved on: for the next transfer.
@@ -321,9 +373,42 @@ impl<'h> Upload<'h> {
         if self.state == Up::Over {
             return Err(self.failed.unwrap_or(Error::Over));
         }
+        // In a transfer taken up again, chunks the node has are read and hashed here and not sent.
+        while let Up::Chunk(index, 0) = self.state {
+            if self.wanted(index) {
+                break;
+            }
+            let of = src.blocks(index);
+            if of == 0 || of > MAX_CHUNK_BLOCKS {
+                return Err(Error::Size);
+            }
+            let mut at = 0;
+            while at < of {
+                let blocks = (of - at).min(self.window);
+                let data = bulk.get_mut(..blocks as usize * BLOCK).ok_or(Error::Buffer)?;
+                src.read(index, at, data);
+                self.hasher.update(&*data);
+                at += blocks;
+            }
+            let ours: [u8; 32] = core::mem::take(&mut self.hasher).finalize().into();
+            if let Some(h) = self.hashes.get_mut(usize::from(index)) {
+                *h = ours;
+            }
+            self.at_chunk(usize::from(index) + 1);
+        }
         let request = self.number();
         let (transfer, token) = (self.transfer, self.token);
         match self.state {
+            Up::Resume => {
+                let n = self.client.write(msg, msg::RESUME_TRANSFER, request, &mut |w| {
+                    w.map(2);
+                    w.uint(0);
+                    w.uint(transfer);
+                    w.uint(1);
+                    w.bytes(token.bytes());
+                })?;
+                Ok(Send { msg: n, bulk: 0 })
+            }
             Up::Begin => {
                 let (object, chunks, base) = (self.object, self.hashes.len() as u64, self.base);
                 let n = self.client.write(msg, msg::BEGIN_PUT, request, &mut |w| {
@@ -415,8 +500,8 @@ impl<'h> Upload<'h> {
             match (c, self.state) {
                 (code::UNAVAILABLE | code::BUSY, _) => {}
                 (code::OUT_OF_ORDER, Up::Chunk(index, _)) => self.chunk(index),
-                (_, Up::Begin) => {
-                    // Nothing was begun, so there is nothing to abort.
+                (_, Up::Begin | Up::Resume) => {
+                    // Nothing was begun, or the node does not have the transfer: there is nothing to abort.
                     self.failed = Some(Error::Refused(c, d));
                     self.state = Up::Over;
                     return Err(Error::Refused(c, d));
@@ -431,11 +516,37 @@ impl<'h> Upload<'h> {
                 let mut k = Token([0; 32], token.len());
                 k.0.get_mut(..token.len()).ok_or(Error::Answer)?.copy_from_slice(token);
                 (self.transfer, self.token) = (t, k);
-                if self.hashes.is_empty() {
-                    self.go(Up::Commit);
-                } else {
-                    self.chunk(0);
+                self.at_chunk(0);
+            }
+            Up::Resume => {
+                // `[[from, to)…]`, in order, and whether the node had more to say than fitted.
+                let mut r = a.field(0).ok_or(Error::Answer)?;
+                let Some(Item::Array(n)) = r.next_item() else { return Err(Error::Answer) };
+                let mut more = matches!(a.field(1).and_then(|mut r| r.next_item()), Some(Item::Bool(true)));
+                self.ranges = 0;
+                for _ in 0..n {
+                    let (Some(Item::Array(2)), Some(Item::Uint(from)), Some(Item::Uint(to))) = (r.next_item(), r.next_item(), r.next_item()) else { return Err(Error::Answer) };
+                    let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to.min(u64::from(u16::MAX)))) else { return Err(Error::Answer) };
+                    let Some(slot) = self.missing.get_mut(self.ranges) else {
+                        more = true;
+                        break;
+                    };
+                    *slot = (from, to);
+                    self.ranges += 1;
                 }
+                // The list is whole up to the end of its last range, or to the end of the object.
+                let from = self.known;
+                self.known = match (more, self.missing.get(..self.ranges).and_then(<[_]>::last)) {
+                    (true, Some(last)) => usize::from(last.1),
+                    // More to say and nothing said: no way on.
+                    (true, None) => return Err(Error::Answer),
+                    (false, _) => self.hashes.len(),
+                };
+                if self.known <= from && from < self.hashes.len() {
+                    // The node's list does not reach the chunk this client is at: it would never end.
+                    return Err(Error::Answer);
+                }
+                self.at_chunk(from);
             }
             Up::Chunk(index, _) => {
                 if a.uint(0) != Some(u64::from(index)) {
@@ -452,11 +563,7 @@ impl<'h> Upload<'h> {
                         if let Some(h) = self.hashes.get_mut(usize::from(index)) {
                             *h = ours;
                         }
-                        if usize::from(index) + 1 < self.hashes.len() {
-                            self.chunk(index + 1);
-                        } else {
-                            self.go(Up::Commit);
-                        }
+                        self.at_chunk(usize::from(index) + 1);
                     }
                     // Part of it: go on where the node is, if that is where this client is.
                     (None, Some(done)) if done == u64::from(self.hashed) => self.go(Up::Chunk(index, self.hashed)),
