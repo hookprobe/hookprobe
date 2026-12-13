@@ -170,16 +170,17 @@ Not measured: number of agents, lines of code, PR counts on their own.
 | F2a | Heal prompt receives the active lessons recorded against the failing gate or signature | done (2026-12-13); not yet seen in a live run |
 | F2b | Each heal and factory proposal carries a `candidate` lesson stub in its draft PR body for the reviewer to file; the cost each run reports is recorded, with a monthly dollar cap (D9); `lesson` lifecycle events on every push that changes a lesson file | done (#2342 and #2356, 2026-12-13); not yet seen in a live run |
 | F3 | `factory.yml`: `claim → agent → regate → review → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue. The independent review of D2 is a second model call with no tools that can refuse and cannot approve | done (#2341, #2357, 2026-12-13); **never executed on GitHub**. Exercised only by `tools/factory/drill.sh` (20 scenarios, the workflow's own job scripts with stand-ins for `gh` and the model). The review step is not in `autoheal.yml` |
-| F3a | First live run: create the label `factory:docs-fix`, label one small docs issue, watch it end to end. With no model key the run must end `blocked` at zero cost, which still exercises the trigger, the permission check, the caps and the record comment | operator (label, issue and key are the operator's to create) |
+| F3a | First live run of `docs-fix` | **done 2026-12-13.** Issue #2361 → run 49135686598: claim, agent, regate, review, propose and record all passed on GitHub; draft PR #2363 (a correct fix to four dead links, in scope, reviewer no objection), merged by the operator. Model: a free OpenRouter model through the gateway (#2360), cost $0. Found: a PR opened with the workflow token gets its CI held as "action required" until `AUTOFIX_TOKEN` is set (lesson 0004) |
 | F4 | Path-claim check; `OWNERSHIP.md` §5 retired | first half done (#2356, 2026-12-13): a proposal that shares a file with another open `factory/*` or `autofix/*` pull request is not pushed. It runs after the model is paid for, is racy for simultaneous runs and does not see people's branches. §5 not retired. The `code-developer.md` sentence (D5) is done (#2337) |
 | F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | not started |
 | F6 | `cleanup` run on a schedule; first monthly measurement (D9) | not started; `tools/factory/spend.py month` gives the spend half of the measurement |
 
 **Order from here (2026-12-13, after an outside audit of `main` the same day).** Prove before building:
 
-1. **P0, operator.** F3a (label, one blocked run without a key, then one real `docs-fix` run through review to a
-   draft PR) and F0 (the two secrets, the three heal drills, one watched autoheal run). The D5 kernel question
-   below. Nothing else is added to the factory until these are done: lesson 0003 applies to the factory itself.
+1. **P0, operator.** F3a is done (above). Still owed: `AUTOFIX_TOKEN`, so a proposal's own CI runs (lesson
+   0004); F0 (the three heal drills, one watched autoheal run; the heal loop is armed on the free gateway model
+   since 2026-12-13); the D5 kernel question below. Nothing else is added to the factory until these are done:
+   lesson 0003 applies to the factory itself.
 2. **P1.** Promote evidence-backed lessons by reviewed PR and see one retrieved in a live run; show the ADR's exit
    test (a repeated signature fixed faster and cheaper); add the review step to `autoheal.yml`; move the overlap
    check ahead of the model call.
