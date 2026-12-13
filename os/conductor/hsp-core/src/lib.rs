@@ -289,6 +289,8 @@ pub struct Core<'c> {
     not_before: u64,
     /// Wall-clock seconds, if the node knows the time ([`Core::set_wall_clock`]).
     wall: Option<u64>,
+    /// False only in a core made by [`Core::idle`] and not started yet: it has no secret.
+    ready: bool,
 }
 
 /// The fields of a request's envelope.
@@ -403,7 +405,32 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true }
+    }
+
+    /// A core that is not started: for a `static`, so that the core (about 14.5 KiB) is never built on a stack
+    /// and moved. Until [`Core::start`] it has no secret: every command is answered [`code::UNAVAILABLE`] and
+    /// [`Core::tick`] does nothing.
+    ///
+    /// `static mut CORE: Core<'static> = Core::idle();` then, once, `CORE.start(secret, hashes)`.
+    pub const fn idle() -> Self {
+        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false }
+    }
+
+    /// Start a core in place, as [`Core::new`] would make it: `secret` and the room for hashes are set, and
+    /// everything else is as new (no transfer, no command under way, no schedule, no clock). Nothing of the
+    /// core's size passes over the stack.
+    pub fn start(&mut self, secret: [u8; 32], hashes: &'c mut [[u8; 32]]) {
+        self.secret = secret;
+        self.hashes = hashes;
+        for t in &mut self.transfers {
+            *t = None;
+        }
+        for o in &mut self.open {
+            *o = None;
+        }
+        (self.next, self.work, self.schedule, self.scheduled, self.due, self.not_before, self.wall) = (1, None, None, None, None, 0, None);
+        self.ready = true;
     }
 
     /// The time for locks and the schedule: wall-clock seconds since 1970, or `None` while the node does not know
@@ -508,6 +535,9 @@ impl<'c> Core<'c> {
     /// Drop transfers idle since before `now - IDLE`, one engine step each: their staged chunks are forgotten.
     /// Then the node's own snapshots, if a schedule is set ([`Core::set_schedule`]).
     pub fn tick<D: BlockDev>(&mut self, fs: &mut Fs<'_, D>, now: u64) -> Result<(), Wait> {
+        if !self.ready {
+            return Ok(());
+        }
         self.drop_idle(fs, now)?;
         match self.run_schedule(fs) {
             Ok(()) => Ok(()),
@@ -553,6 +583,9 @@ impl<'c> Core<'c> {
             Ok(e) => e,
             Err(Refuse(c, d)) => return Ok(Reply { len: error(out, None, None, c, d), data: 0, durable_after: 0 }),
         };
+        if !self.ready {
+            return Ok(Reply { len: error(out, Some(env.kind), Some(env.request), code::UNAVAILABLE, None), data: 0, durable_after: 0 });
+        }
         let device = who.device();
         let mine = |w: &Work| w.device == device && w.request == env.request && w.kind == env.kind;
         if self.work.as_ref().is_some_and(|w| !mine(w)) {
