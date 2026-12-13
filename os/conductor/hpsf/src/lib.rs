@@ -926,9 +926,15 @@ impl<'m, D: BlockDev> Fs<'m, D> {
         }
     }
 
-    /// Run `op` as one undoable step: either it completes, or (if it needed a block the device does not have yet,
-    /// [`IoError::Pending`]) everything it changed in memory is undone and the device forgets the requests it
-    /// queued, and the caller runs it again after the device has what it asked for. This is the engine's side of
+    /// Run `op` as one undoable step: either it completes, or everything it changed in memory is undone and the
+    /// device forgets the requests it queued. If it stopped because it needed a block the device does not have yet
+    /// ([`IoError::Pending`]), the caller runs it again after the device has what it asked for.
+    ///
+    /// Any other failure is undone the same way (2026-12-13). Before, only `Pending` was: an operation that found
+    /// the volume full half-way left its half in memory, and the next commit wrote it. Seen in `hsp-core`: an
+    /// object's commit that ran out of space had already taken its staged chunks, and tried again after a reclaim
+    /// it found none. The one failure that is kept is one after a commit inside the operation: what is on the
+    /// device stands. This is the engine's side of
     /// the kernel's event loop (`docs/storage/kernel-interface-requirements.md`, section 4): the engine never
     /// waits for the device.
     ///
@@ -953,13 +959,13 @@ impl<'m, D: BlockDev> Fs<'m, D> {
                 self.space.end_op();
                 Err(FsError::Io(IoError::Pending))
             }
-            Err(FsError::Io(IoError::Pending)) => {
+            Err(e) if e == FsError::Io(IoError::Pending) || (self.committed.generation == committed.generation && self.survey.is_none()) => {
                 (self.tree, self.dirty, self.committed, self.id, self.dead_load) = (tree, dirty, committed, id, dead_load);
                 self.dev.rollback(cp);
                 if !self.space.abort_op() {
                     self.needs_survey = true;
                 }
-                Err(FsError::Io(IoError::Pending))
+                Err(e)
             }
             other => {
                 self.space.end_op();
