@@ -86,6 +86,13 @@ an agent that can run `cargo`/`python3` can do anything its job can:
 Set `secrets.AUTOFIX_TOKEN` (GitHub App / fine-grained PAT) so the draft PR's own `ci.yml` runs
 (PRs opened with `GITHUB_TOKEN` do not trigger workflows). Use a dedicated, spend-limited model key.
 
+### Issue-driven factory runs (ADR 0084)
+`factory.yml` generalises the same three-job split to work that starts from an issue labelled `factory:<type>`
+(first type: `docs-fix`). The harness is `tools/factory/run.py`; the task types are data in
+`tools/factory/types/`, checked by g0 (`run.py types check`). It reuses `autofix_guard.py` and
+`protected-paths.txt` unchanged and adds a per-type path scope. How to run one, the four end states and the
+caps: [`docs/factory/README.md`](../../docs/factory/README.md). Not yet run live.
+
 ### Fire drill — prove the heal loop end to end
 ```bash
 tools/ci/heal/drill.sh            # triage + honest + cheat-ignore + cheat-protected
@@ -114,7 +121,8 @@ call it; it is a no-op when the pinned blob is already staged.
 
 ## One-time GitHub setup (operator)
 1. Branch protection on `main`: require **`ci-ok`**, `heqk QEMU gate`, and the secrets-scan jobs.
-2. Secrets: `ANTHROPIC_API_KEY` (dedicated, spend-limited; enables autofix), optionally `AUTOFIX_TOKEN`.
+2. Secrets: `ANTHROPIC_API_KEY` (dedicated, spend-limited; enables autofix and factory runs), optionally `AUTOFIX_TOKEN`.
+   Optional variables for factory runs: `FACTORY_MAX_RUNS_PER_MONTH` (default 20), `FACTORY_MAX_BUDGET_USD` (default 3).
 3. Register the bench host as a self-hosted runner labelled `cm5-bench` with `HEQK_METAL=1`, in a
    runner group restricted to `.github/workflows/metal.yml@refs/heads/main`; create the
    `metal-bench` environment with a required reviewer. Then set the repository variable
