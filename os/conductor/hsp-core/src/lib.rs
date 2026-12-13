@@ -25,7 +25,7 @@
 //!
 //! **Not in this slice:** authentication, enrolment, capabilities (the [`Authority`] stands in for them), the
 //! owner's removal of a locked snapshot (a signed recovery request and a notice period, threat model E3),
-//! replication requests, checkpoints, `LIST_OBJECTS` since a root generation, transfers that outlive a restart (the
+//! replication requests, checkpoints, repair of a chunk `VERIFY_OBJECT` found damaged, `LIST_OBJECTS` since a root generation, transfers that outlive a restart (the
 //! node forgets them all at start, [`hpsf::Fs::forget_transfers`]), more than one command at a time, chunk sizes
 //! that are not a whole number of 4 KiB blocks (the client pads; its manifest holds the real length).
 //!
@@ -52,6 +52,7 @@ pub mod msg {
     pub const RESUME_TRANSFER: u64 = 0x23;
     pub const GET_OBJECT: u64 = 0x30;
     pub const DELETE_OBJECT: u64 = 0x31;
+    pub const VERIFY_OBJECT: u64 = 0x32;
     pub const GET_STORAGE_STATUS: u64 = 0x40;
     pub const CREATE_SNAPSHOT: u64 = 0x50;
     pub const RESTORE_SNAPSHOT: u64 = 0x51;
@@ -157,6 +158,9 @@ const ROOM: usize = 64;
 const ENTRY: usize = 32;
 /// What one range of `RESUME_TRANSFER` takes, at most: an array head and two chunk indexes.
 const RANGE: usize = 7;
+/// Blocks one `VERIFY_OBJECT` reads before it answers with the chunk to carry on from (16 MiB), so a large
+/// object does not hold the node's one command for long. A chunk begun is finished.
+pub const VERIFY_BLOCKS: u32 = 4096;
 /// Missing ranges one `RESUME_TRANSFER` answers at most; the answer says whether there are more.
 pub const RANGES: usize = 128;
 /// Staged chunks one step of `RESUME_TRANSFER` looks up.
@@ -205,6 +209,9 @@ enum Stage {
     Built(u64),
     /// A delete that has removed its object and must now commit.
     Deleted,
+    /// A verify: the object's generation and chunk count, the chunk being read (its index, where, the blocks
+    /// read, the hash so far) if one is, and the blocks read in this command.
+    Verify(u64, usize, usize, Option<(Extent, u32, Sha256)>, u32),
     /// A resume: the next index, the missing ranges so far.
     Resume(u16, [(u16, u16); RANGES], usize, bool),
 }
@@ -794,6 +801,90 @@ impl<'c> Core<'c> {
                     w.bytes(&hash);
                 });
                 Ok(Reply { data: len, ..len_out })
+            }
+            msg::VERIFY_OBJECT => {
+                need(rights.read)?;
+                let (mut object, mut first) = (None, 0u64);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => object = Some(uint(r)?),
+                        1 => first = uint(r)?,
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let Some(object) = object else { return Err(refuse(code::BAD_MESSAGE)) };
+                let id = oid(ns, u32::try_from(object).map_err(|_| refuse(code::BAD_MESSAGE))?);
+                let first = usize::try_from(first).map_err(|_| refuse(code::BAD_MESSAGE))?;
+                // The bulk buffer is only the place the blocks are read into: nothing of it is sent.
+                let room = (data_out.len() / BLOCK).min(STAGE_STEP);
+                if room == 0 {
+                    return Err(refuse(code::TOO_LARGE));
+                }
+                if !matches!(work.stage, Stage::Verify(..)) {
+                    let info = step(fs, |fs| fs.object(id)?.ok_or(FsError::Missing))?;
+                    if first > info.chunks {
+                        return Err(refuse(code::BAD_MESSAGE));
+                    }
+                    work.stage = Stage::Verify(info.generation, info.chunks, first, None, 0);
+                }
+                let mut damaged = None;
+                loop {
+                    let Stage::Verify(_, chunks, index, cur, read) = &mut work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                    if *index >= *chunks || (cur.is_none() && *read >= VERIFY_BLOCKS) {
+                        break;
+                    }
+                    let i = *index;
+                    let (x, at, h) = match cur {
+                        Some(c) => c,
+                        None => {
+                            let x = step(fs, |fs| fs.chunk(id, i))?;
+                            cur.insert((x, 0, Sha256::new()))
+                        }
+                    };
+                    let good = if *at < x.blocks {
+                        let n = (x.blocks - *at).min(room as u32);
+                        let dst = data_out.get_mut(..n as usize * BLOCK).ok_or(refuse(code::TOO_LARGE))?;
+                        let (xx, from) = (*x, *at);
+                        match step(fs, |fs| fs.read_chunk_blocks(&xx, from, dst)) {
+                            Ok(()) => {
+                                h.update(&*dst);
+                                *at += n;
+                                *read += n;
+                                continue;
+                            }
+                            // A block the device cannot read is damage to report, as a failed hash is.
+                            Err(Stop::Refuse(Refuse(code::DAMAGED, _))) => false,
+                            Err(e) => return Err(e),
+                        }
+                    } else {
+                        <[u8; 32]>::from(h.clone().finalize()) == x.hash
+                    };
+                    if !good {
+                        damaged = Some(i);
+                        break;
+                    }
+                    *cur = None;
+                    *index += 1;
+                }
+                data_out.iter_mut().take(room * BLOCK).for_each(|b| *b = 0);
+                let Stage::Verify(g, chunks, index, _, _) = &work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                let (g, next) = (*g, (*index < *chunks && damaged.is_none()).then_some(*index));
+                Ok(answer(out, head, 0, &mut |w| {
+                    w.map(3);
+                    w.uint(0);
+                    w.uint(g);
+                    w.uint(1);
+                    match next {
+                        Some(n) => w.uint(n as u64),
+                        None => w.null(),
+                    }
+                    w.uint(2);
+                    match damaged {
+                        Some(d) => w.uint(d as u64),
+                        None => w.null(),
+                    }
+                }))
             }
             msg::LIST_OBJECTS => {
                 need(rights.read)?;
