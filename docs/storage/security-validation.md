@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# HookProbe Storage: security validation programme and status report (2026-12-08)
+# HookProbe Storage: security validation programme and status report (2026-12-13)
 
 ## 1. The programme
 
@@ -11,33 +11,52 @@
 | Enrolment without device confirmation | Approve a device in Mission Control only | Session allowed, no namespace key obtained | G2 | None |
 | Device revocation | Revoke device A | A cannot connect or obtain the new epoch; B keeps working | G2 | None |
 | Isolation | From the protocol server, attempt block ranges, devices and services it has no capability for | Every attempt refused by the kernel | G3 | None |
-| Ransomware simulation | A client rewrites and deletes everything it can; then tries to delete and shorten locks | History intact; lock changes refused without the recovery key | G4 | None |
-| Snapshot recovery | Restore a snapshot from before a simulated attack | Every file restored, verified by hash | G4 | None |
+| Ransomware simulation | A client rewrites and deletes everything it can; then tries to delete and shorten locks | History intact; lock changes refused without the recovery key | G4 | **Partial, node logic only**: a device cannot delete a locked snapshot or take one of the node's snapshot numbers, and without a clock every lock holds (`hsp-core/tests/core.rs`). No simulation of a client that rewrites everything; no recovery key |
+| Snapshot recovery | Restore a snapshot from before a simulated attack | Every file restored, verified by hash | G4 | **Partial**: the owner restores a scheduled snapshot and reads the version of that period, one object (`hsp-core`); snapshot and restore of the engine in `hpsf/tests/objects.rs`. Not a whole corpus |
 | Storage tampering | Alter bytes of stored chunks and metadata | Detected on read and by scrub | G5 | **Partial**: the HPSF slices detect a damaged block or chunk and refuse it, read a damaged tree node from its second copy, and **scrub** finds every damaged block a root names. Scrub repairs metadata from its good copy and reports a damaged chunk or data block as lost (`hpsf/tests/scrub.rs`). Not yet: alerting the owner (the product's job), and tampering that keeps the sums consistent, which needs a key: the client's AEAD and the signed roots of ADR 0076 cover that, and no client exists |
 | Rollback attempt | Serve an older root | Detected by clients | G5 | None |
 | Power interruption | Fault injection on a simulated device; then physical power cuts on real drives | The documented commit guarantee | (durability) | **Simulated, commit machinery only**: 584 sequences, 18,185 cuts, 669,589 disks, every one a whole commit. Physical: none |
-| Malicious client | A client exceeds its capability in every command | Refused | G2, G3 | None |
+| Malicious client | A client exceeds its capability in every command | Refused | G2, G3 | **Partial**: read, write, delete and volume rights, transfer tokens and another device's transfers are refused in the command core (`rights_tokens_and_devices_are_enforced`). The rights come from a test identity: no capabilities, no session layer |
 | Abuse and resource limits | Floods of connections, streams, pairing attempts and malformed messages | Bounded memory and CPU; no crash | G3 | None |
-| Protocol fuzzing | Coverage-guided fuzzing of every parser reachable before authentication | No crash, no unbounded allocation | G3 | None |
+| Protocol fuzzing | Coverage-guided fuzzing of every parser reachable before authentication | No crash, no unbounded allocation | G3 | **Not fuzzing**: malformed, cut and random messages are refused and never panic (`malformed_messages_are_refused_and_never_panic`, `hsp-wire/tests/wire.rs`). No coverage-guided fuzzer |
 | Cryptographic vectors | RFC test vectors for every primitive and HPKE; interoperability | Exact match | G1 | None |
 | Mobile clients | OWASP MASVS assessment | Assessed controls documented | G1, G2 | None |
 | Reproducible builds | Two independent builds of node and clients | Bit-identical | G6 | None for storage |
 | Independent review | Penetration test; cryptographic review | Findings published with their fixes | G6 | None |
 
-## 2. Status report (as of 2026-12-08)
+## 2. Status report (as of 2026-12-13)
+
+Everything below runs on a simulated device on a build machine, or in QEMU. **Nothing has run on a real drive, and
+no personal data should be put on it.** Physical power-cut qualification is a separate release gate.
 
 ### Implemented and tested
-- HPSF commit machinery (`os/conductor/hpsf`): crash consistency on a simulated device, as above; detection of a
-  damaged block; second-copy read of a damaged tree node; no silent step back to an older state.
+- **HPSF, the storage engine** (`os/conductor/hpsf`, format version 2):
+  - crash consistency on a simulated device: every power cut leaves a whole commit (the randomised harness);
+  - a damaged block is detected; a damaged tree node is read from its second copy; no silent step back;
+  - objects of chunks with manifests; uploads that resume; snapshots with locks, restore and delete;
+  - scrub, which finds every damaged block a root names and repairs metadata from its good copy;
+  - a second volume: a pass that copies, and a repair of a damaged chunk from the other volume;
+  - the allocation map and ledger on disk, so mount and reclaim do not read every tree (except with snapshots:
+    one walk a day, `snapshot-aware-reclaim.md`);
+  - the same results through an event loop that never waits for the device, with every failed operation undone.
+- **The HSP command core** (`os/conductor/hsp-core`, `hsp-wire`): the data commands, snapshots, verify, abort,
+  chunks in parts, paged lists; rights and transfer tokens enforced; a lock is a date on a wall clock, and holds
+  while the node has none; the node's own snapshots on a schedule (daily, 30 kept, each locked 30 days).
+- **The kernel's storage service** (HomePods, `os/kernel/el0-stor`, bench feature `storsvc`): the engine and the
+  command core in an isolated service, in QEMU, behind its gates. The snapshot schedule is not turned on there.
 
 ### Implemented but not independently audited
-- Everything in the row above. Nothing in HookProbe Storage has had an independent review.
+- Everything in the section above. Nothing in HookProbe Storage has had an independent review.
 
 ### Designed but not implemented
-- End-to-end encryption and the key hierarchy; the device roster and two-approval enrolment; revocation and key
-  epochs; locked snapshots; owner-signed checkpoints; verification on read; HSP and its rate limits; objects,
-  chunks and manifests in HPSF; the secondary volume; the isolated services and their kernel interfaces; all
-  clients and their platform integrations; reproducible builds for storage components.
+- **End-to-end encryption and the key hierarchy.** No client exists, so nothing is encrypted yet: the node code
+  stores the bytes it is given.
+- The device roster and two-approval enrolment; revocation and key epochs; owner-signed checkpoints; the owner's
+  signed recovery request for a locked snapshot.
+- The session layer under HSP (HTP v2, ADR 0083, is being built by another session), authentication,
+  capabilities and rate limits. The command core takes its rights from a test identity.
+- A command for the owner to change the snapshot schedule; an alert on mass change or deletion.
+- All clients and their platform integrations; reproducible builds for storage components.
 
 ### Known limitations (by design)
 - The node can delete, withhold or roll back data; rollback is detected, deletion is not prevented.
@@ -47,8 +66,13 @@
 - Client software sees plaintext; trust in it rests on verifiability.
 
 ### Outstanding risks
-- No QUIC implementation chosen or evaluated for heqk.
-- No kernel interface for blocks or datagrams for an isolated service.
+- No transport under HSP yet (HTP v2, ADR 0083, in progress).
+- The kernel's block and datagram interface for the service exists on the bench only (QEMU), not on a device.
+- **Nothing measured on a real drive**: the time of a walk, how full a volume gets, commit cost. All figures in
+  these documents are from a simulated device.
+- Whoever can set the node's clock forward can run a snapshot lock out early; the time comes from SNTP, which is
+  not authenticated.
+- A part of a chunk read in parts is not checked by the node; the client must check the whole chunk.
 - heqk's sealing root key is synthetic until the hardware root exists.
 - No physical power-cut qualification of any drive.
 - No reproducible build or independent review yet.
