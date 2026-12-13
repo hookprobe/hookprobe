@@ -75,8 +75,8 @@ service: its writable pages are restored from the signed image, its queues are d
    service, measured on the CM5.
 3. **Memory.** The window is 1 MiB of image, 64 KiB of stack and 164 KiB shared. The engine's measured need (a
    32-block cache, a 64-entry queue) fits the image part; K11's budget table is not built.
-4. **Entropy (K9):** built, see "Entropy for the service" below. Whether storage keys may come from a DRBG
-   seeded this way is the operator's decision (it is the pattern accepted for el0-wpa on 2026-11-16, D-c).
+4. **Entropy (K9):** built, see "Entropy for the service" below. The operator allowed the transfer-token secret
+   to come from it (2026-12-13); any other storage key is still the operator's decision.
 
 ## Step 2: the storage engine under the loop (`[P-stor-engine]`)
 
@@ -235,9 +235,13 @@ runs in `el0-stor` behind UDP 7443, so one gate shows the whole path: client dat
 engine, volume.
 
 **There is no session layer, so there is no authentication.** Every datagram is taken as coming from one test
-device with every right in namespace 1 and none elsewhere, and the transfer-token secret is a fixed test pattern.
-This is why the step is bench only. The real identity is the session layer's (QUIC, pairing, ADR 0078); where the
-secret comes from (the K9 seed is the natural source) is the operator's decision.
+device with every right in namespace 1 and none elsewhere. This is why the step is bench only. The real identity
+is the session layer's (QUIC, pairing, ADR 0078).
+
+**The transfer-token secret comes from the kernel's seed** (K9; operator decision 2026-12-13): SHA-256 over a
+label and the 48 seed bytes, taken when the kernel hands a seed over. A service started without a seed has no
+secret and no core: a control message is answered status 21. A core keeps the secret it started with; a new seed
+serves the next open. In plain QEMU the kernel's seed is a test pattern, so the secret there is not secret.
 
 A datagram carries at most 1472 bytes (1452 over IPv6) and a chunk is a whole number of 4 KiB blocks, so bulk
 data moves in parts:

@@ -1788,6 +1788,21 @@ pub fn hsp_selftest() -> bool {
     });
     // `call` answers u32::MAX when what came back is not the core's answer (here: `!`, or the closed store's refusal)
     let refused = no.0 == u32::MAX && shut.0 == u32::MAX && reopened.1 == 0 && still.0 == 0 && uint(&(still.2, still.3), 5, 0) == Some(generation);
+    // ---- no seed, no command core: started without one the service refuses control messages; seeded and reopened it serves ----
+    host().seed_fail_next = true;
+    let _ = engine_ask(&mut vol, b"P", clock.get());
+    let _ = engine_ask(&mut vol, b"a", clock.get());
+    let mut a = [0u8; PKT_MAX];
+    let got = raw_ask(&mut vol, b"H\0\0\0\0\xa0", clock.get(), &mut a);
+    let closed = got >= 5 && a[0] == b'H' && a[1..5] == 21u32.to_le_bytes();
+    let _ = engine_ask(&mut vol, b"z", clock.get());
+    let _ = engine_ask(&mut vol, b"a", clock.get());
+    let seeded = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(OBJECT);
+    });
+    let no_seed = closed && seeded.0 == 0 && uint(&(seeded.2, seeded.3), 5, 0) == Some(generation);
     // a delete at the right generation; then the object is gone
     let del = call(&mut vol, 0x31, NS, 0, &mut |w| {
         w.map(2);
@@ -1802,10 +1817,10 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
-    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && deleted;
+    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && no_seed && deleted;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication): BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, no_seed, deleted
     ));
     pass
 }
