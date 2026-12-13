@@ -13,7 +13,12 @@ files it will touch:
 
     tools/factory/lessons.py match tools/ci/heal/heal.py     # active lessons for these paths
     tools/factory/lessons.py match --all-states <paths>      # include candidates
-    tools/factory/lessons.py check                           # validate every lesson file
+    tools/factory/lessons.py match --gate g1 --signature S   # active lessons recorded against a gate or signature
+    tools/factory/lessons.py check                           # validate every lesson file (runs in gate g0)
+
+The heal loop (ADR 0063 L2) gives its agent the active lessons whose `gate` or `signature` equals the failure's,
+read from the trusted checkout. `docs/factory/` and `tools/factory/` are protected paths: an autofix cannot
+write or change a lesson.
 
 ### Format
 

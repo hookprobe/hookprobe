@@ -76,6 +76,34 @@ class Match(unittest.TestCase):
             self.assertEqual(lessons.match(ls, ["tools/ci/heal/heal.py"], all_states=True), [])
 
 
+class MatchFailure(unittest.TestCase):
+    def test_active_lesson_matches_its_gate_or_signature(self):
+        ls = [entry(GOOD + "")]
+        self.assertEqual(len(lessons.match_failure(ls, gate="g0")), 1)
+        self.assertEqual(lessons.match_failure(ls, gate="g1"), [])
+        sig = [entry(GOOD.replace("gate: g0", "signature: test-failure-abc"))]
+        self.assertEqual(len(lessons.match_failure(sig, gate="g1", signature="test-failure-abc")), 1)
+        self.assertEqual(lessons.match_failure(sig, gate="g1", signature="test-failure"), [])
+
+    def test_nothing_to_match_on_matches_nothing(self):
+        self.assertEqual(lessons.match_failure([entry()]), [])
+        no_gate = [entry(GOOD.replace("gate: g0\n", ""))]
+        self.assertEqual(lessons.match_failure(no_gate, gate="", signature=""), [])
+
+    def test_only_active_lessons_reach_a_heal_run(self):
+        for s in ("candidate", "superseded", "rejected"):
+            ls = [entry(GOOD.replace("status: active", f"status: {s}"))]
+            self.assertEqual(lessons.match_failure(ls, gate="g0"), [])
+
+    def test_render_never_cuts_a_lesson(self):
+        a, b = entry(), entry(GOOD.replace("0007", "0008"), "0008-a-rule.md")
+        one = lessons.render([a])
+        self.assertIn("### Lesson 0007: A rule", one)
+        self.assertEqual(lessons.render([a, b], limit=len(one) + 5), one)
+        self.assertEqual(lessons.render([a, b], limit=10), "")
+        self.assertEqual(lessons.render([]), "")
+
+
 class Repository(unittest.TestCase):
     def test_every_committed_lesson_is_valid(self):
         self.assertEqual(lessons.check(), [])

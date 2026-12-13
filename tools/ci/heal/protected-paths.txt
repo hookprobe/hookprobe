@@ -26,6 +26,10 @@ os/mission-control/tests/ui/run.sh
 os/mission-control/tests/ui/run.mjs
 os/mission-control/package.json
 os/mission-control/scripts/
+# the lesson store and its tool (ADR 0084 D6): lessons are injected into later prompts, so only a person
+# changes them, and g0 runs the tool
+docs/factory/
+tools/factory/
 
 # build-time code + configuration that can rewrite what gets tested or how it is linted
 *build.rs

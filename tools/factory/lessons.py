@@ -4,6 +4,7 @@
 
     lessons.py check                         every file under docs/factory/lessons/ is well-formed
     lessons.py match [--all-states] PATH...  lessons whose `paths` globs match any PATH (active only by default)
+    lessons.py match --gate g1 --signature S active lessons recorded against a gate or a failure signature
 
 Deterministic on purpose: no model, no index, no network. The files are the source of truth.
 """
@@ -111,6 +112,26 @@ def match(lessons: list, paths: list, all_states: bool = False) -> list:
             and any(glob_match(p, g) for p in paths for g in fm["paths"])]
 
 
+def match_failure(lessons: list, gate: str = "", signature: str = "") -> list:
+    """Active lessons recorded against this gate or this exact failure signature (what the heal loop knows
+    before any file is touched). Empty gate and signature match nothing."""
+    return [(n, fm, b) for n, fm, b in lessons
+            if fm["status"] == "active"
+            and ((gate and fm.get("gate") == gate) or (signature and fm.get("signature") == signature))]
+
+
+def render(found: list, limit: int = 6000) -> str:
+    """The text a run is given. Whole lessons only, in id order, until `limit` characters; never a cut lesson."""
+    out, used = [], 0
+    for _, fm, body in found:
+        block = f"### Lesson {fm['id']}: {fm['title']}\n{body.strip()}\n"
+        if used + len(block) > limit:
+            break
+        out.append(block)
+        used += len(block)
+    return "\n".join(out)
+
+
 def check(directory: str = LESSONS) -> list:
     out, seen = [], {}
     for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
@@ -132,7 +153,9 @@ def main(argv=None) -> int:
     sub.add_parser("check")
     mp = sub.add_parser("match")
     mp.add_argument("--all-states", action="store_true", help="include candidate lessons (never superseded/rejected)")
-    mp.add_argument("paths", nargs="+")
+    mp.add_argument("--gate", default="", help="also lessons recorded against this gate (active only)")
+    mp.add_argument("--signature", default="", help="also lessons recorded against this failure signature")
+    mp.add_argument("paths", nargs="*")
     a = ap.parse_args(argv)
     if a.cmd == "check":
         bad = check()
@@ -140,7 +163,11 @@ def main(argv=None) -> int:
             print(f"FAIL: {b}")
         print(f"lessons: {len(load())} valid, {len(bad)} problem(s)")
         return 1 if bad else 0
-    for name, fm, body in match(load(), a.paths, a.all_states):
+    if not (a.paths or a.gate or a.signature):
+        ap.error("match needs a PATH, --gate or --signature")
+    every = load()
+    found = {n: (n, fm, b) for n, fm, b in match(every, a.paths, a.all_states) + match_failure(every, a.gate, a.signature)}
+    for name, fm, body in sorted(found.values()):
         print(f"## Lesson {fm['id']} ({fm['status']}): {fm['title']}\n{body.strip()}\n")
     return 0
 

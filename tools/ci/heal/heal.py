@@ -109,6 +109,20 @@ def read_agent_file(path, limit=4000):
         os.remove(path)
 
 
+def lessons_for(decision):
+    """ADR 0084 D6: the reviewed, ACTIVE lessons recorded against this gate or signature, read from THIS trusted
+    checkout (never from the agent's worktree). A missing or broken lesson store is no lessons, not a failed heal."""
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "tools", "factory"))
+        import lessons
+        return lessons.render(lessons.match_failure(lessons.load(), decision["gate"], decision["signature"]))
+    except Exception:  # lessons are an aid; the heal loop must not depend on them
+        return ""
+    finally:
+        if sys.path and sys.path[0].endswith(os.path.join("tools", "factory")):
+            sys.path.pop(0)
+
+
 def render_prompt(decision, log_text):
     with open(os.path.join(HERE, "prompt.md")) as f:
         t = f.read()
@@ -118,7 +132,8 @@ def render_prompt(decision, log_text):
            "CATEGORY": decision["category"], "SIGNATURE": decision["signature"],
            "IDS": ", ".join(decision["ids"]) or "-", "EVIDENCE": "\n".join(decision["evidence"]),
            "LOG_TAIL": tail, "PROTECTED": prot, "MAX_LINES": str(autofix_guard.MAX_LINES),
-           "MAX_FILES": str(autofix_guard.MAX_FILES)}
+           "MAX_FILES": str(autofix_guard.MAX_FILES),
+           "LESSONS": lessons_for(decision) or "(none recorded for this gate or signature)"}
     for k, v in rep.items():
         t = t.replace("{{" + k + "}}", v)
     return t

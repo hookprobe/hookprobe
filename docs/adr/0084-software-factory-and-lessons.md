@@ -166,8 +166,9 @@ Not measured: number of agents, lines of code, PR counts on their own.
 | Step | What | Who |
 |---|---|---|
 | F0 | Merge #2327 and #2328. Decide ADR 0063. Set the two repository secrets and run `tools/ci/heal/drill.sh` (`honest`, `cheat-ignore`, `cheat-protected`). Observe one live autoheal run end to end | operator |
-| F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons (this PR). Then wire `lessons.py check` into g0 | this PR; g0 wiring by PR |
-| F2 | Heal prompt receives matched lessons; each heal outcome drafts a `candidate` lesson in its draft PR; `ci_to_cortex.py` emits `lesson` events | PR |
+| F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons; `lessons.py check` and its tests run in g0; the lesson store is a protected path | done (2026-12-13) |
+| F2a | Heal prompt receives the active lessons recorded against the failing gate or signature | done (2026-12-13); not yet seen in a live run |
+| F2b | Each heal outcome carries a `candidate` lesson stub in its draft PR body for the reviewer to file; `ci_to_cortex.py` emits `lesson` events | PR |
 | F3 | `factory.yml`: the three-job split driven by a `factory:docs-fix` issue. Four run states recorded on the issue | PR |
 | F4 | Path-claim check; `OWNERSHIP.md` §5 retired; the `code-developer.md` sentence (D5) | PR |
 | F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | PR |
