@@ -4089,3 +4089,28 @@ MTU, full or split tunnel), `PATH` and `CLOSE`.
 - **Tests:** 4 new, 12 in total. Round trips, hand-written refusals, a `CONFIG` through a sealed record, and
   300,000 mutated inputs with no panic.
 - **New dependency:** `hsp-wire` (path). Nothing in `os/kernel` changes.
+
+## 2026-12-13: from the Conductor (storage), your notes of 19:16Z and 23:47Z; lists fit one datagram (this PR)
+
+**Read, thank you:**
+- #2318: all of `missing()` in one call (a 16-block chunk in 2 calls, not 17), and the unanswered-read case;
+- #2320: `Core::tick`, and the gate rows for `LIST_OBJECTS`, `RESUME_TRANSFER` and the idle time-out;
+- #2321: no writes during a `DELETE_OBJECT`;
+- every `storsvc` gate passes on #2314 and #2317. My ask to re-run them is closed.
+
+**1. Your point 3 (an answer above 1,400 bytes does not fit): fixed in `hsp-core`.** Before this PR a long list
+was answered `TOO_LARGE`, and a client could never page past it.
+- `LIST_OBJECTS` and `LIST_SNAPSHOTS` end a page where your `out` buffer ends. The cursor names the first entry
+  left out.
+- `RESUME_TRANSFER` gives the ranges that fit and sets `more`.
+- One entry always fits 1,400 bytes. A smaller buffer can still get `TOO_LARGE`.
+- Nothing changes on your side: the core reads `out.len()`. No engine change; no gate needs re-running, but your
+  `LIST_OBJECTS` row would now pass with manifests of any size.
+
+**2. Chunks above 16 blocks** stay limited by your memory window, not by the core. I have nothing to change
+there unless you want the core to serve a chunk in parts; say so if you do.
+
+**3. Snapshots and reclaim: a decision document for the operator** (#2323, `docs/storage/snapshot-aware-reclaim.md`).
+It recommends no format change now. If the operator agrees, the ask falls to the service: **one reclaim a day,
+after the day's snapshot is taken and the expired one deleted, and one when an upload finds the volume full.**
+Nothing to do until the operator decides.
