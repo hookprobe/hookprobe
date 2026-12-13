@@ -181,9 +181,13 @@ struct Direct {
 }
 
 fn direct() -> Direct {
-    let mut d = Ram::new(DISK);
+    direct_of(DISK)
+}
+
+fn direct_of(blocks: usize) -> Direct {
+    let mut d = Ram::new(blocks);
     Fs::format(&mut d).unwrap();
-    let bitmap = Box::leak(vec![0u64; hpsf::Space::words(DISK as u64)].into_boxed_slice());
+    let bitmap = Box::leak(vec![0u64; hpsf::Space::words(blocks as u64)].into_boxed_slice());
     let node = Box::leak(Box::new([0u8; BLOCK]));
     let mut fs = Fs::mount(d, bitmap, node).unwrap();
     fs.forget_transfers().unwrap();
@@ -309,7 +313,7 @@ impl Node for Looped {
         };
         // The answer may leave only once its commit is durable (section 8): serve the queue, then check.
         self.serve();
-        assert!(self.fs.dev_mut().durable() >= r.durable_after, "answer before its commit is durable");
+        assert!(self.fs.dev_mut().durable() >= r.durable_after, "answer before its commit is durable: {:?}, durable {} < {}", parse(&out[..r.len]), self.fs.dev_mut().durable(), r.durable_after);
         (parse(&out[..r.len]), data_out[..r.data].to_vec())
     }
     fn schedule(&mut self, s: Option<Schedule>) {
@@ -898,4 +902,147 @@ fn the_node_takes_its_own_snapshots_on_a_schedule_and_removes_expired_ones() {
     let a = scheduled(&mut direct());
     let b = scheduled(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
+}
+
+/// An upload as a careful client makes it: one that fails part-way gives its transfer up.
+fn upload_or_abort(n: &mut dyn Node, who: &Who, ns: u64, id: u64, chunks: &[Vec<u8>]) -> Ans {
+    let (a, _) = n.call(who, 0, &req(msg::BEGIN_PUT, 1, ns, &[(0, V::U(id)), (1, V::U(chunks.len() as u64)), (2, V::U(0))]), &[]);
+    if a.error != 0 {
+        return a;
+    }
+    let (t, token) = (a.u(0), a.b(1));
+    let abort = |n: &mut dyn Node, why: Ans| {
+        let (x, _) = n.call(who, 0, &req(msg::ABORT_TRANSFER, 5, ns, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+        assert_eq!(x.error, 0, "{x:?}");
+        why
+    };
+    for (i, c) in chunks.iter().enumerate() {
+        let (p, _) = n.call(who, 0, &req(msg::PUT_CHUNK, 2, ns, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i as u64))]), c);
+        if p.error != 0 {
+            return abort(n, p);
+        }
+    }
+    let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| sha(c)).collect();
+    let c = commit(n, who, ns, t, &token, id, 0, &hashes, b"m");
+    if c.error != 0 {
+        return abort(n, c);
+    }
+    c
+}
+
+/// A transfer given up: its place is free at once and its chunks' space comes back; asked again, the answer is the
+/// same; only its own device, with its token, can give it up.
+fn aborted(n: &mut dyn Node) -> Vec<Ans> {
+    let (me, other) = (dev(1), dev(2));
+    let status = |n: &mut dyn Node, r: u64| n.call(&me, 0, &req(msg::GET_STORAGE_STATUS, r, 1, &[]), &[]).0;
+    let before = status(n, 90).u(2);
+    let (b, _) = n.call(&me, 0, &req(msg::BEGIN_PUT, 1, 1, &[(0, V::U(7)), (1, V::U(3)), (2, V::U(0))]), &[]);
+    let (t, token) = (b.u(0), b.b(1));
+    for i in 0..2u64 {
+        let (p, _) = n.call(&me, 0, &req(msg::PUT_CHUNK, 2 + i, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i))]), &chunk(64, i as u8));
+        assert_eq!(p.error, 0);
+    }
+    assert!(status(n, 91).u(2) >= before + 128);
+    let abort = |n: &mut dyn Node, who: &Who, r: u64, token: &[u8]| n.call(who, 0, &req(msg::ABORT_TRANSFER, r, 1, &[(0, V::U(t)), (1, V::B(token.to_vec()))]), &[]).0;
+    // A wrong token is refused. Another device has no such transfer: it is told so by an empty answer, and the
+    // transfer is still there.
+    let wrong = abort(n, &me, 10, &[0u8; 16]);
+    let theirs = abort(n, &other, 11, &token);
+    assert_eq!((wrong.error, theirs.error), (code::BAD_TRANSFER, 0));
+    let (still, _) = n.call(&me, 0, &req(msg::RESUME_TRANSFER, 12, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+    assert_eq!(still.error, 0, "{still:?}");
+    // Given up: the transfer is gone, and so it is when asked again.
+    let (gone, again) = (abort(n, &me, 13, &token), abort(n, &me, 14, &token));
+    assert_eq!((gone.error, again.error), (0, 0), "{gone:?}");
+    let (r, _) = n.call(&me, 0, &req(msg::RESUME_TRANSFER, 15, 1, &[(0, V::U(t)), (1, V::B(token.clone()))]), &[]);
+    let (p, _) = n.call(&me, 0, &req(msg::PUT_CHUNK, 16, 1, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(2))]), &chunk(64, 2));
+    assert_eq!((r.error, p.error), (code::BAD_TRANSFER, code::BAD_TRANSFER));
+    // Its chunks' space comes back once the ring has moved on: small uploads make the commits, and the volume
+    // then takes far more than it could with the 128 blocks held.
+    let mut log = vec![b, wrong, theirs, still, gone, again, r, p];
+    for id in 20..32u64 {
+        log.push(upload(n, &me, 1, id, 0, &[chunk(1, id as u8)], b"m"));
+    }
+    let mut stored = 0;
+    while upload_or_abort(n, &me, 1, 100 + stored, &[chunk(64, stored as u8)]).error == 0 {
+        stored += 1;
+    }
+    // The volume holds 91 such objects when nothing else is on it (the full-volume test).
+    assert!(stored >= 85, "{stored}");
+    log
+}
+
+#[test]
+fn a_transfer_given_up_frees_its_place_and_its_space() {
+    let a = aborted(&mut direct());
+    let b = aborted(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+}
+
+/// A measurement, not a check: how much of a volume holds data when it answers FULL, first filled and then after
+/// rounds of deleting a tenth of the objects and filling again. Sizes are a photo library's in small: most objects
+/// one chunk of 0.5 to 4 MiB, some of several 4 MiB chunks. `RECLAIM_EVERY` uploads a reclaim runs (0: only the
+/// one a full volume makes itself).
+///
+/// `cargo test --release --test core measure_fill -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn measure_fill_under_churn() {
+    let blocks: usize = std::env::var("BLOCKS").ok().and_then(|v| v.parse().ok()).unwrap_or(262_144);
+    let every: u64 = std::env::var("RECLAIM_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut n = direct_of(blocks);
+    let me = dev(1);
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = move |m: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) % m
+    };
+    let mut live: Vec<(u64, u64)> = vec![]; // (id, data blocks)
+    let (mut next, mut uploads) = (1u64, 0u64);
+    for round in 0..=10 {
+        if round > 0 {
+            for _ in 0..live.len() / 10 {
+                let (id, _) = live.swap_remove(rnd(live.len() as u64) as usize);
+                let (d, _) = n.call(&me, 0, &req(msg::DELETE_OBJECT, 1, 1, &[(0, V::U(id)), (1, V::U(1))]), &[]);
+                assert_eq!(d.error, 0, "{d:?}");
+            }
+        }
+        // Fill until three uploads in a row find no room (a large one may fail where a small one fits).
+        let mut misses = 0;
+        while misses < 3 {
+            let chunks: Vec<Vec<u8>> = match rnd(10) {
+                0 => (0..1 + rnd(4)).map(|i| chunk(1024, (next + i) as u8)).collect(),
+                _ => vec![chunk(128 + rnd(897) as usize, next as u8)],
+            };
+            let size: u64 = chunks.iter().map(|c| (c.len() / BLOCK) as u64).sum();
+            let a = upload_or_abort(&mut n, &me, 1, next, &chunks);
+            match a.error {
+                0 => {
+                    live.push((next, size));
+                    misses = 0;
+                }
+                code::FULL => misses += 1,
+                e => panic!("{e}"),
+            }
+            next += 1;
+            uploads += 1;
+            if every > 0 && uploads % every == 0 {
+                n.fs.reclaim().unwrap();
+            }
+        }
+        let data: u64 = live.iter().map(|(_, b)| b).sum();
+        n.fs.reclaim().unwrap();
+        let used = (hpsf::root::RING..blocks as u64).filter(|b| n.fs.space().used(*b)).count() as u64;
+        let (mut run, mut longest) = (0u64, 0u64);
+        for b in hpsf::root::RING..blocks as u64 {
+            run = if n.fs.space().used(b) { 0 } else { run + 1 };
+            longest = longest.max(run);
+        }
+        println!(
+            "round {round:2}: {} objects, data {:.1}% of the volume, used after a reclaim {:.1}%, longest free run {longest} blocks",
+            live.len(),
+            data as f64 * 100.0 / blocks as f64,
+            used as f64 * 100.0 / blocks as f64
+        );
+    }
 }
