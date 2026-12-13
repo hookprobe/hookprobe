@@ -200,6 +200,10 @@ What it costs:
 
 It is not built: the format is ADR 0079's, and the decision is the operator's.
 
+**Written up for decision on 2026-12-13: `snapshot-aware-reclaim.md`.** Writing it out changed the proposal. This
+sketch still walks once per snapshot deleted, so on a daily schedule it does not remove the daily walk. The
+write-up recommends a scheduled walk and no format change for now.
+
 ## Proposed order
 
 - **Option 1: built** (above). Still open in it:
