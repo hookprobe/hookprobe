@@ -6,7 +6,7 @@
 #
 #   tools/diagnostics/m5-spi-flash.sh [--fw DIR] [--relay-dev DEV] [--in-maskrom] [--dry-run]
 #
-# Needs: the OTG port (top USB-A) cabled to the host, the MASK relay wired (or --in-maskrom after
+# Needs: the OTG port (upper USB-A socket; USB-C is power-only) cabled to the host, the MASK relay wired (or --in-maskrom after
 # entering maskrom by hand: hold MASK, power on, release after ~3 s), the BOOT switch on FSPI for the
 # boot after the flash. rkdeveloptool is the one built by m5-firmware-build.sh (no root with the udev rule).
 set -u -o pipefail
