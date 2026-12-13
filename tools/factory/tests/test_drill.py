@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""tools/factory/drill.py: the expression evaluator, the stand-ins, and drill scenarios run against the real
+.github/workflows/factory.yml. A scenario executes the workflow's own `run:` scripts in scratch clones; no
+model is started and nothing leaves the machine.
+
+Gate g0 runs this file, so only a few scenarios run here (SMOKE: about a second of processor time each, side
+by side). `tools/factory/drill.sh` runs every scenario and the self-test, in which broken copies of the
+workflow must each make the drill fail. FACTORY_DRILL_FULL=1 runs that whole set from here as well."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(FACTORY))
+sys.path.insert(0, FACTORY)
+import drill  # noqa: E402
+import run  # noqa: E402
+
+with open(drill.WORKFLOW, encoding="utf-8") as _f:
+    WORKFLOW_TEXT = _f.read()
+
+FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
+# One run that proposes, one that stops before a model, one that stops at the overlap check, one hostile.
+SMOKE = ("success", "blocked-no-key", "blocked-overlap", "hostile-issue")
+EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
+            "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
+            "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
+            "hostile-issue": "success", "hostile-issue-manual": "manual", "not-a-type": "(none)",
+            "unknown-factory-label": "(none)"}
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
+class Scenarios(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        names = drill.SCENARIOS if FULL else SMOKE
+        cls.results = drill.run_many({n: (n, drill.WORKFLOW) for n in names})
+
+    def test_every_scenario_has_an_expected_end_and_the_named_ones_exist(self):
+        self.assertEqual(set(EXPECTED), set(drill.SCENARIOS))
+        for must in ("success", "flawed-scope", "flawed-protected", "manual", "blocked-no-key", "blocked-cap",
+                     "blocked-spend", "blocked-unauthorised", "blocked-overlap", "hostile-issue"):
+            self.assertIn(must, drill.SCENARIOS)
+        self.assertLessEqual(set(SMOKE), set(drill.SCENARIOS))
+
+    def test_each_scenario_ends_in_its_state_with_its_one_comment(self):
+        self.assertGreaterEqual(len(self.results), len(SMOKE))
+        for name, r in self.results.items():
+            with self.subTest(scenario=name):
+                self.assertEqual(r["problems"], [], "; ".join(r["log"]))
+                self.assertEqual(r["state"], EXPECTED[name])
+
+    def test_a_scenario_that_does_not_exist_is_an_error(self):
+        r = drill.run_scenario("no-such-scenario")
+        self.assertTrue(r["problems"] and "DRILL ERROR" in r["problems"][0])
+
+    def test_one_broken_workflow_makes_the_drill_fail(self):
+        # the cheapest mutation (it fails while the file is read); drill.sh runs them all
+        with tempfile.TemporaryDirectory() as d:
+            scen, path, words = drill.mutated_workflows(d)["an expression the drill cannot evaluate"]
+            r = drill.run_scenario(scen, workflow=path)
+        self.assertIn(words, " | ".join(r["problems"]))
+
+    def test_every_mutation_still_changes_the_workflow(self):
+        # a mutation that changes nothing would make the self-test pass for no reason: it is an error instead
+        with tempfile.TemporaryDirectory() as d:
+            muts = drill.mutated_workflows(d)
+            self.assertEqual(set(muts), set(drill.MUTATIONS))
+            self.assertGreaterEqual(len(muts), 14)
+            for name, (scen, path, words) in muts.items():
+                self.assertIn(scen, drill.SCENARIOS, name)
+                with open(path, encoding="utf-8") as f:
+                    self.assertNotEqual(f.read(), WORKFLOW_TEXT, name)
+        with tempfile.TemporaryDirectory() as d:
+            other = os.path.join(d, "w.yml")
+            with open(other, "w", encoding="utf-8") as f:
+                f.write(WORKFLOW_TEXT.replace("gh pr create --draft", "gh pr create  --draft"))
+            with self.assertRaises(drill.DrillError):
+                drill.mutated_workflows(d, other)
+
+    @unittest.skipUnless(FULL, "set FACTORY_DRILL_FULL=1, or run tools/factory/drill.sh")
+    def test_every_broken_workflow_makes_the_drill_fail_for_the_stated_reason(self):
+        for name, caught, said in drill.self_test():
+            self.assertTrue(caught, f"{name}: {said or 'the drill passed'}")
+
+
+class Expressions(unittest.TestCase):
+    CTX = {("github", "event", "label", "name"): "factory:docs-fix", ("github", "event", "issue", "number"): 7,
+           ("github", "run_id"): "777", ("needs", "a", "result"): "success", ("needs", "a", "outputs", "x"): "true",
+           ("vars", "UNSET"): "", ("secrets", "T"): "", ("github", "token"): "tok", ("github", "event", "nope"): None}
+
+    def ev(self, src):
+        return drill.evaluate(drill.parse_expr(src), lambda path: self.CTX[tuple(path)])
+
+    def test_the_operators_the_workflow_uses(self):
+        for src, want in (
+                ("needs.a.result == 'success'", True), ("needs.a.result != 'success'", False),
+                ("needs.a.outputs.x == 'true' && needs.a.result == 'failure'", False),
+                ("needs.a.outputs.x == 'false' || needs.a.result == 'success'", True),
+                ("always() && (needs.a.outputs.x != '' || needs.a.result == 'failure')", True),
+                ("startsWith(github.event.label.name, 'factory:')", True),
+                ("startsWith(github.event.label.name, 'bug')", False),
+                ("!startsWith(github.event.label.name, 'bug')", True),
+                ("vars.UNSET || '3'", "3"), ("secrets.T || github.token", "tok"),
+                ("format('factory-{0}', github.event.issue.number)", "factory-7"),
+                ("startsWith(github.event.label.name, 'factory:') && format('factory-{0}', github.event.issue.number) "
+                 "|| format('factory-skip-{0}', github.run_id)", "factory-7"),
+                ("github.event.nope == ''", True),                   # null and '' are equal, as on GitHub
+                ("'Success' == needs.a.result", True),               # string comparison ignores case
+                ("'it''s'", "it's"), ("true && 1", 1.0), ("null || false", False)):
+            self.assertEqual(self.ev(src), want, src)
+
+    def test_precedence(self):
+        self.assertIs(self.ev("needs.a.result == 'x' || needs.a.result == 'success' && needs.a.outputs.x == 'true'"), True)
+        self.assertIs(self.ev("(needs.a.result == 'x' || needs.a.result == 'success') && needs.a.outputs.x == 'no'"), False)
+
+    def test_anything_else_is_an_error_not_a_guess(self):
+        for src in ("fromJSON(needs.a.outputs.x) < 2", "needs.a.outputs.x < 2", "contains(github.event.label.name, 'x')",
+                    "success()", "failure()", "cancelled()", "hashFiles('x')", "github.event.labels[0]", "env.X == '1'",
+                    "matrix.os", "needs.a.result == 'success' &&", "needs.a.result = 'x'", "github.event.*.name",
+                    "'unterminated", "1 + 1", ""):
+            with self.assertRaises(drill.DrillError, msg=src):
+                self.ev(src)
+
+    def test_every_expression_in_the_real_workflow_parses(self):
+        import yaml
+        doc = yaml.safe_load(WORKFLOW_TEXT)
+        self.assertGreater(drill.check_every_expression(doc), 60)
+        self.assertEqual(sorted(drill.load_workflow()["jobs"]), sorted(doc["jobs"]))
+
+    def test_an_if_without_a_status_function_needs_every_earlier_job_to_have_succeeded(self):
+        wf = drill.Workflow.__new__(drill.Workflow)
+        ctx = lambda path: self.CTX[tuple(path)]   # noqa: E731
+        self.assertIs(wf.decide("needs.a.result == 'success'", ctx, True), True)
+        self.assertIs(wf.decide("needs.a.result == 'success'", ctx, False), False)
+        self.assertIs(wf.decide("always() && needs.a.result == 'success'", ctx, False), True)
+        self.assertIs(wf.decide("${{ always() }}", ctx, False), True)
+        self.assertIs(wf.decide(None, ctx, False), False)
+
+    def test_rendering_keeps_text_around_an_expression(self):
+        ctx = lambda path: self.CTX[tuple(path)]   # noqa: E731
+        self.assertEqual(drill.render("${{ github.token }}/x/${{ github.run_id }}", ctx), "tok/x/777")
+        self.assertEqual(drill.render({"a": ["${{ needs.a.outputs.x }}", 5]}, ctx), {"a": ["true", 5]})
+        self.assertEqual(drill.to_text(drill.render("${{ github.event.nope }}", ctx)), "")
+
+
+class StandIns(unittest.TestCase):
+    RAW_COMMENTS = [
+        {"id": 1, "body": run.RUN_MARK + "\n<!-- factory-cost 1.5000 -->\nx", "created_at": "2026-12-05T10:00:00Z",
+         "user": {"login": run.BOT_LOGIN, "type": "Bot"}},
+        {"id": 2, "body": "an ordinary comment", "created_at": "2026-12-05T10:00:00Z", "user": {"login": "a", "type": "User"}},
+        {"id": 3, "body": None, "created_at": "2026-12-05T10:00:00Z", "user": {"login": "a", "type": "User"}},
+        {"id": 4, "body": "<!-- autofix-attempt -->", "created_at": "2026-12-06T10:00:00Z", "user": {"login": "b", "type": "User"}}]
+    RAW_PULLS = [{"number": 41, "head": {"ref": "factory/a", "repo": {"full_name": "o/r"}}, "title": "t"},
+                 {"number": 42, "head": {"ref": "x", "repo": None}}]
+    RAW_FILES = [{"filename": "docs/a.md", "status": "modified"},
+                 {"filename": "docs/new.md", "previous_filename": "docs/old.md", "status": "renamed"}]
+
+    def test_the_stand_in_answers_exactly_the_filters_run_py_asks(self):
+        self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ})
+        self.assertEqual([c["login"] for c in drill.comments_filter(self.RAW_COMMENTS)], [run.BOT_LOGIN, "b"])
+        self.assertEqual(drill.pulls_filter(self.RAW_PULLS), [{"number": 41, "ref": "factory/a", "repo": "o/r"},
+                                                             {"number": 42, "ref": "x", "repo": ""}])
+        self.assertEqual(drill.files_filter(self.RAW_FILES)[1], {"filename": "docs/new.md", "previous_filename": "docs/old.md"})
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq to compare the stand-in's filters with the real thing")
+    def test_real_jq_gives_what_the_stand_in_gives(self):
+        # `gh api -q` runs a jq program. The drill answers with Python; this checks the two agree.
+        for prog, raw in ((run.COMMENTS_JQ, self.RAW_COMMENTS), (run.PULLS_JQ, self.RAW_PULLS),
+                          (run.PULL_FILES_JQ, self.RAW_FILES)):
+            p = subprocess.run(["jq", "-c", prog], input=json.dumps(raw), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(run.json_stream(p.stdout), drill.JQ[prog](raw), prog)
+
+    def test_no_literal_in_the_drill_has_the_shape_of_a_key(self):
+        for fn in ("drill.py", "drill.sh", os.path.join("tests", "test_drill.py")):
+            with open(os.path.join(FACTORY, fn), encoding="utf-8") as f:
+                text = f.read()
+            self.assertNotRegex(text, r"sk-[A-Za-z0-9-]{8,}", fn)
+            self.assertNotRegex(text, r"gh[pousr]_[A-Za-z0-9]{8,}", fn)
+
+    def test_the_drill_never_reaches_a_real_model_or_the_operator_s_repository(self):
+        with open(os.path.join(FACTORY, "drill.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("is not the stand-in; refusing to run", src)
+        self.assertIn("GIT_CEILING_DIRECTORIES", src)
+        # the fixture is built from copied files; the only clones are of the drill's own bare repository
+        self.assertEqual(src.count('"clone"'), 2)
+        self.assertIn('git(work, "clone", "-q", "--bare", seed, bare, env=env)', src)
+        self.assertIn('git(self.work, "clone", "-q", *depth, "file://" + self.bare, workspace, env=env)', src)
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "needs shellcheck")
+    def test_drill_sh_is_shellcheck_clean_and_runs_the_helper(self):
+        sh = os.path.join(FACTORY, "drill.sh")
+        self.assertTrue(os.access(sh, os.X_OK))
+        p = subprocess.run(["shellcheck", sh], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        p = subprocess.run([sh, "--list"], capture_output=True, text=True)
+        self.assertEqual(p.stdout.split(), list(drill.SCENARIOS))
+
+    def test_the_readme_says_what_the_drill_shows_and_what_it_cannot(self):
+        with open(os.path.join(ROOT, "docs", "factory", "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        for must in ("tools/factory/drill.sh", "### The drill", "What it cannot show", "The real trigger",
+                     "Token permissions", "bot identity", "artifacts service", "The model", "stand-in"):
+            self.assertIn(must, readme, must)
+        for name in drill.SCENARIOS:
+            self.assertIn(f"`{name}`", readme, name)
+
+
+if __name__ == "__main__":
+    unittest.main()
