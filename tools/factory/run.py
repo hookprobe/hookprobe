@@ -284,6 +284,16 @@ def no_closing(text: str) -> str:
     return CLOSING_RX.sub(lambda m: m.group(1) + " (ref)", text)
 
 
+def defuse_notes(text: str, limit: int = 4000) -> str:
+    """Agent-written notes for a pull request body (factory and heal proposals alike): cut to size, with
+    mentions, HTML comments, code fences and closing keywords defused. No code fence: an unclosed one would
+    turn whatever the harness writes below the notes (run evidence, a reviewer warning, `Refs #N`) into a
+    code block."""
+    text = clean(text, limit)
+    return no_closing(text.replace("@", "(at)").replace("<!--", "<! --").replace("-->", "-- >")
+                      .replace("```", "` ` `").replace("~~~", "~ ~ ~"))
+
+
 def read_issue(event_path: str = None, env=None) -> dict:
     """{number, title, body, state} from an `issues` event payload, from a bare issue JSON file, or from
     FACTORY_ISSUE_NUMBER / FACTORY_ISSUE_TITLE / FACTORY_ISSUE_BODY. Never from a command line."""
@@ -917,11 +927,7 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
     cut to size, with mentions, HTML comments, code fences and closing keywords defused. FLAG lines are
     agent-written text as well."""
     notes = meta.get("notes") if isinstance(meta, dict) else None
-    notes = clean(notes if isinstance(notes, str) else "(no notes)", 4000)
-    # No code fence either: an unclosed one would turn the run evidence, a reviewer warning and `Refs #N`
-    # below it into a code block.
-    notes = no_closing(notes.replace("@", "(at)").replace("<!--", "<! --").replace("-->", "-- >")
-                       .replace("```", "` ` `").replace("~~~", "~ ~ ~"))
+    notes = defuse_notes(notes if isinstance(notes, str) else "(no notes)")
     flags = [no_closing(public(ln[len("  FLAG "):], 200))
              for ln in (guard_out or "").splitlines() if ln.startswith("  FLAG ")][:40]
     out = [f"**Factory proposal, type `{t['name']}` (ADR 0084). DRAFT: a person reviews and merges.**", "",
@@ -1051,6 +1057,7 @@ def main(argv=None) -> int:
     sp.add_argument("--base", required=True)
     sp.add_argument("--head", default="HEAD")
     pb.add_argument("--base", help="the commit the change sits on: its changed paths go into the lesson skeleton")
+    sub.add_parser("defuse", help="stdin: agent-written notes; stdout: the same, safe to put in a pull request body")
     ls = sub.add_parser("lesson-stub", help="print the reviewer's lesson skeleton for the change base..HEAD")
     ls.add_argument("--base", required=True)
     ls.add_argument("--gate", default="")
@@ -1148,6 +1155,11 @@ def main(argv=None) -> int:
             f.write(pr_body(t, meta, guard_out, a.issue, os.environ.get("R_RUN_URL", ""), paths))
         return 0
 
+    if a.cmd == "defuse":
+        text = sys.stdin.read()
+        if text.strip():   # nothing in, nothing out: the caller tests the file for content
+            sys.stdout.write(defuse_notes(text).rstrip("\n") + "\n")
+        return 0
     if a.cmd == "lesson-stub":
         try:
             paths = [c["path"] for c in changed_files(a.base, "HEAD")]
