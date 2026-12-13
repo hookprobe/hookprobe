@@ -21,6 +21,11 @@ The model can optionally be reached through a gateway (tools/factory/gateway.py:
 FACTORY_MODEL_BASE_URL, FACTORY_MODEL). All three set and valid: the agent is started on the gateway, and its
 cost is recorded as 0 (only a free model is accepted). A variable set and the whole not complete and valid: no
 agent is started and no attempt is spent; the loop never falls back to the API key on its own.
+
+Run limits (ADR 0085 D6): the agent is started with `--max-turns HEAL_MAX_TURNS` and `--output-format stream-json
+--verbose`; tools/factory/agentstream.py counts its tool calls and stops it past HEAL_MAX_TOOL_CALLS. A run at
+either limit ends `stopped_at_limit` and nothing it produced is kept or proposed. A run that was stopped wrote no
+result line, so its cost is not reported (null), never 0.
 """
 import argparse
 import datetime
@@ -64,7 +69,15 @@ def _cost_module():
 COST = _cost_module()
 FACTORY_RUN = _factory_module("run")   # tools/factory/run.py, for the reviewer's lesson skeleton (F2b)
 GATEWAY = _factory_module("gateway")   # tools/factory/gateway.py, the optional model gateway
+STREAM = _factory_module("agentstream")   # tools/factory/agentstream.py: the stream reader and tool-call limit
 GATEWAY_VARIABLES = ("FACTORY_MODEL_BASE_URL", "FACTORY_MODEL")   # the gateway's switch (a test keeps them in step)
+
+# The heal agent's run limits (ADR 0085 D6). A heal run reads code, runs cargo and the gates, and edits: more
+# room than a docs-fix author (25 turns, 60 tool calls), still far below an unbounded run. The attempt budget
+# caps how many runs; --max-budget-usd caps the spend of one; these cap its length.
+HEAL_MAX_TURNS = 40
+HEAL_MAX_TOOL_CALLS = 150
+STOP_GRACE = 10.0                      # seconds between SIGTERM and SIGKILL when the agent is stopped
 
 GATE_DESC = {"g0": "hygiene + CI wiring", "g1": "static + unit", "g2": "QEMU boot gate",
              "g3": "Mission Control e2e", "g4": "supply chain", "g4r": "reproducibility", "g6": "metal"}
@@ -189,10 +202,12 @@ def gateway_config(env=None):
     return {"on": False, "problem": ""}
 
 
-def invoke_agent(agent, wt, prompt_file, decision_file, timeout):
+def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
     """(exit code, log tail, spend). `spend` is {"cost_usd", "usage"}: what the agent REPORTED it cost, or
-    None for each when it reported nothing (a `cmd:` agent, a crash, output that is not the expected JSON).
-    None is "not reported". It is never 0. In gateway mode `spend` also holds "gateway": True."""
+    None for each when it reported nothing (a `cmd:` agent, a crash, output that is not the expected JSON, a run
+    stopped at its tool-call limit). None is "not reported". It is never 0. In gateway mode `spend` also holds
+    "gateway": True. With the stream reader loaded, a `claude` run's `spend` also holds "limit" (None, "turns"
+    or "tool_calls"), "limit_reason", "tool_calls" and "turns" (ADR 0085 D6)."""
     env = safe_env(HEAL_PROMPT_FILE=prompt_file, HEAL_DECISION_FILE=decision_file, HEAL_WORKTREE=wt)
     gw = gateway_config() if agent == "claude" else {"on": False, "problem": ""}
     if gw["problem"]:
@@ -201,6 +216,7 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout):
         # Gateway mode: the token reaches the model process alone, as ANTHROPIC_AUTH_TOKEN, and
         # ANTHROPIC_API_KEY is present and EMPTY even when this job also holds an API key.
         env.update(GATEWAY.model_env(gw))
+    streamed = False
     if agent == "claude":
         # The model key is the ONLY secret the agent process gets (use a dedicated, spend-limited key).
         # In CI it is the auth. Locally it is forwarded only on request: a stray key in a dev shell
@@ -213,25 +229,44 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout):
                 env[k] = os.environ[k]
         with open(prompt_file) as f:
             prompt = f.read()
-        # Hard spend cap per attempt (the attempt budget caps the count; this caps the cost).
+        # Hard spend cap per attempt (the attempt budget caps the count; this caps the cost), and the turn
+        # limit (a CLI option, so it applies even without the stream reader).
         cmd = ["claude", "-p", prompt, "--permission-mode", "acceptEdits",
                "--max-budget-usd", os.environ.get("HEAL_MAX_BUDGET_USD", "5"),
                "--allowedTools", "Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(python3:*),"
-               "Bash(tools/ci/gates.sh:*),Bash(./validate.sh),Bash(git diff:*),Bash(git status),Bash(rg:*),Bash(grep:*)"]
-        # JSON output carries the run's reported cost (tools/factory/cost.py names the documentation).
-        cmd += COST.OUTPUT_FLAGS if COST else []
+               "Bash(tools/ci/gates.sh:*),Bash(./validate.sh),Bash(git diff:*),Bash(git status),Bash(rg:*),Bash(grep:*)",
+               "--max-turns", str(HEAL_MAX_TURNS)]
+        if STREAM is not None:
+            # The stream: tool calls are counted from it, and its last line carries the reported cost.
+            cmd += STREAM.FLAGS
+            streamed = True
+        elif COST is not None:
+            # JSON output carries the run's reported cost (tools/factory/cost.py names the documentation).
+            cmd += COST.OUTPUT_FLAGS
     elif agent.startswith("cmd:"):
         cmd = ["bash", "-c", agent[4:]]
     else:
         raise ValueError(agent)
+    extra = {"gateway": True} if gw["on"] else {}
+    if streamed:
+        o = STREAM.run_stream(cmd, wt, env, timeout, HEAL_MAX_TOOL_CALLS, trace=trace, grace=STOP_GRACE)
+        if o["stopped_for"] == "timeout":
+            raise subprocess.TimeoutExpired(cmd[:1], timeout)   # what subprocess.run(timeout=) raised before
+        limit, why = STREAM.limit_reason(o, HEAL_MAX_TURNS, HEAL_MAX_TOOL_CALLS)
+        if COST is not None:
+            log, cost_usd, usage, _ = COST.stream_log(o)
+        else:
+            log, cost_usd, usage = (o["text_tail"] or "")[-4000:] + (o["stderr_tail"] or "")[-2000:], None, None
+        if limit == "tool_calls":
+            cost_usd, usage = None, None   # stopped mid-turn: the result line was never written
+        return o["exit_code"], log, dict({"cost_usd": cost_usd, "usage": usage, "limit": limit, "limit_reason": why,
+                                          "tool_calls": o["tool_calls"], "turns": o["turns"]}, **extra)
     p = subprocess.run(cmd, cwd=wt, env=env, capture_output=True, text=True, timeout=timeout)
     if COST is None:
         return p.returncode, (p.stdout or "")[-4000:] + (p.stderr or "")[-2000:], \
-            dict({"cost_usd": None, "usage": None}, **({"gateway": True} if gw["on"] else {}))
+            dict({"cost_usd": None, "usage": None}, **extra)
     log, cost_usd, usage = COST.agent_log(p.stdout, p.stderr, json_output=agent == "claude")
-    if gw["on"]:
-        return p.returncode, log, {"cost_usd": cost_usd, "usage": usage, "gateway": True}
-    return p.returncode, log, {"cost_usd": cost_usd, "usage": usage}
+    return p.returncode, log, dict({"cost_usd": cost_usd, "usage": usage}, **extra)
 
 
 def autofix(decision, log_text, args, state, outdir):
@@ -276,7 +311,10 @@ def autofix(decision, log_text, args, state, outdir):
     emit_invoked(True)          # now, not at exit: a job timeout mid-agent must still count
     if gw["on"]:
         emit_gateway()          # now as well: a free model is not charged, whatever happens next
-    rc, agent_out, spend = invoke_agent(args.agent, wt, pf, df, args.agent_timeout)
+    tr = None
+    if getattr(args, "trace", None) and STREAM is not None:
+        tr = STREAM.trace_config(args.trace, "heal", decision["gate"], f"signature:{sig}")
+    rc, agent_out, spend = invoke_agent(args.agent, wt, pf, df, args.agent_timeout, **({"trace": tr} if tr else {}))
     if gw["on"]:
         spend = dict(spend, cost_usd=0.0)   # recorded as 0 whatever the client estimated (gateway.py says why)
     with open(os.path.join(outdir, f"{sig}-a{n}.agent.log"), "w") as f:
@@ -286,6 +324,16 @@ def autofix(decision, log_text, args, state, outdir):
 
     res = {"branch": branch, "worktree": wt, "base": base, "agent_rc": rc,
            "cost_usd": spend["cost_usd"], "usage": spend["usage"]}
+    for k in ("tool_calls", "turns"):
+        if k in spend:
+            res[k] = spend[k]
+    if spend.get("limit"):
+        # ADR 0085 D6: the agent reached its turn or tool-call limit. It did not finish; nothing it produced is
+        # committed, guarded, re-gated or proposed, whatever its exit code. The note files are removed with it.
+        for fn in ("AUTOFIX-BLOCKED.md", "AUTOFIX-NOTES.md"):
+            read_agent_file(os.path.join(wt, fn))
+        res.update(status="stopped_at_limit", detail=spend["limit_reason"])
+        return res
     if rc != 0:
         # An agent that errored (auth, credit, crash, budget cap) must never read as "no_change".
         res.update(status="agent_failed", detail=agent_out.strip()[-1500:] or f"agent exited {rc}")
@@ -413,6 +461,8 @@ def main() -> int:
     ap.add_argument("--emit-patch", help="write the proposed fix as a patch + meta.json here (CI job split)")
     ap.add_argument("--wt-root", default=os.path.join(tempfile.gettempdir(), f"hookprobe-heal-{os.getuid()}"),
                     help="where autofix worktrees are created (outside the repository)")
+    ap.add_argument("--trace", help="append the agent's tool.invoked / tool.completed events (ADR 0085) to this "
+                                    "file; a trace that cannot be written never fails the run")
     ap.add_argument("--out", default=os.path.join(os.environ.get("CI_OUT", os.path.join(ROOT, "out", "ci")), "heal"))
     a = ap.parse_args()
     a.agent_invoked = False

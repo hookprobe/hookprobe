@@ -9,5 +9,7 @@
   "limits": {"max_lines": 200, "max_files": 10},
   "prompt": "tools/factory/prompts/docs-fix.md",
   "agent_tools": "Read,Edit,Write,Grep,Glob",
-  "toolchain": "base"
+  "toolchain": "base",
+  "max_turns": 25,
+  "max_tool_calls": 60
 }
