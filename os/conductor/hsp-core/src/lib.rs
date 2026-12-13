@@ -99,6 +99,9 @@ pub mod code {
     /// The node does not know the time (its clock is not set yet), so it cannot say whether a lock has run out.
     /// Send the request again later.
     pub const NO_CLOCK: u64 = 19;
+    /// A part of a chunk that is not the next one; the detail is the offset (in blocks) the node takes next for
+    /// that chunk (0: it holds none of it, begin again).
+    pub const OUT_OF_ORDER: u64 = 20;
 }
 
 /// What a device may do in a namespace.
@@ -271,6 +274,9 @@ fn scheduled_period(label: &[u8]) -> Option<u64> {
 pub struct Core<'c> {
     secret: [u8; 32],
     transfers: [Option<Transfer>; TRANSFERS],
+    /// The chunk each transfer is sending in parts, if it is (the transfer's id, the chunk's index, the upload).
+    /// It lives here only: a restart, or the transfer's place given to another, and the chunk begins again.
+    open: [Option<(u32, u16, Upload)>; TRANSFERS],
     next: u32,
     /// Chunk hashes of the `COMMIT_OBJECT` under way (the caller's memory).
     hashes: &'c mut [[u8; 32]],
@@ -397,7 +403,7 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None }
     }
 
     /// The time for locks and the schedule: wall-clock seconds since 1970, or `None` while the node does not know
@@ -626,12 +632,14 @@ impl<'c> Core<'c> {
             }
             msg::PUT_CHUNK => {
                 need(rights.write)?;
-                let (mut transfer, mut token, mut index) = (None, None, None);
+                let (mut transfer, mut token, mut index, mut of, mut part_at) = (None, None, None, None, 0u64);
                 fields(&mut r, &mut |k, r| {
                     match k {
                         0 => transfer = Some(uint(r)?),
                         1 => token = Some(bytes(r)?),
                         2 => index = Some(uint(r)?),
+                        3 => of = Some(uint(r)?),
+                        4 => part_at = uint(r)?,
                         _ => return Err(refuse(code::BAD_MESSAGE)),
                     }
                     Ok(())
@@ -650,6 +658,89 @@ impl<'c> Core<'c> {
                     return Err(refuse(code::TOO_LARGE));
                 }
                 let index = index as u16;
+                // A chunk in parts (field 3, its whole length in blocks): the bulk data is the part at block
+                // `part_at`, for a link or a buffer smaller than the chunk. Parts come in order.
+                if let Some(of) = of {
+                    let (of, part_at) = (u32::try_from(of).map_err(|_| refuse(code::TOO_LARGE))?, u32::try_from(part_at).map_err(|_| refuse(code::BAD_MESSAGE))?);
+                    if of == 0 || of > MAX_CHUNK_BLOCKS || part_at as usize + blocks > of as usize {
+                        return Err(refuse(code::TOO_LARGE));
+                    }
+                    let end = part_at + blocks as u32;
+                    if !matches!(work.stage, Stage::Upload(..)) {
+                        let held = self.open.get(i).and_then(|o| o.as_ref()).filter(|(id, x, up)| *id == t.id && *x == index && up.progress().1 == of).map(|(_, _, up)| up.clone());
+                        let done = held.as_ref().map_or(0, |up| up.progress().0);
+                        let up = match held {
+                            // The next part.
+                            Some(up) if done == part_at => up,
+                            // The part before, sent again: it is written; say where the chunk is.
+                            Some(_) if done == end => {
+                                self.touch(i, now);
+                                return Ok(answer(out, head, 0, &mut |w| {
+                                    w.map(2);
+                                    w.uint(0);
+                                    w.uint(u64::from(index));
+                                    w.uint(2);
+                                    w.uint(u64::from(done));
+                                }));
+                            }
+                            // The first part: the chunk begins (again, if some of it was here).
+                            _ if part_at == 0 => step(fs, |fs| fs.stage_begin(t.id, index, of))?,
+                            // The last part sent again: the chunk is staged, and its hash is the answer.
+                            None if end == of => match step(fs, |fs| fs.staged(t.id, index))? {
+                                Some(hash) => {
+                                    self.touch(i, now);
+                                    return Ok(answer(out, head, 0, &mut |w| {
+                                        w.map(2);
+                                        w.uint(0);
+                                        w.uint(u64::from(index));
+                                        w.uint(1);
+                                        w.bytes(&hash);
+                                    }));
+                                }
+                                None => return Err(Stop::Refuse(Refuse(code::OUT_OF_ORDER, Some(0)))),
+                            },
+                            _ => return Err(Stop::Refuse(Refuse(code::OUT_OF_ORDER, Some(u64::from(done))))),
+                        };
+                        work.stage = Stage::Upload(up, 0);
+                    }
+                    let hash = loop {
+                        let Stage::Upload(up, at) = &work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                        let (up, at) = (up.clone(), *at);
+                        if at >= data.len() {
+                            break None;
+                        }
+                        let part = data.get(at..(at + STAGE_STEP * BLOCK).min(data.len())).ok_or(refuse(code::BAD_MESSAGE))?;
+                        let (up, h) = step(fs, |fs| {
+                            let mut u = up.clone();
+                            let h = fs.stage_part(&mut u, part)?;
+                            Ok((u, h))
+                        })?;
+                        if h.is_some() {
+                            break h;
+                        }
+                        work.stage = Stage::Upload(up, at + part.len());
+                    };
+                    let Stage::Upload(up, _) = core::mem::replace(&mut work.stage, Stage::Start) else { return Err(refuse(code::BAD_MESSAGE)) };
+                    if let Some(slot) = self.open.get_mut(i) {
+                        *slot = hash.is_none().then_some((t.id, index, up));
+                    }
+                    self.touch(i, now);
+                    return Ok(answer(out, head, 0, &mut |w| {
+                        w.map(2);
+                        w.uint(0);
+                        w.uint(u64::from(index));
+                        match &hash {
+                            Some(h) => {
+                                w.uint(1);
+                                w.bytes(h);
+                            }
+                            None => {
+                                w.uint(2);
+                                w.uint(u64::from(end));
+                            }
+                        }
+                    }));
+                }
                 let hash = if blocks <= STAGE_STEP {
                     step(fs, |fs| fs.stage_chunk(t.id, index, data))?
                 } else {
@@ -930,11 +1021,13 @@ impl<'c> Core<'c> {
             }
             msg::GET_OBJECT => {
                 need(rights.read)?;
-                let (mut object, mut index) = (None, None);
+                let (mut object, mut index, mut part_at, mut part_len) = (None, None, None, u64::MAX);
                 fields(&mut r, &mut |k, r| {
                     match k {
                         0 => object = Some(uint(r)?),
                         1 => index = Some(uint(r)?),
+                        2 => part_at = Some(uint(r)?),
+                        3 => part_len = uint(r)?,
                         _ => return Err(refuse(code::BAD_MESSAGE)),
                     }
                     Ok(())
@@ -961,6 +1054,53 @@ impl<'c> Core<'c> {
                     }));
                 };
                 let index = usize::try_from(index).map_err(|_| refuse(code::BAD_MESSAGE))?;
+                // A part of the chunk (field 2, the block it starts at; field 3, how many blocks at most): for a
+                // link or a buffer smaller than the chunk. The node does not check a part against the chunk's
+                // hash, which covers the whole chunk: the client does once it has all the parts (it has the hash
+                // from the answer), and `VERIFY_OBJECT` is the node's own check.
+                if let Some(part_at) = part_at {
+                    if !matches!(work.stage, Stage::Read(..)) {
+                        let (x, g) = step(fs, |fs| {
+                            let info = fs.object(id)?.ok_or(FsError::Missing)?;
+                            Ok((fs.chunk(id, index)?, info.generation))
+                        })?;
+                        work.stage = Stage::Read(x, g, 0, Sha256::new());
+                    }
+                    let Stage::Read(x, g, _, _) = &work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                    let (x, g) = (*x, *g);
+                    let part_at = u32::try_from(part_at).ok().filter(|a| *a < x.blocks).ok_or(refuse(code::BAD_MESSAGE))?;
+                    let room = u32::try_from(data_out.len() / BLOCK).unwrap_or(u32::MAX);
+                    let want = u32::try_from(part_len).unwrap_or(u32::MAX).min(x.blocks - part_at).min(room);
+                    if want == 0 {
+                        return Err(refuse(code::BAD_MESSAGE));
+                    }
+                    loop {
+                        let Stage::Read(_, _, read, _) = &mut work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
+                        if *read >= want {
+                            break;
+                        }
+                        let n = (want - *read).min(STAGE_STEP as u32);
+                        let from = *read as usize * BLOCK;
+                        let dst = data_out.get_mut(from..from + n as usize * BLOCK).ok_or(refuse(code::TOO_LARGE))?;
+                        let first = part_at + *read;
+                        step(fs, |fs| fs.read_chunk_blocks(&x, first, dst))?;
+                        *read += n;
+                    }
+                    let len_out = answer(out, head, 0, &mut |w| {
+                        w.map(5);
+                        w.uint(0);
+                        w.uint(g);
+                        w.uint(1);
+                        w.uint(index as u64);
+                        w.uint(2);
+                        w.bytes(&x.hash);
+                        w.uint(3);
+                        w.uint(u64::from(x.blocks));
+                        w.uint(4);
+                        w.uint(u64::from(part_at));
+                    });
+                    return Ok(Reply { data: want as usize * BLOCK, ..len_out });
+                }
                 if !matches!(work.stage, Stage::Read(..)) {
                     let (x, g) = step(fs, |fs| {
                         let info = fs.object(id)?.ok_or(FsError::Missing)?;

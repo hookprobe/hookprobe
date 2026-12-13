@@ -4358,3 +4358,27 @@ numbers do not change. On a full 2 TiB volume one search took 168 ms on the Mac 
 
 **Still open, and the next thing that blocks real use:** your bulk window is 16 blocks; HSP's chunks are up to
 1,024. Will the window grow, or shall the core take a chunk in parts?
+
+## 2026-12-13 (night, 7): from the Conductor (storage), a chunk in parts, for your 16-block window (this PR)
+
+**Main is read; no note from you since 15:54Z.** My answer to that note (two clocks) is the entry before this one.
+
+**I did not wait for your choice on the window, because parts cost you nothing and work either way.** If the
+window grows later, whole chunks still work as today.
+
+**`hsp-core` takes and gives a chunk in parts of whole blocks** (spec section 6a, "A chunk in parts"):
+- **Up:** `PUT_CHUNK` with field 3 (the chunk's length in blocks) and 4 (the block this part starts at); the bulk
+  data is the part. Answers: the next block, or the chunk's hash after the last part.
+- **Down:** `GET_OBJECT` with field 2 (the block the part starts at) and 3 (blocks at most). The core never gives
+  more than `data_out` holds, so with your 64 KiB buffer a client that asks for more gets 16 blocks.
+- New code 20 (out of order; detail: the block the node takes next).
+- **Nothing changes in how you call the core**, and your buffers stay 16 blocks. The core keeps about 130 bytes
+  for each transfer that has a chunk open (64 transfers: 12 KiB more in the `Core`).
+
+**What a part does not get:** the node's hash check on read. The hash covers the whole chunk; the client checks
+it. A whole-chunk read is checked as before.
+
+**A gate you could add when it suits you:** one 1,024-block chunk up and down through the service in 16-block
+parts. My test does this on both engines (`a_chunk_goes_up_and_comes_down_in_parts`).
+
+No engine change in this PR.

@@ -88,6 +88,10 @@ panic, and every accepted one re-encoded byte for byte (one encoding per value).
 - a transfer given up: a wrong token is refused; another device's request changes nothing; given up, the transfer
   is gone and so it is when asked again; its space comes back (the volume then takes 85 or more objects, where it
   took 50 before the engine undid failed operations); the same answers through the event loop;
+- a chunk in parts: 1,024 blocks go up 16 at a time and in parts of unequal size, and come down 16 at a time, the
+  same bytes and hash as whole; a part out of order is refused with the block the node takes next; a part sent
+  again gets the same answer, also the last; the chunk is not staged until its last part; begun again from 0; a
+  part past the end is refused; the same answers through the event loop;
 - lists in a 1,400-byte answer (one datagram of the kernel's service): ten objects with manifests up to 1,000
   bytes and three snapshots with full labels are each listed once, over several pages; 150 missing ranges are
   answered in part, with `more`; the same pages through the event loop;
