@@ -41,6 +41,17 @@ The allocation unit is 4 KiB. Chunks are larger (HSP's default is 4 MiB) and occ
 - What it does not fix: a volume that is never reclaimed until it is full. Its metadata has by then spread down to
   the chunks, and the newest metadata lies scattered through that area. A reclaim before the two areas meet (the
   daily one) keeps the metadata area small.
+- **How full a volume gets** (`hsp-core`, `measure_fill_under_churn`; a 1 GiB volume in memory; objects of one
+  chunk of 0.5 to 4 MiB, one in ten of one to four 4 MiB chunks). "Full" is three uploads in a row refused. Then
+  ten rounds: a tenth of the objects deleted at random, and filled again.
+
+  | Share of the volume holding data when full | First fill | After 10 rounds | Lowest round |
+  |---|---:|---:|---:|
+  | Reclaim only when full | 91.5% | 84.3% | 83.0% |
+  | A reclaim every 50 uploads | 97.9% | 91.0% | 88.3% |
+
+  The rest is free space in pieces shorter than the chunk asked for: a chunk is one run. A volume of small chunks
+  loses less. Not measured: a volume of real size, where the pieces are the same size but a smaller share.
 - The cost: a commit touches the top and the bottom of the volume, so two map leaves where it could be one, and
   on a hard disk a longer seek. Not measured on a hard disk.
 
@@ -313,6 +324,9 @@ ciphertext or of chunk hashes would reveal shared content.
 On the node the engine is sans-IO like HSP's core: block reads and writes are requests it returns and completions
 it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any on-disk rule:
 
+- **An operation that fails is undone** (`Fs::run`, 2026-12-13), not only one that waits for the device. Before,
+  an operation that found the volume full half-way left its half in memory and the next commit wrote it. The one
+  failure kept is one after a commit inside the operation: what is on the device stands.
 - The engine runs on `CacheDev`, a block cache and a request queue in memory the caller gives (nothing allocated).
   A write goes into the cache and onto the queue; a flush is a barrier on the queue.
 - A read that misses the cache records the block and answers `Pending`. `Fs::run` then undoes the whole operation
