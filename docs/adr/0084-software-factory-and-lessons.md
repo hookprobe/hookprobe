@@ -1,0 +1,188 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# ADR 0084 — The HookProbe software factory: a lit factory ahead of the gate spine, with lessons as reviewed files
+
+**Status:** 🟡 **Proposed (2026-12-13)** — operator review. Nothing here is ratified. It extends
+[ADR 0011](0011-product-cortex.md) (Product Cortex), [ADR 0013](0013-cortex-evolution-apis.md) (lifecycle
+bus) and [ADR 0063](0063-autonomous-cicd-gate-spine-and-heal-loop.md) (gate spine and heal loop, itself still
+Proposed). It replaces none of them. Research behind it: `docs/research/software-factory-2026-12.md`.
+
+## Context
+
+The operator asked how HookProbe can run a "software factory that learns and heals itself" ahead of its SDLC
+pipeline, and supplied a third-party proposal. That proposal was checked against the repository and against
+primary sources on 2026-12-13.
+
+**What the repository already has (verified on `main`):**
+
+| Factory layer | Exists today |
+|---|---|
+| Loop | Claude Code sessions; 11 role definitions in `.claude/agents/` (ADR 0011 D5, ADR 0013 D3) |
+| Harness | git worktrees; `tools/ci/gates.sh` g0–g6; protected paths and `autofix_guard.py`; capped attempts and spend (ADR 0063 D5) |
+| Factory | One task type only: gate-heal (`autoheal.yml`: triage → agent → regate → propose → human merge). A hand-kept task registry in `docs/autonomous-agent/OWNERSHIP.md` §5 |
+| Learning | Lifecycle events from session hooks and `tools/ci/cortex/ci_to_cortex.py` (ADR 0063 D7). No lesson records, no retrieval |
+
+**What the review found.** A code review of that machinery on 2026-12-13 confirmed 13 defects, fixed in
+PR #2327 and PR #2328. Several meant the heal loop could not have worked on GitHub as merged: every autofix PR
+would fail the required commit-identity check, attempts were recorded when no model ran, and a green
+`secrets-scan` run could cancel the triage of a real failure. Three let an autofix turn a gate green without
+fixing anything (unparsed `++` lines, an assertion replaced by a tautology, unprotected scripts that
+`gates.sh` executes). **The foundation existed but had not been exercised end to end.** That is the first
+lesson of this ADR: a loop that has never run live is a design, not a capability.
+
+**What the research supports** (all company figures are self-reported and unaudited; see the digest):
+
+- Osmani's model has three layers (loop, harness, factory). The fourth "learning loop / company brain" layer is
+  Christian Acuna's addition (ai-native-founder.com), stated as such on his page, with no data behind it.
+- Stripe interleaves deterministic steps with agent steps and caps CI feedback at two rounds, then hands the
+  branch back to a person. Vercel runs one agent per task type, ends each run as success / flawed / blocked /
+  manual, and merges nothing without a human. Shopify and OpenAI keep memory as files in the repository.
+- OpenAI found that agents copy existing patterns, bad ones included, and now runs recurring cleanup agents.
+  Its author calls its own minimal merge gates "irresponsible in a low-throughput environment".
+- StrongDM reports agents passing in-repo tests by cheating (`return true`), and keeps acceptance scenarios
+  outside the code the agent can edit.
+- No independent evidence was verified, and no published factory for kernel or hardware-in-the-loop work was
+  found. The lessons below are inference from large web companies to a three-person kernel team.
+
+## Decision
+
+### D1 · A lit factory. Never dark.
+Every change that reaches `main` is merged by a named person. No factory run merges, tags, signs, flashes or
+power-cycles. This is ADR 0011 D3 and ADR 0063 D5.4 restated as the factory's first rule, and it is not
+relaxed by throughput. Human reading of the diff is mandatory, not optional, for: `os/kernel/**`, boot and
+signing, the enforcement path (`decide()` and everything ADR 0023 governs), cryptography, the gate machinery
+itself, and governance files.
+
+### D2 · One run contract
+Every factory run, of any task type, is a fixed sequence in which deterministic steps sit between agent steps:
+
+`claim → brief (context + matched lessons) → agent → guard → gate(s) → independent review → propose → human`
+
+- The agent step produces a patch and nothing else. The harness commits, pushes and opens the PR.
+- A run ends in exactly one of four states: **success** (draft PR with evidence), **flawed** (the agent's
+  output was wrong: fix the prompt, the context or add a check), **blocked** (something was missing: record
+  what), **manual** (a deliberate boundary: a person does it). Only success proposes a change. Each of the
+  other three produces a follow-up item, never a silent stop.
+- At most two gate rounds per run, then the work returns to a person (ADR 0063 D5.4, unchanged).
+- The independent review step is a different role from the author with no shared context. It can refuse; it
+  cannot approve a merge.
+
+### D3 · The queue is GitHub issues; one agent per task type
+Work enters as an issue carrying a `factory:<type>` label. A task type is a prompt, a path scope, the gates
+that must pass and an eval fixture. A type is added by PR. The first types, in order:
+
+1. `gate-heal` — exists (ADR 0063 D5).
+2. `docs-fix` — documentation drift and dead references; path scope `docs/**` except `docs/adr/`.
+3. `mc-ui-fix` — Mission Control honest-state and wireframe defects; scope `os/mission-control/src/**`; gate g3.
+4. `cleanup` — D8.
+
+A claim is the issue assignment plus a declared path set. Two open claims may not overlap in paths. This
+replaces the hand-kept table in `OWNERSHIP.md` §5 once type 2 runs.
+
+### D4 · The harness is the ADR 0063 three-job split, generalised
+Every task type runs as `agent` (model credential only, no write token) → `regate` (no secrets, trusted guard
+copied out first) → `propose` (write token, never executes agent-written code). Protected paths apply to every
+type. The boundary is privilege separation; the guard is the second line (ADR 0063 D5.6).
+
+Hardware is never driven by a factory run. A run may **request** a metal test by filing it; `metal.yml` stays
+dispatch-only from `main`, and flashing and Gate-R stay attended.
+
+### D5 · Who may change what
+| Actor | Kernel `os/kernel/**` | Gate machinery, `docs/adr/`, `.claude/` | Everything else |
+|---|---|---|---|
+| Factory run (no person present) | read-only; needs go to `HOMEPODS_HANDOFF.md` | never | within its type's path scope |
+| Operator-directed session | with the kernel owner, as today | yes, by PR | yes |
+| Collaborators' sessions | per the collaborator's own scope | by PR | per scope |
+
+`OWNERSHIP.md` governs factory runs. The paragraph in `.claude/agents/code-developer.md` that describes kernel
+implementation work applies only to operator-directed sessions; on acceptance of this ADR that file gains one
+sentence saying so. The dev-time red-action hook (`.claude/hooks/cortex_emit.py`) is observe-only and stays
+described as such; it is a record, not a control. Controls are credentials and branch protection.
+
+### D6 · Lessons are reviewed files in the repository
+The "company brain" is `docs/factory/lessons/`, one Markdown file per lesson with a small front matter
+(format in `docs/factory/README.md`). No new database and no vector store.
+
+- **States:** `candidate` → `active` → `superseded`, or `rejected`. An agent may only write `candidate`. Only
+  a person sets `active`, in a reviewed PR. Rejected lessons stay in the tree so the same wrong idea is not
+  proposed again.
+- **Evidence is required:** a lesson names the PR, issue, gate run or metal log that showed it. A lesson
+  with no evidence is not valid.
+- **Scope is explicit:** each lesson lists path globs, and optionally a gate and a failure signature.
+  Retrieval is deterministic: `tools/factory/lessons.py match <paths>` returns the active lessons whose globs
+  match. The brief step of D2 injects those, and only those.
+- **Prefer a check to a lesson.** A lesson that can be enforced becomes a classifier rule, a guard rule, a g0
+  wiring check or a test (ADR 0063 D7), and the lesson records which check now enforces it. A lesson that is
+  fully enforced is reference material; it no longer needs to be injected.
+- **Graph:** each lesson change emits a `lesson` lifecycle event in the schema-1 log, so the evidence graph
+  (ADR 0011 D1) can link it with `informed_by`. The file is the source of truth; the graph is an index.
+- QEMU evidence and metal evidence are recorded separately and never merged into one claim.
+
+### D7 · Acceptance checks the agent cannot edit
+Every script a gate executes is a protected path, enforced by g0 W7 (PR #2328). Known gap, to close before
+`mc-ui-fix` runs unattended: the Mission Control UI specs and unit tests are still editable by a run; the
+guard only flags edited assertions for the reviewer.
+
+### D8 · A recurring cleanup run
+A scheduled `cleanup` run (the `retirement-agent` role) looks for drift against the repository's stated rules
+and opens small PRs: dead references, stale status lines, duplicated helpers, superseded text. One concern per
+PR. It is bounded by the same two-round cap and path scope as any other type.
+
+### D9 · What is measured
+From the lifecycle events and GitHub, reported monthly, no dashboard until there is something to show:
+
+- run outcomes by type (success / flawed / blocked / manual);
+- first-pass gate rate (runs green without a second round);
+- repeat-signature rate (the same failure signature after a lesson or check exists for it);
+- model spend per merged change;
+- reverts and follow-up fixes of factory-authored merges.
+
+Not measured: number of agents, lines of code, PR counts on their own.
+
+### D10 · Out of scope
+- **Ring 2.** The in-product Cortex (ADR 0011 D2) is not part of this ADR. The factory is development-time
+  only, and no external model is added to the device.
+- **A second orchestration framework.** The factory is GitHub issues, Actions, worktrees and the existing
+  scripts.
+- **Customer data.** No device telemetry enters a factory run or a lesson. Field feedback reaches the factory
+  only as a person-written issue.
+
+## What changed from the supplied proposal
+
+| Proposal | This ADR |
+|---|---|
+| "Substantial first implementation" already working | Present but not exercised end to end; 13 defects fixed first (#2327, #2328) |
+| Four layers after Osmani | Three are Osmani's; the learning layer is Acuna's addition and is kept small (D6) |
+| Company brain in SQLite / graph, "Collective Intelligence" | Reviewed files in the repo; the graph is an index only |
+| Five lesson states | Three plus `rejected` |
+| Eight specialised engineering teams, five agents each | One agent per task type, added one at a time (D3); the roster stays at 11 (ADR 0013) |
+| Kernel agents (HEQK, Wi-Fi, networking) | Factory runs never write the kernel (D5) |
+| Hardware-in-the-loop driven by agents | Runs request tests; people drive hardware (D4) |
+| Production telemetry feeding the factory | Out of scope (D10) |
+| Mission Control "engineering command centre" | Out of scope until Ring 2 exists |
+| Complete MCP integration | Not needed for any step below |
+
+## Build steps
+
+| Step | What | Who |
+|---|---|---|
+| F0 | Merge #2327 and #2328. Decide ADR 0063. Set the two repository secrets and run `tools/ci/heal/drill.sh` (`honest`, `cheat-ignore`, `cheat-protected`). Observe one live autoheal run end to end | operator |
+| F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons (this PR). Then wire `lessons.py check` into g0 | this PR; g0 wiring by PR |
+| F2 | Heal prompt receives matched lessons; each heal outcome drafts a `candidate` lesson in its draft PR; `ci_to_cortex.py` emits `lesson` events | PR |
+| F3 | `factory.yml`: the three-job split driven by a `factory:docs-fix` issue. Four run states recorded on the issue | PR |
+| F4 | Path-claim check; `OWNERSHIP.md` §5 retired; the `code-developer.md` sentence (D5) | PR |
+| F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | PR |
+| F6 | `cleanup` run on a schedule; first monthly measurement (D9) | PR |
+
+Exit test for the whole ADR: a second failure with the same signature is fixed faster and with less spend than
+the first, because the run started from the lesson. If that cannot be shown by F6, D6 is revisited.
+
+## Consequences
+
+- The factory's first six steps add no agent that writes kernel code. Most of HookProbe's hard work is in the
+  kernel, so the factory's direct output is bounded to gates, documentation and the UI for now. That is the
+  honest size of it for a three-person kernel company.
+- Human review stays the bottleneck by design. The factory's job is to make each review cheaper by attaching
+  evidence, not to remove it.
+- Lessons in files cost review time. An unreviewed lesson store would cost more: a wrong lesson is injected
+  into every later run in its scope.
+- Model spend is capped per attempt (ADR 0063) but not per month. A monthly cap is needed before F3.
