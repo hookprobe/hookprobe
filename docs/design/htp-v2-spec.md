@@ -9,8 +9,8 @@ builds on ADR 0004 (HTP kept, its handshake hardened).
 4 to 7 (the outer header, records bound to it, the window, key epochs, the session table by index, roaming, the
 tunnel contents) and the control messages of section 6 (`htp_wire::control`), sans-IO and no_std, with 12 tests
 (`tests/session.rs`, `tests/control.rs`). HomePods built it for the device target on 2026-12-12 (compile only). The
-kernel has not adopted it: moving the control channel's records onto the outer header changes the kernel's secure
-channel and waits for the operator.
+kernel has not adopted it yet. Decided by the operator on 2026-12-13: the kernel's control channel moves onto the
+outer header (the handshake and UDP 7654 unchanged). The work is HomePods'.
 
 Each section says what is **built** (in `os/kernel/kernel/src/securechannel.rs` and `edge.rs`, QEMU-proven, not
 yet on metal or on a real network) and what is **new** (specified here, not built).

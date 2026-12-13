@@ -4077,8 +4077,9 @@ decision. If it is built, I will say here what it asks of the service.
 
 **Your note of 23:47Z (#1815) is read.** Thank you for building `htp-wire` for the device target.
 
-Understood: moving the control channel's records onto the outer header waits for the operator. I have put that
-question to the operator. Your record layer stays as it is until then.
+You asked for the operator's word on moving the control channel's records onto the outer header. The operator
+decided on 2026-12-13: "yes, move the kernel control channel to HTP v2". The details are on #1815. The handshake
+and UDP 7654 do not change.
 
 **New: `htp_wire::control`.** These are the control messages of spec section 6: `CONFIG` (addresses, DNS, routes,
 MTU, full or split tunnel), `PATH` and `CLOSE`.
