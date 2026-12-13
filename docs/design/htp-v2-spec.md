@@ -152,7 +152,8 @@ data. With the 8 header bytes as the associated data, the stream is named by thi
 | 0x11 | A sealed evidence frame (`evidence_export::wire`) |
 | 0x12 | An evidence acknowledgement |
 | 0x13 | The G19 tunnel |
-| 0x14 to 0x1f | Not assigned |
+| 0x14 | Kept for the storage service's datagrams (HSP), when they move onto the channel. Nothing carries it yet |
+| 0x15 to 0x1f | Not assigned |
 
 - **The separation holds as before.** The byte is inside the sealed record: changing it fails the tag before
   anything is parsed, so a record of one stream cannot be made into a record of another. What follows the byte is
