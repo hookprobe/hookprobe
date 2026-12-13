@@ -718,6 +718,7 @@ impl<'m, D: BlockDev> Fs<'m, D> {
 
     /// The last step of a build: the record from the build block `b` (chunks `0..n` all taken), with `generation`
     /// (or the next of `id` in this tree). Returns the record and its generation; the caller sets it.
+    #[inline(never)]
     fn finish_build(&mut self, id: u64, n: usize, b: &Block, merkle: &Merkle, manifest: &[u8], generation: Option<u64>) -> Result<(Ptr, u64), FsError> {
         let big = n > INLINE_CHUNKS;
         let mut rec = [0u8; BLOCK];
@@ -725,9 +726,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
             let lists_end = LISTS_AT + lists(n) * Ptr::BYTES;
             put(&mut rec, LISTS_AT, b.get(LISTS_AT..lists_end).ok_or(FsError::Corrupt)?);
         } else if n > 0 {
-            let mut list = [0u8; BLOCK];
-            read_checked(&mut self.dev, list_ptr(b, 0), &mut list)?;
-            put(&mut rec, REC_HEAD + MANIFEST_MAX, list.get(..n * EXT_BYTES).ok_or(FsError::Corrupt)?);
+            // Read into the engine's scratch block, not a block of its own on the stack (the stack is the
+            // kernel service's, and small): nothing else is in it here, and the load below reads it anew.
+            read_checked(&mut self.dev, list_ptr(b, 0), &mut self.scratch)?;
+            put(&mut rec, REC_HEAD + MANIFEST_MAX, self.scratch.get(..n * EXT_BYTES).ok_or(FsError::Corrupt)?);
         }
         let generation = match generation {
             Some(g) => g,
