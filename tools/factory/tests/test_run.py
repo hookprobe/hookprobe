@@ -979,7 +979,7 @@ class Workflow(unittest.TestCase):
         src = inspect.getsource(run.final_state)
         wanted = set(re.findall(r"""g\(["'](\w+)["']\)""", src)) | set(re.findall(r'\("(regate_\w+)",', src))
         self.assertEqual(wanted - given, set())
-        self.assertEqual(given - wanted, {"type", "invoked", "run_url"})
+        self.assertEqual(given - wanted, {"type", "invoked", "run_url", "cost"})
         self.assertIn("run.py record", runs(j)[-1])
         self.assertEqual(len(runs(j)), 1)                    # one comment
 
