@@ -10,7 +10,8 @@ Called by .github/workflows/autoheal.yml on `workflow_run: completed` (failure).
   4. opens ONE issue per failure signature (deduped; a recurrence adds a comment with the run
      link instead of a new issue) and counts prior autofix attempts from that issue,
   5. emits the decision for the next jobs as GITHUB_OUTPUT: action / gate / signature /
-     attempts / issue / is_default_branch / spend_ok (the monthly dollar cap, ADR 0084 D9).
+     attempts / issue / is_default_branch / spend_ok (the monthly dollar cap, ADR 0084 D9) /
+     model_ok (the optional model gateway's two repository variables are unset, or both valid).
 
 SECURITY: workflow_run executes with repository secrets, so this script — and everything the
 autoheal workflow runs — comes from the DEFAULT branch. Logs of the failing run are treated as
@@ -166,6 +167,26 @@ def spend_allows(repo: str, gh_fn=None, env=None) -> tuple:
         return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"
 
 
+def gateway_allows(env=None) -> tuple:
+    """(ok, reason). The optional model gateway (tools/factory/gateway.py). This job holds no secret, so it
+    checks the two repository variables only: both unset, or both set and valid (an allow-listed base URL, a
+    model id that ends with `:free`). Anything else and no agent job starts. The agent job, which holds the
+    token, checks the whole configuration again. FAIL CLOSED: variables that are set and cannot be checked
+    are a refusal."""
+    env = os.environ if env is None else env
+    if not any((env.get(k) or "").strip() for k in ("FACTORY_MODEL_BASE_URL", "FACTORY_MODEL")):
+        return True, ""
+    fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+    try:
+        if fdir not in sys.path:
+            sys.path.insert(0, fdir)
+        import gateway
+        why = gateway.variables_problem(env)
+        return (not why), why
+    except Exception as e:  # noqa: BLE001
+        return False, f"the model gateway configuration could not be checked ({type(e).__name__}: {str(e)[:200]})"
+
+
 def gh(*args, input_text=None):
     p = subprocess.run(["gh", *args], capture_output=True, text=True, input=input_text)
     if p.returncode != 0:
@@ -246,10 +267,14 @@ def main() -> int:
     if action != top["action"]:
         print(f"{top['signature']}: gate '{top['gate']}' is not one the heal loop can re-run — no agent, a person takes it")
     # The agent job starts only on spend_ok == 'true'. Checked only when an agent could start at all.
-    spend_ok = "not-checked"
+    # So does the gateway check, first: it needs no API call. The agent job starts only on model_ok == 'true'.
+    spend_ok = model_ok = "not-checked"
     if action == "autofix" and is_default and attempts < 2 and not a.dry_run:
-        ok, why = spend_allows(a.repo)
-        spend_ok = "true" if ok else "false"
+        ok, why = gateway_allows()
+        model_ok = "true" if ok else "false"
+        if ok:
+            ok, why = spend_allows(a.repo)
+            spend_ok = "true" if ok else "false"
         if not ok:
             print(f"{top['signature']}: no agent — {why}")
             if issue:   # say so where a person will look; this comment carries no attempt marker
@@ -262,7 +287,7 @@ def main() -> int:
     out = {"action": action, "gate": top["gate"], "category": top["category"],
            "signature": top["signature"], "attempts": str(attempts), "issue": issue,
            "is_default_branch": "true" if is_default else "false", "run_attempt": str(run.get("run_attempt", 1)),
-           "spend_ok": spend_ok}
+           "spend_ok": spend_ok, "model_ok": model_ok}
     for d in decisions:
         print(f"[{d['gate']}] {d.get('job')}: {d['category']} -> {d['action']} ({d['signature']})")
     print("decision:", json.dumps(out))
