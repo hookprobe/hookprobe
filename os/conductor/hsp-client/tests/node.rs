@@ -199,3 +199,52 @@ fn an_answer_that_is_not_one_changes_nothing() {
     let again = u.next(&mut src, &mut msg, &mut bulk).unwrap();
     assert_eq!(&msg[..again.msg], &sent[..]);
 }
+
+/// The whole path: a file sealed on the client, stored by the node, read back and opened. The node holds no byte
+/// of the file or of its manifest in the clear.
+#[cfg(feature = "seal")]
+#[test]
+fn a_sealed_file_goes_through_the_node() {
+    use hsp_client::seal::{open_chunk, open_manifest, seal_chunk, seal_manifest, sealed_len, Key, Place, Wrap, CHUNK_MAX, MANIFEST_OVERHEAD};
+    let file: Vec<u8> = (0..CHUNK_MAX + 300_000).map(|i| (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[3]).collect();
+    let name = b"name: holiday.jpg";
+    let (namespace_key, object_key) = (Key::new([11; 32]), Key::new([22; 32]));
+    let place = Place { namespace: 1, object: 77, generation: 1 };
+    // Seal: two chunks (the largest, then the rest), and the manifest.
+    let mut sealed = vec![];
+    for (i, part) in file.chunks(CHUNK_MAX).enumerate() {
+        let mut out = vec![0u8; sealed_len(part.len())];
+        seal_chunk(&object_key, &place, i as u16, part, &mut out).unwrap();
+        sealed.push(out);
+    }
+    let mut manifest = vec![0u8; name.len() + MANIFEST_OVERHEAD];
+    seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: 1, salt: &[9; 32] }, &object_key, &place, sealed.len() as u16, name, &mut manifest).unwrap();
+    // Up, as generation 1 of object 77.
+    let mut n = node();
+    let mut src = Chunks(sealed);
+    let mut hashes = vec![[0u8; 32]; src.0.len()];
+    let mut u = Upload::new(Client::new(1), 77, 0, WINDOW, &manifest, &mut hashes);
+    let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+    let generation = loop {
+        let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+        let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+        if let Sent::Done { generation } = u.answer(&answer).unwrap() {
+            break generation;
+        }
+    };
+    assert_eq!(generation, place.generation);
+    // Nothing of the file or its name is on the node's disk.
+    let disk: Vec<u8> = n.fs.dev_mut().blocks.iter().flat_map(|b| b.iter().copied()).collect();
+    assert!(!disk.windows(32).any(|w| w == &file[1000..1032] || w == &file[file.len() - 32..]));
+    assert!(!disk.windows(name.len()).any(|w| w == name));
+    // Down, and opened with the namespace key alone.
+    let (generation, mut stored, mut chunks) = down(&mut n, u.client(), 77, |_| false).unwrap();
+    let place = Place { namespace: 1, object: 77, generation };
+    let (key, count, m) = open_manifest(&namespace_key, &place, &mut stored).unwrap();
+    assert_eq!((count as usize, m), (chunks.len(), &name[..]));
+    let mut back: Vec<u8> = vec![];
+    for (i, c) in chunks.iter_mut().enumerate() {
+        back.extend(open_chunk(&key, &place, i as u16, c).unwrap());
+    }
+    assert!(back == file, "the file");
+}

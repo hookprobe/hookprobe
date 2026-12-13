@@ -47,7 +47,10 @@ node. A client shell uses the platform's own interfaces because the system loads
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
   blocks of bulk data a command, answers of 1,400 bytes): a 4-chunk object with a 4 MiB chunk up and down, every
   third answer lost, a bit changed on the way up, a refused commit.
-- **Not in it:** the end-to-end layer (it sends the bytes it is given and encrypts nothing), taking a transfer up
+- **Object encryption, a draft** (module `seal`, `key-management.md` section 2a): chunks and the manifest sealed
+  on the client. No cryptographic review has looked at it. The transfers themselves still send whatever bytes
+  they are given.
+- **Not in it:** key distribution, revocation and recovery, taking a transfer up
   again after the client restarted (`RESUME_TRANSFER`), lists, deletes, snapshots, the local index, and any
   transport. The download's hash check catches damage between the node's disk and the client; it does not show
   the bytes are the owner's, because the hash comes from the same node.

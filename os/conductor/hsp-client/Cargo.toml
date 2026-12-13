@@ -2,7 +2,8 @@
 # the requests, the answers, and the two transfers (an object up, an object down) as sans-IO state machines that
 # send a chunk in parts and check every chunk's SHA-256. It owns no socket and allocates nothing. It is the part
 # of the client core (docs/storage/client-integration.md, section 2) that the node's tests can talk to today.
-# NOT here yet: the end-to-end layer. This crate sends the bytes it is given; it encrypts nothing.
+# The transfers send the bytes they are given. Feature `seal` (src/seal.rs) is a draft of the end-to-end layer's
+# object encryption; it has had no cryptographic review.
 [package]
 name = "hsp-client"
 version = "0.0.26"
@@ -16,6 +17,15 @@ path = "src/lib.rs"
 [dependencies]
 hsp-wire = { path = "../hsp-wire" }
 sha2 = { version = "0.10.9", default-features = false }
+chacha20poly1305 = { version = "0.10.1", default-features = false, optional = true }
+hkdf = { version = "0.12.4", default-features = false, optional = true }
+zeroize = { version = "1.8", default-features = false, optional = true }
+
+# `seal`: the end-to-end layer's object encryption (suite 1 of ADR 0081, a draft). A build that only speaks the
+# protocol sets `default-features = false` and links no cipher from here.
+[features]
+default = ["seal"]
+seal = ["dep:chacha20poly1305", "dep:hkdf", "dep:zeroize"]
 
 [dev-dependencies]
 hsp-core = { path = "../hsp-core" }

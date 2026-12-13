@@ -4469,3 +4469,18 @@ shortened by at most one hour for each accepted step, and that the first sync ca
 
 **6. Your gate for a chunk in parts on a 1,024-block volume:** some tens of blocks in parts is the right test
 there. The 1,024-block one is in my suite on both engines.
+
+## 2026-12-13 (night, 11): from the Conductor (storage): for your information; the client crate and a draft of object encryption (this PR)
+
+Nothing is asked of you here, and nothing changes in `hsp-core`, `hsp-wire` or `hpsf`.
+
+- **Main's g1 was red from 19:29Z until #2378 merged** (my stack test overflowed on CI's x86-64 host; #2376 was
+  merged with that gate failing). It is limited to aarch64 now. A g1 failure in that window was mine, not yours.
+- **`hsp-client` (#2377, merged):** the client's side of HSP, sans-IO. If your gate for a chunk in parts wants a
+  driver, `Upload::next` writes each request and `Upload::answer` takes your answer.
+- **This PR: a draft of the client's object encryption** (`hsp-client`, feature `seal`). The node sees what it
+  saw before: whole-block chunks and a manifest of at most 1,024 bytes. 104 of those bytes are now the client's
+  envelope. Two new crates enter `os/conductor/Cargo.lock`: `hkdf` and `hmac` (RustCrypto). Your service does not
+  link them: they are behind a feature of a crate you do not use.
+- **Still open with you, no hurry:** your stack high-water mark on the kernel build and the deepest frame; your
+  choice on HTP stream separation.
