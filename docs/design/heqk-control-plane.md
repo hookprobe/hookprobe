@@ -382,3 +382,24 @@ metal / M4.3 network promotion (Gate R):**
 7. **ML-DSA-65 co-signature** at the auth site (ADR 0002/0004 target — roadmap; KEX is
    hybrid-PQ today, auth is classical Ed25519, which is acceptable now since auth signatures
    are not subject to harvest-now-decrypt-later).
+
+## HTP v2 under the control channel, bench step 1 (2026-12-13)
+
+ADR 0083 moves the control channel onto HTP v2's session layer. The operator's order (2026-12-13): **bench only
+first**; the shipping record layer on UDP 7654 does not change until the operator promotes it.
+
+Step 1 is a proof, not a change of the channel: bench feature `htpwire` (QEMU only, in the shipping guard's
+forbidden list), gate `[P-htp-rec]` (`HEQK_VALIDATE_FEATX=htpwire`). It links the Conductor's
+`os/conductor/htp-wire` unchanged and starts it from the two keys of the kernel's own handshake.
+
+- **The finding:** an HTP v2 transport record is the 8-byte outer header (type, three zero bytes, the receiver
+  index) followed by the kernel's record (`LE64 seq`, ciphertext, tag) sealed with that header as associated
+  data. This holds byte for byte, across rekeys, and the kernel's record layer writes the four published vectors
+  (`htp-v2-vectors.md`) exactly. So the move changes the framing and the session lookup, not the cryptography.
+- Each layer opens what the other sealed. A changed index, type, reserved byte or tag is refused by both.
+- Sessions on one port are found by index. A forged record, or a replay, from another address moves nothing; the
+  real record from a new address moves the session.
+
+**Not built yet (step 2):** the control plane sending and receiving this format, the handshake datagrams under
+the same header (types 1 to 3), and the matching side in `onboarding/enrollment/responder-sim`. Until then no
+datagram of this format leaves the kernel.
