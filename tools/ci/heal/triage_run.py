@@ -10,7 +10,7 @@ Called by .github/workflows/autoheal.yml on `workflow_run: completed` (failure).
   4. opens ONE issue per failure signature (deduped; a recurrence adds a comment with the run
      link instead of a new issue) and counts prior autofix attempts from that issue,
   5. emits the decision for the next jobs as GITHUB_OUTPUT: action / gate / signature /
-     attempts / issue / is_default_branch.
+     attempts / issue / is_default_branch / spend_ok (the monthly dollar cap, ADR 0084 D9).
 
 SECURITY: workflow_run executes with repository secrets, so this script — and everything the
 autoheal workflow runs — comes from the DEFAULT branch. Logs of the failing run are treated as
@@ -143,6 +143,29 @@ def should_file_issues(run, default_branch):
     return run.get("head_branch") == default_branch and run.get("event") in ("push", "schedule", "workflow_dispatch")
 
 
+def spend_allows(repo: str, gh_fn=None, env=None) -> tuple:
+    """(ok, reason). The monthly dollar cap on model spend, heal and factory runs together (ADR 0084 D9):
+    tools/factory/run.py sums what each run's record comment says it cost, and a run that reported no cost is
+    counted at its per-run cap. The limit is vars.FACTORY_MAX_USD_PER_MONTH (default 300).
+
+    FAIL CLOSED, as the attempt count is: when that count cannot be read triage fails and no agent starts.
+    Here an unreadable sum is `False` with the reason, so the issue is still filed and only the agent is
+    skipped. A soft control; the hard limit is the one on the model key."""
+    env = os.environ if env is None else env
+    fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+    try:
+        if fdir not in sys.path:
+            sys.path.insert(0, fdir)
+        import run as factory_run
+        since = factory_run.month_start()
+        spend = factory_run.month_spend(factory_run.fetch_comments(repo, since, gh_fn or gh), since, None,
+                                        factory_run.run_caps(env))
+        why = factory_run.usd_cap_reason(spend, factory_run.max_usd(env.get("FACTORY_MAX_USD_PER_MONTH", "")))
+        return (not why), why
+    except Exception as e:  # noqa: BLE001
+        return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"
+
+
 def gh(*args, input_text=None):
     p = subprocess.run(["gh", *args], capture_output=True, text=True, input=input_text)
     if p.returncode != 0:
@@ -222,9 +245,24 @@ def main() -> int:
     action = follow_up_action(top)
     if action != top["action"]:
         print(f"{top['signature']}: gate '{top['gate']}' is not one the heal loop can re-run — no agent, a person takes it")
+    # The agent job starts only on spend_ok == 'true'. Checked only when an agent could start at all.
+    spend_ok = "not-checked"
+    if action == "autofix" and is_default and attempts < 2 and not a.dry_run:
+        ok, why = spend_allows(a.repo)
+        spend_ok = "true" if ok else "false"
+        if not ok:
+            print(f"{top['signature']}: no agent — {why}")
+            if issue:   # say so where a person will look; this comment carries no attempt marker
+                try:
+                    gh("issue", "comment", issue, "--repo", a.repo, "--body",
+                       "Autofix not attempted (no model was started, no attempt counted): "
+                       + sanitize(why).replace("<!--", "<! --"))
+                except Exception as e:  # noqa: BLE001
+                    print(f"could not post the reason on #{issue}: {e}")
     out = {"action": action, "gate": top["gate"], "category": top["category"],
            "signature": top["signature"], "attempts": str(attempts), "issue": issue,
-           "is_default_branch": "true" if is_default else "false", "run_attempt": str(run.get("run_attempt", 1))}
+           "is_default_branch": "true" if is_default else "false", "run_attempt": str(run.get("run_attempt", 1)),
+           "spend_ok": spend_ok}
     for d in decisions:
         print(f"[{d['gate']}] {d.get('job')}: {d['category']} -> {d['action']} ({d['signature']})")
     print("decision:", json.dumps(out))
