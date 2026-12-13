@@ -56,9 +56,13 @@ The allocation unit is 4 KiB. Chunks are larger (HSP's default is 4 MiB) and occ
   one after the last chunk). One run of the same measurement, after 10 rounds: 88.2% where the table has 84.3%,
   and 94.0% where it has 91.0%. Not adopted because:
   - it is one run with one set of random sizes;
-  - best fit searches the whole map for every chunk. The trial searched block by block, which a 2 TiB volume
-    (537 million blocks) cannot afford; it needs a search by words or an index of free runs.
+  - best fit searches the whole map for every chunk: about 8 ms on the Mac at 2 TiB with the search by words
+    (below), more on the CM5, for every chunk and not only on a full volume.
   To be decided with the bench-disk measurement.
+- **The search for a chunk's run goes by words of the bitmap** (2026-12-13): a word wholly in use is stepped over,
+  and a wholly free one while the run is still more than a word short. It finds the same run as before.
+  Measured on the Mac (M5 Pro), one 1,024-block run on a 2 TiB volume that is full but for one place at its far
+  end: 168 ms block by block, 8.3 ms by words. Not measured on the CM5.
 - The cost: a commit touches the top and the bottom of the volume, so two map leaves where it could be one, and
   on a hard disk a longer seek. Not measured on a hard disk.
 
