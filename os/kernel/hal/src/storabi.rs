@@ -24,7 +24,9 @@ pub const BASE_QEMU: usize = 0xB400_0000;
 /// Code + rodata + data + .bss.
 pub const IMAGE_MAX: usize = 0x10_0000;
 pub const STACK_OFF: usize = IMAGE_MAX;
-pub const STACK_SIZE: usize = 0x1_0000;
+/// 128 KiB. 64 KiB overflowed once the command core took chunks in parts (hsp-core #2369: a larger `Core` and
+/// deeper frames); the page below the stack is not mapped, so an overflow is a contained fault, not corruption.
+pub const STACK_SIZE: usize = 0x2_0000;
 pub const IO_OFF: usize = STACK_OFF + STACK_SIZE;
 
 /// The storage block: 4 KiB (HPSF's block; 8 sectors of 512 B).

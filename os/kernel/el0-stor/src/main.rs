@@ -294,6 +294,7 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    hsp::set_wall((rd32(H_WALL_FLAGS) & WALL_SYNCED != 0).then(|| rd64(H_WALL_MS) / 1000));
     engine::on_time(now);
     engine::pump(&mut out, now / 1000);
 

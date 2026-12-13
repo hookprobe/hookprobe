@@ -1824,6 +1824,73 @@ pub fn hsp_selftest() -> bool {
     let w2 = engine_ask(&mut vol, b"w", clock.get());
     host().wall = None;
     let wall = w0.0 == b'w' && w0.1 == 0 && w0.2[0] == 0 && w1.1 == WALL_KNOWN && w1.2[0] == EPOCH && w2.1 == WALL_KNOWN | WALL_SYNCED && w2.2[0] == EPOCH + 5_000;
+    // ---- the node's own snapshots (daily, 30 kept, locked 30 days): none while the clock is not synced; one for the
+    //      day once it is, locked for 30 days; none twice for one day; the next day's on the next day ----
+    // (number, lock, label is the schedule's) of the snapshots listed
+    let snaps = |a: &(u32, usize, [u8; PKT_MAX], usize)| -> (u64, [(u64, u64, bool); 4]) {
+        let mut out = [(0u64, 0u64, false); 4];
+        let ans = &a.2[..a.3];
+        let Some(Item::Array(n)) = field(ans, 5, 0) else { return (u64::MAX, out) };
+        // walk again to the array's items
+        let Ok(mut r) = Reader::new(ans, &Limits::CONTROL) else { return (u64::MAX, out) };
+        let mut depth_ok = false;
+        while let Some(it) = r.next_item() {
+            if matches!(it, Item::Array(m) if m == n) {
+                depth_ok = true;
+                break;
+            }
+        }
+        if !depth_ok {
+            return (u64::MAX, out);
+        }
+        for o in out.iter_mut().take(n as usize) {
+            let (Some(Item::Array(4)), Some(Item::Uint(num)), Some(Item::Uint(_)), Some(Item::Uint(lock)), Some(Item::Bytes(l))) = (r.next_item(), r.next_item(), r.next_item(), r.next_item(), r.next_item()) else { return (u64::MAX, out) };
+            *o = (num, lock, l.len() == 16 && l[..8] == *b"hp-sched");
+        }
+        (n, out)
+    };
+    const DAY_MS: u64 = 86_400_000;
+    let hour = |vol: &mut RamVol| {
+        // an hour with no datagram: the service is called on its own deadline
+        clock.set(clock.get() + 3_601_000);
+        const US: ([u8; 4], [u8; 6]) = ([10, 99, 0, 1], [0x02, 0, 0, 0, 0, 0x01]);
+        let ident = |iface: u8| (iface == 0).then_some(US);
+        let mut n = 0;
+        while n < 400 && poll(clock.get(), Some(&mut *vol), &ident, &mut |_, _: &[u8]| true) {
+            n += 1;
+        }
+    };
+    let mut list = |vol: &mut RamVol| snaps(&call(vol, 0x52, NS, 0, &mut |w| w.map(0)));
+    // not synced (the board clock only): an hour passes, nothing is taken
+    set_wall(EPOCH, clock.get(), false);
+    hour(&mut vol);
+    let s0 = list(&mut vol);
+    // synced: the next hourly call takes the day's snapshot
+    set_wall(EPOCH, clock.get(), true);
+    hour(&mut vol);
+    let s1 = list(&mut vol);
+    let period = (EPOCH + 3_601_000) / DAY_MS;
+    let slot = 32 + period % 32;
+    // the same day again: nothing new
+    hour(&mut vol);
+    let s2 = list(&mut vol);
+    // the next day
+    clock.set(clock.get() + DAY_MS);
+    hour(&mut vol);
+    let s3 = list(&mut vol);
+    // a device cannot remove a scheduled snapshot (this test identity has no right over the volume at all)
+    let del = call(&mut vol, 0x53, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(slot);
+    });
+    host().wall = None;
+    let lock_ok = |l: u64| l >= EPOCH / 1000 + 30 * 86_400 && l <= EPOCH / 1000 + 32 * 86_400 + 7_300;
+    let sched = s0.0 == 0
+        && s1.0 == 1 && s1.1[0].0 == slot && s1.1[0].2 && lock_ok(s1.1[0].1)
+        && s2.0 == 1
+        && s3.0 == 2 && s3.1[0].0 == slot && s3.1[1].0 == 32 + (period + 1) % 32 && s3.1[1].2 && s3.1[1].1 > s3.1[0].1
+        && uint(&(del.2, del.3), 7, 0) == Some(5);
     // ---- no seed, no command core: started without one the service refuses control messages; seeded and reopened it serves ----
     host().seed_fail_next = true;
     let _ = engine_ask(&mut vol, b"P", clock.get());
@@ -1853,10 +1920,10 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
-    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && hourly && wall && no_seed && deleted;
+    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && hourly && wall && sched && no_seed && deleted;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, no_seed, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | the node's own snapshots: none while the clock is not synced, one for the day once it is (locked 30 days), none twice, the next day's on the next day, a device's delete is denied={} ({} {} {} {}) | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, sched, s0.0, s1.0, s2.0, s3.0, no_seed, deleted
     ));
     pass
 }

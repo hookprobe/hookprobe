@@ -286,6 +286,29 @@ synced and running.
 Limits: the gate sets the wall time itself; the real clock (board clock, then SNTP) is only on the product build,
 which `storsvc` does not have yet. The service does not use the wall time for anything yet.
 
+## The node's own snapshots (2026-12-13)
+
+On, in the bench service: `core.set_schedule(Some(Schedule::DEFAULT))` when a core is made. The limits are the
+operator's (2026-12-13): daily, 30 kept, each locked for 30 days.
+
+- The core has two clocks. `now` of `handle` and `tick` stays the monotonic time (idle transfers). The schedule
+  and the locks use `set_wall_clock`, which the service sets before every `handle` and `tick`: the header's wall
+  time in seconds when `WALL_SYNCED` is set, otherwise none.
+- With no wall time the core takes no snapshot, expires none and releases no lock.
+- The work runs in `Core::tick`: on the hourly call, and before each command.
+
+Gate, in `[P-stor-hsp]`: no snapshot while the clock is not synced; one for the day once it is, in the node's
+number range, labelled by the schedule, locked for 30 days; none twice for one day; the next day's on the next
+day; a device's delete of a scheduled snapshot is denied.
+
+Limits: the gate sets the wall time. The test identity has no right over the volume, so the denial shown is the
+missing right, not the lock. A wall clock set forward runs a lock out early (the core cannot tell; open in the
+spec).
+
+**Stack:** the service's stack is 128 KiB (was 64). The command core of #2369 (chunks in parts) overflowed
+64 KiB on the first control message: every `[P-stor-hsp]` case failed on main, unseen because CI does not build
+`storsvc`. The overflow was a contained fault (the page below the stack is not mapped).
+
 ## Next steps
 
 1. The same on the product paths: the AP and Mission Control loops of the CM5 image (both families).

@@ -20,7 +20,7 @@
 use hal::storabi::BLOCK;
 use hpsf::sansio::CacheDev;
 use hpsf::Fs;
-use hsp_core::{Authority, Core, Reply, Rights, Wait};
+use hsp_core::{Authority, Core, Reply, Rights, Schedule, Wait};
 
 /// The largest control message and the largest answer: what one datagram carries after this module's header.
 pub const MSG_MAX: usize = 1400;
@@ -43,6 +43,9 @@ static mut SECRET: Option<[u8; 32]> = None;
 pub const NO_SEED: u32 = 21;
 /// The kept message has had its `Core::tick` (idle transfers dropped before it runs).
 static mut TICKED: bool = false;
+/// Wall time for the core's snapshot schedule and locks: seconds since 1970, only while the kernel says its clock
+/// was set from the network time source. `None`: the core takes no snapshot, expires none, releases no lock.
+static mut WALL: Option<u64> = None;
 static mut OUT: [u8; MSG_MAX] = [0; MSG_MAX];
 
 /// TEST ONLY: the one device every datagram is taken to come from.
@@ -85,6 +88,11 @@ pub fn open() {
         *core::ptr::addr_of_mut!(DATA_OUT_LEN) = 0;
         if let Some(secret) = *core::ptr::addr_of!(SECRET) {
             *core::ptr::addr_of_mut!(CORE) = Some(Core::new(secret, &mut *core::ptr::addr_of_mut!(HASH_MEM)));
+            // the node's own snapshots, on the operator's limits (2026-12-13: daily, 30 kept, locked 30 days);
+            // set in place: the core is too large to pass over this service's stack twice
+            if let Some(core) = (*core::ptr::addr_of_mut!(CORE)).as_mut() {
+                core.set_schedule(Some(Schedule::DEFAULT));
+            }
         }
     }
 }
@@ -130,6 +138,7 @@ pub fn run(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<Reply,
     unsafe {
         let Some(core) = (*core::ptr::addr_of_mut!(CORE)).as_mut() else { return Ok(Reply::default()) };
         // Before each command: drop the transfers idle too long (the core's clock is the kernel's, in seconds).
+        core.set_wall_clock(*core::ptr::addr_of!(WALL));
         if !*core::ptr::addr_of!(TICKED) {
             core.tick(fs, now_s)?;
             *core::ptr::addr_of_mut!(TICKED) = true;
@@ -148,10 +157,19 @@ pub fn tick(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<(), W
     // SAFETY: as for `open`.
     unsafe {
         match (*core::ptr::addr_of_mut!(CORE)).as_mut() {
-            Some(core) => core.tick(fs, now_s),
+            Some(core) => {
+                core.set_wall_clock(*core::ptr::addr_of!(WALL));
+                core.tick(fs, now_s)
+            }
             None => Ok(()),
         }
     }
+}
+
+/// The wall time of this call (see `WALL`).
+pub fn set_wall(seconds: Option<u64>) {
+    // SAFETY: as for `open`.
+    unsafe { *core::ptr::addr_of_mut!(WALL) = seconds }
 }
 
 /// The first `len` bytes of the core's answer.
