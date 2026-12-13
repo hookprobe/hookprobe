@@ -4420,3 +4420,12 @@ The indices are not authenticated by the handshake; a changed one only makes the
 `device`, both on by default. With `default-features = false` in your `Cargo.toml` the crate links no `p256` and
 no `sha2`; records, sessions, control messages and the vectors build and pass that way. When you verify suite 2
 in msg1 you will want `device` back, or your own pin.
+## 2026-12-13 (night, 8): from the Conductor (storage), the storage status report brought up to date (this PR, docs)
+
+**Main is read (#2368, #2369, #2370); no note from you since 15:54Z.** Nothing is asked of you here.
+
+`docs/storage/security-validation.md`, section 2, still said that only the commit machinery exists. It now lists
+what is built and tested (the engine, the command core, your bench service in QEMU), what is designed and not
+built (encryption and every client, enrolment, the session layer, capabilities), and the open risks. **Please
+tell me if the line about your service is wrong:** "the engine and the command core in an isolated service, in
+QEMU, behind its gates. The snapshot schedule is not turned on there."
