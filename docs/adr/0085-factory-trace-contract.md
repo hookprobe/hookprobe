@@ -1,0 +1,210 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# ADR 0085 — Factory trace contract: one trace per run, a versioned event envelope, artifact digests and real run limits
+
+**Status:** 🟡 **Proposed 2026-12-13.** The operator set the direction the same day ("take this direction",
+after two external reviews of the factory). Acceptance is the operator's. It extends
+[ADR 0084](0084-software-factory-and-lessons.md) (software factory), [ADR 0063](0063-autonomous-cicd-gate-spine-and-heal-loop.md)
+(gate spine and heal loop) and [ADR 0013](0013-cortex-evolution-apis.md) (lifecycle bus). It replaces none of them.
+
+## Context
+
+The factory ran live for the first time on 2026-12-13: issue #2361 → workflow run 49135686598 → draft PR #2363,
+merged by the operator. It can say what landed on `main`. It cannot say, from its own records, which inputs
+produced which output, what was sent to which model provider, which checks ran against which patch, or where a
+unit of work is while it runs. Two external reviews (2026-12-13) reached the same conclusion; this ADR takes the
+direction they share and checks their claims against the repository.
+
+**What the reviews got right, checked:**
+
+- **No joining key.** Run 49135686598 is known by an issue number, a workflow run id, a branch name
+  (`factory/docs-fix-2361-49135686598-1`), commit SHAs and a PR number. Nothing names them as one unit. Joining
+  them today is string matching on branch names and timestamps.
+- **Three event producers, one thin format.** `.claude/hooks/cortex_emit.py` (dev sessions),
+  `tools/ci/cortex/ci_to_cortex.py` (gate results in `ci.yml` and `nightly.yml`) and `tools/factory/lessons.py
+  events` all write schema-1 events: `schema, kind, session, ts, summary, detail`. None carries an event id,
+  a parent, an input or output, or an actor beyond a session string. Factory and heal runs write their own
+  records (issue comments, `meta.json`, job outputs, `state.json`) in a fourth and fifth shape.
+- **Artifacts have no identity.** The prompt, the patch, the agent notes, the review text and the gate results
+  exist only inside a run, under file names. Nothing records their digests or which one was derived from which.
+- **No turn or tool-call limit is applied.** Jobs have wall-clock limits (the factory agent job: 45 minutes),
+  but no run passes a turn limit, so a stuck run can spend a free model's whole daily request allowance. (The
+  CLI does have one; see D6.)
+- **Cost hides uncertainty.** A gateway run is recorded as `0.0000`. That is "free model, unmetered", not a
+  measurement of zero.
+
+**What the reviews got wrong, checked:**
+
+- **The graph store they would extend does not exist.** ADR 0011 D1 and ADR 0013 put the lifecycle graph in
+  `crates/hookprobe-evidence` (SQLite at the edge, ClickHouse and NATS JetStream in the cloud). That crate was
+  removed with the Linux tier on 2026-11-20 (commit 5fe287721, AB-21). Where traces live is therefore a decision
+  in this ADR (D7), not an extension of existing code.
+- **Numbering.** The reviews proposed ADRs 0087–0089. The next free number is 0085; one ADR is enough until a
+  trace exists (D10).
+
+## Decision
+
+### D1 · One trace per run, derived, not passed
+Every factory or heal run has one `trace_id`, derived by every job independently from facts GitHub gives each
+job, so no job depends on another to learn it:
+
+    trace_id = "trc_" + sha256("github:" + repository + ":" + workflow_run_id)[:32]
+
+A run attempt (`GITHUB_RUN_ATTEMPT`) is a span under the trace, not a new trace. Its id is derived too, so every
+job can name it as a parent unaided: `"spn_" + sha256(trace_id + ":attempt:" + n)[:16]`; it is the only span
+with a null `parent_span_id`. Each job is a span under the attempt; work inside a job (a model call, a guard
+check, a gate) is a child span of the job. Other `span_id`s are random; `parent_span_id` names the enclosing span. Issue, PR, branch, commit SHAs, failure signature and merge commit are **attributes** of the
+trace, recorded when they become known, not part of its identity. `correlation_id` is the work item:
+`issue:<n>` for a factory run, `signature:<s>` for a heal run.
+
+### D2 · A versioned event envelope: `hookprobe.factory.event/1`
+One JSON object per line. Required fields:
+
+| Field | Meaning |
+|---|---|
+| `schema` | `"hookprobe.factory.event/1"` |
+| `event_id` | random, unique (`evt_` + 26 hex) |
+| `producer` | the file or job that wrote the event (`claim`, `agent`, …, `reconstruct`); `seq` and `prev` are counted per producer, so a merged trace can still be checked |
+| `seq` | 1, 2, 3 … per producer, no gaps; with `occurred_at` it orders events that arrive out of order |
+| `trace` | `{trace_id, span_id, parent_span_id}` |
+| `run` | `{kind: factory\|heal, type, attempt, correlation_id}` |
+| `actor` | `{kind: job\|agent\|reviewer\|guard\|gate\|person\|bot, id, model?, credential_scope?}` |
+| `time` | `{occurred_at, recorded_at}`, UTC, RFC 3339 |
+| `op` | `{name, status: started\|ok\|failed\|blocked\|skipped\|unknown\|not_recorded}` |
+| `inputs`, `outputs` | lists of `{digest, role}` (D3) |
+| `causation_id` | the `event_id` that caused this one, when there is one |
+| `prev` | digest of the previous line of the same producer file (D7) |
+
+Optional: `evidence` (references: run URLs, gate result files), `attrs` (small, typed per event name).
+
+Event names in v1 are a closed list, checked by the validator: `run.claimed`, `run.blocked`, `run.ended`,
+`context.assembled` (prompt template digest, lessons injected by id, issue snapshot digest), `model.request`
+(D4), `model.result` (usage, D5), `tool.invoked`, `tool.completed` (D6), `patch.created`, `scope.checked`,
+`guard.checked` (each rule's verdict), `gate.ran` (gate, substrate, result), `review.ended`, `pr.opened`,
+`human.merged`, `human.closed`, `budget.checked`, `lesson.proposed`, `trace.incomplete`. A new name is an
+envelope change: it is added here and in the schema, in one reviewed PR. T1 is expected to add `job.started` and
+`job.ended`, so a job's span has its own events; until then (T0) the claim, propose and record jobs are
+represented by `run.claimed`, `pr.opened` and `run.ended`, with the job's times and conclusion in `attrs.job`.
+
+**Compatibility.** Schema-1 consumers keep working: every v1 event has a schema-1 projection
+(`kind: "factory"`, `summary: "<op.name> <op.status>"`, `detail: <the envelope as JSON>`), produced by the same
+library. Schema 1 is not changed or retired by this ADR.
+
+**Not captured.** No model tokens, no prompt or response text, no file contents in events: events carry
+digests and references. Content lives in artifacts (D3).
+
+### D3 · Artifacts are named by content, described by events
+An artifact's identity is `sha256:<hex>` of its bytes. What made it, from what, is in the event that produced
+it (`outputs`), not in the artifact. Identical bytes from two runs are one digest and two provenance records.
+Artifacts in v1: the issue body snapshot, the rendered prompt, the injected lessons block, the patch, the agent
+notes, the review text, the gate results file, the PR body. They are stored in the run's trace artifact (D7);
+the repository is public and so are these.
+
+### D4 · Every transfer to a model provider is an event
+A `model.request` event records the provider, the endpoint host, the model id, the credential scope (`api_key`
+or `gateway`) and the digests of the artifacts sent (prompt, lessons, issue snapshot). This answers "which
+repository content went to which provider, for which task, with which model" from records, not memory. Files
+the agent reads during the run reach the provider too; they are recorded as `tool.invoked` events (D6).
+
+### D5 · Cost has a status, not just a number
+`model.result` carries `usage` (tokens, requests) and a cost record with separate fields: `provider_reported`,
+`client_estimated` (the CLI's `total_cost_usd`), `billed` (null until reconciled against an invoice) and a
+`status`: `measured | estimated | free_unmetered | unreported`. A gateway run on a `:free` model is
+`free_unmetered`, never `measured` at 0. The monthly cap (ADR 0084) keeps counting `unreported` runs at their
+per-run cap; reconciliation against real billing is out of v1 because no billed run exists yet.
+
+### D6 · A real per-run limit on turns and tool calls
+The agent CLI has a turn limit: `--max-turns <n>` (print mode), documented in the CLI reference
+(https://code.claude.com/docs/en/cli-reference.md) though absent from `claude --help`. It is present in the
+version CI pins (2.1.319) and the local one (2.1.346), checked in both binaries on 2026-12-13. An earlier
+factory note said no such limit exists; that was wrong and is corrected in T2.
+
+- Each task type file gains `max_turns` (docs-fix: 25) and `max_tool_calls` (docs-fix: 60). The reviewer keeps
+  one turn and no tools. The heal agent gets the same two fields in its configuration.
+- **Turns:** passed as `--max-turns`. A run that reaches it ends with result subtype `error_max_turns`; the
+  harness maps that to `blocked`, reason "turn limit", and keeps nothing.
+- **Tool calls and observation:** the agent runs with `--output-format stream-json --verbose`
+  (https://code.claude.com/docs/en/headless.md). The harness reads the stream line by line: each `tool_use`
+  block becomes a `tool.invoked` event and each tool result a `tool.completed` event (D2), and the final
+  `result` message still carries `num_turns`, `usage` and `total_cost_usd` for D5. When the tool-call count
+  passes `max_tool_calls`, the harness stops the agent with SIGTERM, which the docs say records no result for the
+  unfinished turn; the run ends `blocked`, reason "tool-call limit", and keeps nothing.
+- The exit code for `error_max_turns` is not documented; the harness decides on the `result` subtype, never on
+  the exit code alone. The wall-clock job limits stay as the outer bound.
+
+### D7 · Storage and integrity, v1
+- Each job writes its events to `trace/<job>.jsonl` and uploads them; the `record` job merges them into
+  `trace.jsonl`, validates it (schema, ordering, continuity, duplicates), and uploads it as the workflow
+  artifact `factory-trace` (90 days, the maximum for a public repository).
+- **Tamper evidence:** each producer file is hash-chained (`prev` = sha256 of the previous line). The `record`
+  comment on the issue states the trace's head digest and whether the trace is complete. A rewritten trace no
+  longer matches the digest in the comment.
+- **Not signed.** No signing key is stored in the repository (operator decision 2026-12-13, same as
+  `AUTOFIX_TOKEN`); signed checkpoints wait for a key decision.
+- **Long-term store: open** (see "Open"). v1 accepts the 90-day horizon; traces worth keeping longer (the
+  first live run, incidents) are committed under `docs/factory/traces/` by a person, in a reviewed PR.
+
+### D8 · Honest traces
+- A reconstructed trace marks what was never captured as `op.status: not_recorded`; nothing is inferred and
+  presented as observed.
+- Emission never blocks or fails a run. If a producer cannot write, the run continues and the trace gets a
+  `trace.incomplete` event; the record comment says "trace incomplete", never "complete".
+- A view built on traces (D10) shows stale or unknown state as such, never as activity.
+
+### D9 · Verification evidence says where it ran
+`gate.ran` carries `substrate: host | qemu | metal`. For `metal` it also carries the device, board revision,
+firmware and image digest. QEMU evidence is never reported as metal evidence (ADR 0084 lesson rules). No factory
+or heal run reaches metal today; the field is reserved so it cannot be omitted later.
+
+### D10 · Not in this ADR
+- **The live view / animation.** Mission Control is the product UI served by heqk on the device (ADR 0047), and
+  ADR 0084 D10 keeps the in-product Cortex (Ring 2) out of the factory. Whether a factory view belongs in
+  Mission Control or in a separate development page fed by trace artifacts is a decision for a later ADR, taken
+  once T1 has produced real traces to show.
+- **A graph store and query layer.** The ADR 0011 store was removed; a replacement is decided once traces exist
+  and their queries are known.
+- **Instrumenting interactive sessions.** `cortex_emit.py` keeps schema 1.
+
+## Build order
+
+Each step lands as its own PR, with tests and drill coverage, and is watched live once before the next relies on
+it (ADR 0084 lesson 0003).
+
+| Step | What | Done when |
+|---|---|---|
+| T0 ✅ | `tools/factory/trace.py` (envelope, ids, hash chain, schema-1 projection, validator) and `tools/factory/schema/factory-event-1.json`; `trace.py reconstruct --issue N` rebuilds a trace from GitHub's records | the #2361 → #2363 trace is reconstructed, validates, and marks every hop it cannot see as `not_recorded`; committed under `docs/factory/traces/` |
+| T1 | `factory.yml`: every job emits; `record` merges, validates, uploads, states the head digest | the drill asserts continuity, ordering and duplicate handling; one live run produces a complete trace |
+| T2 | D6: `--max-turns` and the stream-read tool-call limit in `run.py` and `heal.py`; correct the "no turn limit" note in `gateway.py` and `docs/factory/README.md` | drill scenarios: an agent at the turn limit and one past the tool-call limit both end `blocked` with nothing kept |
+| T3 | `autoheal.yml` emits the same envelope | the first live heal run (ADR 0084 F0) produces a trace |
+| T4 | Lesson provenance: `context.assembled` lists injected lessons; lessons cite trace ids as evidence | a run's trace shows which lessons it was given |
+| T5 | The ADR 0084 D9 metrics computed from traces, monthly, as text | first monthly report |
+
+## Acceptance checks (validator and drill)
+
+| Check | Pass |
+|---|---|
+| Continuity | every event in a run's trace has that run's `trace_id`; every `parent_span_id` exists |
+| Ordering | events reorder correctly by `seq` per producer and `occurred_at` across producers |
+| Duplicates | an event delivered twice is counted once (by `event_id`) |
+| Lineage | every `patch.created` names its inputs; every `guard.checked`, `gate.ran` and `review.ended` names the patch digest it judged |
+| Provider audit | every `model.request` has provider, host, model and the sent digests |
+| Cost honesty | no event has cost `status: measured` without a provider or billed figure |
+| Missing telemetry | a trace missing a job's events is flagged incomplete, not silently accepted |
+| Tamper evidence | a changed or deleted line breaks the chain and the head digest |
+| Substrate | a `gate.ran` with `substrate: metal` lacks no device field |
+
+## Open (operator decisions)
+
+1. **Long-term trace store** beyond 90 days: an append-only branch written by the `record` job (adds a write
+   path to one job), release assets, or committed by hand only (v1).
+2. **Signed checkpoints:** needs a signing key held outside the repository; none exists by decision.
+3. **Where the live view lives** (D10).
+
+## Consequences
+
+- **+** Every run becomes explainable from its own records: inputs, outputs, checks, provider transfers, cost
+  status, human decision.
+- **+** A turn limit closes the "one stuck run spends the day" gap.
+- **+** Metrics (ADR 0084 D9) and lesson evidence get a source that is not issue comments.
+- **−** Every factory and heal job gains an emitter step; the drill grows; workflows are protected paths, so
+  each step is a reviewed change.
+- **−** Traces expire after 90 days until the store decision is made.

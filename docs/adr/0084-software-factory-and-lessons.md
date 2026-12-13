@@ -200,6 +200,9 @@ Not measured: number of agents, lines of code, PR counts on their own.
    since 2026-12-13). The D5 kernel question is decided (D5, 2026-12-13). `AUTOFIX_TOKEN` is not used, by decision: a proposal's own CI is held until a
    person re-runs it (lesson 0004). Nothing else is added to the factory until these are done:
    lesson 0003 applies to the factory itself.
+   **Traceability (operator direction 2026-12-13, [ADR 0085](0085-factory-trace-contract.md)):** before harder
+   task types (P2) or a live view, every run gets one trace: identity, event envelope, artifact digests, provider
+   transfers, cost status and real turn limits. ADR 0085 T0–T3 run alongside the outstanding P0 item.
 2. **P1.** Promote evidence-backed lessons by reviewed PR and see one retrieved in a live run. Checked
    2026-12-13: the four candidates are about the factory's own machinery, which runs may not edit; promoted, they
    would reach no `docs-fix` run and only a g0 heal run (0002, already enforced). The first retrievable lesson
