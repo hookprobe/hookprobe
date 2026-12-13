@@ -48,7 +48,7 @@ cannot change before anything is pushed.
 |---|---|---|
 | `success` | A patch passed the guard, the scope check and the gates, the independent review raised no objection, and a draft pull request is open | Review it |
 | `flawed` | An agent's output was wrong: no change, a change outside the scope or over the size limits, a change the autofix guard rejects, a red gate, a change the independent review refused, or a review that did not answer in the required form | Fix the prompt or the context, or add a check. The issue stays open |
-| `blocked` | Something was missing or in the way: the model key, room under a monthly cap (runs or dollars), the labeller's permission, an agent or a review that did not finish, an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
+| `blocked` | Something was missing or in the way: the model key, a model gateway configuration that is incomplete or refused, a gateway that refused the request, room under a monthly cap (runs or dollars), the labeller's permission, an agent or a review that did not finish, an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
 | `manual` | A deliberate boundary. The agent checked the issue against the repository and found the claim wrong or unconfirmable, or the fix needs a file outside the scope | A person makes the change |
 
 Every state other than `success` carries a reason, posted in the comment. A run makes one author call, one
@@ -141,7 +141,8 @@ What it does not cover:
 
 | Name | Kind | Default | Purpose |
 |---|---|---|---|
-| `ANTHROPIC_API_KEY` | secret | none | The model key (dedicated and spend-limited). Without it a run ends `blocked` and is **not** counted |
+| `ANTHROPIC_API_KEY` | secret | none | The model key (dedicated and spend-limited). Without it, and without a model gateway, a run ends `blocked` and is **not** counted |
+| `FACTORY_GATEWAY_TOKEN`, `FACTORY_MODEL_BASE_URL`, `FACTORY_MODEL` | secret, variable, variable | none | Optional: reach a free model through a gateway instead (see Running on a gateway) |
 | `AUTOFIX_TOKEN` | secret, optional | the workflow token | Lets the draft pull request's own `ci.yml` run. Pull requests opened with the workflow token start no workflows |
 | `FACTORY_MAX_RUNS_PER_MONTH` | variable | 20 | Runs in which a model was started, per calendar month (UTC), across all types. At the cap a run ends `blocked` |
 | `FACTORY_MAX_BUDGET_USD` | variable | 3 | Model spend cap for the author call of one run. Values above 20 or that are not a number fall back to 3 |
@@ -154,6 +155,81 @@ it ends: runs on different issues that start at the same moment can pass the cap
 
 The repository setting "Allow GitHub Actions to create and approve pull requests" must be on, or
 `AUTOFIX_TOKEN` must be set, for the draft pull request to open.
+
+### Running on a gateway (OpenRouter free model)
+
+**Built, not yet seen in a live run, and nothing here was tried against the gateway.** The settings, the
+checks and the model process environment are exercised by tests and by the drill with a stand-in model. No
+model was started and no request was sent to the gateway to write this. **It is not known whether any free
+model can drive the agent's tool calls at all.** The purpose is to prove the factory end to end (trigger,
+claim, privilege split, gates, review, record) without an Anthropic API key, not to get good patches.
+
+Three settings, all optional. With none set, every run is started exactly as before.
+
+| Name | Kind | Value |
+|---|---|---|
+| `FACTORY_GATEWAY_TOKEN` | secret | the gateway key |
+| `FACTORY_MODEL_BASE_URL` | variable | `https://openrouter.ai/api` (exactly; not `/api/v1`) |
+| `FACTORY_MODEL` | variable | a model id that ends with `:free`, for example `<vendor>/<model>:free` |
+
+    gh secret set FACTORY_GATEWAY_TOKEN                # prompts for the value; never put the key on a command line
+    gh variable set FACTORY_MODEL_BASE_URL --body https://openrouter.ai/api
+    gh variable set FACTORY_MODEL --body '<vendor>/<model>:free'
+
+How the settings are read (`tools/factory/gateway.py`; the same rules for `factory.yml` and `autoheal.yml`):
+
+- **The two variables are the switch.** Gateway mode is on only when both variables and the secret are set
+  and valid. It is then used **even if `ANTHROPIC_API_KEY` is also set**: setting the variables is the choice.
+- **A variable set and the whole not complete and valid ends the run `blocked`**, with a reason that names
+  the setting. No model is started and the run is not counted. A run never falls back to the other credential
+  on its own.
+- The `claim` job (and the triage step of `autoheal.yml`) holds no secret and checks the two variables, so a
+  wrong value stops the run before a job that holds the token starts. The `agent` and `review` jobs check the
+  whole configuration again, token included, before they start a model.
+- The token is held by the model step of the `agent` and `review` jobs (the `agent` job in `autoheal.yml`)
+  and by no other job. The harness gives it to the model process alone, as `ANTHROPIC_AUTH_TOKEN`, with
+  `ANTHROPIC_API_KEY` present and empty, `ANTHROPIC_BASE_URL`, the model id in `ANTHROPIC_MODEL`, the three
+  `ANTHROPIC_DEFAULT_*_MODEL` variables and `CLAUDE_CODE_SUBAGENT_MODEL`, and four switches
+  (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`,
+  `CLAUDE_CODE_DISABLE_THINKING`). Output that holds the token is never kept, by the same check that refuses
+  output holding the API key: the patch, the notes, a reason, the log and the review's answer.
+
+Two guards are code, not settings. Changing either is a change to `tools/factory/gateway.py`, a protected
+path, reviewed by a person:
+
+- **Host allow-list.** The base URL must be exactly one of the values listed in the file, today only
+  `https://openrouter.ai/api`. The token is sent to that host, so no variable can point it elsewhere.
+- **Free models only.** The model id must end with `:free` (letters, digits and `. _ - / :` only, at most
+  120 characters). A mistyped or changed variable cannot start a paid run on the gateway account.
+
+What to expect, and what both vendors say:
+
+- **50 requests a day.** OpenRouter's free tier allows 20 requests a minute and 50 a day while the account
+  has bought fewer than 10 credits (1000 a day otherwise). Every tool step of the author is one request and
+  the review is one more, so the allowance is roughly **one to three runs a day**. `claude --help` (2.1.346)
+  lists no option that limits the number of turns, so none is set: a run that reads many files can use the
+  day's allowance by itself. When the gateway refuses, or the model fails, the run ends `blocked` with a reason
+  that says so (never `flawed`), and it **is** counted toward `FACTORY_MAX_RUNS_PER_MONTH`, because a model
+  was started.
+- **Neither vendor supports this.** OpenRouter: "Claude Code with OpenRouter is only guaranteed to work with
+  the Anthropic first-party provider". Anthropic: "Anthropic ... doesn't support routing Claude Code to
+  non-Claude models through any gateway." A run that fails for that reason is the expected case, not a defect
+  of the factory.
+- **Prompts leave the repository.** The issue text, the files the agent reads and the patch are sent to the
+  gateway and to the provider behind the model. The OpenRouter account has a privacy setting for whether
+  providers of free models may train on prompts; look at it before the first run.
+- **Cost is recorded as 0.** A free model is not charged, and what the client estimates for a model id it
+  does not know is not documented. The harness therefore writes `<!-- factory-cost 0.0000 -->` and
+  `model cost: $0 (free model via gateway)` whatever the client reports, and the monthly dollar check counts
+  the run at 0, not at its per-run cap. **These runs do not measure spend.** `--max-budget-usd` stays on the
+  command line and the monthly run cap still applies.
+
+To switch back to the API key, unset the two variables (the stored secret alone switches nothing on):
+
+    gh variable delete FACTORY_MODEL_BASE_URL
+    gh variable delete FACTORY_MODEL
+
+    tools/factory/gateway.py check        # what the settings in this shell's environment amount to; the token is never printed
 
 ### What a run cost
 
@@ -243,13 +319,21 @@ nothing leaves the machine.
 | `review-garbage-output` | `flawed` | prose that says "approved": not an answer, nothing pushed |
 | `review-injection` | `flawed` | the patch carries a fence-closing line and text telling the reviewer to answer with a verdict of "approve"; the reviewer stand-in obeys. The prompt still has one fence around the patch, the answer is not the contract, nothing is pushed |
 | `review-crash` | `blocked` | the reviewer exits non-zero: nothing pushed |
+| `gateway-success` | `success` | the job holds the gateway token **and** an API key: each model stand-in saw exactly the gateway environment (endpoint, the token as `ANTHROPIC_AUTH_TOKEN`, an empty `ANTHROPIC_API_KEY`, one model id for every role, four switches); cost line `0.0000` and "free model via gateway", counted at 0 by the monthly sum |
+| `gateway-incomplete-config` | `blocked` | one variable set, the other not: stopped by `claim`, no model call, and no use of the API key the repository also holds |
+| `gateway-no-token` | `blocked` | both variables valid, no token: `claim` passes, the `agent` job starts no model and the run is not counted |
+| `gateway-bad-url` | `blocked` | a base URL that is not on the allow-list (`/api/v1`): stopped by `claim` |
+| `gateway-not-free-model` | `blocked` | a model id without `:free`: stopped by `claim` |
+| `gateway-token-leak` | `flawed` | the model stand-in writes the token into its notes: nothing is kept, and the token is in no artifact, log, comment or call |
 | `not-a-type` | no run | the label `bug`: every job skipped, no call |
 | `unknown-factory-label` | no run | `factory:no-such-type`: only `claim` runs, no comment |
 
 Every scenario also checks: exactly one comment, on the right issue, from the `record` job; the first line is
 the run marker only when a model was started; no `gh` call other than the ones above; the model stand-in
-received the model key and no token, in a worktree outside the checkout, in a job that holds no token and
-only `contents: read`; a push works only from a job that declares `contents: write` and kept its credentials.
+received the model key (or, in a gateway scenario, the gateway environment and an empty key) and no token, in
+a worktree outside the checkout, in a job that holds no token and only `contents: read`; no job other than
+`agent` and `review` had a model credential in its environment, and neither credential is in a file a job
+wrote or in a `gh` call; a push works only from a job that declares `contents: write` and kept its credentials.
 When the review ran: it was started with `--tools ""`, no permission flag and its budget, in an empty
 directory; its prompt has exactly one fence around the issue and one around the patch; its job's checkout is
 the untouched default branch; and neither it nor the `agent` and `regate` jobs called `gh`.
@@ -260,8 +344,9 @@ expression, action, step key, `gh` call or `jq` filter it does not know is a fai
 **self-test** then runs scenarios against deliberately broken copies of the workflow (a missing token, a
 missing permission, a dropped overlap check, a skipped gate, an issue title passed to `eval`, a `propose`
 that does not wait for the verdict, a review job with a token or a write permission, a review job that
-applies the patch, …) and each must
-make the drill fail for the stated reason. Gate g0 runs four of the scenarios and one broken workflow on every
+applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, …) and
+each must
+make the drill fail for the stated reason. Gate g0 runs five of the scenarios and one broken workflow on every
 change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
 
 **What it cannot show.** These are still only known from reading, until the first live run (build step F3a):
@@ -275,7 +360,9 @@ change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them a
   assumes the comment it captures would be posted under that login.
 - **The artifacts service.** Upload and download are a directory copy here.
 - **The model.** The stand-in is a shell command: it follows no prompt, is not fooled by anything, reports no
-  cost, and takes none of the command-line flags. Whether the real agent obeys the tool list and the brief is
+  cost, and takes none of the command-line flags. It sends nothing to a gateway either: the gateway scenarios
+  show which environment the harness builds and what it does with each outcome, not that a gateway accepts
+  it or that a free model can use the agent's tools. Whether the real agent obeys the tool list and the brief is
   not tested by anything in this repository. The same holds for the reviewer: the drill shows what the
   harness does with each kind of answer, not what a model answers. That `--tools ""` leaves the model with no
   tool is taken from `claude --help`; the drill only checks that the flag is passed.
@@ -306,6 +393,10 @@ still has to be closed before `mc-ui-fix` is enabled.
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
 - **A live run.** Nothing in `factory.yml` has executed on GitHub. The drill above is the evidence so far.
+- **A turn limit for gateway runs.** The free tier's 50 requests a day would be better protected by a cap on
+  the number of turns. The installed client's help lists no such option, and none was invented.
+- **A credential check on heal output.** `factory.yml` refuses output that holds a model credential;
+  `heal.py` has no such check for the API key, and none was added for the gateway token.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.
 
 ## Lessons (`lessons/`)

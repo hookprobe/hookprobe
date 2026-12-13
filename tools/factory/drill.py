@@ -383,9 +383,16 @@ def stub_claude(state: str, argv: list) -> int:
     with open(prompt_file, "w", encoding="utf-8") as f:
         f.write(prompt)
     key = os.environ.get("ANTHROPIC_API_KEY", "")
+    # What the model process was given of the gateway environment: name -> value, None when absent. The token
+    # and the key are written as words, so that no file a job wrote holds either.
+    seen = {k: os.environ.get(k) for k in GATEWAY_NAMES}
+    if stand_in.get("token") and seen["ANTHROPIC_AUTH_TOKEN"] == stand_in["token"]:
+        seen["ANTHROPIC_AUTH_TOKEN"] = TOKEN_WORD
+    if key and key == stand_in["key"]:
+        seen["ANTHROPIC_API_KEY"] = "<the model key>"
     _record(state, {"tool": "claude", "job": job["id"], "argv": [a if a != prompt else "<prompt>" for a in argv],
                     "prompt_file": prompt_file, "cwd": os.getcwd(), "listing": sorted(os.listdir(os.getcwd())),
-                    "env": sorted(os.environ),
+                    "env": sorted(os.environ), "gateway": seen,
                     "key": key == stand_in["key"] and bool(key)})
     sh = stand_in["roles"].get(job["id"])
     if sh is None:
@@ -522,6 +529,7 @@ class Workflow:
         self.token = "drill-" + "token"
         self.results, self.outputs, self.steps_seen, self.log = {}, {}, {}, []
         self.env_names = {}     # job -> every variable name any of its steps was given
+        self.env_values = {}    # job -> every value any of its steps was given
         for tool in ("gh", "claude", "npm"):
             p = os.path.join(self.bin, tool)
             with open(p, "w", encoding="utf-8") as f:
@@ -660,6 +668,7 @@ class Workflow:
             env = self.base_env(GITHUB_WORKSPACE=workspace, RUNNER_TEMP=temp, GITHUB_OUTPUT=out_file, **job_env)
             env.update({k: to_text(v) for k, v in render(st.get("env") or {}, sctx).items()})
             self.env_names.setdefault(jid, set()).update(env)
+            self.env_values.setdefault(jid, set()).update(env.values())
             if "uses" in st:
                 good, text = self.action(jid, st["uses"], render(st.get("with") or {}, sctx), workspace, env), ""
             else:
@@ -718,6 +727,22 @@ class Workflow:
 
 # ---------------------------------------------------------------- scenarios
 FAKE_KEY = "-".join(("sk", "drill", "0123456789abcdef"))   # not a credential; assembled so no literal looks like one
+FAKE_TOKEN = "-".join(("sk", "or", "drill", "fedcba9876543210"))   # the stand-in gateway token; not a credential either
+TOKEN_WORD = "<the gateway token>"
+GATEWAY_URL = "https://openrouter.ai/api"
+GATEWAY_MODEL = "drill-vendor/drill-model:free"
+GATEWAY_ON = {"secrets": {"ANTHROPIC_API_KEY": FAKE_KEY, "FACTORY_GATEWAY_TOKEN": FAKE_TOKEN},
+              "vars": {"FACTORY_MODEL_BASE_URL": GATEWAY_URL, "FACTORY_MODEL": GATEWAY_MODEL}, "gateway": True}
+# The gateway environment of a model process, spelled out here and not taken from gateway.py: the endpoint,
+# the token as a bearer token, an API key that is present and empty, one model for every role, four switches.
+GATEWAY_EXPECTED = {
+    "ANTHROPIC_BASE_URL": GATEWAY_URL, "ANTHROPIC_AUTH_TOKEN": TOKEN_WORD, "ANTHROPIC_API_KEY": "",
+    "ANTHROPIC_MODEL": GATEWAY_MODEL, "ANTHROPIC_DEFAULT_OPUS_MODEL": GATEWAY_MODEL,
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": GATEWAY_MODEL, "ANTHROPIC_DEFAULT_HAIKU_MODEL": GATEWAY_MODEL,
+    "CLAUDE_CODE_SUBAGENT_MODEL": GATEWAY_MODEL, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_TELEMETRY": "1", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1", "CLAUDE_CODE_DISABLE_THINKING": "1"}
+GATEWAY_NAMES = tuple(GATEWAY_EXPECTED)
+MODEL_JOBS = ("agent", "review")   # the only jobs that may hold a model credential
 ISSUE = 7
 FIX = "sed -i 's/READ.md/README.md/' docs/guide.md"
 NOTES = "echo 'the link named a file that does not exist · pointed it at README.md · checked tools/ci' > FACTORY-NOTES.md"
@@ -774,7 +799,7 @@ def scenario(name: str, work: str) -> dict:
          "body": "The link to tools/ci/READ.md is dead: the file is tools/ci/README.md.",
          "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "vars": {}, "permissions": {"maintainer": "write"},
          "comments": [], "pulls": [], "pull_files": {}, "fail": [], "agent": f"{FIX} && {NOTES}",
-         "review": NO_OBJECTION,
+         "review": NO_OBJECTION, "gateway": False,
          "state": "success", "counted": True, "reason": [], "models": 2, "canaries": [], "pr": False,
          "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": []}
     if name == "success":
@@ -849,6 +874,30 @@ def scenario(name: str, work: str) -> dict:
     elif name == "review-crash":
         s.update(state="blocked", review="echo 'rate limited' >&2; exit 1",
                  reason=["the independent review did not complete (exit 1)", "nothing was proposed"])
+    elif name == "gateway-success":
+        # both credentials are configured: the gateway is used, and the API key reaches no model process
+        s.update(GATEWAY_ON, pr=True)
+    elif name == "gateway-incomplete-config":
+        s.update(vars={"FACTORY_MODEL_BASE_URL": GATEWAY_URL}, state="blocked", counted=False, models=0,
+                 secrets={"ANTHROPIC_API_KEY": FAKE_KEY, "FACTORY_GATEWAY_TOKEN": FAKE_TOKEN},
+                 reason=["the model gateway configuration is incomplete: variable FACTORY_MODEL is not set",
+                         "does not fall back to another credential"])
+    elif name == "gateway-no-token":
+        # both variables are valid, so the claim passes; the job that would hold the token finds none
+        s.update(vars=GATEWAY_ON["vars"], state="blocked", counted=False, models=0, npm=1,
+                 reason=["the model gateway configuration is incomplete: secret FACTORY_GATEWAY_TOKEN is not set",
+                         "no model was started"])
+    elif name == "gateway-bad-url":
+        s.update(GATEWAY_ON, vars=dict(GATEWAY_ON["vars"], FACTORY_MODEL_BASE_URL=GATEWAY_URL + "/v1"),
+                 state="blocked", counted=False, models=0,
+                 reason=["FACTORY_MODEL_BASE_URL is not on the allow-list", "(allowed: https://openrouter.ai/api)"])
+    elif name == "gateway-not-free-model":
+        s.update(GATEWAY_ON, vars=dict(GATEWAY_ON["vars"], FACTORY_MODEL="drill-vendor/drill-model"),
+                 state="blocked", counted=False, models=0, reason=["FACTORY_MODEL does not end with `:free`"])
+    elif name == "gateway-token-leak":
+        # the stand-in model writes the token it was given into its notes: nothing of its output is kept
+        s.update(GATEWAY_ON, agent=f"{FIX} && echo \"see $ANTHROPIC_AUTH_TOKEN\" > FACTORY-NOTES.md", state="flawed",
+                 models=1, reason=["the agent's output held a credential; nothing was kept"])
     elif name in ("not-a-type", "unknown-factory-label"):
         s.update(label="bug" if name == "not-a-type" else "factory:no-such-type", state=None, counted=False, models=0)
     else:
@@ -859,7 +908,9 @@ def scenario(name: str, work: str) -> dict:
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "manual", "blocked-no-key", "blocked-cap",
              "blocked-spend", "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
-             "review-garbage-output", "review-injection", "review-crash", "not-a-type", "unknown-factory-label")
+             "review-garbage-output", "review-injection", "review-crash", "gateway-success",
+             "gateway-incomplete-config", "gateway-no-token", "gateway-bad-url", "gateway-not-free-model",
+             "gateway-token-leak", "not-a-type", "unknown-factory-label")
 TOKEN_NAMES = {"GH_TOKEN", "GITHUB_TOKEN", "AUTOFIX_TOKEN"}
 FORBIDDEN_GH = re.compile(r"\b(merge|ready|review|approve|label|edit|close|reopen|delete|release|workflow|secret)\b")
 
@@ -881,12 +932,21 @@ def check(wf: Workflow, s: dict) -> list:
         want(c["argv"][0] != "api" or not any(a in ("-X", "--method", "-f", "-F", "--input") for a in c["argv"]),
              f"a gh api call that is not a plain read: {c['argv']}")
     want(len(models) == s["models"], f"{len(models)} model stand-in call(s), expected {s['models']}")
-    want(len(wf.calls("npm")) == s["models"], "npm was called without a model call to follow, or the reverse")
+    want(len(wf.calls("npm")) == s.get("npm", s["models"]), "npm was called without a model call to follow, or the reverse")
     want([m["job"] for m in models] == ["agent", "review"][:s["models"]], f"model calls came from {[m['job'] for m in models]}")
     for jid in ("agent", "regate", "review"):   # only claim, propose and record speak to GitHub
         want(not [c for c in gh_calls if c["job"] == jid], f"job `{jid}` called gh")
     for m in models:
-        want(m["key"], "the model stand-in did not receive the model key")
+        if s["gateway"]:
+            # exactly the gateway environment: the token as a bearer token, the API key present and EMPTY
+            # (the job holds one), one model for every role, the four switches
+            want(m["gateway"] == GATEWAY_EXPECTED, f"the model stand-in's gateway environment: {m['gateway']}")
+            want("ANTHROPIC_API_KEY" in m["env"] and not m["key"], "the model stand-in was given the API key in gateway mode")
+        else:
+            want(m["key"], "the model stand-in did not receive the model key")
+            want({k for k, v in m["gateway"].items() if v is not None} == {"ANTHROPIC_API_KEY"},
+                 f"the model stand-in saw gateway settings outside gateway mode: {m['gateway']}")
+        want("FACTORY_GATEWAY_TOKEN" not in m["env"], "the model stand-in was given the gateway token under its secret's name")
         want(not TOKEN_NAMES & set(m["env"]), "the model stand-in saw a token")
         want(os.path.realpath(m["cwd"]).startswith(os.path.realpath(wf.tmp) + os.sep),
              "the model stand-in ran inside the checkout, not in a worktree outside it")
@@ -920,6 +980,25 @@ def check(wf: Workflow, s: dict) -> list:
         ws = os.path.join(wf.work, "runner", "review", "workspace")
         want(git(ws, "status", "--porcelain", "--untracked-files=no") == "" and git(ws, "rev-parse", "HEAD") == git(wf.bare, "rev-parse", "main"),
              "the review job's checkout is not the untouched default branch")
+    # A model credential is in the environment of the two jobs that start a model, and of no other job; and
+    # neither is in anything a job handed on, posted or logged.
+    for jid, values in wf.env_values.items():
+        if jid not in MODEL_JOBS:
+            want(not any(FAKE_KEY in str(v) or FAKE_TOKEN in str(v) for v in values), f"job `{jid}` holds a model credential")
+    for c in gh_calls:
+        want(not any(k in json.dumps(c) for k in (FAKE_KEY, FAKE_TOKEN)), f"a gh call carries a model credential: {c['argv'][:3]}")
+    # claude.json is the drill's own note of what the stand-ins are; every other file was written by a job.
+    kept = [os.path.join(dp, fn) for top in (wf.artifacts, os.path.join(wf.work, "runner"), wf.state)
+            for dp, _, fns in os.walk(top) for fn in fns
+            if ".git" + os.sep not in dp + os.sep and (dp, fn) != (wf.state, "claude.json")]
+    for path in kept:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        want(FAKE_KEY not in text and FAKE_TOKEN not in text,
+             f"a model credential was written to {os.path.relpath(path, wf.work)}")
     for c in s["canaries"]:
         want(not os.path.lexists(c), f"issue text was executed: {os.path.basename(c)} exists")
     branches = git(wf.bare, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
@@ -946,7 +1025,16 @@ def check(wf: Workflow, s: dict) -> list:
     want("@" not in body and "```" not in body, "the comment carries a mention or a code fence")
     for word in s["reason"]:
         want(word in body, f"the comment does not say {word!r}:\n{body}")
-    if s["counted"]:   # a model stand-in ran and, being a command, reported no cost
+    if s["counted"] and s["gateway"]:   # a free model through the gateway: recorded as 0, never `unreported`
+        want(lines[1] == "<!-- factory-cost 0.0000 -->", f"cost line: {lines[1]!r}")
+        want("- model cost: $0 (free model via gateway). Nothing was charged, so this run does not measure spend" in lines,
+             "the comment does not say that a free model was used through the gateway")
+        want("not reported" not in body and "of which" not in body, "a gateway run's comment speaks of a reported cost")
+        want("counted toward the monthly cap: yes" in body, "the comment does not say it was counted")
+        spend = run.month_spend(as_bot, run.month_start(), None, {"heal": 5.0, "factory": 4.0})
+        want((spend["factory"]["runs"], spend["factory"]["reported"], spend["usd_capped"]) == (1, 1, 0.0),
+             f"the monthly sum does not count the gateway run at 0: {spend}")
+    elif s["counted"]:   # a model stand-in ran and, being a command, reported no cost
         want(lines[1] == "<!-- factory-cost unreported -->", f"cost line: {lines[1]!r}")
         want("model cost: not reported" in body, "the comment does not say the cost was not reported")
         want(("- of which: author not reported, independent review not reported" in lines) == (s["models"] == 2),
@@ -1003,7 +1091,8 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
                  "repository": {"full_name": REPO, "default_branch": "main"}}
         wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose)
         for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail")}),
-                        ("claude.json", {"key": FAKE_KEY, "roles": {"agent": s["agent"], "review": s["review"]}})):
+                        ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
+                                         "roles": {"agent": s["agent"], "review": s["review"]}})):
             with open(os.path.join(wf.state, fn), "w", encoding="utf-8") as f:
                 json.dump(doc, f)
         wf.run()
@@ -1063,8 +1152,9 @@ MUTATIONS = {
     "regate skips the gates": ("flawed-gate", _swap('tools/ci/gates.sh "${G[@]}"', 'echo skipped "${G[@]}"'),
                                "expected 'flawed'"),
     "the agent job holds the workflow token": ("success", _swap(
-        "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # the ONLY secret",
-        "          GH_TOKEN: ${{ github.token }}\n          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # the ONLY secret"),
+        "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets",
+        "          GH_TOKEN: ${{ github.token }}\n"
+        "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets"),
         "starts a model and holds ['GH_TOKEN']"),
     "the agent job may write": ("success", _sub(
         r"(timeout-minutes: 45\n    permissions:\n      contents: )read", r"\1write"), "starts a model with permissions"),
@@ -1088,8 +1178,9 @@ MUTATIONS = {
     "propose accepts any verdict": ("review-refuse", _swap(
         "needs.review.outputs.verdict == 'no-objection'", "needs.review.outputs.verdict != ''"), "a pull request was opened"),
     "the review job holds the workflow token": ("success", _swap(
-        "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # this job's one secret",
-        "          GH_TOKEN: ${{ github.token }}\n          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # this job's one secret"),
+        "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # this job's only secrets",
+        "          GH_TOKEN: ${{ github.token }}\n"
+        "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # this job's only secrets"),
         "starts a model and holds ['GH_TOKEN']"),
     "the review job may write": ("success", _sub(
         r"(timeout-minutes: 20\n    permissions:\n      contents: )read", r"\1write"), "starts a model with permissions"),
@@ -1105,6 +1196,31 @@ MUTATIONS = {
     "the review's notes never reach the proposal": ("review-no-objection", _swap(
         "          REVIEW_NOTES: ${{ needs.review.outputs.notes }}", "          REVIEW_NOTE: ${{ needs.review.outputs.notes }}"),
         "exactly one independent-review section"),
+    "the claim job holds the gateway token": ("gateway-success", _swap(
+        "          GH_TOKEN: ${{ github.token }}\n          FACTORY_MAX_RUNS_PER_MONTH:",
+        "          GH_TOKEN: ${{ github.token }}\n          FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}\n"
+        "          FACTORY_MAX_RUNS_PER_MONTH:"), "job `claim` holds a model credential"),
+    "the regate job holds the gateway token": ("gateway-success", _swap(
+        '      CI_STRICT: "1"\n', '      CI_STRICT: "1"\n      FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}\n'),
+        "job `regate` holds a model credential"),
+    "the propose job holds the gateway token": ("gateway-success", _swap(
+        "          REVIEW_NOTES: ${{ needs.review.outputs.notes }}",
+        "          FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}\n"
+        "          REVIEW_NOTES: ${{ needs.review.outputs.notes }}"), "job `propose` holds a model credential"),
+    "the record job holds the gateway token": ("gateway-success", _swap(
+        "          ISSUE: ${{ github.event.issue.number }}\n",
+        "          ISSUE: ${{ github.event.issue.number }}\n"
+        "          FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}\n"), "job `record` holds a model credential"),
+    # half a gateway configuration must stop the run; it must not go on with the API key the job also holds
+    "the agent job is not given the model variable": ("gateway-success", _swap(
+        "          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise run.py ends the run blocked\n",
+        ""), "final state 'blocked', expected 'success'"),
+    "record is not told the run was free": ("gateway-success", _swap(
+        "          R_GATEWAY: ${{ needs.agent.outputs.gateway }}", "          R_GATEWAI: ${{ needs.agent.outputs.gateway }}"),
+        "does not say that a free model was used"),
+    "the claim does not check the gateway variables": ("gateway-bad-url", _swap(
+        "          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are\n",
+        ""), "FACTORY_MODEL_BASE_URL is not on the allow-list"),
     "an expression inside a run script": ("success", _swap(
         'run.py record --repo "$GITHUB_REPOSITORY"', 'run.py record --repo "${{ github.repository }}"'), "`run:`"),
     "an action the drill does not model": ("success", _swap(
@@ -1112,9 +1228,9 @@ MUTATIONS = {
         "actions/cache"),
 }
 # The hostile-title mutation also has to hand the title to the step, as a careless edit would.
-_TITLE_ENV = _swap("          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # the ONLY secret",
+_TITLE_ENV = _swap("          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets",
                    "          TITLE: ${{ github.event.issue.title }}\n"
-                   "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # the ONLY secret")
+                   "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets")
 
 
 def mutated_workflows(directory: str, workflow: str = WORKFLOW) -> dict:

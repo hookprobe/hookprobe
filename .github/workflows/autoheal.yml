@@ -20,6 +20,11 @@
 # Every action is pinned to a commit SHA here (jobs hold secrets / write tokens — G0 W2b).
 # Needs secrets.ANTHROPIC_API_KEY (a dedicated, spend-limited key) for autofix; optional
 # secrets.AUTOFIX_TOKEN so the draft PR's own ci.yml runs (GITHUB_TOKEN PRs trigger nothing).
+# Optional model gateway (docs/factory/README.md, "Running on a gateway"): secrets.FACTORY_GATEWAY_TOKEN
+# with vars.FACTORY_MODEL_BASE_URL and vars.FACTORY_MODEL. All three set and valid: the agent is reached
+# through the gateway, even if ANTHROPIC_API_KEY is set too. A variable set and the whole not complete
+# and valid: no agent starts; the loop never falls back to the other credential. Both variables unset:
+# the gateway is off. Only the `agent` job may hold either model credential.
 # =============================================================================
 name: autoheal
 
@@ -54,6 +59,7 @@ jobs:
       is_default_branch: ${{ steps.t.outputs.is_default_branch }}
       run_attempt: ${{ steps.t.outputs.run_attempt }}
       spend_ok: ${{ steps.t.outputs.spend_ok }}   # 'true' = this month's recorded model cost is under the cap
+      model_ok: ${{ steps.t.outputs.model_ok }}   # 'true' = the model gateway variables are unset, or both valid
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
         with: { persist-credentials: false }
@@ -63,6 +69,8 @@ jobs:
           FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}   # unset or not a number in (0, 5000] = 300
           FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}         # what an unreported factory run counts at
           FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus the cap of its independent review
+          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
         run: python3 -I tools/ci/heal/triage_run.py --repo "${{ github.repository }}" --run-id "${{ github.event.workflow_run.id }}"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
@@ -86,6 +94,7 @@ jobs:
       needs.triage.outputs.action == 'autofix' &&
       needs.triage.outputs.is_default_branch == 'true' &&
       needs.triage.outputs.spend_ok == 'true' &&
+      needs.triage.outputs.model_ok == 'true' &&
       fromJSON(needs.triage.outputs.attempts) < 2
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -101,14 +110,20 @@ jobs:
       key_ok: ${{ steps.key.outputs.ok }}
       invoked: ${{ steps.heal.outputs.invoked }}   # written by heal.py: a model process was started
       cost: ${{ steps.heal.outputs.cost }}         # written by heal.py: the reported cost, a number, or empty
+      gateway: ${{ steps.heal.outputs.gateway }}   # written by heal.py: 'true' = the agent was reached through the gateway
     env:
       HEQK_QEMU_TIMEOUT: "900"
       HEAL_MAX_BUDGET_USD: "5"
     steps:
+      # Is a model credential configured at all? The API key, or a gateway variable (the gateway's switch):
+      # heal.py then requires the gateway settings to be complete and valid, and starts no agent if not.
       - id: key
-        env: { K: "${{ secrets.ANTHROPIC_API_KEY }}" }
+        env:
+          K: "${{ secrets.ANTHROPIC_API_KEY }}"
+          U: "${{ vars.FACTORY_MODEL_BASE_URL }}"
+          M: "${{ vars.FACTORY_MODEL }}"
         run: |
-          if [ -z "$K" ]; then echo "no ANTHROPIC_API_KEY — the heal loop stays triage + rerun"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway — the heal loop stays triage + rerun"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.key.outputs.ok == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
@@ -142,7 +157,10 @@ jobs:
       - if: steps.key.outputs.ok == 'true'
         id: heal
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # the ONLY secret in this job; heal.py hands it to the model process alone
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets in this job;
+          FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # heal.py hands the one in use to the model process alone
+          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway: on only when all three are set and
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent
         run: |
           set +e
           python3 -I tools/ci/heal/heal.py --gates "${{ needs.triage.outputs.gate }}" --agent claude \
@@ -263,8 +281,9 @@ jobs:
 
   record:
     needs: [triage, agent, regate, propose]
-    # An attempt is recorded only when a model actually ran. No ANTHROPIC_API_KEY (every agent step
-    # skipped) or a gate heal.py found already green must not spend the 2-attempt budget.
+    # An attempt is recorded only when a model actually ran. No model credential (every agent step
+    # skipped), a refused gateway configuration or a gate heal.py found already green must not spend
+    # the 2-attempt budget.
     if: >-
       always() && needs.triage.outputs.issue != '' &&
       needs.agent.outputs.key_ok == 'true' && needs.agent.outputs.invoked == 'true'
@@ -279,12 +298,17 @@ jobs:
           R_REGATE: ${{ needs.regate.result }}
           R_PROPOSE: ${{ needs.propose.result }}
           R_COST: ${{ needs.agent.outputs.cost }}
+          R_GATEWAY: ${{ needs.agent.outputs.gateway }}   # 'true' = a free model through the gateway: not charged
         run: |
           # The reported model cost (ADR 0084 D9) crosses the job boundary only as a plain number. Anything
           # else, an empty value included, is recorded as `unreported`, never as 0: tools/factory/spend.py
           # then counts the run at its per-run cap.
           # (A bash pattern match, not grep: grep matches line by line, and a value must match as a whole.)
-          if [[ "$R_COST" =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]]; then
+          # A run through the model gateway used a free model (tools/factory/gateway.py accepts no other): its
+          # cost line is 0.0000 whatever was reported, and it does not measure spend.
+          if [ "$R_GATEWAY" = "true" ]; then
+            COST_LINE="<!-- factory-cost 0.0000 -->"; COST_TEXT="model cost: \$0 (free model via gateway)"
+          elif [[ "$R_COST" =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]]; then
             COST_LINE="<!-- factory-cost $R_COST -->"; COST_TEXT="model cost: \$$R_COST (the agent's own estimate, not the bill)"
           else
             COST_LINE="<!-- factory-cost unreported -->"; COST_TEXT="model cost: not reported"

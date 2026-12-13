@@ -79,7 +79,7 @@ an agent that can run `cargo`/`python3` can do anything its job can:
 
 | job | executes agent code? | holds |
 |---|---|---|
-| `agent` | yes (model + its tools) | the model key only — no write token, no persisted git credentials |
+| `agent` | yes (model + its tools) | the model credentials only (the API key, the optional gateway token) — no write token, no persisted git credentials |
 | `regate` | yes (build.rs, tests) | **nothing** — applies the patch, trusted guard, red gate must pass |
 | `propose` | **no** | write token — re-guards from a clean checkout, pushes `autofix/*`, DRAFT PR |
 
@@ -123,6 +123,11 @@ call it; it is a no-op when the pinned blob is already staged.
 1. Branch protection on `main`: require **`ci-ok`**, `heqk QEMU gate`, and the secrets-scan jobs.
 2. Secrets: `ANTHROPIC_API_KEY` (dedicated, spend-limited; enables autofix and factory runs), optionally `AUTOFIX_TOKEN`.
    Optional variables for factory runs: `FACTORY_MAX_RUNS_PER_MONTH` (default 20), `FACTORY_MAX_BUDGET_USD` (default 3).
+   Without an Anthropic key, both loops can instead reach a **free** model through a gateway: the secret
+   `FACTORY_GATEWAY_TOKEN` (`gh secret set FACTORY_GATEWAY_TOKEN`, which prompts for the value) and the variables
+   `FACTORY_MODEL_BASE_URL` and `FACTORY_MODEL`. The host is allow-listed and the model must end with `:free`
+   (`tools/factory/gateway.py`); neither vendor supports non-Claude models, and cost is recorded as 0. Commands, limits
+   and how to switch back: [`docs/factory/README.md`](../../docs/factory/README.md), "Running on a gateway".
 3. Register the bench host as a self-hosted runner labelled `cm5-bench` with `HEQK_METAL=1`, in a
    runner group restricted to `.github/workflows/metal.yml@refs/heads/main`; create the
    `metal-bench` environment with a required reviewer. Then set the repository variable

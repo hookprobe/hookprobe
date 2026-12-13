@@ -425,8 +425,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(step["env"]["R_COST"], "${{ needs.agent.outputs.cost }}")
         self.assertNotIn("outputs.cost", step["run"])            # through env: only, never pasted into the script
         self.assertEqual(self.text.count("outputs.cost"), 2)
-        # the agent job gained no secret and no permission
-        self.assertEqual(set(re.findall(r"secrets\.(\w+)", json.dumps(self.jobs["agent"]))), {"ANTHROPIC_API_KEY"})
+        # the agent job holds the model credentials (the API key, the optional gateway token) and no other secret
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", json.dumps(self.jobs["agent"]))),
+                         {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})
         self.assertEqual(self.jobs["agent"]["permissions"], {"contents": "read"})
         self.assertEqual(self.jobs["record"]["permissions"], {"issues": "write"})
 

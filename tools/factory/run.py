@@ -33,7 +33,9 @@ characters, and fenced in the prompt between markers that carry a per-run random
 
 `scope`, `overlap`, `pr-body`, `lesson-stub` and `types` need nothing but this file and the standard library, so a
 workflow can copy this file out of the checkout before an agent-written patch is applied and run that copy.
-`agent`, `review`, `record` and `claim` also use tools/factory/cost.py (the reported cost of a run, ADR 0084 D9).
+`agent`, `review`, `record` and `claim` also use tools/factory/cost.py (the reported cost of a run, ADR 0084 D9);
+`agent`, `review`, `record` and `claim` use tools/factory/gateway.py (the optional model gateway: its settings, their
+validation and the model process environment).
 """
 import argparse
 import datetime
@@ -512,6 +514,14 @@ def _cost():
     return cost
 
 
+def _gateway():
+    """tools/factory/gateway.py: the optional model gateway. Imported on first use, like cost.py."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import gateway
+    return gateway
+
+
 def run_caps(env=None) -> dict:
     """The spend cap of ONE run, per kind, in dollars: what a run that reported no cost is counted at. A
     factory run is two model calls at most, the author and the independent review, each with a cap of its own."""
@@ -636,6 +646,14 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
     ok, why = sender_may_run(repo, str((event.get("sender") or {}).get("login") or ""), gh_fn)
     if not ok:
         return stop("blocked", "not authorised: " + why)
+    # The optional model gateway. This job holds no secret, so only the two repository variables are checked
+    # here; the jobs that hold the token check the whole configuration again before they start a model.
+    try:
+        bad = _gateway().variables_problem(os.environ if env is None else env)
+    except Exception as e:  # noqa: BLE001  (fail closed)
+        bad = f"the model gateway configuration could not be checked: {type(e).__name__}"
+    if bad:
+        return stop("blocked", bad + " (no model was started)")
     try:
         cap = max_runs(cap_raw)
         comments = fetch_comments(repo, month_start(now), gh_fn)
@@ -786,25 +804,34 @@ def factory_snapshot() -> str:
     return h.hexdigest()
 
 
+# The model credentials a job may hold: the API key, and the gateway token (tools/factory/gateway.py TOKEN_ENV;
+# kept in step by a test). Output that holds either is never kept.
+CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN")
+
+
 def leaked(texts: list, env=None) -> bool:
-    """Does any text that is about to be published hold the model key? A second line only: an encoded key
-    passes, and the secrets-scan workflow still reads the draft PR."""
+    """Does any text that is about to be published hold a model credential (the API key or the gateway
+    token)? A second line only: an encoded key passes, and the secrets-scan workflow still reads the draft PR."""
     env = os.environ if env is None else env
-    key = env.get("ANTHROPIC_API_KEY", "")
-    return len(key) >= 8 and any(key in (t or "") for t in texts)
+    keys = [k for k in ((env.get(name) or "").strip() for name in CREDENTIAL_ENV) if len(k) >= 8]
+    return any(k in (t or "") for k in keys for t in texts)
 
 
 def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: int) -> tuple:
     """Start the agent the way heal.invoke_agent does (same env allow-list, same key rule, same permission
     mode and spend cap), with this type's tool list instead of the heal loop's. Returns (exit code, log tail,
-    {"cost_usd", "usage"}): what the agent REPORTED it cost, None when it reported nothing. Never 0 for unknown."""
+    {"cost_usd", "usage"}): what the agent REPORTED it cost, None when it reported nothing. Never 0 for unknown.
+
+    In gateway mode (tools/factory/gateway.py) the model process gets the gateway environment instead of the
+    API key, and the third value also holds "gateway": True and the result's "subtype". The command line is
+    the same."""
     cost = _cost()
     env = heal.safe_env(FACTORY_PROMPT_FILE=prompt_file, FACTORY_WORKTREE=wt)
+    gw = model_credentials(env) if agent == "claude" else {"on": False}
     if agent == "claude":
-        # The model key is the ONLY secret the agent process gets. In CI it is the auth; locally it is
-        # forwarded only on request, so a stray key in a dev shell does not outrank the logged-in session.
-        if os.environ.get("ANTHROPIC_API_KEY") and (os.environ.get("CI") or os.environ.get("FACTORY_USE_API_KEY") == "1"):
-            env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+        # The model credential is the ONLY secret the agent process gets (model_credentials). In CI the API
+        # key is the auth; locally it is forwarded only on request, so a stray key in a dev shell does not
+        # outrank the logged-in session.
         if os.environ.get("CLAUDE_CONFIG_DIR"):
             env["CLAUDE_CONFIG_DIR"] = os.environ["CLAUDE_CONFIG_DIR"]
         with open(prompt_file, encoding="utf-8") as f:
@@ -824,7 +851,30 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
         # It spent something before it was stopped, and said nothing: not reported.
         return 124, f"the agent did not finish in {timeout} s", {"cost_usd": None, "usage": None}
     log, cost_usd, usage = cost.agent_log(p.stdout, p.stderr, json_output=agent == "claude")
+    if gw["on"]:
+        return p.returncode, log, {"cost_usd": cost_usd, "usage": usage, "gateway": True,
+                                   "subtype": cost.parse_result(p.stdout)["subtype"]}
     return p.returncode, log, {"cost_usd": cost_usd, "usage": usage}
+
+
+def model_credentials(env: dict) -> dict:
+    """Put the model credential into `env`, the environment of the model process and of nothing else, and
+    return the gateway configuration (gateway.resolve). Exactly one credential is given:
+
+      gateway mode on   the gateway environment (gateway.model_env): the token as ANTHROPIC_AUTH_TOKEN and
+                        ANTHROPIC_API_KEY present and EMPTY, even when the job also holds an API key;
+      gateway mode off  the API key, as before (in CI, or locally on request).
+
+    A gateway configuration that is incomplete or not valid raises: the callers check it before they count a
+    run, and a model must never be started on the other credential instead."""
+    gw = _gateway().resolve()
+    if gw["problem"]:
+        raise RuntimeError(gw["problem"])
+    if gw["on"]:
+        env.update(_gateway().model_env(gw))
+    elif os.environ.get("ANTHROPIC_API_KEY") and (os.environ.get("CI") or os.environ.get("FACTORY_USE_API_KEY") == "1"):
+        env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+    return gw
 
 
 INVOKED = [False]   # set the moment an agent process is about to start; survives a later harness error
@@ -849,6 +899,13 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     res = {"type": t["name"], "issue": issue["number"], "invoked": False, "prompt": prompt_file}
     if agent == "none":
         res.update(state="dry_run", reason=f"dry run: prompt rendered to {prompt_file}, no model started")
+        return res
+    # The optional model gateway, checked BEFORE anything is counted: a configuration that is incomplete or
+    # not valid ends the run `blocked` with no model started. It is never a reason to use the API key instead.
+    gateway = _gateway()
+    gw = gateway.resolve() if agent == "claude" else dict(gateway.OFF)
+    if gw["problem"]:
+        res.update(state="blocked", reason=public(gw["problem"] + " (no model was started)"))
         return res
 
     tag = f"{t['name']}-{issue['number']}"
@@ -875,12 +932,19 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
 
     res["invoked"] = INVOKED[0] = True
     emit_outputs(invoked="true")   # now, not at exit: a job that times out mid-agent still spent a run
+    if gw["on"]:
+        # A `:free` model is not charged (gateway.py). The run's cost is 0 whatever the client estimates, and
+        # it is written now so that a job that times out is still recorded at 0, not at its per-run cap.
+        res["gateway"] = True
+        emit_outputs(gateway="true", cost=cost.fmt(0.0))
     rc, agent_out, spend = invoke_agent(heal, agent, wt, prompt_file, t, timeout)
+    if gw["on"]:
+        spend = dict(spend, cost_usd=0.0)
     with open(os.path.join(log_dir, "agent.log"), "w", encoding="utf-8") as f:
         f.write(agent_out)
     # None = the agent reported no cost. It stays None all the way to the record comment (`unreported`).
     res.update(cost_usd=spend["cost_usd"], usage=spend["usage"])
-    if cost.fmt(spend["cost_usd"]):
+    if cost.fmt(spend["cost_usd"]) and not gw["on"]:
         emit_outputs(cost=cost.fmt(spend["cost_usd"]))   # now, like `invoked`: the money is already spent
 
     def end(state, reason):
@@ -895,6 +959,10 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
         with open(os.path.join(log_dir, "agent.log"), "w", encoding="utf-8") as f:
             f.write("(withheld: the output held a credential)\n")
         return end("flawed", "the agent's output held a credential; nothing was kept")
+    if gw["on"] and (rc != 0 or spend.get("subtype") not in (None, "", "success")):
+        # A refusal by the gateway (a rate limit, the day's allowance, an unknown model), an upstream error or
+        # a model that could not finish: nothing was judged, so the run is blocked, never flawed.
+        return end("blocked", gateway.failed_reason(rc, spend.get("subtype") or "", agent_out.strip()[-300:]))
     if rc != 0:
         # An agent that errored (auth, credit, crash, spend cap, timeout) produced no judgement of the issue.
         return end("blocked", f"the agent did not complete (exit {rc}): {agent_out.strip()[-300:]}")
@@ -1042,8 +1110,7 @@ def invoke_reviewer(heal, reviewer: str, prompt_file: str, cwd: str, timeout: in
     cost = _cost()
     env = heal.safe_env(FACTORY_PROMPT_FILE=prompt_file)
     if reviewer == "claude":
-        if os.environ.get("ANTHROPIC_API_KEY") and (os.environ.get("CI") or os.environ.get("FACTORY_USE_API_KEY") == "1"):
-            env["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"]
+        model_credentials(env)   # the API key, or the gateway environment: the same rule as the author's call
         if os.environ.get("CLAUDE_CONFIG_DIR"):
             env["CLAUDE_CONFIG_DIR"] = os.environ["CLAUDE_CONFIG_DIR"]
         with open(prompt_file, encoding="utf-8") as f:
@@ -1082,8 +1149,11 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
       blocked  the reviewer did not finish (non-zero exit, timeout, an error result) or the patch could not be
                read. No judgement was made; something was missing. Same rule as run_agent.
 
-    Every case but `success` proposes nothing."""
-    heal, cost = _heal(), _cost()
+    Every case but `success` proposes nothing.
+
+    In gateway mode (tools/factory/gateway.py) the review's cost is recorded as 0, and a reviewer that did not
+    finish is reported as a gateway refusal or a model failure. It is `blocked` either way."""
+    heal, cost, gateway = _heal(), _cost(), _gateway()
     os.makedirs(log_dir, exist_ok=True)
     res = {"type": t["name"], "issue": issue["number"], "invoked": False, "verdict": "", "notes": "", "cost_usd": None}
 
@@ -1110,15 +1180,25 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
     res["prompt"] = prompt_file
     if reviewer == "none":
         return end("dry_run", f"dry run: review prompt rendered to {prompt_file}, no model started")
+    # The optional model gateway, checked before anything is counted (the same rule as run_agent).
+    gw = gateway.resolve() if reviewer == "claude" else dict(gateway.OFF)
+    if gw["problem"]:
+        return end("blocked", gw["problem"] + " (no model was started; the change was not reviewed and nothing "
+                                              "was proposed)")
     empty = tempfile.mkdtemp(prefix="factory-review-")     # nothing to read, no project settings, no CLAUDE.md
     try:
         res["invoked"] = REVIEW_INVOKED[0] = True
         emit_outputs(invoked="true")   # now: a job that times out mid-review still spent
+        if gw["on"]:
+            res["gateway"] = True
+            emit_outputs(gateway="true", cost=cost.fmt(0.0))   # a free model is not charged (see run_agent)
         rc, answer, spend = invoke_reviewer(heal, reviewer, prompt_file, empty, timeout)
     finally:
         shutil.rmtree(empty, ignore_errors=True)
+    if gw["on"]:
+        spend = dict(spend, cost_usd=0.0)
     res["cost_usd"] = spend["cost_usd"]
-    if cost.fmt(spend["cost_usd"]):
+    if cost.fmt(spend["cost_usd"]) and not gw["on"]:
         emit_outputs(cost=cost.fmt(spend["cost_usd"]))
     if leaked([answer]):
         return end("flawed", "the independent review's answer held a credential; nothing was kept and nothing was proposed")
@@ -1126,6 +1206,8 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
         f.write(answer[-REVIEW_ANSWER_CAP:])
     if rc != 0 or spend["subtype"] not in ("", "success"):
         how = "did not finish in time" if rc == 124 else f"did not complete (exit {rc}{', ' + spend['subtype'] if spend['subtype'] else ''})"
+        if gw["on"]:
+            how += f": {gateway.FAILED}"
         return end("blocked", f"the independent review {how}; the change was not reviewed and nothing was proposed")
     doc, why = parse_verdict(answer)
     if doc is None:
@@ -1222,8 +1304,8 @@ def final_state(f: dict) -> tuple:
         return "blocked", f"the claim job did not complete (result: {g('claim_result') or 'none'})"
     if g("key_ok") != "true":
         if g("key_ok") == "false":
-            return "blocked", ("the repository secret ANTHROPIC_API_KEY is not set, so no agent ran "
-                               "(not counted toward the monthly cap)")
+            return "blocked", ("the repository secret ANTHROPIC_API_KEY is not set and no model gateway is "
+                               "configured, so no agent ran (not counted toward the monthly cap)")
         return "blocked", f"the agent job did not start (result: {g('agent_result') or 'none'})"
     a = g("agent_state")
     if a in ("flawed", "blocked", "manual"):
@@ -1241,8 +1323,8 @@ def final_state(f: dict) -> tuple:
     # The independent review (D2) stands between the gates and the proposal. Only `no-objection`, written by
     # the harness in a review job that itself succeeded, lets the run go on.
     if g("review_key_ok") == "false":
-        return "blocked", ("the repository secret ANTHROPIC_API_KEY was not available to the review job, so the "
-                           "change was not reviewed and nothing was proposed")
+        return "blocked", ("the repository secret ANTHROPIC_API_KEY was not available to the review job and no "
+                           "model gateway is configured, so the change was not reviewed and nothing was proposed")
     rs = g("review_state")
     if rs in ("flawed", "blocked"):
         return rs, g("review_reason") or f"the independent review ended {rs} and gave no reason; nothing was proposed"
@@ -1270,7 +1352,7 @@ FOLLOW_UP = {
 
 def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_url: str = "",
                    counted: bool = False, cost_raw: str = "", review_invoked: bool = False,
-                   review_cost_raw: str = "") -> str:
+                   review_cost_raw: str = "", gateway: bool = False, review_gateway: bool = False) -> str:
     """The one comment a run leaves on its issue. The run marker is on its own line, and only when a model
     was started; everything a job produced is defused before it is posted.
 
@@ -1280,10 +1362,16 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
 
     When the independent review started a model as well, the recorded cost is the SUM of the two, and only if
     both are reported numbers. If either is not, the run's cost is `unreported` (and the monthly dollar check
-    then counts the run at its cap, run_caps): a sum with an unknown part is not a number."""
+    then counts the run at its cap, run_caps): a sum with an unknown part is not a number.
+
+    A run whose model calls ALL went through the gateway (`gateway`, and `review_gateway` when the review
+    started a model: flags the harness wrote before each model started) used a free model, which is not
+    charged. Its cost line is 0.0000 whatever was reported, so the monthly dollar check counts it at 0 and not
+    at its per-run cap, and the comment says so in words. Such a run does not measure spend."""
     assert state in STATES, state
     out = [RUN_MARK if counted else NOTE_MARK]
     usd = None
+    free = counted and gateway and (review_gateway or not review_invoked)
     if counted:
         cost = _cost()
         usd = author = cost.valid_cost(float(cost.checked(cost_raw))) if cost.checked(cost_raw) else None
@@ -1291,6 +1379,8 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
         if review_invoked:
             review = cost.valid_cost(float(cost.checked(review_cost_raw))) if cost.checked(review_cost_raw) else None
             usd = cost.valid_cost(author + review) if author is not None and review is not None else None
+        if free:
+            usd = 0.0
         out.append(cost.cost_line(usd))
     out += [f"**Factory run `{public(type_name, 60)}`: {state}**", "", public(reason) or "(no reason recorded)", ""]
     if PR_RX.fullmatch(pr or ""):
@@ -1298,7 +1388,9 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
     if re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/attempts/\d+)?", run_url or ""):
         out.append(f"- run: {run_url}")
     out.append(f"- counted toward the monthly cap: {'yes' if counted else 'no (no model was started)'}")
-    if counted:
+    if free:
+        out.append(f"- {_gateway().COST_TEXT}. Nothing was charged, so this run does not measure spend")
+    elif counted:
         out.append(f"- {_cost().human_line(usd)} (the agent's own estimate, not the bill)")
         if review_invoked:
             part = lambda v: "not reported" if v is None else f"${v:.2f}"   # noqa: E731
@@ -1503,7 +1595,8 @@ def main(argv=None) -> int:
         state, reason = final_state(f)
         body = record_comment(state, reason, f.get("type", ""), f.get("pr", ""), f.get("run_url", ""),
                               counted=f.get("invoked") == "true", cost_raw=f.get("cost", ""),
-                              review_invoked=f.get("review_invoked") == "true", review_cost_raw=f.get("review_cost", ""))
+                              review_invoked=f.get("review_invoked") == "true", review_cost_raw=f.get("review_cost", ""),
+                              gateway=f.get("gateway") == "true", review_gateway=f.get("review_gateway") == "true")
         print(body)
         if not a.dry_run:
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tf:

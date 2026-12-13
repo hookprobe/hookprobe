@@ -25,14 +25,17 @@ with open(drill.WORKFLOW, encoding="utf-8") as _f:
 
 FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
 # One run that proposes, one that stops before a model, and two that the independent review stops (a refusal;
-# an answer bent out of shape by text in the patch). The overlap and hostile-issue scenarios are in the full set.
-SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection")
+# an answer bent out of shape by text in the patch), and one run through the model gateway. The overlap, the
+# hostile-issue and the other gateway scenarios are in the full set.
+SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
             "hostile-issue": "success", "hostile-issue-manual": "manual", "review-no-objection": "success",
             "review-refuse": "flawed", "review-garbage-output": "flawed", "review-injection": "flawed",
-            "review-crash": "blocked", "not-a-type": "(none)",
+            "review-crash": "blocked", "gateway-success": "success", "gateway-incomplete-config": "blocked",
+            "gateway-no-token": "blocked", "gateway-bad-url": "blocked", "gateway-not-free-model": "blocked",
+            "gateway-token-leak": "flawed", "not-a-type": "(none)",
             "unknown-factory-label": "(none)"}
 
 
@@ -47,7 +50,8 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(set(EXPECTED), set(drill.SCENARIOS))
         for must in ("success", "flawed-scope", "flawed-protected", "manual", "blocked-no-key", "blocked-cap",
                      "blocked-spend", "blocked-unauthorised", "blocked-overlap", "hostile-issue", "review-refuse",
-                     "review-garbage-output", "review-no-objection", "review-injection"):
+                     "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
+                     "gateway-incomplete-config", "gateway-bad-url", "gateway-not-free-model", "gateway-token-leak"):
             self.assertIn(must, drill.SCENARIOS)
         self.assertLessEqual(set(SMOKE), set(drill.SCENARIOS))
 
@@ -74,7 +78,10 @@ class Scenarios(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             muts = drill.mutated_workflows(d)
             self.assertEqual(set(muts), set(drill.MUTATIONS))
-            self.assertGreaterEqual(len(muts), 24)
+            self.assertGreaterEqual(len(muts), 31)
+            # a model credential in a job that must not hold one: each of the four is a broken workflow
+            for jid in ("claim", "regate", "propose", "record"):
+                self.assertEqual(muts[f"the {jid} job holds the gateway token"][0], "gateway-success")
             for name, (scen, path, words) in muts.items():
                 self.assertIn(scen, drill.SCENARIOS, name)
                 with open(path, encoding="utf-8") as f:
