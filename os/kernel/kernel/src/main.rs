@@ -9056,6 +9056,8 @@ pub extern "C" fn kmain() -> ! {
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer
+        #[cfg(feature = "htpwire")]
+        let _ = securechannel::htp_selftest(); // HTP v2 session layer beside the record layer (bench): [P-htp-rec]
         let _ = g19::rekey_selftest(); // W4: rekey + continuity on the G19 tunnel
     }
 
