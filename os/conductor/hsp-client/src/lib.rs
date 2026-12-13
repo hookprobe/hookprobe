@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+//! The client's side of HSP (`docs/storage/hsp-v1-spec.md`, section 6a), first slice.
+//!
+//! - [`Client`] writes requests; [`Answer`] reads what the node says.
+//! - [`Upload`] and [`Download`] carry one object up or down as state machines: the caller sends what
+//!   [`Step::Send`] gives and feeds the answer back. A chunk goes in parts no larger than the caller's window (the
+//!   kernel's storage service takes 16 blocks of bulk data a command), and every chunk's SHA-256 is checked: on
+//!   the way up against the hash the node answers, on the way down against the hash the node states and the one
+//!   the caller expects.
+//!
+//! Sans-IO, `no_std`, no allocation, no `unsafe`.
+//!
+//! **Not here yet: the end-to-end layer.** This slice sends the bytes it is given. Encryption, manifests' contents
+//! and keys (`docs/storage/key-management.md`) are the next layer up, and nothing here should be taken for it.
+//! Also not here: taking a transfer up again after the client restarted (`RESUME_TRANSFER`).
+#![no_std]
+#![forbid(unsafe_code)]
+
+use hsp_wire::{Item, Limits, Reader, Writer};
+use sha2::{Digest, Sha256};
+
+/// The storage block: chunks and their parts are whole blocks.
+pub const BLOCK: usize = 4096;
+/// The protocol version this client speaks.
+pub const VERSION: u64 = 1;
+/// The largest chunk, in blocks (4 MiB).
+pub const MAX_CHUNK_BLOCKS: u32 = 1024;
+/// Room a request needs besides its variable fields.
+pub const REQUEST_MIN: usize = 128;
+
+/// Message types (the same numbers as the node's; a test compares them).
+pub mod msg {
+    pub const LIST_OBJECTS: u64 = 0x10;
+    pub const BEGIN_PUT: u64 = 0x20;
+    pub const PUT_CHUNK: u64 = 0x21;
+    pub const COMMIT_OBJECT: u64 = 0x22;
+    pub const RESUME_TRANSFER: u64 = 0x23;
+    pub const ABORT_TRANSFER: u64 = 0x24;
+    pub const GET_OBJECT: u64 = 0x30;
+    pub const DELETE_OBJECT: u64 = 0x31;
+    pub const VERIFY_OBJECT: u64 = 0x32;
+    pub const GET_STORAGE_STATUS: u64 = 0x40;
+}
+
+/// The error codes this client acts on (the same numbers as the node's).
+pub mod code {
+    pub const FULL: u64 = 13;
+    pub const UNAVAILABLE: u64 = 15;
+    pub const BUSY: u64 = 16;
+    pub const OUT_OF_ORDER: u64 = 20;
+}
+
+/// What went wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A buffer of the caller's is too small for the request or the part.
+    Buffer,
+    /// The answer is not a message of this protocol, or not the answer to the request that was sent.
+    Answer,
+    /// The node refused: its code and detail (`hsp-v1-spec.md`, the error table).
+    Refused(u64, Option<u64>),
+    /// A chunk's SHA-256 is not what it must be: the node's answer after an upload, or the bytes of a download.
+    /// The chunk's index.
+    Hash(u16),
+    /// The object changed while it was read (another generation answered).
+    Changed,
+    /// The source or the sink gave a size that cannot be: a chunk of no blocks or more than [`MAX_CHUNK_BLOCKS`].
+    Size,
+    /// The transfer is over (it finished or failed); nothing more to send.
+    Over,
+}
+
+/// Writes requests: the namespace and the request numbers.
+#[derive(Clone, Copy, Debug)]
+pub struct Client {
+    namespace: u8,
+    next: u64,
+}
+
+impl Client {
+    /// A client for `namespace` (1 to 255). Request numbers start at 1.
+    pub fn new(namespace: u8) -> Self {
+        Self { namespace, next: 1 }
+    }
+
+    /// A new request number.
+    fn number(&mut self) -> u64 {
+        let n = self.next;
+        self.next += 1;
+        n
+    }
+
+    /// Write the request `kind` with number `request` into `out`: `{0: version, 1: kind, 2: request, 3: namespace,
+    /// 5: {fields}}`. `fields` writes the map of fields. The length written.
+    pub fn write(&self, out: &mut [u8], kind: u64, request: u64, fields: &mut dyn FnMut(&mut Writer<'_>)) -> Result<usize, Error> {
+        let mut w = Writer::new(out);
+        w.map(5);
+        for (k, v) in [(0, VERSION), (1, kind), (2, request), (3, u64::from(self.namespace))] {
+            w.uint(k);
+            w.uint(v);
+        }
+        w.uint(5);
+        fields(&mut w);
+        w.finish().map(<[u8]>::len).map_err(|_| Error::Buffer)
+    }
+}
+
+/// An answer: what it answers, and its fields or the node's refusal.
+#[derive(Clone, Copy, Debug)]
+pub struct Answer<'a> {
+    pub kind: Option<u64>,
+    pub request: Option<u64>,
+    /// The answer's fields (a map, read with [`Answer::uint`] and [`Answer::bytes`]), if the node did not refuse.
+    fields: Option<&'a [u8]>,
+    refused: Option<(u64, Option<u64>)>,
+}
+
+impl<'a> Answer<'a> {
+    /// Read an answer. [`Error::Answer`] if it is not one.
+    pub fn parse(msg: &'a [u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(msg, &Limits::CONTROL).map_err(|_| Error::Answer)?;
+        let Some(Item::Map(n)) = r.next_item() else { return Err(Error::Answer) };
+        let mut a = Answer { kind: None, request: None, fields: None, refused: None };
+        let mut version = None;
+        for _ in 0..n {
+            let Some(Item::Uint(k)) = r.next_item() else { return Err(Error::Answer) };
+            match k {
+                0..=2 => {
+                    let Some(Item::Uint(v)) = r.next_item() else { return Err(Error::Answer) };
+                    match k {
+                        0 => version = Some(v),
+                        1 => a.kind = Some(v),
+                        _ => a.request = Some(v),
+                    }
+                }
+                5 => {
+                    let from = r.position();
+                    r.skip().ok_or(Error::Answer)?;
+                    a.fields = msg.get(from..r.position());
+                }
+                7 => {
+                    let Some(Item::Map(m)) = r.next_item() else { return Err(Error::Answer) };
+                    let (mut c, mut d) = (None, None);
+                    for _ in 0..m {
+                        let (Some(Item::Uint(f)), Some(Item::Uint(v))) = (r.next_item(), r.next_item()) else { return Err(Error::Answer) };
+                        match f {
+                            0 => c = Some(v),
+                            1 => d = Some(v),
+                            _ => return Err(Error::Answer),
+                        }
+                    }
+                    a.refused = Some((c.ok_or(Error::Answer)?, d));
+                }
+                _ => r.skip().ok_or(Error::Answer)?,
+            }
+        }
+        if version != Some(VERSION) || (a.fields.is_none() && a.refused.is_none()) {
+            return Err(Error::Answer);
+        }
+        Ok(a)
+    }
+
+    /// The node's refusal, if it refused: code and detail.
+    pub fn refused(&self) -> Option<(u64, Option<u64>)> {
+        self.refused
+    }
+
+    /// The value of field `key`, positioned at it.
+    fn field(&self, key: u64) -> Option<Reader<'a>> {
+        let mut r = Reader::new(self.fields?, &Limits::CONTROL).ok()?;
+        let Some(Item::Map(n)) = r.next_item() else { return None };
+        for _ in 0..n {
+            let Some(Item::Uint(k)) = r.next_item() else { return None };
+            if k == key {
+                return Some(r);
+            }
+            r.skip()?;
+        }
+        None
+    }
+
+    /// Field `key`, an unsigned integer.
+    pub fn uint(&self, key: u64) -> Option<u64> {
+        match self.field(key)?.next_item()? {
+            Item::Uint(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// Field `key`, a byte string.
+    pub fn bytes(&self, key: u64) -> Option<&'a [u8]> {
+        match self.field(key)?.next_item()? {
+            Item::Bytes(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+
+/// A request to send: the first `msg` bytes of the message buffer as the control message, with the first `bulk`
+/// bytes of the bulk buffer as its data. Then give the node's answer to the transfer. Asked again without an
+/// answer (the answer was lost), the same request is written again, with the same number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Send {
+    pub msg: usize,
+    pub bulk: usize,
+}
+
+/// Where an upload's chunks come from. A chunk is 1 to [`MAX_CHUNK_BLOCKS`] blocks.
+pub trait Source {
+    /// The length of chunk `index`, in blocks.
+    fn blocks(&self, index: u16) -> u32;
+    /// Read the blocks of chunk `index` from block `at` on into `out` (a whole number of blocks).
+    fn read(&mut self, index: u16, at: u32, out: &mut [u8]);
+}
+
+/// A transfer token as the node gave it (at most 32 bytes).
+#[derive(Clone, Copy, Debug)]
+struct Token([u8; 32], usize);
+
+impl Token {
+    fn bytes(&self) -> &[u8] {
+        self.0.get(..self.1).unwrap_or(&[])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Up {
+    Begin,
+    /// Sending chunk `index` from block `at`.
+    Chunk(u16, u32),
+    Commit,
+    /// Giving the transfer up after the failure kept in `failed`.
+    Abort,
+    Over,
+}
+
+/// How an upload stands after an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// More to send: call [`Upload::next`].
+    More,
+    /// The object is committed, as this generation.
+    Done { generation: u64 },
+}
+
+/// One object on its way up: `BEGIN_PUT`, every chunk in parts of at most `window` blocks, `COMMIT_OBJECT`.
+///
+/// - Each chunk's SHA-256 is computed as its parts are read, and compared with the hash the node answers for the
+///   chunk: a difference is [`Error::Hash`], and the transfer is given up.
+/// - `UNAVAILABLE` and `BUSY` send the same request again. `OUT_OF_ORDER`, or an answer that places the chunk
+///   somewhere else than this client has it, begins the chunk again from its first block.
+/// - Any other refusal gives the transfer up (`ABORT_TRANSFER`, so its place and space come back) and is then
+///   the upload's error.
+pub struct Upload<'h> {
+    client: Client,
+    object: u64,
+    base: u64,
+    window: u32,
+    manifest: &'h [u8],
+    /// One hash a chunk; its length is the number of chunks.
+    hashes: &'h mut [[u8; 32]],
+    state: Up,
+    /// The number of the request under way, kept so that it is sent again with the same number.
+    request: Option<u64>,
+    transfer: u64,
+    token: Token,
+    /// The hash of the chunk under way, and the block it has been fed up to.
+    hasher: Sha256,
+    hashed: u32,
+    failed: Option<Error>,
+}
+
+impl<'h> Upload<'h> {
+    /// An upload of `object` as generation `base + 1` (`base` 0: it must not exist) with `manifest`, in chunks
+    /// whose hashes go into `hashes` (one entry a chunk), in parts of at most `window` blocks.
+    pub fn new(client: Client, object: u32, base: u64, window: u32, manifest: &'h [u8], hashes: &'h mut [[u8; 32]]) -> Self {
+        Self { client, object: u64::from(object), base, window: window.max(1), manifest, hashes, state: Up::Begin, request: None, transfer: 0, token: Token([0; 32], 0), hasher: Sha256::new(), hashed: 0, failed: None }
+    }
+
+    /// The client, with its request numbers moved on: for the next transfer.
+    pub fn client(&self) -> Client {
+        self.client
+    }
+
+    fn number(&mut self) -> u64 {
+        match self.request {
+            Some(n) => n,
+            None => {
+                let n = self.client.number();
+                self.request = Some(n);
+                n
+            }
+        }
+    }
+
+    /// Move to `state`, with a new request.
+    fn go(&mut self, state: Up) {
+        self.state = state;
+        self.request = None;
+    }
+
+    /// Begin chunk `index` (again) from its first block.
+    fn chunk(&mut self, index: u16) {
+        self.hasher = Sha256::new();
+        self.hashed = 0;
+        self.go(Up::Chunk(index, 0));
+    }
+
+    /// Give the transfer up because of `e`: abort it at the node, then fail.
+    fn fail(&mut self, e: Error) {
+        self.failed = Some(e);
+        self.go(Up::Abort);
+    }
+
+    /// The next request, written into `msg` and `bulk`.
+    pub fn next(&mut self, src: &mut impl Source, msg: &mut [u8], bulk: &mut [u8]) -> Result<Send, Error> {
+        if self.state == Up::Over {
+            return Err(self.failed.unwrap_or(Error::Over));
+        }
+        let request = self.number();
+        let (transfer, token) = (self.transfer, self.token);
+        match self.state {
+            Up::Begin => {
+                let (object, chunks, base) = (self.object, self.hashes.len() as u64, self.base);
+                let n = self.client.write(msg, msg::BEGIN_PUT, request, &mut |w| {
+                    w.map(3);
+                    for (k, v) in [(0, object), (1, chunks), (2, base)] {
+                        w.uint(k);
+                        w.uint(v);
+                    }
+                })?;
+                Ok(Send { msg: n, bulk: 0 })
+            }
+            Up::Chunk(index, at) => {
+                let of = src.blocks(index);
+                if of == 0 || of > MAX_CHUNK_BLOCKS || at >= of {
+                    return Err(Error::Size);
+                }
+                let blocks = (of - at).min(self.window);
+                let data = bulk.get_mut(..blocks as usize * BLOCK).ok_or(Error::Buffer)?;
+                src.read(index, at, data);
+                // A part is hashed once, the first time it is read: sent again, it is the same bytes.
+                if self.hashed == at {
+                    self.hasher.update(&*data);
+                    self.hashed = at + blocks;
+                }
+                let n = self.client.write(msg, msg::PUT_CHUNK, request, &mut |w| {
+                    w.map(5);
+                    w.uint(0);
+                    w.uint(transfer);
+                    w.uint(1);
+                    w.bytes(token.bytes());
+                    for (k, v) in [(2, u64::from(index)), (3, u64::from(of)), (4, u64::from(at))] {
+                        w.uint(k);
+                        w.uint(v);
+                    }
+                })?;
+                Ok(Send { msg: n, bulk: blocks as usize * BLOCK })
+            }
+            Up::Commit => {
+                let (object, base, hashes, manifest) = (self.object, self.base, &*self.hashes, self.manifest);
+                let n = self.client.write(msg, msg::COMMIT_OBJECT, request, &mut |w| {
+                    w.map(6);
+                    w.uint(0);
+                    w.uint(transfer);
+                    w.uint(1);
+                    w.bytes(token.bytes());
+                    w.uint(2);
+                    w.array(hashes.len() as u64);
+                    for h in hashes {
+                        w.bytes(h);
+                    }
+                    w.uint(3);
+                    w.bytes(manifest);
+                    w.uint(4);
+                    w.uint(object);
+                    w.uint(5);
+                    w.uint(base);
+                })?;
+                Ok(Send { msg: n, bulk: 0 })
+            }
+            Up::Abort | Up::Over => {
+                let n = self.client.write(msg, msg::ABORT_TRANSFER, request, &mut |w| {
+                    w.map(2);
+                    w.uint(0);
+                    w.uint(transfer);
+                    w.uint(1);
+                    w.bytes(token.bytes());
+                })?;
+                Ok(Send { msg: n, bulk: 0 })
+            }
+        }
+    }
+
+    /// The node's answer to the request [`Upload::next`] wrote. An answer to another request is
+    /// [`Error::Answer`] and changes nothing: send the request again.
+    pub fn answer(&mut self, answer: &[u8]) -> Result<Sent, Error> {
+        if self.state == Up::Over {
+            return Err(self.failed.unwrap_or(Error::Over));
+        }
+        let a = Answer::parse(answer)?;
+        if a.request.is_none() || a.request != self.request {
+            return Err(Error::Answer);
+        }
+        if self.state == Up::Abort {
+            // Whatever the node says to the abort, the upload ends with the failure that caused it.
+            self.state = Up::Over;
+            return Err(self.failed.unwrap_or(Error::Over));
+        }
+        if let Some((c, d)) = a.refused() {
+            match (c, self.state) {
+                (code::UNAVAILABLE | code::BUSY, _) => {}
+                (code::OUT_OF_ORDER, Up::Chunk(index, _)) => self.chunk(index),
+                (_, Up::Begin) => {
+                    // Nothing was begun, so there is nothing to abort.
+                    self.failed = Some(Error::Refused(c, d));
+                    self.state = Up::Over;
+                    return Err(Error::Refused(c, d));
+                }
+                _ => self.fail(Error::Refused(c, d)),
+            }
+            return Ok(Sent::More);
+        }
+        match self.state {
+            Up::Begin => {
+                let (Some(t), Some(token)) = (a.uint(0), a.bytes(1)) else { return Err(Error::Answer) };
+                let mut k = Token([0; 32], token.len());
+                k.0.get_mut(..token.len()).ok_or(Error::Answer)?.copy_from_slice(token);
+                (self.transfer, self.token) = (t, k);
+                if self.hashes.is_empty() {
+                    self.go(Up::Commit);
+                } else {
+                    self.chunk(0);
+                }
+            }
+            Up::Chunk(index, _) => {
+                if a.uint(0) != Some(u64::from(index)) {
+                    return Err(Error::Answer);
+                }
+                match (a.bytes(1), a.uint(2)) {
+                    // The chunk is whole at the node: its hash there must be the hash of what was read here.
+                    (Some(theirs), _) => {
+                        let ours: [u8; 32] = core::mem::take(&mut self.hasher).finalize().into();
+                        if theirs != ours {
+                            self.fail(Error::Hash(index));
+                            return Ok(Sent::More);
+                        }
+                        if let Some(h) = self.hashes.get_mut(usize::from(index)) {
+                            *h = ours;
+                        }
+                        if usize::from(index) + 1 < self.hashes.len() {
+                            self.chunk(index + 1);
+                        } else {
+                            self.go(Up::Commit);
+                        }
+                    }
+                    // Part of it: go on where the node is, if that is where this client is.
+                    (None, Some(done)) if done == u64::from(self.hashed) => self.go(Up::Chunk(index, self.hashed)),
+                    (None, Some(_)) => self.chunk(index),
+                    (None, None) => return Err(Error::Answer),
+                }
+            }
+            Up::Commit => {
+                let generation = a.uint(1).ok_or(Error::Answer)?;
+                self.state = Up::Over;
+                return Ok(Sent::Done { generation });
+            }
+            Up::Abort | Up::Over => {}
+        }
+        Ok(Sent::More)
+    }
+}
+
+/// What a download got from an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Got<'a> {
+    /// The object's record: its generation, its number of chunks and its manifest.
+    Info { generation: u64, chunks: u16, manifest: &'a [u8] },
+    /// The bulk data of this answer is chunk `index` from block `at` on. `last`: the chunk is whole and its
+    /// SHA-256 is the one the node stated. Until then its bytes are unchecked: do not use them.
+    Part { index: u16, at: u32, last: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Down {
+    Info,
+    Chunk(u16, u32),
+    Over,
+}
+
+/// One object on its way down: its record, then every chunk in parts of at most `window` blocks.
+///
+/// - Each chunk's bytes are hashed as they arrive and compared with the hash the node states for the chunk:
+///   a difference is [`Error::Hash`]. The chunk's bytes are then not to be used.
+/// - Every answer must be of the generation the record named: another is [`Error::Changed`].
+/// - `UNAVAILABLE` and `BUSY` send the same request again; any other refusal is the download's error.
+///
+/// **What this check is worth:** it catches damage between the node's disk and this client. It does not show the
+/// bytes are the ones the owner stored, because the hash comes from the same node. That is the end-to-end
+/// layer's work (the manifest names the chunks under the owner's key), and it is not in this slice.
+pub struct Download {
+    client: Client,
+    object: u64,
+    window: u32,
+    state: Down,
+    request: Option<u64>,
+    generation: u64,
+    chunks: u16,
+    hasher: Sha256,
+}
+
+impl Download {
+    /// A download of `object`, in parts of at most `window` blocks.
+    pub fn new(client: Client, object: u32, window: u32) -> Self {
+        Self { client, object: u64::from(object), window: window.max(1), state: Down::Info, request: None, generation: 0, chunks: 0, hasher: Sha256::new() }
+    }
+
+    /// The client, with its request numbers moved on.
+    pub fn client(&self) -> Client {
+        self.client
+    }
+
+    /// The next request, written into `msg`; `None` once every chunk has arrived.
+    pub fn next(&mut self, msg: &mut [u8]) -> Result<Option<Send>, Error> {
+        let request = match (self.state, self.request) {
+            (Down::Over, _) => return Ok(None),
+            (_, Some(n)) => n,
+            (_, None) => {
+                let n = self.client.number();
+                self.request = Some(n);
+                n
+            }
+        };
+        let (object, window) = (self.object, u64::from(self.window));
+        let n = match self.state {
+            Down::Chunk(index, at) => self.client.write(msg, msg::GET_OBJECT, request, &mut |w| {
+                w.map(4);
+                for (k, v) in [(0, object), (1, u64::from(index)), (2, u64::from(at)), (3, window)] {
+                    w.uint(k);
+                    w.uint(v);
+                }
+            })?,
+            _ => self.client.write(msg, msg::GET_OBJECT, request, &mut |w| {
+                w.map(1);
+                w.uint(0);
+                w.uint(object);
+            })?,
+        };
+        Ok(Some(Send { msg: n, bulk: 0 }))
+    }
+
+    /// The node's answer and the bulk data that came with it.
+    pub fn answer<'a>(&mut self, answer: &'a [u8], data: &[u8]) -> Result<Got<'a>, Error> {
+        let a = Answer::parse(answer)?;
+        if a.request.is_none() || a.request != self.request || self.state == Down::Over {
+            return Err(Error::Answer);
+        }
+        if let Some((c, d)) = a.refused() {
+            return match c {
+                // The same request again.
+                code::UNAVAILABLE | code::BUSY => Err(Error::Refused(c, d)),
+                _ => {
+                    self.state = Down::Over;
+                    Err(Error::Refused(c, d))
+                }
+            };
+        }
+        match self.state {
+            Down::Info => {
+                let (Some(generation), Some(chunks), Some(manifest)) = (a.uint(0), a.uint(1), a.bytes(2)) else { return Err(Error::Answer) };
+                let chunks = u16::try_from(chunks).map_err(|_| Error::Answer)?;
+                (self.generation, self.chunks) = (generation, chunks);
+                self.request = None;
+                self.state = if chunks == 0 { Down::Over } else { Down::Chunk(0, 0) };
+                self.hasher = Sha256::new();
+                Ok(Got::Info { generation, chunks, manifest })
+            }
+            Down::Chunk(index, at) => {
+                let (Some(generation), Some(i), Some(hash), Some(of), Some(from)) = (a.uint(0), a.uint(1), a.bytes(2), a.uint(3), a.uint(4)) else { return Err(Error::Answer) };
+                if generation != self.generation {
+                    self.state = Down::Over;
+                    return Err(Error::Changed);
+                }
+                let blocks = u32::try_from(data.len() / BLOCK).map_err(|_| Error::Answer)?;
+                let of = u32::try_from(of).ok().filter(|o| *o <= MAX_CHUNK_BLOCKS).ok_or(Error::Answer)?;
+                if i != u64::from(index) || from != u64::from(at) || blocks == 0 || !data.len().is_multiple_of(BLOCK) || blocks > self.window || at + blocks > of {
+                    return Err(Error::Answer);
+                }
+                self.hasher.update(data);
+                self.request = None;
+                let last = at + blocks == of;
+                if last {
+                    let ours: [u8; 32] = core::mem::take(&mut self.hasher).finalize().into();
+                    if hash != ours {
+                        self.state = Down::Over;
+                        return Err(Error::Hash(index));
+                    }
+                    self.state = if index + 1 < self.chunks { Down::Chunk(index + 1, 0) } else { Down::Over };
+                } else {
+                    self.state = Down::Chunk(index, at + blocks);
+                }
+                Ok(Got::Part { index, at, last })
+            }
+            Down::Over => Err(Error::Over),
+        }
+    }
+}

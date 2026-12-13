@@ -215,6 +215,12 @@ impl<'a> Reader<'a> {
         Ok(Self { b: msg, at: 0 })
     }
 
+    /// Where the reader is, in bytes from the start of the message: the span of a value is the positions before
+    /// and after [`Reader::skip`], and is a message of its own.
+    pub fn position(&self) -> usize {
+        self.at
+    }
+
     /// The next item, or `None` at the end.
     pub fn next_item(&mut self) -> Option<Item<'a>> {
         let (it, p) = item(self.b, self.at).ok()?;

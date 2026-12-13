@@ -1,0 +1,22 @@
+# hsp-client: the client's side of HSP, the HookProbe Storage Protocol (docs/storage/hsp-v1-spec.md), first slice:
+# the requests, the answers, and the two transfers (an object up, an object down) as sans-IO state machines that
+# send a chunk in parts and check every chunk's SHA-256. It owns no socket and allocates nothing. It is the part
+# of the client core (docs/storage/client-integration.md, section 2) that the node's tests can talk to today.
+# NOT here yet: the end-to-end layer. This crate sends the bytes it is given; it encrypts nothing.
+[package]
+name = "hsp-client"
+version = "0.0.26"
+edition = "2021"
+publish = false
+license = "LicenseRef-HookProbe-HRL-1.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+hsp-wire = { path = "../hsp-wire" }
+sha2 = { version = "0.10.9", default-features = false }
+
+[dev-dependencies]
+hsp-core = { path = "../hsp-core" }
+hpsf = { path = "../hpsf", features = ["sim"] }
