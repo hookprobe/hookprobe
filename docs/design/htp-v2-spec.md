@@ -34,14 +34,17 @@ yet on metal or on a real network) and what is **new** (specified here, not buil
   - Held under heqk's key custody, outside the protocol service's address space (as ADR 0080 does for storage).
 - **Initiator:** a device. Today that is a HookProbe node (control plane, fleet); with the app, a phone or computer.
   - Its identity is a signature key enrolled with the node.
-- **Device signature suite (new, needs a decision; see ADR 0083).**
+- **Device signature suite (decided 2026-12-13, ADR 0083 amendment 1: P-256 in hardware).**
   - What is built: the handshake verifies Ed25519.
   - The gap: the hardware key stores of the app platforms do not all hold Ed25519 keys.
     - The Secure Enclave (iOS, macOS) holds only P-256.
     - TPMs (Windows, Linux) commonly hold P-256 and RSA.
     - Android StrongBox reliably holds P-256.
-  - The proposal: suite 2 = ECDSA P-256 for devices whose key lives in hardware; Ed25519 stays for nodes. The
-    suite is named in the handshake payload and bound into the transcript. ML-DSA-65 is the roadmap PQ
+  - Decided: suite 2 = ECDSA P-256, the key created in the hardware key store and never exported, for user
+    devices; Ed25519 (suite 1) stays for nodes. A device with no hardware key store is refused in v1.
+  - On the wire: SHA-256 over the handshake hash, the public key in SEC 1 form (33 or 65 bytes), and the
+    signature as 64 bytes `r ‖ s` with low S. The suite is named in the handshake payload and bound into the
+    transcript, so a downgrade fails. Not yet in the kernel's handshake. ML-DSA-65 is the roadmap PQ
     signature leg (ADR 0004), added as a co-signature when the platforms' key stores support it.
 
 ## 3. Handshake (built)
@@ -193,7 +196,7 @@ Pairing away from home (through the mesh) is not in v1.
 - **The key request and answer**, with the app's check of the keys against the hash (in constant time).
 - **The node's window:** ten minutes, one use, closed after 5 wrong codes.
 - **The enrollment payload:** `{0: code, 1: suite, 2: public key, 3: name}`.
-  - Suites: 1 is Ed25519; 2 is ECDSA P-256, proposed and not yet decided (ADR 0083).
+  - Suites: 1 is Ed25519 (nodes); 2 is ECDSA P-256 in hardware (user devices; ADR 0083 amendment 1).
   - The name is at most 64 bytes, with no control characters, because it is shown to the owner.
 
 Not here: verifying the device's signature, which belongs to the handshake, in the kernel.
