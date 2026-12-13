@@ -1237,5 +1237,35 @@ class Workflow(unittest.TestCase):
             self.assertIn(word, readme, word)
 
 
+class Defuse(unittest.TestCase):
+    """`run.py defuse`: the one sanitiser for agent notes in a pull request body, used by autoheal.yml too."""
+
+    def go(self, text):
+        p = subprocess.run([sys.executable, "-I", os.path.join(FACTORY, "run.py"), "defuse"], input=text,
+                           capture_output=True, text=True, check=True)
+        return p.stdout
+
+    def test_closing_keywords_mentions_comments_and_fences_are_defused(self):
+        out = self.go("Fixes #12 and closes #3\n@someone <!-- autofix-attempt -->\n```\nunclosed")
+        self.assertNotRegex(out, r"(?i)\b(fix(es|ed)?|close[sd]?|resolve[sd]?) #\d")
+        self.assertNotIn("@someone", out)
+        self.assertNotIn("<!--", out)
+        self.assertNotIn("```", out)
+        self.assertIn("unclosed", out)
+
+    def test_indented_flag_lines_keep_their_indent(self):
+        self.assertEqual(self.go("    a.py: assertion added: assert x\n"), "    a.py: assertion added: assert x\n")
+
+    def test_empty_input_gives_empty_output(self):
+        self.assertEqual(self.go(""), "")
+        self.assertEqual(self.go("\n"), "")
+
+    def test_autoheal_proposal_body_uses_it_for_notes_and_flags(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "autoheal.yml"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count('factory_run.py" defuse'), 2)
+        self.assertNotIn("sed 's/@/(at)/g' > \"$RUNNER_TEMP/notes.md\"", text)
+
+
 if __name__ == "__main__":
     unittest.main()
