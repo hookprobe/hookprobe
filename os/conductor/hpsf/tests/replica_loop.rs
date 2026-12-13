@@ -65,11 +65,18 @@ fn serve(cache: &mut CacheDev<'_>, disk: &mut Ram) {
     }
 }
 
+thread_local! {
+    /// Whether the two caches take read-ahead hints, and the event-loop rounds run (source, destination).
+    static AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static ROUNDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 type Op<'a> = &'a mut dyn FnMut(&mut Fs<'_, &mut CacheDev<'_>>) -> Result<(), FsError>;
 
 /// Run one operation until it completes; `None` if it never can (its reads or writes do not fit).
 fn op(fs: &mut Fs<'_, &mut CacheDev<'_>>, disk: &mut Ram, f: Op<'_>) -> Option<()> {
     for _ in 0..100_000 {
+        ROUNDS.with(|r| r.set(r.get() + 1));
         match fs.run(&mut *f) {
             Ok(()) => {
                 serve(fs.dev_mut(), disk);
@@ -97,6 +104,8 @@ fn by_steps(slots: usize, queue: usize, busy: bool, mut pd: Ram, mut sd: Ram, mu
     let (mut pq, mut sq) = (vec![Entry::default(); queue], vec![Entry::default(); queue]);
     let mut pc = CacheDev::new(DISK as u64, &mut psl, &mut pq);
     let mut sc = CacheDev::new(DISK as u64, &mut ssl, &mut sq);
+    pc.set_read_ahead(AHEAD.with(|a| a.get()));
+    sc.set_read_ahead(AHEAD.with(|a| a.get()));
     let (mut pbm, mut sbm) = (vec![0u64; Space::words(DISK as u64)], vec![0u64; Space::words(DISK as u64)]);
     let (mut pn, mut sn) = ([0u8; BLOCK], [0u8; BLOCK]);
     let mut pfs = Fs::attach(&mut pc, &mut pbm, &mut pn).unwrap();
@@ -240,4 +249,25 @@ fn measure_the_cache_a_pass_needs() {
     let q = [16, 20, 24, 28, 32, 48, 64].into_iter().find(|q| copy_by_steps(4096, *q, false).is_some());
     let s = q.and_then(|q| [8, 12, 16, 20, 24, 32].into_iter().find(|s| copy_by_steps(*s, q, false).is_some()));
     eprintln!("a pass: queue {q:?}, then cache {s:?}");
+}
+
+/// Rounds of the two event loops for a pass and for a repair, without and with read-ahead: the same volumes result.
+#[test]
+fn a_pass_and_a_repair_read_ahead_and_leave_the_same_volumes() {
+    let mut results = vec![];
+    for ahead in [false, true] {
+        AHEAD.with(|a| a.set(ahead));
+        ROUNDS.with(|r| r.set(0));
+        let (p, s, r) = copy_by_steps(32, 32, false).unwrap();
+        let pass = ROUNDS.with(|r| r.replace(0));
+        let (pd, sd) = damaged_replica();
+        let (p2, s2, r2) = by_steps(32, 32, false, pd, sd, Pass::repair()).unwrap();
+        let repair = ROUNDS.with(|r| r.replace(0));
+        results.push((pass, repair, (p.blocks, s.blocks, r, p2.blocks, s2.blocks, r2)));
+    }
+    AHEAD.with(|a| a.set(true));
+    let (off, on) = (&results[0], &results[1]);
+    println!("event-loop rounds without / with read-ahead: a pass {} / {}, a repair {} / {}", off.0, on.0, off.1, on.1);
+    assert!(off.2 == on.2, "the same blocks on both volumes and the same reports");
+    assert!(on.0 * 2 < off.0 && on.1 * 3 < off.1, "fewer rounds: a pass {} against {}, a repair {} against {}", on.0, off.0, on.1, off.1);
 }
