@@ -522,6 +522,10 @@ impl<'m, D: BlockDev> Fs<'m, D> {
     /// (the caller hashes them): how many.
     fn read_part(&mut self, x: Extent, first: u32, out: &mut [u8]) -> Result<usize, FsError> {
         let n = (out.len() / BLOCK).min(x.blocks.saturating_sub(first) as usize);
+        // The blocks are independent: hinted together, an event loop brings them in one round.
+        for k in 0..n.min(crate::sansio::READ_AHEAD) as u64 {
+            self.dev.want(x.start + u64::from(first) + k);
+        }
         for (k, b) in out.chunks_exact_mut(BLOCK).take(n).enumerate() {
             let b: &mut Block = b.try_into().map_err(|_| FsError::Size)?;
             self.dev.read(x.start + u64::from(first) + k as u64, b)?;

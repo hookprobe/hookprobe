@@ -330,6 +330,12 @@ it is given, never calls it makes. Built (`hpsf::sansio`), with no change to any
     blocks a round brings do not push out the path.
     - **Measured** (`tests/sansio.rs`; 600 one-block objects and three 4 MiB chunks, one damaged; 32 slots):
       5,049 rounds without hints, 589 with. The report, the blocks seen and the device's writes are the same.
+  - **Replication (2026-12-13).** A pass hints the blocks of each step of a chunk it copies, reads back or
+    checks on the secondary.
+    - **Measured** (`tests/replica_loop.rs`; 42 objects, one 4 MiB chunk, a snapshot; 32 slots and a queue of 32
+      on each volume), rounds of both event loops without and with hints: a pass 4,050 and 1,868; a repair 3,978
+      and 1,030. Both volumes hold the same blocks either way.
+    - Most of the rounds left are on the secondary, which writes. They are not reads that hints can join.
 - The flush that confirms a commit carries its generation; `CacheDev::durable` advances only when the event loop
   reports that flush done. A commit is acknowledged to a client at that point, not when `commit` returns (ADR 0082).
 - **Surveys resume.** The survey that opens a store (`Fs::attach`, the event-loop form of `mount`) and the one a
