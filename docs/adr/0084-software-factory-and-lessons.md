@@ -90,8 +90,27 @@ dispatch-only from `main`, and flashing and Gate-R stay attended.
 | Actor | Kernel `os/kernel/**` | Gate machinery, `docs/adr/`, `.claude/` | Everything else |
 |---|---|---|---|
 | Factory run (no person present) | read-only; needs go to `HOMEPODS_HANDOFF.md` | never | within its type's path scope |
+| Gate-heal run (ADR 0063 D5; operator decision 2026-12-13) | may read, diagnose, draft a patch and open a **draft** PR; never the trust root, signing, keys or release identity (protected paths) | never | within the guard |
 | Operator-directed session | with the kernel owner, as today | yes, by PR | yes |
 | Collaborators' sessions | per the collaborator's own scope | by PR | per scope |
+
+**Gate-heal and the kernel (operator decision, 2026-12-13).** Gate-heal is the one exception to "read-only" for a
+run with no person present, and only in this shape:
+
+| Permission | Gate-heal |
+|---|---|
+| Read kernel source, diagnose kernel failures | allowed |
+| Draft a kernel patch, open it as a **draft** PR | allowed |
+| Run deterministic verification (the guard, the red gate re-run) | allowed |
+| Modify gate machinery | forbidden (protected paths) |
+| Modify signing, keys, trust anchors or the release identity | forbidden (protected paths: `boot-abi/src/verify.rs`, `hboot/src/attest_keys.rs`, `flashstub/src/release.rs`, `hal/src/release.rs`, `os/build/heqk-sign/`, the dev-key list and check) |
+| Merge a kernel PR | the kernel owner only |
+| Release, flash, sign | a person only |
+
+The reason: the heal drill seeds its defect in `os/kernel/tlsprov`, and about half the failures routed to autofix are
+kernel build, clippy or QEMU regressions; forbidding kernel patches would remove most of what gate-heal is for. The
+exception is for gate-heal only. It grants no kernel write to any other task type or agent, and the kernel owner
+stays the final reviewer and approver of every kernel change.
 
 `OWNERSHIP.md` governs factory runs. The paragraph in `.claude/agents/code-developer.md` that describes kernel
 implementation work applies only to operator-directed sessions; on acceptance of this ADR that file gains one
@@ -208,9 +227,5 @@ the first, because the run started from the lesson. If that cannot be shown by F
 
 ## Open after acceptance
 
-- **D5 against the heal loop as built.** D5 says a factory run never writes `os/kernel/**`. The gate-heal type
-  (ADR 0063 D5) may: its guard protects `os/kernel/validate.sh`, `os/kernel/tools/` and the attestation keys,
-  not the kernel tree. About half of the failures the classifier routes to autofix are kernel build, clippy or
-  QEMU regressions. Either `os/kernel/` becomes a protected path for gate-heal (those failures then go to a
-  person) or D5 gains a stated exception for gate-heal (draft PR only, kernel owner merges). Not changed here:
-  it is the operator's decision, and the spend estimate gives both cases.
+- **D5 against the heal loop as built: resolved 2026-12-13.** The operator chose the stated exception (D5, "Gate-heal
+  and the kernel"); the boot trust root and release identity were added to the protected paths the same day.
