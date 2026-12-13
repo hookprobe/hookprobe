@@ -27,6 +27,7 @@ pub const PORT: u16 = 7443;
 const BASE: usize = BASE_QEMU;
 const IO_PAGES: usize = IO_SIZE / 0x1000;
 const STACK_PAGES: usize = STACK_SIZE / 0x1000;
+const STACK_FILL: u8 = 0xA5;
 const RW_MAX: usize = 224; // the engine cache, queue and ledger, and the command core with its bulk buffers, live in the service .bss (about 180 pages)
 /// One call. QEMU runs much slower than the CM5; the real budget is set with the service (K8: 20 ms).
 const BUDGET_US: u64 = 2_000_000;
@@ -87,6 +88,9 @@ struct Server {
     io: [usize; IO_PAGES],
     rw: [(usize, usize, usize); RW_MAX],
     nrw: usize,
+    /// The stack's frames, lowest address first. Filled with `STACK_FILL` at load and never again: what is no
+    /// longer the fill was written by the service at some time since.
+    stack: [usize; STACK_PAGES],
 }
 
 #[derive(Clone, Copy)]
@@ -160,7 +164,7 @@ fn load() -> Result<Server, &'static str> {
     let img = stor_elf();
     let parsed = crate::elf::parse(img).map_err(|_| "ELF parse")?;
     let aspace = crate::el0as::El0As::new().ok_or("no address space")?;
-    let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + STACK_OFF + STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0 };
+    let mut s = Server { entry: parsed.entry, aspace, sp_top: BASE + STACK_OFF + STACK_SIZE, io: [0; IO_PAGES], rw: [(0, 0, 0); RW_MAX], nrw: 0, stack: [0; STACK_PAGES] };
     for g in parsed.segs[..parsed.nsegs].iter() {
         if g.vaddr < BASE || g.vaddr + g.memsz > BASE + IMAGE_MAX {
             return Err("segment outside the window");
@@ -201,6 +205,9 @@ fn load() -> Result<Server, &'static str> {
         if f == 0 || !aspace.map(BASE + STACK_OFF + p * 0x1000, f, Map::Data) {
             return Err("map stack refused");
         }
+        // also: the service never sees what the frame held before
+        unsafe { core::ptr::write_bytes(f as *mut u8, STACK_FILL, 0x1000) };
+        s.stack[p] = f;
     }
     for p in 0..IO_PAGES {
         let f = alloc();
@@ -328,6 +335,20 @@ pub fn on_frame(frame: &[u8], our_ip: &[u8; 4], iface: u8, now_ms: u64) -> bool 
 /// it (`synced`). The serving loop calls this when its clock is set or stepped.
 pub fn set_wall(epoch_ms: u64, now_ms: u64, synced: bool) {
     host().wall = Some((epoch_ms.wrapping_sub(now_ms), if synced { WALL_SYNCED } else { 0 }));
+}
+
+/// The deepest the service's stack has been since it was loaded, in bytes: from the top down to the lowest byte
+/// that is no longer the load-time fill. A floor, not a bound: a frame whose lowest bytes were never written, or
+/// were written with the fill value, is counted short.
+pub fn stack_high_water() -> usize {
+    let Some(s) = host().srv.as_ref() else { return 0 };
+    for (p, f) in s.stack.iter().enumerate() {
+        let page = unsafe { core::slice::from_raw_parts(*f as *const u8, 0x1000) };
+        if let Some(i) = page.iter().position(|b| *b != STACK_FILL) {
+            return STACK_SIZE - (p * 0x1000 + i);
+        }
+    }
+    0
 }
 
 /// True if `poll` would call the service now.
@@ -1824,6 +1845,129 @@ pub fn hsp_selftest() -> bool {
     let w2 = engine_ask(&mut vol, b"w", clock.get());
     host().wall = None;
     let wall = w0.0 == b'w' && w0.1 == 0 && w0.2[0] == 0 && w1.1 == WALL_KNOWN && w1.2[0] == EPOCH && w2.1 == WALL_KNOWN | WALL_SYNCED && w2.2[0] == EPOCH + 5_000;
+    // ---- a chunk larger than the 16-block window goes up and comes down in parts (hsp-core #2369) ----
+    const PARTS: [(u64, usize); 3] = [(0, 16), (16, 16), (32, 8)];
+    const OF: u64 = 40;
+    let pb = call(&mut vol, 0x20, NS, 0, &mut |w| {
+        w.map(3);
+        for (k, v) in [(0, OBJECT + 2), (1, 1), (2, 0)] {
+            w.uint(k);
+            w.uint(v);
+        }
+    });
+    let pbr = (pb.2, pb.3);
+    let ptransfer = uint(&pbr, 5, 0).unwrap_or(u64::MAX);
+    let mut ptoken = [0u8; 64];
+    let ptlen = match field(&pbr.0[..pbr.1], 5, 1) {
+        Some(Item::Bytes(t)) if t.len() <= 64 => {
+            ptoken[..t.len()].copy_from_slice(t);
+            t.len()
+        }
+        _ => 0,
+    };
+    // the bulk window filled with the chunk's bytes from block `at` on
+    let fill = |vol: &mut RamVol, at: u64, blocks: usize| -> bool {
+        let (base, len) = (at as usize * BLOCK, blocks * BLOCK);
+        let mut off = 0usize;
+        while off < len {
+            let n = (len - off).min(1024);
+            let mut m = [0u8; 5 + 1024];
+            m[0] = b'B';
+            m[1..5].copy_from_slice(&(off as u32).to_le_bytes());
+            for (k, b) in m[5..5 + n].iter_mut().enumerate() {
+                *b = byte(9, base + off + k);
+            }
+            let mut a = [0u8; PKT_MAX];
+            if raw_ask(vol, &m[..5 + n], clock.get(), &mut a) != 13 || a[0] != b'B' || a[1..5] != [0; 4] {
+                return false;
+            }
+            off += n;
+        }
+        true
+    };
+    let mut put_part = |vol: &mut RamVol, at: u64, blocks: usize| {
+        call(vol, 0x21, NS, (blocks * BLOCK) as u32, &mut |w| {
+            w.map(5);
+            w.uint(0);
+            w.uint(ptransfer);
+            w.uint(1);
+            w.bytes(&ptoken[..ptlen]);
+            w.uint(2);
+            w.uint(0);
+            w.uint(3);
+            w.uint(OF);
+            w.uint(4);
+            w.uint(at);
+        })
+    };
+    let mut parts_up = pb.0 == 0 && ptransfer != u64::MAX && ptlen > 0;
+    let mut phash = [0u8; 32];
+    let mut out_of_order = false;
+    for (i, (at, blocks)) in PARTS.into_iter().enumerate() {
+        if i == 1 {
+            // the third part before the second: refused, with the block the node takes next
+            parts_up &= fill(&mut vol, 32, 8);
+            let o = put_part(&mut vol, 32, 8);
+            out_of_order = uint(&(o.2, o.3), 7, 0) == Some(20);
+        }
+        parts_up &= fill(&mut vol, at, blocks);
+        let a = put_part(&mut vol, at, blocks);
+        let ar = (a.2, a.3);
+        parts_up &= a.0 == 0 && uint(&ar, 7, 0).is_none() && uint(&ar, 5, 0) == Some(0);
+        if i + 1 < PARTS.len() {
+            parts_up &= uint(&ar, 5, 2) == Some(at + blocks as u64);
+        } else {
+            phash = bytes32(&ar, 1);
+            parts_up &= phash != [0; 32];
+        }
+    }
+    let pc = call(&mut vol, 0x22, NS, 0, &mut |w| {
+        w.map(6);
+        w.uint(0);
+        w.uint(ptransfer);
+        w.uint(1);
+        w.bytes(&ptoken[..ptlen]);
+        w.uint(2);
+        w.array(1);
+        w.bytes(&phash);
+        w.uint(3);
+        w.bytes(b"parts");
+        w.uint(4);
+        w.uint(OBJECT + 2);
+        w.uint(5);
+        w.uint(0);
+    });
+    parts_up &= pc.0 == 0 && uint(&(pc.2, pc.3), 7, 0).is_none() && uint(&(pc.2, pc.3), 5, 0) == Some(OBJECT + 2);
+    // down, in the same parts; every byte compared (the node does not check a part against the chunk's hash)
+    let mut parts_down = parts_up;
+    for (at, blocks) in PARTS {
+        let g = call(&mut vol, 0x30, NS, 0, &mut |w| {
+            w.map(4);
+            w.uint(0);
+            w.uint(OBJECT + 2);
+            w.uint(1);
+            w.uint(0);
+            w.uint(2);
+            w.uint(at);
+            w.uint(3);
+            w.uint(16);
+        });
+        let gr = (g.2, g.3);
+        let len = blocks * BLOCK;
+        parts_down &= g.0 == 0 && g.1 == len && bytes32(&gr, 2) == phash && uint(&gr, 5, 3) == Some(OF) && uint(&gr, 5, 4) == Some(at);
+        let mut off = 0usize;
+        while off < len {
+            let n = (len - off).min(1024);
+            let mut m = [0u8; 7];
+            m[0] = b'D';
+            m[1..5].copy_from_slice(&(off as u32).to_le_bytes());
+            m[5..7].copy_from_slice(&(n as u16).to_le_bytes());
+            let mut a = [0u8; PKT_MAX];
+            let got = raw_ask(&mut vol, &m, clock.get(), &mut a);
+            parts_down &= got == 9 + n && a[0] == b'D' && a[9..9 + n].iter().enumerate().all(|(k, x)| *x == byte(9, at as usize * BLOCK + off + k));
+            off += n;
+        }
+    }
     // ---- the node's own snapshots (daily, 30 kept, locked 30 days): none while the clock is not synced; one for the
     //      day once it is, locked for 30 days; none twice for one day; the next day's on the next day ----
     // (number, lock, label is the schedule's) of the snapshots listed
@@ -1920,10 +2064,13 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
-    let pass = began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && hourly && wall && sched && no_seed && deleted;
+    // the stack: measured, and held to three quarters of what the service has (64 KiB overflowed once, #2369)
+    let stack = stack_high_water();
+    let stack_ok = stack > 0 && stack <= STACK_SIZE * 3 / 4;
+    let pass = stack_ok && parts_up && out_of_order && parts_down && began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && hourly && wall && sched && no_seed && deleted;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | the node's own snapshots: none while the clock is not synced, one for the day once it is (locked 30 days), none twice, the next day's on the next day, a device's delete is denied={} ({} {} {} {}) | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, sched, s0.0, s1.0, s2.0, s3.0, no_seed, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | the node's own snapshots: none while the clock is not synced, one for the day once it is (locked 30 days), none twice, the next day's on the next day, a device's delete is denied={} ({} {} {} {}) | a 40-block chunk goes up in parts of 16, 16 and 8 blocks and is committed={} | a part out of order is refused (code 20)={} | it comes down in the same parts, every byte equal={} | the service's stack, deepest since load: {} of {} bytes, at most three quarters={} | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, sched, s0.0, s1.0, s2.0, s3.0, parts_up, out_of_order, parts_down, stack, STACK_SIZE, stack_ok, no_seed, deleted
     ));
     pass
 }
