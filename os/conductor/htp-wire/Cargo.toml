@@ -18,8 +18,15 @@ path = "src/lib.rs"
 [dependencies]
 chacha20poly1305 = { version = "0.10.1", default-features = false }
 hsp-wire = { path = "../hsp-wire" }
-sha2 = { version = "0.10.9", default-features = false }
-p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+sha2 = { version = "0.10.9", default-features = false, optional = true }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"], optional = true }
+
+# Records, sessions and control messages need neither. A build that wants only those (the kernel's record-layer
+# gate) sets `default-features = false` and links no SHA-2 and no ECDSA from here.
+[features]
+default = ["pair", "device"]
+pair = ["dep:sha2"]
+device = ["dep:p256"]
 
 [dev-dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
