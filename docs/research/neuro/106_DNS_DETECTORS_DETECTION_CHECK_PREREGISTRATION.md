@@ -8,6 +8,11 @@ pre-register the DNS detection check next?".
 
 **The run needs its own go:** after this doc is merged, the operator says go in the Neuro session. A merge is not a go.
 
+**Run complete (2026-12-13).** The operator's go and download approval came in the Neuro session after #2353 merged.
+Sections 1–7 are the frozen pre-registration, unchanged. The run record, hashes and results are in §8; the gate
+verdict and decision in §9. **Outcome: G1–G3 PASS, G4 FAIL** — E7-vol and E7-rr recommended; R-119a caught every
+live tunnel but lost fast-flux DGA recall and needs a separate redesign.
+
 ## 1. Question
 
 Doc 105 (with its §7 addendum) found that rule 119 raises false alerts on normal IoT. In 962 device-days of UNSW dev
@@ -153,6 +158,98 @@ set of (source, hour) keys with an event.
 The kernel's `behavioral.rs` (`dns_qname_anomaly`) and `dga.rs` are unchanged at main 40f34d24, the commit this doc
 was written against. If HomePods changes either before the run, the run uses the pinned copies, and the doc says so.
 
-## 8. Run record (filled in before and during the run)
+## 8. Run record
 
-*Empty until the operator's go.*
+**Operator's go to run:** "merged #2352 and #2353, go run doc 106", 2026-12-13, Neuro session. Downloads approved
+the same message ("Approve downloads").
+
+**Environment.** The doc 64 Colima VM on the Mac (4 CPU, 6 GiB). A new internal Docker network `m106net`
+(172.31.60.0/24, `--internal`, no route out). Server 172.31.60.10, client 172.31.60.20. The tcpdump sidecar shares
+the **client** netns and captures `port 53` (what a home resolver would see). Raw pcaps stay in
+`~/.cache/hookprobe-neuro/m106/pcap/`.
+
+**Kernel pins.** Main at run time was `98984274`; `dga.rs` is unchanged from the §7 pin
+(`f1e202b4…db78e`), and `behavioral.rs` is unchanged since `40f34d24`. The run therefore used copies identical to
+§7. `dga_host.rs` rebuilt to the pinned `07ed05da…b70f`.
+
+**Downloads (approved, pinned).**
+- base image `debian`, arm64 manifest `sha256:2c7d65beae867ab7d97e2dac88cd42dc17224fe1bc8e763c350bc2ce34962a1f`
+  (iodine, dns2tcp, dnscat2 client); amd64 manifest
+  `sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f` (dnscat2 server only); both from index
+  `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e`.
+- iodine `0.7.0-10+b1`, dns2tcp `0.5.2-3`, netcat-openbsd `1.219-1` (bookworm arm64 debs; netcat is the transfer
+  tool for the 1 MiB workload, not measured).
+- dnscat2 at commit `42f8d783488836c0e24ff25571684170be0a0cc2`; source archive sha256
+  `6cd434471312a00999014fb5f1f52465b1414669baef2436896189798617f91d`; server gems `ecdsa 1.2.0`, `salsa20 0.1.1`,
+  `sha3 1.0.1`, `trollop 2.1.2` (its `Gemfile.lock`).
+
+**Two build/topology notes (do not change the record type or encoding the tools emit):**
+1. **dnscat2 server on amd64.** The pinned `sha3 1.0.1` gem hardcodes `$CFLAGS = '… -march=nocona'` (an x86 flag)
+   and will not compile on arm64. The operator approved running dnscat2 on amd64. To keep the **measured** side
+   reliable, only the **server** (Ruby) runs amd64 under emulation; the dnscat2 **C client** — whose queries are
+   captured — runs native arm64. The DNS wire shape is platform-independent.
+2. **iodine `-r`.** On the single-subnet lab the client can reach the server directly, so iodine falls back to raw
+   UDP and bypasses DNS encoding. `-r` forces DNS tunnelling, which is the home scenario the detectors must catch
+   (a home client reaches the C2 only via the resolver). `-r` changes neither the record type nor the encoding.
+
+**Settings used (A4/A5 slow flags, chosen from help text, not from any capture).**
+- A1 iodine: `iodine -f -r -P … 172.31.60.10 t.lab.example`, then push 1 MiB client→server over the tunnel.
+- A2 dnscat2: client `--dns domain=t.lab.example,server=…,port=53 --no-encryption --exec "dd … 1 MiB"` (default
+  record types TXT,CNAME,MX); server `--security=open`.
+- A3 dns2tcp: default `dns2tcpd`/`dns2tcpc`, resource `relay`, push 1 MiB.
+- A4 iodine slow: add `-I 59` (longest poll interval; lazy mode is the default). Report only.
+- A5 dnscat2 slow: add `--delay 10000 --steady` (dnscat2 documents no maximum; 10 s/packet chosen as a slow
+  representative). Report only.
+
+**Set A capture hashes (recorded before scoring; sent to intel-data for an independent timestamp before any look).**
+
+| Run | File | bytes | SHA-256 |
+|---|---|---|---|
+| A1 | `A1_iodine.pcap` | 3953288 | `c8b3f32d5dceb0c73c83a51450fea1cacdd5efd77454c47d6f014498794e9503` |
+| A2 | `A2_dnscat2.pcap` | 6988272 | `fd8d8e4b8dd792c120dbb0746df16fa580bb5b98ae1e37c382fad03d251dd731` |
+| A3 | `A3_dns2tcp.pcap` | 1566315 | `fb18e3d42fba5296a5b6724624b057ee927097cd9bbd0c1e925dc948b705706f` |
+| A4 | `A4_iodine_slow.pcap` | 3905736 | `c28966b1adc0123724a3f25d20505dcb48e2f34c600849a05275df463c35957b` |
+| A5 | `A5_dnscat2_slow.pcap` | 59785 | `31697adc1b1a5a708bf755102815c45315ac008c6b0209fc677a4224add10b2f` |
+
+**Set A results (one look each; `first_after_s` = seconds from the source's first query; — = did not fire).**
+
+| Run | queries | TXT/NULL/ANY | old119 | R-119a | E7-vol | E7-rr | E7-tcp |
+|---|---|---|---|---|---|---|---|
+| A1 iodine | 6090 | 100% | 0.0 s | **0.0 s** | **9.1 s** | 9.1 s | — |
+| A2 dnscat2 | 10595 | 34% | 0.0 s | **0.0 s** | **0.1 s** | 0.1 s | — |
+| A3 dns2tcp | 3575 | 100% | 0.0 s | **0.0 s** | **0.0 s** | 0.0 s | — |
+| A4 iodine slow | 5884 | 100% | 0.0 s | 0.0 s | 9.1 s | 9.1 s | — |
+| A5 dnscat2 slow | 91 | 38% | 0.0 s | 20.1 s | — | — | — |
+
+**Set B results (one look each; `--by-ip --hours`; single host each).**
+
+| Scenario | queries | flagged | old119 (host-hours) | R-119a (host-hours) |
+|---|---|---|---|---|
+| 1 Neris | 58428 | 22 | 3 events, 1 hour | 1 event, same hour |
+| 5 fast-flux | 104 | 10 | 3 events, 2 hours | 0 |
+| 8 qvod (report) | 190 | 0 | — | — |
+
+## 9. Verdict
+
+| Gate | Result | Detail |
+|---|---|---|
+| **G1** R-119a on A1–A3 within 10 min | **PASS** | fires at 0.0 s in every run |
+| **G2** E7-vol on A1–A3 within 10 min | **PASS** | 9.1 s / 0.1 s / 0.0 s |
+| **G3** E7-rr where TXT/NULL/ANY ≥ 50% | **PASS** | A1 (100%) 9.1 s, A3 (100%) 0.0 s; A2 (34%) exempt — and E7-rr still fired at 0.1 s |
+| **G4** ≥ 80% of old119 host-hours also R-119a, scenarios 1+5 | **FAIL** | 1 of 3 host-hours = 33%; R-119a is silent in scenario 5 (fast-flux) |
+
+**G4, in words.** The fast-flux bot (scenario 5) repeats ~10 odd names across the capture; the current rule 119
+fires on each (one odd name is enough), but R-119a needs ≥ 4 **distinct** flagged names within 10 min and never sees
+them. This is exactly the recall cost doc 105 §4 named.
+
+**Decision (per §5).**
+- **E7-vol and E7-rr: recommended** to HomePods as event-only changes. They fired on every live tunnel, fast
+  (≤ 9.1 s), and doc 105 showed them quiet on benign IoT. Two steps remain before any operator go: the second site
+  (HomePods' bench) and HomePods' QEMU proof.
+- **R-119a: not recommended as written.** It catches live tunnels (G1) but loses fast-flux DGA recall that the
+  current rule 119 has (G4). A different design — e.g. a per-name cooldown rather than a distinct-name count — needs
+  a separate pre-registration and new captures. No level here is re-tuned on these captures.
+- **E7-tcp:** no detection evidence either way (0 on every run; all three tools use UDP by default). Stays proposed.
+- **A4/A5 (report only).** At the lowest query rates, R-119a still fires (A4 0.0 s, A5 20.1 s) but the volume
+  detectors do not trip on A5 (91 queries in 15 min is below their thresholds). A slow dnscat2 would be caught by
+  R-119a, not by E7-vol/E7-rr.
