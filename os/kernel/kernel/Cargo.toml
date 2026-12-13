@@ -10,7 +10,7 @@ sae = { path = "../sae", optional = true }
 # The storage gate builds and reads HSP control messages (bench feature storsvc, QEMU only).
 hsp-wire = { path = "../../conductor/hsp-wire", optional = true }
 # HTP v2 session layer (ADR 0083), bench only first (operator 2026-12-13): the outer header and session table.
-htp-wire = { path = "../../conductor/htp-wire", optional = true }
+htp-wire = { path = "../../conductor/htp-wire", optional = true, default-features = false }
 hal          = { path = "../hal" }
 # HookProbe Neuro: the data-plane adapter (EL1; frames -> fingerprints), only with the feature `neuro`
 neuro-dp     = { path = "../../neuro/neuro-dp", optional = true }

@@ -309,6 +309,28 @@ spec).
 64 KiB on the first control message: every `[P-stor-hsp]` case failed on main, unseen because CI does not build
 `storsvc`. The overflow was a contained fault (the page below the stack is not mapped).
 
+## A chunk in parts; the stack measured (2026-12-13)
+
+- **Parts.** The bulk window stays 16 blocks. A larger chunk goes up as `PUT_CHUNK` with its whole length and
+  the block each part starts at, and comes down as `GET_OBJECT` with a start block and a length (hsp-core
+  #2369). Nothing changed in the service for it. Gate, in `[P-stor-hsp]`: a 40-block chunk up in parts of 16, 16
+  and 8 blocks, a part out of order refused (code 20), the commit, then down in the same parts with every byte
+  compared. The RAM volume is 1,024 blocks, so a full 1,024-block chunk is not shown here.
+- **Stack.** The kernel fills the service's stack with a fixed byte at load and never again; the deepest byte
+  that changed is the high-water mark (`storsvc::stack_high_water`). A floor: a frame whose lowest bytes were
+  never written is counted short. The fill also means the service never sees what the frames held before.
+
+  | After | Deepest, bytes |
+  |---|---:|
+  | `[P-stor-svc]` (the exerciser alone) | 37,152 |
+  | `[P-stor-engine]` (the engine, no command core) | 51,824 |
+  | `[P-stor-hsp]`, the first put and commit | 65,136 |
+  | the rest of `[P-stor-hsp]` (reads, lists, the schedule, parts) | 65,136 |
+
+  One boot, QEMU, the service built for release (size-optimised), main with hsp-core #2376. The stack is 128 KiB;
+  `[P-stor-hsp]` fails above three quarters of it. 37 KiB is the service's own code before the engine runs, which
+  is more than it should need: not looked into yet.
+
 ## Next steps
 
 1. The same on the product paths: the AP and Mission Control loops of the CM5 image (both families).
