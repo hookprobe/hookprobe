@@ -114,6 +114,36 @@ rm -rf rkdeveloptool && mkdir rkdeveloptool && tar -xzf "dl/rkdeveloptool-$RKDEV
 cp rkdeveloptool/rkdeveloptool "$OUT/"
 cp "dl/$USBPLUG" "$OUT/"
 
+# ---- USB maskrom loaders: mainline U-Boot run from RAM (no SD/SPI write), one baked job each ----
+# docs/design/heqk-nanopi-m5-maskrom-usb-2026-12-13.md. The same tree is rebuilt with ROCKCHIP_MASKROM_IMAGE
+# (binman: usb471 = DDR blob, usb472 = SPL + FIT) and a per-job BOOTCOMMAND (no console needed), then packed by
+# m5-mkloader.py into an "LDR " loader for `rkdeveloptool db`: 0x471 = RKNS v2 head + DDR, 0x472 = SPL + FIT.
+mkdir -p "$OUT/maskrom"
+# VBUS safety (maskrom builds only): the OTG PHY port (u2phy0_otg, DRD0 = the maskrom/gadget port) references the
+# board's OTG 5 V switch (vcc5v0_usb_otg0). In gadget mode U-Boot would switch it on while the host also drives VBUS
+# over the A-A cable. Drop it from U-Boot's DT; the host side (DRD1, u2phy1) keeps its supply.
+printf '\n/* m5-firmware-build.sh, maskrom builds: never drive VBUS on the gadget port */\n&u2phy0_otg {\n\t/delete-property/ phy-supply;\n};\n' \
+  >> u-boot/arch/arm/dts/rk3576-nanopi-m5-u-boot.dtsi
+for job in ums-sd ums-ufs ums-nvme netboot; do
+  case "$job" in
+    ums-sd)   cmd="ums 0 mmc 0; reset" ;;
+    ums-ufs)  cmd="ufs init; scsi scan; ums 0 scsi 0; reset" ;;
+    ums-nvme) cmd="pci enum; nvme scan; ums 0 nvme 0; reset" ;;
+    netboot)  cmd="$BOOTCMD" ;;
+  esac
+  u-boot/scripts/config --file u-boot/.config -e ROCKCHIP_MASKROM_IMAGE --set-str BOOTCOMMAND "$cmd"
+  make -C u-boot CROSS_COMPILE="$CROSS" olddefconfig >>u-boot.log 2>&1
+  make -C u-boot CROSS_COMPILE="$CROSS" BL31="$BL31" ROCKCHIP_TPL="$WORK/dl/$DDR_BLOB" -j"$(nproc)" >>u-boot.log 2>&1 \
+    || { tail -40 u-boot.log; exit 1; }
+  grep -qF "CONFIG_BOOTCOMMAND=\"$cmd\"" u-boot/.config || { echo "maskrom $job: BOOTCOMMAND did not stick" >&2; exit 1; }
+  n=$(dtc -q -I dtb -O dts u-boot/u-boot.dtb | awk '/otg-port \{/{o=1} o&&/phy-supply/{c++} o&&/\};/{o=0} END{print c+0}')
+  [ "$n" = 1 ] || { echo "maskrom $job: expected exactly 1 otg-port phy-supply (u2phy1 host side), found $n" >&2; exit 1; }
+  python3 -I "$HERE/../diagnostics/m5-mkloader.py" --ddr u-boot/u-boot-rockchip-usb471.bin \
+    --payload u-boot/u-boot-rockchip-usb472.bin --out "$OUT/maskrom/m5-maskrom-$job.bin" >/dev/null || exit 1
+done
+python3 -I "$HERE/../diagnostics/m5-mkloader.py" --selftest "$HOME/heqk-m5-bench/vendor/friendlywrt25-images-20280806.tgz" \
+  2>/dev/null | grep -q "^FAIL" && { echo "m5-mkloader selftest FAILED" >&2; exit 1; }
+
 # ---- manifest (what the SBOM/CBOM must say) ----
 {
   echo "# NanoPi M5 bench firmware, built $(date -Is) on $(uname -m)"
@@ -122,7 +152,7 @@ cp "dl/$USBPLUG" "$OUT/"
   echo "ddr    $DDR_BLOB (Rockchip binary, CLOSED vendor blob — unverifiable)"
   echo "usbplug $USBPLUG (Rockchip binary, CLOSED, host-side maskrom stub only)"
   echo "rkdeveloptool $RKDEV_REV (GPL-2.0, host tool)"
-  ( cd "$OUT" && sha256sum u-boot-rockchip-spi.bin u-boot-rockchip.bin mkimage rkdeveloptool "$USBPLUG" )
+  ( cd "$OUT" && sha256sum u-boot-rockchip-spi.bin u-boot-rockchip.bin mkimage rkdeveloptool "$USBPLUG" maskrom/*.bin )
 } > "$OUT/MANIFEST.txt"
 cat "$OUT/MANIFEST.txt"
 echo "done -> $OUT"
