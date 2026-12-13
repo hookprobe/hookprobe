@@ -1,0 +1,27 @@
+{"device": "AmazonEcho", "queries": 86836, "days": 45, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "AugustDoorBell", "queries": 218662, "hits": 3425, "tunnel_label": 3425, "events": 1217, "days": 54, "event_days": 54, "max_events_day": 26, "hit_domains": {"rackcdn.com": 3425}}
+{"device": "AwairAirQuality", "queries": 1554, "days": 14, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "BelkinCamera", "queries": 3379, "days": 7, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "BelkinWemoMotionSensor", "queries": 3325, "days": 38, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "BelkinWemoSwitch", "queries": 5516, "days": 52, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "BlipCareBPMeter", "queries": 7, "days": 4, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "CanaryCamera", "queries": 3187, "days": 3, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "HPPrinter", "queries": 393, "days": 65, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "HelloBarbie", "queries": 82, "days": 6, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "LiFXBulb", "queries": 26373, "days": 47, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "NestDropCam", "queries": 1850, "days": 12, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "NestProtectSmokeAlarm", "queries": 254, "hits": 80, "dga": 80, "events": 75, "days": 74, "event_days": 73, "max_events_day": 2, "hit_domains": {"nest.com": 80}}
+{"device": "NetatmoWeatherStation", "queries": 18537, "days": 71, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "NetatmoWelcome", "queries": 5167, "days": 64, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "PhilipsHue", "queries": 7316, "days": 37, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "PixStarPhotoFrame", "queries": 2424, "days": 13, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "RingDoorBell", "queries": 424, "days": 11, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "SamsungCamera", "queries": 26761, "days": 59, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "SamsungSmartThings", "queries": 11664, "days": 54, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "TPLinkCamera", "queries": 2323, "days": 22, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "TPLinkSmartPlug", "queries": 691, "days": 16, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "TribySpeaker", "queries": 8331, "days": 46, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "WithingsBabyMonitor", "queries": 2572, "days": 8, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "WithingsSleepSensor", "queries": 10728, "days": 43, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "WithingsSmartScale", "queries": 147, "days": 83, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
+{"device": "iHome", "queries": 5718, "days": 14, "event_days": 0, "max_events_day": 0, "hit_domains": {}}
