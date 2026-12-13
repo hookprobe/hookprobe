@@ -16,7 +16,9 @@ that class of regression loud. It checks:
   W4  every live Cargo.lock / package-lock.json is listed in tools/ci/lockfiles.txt (G4 scope)
   W5  the root dependabot.yml covers every listed lockfile dir + github-actions
   W6  every gate of the ladder is wired into at least one workflow
-  W7  the autofix protected-path list covers the gate machinery itself
+  W7  the autofix protected-path list covers the gate machinery itself, and every script tools/ci/gates.sh
+      runs (a `.sh`/`.py`/`.mjs`/`.js` path, or the package.json behind an `npm run`): an agent that may edit
+      a script a gate executes can make that gate say anything
   W8  every Cargo workspace in lockfiles.txt is built and tested by a gates.sh step, or is in CARGO_NOT_IN_GATES
       with how it is covered or why it is not yet (the Conductor workspace was green in CI for weeks while CI never
       compiled it: #1617 merged with a failing test, 2026-11-25)
@@ -24,6 +26,8 @@ that class of regression loud. It checks:
 Stdlib + PyYAML (present on GitHub runners and Debian/Ubuntu system python).
 """
 import argparse
+import fnmatch
+import glob
 import json
 import os
 import re
@@ -222,6 +226,55 @@ def script_refs(text):
     return sorted(set(re.findall(r"\b((?:tools/ci|os/kernel/tools|os/build)/[\w./-]+\.(?:sh|py))\b", text)))
 
 
+def is_protected(path, protected):
+    """Same matching as tools/ci/heal/autofix_guard.py:is_protected (`dir/` prefix, exact, fnmatch)."""
+    return any(path == p or (p.endswith("/") and path.startswith(p)) or fnmatch.fnmatch(path, p) for p in protected)
+
+
+_GATES_SCRIPT = re.compile(r"(?<![\w$/.*-])((?:\./)?[\w.*/-]+\.(?:sh|py|mjs|js))(?![\w.-])")
+_GATES_CD = re.compile(r"\bcd\s+['\"]?([\w./-]+)")
+
+
+def gates_script_refs(text, root):
+    """Scripts gates.sh executes → (sorted repo-relative paths, unresolved references). A path is taken as written
+    or relative to a literal `cd <dir>` earlier on the same line; a glob is expanded; `npm run|ci` and `npx` after a
+    `cd <dir>` stand for <dir>/package.json. Comment lines are skipped. A reference that resolves to no file is
+    returned as unresolved when it is written as a path (fail-closed: W7 must not pass because it stopped
+    understanding gates.sh); a bare file name that matches nothing is a mention in a step label."""
+    found, unresolved = set(), []
+    for raw in text.splitlines():
+        if raw.lstrip().startswith("#"):
+            continue
+        line = raw.replace('"$ROOT"/', "").replace("$ROOT/", "")
+        cds = [(m.end(), m.group(1).rstrip("/")) for m in _GATES_CD.finditer(line)]
+
+        def cd_before(pos):
+            prior = [d for end, d in cds if end <= pos]
+            return prior[-1] if prior else None
+
+        cands = []
+        for m in _GATES_SCRIPT.finditer(line):
+            explicit = m.group(1).startswith("./") or "/" in m.group(1)
+            tok = m.group(1)[2:] if m.group(1).startswith("./") else m.group(1)
+            d = cd_before(m.start())
+            cands.append((tok, ([os.path.join(d, tok)] if d else []) + [tok], explicit))
+        for m in re.finditer(r"\b(?:npm\s+(?:run|ci)|npx)\b", line):
+            d = cd_before(m.start())
+            if d:
+                cands.append((f"{d}/package.json", [f"{d}/package.json"], True))
+        for tok, paths, explicit in cands:
+            hits = []
+            for p in paths:
+                hits = [os.path.relpath(h, root) for h in glob.glob(os.path.join(root, p)) if os.path.isfile(h)]
+                if hits:
+                    break
+            if hits:
+                found.update(os.path.normpath(h) for h in hits)
+            elif explicit:   # a bare `name.sh` that is no file is prose in a step label, not a command
+                unresolved.append(tok)
+    return sorted(found), sorted(set(unresolved))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=".")
@@ -297,10 +350,17 @@ def main() -> int:
         for must in PROTECTED_MUST_COVER:
             if not any(must.startswith(p) or p == must for p in prot):
                 errs.append(f"W7 protected-paths.txt does not protect {must}")
-
-    # W8
     gpath = os.path.join(root, "tools/ci/gates.sh")
     gates = open(gpath).read() if os.path.exists(gpath) else ""
+    if os.path.exists(pp):
+        refs, unresolved = gates_script_refs(gates, root)
+        for ref in refs:
+            if not is_protected(ref, prot):
+                errs.append(f"W7 gates.sh runs {ref}, which protected-paths.txt does not protect — an autofix could rewrite it")
+        for tok in unresolved:
+            errs.append(f"W7 gates.sh references {tok}, which resolves to no file — fix the path, or teach gates_script_refs")
+
+    # W8
     for eco, d in listed:
         if eco != "cargo":
             continue
