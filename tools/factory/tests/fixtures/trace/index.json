@@ -1,0 +1,92 @@
+[
+ {
+  "args": [
+   "api",
+   "--paginate",
+   "repos/hookprobe/hookprobe/issues/2361/comments",
+   "-q",
+   ".[] | {id, html_url, created_at, login: .user.login, type: .user.type, body}"
+  ],
+  "file": "01.out"
+ },
+ {
+  "args": [
+   "api",
+   "repos/hookprobe/hookprobe/actions/runs/49135686598",
+   "-q",
+   "{id, name, path, event, status, conclusion, run_attempt, created_at, run_started_at, updated_at, head_sha, html_url}"
+  ],
+  "file": "02.out"
+ },
+ {
+  "args": [
+   "api",
+   "--paginate",
+   "repos/hookprobe/hookprobe/actions/runs/49135686598/jobs?filter=latest&per_page=100",
+   "-q",
+   ".jobs[] | {id, name, status, conclusion, started_at, completed_at, run_attempt, html_url, steps: [.steps[] | {number, name, conclusion}]}"
+  ],
+  "file": "03.out"
+ },
+ {
+  "args": [
+   "api",
+   "repos/hookprobe/hookprobe/actions/runs/49135686598/artifacts",
+   "-q",
+   ".artifacts[] | {name, size_in_bytes, digest, created_at, expires_at, expired}"
+  ],
+  "file": "04.out"
+ },
+ {
+  "args": [
+   "api",
+   "--paginate",
+   "repos/hookprobe/hookprobe/issues/2361/events",
+   "-q",
+   ".[] | select(.event == \"labeled\") | {created_at, label: .label.name, actor: .actor.login}"
+  ],
+  "file": "05.out"
+ },
+ {
+  "args": [
+   "api",
+   "repos/hookprobe/hookprobe/contents/tools/factory/types/docs-fix.json?ref=b1fd3d5aecff4b338e7f15f91f9558f7a290fc97",
+   "-H",
+   "Accept: application/vnd.github.raw"
+  ],
+  "file": "06.out"
+ },
+ {
+  "args": [
+   "api",
+   "repos/hookprobe/hookprobe/contents/tools/factory/prompts/docs-fix.md?ref=b1fd3d5aecff4b338e7f15f91f9558f7a290fc97",
+   "-H",
+   "Accept: application/vnd.github.raw"
+  ],
+  "file": "07.out"
+ },
+ {
+  "args": [
+   "pr",
+   "view",
+   "2363",
+   "--repo",
+   "hookprobe/hookprobe",
+   "--json",
+   "number,url,state,headRefName,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,author,commits,body",
+   "-q",
+   "{number, url, state, headRefName, baseRefName, createdAt, mergedAt, closedAt, mergedBy: (.mergedBy.login // null), mergeCommit: (.mergeCommit.oid // null), author: .author.login, commits: [.commits[] | {oid, committedDate}], body}"
+  ],
+  "file": "08.out"
+ },
+ {
+  "args": [
+   "pr",
+   "diff",
+   "2363",
+   "--repo",
+   "hookprobe/hookprobe"
+  ],
+  "file": "09.out"
+ }
+]

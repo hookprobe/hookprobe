@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hookprobe/hookprobe/tools/factory/schema/factory-event-1.json",
+  "title": "hookprobe.factory.event/1",
+  "description": "One factory trace event, one JSON object per line (ADR 0085 D2). SPDX-License-Identifier: AGPL-3.0-only. This file is the documented contract; tools/factory/trace.py implements the same checks with the standard library only, and tools/factory/tests/test_trace.py keeps the two in step. Rules that span lines (continuity, ordering, duplicates, the hash chain, lineage between events) are not expressible here and live in trace.py validate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "event_id", "producer", "seq", "trace", "run", "actor", "time", "op", "inputs", "outputs", "causation_id", "prev"],
+  "properties": {
+    "schema": {"const": "hookprobe.factory.event/1"},
+    "event_id": {"type": "string", "pattern": "^evt_[0-9a-f]{26}$"},
+    "producer": {
+      "description": "The file this line was written to (a job name, or `reconstruct`). seq and prev are per producer. Not in the ADR 0085 D2 table: needed to check seq and the chain after a merge.",
+      "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$"
+    },
+    "seq": {"type": "integer", "minimum": 1},
+    "trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trace_id", "span_id", "parent_span_id"],
+      "properties": {
+        "trace_id": {"type": "string", "pattern": "^trc_[0-9a-f]{32}$"},
+        "span_id": {"$ref": "#/$defs/span_id"},
+        "parent_span_id": {"oneOf": [{"$ref": "#/$defs/span_id"}, {"type": "null"}]}
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "type", "attempt", "correlation_id"],
+      "properties": {
+        "kind": {"enum": ["factory", "heal"]},
+        "type": {"type": "string", "minLength": 1},
+        "attempt": {"type": "integer", "minimum": 1},
+        "correlation_id": {"type": "string", "pattern": "^(issue:[0-9]+|signature:\\S+)$"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "factory"}}}, "then": {"properties": {"correlation_id": {"pattern": "^issue:[0-9]+$"}}}},
+        {"if": {"properties": {"kind": {"const": "heal"}}}, "then": {"properties": {"correlation_id": {"pattern": "^signature:\\S+$"}}}}
+      ]
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {"enum": ["job", "agent", "reviewer", "guard", "gate", "person", "bot"]},
+        "id": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "minLength": 1},
+        "credential_scope": {"enum": ["api_key", "gateway"]}
+      }
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["occurred_at", "recorded_at"],
+      "properties": {
+        "occurred_at": {"$ref": "#/$defs/utc"},
+        "recorded_at": {"$ref": "#/$defs/utc"}
+      }
+    },
+    "op": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status"],
+      "properties": {
+        "name": {"enum": [
+          "run.claimed", "run.blocked", "run.ended",
+          "context.assembled", "model.request", "model.result",
+          "tool.invoked", "tool.completed",
+          "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
+          "pr.opened", "human.merged", "human.closed",
+          "budget.checked", "lesson.proposed", "trace.incomplete"
+        ]},
+        "status": {"enum": ["started", "ok", "failed", "blocked", "skipped", "unknown", "not_recorded"]}
+      }
+    },
+    "inputs": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
+    "outputs": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
+    "causation_id": {"oneOf": [{"type": "string", "pattern": "^evt_[0-9a-f]{26}$"}, {"type": "null"}]},
+    "prev": {"oneOf": [{"$ref": "#/$defs/digest"}, {"type": "null"}]},
+    "evidence": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "attrs": {
+      "type": "object",
+      "properties": {
+        "cost": {"$ref": "#/$defs/cost"},
+        "substrate": {"enum": ["host", "qemu", "metal"]}
+      },
+      "if": {"properties": {"substrate": {"const": "metal"}}, "required": ["substrate"]},
+      "then": {"required": ["device", "board_revision", "firmware", "image_digest"],
+               "properties": {"image_digest": {"$ref": "#/$defs/digest"}}}
+    }
+  },
+  "$defs": {
+    "span_id": {"type": "string", "pattern": "^spn_[0-9a-f]{16}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "utc": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"},
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["digest", "role"],
+      "properties": {
+        "digest": {"$ref": "#/$defs/digest"},
+        "role": {"type": "string", "minLength": 1}
+      }
+    },
+    "cost": {
+      "description": "ADR 0085 D5. `measured` needs provider_reported or billed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider_reported", "client_estimated", "billed", "status"],
+      "properties": {
+        "provider_reported": {"oneOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "client_estimated": {"oneOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "billed": {"oneOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "status": {"enum": ["measured", "estimated", "free_unmetered", "unreported"]}
+      },
+      "if": {"properties": {"status": {"const": "measured"}}},
+      "then": {"anyOf": [
+        {"properties": {"provider_reported": {"type": "number"}}},
+        {"properties": {"billed": {"type": "number"}}}
+      ]}
+    }
+  }
+}
