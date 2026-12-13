@@ -70,18 +70,18 @@ A model trained on facts is not plainly a copy of the data. But these lines are 
   - "Regenerate mixF" (in this session);
   - after Neuro showed the teacher answers cannot be reproduced (all teacher files are lost; batched llama.cpp output is not byte-stable), "Rebuild prompts, scan".
   - No teacher or model ran; ftFg is unchanged.
-- **Rebuilt by Neuro** from `git archive` at each commit. *Checked:* intel-data re-hashed every output.
+- **Rebuilt by Neuro** from `git archive` at each commit, each command run with `python3 -I`. The files are kept in `~/.cache/hookprobe-neuro/mixF-prompts-2026-12-13/`. *Checked:* intel-data re-hashed every file there.
 
   | Part | Generator, commit | Lines | SHA-256 | Recorded hash |
   |---|---|---|---|---|
   | contrast `t0v3c` | `gen_t0_v3.py --n 900 --seed 47 --fams f_contrast` @ 4a82b97c | 900 | `78572160e904d80d…` | **matches** doc 26 |
-  | main templates `t0v3_templ` | `gen_t0_v3.py --n 3000 --seed 31` @ c3c5ea44 | 3,000 | `5cdc1458eb3d86d8…` | none recorded |
-  | injection `t0v3i` | `gen_t0_v3.py --n 700 --seed 37 --fams f_injection` @ ae0f8ff7 | 700 | `95e1f4eb03f124db…` | none recorded |
+  | main templates `t0v3_templ` | `gen_t0_v3.py --n 3000 --seed 31 --forbid-sets eval/blind2/blind_cases.jsonl` @ c3c5ea44 | 3,000 | `5cdc1458eb3d86d8…` | none recorded |
+  | injection `t0v3i` | `gen_t0_v3.py --n 700 --seed 37 --fams f_injection --forbid-sets eval/blind2/blind_cases.jsonl` @ ae0f8ff7 | 700 | `95e1f4eb03f124db…` | none recorded |
   | v2-injection source, T0 v1 | `gen_t0.py --n 2000 --seed 1` @ 634a737e | 2,000 | `a8ee7900c80a7b88…` | **matches** doc 21 |
   | v2-injection source, T0 v2 templates | `gen_t0.py --v2 --n 3400 --seed 2` @ 634a737e | 3,400 | `f14bdc129832cf0d…` | not comparable (the recorded file also held replay windows) |
 
-  Every generator rejected 0 collisions, so the lost dev2 forbid set cannot have removed anything.
-- **Scan:** *checked* by intel-data on all six rebuilt files, read-only. Found:
+  The original runs also listed dev2 as a forbid set (now lost); the contrast run also listed blind3–5. Every rebuild rejected 0 collisions, and the contrast file hashes the same with or without forbid sets, so the missing dev2 cannot have changed anything. mixF took only the `!instr-like` rows of the two T0 v2 sources (200 from T0 v1, 340 from the v2 templates) before the teacher filter.
+- **Scan:** *checked* by intel-data, read-only, on the five kept files (an identical extra copy of the contrast file in the run's scratch output scanned the same). Found:
   - 0 public IPv4 or IPv6 addresses;
   - 0 domain names outside reserved TLDs (`.example` and similar; filename extensions ignored);
   - 0 CVE ids, 0 hex hashes, 0 e-mail addresses.
