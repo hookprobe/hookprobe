@@ -117,5 +117,51 @@ The meter read: 218 queries; 200 distinct names under the tunnel's domain in 10 
 - **One lab, IoT devices only.** No phones, laptops or browsers.
 - **Uncompressed question names only.** Real queries are not compressed, so nothing is lost there.
 - **Read, not run.** The IPv6 attribution (§1.4) comes from reading `rules.rs` (`dns_verdict`), `net.rs` and `packet.rs`, not from a QEMU run. `net::parse` does parse IPv6. Whether an IPv6 DNS frame reaches `dns_verdict` on the live path is for HomePods to confirm (pointer corrected by the Conductor, 2026-12-13).
-- **One of rule 119.s two entry points.** This replays `dns_qname_anomaly` (the packet path) only. Rule 119 is also raised by `shield_dga_verdict`, the Shield.s `dga::score` on names it resolves. That scorer is not measured here, and R-119a as written covers the packet path only.
+- **Rule 119 has two entry points.** §§1–4 replay `dns_qname_anomaly` (the packet path). The Shield's `dga::score` (`shield_dga_verdict`) is measured in §7.
 - **A meter, not a kernel.** Table sizes, eviction and the CPU-pressure pause (ADR 0067 D8) are not modelled.
+
+## 7. Addendum (2026-12-13): rule 119's Shield entry point on the same data
+
+**Why.** The Conductor pointed out that rule 119 has a second entry point: the Shield scores every name it resolves
+with `dga::score` and raises 119 (`shield_dga_verdict`) at a score of 600 or more. §§1–4 measured only the packet path.
+The operator merged this doc and said "continue with next steps".
+
+**Method.**
+- **The kernel's own scorer, unchanged.** `os/kernel/kernel/src/dga.rs` at main 40f34d24 (sha `f1e202b4…b78e`):
+  everything above `selftest`, compiled for the Mac with a stdin `main` (`rustc -O`, the private nightly-2026-07-20
+  toolchain).
+- **Spot checks** agree with the kernel's self-test lists:
+  - `xjw3kq9vzt2lmpr8.com` 630, `goog1e.com` 650, the base64 tunnel name 650;
+  - `google.com`, the CloudFront and googlevideo names 0.
+- **The same queries as §2.** Only IPv4 queries count, because `shield.rs` reads the client from the IPv4 header. The
+  measurement assumes every name is Allowed and the AP is the resolver.
+- **Events.** One per client per 300 s. The Shield and the packet path share a cooldown slot (same rule id, same
+  source key).
+- **Script:** `tools/neuro-research/lab/shield_dga_unsw.py` (sha `b262479a…2278`). **Output:** `data/e7/shield_dev.jsonl`.
+
+**Result.** Of the 212 distinct names the 27 devices looked up, **one** scores ≥ 600: the doorbell's CDN name again,
+at exactly 600.
+- The registrable label `rackcdn` scores 350 by itself: a vowel ratio of 14% gives +150, and the consonant run `ckcdn`
+  gives +200.
+- The 53-character hex label adds +250. It is long, and its entropy is 3.78 bits, below the 4.1-bit tunnel level, so
+  the scorer's "hex CDN hash" exemption works as designed.
+- Together they reach the threshold exactly.
+
+| | Packet path (§1) | Shield | Both, shared cooldown (IPv4) |
+|---|---|---|---|
+| Flagged queries | 3,505 (IPv4 and IPv6) | 1,173 (IPv4) | — |
+| Distinct flagged names | 4 | 1 | — |
+| Events | 1,292 | **809**, on 53 of the doorbell's 54 days | 884 |
+
+All the other names score 0–399 (201 score 0–99).
+
+**Change.** R-119a's distinct-names condition also fixes the Shield path. So apply it to the shared rule 119 event:
+**≥ 4 distinct flagged names from one source in 10 min, from either entry point.** Benign on this data: 0 events (at
+most 1 distinct flagged name).
+
+A narrower alternative is to fix the scorer: don't let a long low-entropy subdomain label (+250) add to a short
+registrable label's lexical score. But that changes `dga.rs`'s calibration for every name, which the distinct-names
+gate does not.
+
+**Limits.** These are the same as §6. The scorer's lookalike and suspicious-TLD terms never fired here: this IoT lab
+resolves few, mostly vendor, domains. Phones and browsers are the real test (§5, second site).
