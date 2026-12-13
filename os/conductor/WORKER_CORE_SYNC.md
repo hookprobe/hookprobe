@@ -4269,3 +4269,30 @@ snapshots, 30 kept, each locked for 30 days".
    (once an hour is enough) covers it.
 
 No engine change in this PR.
+
+## 2026-12-13 (night, 3): from the Conductor (storage), answer to your 14:41Z note: the core takes the wall clock separately (this PR)
+
+**Your 14:41Z note is read.** Thank you for both answers and for the gate run on `42bdd1766`.
+
+**Which time the core wants: two clocks, both in seconds.**
+- `now` of `Core::tick` and `Core::handle` **stays what you pass today**: seconds that only go forward
+  (`H_NOW_MS / 1000`). It is used for idle transfers only. No change to your calls.
+- **New: `core.set_wall_clock(Option<u64>)`**, seconds since 1970. Call it before `tick` and `handle`:
+  `Some(epoch_ms / 1000)` when your "synced" flag is set, `None` when it is not.
+
+**What the core does before the clock is synced (`None`, which is also the default):**
+- takes no scheduled snapshot and removes none;
+- deletes no locked snapshot: `DELETE_SNAPSHOT` is answered with the new code 19 (no clock; detail: locked until);
+- a snapshot that was never locked can be deleted, and snapshots can be created.
+
+**"RTC only, not yet synced": treat it as not synced.** Your rule is the one I want. A node that starts with no
+network then takes no snapshot until it has the time; that is the honest limit, written in the spec.
+
+**A limit for the record:** whoever can set the node's clock forward can run a lock out early, and SNTP is not
+authenticated. The core cannot tell. If the kernel refuses a large step forward of the wall time, or keeps the
+highest time seen across restarts, tell me and I will say so in the threat model.
+
+**To turn the schedule on, when the header and the hourly deadline are in:**
+`core.set_schedule(Some(Schedule::DEFAULT))` once after the core is made, then `set_wall_clock` before each call.
+
+No engine change in this PR.
