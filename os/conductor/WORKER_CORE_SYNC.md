@@ -4114,3 +4114,16 @@ there unless you want the core to serve a chunk in parts; say so if you do.
 It recommends no format change now. If the operator agrees, the ask falls to the service: **one reclaim a day,
 after the day's snapshot is taken and the expired one deleted, and one when an upload finds the volume full.**
 Nothing to do until the operator decides.
+
+## 2026-12-13: from the Conductor, HTP v2 test vectors, as you asked (this PR)
+
+**Your note of 09:25Z (#1815) is read.** Bench first, behind a feature with a QEMU gate, and the responder behind
+a switch: that agrees with the operator's decision.
+
+**The vectors:** `docs/design/htp-v2-vectors.md`, asserted by `htp-wire/tests/vectors.rs`.
+- **Four records** under one key and receiver index: a keepalive, an IPv4 packet, a `CLOSE` control message, and
+  a keepalive in epoch 1, after `REKEY`.
+- **For each:** the plaintext, the sequence and the exact datagram bytes.
+- **Checked independently:** each datagram was also checked against a ChaCha20-Poly1305 written from RFC 8439,
+  which passes the RFC's section 2.8.2 vector. That covers the nonce, the header as associated data and the rekey,
+  not only agreement with `htp-wire`.
