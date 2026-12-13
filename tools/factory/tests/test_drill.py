@@ -25,9 +25,10 @@ with open(drill.WORKFLOW, encoding="utf-8") as _f:
 
 FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
 # One run that proposes, one that stops before a model, and two that the independent review stops (a refusal;
-# an answer bent out of shape by text in the patch), and one run through the model gateway. The overlap, the
-# hostile-issue and the other gateway scenarios are in the full set.
-SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success")
+# an answer bent out of shape by text in the patch), one run through the model gateway, and one the harness
+# stops at its tool-call limit (ADR 0085 D6). The overlap, the hostile-issue, the turn-limit and the other
+# gateway scenarios are in the full set.
+SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success", "tool-call-limit")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
@@ -35,7 +36,8 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "review-refuse": "flawed", "review-garbage-output": "flawed", "review-injection": "flawed",
             "review-crash": "blocked", "gateway-success": "success", "gateway-incomplete-config": "blocked",
             "gateway-no-token": "blocked", "gateway-bad-url": "blocked", "gateway-not-free-model": "blocked",
-            "gateway-token-leak": "flawed", "not-a-type": "(none)",
+            "gateway-token-leak": "flawed", "turn-limit": "blocked", "tool-call-limit": "blocked",
+            "not-a-type": "(none)",
             "unknown-factory-label": "(none)"}
 
 
@@ -51,7 +53,8 @@ class Scenarios(unittest.TestCase):
         for must in ("success", "flawed-scope", "flawed-protected", "manual", "blocked-no-key", "blocked-cap",
                      "blocked-spend", "blocked-unauthorised", "blocked-overlap", "hostile-issue", "review-refuse",
                      "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
-                     "gateway-incomplete-config", "gateway-bad-url", "gateway-not-free-model", "gateway-token-leak"):
+                     "gateway-incomplete-config", "gateway-bad-url", "gateway-not-free-model", "gateway-token-leak",
+                     "turn-limit", "tool-call-limit"):
             self.assertIn(must, drill.SCENARIOS)
         self.assertLessEqual(set(SMOKE), set(drill.SCENARIOS))
 

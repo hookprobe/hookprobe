@@ -27,6 +27,11 @@ import ci_to_cortex  # noqa: E402
 import classify  # noqa: E402
 import g0_wiring  # noqa: E402
 import heal  # noqa: E402
+import importlib.util  # noqa: E402
+
+_SF_SPEC = importlib.util.spec_from_file_location("factory_streamfake", os.path.join(FACTORY, "tests", "streamfake.py"))
+SF = importlib.util.module_from_spec(_SF_SPEC)
+_SF_SPEC.loader.exec_module(SF)   # stand-in process + stream-json builders, shared with tools/factory/tests
 import triage_run  # noqa: E402
 
 
@@ -60,6 +65,7 @@ def decision():
 # ---------------------------------------------------------------- heal.py: the agent call
 class Invoke(unittest.TestCase):
     def invoke(self, agent, stdout, rc=0, stderr=""):
+        """subprocess.run (a `cmd:` agent, or no stream reader) and the stream reader's process are both stand-ins."""
         seen = {}
 
         def fake_run(cmd, **kw):
@@ -69,7 +75,9 @@ class Invoke(unittest.TestCase):
             pf = os.path.join(d, "p.md")
             with open(pf, "w") as f:
                 f.write("PROMPT")
-            with patch.object(heal.subprocess, "run", fake_run):
+            with patch.object(heal.subprocess, "run", fake_run), \
+                    (SF.patch_stream(heal.STREAM, stdout if stdout.endswith("\n") else stdout + "\n", rc, stderr, seen)
+                     if heal.STREAM is not None else contextlib.nullcontext()):
                 return heal.invoke_agent(agent, d, pf, pf, 60), seen["cmd"]
 
     def test_heal_loaded_the_cost_module_from_the_trusted_tree(self):
@@ -83,14 +91,18 @@ class Invoke(unittest.TestCase):
         self.assertLess(src.index('FACTORY_RUN = _factory_module("run")'), src.index("def invoke_agent"))
         self.assertNotIn("import", src.split("def invoke_agent", 1)[1].split("def main", 1)[0].replace("__import__", ""))
 
-    def test_claude_is_asked_for_json_and_the_reported_cost_is_read(self):
-        (rc, log, spend), cmd = self.invoke("claude", RESULT, stderr="warn")
+    def test_claude_is_asked_for_a_stream_and_the_reported_cost_is_read_from_its_result_line(self):
+        (rc, log, spend), cmd = self.invoke("claude", SF.lines(SF.init(), SF.tool_use(1), SF.tool_result(1)) + RESULT,
+                                            stderr="warn")
         self.assertEqual(cmd[:2], ["claude", "-p"])
-        self.assertEqual(cmd[cmd.index("--output-format") + 1], "json")
+        self.assertEqual(cmd[cmd.index("--output-format") + 1], "stream-json")
+        self.assertIn("--verbose", cmd)
+        self.assertEqual(cmd[cmd.index("--max-turns") + 1], str(heal.HEAL_MAX_TURNS))   # ADR 0085 D6
         self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "5")       # the per-attempt cap is unchanged
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "acceptEdits")
         self.assertEqual((rc, log), (0, "replaced the method callwarn"))     # the readable tail still works
-        self.assertEqual(spend, {"cost_usd": 1.2345, "usage": {"input_tokens": 10, "output_tokens": 20}})
+        self.assertEqual(spend, {"cost_usd": 1.2345, "usage": {"input_tokens": 10, "output_tokens": 20},
+                                 "limit": None, "limit_reason": "", "tool_calls": 1, "turns": None})
 
     def test_output_that_is_not_the_expected_json_changes_nothing_but_the_cost(self):
         for stdout, rc in (("I fixed it", 0), ("Credit balance is too low", 1), ("{broken", 0), ("", 2),
@@ -99,6 +111,7 @@ class Invoke(unittest.TestCase):
             (got_rc, log, spend), _ = self.invoke("claude", stdout, rc=rc, stderr="E")
             self.assertEqual(got_rc, rc)
             self.assertIsNone(spend["cost_usd"], stdout)
+            self.assertIsNone(spend["limit"], stdout)
             self.assertIsNot(spend["cost_usd"], 0)
             self.assertTrue(log.endswith("E"))
 
@@ -110,9 +123,15 @@ class Invoke(unittest.TestCase):
 
     def test_heal_works_as_before_when_the_cost_module_is_missing(self):
         with patch.object(heal, "COST", None):
-            (rc, log, spend), cmd = self.invoke("claude", "plain answer", stderr="err")
-            self.assertNotIn("--output-format", cmd)     # text output, exactly the old command
-            self.assertEqual((rc, log, spend), (0, "plain answererr", {"cost_usd": None, "usage": None}))
+            # the stream reader is still there: limits hold, and a cost is never read without cost.py
+            (rc, log, spend), cmd = self.invoke("claude", RESULT, stderr="err")
+            self.assertEqual(cmd[cmd.index("--output-format") + 1], "stream-json")
+            self.assertEqual((rc, spend["cost_usd"], spend["usage"]), (0, None, None))
+            with patch.object(heal, "STREAM", None):
+                (rc, log, spend), cmd = self.invoke("claude", "plain answer", stderr="err")
+                self.assertNotIn("--output-format", cmd)     # text output: the old command, with its turn limit
+                self.assertEqual(cmd[cmd.index("--max-turns") + 1], str(heal.HEAL_MAX_TURNS))
+                self.assertEqual((rc, log, spend), (0, "plain answererr", {"cost_usd": None, "usage": None}))
             with tempfile.TemporaryDirectory() as t, patch.dict(os.environ, {"GITHUB_OUTPUT": os.path.join(t, "o")}):
                 heal.emit_cost([1.5])
                 with open(os.path.join(t, "o")) as f:
