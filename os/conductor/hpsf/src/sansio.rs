@@ -360,7 +360,16 @@ impl BlockDev for CacheDev<'_> {
     /// at: unless it is at hand (cached, queued), known bad, listed already, or the list has room only for that
     /// block. Not counted as a miss.
     fn want(&mut self, n: u64) {
-        if !self.read_ahead || n >= self.blocks || self.nmissing >= READ_AHEAD || self.slot_of(n).is_some() || self.queued(n).is_some() {
+        if !self.read_ahead || n >= self.blocks {
+            return;
+        }
+        // At hand already: the operation says it will read it again, so it is not the next to go when the blocks
+        // this round brings need room.
+        if let Some(i) = self.slot_of(n) {
+            self.touch(i);
+            return;
+        }
+        if self.nmissing >= READ_AHEAD || self.queued(n).is_some() {
             return;
         }
         if self.failed.iter().take(self.nfailed).any(|(b, _)| *b == n) || self.missing().contains(&n) {
@@ -369,6 +378,19 @@ impl BlockDev for CacheDev<'_> {
         if let Some(m) = self.missing.get_mut(self.nmissing) {
             *m = n;
             self.nmissing += 1;
+        }
+    }
+
+    fn peek(&mut self, n: u64, out: &mut Block) -> bool {
+        if !self.read_ahead {
+            return false;
+        }
+        match self.slot_of(n).and_then(|i| self.slots.get(i)) {
+            Some(s) => {
+                *out = s.data;
+                true
+            }
+            None => false,
         }
     }
 

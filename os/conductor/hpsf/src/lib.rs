@@ -100,6 +100,12 @@ pub trait BlockDev {
     fn want(&mut self, n: u64) {
         let _ = n;
     }
+    /// Copy block `n` into `out` if the device has it at hand, with no device read: whether it did. For looking
+    /// ahead only where it costs nothing ([`sansio::CacheDev`] answers from its cache). Default: never.
+    fn peek(&mut self, n: u64, out: &mut Block) -> bool {
+        let _ = (n, out);
+        false
+    }
 }
 
 impl<T: BlockDev + ?Sized> BlockDev for &mut T {
@@ -126,6 +132,9 @@ impl<T: BlockDev + ?Sized> BlockDev for &mut T {
     }
     fn want(&mut self, n: u64) {
         (**self).want(n)
+    }
+    fn peek(&mut self, n: u64, out: &mut Block) -> bool {
+        (**self).peek(n, out)
     }
     fn forget(&mut self) {
         (**self).forget()
