@@ -35,7 +35,9 @@ characters, and fenced in the prompt between markers that carry a per-run random
 workflow can copy this file out of the checkout before an agent-written patch is applied and run that copy.
 `agent`, `review`, `record` and `claim` also use tools/factory/cost.py (the reported cost of a run, ADR 0084 D9);
 `agent`, `review`, `record` and `claim` use tools/factory/gateway.py (the optional model gateway: its settings, their
-validation and the model process environment).
+validation and the model process environment). `agent` also uses tools/factory/agentstream.py: the author runs with
+the type's `max_turns` (`--max-turns`) and `max_tool_calls` (counted from `--output-format stream-json`), and a
+run that reaches either ends `blocked` with nothing kept (ADR 0085 D6).
 """
 import argparse
 import datetime
@@ -122,13 +124,22 @@ REVIEW_TIMEOUT = 600
 # `--tools` takes a list, so nothing positional may follow it: the prompt is given first (`-p <prompt>`), and
 # every argument after `--tools ""` is an option. An option the installed version does not know makes the
 # process exit non-zero, which ends the run `blocked`: it fails closed.
+# `--max-turns 1` (ADR 0085 D6) follows the budget: the reviewer has no tool, so it answers in one turn, and
+# a second turn would mean something is wrong. It is documented in the CLI reference, not in `--help`.
 REVIEW_FLAGS = ["--tools", "", "--strict-mcp-config", "--disable-slash-commands"]
 REVIEW_PLACEHOLDERS = ("TYPE", "ISSUE_NUMBER", "ALLOW", "DENY", "MAX_LINES", "MAX_FILES", "AUTHOR_RULES",
                        "ISSUE_FENCE_OPEN", "ISSUE_TITLE", "ISSUE_BODY", "ISSUE_FENCE_CLOSE",
                        "DIFF_FENCE_OPEN", "DIFF", "DIFF_FENCE_CLOSE")
 
 TYPE_REQUIRED = ("schema", "name", "label", "description", "allow", "deny", "gates", "limits", "prompt",
-                 "agent_tools", "toolchain")
+                 "agent_tools", "toolchain", "max_turns", "max_tool_calls")
+# Run limits of the author's model call (ADR 0085 D6). Every type states both; these bound what it may state.
+MAX_TURNS_CAP = 100
+MAX_TOOL_CALLS_CAP = 400
+# The reviewer has no tool, so one turn is all it can use.
+REVIEW_MAX_TURNS = 1
+# Between SIGTERM and SIGKILL when the author is stopped at its tool-call limit or its timeout.
+STOP_GRACE = 10.0
 TYPE_OPTIONAL = ("agent_deny_tools", "review")
 NAME_RX = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 GLOB_RX = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._*-]+)*$")
@@ -212,6 +223,9 @@ def type_problems(stem: str, doc, root: str = None, protected: list = None) -> l
         # `"review": true`; it has no way to say false.
         out.append("`review` can only be true: the independent review is part of every run (ADR 0084 D2) "
                    "and a task type cannot switch it off")
+    for k, cap in (("max_turns", MAX_TURNS_CAP), ("max_tool_calls", MAX_TOOL_CALLS_CAP)):
+        if type(doc[k]) is not int or not 0 < doc[k] <= cap:
+            out.append(f"`{k}` must be a positive integer, at most {cap} (ADR 0085 D6)")
     if doc["toolchain"] not in TOOLCHAINS:
         out.append(f"`toolchain` must be one of {', '.join(TOOLCHAINS)}")
     prompt = doc["prompt"]
@@ -817,44 +831,71 @@ def leaked(texts: list, env=None) -> bool:
     return any(k in (t or "") for k in keys for t in texts)
 
 
-def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: int) -> tuple:
+def _agentstream():
+    """tools/factory/agentstream.py: runs the author and reads its stream (ADR 0085 D6). Imported on first use."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import agentstream
+    return agentstream
+
+
+def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: int, trace: dict = None) -> tuple:
     """Start the agent the way heal.invoke_agent does (same env allow-list, same key rule, same permission
     mode and spend cap), with this type's tool list instead of the heal loop's. Returns (exit code, log tail,
-    {"cost_usd", "usage"}): what the agent REPORTED it cost, None when it reported nothing. Never 0 for unknown.
+    spend). `spend` holds "cost_usd" and "usage": what the agent REPORTED it cost, None when it reported
+    nothing. Never 0 for unknown.
+
+    The model is started with `--max-turns <type max_turns>` and `--output-format stream-json --verbose`, and
+    tools/factory/agentstream.py counts its tool calls and stops it past `max_tool_calls` (ADR 0085 D6). Then
+    `spend` also holds "limit" (None, "turns" or "tool_calls") with its "limit_reason", "tool_calls", "turns"
+    and "subtype". A stopped run wrote no result line: its cost is not reported. `trace`
+    (agentstream.trace_config) adds tool.invoked / tool.completed events; it never changes the outcome.
 
     In gateway mode (tools/factory/gateway.py) the model process gets the gateway environment instead of the
-    API key, and the third value also holds "gateway": True and the result's "subtype". The command line is
-    the same."""
+    API key, and `spend` also holds "gateway": True. The command line is the same.
+
+    A `cmd:` agent (tests, local experiments) is a shell command run as before, with no stream and no limit."""
     cost = _cost()
     env = heal.safe_env(FACTORY_PROMPT_FILE=prompt_file, FACTORY_WORKTREE=wt)
     gw = model_credentials(env) if agent == "claude" else {"on": False}
-    if agent == "claude":
-        # The model credential is the ONLY secret the agent process gets (model_credentials). In CI the API
-        # key is the auth; locally it is forwarded only on request, so a stray key in a dev shell does not
-        # outrank the logged-in session.
-        if os.environ.get("CLAUDE_CONFIG_DIR"):
-            env["CLAUDE_CONFIG_DIR"] = os.environ["CLAUDE_CONFIG_DIR"]
-        with open(prompt_file, encoding="utf-8") as f:
-            prompt = f.read()
-        cmd = ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--max-budget-usd", budget_usd(),
-               "--allowedTools", t["agent_tools"]]
-        if t.get("agent_deny_tools"):
-            cmd += ["--disallowedTools", t["agent_deny_tools"]]
-        cmd += cost.OUTPUT_FLAGS   # JSON output carries the reported cost (cost.py names the documentation)
-    elif agent.startswith("cmd:"):
-        cmd = ["bash", "-c", agent[4:]]
-    else:
+    if agent.startswith("cmd:"):
+        try:
+            p = subprocess.run(["bash", "-c", agent[4:]], cwd=wt, env=env, capture_output=True, text=True,
+                               timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 124, f"the agent did not finish in {timeout} s", {"cost_usd": None, "usage": None}
+        log, cost_usd, usage = cost.agent_log(p.stdout, p.stderr, json_output=False)
+        return p.returncode, log, {"cost_usd": cost_usd, "usage": usage}
+    if agent != "claude":
         raise ValueError(agent)
-    try:
-        p = subprocess.run(cmd, cwd=wt, env=env, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        # It spent something before it was stopped, and said nothing: not reported.
-        return 124, f"the agent did not finish in {timeout} s", {"cost_usd": None, "usage": None}
-    log, cost_usd, usage = cost.agent_log(p.stdout, p.stderr, json_output=agent == "claude")
+    stream = _agentstream()
+    # The model credential is the ONLY secret the agent process gets (model_credentials). In CI the API
+    # key is the auth; locally it is forwarded only on request, so a stray key in a dev shell does not
+    # outrank the logged-in session.
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        env["CLAUDE_CONFIG_DIR"] = os.environ["CLAUDE_CONFIG_DIR"]
+    with open(prompt_file, encoding="utf-8") as f:
+        prompt = f.read()
+    cmd = ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--max-budget-usd", budget_usd(),
+           "--allowedTools", t["agent_tools"]]
+    if t.get("agent_deny_tools"):
+        cmd += ["--disallowedTools", t["agent_deny_tools"]]
+    # The turn limit and the stream the tool calls are counted from; the result line still carries the cost.
+    cmd += stream.turn_flags(t["max_turns"]) + stream.FLAGS
+    o = stream.run_stream(cmd, wt, env, timeout, t["max_tool_calls"], trace=trace, grace=STOP_GRACE)
+    log, cost_usd, usage, subtype = cost.stream_log(o)
+    limit, why = stream.limit_reason(o, t["max_turns"], t["max_tool_calls"])
+    spend = {"cost_usd": cost_usd, "usage": usage, "subtype": subtype, "limit": limit, "limit_reason": why,
+             "tool_calls": o["tool_calls"], "turns": o["turns"], "trace_ok": o["trace_ok"]}
     if gw["on"]:
-        return p.returncode, log, {"cost_usd": cost_usd, "usage": usage, "gateway": True,
-                                   "subtype": cost.parse_result(p.stdout)["subtype"]}
-    return p.returncode, log, {"cost_usd": cost_usd, "usage": usage}
+        spend["gateway"] = True
+    rc = o["exit_code"]
+    if o["stopped_for"] == "timeout":
+        # It spent something before it was stopped, and said nothing: not reported.
+        return 124, f"the agent did not finish in {timeout} s", dict(spend, cost_usd=None, usage=None)
+    if limit == "tool_calls":
+        spend.update(cost_usd=None, usage=None)    # stopped mid-turn: the result line was never written
+    return rc, log, spend
 
 
 def model_credentials(env: dict) -> dict:
@@ -881,7 +922,8 @@ INVOKED = [False]   # set the moment an agent process is about to start; survive
 
 
 def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_root: str = None,
-              timeout: int = 1800, run_gates: bool = False, base: str = "HEAD", log_dir: str = None) -> dict:
+              timeout: int = 1800, run_gates: bool = False, base: str = "HEAD", log_dir: str = None,
+              trace: dict = None) -> dict:
     """One agent run. Returns {state, reason, invoked, ...}; `state` is one of STATES, or `dry_run` for
     `--agent none`. `emit` receives factory.patch + meta.json, and only when the state is success: it is the
     one directory factory.yml hands to the next job. The prompt and the agent's output go to `log_dir`,
@@ -937,13 +979,16 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
         # it is written now so that a job that times out is still recorded at 0, not at its per-run cap.
         res["gateway"] = True
         emit_outputs(gateway="true", cost=cost.fmt(0.0))
-    rc, agent_out, spend = invoke_agent(heal, agent, wt, prompt_file, t, timeout)
+    rc, agent_out, spend = invoke_agent(heal, agent, wt, prompt_file, t, timeout, **({"trace": trace} if trace else {}))
     if gw["on"]:
         spend = dict(spend, cost_usd=0.0)
     with open(os.path.join(log_dir, "agent.log"), "w", encoding="utf-8") as f:
         f.write(agent_out)
     # None = the agent reported no cost. It stays None all the way to the record comment (`unreported`).
     res.update(cost_usd=spend["cost_usd"], usage=spend["usage"])
+    for k in ("tool_calls", "turns"):
+        if k in spend:
+            res[k] = spend[k]
     if cost.fmt(spend["cost_usd"]) and not gw["on"]:
         emit_outputs(cost=cost.fmt(spend["cost_usd"]))   # now, like `invoked`: the money is already spent
 
@@ -959,6 +1004,10 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
         with open(os.path.join(log_dir, "agent.log"), "w", encoding="utf-8") as f:
             f.write("(withheld: the output held a credential)\n")
         return end("flawed", "the agent's output held a credential; nothing was kept")
+    if spend.get("limit"):
+        # ADR 0085 D6: a run at its turn or tool-call limit did not finish its task. Nothing it produced is
+        # kept (no commit, no patch, no meta.json), whatever its exit code; the run is blocked, not flawed.
+        return end("blocked", spend["limit_reason"])
     if gw["on"] and (rc != 0 or spend.get("subtype") not in (None, "", "success")):
         # A refusal by the gateway (a rate limit, the day's allowance, an unknown model), an upstream error or
         # a model that could not finish: nothing was judged, so the run is blocked, never flawed.
@@ -1115,7 +1164,8 @@ def invoke_reviewer(heal, reviewer: str, prompt_file: str, cwd: str, timeout: in
             env["CLAUDE_CONFIG_DIR"] = os.environ["CLAUDE_CONFIG_DIR"]
         with open(prompt_file, encoding="utf-8") as f:
             prompt = f.read()
-        cmd = ["claude", "-p", prompt] + REVIEW_FLAGS + ["--max-budget-usd", review_budget_usd()] + cost.OUTPUT_FLAGS
+        cmd = (["claude", "-p", prompt] + REVIEW_FLAGS + ["--max-budget-usd", review_budget_usd(),
+                                                           "--max-turns", str(REVIEW_MAX_TURNS)] + cost.OUTPUT_FLAGS)
     elif reviewer.startswith("cmd:"):
         cmd = ["bash", "-c", reviewer[4:]]
     else:
@@ -1428,6 +1478,8 @@ def main(argv=None) -> int:
             p.add_argument("--agent-timeout", type=int, default=1800)
             p.add_argument("--wt-root")
             p.add_argument("--run-gates", action="store_true", help="local use: also run the type's gates in the worktree")
+            p.add_argument("--trace", help="append the author's tool.invoked / tool.completed events (ADR 0085) "
+                                           "to this file; a trace that cannot be written never fails the run")
     rv = sub.add_parser("review", help="the independent review: reads the patch as text, never applies or runs it")
     rv.add_argument("--type", required=True)
     rv.add_argument("--event", "--issue-file", dest="event")
@@ -1499,8 +1551,10 @@ def main(argv=None) -> int:
         t, issue = load_type(a.type), read_issue(a.event)
         log_dir = a.log_dir or os.path.join(a.emit, os.pardir, "log")
         try:
+            tr = _agentstream().trace_config(a.trace, "factory", t["name"], f"issue:{issue['number']}") \
+                if a.trace else None
             res = run_agent(t, issue, a.agent, a.emit, wt_root=a.wt_root, timeout=a.agent_timeout,
-                            run_gates=a.run_gates, log_dir=log_dir)
+                            run_gates=a.run_gates, log_dir=log_dir, trace=tr)
         except Exception as e:  # noqa: BLE001  (a harness failure is still a recorded outcome, never a silent stop)
             res = {"state": "blocked", "reason": public(f"harness error: {type(e).__name__}: {e}"),
                    "invoked": INVOKED[0], "cost_usd": None}

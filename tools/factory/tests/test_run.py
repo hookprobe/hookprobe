@@ -27,6 +27,8 @@ import autofix_guard  # noqa: E402
 import g0_wiring  # noqa: E402
 import lessons  # noqa: E402
 import run  # noqa: E402
+import agentstream  # noqa: E402
+from tests import streamfake as sf  # noqa: E402
 
 DOCS_FIX = run.load_type("docs-fix")
 PROTECTED = run.load_protected()
@@ -993,19 +995,22 @@ class Agent(unittest.TestCase):
 
     def test_the_claude_command_uses_the_type_tools_and_the_budget_cap(self):
         seen = {}
-
-        def fake_run(cmd, **kw):
-            seen.update(cmd=cmd, env=kw["env"])
-            return subprocess.CompletedProcess(cmd, 0, "", "")
         with tempfile.TemporaryDirectory() as d:
             pf = os.path.join(d, "p.md")
             with open(pf, "w") as f:
                 f.write("PROMPT; $(id)")
             env = {"ANTHROPIC_API_KEY": FAKE_KEY, "CI": "true", "FACTORY_MAX_BUDGET_USD": "2.5",
                    "GH_TOKEN": "ghs_x"}
-            with patch.dict(os.environ, env), patch.object(run.subprocess, "run", fake_run):
+            with patch.dict(os.environ, env), sf.patch_stream(agentstream, sf.stream(1), seen=seen):
                 run.invoke_agent(run._heal(), "claude", d, pf, DOCS_FIX, 60)
         cmd = seen["cmd"]
+        # the run limits of the type (ADR 0085 D6): turns on the command line, tool calls counted from the stream
+        self.assertEqual(cmd[cmd.index("--max-turns") + 1], str(DOCS_FIX["max_turns"]))
+        self.assertEqual(cmd[cmd.index("--output-format") + 1], "stream-json")
+        self.assertIn("--verbose", cmd)
+        self.assertEqual(seen["max_tool_calls"], DOCS_FIX["max_tool_calls"])
+        self.assertIs(seen["popen_kw"]["start_new_session"], True)                # its own process group
+        self.assertEqual(seen["popen_kw"]["stdin"], subprocess.DEVNULL)
         self.assertEqual(cmd[:3], ["claude", "-p", "PROMPT; $(id)"])        # an argument, never a shell string
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "acceptEdits")
         self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "2.5")
@@ -1297,7 +1302,7 @@ class Review(unittest.TestCase):
         self.assertEqual(cmd[:2], ["claude", "-p"])
         self.assertIn("UNTRUSTED PATCH", cmd[2])                                 # one argument, never a shell string
         self.assertEqual(cmd[3:], ["--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-                                   "--max-budget-usd", "0.75", "--output-format", "json"])
+                                   "--max-budget-usd", "0.75", "--max-turns", "1", "--output-format", "json"])
         self.assertEqual(run.REVIEW_FLAGS[:2], ["--tools", ""])
         for never in ("--allowedTools", "--allowed-tools", "--permission-mode", "--dangerously-skip-permissions",
                       "--add-dir", "--mcp-config", "--continue", "--resume", "--agents", "--plugin-dir", "--settings"):

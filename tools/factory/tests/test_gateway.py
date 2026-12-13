@@ -19,9 +19,11 @@ import yaml
 FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(FACTORY))
 sys.path[:0] = [FACTORY, os.path.join(ROOT, "tools", "ci"), os.path.join(ROOT, "tools", "ci", "heal")]
+import agentstream  # noqa: E402
 import cost  # noqa: E402
 import gateway  # noqa: E402
 import run  # noqa: E402
+from tests import streamfake as sf  # noqa: E402
 
 # Not credentials. Assembled at run time so that no literal in this file has the shape of a key.
 FAKE_KEY = "-".join(("sk", "test", "0123456789abcdef"))
@@ -175,10 +177,13 @@ class Settings(unittest.TestCase):
         for never in ("urllib", "http.client", "socket", "requests", "subprocess", "curl"):
             self.assertNotIn(never, src.split('"""', 2)[2], never)   # the code, after the module's own description
         self.assertEqual(sorted(set(re.findall(r"^import (\w+)", src, re.M))), ["os", "re", "sys"])
-        # no option that limits turns exists in the client's help, so none is passed (and none is invented)
+        # `--max-turns` exists (CLI reference; not in `--help`): both callers pass it (ADR 0085 D6), and the
+        # module no longer claims that no such option exists
         for path in (os.path.join(FACTORY, "run.py"), os.path.join(ROOT, "tools", "ci", "heal", "heal.py")):
             with open(path) as f:
-                self.assertNotIn("--max-turns", f.read(), path)
+                self.assertIn('"--max-turns"', f.read(), path)
+        self.assertNotIn("No turn limit is set", src)
+        self.assertIn("https://code.claude.com/docs/en/cli-reference.md", src)
 
     def test_no_literal_here_has_the_shape_of_a_key(self):
         for fn in ("gateway.py", os.path.join("tests", "test_gateway.py")):
@@ -192,16 +197,12 @@ class Settings(unittest.TestCase):
 class AuthorCall(unittest.TestCase):
     def invoke(self, environ, rc=0, stdout=""):
         seen = {}
-
-        def fake_run(cmd, **kw):
-            seen.update(cmd=cmd, env=kw["env"])
-            return subprocess.CompletedProcess(cmd, rc, stdout, "")
         with tempfile.TemporaryDirectory() as d:
             pf = os.path.join(d, "p.md")
             with open(pf, "w") as f:
                 f.write("PROMPT")
             with patch.dict(os.environ, dict(OFF_ENV, GH_TOKEN="ghs_x", **environ)), \
-                    patch.object(run.subprocess, "run", fake_run):
+                    sf.patch_stream(agentstream, stdout, rc, seen=seen):
                 got = run.invoke_agent(run._heal(), "claude", d, pf, DOCS_FIX, 60)
         return got, seen
 
