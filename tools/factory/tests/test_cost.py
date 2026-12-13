@@ -444,14 +444,16 @@ class Spend(unittest.TestCase):
         self.assertIn(f"repos/o/r/issues/comments?since={SINCE}", gh.calls[0][2])
         for word in run.COMMENT_WORDS:
             self.assertIn(f'contains("{word}")', gh.calls[0][4])
-        self.assertEqual((s["month"], s["usd"], s["usd_capped"]), ("2026-12", 3.75, 6.75))
+        self.assertEqual((s["month"], s["usd"], s["usd_capped"]), ("2026-12", 3.75, 7.75))   # the unreported factory run: 3 (author) + 1 (review)
         text = spend.render(s)
-        for must in ("heal", "factory", "no reported cost   1", "before cost recording   1", "$3.7500", "$6.7500",
+        for must in ("heal", "factory", "no reported cost   1", "before cost recording   1", "$3.7500", "$7.7500",
                      "not the bill"):
             self.assertIn(must, text)
         # the per-run cap of a factory run follows the repository variable
         s = spend.month("o/r", "2026-12", gh, env={"FACTORY_MAX_BUDGET_USD": "10"})
-        self.assertEqual(s["usd_capped"], 3.75 + 10)
+        self.assertEqual(s["usd_capped"], 3.75 + 10 + 1)
+        s = spend.month("o/r", "2026-12", gh, env={"FACTORY_MAX_BUDGET_USD": "10", "FACTORY_REVIEW_BUDGET_USD": "2.5"})
+        self.assertEqual(s["usd_capped"], 3.75 + 10 + 2.5)
         with self.assertRaises(ValueError):
             spend.month("not a repo", "2026-12", gh)
         with self.assertRaises(RuntimeError):
@@ -460,17 +462,17 @@ class Spend(unittest.TestCase):
     def cli(self, argv, comments=(), fail=False):
         out, err = io.StringIO(), io.StringIO()
         with patch.object(run, "gh", FakeGh(comments, fail)), contextlib.redirect_stdout(out), \
-                contextlib.redirect_stderr(err), patch.dict(os.environ, {"FACTORY_MAX_BUDGET_USD": ""}):
+                contextlib.redirect_stderr(err), patch.dict(os.environ, {"FACTORY_MAX_BUDGET_USD": "", "FACTORY_REVIEW_BUDGET_USD": ""}):
             return spend.main(argv), out.getvalue() + err.getvalue()
 
     def test_command_line_month_and_check(self):
-        cs = [factory_run("1.25"), heal_run(), factory_run(None)]      # 3.75 reported, 6.75 for the cap
+        cs = [factory_run("1.25"), heal_run(), factory_run(None)]      # 3.75 reported, 7.75 for the cap
         rc, text = self.cli(["month", "--repo", "o/r", "--month", "2026-12"], cs)
         self.assertEqual(rc, 0)
         self.assertIn("reported total   $3.7500", text)
         self.assertEqual(self.cli(["check", "--repo", "o/r", "--month", "2026-12", "--limit", "300"], cs)[0], 0)
-        self.assertEqual(self.cli(["check", "--repo", "o/r", "--month", "2026-12", "--limit", "6.76"], cs)[0], 0)
-        rc, text = self.cli(["check", "--repo", "o/r", "--month", "2026-12", "--limit", "6.75"], cs)   # >= is over
+        self.assertEqual(self.cli(["check", "--repo", "o/r", "--month", "2026-12", "--limit", "7.76"], cs)[0], 0)
+        rc, text = self.cli(["check", "--repo", "o/r", "--month", "2026-12", "--limit", "7.75"], cs)   # >= is over
         self.assertEqual(rc, 1)
         self.assertIn("OVER", text)
         # the unreported run is what takes it over a limit that the reported dollars are under
@@ -545,9 +547,11 @@ class DollarCap(unittest.TestCase):
         self.assertEqual(self.claim(cs, usd="0")[0]["proceed"], "true")              # not a value in (0, 5000]: default
 
     def test_unreported_runs_count_at_their_cap_for_the_refusal(self):
-        cs = [factory_run(None)] * 3          # nothing reported: $0 known, $9 at the default per-run cap
-        self.assertEqual(self.claim(cs, usd="9")[0]["state"], "blocked")
-        self.assertEqual(self.claim(cs, usd="9.01")[0]["proceed"], "true")
+        # nothing reported: $0 known, $12 at the default per-run caps (author 3 + independent review 1)
+        cs = [factory_run(None)] * 3
+        self.assertEqual(self.claim(cs, usd="12")[0]["state"], "blocked")
+        self.assertEqual(self.claim(cs, usd="12.01")[0]["proceed"], "true")
+        self.assertEqual(self.claim(cs, usd="14", env={"FACTORY_REVIEW_BUDGET_USD": "2"})[0]["state"], "blocked")
         res, _ = self.claim(cs, usd="50", env={"FACTORY_MAX_BUDGET_USD": "20"})
         self.assertEqual(res["state"], "blocked")
         self.assertIn("3 run(s) reported no cost", res["reason"])
@@ -695,8 +699,12 @@ class Workflow(unittest.TestCase):
         env = self.jobs["record"]["steps"][-1]["env"]
         self.assertEqual(env["R_COST"], "${{ needs.agent.outputs.cost }}")
         # it reaches a script through env: only, and run.py checks it before use
-        self.assertEqual(self.text.count("outputs.cost"), 2)
+        # the review's cost travels the same way, beside it
+        self.assertEqual(self.jobs["review"]["outputs"]["cost"], "${{ steps.run.outputs.cost }}")
+        self.assertEqual(env["R_REVIEW_COST"], "${{ needs.review.outputs.cost }}")
+        self.assertEqual(self.text.count("outputs.cost"), 4)
         import inspect
+        self.assertIn("cost.checked(review_cost_raw)", inspect.getsource(run.record_comment))
         self.assertIn("cost.checked(cost_raw)", inspect.getsource(run.record_comment))
         self.assertIn('cost_raw=f.get("cost", "")', inspect.getsource(run.main))
 

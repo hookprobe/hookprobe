@@ -3,7 +3,7 @@
 .github/workflows/factory.yml. A scenario executes the workflow's own `run:` scripts in scratch clones; no
 model is started and nothing leaves the machine.
 
-Gate g0 runs this file, so only a few scenarios run here (SMOKE: about a second of processor time each, side
+Gate g0 runs this file, so only a few scenarios run here (SMOKE: a few seconds of processor time each, side
 by side). `tools/factory/drill.sh` runs every scenario and the self-test, in which broken copies of the
 workflow must each make the drill fail. FACTORY_DRILL_FULL=1 runs that whole set from here as well."""
 import json
@@ -24,12 +24,15 @@ with open(drill.WORKFLOW, encoding="utf-8") as _f:
     WORKFLOW_TEXT = _f.read()
 
 FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
-# One run that proposes, one that stops before a model, one that stops at the overlap check, one hostile.
-SMOKE = ("success", "blocked-no-key", "blocked-overlap", "hostile-issue")
+# One run that proposes, one that stops before a model, and two that the independent review stops (a refusal;
+# an answer bent out of shape by text in the patch). The overlap and hostile-issue scenarios are in the full set.
+SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
-            "hostile-issue": "success", "hostile-issue-manual": "manual", "not-a-type": "(none)",
+            "hostile-issue": "success", "hostile-issue-manual": "manual", "review-no-objection": "success",
+            "review-refuse": "flawed", "review-garbage-output": "flawed", "review-injection": "flawed",
+            "review-crash": "blocked", "not-a-type": "(none)",
             "unknown-factory-label": "(none)"}
 
 
@@ -43,7 +46,8 @@ class Scenarios(unittest.TestCase):
     def test_every_scenario_has_an_expected_end_and_the_named_ones_exist(self):
         self.assertEqual(set(EXPECTED), set(drill.SCENARIOS))
         for must in ("success", "flawed-scope", "flawed-protected", "manual", "blocked-no-key", "blocked-cap",
-                     "blocked-spend", "blocked-unauthorised", "blocked-overlap", "hostile-issue"):
+                     "blocked-spend", "blocked-unauthorised", "blocked-overlap", "hostile-issue", "review-refuse",
+                     "review-garbage-output", "review-no-objection", "review-injection"):
             self.assertIn(must, drill.SCENARIOS)
         self.assertLessEqual(set(SMOKE), set(drill.SCENARIOS))
 
@@ -70,7 +74,7 @@ class Scenarios(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             muts = drill.mutated_workflows(d)
             self.assertEqual(set(muts), set(drill.MUTATIONS))
-            self.assertGreaterEqual(len(muts), 14)
+            self.assertGreaterEqual(len(muts), 24)
             for name, (scen, path, words) in muts.items():
                 self.assertIn(scen, drill.SCENARIOS, name)
                 with open(path, encoding="utf-8") as f:
