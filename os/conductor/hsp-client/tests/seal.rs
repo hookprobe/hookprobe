@@ -5,6 +5,7 @@ use hsp_client::seal::*;
 use hsp_client::BLOCK;
 use std::collections::HashSet;
 
+const CONTENT: Content = Content { chunks: 3, root: [0x5a; 32] };
 const PLACE: Place = Place { namespace: 1, object: 42, generation: 3 };
 
 fn key(seed: u8) -> Key {
@@ -96,7 +97,7 @@ fn derived_keys_do_not_repeat_across_places_and_uses() {
                     assert!(seen.insert(sealed(&k, &place, index, &[])[..32].to_vec()));
                 }
                 let mut m = [0u8; MANIFEST_OVERHEAD + 30];
-                seal_manifest(&Wrap { namespace_key: &key(9), epoch: 1, salt: &[0; 32] }, &k, &place, 0, &[0; 30], &mut m).unwrap();
+                seal_manifest(&Wrap { namespace_key: &key(9), epoch: 1, salt: &[0; 32] }, &k, &place, &Content { chunks: 0, root: [0; 32] }, &[0; 30], &mut m).unwrap();
                 assert!(seen.insert(m[HEAD + WRAPPED..][..32].to_vec()));
             }
         }
@@ -109,13 +110,13 @@ fn a_manifest_opens_with_the_namespace_key_and_nothing_else() {
     let (ns, object_key, salt) = (key(50), key(60), [3u8; 32]);
     let plain = b"name: holiday.jpg, 3 chunks";
     let mut stored = vec![0u8; plain.len() + MANIFEST_OVERHEAD];
-    assert_eq!(seal_manifest(&Wrap { namespace_key: &ns, epoch: 7, salt: &salt }, &object_key, &PLACE, 3, plain, &mut stored), Ok(stored.len()));
+    assert_eq!(seal_manifest(&Wrap { namespace_key: &ns, epoch: 7, salt: &salt }, &object_key, &PLACE, &CONTENT, plain, &mut stored), Ok(stored.len()));
     assert_eq!(epoch_of(&stored), Ok(7));
     assert!(!stored.windows(8).any(|w| w == &plain[..8]));
     {
         let mut s = stored.clone();
-        let (k, chunks, m) = open_manifest(&ns, &PLACE, &mut s).unwrap();
-        assert_eq!((chunks, m), (3, &plain[..]));
+        let (k, content, m) = open_manifest(&ns, &PLACE, &mut s).unwrap();
+        assert_eq!((content, m), (CONTENT, &plain[..]));
         // The key that came out opens a chunk sealed with the one that went in.
         let mut c = sealed(&object_key, &PLACE, 0, b"x");
         assert_eq!(open_chunk(&k, &PLACE, 0, &mut c), Ok(&b"x"[..]));
@@ -138,10 +139,70 @@ fn a_manifest_opens_with_the_namespace_key_and_nothing_else() {
     // The same generation sealed again with another object key and another salt: another wrapping key, so the
     // wrapped keys share nothing (no key and nonce are used twice).
     let mut again = vec![0u8; stored.len()];
-    seal_manifest(&Wrap { namespace_key: &ns, epoch: 7, salt: &[4u8; 32] }, &key(61), &PLACE, 3, plain, &mut again).unwrap();
+    seal_manifest(&Wrap { namespace_key: &ns, epoch: 7, salt: &[4u8; 32] }, &key(61), &PLACE, &CONTENT, plain, &mut again).unwrap();
     let x: Vec<u8> = stored[HEAD + 32..HEAD + 64].iter().zip(&again[HEAD + 32..HEAD + 64]).map(|(a, b)| a ^ b).collect();
     let k: Vec<u8> = (0..32u8).map(|i| (i.wrapping_mul(7).wrapping_add(60)) ^ (i.wrapping_mul(7).wrapping_add(61))).collect();
     assert_ne!(x, k, "the two wrapped keys are not under one keystream");
     // The largest manifest the node takes (1,024 bytes) leaves this much for the caller.
-    assert_eq!(1024 - MANIFEST_OVERHEAD, 920);
+    assert_eq!(1024 - MANIFEST_OVERHEAD, 888);
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The tree by RFC 9162's own definition, recursively: the split is the largest power of two below the count.
+fn by_definition(leaves: &[Vec<u8>]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    match leaves.len() {
+        0 => Sha256::digest([]).into(),
+        1 => Sha256::new_with_prefix([0u8]).chain_update(&leaves[0]).finalize().into(),
+        n => {
+            let k = (n - 1).next_power_of_two() / 2;
+            let k = if k == 0 { 1 } else { k };
+            let k = if k * 2 < n { k * 2 } else { k };
+            Sha256::new_with_prefix([1u8]).chain_update(by_definition(&leaves[..k])).chain_update(by_definition(&leaves[k..])).finalize().into()
+        }
+    }
+}
+
+#[test]
+fn the_tree_is_rfc_9162s() {
+    // The Certificate Transparency reference leaves and the roots of their first 1 to 8 (the published vectors).
+    let leaves: Vec<Vec<u8>> = ["", "00", "10", "2021", "3031", "40414243", "5051525354555657", "606162636465666768696a6b6c6d6e6f"]
+        .iter()
+        .map(|h| (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect())
+        .collect();
+    let roots = [
+        "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        "fac54203e7cc696cf0dfcb42c92a1d9dbaf70ad9e621f4bd8d98662f00e3c125",
+        "aeb6bcfe274b70a14fb067a5e5578264db0fa9b51af5e0ba159158f329e06e77",
+        "d37ee418976dd95753c1c73862b9398fa2a2cf9b4ff0fdfe8b30cd95209614b7",
+        "4e3bbb1f7b478dcfe71fb631631519a3bca12c9aefca1612bfce4c13a86264d4",
+        "76e67dadbcdf1e10e1b74ddc608abd2f98dfb16fbce75277b5232a127f2087ef",
+        "ddb89be403809e325750d3d263cd78929c2942b7942a34b77e122c9594a74c8c",
+        "5dc9da79a70659a9ad559cb701ded9a2ab9d823aad2f4960cfe370eff4604328",
+    ];
+    let mut t = Tree::new();
+    assert_eq!(hex(&t.root()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    for (leaf, root) in leaves.iter().zip(roots) {
+        t.chunk(leaf).unwrap();
+        assert_eq!(hex(&t.root()), root);
+    }
+    // Every count up to 300 against the definition; a chunk fed in pieces is the same chunk.
+    let many: Vec<Vec<u8>> = (0..300u32).map(|i| i.to_le_bytes().repeat(i as usize % 7)).collect();
+    let mut t = Tree::new();
+    for (i, leaf) in many.iter().enumerate() {
+        assert_eq!(t.root(), by_definition(&many[..i]), "{i} chunks");
+        let (a, b) = leaf.split_at(leaf.len() / 2);
+        t.update(a);
+        t.update(b);
+        t.end_chunk().unwrap();
+    }
+    // The most chunks an object has, and one more.
+    let mut t = Tree::new();
+    for _ in 0..65_536 {
+        t.chunk(b"x").unwrap();
+    }
+    assert_eq!(t.chunk(b"x"), Err(Error::Size));
 }
