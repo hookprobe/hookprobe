@@ -212,7 +212,9 @@ def main() -> int:
                 if not anc:
                     break
                 try:
-                    acounts, aerrors = run_clippy(export_tree(root, anc), broken, os.path.join(tr, f"base-{n}"))
+                    # its own source dir and target dir per ancestor, both stable across runs (see export_tree)
+                    adir = export_tree(root, anc, os.path.join(tr, f"base-{n}-src"))
+                    acounts, aerrors = run_clippy(adir, broken, os.path.join(tr, f"base-{n}"))
                 except RuntimeError:
                     continue
                 if not aerrors:
@@ -229,11 +231,16 @@ def main() -> int:
             print(f"  note: the base {base[:12]} does not compile with {broken}; those feature sets are compared with its ancestor {anc[:12]}, the nearest that does")
         viol, impr = compare(counts, base_doc)
         print(f"clippy findings: head {total} vs base {base[:12]} {sum(bcounts.values())} (same toolchain)")
+        # A compile error with no code (a syntax error, borrowck's "lifetime may not live long enough") is in no
+        # count, so it is never a ratchet violation: the head's errors fail the gate on their own, as they do
+        # against the stored baseline below.
+        for e in errors:
+            print(f"  ERROR-LEVEL: {e}")
         for v in viol:
             print(f"  RATCHET VIOLATION (new vs base): {v}")
         if impr:
             print(f"  improved ({len(impr)}): {impr[:6]}{' ...' if len(impr) > 6 else ''}")
-        return 1 if viol else 0
+        return 1 if (viol or errors) else 0
     if a.update:
         if errors:
             print("refusing --update with error-level findings:\n  " + "\n  ".join(errors))

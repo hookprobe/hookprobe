@@ -2,8 +2,11 @@
 import json
 import os
 import sys
+import contextlib
+import io
 import tempfile
 import unittest
+from unittest import mock
 
 CI = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROOT = os.path.abspath(os.path.join(CI, "..", ".."))
@@ -127,6 +130,104 @@ class ClippyRatchet(unittest.TestCase):
         self.assertEqual(dict(counts), {})
         self.assertEqual(len(errs), 1)
         self.assertTrue(errs[0].startswith("kernel@netsvc:"))
+
+
+def codeless_error(fs, crate="kernel"):
+    return f"{crate}@{fs}: error at kernel/src/http.rs:1067"
+
+
+class ClippyRatchetMain(unittest.TestCase):
+    """main() against a base commit, with cargo and git replaced: `run_clippy` answers per source tree."""
+    BASE = "b" * 40
+
+    def run_main(self, results, ancestors=()):
+        """results: {source dir basename or "head": (counts, errors) | RuntimeError} -> (rc, stdout, mocks)."""
+        tr = tempfile.mkdtemp()
+        self.addCleanup(clippy_ratchet.shutil.rmtree, tr, ignore_errors=True)
+        root = tempfile.mkdtemp()
+        self.addCleanup(clippy_ratchet.shutil.rmtree, root, ignore_errors=True)
+        calls = []
+
+        def fake_clippy(src_root, featuresets, target_root):
+            name = "head" if src_root == root else os.path.basename(src_root)
+            calls.append((name, list(featuresets), os.path.relpath(target_root, tr)))
+            r = results[name]
+            if isinstance(r, Exception):
+                raise r
+            return clippy_ratchet.collections.Counter(r[0]), list(r[1])
+
+        def fake_git(_root, *args):
+            # only `rev-parse -q --verify <base>~<n>` is asked of git once the base is resolved
+            n = int(args[-1].rsplit("~", 1)[1])
+            return mock.Mock(stdout=(ancestors[n - 1] + "\n") if n <= len(ancestors) else "", returncode=0)
+
+        out = io.StringIO()
+        with mock.patch.object(clippy_ratchet, "run_clippy", side_effect=fake_clippy), \
+                mock.patch.object(clippy_ratchet, "resolve_base", return_value=self.BASE), \
+                mock.patch.object(clippy_ratchet, "git", side_effect=fake_git), \
+                mock.patch.object(clippy_ratchet, "export_tree", autospec=True, side_effect=lambda r, sha, d: d) as exp, \
+                mock.patch.dict(os.environ, {"CI_TARGET_ROOT": tr}), \
+                mock.patch.object(sys, "argv", ["clippy_ratchet.py", "--root", root]), \
+                contextlib.redirect_stdout(out):
+            rc = clippy_ratchet.main()
+        exported = [(c.args[1], os.path.relpath(c.args[2], tr)) for c in exp.call_args_list]
+        return rc, out.getvalue(), calls, exported
+
+    def test_equal_head_and_base_pass(self):
+        c = {("kernel@netsvc", "clippy::op_ref"): 2}
+        rc, out, _, exported = self.run_main({"head": (c, []), "base-src": (c, [])})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(exported, [(self.BASE, "base-src")])
+
+    def test_new_finding_vs_base_fails(self):
+        rc, out, _, _ = self.run_main({"head": ({("kernel@netsvc", "clippy::op_ref"): 3}, []),
+                                       "base-src": ({("kernel@netsvc", "clippy::op_ref"): 2}, [])})
+        self.assertEqual(rc, 1)
+        self.assertIn("RATCHET VIOLATION (new vs base)", out)
+
+    def test_head_compile_error_without_a_code_fails_against_the_base(self):
+        # A syntax error / "lifetime may not live long enough" carries no code: it is in no count, so compare()
+        # sees no violation. The head not compiling must still fail the gate (it used to return 0).
+        c = {("kernel@netsvc", "clippy::op_ref"): 2}
+        rc, out, _, _ = self.run_main({"head": ({}, [codeless_error("netsvc")]), "base-src": (c, [])})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("ERROR-LEVEL: " + codeless_error("netsvc"), out)
+        self.assertNotIn("RATCHET VIOLATION", out)
+
+    def test_broken_base_falls_back_to_the_nearest_ancestor_that_compiles(self):
+        # The base does not compile with mcserve; ~1 does not either, ~2 does. export_tree is autospecced, so a
+        # call without the destination directory raises TypeError here as it did in production.
+        a1, a2 = "1" * 40, "2" * 40
+        head = {("kernel@netsvc", "clippy::op_ref"): 2, ("kernel@mcserve", "clippy::op_ref"): 4}
+        results = {"head": (head, []),
+                   "base-src": ({("kernel@netsvc", "clippy::op_ref"): 2}, [codeless_error("mcserve")]),
+                   "base-1-src": ({}, [codeless_error("mcserve")]),
+                   "base-2-src": ({("kernel@mcserve", "clippy::op_ref"): 4}, [])}
+        rc, out, calls, exported = self.run_main(results, ancestors=(a1, a2))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("compared with its ancestor " + a2[:12], out)
+        self.assertEqual(exported, [(self.BASE, "base-src"), (a1, "base-1-src"), (a2, "base-2-src")])
+        # each ancestor is linted from the tree it was exported to, only for the broken feature set, in its own
+        # target dir (never the head's or the base's)
+        self.assertEqual(calls[2:], [("base-1-src", ["mcserve"], "base-1"), ("base-2-src", ["mcserve"], "base-2")])
+        self.assertEqual(len({c[2] for c in calls}), len(calls))
+
+    def test_ancestor_counts_are_the_floor_for_the_broken_feature_set(self):
+        results = {"head": ({("kernel@mcserve", "clippy::op_ref"): 5}, []),
+                   "base-src": ({}, [codeless_error("mcserve")]),
+                   "base-1-src": ({("kernel@mcserve", "clippy::op_ref"): 4}, [])}
+        rc, out, _, _ = self.run_main(results, ancestors=("1" * 40,))
+        self.assertEqual(rc, 1)
+        self.assertIn("kernel@mcserve: clippy::op_ref 4 -> 5", out)
+
+    def test_no_ancestor_compiles_fails_closed(self):
+        broken = ({}, [codeless_error("mcserve")])
+        results = {"head": ({}, []), "base-src": broken, "base-1-src": broken,
+                   "base-2-src": RuntimeError("clippy did not run")}
+        rc, out, _, exported = self.run_main(results, ancestors=("1" * 40, "2" * 40))
+        self.assertEqual(rc, 1)
+        self.assertIn("fail-closed", out)
+        self.assertEqual(len(exported), 3)
 
 
 class Cortex(unittest.TestCase):

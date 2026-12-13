@@ -142,6 +142,90 @@ class SelftestScope(unittest.TestCase):
         self.assertEqual(self.kinds("[1, 2, 3, 4]"), set())
 
 
+class CommaEndedItems(unittest.TestCase):
+    """#[cfg(test)] / #[test] on an item with no body that ends in a comma (struct field, enum variant, match
+    arm): the range ends there. It used to run past the enclosing `}` to the first `;` of the next function, so
+    production code counted as test code and its alerts were dropped."""
+
+    def covered(self, src, text, kind="test"):
+        n = next(i for i, l in enumerate(src.split("\n"), 1) if text in l)
+        return any(a <= n <= b and k == kind for a, b, k in f.test_ranges(src))
+
+    PROD = "pub fn production() {\n    let key = [1u8, 2, 3, 4];\n    use_it(key);\n}\n"
+
+    def assert_only(self, src, test_lines, prod_lines=("let key = [1u8, 2, 3, 4];", "use_it(key);")):
+        for t in test_lines:
+            self.assertTrue(self.covered(src, t), t)
+        for t in prod_lines:
+            self.assertFalse(self.covered(src, t), t)
+
+    def test_struct_field(self):
+        self.assert_only("struct Keys {\n    #[cfg(test)]\n    seed: u32,\n    pub real: u32,\n}\n" + self.PROD,
+                         ["seed: u32"], ["pub real: u32", "let key = [1u8, 2, 3, 4];", "use_it(key);"])
+
+    def test_struct_field_on_one_line(self):
+        src = "struct Keys { #[cfg(test)] seed: u32, pub real: u32 }\n" + self.PROD
+        self.assert_only(src, ["seed: u32"])
+
+    def test_last_field_without_a_trailing_comma(self):
+        src = "struct Keys {\n    pub real: u32,\n    #[cfg(test)]\n    seed: u32\n}\n" + self.PROD
+        self.assert_only(src, ["seed: u32"], ["pub real: u32", "let key = [1u8, 2, 3, 4];"])
+
+    def test_field_with_generic_tuple_and_array_types(self):
+        src = ("struct Keys {\n    #[cfg(all(test, feature = \"std\"))]\n    seed: HashMap<u8, (u16, [u8; 4])>,\n"
+               "    pub real: u32,\n}\n" + self.PROD)
+        self.assert_only(src, ["seed: HashMap"], ["pub real: u32", "let key = [1u8, 2, 3, 4];"])
+
+    def test_enum_variants(self):
+        src = ("enum Mode {\n    #[cfg(test)]\n    Fake,\n    Real,\n    #[cfg(test)]\n    Tuple(u8, u8),\n"
+               "    Other,\n    #[cfg(test)]\n    Rec { a: u8, b: u8 },\n    Last\n}\n" + self.PROD)
+        self.assert_only(src, ["Fake,", "Tuple(u8, u8)", "Rec { a: u8, b: u8 }"],
+                         ["Real,", "Other,", "Last", "let key = [1u8, 2, 3, 4];", "use_it(key);"])
+
+    def test_match_arm(self):
+        src = ("pub fn pick(m: Mode) -> u8 {\n    match m {\n        #[cfg(test)]\n        Mode::Fake if 1 < 2 => f(1, 2),\n"
+               "        Mode::Real => 9,\n    }\n}\n" + self.PROD)
+        self.assert_only(src, ["Mode::Fake"], ["Mode::Real => 9", "let key = [1u8, 2, 3, 4];"])
+
+    def test_tuple_struct_field_and_fn_parameter(self):
+        src = ("struct T(#[cfg(test)] u8, u32);\nfn g(\n    #[cfg(test)]\n    probe: u8\n) -> u8 {\n    let real = 1;\n"
+               "    real\n}\n" + self.PROD)
+        self.assert_only(src, ["probe: u8"], ["let real = 1;", "let key = [1u8, 2, 3, 4];"])
+
+    def test_commas_in_a_test_fn_signature_and_attributes_do_not_end_it(self):
+        src = ("#[cfg(test)]\n#[allow(dead_code, unused)]\n#[derive(Debug, Clone)]\n"
+               "pub(crate) fn helper<A, B: Fn(u8, u8) -> u8>(a: A, b: [u8; 4]) -> (u8, u8)\nwhere\n    A: Into<u8>,\n"
+               "    B: Copy,\n{\n    let key = [7u8; 32];\n    (1, 2)\n}\n"
+               "#[test]\nfn t<'a>(x: &'a [u8], y: u8) {\n    let other = [8u8; 16];\n}\n"
+               "pub fn production() {\n    let real = 1;\n}\n")
+        self.assert_only(src, ["B: Copy,", "let key = [7u8; 32];", "(1, 2)", "let other = [8u8; 16];"], ["let real = 1;"])
+
+    def test_bodyless_and_brace_items_still_end_where_they_did(self):
+        src = ("#[cfg(test)]\nmod testutil;\n#[cfg(test)]\nuse a::{b, c};\n#[cfg(test)]\nconst V: [u8; 4] = [1, 2, 3, 4];\n"
+               "#[cfg(test)]\nimpl<A, B> X<A, B> for Y {\n    fn m(&self) { let inner = 1; }\n}\n" + self.PROD)
+        self.assert_only(src, ["mod testutil;", "use a::{b, c};", "const V", "let inner = 1;"])
+
+    def test_selftest_fn_with_generics(self):
+        src = "pub fn kat_selftest<A, B>(a: A, b: B) -> bool\nwhere\n    A: Copy,\n    B: Copy,\n{\n    let v = [1u8; 4];\n    true\n}\n" + self.PROD
+        self.assertTrue(self.covered(src, "let v = [1u8; 4];", "selftest"))
+        self.assertFalse(self.covered(src, "let key = [1u8, 2, 3, 4];", "selftest"))
+
+    def test_selftest_fn_with_an_array_parameter_covers_its_body(self):
+        # the `;` of `[u8; 32]` in the signature is not the end of the item (it used to be: the body was not covered)
+        src = "fn sealed_selftest(key: &[u8; 32]) -> (bool, [bool; 5]) {\n    let v = [1u8; 4];\n    (true, [true; 5])\n}\n" + self.PROD
+        self.assertTrue(self.covered(src, "let v = [1u8; 4];", "selftest"))
+        self.assertFalse(self.covered(src, "let key = [1u8, 2, 3, 4];", "selftest"))
+
+    def test_filter_keeps_the_production_alert(self):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "k.rs"), "w") as fh:
+            fh.write("struct Keys { #[cfg(test)] seed: u32, pub real: u32 }\n" + self.PROD)
+        doc = {"runs": [{"results": [{"ruleId": "rust/hard-coded-cryptographic-value", "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "k.rs"}, "region": {"startLine": 3}}}]}]}]}
+        self.assertEqual(f.filter_sarif(doc, d, log=lambda *_: None), 0)
+        self.assertEqual(len(doc["runs"][0]["results"]), 1)
+
+
 class TestOnlyFiles(unittest.TestCase):
     """A file whose `mod` declaration is under #[cfg(test)] is test code as a whole (#1370 / #1371: evidence-export's
     `#[cfg(test)] mod testutil;`), while a sibling declared without it is production code (#1369: anon.rs)."""
