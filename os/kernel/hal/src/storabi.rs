@@ -86,6 +86,17 @@ pub const H_IN_FLIGHT: usize = 64;
 pub const H_WANT: usize = 68;
 /// Fresh entropy, please: delivered with [`EV_SEED`] in a later call, at most once per [`SEED_MIN_INTERVAL_S`].
 pub const WANT_SEED: u32 = 1;
+/// In: wall-clock time, milliseconds since 1970 (0 when the kernel does not know it), and what it is worth
+/// (`WALL_*`). The monotonic `H_NOW_MS` starts again at every restart; a time that must outlive one (a snapshot
+/// lock, a schedule) uses this, and only when `WALL_SYNCED` is set.
+pub const H_WALL_MS: usize = 72;
+pub const H_WALL_FLAGS: usize = 80;
+/// The kernel has a wall time (from the board's clock at least).
+pub const WALL_KNOWN: u32 = 1;
+/// The wall time was set from the network time source: it may be used for locks and schedules.
+pub const WALL_SYNCED: u32 = 2;
+const _: () = assert!(H_WANT + 4 <= H_WALL_MS && H_WALL_FLAGS + 4 <= H_SEED);
+
 /// In, valid only when [`EV_SEED`] is set: `SEED_LEN` bytes of fresh entropy from the kernel's source, for the
 /// service's own DRBG (K9). The kernel wipes them from the page when the call returns.
 pub const H_SEED: usize = 0x80;
