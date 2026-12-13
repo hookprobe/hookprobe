@@ -13,7 +13,7 @@ NVMe as a USB disk that the host writes.
 ## How the RK3576 BootROM loads code over USB (verified)
 
 Maskrom is reached with the MASK button or relay. The BootROM also falls through to USB maskrom on its own when nothing
-bootable is found (strap config 8: UFS → SDMMC0 → USB). The device enumerates as `2207:350e` on the OTG port (top USB-A,
+bootable is found (strap config 8: UFS → SDMMC0 → USB). The device enumerates as `2207:350e` on the OTG port (the upper USB-A socket, schematic p19; USB-C is power-only,
 DWC3 DRD0). Code arrives as vendor control transfers:
 
 | Field | Value |

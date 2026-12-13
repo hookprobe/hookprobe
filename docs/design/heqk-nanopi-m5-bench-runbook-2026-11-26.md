@@ -46,7 +46,7 @@ and it interrupts a USB-PD contract (see §3.1).
  CP2102N        Nano(M5)      A↔A cable      (dnsmasq DHCP+TFTP)
    │ 1.5 Mbaud    │ D2  D3       │                │
    │              │ │   │        │                │
- J1 GND/TX/RX   POWER MASK    top USB-A        GMAC0 (WAN)
+ J1 GND/TX/RX   POWER MASK    upper USB-A      GMAC0 (WAN)
  (debug UART)   relay relay   (OTG, DRD0)       ── NanoPi M5 ──  GMAC1 (LAN) → test client
                   │     └── NO across MASK switch (SARADC_VIN0_BOOT ↔ GND)
  12 V PSU ──(+)── NC ── barrel→USB-C ── M5 USB-C
@@ -83,8 +83,11 @@ and it interrupts a USB-PD contract (see §3.1).
 - 1 500 000 8N1, no flow control. The BootROM, DDR blob, SPL, TF-A, U-Boot and heqk all print here.
 
 ### 3.5 USB OTG (maskrom / rockusb)
-- The top USB-A socket is DRD0 (OTG) per the U-Boot list report. **[day one]** confirm: in maskrom, `lsusb` shows
-  `2207:350e` only on that port.
+- **The upper USB-A socket of the stacked pair is DRD0 (OTG)**: schematic rev 2411 p19, where the connector's "(UP)"
+  pins carry `USB2_OTG0_*` + `USB3_OTG0_*` and `VCC5V0_USB_OTG0`. The lower socket is host-only (`USB2/3_HOST1`).
+- **The USB-C port is power only**: p16 wires VBUS + CC (to the FUSB302 PD controller) and no USB data lines, so it
+  cannot carry maskrom traffic. Power stays on USB-C (PD 9/20 V or plain DC 6–20 V); the A-A cable goes upper USB-A ↔
+  host. A USB 2.0 cable is enough (U-Boot's gadget runs at USB 2.0 until the USBDP PHY probes).
 - VBUS from the host is needed: the board detects device mode through `USB2_OTG0_VBUSDET`, a divider on the OTG VBUS rail
   (sch p19). So don't use a VBUS-cut cable.
 

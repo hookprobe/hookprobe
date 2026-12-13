@@ -146,7 +146,7 @@ def main():
                 print(f"boot ROM on USB: {rom[0]}:{rom[1]} — {tag}")
                 return
             time.sleep(0.5)
-        sys.exit("no Rockchip device on USB: check the OTG cable (top USB-A port), the MASK wires, and the BOOT switch")
+        sys.exit("no Rockchip device on USB: check the OTG cable (upper USB-A socket; USB-C is power-only), the MASK wires, and the BOOT switch")
 
 
 if __name__ == "__main__":
