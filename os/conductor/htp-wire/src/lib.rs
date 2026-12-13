@@ -26,6 +26,7 @@
 #![forbid(unsafe_code)]
 
 pub mod control;
+pub mod device;
 pub mod pair;
 
 use chacha20poly1305::aead::AeadInPlace;

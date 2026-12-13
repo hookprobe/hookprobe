@@ -19,3 +19,7 @@ path = "src/lib.rs"
 chacha20poly1305 = { version = "0.10.1", default-features = false }
 hsp-wire = { path = "../hsp-wire" }
 sha2 = { version = "0.10.9", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+
+[dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
