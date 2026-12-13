@@ -377,3 +377,37 @@ fn bad_arguments_are_refused() {
     let mut bitmap2 = vec![0u64; Space::words(DISK as u64)];
     assert!(matches!(Fs::mount(Ram::new(DISK), &mut bitmap2, &mut node2), Err(FsError::NoRoot)));
 }
+
+/// An operation that fails half-way leaves nothing behind (`Fs::run`): a put that finds the volume full gives
+/// back the blocks it took and the key is not there, so the next commit does not write half an operation.
+#[test]
+fn an_operation_that_finds_the_volume_full_is_undone() {
+    let mut disk = Ram::new(DISK);
+    Fs::format(&mut disk).unwrap();
+    let mut bitmap = vec![0u64; Space::words(DISK as u64)];
+    let mut node = [0u8; BLOCK];
+    let mut fs = Fs::mount(disk, &mut bitmap, &mut node).unwrap();
+    let used = |fs: &Fs<'_, Ram>| (hpsf::root::RING..DISK as u64).filter(|n| fs.space().used(*n)).count();
+    // Keys far apart, so each put builds its own path of nodes: the volume fills in the middle of one.
+    let key = |i: u64| (i << 30) | 1;
+    let mut stored = 0u64;
+    let before = loop {
+        let before = used(&fs);
+        match fs.run(|fs| fs.put(key(stored), &block(stored as u8 + 1))) {
+            Ok(()) => stored += 1,
+            Err(e) => {
+                assert_eq!(e, FsError::Full);
+                break before;
+            }
+        }
+        assert!(stored < 500, "the volume never fills");
+    };
+    assert!(before < DISK - 8, "the failed put had taken blocks before it found none: {before}");
+    assert_eq!(used(&fs), before, "the blocks the failed put took are given back");
+    assert_eq!(fs.get(key(stored), &mut [0u8; BLOCK]), Ok(false), "the key of the failed put is not there");
+    for i in 0..stored {
+        let mut b = [0u8; BLOCK];
+        assert_eq!(fs.get(key(i), &mut b), Ok(true));
+        assert_eq!(b, block(i as u8 + 1));
+    }
+}
