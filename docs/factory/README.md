@@ -143,7 +143,7 @@ What it does not cover:
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | secret | none | The model key (dedicated and spend-limited). Without it, and without a model gateway, a run ends `blocked` and is **not** counted |
 | `FACTORY_GATEWAY_TOKEN`, `FACTORY_MODEL_BASE_URL`, `FACTORY_MODEL` | secret, variable, variable | none | Optional: reach a free model through a gateway instead (see Running on a gateway) |
-| `AUTOFIX_TOKEN` | secret, optional | the workflow token | Lets the draft pull request's own `ci.yml` run. Pull requests opened with the workflow token start no workflows |
+| `AUTOFIX_TOKEN` | secret, optional; **not set, by operator decision 2026-12-13decision 2026-12-13** | the workflow token | Would let the draft pull request's own CI start by itself. Without it GitHub holds that CI as "action required"; a person re-runs it before merging (lesson 0004) |
 | `FACTORY_MAX_RUNS_PER_MONTH` | variable | 20 | Runs in which a model was started, per calendar month (UTC), across all types. At the cap a run ends `blocked` |
 | `FACTORY_MAX_BUDGET_USD` | variable | 3 | Model spend cap for the author call of one run. Values above 20 or that are not a number fall back to 3 |
 | `FACTORY_REVIEW_BUDGET_USD` | variable | 1 | Model spend cap for the independent review of one run. A value that is not a number in (0, 5] falls back to 1 |
@@ -154,7 +154,12 @@ so a marker pasted by someone else changes nothing. The count is read when a run
 it ends: runs on different issues that start at the same moment can pass the cap by the number that overlap.
 
 The repository setting "Allow GitHub Actions to create and approve pull requests" must be on, or
-`AUTOFIX_TOKEN` must be set, for the draft pull request to open.
+`AUTOFIX_TOKEN` must be set, for the draft pull request to open. This repository uses the setting and stores no
+`AUTOFIX_TOKEN` (operator decision 2026-12-13: no `AUTOFIX_TOKEN` is stored in the repository).
+
+**Before merging a proposal:** its `ci`, `secrets-scan` and CodeQL runs are held as "action required". Open the
+pull request's checks and choose **Re-run all jobs** (approving a held run does not start it); merge only when
+they pass.
 
 ### Running on a gateway (OpenRouter free model)
 

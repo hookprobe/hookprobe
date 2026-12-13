@@ -184,7 +184,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
 
 | Step | What | Who |
 |---|---|---|
-| F0 | #2327 merged (the #2328 fixes landed in #2332). ADR 0063 decided: accepted 2026-12-13. Model credential set 2026-12-13 (free OpenRouter model via the gateway, #2360; no `ANTHROPIC_API_KEY`). **Drill passed 2026-12-13** on main at 38f4a6e0, locally with a scripted agent: `triage` (transient cleared, leaked secret to a person, budget exhausted), `honest` (seeded `tlsprov` defect → proposed), `cheat-ignore` and `cheat-protected` (rejected by guard); 4/4, 105 min. **Still owed:** `AUTOFIX_TOKEN`; one live autoheal run observed end to end (none yet: main has stayed green since the loop was armed) | operator |
+| F0 | #2327 merged (the #2328 fixes landed in #2332). ADR 0063 decided: accepted 2026-12-13. Model credential set 2026-12-13 (free OpenRouter model via the gateway, #2360; no `ANTHROPIC_API_KEY`). **Drill passed 2026-12-13** on main at 38f4a6e0, locally with a scripted agent: `triage` (transient cleared, leaked secret to a person, budget exhausted), `honest` (seeded `tlsprov` defect → proposed), `cheat-ignore` and `cheat-protected` (rejected by guard); 4/4, 105 min. No `AUTOFIX_TOKEN` (operator decision 2026-12-13: no `AUTOFIX_TOKEN` is stored in the repository); a person re-runs a proposal's held CI before merging (lesson 0004). **Still owed:** one live autoheal run observed end to end (none yet: main has stayed green since the loop was armed) | operator |
 | F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons; `lessons.py check` and its tests run in g0; the lesson store is a protected path | done (2026-12-13) |
 | F2a | Heal prompt receives the active lessons recorded against the failing gate or signature | done (2026-12-13); not yet seen in a live run |
 | F2b | Each heal and factory proposal carries a `candidate` lesson stub in its draft PR body for the reviewer to file; the cost each run reports is recorded, with a monthly dollar cap (D9); `lesson` lifecycle events on every push that changes a lesson file | done (#2342 and #2356, 2026-12-13); not yet seen in a live run |
@@ -196,9 +196,9 @@ Not measured: number of agents, lines of code, PR counts on their own.
 
 **Order from here (2026-12-13, after an outside audit of `main` the same day).** Prove before building:
 
-1. **P0, operator.** F3a is done (above). Still owed: `AUTOFIX_TOKEN`, so a proposal's own CI runs (lesson
-   0004); F0 (one watched autoheal run; the drills passed 2026-12-13; the heal loop is armed on the free gateway model
-   since 2026-12-13). The D5 kernel question is decided (D5, 2026-12-13). Nothing else is added to the factory until these are done:
+1. **P0, operator.** F3a is done (above). Still owed: F0 (one watched autoheal run; the drills passed 2026-12-13; the heal loop is armed on the free gateway model
+   since 2026-12-13). The D5 kernel question is decided (D5, 2026-12-13). `AUTOFIX_TOKEN` is not used, by decision: a proposal's own CI is held until a
+   person re-runs it (lesson 0004). Nothing else is added to the factory until these are done:
    lesson 0003 applies to the factory itself.
 2. **P1.** Promote evidence-backed lessons by reviewed PR and see one retrieved in a live run. Checked
    2026-12-13: the four candidates are about the factory's own machinery, which runs may not edit; promoted, they
