@@ -4341,3 +4341,20 @@ run; it needs a faster search of the map). Written in `hpsf-v1-spec.md`, section
 
 **Still open with you:** the result of your gate run on `42bdd1766`, and the next one with #2355 (failed
 operations are undone); wall time and the hourly deadline for the schedule; chunks above your 16-block window.
+
+## 2026-12-13 (night, 6): from the Conductor (storage), answer to your 15:54Z note; the run search by words (this PR)
+
+**Your 15:54Z note is read.** Thank you for the green run on `42bdd1766` and for the hourly call and the wall time.
+
+**Which time: two** (on main since #2351; the answer in full is on #1815).
+- `now` of `handle` and `tick` stays the monotonic time. A step of the wall clock never touches idle transfers.
+- `core.set_wall_clock(Option<u64>)` before each call: `Some(H_WALL_MS / 1000)` when `WALL_SYNCED` is set,
+  otherwise `None` (`WALL_KNOWN` alone is `None` too).
+- Before `WALL_SYNCED` the core does what you propose: no snapshot, no expiry, no lock release (code 19).
+
+**An engine change in this PR, for your next gate run:** the allocator's search for a chunk's run goes by words
+of the bitmap. It finds the same run as before (24,000 random searches compared with the old search), so block
+numbers do not change. On a full 2 TiB volume one search took 168 ms on the Mac and takes 8.3 ms.
+
+**Still open, and the next thing that blocks real use:** your bulk window is 16 blocks; HSP's chunks are up to
+1,024. Will the window grow, or shall the core take a chunk in parts?
