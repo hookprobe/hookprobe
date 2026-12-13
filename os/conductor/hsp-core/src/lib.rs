@@ -150,6 +150,13 @@ pub const PER_DEVICE: usize = 8;
 pub const IDLE: u64 = 60;
 /// Entries one `LIST_OBJECTS` answers at most: one engine step reads them all, and must fit the event loop's cache.
 pub const LIST_MAX: usize = 8;
+/// What an answer takes besides a list's entries, at most: the envelope, the payload's keys, a cursor and a root
+/// generation.
+const ROOM: usize = 64;
+/// What one list entry takes besides its manifest or label, at most: an array head, three integers, a length.
+const ENTRY: usize = 32;
+/// What one range of `RESUME_TRANSFER` takes, at most: an array head and two chunk indexes.
+const RANGE: usize = 7;
 /// Missing ranges one `RESUME_TRANSFER` answers at most; the answer says whether there are more.
 pub const RANGES: usize = 128;
 /// Staged chunks one step of `RESUME_TRANSFER` looks up.
@@ -522,6 +529,8 @@ impl<'c> Core<'c> {
                 if !matches!(work.stage, Stage::Resume(..)) {
                     work.stage = Stage::Resume(0, [(0, 0); RANGES], 0, false);
                 }
+                // As many ranges as the answer's buffer holds; the rest is `more`.
+                let fit = (out.len().saturating_sub(ROOM) / RANGE).clamp(1, RANGES);
                 loop {
                     let Stage::Resume(next, ranges, n, more) = &mut work.stage else { return Err(refuse(code::BAD_MESSAGE)) };
                     if *next >= t.chunks || *more {
@@ -542,7 +551,7 @@ impl<'c> Core<'c> {
                         }
                         match n.checked_sub(1).and_then(|l| ranges.get_mut(l)) {
                             Some(last) if last.1 == j => last.1 = j + 1,
-                            _ if *n == RANGES => {
+                            _ if *n >= fit => {
                                 *more = true;
                                 break;
                             }
@@ -801,9 +810,11 @@ impl<'c> Core<'c> {
                 let limit = (limit as usize).clamp(1, LIST_MAX);
                 let mut entries = [(0u32, 0u64, 0usize, 0usize); LIST_MAX];
                 let mut manifests = [[0u8; MANIFEST_MAX]; LIST_MAX];
+                // A page ends where the answer's buffer does: the cursor names the first entry left out.
+                let fit = out.len().saturating_sub(ROOM);
                 let (n, next) = step(fs, |fs| {
                     let mut from = oid(ns, cursor);
-                    let mut n = 0;
+                    let (mut n, mut used) = (0, 0usize);
                     while let Some(id) = fs.next_object(from)? {
                         if id >> 32 != u64::from(ns) {
                             return Ok((n, None));
@@ -814,6 +825,10 @@ impl<'c> Core<'c> {
                         let info = fs.object(id)?.ok_or(FsError::Corrupt)?;
                         let m = manifests.get_mut(n).ok_or(FsError::Size)?;
                         let len = fs.read_manifest(id, m)?;
+                        used += ENTRY + len;
+                        if n > 0 && used > fit {
+                            return Ok((n, Some(id as u32)));
+                        }
                         if let Some(e) = entries.get_mut(n) {
                             *e = (id as u32, info.generation, info.chunks, len);
                         }
@@ -970,8 +985,9 @@ impl<'c> Core<'c> {
                 // A page of snapshots in one step: as many as the event loop's cache holds with their labels.
                 let mut entries = [(0u64, 0u64, 0u64, 0usize); LIST_MAX];
                 let mut labels = [[0u8; object::LABEL_MAX]; LIST_MAX];
+                let fit = out.len().saturating_sub(ROOM);
                 let (n, next) = step(fs, |fs| {
-                    let mut n = 0;
+                    let (mut n, mut used) = (0, 0usize);
                     for number in cursor.min(object::MAX_SNAPSHOTS)..object::MAX_SNAPSHOTS {
                         let Some(info) = fs.snapshot(number)? else { continue };
                         if n == LIST_MAX {
@@ -979,6 +995,10 @@ impl<'c> Core<'c> {
                         }
                         let l = labels.get_mut(n).ok_or(FsError::Size)?;
                         let len = fs.snapshot_label(number, l)?;
+                        used += ENTRY + len;
+                        if n > 0 && used > fit {
+                            return Ok((n, Some(number)));
+                        }
                         if let Some(e) = entries.get_mut(n) {
                             *e = (number, info.generation, info.lock_until, len);
                         }
