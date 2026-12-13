@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # HookProbe Storage: Finder, Files and Explorer through native client integrations (design baseline v0.1.0)
 
-Status: design for review. No client exists. Decided by ADR 0078 D3 (operator, 2026-12-08): these are client-side
+Status: design for review. No client exists; the first slice of the shared core does (section 2a, 2026-12-13). Decided by ADR 0078 D3 (operator, 2026-12-08): these are client-side
 HSP integrations, **not additional storage protocols**. The node speaks only HSP.
 
 ## 1. The idea
@@ -32,6 +32,26 @@ The client is one shared core and a small shell per platform:
 
 The requirement that the product be built in Rust or C from scratch with no Linux and no Python applies to the
 node. A client shell uses the platform's own interfaces because the system loads nothing else as an extension.
+
+## 2a. What exists of the core (2026-12-13)
+
+`os/conductor/hsp-client`: the client's side of HSP as a sans-IO Rust crate (`no_std`, no allocation, no
+`unsafe`).
+
+| Part | What it does |
+|---|---|
+| `Client`, `Answer` | Writes requests, reads answers and refusals |
+| `Upload` | `BEGIN_PUT`, every chunk in parts no larger than the caller's window, `COMMIT_OBJECT`. Checks the hash the node answers for each chunk against what it read. Sends a request again, with the same number, when the answer was lost. Gives the transfer up at the node (`ABORT_TRANSFER`) when it fails |
+| `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
+
+- **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
+  blocks of bulk data a command, answers of 1,400 bytes): a 4-chunk object with a 4 MiB chunk up and down, every
+  third answer lost, a bit changed on the way up, a refused commit.
+- **Not in it:** the end-to-end layer (it sends the bytes it is given and encrypts nothing), taking a transfer up
+  again after the client restarted (`RESUME_TRANSFER`), lists, deletes, snapshots, the local index, and any
+  transport. The download's hash check catches damage between the node's disk and the client; it does not show
+  the bytes are the owner's, because the hash comes from the same node.
+- No shell exists. The platform decisions that block one are unchanged.
 
 ## 3. How the extension maps to HSP
 
