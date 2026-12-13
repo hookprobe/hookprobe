@@ -6,7 +6,9 @@ weakening the gate. This guard rejects an autofix change that:
 
   A1  touches a protected path (tools/ci/heal/protected-paths.txt: the gate machinery,
       secret/supply-chain policy, signing + keys, ADRs/governance)
-  A2  removes more tests / assertions / PASS markers than it adds, in any file
+  A2  removes more tests / assertions / PASS markers than it adds, in any file, or adds an assertion
+      that cannot fail (`assert True`, `assert!(true)`, `assert_eq!(x, x)`): a count alone lets
+      `assert f() == 1` become `assert True`
   A3  adds a suppression: #[ignore], #[allow(...)], continue-on-error, `|| true`,
       skipped tests, `cfg(any())` / `cfg(FALSE)` dead-gating, `--no-verify`
   A4  is too big to review (default > 400 changed lines or > 15 files)
@@ -17,6 +19,10 @@ weakening the gate. This guard rejects an autofix change that:
       guard cannot judge what it cannot read
 
 Pass = the change MAY be proposed (draft PR) — a human still merges (Red tier).
+
+FLAG lines are not violations: they name every assertion the change EDITED (one removed and a
+different one added in the same file). The guard cannot tell a corrected expectation from a
+weakened one, so the reviewer must; autoheal.yml and heal.py carry the FLAG lines into the PR body.
 
 SCOPE (security-auditor, 2026-11-08): while an agent can execute code (cargo/python/build.rs),
 this guard stops accidents and naive gaming, NOT an adversary. The adversarial boundary is the
@@ -51,6 +57,30 @@ SUPPRESS = re.compile(
     # a commented-out assertion is a deleted assertion that A2 would count as "moved"
     r"|^\s*(?://|#|/\*|\*)\s*(?:debug_)?assert")
 PASS_MARKER = re.compile(r"\[P[\w.+-]*\]\s*PASS|MC-E2E:\s*PASS|\bok\(\"|VERDICT:")
+# An assertion line (subset of TESTLIKE), for the edited-assertion report.
+ASSERTLIKE = re.compile(r"\b(?:debug_)?assert\w*!?\s*[(\s]|\bassert\.\w+\s*\(|\bexpect\(")
+# Assertions that cannot fail. Deliberately only the obvious forms: a literal true, or the same
+# simple operand on both sides. Anything subtler is left to the edited-assertion FLAG + the human.
+_OPERAND = r"[\w.:\[\]\"']+"
+_SAME = r"\(\s*(" + _OPERAND + r")\s*,\s*\1\s*[,)]"
+_TAUTOLOGIES = [re.compile(p) for p in (
+    r"\bassert\s+\(?\s*(?:True|1)\s*\)?\s*(?:[,#;]|$)",                       # Python: assert True
+    r"\b(?:debug_)?assert!\s*\(\s*true\s*[,)]",                              # Rust: assert!(true)
+    r"\b(?:self\.)?assert(?:True|_true|\.ok)?\s*\(\s*(?:True|true|1)\s*[,)]",  # assertTrue(True), assert(true), assert.ok(true)
+    r"\b(?:self\.)?assertFalse\s*\(\s*False\s*[,)]",
+    r"\bexpect\(\s*(true|false|1)\s*\)\.(?:toBe|toEqual|toStrictEqual)\(\s*\1\s*\)",
+    r"\bexpect\(\s*true\s*\)\.toBeTruthy\(",
+    r"\b(?:debug_)?assert_eq!\s*" + _SAME,                                    # Rust: assert_eq!(x, x)
+    r"\b(?:self\.)?assert(?:Equal|Is|_eq|\.(?:equal|strictEqual|deepEqual|deepStrictEqual))\s*" + _SAME,
+    r"\bassert\s+\(?\s*(" + _OPERAND + r")\s*(?:==|is)\s*\1\s*\)?\s*(?:[,#;]|$)",  # Python: assert x == x
+)]
+
+
+def is_tautology(line):
+    """Pure: does this line hold an assertion that cannot fail?"""
+    return any(r.search(line) for r in _TAUTOLOGIES)
+
+
 BAD_MODE = re.compile(r"^(?:new file mode|new mode|deleted file mode|old mode) (120000|160000)")
 
 
@@ -77,17 +107,28 @@ def parse_diff(diff_text):
     new path would let an agent delete a gate's policy by renaming it away. A header we cannot
     parse becomes the UNPARSED pseudo-path, which evaluate() rejects (fail-closed).
     """
-    files, cur = {}, None
+    files, cur, in_header = {}, None, False
 
     def touch(p):
         files.setdefault(p, {"add": [], "del": [], "flags": set()})
 
+    # Header lines (`+++`, `---`, `index`, modes, rename/copy, binary markers) exist only between
+    # `diff --git` and that file's first `@@`. Inside a hunk every `+`/`-` line is CONTENT: an added
+    # line whose text starts with `++` reads `+++…` and used to be skipped as a header, so it
+    # escaped A2/A3/A4/A6 (and a context line ` rename to x` must not invent a path).
     for line in diff_text.splitlines():
+        if cur is not None and not in_header and not line.startswith("diff --git "):
+            if line.startswith("+"):
+                files[cur]["add"].append(line[1:])
+            elif line.startswith("-"):
+                files[cur]["del"].append(line[1:])
+            continue
         if cur is not None and BAD_MODE.match(line):
             files[cur]["flags"].add("symlink/submodule")
         if cur is not None and line.startswith(("Binary files", "GIT binary patch")):
             files[cur]["flags"].add("binary")
         if line.startswith("diff --git "):
+            in_header = True
             m = re.match(r"diff --git a/(.+?) b/(.+)$", line)
             if m:
                 touch(m.group(1))
@@ -97,15 +138,30 @@ def parse_diff(diff_text):
             touch(cur)
         elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
             touch(line.split(" ", 2)[2])
-        elif cur is None or line.startswith(("+++", "---", "@@", "index ", "new file", "deleted file",
-                                              "similarity", "dissimilarity", "old mode", "new mode",
-                                              "Binary files", "GIT binary patch", "literal ", "delta ")):
-            continue
-        elif line.startswith("+"):
-            files[cur]["add"].append(line[1:])
-        elif line.startswith("-"):
-            files[cur]["del"].append(line[1:])
+        elif cur is not None and line.startswith("@@"):
+            in_header = False
     return files
+
+
+def edited_assertions(files):
+    """→ list of FLAG strings for the human reviewer (never violations). Pure — unit-tested.
+
+    An assertion removed and a DIFFERENT assertion added in the same file is an edited assertion.
+    A2's count calls that neutral; whether the new one still tests anything is a judgement."""
+    out = []
+    for path, ch in sorted(files.items()):
+        rm = [l.strip() for l in ch["del"] if ASSERTLIKE.search(l)]
+        ad = [l.strip() for l in ch["add"] if ASSERTLIKE.search(l)]
+        gone = [l for l in rm if l not in ad]
+        new = [l for l in ad if l not in rm]
+        if gone and new:
+            for l in gone[:8]:
+                out.append(f"{path}: assertion removed: {l[:160]}")
+            for l in new[:8]:
+                out.append(f"{path}: assertion added:   {l[:160]}")
+            if len(gone) > 8 or len(new) > 8:
+                out.append(f"{path}: … {len(gone)} removed / {len(new)} added assertion line(s) in all")
+    return out
 
 
 def evaluate(files, protected, branch=None, require_branch=False):
@@ -130,6 +186,8 @@ def evaluate(files, protected, branch=None, require_branch=False):
         if rm > ad:
             v.append(f"A2 {path}: removes {rm} test/assert/PASS line(s), adds {ad} (net weakening)")
         for l in ch["add"]:
+            if is_tautology(l):
+                v.append(f"A2 {path}: adds an assertion that cannot fail: {l.strip()[:120]}")
             if SUPPRESS.search(l):
                 v.append(f"A3 {path}: adds a suppression: {l.strip()[:120]}")
     if total > MAX_LINES:
@@ -185,6 +243,8 @@ def main() -> int:
     print(f"autofix guard: {len(files)} file(s), {n} changed line(s), branch={branch}")
     for x in v:
         print(f"  BLOCK {x}")
+    for x in edited_assertions(files):
+        print(f"  FLAG {x}")
     print("  PASS — may be proposed as a draft PR (a human merges)" if not v else "  REJECTED")
     return 1 if v else 0
 

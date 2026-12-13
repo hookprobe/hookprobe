@@ -89,6 +89,7 @@ bootc/Debian Linux tier remain as dated records and apply only to `legacy/linux-
 | [0081](0081-hookprobe-storage-crypto-agility.md) | HookProbe Storage: versioned suites and formats; suite 1 = SHA-256, HKDF, X25519, HPKE, ChaCha20-Poly1305 | **Accepted (operator, 2026-12-08)**; not implemented | |
 | [0082](0082-hookprobe-storage-durable-acknowledgement.md) | HookProbe Storage: no acknowledgement before durability; drives are qualified by power-cut test; two separate gates | **Accepted (operator, 2026-12-08)**; first gate shown for the commit machinery only | |
 | [0083](0083-htp-v2-native-remote-access.md) | Remote access is HTP v2 only (Noise IK + ML-KEM-768, built in heqk), carried to user devices only by the HookProbe app; no IKEv2 path; one pairing for VPN and storage | **Accepted (operator, 2026-12-12)**; handshake and records built (QEMU), the rest specified | |
+| [0084](0084-software-factory-and-lessons.md) | The HookProbe software factory: a lit factory ahead of the gate spine (one run contract, one agent per task type, issues as the queue, the ADR 0063 three-job split for every type), with lessons as reviewed files in `docs/factory/lessons/` | Proposed (2026-12-13); not ratified. Lesson format, `tools/factory/lessons.py` and three seed lessons exist; no factory workflow yet | Extends 0011, 0013, 0063 |
 
 **Duplicate number 0052 — resolved 2026-11-12 (operator decision).** Two files carried 0052: Shield v2 (2026-11-07)
 keeps 0052; the autonomous CI/CD ADR (2026-11-08) is now **[0063](0063-autonomous-cicd-gate-spine-and-heal-loop.md)**.

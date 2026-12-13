@@ -61,15 +61,20 @@ python3 tools/ci/heal/classify.py out/ci/gate-results.json # just classify
 2. **autofix** happens in an isolated `git worktree` on `autofix/<signature>-aN`. The agent gets
    `prompt.md` (evidence, rules, protected paths). It may not commit; the harness does.
 3. **autofix_guard.py** rejects the diff if it touches `protected-paths.txt` (gates, workflows,
-   deny/baselines, signing + keys, ADRs), removes tests/asserts/PASS markers, adds a suppression
-   (`#[ignore]`, `#[allow]`, `|| true`, `continue-on-error`, …), or is too big to review.
+   deny/baselines, every script `gates.sh` runs, signing + keys, ADRs), removes tests/asserts/PASS
+   markers, adds an assertion that cannot fail (`assert True`, `assert_eq!(x, x)`), adds a suppression
+   (`#[ignore]`, `#[allow]`, `|| true`, `continue-on-error`, …), or is too big to review. An assertion
+   it merely *edited* is printed as a `FLAG` line and carried into the draft PR body for the reviewer.
 4. The originally red gate must re-run **green in that worktree**. Only then is it `proposed`.
-5. A human merges. Always. Max 2 attempts per signature; `HEAL_MAX_BUDGET_USD` caps spend.
+5. A human merges. Always. Max 2 attempts per signature; `HEAL_MAX_BUDGET_USD` caps spend. An attempt
+   is one run in which a model was started: a dry run (`--agent none`), a missing model key or a gate
+   that is already green spends none.
 
 On GitHub, `autoheal.yml` runs `triage_run.py` on every failed `ci`/`nightly`/`build-heqk`/
 `secrets-scan` run: one deduplicated issue per failure signature, a single rerun for transient
-failures, and (only for code verified to be on the default branch, with
-`secrets.ANTHROPIC_API_KEY`) an autofix **split by privilege** — the adversarial boundary, since
+failures (triage is never queued behind another run; only the agent job is serialised, per signature),
+and (only for code verified to be on the default branch, with `secrets.ANTHROPIC_API_KEY`, and only
+when the failed job maps by name to a gate the loop can re-run, `g0`–`g4r`) an autofix **split by privilege** — the adversarial boundary, since
 an agent that can run `cargo`/`python3` can do anything its job can:
 
 | job | executes agent code? | holds |
