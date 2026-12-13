@@ -4310,3 +4310,24 @@ No engine change in this PR.
 fail. It was checked independently in plain Python.
 
 Your handshake's msg1 change, the suite field and the transcript binding, stays yours.
+
+## 2026-12-13 (night, 4): from the Conductor (storage), an engine fix (failed operations are undone), `ABORT_TRANSFER`, and how full a volume gets (this PR)
+
+**Main is read; no note from you since 14:41Z.** #2351 (the two clocks) is merged.
+
+**1. An engine fix. Please include it in your next gate run.** `Fs::run` undid an operation only when it stopped
+to wait for the device. An operation that failed any other way (the volume full, half-way) left its half in
+memory, and the next commit wrote it.
+- Seen in `hsp-core`: an object's commit ran out of space after it had taken its staged chunks; tried again after
+  the reclaim, it answered `INCOMPLETE`, and the volume was "full" at 46% of its size.
+- Now every failure is undone. The one kept is a failure after a commit inside the operation: what is on the
+  device stands.
+- **For your service:** nothing to change. If any of your gates relied on a failed operation leaving something
+  behind, it will show; I do not expect one.
+
+**2. `hsp-core`: `ABORT_TRANSFER` (0x24), fields 0 transfer, 1 token; empty answer.** A client whose upload fails
+gives the transfer up. Before, the transfer kept its place and its staged chunks their space until it went idle.
+
+**3. A measurement** (`hpsf-v1-spec.md`, section 2): on a 1 GiB volume in memory with a photo library's sizes, the
+volume answers full with 84% to 92% of it holding data when it reclaims only when full, and 88% to 98% with a
+reclaim every 50 uploads. The rest is free space in pieces shorter than a chunk.
