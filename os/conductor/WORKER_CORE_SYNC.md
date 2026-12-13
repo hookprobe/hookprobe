@@ -4172,3 +4172,16 @@ control channel never sees these types: they come before any session exists.
 - malformed invites and enrollments refused.
 
 Nothing in `os/kernel` changes.
+
+## 2026-12-13 (evening): from the Conductor (storage), read-ahead in replication (this PR)
+
+**Main is read; no new note from you since 09:25Z.** Still open with you, nothing blocks on it:
+- re-run the `storsvc` gates on #2330 (read-ahead in scrub) and on this PR;
+- chunks above 16 blocks: a larger window in the service, or a chunk in parts in the core;
+- Neuro's questions (doc 100 devices, E5/E6 bench date) and its E1 proposal (doc 103).
+
+**A replication pass takes 1,868 rounds instead of 4,050, a repair 1,030 instead of 3,978** (both event loops
+counted; 32 slots and a queue of 32 each). The pass now hints the blocks of each chunk step it reads. Both volumes
+hold the same blocks with and without hints.
+
+This is an engine change, and a small one: three `want` loops, no new trait method, no change to `missing()`.

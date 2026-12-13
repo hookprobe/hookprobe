@@ -878,6 +878,9 @@ impl Pass {
                 let n = (out.len() / BLOCK).min(x.blocks.saturating_sub(self.done) as usize);
                 // As in a scrub, a block the drive cannot read is damage, not an error.
                 let mut readable = true;
+                for k in 0..n.min(crate::sansio::READ_AHEAD) as u64 {
+                    s.dev.want(x.start + u64::from(self.done) + k);
+                }
                 for (k, b) in out.as_chunks_mut::<BLOCK>().0.iter_mut().take(n).enumerate() {
                     match s.dev.read(x.start + u64::from(self.done) + k as u64, b) {
                         Ok(()) => {}
