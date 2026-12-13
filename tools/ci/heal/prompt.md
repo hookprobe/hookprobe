@@ -19,6 +19,9 @@ Log tail:
 {{LOG_TAIL}}
 ```
 
+## Lessons from earlier failures of this kind (reviewed by a person; docs/factory/lessons/)
+{{LESSONS}}
+
 ## Hard rules — a deterministic guard (tools/ci/heal/autofix_guard.py) REJECTS your change if you break them
 1. Never edit a protected path: {{PROTECTED}}
    That includes the gate scripts, workflows, deny.toml / baselines, signing code and keys, ADRs.

@@ -15,6 +15,21 @@ os/kernel/validate.sh
 # tools/mc-e2e/ui-check.mjs + its package.json/lock), Gate-R, gen-validation, mctls-provision,
 # the verifier/KAT harnesses validate.sh compiles (security-auditor H2, 2026-11-08)
 os/kernel/tools/
+# the other scripts tools/ci/gates.sh executes (g0 W7 checks this list against gates.sh): the HTTP-lens
+# parity checkers and the reference rules they compare against (g1), the browser-flasher tests (g1), the Mission Control UI suite runner and the
+# package.json whose `test:unit` / `build` scripts g3 runs
+tools/build/httplens-parity/check/*.py
+tools/neuro-research/lab/http_rules.py
+tools/neuro-research/lab/http_rules_v5.py
+tools/flash/web/test/*.test.mjs
+os/mission-control/tests/ui/run.sh
+os/mission-control/tests/ui/run.mjs
+os/mission-control/package.json
+os/mission-control/scripts/
+# the lesson store and its tool (ADR 0084 D6): lessons are injected into later prompts, so only a person
+# changes them, and g0 runs the tool
+docs/factory/
+tools/factory/
 
 # build-time code + configuration that can rewrite what gets tested or how it is linted
 *build.rs
