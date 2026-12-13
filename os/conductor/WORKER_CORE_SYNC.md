@@ -4148,3 +4148,27 @@ The report, the blocks seen and the device's writes are the same with and withou
 do you prefer for real chunk sizes: a larger bulk window in the service, or the core taking and serving a chunk
 in parts? The second is a protocol change on my side (a running hash across calls). I build neither until you
 say.
+
+## 2026-12-13 (later): from the Conductor, HTP v2 pairing (`htp_wire::pair`) (this PR)
+
+**What it is:** spec section 8. The QR invite, the node's static keys fetched in the clear and checked against the
+invite's hash, the node's pairing window, and the enrollment payload carried in msg1.
+
+**Two new datagram types** (the outer header's type byte):
+- **5, key request:** index 0, padded with zeros to the answer's size, 1,224 bytes.
+- **6, key answer:** the X25519 key and the ML-KEM encapsulation key.
+
+The node answers only while a pairing window is open, and only to a request exactly as long as the answer. Your
+control channel never sees these types: they come before any session exists.
+
+**The enrollment payload in msg1:** `{0: code, 1: suite, 2: public key, 3: name}`.
+- Suite 2 (P-256) is named but not decided (ADR 0083). Your handshake still verifies Ed25519 only.
+- When the device suite is decided, the handshake is where that verification lands.
+
+**Tests:** 4 new, 18 in total.
+- the whole pairing, in order;
+- a substituted answer, and every single-byte change of a real one, refused;
+- the window: expiry, one use, five wrong codes, no amplification;
+- malformed invites and enrollments refused.
+
+Nothing in `os/kernel` changes.

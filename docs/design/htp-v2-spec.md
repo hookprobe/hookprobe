@@ -106,6 +106,8 @@ type u8 ‖ reserved u8 (0) ‖ reserved u16 (0) ‖ receiver index u32 ‖ reco
 | 2 | Handshake response (msg2; carries both indices) |
 | 3 | Cookie reply |
 | 4 | Transport record |
+| 5 | Key request (pairing, section 8): index 0, padded with zeros to the size of a key answer |
+| 6 | Key answer (pairing): the node's static X25519 key and ML-KEM-768 encapsulation key, in the clear |
 
 - **The receiver index.** Each side picks a random 32-bit value per session and tells the peer in the handshake.
   An incoming record finds its session by index, never by source address.
@@ -168,9 +170,13 @@ path that cannot carry that is reported, never silently fragmented.
    - its address(es);
    - SHA-256 of its static public keys;
    - a one-time pairing code, valid 10 minutes.
-2. **First contact.** The app scans it on the home network, connects, and receives the node's static keys. It
-   checks them against the hash in the code, then keeps them.
+2. **First contact.** The app scans it on the home network and sends a key request (type 5). The node answers
+   with its static keys (type 6), only while a pairing window is open. The app keeps the keys only if they hash
+   to the value in the code.
    - The 1,184-byte ML-KEM key is too large for a comfortable QR code. That is why only its hash is in the code.
+   - The keys travel in the clear. That is safe because the hash decides: an attacker's keys do not match it.
+   - A request must be exactly as long as the answer (1,224 bytes), so the node never sends more than it
+     receives (QUIC's anti-amplification rule). With no window open, it does not answer at all.
 3. **The device key.** The app creates its key in the platform's hardware key store. It sends the public key and
    the pairing code in the first handshake's payload.
    - The node accepts the code once.
@@ -179,6 +185,18 @@ path that cannot carry that is reported, never silently fragmented.
    Revoking the device on the node ends both.
 
 Pairing away from home (through the mesh) is not in v1.
+
+**Built (2026-12-13, `htp_wire::pair`):**
+- **The invite.** The QR code's contents in deterministic CBOR, about 100 bytes:
+  `{0: 1, 1: SHA-256("HTP2-node-keys-v1" ‖ X25519 key ‖ ML-KEM key), 2: code (16 bytes), 3: [[address, port], ...]}`,
+  with up to 4 addresses.
+- **The key request and answer**, with the app's check of the keys against the hash (in constant time).
+- **The node's window:** ten minutes, one use, closed after 5 wrong codes.
+- **The enrollment payload:** `{0: code, 1: suite, 2: public key, 3: name}`.
+  - Suites: 1 is Ed25519; 2 is ECDSA P-256, proposed and not yet decided (ADR 0083).
+  - The name is at most 64 bytes, with no control characters, because it is shown to the owner.
+
+Not here: verifying the device's signature, which belongs to the handshake, in the kernel.
 
 ## 9. The mesh relay (new)
 
