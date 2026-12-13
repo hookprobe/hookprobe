@@ -110,6 +110,23 @@ concurrent 4 MiB chunks, a block cache). The first hardware is the 8 GB CM5, whi
 budget should be able to name storage as a consumer, so that an explanation the owner asked for and a bulk
 transfer do not starve each other; the rule itself is measured before it is fixed.
 
+**What the engine and the command core use (2026-12-13).** Found when a larger `Core` overflowed the bench
+service's 64 KiB stack (#2369; HomePods' note of 2026-12-13 19:01Z).
+
+| What | Size | Where |
+|---|---:|---|
+| The `Core` | 14.5 KiB (64 transfers, each with room for a chunk open in parts) | The caller's; a static in the service. `Core::new` returns it by value, once |
+| Stack, a command through the event loop | under 20 KiB on the build host (each of the eight test scripts passes on a 20 KiB stack; 16 KiB is the smallest a thread can be asked for there) | The service's stack |
+| Before this change | up to 36 KiB (a chunk in parts, a snapshot list) | |
+| Stack, starting a store (format or mount, then the `Core` by value) | more: mount alone has a 13.8 KiB frame | The service's stack, while it is still shallow |
+
+- The figures are the host's release build (aarch64), not the kernel's. They are a floor for the kernel's own
+  measurement, not a bound on it.
+- **Kept off the stack:** a list page's manifests and labels are built in the caller's `data_out` (a list sends
+  no bulk data); the record of a finished upload is built from the engine's own scratch block.
+- **Enforced:** `hsp-core`'s test `the_core_runs_on_a_small_stack` runs every script through the event loop on a
+  32 KiB stack, and checks the `Core` is at most 16 KiB. A change that grows either fails the gate.
+
 ## 6. What storage does not ask
 
 No change to the DataVolume, the artifact store, the evidence log or the model volumes. No new key in the kernel:
