@@ -52,6 +52,13 @@ The allocation unit is 4 KiB. Chunks are larger (HSP's default is 4 MiB) and occ
 
   The rest is free space in pieces shorter than the chunk asked for: a chunk is one run. A volume of small chunks
   loses less. Not measured: a volume of real size, where the pieces are the same size but a smaller share.
+- **Tried, not adopted: best fit** (a chunk takes the shortest free run that holds it, where now it takes the first
+  one after the last chunk). One run of the same measurement, after 10 rounds: 88.2% where the table has 84.3%,
+  and 94.0% where it has 91.0%. Not adopted because:
+  - it is one run with one set of random sizes;
+  - best fit searches the whole map for every chunk. The trial searched block by block, which a 2 TiB volume
+    (537 million blocks) cannot afford; it needs a search by words or an index of free runs.
+  To be decided with the bench-disk measurement.
 - The cost: a commit touches the top and the bottom of the volume, so two map leaves where it could be one, and
   on a hard disk a longer seek. Not measured on a hard disk.
 
