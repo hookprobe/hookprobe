@@ -305,7 +305,7 @@ the datasheet. The dtsi declares the PCIe INTx parent (SPI 280) edge-rising; tes
 - USB-to-TTL adapter **3.3 V, ≥1.5 Mbaud**: CP2102N, FT232RL or CH343. **Not** the original CP2102 or PL2303, which
   cannot do 1.5 Mbaud. 3-pin header: GND, TX, RX.
 - USB-C PD supply, 27–30 W (≥15 W required, 6–20 V).
-- USB-A↔USB-A cable for maskrom on the OTG port (DRD0, reportedly the **top** USB-A socket; confirm on the bench).
+- USB-A↔USB-A cable for maskrom on the OTG port (DRD0 = the **upper** USB-A socket, schematic p19; the USB-C port is power-only).
 - 2× microSD UHS-I (one for U-Boot env/images, one spare).
 - 5 V 30 mm fan with a 2-pin JST ZH 1.5 mm plug, plus an RK3576 heatsink.
 - The Verbatim 512 GB NVMe goes in the **M-key** slot. An M.2 thermal pad is optional, since a Gen2 ×1 link stays cool.
