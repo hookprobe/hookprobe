@@ -10,11 +10,15 @@
 //!
 //! Sans-IO, `no_std`, no allocation, no `unsafe`.
 //!
-//! **Not here yet: the end-to-end layer.** This slice sends the bytes it is given. Encryption, manifests' contents
-//! and keys (`docs/storage/key-management.md`) are the next layer up, and nothing here should be taken for it.
+//! **The transfers encrypt nothing:** they send the bytes they are given. [`seal`] is a draft of the end-to-end
+//! layer's object encryption (what to give them); it has had no cryptographic review. Keys' distribution, the
+//! roster, revocation and recovery (`docs/storage/key-management.md`, sections 3 to 5) are not here.
 //! Also not here: taking a transfer up again after the client restarted (`RESUME_TRANSFER`).
 #![no_std]
 #![forbid(unsafe_code)]
+
+#[cfg(feature = "seal")]
+pub mod seal;
 
 use hsp_wire::{Item, Limits, Reader, Writer};
 use sha2::{Digest, Sha256};
