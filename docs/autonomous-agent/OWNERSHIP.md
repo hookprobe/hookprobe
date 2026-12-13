@@ -10,6 +10,11 @@ Established 2026-11-17 from repository evidence before any change was made.
 | CLAUDE.md, layout | `os/kernel/` is "ONE self-contained nightly no_std Cargo workspace (never split it)" |
 | `.gitmodules`, `CODEOWNERS` | None exist. Ownership is by convention, not enforced by GitHub |
 
+> **Scoped exception (operator decision 2026-12-13, ADR 0084 D5):** the CI **gate-heal** loop (ADR 0063 L2) may
+> draft a kernel patch for a failing gate and open it as a **draft** pull request, which the kernel owner reviews and
+> merges. It never touches the trust root, signing, keys or release identity (`tools/ci/heal/protected-paths.txt`).
+> This exception covers gate-heal only; the rule below is unchanged for this agent and every other one.
+
 **The agent never modifies, refactors, reverts or commits anything under `os/kernel/**`**,
 including kernel tests, build config, `boot-abi`, `hboot`, `hal/src/release.rs` and
 `os/kernel/tools/`. It reads the kernel to learn its interfaces (HTTP API served to Mission

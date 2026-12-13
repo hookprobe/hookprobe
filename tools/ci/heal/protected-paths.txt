@@ -48,6 +48,16 @@ os/build/heqk-sign/
 os/build/make-cm5-heqk-image.sh
 os/build/make-cm5-heqk-disk.sh
 os/kernel/hboot/src/attest_keys.rs
+# The boot trust root (the Ed25519 + SLH-DSA keys HBoot and OTA verify images against), the stub's release/debug
+# flag derived from those keys, the dev-key block-list, and the release identity. Gate-heal may draft kernel
+# patches (operator decision 2026-12-13, ADR 0084 D5); it may never change what the device trusts or what a
+# release claims to be.
+os/kernel/boot-abi/src/verify.rs
+os/kernel/flashstub/src/release.rs
+os/kernel/hal/src/release.rs
+os/build/heqk-dev-key-fingerprints.txt
+os/build/heqk-boot-key-check.sh
+os/build/gen-heqk-dev-keys.sh
 
 # governance
 docs/adr/
