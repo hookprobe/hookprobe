@@ -83,8 +83,9 @@ an agent that can run `cargo`/`python3` can do anything its job can:
 | `regate` | yes (build.rs, tests) | **nothing** — applies the patch, trusted guard, red gate must pass |
 | `propose` | **no** | write token — re-guards from a clean checkout, pushes `autofix/*`, DRAFT PR |
 
-Set `secrets.AUTOFIX_TOKEN` (GitHub App / fine-grained PAT) so the draft PR's own `ci.yml` runs
-(PRs opened with `GITHUB_TOKEN` do not trigger workflows). Use a dedicated, spend-limited model key.
+A draft PR opened with `GITHUB_TOKEN` gets its own `ci.yml`, secrets-scan and CodeQL runs held as "action
+required"; a person re-runs them before merging. `secrets.AUTOFIX_TOKEN` (GitHub App / fine-grained PAT) would
+start them by itself; this repository does not store one (operator decision 2026-12-13: no `AUTOFIX_TOKEN` is stored in the repository). Use a dedicated, spend-limited model key.
 
 ### Issue-driven factory runs (ADR 0084)
 `factory.yml` generalises the same three-job split to work that starts from an issue labelled `factory:<type>`
@@ -121,7 +122,7 @@ call it; it is a no-op when the pinned blob is already staged.
 
 ## One-time GitHub setup (operator)
 1. Branch protection on `main`: require **`ci-ok`**, `heqk QEMU gate`, and the secrets-scan jobs.
-2. Secrets: `ANTHROPIC_API_KEY` (dedicated, spend-limited; enables autofix and factory runs), optionally `AUTOFIX_TOKEN`.
+2. Secrets: `ANTHROPIC_API_KEY` (dedicated, spend-limited; enables autofix and factory runs), optionally `AUTOFIX_TOKEN` (not used here, by decision).
    Optional variables for factory runs: `FACTORY_MAX_RUNS_PER_MONTH` (default 20), `FACTORY_MAX_BUDGET_USD` (default 3).
    Without an Anthropic key, both loops can instead reach a **free** model through a gateway: the secret
    `FACTORY_GATEWAY_TOKEN` (`gh secret set FACTORY_GATEWAY_TOKEN`, which prompts for the value) and the variables
