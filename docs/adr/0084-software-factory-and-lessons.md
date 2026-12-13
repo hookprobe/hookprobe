@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0084 — The HookProbe software factory: a lit factory ahead of the gate spine, with lessons as reviewed files
 
-**Status:** 🟡 **Proposed (2026-12-13)** — operator review. Nothing here is ratified. It extends
+**Status:** ✅ **Accepted by the operator 2026-12-13** (proposed the same day). It extends
 [ADR 0011](0011-product-cortex.md) (Product Cortex), [ADR 0013](0013-cortex-evolution-apis.md) (lifecycle
-bus) and [ADR 0063](0063-autonomous-cicd-gate-spine-and-heal-loop.md) (gate spine and heal loop, itself still
-Proposed). It replaces none of them. Research behind it: `docs/research/software-factory-2026-12.md`.
+bus) and [ADR 0063](0063-autonomous-cicd-gate-spine-and-heal-loop.md) (gate spine and heal loop, accepted the
+same day). It replaces none of them. Research behind it: `docs/research/software-factory-2026-12.md`.
 
 ## Context
 
@@ -165,7 +165,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
 
 | Step | What | Who |
 |---|---|---|
-| F0 | Merge #2327 and #2328. Decide ADR 0063. Set the two repository secrets and run `tools/ci/heal/drill.sh` (`honest`, `cheat-ignore`, `cheat-protected`). Observe one live autoheal run end to end | operator |
+| F0 | Merge #2327 (the #2328 fixes landed in #2332). ADR 0063 decided: accepted 2026-12-13. Set the two repository secrets and run `tools/ci/heal/drill.sh` (`honest`, `cheat-ignore`, `cheat-protected`). Observe one live autoheal run end to end | operator |
 | F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons; `lessons.py check` and its tests run in g0; the lesson store is a protected path | done (2026-12-13) |
 | F2a | Heal prompt receives the active lessons recorded against the failing gate or signature | done (2026-12-13); not yet seen in a live run |
 | F2b | Each heal outcome carries a `candidate` lesson stub in its draft PR body for the reviewer to file; `ci_to_cortex.py` emits `lesson` events | PR |
@@ -186,4 +186,14 @@ the first, because the run started from the lesson. If that cannot be shown by F
   evidence, not to remove it.
 - Lessons in files cost review time. An unreviewed lesson store would cost more: a wrong lesson is injected
   into every later run in its scope.
-- Model spend is capped per attempt (ADR 0063) but not per month. A monthly cap is needed before F3.
+- Model spend is capped per attempt (ADR 0063) but not per month. The requirement is computed in
+  `docs/factory/spend-estimate-2026-12.md`; the cap itself is set by the operator on the model key.
+
+## Open after acceptance
+
+- **D5 against the heal loop as built.** D5 says a factory run never writes `os/kernel/**`. The gate-heal type
+  (ADR 0063 D5) may: its guard protects `os/kernel/validate.sh`, `os/kernel/tools/` and the attestation keys,
+  not the kernel tree. About half of the failures the classifier routes to autofix are kernel build, clippy or
+  QEMU regressions. Either `os/kernel/` becomes a protected path for gate-heal (those failures then go to a
+  person) or D5 gains a stated exception for gate-heal (draft PR only, kernel owner merges). Not changed here:
+  it is the operator's decision, and the spend estimate gives both cases.
