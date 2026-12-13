@@ -205,20 +205,22 @@ fn an_answer_that_is_not_one_changes_nothing() {
 #[cfg(feature = "seal")]
 #[test]
 fn a_sealed_file_goes_through_the_node() {
-    use hsp_client::seal::{open_chunk, open_manifest, seal_chunk, seal_manifest, sealed_len, Key, Place, Wrap, CHUNK_MAX, MANIFEST_OVERHEAD};
+    use hsp_client::seal::{open_chunk, open_manifest, seal_chunk, seal_manifest, sealed_len, Content, Key, Place, Tree, Wrap, CHUNK_MAX, MANIFEST_OVERHEAD};
     let file: Vec<u8> = (0..CHUNK_MAX + 300_000).map(|i| (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[3]).collect();
     let name = b"name: holiday.jpg";
     let (namespace_key, object_key) = (Key::new([11; 32]), Key::new([22; 32]));
     let place = Place { namespace: 1, object: 77, generation: 1 };
     // Seal: two chunks (the largest, then the rest), and the manifest.
     let mut sealed = vec![];
+    let mut tree = Tree::new();
     for (i, part) in file.chunks(CHUNK_MAX).enumerate() {
+        tree.chunk(part).unwrap();
         let mut out = vec![0u8; sealed_len(part.len())];
         seal_chunk(&object_key, &place, i as u16, part, &mut out).unwrap();
         sealed.push(out);
     }
     let mut manifest = vec![0u8; name.len() + MANIFEST_OVERHEAD];
-    seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: 1, salt: &[9; 32] }, &object_key, &place, sealed.len() as u16, name, &mut manifest).unwrap();
+    seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: 1, salt: &[9; 32] }, &object_key, &place, &Content { chunks: sealed.len() as u16, root: tree.root() }, name, &mut manifest).unwrap();
     // Up, as generation 1 of object 77.
     let mut n = node();
     let mut src = Chunks(sealed);
@@ -240,11 +242,15 @@ fn a_sealed_file_goes_through_the_node() {
     // Down, and opened with the namespace key alone.
     let (generation, mut stored, mut chunks) = down(&mut n, u.client(), 77, |_| false).unwrap();
     let place = Place { namespace: 1, object: 77, generation };
-    let (key, count, m) = open_manifest(&namespace_key, &place, &mut stored).unwrap();
-    assert_eq!((count as usize, m), (chunks.len(), &name[..]));
+    let (key, content, m) = open_manifest(&namespace_key, &place, &mut stored).unwrap();
+    assert_eq!((content.chunks as usize, m), (chunks.len(), &name[..]));
     let mut back: Vec<u8> = vec![];
+    let mut tree = Tree::new();
     for (i, c) in chunks.iter_mut().enumerate() {
-        back.extend(open_chunk(&key, &place, i as u16, c).unwrap());
+        let plain = open_chunk(&key, &place, i as u16, c).unwrap();
+        tree.chunk(plain).unwrap();
+        back.extend(plain);
     }
+    assert_eq!(tree.root(), content.root, "the root the manifest names");
     assert!(back == file, "the file");
 }
