@@ -25,6 +25,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod control;
+
 use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce, Tag};
 
