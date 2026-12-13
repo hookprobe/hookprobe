@@ -146,6 +146,13 @@ thread_local! {
 trait Node {
     fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>);
     fn tick(&mut self, now: u64);
+    /// Flip one bit of the stored block that holds exactly `block`.
+    fn damage(&mut self, block: &[u8]);
+}
+
+fn flip(disk: &mut Ram, block: &[u8]) {
+    let b = disk.blocks.iter_mut().find(|b| b[..] == *block).expect("the block is on the disk");
+    b[100] ^= 4;
 }
 
 fn chunk(blocks: usize, seed: u8) -> Vec<u8> {
@@ -181,6 +188,9 @@ impl Node for Direct {
     }
     fn tick(&mut self, now: u64) {
         self.core.tick(&mut self.fs, now).unwrap();
+    }
+    fn damage(&mut self, block: &[u8]) {
+        flip(self.fs.dev_mut(), block);
     }
 }
 
@@ -284,6 +294,12 @@ impl Node for Looped {
         self.serve();
         assert!(self.fs.dev_mut().durable() >= r.durable_after, "answer before its commit is durable");
         (parse(&out[..r.len]), data_out[..r.data].to_vec())
+    }
+    fn damage(&mut self, block: &[u8]) {
+        self.serve();
+        flip(&mut self.disk, block);
+        // The cache may hold the block as it was.
+        self.fs.dev_mut().forget();
     }
     fn tick(&mut self, now: u64) {
         let core = &mut self.core;
@@ -684,4 +700,53 @@ fn lists_page_by_size_so_every_answer_fits_one_datagram() {
     let a = lists_in_a_datagram(&mut direct());
     let b = lists_in_a_datagram(&mut looped());
     assert_eq!(a, b, "the same pages through the event loop");
+}
+
+/// `VERIFY_OBJECT`: the node reads an object's chunks again and checks them, 16 MiB a command; a damaged chunk is
+/// named, not served. Nothing of the object is sent.
+fn verify(n: &mut dyn Node) -> Vec<Ans> {
+    let me = dev(1);
+    let reader = Who { device: 2, rights: Rights { read: true, ..Rights::default() }, volume: Volume::default() };
+    let nobody = Who { device: 3, rights: Rights::default(), volume: Volume::default() };
+    let mut log = vec![];
+    // Five 4 MiB chunks and a small one: more than one command's 16 MiB.
+    let chunks: Vec<Vec<u8>> = (0..5).map(|i| chunk(1024, 10 + i)).chain([chunk(3, 99)]).collect();
+    let up = upload(n, &me, 1, 7, 0, &chunks, b"video");
+    assert_eq!(up.error, 0, "{up:?}");
+    let ask = |n: &mut dyn Node, who: &Who, request: u64, first: Option<u64>| {
+        let mut f = vec![(0, V::U(7))];
+        f.extend(first.map(|c| (1, V::U(c))));
+        let (a, data) = n.call(who, 0, &req(msg::VERIFY_OBJECT, request, 1, &f), &[]);
+        assert!(data.is_empty(), "a verify sends no data");
+        a
+    };
+    let a = ask(n, &reader, 10, None);
+    assert_eq!((a.error, a.u(0), a.raw(1).as_str(), a.raw(2).as_str()), (0, up.u(1), "4", "null"), "four chunks, then carry on: {a:?}");
+    let b = ask(n, &reader, 11, Some(4));
+    assert_eq!((b.error, b.raw(1).as_str(), b.raw(2).as_str()), (0, "null", "null"), "{b:?}");
+    let denied = ask(n, &nobody, 12, None);
+    assert_eq!(denied.error, code::DENIED);
+    let (missing, _) = n.call(&reader, 0, &req(msg::VERIFY_OBJECT, 13, 1, &[(0, V::U(8))]), &[]);
+    assert_eq!(missing.error, code::NOT_FOUND);
+    let past = ask(n, &reader, 14, Some(7));
+    assert_eq!(past.error, code::BAD_MESSAGE);
+    // One bit of chunk 2 flips on the disk.
+    n.damage(&chunks[2][700 * BLOCK..701 * BLOCK]);
+    let c = ask(n, &reader, 15, None);
+    assert_eq!((c.error, c.raw(1).as_str(), c.raw(2).as_str()), (0, "null", "2"), "the damaged chunk is named: {c:?}");
+    // The chunks after it are still checked when asked for.
+    let d = ask(n, &reader, 16, Some(3));
+    assert_eq!((d.error, d.raw(1).as_str(), d.raw(2).as_str()), (0, "null", "null"), "{d:?}");
+    // And a read of the damaged chunk is refused, as before.
+    let (g, data) = n.call(&reader, 0, &req(msg::GET_OBJECT, 17, 1, &[(0, V::U(7)), (1, V::U(2))]), &[]);
+    assert_eq!((g.error, data.len()), (code::DAMAGED, 0));
+    log.extend([up, a, b, denied, missing, past, c, d, g]);
+    log
+}
+
+#[test]
+fn verify_object_checks_chunks_in_bounded_commands_and_names_a_damaged_one() {
+    let a = verify(&mut direct());
+    let b = verify(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
 }
