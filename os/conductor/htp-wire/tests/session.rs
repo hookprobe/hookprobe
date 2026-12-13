@@ -215,9 +215,18 @@ fn the_tunnel_carries_only_whole_ip_packets_and_control() {
     bad4[2..4].copy_from_slice(&29u16.to_be_bytes());
     let mut short_ihl = v4;
     short_ihl[0] = 0x44;
-    for p in [&[1u8][..], &[0, 0], &[2], &[3, 1]] {
+    for p in [&[1u8][..], &[0, 0], &[2], &[3, 1], &[0x0f, 1], &[0x20, 1]] {
         assert!(Inner::parse(p).is_err(), "{p:?}");
     }
+    // The node's streams, 0x10 to 0x1f: the number and the bytes come back as written, an empty one too; a number
+    // outside the range is not written.
+    for (n, body) in [(htp_wire::stream::EXPORT, &b"export"[..]), (htp_wire::stream::EVIDENCE_ACK, &[][..]), (htp_wire::stream::LAST, &[7u8; 40][..])] {
+        let mut b = [0u8; 64];
+        let len = Inner::Stream(n, body).write(&mut b).unwrap();
+        assert_eq!((len, b[0]), (1 + body.len(), n));
+        assert_eq!(Inner::parse(&b[..len]), Ok(Inner::Stream(n, body)));
+    }
+    assert!(Inner::Stream(0x0f, &[]).write(&mut [0u8; 8]).is_err() && Inner::Stream(0x20, &[]).write(&mut [0u8; 8]).is_err());
     for ip in [&bad4[..], &v4[..27], &v6[..47], &short_ihl[..], &[0x50; 40][..]] {
         let mut b = vec![1u8];
         b.extend_from_slice(ip);
@@ -251,4 +260,36 @@ fn no_input_panics() {
         let _ = t.receive(i64::from(round), 3, &mut d.clone());
         let _ = rx.open(i64::from(round), &mut d);
     }
+}
+
+/// The node's streams are kept apart inside the sealed record: the stream's number is the first sealed byte, so a
+/// record of one stream opens only as that stream, and changing the number (or anything else) fails the tag. The
+/// header, and so the datagram, is the same for every stream: the path does not see which one it is.
+#[test]
+fn a_record_of_one_stream_cannot_be_made_into_another() {
+    use htp_wire::stream::{EVIDENCE_FRAME, EXPORT};
+    let key = [9u8; 32];
+    let mut tx = Sender::new(key, 0, Policy::DEFAULT);
+    let mut d = [0u8; 128];
+    let n = Inner::Stream(EXPORT, b"a frame").write(&mut d[BODY..]).unwrap();
+    let total = tx.seal(0, 77, &mut d, n).unwrap();
+    // Opened: the export stream, and nothing else.
+    let mut ok = d;
+    let mut rx = Receiver::new(key);
+    let len = rx.open(0, &mut ok[..total]).unwrap();
+    assert_eq!(Inner::parse(&ok[BODY..BODY + len]), Ok(Inner::Stream(EXPORT, b"a frame")));
+    // The sealed stream byte changed to another stream's (a stream cipher: flip the bits that differ): refused by
+    // the tag, before anything is parsed, and the window has not moved.
+    let mut forged = d;
+    forged[BODY] ^= EXPORT ^ EVIDENCE_FRAME;
+    let mut rx = Receiver::new(key);
+    assert_eq!(rx.open(0, &mut forged[..total]), Err(Error::Auth));
+    let mut again = d;
+    assert!(rx.open(0, &mut again[..total]).is_ok(), "the true record still opens after the forged one");
+    // The same bytes on two streams give datagrams of the same length and the same clear header.
+    let mut tx2 = Sender::new(key, 0, Policy::DEFAULT);
+    let mut e = [0u8; 128];
+    let n2 = Inner::Stream(EVIDENCE_FRAME, b"a frame").write(&mut e[BODY..]).unwrap();
+    let total2 = tx2.seal(0, 77, &mut e, n2).unwrap();
+    assert_eq!((total, &d[..BODY]), (total2, &e[..BODY]));
 }
