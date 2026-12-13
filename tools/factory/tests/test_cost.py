@@ -21,10 +21,12 @@ import yaml
 FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(FACTORY))
 sys.path[:0] = [FACTORY, os.path.join(ROOT, "tools", "ci"), os.path.join(ROOT, "tools", "ci", "heal")]
+import agentstream  # noqa: E402
 import cost  # noqa: E402
 import lessons  # noqa: E402
 import run  # noqa: E402
 import spend  # noqa: E402
+from tests import streamfake as sf  # noqa: E402
 
 DOCS_FIX = run.load_type("docs-fix")
 SINCE = "2026-12-01T00:00:00Z"
@@ -270,39 +272,55 @@ class RecordComment(unittest.TestCase):
 class AgentCost(unittest.TestCase):
     def invoke(self, stdout, rc=0):
         seen = {}
-
-        def fake_run(cmd, **kw):
-            seen["cmd"] = cmd
-            return subprocess.CompletedProcess(cmd, rc, stdout, "")
         with tempfile.TemporaryDirectory() as d:
             pf = os.path.join(d, "p.md")
             with open(pf, "w") as f:
                 f.write("PROMPT")
-            with patch.object(run.subprocess, "run", fake_run):
+            with sf.patch_stream(agentstream, stdout, rc, seen=seen):
                 return run.invoke_agent(run._heal(), "claude", d, pf, DOCS_FIX, 60), seen["cmd"]
 
-    def test_claude_is_asked_for_json_and_its_cost_is_read(self):
-        (rc, log, sp), cmd = self.invoke(result())
-        self.assertEqual(cmd[cmd.index("--output-format") + 1], "json")
+    def test_claude_is_asked_for_a_stream_and_its_cost_is_read_from_the_result_line(self):
+        (rc, log, sp), cmd = self.invoke(sf.stream(2))
+        self.assertEqual(cmd[cmd.index("--output-format") + 1], "stream-json")
+        self.assertIn("--verbose", cmd)
+        self.assertEqual(cmd[cmd.index("--max-turns") + 1], "25")                   # the type's max_turns
         self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], run.budget_usd())   # the per-run cap is unchanged
-        self.assertEqual((rc, log, sp["cost_usd"]), (0, "fixed the link", 0.4312))
+        self.assertEqual((rc, log, sp["cost_usd"], sp["usage"]),
+                         (0, "fixed the link", 0.4312, {"input_tokens": 10, "output_tokens": 20}))
+        self.assertEqual((sp["tool_calls"], sp["turns"], sp["limit"], sp["subtype"]), (2, 3, None, "success"))
+        self.assertNotIn("file contents", log)                                     # tool output is not the log
 
-    def test_output_that_is_not_the_expected_json_changes_nothing_but_the_cost(self):
-        (rc, log, sp), _ = self.invoke("I fixed it.", rc=0)
-        self.assertEqual((rc, log, sp), (0, "I fixed it.", {"cost_usd": None, "usage": None}))
-        (rc, log, sp), _ = self.invoke("Credit balance is too low", rc=1)
+    def test_output_that_is_not_the_expected_stream_changes_nothing_but_the_cost(self):
+        (rc, log, sp), _ = self.invoke("I fixed it.\n", rc=0)
+        self.assertEqual((rc, log, sp["cost_usd"], sp["usage"], sp["limit"]), (0, "I fixed it.", None, None, None))
+        (rc, log, sp), _ = self.invoke("Credit balance is too low\n", rc=1)
         self.assertEqual((rc, log, sp["cost_usd"]), (1, "Credit balance is too low", None))
 
+    def test_a_stream_with_no_result_line_reports_no_cost(self):
+        (rc, _, sp), _ = self.invoke(sf.lines(sf.init(), sf.tool_use(1)), rc=1)
+        self.assertIsNone(sp["cost_usd"])
+        self.assertIsNot(sp["cost_usd"], 0)
+
     def test_a_timeout_reports_no_cost(self):
-        def boom(cmd, **kw):
-            raise subprocess.TimeoutExpired(cmd, 1)
+        stopped = {"result": None, "stopped_for": "timeout", "tool_calls": 3, "tool_results": 2, "turns": None,
+                   "exit_code": -15, "terminated": True, "killed": False, "stderr_tail": "", "text_tail": "",
+                   "lines": 5, "unparsed": 0, "init": {}, "trace_ok": None}
         with tempfile.TemporaryDirectory() as d:
             pf = os.path.join(d, "p.md")
             with open(pf, "w") as f:
                 f.write("P")
-            with patch.object(run.subprocess, "run", boom):
+            with patch.object(agentstream, "run_stream", lambda *a, **k: stopped):
                 rc, _, sp = run.invoke_agent(run._heal(), "claude", d, pf, DOCS_FIX, 1)
         self.assertEqual((rc, sp["cost_usd"]), (124, None))
+
+    def test_a_turn_limit_keeps_the_reported_cost_and_a_tool_call_limit_reports_none(self):
+        (rc, _, sp), _ = self.invoke(sf.stream(1, sf.result("error_max_turns", total_cost_usd=0.9)), rc=0)
+        self.assertEqual((sp["limit"], sp["cost_usd"]), ("turns", 0.9))
+        self.assertIn("turn limit (25)", sp["limit_reason"])
+        many = sf.lines(sf.init(), *[sf.tool_use(i) for i in range(1, 70)])
+        (rc, _, sp), _ = self.invoke(many, rc=-15)
+        self.assertEqual((sp["limit"], sp["cost_usd"], sp["usage"], sp["tool_calls"]), ("tool_calls", None, None, 69))
+        self.assertIn("tool-call limit (60)", sp["limit_reason"])
 
     def go(self, spend_ret, script="sed -i 's/READ.md/README.md/' docs/a.md"):
         from tests.test_run import make_repo, issue

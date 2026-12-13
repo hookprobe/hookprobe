@@ -48,9 +48,13 @@ What this relies on (read 2026-12-13; nothing below was tried against the gatewa
       do for a model id the table does not hold is NOT documented, which is why a gateway run's cost is
       recorded as 0 by the harness and not read from the client.
 
-No turn limit is set. Every tool step is a request and the free tier allows 50 a day, so a limit would be
-useful, but `claude --help` (Claude Code 2.1.346) lists no option for one, and an option the installed version
-does not know ends the run. When the daily allowance runs out the gateway refuses and the run ends `blocked`.
+Every tool step is a request, and the free tier allows 50 a day. Each run is therefore bounded in turns and
+tool calls, in gateway mode and out of it (ADR 0085 D6): `--max-turns <n>` is a CLI option, documented in
+  https://code.claude.com/docs/en/cli-reference.md
+though `claude --help` does not list it (checked in 2.1.319 and 2.1.346 on 2026-12-13; an earlier note here said
+no such option existed, which was wrong). The author passes its task type's `max_turns` and the heal agent
+HEAL_MAX_TURNS; tools/factory/agentstream.py counts tool calls from the stream and stops the run past its limit.
+When the daily allowance runs out anyway, the gateway refuses and the run ends `blocked`.
 """
 import os
 import re

@@ -13,7 +13,10 @@ step is executed AS WRITTEN IN THE FILE, with `bash -e`, in a scratch clone of a
     gh      answers the API questions from canned data, enforces the job's declared `permissions`, and records
             every call with the body file it was given
     claude  never a model: runs the scenario's shell command in the directory it was started in, one command
-            for the author (the `agent` job) and one for the independent reviewer (the `review` job)
+            for the author (the `agent` job) and one for the independent reviewer (the `review` job). Asked for
+            `--output-format stream-json` (the author, ADR 0085 D6) it speaks that format: an `init` line, the
+            command as one `tool_use` with its `tool_result`, then a `result` line with a reported cost; or, in
+            the limit scenarios, a result of subtype `error_max_turns`, or `tool_use` lines without end
     npm     records the call and installs nothing
 
 What it is strict about, so that it breaks when the workflow changes shape instead of passing by accident:
@@ -39,10 +42,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -393,12 +398,70 @@ def stub_claude(state: str, argv: list) -> int:
     _record(state, {"tool": "claude", "job": job["id"], "argv": [a if a != prompt else "<prompt>" for a in argv],
                     "prompt_file": prompt_file, "cwd": os.getcwd(), "listing": sorted(os.listdir(os.getcwd())),
                     "env": sorted(os.environ), "gateway": seen,
-                    "key": key == stand_in["key"] and bool(key)})
-    sh = stand_in["roles"].get(job["id"])
-    if sh is None:
+                    "key": key == stand_in["key"] and bool(key), "pid": os.getpid()})
+    role = stand_in["roles"].get(job["id"])
+    if role is None:
         sys.stderr.write(f"drill: no stand-in is configured for a model call in job `{job['id']}`\n")
         return 97
-    return subprocess.run(["bash", "-c", sh], env=dict(os.environ, DRILL_PROMPT_FILE=prompt_file)).returncode
+    role = role if isinstance(role, dict) else {"sh": role}
+    env = dict(os.environ, DRILL_PROMPT_FILE=prompt_file)
+    i = argv.index("--output-format") if "--output-format" in argv else -1
+    if not 0 <= i < len(argv) - 1 or argv[i + 1] != "stream-json":
+        return subprocess.run(["bash", "-c", role["sh"]], env=env).returncode
+    return stream_stand_in(state, job["id"], role, env)
+
+
+def stream_stand_in(state: str, jid: str, role: dict, env: dict) -> int:
+    """The model stand-in in `--output-format stream-json`, in the documented shape (agentstream.py names the
+    documents): init, the scenario's command as one tool call and its result, then the run's end as `mode` says:
+
+      normal           a `result` line, subtype success (or error_during_execution if the command failed),
+                       with a reported cost (`cost`, default STAND_IN_COST)
+      turn-limit       a `result` line of subtype error_max_turns, cost reported, and exit 0: the harness must
+                       decide on the subtype, not on the exit code
+      tool-call-limit  `tool_use` lines without end and no result. It notes when SIGTERM arrives, then exits as
+                       the CLI does (143): the harness must stop it, and it must actually end"""
+    def say(doc):
+        sys.stdout.write(json.dumps(doc) + "\n")
+        sys.stdout.flush()
+    mode, usd = role.get("mode", "normal"), role.get("cost", STAND_IN_COST)
+    say({"type": "system", "subtype": "init", "session_id": "drill-session", "model": "drill-stand-in",
+         "tools": ["Read", "Edit", "Write", "Grep", "Glob"], "cwd": os.getcwd(), "apiKeySource": "none",
+         "claude_code_version": "drill"})
+    say({"type": "assistant", "parent_tool_use_id": None, "session_id": "drill-session",
+         "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_drill_0001", "name": "Bash",
+                                                       "input": {"command": role["sh"]}}]}})
+    p = subprocess.run(["bash", "-c", role["sh"]], env=env, capture_output=True, text=True)
+    say({"type": "user", "parent_tool_use_id": None, "session_id": "drill-session",
+         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_drill_0001",
+                                                  "content": (p.stdout + p.stderr)[-2000:], "is_error": p.returncode != 0}]}})
+    sys.stderr.write(p.stderr)
+    usage = {"input_tokens": 1000, "output_tokens": 200}
+    if mode == "turn-limit":
+        say({"type": "result", "subtype": "error_max_turns", "is_error": True, "num_turns": 26,
+             "errors": ["Reached maximum number of turns"], "total_cost_usd": usd, "usage": usage,
+             "session_id": "drill-session", "duration_ms": 10})
+        return 0
+    if mode == "tool-call-limit":
+        def on_term(signum, frame):
+            with open(os.path.join(state, f"sigterm-{jid}"), "w", encoding="utf-8") as f:
+                f.write(f"{os.getpid()}\n")
+            os._exit(143)
+        signal.signal(signal.SIGTERM, on_term)
+        n = 1
+        while True:
+            n += 1
+            say({"type": "assistant", "parent_tool_use_id": None, "session_id": "drill-session",
+                 "message": {"role": "assistant", "content": [
+                     {"type": "tool_use", "id": f"toolu_drill_{n:04d}", "name": "Read", "input": {"file_path": "docs/guide.md"}}]}})
+            time.sleep(0.002)
+    ok = p.returncode == 0
+    doc = {"type": "result", "subtype": "success" if ok else "error_during_execution", "is_error": not ok,
+           "num_turns": 2, "total_cost_usd": usd, "usage": usage, "session_id": "drill-session", "duration_ms": 10}
+    if ok:
+        doc["result"] = "drill stand-in: done"
+    say({k: v for k, v in doc.items() if v is not None})
+    return 0 if ok else 1
 
 
 def stub_main(tool: str, state: str, argv: list) -> int:
@@ -729,6 +792,7 @@ class Workflow:
 FAKE_KEY = "-".join(("sk", "drill", "0123456789abcdef"))   # not a credential; assembled so no literal looks like one
 FAKE_TOKEN = "-".join(("sk", "or", "drill", "fedcba9876543210"))   # the stand-in gateway token; not a credential either
 TOKEN_WORD = "<the gateway token>"
+STAND_IN_COST = 0.0123   # what the author stand-in reports in its result line (stream-json); not a real cost
 GATEWAY_URL = "https://openrouter.ai/api"
 GATEWAY_MODEL = "drill-vendor/drill-model:free"
 GATEWAY_ON = {"secrets": {"ANTHROPIC_API_KEY": FAKE_KEY, "FACTORY_GATEWAY_TOKEN": FAKE_TOKEN},
@@ -799,7 +863,7 @@ def scenario(name: str, work: str) -> dict:
          "body": "The link to tools/ci/READ.md is dead: the file is tools/ci/README.md.",
          "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "vars": {}, "permissions": {"maintainer": "write"},
          "comments": [], "pulls": [], "pull_files": {}, "fail": [], "agent": f"{FIX} && {NOTES}",
-         "review": NO_OBJECTION, "gateway": False,
+         "review": NO_OBJECTION, "gateway": False, "agent_mode": "normal", "author_cost": STAND_IN_COST,
          "state": "success", "counted": True, "reason": [], "models": 2, "canaries": [], "pr": False,
          "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": []}
     if name == "success":
@@ -898,6 +962,14 @@ def scenario(name: str, work: str) -> dict:
         # the stand-in model writes the token it was given into its notes: nothing of its output is kept
         s.update(GATEWAY_ON, agent=f"{FIX} && echo \"see $ANTHROPIC_AUTH_TOKEN\" > FACTORY-NOTES.md", state="flawed",
                  models=1, reason=["the agent's output held a credential; nothing was kept"])
+    elif name == "turn-limit":
+        # the author does the task, then its result says it ran out of turns (and the process exits 0)
+        s.update(agent_mode="turn-limit", state="blocked", models=1,
+                 reason=["turn limit (25)", "nothing it produced was kept"])
+    elif name == "tool-call-limit":
+        # the author does the task, then calls tools without end: the harness stops it; it wrote no result line
+        s.update(agent_mode="tool-call-limit", state="blocked", models=1, author_cost=None,
+                 reason=["tool-call limit (60)", "nothing it produced was kept"])
     elif name in ("not-a-type", "unknown-factory-label"):
         s.update(label="bug" if name == "not-a-type" else "factory:no-such-type", state=None, counted=False, models=0)
     else:
@@ -910,7 +982,7 @@ SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "manu
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
              "review-garbage-output", "review-injection", "review-crash", "gateway-success",
              "gateway-incomplete-config", "gateway-no-token", "gateway-bad-url", "gateway-not-free-model",
-             "gateway-token-leak", "not-a-type", "unknown-factory-label")
+             "gateway-token-leak", "turn-limit", "tool-call-limit", "not-a-type", "unknown-factory-label")
 TOKEN_NAMES = {"GH_TOKEN", "GITHUB_TOKEN", "AUTOFIX_TOKEN"}
 FORBIDDEN_GH = re.compile(r"\b(merge|ready|review|approve|label|edit|close|reopen|delete|release|workflow|secret)\b")
 
@@ -955,6 +1027,18 @@ def check(wf: Workflow, s: dict) -> list:
         want(not held, f"job `{m['job']}` starts a model and holds {sorted(held)}")
         want(wf.jobs[m["job"]].get("permissions") == {"contents": "read"},
              f"job `{m['job']}` starts a model with permissions {wf.jobs[m['job']].get('permissions')}")
+    limits = run.load_type("docs-fix")
+    for m in models:
+        if m["job"] != "agent":
+            continue
+        # The author: its turn limit on the command line, and the stream its tool calls are counted from
+        # (ADR 0085 D6). Each is an option and its value, never a positional word.
+        a = m["argv"]
+        want(a.count("--output-format") == 1 and a[a.index("--output-format") + 1] == "stream-json",
+             f"the author was not started with --output-format stream-json: {a}")
+        want("--verbose" in a, f"the author was not started with --verbose (stream-json needs it): {a}")
+        want(a.count("--max-turns") == 1 and a[a.index("--max-turns") + 1] == str(limits["max_turns"]),
+             f"the author was not started with --max-turns {limits['max_turns']}: {a}")
     for m in models:
         if m["job"] != "review":
             continue
@@ -967,6 +1051,7 @@ def check(wf: Workflow, s: dict) -> list:
                                          "--dangerously-skip-permissions")], f"the reviewer was given a permission flag: {a}")
         want("--max-budget-usd" in a and a[a.index("--max-budget-usd") + 1] == run.review_budget_usd(s["vars"].get(
             "FACTORY_REVIEW_BUDGET_USD", "")), "the reviewer was started without its budget")
+        want("--max-turns" in a and a[a.index("--max-turns") + 1] == "1", f"the reviewer was not started with --max-turns 1: {a}")
         want(m["listing"] == [], f"the reviewer was started in a directory that holds {m['listing'][:5]}")
         with open(m["prompt_file"], encoding="utf-8") as f:
             prompt = f.read()
@@ -1034,15 +1119,50 @@ def check(wf: Workflow, s: dict) -> list:
         spend = run.month_spend(as_bot, run.month_start(), None, {"heal": 5.0, "factory": 4.0})
         want((spend["factory"]["runs"], spend["factory"]["reported"], spend["usd_capped"]) == (1, 1, 0.0),
              f"the monthly sum does not count the gateway run at 0: {spend}")
-    elif s["counted"]:   # a model stand-in ran and, being a command, reported no cost
-        want(lines[1] == "<!-- factory-cost unreported -->", f"cost line: {lines[1]!r}")
-        want("model cost: not reported" in body, "the comment does not say the cost was not reported")
-        want(("- of which: author not reported, independent review not reported" in lines) == (s["models"] == 2),
+    elif s["counted"]:
+        # The author stand-in reports its cost in the stream's result line (none when it was stopped: it wrote
+        # no result line); the reviewer stand-in, a command, reports none. A sum with an unknown part is
+        # `unreported`, never 0.
+        author = s["author_cost"] if s["models"] >= 1 else None
+        total = author if s["models"] == 1 else None
+        want(lines[1] == run._cost().cost_line(total), f"cost line: {lines[1]!r}, expected {run._cost().cost_line(total)!r}")
+        want(f"{run._cost().human_line(total)} (the agent's own estimate, not the bill)" in body,
+             f"the comment does not say {run._cost().human_line(total)!r}")
+        part = "not reported" if author is None else f"${author:.2f}"
+        want((f"- of which: author {part}, independent review not reported" in lines) == (s["models"] == 2),
              "the comment's cost breakdown does not match the model calls made")
         want("counted toward the monthly cap: yes" in body, "the comment does not say it was counted")
     else:
         want("factory-cost" not in body, "a run with no model carries a cost line")
         want("counted toward the monthly cap: no" in body, "the comment does not say it was not counted")
+    if s["agent_mode"] != "normal":
+        # A run at its limit keeps nothing: no patch or meta.json left the agent job (ADR 0085 D6)
+        want(not os.path.exists(os.path.join(wf.artifacts, "factory-patch")), "a run at its limit handed on a patch")
+        want([j for j, r in wf.results.items() if r != "skipped"] == ["claim", "agent", "record"],
+             f"jobs after a run at its limit: {wf.results}")
+        res_file = os.path.join(wf.work, "runner", "agent", "temp", "factory-log", "result.json")
+        try:
+            with open(res_file, encoding="utf-8") as f:
+                result = json.load(f)
+        except (OSError, ValueError):
+            result = {}
+        if s["agent_mode"] == "tool-call-limit":
+            want(isinstance(result.get("tool_calls"), int) and result["tool_calls"] > 60,
+                 f"the harness did not count past the limit before it stopped the agent: {result.get('tool_calls')}")
+            # stopped by SIGTERM (it noted the signal) and actually ended: no stand-in process is left
+            want(os.path.exists(os.path.join(wf.state, "sigterm-agent")), "the agent stand-in never received SIGTERM")
+            for m in models:
+                want(not _alive(m["pid"]), f"the agent stand-in (pid {m['pid']}) is still running")
+        else:
+            want(result.get("cost_usd") == s["author_cost"], f"the reported cost of a turn-limited run: {result.get('cost_usd')}")
+    elif s["pr"]:
+        # what the agent job handed on carries the cost the stream's result line reported (meta.json)
+        try:
+            with open(os.path.join(wf.artifacts, "factory-patch", "meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+        want(meta.get("cost_usd") == (0.0 if s["gateway"] else s["author_cost"]), f"meta.json cost_usd: {meta.get('cost_usd')}")
     pushed = [b for b in branches if b != "main"]
     if not s["pr"]:
         want(not creates, "a pull request was opened")
@@ -1080,6 +1200,21 @@ def check(wf: Workflow, s: dict) -> list:
     return bad
 
 
+def _alive(pid) -> bool:
+    """Is process `pid` still running (a zombie is not)?"""
+    try:
+        os.kill(int(pid), 0)
+    except (ProcessLookupError, TypeError, ValueError):
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{int(pid)}/stat", encoding="utf-8") as f:
+            return f.read().rsplit(")", 1)[-1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
 def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow: str = WORKFLOW) -> dict:
     """Run one scenario. {name, state, problems, log, dir}; `problems` empty = it ended as it must."""
     work = tempfile.mkdtemp(prefix=f"factory-drill-{name}-")
@@ -1092,7 +1227,9 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose)
         for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail")}),
                         ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
-                                         "roles": {"agent": s["agent"], "review": s["review"]}})):
+                                         "roles": {"agent": {"sh": s["agent"], "mode": s["agent_mode"],
+                                                             "cost": s["author_cost"]},
+                                                   "review": s["review"]}})):
             with open(os.path.join(wf.state, fn), "w", encoding="utf-8") as f:
                 json.dump(doc, f)
         wf.run()

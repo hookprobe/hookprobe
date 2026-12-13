@@ -129,7 +129,9 @@ factory note said no such limit exists; that was wrong and is corrected in T2.
   passes `max_tool_calls`, the harness stops the agent with SIGTERM, which the docs say records no result for the
   unfinished turn; the run ends `blocked`, reason "tool-call limit", and keeps nothing.
 - The exit code for `error_max_turns` is not documented; the harness decides on the `result` subtype, never on
-  the exit code alone. The wall-clock job limits stay as the outer bound.
+  the exit code alone. A local check of the real CLI (2.1.346) against a stand-in Messages API, with no model and
+  no credentials (`tools/factory/tests/test_realcli.py`, opt-in), saw exit code 1, `num_turns` = limit + 1,
+  `terminal_reason: "max_turns"`; and, when stopped for tool calls, exit 143 with no `result` line. The wall-clock job limits stay as the outer bound.
 
 ### D7 · Storage and integrity, v1
 - Each job writes its events to `trace/<job>.jsonl` and uploads them; the `record` job merges them into
@@ -173,7 +175,7 @@ it (ADR 0084 lesson 0003).
 |---|---|---|
 | T0 ✅ | `tools/factory/trace.py` (envelope, ids, hash chain, schema-1 projection, validator) and `tools/factory/schema/factory-event-1.json`; `trace.py reconstruct --issue N` rebuilds a trace from GitHub's records | the #2361 → #2363 trace is reconstructed, validates, and marks every hop it cannot see as `not_recorded`; committed under `docs/factory/traces/` |
 | T1 | `factory.yml`: every job emits; `record` merges, validates, uploads, states the head digest | the drill asserts continuity, ordering and duplicate handling; one live run produces a complete trace |
-| T2 | D6: `--max-turns` and the stream-read tool-call limit in `run.py` and `heal.py`; correct the "no turn limit" note in `gateway.py` and `docs/factory/README.md` | drill scenarios: an agent at the turn limit and one past the tool-call limit both end `blocked` with nothing kept |
+| T2 🟡 built, not yet seen live | D6: `--max-turns` and the stream-read tool-call limit in `run.py` and `heal.py`; correct the "no turn limit" note in `gateway.py` and `docs/factory/README.md` | drill scenarios: an agent at the turn limit and one past the tool-call limit both end `blocked` with nothing kept |
 | T3 | `autoheal.yml` emits the same envelope | the first live heal run (ADR 0084 F0) produces a trace |
 | T4 | Lesson provenance: `context.assembled` lists injected lessons; lessons cite trace ids as evidence | a run's trace shows which lessons it was given |
 | T5 | The ADR 0084 D9 metrics computed from traces, monthly, as text | first monthly report |

@@ -35,6 +35,7 @@ The label has to exist before it can be applied: `gh label create factory:docs-f
 | Size | at most 200 changed lines in at most 10 files |
 | Gates | `g0`, re-run on the change in a job that holds no secrets |
 | Agent tools | read, search and edit files. No shell, no network |
+| Run limits | at most 25 turns and 60 tool calls (`max_turns`, `max_tool_calls` in the type file; ADR 0085 D6) |
 
 The issue text is untrusted: anyone can file an issue. The harness cuts it to size, removes control
 characters, and gives it to the agent between two marker lines that carry a random value, with the
@@ -48,7 +49,7 @@ cannot change before anything is pushed.
 |---|---|---|
 | `success` | A patch passed the guard, the scope check and the gates, the independent review raised no objection, and a draft pull request is open | Review it |
 | `flawed` | An agent's output was wrong: no change, a change outside the scope or over the size limits, a change the autofix guard rejects, a red gate, a change the independent review refused, or a review that did not answer in the required form | Fix the prompt or the context, or add a check. The issue stays open |
-| `blocked` | Something was missing or in the way: the model key, a model gateway configuration that is incomplete or refused, a gateway that refused the request, room under a monthly cap (runs or dollars), the labeller's permission, an agent or a review that did not finish, an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
+| `blocked` | Something was missing or in the way: the model key, a model gateway configuration that is incomplete or refused, a gateway that refused the request, room under a monthly cap (runs or dollars), the labeller's permission, an agent or a review that did not finish, an agent that reached its turn or tool-call limit (nothing it produced is kept), an issue the agent could not tie to a document, another open proposal that touches the same file (see Path overlap), a pull request that could not be opened | Supply it or clear it, then re-apply the label |
 | `manual` | A deliberate boundary. The agent checked the issue against the repository and found the claim wrong or unconfirmable, or the fix needs a file outside the scope | A person makes the change |
 
 Every state other than `success` carries a reason, posted in the comment. A run makes one author call, one
@@ -241,8 +242,10 @@ To switch back to the API key, unset the two variables (the stored secret alone 
 **Built, not yet seen in a live run.** No heal or factory run has started a model, so the cost path below has
 only been exercised by tests that feed it the documented output shape.
 
-The agent is started with `--output-format json`, and the harness reads `total_cost_usd` and `usage` from the
-result (`tools/factory/cost.py` names the documentation it relies on). That figure is the agent's own estimate
+The author and the heal agent are started with `--output-format stream-json --verbose` (the reviewer with
+`--output-format json`), and the harness reads `total_cost_usd` and `usage` from the result object, the last line
+of the stream (`tools/factory/cost.py` names the documentation it relies on). A run the harness stopped at its
+tool-call limit wrote no result line, so its cost is *not reported*. That figure is the agent's own estimate
 from a bundled price table, **not the bill**. If the output is not the expected JSON, or holds no usable cost,
 the run goes on exactly as before and its cost is *not reported*. Not reported is never recorded as 0.
 
@@ -301,12 +304,14 @@ It reads the workflow file, decides each job and step from its `if:`, builds eac
 `env:` maps in the file, and executes every `run:` script **as it is written in the file**, with `bash -e`, in
 a scratch clone of a small fixture repository whose remote is a local bare repository. `gh`, `npm` and
 `claude` on `PATH` are stand-ins: `gh` answers from canned data and records every call with the body it was
-given, `npm` installs nothing, and `claude` is a shell command chosen by the scenario. No model is started and
+given, `npm` installs nothing, and `claude` is a shell command chosen by the scenario. For the author it speaks
+`--output-format stream-json` (an `init` line, the command as one tool call and its result, then a result line
+that reports a cost), as the real CLI does; the reviewer's answer is its command's output. No model is started and
 nothing leaves the machine.
 
 | Scenario | Ends | What it asserts beyond the state and the one comment |
 |---|---|---|
-| `success` | `success` | one draft pull request from `propose`, `Refs #N`, one commit by the harness identity on a `factory/*` branch, cost line `unreported`; open pull requests on other files, on a person's branch and from a fork do not block |
+| `success` | `success` | one draft pull request from `propose`, `Refs #N`, one commit by the harness identity on a `factory/*` branch, cost line `unreported` (the author's reported cost is in `meta.json` and the comment's breakdown; the reviewer stand-in reports none); open pull requests on other files, on a person's branch and from a fork do not block |
 | `flawed-scope` | `flawed` | a file outside `docs/`: nothing pushed |
 | `flawed-protected` | `flawed` | a file under `docs/adr/`: nothing pushed |
 | `flawed-gate` | `flawed` | the patch passes the agent job and fails the gate step of `regate` |
@@ -330,6 +335,8 @@ nothing leaves the machine.
 | `gateway-bad-url` | `blocked` | a base URL that is not on the allow-list (`/api/v1`): stopped by `claim` |
 | `gateway-not-free-model` | `blocked` | a model id without `:free`: stopped by `claim` |
 | `gateway-token-leak` | `flawed` | the model stand-in writes the token into its notes: nothing is kept, and the token is in no artifact, log, comment or call |
+| `turn-limit` | `blocked` | the author edits the file, then its result line says `error_max_turns` and it exits 0: "turn limit (25)", no patch leaves the agent job, the reported cost is still recorded |
+| `tool-call-limit` | `blocked` | the author edits the file, then calls tools without end and writes no result line: the harness counts past 60, sends SIGTERM, the stand-in ends; "tool-call limit (60)", no patch, cost `unreported` |
 | `not-a-type` | no run | the label `bug`: every job skipped, no call |
 | `unknown-factory-label` | no run | `factory:no-such-type`: only `claim` runs, no comment |
 
@@ -339,7 +346,8 @@ received the model key (or, in a gateway scenario, the gateway environment and a
 a worktree outside the checkout, in a job that holds no token and only `contents: read`; no job other than
 `agent` and `review` had a model credential in its environment, and neither credential is in a file a job
 wrote or in a `gh` call; a push works only from a job that declares `contents: write` and kept its credentials.
-When the review ran: it was started with `--tools ""`, no permission flag and its budget, in an empty
+The author was started with `--output-format stream-json`, `--verbose` and `--max-turns` of its type.
+When the review ran: it was started with `--tools ""`, `--max-turns 1`, no permission flag and its budget, in an empty
 directory; its prompt has exactly one fence around the issue and one around the patch; its job's checkout is
 the untouched default branch; and neither it nor the `agent` and `regate` jobs called `gh`.
 
@@ -351,7 +359,7 @@ missing permission, a dropped overlap check, a skipped gate, an issue title pass
 that does not wait for the verdict, a review job with a token or a write permission, a review job that
 applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, …) and
 each must
-make the drill fail for the stated reason. Gate g0 runs five of the scenarios and one broken workflow on every
+make the drill fail for the stated reason. Gate g0 runs six of the scenarios and one broken workflow on every
 change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
 
 **What it cannot show.** These are still only known from reading, until the first live run (build step F3a):
@@ -381,7 +389,8 @@ change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them a
 A type is `tools/factory/types/<name>.json` plus a prompt in `tools/factory/prompts/`. `run.py types check`
 (gate g0) validates it: the label is `factory:<name>`, the allowed globs start with a literal directory and do
 not lie inside a protected path, the limits do not exceed the autofix guard's, the gates are ones a hosted
-runner can re-run, and the prompt has the required slots. `"toolchain": "heqk"` makes the regate job install
+runner can re-run, the prompt has the required slots, and `max_turns` (at most 100) and `max_tool_calls` (at most
+400) are set: the author's run limits (ADR 0085 D6). `"toolchain": "heqk"` makes the regate job install
 the Rust, QEMU and node toolchain that gates beyond `g0` need. No code changes for a new type. ADR 0084 D7
 still has to be closed before `mc-ui-fix` is enabled.
 
@@ -398,9 +407,15 @@ still has to be closed before `mc-ui-fix` is enabled.
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
 - **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).
-- **A turn limit.** The CLI has one, `--max-turns`, documented in the CLI reference but missing from
-  `claude --help` (checked in 2.1.319 and 2.1.346 on 2026-12-13; an earlier note here said none existed). No run
-  passes it yet; ADR 0085 D6/T2 adds it with a tool-call limit read from the stream.
+- **Run limits (ADR 0085 D6), built, not yet seen in a live run.** The CLI has a turn limit, `--max-turns`,
+  documented in the CLI reference but missing from `claude --help` (checked in 2.1.319 and 2.1.346 on
+  2026-12-13; an earlier note here said none existed). The author runs with its type's `max_turns`
+  (docs-fix: 25) and the reviewer with 1; `tools/factory/agentstream.py` reads the author's
+  `--output-format stream-json` and stops it with SIGTERM (then SIGKILL) past its type's `max_tool_calls`
+  (docs-fix: 60). The heal agent gets 40 turns and 150 tool calls (`tools/ci/heal/heal.py`). A run at either
+  limit ends `blocked` (heal: `stopped_at_limit`) with nothing kept. The exit code of a run at its turn limit
+  is not documented (a local real-CLI check saw exit 1), so the harness decides on the result's subtype,
+  `error_max_turns`.
 - **A credential check on heal output.** `factory.yml` refuses output that holds a model credential;
   `heal.py` has no such check for the API key, and none was added for the gateway token.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.

@@ -26,6 +26,11 @@ FACTORY = os.path.join(ROOT, "tools", "factory")
 sys.path[:0] = [CI, os.path.join(CI, "heal")]
 import classify  # noqa: E402
 import heal  # noqa: E402
+import importlib.util  # noqa: E402
+
+_SF_SPEC = importlib.util.spec_from_file_location("factory_streamfake", os.path.join(FACTORY, "tests", "streamfake.py"))
+SF = importlib.util.module_from_spec(_SF_SPEC)
+_SF_SPEC.loader.exec_module(SF)   # stand-in process + stream-json builders, shared with tools/factory/tests
 import triage_run  # noqa: E402
 
 GATEWAY = heal.GATEWAY
@@ -67,7 +72,7 @@ class Invoke(unittest.TestCase):
             with open(pf, "w") as f:
                 f.write("PROMPT")
             with patch.dict(os.environ, dict(OFF_ENV, GH_TOKEN="ghs_x", **environ)), \
-                    patch.object(heal.subprocess, "run", fake_run):
+                    patch.object(heal.subprocess, "run", fake_run), SF.patch_stream(heal.STREAM, stdout, rc, seen=seen):
                 return heal.invoke_agent(agent, d, pf, pf, 60), seen
 
     def test_heal_loaded_the_gateway_module_from_the_trusted_tree_before_any_agent(self):
@@ -92,12 +97,13 @@ class Invoke(unittest.TestCase):
         _, with_key = self.invoke({"ANTHROPIC_API_KEY": FAKE_KEY, "CI": "true"})
         (_, _, spend), with_gw = self.invoke(dict(ON, CI="true"))
         self.assertEqual(with_key["cmd"], with_gw["cmd"])
-        for word in (FAKE_TOKEN, MODEL, URL, "--model", "--max-turns"):
+        for word in (FAKE_TOKEN, MODEL, URL, "--model"):
             self.assertNotIn(word, with_gw["cmd"])
+        self.assertIn("--max-turns", with_gw["cmd"])                  # the run limit holds in both modes (ADR 0085 D6)
         self.assertEqual(with_key["env"]["ANTHROPIC_API_KEY"], FAKE_KEY)
         self.assertFalse((set(EXPECTED) - {"ANTHROPIC_API_KEY"}) & set(with_key["env"]))
         (_, _, spend), _ = self.invoke({"ANTHROPIC_API_KEY": FAKE_KEY, "CI": "true"})
-        self.assertEqual(spend, {"cost_usd": None, "usage": None})   # and the result is what it was
+        self.assertEqual((spend["cost_usd"], spend["usage"]), (None, None))   # and the result is what it was
 
     def test_a_stored_token_without_the_variables_switches_nothing_on(self):
         _, seen = self.invoke({"FACTORY_GATEWAY_TOKEN": FAKE_TOKEN, "ANTHROPIC_API_KEY": FAKE_KEY, "CI": "true"})
