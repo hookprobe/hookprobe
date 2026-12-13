@@ -238,6 +238,9 @@ jobs:
             --base "$BASE" --head HEAD --branch "$BR" --require-branch | tee "$RUNNER_TEMP/guard.out"
           # Edited assertions (guard FLAG lines): agent-written text, so an indented code block, no mentions.
           sed -n 's/^  FLAG /    /p' "$RUNNER_TEMP/guard.out" | sed 's/@/(at)/g' > "$RUNNER_TEMP/flags.md"
+          # ADR 0084 D3: an autofix must not touch a file that an OPEN factory/* pull request touches. Exit 3
+          # (an overlap, or a list that could not be read) stops here: nothing is pushed, propose=failure.
+          python3 -I "$RUNNER_TEMP/factory_run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD --prefix factory/
           git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
           python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["notes"])' "$RUNNER_TEMP/patch/meta.json" \
             | sed 's/@/(at)/g' > "$RUNNER_TEMP/notes.md"

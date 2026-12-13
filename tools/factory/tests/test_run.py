@@ -487,7 +487,7 @@ def facts(**kv):
          "proceed": "true", "key_ok": "true", "invoked": "true", "agent_result": "success", "agent_state": "success",
          "agent_reason": "patch produced", "proposed": "true", "regate_result": "success", "regate_apply": "success",
          "regate_guard": "success", "regate_scope": "success", "regate_gates": "success",
-         "propose_result": "success", "pr": "https://github.com/o/r/pull/9"}
+         "propose_result": "success", "pr": "https://github.com/o/r/pull/9", "overlap": ""}
     f.update(kv)
     return f
 
@@ -498,7 +498,8 @@ class States(unittest.TestCase):
         for k in facts():
             # not inputs to "did it pass": labels, reasons, and the per-step outcomes that only explain a
             # regate job whose own result already says it failed
-            if k in ("type", "gates", "claim_state", "claim_reason", "agent_reason", "invoked", "agent_result") \
+            # (`overlap` is the other way round: empty is the passing value; class Overlap tests it)
+            if k in ("type", "gates", "claim_state", "claim_reason", "agent_reason", "invoked", "agent_result", "overlap") \
                     or k.startswith("regate_") and k != "regate_result":
                 continue
             for wrong in ("", "failure", "skipped", "cancelled", "false"):
@@ -615,6 +616,234 @@ class States(unittest.TestCase):
         for meta in ({}, [], None, {"notes": {"x": 1}}, {"notes": 5}):
             self.assertIn("(no notes)", run.pr_body(DOCS_FIX, meta, "", 7))
         self.assertLess(len(run.pr_body(DOCS_FIX, {"notes": "n" * 100000}, "", 7)), 6000)
+
+    def test_agent_text_in_a_pr_body_cannot_close_an_issue_or_open_a_code_fence(self):
+        # Found by the drill's hostile-issue scenario: an agent that repeats issue text into its notes.
+        for text, want in (("Closes #1", "Closes (ref) #1"), ("fixes: #22", "fixes (ref): #22"),
+                           ("Resolved o/r#3", "Resolved (ref) o/r#3"), ("FIX #9, close #10", "FIX (ref) #9, close (ref) #10"),
+                           ("fixed https://github.com/o/r/issues/4", "fixed (ref) https://github.com/o/r/issues/4"),
+                           ("this fixes the link", "this fixes the link"), ("see PR #2328", "see PR #2328")):
+            self.assertEqual(run.no_closing(text), want)
+        guard = "  FLAG docs/a.md: assertion removed, fixes #5\n"
+        b = run.pr_body(DOCS_FIX, {"notes": "Closes #1\n```\nresolves #2\n~~~"}, guard, 7)
+        self.assertNotRegex(b, r"(?i)\b(clos(e|es|ed)|fix(es|ed)?|resolv(e|es|ed))\s*:?\s*#\d")
+        self.assertNotIn("```", b)
+        self.assertNotIn("~~~", b)
+        self.assertEqual([ln for ln in b.splitlines() if ln.startswith("Refs ")], ["Refs #7"])
+
+
+# ---------------------------------------------------------------- path overlap between open proposals (D3)
+def pr(number, ref, repo="o/r"):
+    return {"number": number, "ref": ref, "repo": repo}
+
+
+class PullsGh:
+    """Stands in for `gh`: the open pull requests and the files of each, as `gh api -q` prints them."""
+
+    def __init__(self, pulls=(), files=None, fail=None):
+        self.pulls, self.files, self.fail, self.calls = list(pulls), files or {}, fail, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        path = args[2]
+        if self.fail and self.fail in path:
+            raise RuntimeError("gh api: HTTP 502")
+        if path.startswith("repos/o/r/pulls?state=open"):
+            return "\n".join(json.dumps(p) for p in self.pulls)
+        m = re.fullmatch(r"repos/o/r/pulls/(\d+)/files\?per_page=100", path)
+        if m:
+            return "\n".join(json.dumps(f if isinstance(f, dict) else {"filename": f, "previous_filename": None})
+                             for f in self.files.get(int(m.group(1)), []))
+        raise AssertionError(args)
+
+
+class Overlap(unittest.TestCase):
+    PULLS = [pr(40, "feature/person"), pr(41, "factory/docs-fix-3-1-1"), pr(42, "autofix/sig-r9"),
+             pr(43, "factory/docs-fix-9-9-1", repo="mallory/r"), pr(44, "xfactory/y"), pr(45, "factory")]
+    FILES = {40: ["docs/a.md"], 41: ["docs/a.md", "docs/b.md"], 42: ["src/x.rs"], 43: ["docs/a.md"], 44: ["docs/a.md"]}
+
+    def find(self, paths, **kv):
+        gh = PullsGh(kv.pop("pulls", self.PULLS), kv.pop("files", self.FILES), kv.pop("fail", None))
+        return run.find_overlap("o/r", paths, gh, **kv), gh
+
+    def test_only_open_factory_and_autofix_branches_of_this_repository_are_claims(self):
+        gh = PullsGh(self.PULLS)
+        self.assertEqual(run.open_proposals("o/r", gh), [41, 42])
+        self.assertIn("repos/o/r/pulls?state=open&per_page=100", gh.calls[0][2])
+        self.assertIn("--paginate", gh.calls[0])
+        self.assertEqual(run.open_proposals("o/r", PullsGh(self.PULLS), prefixes=("factory/",)), [41])
+        self.assertEqual(run.open_proposals("o/r", PullsGh()), [])
+
+    def test_no_shared_file_is_clear_and_a_person_s_branch_or_a_fork_never_blocks(self):
+        token, gh = self.find(["docs/c.md"])
+        self.assertEqual(token, "")
+        # 40 (a person's branch), 43 (a fork) and 44 touch docs/a.md and are not asked about at all
+        token, gh = self.find(["docs/zzz.md"])
+        asked = [c[2] for c in gh.calls if "/files" in c[2]]
+        self.assertEqual(asked, ["repos/o/r/pulls/41/files?per_page=100", "repos/o/r/pulls/42/files?per_page=100"])
+        self.assertEqual(self.find(["docs/a.md"], pulls=[pr(40, "feature/person"), pr(43, "factory/x", "mallory/r")])[0], "")
+        self.assertEqual(self.find([])[0], "")
+
+    def test_a_shared_file_names_the_pull_request_and_the_file(self):
+        token, _ = self.find(["docs/a.md", "docs/c.md"])
+        self.assertEqual(json.loads(token), {"prs": [{"n": 41, "files": ["docs/a.md"], "more": 0}], "more": 0})
+        why = run.overlap_reason(token)
+        self.assertIn("path overlap with open pull request(s): #41 (docs/a.md)", why)
+        self.assertIn("nothing was pushed", why)
+        token, _ = self.find(["docs/a.md", "src/x.rs"])
+        self.assertIn("#41 (docs/a.md); #42 (src/x.rs)", run.overlap_reason(token))
+        self.assertEqual(self.find(["src/x.rs"], prefixes=("factory/",))[0], "")     # autoheal asks about factory/ only
+
+    def test_a_rename_counts_under_both_names(self):
+        files = {41: [{"filename": "docs/new.md", "previous_filename": "docs/old.md"}]}
+        for mine in ("docs/new.md", "docs/old.md"):
+            self.assertTrue(self.find([mine], pulls=[pr(41, "factory/a")], files=files)[0], mine)
+
+    def test_fail_closed_when_the_list_or_a_file_list_cannot_be_read(self):
+        for kv in (dict(fail="pulls?state=open"), dict(fail="pulls/41/files"),
+                   dict(pulls=[{"number": "41", "ref": "factory/a", "repo": "o/r"}]),
+                   dict(pulls=[["not", "an", "object"]]), dict(pulls=[{"number": 41, "ref": None, "repo": "o/r"}]),
+                   dict(pulls=[pr(41, "factory/a")], files={41: [{"name": "x"}]})):
+            self.assertEqual(self.find(["docs/a.md"], **kv)[0], run.OVERLAP_UNREADABLE, kv)
+        self.assertEqual(run.find_overlap("not a repo", ["docs/a.md"], PullsGh()), run.OVERLAP_UNREADABLE)
+        why = run.overlap_reason(run.OVERLAP_UNREADABLE)
+        self.assertIn("could not be read", why)
+        self.assertIn("nothing was pushed", why)
+
+    def test_long_lists_are_cut_and_counted(self):
+        mine = [f"docs/f{i:02d}.md" for i in range(12)]
+        pulls = [pr(50 + i, f"factory/t-{i}") for i in range(8)]
+        token, _ = self.find(mine, pulls=pulls, files={50 + i: mine for i in range(8)})
+        doc = json.loads(token)
+        self.assertEqual((len(doc["prs"]), doc["more"]), (run.OVERLAP_SHOW_PRS, 3))
+        self.assertEqual((len(doc["prs"][0]["files"]), doc["prs"][0]["more"]), (run.OVERLAP_SHOW_FILES, 7))
+        why = run.overlap_reason(token)
+        self.assertIn("and 7 more", why)
+        self.assertIn("and 3 more pull request(s)", why)
+        self.assertNotIn("\n", token)
+        self.assertLess(len(run.public(why)), run.REASON_CAP + 80)
+
+    def test_a_file_name_that_is_not_a_plain_path_is_counted_and_never_shown(self):
+        odd = ["docs/a b.md", "docs/<!-- factory-run -->.md", "docs/$(id).md", "docs/@x.md", "docs/é.md", "docs/`x`.md"]
+        token, _ = self.find(odd, pulls=[pr(41, "factory/a")], files={41: odd})
+        self.assertEqual(json.loads(token), {"prs": [{"n": 41, "files": [], "more": 6}], "more": 0})
+        self.assertIn("#41 (6 file(s))", run.overlap_reason(token))
+
+    def test_the_reason_shows_only_what_passes_validation(self):
+        generic = "its details did not pass validation"
+        good = {"prs": [{"n": 41, "files": ["docs/a.md"], "more": 0}], "more": 0}
+        self.assertNotIn(generic, run.overlap_reason(json.dumps(good)))
+        for bad in ("", "x", "[]", "{}", '{"prs": [], "more": 0}',
+                    json.dumps(dict(good, more="1")), json.dumps(dict(good, more=-1)),
+                    json.dumps({"prs": [{"n": "41", "files": ["docs/a.md"], "more": 0}], "more": 0}),
+                    json.dumps({"prs": [{"n": True, "files": ["docs/a.md"], "more": 0}], "more": 0}),
+                    json.dumps({"prs": [{"n": 41, "files": ["<!-- factory-run -->"], "more": 0}], "more": 0}),
+                    json.dumps({"prs": [{"n": 41, "files": ["a b"], "more": 0}], "more": 0}),
+                    json.dumps({"prs": [{"n": 41, "files": ["docs/@everyone"], "more": 0}], "more": 0}),
+                    json.dumps({"prs": [{"n": 41, "files": "docs/a.md", "more": 0}], "more": 0}),
+                    json.dumps({"prs": [{"n": 41, "files": [], "more": 0}], "more": 0}),
+                    json.dumps({"prs": [{"n": 41, "files": ["a"] * 9, "more": 0}], "more": 0}),
+                    json.dumps({"prs": [good["prs"][0]] * 9, "more": 0})):
+            why = run.overlap_reason(bad)
+            self.assertIn(generic, why, bad)
+            self.assertNotIn("<!--", why)
+            self.assertNotIn("@", why)
+
+    def test_an_overlap_ends_the_run_blocked_whatever_else_the_propose_job_says(self):
+        token, _ = self.find(["docs/a.md"])
+        for kv in (dict(propose_result="success", pr=""), dict(propose_result="failure", pr=""),
+                   dict(overlap=run.OVERLAP_UNREADABLE, pr=""), dict(overlap="junk", pr=""),
+                   dict(pr="https://github.com/o/r/pull/9")):          # even with a PR link: never success
+            st, why = run.final_state(facts(**dict({"overlap": token}, **kv)))
+            self.assertEqual(st, "blocked", kv)
+            self.assertTrue(why)
+        st, why = run.final_state(facts(overlap=token, pr=""))
+        self.assertIn("#41 (docs/a.md)", why)
+        c = run.record_comment(st, why, "docs-fix", counted=True)
+        self.assertIn("#41 (docs/a.md)", c)
+        self.assertEqual(run.count_runs([comment(c)], SINCE), 1)
+        # it is the propose job's finding: an earlier failure is still reported as what it was
+        self.assertEqual(run.final_state(facts(overlap=token, regate_result="failure", regate_gates="failure"))[0], "flawed")
+
+    def test_command_line_from_a_lone_copy_exit_code_and_output(self):
+        # as the propose jobs run it: a copy of run.py outside the checkout, in the patched checkout
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as t:
+            base = make_repo(d)
+            edit(d, "docs/a.md", "fixed\n")
+            git(d, "commit", "-qam", "fix")
+            with open(os.path.join(FACTORY, "run.py")) as f, open(os.path.join(t, "run.py"), "w") as g:
+                g.write(f.read())
+            os.makedirs(os.path.join(t, "bin"))
+            gh = os.path.join(t, "bin", "gh")
+            with open(gh, "w") as f:   # answers by the path asked; ANSWER_41 is the file list of pull request 41
+                f.write('#!/bin/bash\ncase "$3" in\n'
+                        '  *pulls\\?state=open*) [ -n "$FAIL" ] && { echo "HTTP 502" >&2; exit 1; }\n'
+                        '    echo \'{"number": 41, "ref": "factory/docs-fix-3-1-1", "repo": "o/r"}\' ;;\n'
+                        '  *pulls/41/files*) echo "{\\"filename\\": \\"$ANSWER_41\\", \\"previous_filename\\": null}" ;;\n'
+                        '  *) exit 9 ;;\nesac\n')
+            os.chmod(gh, 0o755)
+            out = os.path.join(t, "out")
+
+            def go(**env):
+                open(out, "w").close()
+                e = dict(os.environ, PATH=os.path.join(t, "bin") + os.pathsep + os.environ["PATH"], GITHUB_OUTPUT=out,
+                         **dict({"FAIL": ""}, **env))
+                p = subprocess.run([sys.executable, "-I", os.path.join(t, "run.py"), "overlap", "--repo", "o/r",
+                                    "--base", base, "--head", "HEAD"], cwd=d, env=e, capture_output=True, text=True)
+                with open(out) as f:
+                    return p.returncode, f.read(), p.stdout + p.stderr
+            rc, written, said = go(ANSWER_41="docs/other.md")
+            self.assertEqual((rc, written), (0, ""), said)
+            rc, written, said = go(ANSWER_41="docs/a.md")
+            self.assertEqual(rc, run.OVERLAP_EXIT, said)
+            self.assertEqual(written, 'overlap={"prs":[{"n":41,"files":["docs/a.md"],"more":0}],"more":0}\n')
+            self.assertIn("#41 (docs/a.md)", said)
+            rc, written, said = go(ANSWER_41="docs/a.md", FAIL="1")
+            self.assertEqual((rc, written), (run.OVERLAP_EXIT, "overlap=unreadable\n"), said)
+            # a base that does not exist: the change cannot be listed, so it cannot be cleared
+            p = subprocess.run([sys.executable, "-I", os.path.join(t, "run.py"), "overlap", "--repo", "o/r",
+                                "--base", "0" * 40], cwd=d, capture_output=True, text=True,
+                               env=dict(os.environ, GITHUB_OUTPUT=out))
+            self.assertEqual(p.returncode, run.OVERLAP_EXIT)
+
+    def test_factory_yml_checks_before_it_pushes_and_tells_the_record_job(self):
+        _, doc = workflow()
+        j = doc["jobs"]["propose"]
+        script = "\n".join(runs(j))
+        at = script.index('python3 -I "$T/run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD')
+        self.assertLess(script.index(" am "), at)                    # the patch is applied: its files are known
+        self.assertLess(script.index('"$T/run.py" scope'), at)
+        self.assertLess(at, script.index("git reset"))
+        self.assertLess(at, script.index("push --no-verify"))
+        self.assertLess(at, script.index("gh pr create"))
+        self.assertNotIn("--prefix", script)                         # both prefixes: factory/ and autofix/
+        self.assertIn('if [ "$OV" -eq 3 ]; then', script)            # an overlap ends the step without a push
+        self.assertIn('if [ "$OV" -ne 0 ]; then', script)            # any other failure fails the job
+        self.assertEqual(j["outputs"]["overlap"], "${{ steps.pr.outputs.overlap }}")
+        self.assertEqual(doc["jobs"]["record"]["steps"][-1]["env"]["R_OVERLAP"], "${{ needs.propose.outputs.overlap }}")
+        self.assertEqual(j["permissions"], {"contents": "write", "pull-requests": "write"})   # nothing was added
+        self.assertEqual(run.OVERLAP_EXIT, 3)
+
+    def test_autoheal_yml_refuses_an_autofix_that_meets_an_open_factory_proposal(self):
+        _, doc = workflow("autoheal.yml")
+        j = doc["jobs"]["propose"]
+        script = "\n".join(runs(j))
+        at = script.index('python3 -I "$RUNNER_TEMP/factory_run.py" overlap --repo "$GITHUB_REPOSITORY" '
+                          '--base "$BASE" --head HEAD --prefix factory/')
+        self.assertLess(script.index('cp tools/factory/run.py "$RUNNER_TEMP/factory_run.py"'), script.index(" am "))
+        self.assertLess(script.index(" am "), at)
+        self.assertLess(at, script.index("push --no-verify"))
+        self.assertLess(at, script.index("gh pr create"))
+        self.assertIn("set -euo pipefail", script)                   # exit 3 stops the step: nothing is pushed
+        self.assertNotIn("||", script[at:script.index("push --no-verify")])
+        self.assertEqual(j["permissions"], {"contents": "write", "pull-requests": "write", "issues": "write"})
+
+    def test_the_readme_says_what_the_check_does_not_cover(self):
+        with open(os.path.join(ROOT, "docs", "factory", "README.md")) as f:
+            readme = f.read()
+        for must in ("Path overlap", "factory/", "autofix/", "does not cover", "after the model has been paid for",
+                     "OWNERSHIP.md"):
+            self.assertIn(must, readme, must)
 
 
 # ---------------------------------------------------------------- the agent step, on a scratch repository
@@ -937,7 +1166,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(j["if"], "needs.regate.result == 'success'")
         # every python it runs is a trusted copy outside the checkout
         self.assertEqual(re.findall(r"python3 -I (\S+)", script),
-                         ['"$T/autofix_guard.py"', '"$T/run.py"', '"$T/run.py"'])
+                         ['"$T/autofix_guard.py"', '"$T/run.py"', '"$T/run.py"', '"$T/run.py"'])
         copy_at, am_at = script.index("cp tools/ci/heal/autofix_guard.py"), script.index(" am ")
         self.assertLess(copy_at, am_at)
         self.assertLess(am_at, script.index('"$T/autofix_guard.py"'))
