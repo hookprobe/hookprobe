@@ -159,6 +159,10 @@ detail is a generation or an index, never a secret.
   - After the node forgot the transfer, the object it made is compared with what the client sends (chunk count,
     Merkle root, manifest), and the same generation is answered if they agree.
   - A delete of an object already gone succeeds.
+- **A list fits the answer the transport can carry.** The node ends a page of `LIST_OBJECTS` or `LIST_SNAPSHOTS`
+  where its answer buffer ends, and the cursor names the first entry left out. So a page may hold fewer than 8
+  entries. `RESUME_TRANSFER` gives as many ranges as fit and sets `more`. One entry always fits a 1,400-byte answer
+  (a manifest is at most 1,024 bytes, a label 512).
 - **Snapshots are of the whole volume**, every namespace.
   - Taking or deleting one needs the snapshot right.
   - Restoring needs the owner's right, because it changes every namespace.

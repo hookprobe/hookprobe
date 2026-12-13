@@ -74,6 +74,9 @@ panic, and every accepted one re-encoded byte for byte (one encoding per value).
   mutated ones: each answered in the profile, never a panic;
 - snapshots: taken (and sent again), listed, restored by the owner only, refused while locked with the lock's
   time, deleted after; the same answers through the event loop;
+- lists in a 1,400-byte answer (one datagram of the kernel's service): ten objects with manifests up to 1,000
+  bytes and three snapshots with full labels are each listed once, over several pages; 150 missing ranges are
+  answered in part, with `more`; the same pages through the event loop;
 - the same script through the event loop (32-slot cache, queue of 64): the same 17 answers as the direct engine,
   with 1,236 waits served, and no answer released before its commit was durable.
 
