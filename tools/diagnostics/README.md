@@ -11,6 +11,8 @@
 | [`m5-metal-loop.sh`](m5-metal-loop.sh) | NanoPi M5 unattended round, netboot: stage image in TFTP → relay cycle → U-Boot booti → serial markers → PASS/FAIL |
 | [`m5-spi-flash.sh`](m5-spi-flash.sh) | NanoPi M5 SPI-NOR loader write via maskrom + read-back verify (recovery path) |
 | [`m5-probe-build.sh`](m5-probe-build.sh) | Builds the NanoPi M5 bring-up probe (`os/kernel/m5probe`): ~53 KiB PIE booti payload that reports EL/FDT/PSCI, tests reset, off, maskrom, watchdog, LED, and (RK3576) OTP id, TRNG, PHY ids, PCIe link, RK806 id |
+| [`m5-usb-flash.sh`](m5-usb-flash.sh) | M5 `rpiboot` equivalent: maskrom → mainline U-Boot from RAM exports SD/UFS/NVMe as a USB disk → dd + read-back → eject; no card reader, no RKDevTool.exe |
+| [`m5-mkloader.py`](m5-mkloader.py) | Packs an RK3576 USB-maskrom loader (RKNS v2 head via the pinned mkimage + `LDR ` container + Rockchip CRC32); `--selftest` proves byte-equivalence with FriendlyElec's loader |
 | [`m5-make-stock-sd.py`](m5-make-stock-sd.py) | Builds a bootable M5 microSD image from FriendlyElec's verified partition-image set: GPT from `parameter.txt`, idbloader at sector 64, Android-sparse expansion; no root, no vendor binary |
 | [`m5-dayone-linux.sh`](m5-dayone-linux.sh) | Runs ON the M5's stock Debian once: day-one inventory tarball + PASS/WARN summary (SPI-NOR, CPUs, timer, NVMe link, PHYs, OTP, reboot-mode); `--watchdog` deliberately reboots (check 7) |
 | [`m5-qemu-rehearsal.py`](m5-qemu-rehearsal.py) | Rehearses the M5 netboot chain on the host: same pinned U-Boot (qemu_arm64) + same boot command + same boot.cmd + probe over TFTP, 6 checks |
