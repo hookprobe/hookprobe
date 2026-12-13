@@ -33,7 +33,7 @@ sends **≥ 4 distinct flagged names in 10 minutes**. Benign peak: 1.
 | TCP/53 connections, 1 h | **0** (none at all) | ≥ 10 |
 
 **4. The IPv6 gap is real.** 115,277 queries (25% of all; 53% of the doorbell's) went over IPv6. From reading the
-code (not run): the packet path takes the source from `eth_ipv4_src`, which gives 0 for IPv6. So every IPv6 client
+code (not run): `rules::dns_verdict` takes the source from `net::eth_ipv4_src` (net.rs:48), which gives 0 for IPv6. So every IPv6 client
 shares one source key, and one cooldown, for rule 119.
 
 ## 2. Method
@@ -116,5 +116,6 @@ The meter read: 218 queries; 200 distinct names under the tunnel's domain in 10 
 
 - **One lab, IoT devices only.** No phones, laptops or browsers.
 - **Uncompressed question names only.** Real queries are not compressed, so nothing is lost there.
-- **Read, not run.** The IPv6 attribution (§1.4) comes from reading `packet.rs` and `net.rs`, not from a QEMU run.
+- **Read, not run.** The IPv6 attribution (§1.4) comes from reading `rules.rs` (`dns_verdict`), `net.rs` and `packet.rs`, not from a QEMU run. `net::parse` does parse IPv6. Whether an IPv6 DNS frame reaches `dns_verdict` on the live path is for HomePods to confirm (pointer corrected by the Conductor, 2026-12-13).
+- **One of rule 119.s two entry points.** This replays `dns_qname_anomaly` (the packet path) only. Rule 119 is also raised by `shield_dga_verdict`, the Shield.s `dga::score` on names it resolves. That scorer is not measured here, and R-119a as written covers the packet path only.
 - **A meter, not a kernel.** Table sizes, eviction and the CPU-pressure pause (ADR 0067 D8) are not modelled.
