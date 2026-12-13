@@ -14,16 +14,16 @@
 //!   encrypted together, and the tag is the last 16 bytes. The node sees the chunk's size in blocks, not in
 //!   bytes.
 //! - **The stored manifest** names the suite, the format and the namespace key's epoch in the clear, then the
-//!   wrapped object key, then the sealed manifest. The sealed manifest begins with the number of chunks, so an
-//!   object cut short is seen.
+//!   wrapped object key, then the sealed manifest. The sealed manifest begins with the number of chunks and the
+//!   Merkle root over the plaintext chunks ([`Tree`]), so an object cut short is seen, and the file as a whole
+//!   has one hash that only the key's holders can read.
 //!
-//! Not here: the Merkle root over the plaintext chunks (section 2, step 5; the manifest's content is the
-//! caller's), how a device gets a namespace key (HPKE, section 3), epochs' rotation, recovery.
+//! Not here: how a device gets a namespace key (HPKE, section 3), epochs' rotation, recovery.
 
 use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, Tag};
 use hkdf::Hkdf;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
 use crate::BLOCK;
@@ -42,8 +42,10 @@ pub const CHUNK_MAX: usize = crate::MAX_CHUNK_BLOCKS as usize * BLOCK - CHUNK_OV
 pub const WRAPPED: usize = 32 + 32 + TAG;
 /// The clear head of a stored manifest: suite, format, epoch.
 pub const HEAD: usize = 2 + 4;
-/// The bytes a stored manifest spends besides the caller's: head, wrapped key, chunk count, tag.
-pub const MANIFEST_OVERHEAD: usize = HEAD + WRAPPED + 2 + TAG;
+/// What a sealed manifest says of the object before the caller's bytes: the chunk count and the Merkle root.
+const CONTENT: usize = 2 + 32;
+/// The bytes a stored manifest spends besides the caller's: head, wrapped key, chunk count, root, tag.
+pub const MANIFEST_OVERHEAD: usize = HEAD + WRAPPED + CONTENT + TAG;
 
 /// What went wrong. Opening tells nothing more than "it does not open": which part was wrong is not said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +172,79 @@ fn wrapper(namespace_key: &Key, salt: &[u8; 32], place: &Place) -> Result<ChaCha
     Ok(ChaCha20Poly1305::new((&derive(Some(salt), namespace_key, &info(3, place, 0))?.0).into()))
 }
 
+/// The Merkle tree over an object's plaintext chunks, as RFC 9162 section 2.1.1 defines it: a leaf is
+/// SHA-256(0x00 || chunk), a node SHA-256(0x01 || left || right), and no chunks give SHA-256 of nothing. Built
+/// chunk by chunk in order; it keeps at most one hash a level.
+#[derive(Clone)]
+pub struct Tree {
+    /// The roots of the whole subtrees so far, largest first, each with its number of leaves.
+    stack: [([u8; 32], u32); 17],
+    n: usize,
+    /// Chunks ended.
+    count: u32,
+    leaf: Option<Sha256>,
+}
+
+impl Default for Tree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Tree {
+    pub fn new() -> Self {
+        Self { stack: [([0; 32], 0); 17], n: 0, count: 0, leaf: None }
+    }
+
+    /// More bytes of the chunk under way (a chunk may come in pieces).
+    pub fn update(&mut self, data: &[u8]) {
+        self.leaf.get_or_insert_with(|| Sha256::new_with_prefix([0u8])).update(data);
+    }
+
+    /// The chunk under way is whole (also for a chunk of no bytes). At most 65,536 chunks: more are an error.
+    pub fn end_chunk(&mut self) -> Result<(), Error> {
+        if self.count > u32::from(u16::MAX) {
+            return Err(Error::Size);
+        }
+        self.count += 1;
+        let leaf = self.leaf.take().unwrap_or_else(|| Sha256::new_with_prefix([0u8]));
+        let mut top = (leaf.finalize().into(), 1u32);
+        // Two whole subtrees of one size become one of twice the size.
+        while let Some(under) = self.n.checked_sub(1).and_then(|i| self.stack.get(i)).filter(|u| u.1 == top.1) {
+            top = (node(&under.0, &top.0), top.1 * 2);
+            self.n -= 1;
+        }
+        *self.stack.get_mut(self.n).ok_or(Error::Size)? = top;
+        self.n += 1;
+        Ok(())
+    }
+
+    /// One whole chunk.
+    pub fn chunk(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.update(data);
+        self.end_chunk()
+    }
+
+    /// The root over the chunks ended so far.
+    pub fn root(&self) -> [u8; 32] {
+        let mut whole = self.stack.get(..self.n).unwrap_or(&[]).iter().rev();
+        let Some(first) = whole.next() else { return Sha256::digest([]).into() };
+        whole.fold(first.0, |right, left| node(&left.0, &right))
+    }
+}
+
+fn node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+    Sha256::new_with_prefix([1u8]).chain_update(left).chain_update(right).finalize().into()
+}
+
+/// What a sealed manifest says of its object: the number of chunks and the Merkle root over them in the clear
+/// ([`Tree`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Content {
+    pub chunks: u16,
+    pub root: [u8; 32],
+}
+
 /// What wraps an object key: the namespace key of `epoch`, and `salt`, 32 fresh random bytes never used before.
 pub struct Wrap<'a> {
     pub namespace_key: &'a Key,
@@ -178,9 +253,9 @@ pub struct Wrap<'a> {
 }
 
 /// Build the stored manifest of the object at `place` into the start of `out`; returns its length
-/// (`manifest.len()` + [`MANIFEST_OVERHEAD`]). `wrap` wraps `object_key`; `chunks` and `manifest` (the caller's
+/// (`manifest.len()` + [`MANIFEST_OVERHEAD`]). `wrap` wraps `object_key`; `content` and `manifest` (the caller's
 /// own bytes) are sealed under the object key.
-pub fn seal_manifest(wrap: &Wrap<'_>, object_key: &Key, place: &Place, chunks: u16, manifest: &[u8], out: &mut [u8]) -> Result<usize, Error> {
+pub fn seal_manifest(wrap: &Wrap<'_>, object_key: &Key, place: &Place, content: &Content, manifest: &[u8], out: &mut [u8]) -> Result<usize, Error> {
     let (namespace_key, epoch, salt) = (wrap.namespace_key, wrap.epoch, wrap.salt);
     let n = manifest.len() + MANIFEST_OVERHEAD;
     let out = out.get_mut(..n).ok_or(Error::Size)?;
@@ -196,10 +271,11 @@ pub fn seal_manifest(wrap: &Wrap<'_>, object_key: &Key, place: &Place, chunks: u
     k.copy_from_slice(&object_key.0);
     let tag = wrapper(namespace_key, salt, place)?.encrypt_in_place_detached(&nonce(), head, k).map_err(|_| Error::Size)?;
     t.copy_from_slice(&tag);
-    // The manifest: the number of chunks, then the caller's bytes.
-    let (body, t) = sealed.split_at_mut(2 + manifest.len());
-    body[..2].copy_from_slice(&chunks.to_be_bytes());
-    body[2..].copy_from_slice(manifest);
+    // The manifest: the number of chunks, the root, then the caller's bytes.
+    let (body, t) = sealed.split_at_mut(CONTENT + manifest.len());
+    body[..2].copy_from_slice(&content.chunks.to_be_bytes());
+    body[2..CONTENT].copy_from_slice(&content.root);
+    body[CONTENT..].copy_from_slice(manifest);
     let tag = cipher(object_key, place, Use::Manifest)?.encrypt_in_place_detached(&nonce(), &[], body).map_err(|_| Error::Size)?;
     t.copy_from_slice(&tag);
     Ok(n)
@@ -215,9 +291,11 @@ pub fn epoch_of(stored: &[u8]) -> Result<u32, Error> {
     Ok(u32::from_be_bytes([head[2], head[3], head[4], head[5]]))
 }
 
-/// Open a stored manifest in place with the namespace key of its epoch. Returns the object key, the number of
-/// chunks and the caller's bytes (inside `stored`).
-pub fn open_manifest<'a>(namespace_key: &Key, place: &Place, stored: &'a mut [u8]) -> Result<(Key, u16, &'a [u8]), Error> {
+/// Open a stored manifest in place with the namespace key of its epoch. Returns the object key, what the
+/// manifest says of the object, and the caller's bytes (inside `stored`).
+///
+/// The caller checks the content against what it reads: as many chunks, and the [`Tree`] over them gives the root.
+pub fn open_manifest<'a>(namespace_key: &Key, place: &Place, stored: &'a mut [u8]) -> Result<(Key, Content, &'a [u8]), Error> {
     epoch_of(stored)?;
     if stored.len() < MANIFEST_OVERHEAD {
         return Err(Error::Open);
@@ -231,6 +309,8 @@ pub fn open_manifest<'a>(namespace_key: &Key, place: &Place, stored: &'a mut [u8
     wrapper(namespace_key, &salt, place)?.decrypt_in_place_detached(&nonce(), head, &mut key.0, Tag::from_slice(&kt[32..])).map_err(|_| Error::Open)?;
     let (body, tag) = sealed.split_at_mut(sealed.len() - TAG);
     cipher(&key, place, Use::Manifest)?.decrypt_in_place_detached(&nonce(), &[], body, Tag::from_slice(tag)).map_err(|_| Error::Open)?;
-    let (chunks, manifest) = body.split_at(2);
-    Ok((key, u16::from_be_bytes([chunks[0], chunks[1]]), manifest))
+    let (content, manifest) = body.split_at(CONTENT);
+    let (chunks, root) = content.split_at(2);
+    let content = Content { chunks: u16::from_be_bytes([chunks[0], chunks[1]]), root: root.try_into().map_err(|_| Error::Open)? };
+    Ok((key, content, manifest))
 }

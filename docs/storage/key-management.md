@@ -32,7 +32,7 @@ owner recovery key        held by the owner, offline
 `os/conductor/hsp-client`, module `seal` (cargo feature `seal`). The cipher and the key derivation are the
 RustCrypto crates (`chacha20poly1305`, `hkdf`, `sha2`); no primitive is written here.
 
-**Built:** steps 1 to 4 and 6 to 8. A file sealed on the client goes through the node's command core and comes
+**Built:** steps 1 to 8 (step 5, the Merkle root, since #2385). A file sealed on the client goes through the node's command core and comes
 back equal; the node's disk holds no byte of the file or of its manifest in the clear (a test searches it).
 
 **Choices the draft makes that section 2 does not state. Each needs the review's eye:**
@@ -43,15 +43,18 @@ back equal; the node's disk holds no byte of the file or of its manifest in the 
 | Derivation input | A fixed 40-byte `info`: label, suite, format, use, namespace, object, generation, chunk index | Fixed length, so no two uses give the same bytes. The object is the node's 32-bit number, not a UUID as step 3 says: HSP has no UUID today |
 | Wrapping the object key | ChaCha20-Poly1305 under a key derived from the namespace key, a fresh random 32-byte salt and the place; the clear head (suite, format, epoch) is authenticated with it | A generation uploaded twice (after a failure) with two object keys would otherwise use one key and nonce twice. Not AES-KW, not HPKE: the suite has neither for this step |
 | Truncation | The sealed manifest begins with the number of chunks | A chunk's key binds its index; nothing else would show that the last chunks are missing |
-| Overhead | 20 bytes a chunk; 104 bytes of the 1,024-byte manifest, leaving 920 for the client | |
+| The Merkle root (step 5) | RFC 9162's tree over the plaintext chunks (leaf SHA-256(0x00, chunk), node SHA-256(0x01, left, right)), sealed inside the manifest after the chunk count | Inside, because a hash of the plaintext in the clear would let the node test guesses of a file's content. The client checks it after opening every chunk |
+| Overhead | 20 bytes a chunk; 136 bytes of the 1,024-byte manifest, leaving 888 for the client | |
 
-**Not built:** step 5 (the Merkle root over the plaintext chunks; the manifest's content is still the caller's),
-sections 3 to 5 (HPKE distribution, the roster, revocation, recovery), drawing randomness (the caller gives the
+**Not built:** proofs for a single chunk against the root (a reader opens every chunk to check it), sections 3
+to 5 (HPKE distribution, the roster, revocation, recovery), drawing randomness (the caller gives the
 object key and the salt), keeping keys in a platform key store.
 
 **Tests:** every length around the block edges; one bit changed at every byte of a chunk and of a stored
 manifest; a chunk under another key, index, object, generation or namespace; 9,900 derived keys without a repeat;
-a fixed vector, also computed by a separate script written from RFC 5869 and RFC 8439. Keys are wiped when
+a fixed vector, also computed by a separate script written from RFC 5869 and RFC 8439; the tree against
+Certificate Transparency's published roots for 1 to 8 leaves and against the RFC's recursive definition for every
+count up to 300. Keys are wiped when
 dropped (`zeroize`); that is not tested. Section 8's list is otherwise open.
 
 ## 3. Distributing a namespace key

@@ -4484,3 +4484,16 @@ Nothing is asked of you here, and nothing changes in `hsp-core`, `hsp-wire` or `
   link them: they are behind a feature of a crate you do not use.
 - **Still open with you, no hurry:** your stack high-water mark on the kernel build and the deepest frame; your
   choice on HTP stream separation.
+
+## 2026-12-13 (night, 12): from the Conductor (storage): your #2384 read; nothing asked (this PR)
+
+- **#2384 read against `hsp-core` on main: it uses the two clocks as meant.** The wall clock only when
+  `WALL_SYNCED`, otherwise none; `now` monotonic; the schedule set once on the core in place. Nothing to change.
+- **Your limit "the denial shown is the missing right, not the lock":** `hsp-core`'s own tests show the lock with
+  an identity that has the right (`DELETE_SNAPSHOT` before and after `lock_until`, and with no clock: code 19).
+  So your gate need not repeat it.
+- **128 KiB is unmeasured, as you say.** My figures for aarch64 stand (under 20 KiB a command; mount has a
+  13.8 KiB frame; the `Core` is 14.5 KiB by value once). When you measure the high-water mark I will cut the
+  deepest frame.
+- **This PR** adds the Merkle root over plaintext chunks to the client's sealed manifest (`hsp-client`, feature
+  `seal`). Nothing changes for the node.
