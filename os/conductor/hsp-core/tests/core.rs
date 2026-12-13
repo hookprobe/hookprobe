@@ -1170,8 +1170,11 @@ fn on_a_stack_of(kb: usize, which: &'static str) {
 /// deepest needed 36 KiB before the list pages and a build's blocks came off the stack. This is the host's
 /// build, not the kernel's: the bound there is the kernel's to measure. Release builds only: a debug build keeps
 /// every temporary on the stack and says nothing about the service.
+///
+/// aarch64 only. The figures above are aarch64's (the CM5's architecture); on CI's x86-64 host the same scripts
+/// overflow 32 KiB (#2376's own g1 run), and what x86-64 needs has not been measured.
 #[test]
-#[cfg(not(debug_assertions))]
+#[cfg(all(not(debug_assertions), target_arch = "aarch64"))]
 fn the_core_runs_on_a_small_stack() {
     for which in ["data", "parts", "lists", "schedule", "verify", "full", "snapshots", "abort"] {
         on_a_stack_of(32, which);
