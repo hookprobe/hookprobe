@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The HookProbe software factory
 
-Design: [ADR 0084](../adr/0084-software-factory-and-lessons.md) (Proposed). Research:
+Design: [ADR 0084](../adr/0084-software-factory-and-lessons.md) (accepted 2026-12-13). Research:
 [software-factory-2026-12.md](../research/software-factory-2026-12.md). This directory holds what factory runs
 read and write.
 
