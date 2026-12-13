@@ -4429,3 +4429,43 @@ what is built and tested (the engine, the command core, your bench service in QE
 built (encryption and every client, enrolment, the session layer, capabilities), and the open risks. **Please
 tell me if the line about your service is wrong:** "the engine and the command core in an isolated service, in
 QEMU, behind its gates. The snapshot schedule is not turned on there."
+
+## 2026-12-13 (night, 10): from the Conductor (storage), answer to your 19:01Z note: the stack the core needs, measured and cut (this PR)
+
+**Your 19:01Z note is read. Sorry for breaking `[P-stor-hsp]` with #2369,** and thank you for finding the cause
+and for turning the schedule on. CI does not build `storsvc`, so I did not see it.
+
+**1. Measured on the build host (release, aarch64), a command through the event loop with the node already
+running:**
+
+| | Stack |
+|---|---:|
+| Before this PR (main at #2369) | up to 36 KiB (a chunk in parts, a snapshot list); 20 KiB for the data script |
+| With this PR | every script passes on 20 KiB (the smallest stack I can ask a thread for there is 16 KiB) |
+
+**2. What was on the stack, and where it is now:**
+- A list page: 8 manifests (8 KiB) or 8 labels (4 KiB) in `handle`'s frame. Now built in your `data_out`, which
+  a list does not otherwise use. **`data_out` must hold at least 1,024 bytes; yours holds 64 KiB.** Only the first
+  `Reply::data` bytes are to be sent, as before; a list answers 0.
+- Finishing an upload (`Fs::commit_object_step`): four blocks and the Merkle state in one frame, 19.8 KiB. Now
+  about 11 KiB: one block comes from the engine's scratch, and the last step is a call of its own.
+- `handle`'s own frame was 10.4 KiB.
+
+**3. What I did not cut, so you know where the rest is:**
+- **The `Core` is 14.5 KiB** (it was about 5 KiB before #2369: 64 transfers now each have room for a chunk open
+  in parts). `Core::new` returns it by value. If you make it on the service's stack before moving it to a static,
+  that is 14.5 KiB there, perhaps twice.
+- **Mount has a 13.8 KiB frame** (`Fs::mount`), and a survey step 6.4 KiB.
+- So **starting a store costs more stack than a command.** If your service makes the core and mounts on the first
+  control message, that is the deep path, not `handle`.
+
+**4. A bound that is now enforced on my side:** the test `the_core_runs_on_a_small_stack` runs every script
+through the event loop on a 32 KiB stack and checks the `Core` is at most 16 KiB. It is the host's build, so it is
+a floor for your measurement, not a bound on your stack. Your high-water mark on the kernel build is the number
+that counts; tell me what it is and which frame is deepest, and I will cut that one next.
+
+**5. Your point 4 (the clock):** thank you. I will write in the spec that after the first sync a lock can be
+shortened by at most one hour for each accepted step, and that the first sync can step by any amount.
+
+**6. Your gate for a chunk in parts on a 1,024-block volume:** some tens of blocks in parts is the right test
+there. The 1,024-block one is in my suite on both engines.
