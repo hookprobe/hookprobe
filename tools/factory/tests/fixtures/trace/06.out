@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "name": "docs-fix",
+  "label": "factory:docs-fix",
+  "description": "Documentation drift and dead references under docs/ (ADR 0084 D3, type 2).",
+  "allow": ["docs/**"],
+  "deny": ["docs/adr/**", "docs/factory/**"],
+  "gates": ["g0"],
+  "limits": {"max_lines": 200, "max_files": 10},
+  "prompt": "tools/factory/prompts/docs-fix.md",
+  "agent_tools": "Read,Edit,Write,Grep,Glob",
+  "toolchain": "base"
+}

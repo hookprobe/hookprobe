@@ -1,0 +1,41 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# Factory traces
+
+A **trace** is the record of one factory or heal run: one JSON event per line, in the envelope
+`hookprobe.factory.event/1` ([ADR 0085](../../adr/0085-factory-trace-contract.md), D2). Every event names the run
+(`trace_id`, derived from the repository and the workflow run id, D1), its span, its actor, when it happened, what
+it did (`op.name`, `op.status`), and the digests of what went in and what came out (D3). Each producer's lines are
+hash-chained (`prev`, D7), so a changed or deleted line breaks the chain and changes the trace's head digest.
+
+The contract is [`tools/factory/schema/factory-event-1.json`](../../../tools/factory/schema/factory-event-1.json);
+[`tools/factory/trace.py`](../../../tools/factory/trace.py) writes, merges, validates and projects traces.
+
+Traces normally live as the 90-day workflow artifact `factory-trace` (D7). Traces worth keeping longer are
+committed here by a person, in a reviewed pull request.
+
+## The traces here
+
+| File | Run | What it is |
+|---|---|---|
+| [`0001-issue-2361.jsonl`](0001-issue-2361.jsonl) | issue #2361 → run 49135686598 → PR #2363, merged | The first live factory run (2026-12-13). A **reconstruction** (producer `reconstruct`), built after the fact by `trace.py reconstruct` from GitHub's records. |
+
+0001 was not emitted by the run: the workflow had no emitter yet (that is step T1). What GitHub shows (the
+claim, the pull request, the record comment, the merge) is recorded with the status it had. Every hop that
+happened inside a job but that GitHub cannot show (`context.assembled`, `model.request`, `model.result`,
+`patch.created`, `scope.checked`, `guard.checked`, `gate.ran`, `review.ended`, `budget.checked`) has
+`op.status: not_recorded` (D8). Its time is the enclosing job's start (`attrs.time_basis`), never a guessed
+time, and its `attrs` quote what the job step, the PR body or the record comment reported. The digests in it are
+real: the pull request's diff, the `factory-patch` artifact as GitHub reports it, the PR body, the record comment,
+and the type file and prompt template at the run's commit. The cost is `free_unmetered` (a free model through
+the gateway), not a measured 0 (D5).
+
+## Checking a trace
+
+    python3 -I tools/factory/trace.py validate docs/factory/traces/0001-issue-2361.jsonl
+    python3 -I tools/factory/trace.py head docs/factory/traces/0001-issue-2361.jsonl
+    python3 -I tools/factory/trace.py schema1 docs/factory/traces/0001-issue-2361.jsonl
+
+`validate` checks every field and closed list of the envelope, one trace id per file, that every parent span
+exists, per-producer `seq` and the hash chain, duplicates, lineage, provider audit fields, cost honesty and the
+metal-substrate rule. `--expect-producers claim,agent,…` also flags a trace that lacks a producer's events as
+incomplete.
