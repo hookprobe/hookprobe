@@ -29,9 +29,10 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: autoheal-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: false
+# NO workflow-level concurrency group. A group holds one running and ONE pending run; a newer run
+# replaces the pending one. Keyed on the branch, the run for a green secrets-scan (whose jobs all
+# skip) cancelled the pending triage of a real failure. Triage and rerun are cheap and idempotent
+# (one issue per signature), so they always run; only the agent job, which spends, is serialised.
 
 jobs:
   triage:
@@ -81,10 +82,17 @@ jobs:
       fromJSON(needs.triage.outputs.attempts) < 2
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    # One agent at a time per failure signature. A newer pending agent for the SAME failure may
+    # replace an older pending one (nothing is lost); different failures never cancel each other.
+    concurrency:
+      group: autoheal-agent-${{ needs.triage.outputs.signature }}
+      cancel-in-progress: false
     permissions:
       contents: read
     outputs:
       proposed: ${{ steps.heal.outputs.proposed }}
+      key_ok: ${{ steps.key.outputs.ok }}
+      invoked: ${{ steps.heal.outputs.invoked }}   # written by heal.py: a model process was started
     env:
       HEQK_QEMU_TIMEOUT: "900"
       HEAL_MAX_BUDGET_USD: "5"
@@ -109,6 +117,13 @@ jobs:
       - if: steps.key.outputs.ok == 'true'
         uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2   # v2
         with: { tool: cargo-deny }
+      # g4 needs syft too: under CI_STRICT a missing tool is a FAIL, so g4 could never turn green here.
+      - if: steps.key.outputs.ok == 'true'
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56   # v0.24.4
+        continue-on-error: true   # GitHub release CDN 5xx (2026-11-08) — container fallback below
+      - if: steps.key.outputs.ok == 'true' && steps.syft.outcome == 'failure'   # release CDN down → digest-pinned container image
+        run: tools/ci/syft-fallback.sh
       - if: steps.key.outputs.ok == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
         with: { node-version: "24" }
@@ -160,6 +175,11 @@ jobs:
           targets: aarch64-unknown-none-softfloat, wasm32-wasip1
       - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2   # v2
         with: { tool: cargo-deny }
+      - id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56   # v0.24.4
+        continue-on-error: true   # GitHub release CDN 5xx (2026-11-08) — container fallback below
+      - if: steps.syft.outcome == 'failure'   # release CDN down → digest-pinned container image
+        run: tools/ci/syft-fallback.sh
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
         with: { node-version: "24" }
       - run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler
@@ -167,7 +187,7 @@ jobs:
         run: |
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
           BASE=$(git rev-parse HEAD)
-          git -c core.hooksPath=/dev/null -c user.name=autofix -c user.email=autofix@invalid am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
+          git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
           git checkout -q -b "autofix/regate"
           python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
             --base "$BASE" --head HEAD --branch autofix/regate --require-branch
@@ -207,20 +227,30 @@ jobs:
           git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com \
             am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
           python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
-            --base "$BASE" --head HEAD --branch "$BR" --require-branch
+            --base "$BASE" --head HEAD --branch "$BR" --require-branch | tee "$RUNNER_TEMP/guard.out"
+          # Edited assertions (guard FLAG lines): agent-written text, so an indented code block, no mentions.
+          sed -n 's/^  FLAG /    /p' "$RUNNER_TEMP/guard.out" | sed 's/@/(at)/g' > "$RUNNER_TEMP/flags.md"
           git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
           python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["notes"])' "$RUNNER_TEMP/patch/meta.json" \
             | sed 's/@/(at)/g' > "$RUNNER_TEMP/notes.md"
           { echo "**Autofix proposal (ADR 0063 L2) — DRAFT, needs human review.**"; echo
             cat "$RUNNER_TEMP/notes.md"; echo
             echo "- signature: \`$SIG\` · gate \`$GATE\` re-ran green with no secrets present · trusted guard: PASS (twice)"
-            [ -n "$ISSUE" ] && echo "- tracking issue: #$ISSUE"; } > "$RUNNER_TEMP/body.md"
+            if [ -n "$ISSUE" ]; then echo "- tracking issue: #$ISSUE"; fi
+            if [ -s "$RUNNER_TEMP/flags.md" ]; then
+              echo; echo "**Reviewer: this change edits assertions — check each still tests something.**"; echo
+              cat "$RUNNER_TEMP/flags.md"
+            fi; } > "$RUNNER_TEMP/body.md"
           gh pr create --draft --base "${{ github.event.repository.default_branch }}" --head "$BR" \
             --title "autofix: heal $GATE ($SIG)" --body-file "$RUNNER_TEMP/body.md"
 
   record:
     needs: [triage, agent, regate, propose]
-    if: always() && needs.agent.result != 'skipped' && needs.triage.outputs.issue != ''
+    # An attempt is recorded only when a model actually ran. No ANTHROPIC_API_KEY (every agent step
+    # skipped) or a gate heal.py found already green must not spend the 2-attempt budget.
+    if: >-
+      always() && needs.triage.outputs.issue != '' &&
+      needs.agent.outputs.key_ok == 'true' && needs.agent.outputs.invoked == 'true'
     runs-on: ubuntu-24.04
     permissions:
       issues: write
