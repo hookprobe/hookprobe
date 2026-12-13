@@ -145,6 +145,61 @@ pub const HS_DGRAM_MAX: usize = HS_FRAME_HDR + HS_CHUNK;
 /// each. Returns false if `msg` is too large or any `emit` returns false. Heap-free (one
 /// stack datagram buffer reused). A zero-length message emits one empty (total=0) datagram so
 /// the peer still observes completion.
+/// HTP v2 (ADR 0083), bench only: the handshake's datagrams under the 8-byte outer header.
+/// ```text
+/// type 1:  header (index = the initiator's own) ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg1
+/// type 2:  header (index = the initiator's)     ‖ responder's index u32 LE ‖ total_len ‖ offset ‖ fragment of msg2
+/// ```
+/// The header is `type ‖ 0 0 0 ‖ index u32 LE`. The indices are not authenticated by the handshake: a changed
+/// one only makes the session fail.
+#[cfg(feature = "htpwire")]
+pub mod htp_hs {
+    use super::{hs_chunk, HS_DGRAM_MAX};
+    pub const HEADER: usize = 8;
+    pub const INIT: u8 = 1;
+    pub const RESPONSE: u8 = 2;
+    /// The most a handshake datagram grows by: the header, and the responder's index in a response.
+    pub const EXTRA: usize = HEADER + 4;
+
+    /// `msg` as handshake datagrams of `kind` for `index`; `resp` is the responder's own index (type 2 only).
+    pub fn chunk(kind: u8, index: u32, resp: Option<u32>, msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
+        if (kind == RESPONSE) != resp.is_some() || (kind != INIT && kind != RESPONSE) {
+            return false;
+        }
+        hs_chunk(msg, |framed| {
+            let mut d = [0u8; EXTRA + HS_DGRAM_MAX];
+            d[0] = kind;
+            d[4..8].copy_from_slice(&index.to_le_bytes());
+            let mut n = HEADER;
+            if let Some(r) = resp {
+                d[8..12].copy_from_slice(&r.to_le_bytes());
+                n += 4;
+            }
+            let Some(dst) = d.get_mut(n..n + framed.len()) else { return false };
+            dst.copy_from_slice(framed);
+            emit(&d[..n + framed.len()])
+        })
+    }
+
+    /// A handshake datagram: (type, the header's index, the responder's index in a response, the chunk for
+    /// `HsReasm::feed`). None: not a handshake datagram of this format (another type, non-zero reserved bytes, short).
+    pub fn parse(d: &[u8]) -> Option<(u8, u32, Option<u32>, &[u8])> {
+        let (h, rest) = d.split_first_chunk::<HEADER>()?;
+        if h[1..4] != [0; 3] {
+            return None;
+        }
+        let index = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+        match h[0] {
+            INIT => Some((INIT, index, None, rest)),
+            RESPONSE => {
+                let (r, rest) = rest.split_first_chunk::<4>()?;
+                Some((RESPONSE, index, Some(u32::from_le_bytes(*r)), rest))
+            }
+            _ => None,
+        }
+    }
+}
+
 pub fn hs_chunk(msg: &[u8], mut emit: impl FnMut(&[u8]) -> bool) -> bool {
     if msg.len() > HS_MSG_MAX {
         return false;

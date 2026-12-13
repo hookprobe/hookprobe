@@ -25,8 +25,12 @@ use ed25519_compact::KeyPair;
 
 /// The control-plane UDP port (device ⟷ MSSP).
 pub const HS_PORT: u16 = 7654;
-/// Max on-wire datagram = eth(14)+ip(20)+udp(8)+[chunk-hdr(4)+chunk(≤1024)].
-const DGRAM_CAP: usize = 14 + 20 + 8 + 4 + 1024;
+/// Max on-wire datagram = eth(14)+ip(20)+udp(8)+[chunk-hdr(4)+chunk(≤1024)], plus HTP v2's header in the bench build.
+const DGRAM_CAP: usize = 14 + 20 + 8 + 4 + 1024 + HTP_EXTRA;
+#[cfg(feature = "htpwire")]
+const HTP_EXTRA: usize = crate::securechannel::htp_hs::EXTRA;
+#[cfg(not(feature = "htpwire"))]
+const HTP_EXTRA: usize = 0;
 /// Retransmit interval + attempt cap (bounded — the air-gap invariant as code). The interval doubles per attempt
 /// (0.5 / 1 / 2 / 4 s, 7.5 s budget): a fixed 500 ms re-sent msg1 before a slow path's msg2 could arrive, and a PoP
 /// that answers every copy with a NEW session leaves the device on the first, already-replaced sid (S1 F-S1-1).
@@ -92,6 +96,15 @@ pub struct ControlPlane {
     msg1_ctr: Option<fn() -> Option<u64>>,
     /// the counter in the msg1 now in flight (0 = none / the old payload)
     pub last_ctr: u64,
+    /// HTP v2 (ADR 0083), BENCH: the handshake's datagrams go under the outer header (`securechannel::htp_hs`).
+    /// Off unless `set_htp(true)`: the built channel's framing is the default in every build.
+    #[cfg(feature = "htpwire")]
+    htp: bool,
+    /// our index of the handshake in flight or the session (never 0), and the responder's once msg2 came
+    #[cfg(feature = "htpwire")]
+    htp_own: u32,
+    #[cfg(feature = "htpwire")]
+    htp_peer: Option<u32>,
 }
 
 impl ControlPlane {
@@ -123,6 +136,12 @@ impl ControlPlane {
             rekeys: 0,
             msg1_ctr: None,
             last_ctr: 0,
+            #[cfg(feature = "htpwire")]
+            htp: false,
+            #[cfg(feature = "htpwire")]
+            htp_own: 0,
+            #[cfg(feature = "htpwire")]
+            htp_peer: None,
         }
     }
 
@@ -140,6 +159,16 @@ impl ControlPlane {
     }
 
     /// G19: hand the established transport session to the tunnel (the control plane keeps no copy).
+    /// BENCH (ADR 0083): from the next handshake on, its datagrams go under HTP v2's outer header.
+    #[cfg(feature = "htpwire")]
+    pub fn set_htp(&mut self, on: bool) {
+        self.htp = on;
+    }
+    /// (our index, the responder's) of the established session, when it was made under HTP v2's header.
+    #[cfg(feature = "htpwire")]
+    pub fn htp_indices(&self) -> Option<(u32, u32)> {
+        (self.htp && self.state == CpState::Established).then_some(()).and(self.htp_peer).map(|p| (self.htp_own, p))
+    }
     pub fn take_session(&mut self) -> Option<Session> {
         self.session.take()
     }
@@ -220,7 +249,26 @@ impl ControlPlane {
         // broadcast on the local segment (MSSP enrollment), or unicast via a next hop (G19 super-PoP: set_unicast)
         let (dst_mac, dst_ip) = (self.peer_mac, self.peer_ip);
         self.egress_n = 0;
-        let ok = hs_chunk(msg1.as_slice(), |framed| {
+        #[cfg(feature = "htpwire")]
+        {
+            // a fresh index for every handshake, from the msg1 itself (its ephemerals are fresh); never 0
+            let h = boot_abi::sha256::digest(msg1.as_slice());
+            self.htp_own = u32::from_le_bytes([h[0], h[1], h[2], h[3]]) | 1;
+            self.htp_peer = None;
+        }
+        #[cfg(feature = "htpwire")]
+        let (htp, own) = (self.htp, self.htp_own);
+        #[cfg(not(feature = "htpwire"))]
+        let htp = false;
+        let chunks = |emit: &mut dyn FnMut(&[u8]) -> bool| {
+            #[cfg(feature = "htpwire")]
+            if htp {
+                return crate::securechannel::htp_hs::chunk(crate::securechannel::htp_hs::INIT, own, None, msg1.as_slice(), emit);
+            }
+            let _ = htp;
+            hs_chunk(msg1.as_slice(), emit)
+        };
+        let ok = chunks(&mut |framed| {
             let i = self.egress_n as usize;
             if i >= HS_MAX_CHUNKS {
                 return false;
@@ -319,6 +367,23 @@ impl ControlPlane {
             None => return,
         };
         self.seen += 1;
+        #[cfg(feature = "htpwire")]
+        let payload = if self.htp {
+            // only a response for OUR index; every fragment must name the same responder index
+            match crate::securechannel::htp_hs::parse(payload) {
+                Some((crate::securechannel::htp_hs::RESPONSE, index, Some(resp), framed)) if index == self.htp_own => {
+                    // fragments of one msg2 name one responder index; another index starts another msg2
+                    if self.htp_peer.is_some_and(|p| p != resp) {
+                        self.reasm.reset();
+                    }
+                    self.htp_peer = Some(resp);
+                    framed
+                }
+                _ => return,
+            }
+        } else {
+            payload
+        };
         match self.reasm.feed(payload) {
             Ok(Some(_len)) => {
                 let ipend = match self.pending.take() {
@@ -551,4 +616,99 @@ pub fn cp_selftest() {
     let pass = started && msg1_complete && msg2_ok.0 && msg2_ok.1 && lifecycle && counter;
     kprint!(" [P19-controlplane] {} — smoltcp-FREE hand-framed Noise handshake over the single-drain transport: msg1-chunked({} dgrams)+started={} responder-reassembled-msg1={} Established={} crossed-keys-match+tenant/peer-learned={} | session lifecycle: retired at 24 h with key wiped={} re-handshake with FRESH ephemerals -> new keys={} unanswered handshake fails={} backs off={} retries={} | ADR 0069 msg1 counter: fp||ctr carried={} not durable -> no msg1={}\n",
         yn(pass), msg1_dgrams, yn(started), yn(msg1_complete), yn(msg2_ok.0), yn(msg2_ok.1), yn(retired), yn(rekeyed), yn(failed), yn(held), yn(retried), yn(carried), yn(withheld));
+}
+
+/// `[P-htp-hs]` — BENCH (feature `htpwire`, ADR 0083 step 2a): the control plane's handshake with its datagrams
+/// under HTP v2's outer header, against an in-kernel responder, and the first transport records of the session
+/// in HTP v2's format with the stream named by the first sealed byte. The handshake's own bytes do not change.
+#[cfg(feature = "htpwire")]
+pub fn cp_htp_selftest() -> bool {
+    use crate::securechannel::htp_hs;
+    use crate::securechannel::{responder_read_msg1, responder_write_msg2};
+    use htp_wire::{stream, Inner, Session as HtpSession, BODY};
+    let tv = crate::securechannel::test_vectors();
+    let dev_pk = tv.dev.pk;
+    let (cp_mac, resp_mac) = ([0x02u8, 0, 0, 0, 0, 0x02], [0x02u8, 0, 0, 0, 0, 0x03]);
+    const RESP_INDEX: u32 = 0x5e55_1007;
+    let mut cp = ControlPlane::new(tv.resp.public(), tv.dev, cp_mac, [10, 200, 0, 2]);
+    // ---- off by default: the built framing, byte for byte (no header) ----
+    let mut first = Some(crate::securechannel::test_vectors().irand);
+    cp.tick(0, true, &mut || first.take());
+    let legacy_default = match cp.poll_egress() {
+        Some((dg, n)) => udp_payload_for_port(&dg[..n], HS_PORT).is_some_and(|p| htp_hs::parse(p).is_none() && HsReasm::new().feed(p).is_ok()),
+        None => false,
+    };
+    // ---- on: msg1 under type 1 and our index ----
+    let mut cp = ControlPlane::new(tv.resp.public(), crate::securechannel::test_vectors().dev, cp_mac, [10, 200, 0, 2]);
+    cp.set_htp(true);
+    let mut first = Some(tv.irand);
+    cp.tick(0, true, &mut || first.take());
+    let own = cp.htp_own;
+    let mut r_reasm = HsReasm::new();
+    let (mut dgrams, mut headed, mut complete) = (0u32, true, false);
+    while let Some((dg, n)) = cp.poll_egress() {
+        dgrams += 1;
+        match udp_payload_for_port(&dg[..n], HS_PORT).and_then(htp_hs::parse) {
+            Some((htp_hs::INIT, index, None, framed)) if index == own && own != 0 => complete |= matches!(r_reasm.feed(framed), Ok(Some(_))),
+            _ => headed = false,
+        }
+    }
+    let msg1 = cp.state() == CpState::SentMsg1 && dgrams >= 2 && headed && complete && cp.htp_indices().is_none();
+    // ---- the responder answers under type 2; what is not for this handshake is ignored ----
+    let Ok(rpend) = responder_read_msg1(&tv.resp, &dev_pk, r_reasm.message()) else { return false };
+    let Some((msg2, rsession)) = responder_write_msg2(rpend, &tv.rrand, &0x5445_4E41u64.to_le_bytes()) else { return false };
+    let mut deliver = |cp: &mut ControlPlane, kind: u8, index: u32, resp: Option<u32>, legacy: bool| {
+        let mut send = |framed: &[u8]| {
+            let mut dg = [0u8; DGRAM_CAP];
+            let n = build_hs_datagram(resp_mac, [10, 200, 0, 1], cp_mac, [10, 200, 0, 2], HS_PORT, framed, &mut dg);
+            cp.ingress(&dg[..n], 1);
+            true
+        };
+        if legacy {
+            hs_chunk(msg2.as_slice(), &mut send)
+        } else {
+            htp_hs::chunk(kind, index, resp, msg2.as_slice(), &mut send)
+        }
+    };
+    // the built framing (no header), another device's index, and an initiation echoed back: none completes
+    let _ = deliver(&mut cp, 0, 0, None, true);
+    let no_legacy = cp.state() == CpState::SentMsg1;
+    let _ = deliver(&mut cp, htp_hs::RESPONSE, own ^ 0x100, Some(RESP_INDEX), false);
+    let not_ours = cp.state() == CpState::SentMsg1;
+    let _ = deliver(&mut cp, htp_hs::INIT, own, None, false);
+    let not_init = cp.state() == CpState::SentMsg1;
+    // the real answer
+    let sent = deliver(&mut cp, htp_hs::RESPONSE, own, Some(RESP_INDEX), false);
+    let keys = cp.session_mut().is_some_and(|s| s.send.key_for_test() == rsession.recv.key_for_test() && s.recv.key_for_test() == rsession.send.key_for_test());
+    let established = sent && cp.established() && keys && cp.htp_indices() == Some((own, RESP_INDEX)) && cp.tenant() == Some(0x5445_4E41) && cp.peer() == (resp_mac, [10, 200, 0, 1]);
+    // ---- the session's records in HTP v2's format: the peer's index in the header, the stream in the first sealed byte ----
+    let Some((dk_send, dk_recv)) = cp.session_mut().map(|s| (s.send.key_for_test(), s.recv.key_for_test())) else { return false };
+    type Addr = ([u8; 4], u16);
+    let (dev_addr, pop_addr): (Addr, Addr) = (([10, 200, 0, 2], HS_PORT), ([10, 200, 0, 1], HS_PORT));
+    let mut dev = HtpSession::new(own, RESP_INDEX, dk_send, dk_recv, pop_addr, 0);
+    let mut pop = HtpSession::new(RESP_INDEX, own, rsession.send.key_for_test(), rsession.recv.key_for_test(), dev_addr, 0);
+    let mut roundtrip = |from: &mut HtpSession<Addr>, to: &mut HtpSession<Addr>, number: u8, body: &[u8]| -> bool {
+        let mut d = [0u8; 128];
+        let Ok(len) = Inner::Stream(number, body).write(&mut d[BODY..]) else { return false };
+        let Ok(n) = from.seal(10, &mut d, len) else { return false };
+        // on the wire: type 4, the RECEIVER's index
+        let wire = d[0] == 4 && d[1..4] == [0; 3] && d[4..8] == to.local.to_le_bytes();
+        let Ok(got) = to.rx.open(10, &mut d[..n]) else { return false };
+        wire && matches!(Inner::parse(&d[BODY..BODY + got]), Ok(Inner::Stream(s, b)) if s == number && b == body)
+    };
+    let export = roundtrip(&mut dev, &mut pop, stream::EXPORT, b"export frame bytes");
+    let evidence = roundtrip(&mut dev, &mut pop, stream::EVIDENCE_FRAME, b"sealed evidence frame");
+    let ack = roundtrip(&mut pop, &mut dev, stream::EVIDENCE_ACK, b"ack 7");
+    // a record whose first sealed byte is changed in flight does not open: the stream is under the tag
+    let mut d = [0u8; 64];
+    let len = Inner::Stream(stream::EXPORT, b"x").write(&mut d[BODY..]).unwrap_or(0);
+    let n = dev.seal(11, &mut d, len).unwrap_or(0);
+    d[BODY] ^= stream::EXPORT ^ stream::EVIDENCE_FRAME;
+    let stream_sealed = n > 0 && pop.rx.open(11, &mut d[..n]).is_err();
+    let pass = legacy_default && msg1 && no_legacy && not_ours && not_init && established && export && evidence && ack && stream_sealed;
+    arch_aarch64::_print(format_args!(
+        " [P-htp-hs] {} — control-plane handshake under HTP v2's outer header (BENCH, opt-in at run time; TEST keys; in-kernel responder): off by default, the built framing unchanged={} | on: msg1 in {} datagrams, each type 1 with our index {:#010x}={} | a response in the built framing is ignored={} | one for another index is ignored={} | an initiation echoed back is ignored={} | the type-2 response completes: keys cross, tenant and address learned, both indices known={} | records of the session in HTP v2 format, the stream in the first sealed byte: export={} evidence={} ack back={} | a changed stream byte fails the tag={}\n",
+        if pass { "PASS" } else { "FAIL" }, legacy_default, dgrams, own, msg1, no_legacy, not_ours, not_init, established, export, evidence, ack, stream_sealed
+    ));
+    pass
 }
