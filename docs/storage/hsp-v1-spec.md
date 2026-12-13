@@ -178,6 +178,9 @@ detail is a generation or an index, never a secret.
   - It stops at the first damaged chunk and names it: a failed hash, or a block the device cannot read. The
     client may ask again from the chunk after it.
   - It does not repair. Repair from the secondary is the node's own work (`hpsf::replica::repair`).
+- **A list page is built in the bulk buffer.** `LIST_OBJECTS` and `LIST_SNAPSHOTS` send no bulk data, and the core
+  keeps the page's manifests or labels in the caller's `data_out` while it builds the answer. A page holds as
+  many entries as that buffer does (it needs 1,024 bytes for one).
 - **A chunk in parts (2026-12-13).** A chunk is up to 4 MiB; a link or a node buffer may hold less (the kernel's
   service takes 16 blocks, 64 KiB, of bulk data a command). Either side of a chunk can then go in parts of whole
   blocks.
@@ -213,7 +216,8 @@ detail is a generation or an index, never a secret.
   - **While the node does not know the time** (after a start with no network): no scheduled snapshot is taken,
     none is removed, and no locked snapshot is deleted (code 19). A snapshot that was never locked can be deleted.
   - Limit: whoever can set the node's clock forward can run a lock out early. The time comes from SNTP, which is
-    not authenticated. Not solved here.
+    not authenticated. The kernel refuses a re-sync that steps by more than one hour, so after the first sync a
+    lock is shortened by at most one hour for each accepted step; the first sync can step by any amount.
   - A period whose snapshot is there already (taken before a restart) takes nothing and does not reclaim again.
 - **Snapshots are of the whole volume**, every namespace.
   - Taking or deleting one needs the snapshot right.
