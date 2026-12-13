@@ -85,6 +85,9 @@ panic, and every accepted one re-encoded byte for byte (one encoding per value).
   delete a locked one; with no wall clock nothing is taken, a locked snapshot is refused with code 19 and one
   never locked can go; with three kept, the oldest goes when the fourth is taken; the owner restores one and reads
   the version of that period; the same answers through the event loop;
+- a transfer given up: a wrong token is refused; another device's request changes nothing; given up, the transfer
+  is gone and so it is when asked again; its space comes back (the volume then takes 85 or more objects, where it
+  took 50 before the engine undid failed operations); the same answers through the event loop;
 - lists in a 1,400-byte answer (one datagram of the kernel's service): ten objects with manifests up to 1,000
   bytes and three snapshots with full labels are each listed once, over several pages; 150 missing ranges are
   answered in part, with `more`; the same pages through the event loop;

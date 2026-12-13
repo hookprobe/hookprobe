@@ -50,6 +50,8 @@ pub mod msg {
     pub const PUT_CHUNK: u64 = 0x21;
     pub const COMMIT_OBJECT: u64 = 0x22;
     pub const RESUME_TRANSFER: u64 = 0x23;
+    /// Give a transfer up: its staged chunks are forgotten and its place freed.
+    pub const ABORT_TRANSFER: u64 = 0x24;
     pub const GET_OBJECT: u64 = 0x30;
     pub const DELETE_OBJECT: u64 = 0x31;
     pub const VERIFY_OBJECT: u64 = 0x32;
@@ -680,6 +682,41 @@ impl<'c> Core<'c> {
                     w.uint(1);
                     w.bytes(&hash);
                 }))
+            }
+            msg::ABORT_TRANSFER => {
+                need(rights.write)?;
+                let (mut transfer, mut token) = (None, None);
+                fields(&mut r, &mut |k, r| {
+                    match k {
+                        0 => transfer = Some(uint(r)?),
+                        1 => token = Some(bytes(r)?),
+                        _ => return Err(refuse(code::BAD_MESSAGE)),
+                    }
+                    Ok(())
+                })?;
+                let (Some(transfer), Some(token)) = (transfer, token) else { return Err(refuse(code::BAD_MESSAGE)) };
+                // No such transfer of this device: it is gone already (this request sent again, or it went idle),
+                // and that is what was asked for. One that is there needs its token.
+                let mut root = 0;
+                if self.transfers.iter().flatten().any(|t| u64::from(t.id) == transfer && t.device == device) {
+                    let i = self.transfer(transfer, device, token).ok_or(refuse(code::BAD_TRANSFER))?;
+                    let t = self.transfers.get(i).copied().flatten().ok_or(refuse(code::BAD_TRANSFER))?;
+                    // A transfer that has committed is an object: there is nothing left to give up.
+                    if t.done.is_some() || t.namespace != ns {
+                        return Err(refuse(code::BAD_TRANSFER));
+                    }
+                    // Its chunks are forgotten in a commit of their own; their blocks come back at a reclaim
+                    // once no root in the ring names them.
+                    step(fs, |fs| {
+                        fs.abandon_transfer(t.id, t.chunks)?;
+                        fs.commit()
+                    })?;
+                    if let Some(slot) = self.transfers.get_mut(i) {
+                        *slot = None;
+                    }
+                    root = fs.generation();
+                }
+                Ok(answer(out, head, root, &mut |w| w.map(0)))
             }
             msg::RESUME_TRANSFER => {
                 need(rights.write)?;

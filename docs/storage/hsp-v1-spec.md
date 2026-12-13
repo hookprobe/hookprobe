@@ -98,6 +98,7 @@ attempts and connection attempts per unauthenticated address; memory bounded for
 | `LIST_OBJECTS` | Lists a namespace's encrypted manifests since a root generation | Read capability |
 | `BEGIN_PUT`, `PUT_CHUNK`, `COMMIT_OBJECT` | Uploads an object | Write capability |
 | `RESUME_TRANSFER` | Returns the chunk ranges still missing | A valid transfer token |
+| `ABORT_TRANSFER` | Gives a transfer up: its staged chunks are forgotten and its place is free | A valid transfer token |
 | `GET_OBJECT` | Retrieves an object or a range of its chunks | Read capability |
 | `VERIFY_OBJECT` | Has the node re-read and check an object's ciphertext | Read capability |
 | `DELETE_OBJECT` | Removes an object from the current root | Delete capability |
@@ -135,6 +136,7 @@ detail is a generation or an index, never a secret.
 | 0x21 | `PUT_CHUNK` | 0 transfer, 1 token, 2 index; the chunk as bulk data | 0 index, 1 SHA-256 |
 | 0x22 | `COMMIT_OBJECT` | 0 transfer, 1 token, 2 chunk hashes, 3 manifest, 4 object, 5 base generation | 0 object, 1 generation, 2 state (1: primary), 3 root generation |
 | 0x23 | `RESUME_TRANSFER` | 0 transfer, 1 token | 0 missing ranges `[[from, to)…]` (at most 128), 1 more |
+| 0x24 | `ABORT_TRANSFER` | 0 transfer, 1 token | (empty) |
 | 0x30 | `GET_OBJECT` | 0 object, 1 chunk index (optional) | without index: 0 generation, 1 chunks, 2 manifest, 3 Merkle root; with: 0 generation, 1 index, 2 hash, and the chunk as bulk data |
 | 0x31 | `DELETE_OBJECT` | 0 object, 1 base generation | 0 root generation |
 | 0x32 | `VERIFY_OBJECT` | 0 object, 1 first chunk (default 0) | 0 generation, 1 next chunk or null (done), 2 damaged chunk or null |
@@ -174,6 +176,12 @@ detail is a generation or an index, never a secret.
   - It stops at the first damaged chunk and names it: a failed hash, or a block the device cannot read. The
     client may ask again from the chunk after it.
   - It does not repair. Repair from the secondary is the node's own work (`hpsf::replica::repair`).
+- **`ABORT_TRANSFER` (2026-12-13).** A client whose upload fails (the volume is full, the user cancelled) gives
+  the transfer up. Without it the transfer kept its place (64 on a node) and its staged chunks kept their space
+  until it had been idle for the idle time.
+  - No such transfer of this device: an empty answer, as if it had just been given up (the request sent again).
+  - A wrong token, or a transfer that has committed: `BAD_TRANSFER`.
+  - The space comes back at a reclaim, once no root in the ring names the chunks.
 - **The node takes its own snapshots on a schedule** (threat model E3; `hsp_core::Schedule`, off until the
   service sets it). The operator's limits (2026-12-13): one a day, 30 kept, each locked for 30 days.
   - Each period the node removes the scheduled snapshots that are 30 periods old and unlocked, takes one, locks it,
