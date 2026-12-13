@@ -194,6 +194,10 @@ struct Work {
     request: u64,
     kind: u64,
     stage: Stage,
+    /// The command found the volume full: a reclaim is under way before it carries on.
+    reclaiming: bool,
+    /// That reclaim was asked for: a command that finds the volume full again is refused.
+    reclaimed: bool,
 }
 
 // One command is under way at a time, so one stage is kept: no allocator to box the large one into.
@@ -397,8 +401,22 @@ impl<'c> Core<'c> {
         }
         let rights = who.rights(env.namespace, env.capability);
         let volume = who.volume(env.capability);
-        let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start });
-        let r = self.command(fs, &env, rights, volume, device, now, msg, data, out, data_out, &mut work);
+        let mut work = self.work.take().unwrap_or(Work { device, request: env.request, kind: env.kind, stage: Stage::Start, reclaiming: false, reclaimed: false });
+        // A command that finds the volume full has the store reclaim, once, and carries on from where it stopped:
+        // space that deletes and overwrites gave back is used without anyone asking for a reclaim. On a volume with
+        // snapshots that reclaim walks every tree (`docs/storage/snapshot-aware-reclaim.md`, option 0).
+        let r = loop {
+            if work.reclaiming {
+                match step(fs, |fs| fs.reclaim()) {
+                    Ok(()) => work.reclaiming = false,
+                    Err(e) => break Err(e),
+                }
+            }
+            match self.command(fs, &env, rights, volume, device, now, msg, data, out, data_out, &mut work) {
+                Err(Stop::Refuse(Refuse(code::FULL, _))) if !work.reclaimed => (work.reclaiming, work.reclaimed) = (true, true),
+                r => break r,
+            }
+        };
         match r {
             Ok(reply) => Ok(reply),
             Err(Stop::Wait) => {

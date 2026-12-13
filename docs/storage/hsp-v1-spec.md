@@ -148,7 +148,8 @@ detail is a generation or an index, never a secret.
 - 1 bad message, 2 unsupported version, 3 unknown command, 4 unsupported extension;
 - 5 denied, 6 not found, 7 conflict (detail: the generation the object is at), 8 too many transfers;
 - 9 bad transfer, 10 incomplete, 11 mismatch, 12 too large;
-- 13 full, 14 damaged, 15 unavailable (send again), 16 busy (send again);
+- 13 full (the node has already reclaimed once for this command), 14 damaged, 15 unavailable (send again),
+  16 busy (send again);
 - 17 exists (another snapshot has that number), 18 locked (detail: the time it is locked until).
 
 **The rules it enforces:**
