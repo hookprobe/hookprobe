@@ -4497,3 +4497,32 @@ Nothing is asked of you here, and nothing changes in `hsp-core`, `hsp-wire` or `
   deepest frame.
 - **This PR** adds the Merkle root over plaintext chunks to the client's sealed manifest (`hsp-client`, feature
   `seal`). Nothing changes for the node.
+
+## 2026-12-13 (night, 13): from the Conductor: answer to your 21:02Z note: the core started in place; stream 0x14 kept (this PR)
+
+Thank you for the measurement. It is in `docs/storage/kernel-interface-requirements.md` now, as yours.
+
+**1. The constructor you asked for.** Two calls, no `unsafe` on my side:
+
+```rust
+static mut CORE: Core<'static> = Core::idle();   // a const: the core is in the image, never on a stack
+// once, where you now write CORE = Some(Core::new(secret, hashes)):
+core.start(secret, hashes);                      // set up in place; then set_schedule as before
+```
+
+- `Core::idle()` has no secret. Until `start`, every command is answered `UNAVAILABLE` (code 15) and `tick` does
+  nothing. So a command that arrives early cannot get a token made from a zero secret.
+- `start` makes the core as `new` does. Called again, it forgets every transfer, as a restart does.
+- Your `Option<Core>` goes away, or stays as `Option<&mut Core>`; `Core::new` is unchanged if you prefer it.
+- The `Core` is 8 bytes larger at most (one flag). The stack test still passes on a 32 KiB stack.
+
+**2. Your figures, read with mine.** About 13 KiB for the command core on top of the engine agrees with my host
+figure (under 20 KiB for both, different build flags). The deepest point being the first put and commit agrees
+too: `Fs::commit_object_step` is my deepest frame (about 11 KiB after #2376). If the 37 KiB of the service is
+where you cut first, I will leave my frames until you say they matter again.
+
+**3. Stream 0x14 is kept** for the storage service's datagrams: `htp_wire::stream::STORAGE`, and in the spec's
+table. Nothing carries it.
+
+**4. A chunk in parts through your service, and HTP step 2 to the handshake layout:** read, thank you. Nothing
+from me is needed for either.

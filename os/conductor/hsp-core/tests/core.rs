@@ -1194,3 +1194,41 @@ fn measure_the_stack_the_core_needs() {
     on_a_stack_of(kb, which);
     println!("the Core is {} bytes", std::mem::size_of::<Core<'static>>());
 }
+
+/// A core in a static, started in place: nothing before the start, the data script after it, and a second start
+/// makes it new again.
+#[test]
+fn a_core_is_started_in_place() {
+    struct InPlace(Direct);
+    impl Node for InPlace {
+        fn call(&mut self, who: &Who, now: u64, msg: &[u8], data: &[u8]) -> (Ans, Vec<u8>) {
+            self.0.call(who, now, msg, data)
+        }
+        fn tick(&mut self, now: u64) {
+            self.0.tick(now)
+        }
+        fn damage(&mut self, block: &[u8]) {
+            self.0.damage(block)
+        }
+        fn schedule(&mut self, s: Option<Schedule>) {
+            self.0.schedule(s)
+        }
+    }
+    const IDLE: Core<'static> = Core::idle();
+    let mut n = InPlace(direct());
+    n.0.core = IDLE;
+    // Not started: unavailable, with the request's type and number; a tick does nothing.
+    let a = n.call(&dev(1), 0, &req(msg::GET_STORAGE_STATUS, 5, 1, &[]), &[]).0;
+    assert_eq!(a.error, code::UNAVAILABLE);
+    n.tick(0);
+    let fresh = || Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
+    n.0.core.start([7; 32], fresh());
+    let log = script(&mut n);
+    assert_eq!(format!("{log:?}"), format!("{:?}", script(&mut direct())), "as a core made by new");
+    // Started again with a transfer open: the transfer is gone, as after a restart.
+    let b = n.call(&dev(1), 0, &req(msg::BEGIN_PUT, 900, 1, &[(0, V::U(500)), (1, V::U(1)), (2, V::U(0))]), &[]).0;
+    assert_eq!(b.error, 0);
+    n.0.core.start([7; 32], fresh());
+    let r = n.call(&dev(1), 0, &req(msg::RESUME_TRANSFER, 901, 1, &[(0, V::U(b.u(0))), (1, V::B(b.b(1)))]), &[]).0;
+    assert_eq!(r.error, code::BAD_TRANSFER);
+}

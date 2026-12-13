@@ -461,6 +461,9 @@ pub mod stream {
     pub const EVIDENCE_ACK: u8 = 0x12;
     /// The G19 tunnel (`g19.rs`).
     pub const G19: u8 = 0x13;
+    /// Kept for the storage service's datagrams (HSP), for when they move from their own port onto the channel.
+    /// Nothing carries it yet (HomePods, #1815, 2026-12-13 21:02Z).
+    pub const STORAGE: u8 = 0x14;
 }
 
 impl<'a> Inner<'a> {

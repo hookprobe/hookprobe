@@ -120,7 +120,14 @@ service's 64 KiB stack (#2369; HomePods' note of 2026-12-13 19:01Z).
 | Before this change | up to 36 KiB (a chunk in parts, a snapshot list) | |
 | Stack, starting a store (format or mount, then the `Core` by value) | more: mount alone has a 13.8 KiB frame | The service's stack, while it is still shallow |
 
-- The figures are the host's release build (aarch64), not the kernel's. They are a floor for the kernel's own
+- **The kernel's own measurement (HomePods, 2026-12-13 21:02Z; release, size-optimised, aarch64 softfloat, QEMU,
+  main with #2376):** deepest 65,136 bytes of the service's stack. Of that, 37,152 are the service before any
+  storage code runs, about 15 KiB the engine, about 13 KiB the command core on top. The deepest point is the
+  first `BEGIN_PUT`, `PUT_CHUNK`, `COMMIT_OBJECT`; reads, lists, the schedule and a chunk in parts go no deeper.
+  The service's stack is 128 KiB and its gate fails above 96 KiB.
+- **The `Core` need not cross the stack:** `Core::idle()` is a `const` for a `static`, and `Core::start` sets it
+  up in place. Until it is started every command is answered `UNAVAILABLE`.
+- The figures in the table are the host's release build (aarch64), not the kernel's. They are a floor for the kernel's own
   measurement, not a bound on it.
 - **Kept off the stack:** a list page's manifests and labels are built in the caller's `data_out` (a list sends
   no bulk data); the record of a finished upload is built from the engine's own scratch block.
