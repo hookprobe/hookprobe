@@ -31,6 +31,19 @@ replication to the secondary volume and recovery from it, snapshots included (se
 
 The allocation unit is 4 KiB. Chunks are larger (HSP's default is 4 MiB) and occupy runs of blocks.
 
+**Where blocks are taken (2026-12-13; not part of the format).** A chunk needs one run of free blocks. Metadata
+(tree nodes, records, map leaves) is single blocks, rewritten at every commit and freed by the next reclaim.
+- Chunks are taken from the bottom of the volume upwards; metadata is taken from the highest free block downwards.
+- With one search position for both, the holes that freed metadata left lay between the chunks and were too small
+  for a chunk. Measured (`hsp-core`, an 8,192-block volume, objects of one 64-block chunk, about 77 blocks of
+  metadata per upload): the volume answered full at 58 objects (45% of it), with no free run above 52 blocks. With
+  the two areas it is full at 91 objects (71%).
+- What it does not fix: a volume that is never reclaimed until it is full. Its metadata has by then spread down to
+  the chunks, and the newest metadata lies scattered through that area. A reclaim before the two areas meet (the
+  daily one) keeps the metadata area small.
+- The cost: a commit touches the top and the bottom of the volume, so two map leaves where it could be one, and
+  on a hard disk a longer seek. Not measured on a hard disk.
+
 **The server sees no plaintext.** Names, hierarchy, types and labels are inside manifests encrypted by clients
 (`key-management.md`). The format stores opaque identifiers, sizes in chunks, and ciphertext.
 

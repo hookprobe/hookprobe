@@ -340,7 +340,9 @@ fn upload(n: &mut dyn Node, who: &Who, ns: u64, id: u64, base: u64, chunks: &[Ve
     let (t, token) = (a.u(0), a.b(1));
     for (i, c) in chunks.iter().enumerate() {
         let (p, _) = n.call(who, 0, &req(msg::PUT_CHUNK, 2, ns, &[(0, V::U(t)), (1, V::B(token.clone())), (2, V::U(i as u64))]), c);
-        assert_eq!(p.error, 0, "{p:?}");
+        if p.error != 0 {
+            return p;
+        }
         assert_eq!(p.b(1), sha(c).to_vec());
     }
     let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| sha(c)).collect();
@@ -748,5 +750,55 @@ fn verify(n: &mut dyn Node) -> Vec<Ans> {
 fn verify_object_checks_chunks_in_bounded_commands_and_names_a_damaged_one() {
     let a = verify(&mut direct());
     let b = verify(&mut looped());
+    assert_eq!(a, b, "the same answers through the event loop");
+}
+
+/// A full volume: an upload that finds no space has the store reclaim once and is tried again, so space that
+/// deletes gave back is used without anyone asking for a reclaim. With nothing to give back, the answer is FULL.
+fn full_volume(n: &mut dyn Node) -> Vec<Ans> {
+    let me = dev(1);
+    let mut log = vec![];
+    // Objects of one 64-block chunk until the volume is full.
+    let mut stored = 0u64;
+    let full = loop {
+        let a = upload(n, &me, 1, stored + 1, 0, &[chunk(64, stored as u8)], b"m");
+        if a.error != 0 {
+            break a;
+        }
+        stored += 1;
+        assert!(stored < 200, "the volume never fills");
+    };
+    assert_eq!(full.error, code::FULL, "{full:?}");
+    // Chunks are taken from the bottom of the volume and metadata from the top: with one search position for
+    // both, this volume was full at 58 objects (45% of it), with no free run longer than 52 blocks.
+    assert!(stored >= 85, "{stored}");
+    // Nothing was deleted: asked again, still full (the reclaim found nothing).
+    let again = upload(n, &me, 1, 900, 0, &[chunk(64, 1)], b"m");
+    assert_eq!(again.error, code::FULL);
+    // Twelve objects are deleted, each its own commit, so the roots that named them leave the ring.
+    for id in 1..=12u64 {
+        let (d, _) = n.call(&me, 0, &req(msg::DELETE_OBJECT, 700 + id, 1, &[(0, V::U(id)), (1, V::U(1))]), &[]);
+        assert_eq!(d.error, 0, "{d:?}");
+    }
+    // No one asks for a reclaim. The next uploads find the space.
+    let mut after = vec![];
+    for id in 0..3u64 {
+        let a = upload(n, &me, 1, 950 + id, 0, &[chunk(64, 200 + id as u8)], b"m");
+        assert_eq!(a.error, 0, "space the deletes gave back is used: {a:?}");
+        after.push(a);
+    }
+    let (g, data) = n.call(&me, 0, &req(msg::GET_OBJECT, 990, 1, &[(0, V::U(951)), (1, V::U(0))]), &[]);
+    assert_eq!((g.error, data == chunk(64, 201)), (0, true));
+    let (kept, data) = n.call(&me, 0, &req(msg::GET_OBJECT, 991, 1, &[(0, V::U(20)), (1, V::U(0))]), &[]);
+    assert_eq!((kept.error, data == chunk(64, 19)), (0, true), "an object that was not deleted is whole");
+    log.extend([full, again, g, kept]);
+    log.extend(after);
+    log
+}
+
+#[test]
+fn a_full_volume_reclaims_once_and_takes_the_upload() {
+    let a = full_volume(&mut direct());
+    let b = full_volume(&mut looped());
     assert_eq!(a, b, "the same answers through the event loop");
 }
