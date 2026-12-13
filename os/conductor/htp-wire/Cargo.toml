@@ -17,3 +17,4 @@ path = "src/lib.rs"
 
 [dependencies]
 chacha20poly1305 = { version = "0.10.1", default-features = false }
+hsp-wire = { path = "../hsp-wire" }

@@ -7,7 +7,10 @@ builds on ADR 0004 (HTP kept, its handshake hardened).
 
 **Session layer built (2026-12-12), host-tested, outside the kernel:** `os/conductor/htp-wire` implements sections
 4 to 7 (the outer header, records bound to it, the window, key epochs, the session table by index, roaming, the
-tunnel contents), sans-IO and no_std, with 8 tests (`tests/session.rs`). The kernel has not adopted it yet.
+tunnel contents) and the control messages of section 6 (`htp_wire::control`), sans-IO and no_std, with 12 tests
+(`tests/session.rs`, `tests/control.rs`). HomePods built it for the device target on 2026-12-12 (compile only). The
+kernel has not adopted it yet. Decided by the operator on 2026-12-13: the kernel's control channel moves onto the
+outer header (the handshake and UDP 7654 unchanged). The work is HomePods'.
 
 Each section says what is **built** (in `os/kernel/kernel/src/securechannel.rs` and `edge.rs`, QEMU-proven, not
 yet on metal or on a real network) and what is **new** (specified here, not built).
@@ -125,6 +128,19 @@ A transport record's plaintext starts with one byte that says what it carries.
 - `PATH`: the device says its address changed. Nothing is needed for a change to take effect (section 7). This
   message only lets the node log it.
 - `CLOSE`: either side ends the session. Its keys are wiped.
+
+**Encoding (built, `htp_wire::control`).** One map with small unsigned keys in ascending order, in deterministic
+CBOR through `hsp-wire`'s strict profile (at most 4 KiB, nesting 3). Key 0 is the type.
+
+| Type | Name | Keys |
+|---|---|---|
+| 1 | `CONFIG` | 1 IPv6 `[address, prefix]`; 2 IPv4 `[address, prefix]`; 3 DNS servers (at most 4); 4 routes, `[address, prefix]` each (at most 32); 5 MTU (1,280 to 9,000, required); 6 full tunnel (bool) |
+| 2 | `PATH` | none |
+| 3 | `CLOSE` | 1 reason: 0 normal, 1 revoked, 2 shutdown, 3 handshake again |
+
+- A `CONFIG` must give at least one address.
+- An address is 4 or 16 bytes, and its prefix must fit it.
+- A key this version does not know is refused, not skipped: the protocol is not frozen.
 
 **Priority.** V1's QoS classes are kept as a sending rule, not on the wire:
 - realtime (voice, video);
