@@ -150,7 +150,9 @@ detail is a generation or an index, never a secret.
 - 9 bad transfer, 10 incomplete, 11 mismatch, 12 too large;
 - 13 full (the node has already reclaimed once for this command), 14 damaged, 15 unavailable (send again),
   16 busy (send again);
-- 17 exists (another snapshot has that number), 18 locked (detail: the time it is locked until).
+- 17 exists (another snapshot has that number), 18 locked (detail: the time it is locked until);
+- 19 no clock: the node does not know the time yet, so it cannot say whether the lock has run out (detail: the
+  time it is locked until). Send again later.
 
 **The rules it enforces:**
 - **Concurrent modification.** A commit or a delete names the generation the client last saw (0 for none). If
@@ -179,7 +181,13 @@ detail is a generation or an index, never a secret.
   - Scheduled snapshots use numbers 32 to 63. A device cannot create a snapshot there (`DENIED`), so it cannot
     stand in the schedule's way; devices use 0 to 31.
   - A scheduled snapshot's label is `hp-sched` and the period number. It is not encrypted: the node wrote it.
-  - The node's clock must be wall-clock seconds that do not start again at a restart, because a lock is a time.
+  - **Two clocks.** A lock is a date, so locks and the schedule run on the wall clock (seconds since 1970), which
+    the service gives the core only once the node's time is set from the network (`Core::set_wall_clock`). Idle
+    transfers run on the other clock, seconds since the node started.
+  - **While the node does not know the time** (after a start with no network): no scheduled snapshot is taken,
+    none is removed, and no locked snapshot is deleted (code 19). A snapshot that was never locked can be deleted.
+  - Limit: whoever can set the node's clock forward can run a lock out early. The time comes from SNTP, which is
+    not authenticated. Not solved here.
   - A period whose snapshot is there already (taken before a restart) takes nothing and does not reclaim again.
 - **Snapshots are of the whole volume**, every namespace.
   - Taking or deleting one needs the snapshot right.
