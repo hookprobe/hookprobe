@@ -21,6 +21,7 @@ are committed here by a person, in a reviewed pull request, with the artifact's 
 | File | Run | What it is |
 |---|---|---|
 | [`0001-issue-2361.jsonl`](0001-issue-2361.jsonl) | issue #2361 → run 49135686598 → PR #2363, merged | The first live factory run (2026-12-13). A **reconstruction** (producer `reconstruct`), built after the fact by `trace.py reconstruct` from GitHub's records. |
+| [`0002-issue-2404.jsonl`](0002-issue-2404.jsonl) | issue #2404 → run 49223246885 → PR #2405 | The first trace **emitted by a live run** (2026-12-14, ADR 0085 T1): 38 events, complete, head `sha256:ea245c71…48c13f`, the same digest the run's record comment states. The files its digests name were in the run's `factory-trace` artifact (kept 90 days); only `trace.jsonl` is committed |
 
 0001 was not emitted by the run: the workflow had no emitter yet (that is step T1). What GitHub shows (the
 claim, the pull request, the record comment, the merge) is recorded with the status it had. Every hop that
