@@ -14,6 +14,8 @@ cargo-fuzz = true
 default = ["securechannel", "securechannel-selftest"]
 securechannel = []
 securechannel-selftest = []
+# declared (off) so the shared securechannel.rs `cfg(feature = "htpwire")` (HTP v2 bench code, kernel only) is a known cfg here
+htpwire = []
 securechannel-host-responder = []
 
 [lib]

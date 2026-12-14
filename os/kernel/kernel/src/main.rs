@@ -9050,6 +9050,8 @@ pub extern "C" fn kmain() -> ! {
         // in-kernel responder over the exact smoltcp-free hand-framed UDP transport it runs on
         // metal (the metal half is the host MSSP-sim, deferred).
         controlplane::cp_selftest();
+        #[cfg(feature = "htpwire")]
+        let _ = controlplane::cp_htp_selftest(); // HTP v2 header under the handshake (bench): [P-htp-hs]
         let _ = g19::selftest();
         let _ = g19ctr::selftest(); #[cfg(feature = "kr3")] let _ = g19ctr::cond_selftest(); // kr3: KR-3 CondCtr + CondEpoch
         let _ = rules::rm13_selftest();

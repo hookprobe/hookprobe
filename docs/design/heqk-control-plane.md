@@ -403,3 +403,35 @@ forbidden list), gate `[P-htp-rec]` (`HEQK_VALIDATE_FEATX=htpwire`). It links th
 **Not built yet (step 2):** the control plane sending and receiving this format, the handshake datagrams under
 the same header (types 1 to 3), and the matching side in `onboarding/enrollment/responder-sim`. Until then no
 datagram of this format leaves the kernel.
+
+## HTP v2 under the control channel, bench step 2a: the handshake's datagrams (2026-12-13)
+
+The Conductor's answers (#1815, 2026-12-13 18:48Z) settle the two open points of step 2:
+
+- **Streams.** The kernel's streams used to be kept apart by their associated data. Under HTP v2 the header is the
+  associated data, and the stream is named by the first sealed byte: 0x10 export, 0x11 sealed evidence frame,
+  0x12 evidence acknowledgement, 0x13 the G19 tunnel (`htp_wire::stream`). The byte is under the tag, so a record
+  of one stream still cannot be opened as another, and one open gives the stream.
+- **Handshake datagrams.** The 4-byte chunk header stays, after the 8 header bytes; the reserved bytes are zero:
+
+  ```text
+  type 1:  header (index = the initiator's own) ‖ total_len u16 LE ‖ offset u16 LE ‖ fragment of msg1
+  type 2:  header (index = the initiator's)     ‖ responder's index u32 LE ‖ total_len ‖ offset ‖ fragment of msg2
+  ```
+
+Built in step 2a (feature `htpwire`, gate `[P-htp-hs]`):
+
+- `securechannel::htp_hs`: `chunk` and `parse` for the two layouts above, around the built `hs_chunk`/`HsReasm`.
+- `ControlPlane::set_htp(true)`: from the next handshake on, msg1 goes out as type 1 under an index drawn from
+  the msg1 itself (fresh for every handshake, never 0), and only a type-2 datagram for that index is taken as
+  msg2. **Off by default, also in a bench build:** nothing turns it on outside the gate.
+- The gate: off, the built framing byte for byte; on, an in-kernel responder; a response in the built framing,
+  for another index, or an echoed initiation is ignored; the right one completes with crossed keys and both
+  indices known. Then the first records of that session in HTP v2's format with the stream byte, both ways, and
+  a changed stream byte failing the tag.
+
+The indices are not authenticated by the handshake. Someone who sees our msg1 can send fragments with our index
+and disturb the reassembly; the handshake then fails and is retried, as with the built framing today.
+
+**Not built yet (step 2b):** the export, evidence and G19 senders and receivers on HTP v2 records; the matching
+side in `onboarding/enrollment/responder-sim`; anything that turns the switch on.

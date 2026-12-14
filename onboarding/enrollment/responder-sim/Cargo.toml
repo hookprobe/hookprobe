@@ -22,6 +22,8 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 default = ["securechannel", "securechannel-selftest"]
 securechannel = []
 securechannel-selftest = []
+# declared (off) so the shared securechannel.rs `cfg(feature = "htpwire")` (HTP v2 bench code, kernel only) is a known cfg here
+htpwire = []
 # declared (off) so the shared securechannel.rs `cfg(feature = "securechannel-host-responder")` is a known cfg here
 # (unexpected_cfgs); responder-sim uses the selftest constructors, superpop uses the host-responder ones
 securechannel-host-responder = ["securechannel"]
