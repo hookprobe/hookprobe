@@ -2,6 +2,8 @@
 //! The client's side of HSP (`docs/storage/hsp-v1-spec.md`, section 6a), first slice.
 //!
 //! - [`Client`] writes requests; [`Answer`] reads what the node says.
+//! - [`Listing`] reads a namespace's objects page by page; [`Client::delete_object`] and
+//!   [`Client::storage_status`] write the two single requests, and [`deleted`] and [`status`] read their answers.
 //! - [`Upload`] and [`Download`] carry one object up or down as state machines: the caller sends what
 //!   [`Step::Send`] gives and feeds the answer back. A chunk goes in parts no larger than the caller's window (the
 //!   kernel's storage service takes 16 blocks of bulk data a command), and every chunk's SHA-256 is checked: on
@@ -105,6 +107,166 @@ impl Client {
         w.uint(5);
         fields(&mut w);
         w.finish().map(<[u8]>::len).map_err(|_| Error::Buffer)
+    }
+
+    /// Write `DELETE_OBJECT` of `object` at generation `base` (the generation this client last saw: another is
+    /// refused, so a delete never removes a version the client has not seen). The length, and the request's
+    /// number for [`deleted`].
+    pub fn delete_object(&mut self, out: &mut [u8], object: u32, base: u64) -> Result<(usize, u64), Error> {
+        let request = self.number();
+        let n = self.write(out, msg::DELETE_OBJECT, request, &mut |w| {
+            w.map(2);
+            for (k, v) in [(0, u64::from(object)), (1, base)] {
+                w.uint(k);
+                w.uint(v);
+            }
+        })?;
+        Ok((n, request))
+    }
+
+    /// Write `GET_STORAGE_STATUS`. The length, and the request's number for [`status`].
+    pub fn storage_status(&mut self, out: &mut [u8]) -> Result<(usize, u64), Error> {
+        let request = self.number();
+        Ok((self.write(out, msg::GET_STORAGE_STATUS, request, &mut |w| w.map(0))?, request))
+    }
+}
+
+/// The answer to request `request`, if it is one and the node did not refuse.
+fn accepted(answer: &[u8], request: u64) -> Result<Answer<'_>, Error> {
+    let a = Answer::parse(answer)?;
+    if a.request != Some(request) {
+        return Err(Error::Answer);
+    }
+    match a.refused() {
+        Some((c, d)) => Err(Error::Refused(c, d)),
+        None => Ok(a),
+    }
+}
+
+/// Read the answer to [`Client::delete_object`]: the root generation in which the object is gone.
+pub fn deleted(answer: &[u8], request: u64) -> Result<u64, Error> {
+    accepted(answer, request)?.uint(0).ok_or(Error::Answer)
+}
+
+/// What the node says of its volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub root_generation: u64,
+    /// The volume's size and what is in use, in blocks of [`BLOCK`] bytes. In use counts everything the volume
+    /// holds: other namespaces, snapshots and the engine's own blocks too.
+    pub blocks: u64,
+    pub used: u64,
+    /// The state of a second copy (0: there is none).
+    pub secondary: u64,
+}
+
+/// Read the answer to [`Client::storage_status`].
+pub fn status(answer: &[u8], request: u64) -> Result<Status, Error> {
+    let a = accepted(answer, request)?;
+    let (Some(root_generation), Some(blocks), Some(used), Some(secondary)) = (a.uint(0), a.uint(1), a.uint(2), a.uint(3)) else { return Err(Error::Answer) };
+    Ok(Status { root_generation, blocks, used, secondary })
+}
+
+/// One object of a list page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry<'a> {
+    pub object: u32,
+    pub generation: u64,
+    pub chunks: u16,
+    /// Its stored manifest, as the client that wrote it sealed it.
+    pub manifest: &'a [u8],
+}
+
+/// A page of a namespace's objects, in the order of their numbers. Iterate it for the entries.
+pub struct Page<'a> {
+    entries: Reader<'a>,
+    left: u64,
+    /// The root generation the page was read in. Pages of one listing may differ in it: the namespace can change
+    /// between them, and a listing is then not one consistent view.
+    pub root_generation: u64,
+    /// No page follows.
+    pub last: bool,
+}
+
+impl<'a> Iterator for Page<'a> {
+    type Item = Entry<'a>;
+    fn next(&mut self) -> Option<Entry<'a>> {
+        self.left = self.left.checked_sub(1)?;
+        let r = &mut self.entries;
+        let (Some(Item::Array(4)), Some(Item::Uint(object)), Some(Item::Uint(generation)), Some(Item::Uint(chunks)), Some(Item::Bytes(manifest))) = (r.next_item(), r.next_item(), r.next_item(), r.next_item(), r.next_item()) else {
+            // Not the shape of an entry: the page ends here.
+            self.left = 0;
+            return None;
+        };
+        Some(Entry { object: u32::try_from(object).ok()?, generation, chunks: u16::try_from(chunks).ok()?, manifest })
+    }
+}
+
+/// A namespace's objects, page by page (`LIST_OBJECTS`): [`Listing::next`] writes the request for the next page,
+/// [`Listing::answer`] reads it. A page holds what the node's answer buffer does, at most 8 objects.
+///
+/// `UNAVAILABLE` and `BUSY` are [`Error::Refused`] and leave the listing where it is: the same request goes
+/// again. Any other refusal ends it.
+pub struct Listing {
+    client: Client,
+    cursor: Option<u32>,
+    request: Option<u64>,
+}
+
+impl Listing {
+    /// A listing from object number `from` on (0: all).
+    pub fn new(client: Client, from: u32) -> Self {
+        Self { client, cursor: Some(from), request: None }
+    }
+
+    /// The client, with its request numbers moved on.
+    pub fn client(&self) -> Client {
+        self.client
+    }
+
+    /// The request for the next page, written into `msg`; `None` after the last page. Asked again without an
+    /// answer, it writes the same request with the same number.
+    pub fn next(&mut self, msg: &mut [u8]) -> Result<Option<usize>, Error> {
+        let Some(cursor) = self.cursor else { return Ok(None) };
+        let request = match self.request {
+            Some(n) => n,
+            None => {
+                let n = self.client.number();
+                self.request = Some(n);
+                n
+            }
+        };
+        let n = self.client.write(msg, msg::LIST_OBJECTS, request, &mut |w| {
+            w.map(1);
+            w.uint(0);
+            w.uint(u64::from(cursor));
+        })?;
+        Ok(Some(n))
+    }
+
+    /// The node's answer: the page.
+    pub fn answer<'a>(&mut self, answer: &'a [u8]) -> Result<Page<'a>, Error> {
+        let a = Answer::parse(answer)?;
+        if a.request.is_none() || a.request != self.request || self.cursor.is_none() {
+            return Err(Error::Answer);
+        }
+        if let Some((c, d)) = a.refused() {
+            if !matches!(c, code::UNAVAILABLE | code::BUSY) {
+                self.cursor = None;
+            }
+            return Err(Error::Refused(c, d));
+        }
+        let mut entries = a.field(0).ok_or(Error::Answer)?;
+        let Some(Item::Array(left)) = entries.next_item() else { return Err(Error::Answer) };
+        let next = match a.field(1).and_then(|mut r| r.next_item()) {
+            Some(Item::Null) => None,
+            // A cursor that does not move on would list the same page for ever.
+            Some(Item::Uint(c)) => Some(u32::try_from(c).ok().filter(|c| Some(*c) > self.cursor).ok_or(Error::Answer)?),
+            _ => return Err(Error::Answer),
+        };
+        let root_generation = a.uint(2).ok_or(Error::Answer)?;
+        (self.cursor, self.request) = (next, None);
+        Ok(Page { entries, left, root_generation, last: next.is_none() })
     }
 }
 
