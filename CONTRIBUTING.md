@@ -47,6 +47,21 @@ gate for bug/security fixes there. The Rust/BPF bullets below date from that tie
   posture changes need an **ADR** under `docs/adr/`.
 - **Red** — commits to a release, flashing hardware, signing keys. Never automated.
 
+## Licensing of contributions
+
+HookProbe is source-available under the HookProbe Home and Research License, with a commercial licence for every
+other use ([`LICENSING.md`](LICENSING.md), ADR 0086). FORENSICS SRL must be able to license every contribution
+both ways.
+
+By submitting a pull request, patch or other contribution to this repository, you grant FORENSICS SRL a perpetual,
+irrevocable, worldwide, royalty-free, non-exclusive licence, with the right to sublicense, to use, copy, modify,
+distribute and commercially relicense your contribution, under the HookProbe Home and Research License, a
+commercial licence or any other licence. You also confirm that you have the right to grant this licence. If your
+employer has rights in your work, you confirm that you have its permission. You keep your copyright.
+
+Until counsel approves the full Contributor Licence Agreement, contributions from outside FORENSICS SRL are merged
+only after the contributor confirms this grant in writing (qsecbit@hookprobe.com).
+
 ## Security
 
 Do **not** file security vulnerabilities as public issues — follow [`SECURITY.md`](SECURITY.md)
