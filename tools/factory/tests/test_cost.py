@@ -731,7 +731,8 @@ class Workflow(unittest.TestCase):
         env = next(st for st in j["steps"] if st.get("id") == "c")["env"]
         self.assertEqual(env["FACTORY_MAX_USD_PER_MONTH"], "${{ vars.FACTORY_MAX_USD_PER_MONTH }}")
         self.assertEqual(env["FACTORY_MAX_BUDGET_USD"], "${{ vars.FACTORY_MAX_BUDGET_USD }}")
-        self.assertEqual(j["permissions"], {"contents": "read", "issues": "read"})
+        # ADR 0084 P1: the claim also reads the open pull requests (the early overlap check), and nothing more
+        self.assertEqual(j["permissions"], {"contents": "read", "issues": "read", "pull-requests": "read"})
         self.assertNotIn("secrets.", json.dumps(j))
         self.assertIn("FACTORY_MAX_USD_PER_MONTH", self.text.split("\nname: factory", 1)[0])    # documented in the header
 

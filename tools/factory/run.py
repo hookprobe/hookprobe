@@ -4,7 +4,9 @@
 
     run.py types check                      every tools/factory/types/*.json is a valid task type (gate g0)
     run.py claim  --repo R --event FILE     label -> type, sender permission, the monthly run cap and the monthly
-                                            dollar cap (factory.yml `claim`)
+                                            dollar cap, then the early path-overlap check: the paths the issue
+                                            names, inside the type's scope, against open proposals (D3), all
+                                            before any model starts (factory.yml `claim`)
     run.py brief  --type T --event FILE     print the agent prompt: template + fenced issue text + active lessons
     run.py agent  --type T --event FILE --emit DIR [--agent claude|none|cmd:<shell>] [--run-gates]
                                             worktree outside the repo, agent, then the HARNESS commits, checks
@@ -95,6 +97,12 @@ OVERLAP_UNREADABLE = "unreadable"
 OVERLAP_SHOW_PRS = 5
 OVERLAP_SHOW_FILES = 5
 OVERLAP_EXIT = 3                       # `run.py overlap`: an overlap, or a list that could not be read
+DECLARED_MAX = 50                      # paths an issue can declare; more are counted, not checked early (the late
+DECLARED_PATH_CAP = 200                # check in propose still sees the real patch)
+# A path-looking token: not preceded by a path character (so neither the inside of a longer token nor the
+# tail of a URL's `//host/...`); an optional leading `/` is kept so that an absolute path can be refused.
+GLOB_CHARS = ("*", "?", "[", "]", "{", "}")
+PATH_TOKEN_RX = re.compile(r"(?<![A-Za-z0-9._/-])/?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]*)*")
 # A file name that may be shown in a comment: plain repository path characters, nothing else.
 PLAIN_PATH_RX = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
@@ -652,9 +660,11 @@ def max_runs(raw) -> int:
 
 
 def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types_dir: str = TYPES_DIR,
-          root: str = ROOT, usd_raw: str = "", env=None, facts: dict = None) -> dict:
+          root: str = ROOT, usd_raw: str = "", env=None, facts: dict = None, tracked=None) -> dict:
     """Decide whether this label event starts a run. `type` empty = the label is not a factory type: say
-    nothing. Otherwise `proceed` true, or a state and a reason for the record job to post.
+    nothing. Otherwise `proceed` true, or a state and a reason for the record job to post. The last check is
+    the early path overlap (early_overlap): the issue's declared paths against the open proposals. `tracked`
+    (tests) stands in for `git ls-files` of `root`.
 
     `facts`, when given, receives what the decision was made from, for the trace (ADR 0085 T1): the check that
     stopped it (`stopped_at`) and the cap arithmetic (`budget`). It never changes the decision."""
@@ -714,6 +724,16 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         return stop("blocked", f"the monthly spend could not be established: {public(str(e), 200)}", "budget")
     if over:
         return stop("blocked", over, "budget")
+    # D3, early: the paths the issue names against the open proposals, before any model is started. The
+    # propose job's check of the real patch stays (a patch may touch a path the issue did not name).
+    eo = early_overlap(repo, issue, t, gh_fn, root, tracked)
+    facts.update(declared_paths=eo["declared"], declared_more=eo["more"], early_overlap=eo["early_overlap"])
+    if eo["token"]:
+        if eo["token"] != OVERLAP_UNREADABLE:
+            doc = json.loads(eo["token"])
+            facts.update(overlap_pr=doc["prs"][0]["n"], overlap_prs=[p["n"] for p in doc["prs"]],
+                         overlap_files=doc["prs"][0]["files"])
+        return stop("blocked", claim_overlap_reason(eo["token"]))
     res["proceed"] = "true"
     return res
 
@@ -748,17 +768,21 @@ def proposal_files(repo: str, number: int, gh_fn=None) -> set:
     return files
 
 
-def find_overlap(repo: str, paths, gh_fn=None, prefixes=OVERLAP_PREFIXES) -> str:
+def find_overlap(repo: str, paths, gh_fn=None, prefixes=OVERLAP_PREFIXES, covers=None) -> str:
     """"" when no open factory/* or autofix/* pull request touches any of `paths`. Otherwise the token that
     crosses the job boundary: OVERLAP_UNREADABLE, or one line of JSON naming the pull requests and the shared
-    files. Fail closed: a list that cannot be read is not "no overlap"."""
+    files. Fail closed: a list that cannot be read is not "no overlap".
+
+    `covers`, when given, decides instead of `paths` whether a file of an open proposal is shared (the claim's
+    declared set, which may name a directory: declared_covers)."""
     mine = {p for p in paths if isinstance(p, str)}
+    shares = covers or mine.__contains__
     if not REPO_RX.match(repo or ""):
         return OVERLAP_UNREADABLE
     try:
         hits = []
         for n in open_proposals(repo, gh_fn, prefixes):
-            shared = sorted(mine & proposal_files(repo, n, gh_fn))
+            shared = sorted(f for f in proposal_files(repo, n, gh_fn) if shares(f))
             if shared:
                 hits.append((n, shared))
     except Exception:  # noqa: BLE001  (fail closed)
@@ -802,6 +826,125 @@ def overlap_reason(raw: str) -> str:
                 "nothing was pushed")
     return (f"path overlap with open pull request(s): {'; '.join(parts)}"
             + (f"; and {rest} more pull request(s)" if rest else "") + ". " + tail)
+
+
+# ---------------------------------------------------------------- the paths an issue declares (D3, at the claim)
+def in_scope(path: str, t: dict) -> bool:
+    """Pure. The scope check's rule for one path: inside an allowed glob and in no denied one (deny wins)."""
+    return not any(glob_match(path, g) for g in t["deny"]) and any(glob_match(path, g) for g in t["allow"])
+
+
+def path_candidates(title, body) -> list:
+    """Pure. The repository-relative paths the issue text names, in order, once each, before any check against
+    the tree: the tokens of the title and the body (cut to what the brief shows the agent, TITLE_CAP and
+    BODY_CAP) that look like a path. Backticks, quotes, brackets and code fences are separators, so a path
+    counts whether it is backticked, bare, in a link or in a fenced block. A trailing `/` marks a directory.
+    Refused: an absolute path, a `.`, `..` or empty segment, anything longer than DECLARED_PATH_CAP, a URL
+    (its `//host/...` part never matches), and anything with a glob or a character outside [A-Za-z0-9._/-]."""
+    text = str(title or "")[:TITLE_CAP] + "\n" + str(body or "")[:BODY_CAP]
+    out = []
+    for m in PATH_TOKEN_RX.finditer(text):
+        tok = m.group(0)
+        around = (text[m.start() - 1:m.start()], text[m.end():m.end() + 1])
+        if tok.startswith("/") or any(ch in GLOB_CHARS for ch in around):
+            continue                     # absolute, or a piece of a glob (`docs/*.md` claims nothing)
+        if tok.startswith("./"):
+            tok = tok[2:]
+        tok = tok.rstrip(".")            # the full stop of a sentence that ends with a path
+        is_dir = tok.endswith("/")
+        tok = tok.rstrip("/")
+        segs = tok.split("/")
+        if not tok or len(tok) > DECLARED_PATH_CAP or any(sg in ("", ".", "..") for sg in segs):
+            continue
+        cand = tok + "/" if is_dir else tok
+        if cand not in out:
+            out.append(cand)
+    return out
+
+
+def declared_paths(title, body, tracked, t: dict) -> dict:
+    """Pure. The claim's declared path set (ADR 0084 D3: "a claim is the issue assignment plus a declared path
+    set"): the paths the issue names that EXIST in the checked-out tree (`tracked`, as `git ls-files` lists it)
+    and fall inside the type's scope. {"paths": [...], "more": n}.
+
+      - a tracked file inside allow minus deny is declared as itself;
+      - a directory (a path with a `/` in it, or a single name written with a trailing `/`) that holds at least
+        one tracked file inside the scope is declared as `dir/`; a bare word such as `docs` is never a
+        directory, so ordinary prose does not claim a whole tree;
+      - anything else (not tracked, out of scope, refused by path_candidates) is not declared.
+
+    At most DECLARED_MAX paths, in the order the issue names them; `more` counts the rest, which the early
+    check does not see (the late check in the propose job sees the real patch)."""
+    files = set(tracked)
+    found = []
+    for c in path_candidates(title, body):
+        if c.endswith("/") or c not in files:
+            d = c.rstrip("/") + "/"
+            if "/" not in c.rstrip("/") and not c.endswith("/"):
+                continue
+            if any(f.startswith(d) and in_scope(f, t) for f in files):
+                found.append(d)
+        elif in_scope(c, t):
+            found.append(c)
+    uniq = list(dict.fromkeys(found))
+    return {"paths": uniq[:DECLARED_MAX], "more": max(0, len(uniq) - DECLARED_MAX)}
+
+
+def declared_covers(declared: list, t: dict):
+    """The rule by which a file of an open proposal shares a path with the declared set: it IS a declared file,
+    or it lies under a declared directory and inside the type's scope (a directory claims only what the type
+    could change in it)."""
+    files = {p for p in declared if not p.endswith("/")}
+    dirs = tuple(p for p in declared if p.endswith("/"))
+    return lambda f: isinstance(f, str) and (f in files or (bool(dirs) and f.startswith(dirs) and in_scope(f, t)))
+
+
+def tracked_files(root: str = ROOT) -> list:
+    """The checked-out tree's tracked files (`git ls-files`). Raises when it cannot be listed."""
+    out = subprocess.run(["git", "-c", "core.quotePath=false", "ls-files", "-z"], cwd=root, capture_output=True,
+                         text=True, check=True).stdout
+    return [p for p in out.split("\0") if p]
+
+
+def claim_overlap_reason(token: str) -> str:
+    """The reason a run stops at the claim, from find_overlap's token (made in this same process)."""
+    tail = ("Two open proposals may not touch the same file (ADR 0084 D3), so no model was started. Merge or close "
+            "the other pull request, then remove and re-apply the label")
+    if token == OVERLAP_UNREADABLE:
+        return ("the open proposals could not be read, so a path overlap with the paths this issue names could not "
+                "be ruled out; no model was started. Remove and re-apply the label to try again")
+    doc = json.loads(token)
+    parts = []
+    for pr in doc["prs"]:
+        shown = ", ".join(pr["files"]) + (f" and {pr['more']} more" if pr["more"] and pr["files"]
+                                          else f"{pr['more']} file(s)" if pr["more"] else "")
+        parts.append(f"#{pr['n']} ({shown})")
+    return (f"the issue's paths overlap open proposal {'; '.join(parts)}"
+            + (f"; and {doc['more']} more pull request(s)" if doc["more"] else "") + ". " + tail)
+
+
+def early_overlap(repo: str, issue: dict, t: dict, gh_fn=None, root: str = ROOT, tracked=None) -> dict:
+    """The early half of D3, at the claim and before any model: the declared path set against the open factory/*
+    and autofix/* pull requests. {"declared": [...], "more": n, "early_overlap": text, "token": find_overlap's
+    token or ""}. An issue that names no path in scope is not checked (and proceeds: the late check in the
+    propose job still compares the real patch). A tree that cannot be listed is not checked either, and says so."""
+    cands = path_candidates(issue.get("title"), issue.get("body"))
+    res = {"declared": [], "more": 0, "early_overlap": "not checked (the issue names no path in scope)", "token": ""}
+    if not cands:
+        return res
+    try:
+        files = tracked_files(root) if tracked is None else tracked
+    except Exception as e:  # noqa: BLE001  (the late check still runs; the trace says this one did not)
+        res["early_overlap"] = f"not checked (the checked-out tree could not be listed: {type(e).__name__})"
+        return res
+    dec = declared_paths(issue.get("title"), issue.get("body"), files, t)
+    res.update(declared=dec["paths"], more=dec["more"])
+    if not dec["paths"]:
+        return res
+    token = find_overlap(repo, dec["paths"], gh_fn, covers=declared_covers(dec["paths"], t))
+    res["token"] = token
+    res["early_overlap"] = ("none" if not token else "unreadable" if token == OVERLAP_UNREADABLE else "overlap")
+    return res
 
 
 # ---------------------------------------------------------------- agent
@@ -1786,16 +1929,22 @@ def trace_claim(jt, event: dict, res: dict, facts: dict) -> None:
             "issue": res["issue"], "label": str((event.get("label") or {}).get("name") or "")[:100],
             "labelled_by": str((event.get("sender") or {}).get("login") or "")[:60], "type": res["type"],
             "gates": res["gates"], "toolchain": res["toolchain"],
-            "workflow_run_id": str(os.environ.get("GITHUB_RUN_ID") or "local")})
+            "workflow_run_id": str(os.environ.get("GITHUB_RUN_ID") or "local"),
+            # D3 at the claim: what the issue declared and what the early overlap check found
+            "declared_paths": list(facts.get("declared_paths") or []), "declared_more": facts.get("declared_more", 0),
+            "early_overlap": facts.get("early_overlap", "not reached (the claim stopped before it)")})
         cause = (claimed or {}).get("event_id")
         if "budget" in facts:
             at_budget = facts.get("stopped_at") == "budget"
             jt.emit("budget.checked", "blocked" if at_budget else "ok", causation_id=cause,
                     attrs={**facts["budget"], "reason": res["reason"][:300] if at_budget else ""})
         if blocked:
+            extra = {k: facts[k] for k in ("overlap_pr", "overlap_prs", "overlap_files") if k in facts}
+            if facts.get("early_overlap") in ("overlap", "unreadable"):
+                extra.update(overlap=facts["early_overlap"], files=list(facts.get("overlap_files") or []))
             jt.emit("run.blocked", "blocked", causation_id=cause,
-                    attrs={"state": res["state"] or "blocked", "reason": res["reason"][:300],
-                           "stopped_at": facts.get("stopped_at", "claim")})
+                    attrs=dict({"state": res["state"] or "blocked", "reason": res["reason"][:300],
+                                "stopped_at": facts.get("stopped_at", "claim")}, **extra))
     except Exception as e:  # noqa: BLE001
         jt.problem(f"the claim's events were not all recorded ({type(e).__name__})")
 

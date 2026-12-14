@@ -18,7 +18,11 @@
 #                 └─ human    → the issue IS the escalation (secret, licence, wiring, unknown)
 #
 # Autofix only for failures of code already ON the default branch (push/schedule, head_sha
-# verified reachable from the tip — triage_run.autofix_eligible). Max 2 attempts per signature,
+# verified reachable from the tip — triage_run.autofix_eligible), and only when no heal for the same
+# signature is already proposed: triage reads the open pull requests BEFORE any model starts and routes
+# `already_proposed` when an `autofix/<signature>-r<run id>` branch of this repository is open (ADR 0084 D3,
+# P1; an unreadable list is a refusal too). Path overlap cannot be checked that early for a heal (it declares
+# no paths); the propose job's late check on the real patch stays. Max 2 attempts per signature,
 # counted across open AND closed issues; per-attempt spend cap; a monthly dollar cap on the recorded
 # model cost of heal and factory runs together (vars.FACTORY_MAX_USD_PER_MONTH, default 300: a soft
 # control, checked by triage; the hard limit is the one on the model key). Merge is always a human.
@@ -64,6 +68,7 @@ jobs:
     permissions:
       actions: read
       issues: write
+      pull-requests: read   # is a heal for this signature already proposed? (the open pull requests, read only)
     outputs:
       action: ${{ steps.t.outputs.action }}
       gate: ${{ steps.t.outputs.gate }}
@@ -72,6 +77,8 @@ jobs:
       issue: ${{ steps.t.outputs.issue }}
       is_default_branch: ${{ steps.t.outputs.is_default_branch }}
       run_attempt: ${{ steps.t.outputs.run_attempt }}
+      proposal_ok: ${{ steps.t.outputs.proposal_ok }}   # 'true' = no open autofix/<signature>-r* pull request
+      open_pr: ${{ steps.t.outputs.open_pr }}           # the number of that pull request, when there is one
       spend_ok: ${{ steps.t.outputs.spend_ok }}   # 'true' = this month's recorded model cost is under the cap
       model_ok: ${{ steps.t.outputs.model_ok }}   # 'true' = the model gateway variables are unset, or both valid
     steps:
@@ -159,6 +166,7 @@ jobs:
     if: >-
       needs.triage.outputs.action == 'autofix' &&
       needs.triage.outputs.is_default_branch == 'true' &&
+      needs.triage.outputs.proposal_ok == 'true' &&
       needs.triage.outputs.spend_ok == 'true' &&
       needs.triage.outputs.model_ok == 'true' &&
       fromJSON(needs.triage.outputs.attempts) < 2
@@ -571,6 +579,8 @@ jobs:
           R_PROPOSE_RESULT: ${{ needs.propose.result }}
           R_ACTION: ${{ needs.triage.outputs.action }}
           R_ISSUE: ${{ needs.triage.outputs.issue }}
+          R_PROPOSAL_OK: ${{ needs.triage.outputs.proposal_ok }}   # 'false' + R_OPEN_PR: already proposed (no attempt spent)
+          R_OPEN_PR: ${{ needs.triage.outputs.open_pr }}
           R_KEY_OK: ${{ needs.agent.outputs.key_ok }}
           R_INVOKED: ${{ needs.agent.outputs.invoked }}
           R_PROPOSED: ${{ needs.agent.outputs.proposed }}
