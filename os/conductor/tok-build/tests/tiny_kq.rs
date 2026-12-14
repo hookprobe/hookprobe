@@ -31,8 +31,8 @@ impl Platform for Node {
         s == scheme::ED25519 && sig.try_into().is_ok_and(|sig: &[u8; 64]| verify(&public_key(&SIGN_SEED), TAG, digest, sig))
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        // As the kernel's gate since ADR 0086 (#2421): HookProbe's licence, and the one before it.
-        matches!(spdx, b"LicenseRef-HookProbe-HRL-1.0" | b"LicenseRef-HookProbe-HRL-1.0")
+        // HookProbe's licence (ADR 0086).
+        spdx == b"LicenseRef-HookProbe-HRL-1.0"
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         1
@@ -55,7 +55,7 @@ fn region_of(seed: u64, grouped: bool) -> Vec<u8> {
     let rope: Vec<u8> = (0..CTX * 16).flat_map(|i| if i % 3 == 0 { [0i32.to_le_bytes(), (1i32 << 30).to_le_bytes()].concat() } else { [(1i32 << 30).to_le_bytes(), 0i32.to_le_bytes()].concat() }).collect();
     let bundle = tok_build::packed_bundle(&file, &tok, &rope, CTX).unwrap();
     let mut licence = [0u8; 32];
-    licence[..13].copy_from_slice(b"LicenseRef-HookProbe-HRL-1.0");
+    licence[..28].copy_from_slice(b"LicenseRef-HookProbe-HRL-1.0");
     let mut h = Header {
         target: target::QEMU_VIRT,
         scheme: scheme::ED25519,
