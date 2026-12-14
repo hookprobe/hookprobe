@@ -407,6 +407,9 @@ lendhelp = ["coarse-bench", "arch-aarch64/lend"]
 # Launched by HBoot (heqk-boot): link at 0x1000000, enter at EL1 with console
 # already up, consume the typed BootInfo handoff.
 hboot = ["cm5", "arch-aarch64/hboot"]
+# BENCH only: drivers rewritten from permissively licensed references (arch-aarch64 rng200_clean.rs). HBoot's
+# counterparts build with HBOOT_FEATURES=cleanroom-drivers (os/build/make-cm5-heqk-image.sh). Not in shipping.
+cleanroom-drivers = ["cm5", "arch-aarch64/cleanroom-drivers"]
 # P10-BT (CYW43455 Bluetooth over HCI-UART). PROVEN on metal 2026-07-24:
 # HCI Reset + 3 Mbaud both acked, LE scan saw 17 BLE devices, 0 faults, boot reached
 # a clean end. The first attempt SError'd because it muxed the WRONG pins (gio

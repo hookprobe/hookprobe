@@ -63,9 +63,22 @@ pub extern "C" fn hboot_hvc_wdog(secs: u64) -> u64 {
 /// down-counter stops counting toward a reset). Idempotent and harmless if the
 /// watchdog was never armed. Mirrors the Linux bcm2835_wdt stop sequence.
 #[allow(dead_code)] // the live disarm runs in the EL2 hvc-gate (boot.s); kept for host/tests
+#[cfg(not(feature = "cleanroom-drivers"))]
 pub fn disarm() {
     unsafe {
         let cur = read_volatile(PM_RSTC as *const u32);
         write_volatile(PM_RSTC as *mut u32, (cur & !RSTC_WRCFG_MASK) | PM_PASSWORD);
     }
+}
+
+/// Stop a running watchdog (bench `cleanroom-drivers`). Writing the PM password (0x5a, bits 31:24) with the value
+/// 0x102 to RSTC (PM +0x1c) is the stop value FreeBSD's `bcm2835_wdog.c` (BSD-2-Clause) writes; register facts only.
+/// It leaves RSTC's write-config field (bits 5:4) clear, so the down-counter no longer triggers a reset.
+/// Idempotent and harmless if the watchdog was never armed.
+#[cfg(feature = "cleanroom-drivers")]
+#[allow(dead_code)] // the live disarm runs in the EL2 hvc-gate (boot.s); kept for host/tests
+pub fn disarm() {
+    const RSTC_STOP: u32 = 0x0000_0102;
+    // SAFETY: PM_RSTC is the BCM2712 PM reset-control register, Device memory in HBoot's EL2 identity map.
+    unsafe { write_volatile(PM_RSTC as *mut u32, PM_PASSWORD | RSTC_STOP) };
 }

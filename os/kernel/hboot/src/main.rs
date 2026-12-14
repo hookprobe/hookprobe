@@ -23,6 +23,10 @@ mod attest_keys;
 mod mailbox;
 mod measure;
 mod mmu;
+#[cfg(not(feature = "cleanroom-drivers"))]
+mod rng;
+#[cfg(feature = "cleanroom-drivers")]
+#[path = "rng_clean.rs"]
 mod rng;
 mod rollback;
 mod smp;
