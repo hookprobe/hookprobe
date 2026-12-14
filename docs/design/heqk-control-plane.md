@@ -435,3 +435,22 @@ and disturb the reassembly; the handshake then fails and is retried, as with the
 
 **Not built yet (step 2b):** the export, evidence and G19 senders and receivers on HTP v2 records; the matching
 side in `onboarding/enrollment/responder-sim`; anything that turns the switch on.
+
+## HTP v2 under the control channel, bench step 2b, part 1: the export stream (2026-12-14)
+
+Feature `htpwire`, gate `[P-htp-export]`. Still nothing on the wire of a running device: the switch is per
+exporter, off by default in every build, and nothing outside the gate turns it on.
+
+- `securechannel::htp_rec`: `seal` and `open` for a transport record of the session, on the built record layer:
+  `header (type 4, the receiver's index) ‖ LE64 seq ‖ ct ‖ tag`, the header as associated data, the stream number
+  as the first sealed byte. The session's one send counter serves built and HTP records alike, so a session can
+  be switched without a new handshake. A record that is not type 4 or not for our index is refused before the
+  window is touched.
+- `Exporter::set_htp(Some(peer_index))`: frames are sealed as records of stream 0x10. `export::mc_open_htp` is the
+  consumer's step: it opens the record, takes only the export stream, and accounts the frame as `mc_open` does.
+- The gate cross-checks with `os/conductor/htp-wire` both ways: its `Receiver` reads the kernel's record and
+  `Inner::parse` gives the export stream's frame; the kernel opens what its `Sender` wrote. The stream numbers in
+  the kernel are compared with the crate's.
+
+**Not built yet:** the sealed-evidence frames and their acknowledgements (0x11, 0x12), the G19 tunnel (0x13), the
+matching side in `onboarding/enrollment/responder-sim`, and anything that turns a switch on.
