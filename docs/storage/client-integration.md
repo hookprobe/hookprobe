@@ -46,6 +46,7 @@ node. A client shell uses the platform's own interfaces because the system loads
 | `Client::delete_object`, `Client::storage_status` | The two single requests; `deleted` and `status` read the answers. A delete names the generation the client last saw, so it never removes a version it has not seen |
 | `Client::create_snapshot`, `delete_snapshot`, `restore_snapshot`, `Snapshots` | Snapshots of the whole volume: take one (numbers 0 to 31, an optional lock, a label), list them page by page (the node's scheduled ones too), delete an unlocked one, restore one (the owner only). `snapshot_made`, `snapshot_gone` and `snapshot_restored` read the answers |
 | `Verify` | Has the node read an object again and check each chunk against its hash (`VERIFY_OBJECT`), about 16 MiB a command. Names every damaged chunk and goes on after it. Nothing of the object is sent |
+| `Newest` | The highest root generation seen from the node. An answer from a lower one is refused as a rollback (`hsp-v1-spec.md` section 9, the first half) |
 | `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
 
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
@@ -76,6 +77,14 @@ node. A client shell uses the platform's own interfaces because the system loads
   when none of them names it. On a volume that is nearly full, a put straight after a delete can still be
   refused `FULL`. On a volume with snapshots the blocks stay until the snapshots that hold them are gone (30
   days with the default schedule). A shell shows "in use" from `storage_status`, not from what it deleted.
+- **Rollback, what is caught and what is not** (`Newest`):
+  - Caught: a node that comes back on an older state of the whole volume. Its root generation is lower than one
+    the client saw, and the client refuses the answer. Tested by putting an older copy of the disk back.
+  - The shell must store the value with the node's identity and start from it again. A client that starts from
+    0 notices nothing.
+  - Not caught: a node that keeps its root generation growing and serves an older version of one object; and a
+    device's first contact. Both need the owner's signed checkpoints, which wait for key distribution. Until
+    then a shell keeps each object's generation in its index and compares.
 - **Not in it:** key distribution, revocation and recovery, the local index, and any transport. A
   listing is not one consistent view: the namespace can change between pages, and each page says the root
   generation it was read in. The download's own hash check catches damage between the node's disk and the client; that the
