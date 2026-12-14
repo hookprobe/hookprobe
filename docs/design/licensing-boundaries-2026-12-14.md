@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Repository boundaries: what stays public, what moves private (ADR 0086 Phase 2)
 
-**Status:** proposal for the operator, 2026-12-14. Nothing has moved. Moving code is a Red step, the operator's.
+**Status:** operator decisions taken 2026-12-14 (below). Nothing has moved yet. Moving code is a Red step, the operator's.
 **Decision it serves:** [ADR 0086](../adr/0086-source-available-licensing.md) D3 and §4.
 
 ## The constraint that shapes everything
@@ -48,9 +48,19 @@ never enter the public repository.
    are a transparency asset, and moving it means rebuilding CI wiring. Revisit when it holds prompts or lessons
    worth protecting.
 
-## Operator decisions needed
+## Operator decisions (2026-12-14)
 
-- Is the class-B split acceptable (device runtime visible, model building private), or should all of
-  Conductor/Neuro go private (a private submodule, so the public repository no longer builds the shipping image)?
-- Class D: does the factory stay public or move?
-- Go/no-go on the step-1 freeze check, and the exact path list it enforces.
+- **Class B (Conductor/Neuro): stays public** under the HRL, unchanged. The public repository keeps building the
+  shipping image. Model weights and signing seeds still never enter it. The class-B split is not pursued.
+- **Class D (software factory): stays public.** Revisit when it holds prompts or lessons worth protecting.
+- **Freeze check: not yet.** Freeze and move together, once the private repositories exist (steps 2 and 3, then
+  step 1).
+
+**What moves private, when the operator creates the repositories:** class C only:
+
+- `tools/neuro-research`
+- `tools/neuro_policy`
+- `tools/intel-data`
+- `tools/provisioning`
+- `onboarding/enrollment/superpop`
+- `docs/research`
