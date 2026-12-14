@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Repository boundaries: what stays public, what moves private (ADR 0086 Phase 2)
 
-**Status:** operator decisions taken 2026-12-14 (below). Nothing has moved yet. Moving code is a Red step, the operator's.
+**Status:** decided 2026-12-14: one public repository, nothing moves (below). Moving code is a Red step, the operator's.
 **Decision it serves:** [ADR 0086](../adr/0086-source-available-licensing.md) D3 and §4.
 
 ## The constraint that shapes everything
@@ -48,19 +48,18 @@ never enter the public repository.
    are a transparency asset, and moving it means rebuilding CI wiring. Revisit when it holds prompts or lessons
    worth protecting.
 
-## Operator decisions (2026-12-14)
+## Operator decision (2026-12-14): one public repository, nothing moves
 
-- **Class B (Conductor/Neuro): stays public** under the HRL, unchanged. The public repository keeps building the
-  shipping image. Model weights and signing seeds still never enter it. The class-B split is not pursued.
-- **Class D (software factory): stays public.** Revisit when it holds prompts or lessons worth protecting.
-- **Freeze check: not yet.** Freeze and move together, once the private repositories exist (steps 2 and 3, then
-  step 1).
+**There is no private repository, and all work is public.** Classes B, C and D stay in `hookprobe/hookprobe` under
+the HookProbe Home and Research License. The steps above (freeze, private repositories, `filter-repo` moves,
+crate split) are **not adopted**. They are kept here as the record of the option that was considered.
 
-**What moves private, when the operator creates the repositories:** class C only:
+Protection is therefore entirely legal (ADR 0086 D3):
 
-- `tools/neuro-research`
-- `tools/neuro_policy`
-- `tools/intel-data`
-- `tools/provisioning`
-- `onboarding/enrollment/superpop`
-- `docs/research`
+- the HRL;
+- the commercial agreement;
+- the trade mark;
+- if counsel advises, patents for the techniques worth protecting.
+
+Secrecy applies only to security material: signing keys, seeds, device secrets and credentials, which never enter
+the repository.
