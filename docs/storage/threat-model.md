@@ -156,7 +156,7 @@ the vendor.
 | Does not hold | Stated as |
 |---|---|
 | Availability | The administrator can wipe the node |
-| **A malicious client update** | **The irreducible trust.** Client software sees plaintext and keys. The answer is verifiability, not prevention: published source (AGPL), reproducible client builds, signed releases, and independent review (section 8). Until reproducible builds exist this is an open risk and is stated as one |
+| **A malicious client update** | **The irreducible trust.** Client software sees plaintext and keys. The answer is verifiability, not prevention: published source (source-available, ADR 0086), reproducible client builds, signed releases, and independent review (section 8). Until reproducible builds exist this is an open risk and is stated as one |
 
 ### 6.6 A6, physical disk theft
 
