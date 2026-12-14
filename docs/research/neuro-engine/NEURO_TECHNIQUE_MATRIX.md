@@ -38,11 +38,11 @@ CPU, VideoCore GPU, early exit without trained checkpoints.
 
 Scores are judgements from the evidence above, 0 (none) – 3 (large). "Avail." = protection of the
 packet path. Latency/quality: + better, − worse, 0 neutral. Licence column flags friction for a
-commercial AGPL + dual-licence product.
+commercial HRL + dual-licence product.
 
 | Rank | # | Approach | RAM ↓ | Storage ↓ | CPU / BW ↓ | Avail. | Latency | Quality | Dev. cost | Licence | Main limitation |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| **1** | 1 | Evidence cards | 3 (KV) | 0 | **3** (prefill ÷ ~600) | 3 | + + | + (no noise) / − if lossy | low | own (AGPL) | synthetic validation only; must not drop the needle |
+| **1** | 1 | Evidence cards | 3 (KV) | 0 | **3** (prefill ÷ ~600) | 3 | + + | + (no noise) / − if lossy | low | own (HRL) | synthetic validation only; must not drop the needle |
 | **2** | 2 | Level router / cascade | 3 | 2 | **3** (most requests never reach a model) | 3 | + + | ± (depends on L0/L1 quality) | low | own | needs good escalation signals |
 | **3** | 3 | Neural DNA | 3 (KB/device) | 3 (vs raw history) | 3 | 3 | + + | n/a (detector) | medium | own | drift vs poisoning trade-off; synthetic only |
 | **4** | 4 | Evidence-closed decoding | 0 | 0 | 0 | 0 | 0 / slight − | **+ (no entity hallucination)** | low | llama.cpp MIT | possible reasoning-quality cost on small models (E-EV1) |
@@ -83,4 +83,4 @@ an NPU (18) moves inference off the shared DRAM bus and rises sharply.
 | Storage-backed weights + interactive decode | seconds per token | **incompatible** |
 | Q4_0 online repack + event-driven residency on Linux | Repacked weights are anonymous RAM, not evictable cache → idle model can't be reclaimed by the kernel | **tension — measure (E-MEM2)**; prefer explicit unload |
 | Unstructured sparsity + GGUF | Dense storage, no sparse kernels | **no effect** |
-| Gemma teacher + distilled specialists | Students become Gemma "Model Derivatives" | **licence-incompatible** with an AGPL product line |
+| Gemma teacher + distilled specialists | Students become Gemma "Model Derivatives" | **licence-incompatible** with an HRL product line |

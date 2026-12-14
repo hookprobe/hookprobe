@@ -32,7 +32,7 @@ Usage:
     manager.register_device(mac="AA:BB:CC:DD:EE:FF", ip="10.200.0.45", ...)
 
 Version: 1.0.0
-License: AGPL-3.0
+License: HRL-1.0
 """
 
 import argparse

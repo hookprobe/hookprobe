@@ -19,13 +19,13 @@ an AP on our own SSID, on legal channels, with the correct regulatory domain, an
 | Firmware | `firmware-2.bin`, `board-2.bin`, `regdb.bin` under `~/ath12k-firmware/QCN9274/hw2.0` (the board file was edited: `.bak*` copies exist) | modem-resident; there is no host blob |
 | Isolation | own IOMMU group | behind xHCI `00:14.0`, whose group also holds PCH SRAM `00:14.2` and which carries the bench USB-serial consoles. **Not passable.** The USB-C xHCI `00:0d.0` is alone in its group. |
 
-**Licences** (from `modinfo`) decide how each layer may be written for AGPL-3.0-only heqk:
+**Licences** (from `modinfo`) decide how each layer may be written for HRL-1.0 heqk:
 
 | Linux source | Licence | Use in heqk |
 |---|---|---|
 | `ath12k` (WMI/HTT/DP/CE, the **WLFW QMI message tables**) | Dual BSD/GPL (BSD-3-Clause-Clear) | may port, keeping the notice |
 | `cdc_ncm` (NTB framing) | Dual BSD/GPL | may port |
-| `mhi`, `qmi_helpers`, `mhi_wwan_mbim`, `option` | GPL-2.0-only | **clean-room**: behaviour, traces and specs only; GPLv2-only is incompatible with AGPLv3 |
+| `mhi`, `qmi_helpers`, `mhi_wwan_mbim`, `option` | GPL-2.0-only | **clean-room**: behaviour, traces and specs only; GPLv2-only is incompatible with HRL-1.0 |
 | `cdc_mbim` | GPL | **clean-room** from the public USB-IF MBIM 1.0 spec (libmbim LGPL-2.1+ as a behaviour reference) |
 | `xhci-hcd` | GPL | **clean-room** from the public Intel xHCI 1.2 spec |
 | Qualcomm firmware blobs | `LICENSE.qca_firmware` (redistributable) | shipped through the firmware-staging path, listed in the SBOM as vendor blobs (as CYW43455 is) |

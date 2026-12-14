@@ -20,7 +20,7 @@ Endpoints:
     GET  /api/ml/training-data - Get training data samples (queries log)
 
 Author: HookProbe Security
-License: AGPL-3.0
+License: HRL-1.0
 """
 
 import fcntl

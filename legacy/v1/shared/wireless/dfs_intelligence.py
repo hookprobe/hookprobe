@@ -20,7 +20,7 @@ ETSI EN 301 893 Compliance:
 - CAC: 60s (UNII-2A), 600s (UNII-2C)
 
 Author: HookProbe Team
-License: AGPL-3.0
+License: HRL-1.0
 """
 
 import os

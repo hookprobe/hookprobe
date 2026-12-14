@@ -3,7 +3,7 @@
 **Version**: 2.0.0
 **Status**: Phase 2 — Split-Brain Architecture (Zig + Mojo)
 **Author**: Andrei Toma
-**License**: AGPL-3.0
+**License**: HRL-1.0
 **Last Updated**: 2026-02-18
 **Tagline**: *"See every packet. Understand every intent."*
 
@@ -1634,7 +1634,7 @@ Each protocol parser emits specific event types that map to existing HookProbe c
 
 ---
 
-*NAPSE is licensed under AGPL-3.0, with a commercial license available. See LICENSING.md for details.*
+*NAPSE is licensed under HRL-1.0, with a commercial license available. See LICENSING.md for details.*
 
 *HookProbe v5.2 "Neural" - Federated Cybersecurity Mesh*
 *"One node's detection -> Everyone's protection"*

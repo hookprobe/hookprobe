@@ -2,7 +2,7 @@
 #
 # HookProbe Fortress Uninstall Script
 # Version: 5.5.0
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 # Removes all Fortress components installed by install-container.sh:
 # - Systemd services (hookprobe-fortress, fts-qsecbit, fts-lte-failover, fts-wan-failover)

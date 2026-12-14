@@ -69,7 +69,7 @@
   The HNX prefix already binds the Merkle root of every 64 KiB bundle segment, so one hybrid signature over the
   prefix covers the whole model.
 - Today's HNX signature (Ed25519 over `test/hnx`, the test key) stays the engine's own check. On device the
-  trusted key becomes the vendor key. The HNX target is `CM5_A76`, the licence `AGPL-3.0-only`, and `min_svn`
+  trusted key becomes the vendor key. The HNX target is `CM5_A76`, the licence `LicenseRef-HookProbe-HRL-1.0`, and `min_svn`
   the anti-rollback floor.
 - **Verified once, by core 0, in place.**
   - The loader reads the half into the RAM region (d) in `CMD18` runs.

@@ -11,7 +11,7 @@ not installed on the target device.
 
 Author: HookProbe Team
 Version: 5.1.0
-License: AGPL-3.0 - see LICENSE in this directory
+License: HRL-1.0 - see LICENSE in this directory
 """
 
 import logging as _log

@@ -12,7 +12,7 @@
 # 3. Restart affected containers
 #
 # Version: 5.5.0
-# License: AGPL-3.0
+# License: HRL-1.0
 
 set -e
 

@@ -180,7 +180,7 @@ Products are **product-assembly layers** that wire core/shared engines into a sh
 - `install/validate-config.sh`.
 
 **`sdk/`**:
-- `python/` — pkg `hookprobe` 0.1.0 (setuptools, AGPL-3.0, py≥3.9), CLI `hookprobe-ctl` → `hookprobe.cli:main`; exports `HookProbeClient` (MSSP REST: nodes/qsecbit/heartbeat/telemetry/incidents/iocs/verdicts), `detect_hardware()`, `InferenceBridge`. Optional extras `inference`/`full` (numpy, llama-cpp-python).
+- `python/` — pkg `hookprobe` 0.1.0 (setuptools, HRL-1.0, py≥3.9), CLI `hookprobe-ctl` → `hookprobe.cli:main`; exports `HookProbeClient` (MSSP REST: nodes/qsecbit/heartbeat/telemetry/incidents/iocs/verdicts), `detect_hardware()`, `InferenceBridge`. Optional extras `inference`/`full` (numpy, llama-cpp-python).
 - `typescript/` — pkg `@hookprobe/sdk` 0.1.0 (MIT, Node≥18, ESM), build `tsc` → `dist/`; `src/index.ts` + `src/types.ts`.
 
 **`scripts/`** (16 bash + `lib/`): `install-edge.sh` (139 KB), `install-hookprobe.sh`, `setup-ids-mirror.sh`, `setup-vrf.sh`, `hydra-xdp-deploy.sh`, `hydra-nftables-sync.sh`, `gdpr-retention.sh`, `security-alert.sh`, `repo-cleanup-validator.sh`, `run-{unit,integration,performance}-tests.sh`, `run-benchmark.sh`. `lib/` = `platform.sh` (HW detection), `requirements.sh` (dep checker), `instructions.sh` (menu).

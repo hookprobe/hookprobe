@@ -2,7 +2,7 @@
 #
 # uninstall.sh - HookProbe Uninstallation Menu
 # Version: 5.1
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 # Supports uninstallation of all HookProbe tiers:
 # - Sentinel (Lightweight Validator)

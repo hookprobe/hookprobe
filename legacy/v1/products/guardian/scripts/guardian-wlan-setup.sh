@@ -8,7 +8,7 @@
 # hotspot even when there's no upstream internet connection (eth0/wlan0)
 #
 # Version: 5.2.0
-# License: AGPL-3.0
+# License: HRL-1.0
 
 set -e
 

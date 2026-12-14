@@ -14,7 +14,7 @@ Components:
     - CostTracker: Metered connection usage tracking
     - SLAEngine: Central coordinator
 
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 """
 
 __version__ = "1.0.0"

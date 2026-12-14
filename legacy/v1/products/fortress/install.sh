@@ -2,7 +2,7 @@
 #
 # HookProbe Fortress - Unified Installer
 # Version: 5.5.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 # Single entry point for all Fortress operations:
 #   - Install (container mode with VLAN segmentation)

@@ -14,7 +14,7 @@ Data flow:
                                                                  -> ClickHouse
 
 Author: HookProbe Team
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 Version: 2.0.0
 """
 

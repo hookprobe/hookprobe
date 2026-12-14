@@ -3,7 +3,7 @@
 # kali-response-scripts.sh
 # Automated attack mitigation scripts for Kali Linux container
 #
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 
 set -e  # Exit on error

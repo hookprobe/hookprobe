@@ -15,7 +15,7 @@
 #   - Broadcom (brcmfmac): BCM4366/BCM4377 - Partial DFS
 #
 # Version: 1.1.0
-# License: AGPL-3.0
+# License: HRL-1.0
 # ============================================================
 
 set -e

@@ -2,7 +2,7 @@
 #
 # gdpr-config.sh - HookProbe v5.0 GDPR Compliance Configuration
 # Version: 5.0
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 # This file contains all GDPR compliance settings for HookProbe
 # Implements privacy-by-design and privacy-by-default principles

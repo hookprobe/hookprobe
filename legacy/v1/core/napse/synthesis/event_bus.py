@@ -5,7 +5,7 @@ Receives typed events from capture engines and dispatches them
 to all registered HookProbe consumers.
 
 Author: HookProbe Team
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 Version: 1.0.0
 """
 

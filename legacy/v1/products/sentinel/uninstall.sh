@@ -2,7 +2,7 @@
 #
 # HookProbe Sentinel Uninstall Script
 # Version: 5.0.0
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 # Removes all Sentinel components:
 # - Systemd service (hookprobe-sentinel)

@@ -18,7 +18,7 @@ Endpoints:
   GET  /history             Get radar history
 
 Author: HookProbe Team
-License: AGPL-3.0
+License: HRL-1.0
 """
 
 import os

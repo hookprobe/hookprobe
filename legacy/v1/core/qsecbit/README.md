@@ -7,7 +7,7 @@
 
 **Pillar 3 of HookProbe: Quantified Cyber Resilience**
 
-**Version**: 5.0.0 "Cortex" | **License**: AGPL-3.0
+**Version**: 5.0.0 "Cortex" | **License**: HRL-1.0
 
 ---
 
@@ -1751,7 +1751,7 @@ mysql -h 10.100.1.10 -P 9030 -u root -p
 
 ## 📝 License
 
-AGPL-3.0 - see the `LICENSE` file in this directory.
+HRL-1.0 - see the `LICENSE` file in this directory.
 
 ---
 

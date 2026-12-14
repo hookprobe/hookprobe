@@ -12,7 +12,7 @@ Key operations:
 4. Protocol wrapping: add appropriate TLS/QUIC framing
 
 Author: HookProbe Team
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 Version: 1.0.0
 """
 

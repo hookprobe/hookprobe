@@ -3,7 +3,7 @@
 --
 -- Version: 5.5.0
 -- Schema Version: 1
--- License: AGPL-3.0
+-- License: HRL-1.0
 
 -- Enable extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";

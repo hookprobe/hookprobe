@@ -19,7 +19,7 @@
 #   - Atheros AR9271 (ath9k_htc) - wlan*
 #
 # Version: 5.0.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 # ============================================================
 

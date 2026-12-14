@@ -6,7 +6,7 @@ Mirage events into StandardSignal objects that route through
 the AEGIS orchestrator to SCOUT, GUARDIAN, and MEDIC agents.
 
 Author: HookProbe Team
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 Version: 1.0.0
 """
 

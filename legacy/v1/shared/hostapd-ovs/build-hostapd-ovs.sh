@@ -25,7 +25,7 @@
 #   - Use bridge= directive pointing directly to OVS bridge name in hostapd.conf
 #
 # Author: HookProbe Team
-# License: AGPL-3.0
+# License: HRL-1.0
 # Version: 1.0.0
 #
 

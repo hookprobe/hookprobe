@@ -6,7 +6,7 @@ Professional admin dashboard with authentication for small businesses.
 Uses AdminLTE 3.x for the UI framework.
 
 Version: 5.0.0 - MVP
-License: AGPL-3.0
+License: HRL-1.0
 
 Target: Small businesses (flower shops, bakeries, retail, etc.)
 """

@@ -128,7 +128,7 @@ HookProbe is a **federated cybersecurity mesh**: a $75 Raspberry Pi running Hook
 **Primary Languages**: Python (core logic), Bash (deployment)
 **Web Frameworks**: Flask (Guardian, Fortress)
 **Deployment**: Podman containers with OVS networking
-**License**: AGPL-3.0-only, or commercial - see [Licensing](#licensing)
+**License**: HRL-1.0, or commercial - see [Licensing](#licensing)
 
 ### Product Tiers
 
@@ -143,8 +143,8 @@ HookProbe is a **federated cybersecurity mesh**: a $75 Raspberry Pi running Hook
 
 ## Licensing
 
-All of `legacy/v1/` is **AGPL-3.0**, with a commercial license available (the former proprietary modules were
-relicensed to AGPL-3.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`). Contact: qsecbit@hookprobe.com.
+All of `legacy/v1/` is **HRL-1.0**, with a commercial license available (the former proprietary modules were
+relicensed to HRL-1.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`). Contact: qsecbit@hookprobe.com.
 
 ---
 

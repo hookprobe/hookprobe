@@ -46,7 +46,7 @@ HookProbe is advanced network security software that operates without the comple
 
 ## 📦 Product Documentation
 
-### Edge Products (AGPL v3.0 - Open Source)
+### Edge Products (HRL-1.0 - Open Source)
 
 | Product | Use Case | Documentation |
 |---------|----------|---------------|
@@ -149,7 +149,7 @@ HookProbe provides built-in support for EU NIS2 Directive requirements:
 
 HookProbe uses a **dual licensing model**:
 
-### Open Source (AGPL v3.0)
+### Open Source (HRL-1.0)
 | Component | Location |
 |-----------|----------|
 | Deployment scripts | `deploy/` |
@@ -158,9 +158,9 @@ HookProbe uses a **dual licensing model**:
 | Threat response | `shared/response/` |
 | Documentation | `docs/` |
 
-### Formerly proprietary, now AGPL-3.0
+### Formerly proprietary, now HRL-1.0
 Qsecbit (`core/qsecbit/`), Neural Resonance (`core/neuro/`), dnsXai (`shared/dnsXai/`), DSM (`shared/dsm/`),
-AIOCHI (`shared/aiochi/`) and SLA AI (`shared/slaai/`) were relicensed to AGPL-3.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`. The MSSP cloud platform lives in a separate
+AIOCHI (`shared/aiochi/`) and SLA AI (`shared/slaai/`) were relicensed to HRL-1.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`. The MSSP cloud platform lives in a separate
 repository with its own terms.
 
 **Free for:** Personal use, internal business protection

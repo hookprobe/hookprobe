@@ -370,4 +370,4 @@ journalctl -u hostapd -n 50
 
 **HookProbe Guardian v5.0** — *See everything. Own your protection. Achieve more.*
 
-AGPL v3.0 License (Open Source)
+HRL-1.0 License (Open Source)

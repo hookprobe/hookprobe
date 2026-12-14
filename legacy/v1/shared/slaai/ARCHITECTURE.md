@@ -2,7 +2,7 @@
 
 **Version**: 1.0.0
 **Status**: Implementation Plan
-**License**: AGPL-3.0
+**License**: HRL-1.0
 
 ## Executive Summary
 

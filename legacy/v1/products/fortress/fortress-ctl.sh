@@ -2,7 +2,7 @@
 #
 # HookProbe Fortress Control Script (fortress-ctl)
 # Version: 5.5.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 # Installation, backup, and uninstall management.
 # For upgrades, use: uninstall --keep-data && ./install.sh
