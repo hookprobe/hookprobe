@@ -140,8 +140,8 @@ factory note said no such limit exists; that was wrong and is corrected in T2.
 - **Tamper evidence:** each producer file is hash-chained (`prev` = sha256 of the previous line). The `record`
   comment on the issue states the trace's head digest and whether the trace is complete. A rewritten trace no
   longer matches the digest in the comment.
-- **Not signed.** No signing key is stored in the repository (operator decision 2026-12-13, same as
-  `AUTOFIX_TOKEN`); signed checkpoints wait for a key decision.
+- **Not signed.** No signing key for traces exists yet; signed checkpoints wait for a key decision (where the
+  key is held, outside the repository, is the operator's call).
 - **Long-term store: open** (see "Open"). v1 accepts the 90-day horizon; traces worth keeping longer (the
   first live run, incidents) are committed under `docs/factory/traces/` by a person, in a reviewed PR.
 
@@ -198,7 +198,7 @@ it (ADR 0084 lesson 0003).
 
 1. **Long-term trace store** beyond 90 days: an append-only branch written by the `record` job (adds a write
    path to one job), release assets, or committed by hand only (v1).
-2. **Signed checkpoints:** needs a signing key held outside the repository; none exists by decision.
+2. **Signed checkpoints:** needs a signing key held outside the repository; none exists yet.
 3. **Where the live view lives** (D10).
 
 ## Consequences
