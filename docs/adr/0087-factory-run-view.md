@@ -78,8 +78,8 @@ links to each run's page. This is the cross-run view until a store exists.
 
 | Step | What | Done when |
 |---|---|---|
-| V0 🟡 built 2026-12-14 (render and index checked in a headless browser on the three committed traces; `watch` tested against a fake `gh` only) | `view.py render`, `index`, `watch`; tests (escaping, no external resource, honesty banners, a fake `gh` for watch) | the three committed traces render; an operator opens one and reads a run from it |
-| V1 🟡 built 2026-12-14, not yet seen live (both drills check the page and its head digest) | The record jobs add `view.html` to the published trace artifact (protected-file PR) | a live run's artifact holds its page, and its head digest matches the record |
+| V0 🟡 built 2026-12-14 (render and index checked in a headless browser on the three committed traces; `watch` tested against a fake `gh`, then followed live run 49339145274 to its end: the final page holds the published trace's head digest and no refresh; the intermediate renders were not inspected) | `view.py render`, `index`, `watch`; tests (escaping, no external resource, honesty banners, a fake `gh` for watch) | the three committed traces render; an operator opens one and reads a run from it |
+| V1 ✅ seen live 2026-12-14: run 49339145274 (issue #2426 → PR #2428) published `view.html` beside a complete 40-event trace; the page states the head digest the record comment gives (`docs/factory/traces/0004-issue-2426.jsonl`) | The record jobs add `view.html` to the published trace artifact (protected-file PR) | a live run's artifact holds its page, and its head digest matches the record |
 | V2 | Reconsider a hosted view or store only on a question V0–V1 cannot answer | — |
 
 ## Consequences
