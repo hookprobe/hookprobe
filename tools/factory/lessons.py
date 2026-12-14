@@ -27,6 +27,10 @@ REQUIRED = ("id", "title", "status", "date", "paths", "evidence")
 LISTS = ("paths", "evidence")
 OPTIONAL = ("gate", "signature", "enforced_by", "supersedes")
 NAME = re.compile(r"^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
+# ADR 0085 T4: a lesson may cite a run by its trace id, optionally with the trace committed under
+# docs/factory/traces/ in parentheses; a note may follow, never a second parenthesised path.
+TRACE_EVIDENCE = re.compile(
+    r"^trace (trc_[0-9a-f]{32})(?: \((docs/factory/traces/[A-Za-z0-9._-]+\.jsonl)\))?(?: [^(].*)?$")
 
 
 def parse(text: str):
@@ -85,6 +89,40 @@ def problems(name: str, text: str) -> list:
         out.append(f"{name}: date must be YYYY-MM-DD")
     if not body.strip():
         out.append(f"{name}: empty body")
+    evidence = fm.get("evidence") if isinstance(fm.get("evidence"), list) else []
+    for item in evidence:
+        if item.split(" ", 1)[0].lower() == "trace" or item.startswith("trc_"):
+            if not TRACE_EVIDENCE.match(item):
+                out.append(f"{name}: trace evidence must read `trace trc_<32 hex>` with an optional"
+                           f" `(docs/factory/traces/<file>.jsonl)`: {item!r}")
+    return out
+
+
+def trace_citations(fm: dict) -> list:
+    """[(trace id, committed trace path or None)] for every trace the lesson cites as evidence."""
+    out = []
+    for item in fm.get("evidence") or []:
+        m = TRACE_EVIDENCE.match(item)
+        if m:
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
+def citation_problems(name: str, fm: dict, root: str = ROOT) -> list:
+    """A cited trace file must exist and belong to the cited trace (every event carries that trace id)."""
+    out = []
+    for tid, rel in trace_citations(fm):
+        if not rel:
+            continue
+        path = os.path.join(root, rel)
+        try:
+            with open(path, encoding="utf-8") as f:
+                ids = {json.loads(ln)["trace"]["trace_id"] for ln in f if ln.strip()}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            out.append(f"{name}: cited trace {rel} cannot be read ({type(e).__name__})")
+            continue
+        if ids != {tid}:
+            out.append(f"{name}: cited trace {rel} is not trace {tid} (it holds {', '.join(sorted(ids)) or 'no event'})")
     return out
 
 
@@ -138,13 +176,17 @@ def render(found: list, limit: int = 6000) -> str:
     return "\n".join(out)
 
 
-def check(directory: str = LESSONS) -> list:
+def check(directory: str = LESSONS, root: str = ROOT) -> list:
     out, seen = [], {}
     for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
         if not name.endswith(".md"):
             continue
         with open(os.path.join(directory, name), encoding="utf-8") as f:
-            out += problems(name, f.read())
+            text = f.read()
+        probs = problems(name, text)
+        out += probs
+        if not probs:
+            out += citation_problems(name, parse(text)[0], root)
         if NAME.match(name):
             num = name[:4]
             if num in seen:
