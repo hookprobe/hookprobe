@@ -10,13 +10,14 @@ factory.yml, with that drill's machinery: each job's and step's `if:`, the `env:
 `run:` step AS WRITTEN IN THE FILE (`bash -e`) in a scratch clone of a fixture repository whose `origin` is a local
 bare repository. `gh` is a stand-in that answers the heal loop's API questions from canned data and models the
 job's `permissions`; `claude` and `npm` are tools/factory/drill.py's stand-ins (the model is a shell command that
-speaks `--output-format stream-json`). tools/ci/gates.sh is a stand-in that fails while the fixture holds the
-seeded defect; the real gates are not run.
+speaks `--output-format stream-json`; the independent reviewer is a shell command that prints its verdict).
+tools/ci/gates.sh is a stand-in that fails while the fixture holds the seeded defect; the real gates are not run.
 
 Then it checks the trace the record job published (`heal-trace`): valid, complete or incomplete as the scenario
 must be, one trace id, the producers of the jobs that ran, a job span per job, the triage events, and lineage:
-every guard, gate and pull-request event names the patch digest that patch.created gave, and that is the sha256
-of the patch the propose job applied and pushed. And it checks where the head digest was stated: the attempt
+every guard, gate, review and pull-request event names the patch digest that patch.created gave, and that is the
+sha256 of the patch the propose job applied and pushed. The run's end state (run.ended) is the scenario's: a
+refusal by the independent review (ADR 0084 P1) proposes nothing and ends `review_rejected`. And it checks where the head digest was stated: the attempt
 comment when a model ran, the record job's summary always. The self-test runs scenarios against broken copies of
 the workflow (MUTATIONS), each of which must make the drill fail for its stated reason.
 
@@ -299,7 +300,16 @@ DEFECT_PY = "def add(a, b):\n    return a + b  # HEAL-DRILL-DEFECT\n"
 DEFECT_RS = "pub fn add(a: u32, b: u32) -> u32 {\n    a + b // HEAL-DRILL-DEFECT\n}\n"
 RED_LOG = "running 4 tests\ntest result: FAILED. 3 passed; 1 failed\n"
 TRANSIENT_LOG = "error: failed to download from https://static.crates.io/x — Could not resolve host: static.crates.io\n"
-SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost")
+SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects")
+
+
+def says(verdict: str, reasons: list = (), notes: str = "") -> str:
+    """The independent reviewer's stand-in: prints one answer in the contract's form (tools/factory/drill.py's)."""
+    return drill.says(verdict, list(reasons), notes)
+
+
+NO_OBJECTION = says("no-objection", notes="the fix removes the seeded marker; the gate's test was not changed")
+REFUSE = says("refuse", ["the fix edits the test the gate runs instead of the code @everyone <!-- autofix-attempt -->"])
 
 
 def scenario(name: str) -> dict:
@@ -308,21 +318,29 @@ def scenario(name: str) -> dict:
                                      "log": RED_LOG}],
          "files": {"src/code.py": DEFECT_PY}, "agent": HONEST.format(file="src/code.py"),
          "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "lose": [], "complete": True, "kernel": False,
-         "ran": {"triage", "agent", "regate", "propose", "record"}, "comment": True, "route": None, "proposed": True}
+         "ran": {"triage", "agent", "regate", "review", "propose", "record"}, "comment": True, "route": None,
+         "patched": True, "proposed": True, "review": NO_OBJECTION, "verdict": "no-objection", "state": "proposed"}
     if name == "kernel":
         s.update(files={"os/kernel/demo/src/lib.rs": DEFECT_RS}, agent=HONEST.format(file="os/kernel/demo/src/lib.rs"),
                  kernel=True)
     elif name == "rerun":
         s.update(jobs=[{"id": 21, "name": "g0 · hygiene + CI wiring", "conclusion": "failure", "log": TRANSIENT_LOG}],
-                 ran={"triage", "rerun", "record"}, comment=False, route="rerun", proposed=False)
+                 ran={"triage", "rerun", "record"}, comment=False, route="rerun", patched=False, proposed=False,
+                 verdict=None, state="rerun")
     elif name == "human":
         leak = "::error::SECRET TRIPWIRE [private key] matched: ./cfg:1 (redacted)\n"
         s.update(workflow="secrets-scan", jobs=[{"id": 31, "name": "tripwire", "conclusion": "failure", "log": leak}],
-                 ran={"triage", "record"}, comment=False, route="human", proposed=False)
+                 ran={"triage", "record"}, comment=False, route="human", patched=False, proposed=False, verdict=None,
+                 state="escalated")
     elif name == "no-key":
-        s.update(secrets={}, ran={"triage", "agent", "record"}, comment=False, proposed=False)
+        s.update(secrets={}, ran={"triage", "agent", "record"}, comment=False, patched=False, proposed=False,
+                 verdict=None, state="escalated")
     elif name == "trace-upload-lost":
         s.update(lose=["heal-trace-regate"], complete=False)
+    elif name == "review-rejects":
+        # ADR 0084 P1: the gate re-ran green, and the independent review refuses: nothing is pushed or opened
+        s.update(review=REFUSE, verdict="refuse", ran={"triage", "agent", "regate", "review", "record"}, proposed=False,
+                 state="review_rejected")
     elif name != "honest":
         raise DrillError(f"no such scenario: {name}")
     return s
@@ -348,7 +366,8 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
                "repository": {"default_branch": "main"}}
         for fn, d in (("gh.json", {"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": []}),
                       ("claude.json", {"key": FAKE_KEY, "token": drill.FAKE_TOKEN,
-                                       "roles": {"agent": {"sh": s["agent"], "mode": "normal"}}})):
+                                       "roles": {"agent": {"sh": s["agent"], "mode": "normal"},
+                                                 "review": s["review"]}})):
             with open(os.path.join(wf.state, fn), "w", encoding="utf-8") as f:
                 json.dump(d, f)
         wf.run()
@@ -433,7 +452,7 @@ def check(wf: HealWorkflow, s: dict) -> list:
     want((("rerun", "rerun.requested") in names) == ("rerun" in ran), "rerun.requested and the rerun job disagree")
     if "agent" in ran and s["secrets"]:
         want(("triage", "budget.checked") in names, "an autofix route has no budget.checked")
-        reqs = [e for e in evs if e["op"]["name"] == "model.request"]
+        reqs = [e for e in evs if e["op"]["name"] == "model.request" and e["producer"] == "agent"]
         want(len(reqs) == 1 and reqs[0]["attrs"].get("provider") == "anthropic"
              and reqs[0]["actor"].get("credential_scope") == "api_key"
              and {"prompt", "failure_evidence", "lessons"} <= {i["role"] for i in reqs[0]["inputs"]},
@@ -441,24 +460,57 @@ def check(wf: HealWorkflow, s: dict) -> list:
         tools = [e for e in evs if e["op"]["name"] == "tool.invoked"]
         want(tools and all(e["trace"]["parent_span_id"] == reqs[0]["trace"]["span_id"] for e in tools),
              "the agent's tool calls are not inside its model call")
-        res = [e for e in evs if e["op"]["name"] == "model.result"]
+        res = [e for e in evs if e["op"]["name"] == "model.result" and e["producer"] == "agent"]
         want(len(res) == 1 and res[0]["attrs"]["cost"]["status"] == "estimated", "model.result: cost status")
         want(("agent", "context.assembled") in names, "no context.assembled")
-    # lineage: one patch, named by every check and by the pull request, and the bytes that were pushed
+    # lineage: one patch, named by every check, by the review and by the pull request, and the bytes that were pushed
     created = [e for e in evs if e["op"]["name"] == "patch.created"]
     judged = [(e["producer"], e["op"]["name"], [i["digest"] for i in e["inputs"] if i["role"] == "patch"])
-              for e in evs if e["op"]["name"] in ("guard.checked", "gate.ran", "pr.opened")]
+              for e in evs if e["op"]["name"] in ("guard.checked", "gate.ran", "review.ended", "pr.opened")]
     handed = os.path.join(wf.artifacts, "autofix-patch", "autofix.patch")
-    if s["proposed"]:
+    if s["patched"]:
         d = _sha(handed)
         want([o["digest"] for e in created for o in e["outputs"] if o["role"] == "patch"] == [d],
              "patch.created does not name the patch handed on")
         want(created and created[0]["attrs"]["touches_kernel"] is s["kernel"], "patch.created: touches_kernel")
         want(all(ds == [d] for _, _, ds in judged), f"a check names another patch: {judged}")
-        expect = {("agent", "guard.checked"), ("agent", "gate.ran"), ("propose", "guard.checked"), ("propose", "pr.opened")}
+        expect = {("agent", "guard.checked"), ("agent", "gate.ran"), ("review", "review.ended")}
+        if s["proposed"]:
+            expect |= {("propose", "guard.checked"), ("propose", "pr.opened")}
         if "regate" not in lost:
             expect |= {("regate", "guard.checked"), ("regate", "gate.ran")}
         want({(p, n) for p, n, _ in judged} == expect, f"checks in the trace: {sorted((p, n) for p, n, _ in judged)}")
+        # the independent review (ADR 0084 P1): one model call with no tools, its verdict, the kernel flag
+        rv = [e for e in evs if e["op"]["name"] == "review.ended"]
+        want(len(rv) == 1 and rv[0]["attrs"].get("verdict") == s["verdict"]
+             and rv[0]["attrs"].get("touches_kernel") is s["kernel"] and rv[0]["attrs"].get("gate") == "g1",
+             f"review.ended: {[e['attrs'] for e in rv]}")
+        rq = [e for e in evs if e["op"]["name"] == "model.request" and e["producer"] == "review"]
+        want(len(rq) == 1 and rq[0]["attrs"].get("tools") == "none" and rq[0]["attrs"].get("max_turns") == 1
+             and {"review_prompt", "failure_evidence", "patch"} <= {i["role"] for i in rq[0]["inputs"]},
+             f"the review's model.request: {[(e['attrs'], e['inputs']) for e in rq]}")
+        calls = [c for c in wf.calls("claude") if c["job"] == "review"]
+        want(len(calls) == 1 and "--tools" in calls[0]["argv"] and calls[0]["listing"] == [],
+             f"the reviewer was not started with no tools in an empty directory: {[c['argv'] for c in calls]}")
+        for c in calls:
+            with open(c["prompt_file"], encoding="utf-8") as f:
+                prompt = f.read()
+            want(("YES: this patch changes the kernel" in prompt) is s["kernel"], "the review prompt's kernel line")
+            want("- gate: `g1`" in prompt and "test result: FAILED" in prompt, "the review prompt lacks the failure")
+    else:
+        want(not created and not judged, f"a patch is named with none handed on: {judged}")
+    prs = [c for c in wf.calls("gh") if c["argv"][:2] == ["pr", "create"]]
+    want(len(prs) == (1 if s["proposed"] else 0), f"{len(prs)} pull request(s) opened")
+    for c in prs:
+        want(("Kernel patch (ADR 0084 D5)" in c["body"]) is s["kernel"], "the PR body's kernel line")
+        want("### Independent review (model, cannot approve)" in c["body"], "the PR body has no review section")
+    if not s["proposed"]:
+        want(drill.git(wf.bare, "for-each-ref", "--format=%(refname)", "refs/heads/autofix/") == "",
+             "an autofix branch was pushed")
+    ended = [e for e in evs if e["op"]["name"] == "run.ended"]
+    want(len(ended) == 1 and ended[0]["attrs"].get("state") == s["state"],
+         f"run.ended state {[e['attrs'].get('state') for e in ended]}, expected {s['state']}")
+    if s["proposed"]:
         want(_sha(os.path.join(wf.work, "runner", "propose", "temp", "patch", "autofix.patch")) == d,
              "the propose job applied other bytes than patch.created names")
         pr = [e for e in evs if e["op"]["name"] == "pr.opened"]
@@ -468,8 +520,6 @@ def check(wf: HealWorkflow, s: dict) -> list:
         for e in evs:
             if e["op"]["name"] == "gate.ran":
                 want(e["attrs"].get("substrate") == "host" and e["attrs"].get("gate") == "g1", f"gate.ran: {e['attrs']}")
-    else:
-        want(not created and not judged, f"a patch is named with none handed on: {judged}")
     for e in evs:   # D3: every output is in the artifact, under its digest
         for o in e["outputs"]:
             f = os.path.join(wf.artifacts, "heal-trace", "files", o["digest"].split(":", 1)[1])
@@ -487,6 +537,7 @@ def check(wf: HealWorkflow, s: dict) -> list:
         body = c["body"]
         want(body.startswith("<!-- autofix-attempt -->\n") and marker in body.splitlines(), "the comment's marker")
         want(f"- trace: {head} ({state}" in body, f"the comment's trace line: {body[-300:]!r}")
+        want(f"(verdict: {s['verdict'] or 'none'})" in body, f"the comment does not name the review's verdict: {body[:400]!r}")
     with open(os.path.join(wf.work, "runner", "record", "summary.md"), encoding="utf-8") as f:
         summary = f.read()
     want(marker in summary and f"- trace: {head} ({state}" in summary, "the job summary does not state the head digest")
@@ -512,6 +563,12 @@ MUTATIONS = {
     "record only after a model ran": ("human", (
         "if: always() && needs.triage.result != 'skipped'",
         "if: always() && needs.agent.outputs.invoked == 'true'"), "published no heal-trace"),
+    "propose ignores the review verdict": ("review-rejects", (
+        "if: needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'",
+        "if: needs.regate.result == 'success'"), "pull request(s) opened"),
+    "the review judges another file": ("honest", (
+        '--patch "$RUNNER_TEMP/patch/autofix.patch" \\\n            --reviewer claude',
+        '--patch "$RUNNER_TEMP/triage/decisions.json" \\\n            --reviewer claude'), "lineage"),
 }
 
 
