@@ -1,7 +1,7 @@
 # Licences for the CYW43455 Wi-Fi firmware files
 
 These files are third-party firmware. They are **not** HookProbe software and are **not** covered by HookProbe's
-AGPL-3.0 licence. They are redistributed under their owners' terms, as packaged by Raspberry Pi in
+licence. They are redistributed under their owners' terms, as packaged by Raspberry Pi in
 `firmware-brcm80211` (`firmware-nonfree` 20260519-1~bpo13+1+rpt1), the same package `tools/ci/stage-firmware.sh` pins.
 
 | File | Copyright | Licence |
