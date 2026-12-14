@@ -175,6 +175,17 @@ pub fn is_icmpv6_ra(frame: &[u8]) -> bool {
     }
 }
 
+/// Audit E3 (2026-12-14): the IPv6 header offset and the ICMPv6 header offset of `frame` (VLAN tags and extension
+/// headers walked as the RA check does), or None when it is not a parseable ICMPv6 packet.
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub fn icmpv6_at(frame: &[u8]) -> Option<(usize, usize)> {
+    let l3 = ipv6_l3_offset(frame)?;
+    match parse_ipv6(frame, l3) {
+        Some((IPPROTO_ICMPV6, off, _)) => Some((l3, off)),
+        _ => None,
+    }
+}
+
 /// R-M3: the Router Lifetime (seconds) of an ICMPv6 Router Advertisement (u16 at ICMPv6 offset +6), or None when
 /// `frame` is not a parseable RA. 0 = "not a default router" (RFC 4861 §4.2): the RA only carries prefixes / routes.
 pub fn icmpv6_ra_lifetime(frame: &[u8]) -> Option<u16> {
