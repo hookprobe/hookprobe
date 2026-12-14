@@ -90,6 +90,7 @@ mod lanrelay;
 mod lanport;
 mod dhcpwatch;
 mod ndwatch;
+mod dnswatch;
 mod inspstats;
 mod mdnsresp;
 mod lanaccess;
@@ -9067,6 +9068,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = rules::rm13_selftest();
         let _ = dhcpwatch::selftest(); // audit E1 (Neuro doc 103): DHCP starvation / rogue server events
         let _ = ndwatch::selftest(); // audit E3 (Neuro doc 104): redirects / IPv6 neighbour spoofing events
+        let _ = dnswatch::selftest(); // audit E7 (Neuro doc 105): DNS tunnelling volume events
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer

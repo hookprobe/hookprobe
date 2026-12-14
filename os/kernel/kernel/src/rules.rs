@@ -1570,6 +1570,17 @@ pub fn ioc_domain_verdict(src: u32) -> Verdict {
     behavioral_verdict(302, src, crate::corroboration::AXIS_DNS)
 }
 
+/// Audit E7 (Neuro doc 105, operator go 2026-12-14): a DNS volume finding for client `src` (rules 146 to 148, from
+/// `dnswatch`). Behavioural like rule 119: observe-only, refire-cooled per (rule, client), the DNS corroboration
+/// axis. True when an event was raised (not held by the refire).
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub fn dns_volume_verdict(rule_id: u16, src: u32) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let held = COOL_SUPPRESSED.load(Relaxed);
+    let _ = behavioral_verdict(rule_id, src, crate::corroboration::AXIS_DNS);
+    COOL_SUPPRESSED.load(Relaxed) == held
+}
+
 /// Parity G8: a Shield query whose name scored as DGA / lookalike / tunnel (`dga::score`). Observe-only
 /// (`dns_dga`), refire-cooled per source; the name itself is still answered normally.
 pub fn shield_dga_verdict(src: u32) -> Verdict {
