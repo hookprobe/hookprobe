@@ -21261,7 +21261,8 @@ impl neuro_hnx::Platform for KernelModelTrust {
         ed25519_compact::PublicKey::new(*engine_gate::PK).verify(m, &s).is_ok()
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        spdx == b"AGPL-3.0-only"
+        // ADR 0086: HookProbe weights are LicenseRef-HookProbe-HRL-1.0; bundles signed before it say AGPL-3.0-only.
+        matches!(spdx, b"LicenseRef-HookProbe-HRL-1.0" | b"AGPL-3.0-only")
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         1
