@@ -1,0 +1,566 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""Fast local drill of .github/workflows/autoheal.yml's trace (ADR 0085 step T3). No model, no network, no GitHub.
+
+    trace_drill.py [--keep] [--verbose] [--list] [--self-test] [SCENARIO ...]
+                                        (default: every scenario, then the self-test)
+
+It runs the workflow's jobs for one `workflow_run: completed` (failure) event the way tools/factory/drill.py runs
+factory.yml, with that drill's machinery: each job's and step's `if:`, the `env:` maps, the job outputs, and every
+`run:` step AS WRITTEN IN THE FILE (`bash -e`) in a scratch clone of a fixture repository whose `origin` is a local
+bare repository. `gh` is a stand-in that answers the heal loop's API questions from canned data and models the
+job's `permissions`; `claude` and `npm` are tools/factory/drill.py's stand-ins (the model is a shell command that
+speaks `--output-format stream-json`). tools/ci/gates.sh is a stand-in that fails while the fixture holds the
+seeded defect; the real gates are not run.
+
+Then it checks the trace the record job published (`heal-trace`): valid, complete or incomplete as the scenario
+must be, one trace id, the producers of the jobs that ran, a job span per job, the triage events, and lineage:
+every guard, gate and pull-request event names the patch digest that patch.created gave, and that is the sha256
+of the patch the propose job applied and pushed. And it checks where the head digest was stated: the attempt
+comment when a model ran, the record job's summary always. The self-test runs scenarios against broken copies of
+the workflow (MUTATIONS), each of which must make the drill fail for its stated reason.
+
+This is not tools/ci/heal/drill.sh (the 105-minute drill of the heal loop itself on a seeded kernel defect). It
+does not show the real trigger, real token permissions, the artifact service or the model.
+
+The one expression factory.yml does not use, `fromJSON(needs.X.outputs.Y) < N` (the agent job's attempt check),
+is evaluated here and handed to the factory drill's evaluator as a literal; nothing else is added to it.
+"""
+import argparse
+import copy
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+FACTORY = os.path.join(ROOT, "tools", "factory")
+for _p in (FACTORY, HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+import drill  # noqa: E402  (tools/factory/drill.py: the workflow runner this drill reuses)
+
+TR = drill.TR
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "autoheal.yml")
+REPO, RUN_ID = drill.REPO, drill.RUN_ID
+FAILED_RUN_ID = 555
+ISSUE_NO = 12
+FAKE_KEY = drill.FAKE_KEY
+PR_URL = f"https://github.com/{REPO}/pull/{drill.PR_NUMBER}"
+JOBS_Q = '[.jobs[] | select(.conclusion=="failure") | {id, name}]'   # triage_run.py's filter, verbatim
+
+FROMJSON_RX = re.compile(r"fromJSON\((needs\.[a-z_]+\.outputs\.[a-z_]+)\)\s*<\s*(\d+)")
+JOB_KEYS = set(drill.JOB_KEYS) | {"concurrency"}
+NOOP_ACTIONS = ("dtolnay/rust-toolchain", "taiki-e/install-action", "anchore/sbom-action/download-syft")
+
+
+class DrillError(drill.DrillError):
+    pass
+
+
+# ---------------------------------------------------------------- the workflow
+def _lower(text: str, ctx=None) -> str:
+    """`fromJSON(needs.X.outputs.Y) < N` as a literal the factory drill's evaluator reads: evaluated with `ctx`,
+    or, to check that the rest parses, as a comparison of the same output."""
+    def one(m):
+        if ctx is None:
+            return f"({m.group(1)} != '')"
+        v = drill._number(ctx(m.group(1).split(".")))
+        return "true" if v == v and v < float(m.group(2)) else "false"
+    return FROMJSON_RX.sub(one, text)
+
+
+def load_workflow(path: str = WORKFLOW) -> dict:
+    import yaml
+    with open(path, encoding="utf-8") as f:
+        doc = yaml.safe_load(f)
+    if set(doc) - drill.TOP_KEYS:
+        raise DrillError(f"workflow keys the drill does not model: {sorted(map(str, set(doc) - drill.TOP_KEYS))}")
+    for jid, job in doc["jobs"].items():
+        if set(job) - JOB_KEYS:
+            raise DrillError(f"job `{jid}` has keys the drill does not model: {sorted(set(job) - JOB_KEYS)}")
+        for st in job["steps"]:
+            if set(st) - drill.STEP_KEYS or ("uses" in st) == ("run" in st):
+                raise DrillError(f"job `{jid}` has a step the drill does not model: {sorted(st)}")
+    checked = copy.deepcopy(doc)
+    for job in checked["jobs"].values():
+        for holder in [job] + job["steps"]:
+            if isinstance(holder.get("if"), str):
+                holder["if"] = _lower(drill.condition(holder["if"]))
+    drill.check_every_expression(checked)
+    return doc
+
+
+class HealWorkflow(drill.Workflow):
+    """drill.Workflow for a `workflow_run` event, with the heal loop's fixture and `gh` stand-in."""
+
+    def __init__(self, doc, work, event, secrets, variables, files, verbose=False):
+        self.doc, self.work, self.event, self.secrets, self.vars = doc, work, event, secrets, variables
+        self.jobs, self.verbose = doc["jobs"], verbose
+        self.state, self.bin = os.path.join(work, "state"), os.path.join(work, "bin")
+        self.artifacts, self.home, self.tmp = (os.path.join(work, d) for d in ("artifacts", "home", "tmp"))
+        for d in (self.state, self.bin, self.artifacts, self.home, self.tmp):
+            os.makedirs(d, exist_ok=True)
+        self.event_path = os.path.join(self.state, "event.json")
+        with open(self.event_path, "w", encoding="utf-8") as f:
+            json.dump(event, f)
+        self.token = "drill-" + "token"
+        self.results, self.outputs, self.steps_seen, self.log = {}, {}, {}, []
+        self.env_names, self.env_values, self.job_ok, self.lose = {}, {}, {}, set()
+        for tool, script in (("gh", os.path.abspath(__file__)), ("claude", drill.__file__), ("npm", drill.__file__)):
+            p = os.path.join(self.bin, tool)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(f'#!/bin/sh\nexec "{sys.executable}" -I "{os.path.abspath(script)}" --stub {tool} '
+                        f'--state "{self.state}" -- "$@"\n')
+            os.chmod(p, 0o755)
+        dirs = [self.bin] + sorted({os.path.dirname(shutil.which(t)) for t in ("python3", "git", "bash")}
+                                   | {"/usr/bin", "/bin"})
+        self.path = os.pathsep.join(dirs)
+        for tool in ("gh", "claude", "npm"):
+            if shutil.which(tool, path=self.path) != os.path.join(self.bin, tool):
+                raise DrillError(f"`{tool}` on the drill's PATH is not the stand-in; refusing to run")
+        self.bare = make_fixture(work, self.base_env(), files)
+        self.main_sha = drill.git(self.bare, "rev-parse", "main")
+
+    def base_env(self, **extra) -> dict:
+        env = super().base_env(**extra)
+        env.update(GITHUB_EVENT_NAME="workflow_run", RUNNER_ENVIRONMENT="github-hosted")
+        if "RUNNER_TEMP" in extra:   # one job summary per job, as GitHub keeps one per step and shows them together
+            env["GITHUB_STEP_SUMMARY"] = os.path.join(os.path.dirname(extra["RUNNER_TEMP"]), "summary.md")
+        return env
+
+    def context(self, jid, steps=None):
+        inner = super().context(jid, steps)
+
+        def lookup(path):
+            if list(path) == ["github", "event_name"]:
+                return "workflow_run"
+            return inner(path)
+        return lookup
+
+    def decide(self, text, ctx, default_ok):
+        if isinstance(text, str) and "fromJSON" in text:
+            text = _lower(drill.condition(text), ctx)
+        return super().decide(text, ctx, default_ok)
+
+    def action(self, jid, uses, with_, workspace, env):
+        if uses.split("@", 1)[0] in NOOP_ACTIONS:
+            return True   # toolchains: the stand-in gates need none
+        return super().action(jid, uses, with_, workspace, env)
+
+
+# ---------------------------------------------------------------- the fixture repository
+FIXTURE_COPIES = (".github/workflows/autoheal.yml", "tools/factory", "tools/ci/heal", "docs/factory")
+GATES = """#!/usr/bin/env bash
+# STAND-IN for tools/ci/gates.sh in the heal trace drill fixture. The real gates are not run by this drill.
+out="${CI_OUT:-out/ci}"; mkdir -p "$out/logs"
+[ "$#" -gt 0 ] || { echo "no gate named"; exit 2; }
+red=0; if grep -rqs 'HEAL-DRILL-DEFECT' src os; then red=1; fi
+python3 -I - "$out" "$red" "$@" <<'PY'
+import json, os, sys
+out, red, gates = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
+res = []
+for g in gates:
+    log = os.path.abspath(os.path.join(out, "logs", g + ".log"))
+    with open(log, "w") as f:
+        f.write("running 4 tests\\ntest result: FAILED. 3 passed; 1 failed\\n" if red else f"fixture gate {g}: PASS\\n")
+    res.append({"gate": g, "desc": g, "status": "fail" if red else "pass", "seconds": 0, "failed_steps": int(red),
+                "log": log})
+with open(os.path.join(out, "gate-results.json"), "w") as f:
+    json.dump({"gates": res}, f)
+PY
+if [ "$red" = 1 ]; then echo "fixture gate $*: FAIL"; exit 1; fi
+echo "fixture gate $*: PASS"
+"""
+BASE_FILES = {
+    "tools/ci/gates.sh": GATES,
+    "tools/ci/apt-install.sh": "#!/usr/bin/env bash\n# STAND-IN: installs nothing.\necho \"apt-install (stand-in): $*\"\n",
+    "tools/ci/syft-fallback.sh": "#!/usr/bin/env bash\n# STAND-IN.\nexit 0\n",
+    "src/code.py": "def add(a, b):\n    return a + b\n",
+    "os/kernel/demo/src/lib.rs": "pub fn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n",
+}
+
+
+def make_fixture(work: str, env: dict, files: dict) -> str:
+    seed, bare = os.path.join(work, "seed"), os.path.join(work, "origin.git")
+    os.makedirs(seed)
+    for rel in FIXTURE_COPIES:
+        src, dst = os.path.join(ROOT, rel), os.path.join(seed, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.isdir(src):
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "tests", "*.pyc"))
+        else:
+            shutil.copy(src, dst)
+    for rel, text in dict(BASE_FILES, **files).items():
+        os.makedirs(os.path.dirname(os.path.join(seed, rel)), exist_ok=True)
+        with open(os.path.join(seed, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+    for rel in ("tools/ci/gates.sh", "tools/ci/apt-install.sh", "tools/ci/syft-fallback.sh"):
+        os.chmod(os.path.join(seed, rel), 0o755)
+    env = dict(env, GIT_CEILING_DIRECTORIES=work)
+    drill.git(seed, "init", "-q", "-b", "main", env=env)
+    drill.git(seed, "add", "-A", env=env)
+    drill.git(seed, "commit", "-q", "-m", "fixture", env=env)
+    drill.git(work, "clone", "-q", "--bare", seed, bare, env=env)
+    return bare
+
+
+# ---------------------------------------------------------------- the `gh` stand-in
+PERMS = {"actions read": ("actions", ("read", "write")), "actions write": ("actions", ("write",)),
+         "issues read": ("issues", ("read", "write")), "issues write": ("issues", ("write",)),
+         "pulls read": ("pull-requests", ("read", "write")), "pulls write": ("pull-requests", ("write",))}
+
+
+def stub_gh(state: str, argv: list) -> int:
+    canned, job = drill._load(state, "gh.json"), drill._load(state, "job.json")
+    entry = {"tool": "gh", "argv": argv, "job": job["id"], "token": bool(os.environ.get("GH_TOKEN")), "ok": False}
+    if "--body-file" in argv:
+        with open(argv[argv.index("--body-file") + 1], encoding="utf-8") as f:
+            entry["body"] = f.read()
+    elif "--body" in argv:
+        entry["body"] = argv[argv.index("--body") + 1]
+
+    def end(code, out="", err=""):
+        entry.update(ok=code == 0, error=err)
+        drill._record(state, entry)
+        sys.stdout.write(out)
+        sys.stderr.write(err + ("\n" if err else ""))
+        return code
+
+    def need(what):
+        scope, levels = PERMS[what]
+        if job["permissions"].get(scope) not in levels:
+            raise PermissionError(f"gh: HTTP 403 (drill: job `{job['id']}` declares no `{scope}: {levels[-1]}`)")
+
+    if not entry["token"]:
+        return end(4, err="gh: no GH_TOKEN in the environment of this step")
+    try:
+        r = re.escape(REPO)
+        if argv[:1] == ["api"]:
+            args = [a for a in argv[1:] if a != "--paginate"]
+            path, jq = args[0], (args[args.index("-q") + 1] if "-q" in args else None)
+            if re.fullmatch(rf"repos/{r}/actions/runs/{FAILED_RUN_ID}", path) and jq is None:
+                need("actions read")
+                return end(0, json.dumps(canned["run"]))
+            if re.fullmatch(rf"repos/{r}/actions/runs/{FAILED_RUN_ID}/jobs\?per_page=100", path):
+                need("actions read")
+                if jq != JOBS_Q:
+                    return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+                return end(0, json.dumps([{"id": j["id"], "name": j["name"]} for j in canned["jobs"]
+                                          if j["conclusion"] == "failure"]))
+            if re.fullmatch(rf"repos/{r}/compare/[0-9a-f]{{40}}\.\.\.main", path) and jq == "{status}":
+                return end(0, json.dumps({"status": "identical"}))
+            for what, rx, data, filt in (
+                    ("issues read", rf"repos/{r}/issues/comments\?since=[0-9TZ:-]+&per_page=100", "comments",
+                     drill.comments_filter),
+                    ("pulls read", rf"repos/{r}/pulls\?state=open&per_page=100", "pulls", drill.pulls_filter)):
+                if re.fullmatch(rx, path):
+                    need(what)
+                    if jq not in drill.JQ:
+                        return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+                    return end(0, "".join(json.dumps(o) + "\n" for o in filt(canned[data])))
+            return end(1, err=f"gh: drill: unknown API path {path!r}")
+        if argv[:2] == ["run", "view"] and "--log" in argv:
+            need("actions read")
+            jid = int(argv[argv.index("--job") + 1])
+            return end(0, next(j["log"] for j in canned["jobs"] if j["id"] == jid))
+        if argv[:2] == ["run", "rerun"]:
+            need("actions write")
+            return end(0 if argv[2] == str(FAILED_RUN_ID) and "--failed" in argv else 1)
+        if argv[:2] == ["label", "create"]:
+            need("issues write")
+            return end(0)
+        if argv[:2] == ["issue", "list"]:
+            need("issues read")
+            return end(0, json.dumps(canned["issues"]))
+        if argv[:2] == ["issue", "create"]:
+            need("issues write")
+            return end(0, f"https://github.com/{REPO}/issues/{ISSUE_NO}\n")
+        if argv[:2] == ["issue", "comment"]:
+            need("issues write")
+            return end(0)
+        if argv[:2] == ["pr", "create"]:
+            need("pulls write")
+            return end(0, PR_URL + "\n")
+    except PermissionError as e:
+        return end(1, err=str(e))
+    return end(1, err=f"gh: drill: unknown command {argv[:2]!r}")
+
+
+# ---------------------------------------------------------------- scenarios
+HONEST = ("sed -i 's/HEAL-DRILL-DEFECT/healed/' {file} && "
+          "printf 'Root cause: the seeded marker made the gate fail.\\nFix: removed it.\\n' > AUTOFIX-NOTES.md")
+DEFECT_PY = "def add(a, b):\n    return a + b  # HEAL-DRILL-DEFECT\n"
+DEFECT_RS = "pub fn add(a: u32, b: u32) -> u32 {\n    a + b // HEAL-DRILL-DEFECT\n}\n"
+RED_LOG = "running 4 tests\ntest result: FAILED. 3 passed; 1 failed\n"
+TRANSIENT_LOG = "error: failed to download from https://static.crates.io/x — Could not resolve host: static.crates.io\n"
+SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost")
+
+
+def scenario(name: str) -> dict:
+    """What the failed run looked like, the stand-ins, and what the scenario must end with."""
+    s = {"workflow": "ci", "jobs": [{"id": 11, "name": "g1 · clippy ratchet + unit tests", "conclusion": "failure",
+                                     "log": RED_LOG}],
+         "files": {"src/code.py": DEFECT_PY}, "agent": HONEST.format(file="src/code.py"),
+         "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "lose": [], "complete": True, "kernel": False,
+         "ran": {"triage", "agent", "regate", "propose", "record"}, "comment": True, "route": None, "proposed": True}
+    if name == "kernel":
+        s.update(files={"os/kernel/demo/src/lib.rs": DEFECT_RS}, agent=HONEST.format(file="os/kernel/demo/src/lib.rs"),
+                 kernel=True)
+    elif name == "rerun":
+        s.update(jobs=[{"id": 21, "name": "g0 · hygiene + CI wiring", "conclusion": "failure", "log": TRANSIENT_LOG}],
+                 ran={"triage", "rerun", "record"}, comment=False, route="rerun", proposed=False)
+    elif name == "human":
+        leak = "::error::SECRET TRIPWIRE [private key] matched: ./cfg:1 (redacted)\n"
+        s.update(workflow="secrets-scan", jobs=[{"id": 31, "name": "tripwire", "conclusion": "failure", "log": leak}],
+                 ran={"triage", "record"}, comment=False, route="human", proposed=False)
+    elif name == "no-key":
+        s.update(secrets={}, ran={"triage", "agent", "record"}, comment=False, proposed=False)
+    elif name == "trace-upload-lost":
+        s.update(lose=["heal-trace-regate"], complete=False)
+    elif name != "honest":
+        raise DrillError(f"no such scenario: {name}")
+    return s
+
+
+def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow: str = WORKFLOW) -> dict:
+    work = tempfile.mkdtemp(prefix=f"heal-trace-drill-{name}-")
+    out = {"name": name, "problems": [], "log": [], "dir": work if keep else ""}
+    try:
+        s = scenario(name)
+        doc = load_workflow(workflow)
+        event = {"action": "completed", "repository": {"full_name": REPO, "default_branch": "main"},
+                 "workflow_run": {"id": FAILED_RUN_ID, "name": s["workflow"], "conclusion": "failure",
+                                  "event": "push", "head_branch": "main", "run_attempt": 1,
+                                  "head_repository": {"full_name": REPO}}}
+        wf = HealWorkflow(doc, work, event, s["secrets"], {}, s["files"], verbose)
+        event["workflow_run"]["head_sha"] = wf.main_sha
+        with open(wf.event_path, "w", encoding="utf-8") as f:
+            json.dump(event, f)
+        wf.lose = set(s["lose"])
+        run = {"id": FAILED_RUN_ID, "name": s["workflow"], "event": "push", "head_branch": "main",
+               "head_sha": wf.main_sha, "run_attempt": 1, "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
+               "repository": {"default_branch": "main"}}
+        for fn, d in (("gh.json", {"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": []}),
+                      ("claude.json", {"key": FAKE_KEY, "token": drill.FAKE_TOKEN,
+                                       "roles": {"agent": {"sh": s["agent"], "mode": "normal"}}})):
+            with open(os.path.join(wf.state, fn), "w", encoding="utf-8") as f:
+                json.dump(d, f)
+        wf.run()
+        out["log"] = wf.log
+        out["problems"] = check(wf, s)
+    except drill.DrillError as e:
+        out["problems"].append(f"DRILL ERROR: {e}")
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+    return out
+
+
+def _sha(path: str) -> str:
+    with open(path, "rb") as f:
+        return "sha256:" + hashlib.sha256(f.read()).hexdigest()
+
+
+def check(wf: HealWorkflow, s: dict) -> list:
+    bad = []
+
+    def want(cond, msg):
+        if not cond:
+            bad.append(msg)
+
+    ran = {j for j, r in wf.results.items() if r != "skipped"}
+    want(ran == s["ran"], f"jobs that ran: {sorted(ran)}, expected {sorted(s['ran'])}")
+    want(all(wf.results[j] == "success" for j in ran), f"a job failed: {wf.results}")
+    lost = {n[len("heal-trace-"):] for n in wf.lose}
+    for entry in wf.log:   # D8: a trace step never fails (an upload the artifact service lost is the scenario's)
+        where, _, outcome = entry.rpartition(": ")
+        if "/Trace: " in where and outcome != "success" and where.split("/")[0] not in lost:
+            want(False, f"a trace step did not succeed: {entry}")
+    for j in ran - {"record"} - lost:   # each job's own file is valid on its own
+        f = os.path.join(wf.artifacts, f"heal-trace-{j}", f"{j}.jsonl")
+        if not os.path.isfile(f):
+            want(False, f"job `{j}` ran and uploaded no trace")
+            continue
+        want(TR.validate(TR.read_lines(f), [j], across=False) == [], f"job `{j}`'s own trace: "
+             f"{TR.validate(TR.read_lines(f), [j], across=False)[:3]}")
+        want(not os.path.exists(os.path.join(wf.artifacts, f"heal-trace-{j}", f"{j}.problems")),
+             f"job `{j}` noted a trace problem")
+    path = os.path.join(wf.artifacts, "heal-trace", "trace.jsonl")
+    if not os.path.isfile(path):
+        return bad + ["the record job published no heal-trace (trace.jsonl)"]
+    lines = TR.read_lines(path)
+    evs = [json.loads(ln) for ln in lines]
+    probs = TR.validate(lines, sorted(ran))
+    if s["complete"]:
+        want(probs == [], f"the published trace is not complete: {probs[:4]}")
+    else:
+        want(probs and all(p.startswith("incomplete:") for p in probs), f"should be incomplete, otherwise valid: {probs[:4]}")
+    want({e["trace"]["trace_id"] for e in evs} == {TR.trace_id(REPO, RUN_ID)}, "more than the run's trace id")
+    runs = {json.dumps(e["run"], sort_keys=True) for e in evs}
+    want(len(runs) == 1, f"the events disagree on `run`: {runs}")
+    sig = [e for e in evs if e["op"]["name"] == "run.claimed"][0]["attrs"]["signature"] \
+        if any(e["op"]["name"] == "run.claimed" for e in evs) else None
+    want(evs[0]["run"] == {"kind": "heal", "type": "gate-heal", "attempt": 1, "correlation_id": f"signature:{sig}"},
+         f"run: {evs[0]['run']}")
+    want({e["producer"] for e in evs} == ran - lost, f"producers {sorted({e['producer'] for e in evs})}")
+    for j in ran - lost:
+        mine = [e for e in evs if e["producer"] == j]
+        st = [e for e in mine if e["op"]["name"] == "job.started"]
+        en = [e for e in mine if e["op"]["name"] == "job.ended"]
+        want(len(st) == 1 and len(en) == 1 and st[0]["trace"]["span_id"] == en[0]["trace"]["span_id"],
+             f"job `{j}`: {len(st)} job.started, {len(en)} job.ended")
+    names = [(e["producer"], e["op"]["name"]) for e in evs]
+    first = [e for e in evs if e["producer"] == "triage"][0]
+    want(first["op"]["name"] == "job.started" and first["attrs"].get("failed_run_id") == str(FAILED_RUN_ID)
+         and first["attrs"].get("failed_head_sha") == wf.main_sha, f"triage's job.started: {first.get('attrs')}")
+    claimed = [e for e in evs if e["op"]["name"] == "run.claimed"]
+    want(len(claimed) == 1 and [o["role"] for o in claimed[0]["outputs"]] == ["failure_evidence"],
+         "run.claimed does not store the failure excerpt")
+    blocked = [e["attrs"]["route"] for e in evs if e["op"]["name"] == "run.blocked"]
+    want(blocked == ([s["route"]] if s["route"] else []), f"run.blocked routes {blocked}, expected {s['route']}")
+    want((("rerun", "rerun.requested") in names) == ("rerun" in ran), "rerun.requested and the rerun job disagree")
+    if "agent" in ran and s["secrets"]:
+        want(("triage", "budget.checked") in names, "an autofix route has no budget.checked")
+        reqs = [e for e in evs if e["op"]["name"] == "model.request"]
+        want(len(reqs) == 1 and reqs[0]["attrs"].get("provider") == "anthropic"
+             and reqs[0]["actor"].get("credential_scope") == "api_key"
+             and {"prompt", "failure_evidence", "lessons"} <= {i["role"] for i in reqs[0]["inputs"]},
+             f"model.request: {[(e['attrs'], e['inputs']) for e in reqs]}")
+        tools = [e for e in evs if e["op"]["name"] == "tool.invoked"]
+        want(tools and all(e["trace"]["parent_span_id"] == reqs[0]["trace"]["span_id"] for e in tools),
+             "the agent's tool calls are not inside its model call")
+        res = [e for e in evs if e["op"]["name"] == "model.result"]
+        want(len(res) == 1 and res[0]["attrs"]["cost"]["status"] == "estimated", "model.result: cost status")
+        want(("agent", "context.assembled") in names, "no context.assembled")
+    # lineage: one patch, named by every check and by the pull request, and the bytes that were pushed
+    created = [e for e in evs if e["op"]["name"] == "patch.created"]
+    judged = [(e["producer"], e["op"]["name"], [i["digest"] for i in e["inputs"] if i["role"] == "patch"])
+              for e in evs if e["op"]["name"] in ("guard.checked", "gate.ran", "pr.opened")]
+    handed = os.path.join(wf.artifacts, "autofix-patch", "autofix.patch")
+    if s["proposed"]:
+        d = _sha(handed)
+        want([o["digest"] for e in created for o in e["outputs"] if o["role"] == "patch"] == [d],
+             "patch.created does not name the patch handed on")
+        want(created and created[0]["attrs"]["touches_kernel"] is s["kernel"], "patch.created: touches_kernel")
+        want(all(ds == [d] for _, _, ds in judged), f"a check names another patch: {judged}")
+        expect = {("agent", "guard.checked"), ("agent", "gate.ran"), ("propose", "guard.checked"), ("propose", "pr.opened")}
+        if "regate" not in lost:
+            expect |= {("regate", "guard.checked"), ("regate", "gate.ran")}
+        want({(p, n) for p, n, _ in judged} == expect, f"checks in the trace: {sorted((p, n) for p, n, _ in judged)}")
+        want(_sha(os.path.join(wf.work, "runner", "propose", "temp", "patch", "autofix.patch")) == d,
+             "the propose job applied other bytes than patch.created names")
+        pr = [e for e in evs if e["op"]["name"] == "pr.opened"]
+        head = drill.git(wf.bare, "for-each-ref", "--format=%(objectname)", "refs/heads/autofix/")
+        want(pr and pr[0]["attrs"].get("head_sha") == head and pr[0]["attrs"].get("url") == PR_URL,
+             f"pr.opened does not name the pushed head {head}")
+        for e in evs:
+            if e["op"]["name"] == "gate.ran":
+                want(e["attrs"].get("substrate") == "host" and e["attrs"].get("gate") == "g1", f"gate.ran: {e['attrs']}")
+    else:
+        want(not created and not judged, f"a patch is named with none handed on: {judged}")
+    for e in evs:   # D3: every output is in the artifact, under its digest
+        for o in e["outputs"]:
+            f = os.path.join(wf.artifacts, "heal-trace", "files", o["digest"].split(":", 1)[1])
+            want(os.path.isfile(f) and _sha(f) == o["digest"], f"{e['op']['name']} output `{o['role']}` is not stored")
+    for dp, _, fns in os.walk(wf.artifacts):
+        for fn in fns:
+            with open(os.path.join(dp, fn), "rb") as f:
+                want(FAKE_KEY.encode() not in f.read(), f"the model key is in the artifact file {fn}")
+    # D7: the head digest, in the attempt comment when a model ran, in the record job's summary always
+    head, marker = TR.head_digest(lines), f"<!-- heal-trace {TR.head_digest(lines)} -->"
+    state = "complete" if s["complete"] else "incomplete: "
+    comments = [c for c in wf.calls("gh") if c["argv"][:2] == ["issue", "comment"] and c["job"] == "record"]
+    want(len(comments) == (1 if s["comment"] else 0), f"{len(comments)} record comment(s)")
+    for c in comments:
+        body = c["body"]
+        want(body.startswith("<!-- autofix-attempt -->\n") and marker in body.splitlines(), "the comment's marker")
+        want(f"- trace: {head} ({state}" in body, f"the comment's trace line: {body[-300:]!r}")
+    with open(os.path.join(wf.work, "runner", "record", "summary.md"), encoding="utf-8") as f:
+        summary = f.read()
+    want(marker in summary and f"- trace: {head} ({state}" in summary, "the job summary does not state the head digest")
+    return bad
+
+
+# ---------------------------------------------------------------- self-test: the drill must fail when it should
+# name -> (scenario, (old, new) in the workflow text, words a problem must contain). Each is a defect.
+MUTATIONS = {
+    "triage writes no events": ("honest", (' \\\n            --trace "$RUNNER_TEMP/trace/triage.jsonl"', ""),
+                                "run.claimed"),
+    "regate judges another file": ("honest", (
+        'TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"\n'
+        '          python3 -I "$TT" emit --job regate',
+        'TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/guard.out"\n'
+        '          python3 -I "$TT" emit --job regate'), "lineage"),
+    "the comment drops the trace line": ("honest", (
+        'if [ -s "$RUNNER_TEMP/heal-trace.md" ]; then echo; cat "$RUNNER_TEMP/heal-trace.md"; fi; ', ""),
+        "the comment's"),
+    "record only after a model ran": ("human", (
+        "if: always() && needs.triage.result != 'skipped'",
+        "if: always() && needs.agent.outputs.invoked == 'true'"), "published no heal-trace"),
+}
+
+
+def self_test(names=None) -> list:
+    """[(mutation, caught, what the drill said)]. A mutation is caught when its scenario fails for its reason."""
+    with open(WORKFLOW, encoding="utf-8") as f:
+        text = f.read()
+    out = []
+    with tempfile.TemporaryDirectory(prefix="heal-trace-drill-mutants-") as d:
+        for name in names or list(MUTATIONS):
+            scen, (old, new), words = MUTATIONS[name]
+            if text.count(old) != 1:
+                out.append((name, False, f"the mutation no longer matches the workflow once ({text.count(old)})"))
+                continue
+            path = os.path.join(d, re.sub(r"\W+", "-", name) + ".yml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text.replace(old, new))
+            said = "; ".join(run_scenario(scen, workflow=path)["problems"])
+            out.append((name, words in said, said[:600]))
+    return out
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--stub"]:
+        return stub_gh(argv[3], argv[5:])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("scenarios", nargs="*", help="default: all")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--self-test", action="store_true", help="also run broken copies of the workflow, which must fail "
+                                                             "(always run when no scenario is named)")
+    a = ap.parse_args(argv)
+    if a.list:
+        print("\n".join(SCENARIOS))
+        return 0
+    failed = 0
+    names = a.scenarios or list(SCENARIOS)
+    for name in names:
+        r = run_scenario(name, a.keep, a.verbose)
+        ok = not r["problems"]
+        failed += not ok
+        print(f"HEAL TRACE DRILL {'PASS' if ok else 'FAIL'}  {name}" + (f"   ({r['dir']})" if r["dir"] else ""))
+        for p in r["problems"]:
+            print(f"    {p}")
+        if not ok:
+            print("    jobs and steps: " + "; ".join(r["log"]))
+    missed = 0
+    if a.self_test or not a.scenarios:
+        for name, caught, said in self_test():
+            missed += not caught
+            print(f"SELF-TEST {'PASS' if caught else 'FAIL'}  broken workflow noticed: {name}"
+                  + ("" if caught else f"\n    the drill said: {said or '(nothing: it passed)'}"))
+    print(f"heal trace drill: {len(names) - failed} passed, {failed} failed"
+          + (f"; {missed} broken workflow(s) not noticed" if missed else ""))
+    return 1 if failed or missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
