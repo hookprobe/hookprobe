@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """ADR 0085 step T1: the jobs of factory.yml write a trace. JobTrace (a job's span kept across steps, stored
 artifacts, problems), the `trace.py job-start / emit / job-end` commands, the credential refusal, the record job's
 merge (trace.finish), the events run.py writes in the claim, agent, review and record jobs, and the workflow's
