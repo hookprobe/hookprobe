@@ -7,25 +7,15 @@ H3, done + reboot-proof). Supersedes the earlier draft; folds in the operator's 
 (PQC/crypto-agility), `security/crypt/README.md`.
 **Status reconciled 2026-11-12:** applies to the legacy Linux tier only (`legacy/linux-tier/`, path map `docs/PATHS.md`); heqk replaces Linux on every platform ([ADR 0047](0047-heqk-everywhere-on-device-mission-control.md), 2026-10-09). Status matches the ADR index (`docs/adr/README.md`, "Linux tier"); the decision text is unchanged.
 
-> **Amendment (operator, 2026-11-07) — licence.** The licence is **HookProbe Home and Research License with commercial dual licensing**,
-> matching `LICENSING.md` (this ADR previously said Apache-2.0). Reasons: nothing is published yet, so starting
-> strict keeps the option to loosen later (the reverse is impossible once code is out); HRL's network clause
-> blocks free-riding SaaS clones, and the commercial licence serves organisations that cannot accept HRL.
-> HookProbe keeps **sole copyright** — **no outside contributions until a CLA exists**. The dual-licensing terms
-> get **one legal review before the first public release**.
-
-> **Note (2026-11-14).** "Crown jewels" below means secret **data** at rest (keys, credentials, threat intel, model
-> weights, customer data), not proprietary software. All HookProbe software is HRL-1.0 (or commercial),
-> with no proprietary components; hardware designs are CERN-OHL-S-2.0 (`LICENSING.md`).
-
-> **Superseded licence (2026-12-14).** [ADR 0086](0086-source-available-licensing.md) replaced the HRL with the
-> **HookProbe Home and Research License 1.0**, in force from 14 December 2026: source-available, free for home use and
-> non-commercial university research, commercial licence for everything else. Earlier versions stay HRL-1.0.
-> Hardware designs stay CERN-OHL-S-2.0. The HRL wording above records the decision at the time.
+> **Licence (operator; current per [ADR 0086](0086-source-available-licensing.md), 2026-12-14).** HookProbe software is
+> under the **HookProbe Home and Research License 1.0** with a commercial licence for every other use (`LICENSING.md`;
+> this ADR first said Apache-2.0). FORENSICS SRL keeps **sole copyright**; no outside contributions without the inbound
+> licence in `CONTRIBUTING.md`. "Crown jewels" below means secret **data** at rest (keys, credentials, threat intel,
+> model weights, customer data), not proprietary software. Hardware designs are CERN-OHL-S-2.0 (`LICENSING.md`).
 
 ## The decision that resolves open-vs-closed
 
-**The OS stays OPEN (GitHub, HRL-1.0 + Commercial dual licence — see the 2026-11-07 amendment); the proprietary crown jewels are ENCRYPTED.** Open source is a
+**The OS source stays PUBLIC (GitHub, HookProbe Home and Research License + commercial licence); the proprietary crown jewels are ENCRYPTED.** Public source is a
 *trust* feature for a security product (auditability) — and dm-verity proves the public code is genuine
 ("code-signing"). Confidentiality is reserved for what's actually secret: **AI models, threat intel,
 TLS certs, API tokens, credentials, and customer operational/capture data.** This gives commercial-grade

@@ -120,15 +120,13 @@ only, under any patent claims the licensor can license that you would infringe b
 this licence allows. If you, or an organisation you act for, make a written claim that the software
 infringes a patent, this patent licence ends immediately.
 
-## 10. Third-party components and earlier versions
+## 10. Third-party components and scope
 
 Third-party components in the software keep their own licences, which prevail for those components (see
 LICENSING.md).
 
-Every revision of the HookProbe repository published before 14 December 2026 under the HookProbe Home and Research License remains
-available under that licence. The last such revision is commit `24307749e` (14 December 2026); this includes
-release v0.0-26 "Zamolxis". Commit `f94a797d1` applied this licence. That revision and every later revision or
-release that carries this licence are governed by this licence alone.
+This licence governs the HookProbe software, its model weights and HookProbe's own data in this repository, and
+every release of them, alone.
 
 ## 11. Violations and termination
 

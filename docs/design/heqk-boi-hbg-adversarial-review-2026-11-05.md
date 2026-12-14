@@ -228,5 +228,5 @@ ADR 0023 D1/D2/D4 (tri-state `decide()`, four drop classes, behavioural = no enf
 - GEM ring overflow (`rsr=0x7`) is invisible to the heartbeat's `drop/faults` (A7.7) — add `rx_overrun`.
 - `src_mac_hash` is the raw first four MAC octets (`events.rs:26-28`) — a misnomer in an exported field; evidence `dev:` ids are unkeyed FNV over raw IP with no tenant (`lib.rs:140-150`).
 - `responder-sim` binds `device_fp` to the device's self-claim (Q2-H1) — fix before any multi-device receiver.
-- `os/kernel/SECURITY.md` stale GDPR/"no profiling" claims; ADR 0007 Apache-2.0 vs HRL contradiction.
+- `os/kernel/SECURITY.md` stale GDPR/"no profiling" claims; ADR 0007 licence contradiction (resolved).
 - No eMMC endurance figure anywhere in-tree; EXT_CSD life-time fields are readable and unexported.

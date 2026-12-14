@@ -14,7 +14,7 @@
   <a href="https://github.com/hookprobe/hookprobe/network/members"><img src="https://img.shields.io/github/forks/hookprobe/hookprobe?style=flat-square&color=00ff9d" alt="Forks"/></a>
   <a href="https://github.com/hookprobe/hookprobe/issues"><img src="https://img.shields.io/github/issues/hookprobe/hookprobe?style=flat-square&color=ffaa00" alt="Issues"/></a>
   <img src="https://img.shields.io/badge/Version-5.1_Neural-00e5ff?style=flat-square" alt="Version 5.1 Neural"/>
-  <a href="https://github.com/hookprobe/hookprobe/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-HRL-1.0-blue?style=flat-square" alt="HRL License"/></a>
+  <a href="https://github.com/hookprobe/hookprobe/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-HookProbe_HRL--1.0-blue?style=flat-square" alt="HRL License"/></a>
 </p>
 
 <p align="center">
@@ -439,7 +439,7 @@ The demo dashboard gives you hands-on access to:
 
 ### Open Source Foundation
 
-The majority of HookProbe is open source under HRL-1.0:
+The majority of HookProbe is source-available under HRL-1.0:
 - Deployment scripts and configuration
 - Guardian product tier
 - Mesh communication layer
