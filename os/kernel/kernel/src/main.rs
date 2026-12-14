@@ -3228,8 +3228,8 @@ fn cm5_p9_probe() {
         if r1.phy_ctl15 != r2.phy_ctl15 { "<-- DIFF" } else { "same" });
     kprint!("   STATUS     0x4068: RC1={:#010x} RC2={:#010x}\n", r1.status, r2.status);
     kprint!("   LINK_STATE 0x00bc: RC1={:#010x} RC2={:#010x}\n", r1.link_state, r2.link_state);
-    kprint!("   SERDES PLL_LOCK  : RC1={} RC2={}  (RC2 should be locked — proves the MDIO read is valid)\n",
-        r1.pll_lock, r2.pll_lock);
+    #[cfg(not(feature = "cleanroom-drivers"))] kprint!("   SERDES PLL_LOCK  : RC1={} RC2={}  (RC2 should be locked — proves the MDIO read is valid)\n", r1.pll_lock, r2.pll_lock);
+    #[cfg(feature = "cleanroom-drivers")] kprint!("   SERDES PLL_LOCK  : not read in this build (cleanroom-drivers)\n");
     kprint!(" [P9] RC1 status before train={:#010x}; training (Path B: HEQK owns RC1)...\n",
         rtl8111::rc1_status());
     let d = rtl8111::rc1_train();

@@ -31,10 +31,10 @@ legacy Linux tier (parity notes, rule numbers, `legacy/linux-tier` ports) is not
 | Class | arch-aarch64/src | hboot/src | flashstub/src | other dirs | Total |
 |---|---|---|---|---|---|
 | A | 34 | 9 | 8 | 1 | 52 |
-| B | 2 | 1 | 0 | 7 | 10 |
+| B | 3 | 1 | 0 | 7 | 11 |
 | C | 10 | 2 | 0 | 6 | 18 |
 | D | 4 | 2 | 0 | 0 | 6 |
-| Total | 50 | 14 | 8 | 14 | 86 |
+| Total | 51 | 14 | 8 | 14 | 87 |
 
 Class D files: six. They are the six entries of build-plan item L0.2 (`rng200.rs`, `hboot/src/rng.rs`, the
 `gem.rs` RP1 block, the `rtl8111.rs` outbound window and MDIO read, `hboot/src/watchdog.rs`, the SDHCI config
@@ -132,6 +132,7 @@ Citations give our file:line. Quotes are the comment's own words.
 | `arch-aarch64/src/rp1_spi.rs` | RP1 SPI master (Synopsys DW_apb_ssi) | Synopsys DW_apb_ssi register facts | register facts | — | A |
 | `arch-aarch64/src/rp1_uartp.rs` | RP1 peripheral UART (PL011) | Arm PL011 register facts | register facts | — | A |
 | `arch-aarch64/src/rtl8111.rs` | RTL8111H Ethernet on external PCIe RC1, RC bring-up | own `gem.rs` (:3); `pcie-brcmstb.c` `brcm_pcie_mdio_read` (:196), `brcm_pcie_set_gen` rpi-6.6.y (:230), `brcm_pcie_set_outbound_win` (:377); Linux PERST timing (:305, :314); `r8169` (:470, :610); FreeBSD link-state register (:94) | "Mirrors Linux `brcm_pcie_mdio_read`" (:195); "Mirrors Linux `brcm_pcie_set_outbound_win`" (:377); "r8169's rtl_rar_set: unlock CFG9346, write MAC4" (:610) | `pcie-brcmstb.c` GPL-2.0+; `r8169_main.c` GPL-2.0-only; FreeBSD not verified | D |
+| `arch-aarch64/src/rtl8111_clean.rs` | RTL8111H outbound window (RC1 window 0) and station address; bench `cleanroom-drivers`; no SERDES MDIO readout | FreeBSD `sys/arm/broadcom/bcm2835/bcm2838_pci.c`; FreeBSD `if_re.c` / `if_rlreg.h` register facts | "register facts only, no code" (module doc) | ISC; BSD-4-Clause (facts only) | B |
 | `arch-aarch64/src/sdhci.rs` | SDHCI v3 helper layer (base-parameterized) | own `cyw43.rs` (:3, :189, :251, :298, :348); Linux `sdhci_set_transfer_mode` (:340); `caps` / bench `set_bus` (2026-12-03): SD Host Controller Simplified Specification v4.20 §2.2.11 (Host Control 1) and §2.2.26 (Capabilities), no driver source consulted | "a faithful TRANSCRIPTION of the metal-proven SDHCI knowledge in `cyw43.rs`" (:3); "Matches Linux `sdhci_set_transfer_mode`" (:340) | `sdhci.c` GPL-2.0-or-later | C |
 | `arch-aarch64/src/semihosting.rs` | Arm semihosting exit (QEMU) | Arm semihosting; PSCI | specification facts | — | A |
 | `arch-aarch64/src/smccc.rs` | SMCCC over HVC: PSCI, TRNG (cloud tier) | Arm DEN0098 (:2); Linux `smccc_trng` (:3); Linux `psci_init_smccc` (:15) | "(the Linux `psci_init_smccc` procedure)" (:15) | `psci.c` GPL-2.0-only; `smccc.c` GPL-2.0-only | C |
