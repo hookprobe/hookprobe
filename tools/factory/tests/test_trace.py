@@ -84,7 +84,8 @@ class Scratch(unittest.TestCase):
         a = self.emitter("agent")
         span = tr.new_span_id()
         a.emit("context.assembled", "ok", span_id=span, parent_span_id=self.root,
-               outputs=[{"digest": D_PROMPT, "role": "prompt"}], occurred_at="2026-12-13T16:42:02Z")
+               outputs=[{"digest": D_PROMPT, "role": "prompt"}], attrs={"lessons_injected": ["0002"]},
+               occurred_at="2026-12-13T16:42:02Z")
         req = a.emit("model.request", "ok", parent_span_id=span, inputs=[{"digest": D_PROMPT, "role": "prompt"}],
                      actor={"kind": "agent", "id": "claude", "model": "m:free", "credential_scope": "gateway"},
                      attrs={"provider": "gateway", "endpoint_host": "gateway.example"}, occurred_at="2026-12-13T16:42:03Z")
