@@ -459,6 +459,18 @@ impl Opening {
         Ok(data)
     }
 
+    /// A chunk the caller already has in the clear, from a download that stopped ([`crate::Download::resume`]):
+    /// `data` is what [`Opening::chunk`] returned for it then. In order, like the others. Nothing is checked
+    /// here; [`Opening::finish`] fails if any held chunk is not what the object holds.
+    pub fn held(&mut self, index: u16, data: &[u8]) -> Result<(), Error> {
+        if index != self.next || index >= self.content.chunks {
+            return Err(Error::Open);
+        }
+        self.tree.chunk(data)?;
+        self.next += 1;
+        Ok(())
+    }
+
     /// The object is whole: every chunk the manifest names was opened, and their root is the manifest's.
     pub fn finish(self) -> Result<(), Error> {
         if self.next == self.content.chunks && self.tree.root() == self.content.root {

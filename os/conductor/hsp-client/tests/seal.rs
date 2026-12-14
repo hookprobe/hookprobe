@@ -257,6 +257,26 @@ fn an_object_is_whole_only_when_every_chunk_opened_in_order() {
     assert_eq!(run(&Content { chunks: 4, ..good }, &all), (vec![0, 1, 2, 3], Err(Error::Open)));
     assert_eq!(run(&Content { chunks: 6, ..good }, &all).1, Err(Error::Open));
     assert_eq!(run(&Content { root: [1; 32], ..good }, &all), (vec![0, 1, 2, 3, 4], Err(Error::Open)));
+    // Taken up again: chunks 0 and 1 are held in the clear, the rest opened. A held chunk that is not the
+    // object's is seen at the end; a held chunk out of order is refused.
+    let resumed = |held: [&[u8]; 2]| {
+        let mut stored = stored_with(&good);
+        let (mut o, _) = Opening::new(&ns, &PLACE, &mut stored).unwrap();
+        assert_eq!(o.held(1, held[1]), Err(Error::Open));
+        for (i, h) in held.iter().enumerate() {
+            o.held(i as u16, h).unwrap();
+        }
+        for i in 2..5 {
+            o.chunk(i as u16, &mut sealed_chunks[i].clone()).unwrap();
+        }
+        assert_eq!(o.held(5, held[0]), Err(Error::Open));
+        o.finish()
+    };
+    assert_eq!(resumed([&parts[0], &parts[1]]), Ok(()));
+    assert_eq!(resumed([&parts[0], &parts[0]]), Err(Error::Open));
+    let mut other = parts[1].clone();
+    other[7] ^= 1;
+    assert_eq!(resumed([&parts[0], &other]), Err(Error::Open));
     // An object of no chunks is whole at once, with the root of nothing.
     assert_eq!(run(&Content { chunks: 0, root: Tree::new().root() }, &[]), (vec![], Ok(())));
     // The wrong namespace key opens nothing.
