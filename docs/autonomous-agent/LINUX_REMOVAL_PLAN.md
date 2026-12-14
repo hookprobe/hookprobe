@@ -63,7 +63,7 @@ deletion only, no history rewrite (D2); Linux-only ADRs stay with a "Retired" st
 
 | Step | PR | Content | Size | Owner |
 |---|---|---|---|---|
-| 0 | #1386 | Delete `docs/architecture/Readme.md` (done, draft) | 13 files | agent |
+| 0 | #1386 | Delete `docs/architecture/Readme.md` (done, merged) | 13 files | agent |
 | 1 | L1 | Move the CM5 `.dtb` out of `legacy/`, repoint `make-cm5-heqk-disk.sh`, prove identical disk image | 3 files | operator / release-engineer |
 | 2 | L5 + MC comments | `appliance/` READMEs; `plannerApi.ts` / `dnsLive.ts` comments; drop `PUBLIC_PLANNER_API_BASE` Linux example | ~5 files | agent |
 | 3a | **Delete `legacy/v1/`** (D1), after moving L7 | `git rm -r legacy/v1`, `fingerbank.py` → `os/build/fpgen/` | 1,178 files | agent |
