@@ -58,7 +58,7 @@ Protection is therefore entirely legal (ADR 0086 D3):
 
 - the HRL;
 - the commercial agreement;
-- the trade mark;
+- the HookProbe name and marks (reserved, LICENSE §8);
 - if counsel advises, patents for the techniques worth protecting.
 
 Secrecy applies only to security material: signing keys, seeds, device secrets and credentials, which never enter

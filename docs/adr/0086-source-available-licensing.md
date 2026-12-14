@@ -85,7 +85,7 @@ integrations, OEM/white-label, MSSP, SaaS, and support and update entitlements, 
 Competitors are excluded from standard commercial terms unless FORENSICS SRL approves in writing. "Competitor" is
 defined in the commercial agreement (Phase 1).
 
-### D3 — One public repository; protection is the licence and the trade mark
+### D3 — One public repository; protection is the licence and the HookProbe marks
 
 **Operator, 2026-12-14: there is no private repository. All work is public, in `hookprobe/hookprobe`.**
 
@@ -104,7 +104,7 @@ They stay public instead, under the HRL. Their protection is legal, not secrecy:
 
 - the HRL (no commercial or competing use, no distribution, no derivatives);
 - the commercial agreement;
-- the HookProbe trade mark (EUTM filing, Phase 1).
+- the HookProbe name and marks, which are reserved (LICENSE §8).
 
 What this does and does not protect:
 
@@ -180,7 +180,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 | Phase | Work | Status |
 |---|---|---|
 | 0 · Ownership | Copyright holders, contributors, CLAs, AGPL and third-party map | **Done 2026-12-14:** all first-party code is FORENSICS SRL; no third-party AGPL code; GPL device-tree sources and Cypress firmware isolated under `os/drivers/firmware/` |
-| 1 · Legal | Counsel reviews the licence text; enterprise agreement; competitor definition; governing law; trademark and patents | **Next.** Register the HookProbe trade mark (EUTM, classes 9/42/38) |
+| 1 · Legal | Counsel reviews the licence text; enterprise agreement; competitor definition; governing law; trademark and patents | **Next:** counsel review |
 | 2 · Boundaries | Classify components; decide public vs private | **Done 2026-12-14:** one public repository; nothing moves (D3, §4) |
 | 3 · Migration | New licence metadata (**this change**: 1,036 headers, 72 manifests, LICENSE, LICENSING.md); amend ADR 0064 D6; publish policy | In progress |
 | 4 · Compliance | The gates in §7.5 | Open |
@@ -216,7 +216,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 
 - HookProbe is no longer open source (OSI). Community contributions and some goodwill will drop.
 - The AGPL snapshot up to this change remains forkable, including commercially with published source.
-- All source is public. Ideas and techniques can be learned and independently re-implemented. Only the licence (code and weights), the trade mark and, if pursued, patents protect HookProbe.
+- All source is public. Ideas and techniques can be learned and independently re-implemented. Only the licence (code and weights), the HookProbe name and marks and, if pursued, patents protect HookProbe.
 - A custom licence costs more legal review than a standard one, and enforcement costs money.
 
 ## 10. Acceptance criteria
@@ -227,7 +227,6 @@ component or publish protected IP.** All licensing and release-boundary changes 
 - [x] Historical AGPL and CERN-OHL rights documented (`LICENSING.md`).
 - [x] Licence metadata migrated; SPDX gate and cargo-deny green.
 - [x] Repository boundaries decided: one public repository (D3, §4).
-- [ ] HookProbe trade mark filed (EUTM).
 - [ ] The §8 follow-ups (model licence gate, UI copy) shipped.
 - [ ] The public licensing statement describes every component accurately.
 
