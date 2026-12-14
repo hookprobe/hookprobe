@@ -1,7 +1,7 @@
 # Source and licence for the CM5 device tree
 
 This file is third-party: it is **not** HookProbe software and is **not** covered by HookProbe's
-AGPL-3.0 licence. It is a separate file that sits next to the heqk image on the boot partition (it is
+licence. It is a separate file that sits next to the heqk image on the boot partition (it is
 not linked into heqk), and it is redistributed under the licence of the sources it was compiled from.
 
 ## The file
