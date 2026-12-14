@@ -69,6 +69,9 @@ pub fn lookup(id: u16) -> Option<RuleInfo> {
         140 => r("DHCP message flood from one device", "dhcp_flood", "", SEV_LOW),
         141 => r("Rogue DHCP or DHCPv6 server on the LAN", "rogue_dhcp", "T1557.003", SEV_HIGH),
         142 => r("DHCP request for another device's address refused (chaddr spoof)", "dhcp_spoof", "", SEV_LOW),
+        143 => r("ICMP redirect sent by a LAN device", "icmp_redirect", "T1557", SEV_HIGH),
+        144 => r("IPv6 neighbour spoofing (an address claimed by a new MAC)", "nd_spoof", "T1557", SEV_HIGH),
+        145 => r("IPv6 override Neighbour Advertisement storm", "nd_spoof", "T1557", SEV_MEDIUM),
         129 => r("Inspection reduced under load (behaviour detectors paused; no traffic dropped)", "inspection_shed", "", SEV_LOW),
         201 => r("TCP NULL scan", "port_scan", "T1046", SEV_MEDIUM),
         202 => r("TCP FIN scan", "port_scan", "T1046", SEV_MEDIUM),
@@ -94,5 +97,5 @@ pub fn lookup_or_generic(id: u16) -> RuleInfo {
 /// `events::Event::src`) or, for rule 129 (inspection shed), a count of frames (audit D8, 2026-12-09: it was
 /// rendered and attributed as an address).
 pub fn src_is_mac_hash(id: u16) -> bool {
-    matches!(id, 121..=123 | 129 | 137..=142)
+    matches!(id, 121..=123 | 129 | 137..=145)
 }
