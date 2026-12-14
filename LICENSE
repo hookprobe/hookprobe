@@ -2,9 +2,8 @@
 
 SPDX identifier: `LicenseRef-HookProbe-HRL-1.0`
 
-> **DRAFT, pending legal review (ADR 0086).** The operator chose this licence on 2026-12-14. Its wording
-> has not yet been approved by counsel. Until counsel approves it, this text states FORENSICS SRL's
-> intent and may change before the first release that ships under it.
+In force from 14 December 2026 (ADR 0086). FORENSICS SRL may publish revised versions of this licence; a revision
+applies only to versions of the software published under it.
 
 Copyright © 2024–2026 FORENSICS SRL. All rights reserved except as granted below.
 HookProbe™ is a brand of FORENSICS SRL.
