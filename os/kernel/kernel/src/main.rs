@@ -21295,8 +21295,8 @@ impl neuro_hnx::Platform for KernelModelTrust {
         ed25519_compact::PublicKey::new(*engine_gate::PK).verify(m, &s).is_ok()
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        // ADR 0086: HookProbe weights are LicenseRef-HookProbe-HRL-1.0; bundles signed before it say HRL-1.0.
-        matches!(spdx, b"LicenseRef-HookProbe-HRL-1.0" | b"LicenseRef-HookProbe-HRL-1.0")
+        // ADR 0086: HookProbe weights are LicenseRef-HookProbe-HRL-1.0.
+        spdx == b"LicenseRef-HookProbe-HRL-1.0"
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         1

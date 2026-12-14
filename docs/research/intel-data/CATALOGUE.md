@@ -323,7 +323,6 @@ Sources: COMMERCIAL 12, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 |---|---|---|---|---|---|---|
 | `abusech-cc0-ai-clause` | OPEN | yes | requires_agreement | yes | no | Data stated as CC0, but ToU section 7.3 bans AI training on any abuse.ch Data without Spamhaus written consent: ship as live intel, do not train. |
 | `abusech-platforms-tou` | RESTRICTED | requires_agreement | requires_agreement | no | no | Free tier is non-profit only; commercial use needs an abuse.ch-Spamhaus Alliance subscription; section 7.3 forbids AI training without Spamhaus written consent. |
-| `hookprobe-hrl-1.0` | OPEN | yes | yes | yes | no | HookProbe's own data published before 2026-12-14; those grants stand (ADR 0086 section 5). Fields record HookProbe's rights as copyright holder (FORENSICS SRL). |
 | `alienvault-otx-terms` | RESTRICTED | no | unclear | no | no | Per-source terms from the feeds research pass. |
 | `apache-2.0` | OPEN | yes | yes | yes | no |  |
 | `aptnotes-terms` | UNKNOWN | unclear | unclear | no | no | From the 2026-11-21 licence check of an operator-supplied source list. Repo has no licence; each linked vendor PDF keeps its publisher's copyright. |

@@ -46,7 +46,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
     "CC0-1.0",
-    # No copyleft: a third-party GPL/HRL crate would bind the HookProbe
+    # No copyleft: a third-party copyleft crate would bind the HookProbe
     # licence (ADR 0086). First-party crates are skipped by [licenses.private].
 ]
 
