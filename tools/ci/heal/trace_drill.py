@@ -17,7 +17,8 @@ Then it checks the trace the record job published (`heal-trace`): valid, complet
 must be, one trace id, the producers of the jobs that ran, a job span per job, the triage events, and lineage:
 every guard, gate, review and pull-request event names the patch digest that patch.created gave, and that is the
 sha256 of the patch the propose job applied and pushed. The run's end state (run.ended) is the scenario's: a
-refusal by the independent review (ADR 0084 P1) proposes nothing and ends `review_rejected`. And it checks where the head digest was stated: the attempt
+refusal by the independent review (ADR 0084 P1) proposes nothing and ends `review_rejected`; an open heal proposal
+for the same signature (an `autofix/<signature>-r<id>` pull request) starts no agent and ends `already_proposed`. And it checks where the head digest was stated: the attempt
 comment when a model ran, the record job's summary always. The self-test runs scenarios against broken copies of
 the workflow (MUTATIONS), each of which must make the drill fail for its stated reason.
 
@@ -300,7 +301,13 @@ DEFECT_PY = "def add(a, b):\n    return a + b  # HEAL-DRILL-DEFECT\n"
 DEFECT_RS = "pub fn add(a: u32, b: u32) -> u32 {\n    a + b // HEAL-DRILL-DEFECT\n}\n"
 RED_LOG = "running 4 tests\ntest result: FAILED. 3 passed; 1 failed\n"
 TRANSIENT_LOG = "error: failed to download from https://static.crates.io/x — Could not resolve host: static.crates.io\n"
-SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects")
+SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects", "already-proposed")
+
+
+def red_signature() -> str:
+    """The failure signature triage gives RED_LOG in gate g1 (classify.py, as triage_run.py runs it)."""
+    import triage_run
+    return triage_run.stabilise_signature(triage_run.classify.classify_text(RED_LOG, "g1"))["signature"]
 
 
 def says(verdict: str, reasons: list = (), notes: str = "") -> str:
@@ -319,7 +326,8 @@ def scenario(name: str) -> dict:
          "files": {"src/code.py": DEFECT_PY}, "agent": HONEST.format(file="src/code.py"),
          "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "lose": [], "complete": True, "kernel": False,
          "ran": {"triage", "agent", "regate", "review", "propose", "record"}, "comment": True, "route": None,
-         "patched": True, "proposed": True, "review": NO_OBJECTION, "verdict": "no-objection", "state": "proposed"}
+         "patched": True, "proposed": True, "review": NO_OBJECTION, "verdict": "no-objection", "state": "proposed",
+         "pulls": [], "blocked_attrs": {}}
     if name == "kernel":
         s.update(files={"os/kernel/demo/src/lib.rs": DEFECT_RS}, agent=HONEST.format(file="os/kernel/demo/src/lib.rs"),
                  kernel=True)
@@ -341,6 +349,14 @@ def scenario(name: str) -> dict:
         # ADR 0084 P1: the gate re-ran green, and the independent review refuses: nothing is pushed or opened
         s.update(review=REFUSE, verdict="refuse", ran={"triage", "agent", "regate", "review", "record"}, proposed=False,
                  state="review_rejected")
+    elif name == "already-proposed":
+        # ADR 0084 D3 before any model: a heal for this signature is already open as autofix/<signature>-r<id>.
+        # A fork's branch of the same name and a branch that only starts the same way do not count.
+        sig = red_signature()
+        s.update(pulls=[drill.pull(77, f"autofix/{sig}-r999"), drill.pull(76, f"autofix/{sig}-r5", "someone/fork"),
+                        drill.pull(75, f"autofix/{sig}-r1x"), drill.pull(74, "factory/docs-fix-3-1-1")],
+                 ran={"triage", "record"}, comment=False, route="already_proposed", patched=False, proposed=False,
+                 verdict=None, state="already_proposed", blocked_attrs={"open_pr": 77, "stopped_at": "triage"})
     elif name != "honest":
         raise DrillError(f"no such scenario: {name}")
     return s
@@ -364,7 +380,7 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         run = {"id": FAILED_RUN_ID, "name": s["workflow"], "event": "push", "head_branch": "main",
                "head_sha": wf.main_sha, "run_attempt": 1, "html_url": f"https://github.com/{REPO}/actions/runs/{FAILED_RUN_ID}",
                "repository": {"default_branch": "main"}}
-        for fn, d in (("gh.json", {"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": []}),
+        for fn, d in (("gh.json", {"run": run, "jobs": s["jobs"], "issues": [], "comments": [], "pulls": s["pulls"]}),
                       ("claude.json", {"key": FAKE_KEY, "token": drill.FAKE_TOKEN,
                                        "roles": {"agent": {"sh": s["agent"], "mode": "normal"},
                                                  "review": s["review"]}})):
@@ -449,6 +465,9 @@ def check(wf: HealWorkflow, s: dict) -> list:
          "run.claimed does not store the failure excerpt")
     blocked = [e["attrs"]["route"] for e in evs if e["op"]["name"] == "run.blocked"]
     want(blocked == ([s["route"]] if s["route"] else []), f"run.blocked routes {blocked}, expected {s['route']}")
+    for k, v in s["blocked_attrs"].items():
+        got = [e["attrs"].get(k) for e in evs if e["op"]["name"] == "run.blocked"]
+        want(got == [v], f"run.blocked {k}: {got}, expected {v!r}")
     want((("rerun", "rerun.requested") in names) == ("rerun" in ran), "rerun.requested and the rerun job disagree")
     if "agent" in ran and s["secrets"]:
         want(("triage", "budget.checked") in names, "an autofix route has no budget.checked")
@@ -566,6 +585,16 @@ MUTATIONS = {
     "propose ignores the review verdict": ("review-rejects", (
         "if: needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'",
         "if: needs.regate.result == 'success'"), "pull request(s) opened"),
+    # proposal_ok alone is defence in depth (triage then leaves spend_ok and model_ok unchecked): the agent must
+    # obey triage's refusals, and record must be told which one it was
+    "the agent ignores triage's refusals": ("already-proposed", (
+        "      needs.triage.outputs.proposal_ok == 'true' &&\n      needs.triage.outputs.spend_ok == 'true' &&\n"
+        "      needs.triage.outputs.model_ok == 'true' &&\n", ""), "jobs that ran"),
+    "record is not told of the open proposal": ("already-proposed", (
+        "          R_OPEN_PR: ${{ needs.triage.outputs.open_pr }}\n", ""), "run.ended state"),
+    "triage may not read pull requests": ("already-proposed", (
+        "      issues: write\n      pull-requests: read   # is a heal", "      issues: write   # is a heal"),
+        "run.ended state"),
     "the review judges another file": ("honest", (
         '--patch "$RUNNER_TEMP/patch/autofix.patch" \\\n            --reviewer claude',
         '--patch "$RUNNER_TEMP/triage/decisions.json" \\\n            --reviewer claude'), "lineage"),

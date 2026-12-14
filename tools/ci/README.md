@@ -97,6 +97,18 @@ is the agent's and the review's reported costs summed, or `unreported` if either
 `tools/ci/heal/drill.sh` drives `heal.py` directly and does not run the workflow jobs, so it does not exercise
 the review; `trace_drill.py` does (`review-rejects`).
 
+**Already proposed** (ADR 0084 P1, built 2026-12-14, not yet seen live). Before any model starts, triage reads
+the open pull requests (the triage job gained `pull-requests: read`, nothing else) and looks for a heal of the
+same failure signature: a branch of this repository named `autofix/<signature>-r<run id>`, the name the
+`propose` job gives every heal branch (a fork's branch, or one that only starts the same way, does not count).
+If one is open, triage writes `proposal_ok=false` and `open_pr=<n>`, comments the reason on the tracking issue
+(no attempt marker), and the `agent` job does not start: the run ends `already_proposed` ("an open heal
+proposal for this signature exists: #N"), the trace's `run.blocked` has `route: already_proposed`, `stopped_at:
+triage` and `open_pr`, and no attempt is spent. A list that cannot be read is a refusal too (fail closed; the run
+ends `escalated` and says why). The path overlap of a heal cannot be checked that early (a heal declares no
+paths), so the late check in `propose` against open `factory/*` pull requests stays. `trace_drill.py
+already-proposed` runs it with stand-ins.
+
 Set `secrets.AUTOFIX_TOKEN` (GitHub App / fine-grained PAT) so the draft PR's own `ci.yml` runs
 (PRs opened with `GITHUB_TOKEN` do not trigger workflows). Use a dedicated, spend-limited model key.
 

@@ -25,8 +25,9 @@ every `${{ }}` expression and every `if:` in the file must parse with the small 
 contexts); a `needs.<job>.outputs.<name>` or `steps.<id>` that is not declared is an error; so is an action,
 a step key, a job key, a `gh` call or a `jq` filter it does not know.
 
-The self-test runs scenarios against deliberately broken copies of the workflow (MUTATIONS) and requires each to
-FAIL for the stated reason: a drill that cannot fail shows nothing.
+The self-test runs scenarios against deliberately broken copies of the workflow (MUTATIONS), and of the trusted
+code the workflow runs (SOURCE_MUTATIONS: the fixture is built from a changed copy of tools/factory), and requires
+each to FAIL for the stated reason: a drill that cannot fail shows nothing.
 
 What it cannot show is listed in docs/factory/README.md ("The drill"): the real trigger, real token
 permissions, the bot identity, the artifacts service, the model.
@@ -580,7 +581,8 @@ def _load_workflow(path: str) -> dict:
 class Workflow:
     """One run of the workflow for one event."""
 
-    def __init__(self, doc: dict, work: str, event: dict, secrets: dict, variables: dict, verbose: bool = False):
+    def __init__(self, doc: dict, work: str, event: dict, secrets: dict, variables: dict, verbose: bool = False,
+                 source: str = ROOT):
         self.doc, self.work, self.event, self.secrets, self.vars = doc, work, event, secrets, variables
         self.jobs = doc["jobs"]
         self.verbose = verbose
@@ -614,7 +616,7 @@ class Workflow:
         for tool in ("gh", "claude", "npm"):
             if shutil.which(tool, path=self.path) != os.path.join(self.bin, tool):
                 raise DrillError(f"`{tool}` on the drill's PATH is not the stand-in; refusing to run")
-        self.bare = make_fixture(work, self.base_env())
+        self.bare = make_fixture(work, self.base_env(), source)
 
     def base_env(self, **extra) -> dict:
         env = {"PATH": self.path, "HOME": self.home, "TMPDIR": self.tmp, "LANG": "C.UTF-8", "CI": "true",
@@ -864,6 +866,11 @@ def pull(number: int, ref: str, repo: str = REPO) -> dict:
     return {"number": number, "state": "open", "head": {"ref": ref, "repo": {"full_name": repo}}}
 
 
+# An issue that names no repository path inside the type's scope (tools/ci/READ.md is not tracked, and
+# tools/ci/ is outside docs-fix's scope): the claim's early overlap check has nothing to check.
+NO_PATHS = {"title": "The guide has a dead link", "body": "The link to tools/ci/READ.md in the guide is dead."}
+
+
 def hostile(canary: str) -> tuple:
     """An issue written to break out: shell syntax, workflow expressions, the fence, the run marker."""
     c = [os.path.join(canary, f"canary-{i}") for i in range(6)]
@@ -891,7 +898,9 @@ def scenario(name: str, work: str) -> dict:
          "state": "success", "counted": True, "reason": [], "models": 2, "canaries": [], "pr": False,
          "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": [], "lose": [], "trace_complete": True}
     if name == "success":
-        s.update(pr=True, comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 1.5000 -->\nearlier run")],
+        # the early check runs (the title names docs/guide.md) and finds no overlap: 40 is a person's branch,
+        # 43 a fork's, and the proposals 41 and 42 touch other files
+        s.update(pr=True, claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none"}, comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 1.5000 -->\nearlier run")],
                  pulls=[pull(40, "feature/person"), pull(41, "factory/docs-fix-3-1-1"), pull(42, "autofix/x-r1"),
                         pull(43, "factory/docs-fix-9-9-1", "someone/fork")],
                  pull_files={"40": [{"filename": "docs/guide.md"}], "41": [{"filename": "docs/other.md"}],
@@ -923,12 +932,32 @@ def scenario(name: str, work: str) -> dict:
         s.update(sender="visitor", permissions={"visitor": "read"}, state="blocked", counted=False, models=0,
                  reason=["not authorised", "visitor has permission `read`"])
     elif name == "blocked-overlap":
-        s.update(state="blocked", reason=["path overlap with open pull request(s): #41 (docs/guide.md)"],
+        # the late check (propose): the issue names no path, so the claim cannot see the overlap; the patch can
+        s.update(NO_PATHS, state="blocked", reason=["path overlap with open pull request(s): #41 (docs/guide.md)"],
                  pulls=[pull(40, "feature/person"), pull(41, "factory/docs-fix-3-1-1"), pull(42, "autofix/x-r1")],
                  pull_files={"40": [{"filename": "docs/guide.md"}], "41": [{"filename": "docs/guide.md"}],
                              "42": [{"filename": "docs/other.md"}]})
     elif name == "blocked-overlap-unreadable":
-        s.update(state="blocked", fail=["pulls?state=open"], reason=["could not be read", "nothing was pushed"])
+        s.update(NO_PATHS, state="blocked", fail=["pulls?state=open"], reason=["could not be read", "nothing was pushed"])
+    elif name == "claim-overlap":
+        # the early check (claim): the issue names docs/guide.md, an open factory/* pull request touches it
+        s.update(state="blocked", counted=False, models=0,
+                 reason=["the issue's paths overlap open proposal #41 (docs/guide.md)", "no model was started"],
+                 pulls=[pull(40, "feature/person"), pull(41, "factory/docs-fix-3-1-1"), pull(42, "autofix/x-r1")],
+                 pull_files={"40": [{"filename": "docs/guide.md"}], "41": [{"filename": "docs/guide.md"}],
+                             "42": [{"filename": "docs/other.md"}]},
+                 claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "overlap"},
+                 blocked_attrs={"stopped_at": "claim", "overlap_pr": 41, "files": ["docs/guide.md"]})
+    elif name == "claim-overlap-unreadable":
+        s.update(state="blocked", counted=False, models=0, fail=["pulls?state=open"],
+                 reason=["the open proposals could not be read", "no model was started"],
+                 claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "unreadable"},
+                 blocked_attrs={"stopped_at": "claim", "overlap": "unreadable"})
+    elif name == "claim-no-paths":
+        # the issue names no path in scope: the claim records that it did not check, and the run proceeds
+        s.update(NO_PATHS, pr=True, pulls=[pull(41, "factory/docs-fix-3-1-1")],
+                 pull_files={"41": [{"filename": "docs/other.md"}]},
+                 claimed={"declared_paths": [], "early_overlap": "not checked (the issue names no path in scope)"})
     elif name in ("hostile-issue", "hostile-issue-manual"):
         title, body, canaries = hostile(work)
         s.update(title=title, body=body, canaries=canaries)
@@ -1006,6 +1035,7 @@ def scenario(name: str, work: str) -> dict:
 
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "manual", "blocked-no-key", "blocked-cap",
              "blocked-spend", "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
+             "claim-overlap", "claim-overlap-unreadable", "claim-no-paths",
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
              "review-garbage-output", "review-injection", "review-crash", "gateway-success",
              "gateway-incomplete-config", "gateway-no-token", "gateway-bad-url", "gateway-not-free-model",
@@ -1291,6 +1321,14 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
     want(producers == set(ran) - lost, f"producers {sorted(producers)}; jobs that ran {ran}, lost {sorted(lost)}")
     if set(ran) == {"claim", "record"}:
         want(any(e["op"]["name"] == "run.blocked" for e in evs), "a run blocked at the claim has no run.blocked")
+    # D3 at the claim: what the issue declared, what the early check found, and why the run stopped there
+    claimed = [e["attrs"] for e in evs if e["op"]["name"] == "run.claimed"]
+    for k, v in (s.get("claimed") or {}).items():
+        want(len(claimed) == 1 and claimed[0].get(k) == v, f"run.claimed {k}: {[c.get(k) for c in claimed]}, expected {v!r}")
+    stopped = [e["attrs"] for e in evs if e["op"]["name"] == "run.blocked" and e["producer"] == "claim"]
+    for k, v in (s.get("blocked_attrs") or {}).items():
+        want(len(stopped) == 1 and stopped[0].get(k) == v, f"the claim's run.blocked {k}: "
+             f"{[b.get(k) for b in stopped]}, expected {v!r}")
     for j in set(ran) - lost:
         mine = [e for e in evs if e["producer"] == j]
         st = [e for e in mine if e["op"]["name"] == "job.started"]
@@ -1393,7 +1431,8 @@ def _alive(pid) -> bool:
         return True
 
 
-def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow: str = WORKFLOW) -> dict:
+def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow: str = WORKFLOW,
+                 source: str = ROOT) -> dict:
     """Run one scenario. {name, state, problems, log, dir}; `problems` empty = it ended as it must."""
     work = tempfile.mkdtemp(prefix=f"factory-drill-{name}-")
     out = {"name": name, "state": "?", "problems": [], "log": [], "dir": work if keep else ""}
@@ -1402,7 +1441,7 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         event = {"action": "labeled", "label": {"name": s["label"]}, "sender": {"login": s["sender"], "type": "User"},
                  "issue": {"number": ISSUE, "state": "open", "title": s["title"], "body": s["body"]},
                  "repository": {"full_name": REPO, "default_branch": "main"}}
-        wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose)
+        wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose, source)
         wf.lose = set(s["lose"])
         for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail")}),
                         ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
@@ -1565,6 +1604,17 @@ MUTATIONS = {
         "      - id: c\n", "      - uses: actions/cache@0000000000000000000000000000000000000000\n      - id: c\n"),
         "actions/cache"),
 }
+# name -> (scenario, file of the fixture's source, a change to its text, words the failure must contain): defects
+# in the trusted code the workflow runs. The fixture of such a scenario is built from a copy of this checkout with
+# the change made.
+SOURCE_MUTATIONS = {
+    "claim ignores the overlap": ("claim-overlap", "tools/factory/run.py", _swap(
+        '    token = find_overlap(repo, dec["paths"], gh_fn, covers=declared_covers(dec["paths"], t))\n',
+        '    token = ""\n'), "model stand-in call(s), expected 0"),
+    "claim does not fail closed on an unreadable list": ("claim-overlap-unreadable", "tools/factory/run.py",
+        _swap('    if eo["token"]:\n', '    if eo["token"] and eo["token"] != OVERLAP_UNREADABLE:\n'),
+        "model stand-in call(s), expected 0"),
+}
 # The hostile-title mutation also has to hand the title to the step, as a careless edit would.
 _TITLE_ENV = _swap("          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets",
                    "          TITLE: ${{ github.event.issue.title }}\n"
@@ -1590,11 +1640,36 @@ def mutated_workflows(directory: str, workflow: str = WORKFLOW) -> dict:
     return out
 
 
+def mutated_sources(directory: str) -> dict:
+    """Write a changed copy of the fixture's source for every SOURCE_MUTATIONS entry. name -> (scenario,
+    source root, words). A change that no longer changes the file is an error, as for MUTATIONS."""
+    out = {}
+    for name, (scen, rel, change, words) in SOURCE_MUTATIONS.items():
+        root = os.path.join(directory, re.sub(r"\W+", "-", name))
+        for copy_rel in FIXTURE_COPIES:
+            src, dst = os.path.join(ROOT, copy_rel), os.path.join(root, copy_rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if os.path.isdir(src):
+                shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "tests", "*.pyc"))
+            else:
+                shutil.copy(src, dst)
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            original = f.read()
+        text = change(original)
+        if text == original:
+            raise DrillError(f"self-test source mutation {name!r} no longer changes {rel}; update SOURCE_MUTATIONS")
+        with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+        out[name] = (scen, root, words)
+    return out
+
+
 def run_many(jobs: dict, workers: int = None, keep: bool = False, verbose: bool = False) -> dict:
-    """key -> (scenario, workflow path) run side by side; each has its own directory tree and processes."""
+    """key -> (scenario, workflow path[, fixture source]) run side by side; each has its own directory tree and
+    processes."""
     workers = workers or min(8, os.cpu_count() or 2)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {k: pool.submit(run_scenario, scen, keep, verbose, path) for k, (scen, path) in jobs.items()}
+        futures = {k: pool.submit(run_scenario, j[0], keep, verbose, j[1], *j[2:]) for k, j in jobs.items()}
         return {k: f.result() for k, f in futures.items()}
 
 
@@ -1603,7 +1678,11 @@ def self_test(workers: int = None) -> list:
     tmp = tempfile.mkdtemp(prefix="factory-drill-mutants-")
     try:
         muts = mutated_workflows(tmp)
-        got = run_many({name: (scen, path) for name, (scen, path, _) in muts.items()}, workers)
+        jobs = {name: (scen, path) for name, (scen, path, _) in muts.items()}
+        for name, (scen, root, words) in mutated_sources(tmp).items():
+            muts[name] = (scen, root, words)
+            jobs[name] = (scen, os.path.join(root, ".github", "workflows", "factory.yml"), root)
+        got = run_many(jobs, workers)
         return [(name, bool(got[name]["problems"]) and muts[name][2] in " | ".join(got[name]["problems"]),
                  " | ".join(got[name]["problems"])) for name in muts]
     finally:

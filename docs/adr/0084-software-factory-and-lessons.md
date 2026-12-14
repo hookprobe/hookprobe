@@ -206,8 +206,8 @@ Not measured: number of agents, lines of code, PR counts on their own.
    2026-12-14:** lesson 0005 (from run #2426 → #2428) was promoted by the operator in #2435, and the next
    `docs-fix` run (issue #2436 → run 49350690929 → PR #2437) was given it: its trace records
    `lessons_injected: ["0005"]` and the fix kept to the one line the issue named, as the lesson says. Still
-   owed below: the exit test, the overlap check ahead of the model, and one live heal run that reaches the new
-   review step (built 2026-12-14, not yet seen live; see below). Checked
+   owed below: the exit test, and live runs of the two items built 2026-12-14 and not yet seen live: one heal
+   run that reaches the new review step, and the overlap check ahead of the model (see below). Checked
    2026-12-13: the four candidates are about the factory's own machinery, which runs may not edit; promoted, they
    would reach no `docs-fix` run and only a g0 heal run (0002, already enforced). The first retrievable lesson
    should come from a run's own "Lesson to file" block; show the ADR's exit
@@ -215,7 +215,16 @@ Not measured: number of agents, lines of code, PR counts on their own.
    2026-12-14, not yet seen live**: a `review` job between `regate` and `propose` with the factory review job's
    privileges, running the same reviewer code through `run.py heal-review` on the failure, the patch and its
    `touches_kernel` flag; `propose` needs `no-objection`; a refusal ends the heal run `review_rejected`; exercised
-   by `tools/ci/heal/trace_drill.py` with a stand-in reviewer only); move the overlap check ahead of the model call.
+   by `tools/ci/heal/trace_drill.py` with a stand-in reviewer only); move the overlap check ahead of the model call
+   (**built 2026-12-14, not yet seen live**: the factory's `claim` job takes the issue's declared path set (the
+   repository paths it names that exist and lie in the type's scope) and checks it against the open `factory/*`
+   and `autofix/*` pull requests before any model starts: an overlap, or an unreadable list, ends the run
+   `blocked` at the claim, not counted; an issue that names no path proceeds and says so on `run.claimed`. The
+   claim job gained `pull-requests: read` only. A heal declares no paths, so its path overlap stays the late
+   check; instead triage starts no agent when an `autofix/<signature>-r<run id>` pull request for the same
+   signature is open (route `already_proposed`, no attempt spent; triage gained `pull-requests: read` only). The
+   late check in each `propose` job stays as the backstop. Exercised by `tools/factory/drill.sh` and
+   `tools/ci/heal/trace_drill.py` with stand-ins only).
 3. **P2.** A per-type evaluation fixture that the run cannot edit (acceptance criteria outside the writable scope,
    D7) before any type beyond `docs-fix`; then `mc-ui-fix` (F5), `cleanup` (F6) and the D9 report. Scheduling
    across tasks, product-incident intake and hardware-test requests stay out of scope (D10, D4) until then.
