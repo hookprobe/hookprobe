@@ -14,16 +14,6 @@
 use core::ptr::{read_volatile, write_volatile};
 
 /// GEM bus address = CPU physical + this (identical for RC1/RC2).
-// Bench `cleanroom-drivers`: the outbound window and the station address, written from permissively licensed
-// references (see the file). The SERDES PLL readout is not carried over.
-#[cfg(feature = "cleanroom-drivers")]
-#[path = "rtl8111_clean.rs"]
-mod clean;
-#[cfg(feature = "cleanroom-drivers")]
-use clean::{serdes_pll_at, set_outbound_win};
-#[cfg(feature = "cleanroom-drivers")]
-pub use clean::{mac_addr, set_mac};
-
 const DMA_BUS_OFFSET: u64 = 0x10_0000_0000;
 /// Normal-NC alias (mmu_cm5 GB257 → physical GB0): descriptors accessed here only.
 const NC_VA: usize = crate::mmu_cm5::NC_ALIAS_VA;
@@ -60,13 +50,12 @@ fn rc_r_at(base: usize, off: usize) -> u32 {
     unsafe { read_volatile((base + off) as *const u32) }
 }
 #[inline]
-fn rc_w_at(base: usize, off: usize, v: u32) {
+#[cfg_attr(feature = "cleanroom-drivers", allow(dead_code))] fn rc_w_at(base: usize, off: usize, v: u32) {
     unsafe { write_volatile((base + off) as *mut u32, v) };
 }
 
 /// Base-parameterized SERDES MDIO read (port 0, CMD_READ in bits 20+).
-#[cfg(not(feature = "cleanroom-drivers"))]
-fn mdio_read_at(base: usize, regad: u32) -> Option<u16> {
+#[cfg(not(feature = "cleanroom-drivers"))] fn mdio_read_at(base: usize, regad: u32) -> Option<u16> {
     rc_w_at(base, 0x1100, regad | 0x0010_0000);
     let _ = rc_r_at(base, 0x1100);
     let mut spin = 0u32;
@@ -82,8 +71,7 @@ fn mdio_read_at(base: usize, regad: u32) -> Option<u16> {
     }
 }
 /// Base-parameterized SERDES PLL/SSC status via MDIO. Returns (pll_lock, ssc).
-#[cfg(not(feature = "cleanroom-drivers"))]
-fn serdes_pll_at(base: usize) -> (bool, bool) {
+#[cfg(not(feature = "cleanroom-drivers"))] fn serdes_pll_at(base: usize) -> (bool, bool) {
     // SET_ADDR_OFFSET(0x1f) = SSC_REGS_ADDR(0x1100), then read SSC_STATUS(0x1).
     rc_w_at(base, 0x1100, 0x1f);
     let _ = rc_r_at(base, 0x1100);
@@ -168,8 +156,7 @@ fn delay_us(us: u64) {
 }
 
 /// One RC1 SERDES-PLL MDIO write (port 0): addr=regad, dummy read, data|DONE, poll.
-#[cfg_attr(feature = "cleanroom-drivers", allow(dead_code))] // only the old PLL readout uses it
-fn mdio_write(regad: u32, data: u16) {
+#[cfg_attr(feature = "cleanroom-drivers", allow(dead_code))] fn mdio_write(regad: u32, data: u16) {
     rc_w(0x1100, regad); // RC_DL_MDIO_ADDR (write cmd, port 0)
     let _ = rc_r(0x1100); // posted-flush dummy readback (required)
     rc_w(0x1104, 0x8000_0000 | data as u32); // RC_DL_MDIO_WR_DATA: MDIO_WT_DONE | data
@@ -208,8 +195,7 @@ fn mdio_write_ok(regad: u32, data: u16) -> bool {
 /// One RC1 SERDES MDIO READ (port 0): ADDR word carries CMD_READ (1<<20); poll
 /// RD_DATA (0x1108) for the DONE flag (bit31), value in the low 31 bits. Mirrors
 /// Linux `brcm_pcie_mdio_read`. Returns None on timeout.
-#[cfg(not(feature = "cleanroom-drivers"))]
-fn mdio_read(regad: u32) -> Option<u16> {
+#[cfg(not(feature = "cleanroom-drivers"))] fn mdio_read(regad: u32) -> Option<u16> {
     rc_w(0x1100, regad | 0x0010_0000); // MDIO_CMD_READ (1) in the CMD field (bits 20+)
     let _ = rc_r(0x1100); // posted-flush
     let mut spin = 0u32;
@@ -231,8 +217,7 @@ fn mdio_read(regad: u32) -> Option<u16> {
 /// SSC_STATUS (offset 0x1): PLL_LOCK = bit11 (0x800), SSC = bit10 (0x400).
 /// pll_lock=false ⇒ the SerDes PLL never locked ⇒ refclk/PLL problem (RC side);
 /// pll_lock=true but link down ⇒ failure is downstream (endpoint/analog/board).
-#[cfg(not(feature = "cleanroom-drivers"))]
-fn serdes_pll_status() -> (bool, bool) {
+#[cfg(not(feature = "cleanroom-drivers"))] fn serdes_pll_status() -> (bool, bool) {
     mdio_write(0x1f, 0x1100); // SET_ADDR_OFFSET = SSC_REGS_ADDR
     match mdio_read(0x1) {
         // SSC_STATUS_OFFSET
@@ -393,8 +378,7 @@ const RTL_VENDOR_DEVICE: u32 = 0x8168_10EC; // device 0x8168 | vendor 0x10EC
 /// `pcie_addr`. Mirrors Linux `brcm_pcie_set_outbound_win` (BASE/LIMIT in MB units:
 /// low 12 bits in BASE_LIMIT[15:4]/[31:20], high 8 bits in BASE_HI/LIMIT_HI[7:0]).
 /// Without this, CPU reads of `RTL_MMIO` don't reach the RTL's BAR2 → all-0xff.
-#[cfg(not(feature = "cleanroom-drivers"))]
-fn set_outbound_win(win: usize, cpu_addr: u64, pcie_addr: u64, size: u64) {
+#[cfg(not(feature = "cleanroom-drivers"))] fn set_outbound_win(win: usize, cpu_addr: u64, pcie_addr: u64, size: u64) {
     let (lo, hi) = (0x400c + win * 8, 0x4010 + win * 8);
     let base_limit = 0x4070 + win * 4;
     let (base_hi, limit_hi) = (0x4080 + win * 8, 0x4084 + win * 8);
@@ -648,14 +632,11 @@ pub fn started() -> bool {
 // (bytes 4..5) then MAC0 (bytes 0..3) as 32-bit LE words, re-lock. RXCFG's MyPhys
 // filter keys on IDR, so unicast replies (DHCP OFFER/ACK, ARP, ICMP) land only
 // after this is set.
-#[cfg(not(feature = "cleanroom-drivers"))]
-const IDR0: usize = 0x00;
-#[cfg(not(feature = "cleanroom-drivers"))]
-const IDR4: usize = 0x04;
+#[cfg(not(feature = "cleanroom-drivers"))] const IDR0: usize = 0x00;
+#[cfg(not(feature = "cleanroom-drivers"))] const IDR4: usize = 0x04;
 
 /// Program the station address into IDR0..5 and return the read-back value.
-#[cfg(not(feature = "cleanroom-drivers"))]
-pub fn set_mac(mac: &[u8; 6]) -> [u8; 6] {
+#[cfg(not(feature = "cleanroom-drivers"))] pub fn set_mac(mac: &[u8; 6]) -> [u8; 6] {
     unsafe {
         wm8(CFG9346, 0xC0);
         wm32(IDR4, u32::from_le_bytes([mac[4], mac[5], 0, 0]));
@@ -667,8 +648,7 @@ pub fn set_mac(mac: &[u8; 6]) -> [u8; 6] {
 }
 
 /// The station address currently in IDR0..5.
-#[cfg(not(feature = "cleanroom-drivers"))]
-pub fn mac_addr() -> [u8; 6] {
+#[cfg(not(feature = "cleanroom-drivers"))] pub fn mac_addr() -> [u8; 6] {
     let mut m = [0u8; 6];
     for (i, b) in m.iter_mut().enumerate() {
         *b = unsafe { m8(IDR0 + i) };
@@ -810,3 +790,13 @@ pub fn tx_frame(frame: &[u8]) -> bool {
         read_volatile(d.add(0)) & OWN == 0
     }
 }
+
+// Bench `cleanroom-drivers`: the outbound window and the station address, written from permissively licensed
+// references (see the file). The SERDES PLL readout is not carried over.
+#[cfg(feature = "cleanroom-drivers")]
+#[path = "rtl8111_clean.rs"]
+mod clean;
+#[cfg(feature = "cleanroom-drivers")]
+use clean::{serdes_pll_at, set_outbound_win};
+#[cfg(feature = "cleanroom-drivers")]
+pub use clean::{mac_addr, set_mac};
