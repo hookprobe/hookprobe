@@ -38,6 +38,8 @@ import argparse
 import atexit
 import concurrent.futures
 import datetime
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -54,6 +56,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import run  # noqa: E402
+import agentstream  # noqa: E402
+
+TR = agentstream._trace_module()   # tools/factory/trace.py (ADR 0085), loaded under its own name
 
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "factory.yml")
 REPO = "drill-owner/drill-repo"
@@ -69,7 +74,7 @@ class DrillError(Exception):
 # ---------------------------------------------------------------- expressions
 TOKEN_RX = re.compile(r"""\s*(?:(?P<str>'(?:[^']|'')*')|(?P<num>\d+(?:\.\d+)?)|(?P<id>[A-Za-z_][A-Za-z0-9_-]*)"""
                       r"""|(?P<op>==|!=|&&|\|\||[!().,]))""")
-CONTEXTS = ("github", "vars", "secrets", "needs", "steps", "runner")
+CONTEXTS = ("github", "vars", "secrets", "needs", "steps", "runner", "job")
 STATUS_FUNCS = ("always",)                       # the status checks this workflow uses
 FUNCS = STATUS_FUNCS + ("startsWith", "format")
 
@@ -593,6 +598,8 @@ class Workflow:
         self.results, self.outputs, self.steps_seen, self.log = {}, {}, {}, []
         self.env_names = {}     # job -> every variable name any of its steps was given
         self.env_values = {}    # job -> every value any of its steps was given
+        self.job_ok = {}        # job -> no step has failed it so far (job.status)
+        self.lose = set()       # artifact names the stand-in artifact service drops (a scenario's choice)
         for tool in ("gh", "claude", "npm"):
             p = os.path.join(self.bin, tool)
             with open(p, "w", encoding="utf-8") as f:
@@ -637,6 +644,9 @@ class Workflow:
                 return (self.vars if head == "vars" else self.secrets).get(rest[0], "")
             if head == "runner" and rest == ["temp"]:
                 return os.path.join(self.work, "runner", jid, "temp")
+            if head == "job" and rest == ["status"]:
+                # GitHub's job.status: success until a step fails (a step with continue-on-error never fails it)
+                return "success" if self.job_ok.get(jid, True) else "failure"
             if head == "needs" and len(rest) >= 2 and rest[0] in needs:
                 if rest[1] == "result" and len(rest) == 2:
                     return self.results[rest[0]]
@@ -687,12 +697,25 @@ class Workflow:
                     os.path.join(self.work, "no-credentials-in-this-job"), env=env)
             return True
         if name == "actions/upload-artifact":
+            if set(with_) - {"name", "path", "if-no-files-found", "retention-days"}:
+                raise DrillError(f"upload-artifact input the drill does not model: {sorted(with_)}")
             src = os.path.join(workspace, with_["path"])
+            if with_["name"] in self.lose:
+                return False   # the artifact service failed this upload
             if os.path.isdir(src) and os.listdir(src):
                 shutil.copytree(src, os.path.join(self.artifacts, with_["name"]), dirs_exist_ok=True)
                 return True
             return with_.get("if-no-files-found") == "ignore"
         if name == "actions/download-artifact":
+            if set(with_) - {"name", "pattern", "path"} or ("name" in with_) == ("pattern" in with_):
+                raise DrillError(f"download-artifact inputs the drill does not model: {sorted(with_)}")
+            if "pattern" in with_:
+                # every artifact whose name matches, each into a directory of its own name (no merge-multiple)
+                for n in sorted(os.listdir(self.artifacts)):
+                    if fnmatch.fnmatchcase(n, with_["pattern"]):
+                        shutil.copytree(os.path.join(self.artifacts, n), os.path.join(with_["path"], n),
+                                        dirs_exist_ok=True)
+                return True
             src = os.path.join(self.artifacts, with_["name"])
             if not os.path.isdir(src):
                 return False
@@ -719,6 +742,7 @@ class Workflow:
             json.dump({"id": jid, "permissions": job.get("permissions", self.doc.get("permissions")) or {}}, f)
         job_env = {k: to_text(v) for k, v in render(job.get("env") or {}, ctx).items()}
         steps, job_ok = {}, True
+        self.job_ok[jid] = True
         for i, st in enumerate(job["steps"]):
             sctx = self.context(jid, steps)
             label = st.get("id") or st.get("name") or st.get("uses") or f"step {i}"
@@ -762,7 +786,7 @@ class Workflow:
             if self.verbose and text.strip():
                 print(f"--- {jid}/{label} ({outcome})\n{text.rstrip()}")
             if not good and not soft:
-                job_ok = False
+                job_ok = self.job_ok[jid] = False
         self.steps_seen[jid] = steps
         self.results[jid] = "success" if job_ok else "failure"
         # A job's outputs are evaluated when it ends, whatever its result (record reads a failed regate's).
@@ -865,7 +889,7 @@ def scenario(name: str, work: str) -> dict:
          "comments": [], "pulls": [], "pull_files": {}, "fail": [], "agent": f"{FIX} && {NOTES}",
          "review": NO_OBJECTION, "gateway": False, "agent_mode": "normal", "author_cost": STAND_IN_COST,
          "state": "success", "counted": True, "reason": [], "models": 2, "canaries": [], "pr": False,
-         "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": []}
+         "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": [], "lose": [], "trace_complete": True}
     if name == "success":
         s.update(pr=True, comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 1.5000 -->\nearlier run")],
                  pulls=[pull(40, "feature/person"), pull(41, "factory/docs-fix-3-1-1"), pull(42, "autofix/x-r1"),
@@ -970,6 +994,9 @@ def scenario(name: str, work: str) -> dict:
         # the author does the task, then calls tools without end: the harness stops it; it wrote no result line
         s.update(agent_mode="tool-call-limit", state="blocked", models=1, author_cost=None,
                  reason=["tool-call limit (60)", "nothing it produced was kept"])
+    elif name == "trace-upload-lost":
+        # every check passes and the proposal is opened; the artifact service loses the review job's trace
+        s.update(pr=True, lose=["factory-trace-review"], trace_complete=False)
     elif name in ("not-a-type", "unknown-factory-label"):
         s.update(label="bug" if name == "not-a-type" else "factory:no-such-type", state=None, counted=False, models=0)
     else:
@@ -982,7 +1009,8 @@ SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "manu
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
              "review-garbage-output", "review-injection", "review-crash", "gateway-success",
              "gateway-incomplete-config", "gateway-no-token", "gateway-bad-url", "gateway-not-free-model",
-             "gateway-token-leak", "turn-limit", "tool-call-limit", "not-a-type", "unknown-factory-label")
+             "gateway-token-leak", "turn-limit", "tool-call-limit", "trace-upload-lost", "not-a-type",
+             "unknown-factory-label")
 TOKEN_NAMES = {"GH_TOKEN", "GITHUB_TOKEN", "AUTOFIX_TOKEN"}
 FORBIDDEN_GH = re.compile(r"\b(merge|ready|review|approve|label|edit|close|reopen|delete|release|workflow|secret)\b")
 
@@ -1090,6 +1118,7 @@ def check(wf: Workflow, s: dict) -> list:
 
     if s["state"] is None:   # the label is not a task type: the workflow says and does nothing
         want(not gh_calls and not models, "a label that is not a task type caused a call")
+        bad += check_trace(wf, s, "")
         ran = {j for j, r in wf.results.items() if r != "skipped"}
         want(ran == ({"claim"} if s["label"].startswith("factory:") else set()), f"jobs that ran: {wf.results}")
         want(branches == ["main"], f"branches pushed: {branches}")
@@ -1106,10 +1135,11 @@ def check(wf: Workflow, s: dict) -> list:
     want(lines[0] == (run.RUN_MARK if s["counted"] else run.NOTE_MARK), f"first line of the comment: {lines[0]!r}")
     as_bot = [{"body": body, "created_at": now_iso(), "login": run.BOT_LOGIN, "type": "Bot"}]
     want(run.count_runs(as_bot, run.month_start()) == (1 if s["counted"] else 0), "the comment is counted wrongly")
-    want(body.count("<!--") == (2 if s["counted"] else 1), f"{body.count('<!--')} HTML comment(s) in the record comment")
+    want(body.count("<!--") == (2 if s["counted"] else 1) + 1, f"{body.count('<!--')} HTML comment(s) in the record comment")
     want("@" not in body and "```" not in body, "the comment carries a mention or a code fence")
     for word in s["reason"]:
         want(word in body, f"the comment does not say {word!r}:\n{body}")
+    bad += check_trace(wf, s, body)
     if s["counted"] and s["gateway"]:   # a free model through the gateway: recorded as 0, never `unreported`
         want(lines[1] == "<!-- factory-cost 0.0000 -->", f"cost line: {lines[1]!r}")
         want("- model cost: $0 (free model via gateway). Nothing was charged, so this run does not measure spend" in lines,
@@ -1199,6 +1229,148 @@ def check(wf: Workflow, s: dict) -> list:
     want(git(wf.bare, "diff", "--name-only", "main", branch).split() == s["changed"], "the proposal changes other files")
     return bad
 
+def _sha(path: str) -> str:
+    with open(path, "rb") as f:
+        return "sha256:" + hashlib.sha256(f.read()).hexdigest()
+
+
+JUDGES = ("guard.checked", "scope.checked", "gate.ran", "review.ended", "pr.opened")
+
+
+def check_trace(wf: Workflow, s: dict, body: str) -> list:
+    """The run's trace (ADR 0085 T1), as the jobs left it and as the record job published it."""
+    bad = []
+
+    def want(cond, msg):
+        if not cond:
+            bad.append(msg)
+
+    ran = [j for j, r in wf.results.items() if r != "skipped"]
+    lost = {n[len("factory-trace-"):] for n in wf.lose}
+    # D8: writing the trace never fails a step (an upload the artifact service lost is the scenario's own doing)
+    for entry in wf.log:
+        where, _, outcome = entry.rpartition(": ")
+        if "/Trace: " in where and outcome != "success" and where.split("/")[0] not in lost:
+            want(False, f"a trace step did not succeed: {entry}")
+    pub_dir = os.path.join(wf.artifacts, "factory-trace")
+    # each job's own file: its events alone are valid (a judged patch may come from another job's file)
+    for j in ran:
+        f = os.path.join(wf.artifacts, f"factory-trace-{j}", f"{j}.jsonl")
+        if j == "record" or j in lost:
+            continue
+        if not os.path.isfile(f):
+            want(False, f"job `{j}` ran and uploaded no trace")
+            continue
+        probs = TR.validate(TR.read_lines(f), [j], across=False)
+        want(probs == [], f"job `{j}`'s own trace: {probs[:3]}")
+        want(not os.path.exists(os.path.join(wf.artifacts, f"factory-trace-{j}", f"{j}.problems")),
+             f"job `{j}` noted a trace problem")
+    if s["state"] is None:
+        want(not os.path.exists(pub_dir), "a trace was published for a label that is not a task type")
+        return bad
+    path = os.path.join(pub_dir, "trace.jsonl")
+    if not os.path.isfile(path):
+        return bad + ["the record job published no factory-trace (trace.jsonl)"]
+    lines = TR.read_lines(path)
+    evs = [json.loads(ln) for ln in lines]
+    probs = TR.validate(lines, ran)
+    if s["trace_complete"]:
+        want(probs == [], f"the published trace is not complete: {probs[:4]}")
+    else:
+        want(probs and all(p.startswith("incomplete:") for p in probs),
+             f"the published trace should be incomplete and otherwise valid: {probs[:4]}")
+        want(any(e["op"]["name"] == "trace.incomplete" for e in evs), "an incomplete trace has no trace.incomplete event")
+    want({e["trace"]["trace_id"] for e in evs} == {TR.trace_id(REPO, RUN_ID)}, "the trace holds more than the run's trace id")
+    producers = {e["producer"] for e in evs}
+    want(producers == set(ran) - lost, f"producers {sorted(producers)}; jobs that ran {ran}, lost {sorted(lost)}")
+    if set(ran) == {"claim", "record"}:
+        want(any(e["op"]["name"] == "run.blocked" for e in evs), "a run blocked at the claim has no run.blocked")
+    for j in set(ran) - lost:
+        mine = [e for e in evs if e["producer"] == j]
+        st = [e for e in mine if e["op"]["name"] == "job.started"]
+        en = [e for e in mine if e["op"]["name"] == "job.ended"]
+        want(len(st) == 1 and len(en) == 1, f"job `{j}`: {len(st)} job.started, {len(en)} job.ended")
+        if st and en:
+            want(st[0]["trace"]["span_id"] == en[0]["trace"]["span_id"], f"job `{j}` closed a span it did not open")
+            want(all(e["trace"]["parent_span_id"] != TR.attempt_span_id(e["trace"]["trace_id"], 1)
+                     for e in mine if e["op"]["name"] not in ("job.started", "job.ended")),
+                 f"job `{j}` has an event outside its job span")
+            want(en[0]["op"]["status"] == {"success": "ok", "failure": "failed"}.get(wf.results[j], "unknown"),
+                 f"job `{j}` ended {wf.results[j]}, its job.ended says {en[0]['op']['status']}")
+    # lineage: one patch, named by every check, by the review and by the pull request, and the bytes pushed
+    patch_file = os.path.join(wf.artifacts, "factory-patch", "factory.patch")
+    created = [o["digest"] for e in evs if e["op"]["name"] == "patch.created" for o in e["outputs"] if o["role"] == "patch"]
+    judged = {(e["producer"], e["op"]["name"]): [i["digest"] for i in e["inputs"] if i["role"] == "patch"]
+              for e in evs if e["op"]["name"] in JUDGES}
+    if os.path.isfile(patch_file):
+        d = _sha(patch_file)
+        want(created == [d], f"patch.created names {created}, the patch handed on is {d}")
+        for (prod, name), ds in judged.items():
+            want(ds == [d], f"{prod} {name} names the patch {ds}, not {d}")
+        want(("regate", "guard.checked") in judged and ("regate", "scope.checked") in judged
+             and ("regate", "gate.ran") in judged, f"regate's checks are not all in the trace: {sorted(judged)}")
+        if wf.results.get("review") != "skipped" and "review" not in lost and wf.results.get("review"):
+            want(("review", "review.ended") in judged, "the review's verdict is not in the trace")
+        if wf.results.get("propose") not in (None, "skipped"):
+            want(_sha(os.path.join(wf.work, "runner", "propose", "temp", "patch", "factory.patch")) == d,
+                 "the propose job applied other bytes than patch.created names")
+            want(("propose", "guard.checked") in judged and ("propose", "scope.checked") in judged,
+                 "the propose job's second guard and scope check are not in the trace")
+            if s["pr"]:
+                want(("propose", "pr.opened") in judged, "pr.opened is not in the trace")
+    else:
+        want(not created and not judged, f"a patch is named with no patch handed on: {created} {sorted(judged)}")
+    # D4: every transfer to a model is an event, with where it went and as what; never the credential
+    reqs = [e for e in evs if e["op"]["name"] == "model.request"]
+    calls = s["models"] - (1 if "review" in lost and s["models"] > 1 else 0)   # a lost trace takes its call with it
+    want(len(reqs) == calls, f"{len(reqs)} model.request event(s), {calls} model call(s) with a trace")
+    for e in reqs:
+        a, act = e.get("attrs") or {}, e["actor"]
+        if s["gateway"]:
+            want((a.get("provider"), a.get("endpoint_host"), act.get("model"), act.get("credential_scope"))
+                 == ("openrouter", "openrouter.ai", GATEWAY_MODEL, "gateway"), f"model.request (gateway): {a} {act}")
+        else:
+            want((a.get("provider"), a.get("endpoint_host"), act.get("credential_scope")) == ("anthropic", "api.anthropic.com", "api_key")
+                 and act.get("model"), f"model.request (API key): {a} {act}")
+        want({i["role"] for i in e["inputs"]} >= {"issue_snapshot"} and any(i["role"].endswith("prompt") for i in e["inputs"]),
+             f"model.request does not name what was sent: {e['inputs']}")
+    tools = [e for e in evs if e["op"]["name"] == "tool.invoked"]
+    spans = {e["trace"]["span_id"] for e in reqs if e["actor"]["kind"] == "agent"}
+    want(all(e["trace"]["parent_span_id"] in spans for e in tools), "a tool call is not inside the author's model call")
+    if s["models"]:
+        want(tools, "the author's tool calls are not in the trace")
+    # D5: the cost has a status
+    for e in (e for e in evs if e["op"]["name"] == "model.result"):
+        got = e["attrs"]["cost"]["status"]
+        if s["gateway"]:
+            exp = "free_unmetered"
+        elif e["actor"]["kind"] == "agent":
+            exp = "unreported" if s["author_cost"] is None else "estimated"
+        else:
+            exp = "unreported"   # the reviewer stand-in reports no cost
+        want(got == exp, f"model.result of the {e['actor']['kind']}: cost status {got}, expected {exp}")
+    # D3: everything an event says it produced is in the artifact, under its digest
+    for e in evs:
+        for o in e["outputs"]:
+            f = os.path.join(pub_dir, "files", o["digest"].split(":", 1)[1])
+            want(os.path.isfile(f) and _sha(f) == o["digest"], f"{e['op']['name']} output `{o['role']}` is not stored")
+    for dp, _, fns in os.walk(wf.artifacts):
+        for fn in fns:
+            with open(os.path.join(dp, fn), "rb") as f:
+                data = f.read()
+            want(FAKE_KEY.encode() not in data and FAKE_TOKEN.encode() not in data,
+                 f"a model credential is in the artifact file {os.path.relpath(os.path.join(dp, fn), wf.artifacts)}")
+    # D7: the comment states the head digest, and whether the trace is complete
+    head = TR.head_digest(lines)
+    blines = body.splitlines()
+    want(f"<!-- factory-trace {head} -->" in blines, "the record comment does not carry the trace's head digest")
+    tl = [ln for ln in blines if ln.startswith("- trace: ")]
+    want(len(tl) == 1 and tl[0].startswith(f"- trace: {head} ("), f"the comment's trace line: {tl}")
+    if tl:
+        want(tl[0].endswith("(complete)") == s["trace_complete"] and ("(incomplete: " in tl[0]) != s["trace_complete"],
+             f"the comment says {tl[0]!r}; the trace is {'complete' if s['trace_complete'] else 'incomplete'}")
+    return bad
+
 
 def _alive(pid) -> bool:
     """Is process `pid` still running (a zombie is not)?"""
@@ -1225,6 +1397,7 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
                  "issue": {"number": ISSUE, "state": "open", "title": s["title"], "body": s["body"]},
                  "repository": {"full_name": REPO, "default_branch": "main"}}
         wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose)
+        wf.lose = set(s["lose"])
         for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail")}),
                         ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
                                          "roles": {"agent": {"sh": s["agent"], "mode": s["agent_mode"],
@@ -1360,6 +1533,25 @@ MUTATIONS = {
         ""), "FACTORY_MODEL_BASE_URL is not on the allow-list"),
     "an expression inside a run script": ("success", _swap(
         'run.py record --repo "$GITHUB_REPOSITORY"', 'run.py record --repo "${{ github.repository }}"'), "`run:`"),
+    # ADR 0085 T1: the trace
+    "a job does not upload its trace": ("success", _sub(
+        r"      - name: \"Trace: upload this job's events and artifacts\"\n(?:        [^\n]*\n)*?"
+        r"        with: \{ name: factory-trace-regate, [^\n]*\n", ""), "job `regate` ran and uploaded no trace"),
+    "record does not merge the trace": ("success", _swap(
+        ' \\\n            --trace "$RUNNER_TEMP/trace/record.jsonl" --trace-in "$RUNNER_TEMP/traces" '
+        '--trace-out "$RUNNER_TEMP/factory-trace"', ""), "published no factory-trace"),
+    "record does not download the traces": ("success", _swap("          pattern: factory-trace-*\n",
+                                                             "          pattern: factory-trace-none\n"),
+                                            "the published trace is not complete"),
+    "writing the trace fails a step": ("success", _swap(
+        '        continue-on-error: true\n        env:\n          JOB_STATUS: ${{ job.status }}\n'
+        '        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job claim --outcome "$JOB_STATUS"\n',
+        '        env:\n          JOB_STATUS: ${{ job.status }}\n'
+        '        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job claim --outcome "$JOB_STATUS" --strict\n'),
+        "a trace step did not succeed"),
+    "a job's span is not opened first": ("success", _swap(
+        "        run: python3 -I tools/factory/trace.py job-start --job agent\n",
+        "        run: python3 -I tools/factory/trace.py job-start --job agnet\n"), "job `agent` noted a trace problem"),
     "an action the drill does not model": ("success", _swap(
         "      - id: c\n", "      - uses: actions/cache@0000000000000000000000000000000000000000\n      - id: c\n"),
         "actions/cache"),

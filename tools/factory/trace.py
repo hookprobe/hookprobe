@@ -11,11 +11,26 @@ the schema-1 projection, and a read-only reconstruction of a past run from GitHu
                                                          rebuild a run's trace from GitHub (gh, read-only); every hop
                                                          GitHub cannot show is marked `not_recorded`
 
+What a job of a live run uses (T1: .github/workflows/factory.yml). Each writes `<dir>/<job>.jsonl`, the job's
+span id in `<dir>/<job>.span`, any problem in `<dir>/<job>.problems`, and stored artifacts in `<dir>/files/`
+(named by their sha256). `<dir>` defaults to $RUNNER_TEMP/trace. The trace id comes from GITHUB_REPOSITORY and
+GITHUB_RUN_ID, the attempt from GITHUB_RUN_ATTEMPT, the task type from $TYPE (else the event's label) and the
+issue from $ISSUE (else the event file). These commands always exit 0: a trace problem never fails a step (D8).
+
+    trace.py job-start --job J [--copy-to DIR]          job.started; the job's span; a copy of this file in DIR
+                                                         (default $RUNNER_TEMP/trace-tool) for the later steps
+    trace.py job-end --job J --outcome O                 job.ended (O: the job's status, success|failure|...)
+    trace.py emit --job J --name N (--status S | --outcome O) [--actor KIND:ID] [--input ROLE=FILE]...
+                  [--output ROLE=FILE]... [--attr K=V]... [--attr-file K=FILE]... [--guard-out F] [--scope-out F]
+                                                         one event in the job's span; outputs are stored (D3)
+
 The contract is tools/factory/schema/factory-event-1.json. This file implements the same checks with the standard
 library only (no schema library), and tools/factory/tests/test_trace.py keeps the constants and the schema in step.
 
 Emission never fails a run (D8): Emitter.emit never raises; on any error it records nothing, returns None and sets
-`ok` to False, so the caller can emit `trace.incomplete` elsewhere.
+`ok` to False, so the caller can emit `trace.incomplete` elsewhere. An emitter given a problems file also writes
+why there. No event and no stored artifact may hold the value of a model credential present in the writer's own
+environment (CREDENTIAL_ENV): such an event is refused, and the refusal is a problem, never the value.
 """
 import argparse
 import datetime
@@ -24,6 +39,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +50,7 @@ SCHEMA_FILE = os.path.join(HERE, "schema", "factory-event-1.json")
 SCHEMA_ID = "hookprobe.factory.event/1"
 EVENT_NAMES = (
     "run.claimed", "run.blocked", "run.ended",
+    "job.started", "job.ended",
     "context.assembled", "model.request", "model.result",
     "tool.invoked", "tool.completed",
     "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
@@ -61,6 +78,16 @@ NOT_RECORDED = "not_recorded"
 # Lineage (acceptance table): these name the patch they judged; patch.created names its inputs.
 JUDGES_PATCH = ("guard.checked", "gate.ran", "review.ended")
 PATCH_ROLE = "patch"
+# A job's span (T1): opened by job.started, closed by job.ended, both directly under the attempt span.
+JOB_STARTED, JOB_ENDED = "job.started", "job.ended"
+JOB_ENDED_STATUSES = ("ok", "failed", "skipped", "unknown")
+# The model credentials a factory or heal job may hold (tools/factory/run.py CREDENTIAL_ENV, gateway.py TOKEN_ENV,
+# and the variable the model process gets in gateway mode). No event or stored artifact may hold their values.
+CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN", "ANTHROPIC_AUTH_TOKEN")
+SECRET_MIN = 8                 # a shorter value is not treated as a credential (the same rule as run.leaked)
+FILES_DIR = "files"            # a job's stored artifacts, each named by the hex of its sha256
+FILE_RX = re.compile(r"^[0-9a-f]{64}$")
+FILE_CAP = 8 * 1024 * 1024     # a larger artifact is not stored (its digest is still recorded)
 
 DIGEST_RX = re.compile(r"^sha256:[0-9a-f]{64}$")
 EVENT_ID_RX = re.compile(r"^evt_[0-9a-f]{26}$")
@@ -116,33 +143,87 @@ def encode(event: dict) -> str:
 
 
 # ---------------------------------------------------------------- emitter (D2, D7, D8)
+def secret_values(env=None) -> list:
+    """The values of the model credentials in `env` (default: this process's environment)."""
+    env = os.environ if env is None else env
+    return [v for v in ((env.get(k) or "").strip() for k in CREDENTIAL_ENV) if len(v) >= SECRET_MIN]
+
+
+def holds_secret(data, env=None) -> bool:
+    """Does `data` (text or bytes) hold the value of a model credential present in `env`?"""
+    vals = secret_values(env)
+    if not vals:
+        return False
+    if isinstance(data, (bytes, bytearray)):
+        return any(v.encode("utf-8") in data for v in vals)
+    return any(v in str(data) for v in vals)
+
+
+def _last_line(path: str):
+    """The last non-blank line of a file, as bytes (no newline), or None. Reads from the end."""
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        pos = f.tell()
+        buf = b""
+        while pos > 0:
+            step = min(65536, pos)
+            pos -= step
+            f.seek(pos)
+            buf = f.read(step) + buf
+            body = buf.rstrip(b"\n\r\t ")
+            if b"\n" in body:
+                break
+    body = buf.rstrip(b"\n\r\t ")
+    return body.rsplit(b"\n", 1)[-1] if body else None
+
+
 class Emitter:
     """Appends events of one producer to one file. `seq` is monotonic and `prev` chains the lines of this file.
-    An existing file is continued (several steps of one job may each open the same file)."""
+    An existing file is continued, and it is read again before every event: several steps of one job, and
+    several emitters in one process (the harness and the stream reader), may append to the same file in turn.
 
-    def __init__(self, path: str, producer: str, trace_id: str, run: dict, actor: dict):
+    `problems_path`: where a reason is written when an event cannot be (D8). `env`: whose credentials are
+    refused (default: this process's environment)."""
+
+    def __init__(self, path: str, producer: str, trace_id: str, run: dict, actor: dict, problems_path: str = None,
+                 env=None):
         self.path, self.producer, self.trace_id = path, producer, trace_id
         self.run, self.actor = dict(run), dict(actor)
-        self.seq, self.prev, self.ok = 0, None, True
+        self.problems_path, self.env = problems_path, env
+        self.seq, self.prev, self.ok, self.refused = 0, None, True, 0
         try:
-            if os.path.exists(path):
-                with open(path, "rb") as f:
-                    last = None
-                    for raw in f:
-                        if raw.strip():
-                            last = raw.rstrip(b"\n")
-                if last is not None:
-                    self.seq = int(json.loads(last.decode("utf-8"))["seq"])
-                    self.prev = digest(last)
+            self._sync()
         except Exception:  # noqa: BLE001 — D8: a trace problem never becomes a run problem
             self.ok = False
+            self.problem(f"could not read {os.path.basename(path)} to continue it")
+
+    def _sync(self):
+        if os.path.exists(self.path):
+            last = _last_line(self.path)
+            if last is not None:
+                self.seq = int(json.loads(last.decode("utf-8"))["seq"])
+                self.prev = digest(last)
+
+    def problem(self, text: str) -> None:
+        """Note why something was not recorded. Best effort; never raises."""
+        if not self.problems_path:
+            return
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(self.problems_path)), exist_ok=True)
+            with open(self.problems_path, "a", encoding="utf-8") as f:
+                f.write(" ".join(f"{self.producer}: {text}".split())[:300] + "\n")
+        except Exception:  # noqa: BLE001
+            pass
 
     def emit(self, name, status, span_id=None, parent_span_id=None, inputs=(), outputs=(), causation_id=None,
              attrs=None, evidence=(), occurred_at=None, actor=None):
-        """Append one event; return it, or None when nothing was recorded (then `ok` is False from here on)."""
+        """Append one event; return it, or None when nothing was recorded. A write problem sets `ok` False from
+        here on (no half chain); an event refused because it held a credential leaves `ok` as it was."""
         if not self.ok:
+            self.problem(f"{name} {status}: not recorded (an earlier event of this producer could not be written)")
             return None
         try:
+            self._sync()
             ev = {
                 "schema": SCHEMA_ID,
                 "event_id": new_event_id(),
@@ -164,14 +245,19 @@ class Emitter:
             if attrs:
                 ev["attrs"] = dict(attrs)
             line = encode(ev)
+            if holds_secret(line, self.env):
+                self.refused += 1
+                self.problem(f"{name} {status}: refused, the event held the value of a model credential")
+                return None
             d = os.path.dirname(os.path.abspath(self.path))
             os.makedirs(d, exist_ok=True)
             with open(self.path, "ab") as f:
                 f.write(line.encode("utf-8") + b"\n")
             self.seq, self.prev = ev["seq"], digest(line)
             return ev
-        except Exception:  # noqa: BLE001 — D8
+        except Exception as e:  # noqa: BLE001 — D8
             self.ok = False
+            self.problem(f"{name} {status}: could not be written ({type(e).__name__})")
             return None
 
 
@@ -323,6 +409,16 @@ def event_problems(ev, where: str = "event") -> list:
                 out.append(f"{where}.attrs.image_digest: must be sha256:<64 hex>")
     if not captured:
         return out
+    if name in (JOB_STARTED, JOB_ENDED):
+        root = attempt_span_id(ev["trace"]["trace_id"], r["attempt"])
+        if ev["trace"]["parent_span_id"] != root:
+            out.append(f"{where}: {name} must sit directly under the attempt span {root}")
+        if a["kind"] != "job":
+            out.append(f"{where}: {name} must have a job as its actor")
+        if name == JOB_STARTED and status != "started":
+            out.append(f"{where}: job.started must have status started")
+        if name == JOB_ENDED and status not in JOB_ENDED_STATUSES:
+            out.append(f"{where}: job.ended must have status {', '.join(JOB_ENDED_STATUSES)}")
     if name == "gate.ran" and "substrate" not in attrs:
         out.append(f"{where}: gate.ran without attrs.substrate (D9)")
     if name == "model.request":
@@ -364,9 +460,11 @@ def _merge_key(ev: dict):
     return (_when(ev["time"]["occurred_at"]), ev["producer"], ev["seq"])
 
 
-def validate(lines, expected_producers=None) -> list:
+def validate(lines, expected_producers=None, across=True) -> list:
     """Every problem with a trace file (one producer's, or a merged one). Empty list = valid. Problems that say a
-    trace is incomplete start with `incomplete:` (D8: a missing producer is flagged, never silently accepted)."""
+    trace is incomplete start with `incomplete:` (D8: a missing producer is flagged, never silently accepted).
+    `across` False skips the one rule that needs other producers' events (a judged patch was produced by some
+    patch.created): for checking one job's file before the merge."""
     parsed, out = parse_lines(lines)
     good, seen = [], {}
     for i, raw, ev in parsed:
@@ -428,10 +526,20 @@ def validate(lines, expected_producers=None) -> list:
     merged_order = [x[2] for x in good] == sorted((x[2] for x in good), key=_merge_key)
     if not (per_file_order or merged_order):
         out.append("ordering: lines are neither in seq order per producer nor in (occurred_at, producer, seq) order")
+    # Job spans (T1): every job.ended closes a job.started of its producer, and a job span that was opened is
+    # closed (a job whose last step never ran left its trace incomplete).
+    opened = {(ev["producer"], ev["trace"]["span_id"]): i for i, _, ev in good if ev["op"]["name"] == JOB_STARTED}
+    closed = {(ev["producer"], ev["trace"]["span_id"]): i for i, _, ev in good if ev["op"]["name"] == JOB_ENDED}
+    for key, i in sorted(closed.items(), key=lambda kv: kv[1]):
+        if key not in opened:
+            out.append(f"line {i}: continuity: job.ended of producer {key[0]} closes a span no job.started opened")
+    for key, i in sorted(opened.items(), key=lambda kv: kv[1]):
+        if key not in closed:
+            out.append(f"incomplete: producer {key[0]} opened its job span (line {i}) and never closed it (no job.ended)")
     # Lineage across events: a judged patch digest is one some patch.created produced.
     produced = {o["digest"] for _, _, ev in good if ev["op"]["name"] == "patch.created" for o in ev["outputs"]}
     for i, _, ev in good:
-        if ev["op"]["name"] in JUDGES_PATCH and ev["op"]["status"] != NOT_RECORDED:
+        if across and ev["op"]["name"] in JUDGES_PATCH and ev["op"]["status"] != NOT_RECORDED:
             for inp in ev["inputs"]:
                 if inp["role"] == PATCH_ROLE and inp["digest"] not in produced:
                     out.append(f"line {i}: lineage: {ev['op']['name']} judged patch {inp['digest'][:19]}… "
@@ -501,6 +609,361 @@ def to_schema1(ev: dict) -> dict:
     """D2 Compatibility: the schema-1 shape every existing consumer reads."""
     return {"schema": 1, "kind": "factory", "session": ev["trace"]["trace_id"][:16], "ts": ev["time"]["occurred_at"],
             "summary": f"{ev['op']['name']} {ev['op']['status']}"[:SUMMARY_CAP], "detail": _fit(ev)}
+
+
+# ---------------------------------------------------------------- the jobs of a live run (T1)
+TYPE_ENV_RX = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+GUARD_RULES = ("A1", "A2", "A3", "A4", "A5", "A6", "A7")     # tools/ci/heal/autofix_guard.py (kept in step by a test)
+SCOPE_RULES = ("S0", "S1", "S2", "S3", "S4")                 # tools/factory/run.py scope_violations
+OUTCOME_STATUS = {"success": "ok", "failure": "failed", "cancelled": "unknown", "skipped": "skipped", "": "skipped"}
+LINE_CAP = 200
+
+
+def default_dir(env=None) -> str:
+    env = os.environ if env is None else env
+    return os.path.join(env.get("RUNNER_TEMP") or tempfile.gettempdir(), "trace")
+
+
+def issue_snapshot(issue: dict) -> bytes:
+    """The issue as a run was given it (number, title, body), as canonical JSON. The claim job and the agent job
+    build it from the same event payload, so both name the same digest."""
+    issue = issue if isinstance(issue, dict) else {}
+    try:
+        number = int(issue.get("number"))
+    except (TypeError, ValueError):
+        number = 0
+    doc = {"number": number, "title": str(issue.get("title") or ""), "body": str(issue.get("body") or "")}
+    return json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _event_file(env) -> dict:
+    try:
+        with open(env.get("GITHUB_EVENT_PATH") or "", encoding="utf-8") as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _cut(text, cap: int = LINE_CAP) -> str:
+    return " ".join(str(text).split())[:cap]
+
+
+class JobTrace:
+    """One job's part of a run's trace: its producer file, its span (kept in `<job>.span`, so every step of the
+    job, each a new process, names the same span), its problems file and its stored artifacts. Never raises from
+    its public methods; a problem is written to the problems file, which the record job turns into
+    `trace.incomplete` (D8)."""
+
+    def __init__(self, path: str, job: str, kind: str = "factory", type_name: str = None, issue=None, env=None):
+        self.env = os.environ if env is None else env
+        self.path, self.job = path, job
+        base = path[:-len(".jsonl")] if path.endswith(".jsonl") else path
+        self.span_path, self.problems_path = base + ".span", base + ".problems"
+        self.files = os.path.join(os.path.dirname(os.path.abspath(path)), FILES_DIR)
+        env, ev = self.env, None
+        self.trace_id = trace_id(env.get("GITHUB_REPOSITORY") or "local", env.get("GITHUB_RUN_ID") or "local")
+        try:
+            self.attempt = max(1, int(env.get("GITHUB_RUN_ATTEMPT") or 1))
+        except ValueError:
+            self.attempt = 1
+        self.root = attempt_span_id(self.trace_id, self.attempt)
+        late = []
+        ttype = type_name or env.get("TYPE") or ""
+        if not TYPE_ENV_RX.match(ttype):
+            ev = _event_file(env)
+            label = str((ev.get("label") or {}).get("name") or "")
+            ttype = label.split(":", 1)[1] if label.startswith("factory:") else ""
+            ttype = ttype if TYPE_ENV_RX.match(ttype) else "unknown"
+        if issue is None:
+            issue = env.get("ISSUE") or ""
+        if not re.fullmatch(r"[0-9]{1,9}", str(issue)):
+            ev = ev if ev is not None else _event_file(env)
+            issue = (ev.get("issue") or {}).get("number")
+        if type(issue) is not int and not re.fullmatch(r"[0-9]{1,9}", str(issue or "")):
+            issue = 0
+            late.append("the issue number is not known: correlation_id issue:0")
+        self.run = {"kind": kind, "type": ttype, "attempt": self.attempt, "correlation_id": f"issue:{int(issue)}"}
+        self.em = Emitter(path, job, self.trace_id, self.run, {"kind": "job", "id": job}, self.problems_path, env)
+        for p in late:
+            self.problem(p)
+        self.span, self.started_id = self._read_span()
+
+    # ---- the job's span
+    def _read_span(self):
+        try:
+            with open(self.span_path, encoding="utf-8") as f:
+                doc = json.load(f)
+            if SPAN_ID_RX.match(str(doc.get("span_id"))):
+                return doc["span_id"], doc.get("event_id")
+        except (OSError, ValueError, AttributeError):
+            pass
+        return None, None
+
+    def problem(self, text: str) -> None:
+        self.em.problem(text)
+
+    def start(self, late: bool = False, attrs=None):
+        """job.started (once per job). Returns the event or None."""
+        if self.span:
+            return None
+        self.span = new_span_id()
+        a = {"job": self.job, "workflow_run_id": str(self.env.get("GITHUB_RUN_ID") or "local")}
+        if late:
+            a["late"] = True
+        a.update(attrs or {})
+        ev = self.em.emit(JOB_STARTED, "started", span_id=self.span, parent_span_id=self.root, attrs=a)
+        self.started_id = ev["event_id"] if ev else None
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(self.span_path)), exist_ok=True)
+            with open(self.span_path, "w", encoding="utf-8") as f:
+                json.dump({"span_id": self.span, "event_id": self.started_id}, f)
+        except Exception:  # noqa: BLE001
+            self.problem("could not keep the job's span id; later steps open a new one")
+        return ev
+
+    def _ensure(self, what: str):
+        if not self.span:
+            self.problem(f"job.started was not recorded before {what}; it is recorded late")
+            self.start(late=True)
+
+    def end(self, outcome: str, attrs=None):
+        """job.ended, closing the job's span with the job's status (GitHub's job.status)."""
+        self._ensure(JOB_ENDED)
+        outcome = str(outcome or "").strip().lower()
+        a = {"job": self.job, "outcome": outcome or "(not given)"}
+        a.update(attrs or {})
+        return self.em.emit(JOB_ENDED, OUTCOME_STATUS.get(outcome, "unknown"), span_id=self.span,
+                            parent_span_id=self.root, causation_id=self.started_id, attrs=a)
+
+    def emit(self, name, status, actor=None, inputs=(), outputs=(), attrs=None, causation_id=None, span_id=None,
+             parent=None, evidence=(), occurred_at=None):
+        """One event inside the job: a child span of the job's span unless `parent` says otherwise."""
+        self._ensure(name)
+        return self.em.emit(name, status, span_id=span_id, parent_span_id=parent or self.span, inputs=inputs,
+                            outputs=outputs, causation_id=causation_id, attrs=attrs, evidence=evidence,
+                            occurred_at=occurred_at, actor=actor)
+
+    # ---- artifacts (D3)
+    def store(self, data, role: str):
+        """Keep `data` as a run artifact, named by its digest; return {digest, role}, or None when it is refused
+        (it holds a model credential: then not even its digest is recorded)."""
+        try:
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            if holds_secret(data, self.env):
+                self.problem(f"artifact `{role}` refused: it held the value of a model credential")
+                return None
+            d = digest(data)
+            if len(data) > FILE_CAP:
+                self.problem(f"artifact `{role}` ({len(data)} bytes) is larger than {FILE_CAP}: digest only")
+                return {"digest": d, "role": role}
+            os.makedirs(self.files, exist_ok=True)
+            dest = os.path.join(self.files, d.split(":", 1)[1])
+            if not os.path.exists(dest):
+                tmp = dest + ".part"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, dest)
+            return {"digest": d, "role": role}
+        except Exception as e:  # noqa: BLE001 — D8
+            self.problem(f"artifact `{role}` not stored ({type(e).__name__})")
+            return None
+
+    def store_file(self, path: str, role: str):
+        try:
+            if os.path.islink(path) or not os.path.isfile(path):
+                self.problem(f"artifact `{role}`: {os.path.basename(path)} is missing")
+                return None
+            with open(path, "rb") as f:
+                data = f.read(FILE_CAP + 1)
+        except OSError as e:
+            self.problem(f"artifact `{role}`: {os.path.basename(path)} could not be read ({type(e).__name__})")
+            return None
+        return self.store(data, role)
+
+    def file_digest(self, path: str, role: str):
+        """{digest, role} of a file that is named, not stored (an input another job stored)."""
+        try:
+            with open(path, "rb") as f:
+                return {"digest": digest(f.read()), "role": role}
+        except OSError as e:
+            self.problem(f"input `{role}`: {os.path.basename(path)} could not be read ({type(e).__name__})")
+            return None
+
+    def stream_config(self, parent: str, actor=None) -> dict:
+        """The settings tools/factory/agentstream.py writes tool.invoked / tool.completed with: this job's file
+        and problems file, under `parent` (the model call's span)."""
+        return {"path": self.path, "producer": self.job, "trace_id": self.trace_id, "parent_span_id": parent,
+                "run": dict(self.run), "actor": actor or {"kind": "agent", "id": "claude"},
+                "problems_path": self.problems_path}
+
+
+def guard_verdicts(text: str) -> dict:
+    """attrs of guard.checked from tools/ci/heal/autofix_guard.py's output: each rule's verdict."""
+    lines = (text or "").splitlines()
+    blocks = [ln.strip()[len("BLOCK "):] for ln in lines if ln.startswith("  BLOCK ")]
+    flags = [ln for ln in lines if ln.startswith("  FLAG ")]
+    if any(ln.startswith("  PASS") for ln in lines):
+        verdict = "pass"
+    elif any(ln.strip() == "REJECTED" for ln in lines):
+        verdict = "rejected"
+    elif any(ln.startswith("FAIL:") for ln in lines):
+        verdict = "error"
+    else:
+        verdict = "not_run" if not lines else "unknown"
+    hit = {b.split(" ", 1)[0] for b in blocks}
+    rules = {r: ("block" if r in hit else "pass") for r in GUARD_RULES} if verdict in ("pass", "rejected") else {}
+    return {"verdict": verdict, "rules": rules, "blocks": [_cut(b) for b in blocks[:10]], "flags": len(flags)}
+
+
+def scope_verdicts(text: str) -> dict:
+    """attrs of scope.checked from `run.py scope` output."""
+    lines = (text or "").splitlines()
+    blocks = [ln.strip()[len("BLOCK "):] for ln in lines if ln.startswith("  BLOCK ")]
+    if any(ln.startswith("  PASS") for ln in lines):
+        verdict = "pass"
+    elif any(ln.strip() == "REJECTED" for ln in lines):
+        verdict = "rejected"
+    else:
+        verdict = "not_run" if not lines else "unknown"
+    hit = {b.split(" ", 1)[0] for b in blocks}
+    out = {"verdict": verdict, "rules": {r: ("block" if r in hit else "pass") for r in SCOPE_RULES}
+           if verdict in ("pass", "rejected") else {}, "blocks": [_cut(b) for b in blocks[:10]]}
+    m = re.search(r"(\d+) file\(s\), (\d+) changed line\(s\)", text or "")
+    if m:
+        out.update(files=int(m.group(1)), lines=int(m.group(2)))
+    return out
+
+
+VERDICT_STATUS = {"pass": "ok", "rejected": "failed", "error": "failed", "not_run": "skipped", "unknown": "unknown"}
+
+
+# ---------------------------------------------------------------- record: merge, check, publish (T1, D7, D8)
+def _producer_files(in_dir: str) -> tuple:
+    """({producer: [paths]}, [problems files], [files dirs]) under `in_dir` (any depth: the artifact service puts
+    each job's artifact in a directory of its own)."""
+    found, problems, stores = {}, [], []
+    if not in_dir or not os.path.isdir(in_dir):
+        return found, problems, stores
+    for dp, dns, fns in os.walk(in_dir):
+        dns.sort()
+        if os.path.basename(dp) == FILES_DIR:
+            stores.append(dp)
+            dns[:] = []
+            continue
+        for fn in sorted(fns):
+            p = os.path.join(dp, fn)
+            if os.path.islink(p):
+                continue
+            if fn.endswith(".jsonl") and PRODUCER_RX.match(fn[:-len(".jsonl")]):
+                found.setdefault(fn[:-len(".jsonl")], []).append(p)
+            elif fn.endswith(".problems"):
+                problems.append(p)
+    return found, problems, stores
+
+
+def finish(in_dir: str, out_dir: str, jt: JobTrace, results: dict, run_status: str, run_attrs: dict,
+           causation_id=None) -> dict:
+    """The record job's part (D7, D8): read every job's trace that arrived in `in_dir`, check each, emit
+    `run.ended` (and `trace.incomplete` with every reason the trace is not whole) and `job.ended` into the record
+    job's own file, merge everything into `out_dir/trace.jsonl`, copy the stored artifacts (each checked against
+    its name) to `out_dir/files/`, and validate the result with the producers of the jobs that ran.
+
+    `results`: job -> GitHub's needs.<job>.result. A job that succeeded, failed or was cancelled ran (at least
+    partly), so its producer is expected; a skipped job is not. Returns {head, complete, reasons, path, events}.
+    Never raises; the downloaded files are data (an agent job's trace is written where the model also ran)."""
+    reasons = []
+    out_path = os.path.join(out_dir, "trace.jsonl")
+    try:
+        found, problem_files, stores = _producer_files(in_dir)
+        ran = [j for j, r in results.items() if str(r) in ("success", "failure", "cancelled") and j != jt.job]
+        expected = sorted(set(ran) | {jt.job})
+        files = []
+        for prod in sorted(found):
+            if prod == jt.job:
+                reasons.append(f"a downloaded trace claims to be the {jt.job} job's own; it was not used")
+                continue
+            if len(found[prod]) > 1:
+                reasons.append(f"{len(found[prod])} trace files for producer {prod}; only the first was used")
+            files.append(found[prod][0])
+            for p in validate(read_lines(found[prod][0]), across=False):
+                reasons.append(f"{prod}: {p[len('incomplete: '):] if p.startswith('incomplete: ') else p}")
+        for prod in ran:
+            if prod not in found:
+                reasons.append(f"no trace from the {prod} job, which ran (its artifact is missing)")
+        for p in problem_files + [jt.problems_path]:
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    reasons += [_cut(ln, 300) for ln in f.read().splitlines()[:20] if ln.strip()]
+            except OSError:
+                pass
+        os.makedirs(os.path.join(out_dir, FILES_DIR), exist_ok=True)
+        for d in stores:
+            for fn in sorted(os.listdir(d)):
+                p = os.path.join(d, fn)
+                if fn.endswith(".part"):
+                    continue
+                try:
+                    if os.path.islink(p) or not os.path.isfile(p) or not FILE_RX.match(fn) \
+                            or os.path.getsize(p) > FILE_CAP:
+                        raise ValueError
+                    with open(p, "rb") as f:
+                        data = f.read()
+                    if hashlib.sha256(data).hexdigest() != fn:
+                        raise ValueError
+                    if holds_secret(data, jt.env):
+                        raise ValueError
+                except (OSError, ValueError):
+                    reasons.append(f"stored artifact {fn[:24]} does not match its name; not published")
+                    continue
+                dest = os.path.join(out_dir, FILES_DIR, fn)
+                if not os.path.exists(dest):
+                    shutil.copyfile(p, dest)
+        ended = jt.emit("run.ended", run_status, attrs=run_attrs, causation_id=causation_id)
+        if not ended:
+            reasons.append("run.ended could not be recorded")
+        # What the merge would hold now: anything the checks above did not already say.
+        cand = validate(merge(files + [jt.path]), expected)
+        reasons += [p for p in cand if not p.startswith("incomplete:")]
+        if reasons:
+            seen, uniq = set(), []
+            for r in reasons:
+                if r not in seen:
+                    seen.add(r)
+                    uniq.append(r)
+            reasons = uniq
+            jt.emit("trace.incomplete", "ok", attrs={"reasons": [_cut(r, 300) for r in reasons[:20]],
+                                                      "reasons_total": len(reasons), "expected": expected})
+        jt.end("success")
+        lines = merge(files + [jt.path])
+        os.makedirs(out_dir, exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("".join(ln + "\n" for ln in lines))
+        final = validate(read_lines(out_path), expected)
+        if final and not reasons:
+            reasons = final[:5]
+        return {"head": head_digest(read_lines(out_path)), "complete": not final, "reasons": reasons,
+                "path": out_path, "events": len(lines), "expected": expected}
+    except Exception as e:  # noqa: BLE001 — D8: the record comment is posted whatever happens here
+        return {"head": None, "complete": False, "reasons": reasons + [f"the trace could not be merged ({type(e).__name__})"],
+                "path": None, "events": 0, "expected": []}
+
+
+def trace_line(res: dict) -> str:
+    """The record comment's trace line (D7): the head digest and whether the trace is complete."""
+    if not res or not res.get("head"):
+        why = "; ".join((res or {}).get("reasons") or []) or "no trace"
+        return f"trace: not published (incomplete: {why})"
+    if res["complete"]:
+        return f"trace: {res['head']} (complete)"
+    return f"trace: {res['head']} (incomplete: {'; '.join(res['reasons']) or 'see the trace'})"
+
+
+def trace_marker(res: dict) -> str:
+    """The hidden marker the head digest is stated in, for a reader that compares it with `trace.py head`."""
+    head = (res or {}).get("head") or ""
+    return f"<!-- factory-trace {head} -->" if DIGEST_RX.match(head) else ""
 
 
 # ---------------------------------------------------------------- reconstruct (T0): read-only, from GitHub
@@ -822,11 +1285,117 @@ def replay(directory: str):
 
 
 # ---------------------------------------------------------------- CLI
+def _pairs(items, what: str) -> list:
+    out = []
+    for it in items or []:
+        k, sep, v = it.partition("=")
+        if not sep or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", k):
+            raise ValueError(f"{what} must be NAME=VALUE: {it[:40]!r}")
+        out.append((k, v))
+    return out
+
+
+def _actor(text: str, job: str) -> dict:
+    kind, _, ident = (text or "").partition(":")
+    if kind not in ACTOR_KINDS or not ident.strip():
+        return {"kind": "job", "id": job}
+    return {"kind": kind, "id": _cut(ident, 100)}
+
+
+def _job_name(v: str) -> str:
+    if not PRODUCER_RX.match(v or ""):
+        raise argparse.ArgumentTypeError("not a job name")
+    return v
+
+
+def _job_cmd(a) -> int:
+    """job-start / job-end / emit. Exit 0 whatever happens (D8); what went wrong is in the problems file."""
+    path = os.path.join(a.dir or default_dir(), f"{a.job}.jsonl")
+    try:
+        jt = JobTrace(path, a.job)
+    except Exception as e:  # noqa: BLE001
+        print(f"trace: {a.job}: not recorded ({type(e).__name__})")
+        return 0
+    try:
+        if a.cmd == "job-start":
+            dest = a.copy_to or os.path.join(os.path.dirname(default_dir()), "trace-tool")
+            try:
+                os.makedirs(dest, exist_ok=True)
+                shutil.copyfile(os.path.abspath(__file__), os.path.join(dest, "trace.py"))
+            except OSError as e:
+                jt.problem(f"could not keep a copy of trace.py for the later steps ({type(e).__name__})")
+            ev = jt.start()
+        elif a.cmd == "job-end":
+            ev = jt.end(a.outcome)
+        else:
+            attrs = {k: _cut(v) for k, v in _pairs(a.attr, "--attr")}
+            for k, f in _pairs(a.attr_file, "--attr-file"):
+                try:
+                    with open(f, encoding="utf-8", errors="replace") as fh:
+                        attrs[k] = _cut(fh.readline())
+                except OSError:
+                    attrs[k] = ""
+            status = a.status
+            verdict = None
+            for flag, fn in ((a.guard_out, guard_verdicts), (a.scope_out, scope_verdicts)):
+                if flag:
+                    try:
+                        with open(flag, encoding="utf-8", errors="replace") as fh:
+                            text = fh.read()
+                    except OSError:
+                        text = ""
+                    verdict = fn(text)
+                    attrs.update(verdict)
+            if a.outcome is not None:
+                status = OUTCOME_STATUS.get(a.outcome.strip().lower(), "unknown")
+                attrs["step_outcome"] = a.outcome.strip().lower() or "(none)"
+            elif status is None:
+                status = VERDICT_STATUS.get((verdict or {}).get("verdict"), "unknown")
+            occurred = None
+            if a.at_file and os.path.isfile(a.at_file):
+                occurred = datetime.datetime.fromtimestamp(os.path.getmtime(a.at_file), datetime.timezone.utc) \
+                    .strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                attrs["time_basis"] = "when the step's output file was last written"
+            inputs = [x for x in (jt.file_digest(f, r) for r, f in _pairs(a.input, "--input")) if x]
+            outputs = [x for x in (jt.store_file(f, r) for r, f in _pairs(a.output, "--output")) if x]
+            if a.name == "gate.ran":
+                attrs.setdefault("substrate", "host")
+            ev = jt.emit(a.name, status, actor=_actor(a.actor, a.job), inputs=inputs, outputs=outputs, attrs=attrs,
+                         occurred_at=occurred)
+        print(f"trace: {a.job}: " + (f"{ev['op']['name']} {ev['op']['status']}" if ev else "nothing recorded"))
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"{a.cmd}: {type(e).__name__}: {_cut(e, 120)}")
+        print(f"trace: {a.job}: not recorded ({type(e).__name__})")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("job-start", "job-end", "emit"):
+        jp = sub.add_parser(name)
+        jp.add_argument("--job", required=True, type=_job_name)
+        jp.add_argument("--dir", help="default: $RUNNER_TEMP/trace")
+        if name == "job-start":
+            jp.add_argument("--copy-to", help="where the later steps find trace.py (default: $RUNNER_TEMP/trace-tool)")
+        elif name == "job-end":
+            jp.add_argument("--outcome", default="", help="the job's status (GitHub `job.status`)")
+        else:
+            jp.add_argument("--name", required=True, choices=EVENT_NAMES)
+            jp.add_argument("--status", choices=OP_STATUSES)
+            jp.add_argument("--outcome", help="a step's outcome (success|failure|cancelled|skipped), mapped to a status")
+            jp.add_argument("--actor", help="KIND:ID, e.g. guard:autofix_guard (default: the job)")
+            jp.add_argument("--input", action="append", help="ROLE=FILE: named by digest, not stored")
+            jp.add_argument("--output", action="append", help="ROLE=FILE: stored under files/ and named by digest")
+            jp.add_argument("--attr", action="append", help="NAME=VALUE (one line, cut)")
+            jp.add_argument("--attr-file", action="append", help="NAME=FILE: the file's first line")
+            jp.add_argument("--guard-out", help="autofix_guard.py output: each rule's verdict")
+            jp.add_argument("--scope-out", help="run.py scope output: each rule's verdict")
+            jp.add_argument("--at-file", help="the event's time is when this file was last written")
     vp = sub.add_parser("validate")
     vp.add_argument("--expect-producers", default="", help="comma-separated producers that must appear")
+    vp.add_argument("--one-job", action="store_true",
+                    help="one job's file before the merge: a judged patch may come from another job's patch.created")
     vp.add_argument("files", nargs="+")
     mp = sub.add_parser("merge")
     mp.add_argument("--out", required=True)
@@ -840,12 +1409,14 @@ def main(argv=None) -> int:
     rp.add_argument("--out", help="write the trace here (default: print it)")
     rp.add_argument("--save-responses", help=argparse.SUPPRESS)   # capture test fixtures
     a = ap.parse_args(argv)
+    if a.cmd in ("job-start", "job-end", "emit"):
+        return _job_cmd(a)
     if a.cmd == "validate":
         expect = [p for p in a.expect_producers.split(",") if p]
         bad = 0
         for path in a.files:
             try:
-                probs = validate(read_lines(path), expect)
+                probs = validate(read_lines(path), expect, across=not a.one_job)
             except OSError as e:
                 probs = [f"cannot read: {e}"]
             for p in probs:
