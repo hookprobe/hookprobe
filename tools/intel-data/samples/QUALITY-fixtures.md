@@ -32,7 +32,7 @@ Examples: **56**. Human-verified share: 0.0714. Synthetic share: 0.6429. Provena
 | f-umudga | 1 |
 | f-urlhaus | 1 |
 
-Licences: t-open (18), t-research (2), agpl-3.0-only (36)
+Licences: t-open (18), t-research (2), hookprobe-hrl-1.0 (36)
 
 ## Labels
 
