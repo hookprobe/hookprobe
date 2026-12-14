@@ -206,3 +206,59 @@ fn the_tree_is_rfc_9162s() {
     }
     assert_eq!(t.chunk(b"x"), Err(Error::Size));
 }
+
+#[test]
+fn an_object_is_whole_only_when_every_chunk_opened_in_order() {
+    let (ns, k) = (key(50), key(60));
+    let parts: Vec<Vec<u8>> = (0..5usize).map(|i| data(1000 + i * 3000)).collect();
+    let mut tree = Tree::new();
+    let sealed_chunks: Vec<Vec<u8>> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            tree.chunk(p).unwrap();
+            sealed(&k, &PLACE, i as u16, p)
+        })
+        .collect();
+    let stored_with = |content: &Content| {
+        let mut m = vec![0u8; MANIFEST_OVERHEAD + 4];
+        seal_manifest(&Wrap { namespace_key: &ns, epoch: 1, salt: &[8; 32] }, &k, &PLACE, content, b"name", &mut m).unwrap();
+        m
+    };
+    let good = Content { chunks: 5, root: tree.root() };
+    // `order`: the chunks given, as (index claimed, chunk given). Returns what opened and how it ended.
+    let run = |content: &Content, order: &[(u16, usize)]| {
+        let mut stored = stored_with(content);
+        let (mut o, name) = Opening::new(&ns, &PLACE, &mut stored).unwrap();
+        assert_eq!((name, o.chunks()), (&b"name"[..], content.chunks));
+        let mut opened = vec![];
+        for &(index, which) in order {
+            let mut c = sealed_chunks[which].clone();
+            match o.chunk(index, &mut c) {
+                Ok(d) => {
+                    assert_eq!(d, &parts[which][..]);
+                    opened.push(index);
+                }
+                Err(e) => assert_eq!(e, Error::Open),
+            }
+        }
+        (opened, o.finish())
+    };
+    let all: Vec<(u16, usize)> = (0..5).map(|i| (i, i as usize)).collect();
+    assert_eq!(run(&good, &all), (vec![0, 1, 2, 3, 4], Ok(())));
+    // The last chunk left out, or the first: not whole.
+    assert_eq!(run(&good, &all[..4]), (vec![0, 1, 2, 3], Err(Error::Open)));
+    assert_eq!(run(&good, &all[1..]), (vec![], Err(Error::Open)));
+    // Two chunks swapped by the node: neither opens in the other's place. Given again rightly, the object is whole.
+    assert_eq!(run(&good, &[(0, 0), (1, 2), (1, 1), (2, 1), (2, 2), (3, 3), (4, 4)]), (vec![0, 1, 2, 3, 4], Ok(())));
+    // A chunk given twice, one skipped, one past the end.
+    assert_eq!(run(&good, &[(0, 0), (0, 0), (2, 2), (1, 1), (5, 4)]).0, vec![0, 1]);
+    // A manifest that names fewer chunks, more chunks, or another root: never whole.
+    assert_eq!(run(&Content { chunks: 4, ..good }, &all), (vec![0, 1, 2, 3], Err(Error::Open)));
+    assert_eq!(run(&Content { chunks: 6, ..good }, &all).1, Err(Error::Open));
+    assert_eq!(run(&Content { root: [1; 32], ..good }, &all), (vec![0, 1, 2, 3, 4], Err(Error::Open)));
+    // An object of no chunks is whole at once, with the root of nothing.
+    assert_eq!(run(&Content { chunks: 0, root: Tree::new().root() }, &[]), (vec![], Ok(())));
+    // The wrong namespace key opens nothing.
+    assert!(Opening::new(&key(51), &PLACE, &mut stored_with(&good)).is_err());
+}

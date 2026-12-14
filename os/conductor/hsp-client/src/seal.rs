@@ -295,6 +295,7 @@ pub fn epoch_of(stored: &[u8]) -> Result<u32, Error> {
 /// manifest says of the object, and the caller's bytes (inside `stored`).
 ///
 /// The caller checks the content against what it reads: as many chunks, and the [`Tree`] over them gives the root.
+/// [`Opening`] does all of it.
 pub fn open_manifest<'a>(namespace_key: &Key, place: &Place, stored: &'a mut [u8]) -> Result<(Key, Content, &'a [u8]), Error> {
     epoch_of(stored)?;
     if stored.len() < MANIFEST_OVERHEAD {
@@ -413,6 +414,57 @@ impl<P: Plain> crate::Source for Sealing<'_, P> {
                 self.failed = true;
                 out.fill(0);
             }
+        }
+    }
+}
+
+/// Opening an object as it comes down: the manifest first, then every chunk in order, then the check that the
+/// object is whole.
+///
+/// - A chunk's bytes are the owner's as soon as [`Opening::chunk`] returns them: each chunk is authenticated on
+///   its own and bound to its place. They may be used at once.
+/// - **Only [`Opening::finish`] says the object is whole:** as many chunks as the manifest names, and the root it
+///   names. A node that leaves out the last chunks is seen there and nowhere earlier, so a file is not complete
+///   (not to be shown as such, not to replace an older copy) before `finish` has returned `Ok`.
+pub struct Opening {
+    key: Key,
+    place: Place,
+    content: Content,
+    tree: Tree,
+    next: u16,
+}
+
+impl Opening {
+    /// Open the stored manifest of the object at `place` with the namespace key of its epoch ([`epoch_of`]).
+    /// Returns the opening and the caller's own manifest bytes (inside `stored`).
+    pub fn new<'a>(namespace_key: &Key, place: &Place, stored: &'a mut [u8]) -> Result<(Self, &'a [u8]), Error> {
+        let (key, content, manifest) = open_manifest(namespace_key, place, stored)?;
+        Ok((Self { key, place: *place, content, tree: Tree::new(), next: 0 }, manifest))
+    }
+
+    /// The number of chunks the manifest names.
+    pub fn chunks(&self) -> u16 {
+        self.content.chunks
+    }
+
+    /// Open the next chunk in place: `index` must be the one after the last opened. Returns its data. On an
+    /// error nothing of `sealed` is to be used, and the same chunk may be tried again (read again from the node).
+    pub fn chunk<'a>(&mut self, index: u16, sealed: &'a mut [u8]) -> Result<&'a [u8], Error> {
+        if index != self.next || index >= self.content.chunks {
+            return Err(Error::Open);
+        }
+        let data = open_chunk(&self.key, &self.place, index, sealed)?;
+        self.tree.chunk(data)?;
+        self.next += 1;
+        Ok(data)
+    }
+
+    /// The object is whole: every chunk the manifest names was opened, and their root is the manifest's.
+    pub fn finish(self) -> Result<(), Error> {
+        if self.next == self.content.chunks && self.tree.root() == self.content.root {
+            Ok(())
+        } else {
+            Err(Error::Open)
         }
     }
 }

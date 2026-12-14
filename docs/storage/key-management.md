@@ -46,6 +46,10 @@ back equal; the node's disk holds no byte of the file or of its manifest in the 
 | The Merkle root (step 5) | RFC 9162's tree over the plaintext chunks (leaf SHA-256(0x00, chunk), node SHA-256(0x01, left, right)), sealed inside the manifest after the chunk count | Inside, because a hash of the plaintext in the clear would let the node test guesses of a file's content. The client checks it after opening every chunk |
 | Overhead | 20 bytes a chunk; 136 bytes of the 1,024-byte manifest, leaving 888 for the client | |
 
+**Reading:** `Opening` opens the manifest, then each chunk in order, and `finish` checks the chunk count and the
+root. Tested: chunks left out at either end, swapped, given twice or skipped; a manifest naming fewer chunks,
+more chunks or another root.
+
 **Not built:** proofs for a single chunk against the root (a reader opens every chunk to check it), sections 3
 to 5 (HPKE distribution, the roster, revocation, recovery), drawing randomness (the caller gives the
 object key and the salt), keeping keys in a platform key store.

@@ -383,7 +383,7 @@ fn a_source_that_changed_since_is_refused_at_the_commit() {
 #[cfg(feature = "seal")]
 #[test]
 fn a_file_is_sealed_as_it_goes_up() {
-    use hsp_client::seal::{open_chunk, open_manifest, seal_manifest, sealed_len, Key, Place, Plain, Sealing, Tree, Wrap, MANIFEST_OVERHEAD};
+    use hsp_client::seal::{seal_manifest, sealed_len, Key, Opening, Place, Plain, Sealing, Wrap, MANIFEST_OVERHEAD};
     struct File<'f>(&'f [u8], usize);
     impl Plain for File<'_> {
         fn len(&self, index: u16) -> usize {
@@ -442,15 +442,13 @@ fn a_file_is_sealed_as_it_goes_up() {
     // Down and opened.
     let (generation, mut stored, mut sealed) = down(&mut n, u.client(), 88, |_| false).unwrap();
     assert_eq!(generation, 1);
-    let (key, content, m) = open_manifest(&namespace_key, &place, &mut stored).unwrap();
-    assert_eq!((content.chunks, m), (chunks, &name[..]));
-    let (mut back, mut tree): (Vec<u8>, _) = (vec![], Tree::new());
+    let (mut opening, m) = Opening::new(&namespace_key, &place, &mut stored).unwrap();
+    assert_eq!((opening.chunks(), m), (chunks, &name[..]));
+    let mut back: Vec<u8> = vec![];
     for (i, c) in sealed.iter_mut().enumerate() {
-        let plain = open_chunk(&key, &place, i as u16, c).unwrap();
-        tree.chunk(plain).unwrap();
-        back.extend(plain);
+        back.extend(opening.chunk(i as u16, c).unwrap());
     }
-    assert_eq!(tree.root(), content.root);
+    assert_eq!(opening.finish(), Ok(()), "whole: the chunk count and the root");
     assert!(back == file, "the file");
     let disk: Vec<u8> = n.fs.dev_mut().blocks.iter().flat_map(|b| b.iter().copied()).collect();
     assert!(!disk.windows(32).any(|w| w == &file[5000..5032]));
