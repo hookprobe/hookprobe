@@ -15,7 +15,7 @@ fn keydir(name: &str) -> PathBuf {
 
 fn header(line: &str, turn: u32, svn: u32) -> Header {
     let mut licence = [0u8; 32];
-    licence[..13].copy_from_slice(b"LicenseRef-HookProbe-HRL-1.0");
+    licence[..28].copy_from_slice(b"LicenseRef-HookProbe-HRL-1.0");
     Header {
         target: target::CM5_A76,
         scheme: scheme::HYBRID_ED25519_SLHDSA128S,

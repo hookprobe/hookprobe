@@ -34,17 +34,11 @@ file's picture: rule T failed, guard G is new, and doc 43 passed.
 | Real benign windows in ftFg's T0 v3 | UNSW-IoTraffic, CC0 | 301 windows (`data/t0v3-dev-results.md`) |
 | ftL's investigation targets | derived from the playbooks (ATT&CK® / D3FEND™, © MITRE; CISA KEV public domain; CTID Apache-2.0) | the notices in `data/entry-paths-review.md` travel with it |
 
-- **Licence of the fine-tuned weights (decided 2026-12-01):** `LicenseRef-HookProbe-HRL-1.0`.
-  - This is the operator's decision, typed in the Conductor session and recorded in `os/conductor/WORKER_CORE_SYNC.md`.
-  - The bundle packer writes it by default, which matches the kernel's model trust.
-  - **Since ADR 0086 (2026-12-14) this is open again, and it is the operator's to decide** (issue #2447):
-    HookProbe's software is under the HookProbe Home and Research License 1.0 from that date, and the ADR counts
-    models as software. Whether newly packed weights carry `LicenseRef-HookProbe-HRL-1.0`, and from when, is
-    not decided. Until it is, the packer's default stays `LicenseRef-HookProbe-HRL-1.0`.
-  - What is built for either answer: the kernel's model trust (#2421), `neuro_hnx::policy::OPEN_WEIGHT_LICENCES`
-    and the `hnx-lm` host commands accept both identifiers. A device on an image older than #2421 accepts
-    `LicenseRef-HookProbe-HRL-1.0` only.
-  - The synthetic training windows in the table above were generated before 2026-12-14 and stay as stated.
+- **Licence of the fine-tuned weights:** `LicenseRef-HookProbe-HRL-1.0` (the HookProbe Home and Research
+  License 1.0, ADR 0086), since 2026-12-14.
+  - The bundle packer writes it by default.
+  - Bundles packed before that date carry the earlier identifier in their signed header until they are packed
+    and signed again.
 - **Open, not closed here:** the base model's Apache-2.0 licence text and NOTICE (Qwen3) must travel with the
   product. `os/build/licenses/THIRD_PARTY_NOTICES.md` does not list Qwen yet. That file belongs to the release
   owners, so the operator decides who adds it.

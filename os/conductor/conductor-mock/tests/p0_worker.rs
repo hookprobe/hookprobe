@@ -55,8 +55,8 @@ impl Platform for Node {
         s == scheme::ED25519 && sig.try_into().is_ok_and(|sig: &[u8; 64]| verify(&public_key(&SIGN_SEED), TAG, digest, sig))
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        // As the kernel's gate since ADR 0086 (#2421): HookProbe's licence, and the one before it.
-        matches!(spdx, b"LicenseRef-HookProbe-HRL-1.0" | b"LicenseRef-HookProbe-HRL-1.0")
+        // HookProbe's licence (ADR 0086).
+        spdx == b"LicenseRef-HookProbe-HRL-1.0"
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         1
@@ -98,7 +98,7 @@ fn bundle_bytes(seed: Option<u64>) -> &'static [u8] {
 /// Build, sign, load in place and admit the tiny model as a bundle: the node's start-up.
 fn admitted_bundle(bundle: &'static [u8]) -> Admitted<'static> {
     let mut licence = [0u8; 32];
-    licence[..13].copy_from_slice(b"LicenseRef-HookProbe-HRL-1.0");
+    licence[..28].copy_from_slice(b"LicenseRef-HookProbe-HRL-1.0");
     let mut h = Header {
         target: target::GENERIC_INT,
         scheme: scheme::ED25519,

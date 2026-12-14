@@ -31,7 +31,7 @@ fn a_release_notice_states_everything_and_passes_the_checker() {
         &format!("Name in a job (signed header digest): {}", "22".repeat(32)),
         "Model line: explainer",
         "Version: 3",
-        "Licence of these weights: HRL-1.0",
+        "Licence of these weights: LicenseRef-HookProbe-HRL-1.0",
         &format!("Packed from (SHA-256 of the GGUF file): {}", "33".repeat(32)),
         "Fine-tuned from: Qwen/Qwen3-1.7B@70d244cc",
         "Licence of the base model: Apache-2.0",

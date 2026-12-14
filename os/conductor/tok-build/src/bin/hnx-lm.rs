@@ -9,14 +9,12 @@
 //!         file, bind the integer engine, answer one question. No other runtime is involved.
 //!
 //! Usage:
-//!   hnx-lm pack --gguf MODEL.gguf --out MODEL.hnx --key SEED.hex --eval REPORT [--ctx 2048] [--licence HRL-1.0] [--svn 1] [--target generic] [--packed | --bare]
-//!         `--licence` is the SPDX name the weights carry. HookProbe's fine-tuned weights are `LicenseRef-HookProbe-HRL-1.0`
-//!         (operator, 2026-12-01); the base model's Apache-2.0 notice travels with the product's notices. The
-//!         commands below accept `LicenseRef-HookProbe-HRL-1.0`, `LicenseRef-HookProbe-HRL-1.0` and `Apache-2.0` files unless
-//!         `--allow-licence NAME` names one. Since ADR 0086 (2026-12-14) HookProbe's software is under the
-//!         HRL; which licence newly packed weights carry is the operator's decision and is not made yet, so
-//!         the default here stays as decided on 2026-12-01. A device on an image older than #2421 accepts
-//!         `LicenseRef-HookProbe-HRL-1.0` only.
+//!   hnx-lm pack --gguf MODEL.gguf --out MODEL.hnx --key SEED.hex --eval REPORT [--ctx 2048] [--licence LicenseRef-HookProbe-HRL-1.0] [--svn 1] [--target generic] [--packed | --bare]
+//!         `--licence` is the SPDX name the weights carry. HookProbe's fine-tuned weights are
+//!         `LicenseRef-HookProbe-HRL-1.0` (ADR 0086); the base model's Apache-2.0 notice
+//!         travels with the product's notices. The commands below accept `LicenseRef-HookProbe-HRL-1.0` and
+//!         `Apache-2.0` files unless `--allow-licence NAME` names one. A bundle packed before 2026-12-14
+//!         carries the licence of that time: it is packed again, or read with `--allow-licence` naming it.
 //!         The signature is Ed25519 over `test/hnx` ‖ the header's digest, the form a device's gate policy
 //!         verifies. Bundles packed before 2026-12-01 were signed over the bare digest, which no device accepts;
 //!         the commands below open those only with `--legacy-sig`.
@@ -423,7 +421,7 @@ fn loaded(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8]
 /// [`loaded`], and the model's name in a job and a capability (`Loader::model_digest`).
 fn loaded_named(args: &[String]) -> (neuro_gguf::hnx::Admitted<'static>, &'static [u8], [u8; 32]) {
     let path = need(args, "--hnx");
-    let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&if arg(args, "--release-keys").is_some() { [0u8; 32] } else { hex32(&need(args, "--pub")) }).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["LicenseRef-HookProbe-HRL-1.0".into(), "LicenseRef-HookProbe-HRL-1.0".into(), "Apache-2.0".into()], |l| vec![l]), turns: role_arg(args).unwrap_or(neuro_hnx::feature::TURNS) };
+    let host = Host { target: target_arg(args), legacy_sig: args.iter().any(|a| a == "--legacy-sig"), pk: ed25519_compact::PublicKey::from_slice(&if arg(args, "--release-keys").is_some() { [0u8; 32] } else { hex32(&need(args, "--pub")) }).unwrap_or_else(|_| die("--pub")), licences: arg(args, "--allow-licence").map_or_else(|| vec!["LicenseRef-HookProbe-HRL-1.0".into(), "Apache-2.0".into()], |l| vec![l]), turns: role_arg(args).unwrap_or(neuro_hnx::feature::TURNS) };
     let mut f = std::fs::File::open(&path).unwrap_or_else(|e| die(&format!("open {path}: {e}")));
 
     // 1 and 2: the header says how long the prefix is; the loader checks it, the table and the signature.
