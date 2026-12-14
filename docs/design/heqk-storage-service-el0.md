@@ -331,6 +331,18 @@ spec).
   `[P-stor-hsp]` fails above three quarters of it. 37 KiB is the service's own code before the engine runs, which
   is more than it should need: not looked into yet.
 
+## The command core started in place (2026-12-14)
+
+`CORE` is a static `Core::idle()` and `hsp::open` calls `Core::start` on it (hsp-core #2390); a flag says whether
+it was started for the store now open. Before, `Some(Core::new(..))` passed the 14.5 KiB core over the stack.
+
+Stack, deepest since load, one boot: **53,248 bytes** after all of `[P-stor-hsp]` (65,136 before). The engine
+gates alone reach 51,824, so the command core now adds about 1.4 KiB to the deepest path. The figure sits on a
+page boundary, so the deepest write is likely a stack probe; it is still a floor.
+
+Not done: the service's own 37 KiB before the engine runs. The binary is stripped and link-time optimised, so
+its frames do not show which function it is.
+
 ## Next steps
 
 1. The same on the product paths: the AP and Mission Control loops of the CM5 image (both families).
