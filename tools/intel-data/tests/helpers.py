@@ -26,6 +26,7 @@ LICENSES = [
     lic("t-research", "RESEARCH", "no", "unclear", "no"),
     lic("t-cc-by-sa", "OPEN", "yes", "yes", "yes", share_alike=True),
     lic("hookprobe-hrl-1.0", "OPEN", "yes", "yes", "yes"),
+    lic("hookprobe-hrl-1.0", "COMMERCIAL", "yes", "yes", "yes"),
 ]
 
 

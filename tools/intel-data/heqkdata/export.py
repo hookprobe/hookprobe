@@ -149,7 +149,7 @@ def build(store, registry, purpose, *, collections=None, cap_per_source=None, so
             recs = [r for r in allowed_records if r["provenance"]["source_id"] in members]
             examples += fn(recs, cap_per_source=cap_per_source, stats=stats)
     if soc_synthetic and "soc_reasoning" in wanted:
-        examples += builders.build_soc_synthetic()
+        examples += builders.build_soc_synthetic(license_id=registry.sources["hookprobe-synthetic-soc"]["license_id"])
     bad = []
     for e in examples:
         errs = v.errors(e, "training-example.schema.json")

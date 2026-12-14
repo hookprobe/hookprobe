@@ -5,7 +5,7 @@
 > RESEARCH = research/non-commercial; COMMERCIAL = paid licence; RESTRICTED = agreement/membership; UNKNOWN = not verified.
 > Gate columns are `licensing.decide()` for each purpose: ✅ allowed, — denied.
 
-Sources: COMMERCIAL 11, OPEN 93, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 210.
+Sources: COMMERCIAL 12, OPEN 92, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — total 210.
 
 ## attack_simulation
 
@@ -210,7 +210,7 @@ Sources: COMMERCIAL 11, OPEN 93, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `trendmicro-primus` | [Trend Micro Primus datasets (FineWeb, Seed, Instruct, Reasoning)](https://huggingface.co/trendmicro-ailab) | Trend Micro AI Lab / TW | UNKNOWN | — | — | — | registration | 3 | verified |
 | `hf-cybermetric` | [CyberMetric](https://huggingface.co/datasets/tihanyin/CyberMetric) | Tihanyi, Ferrag, Jain, Bisztray, Debbah  / AE | OPEN | — | ✅ | ✅ | public_download | 2 | partially_verified |
 | `hf-fenrir-v2-1` | [Cybersecurity-Dataset-Fenrir v2.1](https://huggingface.co/datasets/AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1) | Alican Kiraz (individual) / TR | OPEN | ✅ | ✅ | ✅ | public_download | 2 | partially_verified |
-| `hookprobe-synthetic-soc` | [HookProbe synthetic SOC triage templates](https://github.com/hookprobe/hookprobe) | HookProbe / RO | OPEN | ✅ | ✅ | ✅ | public_download | 2 | verified |
+| `hookprobe-synthetic-soc` | [HookProbe synthetic SOC triage templates](https://github.com/hookprobe/hookprobe) | HookProbe / RO | COMMERCIAL | ✅ | ✅ | ✅ | public_download | 2 | verified |
 
 ## taxonomy
 
@@ -390,6 +390,7 @@ Sources: COMMERCIAL 11, OPEN 93, RESEARCH 23, RESTRICTED 32, UNKNOWN 51 — tota
 | `hf-all-cve-records-terms` | OPEN | yes | yes | yes | no | Per-source terms from the academic research pass. |
 | `hf-cti-bench-terms` | RESEARCH | no | no | yes | no | Per-source terms from the academic research pass. |
 | `hf-ealvaradob-phishing-terms` | UNKNOWN | unclear | unclear | unclear | no | Per-source terms from the academic research pass. |
+| `hookprobe-hrl-1.0` | COMMERCIAL | yes | yes | yes | no | HookProbe's own data from 2026-12-14 (ADR 0086). These fields record HookProbe's rights as copyright holder (FORENSICS SRL), not a third party's: HookProbe may  |
 | `inquest-yara-rules-terms` | OPEN | yes | unclear | yes | no | From the 2026-11-21 licence check of an operator-supplied source list. MIT permits use without restriction; training left 'unclear' as reported by the check, pe |
 | `int-apwg-ecx-terms` | RESTRICTED | requires_agreement | requires_agreement | no | no | Per-source terms from the regional research pass. |
 | `int-aws-activate-terms` | COMMERCIAL | unclear | unclear | unclear | no | Per-source terms from the regional research pass. |
