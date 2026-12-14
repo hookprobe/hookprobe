@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0086 — Source-available licensing, commercial IP protection and repository boundaries
 
-**Status:** 🟡 **Proposed 2026-12-13; licence model chosen by the operator 2026-12-14.** Software moves from
+**Status:** 🟢 **Accepted 2026-12-14 (operator); the licence is in force from that date.** Software moves from
 AGPL-3.0-only to the **HookProbe Home and Research License 1.0** (`LicenseRef-HookProbe-HRL-1.0`) plus a commercial
-licence. **The licence text is a DRAFT pending legal review**, and acceptance needs counsel's approval (§10).
+licence. Counsel review continues; any change it brings ships as a revised licence version (§10).
 **Owner:** FORENSICS SRL (HookProbe is its brand). **Scope:** HookProbe OS, heqk, Mission Control, Neuro, Conductor,
 security intelligence, the software factory, hardware and future commercial products.
 **Supersedes:** the forward-looking part of the 2026-11-14 licensing decision (`LICENSING.md`, all software
@@ -76,7 +76,7 @@ narrowed and still be called PolyForm.
 Everything else, including distribution, requires a commercial licence (§7).
 
 The text borrows PolyForm's structure (acceptance, patent defence, cure period, no liability) in its own words.
-Until counsel approves it, it is a statement of intent. §13: Romanian law; exclusive jurisdiction of the courts for the licensor's registered office, with interim relief anywhere (2026-12-14, for counsel to confirm). §10 names the exact AGPL boundary: the last AGPL revision is `24307749e`, and `f94a797d1` applied the HRL.
+In force from 2026-12-14. §13: Romanian law; exclusive jurisdiction of the courts for the licensor's registered office, with interim relief anywhere (2026-12-14). §10 names the exact AGPL boundary: the last AGPL revision is `24307749e`, and `f94a797d1` applied the HRL.
 
 ### D2 — Commercial enterprise licence
 
@@ -221,7 +221,8 @@ component or publish protected IP.** All licensing and release-boundary changes 
 
 ## 10. Acceptance criteria
 
-- [ ] Counsel approves the HRL text (including §13, governing law), the inbound contribution licence and the enterprise agreement.
+- [x] The HRL is in force (operator, 2026-12-14); the DRAFT banner is removed.
+- [ ] Counsel reviews the HRL text (including §13, governing law), the inbound contribution licence and the enterprise agreement; changes ship as a revised licence version.
 - [x] Ownership audit (§5, §6).
 - [ ] CLA counsel-approved before any outside contribution.
 - [x] Historical AGPL and CERN-OHL rights documented (`LICENSING.md`).
