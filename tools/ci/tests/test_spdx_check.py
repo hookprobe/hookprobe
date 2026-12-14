@@ -36,21 +36,21 @@ class Spdx(unittest.TestCase):
             got = [os.path.relpath(p, d) for p in sc.source_files(d)]
             self.assertEqual(got, ["arch/boot.s", "kernel/src/main.rs"])
 
-    def test_retired_catches_old_headers_and_manifest_fields_anywhere(self):
+    def test_foreign_catches_any_other_header_or_manifest_field_outside_vendored_code(self):
         with tempfile.TemporaryDirectory() as d:
             ok = write(d, "tools/x/a.py", "# SPDX-License-Identifier: " + sc.WANT + "\n")
-            old = write(d, "tools/x/b.py", "#!/usr/bin/env python3\n# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0\n")
-            cargo = write(d, "c/Cargo.toml", '[package]\nname = "c"\nlicense = "LicenseRef-HookProbe-HRL-1.0"\n')
-            npm = write(d, "n/package.json", '{\n  "name": "n",\n  "license": "LicenseRef-HookProbe-HRL-1.0"\n}\n')
-            py = write(d, "p/pyproject.toml", '[project]\nlicense = {text = "LicenseRef-HookProbe-HRL-1.0"}\n')
-            third = write(d, "v/third.c", "/* SPDX-License-Identifier: GPL-2.0-only */\n")
-            prose = write(d, "docs/a.md", "x\ny\nz\nEarlier versions stay HRL-1.0.\n")
-            got = sorted((os.path.relpath(p, d), w) for p, w in sc.retired([ok, old, cargo, npm, py, third, prose]))
-            self.assertEqual(got, [("c/Cargo.toml", "licence field HRL-1.0"),
-                                   ("n/package.json", "licence field HRL-1.0"),
-                                   ("p/pyproject.toml", "licence field HRL-1.0"),
-                                   ("tools/x/b.py", "SPDX header HRL-1.0")])
-
+            other = write(d, "tools/x/b.py", "#!/usr/bin/env python3\n# SPDX-License-Identifier: LicenseRef-Other\n")
+            cargo = write(d, "c/Cargo.toml", '[package]\nname = "c"\nlicense = "LicenseRef-Other"\n')
+            npm = write(d, "n/package.json", '{\n  "name": "n",\n  "license": "LicenseRef-Other"\n}\n')
+            py = write(d, "p/pyproject.toml", '[project]\nlicense = {text = "LicenseRef-Other"}\n')
+            good = write(d, "g/Cargo.toml", '[package]\nname = "g"\nlicense = "' + sc.WANT + '"\n')
+            vendored = write(d, "os/drivers/firmware/x.dts", "/* SPDX-License-Identifier: LicenseRef-Other */\n")
+            prose = write(d, "docs/a.md", "x\ny\nz\nno header here\n")
+            got = sorted((os.path.relpath(p, d), w) for p, w in sc.foreign(d, [ok, other, cargo, npm, py, good, vendored, prose]))
+            self.assertEqual(got, [("c/Cargo.toml", "licence field LicenseRef-Other"),
+                                   ("n/package.json", "licence field LicenseRef-Other"),
+                                   ("p/pyproject.toml", "licence field LicenseRef-Other"),
+                                   ("tools/x/b.py", "SPDX header LicenseRef-Other")])
 
 if __name__ == "__main__":
     unittest.main()

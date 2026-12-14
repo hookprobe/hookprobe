@@ -101,7 +101,7 @@ pub unsafe extern "C" fn engine_entry(opc: u32, a: u64, b: u64, env: *const Engi
 // ------------------------------------------------------------------------------------------------ S2b/S2c: engine
 
 /// The trust policy for the gate's model: the key core 0 handed over, this build's target (QEMU, or the A76 with the
-/// `cm5` feature), HookProbe weights (HRL, or HRL before ADR 0086); and the turn this load is for (the signed role bit it offers, see [`load`]).
+/// `cm5` feature), HookProbe weights (HRL); and the turn this load is for (the signed role bit it offers, see [`load`]).
 struct Trust([u8; 32], u32);
 impl Platform for Trust {
     fn target(&self) -> u8 {
@@ -121,8 +121,8 @@ impl Platform for Trust {
         s == scheme::ED25519 && sig.try_into().is_ok_and(|sig: &[u8; 64]| conductor_core::crypto::verify(&self.0, TAG, digest, sig))
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        // ADR 0086: HookProbe weights are LicenseRef-HookProbe-HRL-1.0; bundles signed before it say HRL-1.0.
-        matches!(spdx, b"LicenseRef-HookProbe-HRL-1.0" | b"LicenseRef-HookProbe-HRL-1.0")
+        // ADR 0086: HookProbe weights are LicenseRef-HookProbe-HRL-1.0.
+        spdx == b"LicenseRef-HookProbe-HRL-1.0"
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         1

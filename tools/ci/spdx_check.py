@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""G0 SPDX check — every first-party heqk source file states its licence (ADR 0067 D11), and no file anywhere
-still declares a licence ADR 0086 retired (HRL-1.0 headers or package licence fields).
+"""G0 SPDX check — every first-party heqk source file states its licence (ADR 0067 D11), and every SPDX header or
+package licence field anywhere in the repository names the HookProbe licence and nothing else (ADR 0086).
 
 All first-party HookProbe software is under the HookProbe Home and Research License (LICENSING.md, ADR 0086). Each Rust and assembly source file under
 os/kernel must carry `SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0` in its first three lines, so a file
@@ -20,10 +20,14 @@ HEADER = f"// SPDX-License-Identifier: {WANT}\n"
 ID = re.compile(r"SPDX-License-Identifier:\s*(\S+)")
 EXTS = (".rs", ".s", ".S")
 SKIP_DIRS = {"target", ".git", "node_modules"}
-# ADR 0086: identifiers first-party files may no longer declare, anywhere in the repository. A branch cut before
-# the relicensing must not bring one back (it happened once: tools/factory/tests/test_trace_jobs.py).
-RETIRED = ("LicenseRef-HookProbe-HRL-1.0", "LicenseRef-HookProbe-HRL-1.0", "LicenseRef-HookProbe-HRL-1.0")
-MANIFEST = re.compile(r'^\s*(?:license\s*=\s*(?:\{\s*text\s*=\s*)?"|"license"\s*:\s*")(HRL-1.0\.0[^"]*)"', re.M)
+# ADR 0086: every SPDX header and package licence field in the repository names WANT. A branch cut before the
+# relicensing must not bring another one back (it happened once: tools/factory/tests/test_trace_jobs.py).
+# Vendored third-party code keeps its own headers.
+VENDORED = ("os/kernel/tools/usbboot/", "os/drivers/firmware/")
+# First-party files that carry another licence by design: an eBPF program the Linux kernel loads only under a
+# GPL-compatible licence, and the V1 TypeScript SDK published under MIT.
+OTHER_BY_DESIGN = ("legacy/v1/core/napse/kernel/xdp_flow_ctrl.c", "legacy/v1/sdk/typescript/package.json")
+MANIFEST = re.compile(r'^\s*(?:license\s*=\s*(?:\{\s*text\s*=\s*)?"|"license"\s*:\s*")([^"]*)"', re.M)
 
 
 def source_files(kernel_root: str) -> list:
@@ -64,23 +68,26 @@ def tracked_files(root: str) -> list:
     return [os.path.join(root, f) for f in out.decode("utf-8", "replace").split("\0") if f]
 
 
-def retired(paths: list) -> list:
-    """(path, what) for every file whose header or package licence field still names a retired identifier."""
+def foreign(root: str, paths: list) -> list:
+    """(path, what) for every first-party file whose SPDX header or package licence field names anything but WANT."""
     bad = []
     for p in paths:
+        rel = os.path.relpath(p, root).replace(os.sep, "/")
+        if rel.startswith(VENDORED) or rel in OTHER_BY_DESIGN:
+            continue
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
                 head = f.read(4096)
         except (IsADirectoryError, FileNotFoundError, PermissionError):
             continue
         ident = identifier(head)
-        if ident and ident.rstrip(".,;") in RETIRED:
+        if ident and ident.rstrip(".,;*/") != WANT:
             bad.append((p, f"SPDX header {ident}"))
         name = os.path.basename(p)
         if name in ("Cargo.toml", "package.json", "package-lock.json", "pyproject.toml"):
             with open(p, encoding="utf-8", errors="replace") as f:
                 m = MANIFEST.search(f.read())
-            if m:
+            if m and m.group(1) != WANT:
                 bad.append((p, f"licence field {m.group(1)}"))
     return bad
 
@@ -107,9 +114,9 @@ def main() -> int:
         print(f"spdx: FAIL no SPDX-License-Identifier in the first three lines: {os.path.relpath(p, a.root)}")
     for p, ident in other:
         print(f"spdx: FAIL {os.path.relpath(p, a.root)} declares {ident}, not {WANT}")
-    stale = retired(tracked_files(a.root))
+    stale = foreign(a.root, tracked_files(a.root))
     for p, what in stale:
-        print(f"spdx: FAIL {os.path.relpath(p, a.root)} still declares the retired {what}; ADR 0086: use {WANT}")
+        print(f"spdx: FAIL {os.path.relpath(p, a.root)} declares {what}; ADR 0086: use {WANT}")
     if none or other or stale:
         return 1
     print(f"spdx: ok ({len(files)} source files declare {WANT})")
