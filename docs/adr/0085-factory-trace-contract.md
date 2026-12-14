@@ -164,7 +164,8 @@ firmware and image digest. QEMU evidence is never reported as metal evidence (AD
 or heal run reaches metal today; the field is reserved so it cannot be omitted later.
 
 ### D10 · Not in this ADR
-- **The live view / animation.** Mission Control is the product UI served by heqk on the device (ADR 0047), and
+- **The live view / animation.** Proposed in [ADR 0087](0087-factory-run-view.md) (2026-12-14): one self-contained page per trace, outside Mission Control. The original note follows.
+  Mission Control is the product UI served by heqk on the device (ADR 0047), and
   ADR 0084 D10 keeps the in-product Cortex (Ring 2) out of the factory. Whether a factory view belongs in
   Mission Control or in a separate development page fed by trace artifacts is a decision for a later ADR, taken
   once T1 has produced real traces to show.
