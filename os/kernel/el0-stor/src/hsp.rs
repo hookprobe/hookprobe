@@ -30,7 +30,10 @@ pub const BULK: usize = 16 * BLOCK;
 const HASHES: usize = 32;
 
 static mut HASH_MEM: [[u8; 32]; HASHES] = [[0; 32]; HASHES];
-static mut CORE: Option<Core<'static>> = None;
+/// The command core, in the image and started in place (`Core::start`): nothing of its size (14.5 KiB) passes
+/// over the service's stack. `READY`: it was started for the store now open.
+static mut CORE: Core<'static> = Core::idle();
+static mut READY: bool = false;
 static mut MSG: [u8; MSG_MAX] = [0; MSG_MAX];
 static mut MSG_LEN: usize = 0;
 static mut DATA_LEN: usize = 0;
@@ -84,15 +87,15 @@ pub fn has_seed() -> bool {
 pub fn open() {
     // SAFETY: one thread, one call at a time. The previous core is dropped before its hash memory is lent again.
     unsafe {
-        *core::ptr::addr_of_mut!(CORE) = None;
+        *core::ptr::addr_of_mut!(READY) = false;
         *core::ptr::addr_of_mut!(DATA_OUT_LEN) = 0;
         if let Some(secret) = *core::ptr::addr_of!(SECRET) {
-            *core::ptr::addr_of_mut!(CORE) = Some(Core::new(secret, &mut *core::ptr::addr_of_mut!(HASH_MEM)));
-            // the node's own snapshots, on the operator's limits (2026-12-13: daily, 30 kept, locked 30 days);
-            // set in place: the core is too large to pass over this service's stack twice
-            if let Some(core) = (*core::ptr::addr_of_mut!(CORE)).as_mut() {
-                core.set_schedule(Some(Schedule::DEFAULT));
-            }
+            // `start` forgets what the core held; the hash memory is lent to this one core only
+            let core = &mut *core::ptr::addr_of_mut!(CORE);
+            core.start(secret, &mut *core::ptr::addr_of_mut!(HASH_MEM));
+            // the node's own snapshots, on the operator's limits (2026-12-13: daily, 30 kept, locked 30 days)
+            core.set_schedule(Some(Schedule::DEFAULT));
+            *core::ptr::addr_of_mut!(READY) = true;
         }
     }
 }
@@ -100,12 +103,12 @@ pub fn open() {
 /// The store closed: no core.
 pub fn close() {
     // SAFETY: as for `open`.
-    unsafe { *core::ptr::addr_of_mut!(CORE) = None };
+    unsafe { *core::ptr::addr_of_mut!(READY) = false };
 }
 
 pub fn ready() -> bool {
     // SAFETY: as for `open`.
-    unsafe { (*core::ptr::addr_of!(CORE)).is_some() }
+    unsafe { *core::ptr::addr_of!(READY) }
 }
 
 /// Copy `bytes` into the bulk buffer at `off`. The offset after them, or None if they do not fit.
@@ -136,7 +139,10 @@ pub fn set(msg: &[u8], data_len: usize) -> bool {
 pub fn run(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<Reply, Wait> {
     // SAFETY: as for `open`; the buffers are this module's and nothing else holds them during the call.
     unsafe {
-        let Some(core) = (*core::ptr::addr_of_mut!(CORE)).as_mut() else { return Ok(Reply::default()) };
+        if !*core::ptr::addr_of!(READY) {
+            return Ok(Reply::default());
+        }
+        let core = &mut *core::ptr::addr_of_mut!(CORE);
         // Before each command: drop the transfers idle too long (the core's clock is the kernel's, in seconds).
         core.set_wall_clock(*core::ptr::addr_of!(WALL));
         if !*core::ptr::addr_of!(TICKED) {
@@ -156,13 +162,12 @@ pub fn run(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<Reply,
 pub fn tick(fs: &mut Fs<'static, CacheDev<'static>>, now_s: u64) -> Result<(), Wait> {
     // SAFETY: as for `open`.
     unsafe {
-        match (*core::ptr::addr_of_mut!(CORE)).as_mut() {
-            Some(core) => {
-                core.set_wall_clock(*core::ptr::addr_of!(WALL));
-                core.tick(fs, now_s)
-            }
-            None => Ok(()),
+        if !*core::ptr::addr_of!(READY) {
+            return Ok(());
         }
+        let core = &mut *core::ptr::addr_of_mut!(CORE);
+        core.set_wall_clock(*core::ptr::addr_of!(WALL));
+        core.tick(fs, now_s)
     }
 }
 
