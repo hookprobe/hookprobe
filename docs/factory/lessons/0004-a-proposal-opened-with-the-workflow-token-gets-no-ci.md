@@ -1,6 +1,6 @@
 ---
 id: 0004
-title: A proposal opened with the workflow's own token gets its CI held; a person re-runs it before merging
+title: A pull request opened with the workflow's own token gets its CI held for approval; set AUTOFIX_TOKEN before relying on a proposal's checks
 status: candidate
 date: 2026-12-13
 paths:
@@ -17,9 +17,8 @@ required" and started no job. The only gate the change had passed was g0, run in
 The PR was merged before any of its CI ran. Calling the run-approval API afterwards does not start such runs (it is
 for pull requests from forks); a re-run by a person does.
 
-**Rule.** A factory or heal proposal is not checked by its own CI until a person re-runs the held workflows. The
-regate job's gates are the only automated evidence before that. No `AUTOFIX_TOKEN` is stored in the repository
-(operator decision 2026-12-13), so this is the standing procedure, not a stopgap.
+**Rule.** A factory or heal proposal is not checked by CI until `AUTOFIX_TOKEN` is set. Until then, the regate job's
+gates are the only automated evidence; a reviewer re-runs the PR's workflows before merging.
 
-**How to apply.** Before merging a proposal, open its checks, choose **Re-run all jobs**, and merge only when they
-pass. Do not approve held runs (it does not start them) and do not merge on the regate result alone.
+**How to apply.** Set `AUTOFIX_TOKEN` (a fine-grained token: contents and pull requests read/write on this repository
+only). Before then, re-run a proposal's held workflows from the Actions tab before merging it.
