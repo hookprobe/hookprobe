@@ -153,6 +153,10 @@ pub const EXPORT_QUEUE: usize = 64;
 /// are sealed with `seal_record` (explicit seq + the RFC 6479 window on the receiver), so a
 /// lost or reordered datagram never desyncs the frames after it. Fixed buffers, no heap.
 pub struct Exporter {
+    /// HTP v2 (ADR 0083), BENCH: when set (the peer's index), frames are sealed as HTP v2 transport records of the
+    /// export stream (`securechannel::htp_rec`). None, the default in every build: the built record and its label.
+    #[cfg(feature = "htpwire")]
+    htp: Option<u32>,
     hdr: exportwire::Header,
     q: [(u64, exportwire::Rec); EXPORT_QUEUE],
     qhead: usize,
@@ -167,6 +171,8 @@ pub struct Exporter {
 impl Exporter {
     pub fn new(tenant_id: u64, device_fp: [u8; 32], boots: u32, cntfrq: u32) -> Self {
         Exporter {
+            #[cfg(feature = "htpwire")]
+            htp: None,
             hdr: exportwire::Header { tenant_id, device_fp, boots, cntfrq, ..Default::default() },
             q: [(0, exportwire::Rec::default()); EXPORT_QUEUE],
             qhead: 0,
@@ -184,6 +190,12 @@ impl Exporter {
 
     /// Queue one drained SOAR event. Non-blocking: a full queue drops the event (counted;
     /// its sequence number is still consumed so the receiver sees the gap).
+    /// BENCH (ADR 0083): seal the next frames as HTP v2 records for the peer's index (`None`: the built record).
+    #[cfg(feature = "htpwire")]
+    pub fn set_htp(&mut self, peer_index: Option<u32>) {
+        self.htp = peer_index;
+    }
+
     pub fn push(&mut self, ev: &events::Event) {
         let seq = self.next_ev_seq;
         self.next_ev_seq = self.next_ev_seq.wrapping_add(1);
@@ -236,7 +248,16 @@ impl Exporter {
         h.lost = self.lost;
         let mut frame = [0u8; MAX_FRAME];
         let flen = exportwire::serialize(&h, &recs[..n], &mut frame).map_err(|_| ExportErr::ShortBuffer)?;
-        let rlen = send.seal_record(exportwire::AD, &frame[..flen], out).ok_or(ExportErr::ShortBuffer)?;
+        #[cfg(feature = "htpwire")]
+        let htp = self.htp;
+        #[cfg(not(feature = "htpwire"))]
+        let htp: Option<u32> = None;
+        let rlen = match htp {
+            #[cfg(feature = "htpwire")]
+            Some(index) => crate::securechannel::htp_rec::seal(send, index, crate::securechannel::htp_rec::EXPORT, &frame[..flen], out),
+            _ => send.seal_record(exportwire::AD, &frame[..flen], out),
+        }
+        .ok_or(ExportErr::ShortBuffer)?;
         self.qhead = (self.qhead + n) % EXPORT_QUEUE;
         self.qlen -= n;
         self.frames += 1;
@@ -250,7 +271,12 @@ impl Exporter {
 }
 
 /// Largest sealed export record (seq prefix + frame + AEAD tag).
-pub const MAX_RECORD: usize = crate::securechannel::RECORD_SEQ_LEN + MAX_FRAME + 16;
+pub const MAX_RECORD: usize = crate::securechannel::RECORD_SEQ_LEN + MAX_FRAME + 16 + HTP_EXTRA;
+/// HTP v2's header and stream byte, in the bench build.
+#[cfg(feature = "htpwire")]
+const HTP_EXTRA: usize = crate::securechannel::htp_rec::HEADER + 1;
+#[cfg(not(feature = "htpwire"))]
+const HTP_EXTRA: usize = 0;
 
 /// OFF-DEVICE consumer step (the in-QEMU fake MC; the host receiver does the same with the same
 /// two shared files): open one record through the anti-replay window, then authenticate +
@@ -742,3 +768,105 @@ mod selftest {
 
 #[cfg(feature = "securechannel-selftest")]
 pub use selftest::m6_export_selftest;
+
+/// The consumer's step for an HTP v2 record (BENCH, ADR 0083): open it for our index `own`, take only the export
+/// stream, then account it as [`mc_open`] does.
+#[cfg(feature = "htpwire")]
+pub fn mc_open_htp(rx: &mut AntiReplayRx, tracker: &mut exportwire::Tracker, own: u32, d: &[u8]) -> Result<exportwire::Frame, ExportErr> {
+    use crate::securechannel::htp_rec;
+    let mut pt = [0u8; MAX_FRAME];
+    let (stream, n) = htp_rec::open(rx, own, d, &mut pt)?;
+    if stream != htp_rec::EXPORT {
+        return Err(ExportErr::Malformed);
+    }
+    tracker.accept(&pt[..n]).map_err(|e| match e {
+        exportwire::TrackErr::Malformed => ExportErr::Malformed,
+        exportwire::TrackErr::IdentityMismatch => ExportErr::IdentityMismatch,
+    })
+}
+
+/// `[P-htp-export]` — BENCH (feature `htpwire`, ADR 0083 step 2b): the export stream as HTP v2 transport records,
+/// written by the kernel's exporter and record layer, read both by the kernel's consumer step and by the
+/// Conductor's `htp-wire`. Off by default: an exporter nobody switched writes the built record.
+#[cfg(feature = "htpwire")]
+pub fn htp_export_selftest() -> bool {
+    use crate::exportwire::Tracker;
+    use crate::securechannel::{htp_rec, run_handshake, test_vectors};
+    use htp_wire::{stream, Inner, Receiver, Sender, Policy, BODY};
+    let tv = test_vectors();
+    let device_fp = boot_abi::sha256::digest(&tv.dev.pk[..]);
+    let Some((mut dev, mc)) = run_handshake(&tv) else { return false };
+    const TEN: u64 = 0x00C0_FFEE_0000_0083;
+    const DEV: u32 = 0x0d19_7083; // the device's index
+    const POP: u32 = 0x5e55_1007; // the consumer's index: the one in the header of what the device sends
+    let numbers = (htp_rec::EXPORT, htp_rec::EVIDENCE_FRAME, htp_rec::EVIDENCE_ACK, htp_rec::G19, htp_rec::STORAGE) == (stream::EXPORT, stream::EVIDENCE_FRAME, stream::EVIDENCE_ACK, stream::G19, stream::STORAGE);
+    let mut ex = Exporter::new(TEN, device_fp, 3, 62_500_000);
+    let mut ev = events::Event::EMPTY;
+    let mut push = |ex: &mut Exporter, rule: u16| {
+        ev.rule_id = rule;
+        ev.src = 0x0a63_0001;
+        ex.push(&ev);
+    };
+    // ---- off by default: the built record, opened by the built consumer step ----
+    let mut rx = mc.recv.into_anti_replay();
+    let mut tr = Tracker::new(TEN, device_fp);
+    push(&mut ex, 210);
+    let mut r = [0u8; MAX_RECORD];
+    let built = match ex.seal_next(&mut dev.send, 1_000, (0, 0), 0, &mut r) {
+        Ok((l, 1)) => mc_open(&mut rx, &mut tr, &r[..l]).is_ok_and(|f| f.n == 1 && f.recs[0].rule_id == 210) && mc_open_htp(&mut mc.recv.into_anti_replay(), &mut Tracker::new(TEN, device_fp), POP, &r[..l]).is_err(),
+        _ => false,
+    };
+    // ---- switched: an HTP v2 record of the export stream, same session, same counter ----
+    ex.set_htp(Some(POP));
+    push(&mut ex, 211);
+    push(&mut ex, 212);
+    let mut r = [0u8; MAX_RECORD];
+    let Ok((l, n)) = ex.seal_next(&mut dev.send, 2_000, (0, 0), 0, &mut r) else { return false };
+    let header = n == 2 && r[0] == 4 && r[1..4] == [0; 3] && r[4..8] == POP.to_le_bytes() && r[8..16] == 1u64.to_le_bytes();
+    // the built consumer step does not take it; the HTP one does, and accounts the frame after the first
+    let not_built = mc_open(&mut rx, &mut tr, &r[..l]).is_err();
+    let other_index = mc_open_htp(&mut rx, &mut tr, POP ^ 1, &r[..l]).is_err();
+    let opened = mc_open_htp(&mut rx, &mut tr, POP, &r[..l]).is_ok_and(|f| f.n == 2 && f.recs[0].rule_id == 211 && f.recs[1].rule_id == 212 && f.hdr.frame_seq == 1);
+    let replay = matches!(mc_open_htp(&mut rx, &mut tr, POP, &r[..l]), Err(ExportErr::ChannelReject));
+    // ---- the Conductor's receiver reads the same bytes: one open gives the stream and the frame ----
+    let mut hrx = Receiver::new(mc.recv.key_for_test());
+    let mut d = r;
+    let mut tr2 = Tracker::new(TEN, device_fp);
+    // (its window is its own: it has not seen record 0, which was a built record)
+    let crate_reads = match hrx.open(0, &mut d[..l]) {
+        Ok(got) => matches!(Inner::parse(&d[BODY..BODY + got]), Ok(Inner::Stream(s, frame)) if s == stream::EXPORT && tr2.accept(frame).is_ok_and(|f| f.n == 2 && f.recs[1].rule_id == 212)),
+        Err(_) => false,
+    };
+    // ---- and what the Conductor's sender writes, the kernel opens: an evidence ack back to the device ----
+    let mut htx = Sender::new(mc.send.key_for_test(), 0, Policy::DEFAULT);
+    let mut drx = dev.recv.into_anti_replay();
+    let mut d = [0u8; 96];
+    let len = Inner::Stream(stream::EVIDENCE_ACK, b"ack 41").write(&mut d[BODY..]).unwrap_or(0);
+    let dl = htx.seal(0, DEV, &mut d, len).unwrap_or(0);
+    let mut o = [0u8; 64];
+    let back = htp_rec::open(&mut drx, DEV, &d[..dl], &mut o) == Ok((htp_rec::EVIDENCE_ACK, 6)) && o[..6] == *b"ack 41";
+    // an ack is not an export frame: the export consumer refuses the stream (after the tag, before any parser)
+    let len = Inner::Stream(stream::EVIDENCE_FRAME, b"not an export frame").write(&mut d[BODY..]).unwrap_or(0);
+    let mut dtx = Sender::new(dev.send.key_for_test(), 0, Policy::DEFAULT);
+    let _ = (dtx.seal(0, POP, &mut [0u8; 96], 1), dtx.seal(0, POP, &mut [0u8; 96], 1)); // records 0 and 1 are used
+    let dl = dtx.seal(0, POP, &mut d, len).unwrap_or(0);
+    let wrong_stream = matches!(mc_open_htp(&mut rx, &mut tr, POP, &d[..dl]), Err(ExportErr::Malformed));
+    // a changed header fails the tag and leaves the window alone: the true record still opens after it
+    push(&mut ex, 213);
+    let _ = dev.send.seal_record(b"", b"", &mut [0u8; 32]); // the device's counter passes record 2 (used above by the crate's sender)
+    let mut r = [0u8; MAX_RECORD];
+    let Ok((l, _)) = ex.seal_next(&mut dev.send, 3_000, (0, 0), 0, &mut r) else { return false };
+    let mut bad = r;
+    bad[2] = 1;
+    let reserved = mc_open_htp(&mut rx, &mut tr, POP, &bad[..l]).is_err();
+    let mut bad = r;
+    bad[l - 1] ^= 1;
+    let tag = mc_open_htp(&mut rx, &mut tr, POP, &bad[..l]).is_err();
+    let after = mc_open_htp(&mut rx, &mut tr, POP, &r[..l]).is_ok_and(|f| f.recs[0].rule_id == 213);
+    let pass = numbers && built && header && not_built && other_index && opened && replay && crate_reads && back && wrong_stream && reserved && tag && after;
+    arch_aarch64::_print(format_args!(
+        " [P-htp-export] {} — the export stream as HTP v2 records (BENCH, off by default; TEST keys): stream numbers equal htp-wire's={} | not switched, the exporter writes the built record={} | switched: header type 4, the peer's index, the session's next sequence={} | the built consumer step refuses it={} | another index is refused={} | the HTP consumer step opens and accounts the frame={} | a replay is refused={} | htp-wire's receiver reads the same bytes as an export stream frame={} | the kernel opens what htp-wire's sender wrote (an ack)={} | another stream is refused by the export consumer={} | a changed reserved byte and a changed tag are refused, the true record opens after={} {} {}\n",
+        if pass { "PASS" } else { "FAIL" }, numbers, built, header, not_built, other_index, opened, replay, crate_reads, back, wrong_stream, reserved, tag, after
+    ));
+    pass
+}
