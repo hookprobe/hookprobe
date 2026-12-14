@@ -377,3 +377,109 @@ fn a_source_that_changed_since_is_refused_at_the_commit() {
     assert_eq!(down(&mut n, u.client(), 9, |_| false).err(), Some(Error::Refused(hsp_core::code::NOT_FOUND, None)));
     assert_eq!(up(&mut n, u.client(), 9, 0, &mut src, |_, _| false).0, Ok(1));
 }
+
+/// A file sealed as it goes up, one chunk in memory at a time, and taken up again after a restart: what comes
+/// back opens, has the manifest's chunk count and root, and is the file.
+#[cfg(feature = "seal")]
+#[test]
+fn a_file_is_sealed_as_it_goes_up() {
+    use hsp_client::seal::{open_chunk, open_manifest, seal_manifest, sealed_len, Key, Place, Plain, Sealing, Tree, Wrap, MANIFEST_OVERHEAD};
+    struct File<'f>(&'f [u8], usize);
+    impl Plain for File<'_> {
+        fn len(&self, index: u16) -> usize {
+            self.0.chunks(self.1).nth(index as usize).map_or(0, <[u8]>::len)
+        }
+        fn read(&mut self, index: u16, out: &mut [u8]) {
+            out.copy_from_slice(self.0.chunks(self.1).nth(index as usize).unwrap());
+        }
+    }
+    // 5 chunks of at most 300,000 bytes: 74 blocks each sealed, the last shorter.
+    const CHUNK: usize = 300_000;
+    let file: Vec<u8> = (0..4 * CHUNK + 1234).map(|i| (i as u32).wrapping_mul(2_246_822_519).to_le_bytes()[2]).collect();
+    let chunks = file.chunks(CHUNK).count() as u16;
+    let (namespace_key, object_key) = (Key::new([11; 32]), Key::new([22; 32]));
+    let place = Place { namespace: 1, object: 88, generation: 1 };
+    let name = b"name: film.mkv";
+    let mut n = node();
+    let run = |n: &mut Node, u: &mut Upload<'_>, src: &mut Sealing<'_, File<'_>>, manifest: &mut Vec<u8>, stop_after: usize| -> Option<u64> {
+        let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; WINDOW as usize * BLOCK]);
+        for _ in 0..stop_after {
+            if u.at_commit() && manifest.is_empty() {
+                let content = src.content().expect("every chunk was read");
+                manifest.resize(name.len() + MANIFEST_OVERHEAD, 0);
+                seal_manifest(&Wrap { namespace_key: &namespace_key, epoch: 1, salt: &[9; 32] }, &object_key, &place, &content, name, manifest).unwrap();
+                // Leaked for the test: the upload borrows its manifest for as long as it lives.
+                u.set_manifest(Box::leak(manifest.clone().into_boxed_slice()));
+            }
+            let s = u.next(src, &mut msg, &mut bulk).unwrap();
+            let (answer, _) = n.call(&msg[..s.msg], &bulk[..s.bulk]);
+            if let Sent::Done { generation } = u.answer(&answer).unwrap() {
+                return Some(generation);
+            }
+        }
+        None
+    };
+    // The first client stops in the middle of chunk 2.
+    let mut buf = vec![0u8; sealed_len(CHUNK)];
+    let (transfer, token, client) = {
+        let mut hashes = vec![[0u8; 32]; chunks as usize];
+        let mut src = Sealing::new(File(&file, CHUNK), &object_key, place, chunks, &mut buf);
+        let mut u = Upload::new(Client::new(1), 88, 0, WINDOW, b"", &mut hashes);
+        assert_eq!(run(&mut n, &mut u, &mut src, &mut vec![], 1 + 5 + 5 + 2), None);
+        assert!(src.content().is_err(), "no content before every chunk was read");
+        let (t, k) = u.transfer().unwrap();
+        (t, k.to_vec(), u.client())
+    };
+    // The second takes it up: chunks 0 and 1 are sealed again here for their hashes and the tree, not sent.
+    let before = n.calls;
+    let mut hashes = vec![[0u8; 32]; chunks as usize];
+    let mut src = Sealing::new(File(&file, CHUNK), &object_key, place, chunks, &mut buf);
+    let mut u = Upload::resume(client, 88, 0, WINDOW, b"", &mut hashes, transfer, &token).unwrap();
+    let mut manifest = vec![];
+    assert_eq!(run(&mut n, &mut u, &mut src, &mut manifest, usize::MAX), Some(1));
+    // One question; chunks 2 and 3 (5 parts each), chunk 4 (1 part); the commit.
+    assert_eq!(n.calls - before, 1 + 5 + 5 + 1 + 1);
+    // Down and opened.
+    let (generation, mut stored, mut sealed) = down(&mut n, u.client(), 88, |_| false).unwrap();
+    assert_eq!(generation, 1);
+    let (key, content, m) = open_manifest(&namespace_key, &place, &mut stored).unwrap();
+    assert_eq!((content.chunks, m), (chunks, &name[..]));
+    let (mut back, mut tree): (Vec<u8>, _) = (vec![], Tree::new());
+    for (i, c) in sealed.iter_mut().enumerate() {
+        let plain = open_chunk(&key, &place, i as u16, c).unwrap();
+        tree.chunk(plain).unwrap();
+        back.extend(plain);
+    }
+    assert_eq!(tree.root(), content.root);
+    assert!(back == file, "the file");
+    let disk: Vec<u8> = n.fs.dev_mut().blocks.iter().flat_map(|b| b.iter().copied()).collect();
+    assert!(!disk.windows(32).any(|w| w == &file[5000..5032]));
+}
+
+/// A plaintext source that names a chunk too long: nothing of it is sent, and there is no content to commit.
+#[cfg(feature = "seal")]
+#[test]
+fn a_chunk_that_has_no_place_stops_the_upload() {
+    use hsp_client::seal::{Key, Place, Plain, Sealing, CHUNK_MAX};
+    struct Long;
+    impl Plain for Long {
+        fn len(&self, _: u16) -> usize {
+            CHUNK_MAX + 1
+        }
+        fn read(&mut self, _: u16, _: &mut [u8]) {
+            panic!("never read");
+        }
+    }
+    let mut n = node();
+    let key = Key::new([1; 32]);
+    let mut buf = vec![0u8; BLOCK];
+    let mut src = Sealing::new(Long, &key, Place { namespace: 1, object: 3, generation: 1 }, 1, &mut buf);
+    let mut hashes = [[0u8; 32]; 1];
+    let mut u = Upload::new(Client::new(1), 3, 0, WINDOW, b"", &mut hashes);
+    let (mut msg, mut bulk) = (vec![0u8; 512], vec![0u8; WINDOW as usize * BLOCK]);
+    let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+    let (answer, _) = n.call(&msg[..s.msg], &[]);
+    u.answer(&answer).unwrap();
+    assert_eq!(u.next(&mut src, &mut msg, &mut bulk), Err(Error::Size));
+    assert!(src.content().is_err());
+}
