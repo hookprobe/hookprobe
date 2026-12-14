@@ -57,6 +57,10 @@ node. A client shell uses the platform's own interfaces because the system loads
   and set when the upload is at its commit (`Upload::at_commit`, `Upload::set_manifest`). It works with a
   transfer taken up again: the chunks the node has are sealed again on the client, for their hashes and the
   root, and not sent.
+- **An object opened as it comes down** (`seal::Opening`): the manifest, then every chunk in order, then
+  `finish`. A chunk's bytes are the owner's as soon as it opens. The object is whole only when `finish` says so:
+  a node that leaves out the last chunks is seen there and nowhere earlier. A shell must not show a file as
+  complete, or let it replace an older copy, before that.
 - **Not in it:** key distribution, revocation and recovery, snapshots, the local index, and any transport. A
   listing is not one consistent view: the namespace can change between pages, and each page says the root
   generation it was read in. The download's own hash check catches damage between the node's disk and the client; that the
