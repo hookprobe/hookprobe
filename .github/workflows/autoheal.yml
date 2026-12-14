@@ -25,6 +25,15 @@
 # through the gateway, even if ANTHROPIC_API_KEY is set too. A variable set and the whole not complete
 # and valid: no agent starts; the loop never falls back to the other credential. Both variables unset:
 # the gateway is off. Only the `agent` job may hold either model credential.
+#
+# Trace (ADR 0085 T3): every job writes its events to $RUNNER_TEMP/trace/<job>.jsonl with tools/factory/trace.py
+# (`--kind heal`: type gate-heal, correlated by the failure signature) and uploads that directory as
+# heal-trace-<job>, even when the job failed; triage_run.py and heal.py add their own events with --trace. Every
+# trace step has `continue-on-error: true` and the tools exit 0 on a write problem: emission never fails a step (D8).
+# Steps that run after a patch is applied use the copy of trace.py job-start took before. `record` runs whenever
+# triage ran: it merges the traces (tools/ci/heal/heal_trace.py), checks them against the jobs that ran, uploads
+# the result as `heal-trace` (90 days) and states its head digest in the attempt comment when one is posted, and
+# in the job summary always. Trace steps hold no secret and no permission beyond their job's.
 # =============================================================================
 name: autoheal
 
@@ -63,18 +72,37 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
         with: { persist-credentials: false }
+      # The failure signature is not known yet: the span is opened now and job.started is recorded when triage
+      # has classified the failure (trace.JobTrace.set_signature), with this time.
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job triage --kind heal
       - id: t
         env:
           GH_TOKEN: ${{ github.token }}
+          FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
           FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}   # unset or not a number in (0, 5000] = 300
           FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}         # what an unreported factory run counts at
           FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus the cap of its independent review
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
-        run: python3 -I tools/ci/heal/triage_run.py --repo "${{ github.repository }}" --run-id "${{ github.event.workflow_run.id }}"
+        run: |
+          python3 -I tools/ci/heal/triage_run.py --repo "$GITHUB_REPOSITORY" --run-id "$FAILED_RUN_ID" \
+            --trace "$RUNNER_TEMP/trace/triage.jsonl"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: autoheal-triage, path: out/ci/triage, if-no-files-found: ignore }
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job triage --kind heal --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace-triage, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   rerun:
     needs: triage
@@ -82,10 +110,41 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: write
+    env:
+      SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
     steps:
-      - env:
+      # Trusted default-branch code, for the trace tool only; no credential is kept in the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job rerun --kind heal
+      - id: rerun
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run rerun "${{ github.event.workflow_run.id }}" --failed --repo "${{ github.repository }}"
+          FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: gh run rerun "$FAILED_RUN_ID" --failed --repo "$GITHUB_REPOSITORY"
+      - name: "Trace: the re-run request (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          RERUN_OUTCOME: ${{ steps.rerun.outcome }}
+          FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          python3 -I "$RUNNER_TEMP/trace-tool/trace.py" emit --job rerun --kind heal --name rerun.requested \
+            --outcome "$RERUN_OUTCOME" --actor bot:github-actions --attr failed_run_id="$FAILED_RUN_ID" \
+            --attr scope=failed-jobs
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job rerun --kind heal --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace-rerun, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- 1/3 agent (model key only)
   agent:
@@ -111,9 +170,12 @@ jobs:
       invoked: ${{ steps.heal.outputs.invoked }}   # written by heal.py: a model process was started
       cost: ${{ steps.heal.outputs.cost }}         # written by heal.py: the reported cost, a number, or empty
       gateway: ${{ steps.heal.outputs.gateway }}   # written by heal.py: 'true' = the agent was reached through the gateway
+      status: ${{ steps.heal.outputs.status }}     # written by heal.py: how the loop ended (the trace's run.ended)
     env:
       HEQK_QEMU_TIMEOUT: "900"
       HEAL_MAX_BUDGET_USD: "5"
+      GATE: ${{ needs.triage.outputs.gate }}
+      SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
     steps:
       # Is a model credential configured at all? The API key, or a gateway variable (the gateway's switch):
       # heal.py then requires the gateway settings to be complete and valid, and starts no agent if not.
@@ -125,9 +187,12 @@ jobs:
         run: |
           if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway — the heal loop stays triage + rerun"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.key.outputs.ok == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
+      # The checkout runs with or without a credential: the trace tool comes from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
         with: { fetch-depth: 0, persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job agent --kind heal
       - if: steps.key.outputs.ok == 'true'
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31   # master
         with: { toolchain: stable }
@@ -163,9 +228,9 @@ jobs:
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                      # valid; otherwise heal.py starts no agent
         run: |
           set +e
-          python3 -I tools/ci/heal/heal.py --gates "${{ needs.triage.outputs.gate }}" --agent claude \
-            --max-attempts 1 --emit-patch out/ci/patch
-          [ -s out/ci/patch/autofix.patch ] && echo "proposed=true" >> "$GITHUB_OUTPUT" || echo "proposed=false" >> "$GITHUB_OUTPUT"
+          python3 -I tools/ci/heal/heal.py --gates "$GATE" --agent claude \
+            --max-attempts 1 --emit-patch out/ci/patch --trace "$RUNNER_TEMP/trace/agent.jsonl"
+          if [ -s out/ci/patch/autofix.patch ]; then echo "proposed=true" >> "$GITHUB_OUTPUT"; else echo "proposed=false" >> "$GITHUB_OUTPUT"; fi
           exit 0
       - if: always() && steps.key.outputs.ok == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
@@ -173,6 +238,18 @@ jobs:
       - if: always() && steps.key.outputs.ok == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: autofix-report, path: out/ci/heal/report.md, if-no-files-found: ignore }
+      # The agent ran on this machine: this job's trace is data for the record job, which checks it (never run).
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job agent --kind heal --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace-agent, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- 2/3 regate (NO secrets)
   regate:
@@ -185,9 +262,14 @@ jobs:
     env:
       CI_STRICT: "1"
       HEQK_QEMU_TIMEOUT: "900"
+      GATE: ${{ needs.triage.outputs.gate }}
+      SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job regate --kind heal
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: autofix-patch
@@ -209,16 +291,44 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
         with: { node-version: "24" }
       - run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler
-      - name: Trusted guard (copied out BEFORE the patch is applied)
+      - id: guard
+        name: Trusted guard (copied out BEFORE the patch is applied)
         run: |
+          set -o pipefail
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
           BASE=$(git rev-parse HEAD)
           git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
           git checkout -q -b "autofix/regate"
           python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
-            --base "$BASE" --head HEAD --branch autofix/regate --require-branch
-      - name: The originally red gate must now pass (agent code runs here — no secrets present)
-        run: tools/ci/gates.sh "${{ needs.triage.outputs.gate }}"
+            --base "$BASE" --head HEAD --branch autofix/regate --require-branch | tee "$RUNNER_TEMP/guard.out"
+      - id: gate
+        name: The originally red gate must now pass (agent code runs here — no secrets present)
+        run: tools/ci/gates.sh "$GATE"
+      # Each check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
+      # copy job-start took before the patch was applied. The gate's substrate (D9) is trace.GATE_SUBSTRATE's.
+      - name: "Trace: what the guard and the gate said (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          GUARD_OUTCOME: ${{ steps.guard.outcome }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+        run: |
+          TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"
+          python3 -I "$TT" emit --job regate --kind heal --name guard.checked --outcome "$GUARD_OUTCOME" \
+            --actor guard:autofix_guard --input "$P" --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out"
+          python3 -I "$TT" emit --job regate --kind heal --name gate.ran --outcome "$GATE_OUTCOME" --actor "gate:$GATE" \
+            --input "$P" --attr gate="$GATE" --substrate-of "$GATE" --attr runner=github-hosted
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job regate --kind heal --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace-regate, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- 3/3 propose (write; runs NO agent code)
   propose:
@@ -229,6 +339,10 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+    env:
+      SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -238,12 +352,16 @@ jobs:
         with:
           name: autofix-patch
           path: ${{ runner.temp }}/patch
-      - name: Apply, re-guard, push autofix/*, open a DRAFT PR
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job propose --kind heal
+      - id: pr
+        name: Apply, re-guard, push autofix/*, open a DRAFT PR
         env:
           GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN || github.token }}
-          SIG: ${{ needs.triage.outputs.signature }}
           GATE: ${{ needs.triage.outputs.gate }}
           ISSUE: ${{ needs.triage.outputs.issue }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
@@ -263,6 +381,7 @@ jobs:
           # (an overlap, or a list that could not be read) stops here: nothing is pushed, propose=failure.
           python3 -I "$RUNNER_TEMP/factory_run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD --prefix factory/
           git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
+          git rev-parse HEAD > "$RUNNER_TEMP/pushed-head"; echo "$BR" > "$RUNNER_TEMP/pushed-branch"
           python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["notes"])' "$RUNNER_TEMP/patch/meta.json" \
             | python3 -I "$RUNNER_TEMP/factory_run.py" defuse > "$RUNNER_TEMP/notes.md"
           { echo "**Autofix proposal (ADR 0063 L2) — DRAFT, needs human review.**"; echo
@@ -276,23 +395,94 @@ jobs:
             # ADR 0084 F2b: a lesson skeleton for the reviewer to file. Text only; no lesson file is written.
             echo; python3 -I "$RUNNER_TEMP/factory_run.py" lesson-stub --base "$BASE" --gate "$GATE" --signature "$SIG" || true
           } > "$RUNNER_TEMP/body.md"
-          gh pr create --draft --base "${{ github.event.repository.default_branch }}" --head "$BR" \
-            --title "autofix: heal $GATE ($SIG)" --body-file "$RUNNER_TEMP/body.md"
+          URL=$(gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BR" \
+            --title "autofix: heal $GATE ($SIG)" --body-file "$RUNNER_TEMP/body.md" | tail -n 1)
+          echo "$URL"
+          echo "pr=$URL" >> "$GITHUB_OUTPUT"
+      # The second, trusted-copy guard and the pull request, each naming the patch it came from.
+      - name: "Trace: the second guard and the pull request (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          PR: ${{ steps.pr.outputs.pr }}
+        run: |
+          TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"
+          python3 -I "$TT" emit --job propose --kind heal --name guard.checked --actor guard:autofix_guard --input "$P" \
+            --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out" --attr copy=trusted
+          if [ -n "$PR" ]; then
+            python3 -I "$TT" emit --job propose --kind heal --name pr.opened --status ok --actor bot:github-actions \
+              --input "$P" --output "pr_body=$RUNNER_TEMP/body.md" --attr url="$PR" \
+              --attr-file branch="$RUNNER_TEMP/pushed-branch" --attr-file head_sha="$RUNNER_TEMP/pushed-head" --attr draft=true
+          fi
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job propose --kind heal --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace-propose, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   record:
-    needs: [triage, agent, regate, propose]
-    # An attempt is recorded only when a model actually ran. No model credential (every agent step
-    # skipped), a refused gateway configuration or a gate heal.py found already green must not spend
-    # the 2-attempt budget.
-    if: >-
-      always() && needs.triage.outputs.issue != '' &&
-      needs.agent.outputs.key_ok == 'true' && needs.agent.outputs.invoked == 'true'
+    needs: [triage, rerun, agent, regate, propose]
+    # Whenever triage ran: the trace is merged and published for every heal run. The attempt comment is posted
+    # only when a model actually ran (its step's `if:`). No model credential (every agent step skipped), a
+    # refused gateway configuration or a gate heal.py found already green must not spend the 2-attempt budget.
+    if: always() && needs.triage.result != 'skipped'
     runs-on: ubuntu-24.04
     permissions:
       issues: write
+    env:
+      SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
     steps:
-      - env:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job record --kind heal
+      # Every job's trace that exists: a job that was skipped has none, and one that broke early may have none.
+      - name: "Trace: download every job's trace"
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          pattern: heal-trace-*
+          path: ${{ runner.temp }}/traces
+      # heal_trace.py merges the traces, checks them against the jobs that ran (R_*_RESULT) and writes the trace
+      # line and the `<!-- heal-trace sha256:… -->` marker for the comment below, and to the job summary.
+      - name: "Trace: merge, check, state the head digest (ADR 0085 D7, D8)"
+        if: always()
+        continue-on-error: true
+        env:
+          R_TRIAGE_RESULT: ${{ needs.triage.result }}
+          R_RERUN_RESULT: ${{ needs.rerun.result }}
+          R_AGENT_RESULT: ${{ needs.agent.result }}
+          R_REGATE_RESULT: ${{ needs.regate.result }}
+          R_PROPOSE_RESULT: ${{ needs.propose.result }}
+          R_ACTION: ${{ needs.triage.outputs.action }}
+          R_ISSUE: ${{ needs.triage.outputs.issue }}
+          R_KEY_OK: ${{ needs.agent.outputs.key_ok }}
+          R_INVOKED: ${{ needs.agent.outputs.invoked }}
+          R_PROPOSED: ${{ needs.agent.outputs.proposed }}
+          R_HEAL_STATUS: ${{ needs.agent.outputs.status }}
+          R_PR: ${{ needs.propose.outputs.pr }}
+        run: |
+          python3 -I tools/ci/heal/heal_trace.py record --trace-in "$RUNNER_TEMP/traces" \
+            --trace-out "$RUNNER_TEMP/heal-trace" --out "$RUNNER_TEMP/heal-trace.md"
+      - name: "Trace: publish the run's trace (90 days, the most a public repository keeps an artifact)"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace, path: "${{ runner.temp }}/heal-trace", if-no-files-found: ignore, retention-days: 90 }
+      # The attempt comment: only when a model ran. Last, so a trace step that broke cannot stop it (always()).
+      - if: >-
+          always() && needs.triage.outputs.issue != '' &&
+          needs.agent.outputs.key_ok == 'true' && needs.agent.outputs.invoked == 'true'
+        env:
           GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ needs.triage.outputs.issue }}
           R_AGENT: ${{ needs.agent.result }}
           R_PROPOSED: ${{ needs.agent.outputs.proposed }}
           R_REGATE: ${{ needs.regate.result }}
@@ -313,8 +503,10 @@ jobs:
           else
             COST_LINE="<!-- factory-cost unreported -->"; COST_TEXT="model cost: not reported"
           fi
+          # The trace line and the heal-trace marker (ADR 0085 D7), written by the trusted heal_trace.py above.
           { echo "<!-- autofix-attempt -->"
             echo "$COST_LINE"
-            echo "**Autofix attempt** (run ${{ github.run_id }}): agent=$R_AGENT proposed=$R_PROPOSED regate=$R_REGATE propose=$R_PROPOSE"
-            echo; echo "$COST_TEXT"; } > "$RUNNER_TEMP/a.md"
-          gh issue comment "${{ needs.triage.outputs.issue }}" --repo "${{ github.repository }}" --body-file "$RUNNER_TEMP/a.md"
+            echo "**Autofix attempt** (run $GITHUB_RUN_ID): agent=$R_AGENT proposed=$R_PROPOSED regate=$R_REGATE propose=$R_PROPOSE"
+            echo; echo "$COST_TEXT"
+            if [ -s "$RUNNER_TEMP/heal-trace.md" ]; then echo; cat "$RUNNER_TEMP/heal-trace.md"; fi; } > "$RUNNER_TEMP/a.md"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/a.md"
