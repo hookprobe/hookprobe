@@ -397,6 +397,12 @@ def check(wf: HealWorkflow, s: dict) -> list:
     lines = TR.read_lines(path)
     evs = [json.loads(ln) for ln in lines]
     probs = TR.validate(lines, sorted(ran))
+    page = os.path.join(os.path.dirname(path), "view.html")
+    if not os.path.isfile(page):
+        bad.append("the record job published no view.html next to the trace (ADR 0087 V1)")
+    else:
+        with open(page, encoding="utf-8") as f:
+            want(TR.head_digest(lines) in f.read(), "the published view.html does not state the trace's head digest")
     if s["complete"]:
         want(probs == [], f"the published trace is not complete: {probs[:4]}")
     else:
@@ -500,6 +506,9 @@ MUTATIONS = {
     "the comment drops the trace line": ("honest", (
         'if [ -s "$RUNNER_TEMP/heal-trace.md" ]; then echo; cat "$RUNNER_TEMP/heal-trace.md"; fi; ', ""),
         "the comment's"),
+    "record does not render the run's page": ("honest", (
+        '            python3 -I tools/factory/view.py render "$RUNNER_TEMP/heal-trace/trace.jsonl" '
+        '-o "$RUNNER_TEMP/heal-trace/view.html"\n', '            true\n'), "published no view.html"),
     "record only after a model ran": ("human", (
         "if: always() && needs.triage.result != 'skipped'",
         "if: always() && needs.agent.outputs.invoked == 'true'"), "published no heal-trace"),

@@ -527,6 +527,13 @@ jobs:
         run: |
           python3 -I tools/factory/run.py record --repo "$GITHUB_REPOSITORY" --issue "$ISSUE" \
             --trace "$RUNNER_TEMP/trace/record.jsonl" --trace-in "$RUNNER_TEMP/traces" --trace-out "$RUNNER_TEMP/factory-trace"
+      - name: "Trace: the run's page (ADR 0087 V1): view.html next to trace.jsonl, rendered by trusted code"
+        if: always()
+        continue-on-error: true
+        run: |
+          if [ -s "$RUNNER_TEMP/factory-trace/trace.jsonl" ]; then
+            python3 -I tools/factory/view.py render "$RUNNER_TEMP/factory-trace/trace.jsonl" -o "$RUNNER_TEMP/factory-trace/view.html"
+          fi
       - name: "Trace: publish the run's trace (90 days, the most a public repository keeps an artifact)"
         if: always()
         continue-on-error: true
