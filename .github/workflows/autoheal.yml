@@ -115,6 +115,7 @@ jobs:
     steps:
       # Trusted default-branch code, for the trace tool only; no credential is kept in the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        continue-on-error: true   # the trace tool is optional here: a failed checkout must not fail this job (ADR 0085 D8)
         with: { persist-credentials: false }
       - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
         continue-on-error: true
@@ -439,6 +440,7 @@ jobs:
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        continue-on-error: true   # the trace tool is optional here: a failed checkout must not fail this job (ADR 0085 D8)
         with: { persist-credentials: false }
       - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
         continue-on-error: true
