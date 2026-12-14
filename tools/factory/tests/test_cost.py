@@ -714,7 +714,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_cost_goes_from_the_agent_job_to_the_record_job_as_an_output(self):
         self.assertEqual(self.jobs["agent"]["outputs"]["cost"], "${{ steps.run.outputs.cost }}")
-        env = self.jobs["record"]["steps"][-1]["env"]
+        env = next(st for st in self.jobs["record"]["steps"] if "run.py record" in str(st.get("run", "")))["env"]
         self.assertEqual(env["R_COST"], "${{ needs.agent.outputs.cost }}")
         # it reaches a script through env: only, and run.py checks it before use
         # the review's cost travels the same way, beside it
@@ -728,7 +728,7 @@ class Workflow(unittest.TestCase):
 
     def test_claim_reads_the_dollar_cap_and_holds_no_more_than_before(self):
         j = self.jobs["claim"]
-        env = j["steps"][-1]["env"]
+        env = next(st for st in j["steps"] if st.get("id") == "c")["env"]
         self.assertEqual(env["FACTORY_MAX_USD_PER_MONTH"], "${{ vars.FACTORY_MAX_USD_PER_MONTH }}")
         self.assertEqual(env["FACTORY_MAX_BUDGET_USD"], "${{ vars.FACTORY_MAX_BUDGET_USD }}")
         self.assertEqual(j["permissions"], {"contents": "read", "issues": "read"})
