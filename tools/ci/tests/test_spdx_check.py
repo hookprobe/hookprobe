@@ -36,6 +36,21 @@ class Spdx(unittest.TestCase):
             got = [os.path.relpath(p, d) for p in sc.source_files(d)]
             self.assertEqual(got, ["arch/boot.s", "kernel/src/main.rs"])
 
+    def test_retired_catches_old_headers_and_manifest_fields_anywhere(self):
+        with tempfile.TemporaryDirectory() as d:
+            ok = write(d, "tools/x/a.py", "# SPDX-License-Identifier: " + sc.WANT + "\n")
+            old = write(d, "tools/x/b.py", "#!/usr/bin/env python3\n# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0\n")
+            cargo = write(d, "c/Cargo.toml", '[package]\nname = "c"\nlicense = "LicenseRef-HookProbe-HRL-1.0"\n')
+            npm = write(d, "n/package.json", '{\n  "name": "n",\n  "license": "LicenseRef-HookProbe-HRL-1.0"\n}\n')
+            py = write(d, "p/pyproject.toml", '[project]\nlicense = {text = "LicenseRef-HookProbe-HRL-1.0"}\n')
+            third = write(d, "v/third.c", "/* SPDX-License-Identifier: GPL-2.0-only */\n")
+            prose = write(d, "docs/a.md", "x\ny\nz\nEarlier versions stay HRL-1.0.\n")
+            got = sorted((os.path.relpath(p, d), w) for p, w in sc.retired([ok, old, cargo, npm, py, third, prose]))
+            self.assertEqual(got, [("c/Cargo.toml", "licence field HRL-1.0"),
+                                   ("n/package.json", "licence field HRL-1.0"),
+                                   ("p/pyproject.toml", "licence field HRL-1.0"),
+                                   ("tools/x/b.py", "SPDX header HRL-1.0")])
+
 
 if __name__ == "__main__":
     unittest.main()
