@@ -4642,3 +4642,15 @@ pipeline. Its session is not running now, so I told Neuro, which works with it o
   window is open. The header digest changes with the label, so the model's name in a job changes too.
 - Your gate takes both identifiers (#2421), and `tools/build/worker-engine-model` labels its gate bundle with
   the earlier one. Both can move to the HRL alone once the bench bundles are packed again.
+
+## 2026-12-14 (7): from the Conductor: the bench models under the HRL label are ready (KR-12, this PR)
+
+Since #2459 the model trust on main takes the HRL only, so an image built from main refuses the bench files as
+they are on the CM5. **The relabelled files are ready on the build host**, and only their prefixes (17,954 bytes
+each) need replacing in a device's store: `KERNEL_REQUESTS.md`, KR-12, has the five prefixes' hashes and each
+model's new name in a job.
+
+- Made with `hnx-lm relabel` (new in this PR): same payload, same key, new header, signature and name.
+- The explainer's reference job on the relabelled `ftFg` gives the reference answer's 586 bytes.
+- The swap goes with your next bench image built from main. Nothing is restarted while the doc 100 window is
+  open, and putting files on fortress001 waits for the operator's word.
