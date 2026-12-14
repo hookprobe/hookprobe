@@ -27,6 +27,8 @@ securechannel-host-responder = ["securechannel"]
 securechannel-selftest = []
 # declared (off) so the shared securechannel.rs `cfg(feature = "htpwire")` (HTP v2 bench code, kernel only) is a known cfg here
 htpwire = []
+# declared (off): a known cfg of the shared securechannel.rs
+htpframe = []
 
 [dependencies]
 # The SAME crates + versions/features the kernel's `securechannel` feature pins (see responder-sim).
