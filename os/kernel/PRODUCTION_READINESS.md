@@ -63,7 +63,7 @@ TLS 1.3 with X25519MLKEM768 on Mission Control, eMMC at 25 MHz (boot 60 s), G0 a
 ### 5. Compliance (process)
 CE/RED + FCC for the finished product (the CM5 module is pre-certified; antenna / enclosure are not), EU RED
 cybersecurity EN 18031 (applies since 2025-08), EU Cyber Resilience Act (reporting 2026-09, full 2027-12:
-SBOM, CVD — SECURITY.md exists — support period), CYW43455 firmware redistribution terms, HRL + commercial.
+SBOM, CVD — SECURITY.md exists — support period), CYW43455 firmware redistribution terms, HookProbe HRL 1.0 + commercial (ADR 0086).
 
 ---
 

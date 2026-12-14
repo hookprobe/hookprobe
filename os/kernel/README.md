@@ -2,7 +2,7 @@
 
 **An IDS/IPS-native microkernel.** HEQK is the HookProbe project's capability-secured operating system kernel for edge security appliances: a fully user-space, zero-copy packet datapath, post-quantum boot integrity rooted in hardware fuses, and a threat-detection plane built into the operating system itself — purpose-built to run a SOC alongside customer VMs and containers.
 
-![License: HRL-1.0](https://img.shields.io/badge/license-HRL--3.0%20%2F%20commercial-blue)
+![License: HookProbe HRL 1.0](https://img.shields.io/badge/license-HookProbe%20HRL%201.0%20%2F%20commercial-blue)
 ![Language: Rust no_std](https://img.shields.io/badge/rust-no__std-orange)
 ![Architecture: aarch64](https://img.shields.io/badge/arch-aarch64-informational)
 ![Targets: QEMU · Raspberry Pi CM5](https://img.shields.io/badge/targets-QEMU%20%C2%B7%20RPi%20CM5%20(BCM2712)-lightgrey)
@@ -59,7 +59,7 @@ Toolchain setup, QEMU flags, CM5 flashing, and debugging workflows are in [`HACK
 
 - **Contributing** — see [`CONTRIBUTING.md`](CONTRIBUTING.md); HEQK-specific development workflows are in [`HACKING.md`](HACKING.md). All participants are bound by the [`Code of Conduct`](CODE_OF_CONDUCT.md).
 - **Security reports** — please follow the [security policy](SECURITY.md); do not open public issues for vulnerabilities.
-- **License** — dual-licensed: [HRL-1.0](LICENSE) for open-source use, commercial licensing available for SaaS and embedded redistribution. Details in [`LICENSING.md`](LICENSING.md).
+- **License** — source-available under the [HookProbe Home and Research License 1.0](../../LICENSE) (home use and academic research free), with a commercial licence for every other use. Details in [`LICENSING.md`](LICENSING.md).
 
 ---
 

@@ -578,7 +578,7 @@ Maintainers may:
 ## ⚖️ License
 
 HookProbe is source-available under the **HookProbe Home and Research License 1.0**, with a commercial licence for
-every other use. Earlier versions stay available under the HRL-1.0. Hardware designs published under
+every other use. Hardware designs published under
 CERN-OHL-S-2.0 keep that licence. The policy of record is the repository root's [`LICENSING.md`](../../LICENSING.md),
 and the contribution terms (an inbound licence to FORENSICS SRL) are in the root
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#licensing-of-contributions).
