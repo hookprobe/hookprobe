@@ -869,6 +869,8 @@ pub mod htp_rec {
     pub const EVIDENCE_ACK: u8 = 0x12;
     pub const G19: u8 = 0x13;
     pub const STORAGE: u8 = 0x14;
+    /// The operator-signed reach policy, both directions (Conductor #2415).
+    pub const REACH_POLICY: u8 = 0x15;
 
     /// Seal `body` of `stream` for the peer whose index is `index`. The datagram's length.
     pub fn seal(send: &mut CipherState, index: u32, stream: u8, body: &[u8], out: &mut [u8]) -> Option<usize> {

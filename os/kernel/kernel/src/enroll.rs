@@ -634,23 +634,143 @@ pub fn reconcile_reach_policy_record<D: hal::BlockDev>(
     hi: u64,
     provisioned_op_pk: &[u8; 32],
 ) -> Result<usize, ReachPolicyErr> {
+    reconcile_with(enr, store, lo, hi, provisioned_op_pk, || {
+        let mut out = [0u8; ReachPolicy::WIRE_LEN];
+        let dl = session.recv.decrypt_into(b"", record, &mut out).map_err(|_| ReachPolicyErr::Transport)?;
+        if dl != ReachPolicy::WIRE_LEN {
+            return Err(ReachPolicyErr::Transport);
+        }
+        ReachPolicy::from_bytes(&out).ok_or(ReachPolicyErr::Parse)
+    })
+}
+
+/// The trust order shared by both framings: floor (C12) -> TOFU pin (C10) -> open the record -> apply -> persist.
+#[cfg(feature = "p15-write")]
+fn reconcile_with<D: hal::BlockDev>(
+    enr: &Enrollment,
+    store: &mut crate::store::SealedStore<D>,
+    lo: u64,
+    hi: u64,
+    provisioned_op_pk: &[u8; 32],
+    open: impl FnOnce() -> Result<ReachPolicy, ReachPolicyErr>,
+) -> Result<usize, ReachPolicyErr> {
     let floor = read_reach_floor(store, lo, hi).map_err(|_| ReachPolicyErr::FloorUnavailable)?;
     pin_operator_pk(store, lo, hi, provisioned_op_pk)?; // TOFU; a differing key → OperatorKeyMismatch
     let op_pk = read_operator_pk(store, lo, hi)
         .map_err(|_| ReachPolicyErr::FloorUnavailable)?
         .ok_or(ReachPolicyErr::FloorUnavailable)?;
-    let mut out = [0u8; ReachPolicy::WIRE_LEN];
-    let dl = session
-        .recv
-        .decrypt_into(b"", record, &mut out)
-        .map_err(|_| ReachPolicyErr::Transport)?;
-    if dl != ReachPolicy::WIRE_LEN {
-        return Err(ReachPolicyErr::Transport);
-    }
-    let pol = ReachPolicy::from_bytes(&out).ok_or(ReachPolicyErr::Parse)?;
+    let pol = open()?;
     let (n, newgen) = apply_reach_policy(enr, &pol, floor, &op_pk)?;
     let _ = persist_reach_floor(store, lo, hi, newgen); // best-effort (C11)
     Ok(n)
+}
+
+// ---- HTP v2 step 3 (bench `htpwire`; ADR 0083, stream 0x15 = reach policy, Conductor #2415) ----
+// The same request bytes and the same operator-signed blob, carried as HTP transport records: the 8-byte header
+// is the AEAD AD and the sequence is explicit, so the answer is opened through a replay window instead of the
+// implicit in-order counter with empty AD. The operator signature stays the trust root (`apply_reach_policy`).
+
+/// The reach-policy REQ as an HTP record for the control plane's peer index `peer`.
+#[cfg(feature = "htpframe")]
+#[cfg_attr(not(any(feature = "segmetal", feature = "securechannel-selftest")), allow(dead_code))]
+pub fn reach_req_htp(session: &mut Session, peer: u32, out: &mut [u8]) -> Option<usize> {
+    use crate::securechannel::htp_rec;
+    htp_rec::seal(&mut session.send, peer, htp_rec::REACH_POLICY, REACH_POLICY_REQ, out)
+}
+
+/// The answer: one HTP record addressed to `own`, on stream 0x15, carrying exactly one policy. Another stream, a
+/// wrong length, a replay or a forgery is `Transport`, and nothing is parsed.
+#[cfg(feature = "htpframe")]
+#[cfg_attr(not(any(feature = "segmetal", feature = "securechannel-selftest")), allow(dead_code))]
+pub fn open_reach_policy_htp(rx: &mut crate::securechannel::AntiReplayRx, own: u32, d: &[u8]) -> Result<ReachPolicy, ReachPolicyErr> {
+    use crate::securechannel::htp_rec;
+    let mut pt = [0u8; htp_rec::BODY_MAX];
+    match htp_rec::open(rx, own, d, &mut pt) {
+        Ok((htp_rec::REACH_POLICY, n)) if n == ReachPolicy::WIRE_LEN => ReachPolicy::from_bytes(&pt[..n]).ok_or(ReachPolicyErr::Parse),
+        _ => Err(ReachPolicyErr::Transport),
+    }
+}
+
+/// The metal reconcile for an HTP answer: the same trust order as `reconcile_reach_policy_record`.
+#[cfg(all(feature = "p15-write", feature = "htpframe"))]
+#[cfg_attr(not(feature = "segmetal"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub fn reconcile_reach_policy_htp<D: hal::BlockDev>(
+    enr: &Enrollment,
+    rx: &mut crate::securechannel::AntiReplayRx,
+    own: u32,
+    record: &[u8],
+    store: &mut crate::store::SealedStore<D>,
+    lo: u64,
+    hi: u64,
+    provisioned_op_pk: &[u8; 32],
+) -> Result<usize, ReachPolicyErr> {
+    reconcile_with(enr, store, lo, hi, provisioned_op_pk, || open_reach_policy_htp(rx, own, record))
+}
+
+/// `[P-htp-reach]` — the reach policy over HTP records (BENCH; the test operator key of `[P19-seg-policy]`).
+#[cfg(all(feature = "securechannel-selftest", feature = "htpwire"))]
+pub fn htp_reach_selftest() -> bool {
+    use crate::securechannel::htp_rec;
+    use ed25519_compact::{KeyPair, Seed};
+    const TENANT: u64 = 0x5445_4E41;
+    const DEV: u32 = 0x0d19_7085; // the device's index
+    const POP: u32 = 0x5e55_1009; // the control plane's index
+    let op = KeyPair::from_seed(Seed::new(sha256::digest(b"HEQK-M4.5-operator-signing-key")));
+    let opk: [u8; 32] = *op.pk;
+    let tv = crate::securechannel::test_vectors();
+    let (Some(ir), Some(rr)) = (init_rand_from_stub(b"htp-reach-i"), resp_rand_from_stub(b"htp-reach-r")) else {
+        kprint!(" [P-htp-reach] FAIL — entropy stub unavailable\n");
+        return false;
+    };
+    let Ok((enr, mut dev, mut mssp)) = enroll_over_noise(&tv.dev, &tv.resp, &ir, &rr, TENANT) else {
+        kprint!(" [P-htp-reach] FAIL — enroll_over_noise failed\n");
+        return false;
+    };
+    let wire = build_signed_policy(9, TENANT, &enr.device_fp, &op).to_bytes();
+    let size_ok = ReachPolicy::WIRE_LEN <= htp_rec::BODY_MAX;
+    let (mut dev_rx, mut pop_rx) = (dev.recv.into_anti_replay(), mssp.recv.into_anti_replay());
+
+    // device -> control plane: the REQ on stream 0x15, under the control plane's index
+    let mut d = [0u8; 64];
+    let req_ok = reach_req_htp(&mut dev, POP, &mut d).is_some_and(|n| {
+        let mut pt = [0u8; 32];
+        d[0] == htp_rec::TRANSPORT
+            && htp_rec::open(&mut pop_rx, POP, &d[..n], &mut pt) == Ok((htp_rec::REACH_POLICY, REACH_POLICY_REQ.len()))
+            && pt[..REACH_POLICY_REQ.len()] == *REACH_POLICY_REQ
+    });
+
+    // control plane -> device: the signed policy on 0x15; opened once, a replay of it refused
+    let mut a = [0u8; ReachPolicy::WIRE_LEN + htp_rec::OVERHEAD];
+    let an = htp_rec::seal(&mut mssp.send, DEV, htp_rec::REACH_POLICY, &wire, &mut a).unwrap_or(0);
+    let opened = open_reach_policy_htp(&mut dev_rx, DEV, &a[..an]);
+    let open_ok = opened.as_ref().is_ok_and(|p| p.generation == 9 && p.tenant_id == TENANT && p.to_bytes() == wire);
+    let replay = matches!(open_reach_policy_htp(&mut dev_rx, DEV, &a[..an]), Err(ReachPolicyErr::Transport));
+    // the signature is still checked after the framing: it applies with the right operator key only
+    crate::segment::disarm_reach_channel();
+    crate::segment::reset_all_to_full();
+    let applied = opened.as_ref().map_or(false, |p| apply_reach_policy(&enr, p, 0, &opk) == Ok((2, 9)) && crate::segment::reach_armed());
+    crate::segment::disarm_reach_channel();
+    crate::segment::reset_all_to_full();
+
+    // refused, nothing parsed: the same blob on the export stream, for another index, a flipped byte, and the
+    // built (non-HTP) framing of the policy
+    let mut b = [0u8; ReachPolicy::WIRE_LEN + htp_rec::OVERHEAD];
+    let bn = htp_rec::seal(&mut mssp.send, DEV, htp_rec::EXPORT, &wire, &mut b).unwrap_or(0);
+    let other_stream = matches!(open_reach_policy_htp(&mut dev_rx, DEV, &b[..bn]), Err(ReachPolicyErr::Transport));
+    let cn = htp_rec::seal(&mut mssp.send, DEV, htp_rec::REACH_POLICY, &wire, &mut b).unwrap_or(0);
+    let other_index = matches!(open_reach_policy_htp(&mut dev_rx, DEV ^ 2, &b[..cn]), Err(ReachPolicyErr::Transport));
+    b[cn - 1] ^= 1;
+    let forged = matches!(open_reach_policy_htp(&mut dev_rx, DEV, &b[..cn]), Err(ReachPolicyErr::Transport));
+    let mut c = [0u8; ReachPolicy::WIRE_LEN + 16];
+    let built = mssp.send.encrypt_into(b"", &wire, &mut c).map_or(false, |n| matches!(open_reach_policy_htp(&mut dev_rx, DEV, &c[..n]), Err(ReachPolicyErr::Transport)));
+
+    let pass = size_ok && req_ok && open_ok && replay && applied && other_stream && other_index && forged && built;
+    kprint!(
+        " [P-htp-reach] {} — the reach policy over HTP v2 records, stream 0x15 (BENCH, off by default; TEST keys): one policy fits one record={} | the REQ is a 0x15 record for the control plane's index={} | the signed policy opens once on 0x15={}, its replay is refused={} | the operator signature still decides (applies, arms)={} | refused without parsing: the export stream={}, another index={}, a flipped byte={}, the built framing={}\n",
+        if pass { "PASS" } else { "FAIL" }, size_ok, req_ok, open_ok, replay, applied, other_stream, other_index, forged, built
+    );
+    pass
 }
 
 // ===========================================================================
