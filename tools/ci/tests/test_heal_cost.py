@@ -441,7 +441,8 @@ class Workflow(unittest.TestCase):
         env = next(st for st in self.jobs["triage"]["steps"] if st.get("id") == "t")["env"]
         self.assertEqual(env["FACTORY_MAX_USD_PER_MONTH"], "${{ vars.FACTORY_MAX_USD_PER_MONTH }}")
         # triage holds no model key and no more permission than before
-        self.assertEqual(self.jobs["triage"]["permissions"], {"actions": "read", "issues": "write"})
+        self.assertEqual(self.jobs["triage"]["permissions"],
+                         {"actions": "read", "issues": "write", "pull-requests": "read"})   # + ADR 0084 P1 (read only)
         self.assertNotIn("secrets.", json.dumps(self.jobs["triage"]))
 
     def test_the_cost_goes_from_the_agent_job_to_the_record_job(self):

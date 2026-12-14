@@ -4,7 +4,10 @@
 #   a person with write access labels an issue `factory:<type>`
 #     claim    trusted code only: label → type (tools/factory/types/<type>.json), the labeller's
 #              permission, the two model gateway variables (if set), the monthly run cap and the
-#              monthly dollar cap. Reads the tracker; holds no model credential, writes nothing.
+#              monthly dollar cap; then the EARLY path-overlap check (D3): the repository paths the issue
+#              names, inside the type's scope, against the open factory/* and autofix/* pull requests.
+#              An overlap, or a list it cannot read, stops the run here: no model is started, nothing is
+#              counted. Reads the tracker and the pull requests; holds no model credential, writes nothing.
 #     agent    runs the model on a brief built from the EVENT PAYLOAD (the issue as it was when the
 #              label was applied). Holds ONLY the model credentials (the API key and, optionally, the
 #              gateway token): no write token, no persisted git credentials. Output: a patch.
@@ -15,7 +18,8 @@
 #              tree. Holds ONLY the model credentials. It can refuse (the run ends flawed); it cannot approve.
 #     propose  only after `no-objection`. Never executes agent-written code: applies the patch, re-runs guard + scope from
 #              trusted copies, refuses a change that shares a file with another OPEN factory/* or
-#              autofix/* pull request (D3), rewrites the commit, pushes factory/*, opens a DRAFT PR
+#              autofix/* pull request (D3: the late check, on the real patch, which may touch paths the issue
+#              did not name), rewrites the commit, pushes factory/*, opens a DRAFT PR
 #              (`Refs #N`).
 #     record   always: ONE issue comment with the final state — success / flawed / blocked / manual —
 #              the reason, the PR link, and what the two model calls reported they cost.
@@ -74,6 +78,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read   # the early overlap check (D3): the open pull requests and their files, read only
     outputs:
       proceed: ${{ steps.c.outputs.proceed }}
       type: ${{ steps.c.outputs.type }}       # empty = the label is not a task type: the run says nothing

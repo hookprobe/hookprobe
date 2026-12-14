@@ -10,8 +10,10 @@ Called by .github/workflows/autoheal.yml on `workflow_run: completed` (failure).
   4. opens ONE issue per failure signature (deduped; a recurrence adds a comment with the run
      link instead of a new issue) and counts prior autofix attempts from that issue,
   5. emits the decision for the next jobs as GITHUB_OUTPUT: action / gate / signature /
-     attempts / issue / is_default_branch / spend_ok (the monthly dollar cap, ADR 0084 D9) /
-     model_ok (the optional model gateway's two repository variables are unset, or both valid),
+     attempts / issue / is_default_branch / proposal_ok + open_pr (no OPEN heal pull request for this
+     signature already exists, ADR 0084 D3 before any model: an `autofix/<signature>-r<run id>` branch of this
+     repository) / spend_ok (the monthly dollar cap, ADR 0084 D9) / model_ok (the optional model gateway's
+     two repository variables are unset, or both valid),
   6. with --trace FILE, writes the triage job's events (ADR 0085 T3, tools/ci/heal/heal_trace.py): the failure
      it claimed, the budget arithmetic, and why no agent starts when none does. A trace problem never changes
      the decision.
@@ -198,6 +200,43 @@ def gateway_allows(env=None) -> tuple:
         return False, f"the model gateway configuration could not be checked ({type(e).__name__}: {str(e)[:200]})"
 
 
+def heal_branch_rx(signature: str):
+    """The head branch autoheal.yml's propose job names a heal proposal for `signature`:
+    `autofix/<signature>-r<run id>`. Anchored at both ends, so another signature never matches (a longer one
+    that starts the same way leaves more than digits after `-r`)."""
+    return re.compile(r"autofix/" + re.escape(signature) + r"-r[0-9]+")
+
+
+def same_signature_proposals(prs: list, signature: str, repo: str) -> list:
+    """Pure: the numbers of the open pull requests that propose a heal for `signature`: a branch of THIS
+    repository (a fork can name a branch anything) named as the propose job names it."""
+    rx = heal_branch_rx(signature)
+    return sorted({p["number"] for p in prs if p.get("repo") == repo and rx.fullmatch(str(p.get("ref") or ""))})
+
+
+def proposal_allows(repo: str, signature: str, gh_fn=None) -> tuple:
+    """(ok, reason, open_pr). Is there already an OPEN heal proposal for this failure signature? Then no agent
+    starts: a second model run for the same failure would only add a second pull request a person must
+    reconcile, and the late check in the propose job compares changed paths with factory/* proposals only.
+    FAIL CLOSED: a pull request list that cannot be read is a refusal, as the late overlap check is."""
+    fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+    try:
+        if fdir not in sys.path:
+            sys.path.insert(0, fdir)
+        import run as factory_run
+        prs = factory_run.json_stream((gh_fn or gh)("api", "--paginate", f"repos/{repo}/pulls?state=open&per_page=100",
+                                                    "-q", factory_run.PULLS_JQ))
+        if not all(isinstance(p, dict) and type(p.get("number")) is int and p["number"] > 0 for p in prs):
+            raise ValueError("the pull request list is not in the expected shape")
+        found = same_signature_proposals(prs, signature, repo)
+    except Exception as e:  # noqa: BLE001
+        return False, (f"the open pull requests could not be read, so an open heal proposal for this signature "
+                       f"could not be ruled out ({type(e).__name__}: {str(e)[:200]})"), ""
+    if found:
+        return False, f"an open heal proposal for this signature exists: #{found[0]}", str(found[0])
+    return True, "", ""
+
+
 def gh(*args, input_text=None):
     p = subprocess.run(["gh", *args], capture_output=True, text=True, input=input_text)
     if p.returncode != 0:
@@ -281,13 +320,18 @@ def main() -> int:
     action = follow_up_action(top)
     if action != top["action"]:
         print(f"{top['signature']}: gate '{top['gate']}' is not one the heal loop can re-run — no agent, a person takes it")
-    # The agent job starts only on spend_ok == 'true'. Checked only when an agent could start at all.
-    # So does the gateway check, first: it needs no API call. The agent job starts only on model_ok == 'true'.
-    spend_ok = model_ok = "not-checked"
+    # The agent job starts only on proposal_ok, model_ok and spend_ok all 'true'. Checked only when an agent
+    # could start at all. First: is a heal for this signature already proposed (an open autofix/<signature>-r*
+    # pull request)? Then the gateway check (no API call), then the dollar cap.
+    spend_ok = model_ok = proposal_ok = "not-checked"
+    open_pr = ""
     facts = {"dry_run": a.dry_run}
     if action == "autofix" and is_default and attempts < 2 and not a.dry_run:
-        ok, why = gateway_allows()
-        model_ok = "true" if ok else "false"
+        ok, why, open_pr = proposal_allows(a.repo, top["signature"])
+        proposal_ok = "true" if ok else "false"
+        if ok:
+            ok, why = gateway_allows()
+            model_ok = "true" if ok else "false"
         if ok:
             ok, why = spend_allows(a.repo, facts=facts.setdefault("budget", {}))
             spend_ok = "true" if ok else "false"
@@ -304,7 +348,7 @@ def main() -> int:
     out = {"action": action, "gate": top["gate"], "category": top["category"],
            "signature": top["signature"], "attempts": str(attempts), "issue": issue,
            "is_default_branch": "true" if is_default else "false", "run_attempt": str(run.get("run_attempt", 1)),
-           "spend_ok": spend_ok, "model_ok": model_ok}
+           "proposal_ok": proposal_ok, "open_pr": open_pr, "spend_ok": spend_ok, "model_ok": model_ok}
     for d in decisions:
         print(f"[{d['gate']}] {d.get('job')}: {d['category']} -> {d['action']} ({d['signature']})")
     print("decision:", json.dumps(out))

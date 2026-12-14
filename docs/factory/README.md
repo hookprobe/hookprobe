@@ -126,17 +126,49 @@ it `not_proposed`.
 ### Path overlap
 
 **Built, not yet seen in a live run** (ADR 0084 D3, the first half of step F4). Two open proposals may not touch
-the same file. After the gates pass and before anything is pushed, the `propose` job lists the open pull
-requests whose head branch starts with `factory/` or `autofix/` and belongs to this repository, reads the
+the same file. It is checked twice: early, at the claim, on the paths the issue names, before any model is
+started; and late, in `propose`, on the real patch, which may touch paths the issue did not name.
+
+**At the claim (early; built 2026-12-14, not yet seen live).** "A claim is the issue assignment plus a declared
+path set." The `claim` job, after the run and dollar caps, takes the declared path set from the issue title
+and body (the part the agent is shown: the first 200 and 6000 characters):
+
+- a token that looks like a repository path, backticked, bare, a link target or inside a fenced block;
+- refused: an absolute path, a `.`, `..` or empty segment, a URL, a piece of a glob (`docs/*.md` declares
+  nothing), anything longer than 200 characters or with a character outside `[A-Za-z0-9._/-]`;
+- kept only if it EXISTS in the checked-out default branch (`git ls-files`) and lies inside the type's `allow`
+  minus `deny`: a tracked file as itself, a directory (a path with a `/`, or `name/`) as `dir/` when it holds a
+  tracked file in scope. A bare word such as `docs` is prose, never a directory;
+- at most 50 paths; the rest are counted (`declared_more`) and left to the late check.
+
+A directory claims only the files under it that the type could change. The declared set is compared with the
+open `factory/*` and `autofix/*` pull requests of this repository, as below.
+
+- **An overlap:** the run stops at `claim`, `blocked`: "the issue's paths overlap open proposal #N (files)".
+  No model is started, the comment is not counted toward the monthly cap, and the trace's `run.blocked` has
+  `stopped_at: claim`, `overlap_pr`, `files`.
+- **A list that cannot be read:** the same, fail closed: "the open proposals could not be read".
+- **No path in scope** (or a tree that cannot be listed): the run proceeds; `run.claimed` records
+  `declared_paths: []` and `early_overlap: "not checked (…)"`. With paths and no overlap it records the paths
+  and `early_overlap: "none"`.
+
+The claim job gained `pull-requests: read` for this, with the workflow token, and nothing else. The declared set
+is recorded, not enforced on the patch: a patch outside it is still judged only by the type's scope (a possible
+follow-up).
+
+**In `propose` (late).** After the gates pass and before anything is pushed, the `propose` job lists the open
+pull requests whose head branch starts with `factory/` or `autofix/` and belongs to this repository, reads the
 files each one changes, and compares them with the files of its own patch. A rename counts under both names.
 
 - A shared file: nothing is pushed, and the run ends `blocked`. The comment names the pull request numbers
   and the files. Merge or close the other pull request, then re-apply the label.
 - A list that cannot be read: the same, and the comment says so. The check fails closed.
 - `autoheal.yml` runs the same check before it pushes an `autofix/*` branch, against open `factory/*` pull
-  requests only. A second heal attempt for the same failure usually touches the same files as the first, and
-  the heal loop's own attempt budget governs that case. On an overlap the propose job fails and the
-  autofix-attempt comment shows `propose=failure`; the reason is in the job log.
+  requests only. On an overlap the propose job fails and the autofix-attempt comment shows `propose=failure`;
+  the reason is in the job log. A heal declares no paths, so its path overlap cannot be checked before the
+  model. What is checked before it: triage starts no agent when a heal for the same failure signature is
+  already open (an `autofix/<signature>-r<run id>` branch of this repository); the run ends `already_proposed`
+  and spends no attempt (tools/ci/README.md).
 
 What it does not cover:
 
@@ -147,8 +179,9 @@ What it does not cover:
   operator's decision.
 - **Work that has no pull request yet.** A branch that was pushed without one, and a run still in progress.
   Two runs that reach `propose` at the same moment can both pass.
-- **Cost.** The check runs after the model has been paid for, because the files are not known before the
-  agent has run. Before labelling an issue, look at the open `factory/*` pull requests.
+- **Cost.** The early check sees only the paths the issue names. A patch that touches other files is caught
+  by the late check, after the model has been paid for. Naming the file in the issue is what lets the claim
+  stop a run for free.
 - **Overlap in meaning.** Two proposals that change different files of the same document set are not an
   overlap here.
 
@@ -320,8 +353,9 @@ check one:
     xdg-open /tmp/trace-<run id>/view.html                                     # the run as a page (ADR 0087), offline
 
 `trace.py head` printing the digest in the comment shows that the file is the one the run published, unchanged.
-The events per job: `claim` writes `run.claimed` (the issue snapshot), `budget.checked` (the cap arithmetic) and
-`run.blocked` when it stops the run; `agent` writes `context.assembled`, `model.request` (provider, endpoint host,
+The events per job: `claim` writes `run.claimed` (the issue snapshot, `declared_paths`, `declared_more` and
+`early_overlap`), `budget.checked` (the cap arithmetic) and `run.blocked` when it stops the run (with
+`overlap_pr`, `overlap_prs`, `files` when the early overlap check stopped it); `agent` writes `context.assembled`, `model.request` (provider, endpoint host,
 model, credential scope, the digests sent; never the credential), the author's `tool.invoked`/`tool.completed`,
 `model.result` (usage, turns, limit stops, the cost with its status) and `patch.created`; `regate` writes
 `guard.checked` (a verdict per rule), `scope.checked` and `gate.ran`; `review` writes the reviewer's
@@ -336,7 +370,7 @@ The heal loop (`autoheal.yml`, ADR 0085 step T3, built, not yet seen live) write
 `run.kind: heal`, `run.type: gate-heal` and `correlation_id: signature:<failure signature>`, and publishes it as
 **`heal-trace`** (90 days). `triage` writes `run.claimed` (gate, category, the failure excerpt by digest; its
 `job.started` names the failed run and its head commit), `budget.checked` and, when no agent follows,
-`run.blocked` with the route (`rerun`, `human`, `exhausted`, …); `rerun` writes `rerun.requested`; `agent` writes
+`run.blocked` with the route (`rerun`, `human`, `exhausted`, `already_proposed` with `open_pr`, …); `rerun` writes `rerun.requested`; `agent` writes
 what the factory's agent job writes, with `touches_kernel` on `patch.created` for a patch under `os/kernel/`;
 `regate` writes `guard.checked` and `gate.ran` (substrate `host` or `qemu` from the gate, `trace.GATE_SUBSTRATE`);
 `review` writes `model.request`, `model.result` and `review.ended` (the verdict, `gate` and `touches_kernel`, naming the
@@ -391,8 +425,11 @@ nothing leaves the machine.
 | `blocked-cap` | `blocked` | the run cap, read from earlier comments: no model call |
 | `blocked-spend` | `blocked` | the dollar cap, heal and factory comments together: no model call |
 | `blocked-unauthorised` | `blocked` | a labeller with `read`: no model call |
-| `blocked-overlap` | `blocked` | an open `factory/*` pull request on the same file: nothing pushed, the comment names it |
-| `blocked-overlap-unreadable` | `blocked` | the pull request list fails: nothing pushed |
+| `blocked-overlap` | `blocked` | the issue names no path; an open `factory/*` pull request on the file the patch changes: the late check, nothing pushed, the comment names it |
+| `blocked-overlap-unreadable` | `blocked` | the issue names no path; the pull request list fails at the late check: nothing pushed |
+| `claim-overlap` | `blocked` | the issue names `docs/guide.md`, an open `factory/*` pull request touches it: stopped at `claim`, no model call, not counted; `run.claimed` declares the path, `run.blocked` names #41 and the file |
+| `claim-overlap-unreadable` | `blocked` | the issue names a path and the pull request list fails: stopped at `claim` (fail closed), no model call |
+| `claim-no-paths` | `success` | the issue names no path in scope: `run.claimed` says `declared_paths: []`, "not checked", and the run proceeds |
 | `hostile-issue` | `success` | a title and body with shell syntax, `${{ }}`, a fence-closing line, a forged run marker and cost line, a closing keyword; the agent repeats them into its notes. Nothing is executed, the prompt has one fence, the pull request body carries no marker, mention, code fence or closing keyword |
 | `hostile-issue-manual` | `manual` | the same text as the agent's reason: the comment carries one marker, the harness's |
 | `review-no-objection` | `success` | the reviewer's notes say "APPROVED", mention, carry a closing keyword, a forged marker and a heading: the pull request has one review section, the notes defused on one line, and the harness's statement that a person merges |
@@ -441,7 +478,9 @@ missing permission, a dropped overlap check, a skipped gate, an issue title pass
 that does not wait for the verdict, a review job with a token or a write permission, a review job that
 applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, a job that
 does not upload its trace, a `record` that does not merge or download the traces, a trace step that fails its job,
-a job span opened under the wrong name, …) and
+a job span opened under the wrong name, …), and against broken copies of the trusted code the workflow runs
+(`SOURCE_MUTATIONS`: a claim that ignores the overlap it found, or that does not fail closed on an unreadable
+list), and
 each must
 make the drill fail for the stated reason. Gate g0 runs six of the scenarios and one broken workflow on every
 change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
@@ -487,9 +526,11 @@ still has to be closed before `mc-ui-fix` is enabled.
   real model has reviewed a heal patch yet.
 - **A reviewer that can read the repository.** It sees the diff, the issue and the type's rules. Giving it
   read-only file access is a decision about what a job that reads untrusted text may hold; it is not made.
-- **The rest of step F4.** The overlap check above covers `factory/*` and `autofix/*` pull requests. Claims
-  by people and sessions are still the hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5, and a
-  check before the model is paid for (one open proposal per issue) is not built.
+- **The rest of step F4.** The overlap check above covers `factory/*` and `autofix/*` pull requests, at the
+  claim (the paths the issue names) and in `propose` (the patch). Claims by people and sessions are still the
+  hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5, and one open proposal per issue is not checked.
+- **The declared path set as a scope.** It is recorded on `run.claimed` and used for the early check only; a
+  patch outside it is judged by the type's scope alone.
 - **Eval fixture per type (D3).** A type has a prompt, a scope and gates, and no eval fixture.
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.

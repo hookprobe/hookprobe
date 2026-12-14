@@ -636,7 +636,9 @@ class WorkflowTrace(unittest.TestCase):
 
     def test_no_job_gained_a_permission_or_a_secret(self):
         perms = {jid: job["permissions"] for jid, job in self.jobs.items()}
-        self.assertEqual(perms, {"claim": {"contents": "read", "issues": "read"}, "agent": {"contents": "read"},
+        # the one change since T1: the claim reads pull requests for the early overlap check (ADR 0084 P1)
+        self.assertEqual(perms, {"claim": {"contents": "read", "issues": "read", "pull-requests": "read"},
+                                 "agent": {"contents": "read"},
                                  "regate": {"contents": "read"}, "review": {"contents": "read"},
                                  "propose": {"contents": "write", "pull-requests": "write"},
                                  "record": {"contents": "read", "issues": "write"}})

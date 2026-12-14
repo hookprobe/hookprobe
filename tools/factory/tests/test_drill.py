@@ -32,6 +32,7 @@ SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gate
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
+            "claim-overlap": "blocked", "claim-overlap-unreadable": "blocked", "claim-no-paths": "success",
             "hostile-issue": "success", "hostile-issue-manual": "manual", "review-no-objection": "success",
             "review-refuse": "flawed", "review-garbage-output": "flawed", "review-injection": "flawed",
             "review-crash": "blocked", "gateway-success": "success", "gateway-incomplete-config": "blocked",
@@ -51,7 +52,8 @@ class Scenarios(unittest.TestCase):
     def test_every_scenario_has_an_expected_end_and_the_named_ones_exist(self):
         self.assertEqual(set(EXPECTED), set(drill.SCENARIOS))
         for must in ("success", "flawed-scope", "flawed-protected", "manual", "blocked-no-key", "blocked-cap",
-                     "blocked-spend", "blocked-unauthorised", "blocked-overlap", "hostile-issue", "review-refuse",
+                     "blocked-spend", "blocked-unauthorised", "blocked-overlap", "claim-overlap", "claim-no-paths",
+                     "hostile-issue", "review-refuse",
                      "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
                      "gateway-incomplete-config", "gateway-bad-url", "gateway-not-free-model", "gateway-token-leak",
                      "turn-limit", "tool-call-limit"):

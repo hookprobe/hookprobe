@@ -22,8 +22,9 @@ JOBS = ("triage", "rerun", "agent", "regate", "review", "propose")
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
-# What each job held before T3 (ADR 0085 T3: no job gains a secret or a permission).
-PERMISSIONS = {"triage": {"actions": "read", "issues": "write"}, "rerun": {"actions": "write"},
+# What each job held before T3 (ADR 0085 T3: no job gains a secret or a permission for the trace). One later change:
+# triage reads pull requests to see whether a heal for the signature is already proposed (ADR 0084 P1).
+PERMISSIONS = {"triage": {"actions": "read", "issues": "write", "pull-requests": "read"}, "rerun": {"actions": "write"},
                "agent": {"contents": "read"}, "regate": {"contents": "read"}, "review": {"contents": "read"},
                "propose": {"contents": "write", "pull-requests": "write", "issues": "write"},
                "record": {"issues": "write"}}
@@ -256,7 +257,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_scenarios(self):
         import trace_drill
-        for name in ("honest", "human", "trace-upload-lost", "review-rejects"):
+        for name in ("honest", "human", "trace-upload-lost", "review-rejects", "already-proposed"):
             with self.subTest(name):
                 r = trace_drill.run_scenario(name)
                 self.assertEqual(r["problems"], [], "\n".join(r["log"]))
