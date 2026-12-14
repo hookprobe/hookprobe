@@ -26,6 +26,11 @@ os/mission-control/tests/ui/run.sh
 os/mission-control/tests/ui/run.mjs
 os/mission-control/package.json
 os/mission-control/scripts/
+# the Mission Control UI specs and unit tests (with their fixtures) that g3 runs: ADR 0084 D7, closing the known gap
+# before `factory:mc-ui-fix` runs unattended. A run could otherwise make g3 pass by editing the check. People are
+# unaffected (this list binds only heal and factory runs); a spec change is a human-authored PR.
+os/mission-control/tests/ui/specs/
+os/mission-control/tests/unit/
 # the lesson store and its tool (ADR 0084 D6): lessons are injected into later prompts, so only a person
 # changes them, and g0 runs the tool
 docs/factory/

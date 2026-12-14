@@ -24,6 +24,7 @@ wrote (JobTrace). These commands always exit 0: a trace problem never fails a st
     trace.py job-end --job J --outcome O                 job.ended (O: the job's status, success|failure|...)
     trace.py emit --job J --name N (--status S | --outcome O) [--actor KIND:ID] [--input ROLE=FILE]...
                   [--output ROLE=FILE]... [--attr K=V]... [--attr-file K=FILE]... [--guard-out F] [--scope-out F]
+                  [--eval-out F]
                   [--substrate-of GATES]
                                                          one event in the job's span; outputs are stored (D3)
 
@@ -956,6 +957,26 @@ def scope_verdicts(text: str) -> dict:
     return out
 
 
+def eval_verdicts(text: str) -> dict:
+    """attrs of gate.ran for a type's evaluation fixture (ADR 0084 D7), from its --json output: the verdict and
+    each check's verdict. Only names and verdicts of the expected shape are kept."""
+    try:
+        doc = json.loads(text or "")
+    except ValueError:
+        return {"verdict": "not_run" if not (text or "").strip() else "unknown", "checks": {}}
+    if not isinstance(doc, dict):
+        return {"verdict": "unknown", "checks": {}}
+    v = doc.get("verdict")
+    verdict = {"pass": "pass", "fail": "rejected", "error": "error"}.get(v, "unknown")
+    checks = {}
+    raw = doc.get("checks") if isinstance(doc.get("checks"), dict) else {}
+    for k, c in list(raw.items())[:10]:
+        if isinstance(k, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", k) and isinstance(c, dict) \
+                and c.get("verdict") in ("pass", "fail"):
+            checks[k] = c["verdict"]
+    return {"verdict": verdict, "checks": checks}
+
+
 VERDICT_STATUS = {"pass": "ok", "rejected": "failed", "error": "failed", "not_run": "skipped", "unknown": "unknown"}
 
 
@@ -1460,7 +1481,7 @@ def _job_cmd(a) -> int:
                     attrs[k] = ""
             status = a.status
             verdict = None
-            for flag, fn in ((a.guard_out, guard_verdicts), (a.scope_out, scope_verdicts)):
+            for flag, fn in ((a.guard_out, guard_verdicts), (a.scope_out, scope_verdicts), (a.eval_out, eval_verdicts)):
                 if flag:
                     try:
                         with open(flag, encoding="utf-8", errors="replace") as fh:
@@ -1523,6 +1544,7 @@ def main(argv=None) -> int:
             jp.add_argument("--attr-file", action="append", help="NAME=FILE: the file's first line")
             jp.add_argument("--guard-out", help="autofix_guard.py output: each rule's verdict")
             jp.add_argument("--scope-out", help="run.py scope output: each rule's verdict")
+            jp.add_argument("--eval-out", help="an evaluation fixture's --json output: each check's verdict")
             jp.add_argument("--at-file", help="the event's time is when this file was last written")
             jp.add_argument("--substrate-of", metavar="GATES",
                             help="attrs.substrate (D9) of these gates.sh gates, from GATE_SUBSTRATE, with its basis")

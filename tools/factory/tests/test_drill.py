@@ -30,6 +30,7 @@ FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
 # gateway scenarios are in the full set.
 SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success", "tool-call-limit")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
+            "eval-fails": "flawed",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
             "claim-overlap": "blocked", "claim-overlap-unreadable": "blocked", "claim-no-paths": "success",
@@ -51,7 +52,7 @@ class Scenarios(unittest.TestCase):
 
     def test_every_scenario_has_an_expected_end_and_the_named_ones_exist(self):
         self.assertEqual(set(EXPECTED), set(drill.SCENARIOS))
-        for must in ("success", "flawed-scope", "flawed-protected", "manual", "blocked-no-key", "blocked-cap",
+        for must in ("success", "flawed-scope", "flawed-protected", "eval-fails", "manual", "blocked-no-key", "blocked-cap",
                      "blocked-spend", "blocked-unauthorised", "blocked-overlap", "claim-overlap", "claim-no-paths",
                      "hostile-issue", "review-refuse",
                      "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
@@ -83,7 +84,7 @@ class Scenarios(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             muts = drill.mutated_workflows(d)
             self.assertEqual(set(muts), set(drill.MUTATIONS))
-            self.assertGreaterEqual(len(muts), 31)
+            self.assertGreaterEqual(len(muts), 34)
             # a model credential in a job that must not hold one: each of the four is a broken workflow
             for jid in ("claim", "regate", "propose", "record"):
                 self.assertEqual(muts[f"the {jid} job holds the gateway token"][0], "gateway-success")

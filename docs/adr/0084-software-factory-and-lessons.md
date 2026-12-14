@@ -137,9 +137,15 @@ The "company brain" is `docs/factory/lessons/`, one Markdown file per lesson wit
 - QEMU evidence and metal evidence are recorded separately and never merged into one claim.
 
 ### D7 · Acceptance checks the agent cannot edit
-Every script a gate executes is a protected path, enforced by g0 W7 (PR #2328). Known gap, to close before
+Every script a gate executes is a protected path, enforced by g0 W7 (PR #2328). ~~Known gap, to close before
 `mc-ui-fix` runs unattended: the Mission Control UI specs and unit tests are still editable by a run; the
-guard only flags edited assertions for the reviewer.
+guard only flags edited assertions for the reviewer.~~ **Closed 2026-12-14:** `os/mission-control/tests/ui/specs/`
+and `os/mission-control/tests/unit/` are protected paths (`tools/ci/heal/protected-paths.txt`), so the guard
+refuses any heal or factory change to them; people are unaffected. Each task type now names an evaluation fixture
+(`eval`, required), run by `regate` from the copy of tools taken before the patch is applied, and `run.py types
+check` (g0) refuses a type whose fixture, `held_out` material, or anything its gates execute or read
+(`GATE_ACCEPTANCE` in `tools/factory/run.py`) lies inside its writable scope without being a protected path.
+Not covered: Rust unit tests that live inside the crate they test.
 
 ### D8 · A recurring cleanup run
 A scheduled `cleanup` run (the `retirement-agent` role) looks for drift against the repository's stated rules
@@ -191,7 +197,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
 | F3 | `factory.yml`: `claim → agent → regate → review → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue. The independent review of D2 is a second model call with no tools that can refuse and cannot approve | done (#2341, #2357, 2026-12-13); **never executed on GitHub**. Exercised only by `tools/factory/drill.sh` (20 scenarios, the workflow's own job scripts with stand-ins for `gh` and the model). The review step was added to `autoheal.yml` 2026-12-14 (P1), not yet seen live |
 | F3a | First live run of `docs-fix` | **done 2026-12-13.** Issue #2361 → run 49135686598: claim, agent, regate, review, propose and record all passed on GitHub; draft PR #2363 (a correct fix to four dead links, in scope, reviewer no objection), merged by the operator. Model: a free OpenRouter model through the gateway (#2360), cost $0. Found: a PR opened with the workflow token gets its CI held as "action required" until `AUTOFIX_TOKEN` is set (lesson 0004) |
 | F4 | Path-claim check; `OWNERSHIP.md` §5 retired | first half done (#2356, 2026-12-13): a proposal that shares a file with another open `factory/*` or `autofix/*` pull request is not pushed. It runs after the model is paid for, is racy for simultaneous runs and does not see people's branches. §5 not retired. The `code-developer.md` sentence (D5) is done (#2337) |
-| F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | not started |
+| F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | first half done 2026-12-14: the specs and unit tests are protected paths and `types check` refuses a type that could edit its own acceptance material (D7); a type scoped to `os/mission-control/src/**` with g3 passes, one scoped to `os/mission-control/**` is refused. `mc-ui-fix` is not created (a separate decision) |
 | F6 | `cleanup` run on a schedule; first monthly measurement (D9) | not started; `tools/factory/spend.py month` gives the spend half of the measurement |
 
 **Order from here (2026-12-13, after an outside audit of `main` the same day).** Prove before building:
@@ -228,6 +234,13 @@ Not measured: number of agents, lines of code, PR counts on their own.
 3. **P2.** A per-type evaluation fixture that the run cannot edit (acceptance criteria outside the writable scope,
    D7) before any type beyond `docs-fix`; then `mc-ui-fix` (F5), `cleanup` (F6) and the D9 report. Scheduling
    across tasks, product-incident intake and hardware-test requests stay out of scope (D10, D4) until then.
+   **Step 1 built 2026-12-14, not yet seen in a live run:** the `eval` field of a type and the D7 rule in
+   `types check` (above); `tools/factory/eval/docs_fix.py` (over the lines a patch adds: relative links resolve,
+   backticked repository paths exist (lesson 0005, now `enforced_by` it), only `.md` files in scope); `regate`
+   runs it from the trusted copy after the gates, a failed check ends the run `flawed` ("evaluation fixture:
+   <check>") and the trace records `gate.ran` `eval:docs-fix` naming the patch digest. It passes the four live
+   docs-fix proposals (#2363, #2405, #2428, #2437) and fails three of them reversed. Exercised by
+   `tools/factory/drill.sh` (`eval-fails`, three self-test mutations) with stand-ins only.
 
 A known first issue for F3a: `docs/architecture/htp-v2-formal-analysis.md` links to four ProVerif files under
 `legacy/linux-tier/security/formal/` that are not in the repository.
