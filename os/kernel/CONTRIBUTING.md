@@ -577,20 +577,13 @@ Maintainers may:
 
 ## ⚖️ License
 
-HookProbe uses a **dual licensing model**:
+HookProbe is source-available under the **HookProbe Home and Research License 1.0**, with a commercial licence for
+every other use. Earlier versions stay available under the AGPL-3.0-only. Hardware designs published under
+CERN-OHL-S-2.0 keep that licence. The policy of record is the repository root's [`LICENSING.md`](../../LICENSING.md),
+and the contribution terms (an inbound licence to FORENSICS SRL) are in the root
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#licensing-of-contributions).
 
-- **AGPL v3.0**: Open source components (deployment, Guardian, response, mesh, docs)
-- **Proprietary**: Core AI/ML innovations (Qsecbit, Neural Resonance, dnsXai ML, DSM)
-
-By contributing to HookProbe, you agree that:
-
-1. **AGPL Components**: Your contributions to AGPL-licensed directories will be licensed under AGPL v3.0
-2. **Proprietary Components**: Contributions to proprietary directories require signing a Contributor License Agreement (CLA)
-3. **Documentation**: All documentation contributions are licensed under AGPL v3.0
-
-For full licensing details, see [LICENSING.md](LICENSING.md).
-
-**CLA Contact**: qsecbit@hookprobe.com
+**Contact:** qsecbit@hookprobe.com
 
 ---
 
