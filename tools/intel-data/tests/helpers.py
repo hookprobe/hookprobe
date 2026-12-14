@@ -26,6 +26,7 @@ LICENSES = [
     lic("t-research", "RESEARCH", "no", "unclear", "no"),
     lic("t-cc-by-sa", "OPEN", "yes", "yes", "yes", share_alike=True),
     lic("agpl-3.0-only", "OPEN", "yes", "yes", "yes"),
+    lic("hookprobe-hrl-1.0", "COMMERCIAL", "yes", "yes", "yes"),
 ]
 
 
@@ -62,7 +63,7 @@ SOURCES = [
     src("f-dga", "t-open", "domain_list"),
     src("f-phiusiil", "t-open", "phiusiil_csv"),
     src("f-umudga", "t-open", "domain_list"),
-    src("hookprobe-synthetic-soc", "agpl-3.0-only", None, ("soc_reasoning",)),
+    src("hookprobe-synthetic-soc", "hookprobe-hrl-1.0", None, ("soc_reasoning",)),
 ]
 
 FIXTURE_FILES = {
