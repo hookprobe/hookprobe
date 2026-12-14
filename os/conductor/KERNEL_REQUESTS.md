@@ -968,3 +968,40 @@ no-call and forged-value cases; the reboot in between.
 - Where the rendered answer is kept and which route serves it: `README.md`, "What the owner is shown when a
   job ends".
 
+
+## KR-12 — The bench models under the HRL label: new prefixes (2026-12-14)
+
+**Why:** since #2459 the model trust on main takes `LicenseRef-HookProbe-HRL-1.0` only. The bench files packed
+before 2026-12-14 carry the earlier label in their signed header, so an image built from main refuses them. The
+image running on the bench CM5 today is not affected until it is rebuilt.
+
+**What is ready on the build host** (`~/.cache/hookprobe-neuro/cm5-candidate/hrl/`): each file with the HRL
+label, made by `hnx-lm relabel` (`tok_build::relabel`). The payload of each is byte for byte the old one
+(1,155,217,664 bytes from byte 17,954), so a device's store needs only the new prefix (17,954 bytes), as for
+KR-10. Signed with the same gate seed, tag `test/hnx`: bench files, not for release.
+
+| File | New prefix, SHA-256 | Name in a job, before | Name in a job, now |
+|---|---|---|---|
+| `ftFg-q4km-4096-cm5-explainer` | `80fea0332ab5602a004b24d608c015bb615f8aaaaca34e8e7655b1bdf99c6dd4` | `c040558c…19e2f785` | `984373fa8d42d27475e725885edf7ce0f460d5a100254614d99b82edd4441145` |
+| `ftFg-q4km-4096-cm5-explainer-kqf` | `2f89c5fdcb1210de0c739ca13b49d2332bb90a1ed4c8859dfcf803a844960866` | `00b1d488…92091589` | `272301848f2bd5d12d7fed0a324d8d2dbd9c5cec787210109699c8ce92648812` |
+| `ftM-q4km-4096-cm5-investigation` | `66661bd4c665c9622d673d9e30b1d22250dd8187be900e583eb0ca4b3ab3d56b` | `e4821cc5…ced141e8` | `6ab27fc5b19c37b37b675ef9d76c8db50a69dec2cd80481026e722c49f515b94` |
+| `ftM-q4km-4096-cm5-investigation-kqf` | `4602c078b71da1622bbbc39fe446120402b2a743ee6514da1727c6776359a7b5` | `9dcd4971…cc0240fe` | `ef9204e5608912546c128ecbfd7f6cf2c68870e6cd5c7e8809aa5addca4c0110` |
+| `ftN-q4km-4096-cm5-investigation` | `6b4c670d5c5f4fb4bfd47da298a72421e45852ddc097425660060bf32a310512` | `370c2169…79625d34` | `5c49143bc081b99b5ccac94d4842b84dfed45439a39b85db25a74eceb91f7177` |
+
+**What changes for the kernel:**
+1. **The model's name in a job changes** (it is the signed header's digest, KR-8). Anything that names a model
+   by that digest names the new one after the swap. No source file on main pins an old digest; the metal
+   evidence of 2026-12-08 names `00b1d488…` and stays as the record of that run.
+2. **Nothing else in the header changes:** target, context, segments, model id, version, role and product bits,
+   source and evaluation hashes, the segment table and its root.
+3. **The swap goes with the next bench image built from main**, not before: the image on the CM5 today takes
+   the earlier label only if it was built before #2421, and both if after. Nothing is restarted while the
+   doc 100 window is open.
+
+**Checked on the build host:**
+- Each new file opens as a CM5 would open it (`--target cm5-a76`, the gate's public key, the default licence
+  list). The old files are refused there with `Licence`.
+- The explainer's reference job (`golden-window.txt`) on the relabelled `ftFg` gives the reference answer's 586
+  bytes, engine entry and node form alike.
+
+Putting the prefixes on fortress001 waits for the operator's word, as before.

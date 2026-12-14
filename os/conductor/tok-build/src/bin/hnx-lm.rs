@@ -26,6 +26,10 @@
 //!         writes `MODEL.hnx.NOTICE` beside the file (`tok_build::notice`). A release file needs all of them when the
 //!         base licence asks for its text to accompany copies (Apache-2.0 does); a bench file's notice says it is not
 //!         for distribution.
+//!   hnx-lm relabel --hnx OLD.hnx --out NEW.hnx --key SEED.hex [--licence LicenseRef-HookProbe-HRL-1.0] [--prefix-out NEW.prefix]
+//!         a bench file packed before 2026-12-14, under HookProbe's licence: the same payload, a new header,
+//!         signature and name in a job (`tok_build::relabel`). `--prefix-out` also writes the new prefix alone,
+//!         which is all a device's store needs replaced. The notice beside the file is carried over.
 //!   hnx-lm run  --hnx MODEL.hnx --pub PUBKEY.hex --ask "question" [--max-new 64] [--scalar] [--packed] [--batch 16]
 //!   hnx-lm triage --hnx MODEL.hnx --pub PUBKEY.hex --context WINDOW.txt [--then WINDOW2.txt]... [--max-new 320] [--drafts] [--no-reuse]
 //!
@@ -283,6 +287,54 @@ fn pack(args: &[String]) {
 
 fn hexs(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `hnx-lm relabel`: see the top of this file.
+fn relabel(args: &[String]) {
+    let (path, out_path) = (need(args, "--hnx"), need(args, "--out"));
+    if path == out_path {
+        die("--out must be another file: the old one is kept");
+    }
+    let seed = hex32(&need(args, "--key"));
+    let licence = arg(args, "--licence").unwrap_or_else(|| "LicenseRef-HookProbe-HRL-1.0".into());
+    let file = std::fs::read(&path).unwrap_or_else(|e| die(&format!("read {path}: {e}")));
+    let r = tok_build::relabel::relabel(&file, &seed, &licence).unwrap_or_else(|e| die(&format!("{path}: {e}")));
+    let payload = file.get(r.payload_at..).unwrap_or_else(|| die("no payload"));
+    let mut out = std::fs::File::create(&out_path).unwrap_or_else(|e| die(&format!("create {out_path}: {e}")));
+    out.write_all(&r.prefix).and_then(|()| out.write_all(payload)).unwrap_or_else(|e| die(&format!("write {out_path}: {e}")));
+    drop(out);
+    if let Some(p) = arg(args, "--prefix-out") {
+        std::fs::write(&p, &r.prefix).unwrap_or_else(|e| die(&format!("write {p}: {e}")));
+        println!("prefix: {p}, {} bytes, sha256 {}", r.prefix.len(), hexs(&sha(&r.prefix)));
+    }
+    let mut h = Sha256::new();
+    h.update(&r.prefix);
+    h.update(payload);
+    let whole: [u8; 32] = h.finalize().into();
+    // The notice beside the old file, with what changed: the file's name and hash, its name in a job, the label.
+    let name = |p: &str| std::path::Path::new(p).file_name().and_then(|f| f.to_str()).map(str::to_owned).unwrap_or_else(|| die("a file name"));
+    match std::fs::read_to_string(format!("{path}.NOTICE")) {
+        Ok(n) => {
+            let n = n
+                .lines()
+                .map(|l| match l.split_once(": ") {
+                    Some(("File", _)) => format!("File: {}", name(&out_path)),
+                    Some(("File SHA-256", _)) => format!("File SHA-256: {}", hexs(&whole)),
+                    Some((k, _)) if k.starts_with("Name in a job") => format!("{k}: {}", hexs(&r.is)),
+                    Some(("Licence of these weights", _)) => format!("Licence of these weights: {licence}"),
+                    _ => l.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let notice_path = format!("{out_path}.NOTICE");
+            std::fs::write(&notice_path, n + "\n").unwrap_or_else(|e| die(&format!("write {notice_path}: {e}")));
+            println!("notice: {notice_path}");
+        }
+        Err(_) => println!("no notice beside {path}: none written"),
+    }
+    println!("{out_path}: {} bytes, sha256 {}", r.prefix.len() + payload.len(), hexs(&whole));
+    println!("licence: {} -> {licence}; payload unchanged ({} bytes from byte {})", r.licence_was, payload.len(), r.payload_at);
+    println!("name in a job: {} -> {}", hexs(&r.was), hexs(&r.is));
 }
 
 /// `hnx-lm model-keygen DIR`: a new hybrid model-signing key pair (a bench or a ceremony's; never a boot key).
@@ -1273,11 +1325,12 @@ fn main() {
         Some("pack") => pack(&args),
         Some("model-keygen") => model_keygen(&args),
         Some("attach-sig") => attach_sig(&args),
+        Some("relabel") => relabel(&args),
         Some("sign-req") => sign_req(&args),
         Some("run") => run(&args),
         Some("triage") => triage(&args),
         Some("job") => job(&args),
         Some("entry") => entry(&args),
-        _ => die("usage: hnx-lm pack|model-keygen|sign-req|attach-sig|run|triage|job|entry …; see the top of hnx-lm.rs"),
+        _ => die("usage: hnx-lm pack|relabel|model-keygen|sign-req|attach-sig|run|triage|job|entry …; see the top of hnx-lm.rs"),
     }
 }
