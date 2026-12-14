@@ -1,0 +1,3 @@
+cargo:rustc-link-arg=-T/home/andrei/hookprobe/.claude/worktrees/license-sapl-0086/os/kernel/hboot/linker.ld
+cargo:rerun-if-changed=linker.ld
+cargo:rerun-if-changed=src/boot.s

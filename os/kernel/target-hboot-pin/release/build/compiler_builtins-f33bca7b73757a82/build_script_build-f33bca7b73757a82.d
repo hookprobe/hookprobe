@@ -1,0 +1,6 @@
+/home/andrei/hookprobe/.claude/worktrees/license-sapl-0086/os/kernel/target-hboot-pin/release/build/compiler_builtins-f33bca7b73757a82/build_script_build-f33bca7b73757a82.d: /home/andrei/.rustup/toolchains/nightly-2026-07-20-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/build.rs /home/andrei/.rustup/toolchains/nightly-2026-07-20-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/../libm/configure.rs
+
+/home/andrei/hookprobe/.claude/worktrees/license-sapl-0086/os/kernel/target-hboot-pin/release/build/compiler_builtins-f33bca7b73757a82/build_script_build-f33bca7b73757a82: /home/andrei/.rustup/toolchains/nightly-2026-07-20-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/build.rs /home/andrei/.rustup/toolchains/nightly-2026-07-20-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/../libm/configure.rs
+
+/home/andrei/.rustup/toolchains/nightly-2026-07-20-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/build.rs:
+/home/andrei/.rustup/toolchains/nightly-2026-07-20-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/../libm/configure.rs:
