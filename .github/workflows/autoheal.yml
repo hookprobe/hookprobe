@@ -473,6 +473,13 @@ jobs:
         run: |
           python3 -I tools/ci/heal/heal_trace.py record --trace-in "$RUNNER_TEMP/traces" \
             --trace-out "$RUNNER_TEMP/heal-trace" --out "$RUNNER_TEMP/heal-trace.md"
+      - name: "Trace: the run's page (ADR 0087 V1): view.html next to trace.jsonl, rendered by trusted code"
+        if: always()
+        continue-on-error: true
+        run: |
+          if [ -s "$RUNNER_TEMP/heal-trace/trace.jsonl" ]; then
+            python3 -I tools/factory/view.py render "$RUNNER_TEMP/heal-trace/trace.jsonl" -o "$RUNNER_TEMP/heal-trace/view.html"
+          fi
       - name: "Trace: publish the run's trace (90 days, the most a public repository keeps an artifact)"
         if: always()
         continue-on-error: true
