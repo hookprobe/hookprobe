@@ -85,21 +85,41 @@ integrations, OEM/white-label, MSSP, SaaS, and support and update entitlements, 
 Competitors are excluded from standard commercial terms unless FORENSICS SRL approves in writing. "Competitor" is
 defined in the commercial agreement (Phase 1).
 
-### D3 — Protected IP: kept out of the public repository
+### D3 — One public repository; protection is the licence and the HookProbe marks
 
-The licence restricts **use**. It does not stop people **reading**. The following stay private unless FORENSICS SRL
-makes an explicit IP-release decision:
+**Operator, 2026-12-14: there is no private repository. All work is public, in `hookprobe/hookprobe`.**
 
-- advanced heqk optimisations;
-- proprietary detection and enforcement implementations;
-- Neuro weights and training pipelines;
-- proprietary threat intelligence;
-- the SASE control-plane implementation;
-- commercial orchestration;
-- manufacturing packages;
-- provisioning and signing infrastructure, including keys.
+The first draft of this ADR proposed keeping these assets private:
 
-**What can be done first:** stop pushing new work in these areas to the public repository (§4).
+- heqk optimisations;
+- detection and enforcement implementations;
+- Neuro and its training;
+- threat intelligence;
+- SASE control plane;
+- orchestration;
+- manufacturing;
+- provisioning.
+
+They stay public instead, under the HRL. Their protection is legal, not secrecy:
+
+- the HRL (no commercial or competing use, no distribution, no derivatives);
+- the commercial agreement;
+- the HookProbe name and marks, which are reserved (LICENSE §8).
+
+What this does and does not protect:
+
+- **It protects:** copying, running, modifying or selling the code, or the weights the licence covers ("software"
+  includes models), without a licence.
+- **It does not protect:** ideas, architectures and techniques that someone learns by reading and then
+  re-implements independently. Copyright covers expression, not ideas. Only patents protect techniques, and patent
+  strategy is a Phase 1 item for counsel.
+
+**Two exceptions are security, not IP, and stay out of the repository:**
+
+- signing keys, seeds and device secrets (never committed; gitleaks and the secrets scan enforce this);
+- live operational data and credentials.
+
+Trained model weights are not in the repository today. Publishing them is a separate operator decision.
 
 ### D4 — Hardware
 
@@ -109,17 +129,10 @@ one must meet that licence's obligations. ADR 0064 D6 is amended, not rewritten.
 
 ## 4. Repository boundaries
 
-| Repository | Visibility | Purpose |
-|---|---|---|
-| hookprobe/hookprobe | Public | Source-available product (this licence) |
-| hookprobe/specifications | Public | Protocols, interfaces, selected docs |
-| hookprobe/commercial | Private | Commercial-only components |
-| hookprobe/intelligence | Private | Proprietary intelligence |
-| hookprobe/models | Private | Models, weights, training assets |
-| hookprobe/manufacturing | Private | Production hardware assets |
-| hookprobe/hardware | Public (historical) / private (future) | Versioned hardware licensing |
-
-The split is staged. Nothing moves until its dependencies, build provenance and ownership have been checked.
+**One repository, public: `hookprobe/hookprobe`, under the HRL** (operator, 2026-12-14). The multi-repository split
+in the first draft (`specifications`, `commercial`, `intelligence`, `models`, `manufacturing`, private `hardware`)
+is **not adopted**. Published hardware stays in `hardware/` under CERN-OHL-S-2.0. The inventory and the decision
+record are in [`docs/design/licensing-boundaries-2026-12-14.md`](../design/licensing-boundaries-2026-12-14.md).
 
 ## 5. Historical rights
 
@@ -152,11 +165,10 @@ Enforced deterministically:
 3. Third-party licence notices on the boot media (`os/build/licenses/`) state the new licence.
 4. **Intel feeds:** shipping already requires `commercial_use == "yes"` (`tools/intel-data/heqkdata/licensing.py`).
 5. **To add (Phase 4):**
-   - protected-path publication check;
-   - a public release manifest checked against §4;
+   - a secrets and key-material check (already enforced by gitleaks and the grep tripwire);
    - model and firmware distribution permissions;
    - release packaging blocked on unresolved licensing violations.
-6. **External models.** Protected-IP paths (D3) are never sent to an external model provider. ADR 0084 currently
+6. **External models.** Licensed source is never sent to an external model provider. ADR 0084 currently
    runs on a free third-party endpoint whose retention and training terms FORENSICS SRL does not control. The
    factory's path filter must exclude them (ADR 0085 records every provider transfer).
 
@@ -167,9 +179,9 @@ component or publish protected IP.** All licensing and release-boundary changes 
 
 | Phase | Work | Status |
 |---|---|---|
-| 0 · Ownership | Copyright holders, contributors, CLAs, HRL and third-party map | **Done 2026-12-14:** all first-party code is FORENSICS SRL; no third-party HRL code; GPL device-tree sources and Cypress firmware isolated under `os/drivers/firmware/` |
-| 1 · Legal | Counsel reviews the licence text; enterprise agreement; competitor definition; governing law; trademark and patents | **Next.** Register the HookProbe trade mark (EUTM, classes 9/42/38) |
-| 2 · Boundaries | Classify components; mark protected assets; public release manifest | Open |
+| 0 · Ownership | Copyright holders, contributors, CLAs, HRL and third-party map | **Ownership done 2026-12-14:** all first-party code is FORENSICS SRL; no third-party HRL dependency; GPL device-tree sources and Cypress firmware are isolated under `os/drivers/firmware/`. |
+| 1 · Legal | Counsel reviews the licence text; enterprise agreement; competitor definition; governing law; trademark and patents | **Next:** counsel review |
+| 2 · Boundaries | Classify components; decide public vs private | **Done 2026-12-14:** one public repository; nothing moves (D3, §4) |
 | 3 · Migration | New licence metadata (**this change**: 1,036 headers, 72 manifests, LICENSE, LICENSING.md); amend ADR 0064 D6; publish policy | In progress |
 | 4 · Compliance | The gates in §7.5 | Open |
 | 5 · Commercialisation | Enterprise terms, OEM/MSSP agreements, support entitlements | Open |
@@ -204,7 +216,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 
 - HookProbe is no longer open source (OSI). Community contributions and some goodwill will drop.
 - The HRL snapshot up to this change remains forkable, including commercially with published source.
-- Public source still exposes implementation details. Private repositories (§4) are the protection for D3.
+- All source is public. Ideas and techniques can be learned and independently re-implemented. Only the licence (code and weights), the HookProbe name and marks and, if pursued, patents protect HookProbe.
 - A custom licence costs more legal review than a standard one, and enforcement costs money.
 
 ## 10. Acceptance criteria
@@ -214,7 +226,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 - [ ] CLA counsel-approved before any outside contribution.
 - [x] Historical HRL and CERN-OHL rights documented (`LICENSING.md`).
 - [x] Licence metadata migrated; SPDX gate and cargo-deny green.
-- [ ] Repository boundaries approved and the D3 assets moved.
+- [x] Repository boundaries decided: one public repository (D3, §4).
 - [ ] The §8 follow-ups (model licence gate, UI copy) shipped.
 - [ ] The public licensing statement describes every component accurately.
 
