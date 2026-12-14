@@ -407,7 +407,7 @@ ADR 0055 D1 explicitly rules out WAN, VLAN, PPPoE, routes, ACLs and Wi-Fi creden
 | Shield lists and level | Owner journal, or `BLOCK.TXT` / `ALLOW.TXT` | `#! category=`, `#! level=` | Yes, live |
 | IPv6 | Automatic | PPPoE IPV6CP, RA, DHCPv6-PD, stateful LAN firewall | Read-only status |
 
-Signing is done off the device with `tools/policy-sign.py` (`sign`, `sign-wan`, `sign-devices`, `sign-blocklist`) using the operator key. Only the public key is compiled into the device image. An image built without a policy key is "standalone" and accepts an unsigned `POLICY.TXT`.
+Signing is done off the device with `os/kernel/tools/policy-sign.py` (`sign`, `sign-wan`, `sign-devices`, `sign-blocklist`) using the operator key. Only the public key is compiled into the device image. An image built without a policy key is "standalone" and accepts an unsigned `POLICY.TXT`.
 
 **What this means for the screens**
 
