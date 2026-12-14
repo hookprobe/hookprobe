@@ -31,10 +31,10 @@ legacy Linux tier (parity notes, rule numbers, `legacy/linux-tier` ports) is not
 | Class | arch-aarch64/src | hboot/src | flashstub/src | other dirs | Total |
 |---|---|---|---|---|---|
 | A | 34 | 9 | 8 | 1 | 52 |
-| B | 1 | 0 | 0 | 7 | 8 |
+| B | 2 | 1 | 0 | 7 | 10 |
 | C | 10 | 2 | 0 | 6 | 18 |
 | D | 4 | 2 | 0 | 0 | 6 |
-| Total | 49 | 13 | 8 | 14 | 84 |
+| Total | 50 | 14 | 8 | 14 | 86 |
 
 Class D files: six. They are the six entries of build-plan item L0.2 (`rng200.rs`, `hboot/src/rng.rs`, the
 `gem.rs` RP1 block, the `rtl8111.rs` outbound window and MDIO read, `hboot/src/watchdog.rs`, the SDHCI config
@@ -125,6 +125,7 @@ Citations give our file:line. Quotes are the comment's own words.
 | `arch-aarch64/src/pppoe.rs` | PPPoE and PPP client | RFC 2516, 1661, 1334, 1994, 1332, 1877, 5072 (:1, :20); pppd option names (:57) | "as pppd's lcp-echo-interval / lcp-echo-failure" (:57) — configuration names, no code cited | — | A |
 | `arch-aarch64/src/reject.rs` | TCP RST / ICMP reject builder | RFC 9293, RFC 1812, RFC 4443 (:3–:7) | standards | — | A |
 | `arch-aarch64/src/rng200.rs` | BCM2712 TRNG (rng200), fail-closed | `drivers/char/hw_random/iproc-rng200.c` (:15–:16) | "shares the register map (transcribed from Linux ... same source HBoot used)" (:15) | GPL-2.0-only | D |
+| `arch-aarch64/src/rng200_clean.rs` | BCM2712 TRNG (rng200), fail-closed; bench `cleanroom-drivers` | FreeBSD `sys/arm/broadcom/bcm2835/bcm2835_rng.c` `bcm2711-rng200` configuration; OpenBSD `sys/dev/fdt/bcm2711_rng.c`; device tree `rng@7d208000`; NIST SP 800-90B §4.4.1 (via `hal::rct`) | "register facts only, no code" (module doc) | BSD-2-Clause; ISC | B |
 | `arch-aarch64/src/rp1.rs` | RP1 common layer (bases, clocks, delays) | RP1 datasheet (:14, :29, :36, :61, :143, :148, :154); `rp1.dtsi` (:36); `clk-rp1.c` (:148) | "register offsets (from clk-rp1.c / RP1 datasheet CLOCKS map)" (:148) | `clk-rp1.c` GPL-2.0 (mainline), GPL-2.0+ (raspberrypi/linux); `rp1.dtsi` no SPDX in first lines, not verified | C |
 | `arch-aarch64/src/rp1_gpio.rs` | RP1 bank0 GPIO and pinmux | RP1 datasheet (:49) | register facts | — | A |
 | `arch-aarch64/src/rp1_i2c.rs` | RP1 I2C master (Synopsys DW_apb_i2c) | Synopsys DW_apb_i2c register facts | register facts | — | A |
@@ -163,6 +164,7 @@ Citations give our file:line. Quotes are the comment's own words.
 | `hboot/src/measure.rs` | Measured-boot PCR chain | none | no external source cited | — | A |
 | `hboot/src/mmu.rs` | EL2 identity MMU | Arm architecture | no external source cited | — | A |
 | `hboot/src/rng.rs` | BCM2712 TRNG (rng200) for the boot nonce | `drivers/char/hw_random/iproc-rng200.c` (:14) | "Register map + init/read sequence transcribed from Linux" (:13) | GPL-2.0-only | D |
+| `hboot/src/rng_clean.rs` | BCM2712 TRNG for the boot nonce; bench `cleanroom-drivers` | FreeBSD `bcm2835_rng.c`; OpenBSD `bcm2711_rng.c`; device tree; NIST SP 800-90B §4.4.1; SplitMix64 (public domain) | "register facts only" (module doc) | BSD-2-Clause; ISC; public domain | B |
 | `hboot/src/rollback.rs` | Anti-rollback floor | none | no external source cited | — | A |
 | `hboot/src/stage2.rs` | Stage-2 isolation of HBoot | Arm ARM DDI0487 (:13); Linux KVM, Xen (:13) | "Register values ... from the Arm ARM (DDI0487 D8/D19) + Linux KVM/Xen" (:12) | KVM GPL-2.0 (file not identified, not verified); Xen not verified | C |
 | `hboot/src/t0inv.rs` | Read-only platform inventory at EL2 | SMCCC / PSCI; devicetree | specification facts | — | A |

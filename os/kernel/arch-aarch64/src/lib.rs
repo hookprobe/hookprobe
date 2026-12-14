@@ -75,7 +75,11 @@ pub use hal::wpa;
 pub use hal::aes;
 // The STRICT (fail-closed, never counter-seeded) rng200 leaf behind the kernel's
 // production entropy source. Distinct policy from hboot::rng — see rng200.rs.
-#[cfg(feature = "cm5")]
+#[cfg(all(feature = "cm5", not(feature = "cleanroom-drivers")))]
+pub mod rng200;
+// Bench `cleanroom-drivers`: the same contract, written from permissively licensed references (see the file).
+#[cfg(all(feature = "cm5", feature = "cleanroom-drivers"))]
+#[path = "rng200_clean.rs"]
 pub mod rng200;
 #[cfg(feature = "cm5")]
 pub mod soctemp;
