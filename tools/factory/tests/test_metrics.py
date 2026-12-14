@@ -100,11 +100,21 @@ class Report(unittest.TestCase):
     def test_offline_asks_github_nothing_and_says_so(self):
         found, bad = metrics.load([TRACES])
         text = metrics.report("2026-12", found, bad, [], REPO)
-        self.assertIn("factory docs-fix: success 2", text)
+        # Counted here from the files, independently of metrics.py, so a new committed trace does not break it.
+        ok = 0
+        for name in os.listdir(TRACES):
+            if name.endswith(".jsonl"):
+                with open(os.path.join(TRACES, name), encoding="utf-8") as f:
+                    evs = [json.loads(x) for x in f if x.strip()]
+                ok += any(e["run"]["kind"] == "factory" and e["op"]["name"] == "run.ended"
+                          and (e.get("attrs") or {}).get("state") == "success" and e["op"]["status"] != "not_recorded"
+                          for e in evs)
+        self.assertGreaterEqual(ok, 1)
+        self.assertIn(f"factory docs-fix: success {ok}", text)
         self.assertIn("merged: not checked (--offline)", text)
         self.assertIn("**not measured**", text)
         self.assertIn("Reconstructed traces: 1", text)
-        self.assertIn("1 of 1 (100%); fewer than 5 runs", text)
+        self.assertRegex(text, r"\b(\d) of \1 \(100%\); fewer than 5 runs")   # every live run so far passed first time
 
     def test_only_the_month_is_counted(self):
         text = metrics.report("2026-11", metrics.load([TRACES])[0], [], [], REPO)

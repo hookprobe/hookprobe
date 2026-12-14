@@ -52,7 +52,7 @@ class Tmp(unittest.TestCase):
 
 class RenderCommitted(Tmp):
     def test_each_committed_trace_is_one_self_contained_page(self):
-        self.assertEqual(len(ALL), 3)
+        self.assertGreaterEqual(len(ALL), 3, "the 0001-0003 traces are committed")   # later live runs add more
         for path in ALL:
             with self.subTest(path=os.path.basename(path)):
                 page = self.render(path)
@@ -156,10 +156,13 @@ class Index(Tmp):
         with open(out, encoding="utf-8") as f:
             page = f.read()
         rows = re.findall(r"<tr>(.*?)</tr>", page.split("<tbody>")[1], re.S)
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), len(ALL), "one row per committed trace; the junk file is not one")
         states = {re.search(r">([^<>]+\.jsonl)</a>", r).group(1): re.findall(r"<td>(.*?)</td>", r)[5] for r in rows}
-        self.assertEqual(states, {"0001-issue-2361.jsonl": "success (ok)", "0002-issue-2404.jsonl": "success (ok)",
-                                  "0003-heal-run-49268757878.jsonl": "nothing (blocked)"})
+        known = {"0001-issue-2361.jsonl": "success (ok)", "0002-issue-2404.jsonl": "success (ok)",
+                 "0003-heal-run-49268757878.jsonl": "nothing (blocked)"}
+        self.assertEqual({k: states.get(k) for k in known}, known)
+        for name, st in states.items():   # each later trace states its run.ended as "<state> (<op.status>)"
+            self.assertRegex(st, r"^[a-z_]+ \((ok|failed|blocked|unknown|skipped)\)$", name)
         for p in ALL:
             self.assertTrue(os.path.exists(os.path.join(self.tmp, os.path.basename(p) + ".html")))
             self.assertIn(f'href="{os.path.basename(p)}.html"', page)
