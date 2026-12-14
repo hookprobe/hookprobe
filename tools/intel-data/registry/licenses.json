@@ -928,7 +928,7 @@
    "derivatives": "unclear",
    "share_alike": false,
    "attribution_required": true,
-   "notes": "Copyleft data/code: fine for evaluation; training a model shipped under the commercial licence is unresolved.",
+   "notes": "Copyleft data/code: evaluation and lab use only. Shipping it, or training a model released under HookProbe's own licence, is unresolved (copyleft into a non-copyleft product). Its two sources (exploit-db, owasp-webgoat) have never been acquired (audit log, 2026-12-14).",
    "verified_on": "2026-11-18"
   },
   {
