@@ -186,6 +186,34 @@ pub fn tcp_syn_at(ip: u32, now: u64) {
     }
 }
 
+/// Audit E7b: an IPv6 client's DNS on the packet path. Shield parses IPv4 only, so an IPv6 query (to the AP or to a
+/// public resolver) reached rule 119 but not these detectors. Keyed on the device attribution of the verdict call
+/// (`rules::v6_attr`: its IPv4 lease, or its IPv6-only identity), the same number its IPv4 queries are keyed on, so a
+/// dual-stack device's two families count together. UDP queries and TCP SYNs; an IPv4 frame is Shield's, not ours.
+pub fn packet6(frame: &[u8], m: &crate::net::PacketMeta, syn: bool) {
+    packet6_at(frame, m, syn, crate::rules::v6_attr(), crate::behavioral::now_secs());
+}
+
+fn packet6_at(frame: &[u8], m: &crate::net::PacketMeta, syn: bool, dev: u32, now: u64) {
+    if m.ethertype != crate::net::ETHERTYPE_IPV6 || dev == 0 || m.dst_port != 53 {
+        return;
+    }
+    if syn {
+        if m.ip_proto == crate::net::IPPROTO_TCP {
+            tcp_syn_at(dev, now);
+        }
+        return;
+    }
+    if m.ip_proto != crate::net::IPPROTO_UDP {
+        return; // DNS over TCP data segments on IPv6: only the connections are counted
+    }
+    let end = m.payload_off.min(frame.len());
+    let Some(dns) = frame.get(m.l4_off + 8..end) else { return };
+    if let Some(q) = crate::lansvc::dns_query(dns) {
+        query_at(dev, &q.name[..q.nl], q.qtype, now);
+    }
+}
+
 fn reset() {
     tab().c = [C0; CLIENTS];
 }
@@ -285,13 +313,87 @@ pub fn selftest() -> bool {
     tcp_syn_at(c, t0 + 9100);
     let tcp = t9 && d(148) == f0[2] + 1 && last(148) == Some(c);
 
+    // E7b: IPv6 queries of a device on the packet path reach the same detectors, keyed on the device; an IPv6
+    // query outside a device attribution, and an IPv4 frame, are not counted here
+    // "<label>.tun.com" as an IPv6 (or IPv4) UDP query to port 53
+    fn q6(out: &mut [u8; 160], v6: bool, label: &[u8], qtype: u16) -> usize {
+        out.fill(0);
+        out[12..14].copy_from_slice(if v6 { &[0x86, 0xdd] } else { &[0x08, 0x00] });
+        let l4 = if v6 { 54 } else { 34 };
+        let qname = 1 + label.len() + 4 + 4 + 1;
+        let udp = 8 + 12 + qname + 4;
+        if v6 {
+            out[14] = 0x60;
+            out[18..20].copy_from_slice(&(udp as u16).to_be_bytes());
+            out[20] = 17;
+            out[21] = 64;
+            out[22] = 0xfd;
+            out[38] = 0x20;
+        } else {
+            out[14] = 0x45;
+            out[16..18].copy_from_slice(&((20 + udp) as u16).to_be_bytes());
+            out[22] = 64;
+            out[23] = 17;
+            out[26..30].copy_from_slice(&[10, 99, 0, 70]);
+            out[30..34].copy_from_slice(&[1, 1, 1, 1]);
+        }
+        out[l4..l4 + 2].copy_from_slice(&40_001u16.to_be_bytes());
+        out[l4 + 2..l4 + 4].copy_from_slice(&53u16.to_be_bytes());
+        out[l4 + 4..l4 + 6].copy_from_slice(&(udp as u16).to_be_bytes());
+        let d = l4 + 8;
+        out[d + 5] = 1; // QDCOUNT 1
+        let mut o = d + 12;
+        for part in [label, b"tun", b"com"] {
+            out[o] = part.len() as u8;
+            out[o + 1..o + 1 + part.len()].copy_from_slice(part);
+            o += 1 + part.len();
+        }
+        out[o] = 0;
+        out[o + 1..o + 3].copy_from_slice(&qtype.to_be_bytes());
+        out[o + 3..o + 5].copy_from_slice(&1u16.to_be_bytes());
+        l4 + udp
+    }
+    reset();
+    let dev6 = 0x0a63_0071u32;
+    let mut fb = [0u8; 160];
+    let n6 = |fb: &mut [u8; 160], i: u32, v6: bool, qt: u16| {
+        let label = [b'q', b'a' + (i / 676 % 26) as u8, b'a' + (i / 26 % 26) as u8, b'a' + (i % 26) as u8];
+        q6(fb, v6, &label, qt)
+    };
+    let mut parsed = true;
+    for i in 0..63 {
+        let n = n6(&mut fb, i, true, 1);
+        let m = crate::net::parse(&fb[..n]);
+        parsed &= m.is_some();
+        if let Some(m) = m {
+            packet6_at(&fb[..n], &m, false, dev6, t0 + 20_000 + i as u64);
+            packet6_at(&fb[..n], &m, false, 0, t0 + 20_000 + i as u64); // no device: not counted
+        }
+    }
+    let six63 = d(146) == f0[0] + 1; // 146 fired once above (client b)
+    let n = n6(&mut fb, 63, true, 1);
+    if let Some(m) = crate::net::parse(&fb[..n]) {
+        packet6_at(&fb[..n], &m, false, dev6, t0 + 20_100);
+    }
+    let six64 = d(146) == f0[0] + 2 && last(146) == Some(dev6);
+    // an IPv4 frame on the packet path is Shield's: 64 more names from another device add nothing here
+    let mut v4_ignored = true;
+    for i in 100..170 {
+        let n = n6(&mut fb, i, false, 16);
+        if let Some(m) = crate::net::parse(&fb[..n]) {
+            packet6_at(&fb[..n], &m, false, 0x0a63_0072, t0 + 21_000 + i as u64);
+        }
+    }
+    v4_ignored &= d(146) == f0[0] + 2 && d(147) == f0[1] + 1;
+    let e7b = parsed && six63 && six64 && v4_ignored;
+
     reset();
     let reg = crate::dga::registrable(b"a.b.example.co.uk.") == b"example.co.uk" && crate::dga::registrable(b"x.example.com") == b"example.com"
         && crate::dga::registrable(b"localhost") == b"localhost";
-    let pass = benign && volume && rr && tcp && reg;
+    let pass = benign && volume && rr && tcp && reg && e7b;
     arch_aarch64::_print(format_args!(
-        " [P-dns-watch] {} — audit E7 (Neuro doc 105, event-only): doc 105's benign peaks (10 names under one domain, one name in mixed case, 9 TCP/53 connections an hour) raise nothing={} | 146: 63 names under one registered domain in 10 min silent, the 64th raises one event naming the client; three domains or a slow spread never={} | 147: 31 TXT/NULL/ANY silent, the 32nd raises it={} | 148: the 10th TCP/53 connection in an hour raises it={} | registered domain (two-label suffix, trailing dot, bare name)={} | observe-only (rule 119's refire and DNS axis)\n",
-        if pass { "PASS" } else { "FAIL" }, benign, volume, rr, tcp, reg
+        " [P-dns-watch] {} — audit E7 (Neuro doc 105, event-only): doc 105's benign peaks (10 names under one domain, one name in mixed case, 9 TCP/53 connections an hour) raise nothing={} | 146: 63 names under one registered domain in 10 min silent, the 64th raises one event naming the client; three domains or a slow spread never={} | 147: 31 TXT/NULL/ANY silent, the 32nd raises it={} | 148: the 10th TCP/53 connection in an hour raises it={} | registered domain (two-label suffix, trailing dot, bare name)={} | E7b: a device's IPv6 queries on the packet path count under the device (63 silent, the 64th raises it), unattributed IPv6 and IPv4 frames are not counted there={} | observe-only (rule 119's refire and DNS axis)\n",
+        if pass { "PASS" } else { "FAIL" }, benign, volume, rr, tcp, reg, e7b
     ));
     pass
 }

@@ -90,6 +90,9 @@ fn lla(f: &[u8], mut o: usize, want: u8) -> Option<[u8; 6]> {
 
 /// A claim of `addr` by `mac`: true when it conflicts with another MAC's claim of the last 10 min.
 fn claim(t: &mut Tab, addr: &[u8; 16], mac: &[u8; 6], now: u64) -> bool {
+    if is_own(addr) {
+        return true; // the router's own address, claimed by a station
+    }
     if let Some(b) = t.b.iter_mut().find(|b| b.used && b.addr == *addr) {
         if b.mac != *mac && now.saturating_sub(b.at) < BIND_SECS {
             return true; // the owner keeps the binding
@@ -132,6 +135,20 @@ fn storm(t: &mut Tab, mac: &[u8; 6], now: u64) -> bool {
     }
     s.n += 1;
     s.n >= LEVEL_STORM
+}
+
+/// Audit E3b: the AP's own IPv6 addresses (link-local, global). A station claiming one of them is rule 144 at once:
+/// the AP never claims through this table (it only reads received frames), so no earlier claim would exist.
+static mut OWN: [[u8; 16]; 2] = [[0; 16]; 2];
+
+/// The AP loop sets them before an IPv6 frame is observed (cheap; the global address changes with the delegation).
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub fn set_own(ll: &[u8; 16], gua: &[u8; 16]) {
+    unsafe { *core::ptr::addr_of_mut!(OWN) = [*ll, *gua] };
+}
+
+fn is_own(a: &[u8; 16]) -> bool {
+    *a != [0; 16] && unsafe { (*core::ptr::addr_of!(OWN)).contains(a) }
 }
 
 /// Every LAN frame the AP's DHCP / ARP core was handed (Wi-Fi and the wired port).
@@ -296,11 +313,28 @@ pub fn selftest() -> bool {
     let r_v6 = d(143) == r0 + 2 && last_src(143) == Some(src_of(m(21)));
     let redirect = echo && r_v4 && r_v6;
 
+    // E3b: a station's NA for the AP's own link-local address raises 144 at once; the AP's addresses unset, nothing
     reset();
-    let pass = benign && spoof && storm_ok && redirect;
+    let o0 = d(144);
+    let ap_ll = {
+        let mut a = [0u8; 16];
+        a[..2].copy_from_slice(&[0xfe, 0x80]);
+        a[15] = 1;
+        a
+    };
+    observe_at(&na(m(30), ap_ll, 0x20), t0 + 3000);
+    let unset_silent = d(144) == o0;
+    reset(); // no earlier claim in the table: only the own-address rule can raise it
+    set_own(&ap_ll, &[0; 16]);
+    observe_at(&na(m(31), ap_ll, 0x20), t0 + 3001);
+    let own = unset_silent && d(144) == o0 + 1 && last_src(144) == Some(src_of(m(31)));
+    set_own(&[0; 16], &[0; 16]);
+
+    reset();
+    let pass = benign && spoof && storm_ok && redirect && own;
     arch_aarch64::_print(format_args!(
-        " [P-nd-watch] {} — audit E3 (Neuro doc 104, event-only): own re-claims, DAD, a printer's own override NAs and an address reused 41 h later raise nothing={} | 144: another MAC claiming an address inside 10 min (NA, and NS source option) raises one event naming the claimer, and the owner keeps the binding={} | 145: three unsolicited override NAs from one station for others' addresses in 60 s raise it on the third={} | 143: an ICMP and an ICMPv6 Redirect from LAN stations raise one event each, an echo request none={} | the IPv4 half (ARP) is rule 127; nothing is dropped or changed\n",
-        if pass { "PASS" } else { "FAIL" }, benign, spoof, storm_ok, redirect
+        " [P-nd-watch] {} — audit E3 (Neuro doc 104, event-only): own re-claims, DAD, a printer's own override NAs and an address reused 41 h later raise nothing={} | 144: another MAC claiming an address inside 10 min (NA, and NS source option) raises one event naming the claimer, and the owner keeps the binding={} | 145: three unsolicited override NAs from one station for others' addresses in 60 s raise it on the third={} | 143: an ICMP and an ICMPv6 Redirect from LAN stations raise one event each, an echo request none={} | E3b: a station claiming the AP's own address raises 144 at once={} | the IPv4 half (ARP) is rule 127; nothing is dropped or changed\n",
+        if pass { "PASS" } else { "FAIL" }, benign, spoof, storm_ok, redirect, own
     ));
     pass
 }
