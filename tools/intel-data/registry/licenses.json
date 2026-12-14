@@ -32,21 +32,6 @@
    "verified_on": "2026-11-18"
   },
   {
-   "id": "hookprobe-hrl-1.0",
-   "name": "HookProbe Home and Research License 1.0 (HookProbe-authored)",
-   "spdx": "LicenseRef-HookProbe-HRL-1.0",
-   "url": "https://github.com/hookprobe/hookprobe/blob/main/LICENSE",
-   "class": "OPEN",
-   "commercial_use": "yes",
-   "training_use": "yes",
-   "redistribution": "yes",
-   "derivatives": "yes",
-   "share_alike": false,
-   "attribution_required": false,
-   "notes": "HookProbe's own synthetic data; HookProbe holds the copyright and also licenses it commercially (LICENSING.md).",
-   "verified_on": "2026-11-18"
-  },
-  {
    "id": "alienvault-otx-terms",
    "name": "OTX End User License Agreement",
    "spdx": null,
@@ -1035,6 +1020,21 @@
    "attribution_required": true,
    "notes": "Per-source terms from the academic research pass.",
    "verified_on": "2026-11-18"
+  },
+  {
+   "id": "hookprobe-hrl-1.0",
+   "name": "HookProbe Home and Research License 1.0 (HookProbe-authored)",
+   "spdx": "LicenseRef-HookProbe-HRL-1.0",
+   "url": "https://github.com/hookprobe/hookprobe/blob/main/LICENSE",
+   "class": "COMMERCIAL",
+   "commercial_use": "yes",
+   "training_use": "yes",
+   "redistribution": "yes",
+   "derivatives": "yes",
+   "share_alike": false,
+   "attribution_required": false,
+   "notes": "HookProbe's own data from 2026-12-14 (ADR 0086). These fields record HookProbe's rights as copyright holder (FORENSICS SRL), not a third party's: HookProbe may train on, ship and license it commercially. Third parties get only the HRL grants (household use, non-commercial academic research, inspection; no distribution, no competing use). Data published before 2026-12-14 stays hookprobe-hrl-1.0.",
+   "verified_on": "2026-12-14"
   },
   {
    "id": "inquest-yara-rules-terms",
