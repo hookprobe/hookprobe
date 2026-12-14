@@ -37,6 +37,7 @@ How to read it:
 | `ember2024` | EMBER2024 multi-format malware feature dataset | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `iot-23 (sealed: split:test@neuro-sha256-mod3)` | IoT-23 (Aposemat) | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
 | `ctu-13 (sealed: split:test@neuro-sha256-mod3)` | CTU-13 botnet dataset | Creative Commons CC-BY (page links CC BY 2.0) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/2.0/ |
+| `unsw-iotraffic` | UNSW-IoTraffic (UNSW IoT traffic data with packets, flows, and protocols) | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
 
 Some sources the licence gate allows were still left out by choice, not because of their licence:
 - CESNET DataZoo: dropped by Neuro on 2026-11-21. It is QUIC-only benign traffic, and its addresses may not be anonymised, so it would need a privacy review.
@@ -48,8 +49,9 @@ Some sources the licence gate allows were still left out by choice, not because 
 
 | dataset | status |
 |---|---|
-| UNSW-IoTraffic | **Verified 2026-11-22 (intel-data #1462): CC0-1.0**, row `unsw-iotraffic`: training yes, evaluation yes, live_intel yes, redistribution yes, OPEN; licence page https://creativecommons.org/publicdomain/zero/1.0/ (Dryad doi:10.5061/dryad.w0vt4b94b). Caveats: PCAPs carry payloads from lab devices (Neuro uses anonymised windows only); lab testbed. Citation requested by the README: IEEE Data Descriptions paper (Aug 2025). |
 | Deakin IoT Traffic v2 (Figshare 28013234 v2) | **Sealed holdout** (`registry/sealed.json`, scope `*`), deliberately unopened, no registry entry. Neuro doc 18 states CC BY 4.0. intel-data has NOT verified that licence. |
+
+UNSW-IoTraffic is now in the registry (row `unsw-iotraffic`, section 1: CC0-1.0, OPEN, training/evaluation/live_intel/redistribution all yes). Neuro usage caveat: the PCAPs carry lab-device payloads, so Neuro trains and evaluates on anonymised windows only; the README asks that use cite the IEEE Data Descriptions paper (Aug 2025).
 
 ## 2. CIC tier (eval-only caveat unless stated)
 
