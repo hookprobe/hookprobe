@@ -476,3 +476,15 @@ data and the implicit in-order counter, and HTP v2's list has no stream for them
 
 **Not shown: a device against the simulator in this format.** That needs the CM5 with a bench image that turns
 the switches on; the CM5 is not restarted while the doc 100 window is open.
+
+## HTP v2 under the control channel, bench step 3: the reach policy on stream 0x15 (2026-12-14)
+
+Feature `htpwire`, gate `[P-htp-reach]`. Stream 0x15 is the reach policy in both directions (`htp_wire::stream::REACH_POLICY`, Conductor #2415). Nothing is switched on in a running device.
+
+- **What changes.** The request (`HEQK-SEG-GET`) and the operator-signed policy are now HTP transport records: the 8-byte header is the AEAD AD, the sequence is explicit, and the stream byte comes first. Before, they used empty AD and the implicit in-order counter.
+  - `enroll::reach_req_htp` seals the request for the control plane's index.
+  - `enroll::open_reach_policy_htp` opens the answer through a replay window. It accepts exactly one policy on 0x15 and parses nothing else.
+- **Trust order is unchanged** and shared by both framings (`enroll::reconcile_with`): floor (C12), TOFU operator key (C10), open, `apply_reach_policy` (signature, tenant, generation, then arm last), persist the floor. The operator signature stays the trust root.
+- **Metal path (`segmetal`).** With `htpframe` (`htpwire` pulls seeded entropy and cannot build for metal, so the control plane's HTP mode moved from `htpwire` to `htpframe`), the request and the reconcile use HTP only when the control plane's handshake ran under the HTP header (`ControlPlane::htp_indices`). The reconcile opens its one record through a window over the session's receive key.
+- **One receive window per session for both framings**, as the export consumer has; the ADs differ, so a record cannot be re-framed (answer to the Conductor, #1815, 2026-12-14).
+- **`[P-htp-export]`** checks the stream numbers 0x10 to 0x15 against the crate.
