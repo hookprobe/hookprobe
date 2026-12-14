@@ -22,6 +22,7 @@ are committed here by a person, in a reviewed pull request, with the artifact's 
 |---|---|---|
 | [`0001-issue-2361.jsonl`](0001-issue-2361.jsonl) | issue #2361 → run 49135686598 → PR #2363, merged | The first live factory run (2026-12-13). A **reconstruction** (producer `reconstruct`), built after the fact by `trace.py reconstruct` from GitHub's records. |
 | [`0002-issue-2404.jsonl`](0002-issue-2404.jsonl) | issue #2404 → run 49223246885 → PR #2405 | The first trace **emitted by a live run** (2026-12-14, ADR 0085 T1): 38 events, complete, head `sha256:ea245c71…48c13f`, the same digest the run's record comment states. The files its digests name were in the run's `factory-trace` artifact (kept 90 days); only `trace.jsonl` is committed |
+| [`0003-heal-run-49268757878.jsonl`](0003-heal-run-49268757878.jsonl) | autoheal run 49268757878, for `build-heqk` run 49262931196 (a cancelled PR run) | The first trace **emitted by a live heal run** (2026-12-14, ADR 0085 T3): 7 events, valid, head `sha256:ccc5fc80…1249a6c`. Triage found no failed job and routed the run to `nothing`; the record job merged and published the trace. It shows the trigger and the record path, not the model path |
 
 0001 was not emitted by the run: the workflow had no emitter yet (that is step T1). What GitHub shows (the
 claim, the pull request, the record comment, the merge) is recorded with the status it had. Every hop that
