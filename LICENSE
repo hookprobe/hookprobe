@@ -2,11 +2,12 @@
 
 SPDX identifier: `LicenseRef-HookProbe-HRL-1.0`
 
-In force from 14 December 2026 (ADR 0086). FORENSICS SRL may publish revised versions of this licence; a revision
-applies only to versions of the software published under it.
+> **DRAFT, pending legal review (ADR 0086).** The operator chose this licence on 2026-12-14. Its wording
+> has not yet been approved by counsel. Until counsel approves it, this text states FORENSICS SRL's
+> intent and may change before the first release that ships under it.
 
 Copyright © 2024–2026 FORENSICS SRL. All rights reserved except as granted below.
-HookProbe™ is a brand of FORENSICS SRL.
+HookProbe is a brand of FORENSICS SRL.
 
 ## 1. Who may use the software free of charge
 
@@ -34,7 +35,7 @@ You may not:
 
 - distribute, publish, sell, rent, lend or otherwise make the software available to anyone else,
   modified or not, except as section 5.2 allows;
-- make changes to the software or create works based on it, except as sections 4.1 and 5.2 allow;
+- make changes to the software or create works based on it, except as section 5.2 allows;
 - sublicense or transfer this licence.
 
 ## 4. Permitted purposes
@@ -51,21 +52,6 @@ private household. The use must be:
 - not to provide a service to anyone outside the household.
 
 Home use also covers personal study of the software.
-
-**Remote work in the household.** Home use does not stop being home use because the household network also
-carries a household member's work device, for example a laptop used for remote work. This holds only if all of
-these are true:
-
-- the individual installs and runs the software on their own initiative;
-- no employer or organisation requires, pays for, reimburses or manages it;
-- the software is not used to provide security to an employer or organisation as such.
-
-An employer that wants HookProbe to protect remote workers needs a commercial licence.
-
-**Household modifications.** An individual may change the software's configuration, and may modify and build the
-software from source, only for their own home use under this section 4.1. The modified software may not be
-distributed or made available to anyone outside the household. Sections 3 and 6 apply to it as they do to the
-unmodified software.
 
 ### 4.2 Academic research
 
@@ -120,13 +106,13 @@ only, under any patent claims the licensor can license that you would infringe b
 this licence allows. If you, or an organisation you act for, make a written claim that the software
 infringes a patent, this patent licence ends immediately.
 
-## 10. Third-party components and scope
+## 10. Third-party components and earlier versions
 
 Third-party components in the software keep their own licences, which prevail for those components (see
 LICENSING.md).
 
-This licence governs the HookProbe software, its model weights and HookProbe's own data in this repository, and
-every release of them, alone.
+Versions of HookProbe that the licensor previously published under the HookProbe Home and Research License remain
+available under that licence. This licence applies to versions the licensor publishes under it.
 
 ## 11. Violations and termination
 
@@ -139,13 +125,9 @@ notice, your licence continues. Otherwise all your licences under these terms en
 licensor will not be liable to you for any damages arising out of this licence or the use or nature of the
 software, under any kind of legal claim.***
 
-## 13. Governing law and jurisdiction
+## 13. Governing law
 
-This licence is governed by the laws of Romania. Romania's conflict-of-law rules and the United Nations Convention
-on Contracts for the International Sale of Goods (CISG) do not apply. Any dispute arising out of or relating to
-this licence is subject to the exclusive jurisdiction of the competent courts for the licensor's registered office
-in Romania. The licensor may nonetheless seek injunctive or other interim relief in any jurisdiction where an
-infringement occurs.
+[To be confirmed by counsel.]
 
 ## 14. Definitions
 
