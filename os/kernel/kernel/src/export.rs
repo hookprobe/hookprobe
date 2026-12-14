@@ -800,7 +800,8 @@ pub fn htp_export_selftest() -> bool {
     const TEN: u64 = 0x00C0_FFEE_0000_0083;
     const DEV: u32 = 0x0d19_7083; // the device's index
     const POP: u32 = 0x5e55_1007; // the consumer's index: the one in the header of what the device sends
-    let numbers = (htp_rec::EXPORT, htp_rec::EVIDENCE_FRAME, htp_rec::EVIDENCE_ACK, htp_rec::G19, htp_rec::STORAGE) == (stream::EXPORT, stream::EVIDENCE_FRAME, stream::EVIDENCE_ACK, stream::G19, stream::STORAGE);
+    let numbers = (htp_rec::EXPORT, htp_rec::EVIDENCE_FRAME, htp_rec::EVIDENCE_ACK, htp_rec::G19, htp_rec::STORAGE, htp_rec::REACH_POLICY)
+        == (stream::EXPORT, stream::EVIDENCE_FRAME, stream::EVIDENCE_ACK, stream::G19, stream::STORAGE, stream::REACH_POLICY);
     let mut ex = Exporter::new(TEN, device_fp, 3, 62_500_000);
     let mut ev = events::Event::EMPTY;
     let mut push = |ex: &mut Exporter, rule: u16| {

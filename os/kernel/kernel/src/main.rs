@@ -2167,9 +2167,19 @@ fn cm5_prod_service() -> ! {
                     // The policy's tenant binding (C14) is the one the MSSP assigned in msg2 —
                     // never a device-side constant. No tenant ⇒ no REQ ⇒ stays disarmed.
                     seg_enr.tenant_id = c.tenant().unwrap_or(0);
+                    // HTP v2 step 3 (bench `htpframe`): under the HTP header the REQ is a stream-0x15 record
+                    #[cfg(feature = "htpframe")]
+                    let htp = c.htp_indices();
+                    #[cfg(not(feature = "htpframe"))]
+                    let htp: Option<(u32, u32)> = None;
                     if let Some(sess) = c.session_mut() {
                         let mut req = [0u8; 64];
-                        if let Some(rn) = enroll::encrypt_reach_req(sess, &mut req) {
+                        let req_n = match htp {
+                            #[cfg(feature = "htpframe")]
+                            Some((_, peer)) => enroll::reach_req_htp(sess, peer, &mut req),
+                            _ => enroll::encrypt_reach_req(sess, &mut req),
+                        };
+                        if let Some(rn) = req_n {
                             let mut dg = [0u8; 128];
                             let dn = netsvc::build_hs_datagram(
                                 [0x02, 0, 0, 0, 0, 0x02], [10, 200, 0, 2], [0xff; 6], [255, 255, 255, 255], 7654,
@@ -2413,6 +2423,8 @@ fn cm5_prod_service() -> ! {
                                 #[cfg(feature = "segmetal")]
                                 {
                                     if c.established() && seg_phase == 1 {
+                                        #[cfg(feature = "htpframe")]
+                                        let seg_htp = c.htp_indices();
                                         if let Some(payload) = netsvc::udp_payload_for_port(&buf[..n], 7654) {
                                             match (seg_emmc.as_mut().ok(), c.session_mut()) {
                                                 (Some(emmc), Some(sess)) => {
@@ -2455,6 +2467,18 @@ fn cm5_prod_service() -> ! {
                                                     // DIAG: capture the fslog outcome (read_reach_floor collapses
                                                     // every FsErr to FloorUnavailable). Stored + re-printed each hb.
                                                     seg_fslog_err = crate::fslog::open_or_format(&mut st, seg_lo, seg_hi).err();
+                                                    // HTP v2 step 3 (bench): an HTP answer is opened through a replay
+                                                    // window over the session's receive key (one record in this phase)
+                                                    #[cfg(feature = "htpframe")]
+                                                    let r = match seg_htp {
+                                                        Some((own, _)) => enroll::reconcile_reach_policy_htp(
+                                                            &seg_enr, &mut sess.recv.into_anti_replay(), own, payload, &mut st, seg_lo, seg_hi, &OPERATOR_PK,
+                                                        ),
+                                                        None => enroll::reconcile_reach_policy_record(
+                                                            &seg_enr, sess, payload, &mut st, seg_lo, seg_hi, &OPERATOR_PK,
+                                                        ),
+                                                    };
+                                                    #[cfg(not(feature = "htpframe"))]
                                                     let r = enroll::reconcile_reach_policy_record(
                                                         &seg_enr, sess, payload, &mut st, seg_lo, seg_hi, &OPERATOR_PK,
                                                     );
@@ -9061,6 +9085,8 @@ pub extern "C" fn kmain() -> ! {
         // M4.5: the segmentation AUTHORITY — an operator-signed reach policy over the enrolled
         // Noise channel ARMS segment.rs (C9 independent signature; fail-open on any failure).
         enroll::seg_policy_selftest();
+        #[cfg(feature = "htpwire")]
+        let _ = enroll::htp_reach_selftest(); // HTP v2 step 3 (bench): the reach policy on stream 0x15
         // M4.5: Noise-over-UDP datagram framing — a >MTU PQ-hybrid handshake survives chunk +
         // fail-closed reassembly, and the full handshake completes over it (the metal GEM
         // transport rides this framing; the smoltcp-UDP-over-GEM carriage is the metal first-light).
