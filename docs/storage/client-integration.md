@@ -45,6 +45,7 @@ node. A client shell uses the platform's own interfaces because the system loads
 | `Listing` | A namespace's objects page by page (`LIST_OBJECTS`): number, generation, chunk count and stored manifest of each. A page holds what the node's answer does, at most 8 |
 | `Client::delete_object`, `Client::storage_status` | The two single requests; `deleted` and `status` read the answers. A delete names the generation the client last saw, so it never removes a version it has not seen |
 | `Client::create_snapshot`, `delete_snapshot`, `restore_snapshot`, `Snapshots` | Snapshots of the whole volume: take one (numbers 0 to 31, an optional lock, a label), list them page by page (the node's scheduled ones too), delete an unlocked one, restore one (the owner only). `snapshot_made`, `snapshot_gone` and `snapshot_restored` read the answers |
+| `Verify` | Has the node read an object again and check each chunk against its hash (`VERIFY_OBJECT`), about 16 MiB a command. Names every damaged chunk and goes on after it. Nothing of the object is sent |
 | `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
 
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
@@ -68,6 +69,13 @@ node. A client shell uses the platform's own interfaces because the system loads
     another snapshot holds it. The node takes it from the owner only. A shell asks the owner twice.
   - After a restore every generation the client kept is from before it: list again.
   - A label is stored as given. A shell that puts text in it seals the text first.
+- **`Verify` is the node's word about its own disk.** It shows that the node still stores what it was given,
+  not that the bytes are the owner's: only reading the object and opening it shows that. It repairs nothing. An
+  object with a damaged chunk is put again from the client's own copy.
+- **A delete does not give the space back at once.** The node keeps its last 8 roots, and a block is free only
+  when none of them names it. On a volume that is nearly full, a put straight after a delete can still be
+  refused `FULL`. On a volume with snapshots the blocks stay until the snapshots that hold them are gone (30
+  days with the default schedule). A shell shows "in use" from `storage_status`, not from what it deleted.
 - **Not in it:** key distribution, revocation and recovery, the local index, and any transport. A
   listing is not one consistent view: the namespace can change between pages, and each page says the root
   generation it was read in. The download's own hash check catches damage between the node's disk and the client; that the

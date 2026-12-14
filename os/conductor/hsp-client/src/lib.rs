@@ -188,6 +188,111 @@ impl Client {
     }
 }
 
+/// What one answer of a [`Verify`] says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// The chunks before `next` that were asked for are good on the node's disk; more follow.
+    More { next: u16 },
+    /// The chunk of this index is damaged: its hash fails, or the device cannot read a block of it. The check
+    /// goes on after it.
+    Damaged(u16),
+    /// The check reached the object's end, at this generation.
+    Done { generation: u64 },
+}
+
+/// Has the node read an object again and check every chunk against its hash (`VERIFY_OBJECT`). Nothing of the
+/// object is sent. A command reads about 16 MiB, so a large object takes several: [`Verify::next`] writes the
+/// request, [`Verify::answer`] reads what it found, until `next` gives `None`.
+///
+/// - It is the node's word about its own disk: what the node stores, not that the bytes are the owner's. Only
+///   reading the object and opening it ([`seal::Opening`]) shows that.
+/// - It names every damaged chunk and repairs none. An object with a damaged chunk is put again, from the
+///   client's own copy.
+/// - `UNAVAILABLE` and `BUSY` are [`Error::Refused`] and leave the check where it is: the same request goes
+///   again. Any other refusal ends it, and so does [`Error::Changed`] (the object was written meanwhile).
+pub struct Verify {
+    client: Client,
+    object: u32,
+    first: Option<u16>,
+    request: Option<u64>,
+    generation: Option<u64>,
+}
+
+impl Verify {
+    /// A check of `object`, from its first chunk.
+    pub fn new(client: Client, object: u32) -> Self {
+        Self { client, object, first: Some(0), request: None, generation: None }
+    }
+
+    /// The client, with its request numbers moved on.
+    pub fn client(&self) -> Client {
+        self.client
+    }
+
+    /// The next request, written into `msg`; `None` when the check is over. Asked again without an answer, it
+    /// writes the same request with the same number.
+    pub fn next(&mut self, msg: &mut [u8]) -> Result<Option<usize>, Error> {
+        let Some(first) = self.first else { return Ok(None) };
+        let request = match self.request {
+            Some(n) => n,
+            None => {
+                let n = self.client.number();
+                self.request = Some(n);
+                n
+            }
+        };
+        let object = self.object;
+        let n = self.client.write(msg, msg::VERIFY_OBJECT, request, &mut |w| {
+            w.map(2);
+            for (k, v) in [(0, u64::from(object)), (1, u64::from(first))] {
+                w.uint(k);
+                w.uint(v);
+            }
+        })?;
+        Ok(Some(n))
+    }
+
+    /// The node's answer.
+    pub fn answer(&mut self, answer: &[u8]) -> Result<Checked, Error> {
+        let a = Answer::parse(answer)?;
+        let Some(first) = self.first else { return Err(Error::Over) };
+        if a.request.is_none() || a.request != self.request {
+            return Err(Error::Answer);
+        }
+        if let Some((c, d)) = a.refused() {
+            if !matches!(c, code::UNAVAILABLE | code::BUSY) {
+                self.first = None;
+            }
+            return Err(Error::Refused(c, d));
+        }
+        let item = |key| a.field(key).and_then(|mut r| r.next_item());
+        let index = |i: Item<'_>| match i {
+            Item::Null => Ok(None),
+            Item::Uint(n) => u16::try_from(n).map(Some).map_err(|_| Error::Answer),
+            _ => Err(Error::Answer),
+        };
+        let generation = a.uint(0).ok_or(Error::Answer)?;
+        let next = index(item(1).ok_or(Error::Answer)?)?;
+        let damaged = index(item(2).ok_or(Error::Answer)?)?;
+        if self.generation.is_some_and(|g| g != generation) {
+            self.first = None;
+            return Err(Error::Changed);
+        }
+        self.generation = Some(generation);
+        self.request = None;
+        let (to, said) = match (damaged, next) {
+            // A damaged chunk before the one asked for, or a check that does not move on, would never end.
+            (Some(d), _) if d < first => return Err(Error::Answer),
+            (Some(d), _) => (d.checked_add(1), Checked::Damaged(d)),
+            (None, Some(n)) if n <= first => return Err(Error::Answer),
+            (None, Some(n)) => (Some(n), Checked::More { next: n }),
+            (None, None) => (None, Checked::Done { generation }),
+        };
+        self.first = to;
+        Ok(said)
+    }
+}
+
 /// The longest label of a snapshot.
 pub const LABEL_MAX: usize = 512;
 
