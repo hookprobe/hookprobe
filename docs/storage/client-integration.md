@@ -52,6 +52,12 @@ node. A client shell uses the platform's own interfaces because the system loads
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
   blocks of bulk data a command, answers of 1,400 bytes): a 4-chunk object with a 4 MiB chunk up and down, every
   third answer lost, a bit changed on the way up, a refused commit.
+- **Tested against a node that lies** (`tests/hostile.rs`): 7,150 exchanges with the node's command core in
+  which answers and bulk data are changed on the way back (bits flipped, extreme numbers, answers cut short or
+  swapped for earlier ones, data cut, grown or replaced). The client never panics, in a debug build where an
+  overflow would, and no list or check runs for ever. A sealed object read through `seal::Opening` gives the
+  stored bytes or an error, never other bytes, and is whole only when every chunk came. This is a test with
+  fixed seeds, not a proof, and not a substitute for the cryptographic review.
 - **Object encryption, a draft** (module `seal`, `key-management.md` section 2a): chunks and the manifest sealed
   on the client. No cryptographic review has looked at it. The transfers themselves still send whatever bytes
   they are given.
