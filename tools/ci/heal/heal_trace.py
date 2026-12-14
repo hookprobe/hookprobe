@@ -18,7 +18,8 @@ The events per job:
     triage   job.started (the failed run's id and head commit), run.claimed (the failure: gate, category, action,
              signature; the failure excerpt stored by digest), budget.checked (attempts and the monthly dollar
              arithmetic) when an autofix was considered, run.blocked when no agent is to start (rerun, human,
-             exhausted, not eligible, spend, gateway)
+             exhausted, not eligible, already_proposed (an open autofix/<signature>-r* pull request: its number
+             is `open_pr`), proposals_unreadable, gateway, spend)
     rerun    rerun.requested (the re-run of the failed jobs of the triaged run)
     agent    context.assembled (prompt template, lessons injected by gate and signature, failure evidence),
              model.request, tool.invoked / tool.completed, model.result (cost with its status), patch.created
@@ -110,6 +111,10 @@ def route(out: dict, top: dict, facts: dict) -> tuple:
     attempts = int(out.get("attempts") or 0)
     if attempts >= MAX_ATTEMPTS:
         return "exhausted", f"the attempt budget is spent ({attempts} of {MAX_ATTEMPTS}): a person takes it"
+    if out.get("proposal_ok") == "false":   # triage_run.proposal_allows, checked before the gateway and the spend
+        if str(out.get("open_pr") or "").isdigit():
+            return "already_proposed", f"an open heal proposal for this signature exists: #{out['open_pr']}"
+        return "proposals_unreadable", facts.get("refusal") or "the open pull requests could not be read"
     if out.get("model_ok") != "true":
         return "gateway", facts.get("refusal") or "the model gateway variables were refused"
     if out.get("spend_ok") != "true":
@@ -152,8 +157,9 @@ def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt:
             b["reason"] = reason if held else ""
             jt.emit("budget.checked", "blocked" if held else "ok", causation_id=cause, attrs=b)
         if why:
+            extra = {"open_pr": int(out["open_pr"])} if why == "already_proposed" else {}
             jt.emit("run.blocked", "blocked", causation_id=cause,
-                    attrs={"route": why, "reason": _one_line(reason), "stopped_at": "triage"})
+                    attrs=dict({"route": why, "reason": _one_line(reason), "stopped_at": "triage"}, **extra))
     except Exception as e:  # noqa: BLE001
         jt.problem(f"the triage events were not all recorded ({type(e).__name__})")
 
@@ -272,6 +278,12 @@ def heal_state(f: dict) -> tuple:
     if action != "autofix":
         return "escalated", "blocked", "a person takes it (the tracking issue)"
     if res["agent"] == "skipped":
+        if f.get("proposal_ok") == "false" and str(f.get("open_pr") or "").isdigit():
+            # ADR 0084 D3 before any model: a heal for this signature is already proposed. No attempt is spent.
+            return "already_proposed", "blocked", f"an open heal proposal for this signature exists: #{f['open_pr']}"
+        if f.get("proposal_ok") == "false":
+            return "escalated", "blocked", ("no agent: the open pull requests could not be read, so an open heal "
+                                            "proposal for this signature could not be ruled out")
         return "escalated", "blocked", ("no agent: the attempt budget, the commit, the monthly dollar cap or the "
                                         "gateway variables (the triage events say which)")
     if f.get("key_ok") != "true":
@@ -310,6 +322,7 @@ def record(trace_in: str, trace_out: str, out_file: str, env=None) -> dict:
                  "attempt_recorded": bool(f.get("issue")) and f.get("key_ok") == "true" and f.get("invoked") == "true",
                  "pr": pr if _factory_run().PR_RX.fullmatch(pr) else "",
                  "heal_status": _one_line(f.get("heal_status"), 120), "job_results": results,
+                 "open_pr": f.get("open_pr") if str(f.get("open_pr") or "").isdigit() else "",
                  "review_verdict": f.get("review_verdict") if f.get("review_verdict") in ("refuse", "no-objection") else None}
         res = tr.finish(trace_in or "", trace_out, jt, results, status, attrs)
     except Exception as e:  # noqa: BLE001
