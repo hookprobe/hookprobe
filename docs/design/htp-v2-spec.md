@@ -87,6 +87,11 @@ seq = epoch (high 32 bits) ‖ index within the epoch (low 32 bits)
 - **Anti-replay:** RFC 6479 redundant bitmap, 512 bits (448 records of reordering).
   - The window moves only after the tag verifies (RFC 4303 section 3.4.3).
   - An exact replay, or a record below the window, is refused.
+  - **One window per session and direction, whatever the framing.** While a session carries records of the
+    older built framing beside HTP records (the kernel's steps to HTP), both use the one send counter and open
+    through the one window, so a sequence number is used once. The two framings have different associated data,
+    so a record of one does not open as the other, and a failed open leaves the window as it was (HomePods,
+    #1815, 2026-12-14 16:23Z).
 - **Rekey:**
   - The sender moves to the next epoch after 2^20 records, 1 GiB or one hour, whichever comes first.
   - The next epoch's key is `REKEY(k) = ENCRYPT(k, 2^64-1, "", 0^32)[0..32]` (Noise section 11.3). It is one-way

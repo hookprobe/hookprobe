@@ -45,6 +45,10 @@ pub mod msg {
     pub const DELETE_OBJECT: u64 = 0x31;
     pub const VERIFY_OBJECT: u64 = 0x32;
     pub const GET_STORAGE_STATUS: u64 = 0x40;
+    pub const CREATE_SNAPSHOT: u64 = 0x50;
+    pub const RESTORE_SNAPSHOT: u64 = 0x51;
+    pub const LIST_SNAPSHOTS: u64 = 0x52;
+    pub const DELETE_SNAPSHOT: u64 = 0x53;
 }
 
 /// The error codes this client acts on (the same numbers as the node's).
@@ -52,6 +56,12 @@ pub mod code {
     pub const FULL: u64 = 13;
     pub const UNAVAILABLE: u64 = 15;
     pub const BUSY: u64 = 16;
+    /// A snapshot of that number exists, and it is not the one asked for.
+    pub const EXISTS: u64 = 17;
+    /// The snapshot is locked; the detail is the time it is locked until.
+    pub const LOCKED: u64 = 18;
+    /// The node does not know the time, so a locked snapshot stays; the detail is the time it is locked until.
+    pub const NO_CLOCK: u64 = 19;
     pub const OUT_OF_ORDER: u64 = 20;
 }
 
@@ -128,6 +138,196 @@ impl Client {
     pub fn storage_status(&mut self, out: &mut [u8]) -> Result<(usize, u64), Error> {
         let request = self.number();
         Ok((self.write(out, msg::GET_STORAGE_STATUS, request, &mut |w| w.map(0))?, request))
+    }
+
+    /// Write `CREATE_SNAPSHOT`: snapshot `number` (0 to 31; the higher numbers are the node's own) of the whole
+    /// volume, locked until `lock_until` (wall-clock seconds since 1970; 0: not locked), with `label` (at most
+    /// [`LABEL_MAX`] bytes, stored as given: seal it if it says anything). The length, and the request's number
+    /// for [`snapshot_made`].
+    ///
+    /// **A lock cannot be taken back by any device.** Until that time the snapshot's blocks stay in use.
+    ///
+    /// Sent again after a lost answer, the same request is answered again. Another lock or label on a number
+    /// that is taken is refused ([`code::EXISTS`]).
+    pub fn create_snapshot(&mut self, out: &mut [u8], number: u8, lock_until: u64, label: &[u8]) -> Result<(usize, u64), Error> {
+        let request = self.number();
+        let n = self.write(out, msg::CREATE_SNAPSHOT, request, &mut |w| {
+            w.map(3);
+            for (k, v) in [(0, u64::from(number)), (1, lock_until)] {
+                w.uint(k);
+                w.uint(v);
+            }
+            w.uint(2);
+            w.bytes(label);
+        })?;
+        Ok((n, request))
+    }
+
+    /// Write `DELETE_SNAPSHOT` of `number`. The length, and the request's number for [`snapshot_gone`]. A locked
+    /// snapshot is refused ([`code::LOCKED`], or [`code::NO_CLOCK`] while the node does not know the time), with
+    /// the time it is locked until.
+    pub fn delete_snapshot(&mut self, out: &mut [u8], number: u8) -> Result<(usize, u64), Error> {
+        self.one_number(out, msg::DELETE_SNAPSHOT, number)
+    }
+
+    /// Write `RESTORE_SNAPSHOT` of `number`: **every namespace of the volume goes back to what it was then**,
+    /// and what was written since is lost unless another snapshot holds it. The node takes it from the owner
+    /// only. The length, and the request's number for [`snapshot_restored`].
+    pub fn restore_snapshot(&mut self, out: &mut [u8], number: u8) -> Result<(usize, u64), Error> {
+        self.one_number(out, msg::RESTORE_SNAPSHOT, number)
+    }
+
+    fn one_number(&mut self, out: &mut [u8], kind: u64, number: u8) -> Result<(usize, u64), Error> {
+        let request = self.number();
+        let n = self.write(out, kind, request, &mut |w| {
+            w.map(1);
+            w.uint(0);
+            w.uint(u64::from(number));
+        })?;
+        Ok((n, request))
+    }
+}
+
+/// The longest label of a snapshot.
+pub const LABEL_MAX: usize = 512;
+
+/// A snapshot: the state of the whole volume at one root generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot<'a> {
+    /// 0 to 31 are devices' numbers; 32 to 63 are the node's own, taken on its schedule.
+    pub number: u8,
+    /// The root generation it holds.
+    pub generation: u64,
+    /// Wall-clock seconds since 1970 until which no device can delete it (0: not locked).
+    pub lock_until: u64,
+    /// As it was given when the snapshot was taken. The node's own carry a mark and the period, not text.
+    pub label: &'a [u8],
+}
+
+/// Read the answer to [`Client::create_snapshot`]: the root generation the snapshot holds.
+pub fn snapshot_made(answer: &[u8], request: u64) -> Result<u64, Error> {
+    accepted(answer, request)?.uint(1).ok_or(Error::Answer)
+}
+
+/// Read the answer to [`Client::delete_snapshot`]: the root generation in which it is gone. A snapshot that was
+/// not there is gone too.
+pub fn snapshot_gone(answer: &[u8], request: u64) -> Result<u64, Error> {
+    accepted(answer, request)?.uint(0).ok_or(Error::Answer)
+}
+
+/// Read the answer to [`Client::restore_snapshot`]: the new root generation. Every generation number this
+/// client kept (objects' bases, a listing) is from before the restore: list again.
+pub fn snapshot_restored(answer: &[u8], request: u64) -> Result<u64, Error> {
+    accepted(answer, request)?.uint(0).ok_or(Error::Answer)
+}
+
+/// A page of the volume's snapshots, in the order of their numbers. Iterate it for the snapshots.
+pub struct SnapshotPage<'a> {
+    entries: Reader<'a>,
+    left: u64,
+    /// No page follows.
+    pub last: bool,
+}
+
+impl<'a> Iterator for SnapshotPage<'a> {
+    type Item = Snapshot<'a>;
+    fn next(&mut self) -> Option<Snapshot<'a>> {
+        self.left = self.left.checked_sub(1)?;
+        let r = &mut self.entries;
+        let (Some(Item::Array(4)), Some(Item::Uint(number)), Some(Item::Uint(generation)), Some(Item::Uint(lock_until)), Some(Item::Bytes(label))) = (r.next_item(), r.next_item(), r.next_item(), r.next_item(), r.next_item()) else {
+            // Not the shape of an entry: the page ends here.
+            self.left = 0;
+            return None;
+        };
+        Some(Snapshot { number: u8::try_from(number).ok()?, generation, lock_until, label })
+    }
+}
+
+/// The volume's snapshots, page by page (`LIST_SNAPSHOTS`), as [`Listing`] does objects: [`Snapshots::next`]
+/// writes the request for the next page, [`Snapshots::answer`] reads it.
+///
+/// `UNAVAILABLE` and `BUSY` are [`Error::Refused`] and leave the listing where it is: the same request goes
+/// again. Any other refusal ends it.
+pub struct Snapshots {
+    pager: Pager,
+}
+
+impl Snapshots {
+    /// Every snapshot of the volume, the node's own too.
+    pub fn new(client: Client) -> Self {
+        Self { pager: Pager::new(client, 0) }
+    }
+
+    /// The client, with its request numbers moved on.
+    pub fn client(&self) -> Client {
+        self.pager.client
+    }
+
+    /// The request for the next page, written into `msg`; `None` after the last page. Asked again without an
+    /// answer, it writes the same request with the same number.
+    pub fn next(&mut self, msg: &mut [u8]) -> Result<Option<usize>, Error> {
+        self.pager.next(msg, msg::LIST_SNAPSHOTS)
+    }
+
+    /// The node's answer: the page.
+    pub fn answer<'a>(&mut self, answer: &'a [u8]) -> Result<SnapshotPage<'a>, Error> {
+        let (_, entries, left, last) = self.pager.answer(answer)?;
+        Ok(SnapshotPage { entries, left, last })
+    }
+}
+
+/// A list asked page by page: where it is, and the request that is out.
+struct Pager {
+    client: Client,
+    cursor: Option<u64>,
+    request: Option<u64>,
+}
+
+impl Pager {
+    fn new(client: Client, from: u64) -> Self {
+        Self { client, cursor: Some(from), request: None }
+    }
+
+    fn next(&mut self, msg: &mut [u8], kind: u64) -> Result<Option<usize>, Error> {
+        let Some(cursor) = self.cursor else { return Ok(None) };
+        let request = match self.request {
+            Some(n) => n,
+            None => {
+                let n = self.client.number();
+                self.request = Some(n);
+                n
+            }
+        };
+        let n = self.client.write(msg, kind, request, &mut |w| {
+            w.map(1);
+            w.uint(0);
+            w.uint(cursor);
+        })?;
+        Ok(Some(n))
+    }
+
+    /// The answer, the entries (after their array's head), how many, and whether the page is the last.
+    fn answer<'a>(&mut self, answer: &'a [u8]) -> Result<(Answer<'a>, Reader<'a>, u64, bool), Error> {
+        let a = Answer::parse(answer)?;
+        if a.request.is_none() || a.request != self.request || self.cursor.is_none() {
+            return Err(Error::Answer);
+        }
+        if let Some((c, d)) = a.refused() {
+            if !matches!(c, code::UNAVAILABLE | code::BUSY) {
+                self.cursor = None;
+            }
+            return Err(Error::Refused(c, d));
+        }
+        let mut entries = a.field(0).ok_or(Error::Answer)?;
+        let Some(Item::Array(left)) = entries.next_item() else { return Err(Error::Answer) };
+        let next = match a.field(1).and_then(|mut r| r.next_item()) {
+            Some(Item::Null) => None,
+            // A cursor that does not move on would list the same page for ever.
+            Some(Item::Uint(c)) => Some(Some(c).filter(|c| Some(*c) > self.cursor).ok_or(Error::Answer)?),
+            _ => return Err(Error::Answer),
+        };
+        (self.cursor, self.request) = (next, None);
+        Ok((a, entries, left, next.is_none()))
     }
 }
 
@@ -208,65 +408,30 @@ impl<'a> Iterator for Page<'a> {
 /// `UNAVAILABLE` and `BUSY` are [`Error::Refused`] and leave the listing where it is: the same request goes
 /// again. Any other refusal ends it.
 pub struct Listing {
-    client: Client,
-    cursor: Option<u32>,
-    request: Option<u64>,
+    pager: Pager,
 }
 
 impl Listing {
     /// A listing from object number `from` on (0: all).
     pub fn new(client: Client, from: u32) -> Self {
-        Self { client, cursor: Some(from), request: None }
+        Self { pager: Pager::new(client, u64::from(from)) }
     }
 
     /// The client, with its request numbers moved on.
     pub fn client(&self) -> Client {
-        self.client
+        self.pager.client
     }
 
     /// The request for the next page, written into `msg`; `None` after the last page. Asked again without an
     /// answer, it writes the same request with the same number.
     pub fn next(&mut self, msg: &mut [u8]) -> Result<Option<usize>, Error> {
-        let Some(cursor) = self.cursor else { return Ok(None) };
-        let request = match self.request {
-            Some(n) => n,
-            None => {
-                let n = self.client.number();
-                self.request = Some(n);
-                n
-            }
-        };
-        let n = self.client.write(msg, msg::LIST_OBJECTS, request, &mut |w| {
-            w.map(1);
-            w.uint(0);
-            w.uint(u64::from(cursor));
-        })?;
-        Ok(Some(n))
+        self.pager.next(msg, msg::LIST_OBJECTS)
     }
 
     /// The node's answer: the page.
     pub fn answer<'a>(&mut self, answer: &'a [u8]) -> Result<Page<'a>, Error> {
-        let a = Answer::parse(answer)?;
-        if a.request.is_none() || a.request != self.request || self.cursor.is_none() {
-            return Err(Error::Answer);
-        }
-        if let Some((c, d)) = a.refused() {
-            if !matches!(c, code::UNAVAILABLE | code::BUSY) {
-                self.cursor = None;
-            }
-            return Err(Error::Refused(c, d));
-        }
-        let mut entries = a.field(0).ok_or(Error::Answer)?;
-        let Some(Item::Array(left)) = entries.next_item() else { return Err(Error::Answer) };
-        let next = match a.field(1).and_then(|mut r| r.next_item()) {
-            Some(Item::Null) => None,
-            // A cursor that does not move on would list the same page for ever.
-            Some(Item::Uint(c)) => Some(u32::try_from(c).ok().filter(|c| Some(*c) > self.cursor).ok_or(Error::Answer)?),
-            _ => return Err(Error::Answer),
-        };
-        let root_generation = a.uint(2).ok_or(Error::Answer)?;
-        (self.cursor, self.request) = (next, None);
-        Ok(Page { entries, left, root_generation, last: next.is_none() })
+        let (a, entries, left, last) = self.pager.answer(answer)?;
+        Ok(Page { entries, left, root_generation: a.uint(2).ok_or(Error::Answer)?, last })
     }
 }
 

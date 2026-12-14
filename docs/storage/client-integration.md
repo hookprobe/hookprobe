@@ -44,6 +44,7 @@ node. A client shell uses the platform's own interfaces because the system loads
 | `Upload` | `BEGIN_PUT`, every chunk in parts no larger than the caller's window, `COMMIT_OBJECT`. Checks the hash the node answers for each chunk against what it read. Sends a request again, with the same number, when the answer was lost. Gives the transfer up at the node (`ABORT_TRANSFER`) when it fails. Taken up again after a restart (`Upload::resume`): it asks the node what is missing (`RESUME_TRANSFER`), sends only that, and hashes the rest from the source for the commit |
 | `Listing` | A namespace's objects page by page (`LIST_OBJECTS`): number, generation, chunk count and stored manifest of each. A page holds what the node's answer does, at most 8 |
 | `Client::delete_object`, `Client::storage_status` | The two single requests; `deleted` and `status` read the answers. A delete names the generation the client last saw, so it never removes a version it has not seen |
+| `Client::create_snapshot`, `delete_snapshot`, `restore_snapshot`, `Snapshots` | Snapshots of the whole volume: take one (numbers 0 to 31, an optional lock, a label), list them page by page (the node's scheduled ones too), delete an unlocked one, restore one (the owner only). `snapshot_made`, `snapshot_gone` and `snapshot_restored` read the answers |
 | `Download` | The record, then every chunk in parts. Checks each chunk against the hash the node states, and that the generation does not change under it |
 
 - **Tested against the node's own command core** on the storage engine, with the kernel service's limits (16
@@ -61,7 +62,13 @@ node. A client shell uses the platform's own interfaces because the system loads
   `finish`. A chunk's bytes are the owner's as soon as it opens. The object is whole only when `finish` says so:
   a node that leaves out the last chunks is seen there and nowhere earlier. A shell must not show a file as
   complete, or let it replace an older copy, before that.
-- **Not in it:** key distribution, revocation and recovery, snapshots, the local index, and any transport. A
+- **Snapshots, what a shell must know:**
+  - A lock cannot be taken back by any device. Until its time the snapshot's blocks stay in use.
+  - A restore puts every namespace back, not only this device's, and loses what was written since unless
+    another snapshot holds it. The node takes it from the owner only. A shell asks the owner twice.
+  - After a restore every generation the client kept is from before it: list again.
+  - A label is stored as given. A shell that puts text in it seals the text first.
+- **Not in it:** key distribution, revocation and recovery, the local index, and any transport. A
   listing is not one consistent view: the namespace can change between pages, and each page says the root
   generation it was read in. The download's own hash check catches damage between the node's disk and the client; that the
   bytes are the owner's is shown by opening them with `seal` (each chunk, the chunk count and the root).
