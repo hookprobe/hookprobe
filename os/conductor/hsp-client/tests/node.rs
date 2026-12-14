@@ -688,3 +688,74 @@ fn snapshots_are_taken_listed_restored_and_deleted() {
     assert_eq!((seen, pages), (vec![], 1));
     assert_eq!(read(&mut n, 5), Ok((2, chunk(1, 2)[0])));
 }
+
+#[test]
+fn the_node_checks_an_object_on_its_disk_and_names_each_damaged_chunk() {
+    use hsp_client::{Checked, Verify};
+    let mut n = node();
+    // 6 chunks of 1,024 blocks: 24 MiB, more than one command reads.
+    // `chunk` with another seed is the same bytes some blocks on, so each chunk is also marked in every second
+    // byte: no block of one chunk is a block of another.
+    let chunks: Vec<Vec<u8>> = (0..6u8)
+        .map(|i| {
+            let mut c = chunk(1024, 40 + i);
+            c.iter_mut().step_by(2).for_each(|b| *b ^= 0x80 >> i);
+            c
+        })
+        .collect();
+    let (g, client) = up(&mut n, Client::new(1), 7, 0, &mut Chunks(chunks.clone()), |_, _| false);
+    assert_eq!(g, Ok(1));
+    let check = |n: &mut Node, client: Client, object: u32, lose: usize| {
+        let mut v = Verify::new(client, object);
+        let (mut msg, mut said, mut k) = (vec![0u8; 256], vec![], 0);
+        while let Some(len) = v.next(&mut msg).unwrap() {
+            let (answer, bulk) = n.call(&msg[..len], &[]);
+            assert!(bulk.is_empty(), "a check sends no data");
+            k += 1;
+            if lose != 0 && k % lose == 0 {
+                continue;
+            }
+            match v.answer(&answer) {
+                Ok(c) => said.push(Ok(c)),
+                Err(e) => {
+                    said.push(Err(e));
+                    if !matches!(e, Error::Refused(c, _) if c == hsp_client::code::BUSY || c == hsp_client::code::UNAVAILABLE) {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(v.answer(&[]).is_err());
+        said
+    };
+    // Whole: two commands (4 chunks are 16 MiB, then the rest).
+    let good = vec![Ok(Checked::More { next: 4 }), Ok(Checked::Done { generation: 1 })];
+    assert_eq!(check(&mut n, client, 7, 0), good);
+    // With every second answer lost, the check still ends and says nothing wrong.
+    let lossy = check(&mut n, client, 7, 2);
+    assert_eq!(lossy.last(), Some(&Ok(Checked::Done { generation: 1 })));
+    assert!(lossy.iter().all(|c| matches!(c, Ok(Checked::More { .. } | Checked::Done { .. }))), "{lossy:?}");
+    // One bit changed on the disk in chunks 1 and 5: both are named, and the check goes on between them.
+    for which in [1usize, 5] {
+        let want = &chunks[which][..BLOCK];
+        let found: Vec<usize> = n.fs.dev_mut().blocks.iter().enumerate().filter(|(_, b)| b[..] == *want).map(|(i, _)| i).collect();
+        // The pattern comes round every 256 blocks, so the block is there 4 times, all in this chunk.
+        assert_eq!(found.len(), 4, "{found:?}");
+        let at = found[0];
+        n.fs.dev_mut().blocks[at + 3][100] ^= 1;
+    }
+    let said = check(&mut n, client, 7, 0);
+    let damaged: Vec<u16> = said.iter().filter_map(|c| if let Ok(Checked::Damaged(d)) = c { Some(*d) } else { None }).collect();
+    assert_eq!((damaged, said.last()), (vec![1, 5], Some(&Ok(Checked::Done { generation: 1 }))), "{said:?}");
+    // An object that is not there ends the check with the node's refusal.
+    assert!(matches!(check(&mut n, client, 8, 0)[..], [Err(Error::Refused(..))]));
+    // A delete does not give the space back at once: the last 8 roots still name the chunks, so on this volume
+    // (8,192 blocks, 6,144 of them the object's) the object cannot be put again straight away.
+    let mut client = client;
+    let mut msg = vec![0u8; 256];
+    let (len, request) = client.delete_object(&mut msg, 7, 1).unwrap();
+    hsp_client::deleted(&n.call(&msg[..len], &[]).0, request).unwrap();
+    let (g, client) = up(&mut n, client, 7, 0, &mut Chunks(chunks.clone()), |_, _| false);
+    assert_eq!(g, Err(Error::Refused(hsp_client::code::FULL, None)));
+    let _ = (client, good);
+}
