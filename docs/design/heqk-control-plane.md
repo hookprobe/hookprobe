@@ -488,3 +488,17 @@ Feature `htpwire`, gate `[P-htp-reach]`. Stream 0x15 is the reach policy in both
 - **Metal path (`segmetal`).** With `htpframe` (`htpwire` pulls seeded entropy and cannot build for metal, so the control plane's HTP mode moved from `htpwire` to `htpframe`), the request and the reconcile use HTP only when the control plane's handshake ran under the HTP header (`ControlPlane::htp_indices`). The reconcile opens its one record through a window over the session's receive key.
 - **One receive window per session for both framings**, as the export consumer has; the ADs differ, so a record cannot be re-framed (answer to the Conductor, #1815, 2026-12-14).
 - **`[P-htp-export]`** checks the stream numbers 0x10 to 0x15 against the crate.
+
+## HTP v2, bench step 4: the G19 tunnel as stream 0x13 (2026-12-14)
+
+Feature `htpframe` (the gate needs `htpwire`), gate `[P-g19-htp]`. The live tunnel keeps the HQT1 framing on UDP 7655; nothing is switched on. Switching needs the PoP to speak HTP first.
+
+- **The record.** The HTP header (type 4, the PoP's index) is the AEAD AD, then the explicit sequence, then `0x13 ‖ G19 type ‖ body` sealed. Inside stream 0x13 the G19 types are unchanged (DATA 1, KEEPALIVE 2, ASSIGN 3, ADDR_REQ 4, CLOSE 5, CAPS 6). Whether DATA and KEEPALIVE should move to HTP's inner types 1 and 0 is an open question to the Conductor (#1815, 2026-12-14 17:30Z).
+- **The rekey is the header epoch.** G19's W4 rekey is the same as `htp-wire`'s; `[P-htp-rec]` shows the record layers are byte for byte the same across rekeys:
+  - the sequence's high 32 bits are the epoch;
+  - the one-way `REKEY(k)`;
+  - the receiver follows up to 4 epochs ahead and keeps the previous one 5 s;
+  - the same default policy.
+- **No CAPS under HTP.** An HTP peer follows epochs by the spec, so `Tunnel::with_htp` arms the sender at once and sends no CAPS. The HQT1 tunnel keeps waiting for the peer's CAPS.
+- **Refused and counted** (`rx_bad`, and `rx_stale` for an old epoch): another index, a replay, a flipped byte, the HQT1 framing, and a verified record on another stream.
+- **Code.** `g19::Tunnel::{with_htp, seal_htp, open_htp}`; `open` is split into `open_hqt1`, `open_htp` and one shared tail; `test_sessions` is shared with `[P-g19-rekey]`.
