@@ -299,6 +299,7 @@ check one:
     python3 -I tools/factory/trace.py head /tmp/trace-<run id>/trace.jsonl     # must equal the comment's digest
     sha256sum /tmp/trace-<run id>/files/*                                       # each file's name is its digest
     python3 -I tools/factory/trace.py lessons /tmp/trace-<run id>/trace.jsonl  # the lessons the run was given
+    xdg-open /tmp/trace-<run id>/view.html                                     # the run as a page (ADR 0087), offline
 
 `trace.py head` printing the digest in the comment shows that the file is the one the run published, unchanged.
 The events per job: `claim` writes `run.claimed` (the issue snapshot), `budget.checked` (the cap arithmetic) and

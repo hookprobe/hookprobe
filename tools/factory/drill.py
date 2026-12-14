@@ -1274,6 +1274,12 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
     lines = TR.read_lines(path)
     evs = [json.loads(ln) for ln in lines]
     probs = TR.validate(lines, ran)
+    page = os.path.join(os.path.dirname(path), "view.html")
+    if not os.path.isfile(page):
+        bad.append("the record job published no view.html next to the trace (ADR 0087 V1)")
+    else:
+        with open(page, encoding="utf-8") as f:
+            want(TR.head_digest(lines) in f.read(), "the published view.html does not state the trace's head digest")
     if s["trace_complete"]:
         want(probs == [], f"the published trace is not complete: {probs[:4]}")
     else:
@@ -1540,6 +1546,9 @@ MUTATIONS = {
     "record does not merge the trace": ("success", _swap(
         ' \\\n            --trace "$RUNNER_TEMP/trace/record.jsonl" --trace-in "$RUNNER_TEMP/traces" '
         '--trace-out "$RUNNER_TEMP/factory-trace"', ""), "published no factory-trace"),
+    "record does not render the run's page": ("success", _swap(
+        '            python3 -I tools/factory/view.py render "$RUNNER_TEMP/factory-trace/trace.jsonl" '
+        '-o "$RUNNER_TEMP/factory-trace/view.html"\n', '            true\n'), "published no view.html"),
     "record does not download the traces": ("success", _swap("          pattern: factory-trace-*\n",
                                                              "          pattern: factory-trace-none\n"),
                                             "the published trace is not complete"),
