@@ -483,3 +483,94 @@ fn a_chunk_that_has_no_place_stops_the_upload() {
     assert_eq!(u.next(&mut src, &mut msg, &mut bulk), Err(Error::Size));
     assert!(src.content().is_err());
 }
+
+#[test]
+fn a_namespace_is_listed_page_by_page_and_an_object_deleted() {
+    use hsp_client::{deleted, status, Listing};
+    let mut n = node();
+    let mut client = Client::new(1);
+    // 20 small objects, numbered 3, 6, …, 60.
+    for i in 1..=20u32 {
+        let (g, c) = up(&mut n, client, i * 3, 0, &mut Chunks(vec![chunk(1, i as u8)]), |_, _| false);
+        assert_eq!(g, Ok(1));
+        client = c;
+    }
+    let list = |n: &mut Node, client: Client, from: u32, lose: usize| {
+        let mut l = Listing::new(client, from);
+        let (mut msg, mut seen, mut pages, mut k) = (vec![0u8; 256], vec![], 0, 0);
+        while let Some(len) = l.next(&mut msg).unwrap() {
+            let (answer, bulk) = n.call(&msg[..len], &[]);
+            assert!(bulk.is_empty(), "a list sends no bulk data");
+            k += 1;
+            if lose != 0 && k % lose == 0 {
+                continue;
+            }
+            let page = l.answer(&answer).unwrap();
+            let last = page.last;
+            pages += 1;
+            let before = seen.len();
+            for e in page {
+                assert_eq!((e.generation, e.chunks, e.manifest), (1, 1, &b"a manifest"[..]));
+                seen.push(e.object);
+            }
+            assert!(last || seen.len() > before, "a page that is not the last holds something");
+        }
+        (seen, pages, l.client())
+    };
+    let all: Vec<u32> = (1..=20).map(|i| i * 3).collect();
+    let (seen, pages, client) = list(&mut n, client, 0, 0);
+    // 8 a page at most: 8, 8, 4.
+    assert_eq!((seen, pages), (all.clone(), 3));
+    // From the middle; and with every second answer lost.
+    assert_eq!(list(&mut n, client, 31, 0).0, all[10..].to_vec());
+    let (seen, pages, mut client) = list(&mut n, client, 0, 2);
+    assert_eq!((seen, pages), (all.clone(), 3));
+    // The volume's state, then a delete on the generation seen, and the list without it.
+    let mut msg = vec![0u8; 256];
+    let (len, request) = client.storage_status(&mut msg).unwrap();
+    let before = status(&n.call(&msg[..len], &[]).0, request).unwrap();
+    assert_eq!((before.blocks, before.secondary), (8192, 0));
+    // In use counts the engine's own blocks and what a reclaim has not freed yet, not only the 20 chunks.
+    assert!(before.used > 20 && before.used < before.blocks, "{before:?}");
+    // On a generation it has not seen: refused, and the object stays.
+    let (len, request) = client.delete_object(&mut msg, 30, 7).unwrap();
+    assert!(matches!(deleted(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(..))));
+    let (len, request) = client.delete_object(&mut msg, 30, 1).unwrap();
+    let root = deleted(&n.call(&msg[..len], &[]).0, request).unwrap();
+    assert!(root > before.root_generation);
+    // An answer to another request is not this one's.
+    let (len, request) = client.storage_status(&mut msg).unwrap();
+    let answer = n.call(&msg[..len], &[]).0;
+    assert_eq!(status(&answer, request + 1), Err(Error::Answer));
+    assert_eq!(status(&answer, request).unwrap().root_generation, root);
+    let (seen, _, client) = list(&mut n, client, 0, 0);
+    assert_eq!(seen, all.iter().copied().filter(|o| *o != 30).collect::<Vec<_>>());
+    // Another namespace sees none of it.
+    assert_eq!(list(&mut n, Client::new(2), 0, 0).0, Vec::<u32>::new());
+    let _ = client;
+}
+
+#[test]
+fn a_page_ends_where_the_answer_does() {
+    use hsp_client::Listing;
+    let mut n = node();
+    let mut client = Client::new(1);
+    // Manifests of 900 bytes: one fits a 1,400-byte answer.
+    let manifest = vec![0x5au8; 900];
+    for object in 1..=3u32 {
+        let mut src = Chunks(vec![chunk(1, object as u8)]);
+        let mut hashes = vec![[0u8; 32]; 1];
+        let mut u = Upload::new(client, object, 0, WINDOW, &manifest, &mut hashes);
+        assert_eq!(finish(&mut n, &mut u, &mut src).0, Ok(1));
+        client = u.client();
+    }
+    let mut l = Listing::new(client, 0);
+    let (mut msg, mut seen, mut pages) = (vec![0u8; 256], vec![], 0);
+    while let Some(len) = l.next(&mut msg).unwrap() {
+        let page = n.call(&msg[..len], &[]).0;
+        let page = l.answer(&page).unwrap();
+        pages += 1;
+        seen.extend(page.map(|e| (e.object, e.manifest.len())));
+    }
+    assert_eq!((seen, pages), (vec![(1, 900), (2, 900), (3, 900)], 3));
+}
