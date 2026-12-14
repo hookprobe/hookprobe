@@ -8857,6 +8857,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = shield::profile_selftest();
         let _ = shield::levels_selftest();
         let _ = dga::selftest();
+        let _ = rules::r119_v6_selftest(); // Neuro doc 105 R-119b: rule 119 keyed per device for IPv6 queries
         let _ = ioc::selftest();
         let _ = oui::selftest();
         let _ = lanrelay::selftest();

@@ -1543,7 +1543,12 @@ pub fn exfil_verdict(src: u32, dst: u32, bytes: u64) -> Option<Verdict> {
 /// `Some(Observe)` (detected, PASS). `src` is attributed from the frame for the SOAR alert.
 pub fn dns_verdict(frame: &[u8]) -> Option<Verdict> {
     if crate::behavioral::dns_qname_anomaly(frame)? {
-        let src = crate::net::eth_ipv4_src(frame);
+        // Neuro doc 105 R-119b (operator go 2026-12-14): an IPv6 query has no IPv4 source. `fire` already names the
+        // device in the EVENT (audit D1, `V6_ATTR`), but the refire and corroboration keys were 0 for every IPv6
+        // client: one event per cooldown for all of them together. Key them on the same device attribution. With
+        // no attribution (a caller outside `with_v6_attr`) the key stays 0, as before.
+        let v4 = crate::net::eth_ipv4_src(frame);
+        let src = if v4 == 0 { V6_ATTR.load(core::sync::atomic::Ordering::Relaxed) } else { v4 };
         Some(behavioral_verdict(RULE_DNS, src, crate::corroboration::AXIS_DNS))
     } else {
         None // parsed as DNS but the name is normal
@@ -2366,6 +2371,85 @@ pub fn rm13_selftest() -> bool {
     arch_aarch64::_print(format_args!(
         " [P-rm13] {} — R-M3 rule 121 incumbent: first sight alerts {} own router silent x50 {} lifetime-0 router once {} challenger keeps alerting {} per-port {} takeover after expiry {} | R-M1 rule 130 half-open flood at 15/s/source over at SYN {} (want {}) answered service never {} self-reverting {} | rule 131 reflection over at {} (want {}) multicast NOTIFYs never add up {} one source storming counted {} reflection ports {} | observe-only {}\n",
         if pass { "PASS" } else { "FAIL" }, first, quiet, br_once, rogue, other_port, takeover, over_at, lim + 1, !legit_over, reverts, refl_over, rl + 1, !notify_over, storm_over, ports, observe
+    ));
+    pass
+}
+
+/// `[P-r119-v6]` — Neuro doc 105 R-119b: rule 119 for IPv6 queries is keyed per device, not once for all IPv6
+/// clients. Two devices' anomalous IPv6 queries inside one cooldown give two events, each naming its device; the
+/// same device again gives none; an IPv4 query is keyed on its address as before.
+pub fn r119_v6_selftest() -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    // an IPv6 or IPv4 UDP query to port 53 for a one-label name
+    fn query(v6: bool, last: u8, qname: &[u8], out: &mut [u8; 200]) -> usize {
+        out.fill(0);
+        out[..6].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x01]);
+        out[6..12].copy_from_slice(&[0x02, 0, 0, 0, 0x77, last]);
+        let dns = 12 + 1 + qname.len() + 1 + 4;
+        let udp = 8 + dns;
+        let l4 = if v6 {
+            out[12..14].copy_from_slice(&[0x86, 0xdd]);
+            out[14] = 0x60;
+            out[18..20].copy_from_slice(&(udp as u16).to_be_bytes());
+            out[20] = 17;
+            out[21] = 64;
+            out[22..24].copy_from_slice(&[0xfd, 0x00]);
+            out[37] = last; // source fd00::<last>
+            out[38..40].copy_from_slice(&[0xfd, 0x00]);
+            out[53] = 0x53; // destination fd00::53
+            54
+        } else {
+            out[12..14].copy_from_slice(&[0x08, 0x00]);
+            out[14] = 0x45;
+            out[16..18].copy_from_slice(&((20 + udp) as u16).to_be_bytes());
+            out[22] = 64;
+            out[23] = 17;
+            out[26..30].copy_from_slice(&[10, 99, 0, last]);
+            out[30..34].copy_from_slice(&[10, 99, 0, 1]);
+            34
+        };
+        out[l4..l4 + 2].copy_from_slice(&40_000u16.to_be_bytes());
+        out[l4 + 2..l4 + 4].copy_from_slice(&53u16.to_be_bytes());
+        out[l4 + 4..l4 + 6].copy_from_slice(&(udp as u16).to_be_bytes());
+        let q = l4 + 8 + 12;
+        out[q] = qname.len() as u8;
+        out[q + 1..q + 1 + qname.len()].copy_from_slice(qname);
+        l4 + udp
+    }
+    const TUNNEL: &[u8] = b"mfrgg2dfmzqwy3dpn5xhi4tvmqqgk3tenb2giz3fmvqxezlgnfxgk2a";
+    let (dev_a, dev_b) = (0x0a63_0041u32, crate::srckey::v6_only(&[0x02, 0, 0, 0, 0x77, 0x42])); // a lease; an IPv6-only device
+    let mut f = [0u8; 200];
+    let last = |rule: u16| crate::events::peek_last().filter(|e| e.rule_id == rule).map(|e| e.src);
+    let sup = || COOL_SUPPRESSED.load(Relaxed);
+    // the analytic sees the IPv6 query at all
+    let n = query(true, 0x41, TUNNEL, &mut f);
+    let parsed = crate::behavioral::dns_qname_anomaly(&f[..n]) == Some(true);
+    let normal = {
+        let mut g = [0u8; 200];
+        let m = query(true, 0x41, b"google", &mut g);
+        crate::behavioral::dns_qname_anomaly(&g[..m]) == Some(false)
+    };
+    // device A, then device B inside A's cooldown: two events, each names its device
+    let s0 = sup();
+    let va = with_v6_attr(dev_a, false, || dns_verdict(&f[..n]));
+    let a_named = va.is_some() && last(RULE_DNS) == Some(dev_a);
+    let n = query(true, 0x42, TUNNEL, &mut f);
+    let vb = with_v6_attr(dev_b, false, || dns_verdict(&f[..n]));
+    let b_named = vb.is_some() && dev_b != 0 && dev_b != dev_a && last(RULE_DNS) == Some(dev_b) && sup() == s0;
+    // device A again: its own cooldown holds (no new event), and so does B's
+    let n = query(true, 0x41, TUNNEL, &mut f);
+    let _ = with_v6_attr(dev_a, false, || dns_verdict(&f[..n]));
+    let a_cooled = sup() == s0 + 1 && last(RULE_DNS) == Some(dev_b);
+    // an IPv4 query is keyed on its address, with or without an IPv6 attribution around it
+    let n = query(false, 0x43, TUNNEL, &mut f);
+    let v4 = with_v6_attr(dev_a, false, || dns_verdict(&f[..n]));
+    let v4_named = v4.is_some() && last(RULE_DNS) == Some(0x0a63_0043) && sup() == s0 + 1;
+    // observe-only, every time
+    let observe = [va, vb, v4].iter().all(|v| matches!(v, Some(Verdict::Observe)));
+    let pass = parsed && normal && a_named && b_named && a_cooled && v4_named && observe;
+    arch_aarch64::_print(format_args!(
+        " [P-r119-v6] {} — rule 119 for IPv6 queries is keyed per device (Neuro doc 105 R-119b): the analytic reads an IPv6 query={} and passes a normal name={} | device A's anomalous IPv6 query raises an event naming A={} | device B's, inside A's cooldown, raises one naming B (it was suppressed under the shared key 0)={} | A again is held by A's own cooldown={} | an IPv4 query is keyed on its address={} | all observe-only={}\n",
+        if pass { "PASS" } else { "FAIL" }, parsed, normal, a_named, b_named, a_cooled, v4_named, observe
     ));
     pass
 }
