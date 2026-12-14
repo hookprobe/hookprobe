@@ -19,7 +19,7 @@ This note records what was built and what was tested. It does not change ADR 005
 
 ## Step 2: HQCFG1 bundle (`kernel/src/cfgbundle.rs`)
 
-Pure verification with no heap. The byte layout matches `os/kernel/tools/hqcfg.py` and the browser builder through the shared vectors (`os/kernel/tools/vectors/hqcfg-vectors.json`, 24 cases). Run `tools/vectors/hqcfg-vectors-rs.py` to regenerate `kernel/src/testdata/hqcfg_vectors.rs`. Schema 1.0 accepts only kinds 1 (wan), 4 (wifi) and 5 (policy).
+Pure verification with no heap. The byte layout matches `os/kernel/tools/hqcfg.py` and the browser builder through the shared vectors (`os/kernel/tools/vectors/hqcfg-vectors.json`, 24 cases). Run `os/kernel/tools/vectors/hqcfg-vectors-rs.py` to regenerate `os/kernel/kernel/src/testdata/hqcfg_vectors.rs`. Schema 1.0 accepts only kinds 1 (wan), 4 (wifi) and 5 (policy).
 
 Status: built, QEMU (`[P-cfgbundle]` 24/24).
 
