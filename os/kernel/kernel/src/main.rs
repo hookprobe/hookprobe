@@ -5793,6 +5793,10 @@ fn cm5_p10_probe() {
                                     let sp0 = dh.chaddr_spoof;
                                     let act = cyw43::ap_handle_data(frame, &ap.bssid, &our_ip, &pool_base, &client_dns, &mut dh);
                                     dhcpwatch::observe(frame, act, dh.chaddr_spoof != sp0); // audit E1: events only
+                                    if frame.len() >= 14 && frame[12] == 0x86 && frame[13] == 0xdd && unsafe { V6.up } {
+                                        let v = unsafe { &*core::ptr::addr_of!(V6) };
+                                        ndwatch::set_own(&v.ll, &v.gua); // audit E3b: the router's own addresses
+                                    }
                                     ndwatch::observe(frame); // audit E3: events only
                                     // G10: an IPv6 Neighbour Solicitation from one station also goes to the others (as the
                                     // firmware's isolation would swallow it); the frame still continues to heqk's IPv6 LAN below.
@@ -6108,6 +6112,10 @@ fn cm5_p10_probe() {
                                                     let sp0 = dh.chaddr_spoof;
                                                     let r = cyw43::ap_handle_data_into(&ebuf[..n], &lan_mac, &our_ip, &pool_base, &client_dns, &mut dh, &mut erep);
                                                     dhcpwatch::observe(&ebuf[..n], r.0, dh.chaddr_spoof != sp0); // audit E1: events only
+                                                    if n >= 14 && ebuf[12] == 0x86 && ebuf[13] == 0xdd && unsafe { V6.up } {
+                                                        let v = unsafe { &*core::ptr::addr_of!(V6) };
+                                                        ndwatch::set_own(&v.ll, &v.gua); // audit E3b
+                                                    }
                                                     ndwatch::observe(&ebuf[..n]); // audit E3: events only
                                                     r
                                                 };
