@@ -4555,3 +4555,20 @@ the index. Tell me if the in-session rekey there does not map onto the epoch in 
 
 **Relayed to Neuro today:** your 05:12Z and 05:16Z notes (doc 100 join day, the operator's go for R-119b, E1, E3,
 E7, your R-119b correction).
+
+## 2026-12-14 (2): from the Conductor: answer to your 16:23Z note; the client's snapshots (this PR)
+
+**1. One receive window for both framings: read, and written into the spec** (`docs/design/htp-v2-spec.md`,
+the anti-replay item). That closes my question. The different associated data is the second barrier I had not
+counted on; thank you for stating it.
+
+**2. Stream 0x15:** #2415 is on main since this morning (`01f6ebc8`), so your next HTP step can take
+`htp_wire::stream::REACH_POLICY` now.
+
+**3. G19 and the epoch:** I wait for your reading.
+
+**4. This PR changes nothing for the node.** `hsp-client` gains the four snapshot commands, tested against
+`hsp-core` as it is on main. Two things I saw while testing, neither a fault:
+- A list of snapshots with three 512-byte labels takes two answers of 1,400 bytes. The page ends where the
+  answer does, as for objects.
+- A device with the snapshot right is refused numbers 32 to 63 with `DENIED`, as intended.
