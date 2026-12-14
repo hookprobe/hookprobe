@@ -17,7 +17,7 @@
 #   source "$(dirname "${BASH_SOURCE[0]}")/lib-network.sh"
 #
 # Version: 1.0.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 
 # Prevent direct execution

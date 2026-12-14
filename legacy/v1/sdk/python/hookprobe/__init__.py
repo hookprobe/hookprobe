@@ -27,7 +27,7 @@ Quick start:
 
 __version__ = "0.1.0"
 __author__ = "HookProbe Team"
-__license__ = "AGPL-3.0"
+__license__ = "LicenseRef-HookProbe-HRL-1.0"
 
 # Re-export core modules
 try:

@@ -112,7 +112,7 @@ BootROM ──(strap: FSPI1_M1)──▶ idbloader @ SPI 0x8000 (rksd): rkbin DD
 | BL31 | **upstream TF-A ≥ v2.13** `plat/rockchip/rk3576`: PSCI CPU_ON/SYSTEM_RESET/SYSTEM_OFF + **SCMI clock server** (ARMCLK_L/B, DVFS) | trustedfirmware.org | BSD, open |
 | BL32 | none (no OP-TEE). rkbin BL32 is a raw blob that mainline binman can't package | n/a | n/a |
 | BL33 | U-Boot proper, then `booti` of hboot | mainline | open |
-| hboot → heqk | our signed chain, unchanged crypto | os/kernel/hboot | AGPL |
+| hboot → heqk | our signed chain, unchanged crypto | os/kernel/hboot | HRL |
 
 **Rules learned from the field:**
 - **Never mix a rkbin MINIALL loader (1 GHz hrtimer via boot1 `WORD_2=0x100`) with a mainline-packaged chain**

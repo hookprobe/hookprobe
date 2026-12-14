@@ -20,7 +20,7 @@ Requirements:
 - Network access to mDNS multicast (224.0.0.251:5353)
 
 Author: HookProbe Team
-License: AGPL v3.0
+License: HRL-1.0
 """
 
 import subprocess

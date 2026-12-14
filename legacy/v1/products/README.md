@@ -286,4 +286,4 @@ All products use the same transparent infrastructure from `shared/`:
 
 HTP-DSM-NEURO-QSECBIT-NSE: The Future of Endpoint Security
 
-AGPL-3.0, with a commercial license available
+HRL-1.0, with a commercial license available

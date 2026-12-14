@@ -210,7 +210,7 @@ need to test this product's own authentication, capability checks and parsers.
 
 - The HSP specification is published; security does not depend on it being secret.
 - Primitives and constructions are established ones with RFC test vectors; none is invented (ADR 0081).
-- Node and client source is published under AGPL-3.0; reproducible builds are a requirement for both (not yet
+- Node and client source is published under HRL-1.0; reproducible builds are a requirement for both (not yet
   established for any storage component).
 - Independent penetration testing and a cryptographic review before release.
 - Crash-recovery tests published with their results.

@@ -3,7 +3,7 @@
 # backend-setup.sh
 # HookProbe Mesh Cloud Backend Deployment
 # Version: 5.0
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 # Deploys Apache Doris cluster for multi-tenant Mesh backend
 # Cross-compatible: RHEL, Ubuntu, Fedora, CentOS Stream
@@ -517,7 +517,7 @@ deploy_grafana() {
 main() {
     log "============================================================"
     log "HookProbe Mesh Cloud Backend Deployment"
-    log "Version: 5.0 | License: AGPL-3.0"
+    log "Version: 5.0 | License: HRL-1.0"
     log "============================================================"
     log "OS: $OS_NAME $OS_VERSION"
     log "Host: $LOCAL_HOST_IP"

@@ -2,7 +2,7 @@
 """
 qsecbit-agent.py - HookProbe Qsecbit Monitoring Daemon
 Version: 5.1.0
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 
 Long-running daemon for:
 - Energy monitoring (RAPL + per-PID tracking)

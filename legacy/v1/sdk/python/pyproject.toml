@@ -15,7 +15,7 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Topic :: Security",
-    "License :: OSI Approved :: GNU Affero General Public License v3",
+    "License :: OSI Approved :: HookProbe Home and Research License 1.0",
     "Programming Language :: Python :: 3",
 ]
 dependencies = []

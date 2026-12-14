@@ -3,7 +3,7 @@
 # backend-network-config.sh
 # HookProbe MESH Cloud Backend Configuration
 # Version: 5.0
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 # This configuration is for the centralized MESH backend that receives
 # data from multiple edge HookProbe deployments.
@@ -106,7 +106,7 @@ IP_NGINX="10.100.4.14"
 IMAGE_DORIS="apache/doris:2.1.0"                                    # Apache 2.0
 IMAGE_KAFKA="docker.io/bitnami/kafka:3.6"                          # Apache 2.0
 IMAGE_VECTOR="docker.io/timberio/vector:latest-alpine"             # Apache 2.0
-IMAGE_GRAFANA="docker.io/grafana/grafana:11.4.0"                   # AGPL-3 (service use OK)
+IMAGE_GRAFANA="docker.io/grafana/grafana:11.4.0"                   # HRL-1.0 (service use OK)
 IMAGE_POSTGRES="docker.io/postgres:16-alpine"                      # PostgreSQL License
 IMAGE_KEYCLOAK="quay.io/keycloak/keycloak:23.0"                    # Apache 2.0
 IMAGE_REDIS="docker.io/redis:7-alpine"                              # BSD-3-Clause

@@ -22,7 +22,7 @@
 #   ./network-filter-manager.sh status
 #
 # Version: 1.0.0
-# License: AGPL-3.0
+# License: HRL-1.0
 
 set -e
 

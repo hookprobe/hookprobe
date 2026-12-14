@@ -8,7 +8,7 @@ Configuration file: /etc/guardian/guardian.yaml
 
 Author: HookProbe Team
 Version: 5.0.0 Cortex
-License: AGPL-3.0 - see LICENSE in this directory
+License: HRL-1.0 - see LICENSE in this directory
 """
 
 import os

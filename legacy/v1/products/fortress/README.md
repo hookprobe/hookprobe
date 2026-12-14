@@ -658,7 +658,7 @@ curl http://localhost:5678/healthz
 ## License
 
 Fortress is dual-licensed:
-- **AGPL v3.0** for open source use
+- **HRL-1.0** for open source use
 - **Commercial License** for SaaS/OEM use
 
 See `LICENSING.md` in the project root for details.

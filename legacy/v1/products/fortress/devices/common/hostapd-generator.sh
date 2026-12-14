@@ -16,7 +16,7 @@
 #   - hostapd version detection (WiFi 6 requires 2.9+, WiFi 7 requires 2.11+)
 #
 # Version: 1.1.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 
 set -e

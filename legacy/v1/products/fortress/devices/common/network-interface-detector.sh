@@ -14,7 +14,7 @@
 #   WWAN:      wwan0, wwp0s20f0u4 (double 'w' prefix)
 #
 # Version: 1.0.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 
 set -e

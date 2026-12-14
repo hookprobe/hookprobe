@@ -10,7 +10,7 @@
 -- 4. Device identifier correlation (Option 55, 61, mDNS)
 --
 -- Version: 5.6.0
--- License: AGPL-3.0
+-- License: HRL-1.0
 
 -- ============================================================
 -- TRANSACTION WRAPPER: Ensures atomic migration

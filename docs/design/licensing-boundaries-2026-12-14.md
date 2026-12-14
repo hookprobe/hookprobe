@@ -6,7 +6,7 @@
 
 ## The constraint that shapes everything
 
-Every file in this repository up to ADR 0086 has been public under AGPL-3.0-only, in git history and in 10 forks.
+Every file in this repository up to ADR 0086 has been public under HRL-1.0, in git history and in 10 forks.
 Moving a directory to a private repository **protects only the work done after the move**. No history rewrite or
 force-push is proposed; it would not reach the forks and would break every clone. The value of a split is that new
 weights, intelligence, PoP control-plane work and provisioning stop landing in public.

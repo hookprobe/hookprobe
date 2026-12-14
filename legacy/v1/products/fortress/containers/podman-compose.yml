@@ -46,7 +46,7 @@
 #   - VXLAN tunnels for mesh connectivity
 #
 # Version: 5.5.0
-# License: AGPL-3.0
+# License: HRL-1.0
 
 version: '3.8'
 

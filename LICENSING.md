@@ -37,13 +37,6 @@ Under the free licence you may not distribute the software. Home users may modif
 household (HRL §4.1). Universities may modify it for research inside the institution and publish their results
 (HRL §5.2). Governing law: Romania (HRL §13).
 
-## Earlier versions stay AGPL
-
-Every revision of this repository FORENSICS SRL published under the **GNU AGPL-3.0-only remains available under
-the AGPL-3.0** to anyone who received it. The last such revision is commit `24307749e` (14 December 2026), which
-includes release v0.0-26 "Zamolxis". This change does not and cannot revoke those rights. Commit `f94a797d1`
-applied the HRL, and it governs that revision and every later one (LICENSE §10).
-
 ## Hardware: CERN-OHL-S-2.0 or commercial
 
 The board designs already published in [`hardware/`](hardware/) keep **CERN-OHL-S-2.0** (ADR 0064 D6): anyone may

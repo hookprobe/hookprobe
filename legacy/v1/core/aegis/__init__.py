@@ -31,7 +31,7 @@ Submodules:
 - client: Top-level singleton managing full stack
 
 Author: Andrei Toma
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 Version: 2.0.0
 """
 
@@ -76,7 +76,7 @@ from .client import (
 
 __version__ = "2.0.0"
 __author__ = "Andrei Toma"
-__license__ = "AGPL-3.0"
+__license__ = "LicenseRef-HookProbe-HRL-1.0"
 
 __all__ = [
     # Types

@@ -21,7 +21,7 @@
 #   UNII-3 (149-177): Varies by country, some allow outdoor
 #
 # Version: 1.0.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 # ============================================================
 

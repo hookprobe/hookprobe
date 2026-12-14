@@ -9,7 +9,7 @@ This is the digital immune system: it inflames proportionally to threat
 severity and self-heals via the Bayesian recovery loop.
 
 Author: Andrei Toma
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 Version: 2.0.0
 """
 

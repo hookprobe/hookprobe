@@ -16,7 +16,7 @@
 #   ./netplan-ovs-generator.sh remove
 #
 # Version: 5.1.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 
 set -e

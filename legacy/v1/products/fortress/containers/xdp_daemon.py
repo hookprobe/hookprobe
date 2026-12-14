@@ -6,7 +6,7 @@ Provides high-performance packet filtering at the kernel level.
 Exposes metrics via Prometheus and HTTP API for IP blocking.
 
 Author: Andrei Toma
-License: AGPL-3.0
+License: HRL-1.0
 Version: 5.5.0
 """
 

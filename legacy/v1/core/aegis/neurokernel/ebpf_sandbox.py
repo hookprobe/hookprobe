@@ -9,7 +9,7 @@ Full network-namespace sandbox (Phase 3) will test against synthetic
 traffic to verify correct drop/pass behavior.
 
 Author: Andrei Toma
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 Version: 1.0.0
 """
 

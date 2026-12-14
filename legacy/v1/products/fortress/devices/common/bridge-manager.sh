@@ -17,7 +17,7 @@
 # OpenFlow rules handle Network Access Control (NAC).
 #
 # Version: 5.2.0
-# License: AGPL-3.0
+# License: HRL-1.0
 #
 # ============================================================
 

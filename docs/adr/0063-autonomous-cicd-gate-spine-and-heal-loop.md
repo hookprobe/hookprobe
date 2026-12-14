@@ -72,7 +72,7 @@ stricter: `baselines/clippy.json` (per crate × lint, counts may only fall) and
 
 ### D4 · G4 — RustSec is the source of truth for Rust advisories
 `cargo-deny` with one policy (`tools/ci/deny.toml`) over every lockfile: vulnerabilities and
-yanked crates fatal; permissive AGPL-compatible licences only; crates.io only; every exception
+yanked crates fatal; permissive licences only; crates.io only; every exception
 carries a reason + re-review trigger. npm audit (prod, high+) and CycloneDX SBOMs (syft) per
 lockfile. G4r: the shipped `prod` kernel must build bit-identically twice (ADR 0036 Rung 1).
 

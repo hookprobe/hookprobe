@@ -10,7 +10,7 @@ Provides protection for devices on untrusted networks:
 
 Author: HookProbe Team
 Version: 5.0.0
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 """
 
 from .mobile_network_protection import (

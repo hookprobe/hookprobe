@@ -2,7 +2,7 @@
 """
 QSecBit Fortress Agent - Unified Threat Engine
 Version: 5.3.0
-License: AGPL-3.0
+License: HRL-1.0
 
 Fortress-enhanced QSecBit with:
 - L2-L7 Layer Threat Detection (NAPSE integration)

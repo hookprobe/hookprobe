@@ -2,7 +2,7 @@
 #
 # HookProbe Guardian Uninstall Script
 # Version: 5.4.0
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 # Removes all Guardian components:
 # - Podman containers (WAF, Neuro)

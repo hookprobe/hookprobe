@@ -129,7 +129,7 @@ efficiency (`NEURO_ARCHITECTURE_COMPARISON.md`).
 | Hailo-10H on CM5-on-heqk | no driver; revisit on the RK3588 board |
 | Federated learning of LLMs | federate only small L1 heads, later |
 | Ollama in the device stack | extra overhead and RAM over llama.cpp (secondary evidence) with no capability HookProbe needs |
-| Shipping LFM2/2.5/3, Gemma 3/3n, Llama 3.2, Hunyuan, OpenLLM-Ro weights | licence: LFM revenue cap (≥ US$10M); Gemma Terms / Llama AUP pass-through conflicts with shipping inside AGPL images; Hunyuan excludes the EU; OpenLLM-Ro is non-commercial |
+| Shipping LFM2/2.5/3, Gemma 3/3n, Llama 3.2, Hunyuan, OpenLLM-Ro weights | licence: LFM revenue cap (≥ US$10M); Gemma Terms / Llama AUP pass-through conflicts with shipping inside HRL images; Hunyuan excludes the EU; OpenLLM-Ro is non-commercial |
 | Distilling from Gemma, Llama, OpenAI or Anthropic outputs | derivative-model or anti-competition terms; use Apache-2.0 teachers |
 
 ## 5. Findings by evidence class

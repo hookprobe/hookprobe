@@ -2,7 +2,7 @@
 # Production WSGI server settings for Flask application
 #
 # Version: 5.5.0
-# License: AGPL-3.0
+# License: HRL-1.0
 
 import os
 import multiprocessing

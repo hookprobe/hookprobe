@@ -274,7 +274,7 @@ Nothing beyond the first five lines of any upstream file was read.
 ## Open questions
 
 1. **GPL-2.0-only versus GPL-2.0-or-later.** `pcie-brcmstb.c`, `bcm2835_wdt.c`, `pinctrl-bcm2712.c`,
-   `broadcom.c` and the MMC core are "or later". That may matter for AGPL-3.0 distribution. It does not help
+   `broadcom.c` and the MMC core are "or later". That may matter for HRL-1.0 distribution. It does not help
    the commercial licence. `rtl8111.rs` and `watchdog.rs` are class D here either way. Counsel decides.
 2. **Quoted upstream lines in comments.** `gem.rs` (:245–:246, :1055–:1058, :1994–:1999) and
    `arch-aarch64/src/mailbox.rs` (:134–:140) carry what the comments present as source lines of GPL files.

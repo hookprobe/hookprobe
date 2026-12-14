@@ -7,7 +7,7 @@
 # Actions: Honeypot redirection, SNAT rules, Email alerts
 #
 # Author: HookProbe Team
-# License: AGPL-3.0 - see LICENSE file
+# License: HRL-1.0 - see LICENSE file
 #
 
 set -euo pipefail

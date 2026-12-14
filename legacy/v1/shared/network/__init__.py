@@ -7,7 +7,7 @@ Provides network infrastructure components used across multiple product tiers:
 
 Author: HookProbe Team
 Version: 5.0.0
-License: AGPL-3.0 - see LICENSE file
+License: HRL-1.0 - see LICENSE file
 """
 
 from .segmentation import (

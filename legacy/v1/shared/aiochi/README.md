@@ -3,7 +3,7 @@
 *"Your network speaks human now."*
 
 **Version**: 1.0.0
-**License**: AGPL-3.0
+**License**: HRL-1.0
 
 ---
 
@@ -218,8 +218,8 @@ new_device:
 
 ## License
 
-AIOCHI is licensed under **AGPL-3.0** (relicensed to AGPL-3.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`). A commercial license is available for SaaS/OEM use
-without AGPL obligations.
+AIOCHI is licensed under **HRL-1.0** (relicensed to HRL-1.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`). A commercial license is available for SaaS/OEM use
+outside the HRL's free-use terms.
 
 Contact: qsecbit@hookprobe.com
 

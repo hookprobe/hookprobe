@@ -6,7 +6,7 @@
 # Run:   podman run -d -p 8443:8443 -v /etc/hookprobe:/etc/hookprobe:ro fts-web
 #
 # Version: 5.5.0
-# License: AGPL-3.0
+# License: HRL-1.0
 
 FROM python:3.11-slim-bookworm AS builder
 

@@ -58,7 +58,7 @@ precondition is **ADR 0071's acceptance** by the operator. Steps after that: (1)
 |---|---|
 | 1. Segment size from the header | **Yes.** `verify_model`, the per-segment verify of the p3 load (design note C2), and `worker-engine`'s copy and in-place paths take `header().segment_size()`. The gate model's 64 KiB keeps working; ftFg's 2 MiB segments (551 of them) are accepted. |
 | 2. Arena for context 4096 | **Two workers at 4096**, as you recommend. The arena cap becomes `reserve()`'s figure (473.6 MiB for ftFg) plus the header page, both arenas in GB3 (0xC000_0000..4 GiB): about 947 MiB of the 1 GiB. `MAX_CTX` stays 4096. |
-| 3. Licence string | Closed by the operator's decision (`AGPL-3.0-only`); `Trust` needs no change. The Qwen3 Apache-2.0 notice next to the model is a release-engineering item, not kernel. |
+| 3. Licence string | Closed by the operator's decision (`LicenseRef-HookProbe-HRL-1.0`); `Trust` needs no change. The Qwen3 Apache-2.0 notice next to the model is a release-engineering item, not kernel. |
 | Budgets (`per_call_compute_ms`, `max_compute_ms_total`) | Agreed: no change before the A76 tokens/s figure. `[P-model-real]` produces it; then `jobissue` takes its two budgets from the same figure you use for `MAX_COMPUTE_MS`. |
 
 **What `[P-model-real]` needs from you:** the CM5 candidate `ftFg-q4km-4096-cm5.hnx` (sha256 `c5214f05…3961c3`,

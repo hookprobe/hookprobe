@@ -14,7 +14,7 @@
   <a href="https://github.com/hookprobe/hookprobe/network/members"><img src="https://img.shields.io/github/forks/hookprobe/hookprobe?style=flat-square&color=00ff9d" alt="Forks"/></a>
   <a href="https://github.com/hookprobe/hookprobe/issues"><img src="https://img.shields.io/github/issues/hookprobe/hookprobe?style=flat-square&color=ffaa00" alt="Issues"/></a>
   <img src="https://img.shields.io/badge/Version-5.1_Neural-00e5ff?style=flat-square" alt="Version 5.1 Neural"/>
-  <a href="https://github.com/hookprobe/hookprobe/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-AGPL_v3.0-blue?style=flat-square" alt="AGPL License"/></a>
+  <a href="https://github.com/hookprobe/hookprobe/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-HookProbe_HRL--1.0-blue?style=flat-square" alt="HRL License"/></a>
 </p>
 
 <p align="center">
@@ -439,7 +439,7 @@ The demo dashboard gives you hands-on access to:
 
 ### Open Source Foundation
 
-The majority of HookProbe is open source under AGPL v3.0:
+The majority of HookProbe is source-available under HRL-1.0:
 - Deployment scripts and configuration
 - Guardian product tier
 - Mesh communication layer
@@ -449,7 +449,7 @@ The majority of HookProbe is open source under AGPL v3.0:
 
 ### Documented Innovations
 
-Our core components (Qsecbit algorithm, Neural Resonance protocol, dnsXai classifier, AIOCHI cognitive layer, SLA AI business continuity) are clearly documented and, since 2026-11-14, AGPL-3.0 like the rest. You can understand *what* they do and *why* - the implementation is protected, but the purpose is transparent.
+Our core components (Qsecbit algorithm, Neural Resonance protocol, dnsXai classifier, AIOCHI cognitive layer, SLA AI business continuity) are clearly documented and, since 2026-11-14, HRL-1.0 like the rest. You can understand *what* they do and *why* - the implementation is protected, but the purpose is transparent.
 
 ### Privacy by Architecture
 
