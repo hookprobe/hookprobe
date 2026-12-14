@@ -107,7 +107,8 @@ class _Tracer:
             tracemod = self.tracemod = _trace_module()
             self.parent = cfg.get("parent_span_id")
             self.em = tracemod.Emitter(cfg["path"], cfg.get("producer", "agent"), cfg["trace_id"], cfg["run"],
-                                       cfg.get("actor") or {"kind": "agent", "id": "claude"})
+                                       cfg.get("actor") or {"kind": "agent", "id": "claude"},
+                                       problems_path=cfg.get("problems_path"))
             self.ok = self.em.ok
         except Exception:  # noqa: BLE001
             self.ok, self.em = False, None

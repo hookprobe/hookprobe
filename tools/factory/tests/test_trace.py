@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -174,7 +175,7 @@ class ValidatorTest(Scratch):
 
     def test_closed_lists_and_types(self):
         lines = self.merged()
-        self.assertProblem(self.mutate(lines, 0, lambda e: e["op"].update(name="job.started")), "not a v1 event name")
+        self.assertProblem(self.mutate(lines, 0, lambda e: e["op"].update(name="job.begun")), "not a v1 event name")
         self.assertProblem(self.mutate(lines, 0, lambda e: e["op"].update(status="done")), "op.status")
         self.assertProblem(self.mutate(lines, 0, lambda e: e["actor"].update(kind="robot")), "actor.kind")
         self.assertProblem(self.mutate(lines, 0, lambda e: e.pop("prev")), "missing `prev`")
@@ -342,11 +343,17 @@ class SchemaFile(unittest.TestCase):
         self.assertEqual(p["trace"]["properties"]["trace_id"]["pattern"], tr.TRACE_ID_RX.pattern)
 
     def test_the_adr_lists_are_the_ones_implemented(self):
-        # ADR 0085 D2, verbatim: the closed list of v1 event names and the op.status values.
-        adr_names = ("run.claimed run.blocked run.ended context.assembled model.request model.result tool.invoked "
-                     "tool.completed patch.created scope.checked guard.checked gate.ran review.ended pr.opened "
-                     "human.merged human.closed budget.checked lesson.proposed trace.incomplete").split()
+        # ADR 0085 D2, verbatim: the closed list of v1 event names and the op.status values. T1 added
+        # job.started and job.ended (an envelope change: the ADR, the schema and these constants together).
+        adr_names = ("run.claimed run.blocked run.ended job.started job.ended context.assembled model.request "
+                     "model.result tool.invoked tool.completed patch.created scope.checked guard.checked gate.ran "
+                     "review.ended pr.opened human.merged human.closed budget.checked lesson.proposed "
+                     "trace.incomplete").split()
         self.assertEqual(sorted(adr_names), sorted(tr.EVENT_NAMES))
+        with open(os.path.join(ROOT, "docs", "adr", "0085-factory-trace-contract.md"), encoding="utf-8") as f:
+            adr = " ".join(f.read().split())
+        para = adr[adr.index("Event names in v1 are a closed list"):adr.index("A new name is an envelope change")]
+        self.assertEqual(sorted(re.findall(r"`([a-z]+\.[a-z]+)`", para)), sorted(tr.EVENT_NAMES))
         self.assertEqual(set("started ok failed blocked skipped unknown not_recorded".split()), set(tr.OP_STATUSES))
         self.assertEqual(set("job agent reviewer guard gate person bot".split()), set(tr.ACTOR_KINDS))
 

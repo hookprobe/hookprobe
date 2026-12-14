@@ -606,10 +606,12 @@ class Workflows(unittest.TestCase):
         jobs = doc["jobs"]
         for jid in ("agent", "review"):
             self.assertEqual(jobs[jid]["outputs"]["gateway"], "${{ steps.run.outputs.gateway }}")
-        e = jobs["record"]["steps"][-1]["env"]
+        rec = [st for st in jobs["record"]["steps"] if "run.py record" in str(st.get("run", ""))]
+        self.assertEqual(len(rec), 1)
+        e = rec[0]["env"]
         self.assertEqual(e["R_GATEWAY"], "${{ needs.agent.outputs.gateway }}")
         self.assertEqual(e["R_REVIEW_GATEWAY"], "${{ needs.review.outputs.gateway }}")
-        self.assertNotIn("GATEWAY", jobs["record"]["steps"][-1]["run"])
+        self.assertNotIn("GATEWAY", rec[0]["run"])
         _, heal_doc = workflow("autoheal.yml")
         self.assertEqual(heal_doc["jobs"]["agent"]["outputs"]["gateway"], "${{ steps.heal.outputs.gateway }}")
         self.assertEqual(heal_doc["jobs"]["record"]["steps"][-1]["env"]["R_GATEWAY"], "${{ needs.agent.outputs.gateway }}")

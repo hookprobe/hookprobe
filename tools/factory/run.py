@@ -20,7 +20,8 @@
     run.py overlap --repo R --base SHA      does base..HEAD touch a file that an OPEN factory/* or autofix/* pull
                                             request also touches? (D3: two open claims may not overlap in paths)
     run.py record --repo R --issue N        the one issue comment that states how the run ended, and what the
-                                            model reported it cost
+                                            model reported it cost; with --trace-in/--trace-out it also merges,
+                                            checks and writes the run's trace and states its head digest (ADR 0085)
 
 A run ends in exactly one of four states (D2): success, flawed, blocked, manual. Every state but success
 carries a reason, and the reason is posted on the issue.
@@ -38,6 +39,10 @@ workflow can copy this file out of the checkout before an agent-written patch is
 validation and the model process environment). `agent` also uses tools/factory/agentstream.py: the author runs with
 the type's `max_turns` (`--max-turns`) and `max_tool_calls` (counted from `--output-format stream-json`), and a
 run that reaches either ends `blocked` with nothing kept (ADR 0085 D6).
+
+`claim`, `agent`, `review` and `record` take `--trace FILE` (ADR 0085 T1): the events of their job, written with
+tools/factory/trace.py into the job's trace file, its span taken from the file `trace.py job-start` left beside it.
+Writing a trace never changes how a run ends (D8).
 """
 import argparse
 import datetime
@@ -52,6 +57,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -396,10 +402,11 @@ def lessons_for(t: dict, store: list = None) -> str:
 
 
 def build_brief(t: dict, issue: dict, root: str = ROOT, nonce: str = None, store: list = None,
-                protected: list = None, rules_only: dict = None) -> str:
+                protected: list = None, rules_only: dict = None, parts: dict = None) -> str:
     """The agent prompt. Slots are filled in ONE pass over the template, so text that arrives in a slot is
     never scanned for slots itself; untrusted text has its braces split before that, for the same reason.
-    `rules_only` replaces the issue slots (see author_rules): the result then holds no issue text at all."""
+    `rules_only` replaces the issue slots (see author_rules): the result then holds no issue text at all.
+    `parts`, when given, receives the template and the lessons block as they went in (the trace, ADR 0085 D3)."""
     with open(os.path.join(root, t["prompt"]), encoding="utf-8") as f:
         template = f.read()
     nonce = nonce or secrets.token_hex(8)
@@ -423,6 +430,8 @@ def build_brief(t: dict, issue: dict, root: str = ROOT, nonce: str = None, store
         "MAX_LINES": str(t["limits"]["max_lines"]), "MAX_FILES": str(t["limits"]["max_files"]),
         "NOTES_FILE": NOTES_FILE, "MANUAL_FILE": MANUAL_FILE, "BLOCKED_FILE": BLOCKED_FILE,
     }
+    if parts is not None:
+        parts.update(template=template, lessons=found or "")
     return PLACEHOLDER_RX.sub(lambda m: rep[m.group(1)], template)
 
 
@@ -636,9 +645,13 @@ def max_runs(raw) -> int:
 
 
 def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types_dir: str = TYPES_DIR,
-          root: str = ROOT, usd_raw: str = "", env=None) -> dict:
+          root: str = ROOT, usd_raw: str = "", env=None, facts: dict = None) -> dict:
     """Decide whether this label event starts a run. `type` empty = the label is not a factory type: say
-    nothing. Otherwise `proceed` true, or a state and a reason for the record job to post."""
+    nothing. Otherwise `proceed` true, or a state and a reason for the record job to post.
+
+    `facts`, when given, receives what the decision was made from, for the trace (ADR 0085 T1): the check that
+    stopped it (`stopped_at`) and the cap arithmetic (`budget`). It never changes the decision."""
+    facts = {} if facts is None else facts
     res = {"proceed": "false", "type": "", "issue": "", "gates": "", "toolchain": "", "state": "", "reason": ""}
     label = str((event.get("label") or {}).get("name") or "")
     t = type_for_label(label, types_dir, root) if label.startswith("factory:") else None
@@ -649,8 +662,9 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         return res
     res.update(type=t["name"], issue=str(issue["number"]), gates=" ".join(t["gates"]), toolchain=t["toolchain"])
 
-    def stop(state, reason):
+    def stop(state, reason, at="claim"):
         res.update(state=state, reason=reason)
+        facts.setdefault("stopped_at", at)
         return res
 
     if not REPO_RX.match(repo or ""):
@@ -668,23 +682,31 @@ def claim(event: dict, repo: str, cap_raw: str = "", gh_fn=None, now=None, types
         bad = f"the model gateway configuration could not be checked: {type(e).__name__}"
     if bad:
         return stop("blocked", bad + " (no model was started)")
+    budget = facts.setdefault("budget", {"since": month_start(now)})
     try:
         cap = max_runs(cap_raw)
+        budget["runs_cap"] = cap
         comments = fetch_comments(repo, month_start(now), gh_fn)
         used = count_runs(comments, month_start(now))
+        budget["runs_used"] = used
     except Exception as e:  # noqa: BLE001  (fail closed: an uncounted month is a refused run)
-        return stop("blocked", f"the monthly run count could not be established: {public(str(e), 200)}")
+        return stop("blocked", f"the monthly run count could not be established: {public(str(e), 200)}", "budget")
     if used >= cap:
         return stop("blocked", f"monthly cap reached: {used} factory run(s) started this calendar month, "
-                               f"cap {cap} (repository variable FACTORY_MAX_RUNS_PER_MONTH)")
+                               f"cap {cap} (repository variable FACTORY_MAX_RUNS_PER_MONTH)", "budget")
     # The dollar cap, heal and factory runs together. A refusal here stops before any model starts, so the
     # run is not counted. Fail closed: a sum that cannot be established is a refused run.
     try:
-        over = usd_cap_reason(month_spend(comments, month_start(now), None, run_caps(env)), max_usd(usd_raw))
+        spend, limit = month_spend(comments, month_start(now), None, run_caps(env)), max_usd(usd_raw)
+        budget.update(usd_reported=round(spend["usd"], 4), usd_capped=round(spend["usd_capped"], 4), usd_cap=limit,
+                      per_run_caps=spend["caps"],
+                      unreported_runs={k: spend[k]["unreported"] for k in ("heal", "factory")},
+                      runs_this_month={k: spend[k]["runs"] for k in ("heal", "factory")})
+        over = usd_cap_reason(spend, limit)
     except Exception as e:  # noqa: BLE001
-        return stop("blocked", f"the monthly spend could not be established: {public(str(e), 200)}")
+        return stop("blocked", f"the monthly spend could not be established: {public(str(e), 200)}", "budget")
     if over:
-        return stop("blocked", over)
+        return stop("blocked", over, "budget")
     res["proceed"] = "true"
     return res
 
@@ -839,6 +861,80 @@ def _agentstream():
     return agentstream
 
 
+def _trace():
+    """tools/factory/trace.py, loaded under its own name (agentstream._trace_module): `trace` is also a
+    standard-library module. Imported on first use."""
+    return _agentstream()._trace_module()
+
+
+def job_trace(path: str, job: str, type_name: str = None, issue=None):
+    """The JobTrace of `--trace FILE`, or None: no trace asked, or none can be kept (D8: never a failed run)."""
+    if not path:
+        return None
+    try:
+        return _trace().JobTrace(path, job, "factory", type_name, issue)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def model_route(gw: dict) -> dict:
+    """What a `model.request` event says about where the prompt goes (ADR 0085 D4): the provider, the endpoint
+    host, the model id and the credential scope. Never the credential. `gw` is gateway.resolve()."""
+    if gw.get("on"):
+        host = urllib.parse.urlsplit(gw["base_url"]).hostname or "unknown"
+        return {"provider": "openrouter" if host == "openrouter.ai" else host, "endpoint_host": host,
+                "model": gw["model"], "credential_scope": "gateway",
+                "model_basis": "the repository variable FACTORY_MODEL, given to the CLI for every model role"}
+    base = os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+    keyed = bool(os.environ.get("ANTHROPIC_API_KEY")) and bool(os.environ.get("CI") or
+                                                               os.environ.get("FACTORY_USE_API_KEY") == "1")
+    out = {"provider": "anthropic", "endpoint_host": urllib.parse.urlsplit(base).hostname or "unknown",
+           "model": os.environ.get("ANTHROPIC_MODEL") or "cli-default",
+           "model_basis": "not chosen by the harness: the CLI's default model (model.result names the model the "
+                          "CLI reported, when it reported one)"}
+    if keyed:
+        out["credential_scope"] = "api_key"
+    else:
+        out["credential_basis"] = "no API key was handed on: the CLI's own local session"
+    return out
+
+
+def cost_record(cost_usd, gateway_on: bool) -> dict:
+    """ADR 0085 D5. The CLI's total_cost_usd is its own estimate from a price table, never a provider's figure,
+    so a reported cost is `estimated`; nothing here is ever `measured`. A free model through the gateway is
+    `free_unmetered`, not a measured 0; no reported cost is `unreported`."""
+    if gateway_on:
+        return {"provider_reported": None, "client_estimated": None, "billed": None, "status": "free_unmetered"}
+    c = _cost().valid_cost(cost_usd)
+    if c is None:
+        return {"provider_reported": None, "client_estimated": None, "billed": None, "status": "unreported"}
+    return {"provider_reported": None, "client_estimated": c, "billed": None, "status": "estimated"}
+
+
+def _model_request(jt, actor_kind: str, route: dict, inputs: list, attrs: dict):
+    """model.request in a span of its own (the model call) under the job; returns (span, event) or (None, None)."""
+    if jt is None:
+        return None, None
+    span = _trace().new_span_id()
+    actor = {"kind": actor_kind, "id": "claude", "model": route["model"]}
+    if route.get("credential_scope"):
+        actor["credential_scope"] = route["credential_scope"]
+    a = {k: v for k, v in route.items() if k not in ("model", "credential_scope")}
+    a.update(attrs)
+    return span, jt.emit("model.request", "started", actor=actor, inputs=[i for i in inputs if i], attrs=a,
+                         span_id=span)
+
+
+def _model_result(jt, span, req, actor_kind: str, route: dict, status: str, attrs: dict, reported_model=None):
+    if jt is None or span is None:
+        return None
+    actor = {"kind": actor_kind, "id": "claude", "model": reported_model or route["model"]}
+    if route.get("credential_scope"):
+        actor["credential_scope"] = route["credential_scope"]
+    return jt.emit("model.result", status, actor=actor, attrs=attrs, span_id=span,
+                   parent=jt.span, causation_id=(req or {}).get("event_id"))
+
+
 def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: int, trace: dict = None) -> tuple:
     """Start the agent the way heal.invoke_agent does (same env allow-list, same key rule, same permission
     mode and spend cap), with this type's tool list instead of the heal loop's. Returns (exit code, log tail,
@@ -886,7 +982,8 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
     log, cost_usd, usage, subtype = cost.stream_log(o)
     limit, why = stream.limit_reason(o, t["max_turns"], t["max_tool_calls"])
     spend = {"cost_usd": cost_usd, "usage": usage, "subtype": subtype, "limit": limit, "limit_reason": why,
-             "tool_calls": o["tool_calls"], "turns": o["turns"], "trace_ok": o["trace_ok"]}
+             "tool_calls": o["tool_calls"], "turns": o["turns"], "trace_ok": o["trace_ok"],
+             "model_reported": (o.get("init") or {}).get("model"), "exit_code": o["exit_code"]}
     if gw["on"]:
         spend["gateway"] = True
     rc = o["exit_code"]
@@ -923,11 +1020,17 @@ INVOKED = [False]   # set the moment an agent process is about to start; survive
 
 def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_root: str = None,
               timeout: int = 1800, run_gates: bool = False, base: str = "HEAD", log_dir: str = None,
-              trace: dict = None) -> dict:
+              trace: dict = None, jt=None) -> dict:
     """One agent run. Returns {state, reason, invoked, ...}; `state` is one of STATES, or `dry_run` for
     `--agent none`. `emit` receives factory.patch + meta.json, and only when the state is success: it is the
     one directory factory.yml hands to the next job. The prompt and the agent's output go to `log_dir`,
-    which stays on the runner (a model's raw output is not published)."""
+    which stays on the runner (a model's raw output is not published).
+
+    `jt` (a trace.JobTrace) records the run (ADR 0085 T1): context.assembled (the rendered prompt, the lessons
+    block with the ids of the lessons in it, the issue snapshot and the type file, each stored by digest),
+    model.request (D4), the tool calls (D6, through agentstream), model.result (D5) and, on success,
+    patch.created naming the exact bytes of factory.patch. The rendered prompt is published in the trace
+    artifact; the model's raw output still is not."""
     heal, cost = _heal(), _cost()   # both loaded from the trusted tree BEFORE any agent runs
     log_dir = log_dir or os.path.join(emit, os.pardir, "log")
     os.makedirs(emit, exist_ok=True)
@@ -936,9 +1039,24 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
         if os.path.lexists(os.path.join(emit, stale)):
             os.remove(os.path.join(emit, stale))
     prompt_file = os.path.join(log_dir, "prompt.md")
+    parts = {}
     with open(prompt_file, "w", encoding="utf-8") as f:
-        f.write(build_brief(t, issue))
+        f.write(build_brief(t, issue, parts=parts))
     res = {"type": t["name"], "issue": issue["number"], "invoked": False, "prompt": prompt_file}
+    sent, made_from = [], []      # the digests of what is given to the model (D4), and what a patch comes from
+    if jt is not None:
+        with open(prompt_file, "rb") as f:
+            prompt_d = jt.store(f.read(), "prompt")
+        lessons_d = jt.store(parts.get("lessons", ""), "lessons")
+        issue_d = jt.store(_trace().issue_snapshot(issue), "issue_snapshot")
+        type_d = jt.file_digest(os.path.join(TYPES_DIR, f"{t['name']}.json"), "type_file")
+        tmpl_d = jt.store(parts.get("template", ""), "prompt_template")
+        ids = re.findall(r"^### Lesson (\d{4}):", parts.get("lessons", ""), re.M)
+        jt.emit("context.assembled", "ok", inputs=[x for x in (type_d, tmpl_d, lessons_d, issue_d) if x],
+                outputs=[x for x in (prompt_d,) if x],
+                attrs={"lessons_injected": ids, "prompt_bytes": os.path.getsize(prompt_file)})
+        sent = [prompt_d, lessons_d, issue_d]
+        made_from = [prompt_d, issue_d]   # what patch.created names as its inputs
     if agent == "none":
         res.update(state="dry_run", reason=f"dry run: prompt rendered to {prompt_file}, no model started")
         return res
@@ -974,6 +1092,14 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
 
     res["invoked"] = INVOKED[0] = True
     emit_outputs(invoked="true")   # now, not at exit: a job that times out mid-agent still spent a run
+    route = model_route(gw) if agent == "claude" else None
+    mspan = req = None
+    if route is not None:
+        mspan, req = _model_request(jt, "agent", route, sent, {
+            "max_turns": t["max_turns"], "max_tool_calls": t["max_tool_calls"],
+            "budget_usd": None if gw["on"] else float(budget_usd())})
+        if jt is not None and mspan:
+            trace = jt.stream_config(mspan)
     if gw["on"]:
         # A `:free` model is not charged (gateway.py). The run's cost is 0 whatever the client estimates, and
         # it is written now so that a job that times out is still recorded at 0, not at its per-run cap.
@@ -982,6 +1108,14 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     rc, agent_out, spend = invoke_agent(heal, agent, wt, prompt_file, t, timeout, **({"trace": trace} if trace else {}))
     if gw["on"]:
         spend = dict(spend, cost_usd=0.0)
+    if route is not None:
+        ok = rc == 0 and spend.get("subtype") in (None, "", "success") and not spend.get("limit")
+        _model_result(jt, mspan, req, "agent", route, "blocked" if spend.get("limit") else "ok" if ok else "failed", {
+            "usage": spend.get("usage"), "cost": cost_record(spend.get("cost_usd"), gw["on"]),
+            "num_turns": spend.get("turns"), "tool_calls": spend.get("tool_calls"),
+            "result_subtype": spend.get("subtype") or None, "exit_code": rc, "limit": spend.get("limit"),
+            "limit_reason": spend.get("limit_reason") or None,
+            "trace_ok": spend.get("trace_ok")}, spend.get("model_reported"))
     with open(os.path.join(log_dir, "agent.log"), "w", encoding="utf-8") as f:
         f.write(agent_out)
     # None = the agent reported no cost. It stays None all the way to the record comment (`unreported`).
@@ -1056,6 +1190,15 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     with open(os.path.join(emit, "meta.json"), "w", encoding="utf-8") as f:
         json.dump({"type": t["name"], "issue": issue["number"], "base": base_sha, "notes": notes,
                    "guard_flags": flags, "cost_usd": spend["cost_usd"], "usage": spend["usage"]}, f, indent=2)
+    if jt is not None:
+        # The exact bytes the next jobs download: read back from the file, not from the string.
+        with open(os.path.join(emit, "factory.patch"), "rb") as f:
+            patch_d = jt.store(f.read(), "patch")
+        notes_d = jt.store(notes, "notes")
+        jt.emit("patch.created", "ok", inputs=[x for x in made_from if x], outputs=[x for x in (patch_d, notes_d) if x],
+                causation_id=(req or {}).get("event_id"),
+                attrs={"base": base_sha, "files": len(changed_files(base_sha, "HEAD", cwd=wt)),
+                       "guard_flags": len(flags)})
     res.update(state="success", reason="patch produced; guard and scope passed", patch=os.path.join(emit, "factory.patch"))
     return res
 
@@ -1176,7 +1319,7 @@ def invoke_reviewer(heal, reviewer: str, prompt_file: str, cwd: str, timeout: in
         return 124, "", {"cost_usd": None, "subtype": "timeout"}
     if reviewer == "claude":
         r = cost.parse_result(p.stdout)
-        return p.returncode, r["text"], {"cost_usd": r["cost"], "subtype": r["subtype"]}
+        return p.returncode, r["text"], {"cost_usd": r["cost"], "subtype": r["subtype"], "usage": r["usage"]}
     return p.returncode, p.stdout, {"cost_usd": None, "subtype": ""}
 
 
@@ -1184,7 +1327,7 @@ REVIEW_INVOKED = [False]
 
 
 def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: str, root: str = ROOT,
-               timeout: int = REVIEW_TIMEOUT) -> dict:
+               timeout: int = REVIEW_TIMEOUT, jt=None) -> dict:
     """One independent review. Returns {state, reason, verdict, notes, invoked, cost_usd}.
 
     The reviewer never sees the patched tree and nothing here applies or executes the patch: the file is read
@@ -1201,14 +1344,23 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
 
     Every case but `success` proposes nothing.
 
+    `jt` (a trace.JobTrace) records the review (ADR 0085 T1): model.request and model.result for the reviewer,
+    and review.ended with the verdict, naming the patch digest it judged and the digest of the answer.
+
     In gateway mode (tools/factory/gateway.py) the review's cost is recorded as 0, and a reviewer that did not
     finish is reported as a gateway refusal or a model failure. It is `blocked` either way."""
     heal, cost, gateway = _heal(), _cost(), _gateway()
     os.makedirs(log_dir, exist_ok=True)
     res = {"type": t["name"], "issue": issue["number"], "invoked": False, "verdict": "", "notes": "", "cost_usd": None}
+    judged, answer_d = [], None    # the patch digest (once read) and the answer's, for review.ended
 
     def end(state, reason, **kv):
         res.update(state=state, reason=public(reason) or "(no reason given)", **kv)
+        if jt is not None and judged:
+            jt.emit("review.ended", {"success": "ok", "flawed": "failed", "blocked": "blocked"}.get(state, "skipped"),
+                    actor={"kind": "reviewer", "id": "claude"}, inputs=judged,
+                    outputs=[answer_d] if answer_d else [],
+                    attrs={"state": state, "verdict": res.get("verdict") or None, "reason": res["reason"][:300]})
         return res
 
     try:
@@ -1218,6 +1370,8 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
             patch = f.read()
     except OSError:
         return end("blocked", "the patch to review could not be read; nothing was proposed")
+    if jt is not None:
+        judged = [x for x in (jt.file_digest(patch_path, "patch"),) if x]
     try:
         prompt = build_review(t, issue, patch, root)
         if len(prompt.encode("utf-8")) > REVIEW_PROMPT_BYTES:
@@ -1228,6 +1382,9 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
     with open(prompt_file, "w", encoding="utf-8") as f:
         f.write(prompt)
     res["prompt"] = prompt_file
+    sent = []
+    if jt is not None:
+        sent = [jt.store(prompt, "review_prompt"), jt.store(_trace().issue_snapshot(issue), "issue_snapshot")] + judged
     if reviewer == "none":
         return end("dry_run", f"dry run: review prompt rendered to {prompt_file}, no model started")
     # The optional model gateway, checked before anything is counted (the same rule as run_agent).
@@ -1236,6 +1393,11 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
         return end("blocked", gw["problem"] + " (no model was started; the change was not reviewed and nothing "
                                               "was proposed)")
     empty = tempfile.mkdtemp(prefix="factory-review-")     # nothing to read, no project settings, no CLAUDE.md
+    route = model_route(gw) if reviewer == "claude" else None
+    mspan = req = None
+    if route is not None:
+        mspan, req = _model_request(jt, "reviewer", route, sent, {
+            "max_turns": REVIEW_MAX_TURNS, "tools": "none", "budget_usd": None if gw["on"] else float(review_budget_usd())})
     try:
         res["invoked"] = REVIEW_INVOKED[0] = True
         emit_outputs(invoked="true")   # now: a job that times out mid-review still spent
@@ -1248,12 +1410,19 @@ def run_review(t: dict, issue: dict, patch_path: str, reviewer: str, log_dir: st
     if gw["on"]:
         spend = dict(spend, cost_usd=0.0)
     res["cost_usd"] = spend["cost_usd"]
+    if route is not None:
+        _model_result(jt, mspan, req, "reviewer", route,
+                      "ok" if rc == 0 and spend["subtype"] in ("", "success") else "failed",
+                      {"usage": spend.get("usage"), "cost": cost_record(spend["cost_usd"], gw["on"]),
+                       "result_subtype": spend["subtype"] or None, "exit_code": rc})
     if cost.fmt(spend["cost_usd"]) and not gw["on"]:
         emit_outputs(cost=cost.fmt(spend["cost_usd"]))
     if leaked([answer]):
         return end("flawed", "the independent review's answer held a credential; nothing was kept and nothing was proposed")
     with open(os.path.join(log_dir, "review-answer.txt"), "w", encoding="utf-8") as f:
         f.write(answer[-REVIEW_ANSWER_CAP:])
+    if jt is not None:
+        answer_d = jt.store(answer[-REVIEW_ANSWER_CAP:], "review_text")
     if rc != 0 or spend["subtype"] not in ("", "success"):
         how = "did not finish in time" if rc == 124 else f"did not complete (exit {rc}{', ' + spend['subtype'] if spend['subtype'] else ''})"
         if gw["on"]:
@@ -1402,7 +1571,8 @@ FOLLOW_UP = {
 
 def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_url: str = "",
                    counted: bool = False, cost_raw: str = "", review_invoked: bool = False,
-                   review_cost_raw: str = "", gateway: bool = False, review_gateway: bool = False) -> str:
+                   review_cost_raw: str = "", gateway: bool = False, review_gateway: bool = False,
+                   trace: dict = None) -> str:
     """The one comment a run leaves on its issue. The run marker is on its own line, and only when a model
     was started; everything a job produced is defused before it is posted.
 
@@ -1417,7 +1587,10 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
     A run whose model calls ALL went through the gateway (`gateway`, and `review_gateway` when the review
     started a model: flags the harness wrote before each model started) used a free model, which is not
     charged. Its cost line is 0.0000 whatever was reported, so the monthly dollar check counts it at 0 and not
-    at its per-run cap, and the comment says so in words. Such a run does not measure spend."""
+    at its per-run cap, and the comment says so in words. Such a run does not measure spend.
+
+    `trace` (trace.finish's result, ADR 0085 D7) adds the line `- trace: <head digest> (complete)` or
+    `(incomplete: <why>)`, and the head digest again in a hidden `factory-trace` marker at the end."""
     assert state in STATES, state
     out = [RUN_MARK if counted else NOTE_MARK]
     usd = None
@@ -1445,8 +1618,61 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
         if review_invoked:
             part = lambda v: "not reported" if v is None else f"${v:.2f}"   # noqa: E731
             out.append(f"- of which: author {part(author)}, independent review {part(review)}")
+    if trace is not None:
+        out.append("- " + public(_trace().trace_line(trace), 900))
     out += ["", FOLLOW_UP[state]]
+    if trace is not None and _trace().trace_marker(trace):
+        out += ["", _trace().trace_marker(trace)]
     return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------- the trace of the claim and record jobs (ADR 0085 T1)
+STATE_STATUS = {"success": "ok", "flawed": "failed", "blocked": "blocked", "manual": "unknown"}
+TRACE_JOBS = ("claim", "agent", "regate", "review", "propose")   # the jobs before record, in factory.yml order
+
+
+def trace_claim(jt, event: dict, res: dict, facts: dict) -> None:
+    """run.claimed (the issue snapshot stored by digest), budget.checked (the cap arithmetic), and run.blocked
+    when the claim refused the run. Never raises (D8)."""
+    if jt is None:
+        return
+    try:
+        issue = event.get("issue") or {}
+        snap = jt.store(_trace().issue_snapshot(issue), "issue_snapshot")
+        blocked = res["proceed"] != "true"
+        claimed = jt.emit("run.claimed", "blocked" if blocked else "ok", outputs=[snap] if snap else [], attrs={
+            "issue": res["issue"], "label": str((event.get("label") or {}).get("name") or "")[:100],
+            "labelled_by": str((event.get("sender") or {}).get("login") or "")[:60], "type": res["type"],
+            "gates": res["gates"], "toolchain": res["toolchain"],
+            "workflow_run_id": str(os.environ.get("GITHUB_RUN_ID") or "local")})
+        cause = (claimed or {}).get("event_id")
+        if "budget" in facts:
+            at_budget = facts.get("stopped_at") == "budget"
+            jt.emit("budget.checked", "blocked" if at_budget else "ok", causation_id=cause,
+                    attrs={**facts["budget"], "reason": res["reason"][:300] if at_budget else ""})
+        if blocked:
+            jt.emit("run.blocked", "blocked", causation_id=cause,
+                    attrs={"state": res["state"] or "blocked", "reason": res["reason"][:300],
+                           "stopped_at": facts.get("stopped_at", "claim")})
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"the claim's events were not all recorded ({type(e).__name__})")
+
+
+def trace_record(a, f: dict, state: str, reason: str) -> dict:
+    """The record job's part of the trace (ADR 0085 D7, D8): run.ended, then trace.finish merges every job's
+    trace, checks it against the jobs that ran (needs.<job>.result, given as R_<JOB>_RESULT) and writes it to
+    --trace-out. Returns what the comment states. Never raises."""
+    try:
+        tr = _trace()
+        jt = tr.JobTrace(a.trace or os.path.join(tr.default_dir(), "record.jsonl"), "record", "factory",
+                         f.get("type") or None, a.issue)
+        results = {j: f.get(f"{j}_result", "") for j in TRACE_JOBS}
+        attrs = {"state": state, "reason": public(reason, 300), "counted": f.get("invoked") == "true",
+                 "pr": f.get("pr", "") if PR_RX.fullmatch(f.get("pr", "")) else "", "job_results": results}
+        return tr.finish(a.trace_in or "", a.trace_out or os.path.join(tempfile.gettempdir(), "factory-trace"), jt,
+                         results, STATE_STATUS.get(state, "unknown"), attrs)
+    except Exception as e:  # noqa: BLE001
+        return {"head": None, "complete": False, "reasons": [f"the trace could not be finished ({type(e).__name__})"]}
 
 
 # ---------------------------------------------------------------- command line
@@ -1462,6 +1688,7 @@ def main(argv=None) -> int:
     cp = sub.add_parser("claim")
     cp.add_argument("--repo", required=True)
     cp.add_argument("--event", required=True)
+    cp.add_argument("--trace", help="this job's trace file (ADR 0085 T1); never fails the run")
     for name in ("brief", "agent"):
         p = sub.add_parser(name)
         p.add_argument("--type", required=True)
@@ -1478,8 +1705,9 @@ def main(argv=None) -> int:
             p.add_argument("--agent-timeout", type=int, default=1800)
             p.add_argument("--wt-root")
             p.add_argument("--run-gates", action="store_true", help="local use: also run the type's gates in the worktree")
-            p.add_argument("--trace", help="append the author's tool.invoked / tool.completed events (ADR 0085) "
-                                           "to this file; a trace that cannot be written never fails the run")
+            p.add_argument("--trace", help="this job's trace file (ADR 0085 T1): context.assembled, model.request, "
+                                           "the tool calls, model.result, patch.created; a trace that cannot be "
+                                           "written never fails the run")
     rv = sub.add_parser("review", help="the independent review: reads the patch as text, never applies or runs it")
     rv.add_argument("--type", required=True)
     rv.add_argument("--event", "--issue-file", dest="event")
@@ -1488,6 +1716,7 @@ def main(argv=None) -> int:
                     help="claude | none (render the prompt, start nothing) | cmd:<shell> (tests, the drill)")
     rv.add_argument("--log-dir", help="prompt and answer (default: a temporary directory)")
     rv.add_argument("--timeout", type=int, default=REVIEW_TIMEOUT)
+    rv.add_argument("--trace", help="this job's trace file (ADR 0085 T1): model.request, model.result, review.ended")
     sp = sub.add_parser("scope")
     pb = sub.add_parser("pr-body")
     for p in (sp, pb):
@@ -1517,6 +1746,9 @@ def main(argv=None) -> int:
     rp.add_argument("--repo", required=True)
     rp.add_argument("--issue", required=True, type=int)
     rp.add_argument("--dry-run", action="store_true", help="print the comment, post nothing")
+    rp.add_argument("--trace", help="this job's own trace file (run.ended, trace.incomplete, job.ended go here)")
+    rp.add_argument("--trace-in", help="the downloaded trace artifacts of the other jobs")
+    rp.add_argument("--trace-out", help="where the merged trace and its artifacts are written (factory-trace)")
     a = ap.parse_args(argv)
 
     if a.cmd == "types":
@@ -1532,10 +1764,14 @@ def main(argv=None) -> int:
 
     if a.cmd == "claim":
         with open(a.event, encoding="utf-8") as f:
-            res = claim(json.load(f), a.repo, os.environ.get("FACTORY_MAX_RUNS_PER_MONTH", ""),
-                        usd_raw=os.environ.get("FACTORY_MAX_USD_PER_MONTH", ""))
+            event = json.load(f)
+        facts = {}
+        res = claim(event, a.repo, os.environ.get("FACTORY_MAX_RUNS_PER_MONTH", ""),
+                    usd_raw=os.environ.get("FACTORY_MAX_USD_PER_MONTH", ""), facts=facts)
         emit_outputs(**res)
         print("claim:", json.dumps(res))
+        if res["type"]:
+            trace_claim(job_trace(a.trace, "claim", res["type"], res["issue"]), event, res, facts)
         return 0
 
     if a.cmd == "brief":
@@ -1551,10 +1787,9 @@ def main(argv=None) -> int:
         t, issue = load_type(a.type), read_issue(a.event)
         log_dir = a.log_dir or os.path.join(a.emit, os.pardir, "log")
         try:
-            tr = _agentstream().trace_config(a.trace, "factory", t["name"], f"issue:{issue['number']}") \
-                if a.trace else None
+            jt = job_trace(a.trace, "agent", t["name"], issue["number"])
             res = run_agent(t, issue, a.agent, a.emit, wt_root=a.wt_root, timeout=a.agent_timeout,
-                            run_gates=a.run_gates, log_dir=log_dir, trace=tr)
+                            run_gates=a.run_gates, log_dir=log_dir, jt=jt)
         except Exception as e:  # noqa: BLE001  (a harness failure is still a recorded outcome, never a silent stop)
             res = {"state": "blocked", "reason": public(f"harness error: {type(e).__name__}: {e}"),
                    "invoked": INVOKED[0], "cost_usd": None}
@@ -1572,7 +1807,8 @@ def main(argv=None) -> int:
         t, issue = load_type(a.type), read_issue(a.event)
         log_dir = a.log_dir or tempfile.mkdtemp(prefix="factory-review-log-")
         try:
-            res = run_review(t, issue, a.patch, a.reviewer, log_dir, timeout=a.timeout)
+            res = run_review(t, issue, a.patch, a.reviewer, log_dir, timeout=a.timeout,
+                             jt=job_trace(a.trace, "review", t["name"], issue["number"]))
         except Exception as e:  # noqa: BLE001  (fail closed: a harness failure is no verdict)
             res = {"state": "blocked", "reason": public(f"review harness error: {type(e).__name__}: {e}"),
                    "invoked": REVIEW_INVOKED[0], "verdict": "", "notes": ""}
@@ -1647,10 +1883,14 @@ def main(argv=None) -> int:
             return 1
         f = {k[2:].lower(): v for k, v in os.environ.items() if k.startswith("R_")}
         state, reason = final_state(f)
+        trace = None
+        if a.trace_in is not None or a.trace_out is not None:
+            trace = trace_record(a, f, state, reason)
         body = record_comment(state, reason, f.get("type", ""), f.get("pr", ""), f.get("run_url", ""),
                               counted=f.get("invoked") == "true", cost_raw=f.get("cost", ""),
                               review_invoked=f.get("review_invoked") == "true", review_cost_raw=f.get("review_cost", ""),
-                              gateway=f.get("gateway") == "true", review_gateway=f.get("review_gateway") == "true")
+                              gateway=f.get("gateway") == "true", review_gateway=f.get("review_gateway") == "true",
+                              trace=trace)
         print(body)
         if not a.dry_run:
             with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tf:

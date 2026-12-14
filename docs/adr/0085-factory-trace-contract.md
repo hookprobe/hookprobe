@@ -77,13 +77,16 @@ One JSON object per line. Required fields:
 Optional: `evidence` (references: run URLs, gate result files), `attrs` (small, typed per event name).
 
 Event names in v1 are a closed list, checked by the validator: `run.claimed`, `run.blocked`, `run.ended`,
-`context.assembled` (prompt template digest, lessons injected by id, issue snapshot digest), `model.request`
+`job.started` (opens a job's span, directly under the attempt span), `job.ended` (closes it: `ok`, `failed`,
+`skipped` or `unknown`, with the job's outcome), `context.assembled` (prompt template digest, lessons injected by id, issue snapshot digest), `model.request`
 (D4), `model.result` (usage, D5), `tool.invoked`, `tool.completed` (D6), `patch.created`, `scope.checked`,
 `guard.checked` (each rule's verdict), `gate.ran` (gate, substrate, result), `review.ended`, `pr.opened`,
 `human.merged`, `human.closed`, `budget.checked`, `lesson.proposed`, `trace.incomplete`. A new name is an
-envelope change: it is added here and in the schema, in one reviewed PR. T1 is expected to add `job.started` and
-`job.ended`, so a job's span has its own events; until then (T0) the claim, propose and record jobs are
-represented by `run.claimed`, `pr.opened` and `run.ended`, with the job's times and conclusion in `attrs.job`.
+envelope change: it is added here and in the schema, in one reviewed PR. T1 added `job.started` and `job.ended`
+(2026-12-14), so a job's span has its own events: a job that opened its span and never closed it makes the trace
+incomplete, and a `job.ended` with no `job.started` is a continuity problem. A trace from before T1 (the T0
+reconstruction) represents the claim, propose and record jobs by `run.claimed`, `pr.opened` and `run.ended`, with
+the job's times and conclusion in `attrs.job`.
 
 **Compatibility.** Schema-1 consumers keep working: every v1 event has a schema-1 projection
 (`kind: "factory"`, `summary: "<op.name> <op.status>"`, `detail: <the envelope as JSON>`), produced by the same
@@ -173,8 +176,8 @@ it (ADR 0084 lesson 0003).
 
 | Step | What | Done when |
 |---|---|---|
-| T0 ✅ | `tools/factory/trace.py` (envelope, ids, hash chain, schema-1 projection, validator) and `tools/factory/schema/factory-event-1.json`; `trace.py reconstruct --issue N` rebuilds a trace from GitHub's records | the #2361 → #2363 trace is reconstructed, validates, and marks every hop it cannot see as `not_recorded`; committed under `docs/factory/traces/` |
-| T1 | `factory.yml`: every job emits; `record` merges, validates, uploads, states the head digest | the drill asserts continuity, ordering and duplicate handling; one live run produces a complete trace |
+| T0 ✅ | `tools/factory/trace.py` (envelope, ids, hash chain, schema-1 projection, validator) and `tools/factory/schema/factory-event-1.json`; `trace.py reconstruct --issue N` rebuilds a trace from GitHub's records | the #2361 → #2363 trace is reconstructed, validates, and marks every hop it cannot see as `not_recorded`; committed under `docs/factory/traces/` (it predates `job.started`/`job.ended`, see D2) |
+| T1 🟡 built, not yet seen live | `factory.yml`: every job emits (`trace.py job-start`/`emit`/`job-end`, and `run.py --trace`); `record` merges, validates, uploads `factory-trace`, states the head digest | the drill asserts continuity, ordering and duplicate handling; one live run produces a complete trace |
 | T2 🟡 built, not yet seen live | D6: `--max-turns` and the stream-read tool-call limit in `run.py` and `heal.py`; correct the "no turn limit" note in `gateway.py` and `docs/factory/README.md` | drill scenarios: an agent at the turn limit and one past the tool-call limit both end `blocked` with nothing kept |
 | T3 | `autoheal.yml` emits the same envelope | the first live heal run (ADR 0084 F0) produces a trace |
 | T4 | Lesson provenance: `context.assembled` lists injected lessons; lessons cite trace ids as evidence | a run's trace shows which lessons it was given |

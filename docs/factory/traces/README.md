@@ -10,8 +10,11 @@ hash-chained (`prev`, D7), so a changed or deleted line breaks the chain and cha
 The contract is [`tools/factory/schema/factory-event-1.json`](../../../tools/factory/schema/factory-event-1.json);
 [`tools/factory/trace.py`](../../../tools/factory/trace.py) writes, merges, validates and projects traces.
 
-Traces normally live as the 90-day workflow artifact `factory-trace` (D7). Traces worth keeping longer are
-committed here by a person, in a reviewed pull request.
+Traces normally live as the 90-day workflow artifact `factory-trace` (D7). Since step T1 every job of
+`factory.yml` emits its own events while it runs, and the `record` job merges them into that artifact and states
+its head digest in the record comment: a **live trace**, as against a reconstruction (see "Reading a run's trace"
+in [../README.md](../README.md)). T1 is built and drilled, not yet seen in a live run. Traces worth keeping longer
+are committed here by a person, in a reviewed pull request, with the artifact's `files/` beside them.
 
 ## The traces here
 

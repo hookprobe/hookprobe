@@ -65,7 +65,7 @@
       "required": ["name", "status"],
       "properties": {
         "name": {"enum": [
-          "run.claimed", "run.blocked", "run.ended",
+          "run.claimed", "run.blocked", "run.ended", "job.started", "job.ended",
           "context.assembled", "model.request", "model.result",
           "tool.invoked", "tool.completed",
           "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
