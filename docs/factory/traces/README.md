@@ -25,7 +25,27 @@ are committed here by a person, in a reviewed pull request, with the artifact's 
 | [`0003-heal-run-49268757878.jsonl`](0003-heal-run-49268757878.jsonl) | autoheal run 49268757878, for `build-heqk` run 49262931196 (a cancelled PR run) | The first trace **emitted by a live heal run** (2026-12-14, ADR 0085 T3): 7 events, valid, head `sha256:ccc5fc80…1249a6c`. Triage found no failed job and routed the run to `nothing`; the record job merged and published the trace. It shows the trigger and the record path, not the model path |
 | [`0004-issue-2426.jsonl`](0004-issue-2426.jsonl) | issue #2426 → run 49339145274 → PR #2428 | The third live factory run (2026-12-14), the first to publish its page (ADR 0087 V1): 40 events, complete, head `sha256:92c78ea7…d72e32`, the digest in the record comment and on the published `view.html` |
 | [`0005-issue-2436.jsonl`](0005-issue-2436.jsonl) | issue #2436 → run 49350690929 → PR #2437 | The first run **given an active lesson** (2026-12-14, ADR 0084 P1, ADR 0085 T4): `lessons_injected: ["0005"]`, 38 events, complete, head `sha256:b17f144f…6e90fa` |
-| [`0006-issue-2462.jsonl`](0006-issue-2462.jsonl) | issue #2462 → run 49384359167 → PR #2464 | The first run **judged by an evaluation fixture** (2026-12-14, ADR 0084 P2 step 1): `gate.ran` `eval:docs-fix`, links, paths and scope pass, naming the patch digest and the fixture digest (`sha256:ae30d1f4…14566f`, the `docs_fix.py` on main, so the trusted copy ran). Also the first claim with a declared path set (`early_overlap: none`). 39 events, complete, head `sha256:a76bb553…51936c` |
+
+## Commit IDs from before the 2026-12-14 history rewrite
+
+On 2026-12-14 main's history was rewritten for the ADR 0086 licence cleanup (old head `81c97094d`, new head
+`740d47ff3`; the files at the head are byte-identical). A trace is a hash-chained record of what happened, so the
+commit IDs inside the traces above are left as they were recorded. Those that were commits **on main** now have
+new IDs:
+
+| Recorded in a trace | Now on main | Commit |
+|---|---|---|
+| `c123b72816408f3d9fdd79e90de435cf93fb766f` | `b38d9eaade43d87165b5d09f50139a1dc56b9573` | factory(docs-fix): issue #2361 (0001) |
+| `3a85ad02e73770014fada7a38afd28a596f242b1` | `324526404c5ad4d5df7539b34f3070a181ef9412` | merge of #2363 (0001) |
+| `b1fd3d5aecff4b338e7f15f91f9558f7a290fc97` | `a84959f5297e59508485bc8d7d90e75bc1c5af84` | the run's head commit (0001, `run.claimed` `head_sha`) |
+| `4df07400514503ccc58aec6fa35446b53634903c` | `e198f3bd5f958f14ef0d253e7e299a3bf857fbab` | the patch's base (0002, `patch.created`) |
+| `004fbad143ebd847070ac844985fa6fa958a1a64` | `01d107b8b52c00caf3acaf1ec3a789f8a3e87bb7` | the patch's base (0004, `patch.created`) |
+| `7ed653b77f2d29dfeab9e5321b7f795e0eaf52b7` | `3e03167d41f566e3070fc2089682b6edd1bc2597` | the patch's base (0005, `patch.created`) |
+
+The other commit IDs in the traces were never on main and are unchanged: the factory branches' heads
+(`b091361b…`, `7201c45a…`, `d78be892…`, `17ddf4b6…`) stay reachable as the head of their pull request
+(#2405, #2428, #2437, #2464), and the heal trace's `87d92876…` is the head of the pull request whose CI run it
+answered.
 
 0001 was not emitted by the run: the workflow had no emitter yet (that is step T1). What GitHub shows (the
 claim, the pull request, the record comment, the merge) is recorded with the status it had. Every hop that

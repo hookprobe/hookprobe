@@ -36,7 +36,7 @@ direction they share and checks their claims against the repository.
 
 - **The graph store they would extend does not exist.** ADR 0011 D1 and ADR 0013 put the lifecycle graph in
   `crates/hookprobe-evidence` (SQLite at the edge, ClickHouse and NATS JetStream in the cloud). That crate was
-  removed with the Linux tier on 2026-11-20 (commit 5fe287721, AB-21). Where traces live is therefore a decision
+  removed with the Linux tier on 2026-11-20 (commit 9626330b7, AB-21; 5fe287721 before the 2026-12-14 history rewrite). Where traces live is therefore a decision
   in this ADR (D7), not an extension of existing code.
 - **Numbering.** The reviews proposed ADRs 0087–0089. The next free number is 0085; one ADR is enough until a
   trace exists (D10).
