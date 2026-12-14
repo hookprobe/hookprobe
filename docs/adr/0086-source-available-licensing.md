@@ -67,7 +67,7 @@ narrowed and still be called PolyForm.
 
 | Section | Who | What |
 |---|---|---|
-| §4.1 | Home users | Their own household, on their own equipment, not for any organisation or for payment |
+| §4.1 | Home users | Their own household, on their own equipment, not for any organisation or for payment. A household member's remote-work device on the home network is fine, unless an employer requires, pays for or manages it. The household may modify and build it for its own use, never distribute it |
 | §4.2 | Accredited universities and publicly funded non-profit research institutes | Non-commercial research and teaching. Not their production IT, and not commercially sponsored research without written consent |
 | §5.1 | Anyone | Inspection: read and audit the source, report vulnerabilities |
 | §5.2 | Eligible institutions | Research modifications kept in-house; publish results with short excerpts; no distribution of the software |
@@ -76,7 +76,7 @@ narrowed and still be called PolyForm.
 Everything else, including distribution, requires a commercial licence (§7).
 
 The text borrows PolyForm's structure (acceptance, patent defence, cure period, no liability) in its own words.
-Until counsel approves it, it is a statement of intent; §13 (governing law) is left open for counsel.
+Until counsel approves it, it is a statement of intent. §13: Romanian law; exclusive jurisdiction of the courts for the licensor's registered office, with interim relief anywhere (2026-12-14, for counsel to confirm). §10 names the exact AGPL boundary: the last AGPL revision is `24307749e`, and `f94a797d1` applied the HRL.
 
 ### D2 — Commercial enterprise licence
 
@@ -221,7 +221,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 
 ## 10. Acceptance criteria
 
-- [ ] Counsel approves the HRL text, fills in governing law, and approves the enterprise agreement.
+- [ ] Counsel approves the HRL text (including §13, governing law), the inbound contribution licence and the enterprise agreement.
 - [x] Ownership audit (§5, §6).
 - [ ] CLA counsel-approved before any outside contribution.
 - [x] Historical AGPL and CERN-OHL rights documented (`LICENSING.md`).

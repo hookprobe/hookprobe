@@ -27,22 +27,23 @@ written by FORENSICS SRL staff.
 | You are… | Licence | Cost |
 |---|---|---|
 | Anyone reading or auditing the source, or reporting a vulnerability | HRL §5.1 (inspection) | Free |
-| An individual protecting your own household network | HRL §4.1 (home use) | Free |
+| An individual protecting your own household network, including modifying and building it for that household | HRL §4.1 (home use) | Free |
 | A university or public research institute doing non-commercial research or teaching | HRL §4.2 (academic research) | Free |
 | A business, including protecting your own office (internal use) | Commercial | Contact |
 | A government body, charity, hospital or other organisation | Commercial | Contact |
 | An MSSP, SaaS, OEM, white-label or hosting provider, or anyone distributing it | Commercial | Contact |
 | Building or offering a competing product | Not licensed (HRL §6) | — |
 
-Under the free licence you may not distribute the software or make modified versions of it. Universities may
-modify it for research inside the institution and publish their results (HRL §5.2).
+Under the free licence you may not distribute the software. Home users may modify and build it only for their own
+household (HRL §4.1). Universities may modify it for research inside the institution and publish their results
+(HRL §5.2). Governing law: Romania (HRL §13).
 
 ## Earlier versions stay AGPL
 
-Every version FORENSICS SRL published under the **GNU AGPL-3.0-only**, i.e. every revision of this repository
-before ADR 0086 took effect (including release v0.0-26 "Zamolxis"), **remains available under the AGPL-3.0** to
-anyone who received it. This change does not and cannot revoke those rights. It applies to versions published from
-this change onward.
+Every revision of this repository FORENSICS SRL published under the **GNU AGPL-3.0-only remains available under
+the AGPL-3.0** to anyone who received it. The last such revision is commit `24307749e` (14 December 2026), which
+includes release v0.0-26 "Zamolxis". This change does not and cannot revoke those rights. Commit `f94a797d1`
+applied the HRL, and it governs that revision and every later one (LICENSE §10).
 
 ## Hardware: CERN-OHL-S-2.0 or commercial
 
@@ -54,9 +55,10 @@ design (ADR 0086 D4).
 
 ## Contributions
 
-The licensor relicenses future versions, so every contribution must be licensable by FORENSICS SRL. FORENSICS SRL
-staff contribute as employees. Outside contributions are not accepted until the Contributor Licence Agreement has
-been reviewed by counsel and signed.
+Every contribution must be licensable by FORENSICS SRL under both the HRL and the commercial licence. FORENSICS SRL
+staff contribute as employees. Everyone else grants FORENSICS SRL an inbound licence by contributing (see
+[`CONTRIBUTING.md`](CONTRIBUTING.md#licensing-of-contributions)). Until counsel approves the full Contributor
+Licence Agreement, outside contributions are merged only after the contributor confirms that grant in writing.
 
 ---
 
