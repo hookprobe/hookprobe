@@ -87,7 +87,8 @@ pub fn should_export(status: &EnrollStatus) -> bool {
 // keyed pseudonym: HMAC-SHA256(K, src)[..4] with K = HKDF(SRK, "HQ-MAC-PSEUDONYM") — stable per device
 // (the receiver can still correlate one station's events), unlinkable without the device secret. The
 // on-device (sealed) record keeps the raw value. No key set -> 0 is exported, never the raw octets.
-const MAC_KEYED_RULES: [u16; 3] = [121, 122, 123];
+// audit E1 (2026-12-14): the DHCP rules 137 to 142 name a station the same way
+const MAC_KEYED_RULES: [u16; 9] = [121, 122, 123, 137, 138, 139, 140, 141, 142];
 static mut MAC_PSEUDO_KEY: Option<[u8; 32]> = None;
 
 /// Derive the pseudonym key from the device sealing root (ProdFull::init).
