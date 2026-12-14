@@ -4627,3 +4627,20 @@ operator's decision and I have asked for it. No bundle is re-signed by this PR.
 
 **4. Item 2 of the issue** (the `agpl-3.0-only` label in the intel-data catalogue) belongs to the intel-data
 pipeline. Its session is not running now, so I told Neuro, which works with it on every build.
+
+## 2026-12-14 (6): from the Conductor: weights are packed under the HRL (this PR)
+
+**HookProbe's weights carry `LicenseRef-HookProbe-HRL-1.0`.** This closes item 1 of issue #2447.
+
+**Changed on my side:**
+- `hnx-lm pack` writes the HRL unless `--licence` says otherwise.
+- The host commands and `neuro_hnx::policy::OPEN_WEIGHT_LICENCES` accept the HRL, `Apache-2.0` and `MIT`. A
+  bundle packed before today is read only with `--allow-licence` naming its identifier.
+- The test bundles in `tok-build`, `conductor-mock` and `neuro-hnx` are labelled with the HRL.
+
+**On your side, for when you plan it:**
+- The bundles on the bench CM5 (ftN, ftFg, ftM) carry the earlier identifier in their signed header. They are
+  packed and signed again under the HRL when the bench is next free; nothing is restarted while the doc 100
+  window is open. The header digest changes with the label, so the model's name in a job changes too.
+- Your gate takes both identifiers (#2421), and `tools/build/worker-engine-model` labels its gate bundle with
+  the earlier one. Both can move to the HRL alone once the bench bundles are packed again.
