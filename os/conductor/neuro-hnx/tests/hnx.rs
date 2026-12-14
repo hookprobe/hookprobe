@@ -30,7 +30,7 @@ impl Platform for Dev {
             && ed25519_compact::PublicKey::new(self.pk).verify(digest, &ed25519_compact::Signature::from_slice(sig).unwrap()).is_ok()
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        matches!(spdx, b"Apache-2.0" | b"MIT" | b"AGPL-3.0-only" | b"LicenseRef-HookProbe-HRL-1.0")
+        matches!(spdx, b"Apache-2.0" | b"MIT" | b"LicenseRef-HookProbe-HRL-1.0")
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         self.min_svn
@@ -622,14 +622,15 @@ mod model_policy {
         assert_eq!(open(&good, Channel::Release, &[Floor { model_id: [8; 16], min_svn: 0 }]), Err(Refusal::Rollback));
         // An older model than the floor.
         assert_eq!(open(&good, Channel::Release, &[Floor { model_id: [7; 16], min_svn: 4 }]), Err(Refusal::Rollback));
-        // HookProbe's own licence since ADR 0086, and the one before it: both open.
-        for l in [neuro_hnx::policy::HRL, &b"AGPL-3.0-only"[..]] {
-            let ours = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |h| {
+        // HookProbe's own licence (ADR 0086) opens. The one its weights carried before does not.
+        let labelled = |l: &'static [u8]| {
+            container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, move |h| {
                 h.licence = [0; 32];
                 h.licence[..l.len()].copy_from_slice(l);
-            });
-            assert!(open(&ours, Channel::Release, &KNOWN).is_ok(), "{}", String::from_utf8_lossy(l));
-        }
+            })
+        };
+        assert!(open(&labelled(neuro_hnx::policy::HRL), Channel::Release, &KNOWN).is_ok());
+        assert_eq!(open(&labelled(b"AGPL-3.0-only"), Channel::Release, &KNOWN), Err(Refusal::Licence));
         // A licence outside the list, signed and all.
         let nc = container(HYBRID, RELEASE_TAG, DEV_SEED, PQ_SEED, |h| {
             h.licence = [0; 32];

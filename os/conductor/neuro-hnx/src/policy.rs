@@ -43,10 +43,12 @@ const TAG_MAX: usize = 32;
 /// License 1.0. 28 bytes, so it fits the header's 32-byte field.
 pub const HRL: &[u8] = b"LicenseRef-HookProbe-HRL-1.0";
 
-/// Licences of weights a device runs unless its owner's policy says otherwise: HookProbe's own ([`HRL`], and
-/// `AGPL-3.0-only` for bundles signed before ADR 0086), and the open licences of base models. The name is from
-/// before ADR 0086; the HRL is source-available, not open.
-pub const OPEN_WEIGHT_LICENCES: &[&[u8]] = &[HRL, b"AGPL-3.0-only", b"Apache-2.0", b"MIT"];
+/// Licences of weights a device runs unless its owner's policy says otherwise: HookProbe's own ([`HRL`]) and
+/// the open licences of base models. The name is from before ADR 0086; the HRL is source-available, not open.
+///
+/// A bundle packed before ADR 0086 carries an earlier identifier: it is packed again under the HRL, or a caller
+/// names that identifier in its own list.
+pub const OPEN_WEIGHT_LICENCES: &[&[u8]] = &[HRL, b"Apache-2.0", b"MIT"];
 const _: () = assert!(HRL.len() <= 32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
