@@ -6,6 +6,5 @@ This file is part of HEQK, the microkernel of HookProbe OS.
 HEQK is licensed under the HookProbe Home and Research License 1.0
 (SPDX: LicenseRef-HookProbe-HRL-1.0), whose full text is the LICENSE file at the
 repository root, or under a commercial licence from FORENSICS SRL. Vendored
-third-party code (tools/usbboot/) keeps its own licence. Versions published
-before ADR 0086 remain available under the GNU AGPL-3.0-only.
+third-party code (tools/usbboot/) keeps its own licence.
 Policy of record: LICENSING.md at the repository root.
