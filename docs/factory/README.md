@@ -156,7 +156,7 @@ it `not_proposed`.
 the same file. It is checked twice: early, at the claim, on the paths the issue names, before any model is
 started; and late, in `propose`, on the real patch, which may touch paths the issue did not name.
 
-**At the claim (early; built 2026-12-14; the no-overlap path seen live in run 49384359167, the blocking path drilled only).** "A claim is the issue assignment plus a declared
+**At the claim (early; built 2026-12-14, not yet seen live).** "A claim is the issue assignment plus a declared
 path set." The `claim` job, after the run and dollar caps, takes the declared path set from the issue title
 and body (the part the agent is shown: the first 200 and 6000 characters):
 
@@ -574,9 +574,8 @@ No code changes for a new type beyond its fixture.
   hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5, and one open proposal per issue is not checked.
 - **The declared path set as a scope.** It is recorded on `run.claimed` and used for the early check only; a
   patch outside it is judged by the type's scope alone.
-- **Eval fixture per type (D3, D7): built 2026-12-14 for `docs-fix`, seen live in run 49384359167 (a pass; a live
-  failure has not happened yet, the `eval-fails` drill covers it).** See "The evaluation fixture" above. Known gap: a
-  backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) is not created: enabling it is a separate decision.
+- **Eval fixture per type (D3, D7): built 2026-12-14 for `docs-fix`, not yet seen in a live run.** See "The
+  evaluation fixture" above. `mc-ui-fix` (F5) is not created: enabling it is a separate decision.
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
 - **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).
