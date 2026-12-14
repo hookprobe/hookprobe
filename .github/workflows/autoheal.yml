@@ -8,8 +8,13 @@
 #                 │              no write token, no persisted git credentials. Output: a patch.
 #                 │     regate   applies the patch to a clean default-branch checkout, runs the
 #                 │              TRUSTED guard + the red gate. Executes agent code; holds NO secrets.
-#                 │     propose  never executes agent code: applies the patch, re-runs the trusted
-#                 │              guard (copied out BEFORE applying), pushes autofix/*, opens a DRAFT PR.
+#                 │     review   the independent review (ADR 0084 D2, P1), as factory.yml's: a second model
+#                 │              call with NO tools reads the patch as text with the failure it is for (gate,
+#                 │              signature, log excerpt) and whether it touches os/kernel/ (D5). Holds ONLY the
+#                 │              model credentials; never applies or runs the patch. It can refuse (the run
+#                 │              ends review_rejected); it cannot approve.
+#                 │     propose  only after `no-objection`. Never executes agent code: applies the patch, re-runs
+#                 │              the trusted guard (copied out BEFORE applying), pushes autofix/*, opens a DRAFT PR.
 #                 └─ human    → the issue IS the escalation (secret, licence, wiring, unknown)
 #
 # Autofix only for failures of code already ON the default branch (push/schedule, head_sha
@@ -24,7 +29,7 @@
 # with vars.FACTORY_MODEL_BASE_URL and vars.FACTORY_MODEL. All three set and valid: the agent is reached
 # through the gateway, even if ANTHROPIC_API_KEY is set too. A variable set and the whole not complete
 # and valid: no agent starts; the loop never falls back to the other credential. Both variables unset:
-# the gateway is off. Only the `agent` job may hold either model credential.
+# the gateway is off. Only the `agent` and `review` jobs may hold either model credential.
 #
 # Trace (ADR 0085 T3): every job writes its events to $RUNNER_TEMP/trace/<job>.jsonl with tools/factory/trace.py
 # (`--kind heal`: type gate-heal, correlated by the failure signature) and uploads that directory as
@@ -83,7 +88,8 @@ jobs:
           FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
           FACTORY_MAX_USD_PER_MONTH: ${{ vars.FACTORY_MAX_USD_PER_MONTH }}   # unset or not a number in (0, 5000] = 300
           FACTORY_MAX_BUDGET_USD: ${{ vars.FACTORY_MAX_BUDGET_USD }}         # what an unreported factory run counts at
-          FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus the cap of its independent review
+          FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus the cap of its independent review (a heal
+                                                                             # attempt too: HEAL_MAX_BUDGET_USD plus this)
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
         run: |
@@ -331,10 +337,97 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: heal-trace-regate, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
+  # ---------------------------------------------------------------- independent review (model credentials only; reads, never runs)
+  # ADR 0084 D2 and P1: the factory's review job, for a heal patch. A different role from the author, with no
+  # shared context. It can refuse; it cannot approve. This job checks out the DEFAULT BRANCH for trusted code
+  # (run.py, the prompt). The patch and the triage job's failure excerpt are downloaded and read as text: the
+  # patch is never applied, and nothing from either is executed here. The model is started with no tools at all
+  # (run.py REVIEW_FLAGS), in an empty directory. No write token, no `gh`. Same privileges as factory.yml's review.
+  review:
+    needs: [triage, agent, regate]
+    if: needs.regate.result == 'success' && needs.agent.outputs.proposed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      key_ok: ${{ steps.key.outputs.ok }}
+      invoked: ${{ steps.run.outputs.invoked }}     # written by run.py: the reviewer process was started
+      state: ${{ steps.run.outputs.state }}         # success (no objection) | flawed (refused, or no usable answer) | blocked
+      reason: ${{ steps.run.outputs.reason }}
+      verdict: ${{ steps.run.outputs.verdict }}     # `no-objection` is the only value that lets propose run
+      notes: ${{ steps.run.outputs.notes }}         # one line, cut and defused by run.py; defused again in the PR body
+      cost: ${{ steps.run.outputs.cost }}           # the reported cost of the review, a number, or absent
+      gateway: ${{ steps.run.outputs.gateway }}     # 'true' = the reviewer was reached through the gateway
+      touches_kernel: ${{ steps.run.outputs.touches_kernel }}   # read from the patch's own header lines
+    env:
+      FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD || '1' }}
+      GATE: ${{ needs.triage.outputs.gate }}
+      SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
+    steps:
+      - id: key   # the same question as in the agent job: is a model credential configured at all?
+        env:
+          K: "${{ secrets.ANTHROPIC_API_KEY }}"
+          U: "${{ vars.FACTORY_MODEL_BASE_URL }}"
+          M: "${{ vars.FACTORY_MODEL }}"
+        run: |
+          if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway in the review job: nothing is proposed"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      # The checkout runs with or without a credential: the trace tool comes from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 — default branch: trusted code only, never the patched tree
+        with: { persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job review --kind heal
+      - if: steps.key.outputs.ok == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: autofix-patch
+          path: ${{ runner.temp }}/patch
+      # The triage job's classification (decisions.json): the category and the failed run's log excerpt. Written by
+      # trusted code before any agent ran. Without it the reviewer is told no excerpt was available.
+      - if: steps.key.outputs.ok == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: autoheal-triage
+          path: ${{ runner.temp }}/triage
+      - if: steps.key.outputs.ok == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
+        with: { node-version: "24" }
+      - if: steps.key.outputs.ok == 'true'
+        run: npm install -g @anthropic-ai/claude-code@2.1.319
+      - if: steps.key.outputs.ok == 'true'
+        id: run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # this job's only secrets are the model credentials;
+          FACTORY_GATEWAY_TOKEN: ${{ secrets.FACTORY_GATEWAY_TOKEN }}   # run.py hands the one in use to the model process alone
+          FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}    # optional gateway, as in the agent job
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+        run: |
+          set +e
+          python3 -I tools/factory/run.py heal-review --gate "$GATE" --signature "$SIG" \
+            --decisions "$RUNNER_TEMP/triage/decisions.json" --patch "$RUNNER_TEMP/patch/autofix.patch" \
+            --reviewer claude --log-dir "$RUNNER_TEMP/review-log" --trace "$RUNNER_TEMP/trace/review.jsonl"
+          exit 0
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job review --kind heal --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace-review, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
+
   # ---------------------------------------------------------------- 3/3 propose (write; runs NO agent code)
   propose:
-    needs: [triage, agent, regate]
-    if: needs.regate.result == 'success'
+    needs: [triage, agent, regate, review]
+    # Only when the gate re-ran green AND the review said `no-objection`. A refusal, an unusable answer, a review
+    # that did not run: nothing is proposed.
+    if: needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -363,6 +456,7 @@ jobs:
           GATE: ${{ needs.triage.outputs.gate }}
           ISSUE: ${{ needs.triage.outputs.issue }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REVIEW_NOTES: ${{ needs.review.outputs.notes }}   # data for the PR body; the trusted run.py defuses it again
         run: |
           set -euo pipefail
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
@@ -388,11 +482,22 @@ jobs:
           { echo "**Autofix proposal (ADR 0063 L2) — DRAFT, needs human review.**"; echo
             cat "$RUNNER_TEMP/notes.md"; echo
             echo "- signature: \`$SIG\` · gate \`$GATE\` re-ran green with no secrets present · trusted guard: PASS (twice)"
+            echo "- independent review (ADR 0084 D2): a second model call read the diff and raised no objection. That is not an approval; see below."
             if [ -n "$ISSUE" ]; then echo "- tracking issue: #$ISSUE"; fi
+            # ADR 0084 D5, from the applied change itself (git only), whatever the reviewer said.
+            git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths.txt"
+            if grep -q '^os/kernel/' "$RUNNER_TEMP/changed-paths.txt"; then
+              echo; echo "**Kernel patch (ADR 0084 D5): the kernel owner must review this pull request and is the only one who may merge it.**"
+            fi
             if [ -s "$RUNNER_TEMP/flags.md" ]; then
               echo; echo "**Reviewer: this change edits assertions — check each still tests something.**"; echo
               cat "$RUNNER_TEMP/flags.md"
             fi
+            # The reviewer's words came out of a model that read untrusted text: one line, defused like the agent's
+            # notes. Whatever they say, the sentences after them are the harness's.
+            echo; echo "### Independent review (model, cannot approve)"; echo
+            printf 'Notes from the reviewer: %s\n' "${REVIEW_NOTES:-(none)}" | python3 -I "$RUNNER_TEMP/factory_run.py" defuse
+            echo; echo "This was a second model call with no tools. It saw the failure, the guard's rules and the diff, and nothing of the author's session. It can refuse a change; it cannot approve one. \"No objection\" is not an approval, whatever the notes above say: a person still reviews this pull request, and a person merges it."
             # ADR 0084 F2b: a lesson skeleton for the reviewer to file. Text only; no lesson file is written.
             echo; python3 -I "$RUNNER_TEMP/factory_run.py" lesson-stub --base "$BASE" --gate "$GATE" --signature "$SIG" || true
           } > "$RUNNER_TEMP/body.md"
@@ -428,7 +533,7 @@ jobs:
         with: { name: heal-trace-propose, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   record:
-    needs: [triage, rerun, agent, regate, propose]
+    needs: [triage, rerun, agent, regate, review, propose]
     # Whenever triage ran: the trace is merged and published for every heal run. The attempt comment is posted
     # only when a model actually ran (its step's `if:`). No model credential (every agent step skipped), a
     # refused gateway configuration or a gate heal.py found already green must not spend the 2-attempt budget.
@@ -462,6 +567,7 @@ jobs:
           R_RERUN_RESULT: ${{ needs.rerun.result }}
           R_AGENT_RESULT: ${{ needs.agent.result }}
           R_REGATE_RESULT: ${{ needs.regate.result }}
+          R_REVIEW_RESULT: ${{ needs.review.result }}
           R_PROPOSE_RESULT: ${{ needs.propose.result }}
           R_ACTION: ${{ needs.triage.outputs.action }}
           R_ISSUE: ${{ needs.triage.outputs.issue }}
@@ -469,6 +575,9 @@ jobs:
           R_INVOKED: ${{ needs.agent.outputs.invoked }}
           R_PROPOSED: ${{ needs.agent.outputs.proposed }}
           R_HEAL_STATUS: ${{ needs.agent.outputs.status }}
+          R_REVIEW_STATE: ${{ needs.review.outputs.state }}
+          R_REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
+          R_REVIEW_REASON: ${{ needs.review.outputs.reason }}
           R_PR: ${{ needs.propose.outputs.pr }}
         run: |
           python3 -I tools/ci/heal/heal_trace.py record --trace-in "$RUNNER_TEMP/traces" \
@@ -498,24 +607,38 @@ jobs:
           R_PROPOSE: ${{ needs.propose.result }}
           R_COST: ${{ needs.agent.outputs.cost }}
           R_GATEWAY: ${{ needs.agent.outputs.gateway }}   # 'true' = a free model through the gateway: not charged
+          R_REVIEW: ${{ needs.review.result }}
+          R_REVIEW_VERDICT: ${{ needs.review.outputs.verdict }}
+          R_REVIEW_INVOKED: ${{ needs.review.outputs.invoked }}   # the review's cost is added only then
+          R_REVIEW_COST: ${{ needs.review.outputs.cost }}
+          R_REVIEW_GATEWAY: ${{ needs.review.outputs.gateway }}
         run: |
           # The reported model cost (ADR 0084 D9) crosses the job boundary only as a plain number. Anything
           # else, an empty value included, is recorded as `unreported`, never as 0: tools/factory/spend.py
-          # then counts the run at its per-run cap.
+          # then counts the run at its per-run cap (the agent's plus the review's).
           # (A bash pattern match, not grep: grep matches line by line, and a value must match as a whole.)
           # A run through the model gateway used a free model (tools/factory/gateway.py accepts no other): its
           # cost line is 0.0000 whatever was reported, and it does not measure spend.
-          if [ "$R_GATEWAY" = "true" ]; then
+          # When the independent review started a model as well, the line is the SUM of the two, and only if
+          # both are plain numbers: a sum with an unknown part is not a number (as factory.yml's record).
+          NUM='^[0-9]{1,6}(\.[0-9]{1,6})?$'
+          REV=false; if [ "$R_REVIEW_INVOKED" = "true" ]; then REV=true; fi
+          if [ "$R_GATEWAY" = "true" ] && { [ "$REV" = false ] || [ "$R_REVIEW_GATEWAY" = "true" ]; }; then
             COST_LINE="<!-- factory-cost 0.0000 -->"; COST_TEXT="model cost: \$0 (free model via gateway)"
-          elif [[ "$R_COST" =~ ^[0-9]{1,6}(\.[0-9]{1,6})?$ ]]; then
+          elif [[ "$R_COST" =~ $NUM ]] && [ "$REV" = false ]; then
             COST_LINE="<!-- factory-cost $R_COST -->"; COST_TEXT="model cost: \$$R_COST (the agent's own estimate, not the bill)"
+          elif [[ "$R_COST" =~ $NUM ]] && [[ "$R_REVIEW_COST" =~ $NUM ]]; then
+            SUM=$(awk -v a="$R_COST" -v b="$R_REVIEW_COST" 'BEGIN { printf "%.4f", a + b }')
+            COST_LINE="<!-- factory-cost $SUM -->"
+            COST_TEXT="model cost: \$$SUM (agent \$$R_COST + independent review \$$R_REVIEW_COST: their own estimates, not the bill)"
           else
             COST_LINE="<!-- factory-cost unreported -->"; COST_TEXT="model cost: not reported"
           fi
+          case "$R_REVIEW_VERDICT" in refuse|no-objection) VERDICT="$R_REVIEW_VERDICT" ;; *) VERDICT=none ;; esac
           # The trace line and the heal-trace marker (ADR 0085 D7), written by the trusted heal_trace.py above.
           { echo "<!-- autofix-attempt -->"
             echo "$COST_LINE"
-            echo "**Autofix attempt** (run $GITHUB_RUN_ID): agent=$R_AGENT proposed=$R_PROPOSED regate=$R_REGATE propose=$R_PROPOSE"
+            echo "**Autofix attempt** (run $GITHUB_RUN_ID): agent=$R_AGENT proposed=$R_PROPOSED regate=$R_REGATE propose=$R_PROPOSE review=${R_REVIEW:-none} (verdict: $VERDICT)"
             echo; echo "$COST_TEXT"
             if [ -s "$RUNNER_TEMP/heal-trace.md" ]; then echo; cat "$RUNNER_TEMP/heal-trace.md"; fi; } > "$RUNNER_TEMP/a.md"
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/a.md"

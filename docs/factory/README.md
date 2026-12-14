@@ -107,6 +107,22 @@ Limits, stated plainly:
   `run.py types check` (gate g0). D2 makes the review part of every run, and a type that needed an exception
   would need an ADR, not a key.
 
+**The heal loop's review (ADR 0084 P1). Built, not yet seen in a live run.** `autoheal.yml` has the same step:
+a `review` job after `regate`, with the same privileges as `factory.yml`'s (`contents: read`, the API key and the
+gateway token, no write token, no `gh`), started the same way (`--tools ""`, one turn, an empty directory, the
+`FACTORY_REVIEW_BUDGET_USD` cap) and answering in the same contract. `tools/factory/run.py heal-review` builds
+its prompt from `tools/factory/prompts/heal-review.md`: there is no issue or task type, so the reviewer is given
+the failure being fixed (the gate and signature from the triage job, the category and the failed run's log
+excerpt from the triage job's `decisions.json`, the excerpt fenced as untrusted data), the guard's rules, the
+patch, and whether the patch changes a file under `os/kernel/` (read from the patch's own header lines). It is
+told to refuse a fix that makes the gate pass by weakening a test or a check, disabling or bypassing a gate, or
+editing outside the failure's cause; for a kernel patch, to say that the kernel owner must review it (D5). The
+draft pull request states that last point itself, from the applied change, whatever the reviewer said.
+`propose` runs only on `no-objection`, and its body carries the reviewer's notes, defused. A refusal, or an
+answer in another form, ends the heal run `review_rejected` (the `flawed` of a factory run): nothing is pushed,
+the attempt counts, and the attempt comment says `review=… (verdict: refuse)`. A review that gave no verdict ends
+it `not_proposed`.
+
 ### Path overlap
 
 **Built, not yet seen in a live run** (ADR 0084 D3, the first half of step F4). Two open proposals may not touch
@@ -187,8 +203,8 @@ How the settings are read (`tools/factory/gateway.py`; the same rules for `facto
 - The `claim` job (and the triage step of `autoheal.yml`) holds no secret and checks the two variables, so a
   wrong value stops the run before a job that holds the token starts. The `agent` and `review` jobs check the
   whole configuration again, token included, before they start a model.
-- The token is held by the model step of the `agent` and `review` jobs (the `agent` job in `autoheal.yml`)
-  and by no other job. The harness gives it to the model process alone, as `ANTHROPIC_AUTH_TOKEN`, with
+- The token is held by the model step of the `agent` and `review` jobs (in `autoheal.yml` as well) and by no
+  other job. The harness gives it to the model process alone, as `ANTHROPIC_AUTH_TOKEN`, with
   `ANTHROPIC_API_KEY` present and empty, `ANTHROPIC_BASE_URL`, the model id in `ANTHROPIC_MODEL`, the three
   `ANTHROPIC_DEFAULT_*_MODEL` variables and `CLAUDE_CODE_SUBAGENT_MODEL`, and four switches
   (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`,
@@ -271,8 +287,10 @@ exactly that.
 
 The monthly dollar cap (`FACTORY_MAX_USD_PER_MONTH`) is checked against the same sum: by the `claim` job of
 `factory.yml`, and by the triage step of `autoheal.yml` before an agent may start. Both refuse when the sum
-cannot be read. A run with **no reported cost counts at its per-run cap** ($5 heal; `FACTORY_MAX_BUDGET_USD`
-plus `FACTORY_REVIEW_BUDGET_USD` factory) for this check: the most it can have spent. Comments written before cost recording existed carry no
+cannot be read. A run with **no reported cost counts at its per-run cap** ($5 plus `FACTORY_REVIEW_BUDGET_USD`
+heal, the agent and its review; `FACTORY_MAX_BUDGET_USD` plus `FACTORY_REVIEW_BUDGET_USD` factory) for this check:
+the most it can have spent. A heal attempt's comment carries the sum of the agent's and the review's reported
+costs, or `unreported` when either is unknown. Comments written before cost recording existed carry no
 cost line and add no dollars; `spend.py` lists them apart.
 
 What this is not: a hard limit. It is written by the workflows it limits, it has the same overlap under
@@ -321,7 +339,9 @@ The heal loop (`autoheal.yml`, ADR 0085 step T3, built, not yet seen live) write
 `run.blocked` with the route (`rerun`, `human`, `exhausted`, …); `rerun` writes `rerun.requested`; `agent` writes
 what the factory's agent job writes, with `touches_kernel` on `patch.created` for a patch under `os/kernel/`;
 `regate` writes `guard.checked` and `gate.ran` (substrate `host` or `qemu` from the gate, `trace.GATE_SUBSTRATE`);
-`propose` writes the trusted-copy `guard.checked` and `pr.opened`; `record` writes `run.ended`. The head digest
+`review` writes `model.request`, `model.result` and `review.ended` (the verdict, `gate` and `touches_kernel`, naming the
+patch digest it judged, as the factory's review does); `propose` writes the trusted-copy `guard.checked` and
+`pr.opened`; `record` writes `run.ended` (`review_rejected` when the review refused). The head digest
 appears as `<!-- heal-trace sha256:<head> -->` in the attempt comment on the tracking issue when a model ran, and
 in the `record` job's summary on every run (a run routed to a rerun or a person posts no attempt comment). Check
 one with the commands above and `-n heal-trace`. `tools/ci/heal/trace_drill.py` runs the workflow's own scripts
@@ -462,8 +482,9 @@ still has to be closed before `mc-ui-fix` is enabled.
 
 ### Not built yet
 
-- **A review step in `autoheal.yml`.** The independent review above is part of `factory.yml` only. A heal
-  proposal (`autofix/*`) is still reviewed by a person and nobody else.
+- **A review step in `autoheal.yml`: built, not yet seen live.** See "The heal loop's review" above.
+  `tools/ci/heal/trace_drill.py` runs it with a stand-in reviewer (`honest`, `kernel`, `review-rejects`); no
+  real model has reviewed a heal patch yet.
 - **A reviewer that can read the repository.** It sees the diff, the issue and the type's rules. Giving it
   read-only file access is a decision about what a job that reads untrusted text may hold; it is not made.
 - **The rest of step F4.** The overlap check above covers `factory/*` and `autofix/*` pull requests. Claims

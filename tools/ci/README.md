@@ -81,7 +81,21 @@ an agent that can run `cargo`/`python3` can do anything its job can:
 |---|---|---|
 | `agent` | yes (model + its tools) | the model credentials only (the API key, the optional gateway token) — no write token, no persisted git credentials |
 | `regate` | yes (build.rs, tests) | **nothing** — applies the patch, trusted guard, red gate must pass |
-| `propose` | **no** | write token — re-guards from a clean checkout, pushes `autofix/*`, DRAFT PR |
+| `review` | **no** (reads the patch as text) | the model credentials only, exactly as `factory.yml`'s review job — the independent review (ADR 0084 D2, P1) |
+| `propose` | **no** | write token — only after the review's `no-objection`: re-guards from a clean checkout, pushes `autofix/*`, DRAFT PR |
+
+The `review` job (built, not yet seen live) is the factory's reviewer on a heal patch: `tools/factory/run.py
+heal-review` gives a second model, with no tools and one turn, the failure being fixed (gate, signature, the
+failed run's log excerpt from triage's `decisions.json`, fenced as untrusted), the guard's rules, whether the
+patch touches `os/kernel/` (ADR 0084 D5: then the kernel owner must review it) and the patch, and parses the same
+`refuse` / `no-objection` contract. It refuses a fix that turns the gate green by weakening a test or a check,
+disabling a gate, or editing outside the failure's cause. A refusal ends the run `review_rejected`: nothing is
+pushed, and the attempt still counts. The draft PR carries the reviewer's notes (defused) and, for a kernel
+patch, the D5 line written from the applied change itself. A heal attempt with no reported cost now counts at
+$5 plus `FACTORY_REVIEW_BUDGET_USD` (default $1) against the monthly dollar cap; the attempt comment's cost line
+is the agent's and the review's reported costs summed, or `unreported` if either is unknown.
+`tools/ci/heal/drill.sh` drives `heal.py` directly and does not run the workflow jobs, so it does not exercise
+the review; `trace_drill.py` does (`review-rejects`).
 
 Set `secrets.AUTOFIX_TOKEN` (GitHub App / fine-grained PAT) so the draft PR's own `ci.yml` runs
 (PRs opened with `GITHUB_TOKEN` do not trigger workflows). Use a dedicated, spend-limited model key.
@@ -92,7 +106,8 @@ heal.py through `--trace`) and uploads `heal-trace-<job>`; `record`, which now r
 checks them with `heal/heal_trace.py record`, publishes `heal-trace` (90 days) and states the head digest in the
 attempt comment (`<!-- heal-trace sha256:… -->`) and in its job summary. No job gained a secret or a permission for
 it, and no trace step can fail a job. `python3 -I tools/ci/heal/trace_drill.py` (about a minute; no model, no
-network) runs the workflow's own scripts with stand-ins and checks the published trace.
+network) runs the workflow's own scripts with stand-ins and checks the published trace; the `review` job's
+`review.ended` names the patch digest it judged, with the verdict and `touches_kernel`.
 
 ### Issue-driven factory runs (ADR 0084)
 `factory.yml` generalises the same three-job split to work that starts from an issue labelled `factory:<type>`

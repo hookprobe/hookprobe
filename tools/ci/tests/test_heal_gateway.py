@@ -284,11 +284,11 @@ class Workflow(unittest.TestCase):
         self.text, self.doc = autoheal()
         self.jobs = self.doc["jobs"]
 
-    def test_only_the_agent_job_holds_a_model_credential(self):
+    def test_only_the_model_jobs_hold_a_model_credential(self):
         for jid, job in self.jobs.items():
             b = json.dumps(job)
-            self.assertEqual(b.count("secrets.FACTORY_GATEWAY_TOKEN"), 1 if jid == "agent" else 0, jid)
-            self.assertEqual("secrets.ANTHROPIC_API_KEY" in b, jid == "agent", jid)
+            self.assertEqual(b.count("secrets.FACTORY_GATEWAY_TOKEN"), 1 if jid in ("agent", "review") else 0, jid)
+            self.assertEqual("secrets.ANTHROPIC_API_KEY" in b, jid in ("agent", "review"), jid)
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", json.dumps(self.jobs["agent"]))),
                          {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})
         heal_step = next(st for st in self.jobs["agent"]["steps"] if st.get("id") == "heal")
@@ -297,7 +297,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.jobs["agent"]["permissions"], {"contents": "read"})
         # triage validates the two variables and holds no secret; regate, propose and record read neither
         self.assertNotIn("secrets.", json.dumps(self.jobs["triage"]))
-        self.assertEqual({jid for jid, job in self.jobs.items() if "vars.FACTORY_MODEL" in json.dumps(job)}, {"triage", "agent"})
+        self.assertEqual({jid for jid, job in self.jobs.items() if "vars.FACTORY_MODEL" in json.dumps(job)},
+                         {"triage", "agent", "review"})
 
     def test_the_agent_starts_only_when_triage_accepted_the_gateway_variables(self):
         self.assertEqual(self.jobs["triage"]["outputs"]["model_ok"], "${{ steps.t.outputs.model_ok }}")

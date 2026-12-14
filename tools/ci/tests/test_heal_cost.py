@@ -337,9 +337,13 @@ class TriageSpend(unittest.TestCase):
         self.assertTrue(ok)       # not a number in (0, 5000]: the default cap, 300
 
     def test_unreported_runs_count_at_the_per_run_cap(self):
-        cs = [heal_comment(None)] * 2          # nothing reported; $10 at the heal cap of $5
-        self.assertFalse(triage_run.spend_allows("o/r", FakeGh(cs), env={"FACTORY_MAX_USD_PER_MONTH": "10"})[0])
-        self.assertTrue(triage_run.spend_allows("o/r", FakeGh(cs), env={"FACTORY_MAX_USD_PER_MONTH": "10.01"})[0])
+        # nothing reported; $12 at the heal cap of $6: the agent's $5 plus the independent review's $1 (ADR 0084 P1)
+        cs = [heal_comment(None)] * 2
+        self.assertFalse(triage_run.spend_allows("o/r", FakeGh(cs), env={"FACTORY_MAX_USD_PER_MONTH": "12"})[0])
+        self.assertTrue(triage_run.spend_allows("o/r", FakeGh(cs), env={"FACTORY_MAX_USD_PER_MONTH": "12.01"})[0])
+        env = {"FACTORY_MAX_USD_PER_MONTH": "11", "FACTORY_REVIEW_BUDGET_USD": "0.5"}   # the review's own cap counts
+        self.assertFalse(triage_run.spend_allows("o/r", FakeGh(cs), env=env)[0])
+        self.assertTrue(triage_run.spend_allows("o/r", FakeGh(cs), env=dict(env, FACTORY_MAX_USD_PER_MONTH="11.01"))[0])
 
     def test_old_attempt_markers_and_other_authors_add_nothing(self):
         old = [bot(triage_run.ATTEMPT_MARK + "\n**Autofix attempt** (run 1): agent=success")] * 90
@@ -445,7 +449,9 @@ class Workflow(unittest.TestCase):
         step = self.jobs["record"]["steps"][-1]
         self.assertEqual(step["env"]["R_COST"], "${{ needs.agent.outputs.cost }}")
         self.assertNotIn("outputs.cost", step["run"])            # through env: only, never pasted into the script
-        self.assertEqual(self.text.count("outputs.cost"), 2)
+        # the agent's cost and the review's, each once as a job output and once in the record step's env:
+        self.assertEqual(self.text.count("outputs.cost"), 4)
+        self.assertEqual(step["env"]["R_REVIEW_COST"], "${{ needs.review.outputs.cost }}")
         # the agent job holds the model credentials (the API key, the optional gateway token) and no other secret
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", json.dumps(self.jobs["agent"]))),
                          {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"})
