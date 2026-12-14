@@ -8,7 +8,7 @@ use hsp_core::{Authority, Core, Rights, Volume};
 
 const WINDOW: u32 = 16;
 
-struct Me;
+struct Me(Volume);
 impl Authority for Me {
     fn device(&self) -> u64 {
         1
@@ -17,7 +17,7 @@ impl Authority for Me {
         Rights { read: true, write: true, delete: true, status: true }
     }
     fn volume(&self, _: Option<&[u8]>) -> Volume {
-        Volume::default()
+        self.0
     }
 }
 
@@ -29,6 +29,8 @@ struct Node {
     data_out: Vec<u8>,
     /// Commands the node has run.
     calls: usize,
+    /// What the device may do to the whole volume.
+    volume: Volume,
 }
 
 fn node() -> Node {
@@ -40,14 +42,14 @@ fn node() -> Node {
     let mut fs = Fs::mount(d, bitmap, block).unwrap();
     fs.forget_transfers().unwrap();
     let hashes = Box::leak(vec![[0u8; 32]; 1900].into_boxed_slice());
-    Node { fs, core: Core::new([7; 32], hashes), out: vec![0; 1400], data_out: vec![0; WINDOW as usize * BLOCK], calls: 0 }
+    Node { fs, core: Core::new([7; 32], hashes), out: vec![0; 1400], data_out: vec![0; WINDOW as usize * BLOCK], calls: 0, volume: Volume::default() }
 }
 
 impl Node {
     fn call(&mut self, msg: &[u8], data: &[u8]) -> (Vec<u8>, Vec<u8>) {
         assert!(data.len() <= WINDOW as usize * BLOCK, "more bulk data than the service takes");
         self.calls += 1;
-        let r = self.core.handle(&mut self.fs, &Me, 0, msg, data, &mut self.out, &mut self.data_out).expect("a direct engine never waits");
+        let r = self.core.handle(&mut self.fs, &Me(self.volume), 0, msg, data, &mut self.out, &mut self.data_out).expect("a direct engine never waits");
         (self.out[..r.len].to_vec(), self.data_out[..r.data].to_vec())
     }
 }
@@ -121,8 +123,9 @@ fn down(n: &mut Node, client: Client, object: u32, mut lost: impl FnMut(usize) -
 fn the_message_numbers_are_the_nodes() {
     use hsp_client::{code as c, msg as m};
     use hsp_core::{code, msg};
-    assert_eq!([m::LIST_OBJECTS, m::BEGIN_PUT, m::PUT_CHUNK, m::COMMIT_OBJECT, m::RESUME_TRANSFER, m::ABORT_TRANSFER, m::GET_OBJECT, m::DELETE_OBJECT, m::VERIFY_OBJECT, m::GET_STORAGE_STATUS], [msg::LIST_OBJECTS, msg::BEGIN_PUT, msg::PUT_CHUNK, msg::COMMIT_OBJECT, msg::RESUME_TRANSFER, msg::ABORT_TRANSFER, msg::GET_OBJECT, msg::DELETE_OBJECT, msg::VERIFY_OBJECT, msg::GET_STORAGE_STATUS]);
-    assert_eq!([c::FULL, c::UNAVAILABLE, c::BUSY, c::OUT_OF_ORDER], [code::FULL, code::UNAVAILABLE, code::BUSY, code::OUT_OF_ORDER]);
+    assert_eq!([m::LIST_OBJECTS, m::BEGIN_PUT, m::PUT_CHUNK, m::COMMIT_OBJECT, m::RESUME_TRANSFER, m::ABORT_TRANSFER, m::GET_OBJECT, m::DELETE_OBJECT, m::VERIFY_OBJECT, m::GET_STORAGE_STATUS, m::CREATE_SNAPSHOT, m::RESTORE_SNAPSHOT, m::LIST_SNAPSHOTS, m::DELETE_SNAPSHOT], [msg::LIST_OBJECTS, msg::BEGIN_PUT, msg::PUT_CHUNK, msg::COMMIT_OBJECT, msg::RESUME_TRANSFER, msg::ABORT_TRANSFER, msg::GET_OBJECT, msg::DELETE_OBJECT, msg::VERIFY_OBJECT, msg::GET_STORAGE_STATUS, msg::CREATE_SNAPSHOT, msg::RESTORE_SNAPSHOT, msg::LIST_SNAPSHOTS, msg::DELETE_SNAPSHOT]);
+    assert_eq!([c::FULL, c::UNAVAILABLE, c::BUSY, c::OUT_OF_ORDER, c::EXISTS, c::LOCKED, c::NO_CLOCK], [code::FULL, code::UNAVAILABLE, code::BUSY, code::OUT_OF_ORDER, code::EXISTS, code::LOCKED, code::NO_CLOCK]);
+    assert_eq!(hsp_client::LABEL_MAX, hpsf::object::LABEL_MAX);
     assert_eq!((hsp_client::BLOCK, hsp_client::VERSION), (BLOCK, hsp_core::VERSION));
 }
 
@@ -571,4 +574,117 @@ fn a_page_ends_where_the_answer_does() {
         seen.extend(page.map(|e| (e.object, e.manifest.len())));
     }
     assert_eq!((seen, pages), (vec![(1, 900), (2, 900), (3, 900)], 3));
+}
+
+#[test]
+fn snapshots_are_taken_listed_restored_and_deleted() {
+    use hsp_client::{code, snapshot_gone, snapshot_made, snapshot_restored, Snapshots};
+    const DENIED: u64 = hsp_core::code::DENIED;
+    let mut n = node();
+    let mut client = Client::new(1);
+    let mut msg = vec![0u8; 1024];
+    let put = |n: &mut Node, client: Client, object: u32, base: u64, seed: u8| {
+        let (g, c) = up(n, client, object, base, &mut Chunks(vec![chunk(1, seed)]), |_, _| false);
+        (g.unwrap(), c)
+    };
+    let read = |n: &mut Node, object: u32| down(n, Client::new(1), object, |_| false).map(|(g, _, chunks)| (g, chunks[0][0]));
+    let list = |n: &mut Node, client: Client, lose: usize| {
+        let mut l = Snapshots::new(client);
+        let (mut msg, mut seen, mut pages, mut k) = (vec![0u8; 256], vec![], 0, 0);
+        while let Some(len) = l.next(&mut msg).unwrap() {
+            let answer = n.call(&msg[..len], &[]).0;
+            k += 1;
+            if lose != 0 && k % lose == 0 {
+                continue;
+            }
+            pages += 1;
+            seen.extend(l.answer(&answer).unwrap().map(|s| (s.number, s.generation, s.lock_until, s.label.to_vec())));
+        }
+        (seen, pages, l.client())
+    };
+    let (g1, c) = put(&mut n, client, 5, 0, 1);
+    client = c;
+    assert_eq!((g1, read(&mut n, 5)), (1, Ok((1, chunk(1, 1)[0]))));
+
+    // Without the right to: refused, and nothing is taken.
+    let (len, request) = client.create_snapshot(&mut msg, 3, 0, b"first").unwrap();
+    assert_eq!(snapshot_made(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(DENIED, None)));
+    n.volume.snapshot = true;
+    // Taken; the same request sent again is answered again; another label on the number is refused.
+    let answer = n.call(&msg[..len], &[]).0;
+    let held = snapshot_made(&answer, request).unwrap();
+    assert_eq!(snapshot_made(&n.call(&msg[..len], &[]).0, request), Ok(held));
+    assert_eq!(snapshot_made(&answer, request + 1), Err(Error::Answer));
+    let (len, request) = client.create_snapshot(&mut msg, 3, 0, b"another").unwrap();
+    assert_eq!(snapshot_made(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(code::EXISTS, None)));
+    // The node's own numbers are not a device's to take; a label that is too long is refused.
+    let (len, request) = client.create_snapshot(&mut msg, 32, 0, b"mine").unwrap();
+    assert_eq!(snapshot_made(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(DENIED, None)));
+    let (len, request) = client.create_snapshot(&mut msg, 4, 0, &[0; hsp_client::LABEL_MAX + 1]).unwrap();
+    assert!(matches!(snapshot_made(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(..))));
+
+    // The object changes after the snapshot, and a second, locked snapshot holds the new state.
+    let (g2, c) = put(&mut n, client, 5, 1, 2);
+    client = c;
+    assert_eq!((g2, read(&mut n, 5)), (2, Ok((2, chunk(1, 2)[0]))));
+    n.core.set_wall_clock(Some(1000));
+    let (len, request) = client.create_snapshot(&mut msg, 9, 5000, &[0xab; hsp_client::LABEL_MAX]).unwrap();
+    let held2 = snapshot_made(&n.call(&msg[..len], &[]).0, request).unwrap();
+    assert!(held2 > held);
+    // Listed in the order of their numbers, with every second answer lost too.
+    let want = vec![(3, held, 0, b"first".to_vec()), (9, held2, 5000, vec![0xab; hsp_client::LABEL_MAX])];
+    let (seen, pages, c) = list(&mut n, client, 0);
+    assert_eq!((seen, pages), (want.clone(), 1));
+    let (seen, _, c) = list(&mut n, c, 2);
+    assert_eq!(seen, want);
+    client = c;
+    // Three full labels do not fit one 1,400-byte answer: two pages, and nothing is listed twice or left out.
+    for number in [10, 11] {
+        let (len, request) = client.create_snapshot(&mut msg, number, 0, &[number; hsp_client::LABEL_MAX]).unwrap();
+        snapshot_made(&n.call(&msg[..len], &[]).0, request).unwrap();
+    }
+    for lose in [0, 2] {
+        let (seen, pages, _) = list(&mut n, client, lose);
+        assert_eq!((seen.iter().map(|s| s.0).collect::<Vec<_>>(), pages), (vec![3, 9, 10, 11], 2));
+    }
+    for number in [10, 11] {
+        let (len, request) = client.delete_snapshot(&mut msg, number).unwrap();
+        snapshot_gone(&n.call(&msg[..len], &[]).0, request).unwrap();
+    }
+
+    // A locked snapshot stays: before its time, and while the node does not know the time.
+    let (len, request) = client.delete_snapshot(&mut msg, 9).unwrap();
+    assert_eq!(snapshot_gone(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(code::LOCKED, Some(5000))));
+    n.core.set_wall_clock(None);
+    assert_eq!(snapshot_gone(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(code::NO_CLOCK, Some(5000))));
+    assert_eq!(list(&mut n, client, 0).0, want);
+
+    // Restore is the owner's only. Then the object is what it was at the first snapshot.
+    let (len, request) = client.restore_snapshot(&mut msg, 3).unwrap();
+    assert_eq!(snapshot_restored(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(DENIED, None)));
+    assert_eq!(read(&mut n, 5), Ok((2, chunk(1, 2)[0])));
+    n.volume.owner = true;
+    let root = snapshot_restored(&n.call(&msg[..len], &[]).0, request).unwrap();
+    assert!(root > held2);
+    assert_eq!(read(&mut n, 5), Ok((1, chunk(1, 1)[0])));
+    // A snapshot that is not there cannot be restored.
+    let (len, request) = client.restore_snapshot(&mut msg, 20).unwrap();
+    assert!(matches!(snapshot_restored(&n.call(&msg[..len], &[]).0, request), Err(Error::Refused(..))));
+    // Both snapshots are still there after the restore, and the second still holds the later state.
+    assert_eq!(list(&mut n, client, 0).0, want);
+    let (len, request) = client.restore_snapshot(&mut msg, 9).unwrap();
+    snapshot_restored(&n.call(&msg[..len], &[]).0, request).unwrap();
+    assert_eq!(read(&mut n, 5), Ok((2, chunk(1, 2)[0])));
+
+    // An unlocked one goes; again is the same answer in kind; after its time the locked one goes too.
+    let (len, request) = client.delete_snapshot(&mut msg, 3).unwrap();
+    let gone = snapshot_gone(&n.call(&msg[..len], &[]).0, request).unwrap();
+    assert!(snapshot_gone(&n.call(&msg[..len], &[]).0, request).unwrap() >= gone);
+    assert_eq!(list(&mut n, client, 0).0, want[1..].to_vec());
+    n.core.set_wall_clock(Some(5000));
+    let (len, request) = client.delete_snapshot(&mut msg, 9).unwrap();
+    snapshot_gone(&n.call(&msg[..len], &[]).0, request).unwrap();
+    let (seen, pages, _) = list(&mut n, client, 0);
+    assert_eq!((seen, pages), (vec![], 1));
+    assert_eq!(read(&mut n, 5), Ok((2, chunk(1, 2)[0])));
 }
