@@ -5,6 +5,7 @@
 //! same [`Source`] from GGUF metadata (`tokenizer.ggml.tokens` / `merges`), so the device tokenizer is
 //! built from the exact file Neuro validated.
 pub mod notice;
+pub mod relabel;
 pub mod release;
 
 use neuro_lm::tok::{LETTER, MAGIC, NFC_MAYBE, NFC_NO, NUMBER, SPACE};
