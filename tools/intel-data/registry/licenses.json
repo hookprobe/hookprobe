@@ -43,7 +43,7 @@
    "derivatives": "yes",
    "share_alike": false,
    "attribution_required": false,
-   "notes": "HookProbe's own synthetic data; HookProbe holds the copyright and also licenses it commercially (LICENSING.md).",
+   "notes": "HookProbe's own data published before 2026-12-14; those grants stand (ADR 0086 section 5). Fields record HookProbe's rights as copyright holder (FORENSICS SRL). Data from 2026-12-14 uses hookprobe-hrl-1.0.",
    "verified_on": "2026-11-18"
   },
   {
@@ -943,7 +943,7 @@
    "derivatives": "unclear",
    "share_alike": false,
    "attribution_required": true,
-   "notes": "Copyleft data/code: fine for the AGPL edition and evaluation; training a model shipped under the commercial licence is unresolved.",
+   "notes": "Copyleft data/code: evaluation and lab use only. Shipping it, or training a model released under HookProbe's own licence, is unresolved (copyleft into a non-copyleft product). Its two sources (exploit-db, owasp-webgoat) have never been acquired (audit log, 2026-12-14).",
    "verified_on": "2026-11-18"
   },
   {
