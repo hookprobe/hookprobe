@@ -152,7 +152,7 @@ pub const HS_DGRAM_MAX: usize = HS_FRAME_HDR + HS_CHUNK;
 /// ```
 /// The header is `type ‖ 0 0 0 ‖ index u32 LE`. The indices are not authenticated by the handshake: a changed
 /// one only makes the session fail.
-#[cfg(feature = "htpwire")]
+#[cfg(feature = "htpframe")]
 pub mod htp_hs {
     use super::{hs_chunk, HS_DGRAM_MAX};
     pub const HEADER: usize = 8;
@@ -854,7 +854,7 @@ impl CipherState {
 /// ```
 /// The header is the associated data; the first sealed byte names the stream, the rest is the stream's own bytes
 /// as they are today. `[P-htp-rec]` shows this is byte for byte what `htp-wire` writes.
-#[cfg(feature = "htpwire")]
+#[cfg(feature = "htpframe")]
 pub mod htp_rec {
     use super::{AntiReplayRx, CipherState, NoiseErr, AEAD_TAG_LEN, RECORD_SEQ_LEN};
     pub const HEADER: usize = 8;

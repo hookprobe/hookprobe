@@ -108,6 +108,7 @@ FORBIDDEN = {
     "httplens": "[HTTPLENS] bench: Neuro's web rules v5 over request heads in el0-httplens, observe-only (operator go 2026-12-09: bench only)",
     "storsvc": "[STORSVC] bench, QEMU only: the EL0 storage service ABI (K6 / K7 / K8 step 1) with the exerciser el0-stor (operator go 2026-12-11)",
     "htpwire": "bench, QEMU only: HTP v2 session layer (htp-wire) beside the kernel record layer, seeded test keys (operator 2026-12-13: bench only first)",
+    "htpframe": "bench: HTP v2 framing on the built record layer and handshake (operator 2026-12-13: bench only first)",
     "httplens-replay": "doc 100 §3.2 replay of exported capture frames through the bench lens (QEMU semihosting reads)",
     "helplost": "[P-model-lost] bench: core 0 changes a running worker's tables to make a helper fault inside a piece",
     "arena-kq": "QEMU gate only: 8 MiB worker arenas for the K-quant gate model of [P-model-product] (32 MiB of .bss)",

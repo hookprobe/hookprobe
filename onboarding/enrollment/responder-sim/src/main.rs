@@ -208,7 +208,40 @@ fn selftest() -> bool {
         return fail("crossed session keys mismatch");
     }
 
-    println!(" [sim] SELFTEST PASS — full PQ-hybrid handshake + chunk transport agree; crossed keys match.");
+    // (6) ADR 0083 (bench): the same two messages under HTP v2's outer header, as `--live --htp` frames them.
+    {
+        use securechannel::htp_hs;
+        const DEV: u32 = 0x0d19_7083;
+        const OWN: u32 = 0x5e55_1007;
+        let mut r1 = HsReasm::new();
+        let mut ok1 = true;
+        let sent1 = htp_hs::chunk(htp_hs::INIT, DEV, None, msg1.as_slice(), |d| {
+            match htp_hs::parse(d) {
+                Some((htp_hs::INIT, DEV, None, framed)) => ok1 &= r1.feed(framed).is_ok(),
+                _ => ok1 = false,
+            }
+            // the built reassembly does not take a headed datagram as a fragment of this msg1
+            true
+        });
+        let mut r2 = HsReasm::new();
+        let mut ok2 = true;
+        let sent2 = htp_hs::chunk(htp_hs::RESPONSE, DEV, Some(OWN), msg2.as_slice(), |d| {
+            match htp_hs::parse(d) {
+                Some((htp_hs::RESPONSE, DEV, Some(OWN), framed)) => ok2 &= r2.feed(framed).is_ok(),
+                _ => ok2 = false,
+            }
+            true
+        });
+        if !(sent1 && ok1 && r1.message() == msg1.as_slice() && sent2 && ok2 && r2.message() == msg2.as_slice()) {
+            return fail("HTP v2 handshake framing round-trip");
+        }
+        // a response is not an initiation, and a kind that takes no responder index refuses one
+        if htp_hs::chunk(htp_hs::INIT, DEV, Some(OWN), msg1.as_slice(), |_| true) || htp_hs::chunk(htp_hs::RESPONSE, DEV, None, msg2.as_slice(), |_| true) {
+            return fail("HTP v2 handshake framing accepted a wrong layout");
+        }
+    }
+
+    println!(" [sim] SELFTEST PASS — full PQ-hybrid handshake + chunk transport agree; crossed keys match; HTP v2 handshake framing round-trips.");
     true
 }
 
@@ -220,6 +253,8 @@ fn fail(what: &str) -> bool {
 /// One Established device session: the Noise session (reach policy, stream records) plus the
 /// M6 export receiver over the SAME session's recv key (datagram records, own AD + window).
 struct Live {
+    /// HTP v2 (`--htp`): (our index, the device's). None: the built framing.
+    htp: Option<(u32, u32)>,
     session: securechannel::Session,
     device_fp: [u8; 32],
     exports: export_rx::ExportRx,
@@ -234,7 +269,7 @@ fn epoch_now() -> f64 {
 /// unicast to `dev_ip`, serve the reach policy, and receive M6 evidence exports into
 /// `evidence_out` (JSON Lines for hookprobe-evidence). Loops so repeated device attempts are
 /// all served.
-fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::io::Result<()> {
+fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str, htp: bool) -> std::io::Result<()> {
     use std::io::Write;
     let resp = responder_static();
     print_pub_hex(" [sim] responder MSSP pub:", &resp.public());
@@ -257,6 +292,11 @@ fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::i
     // Per device, NOT per session: a device that re-handshakes resends from its last acked position.
     let mut evidence_rx: Option<evidence_rx::EvidenceRx> = None;
     let mut handshakes = 0u32;
+    // HTP v2: the index of the device whose msg1 is being reassembled
+    let mut htp_dev: Option<u32> = None;
+    if htp {
+        println!(" [sim] HTP v2 framing (ADR 0083, bench): handshake under the outer header, export and evidence as stream records. The reach policy is NOT served in this mode (no stream number yet).");
+    }
     loop {
         let (n, from) = sock.recv_from(&mut buf)?;
         // Skip the 90 B presence beacon (UDP payload starts "HEQK-ENROLL-HELO").
@@ -265,9 +305,14 @@ fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::i
         }
 
         // M6 EXPORT — tagged datagram records (demuxed on the tag, never trial-decrypted).
-        if buf[..n].starts_with(&exportwire::DGRAM_TAG[..]) {
+        let tagged = buf[..n].starts_with(&exportwire::DGRAM_TAG[..]);
+        let htp_record = htp && n >= securechannel::htp_rec::HEADER && buf[0] == securechannel::htp_rec::TRANSPORT;
+        if tagged || htp_record {
             match live.as_mut() {
-                Some(l) => match l.exports.accept_any(&buf[..n]) {
+                Some(l) => match match l.htp {
+                    Some((own, _)) if htp_record => l.exports.accept_htp(own, &buf[..n]),
+                    _ => l.exports.accept_any(&buf[..n]),
+                } {
                     Ok(export_rx::Stream::Live(f)) => {
                         let lines = export_rx::frame_to_jsonl(&f, &l.exports.tracker, epoch_now());
                         for line in &lines {
@@ -291,7 +336,10 @@ fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::i
                                 }
                                 evidence.flush()?;
                                 let acked = match o.ack(SEG_TENANT) {
-                                    Some(a) => match export_rx::ack_datagram(&mut l.session.send, &a) {
+                                    Some(a) => match match l.htp {
+                                        Some((_, dev)) => export_rx::ack_datagram_htp(&mut l.session.send, dev, &a),
+                                        None => export_rx::ack_datagram(&mut l.session.send, &a),
+                                    } {
                                         Some(d) => sock.send_to(&d, (dev_ip, HS_PORT)).is_ok(),
                                         None => false,
                                     },
@@ -312,7 +360,7 @@ fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::i
         }
 
         // POLICY phase — Established: decrypt the REQ over the Session, serve the signed policy.
-        if let Some(l) = live.as_mut() {
+        if let Some(l) = live.as_mut().filter(|_| !htp) {
             let mut reqpt = [0u8; 64];
             let decoded = if l.policy_served {
                 None
@@ -345,8 +393,22 @@ fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::i
             }
         }
 
-        // HANDSHAKE phase.
-        match reasm.feed(&buf[..n]) {
+        // HANDSHAKE phase. Under HTP v2 only a type-1 datagram is a fragment of a msg1, and its index names the device.
+        let fragment: &[u8] = if htp {
+            match securechannel::htp_hs::parse(&buf[..n]) {
+                Some((securechannel::htp_hs::INIT, index, None, framed)) => {
+                    if htp_dev.is_some_and(|d| d != index) {
+                        reasm = HsReasm::new(); // another handshake begins
+                    }
+                    htp_dev = Some(index);
+                    framed
+                }
+                _ => continue,
+            }
+        } else {
+            &buf[..n]
+        };
+        match reasm.feed(fragment) {
             Ok(Some(total)) => {
                 println!(" [sim] msg1 reassembled ({total} B) from {from}");
                 let mut ent = OsEntropy;
@@ -373,9 +435,13 @@ fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::i
                         }
                         match responder_write_msg2(rpend, &rrand, &SEG_TENANT.to_le_bytes()) {
                             Some((msg2, rsession)) => {
-                                let sent = hs_chunk(msg2.as_slice(), |framed| {
-                                    sock.send_to(framed, (dev_ip, HS_PORT)).is_ok()
-                                });
+                                // our index for this session: fresh with every msg2 (its ephemerals are), never 0
+                                let h = sha256::digest(msg2.as_slice());
+                                let indices = htp_dev.filter(|_| htp).map(|dev| (u32::from_le_bytes([h[0], h[1], h[2], h[3]]) | 1, dev));
+                                let sent = match indices {
+                                    Some((own, dev)) => securechannel::htp_hs::chunk(securechannel::htp_hs::RESPONSE, dev, Some(own), msg2.as_slice(), |d| sock.send_to(d, (dev_ip, HS_PORT)).is_ok()),
+                                    None => hs_chunk(msg2.as_slice(), |framed| sock.send_to(framed, (dev_ip, HS_PORT)).is_ok()),
+                                };
                                 handshakes += 1;
                                 println!(
                                     " [sim] ✅ msg2 sent (chunks_ok={sent}); ESTABLISHED #{handshakes}; \
@@ -384,7 +450,7 @@ fn run_live(dev_ip: &str, dev_pk: EdPub, gen: u64, evidence_out: &str) -> std::i
                                     &rsession.send.key_for_test()[..8]
                                 );
                                 let exports = export_rx::ExportRx::new(rsession.recv.into_anti_replay(), SEG_TENANT, device_fp);
-                                live = Some(Live { session: rsession, device_fp, exports, policy_served: false });
+                                live = Some(Live { htp: indices, session: rsession, device_fp, exports, policy_served: false });
                             }
                             None => eprintln!(" [sim] responder_write_msg2 failed"),
                         }
@@ -409,7 +475,7 @@ fn main() {
     let arg_val = |flag: &str| -> Option<String> {
         args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
     };
-    let usage = "usage: responder-sim [--selftest | --live --dev-pk HEX [--dev-ip IP] [--gen N] [--evidence-out PATH]]";
+    let usage = "usage: responder-sim [--selftest | --live --dev-pk HEX [--dev-ip IP] [--gen N] [--evidence-out PATH] [--htp]]";
     match mode {
         "--selftest" => {
             std::process::exit(if selftest() { 0 } else { 1 });
@@ -426,7 +492,8 @@ fn main() {
             };
             let gen = arg_val("--gen").and_then(|s| s.parse().ok()).unwrap_or(1u64);
             let out = arg_val("--evidence-out").unwrap_or_else(|| "heqk-evidence.jsonl".to_string());
-            if let Err(e) = run_live(&dev_ip, dev_pk, gen, &out) {
+            let htp = args.iter().any(|a| a == "--htp");
+            if let Err(e) = run_live(&dev_ip, dev_pk, gen, &out, htp) {
                 eprintln!(" [sim] fatal: {e}");
                 std::process::exit(1);
             }
