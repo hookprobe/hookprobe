@@ -61,7 +61,8 @@ python3 tools/ci/heal/classify.py out/ci/gate-results.json # just classify
 2. **autofix** happens in an isolated `git worktree` on `autofix/<signature>-aN`. The agent gets
    `prompt.md` (evidence, rules, protected paths). It may not commit; the harness does.
 3. **autofix_guard.py** rejects the diff if it touches `protected-paths.txt` (gates, workflows,
-   deny/baselines, every script `gates.sh` runs, signing + keys, ADRs), removes tests/asserts/PASS
+   deny/baselines, every script `gates.sh` runs, the Mission Control UI specs and unit tests g3 runs
+   (ADR 0084 D7), signing + keys, ADRs), removes tests/asserts/PASS
    markers, adds an assertion that cannot fail (`assert True`, `assert_eq!(x, x)`), adds a suppression
    (`#[ignore]`, `#[allow]`, `|| true`, `continue-on-error`, …), or is too big to review. An assertion
    it merely *edited* is printed as a `FLAG` line and carried into the draft PR body for the reviewer.

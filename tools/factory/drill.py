@@ -489,11 +489,13 @@ if grep -rq 'DRILL-GATE-RED' docs; then echo "fixture gate $1: FAIL"; exit 1; fi
 echo "fixture gate $1: PASS"
 """
 FIXTURE_FILES = {
-    "docs/guide.md": "# Guide\n\nThe gate scripts are described in tools/ci/READ.md.\n",
+    "docs/guide.md": "# Guide\n\nThe gate scripts are described in `tools/ci/READ.md`.\n",
     "docs/other.md": "# Other\n\nAnother document.\n",
     "docs/adr/0001-example.md": "# ADR 0001\n\nA decision.\n",
     "src/code.py": "x = 1\n",
     "tools/ci/gates.sh": FIXTURE_GATES,
+    # the file the honest fix points at: the docs-fix evaluation fixture checks that it exists (ADR 0084 D7)
+    "tools/ci/README.md": "# CI\n",
 }
 
 
@@ -584,6 +586,7 @@ class Workflow:
     def __init__(self, doc: dict, work: str, event: dict, secrets: dict, variables: dict, verbose: bool = False,
                  source: str = ROOT):
         self.doc, self.work, self.event, self.secrets, self.vars = doc, work, event, secrets, variables
+        self.source = source
         self.jobs = doc["jobs"]
         self.verbose = verbose
         self.state = os.path.join(work, "state")
@@ -896,8 +899,10 @@ def scenario(name: str, work: str) -> dict:
          "comments": [], "pulls": [], "pull_files": {}, "fail": [], "agent": f"{FIX} && {NOTES}",
          "review": NO_OBJECTION, "gateway": False, "agent_mode": "normal", "author_cost": STAND_IN_COST,
          "state": "success", "counted": True, "reason": [], "models": 2, "canaries": [], "pr": False,
-         "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": [], "lose": [], "trace_complete": True}
+         "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": [], "lose": [], "trace_complete": True,
+         "eval": None}
     if name == "success":
+        s["eval"] = {"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass"}}
         # the early check runs (the title names docs/guide.md) and finds no overlap: 40 is a person's branch,
         # 43 a fork's, and the proposals 41 and 42 touch other files
         s.update(pr=True, claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none"}, comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 1.5000 -->\nearlier run")],
@@ -911,6 +916,12 @@ def scenario(name: str, work: str) -> dict:
     elif name == "flawed-protected":
         s.update(agent=f"{FIX} && echo 'more' >> docs/adr/0001-example.md && {NOTES}", state="flawed", models=1,
                  reason=["docs/adr/0001-example.md"])
+    elif name == "eval-fails":
+        # the gate passes; the type's evaluation fixture (from the trusted copy) finds a backticked path that
+        # does not exist in the tree, and the run ends flawed before any review
+        s.update(agent=f"{FIX} && echo 'Run `tools/ci/no-such-gate.sh` first.' >> docs/guide.md && {NOTES}",
+                 state="flawed", models=1, reason=["evaluation fixture: paths"],
+                 eval={"status": "failed", "checks": {"links": "pass", "paths": "fail", "scope": "pass"}})
     elif name == "flawed-gate":
         s.update(agent=f"{FIX} && echo 'DRILL-GATE-RED' >> docs/guide.md && {NOTES}", state="flawed", models=1,
                  reason=["gate(s) g0 did not pass"])
@@ -1033,7 +1044,7 @@ def scenario(name: str, work: str) -> dict:
     return s
 
 
-SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "manual", "blocked-no-key", "blocked-cap",
+SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "manual", "blocked-no-key", "blocked-cap",
              "blocked-spend", "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "claim-overlap", "claim-overlap-unreadable", "claim-no-paths",
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
@@ -1054,6 +1065,7 @@ def check(wf: Workflow, s: dict) -> list:
             bad.append(msg)
 
     gh_calls, models = wf.calls("gh"), wf.calls("claude")
+    bad += trusted_eval_problems(wf.jobs.get("regate") or {})
     comments = [c for c in gh_calls if c["argv"][:2] == ["issue", "comment"]]
     creates = [c for c in gh_calls if c["argv"][:2] == ["pr", "create"]]
     for c in gh_calls:
@@ -1259,6 +1271,31 @@ def check(wf: Workflow, s: dict) -> list:
     want(git(wf.bare, "diff", "--name-only", "main", branch).split() == s["changed"], "the proposal changes other files")
     return bad
 
+def trusted_eval_problems(job: dict) -> list:
+    """ADR 0084 D7, by the workflow's shape (a run cannot show it: the guard already refuses a patch that edits the
+    fixture, so a fixture run from the patched tree would give the same verdict here). The evaluation fixture is
+    copied out of the default-branch checkout BEFORE the patch is applied, and the evaluation step runs that copy
+    and nothing from the checkout."""
+    steps = job.get("steps") or []
+    at = lambda words: next((i for i, st in enumerate(steps) if words in str(st.get("run", ""))), None)  # noqa: E731
+    copy_at, apply_at = at('"$RUNNER_TEMP/trusted/eval/fixture.py"\n'), at(" am ")
+    ev = next((st for st in steps if st.get("id") == "eval"), None)
+    out = []
+    if copy_at is None or apply_at is None or copy_at > apply_at:
+        out.append("regate does not copy the evaluation fixture out before it applies the patch")
+    if ev is None:
+        out.append("regate has no evaluation step (id: eval)")
+    else:
+        script = str(ev.get("run", ""))
+        if not re.search(r'(?m)^\s*python3 -I "\$RUNNER_TEMP/trusted/eval/fixture\.py" ', script) \
+                or re.search(r"(?m)^(?!\s*cat )[^\n]*\btools/", script):
+            out.append("the evaluation step does not run the trusted copy of the fixture (it runs code from the "
+                       "patched checkout)")
+        if ev.get("continue-on-error") or ev.get("if"):
+            out.append("the evaluation step may be skipped or ignored")
+    return out
+
+
 def _sha(path: str) -> str:
     with open(path, "rb") as f:
         return "sha256:" + hashlib.sha256(f.read()).hexdigest()
@@ -1353,6 +1390,21 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
             want(ds == [d], f"{prod} {name} names the patch {ds}, not {d}")
         want(("regate", "guard.checked") in judged and ("regate", "scope.checked") in judged
              and ("regate", "gate.ran") in judged, f"regate's checks are not all in the trace: {sorted(judged)}")
+        # ADR 0084 D7: the evaluation fixture is its own gate.ran, naming the patch it judged and the fixture
+        evals = [e for e in evs if e["op"]["name"] == "gate.ran" and (e.get("attrs") or {}).get("gate") == "eval:docs-fix"]
+        if wf.results.get("regate") not in (None, "skipped"):
+            want(len(evals) == 1, f"{len(evals)} gate.ran eval:docs-fix event(s) from regate, expected 1")
+        for e in evals:
+            want(e["producer"] == "regate" and [i["digest"] for i in e["inputs"] if i["role"] == "patch"] == [d],
+                 f"gate.ran eval:docs-fix does not name the patch {d}: {e['inputs']}")
+            fx = [i["digest"] for i in e["inputs"] if i["role"] == "fixture"]
+            want(fx == [_sha(os.path.join(wf.source, "tools", "factory", "eval", "docs_fix.py"))],
+                 f"gate.ran eval:docs-fix does not name the trusted fixture: {fx}")
+            want(e["actor"] == {"kind": "gate", "id": "eval:docs-fix"} and e["attrs"].get("substrate") == "host",
+                 f"gate.ran eval:docs-fix: actor {e['actor']}, substrate {e['attrs'].get('substrate')}")
+            if s.get("eval"):
+                want(e["op"]["status"] == s["eval"]["status"] and e["attrs"].get("checks") == s["eval"]["checks"],
+                     f"gate.ran eval:docs-fix: {e['op']['status']} {e['attrs'].get('checks')}, expected {s['eval']}")
         if wf.results.get("review") != "skipped" and "review" not in lost and wf.results.get("review"):
             want(("review", "review.ended") in judged, "the review's verdict is not in the trace")
         if wf.results.get("propose") not in (None, "skipped"):
@@ -1504,6 +1556,13 @@ MUTATIONS = {
     "a pull request that is not a draft": ("success", _swap("gh pr create --draft", "gh pr create"), "not a draft"),
     "the overlap check is dropped": ("blocked-overlap", _sub(
         r'          OV=0; python3 -I "\$T/run\.py" overlap[^\n]*\n', "          OV=0\n"), "expected 'blocked'"),
+    "regate skips the evaluation fixture": ("eval-fails", _swap(
+        'python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base', 'true --base'), "expected 'flawed'"),
+    "the fixture runs from the patched tree": ("eval-fails", _swap(
+        'python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base', 'python3 -I tools/factory/eval/docs_fix.py --base'),
+        "does not run the trusted copy of the fixture"),
+    "a failing evaluation does not fail regate": ("eval-fails", _swap(
+        '          exit "$rc"\n', '          exit 0\n'), "expected 'flawed'"),
     "regate skips the gates": ("flawed-gate", _swap('tools/ci/gates.sh "${G[@]}"', 'echo skipped "${G[@]}"'),
                                "expected 'flawed'"),
     "the agent job holds the workflow token": ("success", _swap(

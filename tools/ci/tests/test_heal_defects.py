@@ -327,12 +327,14 @@ class ProtectedGateScripts(unittest.TestCase):
         for p in ("os/mission-control/tests/ui/run.sh", "os/mission-control/tests/ui/run.mjs",
                   "os/mission-control/package.json", "tools/build/httplens-parity/check/req_fuzz.py",
                   "tools/build/httplens-parity/check/pcap_corpus.py", "tools/flash/web/test/stub.test.mjs",
-                  "tools/neuro-research/lab/http_rules_v5.py"):
+                  "tools/neuro-research/lab/http_rules_v5.py",
+                  # ADR 0084 D7 (gap closed 2026-12-14): the UI specs and unit tests g3 runs are acceptance material
+                  "os/mission-control/tests/unit/explain.test.ts", "os/mission-control/tests/ui/specs/shell.mjs"):
             with self.subTest(path=p):
                 self.assertTrue(autofix_guard.is_protected(p, self.prot))
         # the code under test stays fixable
         for p in ("os/mission-control/src/pages/index.astro", "tools/flash/web/rpiboot.mjs",
-                  "tools/build/httplens-parity/src/main.rs", "os/mission-control/tests/unit/explain.test.ts"):
+                  "tools/build/httplens-parity/src/main.rs"):
             self.assertFalse(autofix_guard.is_protected(p, self.prot), p)
 
     def test_w7_resolves_what_gates_sh_runs(self):

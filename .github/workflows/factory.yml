@@ -12,7 +12,8 @@
 #              label was applied). Holds ONLY the model credentials (the API key and, optionally, the
 #              gateway token): no write token, no persisted git credentials. Output: a patch.
 #     regate   applies the patch to a clean default-branch checkout; trusted guard + scope check
-#              (copied out BEFORE the patch is applied); the type's gates. Holds NO secrets.
+#              (copied out BEFORE the patch is applied); the type's gates; then the type's evaluation
+#              fixture (ADR 0084 D7), from that same trusted copy. Holds NO secrets.
 #     review   the independent review (D2): a second model call with NO tools. It reads the patch artifact
 #              as text, with the type's rules and the issue; it does not check out or run the patched
 #              tree. Holds ONLY the model credentials. It can refuse (the run ends flawed); it cannot approve.
@@ -200,6 +201,8 @@ jobs:
       guard: ${{ steps.guard.outcome }}
       scope: ${{ steps.scope.outcome }}
       gates: ${{ steps.gates.outcome }}
+      eval: ${{ steps.eval.outcome }}
+      eval_failed: ${{ steps.eval.outputs.failed }}
     env:
       CI_STRICT: "1"
       HEQK_QEMU_TIMEOUT: "900"
@@ -240,13 +243,17 @@ jobs:
         with: { node-version: "24" }
       - if: needs.claim.outputs.toolchain == 'heqk'
         run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler
-      - name: Trusted guard, protected list, scope check and type file (copied out BEFORE the patch is applied)
+      # The type's evaluation fixture (ADR 0084 D7) is copied out here too, as eval/fixture.py beside the copy of
+      # run.py it imports: what judges the patch is the default branch's, never the patch's.
+      - name: Trusted guard, protected list, scope check, type file and evaluation fixture (copied out BEFORE the patch is applied)
         run: |
           set -euo pipefail
           case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
-          mkdir -p "$RUNNER_TEMP/trusted"
+          mkdir -p "$RUNNER_TEMP/trusted/eval"
           cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt tools/factory/run.py \
             "tools/factory/types/$TYPE.json" "$RUNNER_TEMP/trusted/"
+          FIXTURE="$(python3 -I "$RUNNER_TEMP/trusted/run.py" eval-fixture --type-file "$RUNNER_TEMP/trusted/$TYPE.json")"
+          cp "$FIXTURE" "$RUNNER_TEMP/trusted/eval/fixture.py"
           git rev-parse HEAD > "$RUNNER_TEMP/trusted/base"
       - id: apply
         name: Apply the patch
@@ -272,6 +279,17 @@ jobs:
         run: |
           read -ra G <<< "$GATES"
           tools/ci/gates.sh "${G[@]}"
+      # ADR 0084 D7: the type's evaluation fixture judges base..HEAD from the trusted copy. Exit 4 = a check failed
+      # (the run ends flawed, naming the check); any other non-zero exit = it reached no verdict.
+      - id: eval
+        name: The type's evaluation fixture (trusted copy) must pass on the change
+        run: |
+          rc=0
+          python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --root . \
+            --type-file "$RUNNER_TEMP/trusted/$TYPE.json" --json > "$RUNNER_TEMP/eval.json" || rc=$?
+          cat "$RUNNER_TEMP/eval.json"
+          python3 -I "$RUNNER_TEMP/trusted/run.py" eval-result --in "$RUNNER_TEMP/eval.json" --rc "$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
       # Each check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
       # copy job-start took before the patch was applied.
       - name: "Trace: what the guard, the scope check and the gates said (ADR 0085)"
@@ -281,6 +299,7 @@ jobs:
           GUARD_OUTCOME: ${{ steps.guard.outcome }}
           SCOPE_OUTCOME: ${{ steps.scope.outcome }}
           GATES_OUTCOME: ${{ steps.gates.outcome }}
+          EVAL_OUTCOME: ${{ steps.eval.outcome }}
         run: |
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/factory.patch"
           python3 -I "$TT" emit --job regate --name guard.checked --outcome "$GUARD_OUTCOME" --actor guard:autofix_guard \
@@ -289,6 +308,9 @@ jobs:
             --input "$P" --scope-out "$RUNNER_TEMP/scope.out" --at-file "$RUNNER_TEMP/scope.out"
           python3 -I "$TT" emit --job regate --name gate.ran --outcome "$GATES_OUTCOME" --actor "gate:$GATES" \
             --input "$P" --attr gate="$GATES" --attr substrate=host --attr runner=github-hosted
+          python3 -I "$TT" emit --job regate --name gate.ran --outcome "$EVAL_OUTCOME" --actor "gate:eval:$TYPE" \
+            --input "$P" --input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py" --attr gate="eval:$TYPE" \
+            --attr substrate=host --attr runner=github-hosted --eval-out "$RUNNER_TEMP/eval.json"
       - name: "Trace: job end (ADR 0085)"
         if: always()
         continue-on-error: true
@@ -515,6 +537,8 @@ jobs:
           R_REGATE_GUARD: ${{ needs.regate.outputs.guard }}
           R_REGATE_SCOPE: ${{ needs.regate.outputs.scope }}
           R_REGATE_GATES: ${{ needs.regate.outputs.gates }}
+          R_REGATE_EVAL: ${{ needs.regate.outputs.eval }}
+          R_REGATE_EVAL_FAILED: ${{ needs.regate.outputs.eval_failed }}   # checked again by run.py before it is posted
           R_REVIEW_RESULT: ${{ needs.review.result }}
           R_REVIEW_KEY_OK: ${{ needs.review.outputs.key_ok }}
           R_REVIEW_INVOKED: ${{ needs.review.outputs.invoked }}   # the review's cost is added only then

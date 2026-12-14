@@ -11,5 +11,10 @@
   "agent_tools": "Read,Edit,Write,Grep,Glob",
   "toolchain": "base",
   "max_turns": 25,
-  "max_tool_calls": 60
+  "max_tool_calls": 60,
+  "eval": {
+    "fixture": "tools/factory/eval/docs_fix.py",
+    "checks": ["links", "paths", "scope"],
+    "held_out": ["tools/factory/eval/**", "tools/factory/run.py"]
+  }
 }

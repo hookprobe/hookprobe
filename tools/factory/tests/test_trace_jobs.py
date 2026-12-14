@@ -610,7 +610,12 @@ class WorkflowTrace(unittest.TestCase):
         regate = "\n".join(st["run"] for st in self.trace_steps(self.jobs["regate"]) if "run" in st)
         for name in ("guard.checked", "scope.checked", "gate.ran"):
             self.assertIn(f"--name {name}", regate)
-        self.assertEqual(regate.count('--input "$P"'), 3)
+        # guard, scope, the gates and the evaluation fixture (ADR 0084 D7): four checks, each naming the patch
+        self.assertEqual(regate.count('--input "$P"'), 4)
+        self.assertIn('--actor "gate:eval:$TYPE"', regate)
+        self.assertIn('--attr gate="eval:$TYPE"', regate)
+        self.assertIn('--input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py"', regate)
+        self.assertIn('--eval-out "$RUNNER_TEMP/eval.json"', regate)
         self.assertIn('P="patch=$RUNNER_TEMP/patch/factory.patch"', regate)
         self.assertIn("--attr substrate=host", regate)
         propose = "\n".join(st["run"] for st in self.trace_steps(self.jobs["propose"]) if "run" in st)

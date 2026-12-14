@@ -10,6 +10,7 @@ evidence:
   - PR #2428
   - trace trc_232783a1f54d70beb42103ed9a3e6e2f (docs/factory/traces/0004-issue-2426.jsonl) the run that fixed it
   - trace trc_03c454fcf3fa6d21d1f1039a8bdbd919 (docs/factory/traces/0005-issue-2436.jsonl) the first run given it (PR #2437, one line)
+enforced_by: tools/factory/eval/docs_fix.py (backticked paths in added lines must exist)
 ---
 **What happened.** `docs/design/mission-control-ui-requirements.md` told operators to sign configuration with
 `tools/policy-sign.py`. No such file exists; the script is `os/kernel/tools/policy-sign.py`, which is how the

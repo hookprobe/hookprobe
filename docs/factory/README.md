@@ -34,8 +34,35 @@ The label has to exist before it can be applied: `gh label create factory:docs-f
 | Denied | `docs/adr/**`, `docs/factory/**`, and every path in `tools/ci/heal/protected-paths.txt` |
 | Size | at most 200 changed lines in at most 10 files |
 | Gates | `g0`, re-run on the change in a job that holds no secrets |
+| Evaluation | `tools/factory/eval/docs_fix.py`, from the copy taken before the patch is applied (see below) |
 | Agent tools | read, search and edit files. No shell, no network |
 | Run limits | at most 25 turns and 60 tool calls (`max_turns`, `max_tool_calls` in the type file; ADR 0085 D6) |
+
+### The evaluation fixture (ADR 0084 D7)
+
+After the gates, `regate` runs the type's evaluation fixture on the change. It is trusted code: `regate` copies
+it out of the default-branch checkout, with `run.py`, **before** the patch is applied, and runs that copy. The
+patch cannot change it (it is under `tools/factory/`, a protected path), and the `types check` rule below keeps
+it out of every type's scope. For `docs-fix` it judges only the lines the patch **added** in `.md` files under
+`docs/` (outside fenced code blocks), so a defect that was already in a document never fails a run:
+
+| Check | Fails when |
+|---|---|
+| `links` | a relative markdown link (`[text](target)` or `[id]: target`) points at nothing in the changed tree. URLs with a scheme (`https:`, `mailto:`, …) and `#anchors` are not judged; `/x` is from the repository root; a target that climbs out of the repository is dead |
+| `paths` | a backticked repository path (the same token rules as the claim's `path_candidates`) whose first directory is `docs/`, `os/`, `tools/`, `appliance/`, `onboarding/`, `hardware/`, `legacy/` or `.github/` does not exist in the tree, as a file or a directory (lesson 0005). Exempt: a line that says the path is gone (`removed`, `deleted`, `historical`, `no longer`, `not in this repository`, `git show`), and lesson 0005's own form "`P` inside `D`", where `D/P` must exist |
+| `scope` | the patch changes a file that is not a `.md` file inside the type's scope (a second line behind the scope check) |
+
+Existence is read from `git ls-tree` of the patched commit, never from the disk. A failed check ends the run
+`flawed` with the reason `evaluation fixture: <check>`; a fixture that reaches no verdict (exit other than 0 or 4)
+ends it `blocked`. The trace gets a `gate.ran` event with `gate: eval:docs-fix`, the verdict of each check, the
+patch digest (role `patch`) and the fixture's digest (role `fixture`). By hand:
+
+    python3 -I tools/factory/eval/docs_fix.py --base <sha>^ --head <sha> --root . [--type-file tools/factory/types/docs-fix.json] [--json]
+
+Run against the four live docs-fix proposals (#2363, #2405, #2428, #2437; base = the merge's first parent) it
+passes all four, and against each reversed change (the defect put back) it fails #2363, #2428 and #2437 for the
+defect the issue named. #2405 reversed still passes: its defect was a status word ("draft" for "merged"),
+which no check reads, and its line says `Delete`, which the `paths` check exempts.
 
 The issue text is untrusted: anyone can file an issue. The harness cuts it to size, removes control
 characters, and gives it to the agent between two marker lines that carry a random value, with the
@@ -420,6 +447,7 @@ nothing leaves the machine.
 | `flawed-scope` | `flawed` | a file outside `docs/`: nothing pushed |
 | `flawed-protected` | `flawed` | a file under `docs/adr/`: nothing pushed |
 | `flawed-gate` | `flawed` | the patch passes the agent job and fails the gate step of `regate` |
+| `eval-fails` | `flawed` | the gate passes; the patch adds a backticked path that is not in the tree, and the evaluation fixture, run from the trusted copy, fails `paths`: "evaluation fixture: paths", nothing reviewed or pushed, and the trace's `gate.ran` `eval:docs-fix` is `failed`, names the patch digest and the fixture's digest. In `success` the same event is `ok` with every check `pass` |
 | `manual` | `manual` | the agent's reason is in the comment |
 | `blocked-no-key` | `blocked` | no model call, no `npm`, not counted, no cost line |
 | `blocked-cap` | `blocked` | the run cap, read from earlier comments: no model call |
@@ -478,7 +506,8 @@ missing permission, a dropped overlap check, a skipped gate, an issue title pass
 that does not wait for the verdict, a review job with a token or a write permission, a review job that
 applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, a job that
 does not upload its trace, a `record` that does not merge or download the traces, a trace step that fails its job,
-a job span opened under the wrong name, …), and against broken copies of the trusted code the workflow runs
+a job span opened under the wrong name, a `regate` that skips the evaluation fixture, ignores its failure, or runs
+it from the patched checkout instead of the trusted copy, …), and against broken copies of the trusted code the workflow runs
 (`SOURCE_MUTATIONS`: a claim that ignores the overlap it found, or that does not fail closed on an unreadable
 list), and
 each must
@@ -516,8 +545,22 @@ A type is `tools/factory/types/<name>.json` plus a prompt in `tools/factory/prom
 not lie inside a protected path, the limits do not exceed the autofix guard's, the gates are ones a hosted
 runner can re-run, the prompt has the required slots, and `max_turns` (at most 100) and `max_tool_calls` (at most
 400) are set: the author's run limits (ADR 0085 D6). `"toolchain": "heqk"` makes the regate job install
-the Rust, QEMU and node toolchain that gates beyond `g0` need. No code changes for a new type. ADR 0084 D7
-still has to be closed before `mc-ui-fix` is enabled.
+the Rust, QEMU and node toolchain that gates beyond `g0` need.
+
+Every type also names its evaluation fixture (ADR 0084 D3, D7), required:
+
+    "eval": {"fixture": "tools/factory/eval/<name>.py", "checks": ["…"], "held_out": ["<globs>"]}
+
+`fixture` is a script under `tools/factory/eval/` that takes `--base`, `--head`, `--root`, `--type-file` and
+`--json`, exits 0 (pass), 4 (a check failed) or anything else (no verdict), and states its checks in a
+module-level `CHECKS` tuple; `checks` must be among them. `held_out` lists the other acceptance material the
+fixture or the gates read. `types check` refuses a type when the fixture is missing, or when **acceptance material
+the run could edit (D7)** is in reach: the fixture, a `held_out` glob, or anything a declared gate executes or reads
+(the `GATE_ACCEPTANCE` table in `run.py`: for g3 the UI suite runner and specs, the unit tests, the package, typecheck
+and build settings, and `os/kernel/tools/`) that lies inside the type's `allow` globs, is not removed by its `deny`
+globs, and is not a protected path. A Mission Control type scoped to `os/mission-control/src/**` with gate `g3`
+passes; one scoped to `os/mission-control/**` is refused (`tsconfig.json` and `astro.config.mjs` are in reach).
+No code changes for a new type beyond its fixture.
 
 ### Not built yet
 
@@ -531,7 +574,8 @@ still has to be closed before `mc-ui-fix` is enabled.
   hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5, and one open proposal per issue is not checked.
 - **The declared path set as a scope.** It is recorded on `run.claimed` and used for the early check only; a
   patch outside it is judged by the type's scope alone.
-- **Eval fixture per type (D3).** A type has a prompt, a scope and gates, and no eval fixture.
+- **Eval fixture per type (D3, D7): built 2026-12-14 for `docs-fix`, not yet seen in a live run.** See "The
+  evaluation fixture" above. `mc-ui-fix` (F5) is not created: enabling it is a separate decision.
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
 - **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).

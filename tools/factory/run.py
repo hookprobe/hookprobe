@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Factory run harness (ADR 0084 D2-D4): one issue-driven run of one task type. Trusted code; no model in here.
 
-    run.py types check                      every tools/factory/types/*.json is a valid task type (gate g0)
+    run.py types check                      every tools/factory/types/*.json is a valid task type (gate g0),
+                                            including D7: its acceptance material is out of the run's reach
+    run.py eval-fixture --type-file F       the evaluation fixture the type names (regate copies it out first)
+    run.py eval-result --in F --rc N        `failed=<checks>` for regate's output, from the fixture's verdict
     run.py claim  --repo R --event FILE     label -> type, sender permission, the monthly run cap and the monthly
                                             dollar cap, then the early path-overlap check: the paths the issue
                                             names, inside the type's scope, against open proposals (D3), all
@@ -39,8 +42,9 @@ The issue title and body are UNTRUSTED (anyone can file an issue in a public rep
 the event file or the environment, never placed on a command line, cut to size, stripped of control
 characters, and fenced in the prompt between markers that carry a per-run random value.
 
-`scope`, `overlap`, `pr-body`, `lesson-stub` and `types` need nothing but this file and the standard library, so a
-workflow can copy this file out of the checkout before an agent-written patch is applied and run that copy.
+`scope`, `overlap`, `pr-body`, `lesson-stub`, `types`, `eval-fixture` and `eval-result` need nothing but this file
+and the standard library, so a workflow can copy this file out of the checkout before an agent-written patch is
+applied and run that copy (the evaluation fixtures under tools/factory/eval/ import it from beside them).
 `agent`, `review`, `record` and `claim` also use tools/factory/cost.py (the reported cost of a run, ADR 0084 D9);
 `agent`, `review`, `record` and `claim` use tools/factory/gateway.py (the optional model gateway: its settings, their
 validation and the model process environment). `agent` also uses tools/factory/agentstream.py: the author runs with
@@ -52,6 +56,7 @@ tools/factory/trace.py into the job's trace file, its span taken from the file `
 Writing a trace never changes how a run ends (D8).
 """
 import argparse
+import ast
 import datetime
 import fnmatch
 import hashlib
@@ -123,6 +128,32 @@ TOOLCHAINS = ("base", "heqk")
 GUARD_MAX_LINES = 400
 GUARD_MAX_FILES = 15
 
+# The type's evaluation fixture (ADR 0084 D3, D7, P2): a trusted script that judges the patch, run by factory.yml
+# regate from the copy of tools taken BEFORE the patch is applied. `eval` = {fixture, checks, held_out}.
+EVAL_KEYS = ("checks", "fixture", "held_out")
+EVAL_FIXTURE_RX = re.compile(r"^tools/factory/eval/[a-z][a-z0-9_]*\.py$")
+EVAL_CHECK_RX = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+EVAL_FAIL_EXIT = 4               # a fixture's "the patch failed a check"; 1 (or anything else) is a tool error
+# The acceptance material each gate executes or reads beyond its own runner (ADR 0084 D7): the tests, specs and
+# settings that decide whether the gate passes. A type whose writable scope reaches one of these, where it is not
+# also a protected path, could make its own gate pass by editing the check: `types check` refuses it. `dir/` is a
+# directory and everything under it; anything else is one file. One table; tools/ci/gates.sh is what it follows.
+# Not expressible here: Rust unit tests that live inside the crate they test (g1's `cargo test`).
+GATE_ACCEPTANCE = {
+    "g0": ("tools/ci/", "tools/factory/", "docs/factory/"),
+    "g1": ("tools/ci/", "tools/build/httplens-parity/check/", "tools/neuro-research/lab/http_rules.py",
+           "tools/neuro-research/lab/http_rules_v5.py", "tools/flash/web/test/"),
+    "g2": ("tools/ci/", "os/kernel/validate.sh", "os/kernel/tools/"),
+    # the UI suite and its specs, the unit tests and their fixtures, the typecheck's and the build's settings,
+    # and the device end-to-end (os/kernel/tools/mc-e2e.sh)
+    "g3": ("tools/ci/", "os/mission-control/tests/ui/run.sh", "os/mission-control/tests/ui/run.mjs",
+           "os/mission-control/tests/ui/specs/", "os/mission-control/tests/unit/",
+           "os/mission-control/package.json", "os/mission-control/tsconfig.json", "os/mission-control/astro.config.mjs",
+           "os/mission-control/scripts/", "os/kernel/tools/"),
+    "g4": ("tools/ci/",),
+    "g4r": ("tools/ci/",),
+}
+
 # The independent review (D2). One prompt for every type; the type supplies its rules.
 REVIEW_PROMPT = "tools/factory/prompts/review.md"
 REVIEW_VERDICTS = ("refuse", "no-objection")     # there is no approving value, by construction
@@ -151,7 +182,7 @@ REVIEW_PLACEHOLDERS = ("TYPE", "ISSUE_NUMBER", "ALLOW", "DENY", "MAX_LINES", "MA
                        "DIFF_FENCE_OPEN", "DIFF", "DIFF_FENCE_CLOSE")
 
 TYPE_REQUIRED = ("schema", "name", "label", "description", "allow", "deny", "gates", "limits", "prompt",
-                 "agent_tools", "toolchain", "max_turns", "max_tool_calls")
+                 "agent_tools", "toolchain", "max_turns", "max_tool_calls", "eval")
 # Run limits of the author's model call (ADR 0085 D6). Every type states both; these bound what it may state.
 MAX_TURNS_CAP = 100
 MAX_TOOL_CALLS_CAP = 400
@@ -264,7 +295,140 @@ def type_problems(stem: str, doc, root: str = None, protected: list = None) -> l
             pre = literal_prefix(g) if isinstance(g, str) else ""
             if any(g == p or (p.endswith("/") and pre.startswith(p)) for p in protected):
                 out.append(f"`allow` glob {g!r} lies wholly inside a protected path: the guard rejects every change there")
+    ev_bad = eval_shape_problems(doc["eval"])
+    out += ev_bad
+    if not ev_bad and root is not None:
+        fx = os.path.join(root, doc["eval"]["fixture"])
+        if not os.path.isfile(fx):
+            out.append(f"`eval.fixture` {doc['eval']['fixture']} does not exist")
+        else:
+            have = fixture_checks(fx)
+            if have is None:
+                out.append(f"`eval.fixture` {doc['eval']['fixture']} states no CHECKS tuple of check names")
+            else:
+                out += [f"`eval.checks` names {c!r}, which {doc['eval']['fixture']} does not run"
+                        for c in doc["eval"]["checks"] if c not in have]
+    if not ev_bad and protected is not None and not _glob_problems("allow", doc["allow"]) \
+            and not _glob_problems("deny", doc["deny"]) and isinstance(gates, list):
+        out += acceptance_problems(doc, protected)
     return out
+
+
+def eval_shape_problems(ev) -> list:
+    """Pure. Why a type's `eval` is malformed (empty list = it is well formed)."""
+    if not isinstance(ev, dict) or sorted(ev) != list(EVAL_KEYS):
+        return ["`eval` must be {fixture, checks, held_out} (ADR 0084 D7: the type's evaluation fixture)"]
+    out = []
+    if not isinstance(ev["fixture"], str) or not EVAL_FIXTURE_RX.match(ev["fixture"]):
+        out.append("`eval.fixture` must be tools/factory/eval/<name>.py")
+    ch = ev["checks"]
+    if (not isinstance(ch, list) or not ch or not all(isinstance(c, str) and EVAL_CHECK_RX.match(c) for c in ch)
+            or len(set(ch)) != len(ch)):
+        out.append("`eval.checks` must be a non-empty list of distinct check names")
+    out += _glob_problems("eval.held_out", ev["held_out"])
+    return out
+
+
+def fixture_checks(path: str):
+    """The check names a fixture states in its module-level `CHECKS = (...)`, read without running it; None when
+    it states none."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read(), path)
+    except (OSError, SyntaxError, ValueError):
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["CHECKS"]:
+            try:
+                val = ast.literal_eval(node.value)
+            except ValueError:
+                return None
+            if isinstance(val, (tuple, list)) and all(isinstance(c, str) for c in val):
+                return tuple(val)
+    return None
+
+
+def _as_glob(entry: str) -> str:
+    """`dir/` (a protected-list or GATE_ACCEPTANCE directory) as the glob `dir/**`; anything else unchanged."""
+    return entry + "**" if entry.endswith("/") else entry
+
+
+def globs_overlap(a: str, b: str) -> bool:
+    """Pure. Could one repository path match both globs? Exact when either is a plain path; when both have a
+    wildcard, they overlap when one's literal prefix starts with the other's (an over-estimate, never an
+    under-estimate: a type is refused rather than let through)."""
+    a, b = _as_glob(a), _as_glob(b)
+    wa, wb = "*" in a or "?" in a or "[" in a, "*" in b or "?" in b or "[" in b
+    if not wa and not wb:
+        return a == b
+    if not wa:
+        return glob_match(a, b)
+    if not wb:
+        return glob_match(b, a)
+    pa, pb = literal_prefix(a), literal_prefix(b)
+    return pa.startswith(pb) or pb.startswith(pa)
+
+
+def glob_covers(outer: str, inner: str) -> bool:
+    """Pure. Does every path that matches `inner` also match `outer`? Under-estimates (a doubt is "no")."""
+    outer, inner = _as_glob(outer), _as_glob(inner)
+    if "*" not in inner and "?" not in inner and "[" not in inner:
+        return glob_match(inner, outer)
+    return outer == inner or (outer.endswith("/**") and literal_prefix(inner).startswith(outer[:-2]))
+
+
+def reachable(glob: str, t: dict) -> bool:
+    """Pure. Can a run of type `t` write some path matching `glob`: inside an `allow` glob and not wholly
+    removed by a `deny` glob?"""
+    if any(glob_covers(d, glob) for d in t["deny"]):
+        return False
+    return any(globs_overlap(glob, a) for a in t["allow"])
+
+
+def protected_covers(glob: str, protected: list) -> bool:
+    """Pure. Is every path matching `glob` a protected path (tools/ci/heal/protected-paths.txt)? A plain path
+    uses the guard's own rule (`dir/` prefix, exact, fnmatch); a glob must lie wholly under a protected `dir/` or
+    be one of the list's own patterns."""
+    g = _as_glob(glob)
+    if "*" not in g and "?" not in g and "[" not in g:
+        return any(g == p or (p.endswith("/") and g.startswith(p)) or fnmatch.fnmatch(g, p) for p in protected)
+    return any(_as_glob(p) == g or (p.endswith("/") and literal_prefix(g).startswith(p)) for p in protected)
+
+
+def acceptance_problems(t: dict, protected: list) -> list:
+    """Pure. ADR 0084 D7: the acceptance material of a type (its evaluation fixture, its `held_out` globs, and what
+    each of its gates executes or reads, GATE_ACCEPTANCE) must be out of the run's reach: outside the type's
+    writable scope, or a protected path, which the guard refuses to every run. Every place it is not."""
+    out, seen = [], set()
+    ev = t["eval"]
+    items = [("`eval.fixture`", ev["fixture"])] + [("`eval.held_out`", h) for h in ev["held_out"]]
+    items += [(f"gate {g} executes or reads", p) for g in t["gates"] for p in GATE_ACCEPTANCE.get(g, ())]
+    for what, path in items:
+        if path in seen:
+            continue
+        if reachable(path, t) and not protected_covers(path, protected):
+            seen.add(path)
+            out.append(f"{what} {path}: acceptance material the run could edit (D7): it lies inside the type's "
+                       "writable scope and is not a protected path")
+    return out
+
+
+def eval_failed(raw: str, rc: int) -> str:
+    """Pure. What factory.yml regate puts in its `eval_failed` output from the fixture's --json text and exit code:
+    "" (passed), the comma-joined names of the failed checks (exit EVAL_FAIL_EXIT), or "error" (anything else:
+    the fixture did not reach a verdict)."""
+    if rc == 0:
+        return ""
+    if rc != EVAL_FAIL_EXIT:
+        return "error"
+    try:
+        doc = json.loads(raw)
+        checks = doc["checks"]
+        names = [k for k, v in checks.items() if isinstance(v, dict) and v.get("verdict") == "fail"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "error"
+    names = [n for n in names if isinstance(n, str) and EVAL_CHECK_RX.match(n)][:5]
+    return ",".join(names) or "error"
 
 
 def load_type_file(path: str) -> dict:
@@ -1823,6 +1987,13 @@ def final_state(f: dict) -> tuple:
                           ("regate_gates", f"gate(s) {g('gates') or '?'} did not pass with the change")):
             if g(step) == "failure":
                 return "flawed", why
+        if g("regate_eval") == "failure":
+            # The type's evaluation fixture (D7), run from the trusted copy. Its failed checks are names the
+            # fixture states, checked again here before they are posted.
+            failed = g("regate_eval_failed")
+            if failed == "error" or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}(?:,[a-z][a-z0-9-]{0,31}){0,4}", failed):
+                return "blocked", "evaluation fixture: it did not reach a verdict (a tool error, not a judgement of the change)"
+            return "flawed", f"evaluation fixture: {failed.replace(',', ', ')}"
         return "blocked", f"the regate job did not complete (result: {g('regate_result') or 'none'})"
     # The independent review (D2) stands between the gates and the proposal. Only `no-objection`, written by
     # the harness in a review job that itself succeeded, lets the run go on.
@@ -1976,6 +2147,13 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     tp = sub.add_parser("types")
     tp.add_argument("action", choices=["check", "list"])
+    ef = sub.add_parser("eval-fixture", help="print the evaluation fixture a (trusted) type file names (factory.yml "
+                                             "regate copies it out before the patch is applied)")
+    ef.add_argument("--type-file", required=True)
+    er = sub.add_parser("eval-result", help="the regate step's `failed=` output line from the fixture's --json "
+                                            "text and its exit code")
+    er.add_argument("--in", dest="infile", required=True)
+    er.add_argument("--rc", type=int, required=True)
     cp = sub.add_parser("claim")
     cp.add_argument("--repo", required=True)
     cp.add_argument("--event", required=True)
@@ -2063,6 +2241,23 @@ def main(argv=None) -> int:
             print(f"FAIL: {b}")
         print(f"factory types: {len(good)} valid, {len(bad)} problem(s)")
         return 1 if bad or not good else 0
+
+    if a.cmd == "eval-fixture":
+        fx = load_type_file(a.type_file)["eval"]["fixture"]
+        if not os.path.isfile(fx):
+            print(f"FAIL: the evaluation fixture {fx} is not in this checkout", file=sys.stderr)
+            return 1
+        print(fx)
+        return 0
+
+    if a.cmd == "eval-result":
+        try:
+            with open(a.infile, encoding="utf-8", errors="replace") as f:
+                raw = f.read(1_000_000)
+        except OSError:
+            raw = ""
+        print(f"failed={eval_failed(raw, a.rc)}")
+        return 0
 
     if a.cmd == "claim":
         with open(a.event, encoding="utf-8") as f:

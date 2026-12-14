@@ -108,6 +108,10 @@ class Types(unittest.TestCase):
     def test_prompt_slots_are_checked(self):
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(os.path.join(root, "tools", "factory", "prompts"))
+            os.makedirs(os.path.join(root, "tools", "factory", "eval"))
+            fx = DOCS_FIX["eval"]["fixture"]
+            with open(os.path.join(ROOT, fx)) as src, open(os.path.join(root, fx), "w") as dst:
+                dst.write(src.read())
             p = os.path.join(root, DOCS_FIX["prompt"])
             with open(os.path.join(ROOT, DOCS_FIX["prompt"])) as f:
                 good = f.read()
@@ -1719,10 +1723,18 @@ class Workflow(unittest.TestCase):
         self.assertNotRegex(after, r"python3[^\n]* tools/")
         self.assertNotIn("tools/factory/types", after)
         self.assertIn("core.hooksPath=/dev/null", scripts[apply_at])
-        # order: apply, guard, scope, then the gates
-        ids = [st.get("id") for st in self.jobs["regate"]["steps"] if st.get("id") in ("apply", "guard", "scope", "gates")]
-        self.assertEqual(ids, ["apply", "guard", "scope", "gates"])
-        self.assertIn("tools/ci/gates.sh", work_runs(self.jobs["regate"])[-1])
+        # order: apply, guard, scope, the gates, then the evaluation fixture (ADR 0084 D7)
+        ids = [st.get("id") for st in self.jobs["regate"]["steps"]
+               if st.get("id") in ("apply", "guard", "scope", "gates", "eval")]
+        self.assertEqual(ids, ["apply", "guard", "scope", "gates", "eval"])
+        self.assertIn("tools/ci/gates.sh", work_runs(self.jobs["regate"])[-2])
+        # the fixture is the one the TRUSTED type file names, copied out before the patch, and run from there
+        self.assertIn('eval-fixture --type-file "$RUNNER_TEMP/trusted/$TYPE.json"', scripts[copy_at])
+        self.assertIn('cp "$FIXTURE" "$RUNNER_TEMP/trusted/eval/fixture.py"', scripts[copy_at])
+        ev = work_runs(self.jobs["regate"])[-1]
+        self.assertIn('python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD', ev)
+        self.assertIn('"$RUNNER_TEMP/trusted/run.py" eval-result', ev)
+        self.assertTrue(ev.rstrip().endswith('exit "$rc"'))
         # a check that fails still fails its step: its output is kept with `tee` under pipefail
         for sid in ("guard", "scope"):
             st = next(x for x in self.jobs["regate"]["steps"] if x.get("id") == sid)
