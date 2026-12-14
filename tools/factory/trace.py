@@ -118,6 +118,9 @@ GATE_SUBSTRATE = {
 _SUBSTRATE_ORDER = ("host", "qemu")
 
 
+LESSON_ID_RX = re.compile(r"^\d{4}$")   # docs/factory/lessons/NNNN-*.md (ADR 0084 D6)
+
+
 def gate_substrate(gates) -> tuple:
     """(substrate, basis) of one gate or a space-separated set (the strongest wins: a set with a QEMU gate is qemu
     evidence), or (None, why) when a gate is not in GATE_SUBSTRATE: then nothing is claimed for it (D9)."""
@@ -449,6 +452,12 @@ def event_problems(ev, where: str = "event") -> list:
             out.append(f"{where}: job.started must have status started")
         if name == JOB_ENDED and status not in JOB_ENDED_STATUSES:
             out.append(f"{where}: job.ended must have status {', '.join(JOB_ENDED_STATUSES)}")
+    if name == "context.assembled":   # T4: a run's trace shows which lessons it was given, even none
+        li = attrs.get("lessons_injected")
+        if not isinstance(li, list) or not all(isinstance(x, str) and LESSON_ID_RX.match(x) for x in li):
+            out.append(f"{where}: context.assembled without attrs.lessons_injected, a list of lesson ids (T4)")
+        elif len(set(li)) != len(li):
+            out.append(f"{where}: attrs.lessons_injected names a lesson twice")
     if name == "gate.ran" and "substrate" not in attrs:
         out.append(f"{where}: gate.ran without attrs.substrate (D9)")
     if name == "model.request":
@@ -610,6 +619,17 @@ def merge(files) -> list:
             good.append((key, raw))
     good.sort(key=lambda kr: kr[0])
     return [raw for _, raw in good] + bad
+
+
+def lessons_given(lines) -> list:
+    """[(producer, lesson ids or None when the step was not captured, op.status)] per context.assembled event."""
+    out = []
+    for raw in lines:
+        ev = json.loads(raw)
+        if ev.get("op", {}).get("name") == "context.assembled":
+            li = (ev.get("attrs") or {}).get("lessons_injected")
+            out.append((ev["producer"], li if isinstance(li, list) else None, ev["op"]["status"]))
+    return out
 
 
 def head_digest(lines) -> str:
@@ -1516,6 +1536,8 @@ def main(argv=None) -> int:
     mp.add_argument("files", nargs="+")
     sub.add_parser("head").add_argument("file")
     sub.add_parser("schema1").add_argument("file")
+    sub.add_parser("lessons", help="which lessons each context.assembled event says the run was given (T4)"
+                   ).add_argument("file")
     rp = sub.add_parser("reconstruct", help="read-only: gh api / gh pr view / gh pr diff")
     rp.add_argument("--issue", type=int, required=True)
     rp.add_argument("--repo", required=True)
@@ -1549,6 +1571,11 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "head":
         print(head_digest(read_lines(a.file)))
+        return 0
+    if a.cmd == "lessons":
+        for producer, ids, status in lessons_given(read_lines(a.file)):
+            shown = ", ".join(ids) if ids else ("not recorded" if ids is None else "none")
+            print(f"{producer}: {shown}" + ("" if status == "ok" else f" ({status})"))
         return 0
     if a.cmd == "schema1":
         for raw in read_lines(a.file):

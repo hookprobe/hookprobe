@@ -11,6 +11,7 @@ evidence:
   - PR #2363
   - issue #2361
   - PR #2405 (resolved: opened with AUTOFIX_TOKEN, CI started by itself)
+  - trace trc_1964b2dc47b9756ee0f0db4fc2f9c798 (docs/factory/traces/0002-issue-2404.jsonl) the run that opened PR #2405
 ---
 **What happened.** The first live `docs-fix` run (issue #2361) opened draft PR #2363 with `github.token`, because
 `AUTOFIX_TOKEN` was not set. GitHub created that PR's `ci`, `secrets-scan` and CodeQL runs in the state "action

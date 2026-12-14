@@ -298,6 +298,7 @@ check one:
     python3 -I tools/factory/trace.py validate /tmp/trace-<run id>/trace.jsonl
     python3 -I tools/factory/trace.py head /tmp/trace-<run id>/trace.jsonl     # must equal the comment's digest
     sha256sum /tmp/trace-<run id>/files/*                                       # each file's name is its digest
+    python3 -I tools/factory/trace.py lessons /tmp/trace-<run id>/trace.jsonl  # the lessons the run was given
 
 `trace.py head` printing the digest in the comment shows that the file is the one the run published, unchanged.
 The events per job: `claim` writes `run.claimed` (the issue snapshot), `budget.checked` (the cap arithmetic) and
@@ -534,7 +535,15 @@ body, and opens a pull request of their own. No file is written by the run, and 
     **How to apply.** …
 
 Required: `id` (matches the file name), `title`, `status`, `date`, `paths` (at least one glob), `evidence` (at
-least one PR, issue, gate run or log). Optional: `gate`, `signature`, `enforced_by`, `supersedes`.
+least one PR, issue, gate run, log or trace). Optional: `gate`, `signature`, `enforced_by`, `supersedes`.
+
+**Citing a trace (ADR 0085 T4).** A run is cited by its trace id, `trace trc_<32 hex>`, optionally followed by the
+committed copy in parentheses and a note: `trace trc_1964… (docs/factory/traces/0002-issue-2404.jsonl) the run that
+opened PR #2405`. `lessons.py check` (gate g0) refuses any other form of a trace citation, and refuses a cited file
+that is missing or whose events belong to another trace. The other direction is in the trace itself: every
+captured `context.assembled` event lists `lessons_injected` (empty when none matched), and `trace.py validate`
+refuses one that does not; `trace.py lessons FILE` prints it. Together they answer "which lessons was this run
+given" and "which runs is this lesson's evidence".
 
 ### States
 
