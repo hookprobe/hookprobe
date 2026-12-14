@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """N0 after a server reset: how often does a relearning engine flag hours as deviant, compared with an engine that
 never lost its memory, on the same hours? (heqk: a fault resets el0-neuro from its signed ELF; .bss is zeroed and
 every device relearns; metal fault injection 2026-11-22.)

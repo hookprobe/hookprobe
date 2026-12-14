@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The client's side of HSP (`docs/storage/hsp-v1-spec.md`, section 6a), first slice.
 //!
 //! - [`Client`] writes requests; [`Answer`] reads what the node says.

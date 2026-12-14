@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # cm5-ari-audit — ADR 0073 Phase 1: the ARI capability checks A–J (+ I2) on a BENCH image built with the `wifi-diag`
 # feature (never shipped; tools/ci/shipping_guard.py forbids it). Each step queues one `wifi diag …` request on the web
 # console (POST /api/hsh; every change carries an owner-signed HQMGMT1 envelope, msg 42). The AP loop runs it, and this

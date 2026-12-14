@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 42 gate (doc 41 §4, condition 5 as amended in doc 42): ftKg against base17g, one look.
 Investigation (inv-blind v1, sealed):
   1. step_ok on next+multi > base17g's, exact McNemar p < 0.05

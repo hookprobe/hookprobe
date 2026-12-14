@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 95 section 9: SYNTHETIC Thursday/Monday pcaps for the mechanics check only (a brute-force, an XSS and a SQLi
 burst at the scheduled UTC times, plus other traffic; a benign Monday). Never the real data.
 Usage: http95_synth.py <out dir>   (then write SHA256SUMS there and run http95_run.sh <out> <dir>)"""

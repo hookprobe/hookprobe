@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The engine on a cache with a request queue (`hpsf::sansio`), served by a small event loop as the kernel will
 //! serve it. The point: the device sees **exactly** the writes and flushes, in the same order, that the engine
 //! makes on a plain device. Then every result of the crash harness holds for this form too.

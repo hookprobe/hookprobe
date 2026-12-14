@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P13 — RP1 peripheral-bus common layer (CM5 / BCM2712).
 //!
 //! HEQK reaches the RP1 southbridge through the firmware-programmed prefetchable

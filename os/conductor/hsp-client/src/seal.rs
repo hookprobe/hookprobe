@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Encrypting an object on the client: `docs/storage/key-management.md`, section 2, with suite 1 of ADR 0081
 //! (HKDF-SHA-256, ChaCha20-Poly1305).
 //!

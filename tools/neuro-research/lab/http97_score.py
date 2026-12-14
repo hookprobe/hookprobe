@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 97 section 5: the gate table from http97_zip.py's JSON lines (aggregates only).
   R1-R3  v5 on the bf / xss / sqli attack sessions: >= 1 incident each
   P1     v5 on the benign stream: incidents with a private (LAN) source <= max(3, ceil(0.14 x private request sources))

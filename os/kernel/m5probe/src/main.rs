@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! m5probe — NanoPi M5 (RK3576) bench bring-up probe. NOT heqk and never in a product image.
 //!
 //! U-Boot `booti`s it (netboot, runbook §7). It answers the day-one questions about the boot hand-off

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The (device, destination) pair baseline: which pairs are NORMAL for this site, the `baseline_pairs` input of Neuro's
 //! card contract (`neuro_contract::cards::Window`). A pair the device has used before the learning horizon is normal;
 //! a pair first seen inside it is new (the cards call it `novel`). Fed from the same point as the per-device service

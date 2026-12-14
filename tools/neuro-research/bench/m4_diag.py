@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 35 diagnosis on SPENT data (IoT-23 + CTU-13 dev and test, UNSW dev half). Descriptive; not a confirmation.
   loco     : the S1 recipe (28 features, logreg, 1% training-benign FPR) leave-one-capture-out over the pool;
              home false alerts of the full-pool model on the UNSW dev half

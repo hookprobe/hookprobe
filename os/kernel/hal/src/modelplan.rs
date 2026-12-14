@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P4 model phase 2 (PR #1838, items 1 and 2), pure: the size checks a real model needs before a byte of its payload
 //! is read, and where its worker arenas go.
 //!

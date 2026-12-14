@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 32 section 2: how far does the connection rule (Zeek-like 300/60 s vs the kernel's doc 20 rule) move DNA v1
 features and the frozen M3 systems' home false-alert rate? Models and thresholds exactly as m3_run.py (trained on
 the IoT-23 + CTU-13 dev windows, which only exist as Zeek logs). Descriptive; nothing is refitted.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # mkbootdir.sh — pack the heqk flash stub (ADR 0070) into an rpiboot boot directory:
 #   OUT/bootfiles.bin   Raspberry Pi's 2712 boot firmware (from the bundled usbboot mass-storage-gadget64)
 #   OUT/config.txt      boot_ramdisk=1: the firmware boots boot.img

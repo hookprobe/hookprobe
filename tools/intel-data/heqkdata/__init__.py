@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """heqkdata — the HEQK Security Intelligence data foundation (tools/intel-data).
 
 Standard library only, run with ``python3 -I`` (the convention of tools/neuro-research and tools/ci).

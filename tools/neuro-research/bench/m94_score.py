@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 94 section 5: score the kernel's detectors per CICIoT2023 attack class, from the detbench summary lines only
 (per-hit flow lines are ignored, so no lab address reaches the output).
 

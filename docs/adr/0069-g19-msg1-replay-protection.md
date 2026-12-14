@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0069 — G19: replay protection for the first handshake message
 
 **Status:** accepted (operator, 2026-11-24): option A, the monotonic counter. Implemented in `g19ctr.rs` / `controlplane.rs` (device) and `superpop` `pop.rs` (`CtrState`, `--ctr-state`).

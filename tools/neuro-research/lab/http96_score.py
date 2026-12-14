@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 96 section 5: the gate table from http96_run.sh's results (aggregates only).
   D1-D3  v4 on the benign slice of Tuesday / Wednesday / Friday: <= 3 incidents each (overall PASS needs all three)
   S1-S3  v4 on the same slices: <= 3 incidents with an H1 signature (the doc 95 fix on its own; reported, not in PASS)

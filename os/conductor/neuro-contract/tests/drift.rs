@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Drift gate: this crate mirrors Neuro's `tools/neuro-research/eval/run_eval.py`, the upstream truth for the
 //! explainer contract. This test reads that file (as text; nothing runs it) and fails on any difference, so
 //! a change on the Neuro side cannot silently diverge from what the device decodes and verifies.

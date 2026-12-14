@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Guard G (grounding): a deterministic output filter, applied after guard E and rule T. It can only DELETE.
   - a technique-like token that is not a real ATT&CK id (eval/grounding.py, data/attack-ids.json) is removed, with
     the brackets or quotes around it, e.g. "... Communication' (T12)." -> "... Communication'.";

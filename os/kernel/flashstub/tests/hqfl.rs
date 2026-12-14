@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The HQFL server against the browser client's behaviour — the Rust mirror of
 //! tools/flash/web/test/stub.test.mjs, with the REAL verifier (boot_abi::verify, real hybrid-signed fixtures) and a
 //! factory-layout FAT disk, so the slot check runs the real hal::abslot walk.

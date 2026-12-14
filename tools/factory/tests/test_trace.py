@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """tools/factory/trace.py — the ADR 0085 envelope, ids, hash chain, validator, merge, schema-1 projection and the
 offline reconstruction of run 49135686598 (issue #2361 -> PR #2363). No network: gh answers come from fixtures."""
 import hashlib

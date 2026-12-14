@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Generated: see CARD_VECTORS.md. Contexts from Neuro's rep_cards + fill + REST on 120 synthetic windows (seed 20261125) and one hand-built window.
 // Lines: "V <budget> <context hex>", "b <src> <dst>" baseline pairs, "f <t_ms> <src> <dst> <port> <bytes_out> <rst>" flows,
 // "d <id> <src> <dst or -> <port> <category> <mitre or -> <severity> <rule_msg hex>" detections.

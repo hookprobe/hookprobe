@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0084 — The HookProbe software factory: a lit factory ahead of the gate spine, with lessons as reviewed files
 
 **Status:** ✅ **Accepted by the operator 2026-12-13** (proposed the same day). It extends

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 75 phase 1 decision (one look; spent sets): for each model M in {ftFg, ftBg}, M with NUM against M without.
 
 PASS(M) when M+NUM meets P1 and every no-harm condition H1-H9:

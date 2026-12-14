@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `inv::ToolMachine` against the grammar llama-server itself reports for Neuro's investigation request
 //! (`tools/neuro-research/inv_contract_gen.json`, `server_grammar`). The test reads the GBNF text from that file
 //! and interprets it with a small, independent matcher, so the automaton is compared with the server's grammar

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
 //! Shared kernel<->userspace ABI: syscall numbers, trap-frame layout, cap structs.
 //!

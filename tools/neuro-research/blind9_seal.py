@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 45 seal checks for blind v9 (triage; adds `alm`/`alb` L1-alert subsets and svc= labels). Prints ONLY counts,
 pass/fail and the SHA-256 (never case content).
 Usage: python3 -I blind9_seal.py <blind9 cases> <repo tools/neuro-research dir> <cache dir> <other case files...>"""

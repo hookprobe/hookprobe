@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 59, gate G2: a 4-bit form against the SAME model at Q8, re-run in the same session (non-inferiority).
   explainer (ftFg, blind v6, guard A + E):  mention(4-bit) >= mention(Q8) - 0.03, overall AND on English cases only;
   investigation (ftM, inv-blind v3, guard A): step_ok(4-bit) >= step_ok(Q8) - margin per subset:

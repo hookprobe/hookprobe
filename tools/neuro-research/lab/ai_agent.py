@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 64: a closed-loop LLM vulnerability-probing agent for the isolated lab (the "AI that checks vulnerabilities").
 
 The LLM (a local llama-server, OpenAI-compatible, on the host) chooses each next HTTP request from the responses so

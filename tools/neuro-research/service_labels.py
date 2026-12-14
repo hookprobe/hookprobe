@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 45: service labels on evidence cards. One shared function for the training generator (gen_t0_v3.py
 --service-labels) and the real compressor path (semantic_compression / the E2E harness), so both write the same token.
 

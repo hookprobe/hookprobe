@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
 // `#[optimize(size)]` on single cold functions (the AP image has a hard size limit; see http::handle).
 #![feature(optimize_attribute)]

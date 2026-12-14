@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 57 E2E: raw Ethernet frames into the QEMU hub (netdev socket, UDP), from a second host that never
 establishes a connection. Answers ARP for its own address so the device's RSTs can leave; never answers a SYN-ACK.
 

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # heqk worker cores and the on-device model: phased plan
 
 **Date:** 2026-11-29. **Owner:** the SMP / worker-core session. **Canon:** ADR 0060 (amendment: worker cores first),

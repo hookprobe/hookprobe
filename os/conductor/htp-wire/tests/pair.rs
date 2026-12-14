@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HTP v2 pairing: the invite, the key exchange in the clear checked by hash, the window's rules, enrollment.
 use htp_wire::pair::*;
 use htp_wire::{Header, Kind};

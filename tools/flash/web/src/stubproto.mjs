@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // The HQFL vendor protocol: browser <-> heqk flash stub (ADR 0070 D4). Host side only; the stub is a separate
 // heqk build that is NOT written yet.
 //

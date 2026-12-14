@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 78 seal checks for blind v16: blind v15's rules and mix (nod included), every context
 on the device's card grammar (cardgrammar74.py), blind v13, v14 and v15 in the collision sets. Prints ONLY counts,
 pass/fail and the SHA-256 (never case content).

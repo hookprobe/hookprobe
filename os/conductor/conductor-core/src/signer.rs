@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The delegation signer. In C1 this runs in EL1 (the key never leaves the kernel); in C0 it is used by the
 //! host mock. It is written so it can be lifted as is: no allocation, no I/O except the counter store.
 //!

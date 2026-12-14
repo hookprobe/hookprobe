@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """tools/factory/run.py and .github/workflows/factory.yml: task types as data, the untrusted-issue brief, path
 scope, the monthly cap, the four run states, and the privilege split of the workflow (ADR 0084 D2-D4)."""
 import copy

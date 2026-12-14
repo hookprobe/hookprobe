@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """E-SC2b: inter-connection gap statistics of IoT-23 DEV-split pairs (C&C/heartbeat vs benign).
 
 Usage: python3 -I profile_gaps_iot23.py <iot23 dir> <this dir>

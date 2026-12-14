@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 99 section 9: a SYNTHETIC zip with the 17 member names doc 99 selects, plus a listing.tsv and a "spent"
 selection.json shaped like doc 94's, for the mechanics check only. Never the real archive.
 Shapes: an ICMP flood (rule 135), a flagless TCP flood (201 -> 134), a SYN flood (301/130), a LAN-to-LAN UDP flood

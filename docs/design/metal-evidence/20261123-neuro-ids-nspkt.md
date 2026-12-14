@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # IDS ns/packet with and without Neuro on CM5 (2026-11-22/23)
 
 **Class: CM5 metal.** Status register `cm5-metal` open item "IDS ns/pkt" (design doc §9 P3: "`[IDS-BENCH]` ns/packet

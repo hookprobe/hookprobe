@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Shared test fixtures: the DWC2 model + host, a factory-layout disk with two real signed slot images, a RAM
 //! medium that enforces the write gate like the eMMC driver, and a Rust port of the browser's HQFL client
 //! (`tools/flash/web/src/stubproto.mjs`) so the server tests mirror `tools/flash/web/test/stub.test.mjs`.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Scratch: write the explainer prompt's parts, exactly as hnx-lm `entry` builds them (neuro-contract).
 // Usage: promptparts <context file> <out dir>
 use neuro_contract::{context_ids, guard, write_system, IdList, Lang, Out, CHAT_ASSISTANT, CHAT_SYSTEM, CHAT_USER, USER_HEAD, USER_MID};

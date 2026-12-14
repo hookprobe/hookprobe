@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // HQFL client against the mock stub, and the whole flasher (rpiboot -> stub -> write) end to end.
 import test from 'node:test';
 import assert from 'node:assert/strict';

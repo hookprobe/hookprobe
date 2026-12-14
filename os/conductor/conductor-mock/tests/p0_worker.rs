@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A worker whose compute is the native engine: the device's harness, the capability protocol, the worker
 //! (`conductor-worker`), the engine session (`neuro_gguf::p0`) bound by `conductor-p0`, and back through the
 //! verifier. No scripted answer anywhere: what comes back is what the integer engine decodes under Neuro's

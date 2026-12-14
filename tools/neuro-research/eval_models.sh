@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Phase 0: run the eval set against each candidate model through llama-server, closed and free decoding.
 # QUALITY and TOKEN COUNTS are the outputs that transfer to CM5; wall-clock times on the host do NOT.
 # Usage: ./eval_models.sh <llama.cpp bin dir> <models dir> <cases.jsonl> <outdir> [repeat] [extra llama-server args...]

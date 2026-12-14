@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 61 §4, step D0: flow-level DNS features (DNA v2a) on dev, one run.
 
 Inputs (made by d0_prep.sh with dna_v2a.py): v2a vectors for the IoT-23 and CTU-13 window builds, and for the

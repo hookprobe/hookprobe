@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """What a model run cost (ADR 0084 D9): read it from the agent's output, and write it as one checked line.
 
 Shared by tools/factory/run.py and tools/ci/heal/heal.py. Standard library only; imports nothing of ours.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 53 R13 (decided 2026-11-29): ftM plus Rule P's stop rule, the configuration the device runs, scored on the
 SPENT inv-blind v8 with its sealed typed outcomes. A report, not a gate. Prints aggregates only, never case text.
 Usage: r13_ftm_stop.py <tools/neuro-research> <inv-blind v8 cases> <outcomes.json> <ftMg run>

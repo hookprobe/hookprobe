@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Neuro end to end, on real captures: capture -> DNA -> S1 decision -> evidence cards -> explainer answer.
 Operator rule (2026-11-24): every Neuro change is followed by this test, reporting cost per stage and output validity.
 

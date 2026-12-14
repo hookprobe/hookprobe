@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Guard G and the grounding checks against Neuro's own functions.
 //! - Drift gate: `src/attack_ids.rs` equals what `docs/research/neuro/data/attack-ids.json` says (every id, every
 //!   revoked/deprecated flag). `ATTACK_IDS_REGEN=1` rewrites the table from the JSON.
@@ -57,7 +57,7 @@ fn attack_id_table_equals_neuros_json() {
     let mut want: Vec<u32> = ids.iter().map(|(id, st)| key(id) | (u32::from(*st) << 31)).collect();
     want.sort_by_key(|v| v & 0x7fff_ffff);
     if std::env::var("ATTACK_IDS_REGEN").is_ok() {
-        let mut s = format!("// SPDX-License-Identifier: AGPL-3.0-only\n// GENERATED from docs/research/neuro/data/attack-ids.json (ATT&CK {version}, source sha256 {sha}).\n// Do not edit: tests/grounding.rs re-derives this table from the JSON and fails on any difference;\n// run it with ATTACK_IDS_REGEN=1 to rewrite this file.\n// ATT&CK(R) (C) The MITRE Corporation. Reproduced with permission; ATT&CK is a registered trademark of The MITRE Corporation.\n\n/// `T<base>[.<sub>]` as `base * 1000 + sub` (sub 0 = no sub-technique), with bit 31 set when the id is revoked or\n/// deprecated. Sorted by key.\npub static ATTACK_IDS: [u32; {}] = [\n", want.len());
+        let mut s = format!("// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0\n// GENERATED from docs/research/neuro/data/attack-ids.json (ATT&CK {version}, source sha256 {sha}).\n// Do not edit: tests/grounding.rs re-derives this table from the JSON and fails on any difference;\n// run it with ATTACK_IDS_REGEN=1 to rewrite this file.\n// ATT&CK(R) (C) The MITRE Corporation. Reproduced with permission; ATT&CK is a registered trademark of The MITRE Corporation.\n\n/// `T<base>[.<sub>]` as `base * 1000 + sub` (sub 0 = no sub-technique), with bit 31 set when the id is revoked or\n/// deprecated. Sorted by key.\npub static ATTACK_IDS: [u32; {}] = [\n", want.len());
         for c in want.chunks(9) {
             s += "   ";
             for v in c {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The notice written beside a packed model (`tok_build::notice`): a release file cannot be packed without
 //! naming its base model and carrying the base licence's text; a bench file's notice says it is not for
 //! distribution; a release checker accepts only a complete notice for the very file it sits beside.

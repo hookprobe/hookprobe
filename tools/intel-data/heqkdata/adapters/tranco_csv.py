@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Tranco top-sites list (rank,domain CSV, optionally inside a zip) -> dns records labelled benign.
 
 A popularity list is a BENIGN BASELINE, not ground truth: popular names can be abused (free hosting,

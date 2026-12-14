@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The kernel <-> EL0 `el0-neuro` ABI, version 1 (the repo-root design doc heqk-neuro-integration.md §4). Shared by the kernel
 //! host (`kernel/src/neuro.rs`) and the server (`os/neuro/el0-neuro`) so the two cannot drift (the hal convention,
 //! as `hshabi`). It replaces the PROPOSED `os/neuro/el0-neuro/src/abi.rs`; the wire format of v1.0 is unchanged

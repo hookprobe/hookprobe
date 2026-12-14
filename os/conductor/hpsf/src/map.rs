@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The allocation map on disk (ADR 0079 amendment 1; `docs/storage/persistent-allocation-map.md`).
 //!
 //! **What it is.** The in-memory bitmap ([`crate::Space`]), written in every commit as a copy-on-write tree that

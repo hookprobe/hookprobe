@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Qwen3 on `Q4_K` and `Q6_K` weights (the types of a `Q4_K_M` file), on the scalar reference kernels:
 //! - a whole model with the type mix of a real `Q4_K_M` file against an f64 model that decodes the SAME bytes
 //!   and keeps every activation in f64;

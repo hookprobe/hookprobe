@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 51 gate: ftSg (ftM's adapter trained further on ftM's own first-check rows plus gen v6 multi/clears rows with
 varied RESULT wording) against the incumbent ftMg on the sealed inv-blind v5, one look. base17g is reported.
   1. step_ok on `multi` (35) > ftMg's AND on next+multi (80) > ftMg's

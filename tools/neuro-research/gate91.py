@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 91 gate: NEW = ftN (doc 88) + results88 under the sign-scoped stop rule (stop91.py), against BASE = ftM + results87
 under the old stop rule (any typed clears stops; what the device runs now). Both Q4_K_M, same protocol. One look.
 Set A only, inv-blind v18 (typed, the rulings in the brief).

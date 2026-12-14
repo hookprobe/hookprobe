@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 60 (M1a): replay every Kitsune capture (spent, evaluation only) through the REAL heqk detection pipeline
 # (os/kernel detbench feature, QEMU), one corpus and one fresh kernel per capture, per-frame labels.
 # Builds the kernel exactly as tools/detbench/run.sh does (debug, features netsvc,securechannel,detbench) into a

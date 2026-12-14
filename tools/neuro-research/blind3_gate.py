@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 23 gate, computed exactly as pre-registered. Prints the four gate quantities and PASS/FAIL.
 Usage: python3 -I blind3_gate.py <blind3 cases> <base17g run.json> <ftDg run.json>"""
 import json, os, sys

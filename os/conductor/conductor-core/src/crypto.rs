@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The two primitives Conductor uses, both already in heqk: SHA-256 and Ed25519 (verify here; signing only
 //! behind the `signer` feature). Every signature is over a domain tag followed by the message, so a
 //! signature made for one purpose can never be accepted for another (design review v2 §03, key separation).

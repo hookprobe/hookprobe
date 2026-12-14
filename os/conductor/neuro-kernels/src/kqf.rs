@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A second, cheaper product for packed `Q4_K` and `Q6_K` matrices ([`kqp`](crate::kqp)'s layout): the inputs
 //! carry one scale mantissa per 256 columns and a power-of-two step per 32, and a row's value is rounded once
 //! per 256 columns (`Q6_K`: per 128).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `hp::attend_pair_with`: two query heads over the same cached keys and values, each key and value read
 //! once. Each output must be `hp::attend`'s (the scalar reference) for its own query, bit for bit, under
 //! both kernel sets: the paired form only changes the order in which the same integer products are added.

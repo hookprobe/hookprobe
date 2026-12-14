@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Byte-level test vectors for HTP v2 transport records (`docs/design/htp-v2-vectors.md`), asked for by HomePods
 //! on #1815 (2026-12-13) to check the kernel's control channel against. Each was also checked against an
 //! independent ChaCha20-Poly1305 written from RFC 8439 (which passes the RFC's section 2.8.2 vector), so the

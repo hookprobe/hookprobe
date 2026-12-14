@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """UNSW-IoTraffic -> DNA v1 with a selectable CONNECTION RULE (doc 32 section 2: re-measure under the doc 20 rule).
 
 Same code as the frozen bench/unsw_to_dna.py (128b2520), generated from its one() with the connection rule

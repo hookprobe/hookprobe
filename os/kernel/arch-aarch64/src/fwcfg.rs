@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! QEMU fw_cfg (MMIO, `-M virt` at 0x0902_0000), read-only — the per-VM key-wrapping secret of the **QEMU
 //! integration-test profile only** (kernel `qemu-itest`): `-fw_cfg name=opt/hookprobe/kek,file=<per-vm>/kek.bin`.
 //! The KEK never touches the backing volume (operator decision 2026-11-22: "protected separately").

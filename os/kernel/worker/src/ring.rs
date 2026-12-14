@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Single-producer/single-consumer ring between two cores (the discipline of `ZEROCOPY_IPC_RING.md`:
 //! the producer owns `head`, the consumer owns `tail`; a slot is published by a release store of
 //! `head` and freed by a release store of `tail`).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! PS-38, part 2: the kernel crate's self-contained EL1 parsers (no `crate::` dependencies), compiled here from their
 //! own source files so the host can sweep them: DNS (query, answers with compression and CNAME chains, the sinkhole
 //! qname), the TLS ClientHello walk under JA4, the Mission Control HTTP request line and form / query decoding, and

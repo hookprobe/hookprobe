@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Per-station link quality from the firmware's `sta_info` reply (ARI D5 `link_quality`, assumption A6).
 //!
 //! The layout is `sta_info_t` from bcmdhd `wlioctl.h` ($Id 609280): natural alignment (not packed), `wl_rateset_t`

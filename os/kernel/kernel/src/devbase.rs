@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Per-device behaviour baseline (production phase 4 — the "IoT baseline").
 //!
 //! A single-purpose device (a camera, a smart plug, a TV, a printer — device identification's category) talks

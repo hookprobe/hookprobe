@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Physical frame allocator, built ONCE from the memory map captured at ExitBootServices.
 //!
 //! Only EfiConventionalMemory and the reclaimable boot-services ranges are used — never loader code/data (this

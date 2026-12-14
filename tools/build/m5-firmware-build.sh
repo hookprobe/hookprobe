@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # m5-firmware-build — build the NanoPi M5 (RK3576) first-stage firmware for the heqk bench:
 #   rkbin DDR init blob (closed, pinned by sha256) + mainline U-Boot SPL/proper + upstream TF-A BL31,
 #   packaged as u-boot-rockchip-spi.bin (SPI-NOR) and u-boot-rockchip.bin (SD/UFS),

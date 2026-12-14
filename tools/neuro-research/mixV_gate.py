@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 56 gate: ROUTER + RULE P's STOP RULE against ftM alone, on the sealed inv-blind v8, one look. No new model.
   system(case) = no tool call   if any RESULT line's typed outcome is `clears`   (doc 52 Rule P, rule 1)
                = ftT's answer   else if the context has a RESULT line             (doc 55 router)

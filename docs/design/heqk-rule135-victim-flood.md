@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Rule 135: a packet flood toward one LAN host (Neuro doc 94 R-M8), 2026-12-08
 
 **Asked by:** Neuro doc 94 §10.5 R-M8, through the Conductor. On CICIoT2023 these LAN-internal floods passed with no

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Parity with the Python reference on real (pseudonymised) dev windows: tests/fixture.txt is written by
 //! tests/gen_fixture.py from tools/neuro-research/bench/dna_features.py + models/s1/s1_model.json.
 //! Required: every S1 decision equal; every u8 feature within 1 of the reference (fixed-point vs float rounding).

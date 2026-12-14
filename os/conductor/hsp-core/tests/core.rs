@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The HSP core on the storage engine: the data commands, a duplicate transaction, a concurrent modification, a
 //! resumed transfer, rights, the idle time-out, malformed input; and the same scripts through the event loop.
 use hpsf::sansio::{CacheDev, Entry, Request, Slot};

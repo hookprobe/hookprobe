@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The device's cards are built in the harness (operator decision 2026-11-28, Neuro doc 53 R12).
 //! - The kernel hands over a window of events; `conductor_core::window::build` turns it into the context, with
 //!   `neuro_contract::cards`: the bytes Neuro's own builder produces for that window.

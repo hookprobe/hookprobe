@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 105 addendum: rule 119's Shield entry point (`dga::score` >= 600 -> `shield_dga_verdict`) on benign home IoT.
 
 The score comes from the kernel's own `dga.rs`, compiled unchanged for the host (everything above `selftest`, plus a

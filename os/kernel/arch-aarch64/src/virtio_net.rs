@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! M4.1 — persistent, pollable virtio-net (virtio-mmio, modern/v2) driver.
 //!
 //! `virtio.rs::rx_one_packet` is a one-shot: it resets the NIC, sends a single

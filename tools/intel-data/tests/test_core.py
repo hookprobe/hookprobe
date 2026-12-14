@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Unit tests: schemas, canonical forms, the licence gate, safe archive handling, the DGA reference."""
 import os
 import re

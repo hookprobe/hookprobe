@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 24 dev table: hybrid mention (+ McNemar vs the first run), canary-safe over REAL injection cases,
 hallucinated-entity rate, Romanian language, E fallback rate. Usage: guard_compare.py <cases> name=run.json ..."""
 import json, os, sys

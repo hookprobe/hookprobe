@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """T0 (docs/research/neuro/16): generate TRAINING windows in the evidence-card grammar of the eval set.
 
 Output: JSONL cases in the eval schema (`eval/cases.jsonl`), so the same runner can label them with a teacher

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 37 amendment D: UNSW 12-homes "ML instance" CSV -> the YAF/IPFIX biflow CSV that ipfix_to_dna.py reads.
 Pure column plumbing; no row is dropped or filtered here, and no model is involved.
 

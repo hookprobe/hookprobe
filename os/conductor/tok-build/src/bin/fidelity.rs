@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Fidelity check: the heqk-native integer engine against llama.cpp on the SAME GGUF (Neuro's answers to the
 //! Conductor, 2026-11-24, question 2). This is not an evaluation. Neuro owns quality. If the engine agrees with
 //! llama.cpp, Neuro's quality results carry over; if it disagrees beyond a near-tie, that is an engine bug.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! #160: the ARI calibration history (ADR 0073). A small ring in the DataVolume `AriLog` region (16 sectors) holds
 //! the driver's recent decision/outcome records across reboots, so ARI does not relearn the radio environment on
 //! every boot. The payload codec (CalRecord) belongs to the ARI driver; this module only stores opaque records.

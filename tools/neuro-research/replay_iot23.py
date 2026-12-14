@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Experiment E-SC2: replay REAL labelled traffic (IoT-23) through the evidence compiler.
 
 Dataset: IoT-23, Stratosphere Lab / Avast-AIC (Garcia, Parmisano, Erquiaga, 2020), CC BY 4.0,

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """tools/factory/agentstream.py and the run limits of ADR 0085 D6 (build step T2): the stream reader, the tool-call
 limit and how it stops a process group, the turn limit decided on the result subtype, the trace events, the task
 type fields, and run_agent ending `blocked` with nothing kept.

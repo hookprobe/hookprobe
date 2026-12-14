@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HP-EXEC capability v1 (design review v2 §03, plus the v3 offload/cache fields).
 //!
 //! One worker, one channel session, one request, one use. Canonical fixed-layout encoding: every field is

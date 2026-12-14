@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 58 (L1-0): the ONE development run of the integer tree candidate T1 (gbt_fixed.py) against S1.
 
 Part A, dev (IoT-23 + CTU-13 DEV windows, the S1 training files, hash-checked): leave-one-capture-out as doc 28.

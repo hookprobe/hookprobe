@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0073 — Adaptive Radio Intelligence (ARI): the heqk Wi-Fi AP adapts to its RF environment within verified limits
 
 **Status:** 🟡 **Proposed (2026-11-29).** Direction set by the operator on 2026-11-29 (the ARI brief). Phase 1

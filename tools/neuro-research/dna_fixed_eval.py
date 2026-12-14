@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """E-N0 parity: run the INTEGER streaming DNA (dna_fixed.py) inside the exact experiments the float DNA was
 measured in, so the only difference is the engine.
 

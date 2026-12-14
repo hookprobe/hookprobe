@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 70: split a case file into K contiguous shards, merge the shard answer files back in case order, and compare
 two runs' answers (ignoring latency/timing fields).
   split <cases.jsonl> <K> <out prefix>          writes <prefix>.0.jsonl ... <prefix>.K-1.jsonl

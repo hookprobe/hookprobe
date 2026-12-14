@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Evidence-closed decoding on a random Qwen3-shaped model with a small trained BPE vocabulary:
 //! - a batched forward pass equals one-token steps, logit for logit, in both weight layouts;
 //! - every answer is valid under the contract (parsed by the contract's own parser);

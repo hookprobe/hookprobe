@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
 #![no_main]
 //! HBoot — the HEQK boot manager (Phase 1 of the HookProbe boot architecture).

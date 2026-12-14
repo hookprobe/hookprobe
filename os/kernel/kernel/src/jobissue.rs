@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0071 P5, decision D4 (os/conductor/WORKER_CORE_SYNC.md): the JOB ISSUER. From one kernel detection and the
 //! flows of the same device it builds the evidence window, renders it with the Conductor's own
 //! `neuro_contract::cards::build_window` (Neuro's card contract, unchanged) and encodes the job the harness's

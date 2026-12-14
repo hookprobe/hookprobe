@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0073 — the ARI driver: the orchestration between the pure decision core (`hal::ari`) and the CYW43455 radio
 //! port, as a pure state machine. The AP loop feeds it one [`Obs`] per second and executes the one [`Act`] it returns
 //! (`escan_start`, `ap_move!`, `cyw43::ap_csa`); it never touches the radio itself, so `[P-aridrv]` drives it end to end

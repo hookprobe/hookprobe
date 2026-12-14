@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """End to end on fixtures: register -> normalise -> licence gate -> build -> split -> export, plus the
 reproducibility, immutability, contamination and licence-exclusion properties."""
 import json

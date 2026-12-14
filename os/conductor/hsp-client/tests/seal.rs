@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The object encryption: what opens, and everything that must not.
 #![cfg(feature = "seal")]
 use hsp_client::seal::*;

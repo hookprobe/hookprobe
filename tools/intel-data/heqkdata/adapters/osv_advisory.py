@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """OSV advisories, one per line (CIRCL Vulnerability-Lookup's github.ndjson dump of the GitHub Advisory
 Database, CC BY 4.0) -> vulnerability, one record per CVE alias.
 

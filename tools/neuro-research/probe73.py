@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 73: factorial probes that separate the count from the ratio on an alert-only card, and a detection-free window.
 
 Why (doc 72 §11): ftA called 10 of 10 blind v13 alert-only attacks with a low rst/fail ratio insufficient_evidence, and

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """tools/factory/drill.py: the expression evaluator, the stand-ins, and drill scenarios run against the real
 .github/workflows/factory.yml. A scenario executes the workflow's own `run:` scripts in scratch clones; no
 model is started and nothing leaves the machine.

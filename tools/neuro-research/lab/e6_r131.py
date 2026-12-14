@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 101 section 4: why rule 131 (UDP reflection, > 200 frames in 10 s) reads high on benign IPv4 UNSW devices.
 Splits the meter by key kind (multicast destination keys on the source, unicast on the destination), source port and
 direction relative to the device. A frame earlier than its window's start opens a new window (the UNSW files jump

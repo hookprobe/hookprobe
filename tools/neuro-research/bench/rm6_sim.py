@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 65: offline pre-check of R-M6 (rule 132 also meters LAN -> LAN unicast UDP), as HomePods accepted it on
 2026-12-01 (docs/design/heqk-conductor-kernel-requests-response.md, #1851): "Before it ships: detbench benign replay
 plus a check of in-home casting, media and backup patterns".

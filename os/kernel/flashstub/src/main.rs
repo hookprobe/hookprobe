@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The heqk flash stub image (ADR 0070): an HBoot payload, built only with `--features flashstub`.
 //!
 //! Boot: the BCM2712 firmware loads boot.img (rpiboot from the browser) -> HBoot verifies THIS payload with the

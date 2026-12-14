@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 39 P2: investigation playbooks, written by hand from the entry-path graph (data/entry-paths.*) and ATT&CK /
 D3FEND text. They are the CURRICULUM for investigation training (doc 39 §3.3), not a runtime rule set.
 

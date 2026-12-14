@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 92 acceptance, intel-data's part: A5, A6, A7 on a built lookup against the previous one.
 
   A5  every row of the old cve.jsonl: cwe / cvss / vendor / product / kev that were set are unchanged, and no

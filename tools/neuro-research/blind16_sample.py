@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 78 (blind v16): a stratified sample (80 of 340 cases, nod included) for the second annotator: context + question ONLY (no gold),
 written to the annotator's own directory. Prints only counts. Then `agree` scores its labels against gold.
 Usage: python3 -I blind16_sample.py sample <blind16 cases> <annotator dir>

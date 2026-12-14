@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 72: alert-only twins away from the host fan-out, behind the device's generic L1 alert.
 
 Why (doc 71 §11): the host fan-out delta (ftW) calmed calm fan-outs but also turned 23 of 30 attacks behind the generic

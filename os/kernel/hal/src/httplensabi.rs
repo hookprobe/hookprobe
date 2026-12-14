@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The bench EL0 HTTP lens server's window and call ABI (kernel `httplens.rs` <-> `el0-httplens`). Bench feature
 //! `httplens` only, never shipped.
 //!

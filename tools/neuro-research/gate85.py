@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 85 gate: rule R1-L (login band only) on ftFg's answers to the sealed set lb1. One look.
   C1 raise:     lbw harmful (gold only malicious/suspicious) verdict in gold, ftFg+R1-L >= 0.80 AND >= ftFg alone + 0.20
   C2 precision: of R1-L's raises on lbw, the share whose gold accepts `suspicious` >= 0.80 (no raise = fail)

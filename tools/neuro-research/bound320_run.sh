@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 67 §9: ftFg Q4_K_M through doc 59's explainer gate with the answer bound at 320 instead of 700.
 # One session, one server: 700 (same-session comparator) then 320. Blind v6 is spent: a further, disclosed look.
 # Refuses to run unless every input matches its pin in doc 67 §9.

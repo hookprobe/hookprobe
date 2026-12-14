@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """m5-make-stock-sd — build a bootable microSD image for the NanoPi M5 from FriendlyElec's partition-image set
 (the `*-images-*.tgz` sets on their HTTP mirror), without root and without their prebuilt `sd_update` binary.
 

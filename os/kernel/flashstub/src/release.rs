@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Release or debug stub (ADR 0070 D3.3)? The stub carries the trust root of `boot_abi::verify`. If either key is a
 //! development key — its SHA-256 is in `os/build/heqk-dev-key-fingerprints.txt`, the block-list
 //! `heqk-boot-key-check.sh` enforces on every release build — the stub is a DEBUG build: INFO reports `release=0`

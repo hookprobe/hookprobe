@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 61 §8 (D1): synthetic test for d1_run.py (documentation addresses, made-up names).
 Run: ~/.cache/hookprobe-neuro/w/venv/bin/python -I test_d1_run.py"""
 import json, os, random, struct, subprocess, sys, tempfile

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P4 phase 2 (design note heqk-model-from-emmc-2026-11-30 (b)/(c)): the signed model package `HQMSIG1`, the eMMC
 //! write-gate decision for a model upload, and the streamed chunk route's header parser. Pure (no device access,
 //! no kernel state): the kernel's eMMC driver, the kernel's upload path, `heqk-sign model` and the host tests all use

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Multicore plan M1.4 (first half): SHA-256 on the Armv8 SHA2 instructions (`SHA256H`, `SHA256H2`, `SHA256SU0`,
 //! `SHA256SU1`), for the kernel's large digests on core 0 (the 1.1 GB model verify is 7,986 ms in software there).
 //!

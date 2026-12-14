@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! PCIe enumeration through ECAM (from ACPI MCFG). Read-only: it never writes config space, so nothing a device
 //! does depends on it yet. It finds the virtio-pci functions (vendor 0x1AF4) and walks their capability lists for
 //! the virtio 1.x vendor capabilities (common / notify / isr / device cfg) a modern transport driver needs.

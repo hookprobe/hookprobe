@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 41 §3: seal checks and the annotator sample for the investigation blind set. Prints ONLY counts, pass/fail and
 the SHA-256, never case content.
 Usage: inv_seal.py check  <cases> <other case files...>

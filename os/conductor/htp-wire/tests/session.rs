@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HTP v2 session layer: records, tamper, replay, reordering, key epochs, many sessions on one port, roaming, the
 //! tunnel contents, and inputs that must never panic.
 use htp_wire::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The key tree: a radix tree of [`LEVELS`] levels, [`FANOUT`] pointers to a node, changed only by copying.
 //!
 //! A node is one block of [`FANOUT`] pointers. The lowest level points at data blocks, the others at nodes.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Release signing of a model with real keys (`tok_build::release`): a file signed with both legs opens under
 //! the device's release policy for the line and the turn it states, and under nothing else.
 use neuro_hnx::policy::{Channel, Floor, ModelPolicy, Signed, ED25519_SIG, OPEN_WEIGHT_LICENCES, RELEASE_TAG, SLHDSA128S_SIG};

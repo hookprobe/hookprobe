@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/hookprobe/hookprobe/stargazers"><img src="https://img.shields.io/github/stars/hookprobe/hookprobe?style=flat-square&label=stars" alt="GitHub stars"/></a>
   <a href="https://github.com/hookprobe/hookprobe/network/members"><img src="https://img.shields.io/github/forks/hookprobe/hookprobe?style=flat-square" alt="GitHub forks"/></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0 license"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-source--available-blue?style=flat-square" alt="Source-available licence"/></a>
 </p>
 
 <p align="center">
@@ -286,8 +286,11 @@ Repository stars over time:
 
 ## License
 
-All HookProbe software is licensed under **AGPL-3.0-only**, and the hardware designs in
-[`hardware/`](hardware/) under **CERN-OHL-S-2.0**; both are also available under a commercial licence.
+HookProbe software is **source-available** under the **HookProbe Home and Research License 1.0**: free for
+home users protecting their own household and for non-commercial university research; every other use
+(businesses, governments, MSSPs, OEMs, SaaS) needs a commercial licence. Earlier versions published under
+AGPL-3.0-only stay available under it. The hardware designs in [`hardware/`](hardware/) are
+**CERN-OHL-S-2.0**, also available under a commercial licence. Copyright FORENSICS SRL.
 Third-party components keep their own licences. See [LICENSING.md](LICENSING.md) and [LICENSE](LICENSE).
 The original HookProbe V1 implementation is preserved in [`legacy/v1/`](legacy/v1/).
 

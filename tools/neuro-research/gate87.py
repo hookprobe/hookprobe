@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 87 gate: device-written RESULT sentences (results87: doc 86's tables, flows precedence fixed) against the author's own, under the operator's stop rule
 (doc 53 R13 / doc 56 rule 1: any RESULT typed `clears` -> no tool call; otherwise the model's answer). One look.
   REF_i = null if any labeller outcome (inv-outcome-brief-v1 on the AUTH sentences) is clears, else ftM(AUTH_i)

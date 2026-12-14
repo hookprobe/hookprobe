@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """notice.py: the attribution NOTICE that must travel with a lookup build shipped in a device image.
 
 It reads a finished build's manifest.json; it never rebuilds or changes the build. It refuses a build that may not be

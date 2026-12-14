@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HTP v2 control messages: round trips, the strict rules, a whole CONFIG through a sealed record, and inputs that
 //! must never panic.
 use htp_wire::control::*;

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0067 E2 — asynchronous GEM transmit on CM5 metal, 2026-12-04
 
 **Result: 5/5, `[P-txasync] PASS`** (`20261204-e2-txasync-rows.txt`, the run log unedited). The bench AP image

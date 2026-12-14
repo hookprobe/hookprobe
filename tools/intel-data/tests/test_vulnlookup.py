@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """cve_record_v5 + osv_advisory (CIRCL Vulnerability-Lookup dumps), the CVSS v3 scorer and the CVE knowledge
 builder. The fixtures are SYNTHETIC records in the CVE JSON 5 / OSV layouts (CVE-2099-* ids, invented text)."""
 import io

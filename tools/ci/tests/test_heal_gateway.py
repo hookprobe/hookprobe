@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The optional model gateway in the heal loop: heal.py, triage_run.py and autoheal.yml. The settings and their
 validation are tested in tools/factory/tests/test_gateway.py; this file tests that the heal loop uses them,
 that a configuration it cannot use starts no agent on another credential, and that a gateway run is recorded

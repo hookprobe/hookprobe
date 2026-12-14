@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ARI — implementation plan, assumption register and test matrix (2026-11-29)
 
 Decision record: [ADR 0073](../adr/0073-heqk-adaptive-radio-intelligence.md). Gaps: G50–G57 in

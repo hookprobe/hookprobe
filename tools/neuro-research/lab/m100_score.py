@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 100: score the bench HTTP lens's day lines against doc 63 criterion 2 (home false-alert bar).
 
 Usage: m100_score.py <days.jsonl> <commitments.tsv> <go day YYYY-MM-DD> [--volume-only]

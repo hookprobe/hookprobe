@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Audit F5 (2026-12-10) — which LAN port a client is on, so Wi-Fi and the wired port (eth1) reach each other.
 //!
 //! Both ports share one subnet and one lease table, but heqk only routed each of them to the internet: a wired

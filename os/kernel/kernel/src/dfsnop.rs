@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! G64 (b): the kernel's ONE DFS non-occupancy list (`hal::nop::NopList`, pure and host-tested).
 //!
 //! The firmware keeps its own NOP across `wl down/up` but loses it on a firmware reload or a reboot (Infineon case 13),

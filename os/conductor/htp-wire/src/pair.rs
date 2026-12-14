@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HTP v2 pairing (`docs/design/htp-v2-spec.md`, section 8): one pairing for VPN and storage.
 //!
 //! 1. **The QR code.** The owner opens "Add a device" in Mission Control. The node opens a [`Window`] and shows a

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The session layer of HTP v2 (`docs/design/htp-v2-spec.md`, sections 4 to 7; ADR 0083).
 //!
 //! A datagram is an 8-byte outer header, then for a transport record an explicit sequence, the ciphertext and its

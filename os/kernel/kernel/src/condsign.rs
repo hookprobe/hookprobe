@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! KR-3 (3)+(4), ADR 0071 D2 (C1): the Conductor's delegation key and the one EL1 service that uses it,
 //! `conductor_sign`. Bench feature `kr3` (QEMU via `smpboot`): no shipping change until the G46 review.
 //!

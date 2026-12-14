@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! #161 (ADR 0071 D3): the Conductor harness as a resident EL0 excursion server — the kernel side.
 //!
 //! `os/conductor/el0-harness` is built by the nested build into this window (`hal::conductorabi`) and driven one

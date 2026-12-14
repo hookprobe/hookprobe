@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Pre-soak finding 2 on CM5: evidence log under a detection burst (2026-11-22)
 
 **Class: CM5 metal.** Bench image `evb-f51d4ae9` = main `19034148` (includes the #1468 `flush_full` fix) + the bench-only

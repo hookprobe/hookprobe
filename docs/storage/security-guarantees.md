@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Storage: the six security guarantees and how they may be stated (baseline v0.1.0)
 
 Status: product direction (operator, 2026-12-08). **These are architectural objectives, not claims about the

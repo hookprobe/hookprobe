@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Static worst-case stack bound for an aarch64 EL0 server, from a disassembly listing
 //! (`llvm-objdump -d --no-show-raw-insn ELF > x.dis`; `stack-bound x.dis`).
 //! Frame sizes come from the prologues, call edges from `bl`/`b`, the bound is the deepest path from

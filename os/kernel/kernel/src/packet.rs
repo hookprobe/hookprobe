@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P5 — Packet Engine: the zero-copy SPSC datapath (the north-star).
 //!
 //! A descriptor ring carries indices + metadata; packet payloads live once in a

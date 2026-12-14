@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! G64 (b): the host-side DFS non-occupancy list (NOP).
 //!
 //! Infineon case 13 (2026-12-02): the CYW43455 firmware enforces the 30-minute non-occupancy period after a radar hit

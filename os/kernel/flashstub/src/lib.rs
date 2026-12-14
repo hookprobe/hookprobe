@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
 //! The heqk flash stub (ADR 0070): a separate heqk build that does one thing — verify a signed slot image with the
 //! shared boot verifier, then write a whole disk image to the CM5 eMMC and prove it by read-back.

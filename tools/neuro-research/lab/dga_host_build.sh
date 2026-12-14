@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Build the kernel's Shield DGA scorer (os/kernel/kernel/src/dga.rs) UNCHANGED for the host: everything above the
 # `[P-dga]` selftest doc comment, plus a stdin main printing "<score>\t<name>" per line. Docs 105 §7 and 106.
 # Usage: dga_host_build.sh <repo root> <out dir>   (needs a rustc on PATH; the Neuro private nightly works)

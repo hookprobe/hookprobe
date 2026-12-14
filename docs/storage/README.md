@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Storage: the STORAGE-00 specification package (baseline v0.1.0, 2026-12-08)
 
 The operator approved this architecture on 2026-12-08: end-to-end encryption mandatory, NVMe primary with a USB

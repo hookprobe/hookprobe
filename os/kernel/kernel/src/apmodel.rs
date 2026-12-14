@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bench `apmodel` (CM5, never shipped, never commits its slot): a model for the worker cores in an access point
 //! image, loaded while the access point serves. The steps are the gates image's (`p_model_window`, `p_model_arenas`,
 //! `p_model_emmc`), in a form that never stops the boot (any failure is a `[AP-MODEL]` line and no model) and that

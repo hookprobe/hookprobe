@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """A strict, fail-closed reader for the small YAML subset that advisory databases use (PyPA, GitLab).
 
 The tooling is stdlib-only, so there is no YAML library. This reads only:

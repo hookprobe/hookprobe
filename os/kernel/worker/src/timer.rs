@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! This core's EL1 physical timer (CNTP, PPI INTID 30), as a worker uses it (ADR 0060 S1c). The registers are
 //! banked per core: a worker arming its timer never touches core 0's scheduler tick. Taken like the doorbell:
 //! IRQs stay masked, the pending timer wakes `wfi`, and the executive re-arms it before EOI.

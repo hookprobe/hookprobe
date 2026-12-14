@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 88: ftN, one investigation model from the base student (ftM's recipe), trained on ftM's no-RESULT cases plus
 # result-following cases in the device's own results87 wording -> Q4_K_M -> waits for the sealed inv-blind v12 (typed)
 # and v13 (v9's brief), both agreements and a go flag -> ftM and ftN once on each -> gate88.py. One look.

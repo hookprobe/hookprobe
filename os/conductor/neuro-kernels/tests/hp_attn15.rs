@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The experiment `attn15` (attention scores from a query at 15 bits; in no build, see the README): the NEON
 //! form of its dot product is the scalar one in another order, so `hp::attend_with` gives the same bits under
 //! both kernel sets. Runs only with `--features attn15`; the feature changes the numbers of `hp::attend`, so

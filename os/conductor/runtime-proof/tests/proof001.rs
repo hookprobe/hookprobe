@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Runtime Proof 001 on the build host: replay neuro-dp's real capture fixture through all six workloads.
 use conductor_core::class::Tier;
 use conductor_core::crypto::public_key;

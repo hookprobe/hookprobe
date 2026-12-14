@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 91: ftN + results88 under the sign-scoped stop rule (stop91.py) against ftM + results87 under the old rule.
 # No training. Waits for the sealed inv-blind v18 (typed), its agreement and a go flag; re-checks the seal; renders v18
 # with both tables; runs ftM on dev87 and dev88 and ftN on dev88, once each; gate91.py decides. One look.

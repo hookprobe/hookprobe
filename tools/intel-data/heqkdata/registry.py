@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The source, licence and collection registries (registry/*.json) and their consistency rules.
 
 The registries are JSON, not YAML: the tooling is stdlib-only (tools/neuro-research convention), and the

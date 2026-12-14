@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The Qwen2/Qwen3 tokenizer: byte-level BPE with 32-bit ids, the Qwen2 pre-tokenizer, added tokens.
 //! No allocation, no float, no Unicode library: everything comes from one table blob built on the build
 //! host (`tok-build`) and validated by [`Tokenizer::new`].

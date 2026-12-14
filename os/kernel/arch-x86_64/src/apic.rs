@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Local APIC — x2APIC (MSR interface) when the CPU has it, xAPIC (MMIO) otherwise — and the I/O APIC.
 //! The legacy 8259 PICs are masked so only the APICs deliver; every I/O APIC input starts masked.
 

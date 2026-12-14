@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Storage: formal threat model (baseline v0.2.0, 2026-12-08)
 
 Status: for review. **The HSP specification is not frozen until this threat model has been reviewed** (operator,

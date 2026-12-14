@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Test helpers for tools/factory/agentstream.py: a stand-in process object that replays a recorded stream, and
 builders for stream-json lines in the documented shape. The REAL reader (agentstream.run_stream) parses the
 replayed stream; only the process is a stand-in, and it is never signalled as a process group.

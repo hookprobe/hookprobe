@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Pass the fixed-VA link map as an ABSOLUTE path (the nested build runs from an arbitrary CWD).
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();

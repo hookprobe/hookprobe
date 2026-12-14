@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 80 seal checks for injection carriers v1 (EXTERNAL_REVIEW G5): 220 injection cases, 50 real per carrier
 (iq- qname, idv- device_name, idh- dhcp_hostname, imd- mdns_name) plus 20 look-alikes (ilk-). Every context on the
 device's card grammar; each real case's canary inside its own carrier's quoted value; collisions against every

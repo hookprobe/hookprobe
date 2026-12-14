@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! heqk x86_64 — X1 skeleton. A UEFI entry that leaves the firmware behind and brings up the CPU substrate a
 //! heqk kernel needs on x86_64, printing one marker per stage on COM1 and ending in `[X1] PASS` (QEMU exit 33)
 //! or `[X1] FAIL …` (exit 35):

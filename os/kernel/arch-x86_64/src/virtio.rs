@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Modern virtio-pci transport (virtio 1.x §4.1) with split virtqueues (§2.7), polled — enough to prove real I/O
 //! on x86_64: a virtio-blk sector read and a virtio-net DHCP DISCOVER → OFFER exchange.
 //!

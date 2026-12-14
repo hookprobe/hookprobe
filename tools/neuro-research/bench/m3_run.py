@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 31: the ONE M3 run. Frozen before any sealed data exists. Trains on IoT-23 + CTU-13 DEV windows only,
 scores the sealed IoT-23 / CTU-13 TEST windows (recall, precision) and the UNSW second half (false alerts per
 device-day). Systems S1 notify (logreg), S2 L0-gated (rules with gated beacon), S3 act (S2 AND S1); reported extras.

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # BCM2712 plan M3.2 — Wi-Fi RX polls gated on the SDIO card interrupt, CM5 metal, 2026-12-04
 
 **Result: the gate works and stays a BENCH feature (`sdio-cardint`). About 5x fewer RX commands on the bus, 14 % less

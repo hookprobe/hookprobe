@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Chunks uploaded in steps (spec section 11a): a 4 MiB chunk under the event loop's budget.
 use hpsf::object::{hash, STAGE_STEP};
 use hpsf::sansio::{CacheDev, Entry, Request, Slot};

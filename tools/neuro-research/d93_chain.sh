@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 93: the automatable clause in lookup_exposure, a paired A/B on ftN (results88 vs results93, scoped stop rule).
 # No training. Waits for the sealed inv-blind v19 (typed, an exposure result in every case), its agreement and a go
 # flag; re-checks the seal; renders v19 in both forms (render93 enforces that they differ only by the clause); runs

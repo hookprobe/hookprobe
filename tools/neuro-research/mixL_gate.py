@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 43 gate: ftLg (investigation-only adapter) against base17g on the sealed inv-blind v2, one look.
 Grounding conditions are read on the RAW answers (before guard G); the guarded figures are reported beside them.
   1. step_ok on next+multi > base17g's, exact McNemar p < 0.05

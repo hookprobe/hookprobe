@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 100 §3.2: replay capture groups through the bench HTTP lens's REAL device path in QEMU, and compare each group's
 # line with `httplens-parity --bounded` on the same pcaps.
 #   tools/build/httplens-replay.sh <out dir> <groups file>

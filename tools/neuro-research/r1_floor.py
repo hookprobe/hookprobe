@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 82: rule R1, an ESCALATION FLOOR on the explainer's verdict (proposed by the Conductor, 2026-12-07).
 Keep the model's answer; a deterministic rule may only RAISE a calm verdict, never lower anything. Inputs: num75's
 NUM lines for the window (the card grammar's parse; untrusted text is never read) and whether the window carries a

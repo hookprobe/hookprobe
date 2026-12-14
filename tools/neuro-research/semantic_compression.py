@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Experiment E-SC1: semantic compression of a security-event window before any model sees it.
 
 Question: can thousands of raw events be reduced to a few hundred tokens WITHOUT losing the facts an

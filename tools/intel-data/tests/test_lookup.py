@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """lookup.py: CVE / ATT&CK lookup tables. Inputs are the SYNTHETIC vulnlookup fixtures (CVE-2099-*), the
 synthetic KEV fixture and the synthetic STIX bundle."""
 import json

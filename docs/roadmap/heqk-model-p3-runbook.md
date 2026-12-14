@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Runbook: add the model volume (p3) to the bench CM5's eMMC (attended, one time)
 
 **Design:** `docs/design/heqk-model-from-emmc-2026-11-30.md` (C1). **Tool:** `tools/flash/add-model-volume.py`.

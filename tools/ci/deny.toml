@@ -5,7 +5,7 @@
 # (G0 fails if a Cargo.lock outside legacy/ is missing from that list).
 #
 # Policy in one line: no known-vulnerable or yanked crate, only permissive
-# AGPL-compatible third-party licences, crates.io only, and every exception
+# third-party licences, crates.io only, and every exception
 # below carries a reason + a re-review trigger. Exceptions are PROTECTED paths
 # for the autofix loop (tools/ci/heal/protected-paths.txt): an agent may never
 # add an ignore to make a red gate green.
@@ -33,7 +33,7 @@ ignore = [
 
 [licenses]
 confidence-threshold = 0.9
-# All permissive and AGPL-3.0-compatible. Adding a licence here is a licensing
+# All permissive. Adding a licence here is a licensing
 # decision (operator / LICENSING.md), never an autofix.
 allow = [
     "MIT",
@@ -46,9 +46,8 @@ allow = [
     "Unicode-3.0",
     "Zlib",
     "CC0-1.0",
-    # our own crates that declare SPDX metadata
-    "AGPL-3.0-only",
-    "AGPL-3.0-or-later",
+    # No copyleft: a third-party GPL/AGPL crate would bind the HookProbe
+    # licence (ADR 0086). First-party crates are skipped by [licenses.private].
 ]
 
 [licenses.private]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The secondary volume (spec section 10, ADR 0077): replication from the primary, and read-back.
 //!
 //! **Two volumes, two identities.** The secondary is a whole HPSF volume of its own, formatted with its own

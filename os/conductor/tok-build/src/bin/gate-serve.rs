@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The heqk-native engine behind an OpenAI-compatible `POST /v1/chat/completions`, on the build host, so that
 //! Neuro's own harness and scorers can run their gates on the engine's answers (Neuro's request of 2026-12-05,
 //! for the gate run on the cheaper matrix product). Loopback only: it binds 127.0.0.1 and nothing else. It is

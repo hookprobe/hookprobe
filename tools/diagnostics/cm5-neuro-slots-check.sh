@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Neuro 64-device slot pressure on CM5 (status register open item), synthetic stations through the real host path.
 # Image SLOTS = main + bench-only neuro-slots injector (shipping set + neuro + wifi-inject). The Pi browses (1 real slot).
 #  A) open hour: 70 synthetic devices -> slots fill to 64, the rest DROPPED + counted, 0 evictions (a fed device is never evicted)

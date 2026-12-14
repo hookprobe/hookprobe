@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Acceptance test for the windows export (agreed with the Neuro session, 2026-11-20).
 
 For each scenario in a scenario-hour windows build (`heqk_data.py windows iot-23 --window scenario-hour

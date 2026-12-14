@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 97 section 9: a SYNTHETIC CSE-CIC-IDS2018-like pcap.zip for the mechanics check only. Never the real data.
 
 Members: the victim's capture (pcapng), a client's capture (classic pcap), a README (not a pcap; must be skipped).

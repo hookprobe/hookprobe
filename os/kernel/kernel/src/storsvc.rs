@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The kernel's side of the EL0 storage service (bench feature `storsvc`, never shipped; operator go 2026-12-11).
 //! Step 1 of `docs/storage/kernel-interface-requirements.md` K6 / K7 / K8, on QEMU:
 //!

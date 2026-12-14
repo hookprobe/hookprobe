@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 74 gate, one look: ftBg-AE (candidate: ftFg + a delta of builder-made event cases, gen_events74.py) against the
 incumbent ftFg-AE, both Q4_K_M (the CM5 explainer's form), guard A then E, on the sealed blind v14, probe74 and the E2E
 injected-attack capture. Conditions 1-10 are doc 72's (blind v14 instead of v13); 11-14 are new:

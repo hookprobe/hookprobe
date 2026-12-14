@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """G0 SPDX check — every first-party heqk source file states its licence (ADR 0067 D11).
 
-All HookProbe software is AGPL-3.0-only (LICENSING.md). Each Rust and assembly source file under
-os/kernel must carry `SPDX-License-Identifier: AGPL-3.0-only` in its first three lines, so a file
+All first-party HookProbe software is under the HookProbe Home and Research License (LICENSING.md, ADR 0086). Each Rust and assembly source file under
+os/kernel must carry `SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0` in its first three lines, so a file
 copied out of the tree keeps its licence and a file copied IN from elsewhere stands out: a
 different identifier fails here and has to be dealt with in review, not discovered later.
 
@@ -13,7 +13,7 @@ import os
 import re
 import sys
 
-WANT = "AGPL-3.0-only"
+WANT = "LicenseRef-HookProbe-HRL-1.0"
 HEADER = f"// SPDX-License-Identifier: {WANT}\n"
 ID = re.compile(r"SPDX-License-Identifier:\s*(\S+)")
 EXTS = (".rs", ".s", ".S")

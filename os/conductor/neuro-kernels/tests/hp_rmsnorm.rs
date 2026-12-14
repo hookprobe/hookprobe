@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `hp::rmsnorm` (the form the engine runs, with its 64-bit and unsigned short cuts) against
 //! `hp::rmsnorm_reference` (every product in 128 bits): the same bits for every input.
 use neuro_kernels::hp::{rmsnorm, rmsnorm_reference};

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Metal evidence: `[P-model-perf]`, the A76 clock and the model window (CM5, 2026-12-02, run 2)
 
 **Result:** the CM5's ARM cores ran at **1.5 GHz**, not 2.4 GHz. heqk never asks the VideoCore firmware for a

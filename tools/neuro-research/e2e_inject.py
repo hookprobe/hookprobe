@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """End-to-end ATTACK path: synthetic attack traffic merged into a spent BENIGN capture, so the whole Neuro chain
 (e2e_neuro.sh) sees real alerts. The attacks are written here, by us: they test the pipeline's mechanics and cost on
 alerts, NOT real-world recall (that is the blind sets' and M4's job).

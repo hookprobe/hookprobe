@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The EL0 storage service: the kernel's side (K6, K7, K8), step 1
 
 Status: **step 1 built, QEMU only, bench feature `storsvc` (never shipped).** Operator go 2026-12-11.

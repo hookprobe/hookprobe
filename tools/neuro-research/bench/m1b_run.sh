@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 62 (M1b): replay the 9 IoT-23 DEV captures through the REAL heqk detection pipeline (detbench, QEMU), one
 # corpus and one fresh kernel per capture, per-frame labels from the capture's Zeek conn.log.labeled (iot23_hqdb.py),
 # first --max-frames frames of each capture. Kernel build as m1a_run.sh / tools/detbench/run.sh (debug, features

@@ -1,5 +1,5 @@
 #![no_main]
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // ADR 0071 P0 on the device (P5 step 2, kernel/src/p0node.rs): the bytes a device's P0 node receives are untrusted
 // (the harness runs in EL0; on a LAN node they come off the wire). The node is the Conductor's unchanged
 // `conductor_worker::Worker`; the kernel only supplies its executor (a worker core), its record device and its key.

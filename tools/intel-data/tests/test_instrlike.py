@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """instrlike: Neuro's `!instr-like` rule on attacker-controlled export strings. Test values are SYNTHETIC."""
 import re
 import unittest

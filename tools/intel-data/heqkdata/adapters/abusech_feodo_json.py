@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """abuse.ch Feodo Tracker IP blocklist (JSON) -> indicator (ioc_type ip, botnet C2).
 
 Fields: ip_address, port, status (online/offline), hostname, as_number, as_name, country, first_seen,

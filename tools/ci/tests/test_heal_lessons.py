@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """heal.py gives the agent the reviewed lessons for the failing gate or signature (ADR 0084 D6)."""
 import os
 import sys

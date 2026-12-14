@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Neuro N0: 64-device slot pressure on CM5 (2026-11-23)
 
 **Class: CM5 metal, synthetic stations.** Status register `cm5-metal` open item "64-device slot pressure". The bench

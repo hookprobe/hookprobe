@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Test helpers: a throwaway data root and a small test registry, independent of the real catalogue."""
 import json
 import os

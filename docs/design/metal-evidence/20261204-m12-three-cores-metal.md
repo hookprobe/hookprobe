@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # BCM2712 plan M1.2 — one model job on three A76 cores, CM5 metal, 2026-12-04
 
 **Result: `[P-model-pair] PASS`, 101.5 s against 225 s on one core (2.21x), the answer byte-identical**

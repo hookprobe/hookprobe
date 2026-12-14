@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Shipping flavour + `emmchs` (the eMMC bus ladder) on CM5 metal, 2026-12-04
 
 **Result: 6/6** (`20261204-ship-emmc-rows.txt`, the run log unedited). The exact shipping feature set,

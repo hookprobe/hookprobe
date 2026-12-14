@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Drift gate for the one clause Neuro's doc 93 added to a `lookup_exposure` result (2026-12-08, PASS): the
 //! count of the class's weaknesses that CISA marks as exploitable automatically.
 //!

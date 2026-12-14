@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A fixed-capacity byte buffer. Appends that do not fit fail and leave the buffer unchanged.
 
 #[derive(Clone, Copy)]

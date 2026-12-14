@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # heqk × Neuro status register — machine-readable companion of heqk-neuro-integration.md.
 # state: implemented | not_integrated | qemu_passed | metal_passed | measured | proposed | blocked | decided | not_started
 # Each item cites evidence. "qemu_passed" never implies metal. Update with the evidence, never ahead of it.

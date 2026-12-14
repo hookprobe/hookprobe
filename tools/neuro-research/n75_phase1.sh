@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 75 phase 1 (one run): do the NUM lines move ftFg's and ftB's verdicts, without training? Spent sets only
 # (probe74, blind v14, blind v13, the E2E capture's 22 windows), each model with and without NUM, in one session.
 # Q4_K_M, temperature 0, guard A then E (gated figures), then G (edits reported). Ends with phase75.py -> DECISION.md.

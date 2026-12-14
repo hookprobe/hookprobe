@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Neuro's guards A and E on the device path (Neuro's answers to the Conductor, 2026-11-24).
 //! A: text the network carried (every quoted value on a card or in a tool result) never reaches the provider.
 //! E: an answer whose prose repeats such text is replaced by the template sentence, and the ledger records it.

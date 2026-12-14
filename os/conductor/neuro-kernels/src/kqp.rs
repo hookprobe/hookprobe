@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The packed layout of `Q4_K` and `Q6_K` matrices: the same weights as [`kq`](crate::kq), the same numbers bit
 //! for bit, laid out so that four rows share one read of the activations and the scale arithmetic is vector code.
 //!

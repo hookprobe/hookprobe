@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The allocation ledger against the full walk (`docs/storage/allocation-at-scale.md`, option 1).
 //!
 //! The oracle: after every reclaim, a fresh mount of the same device (a full walk of every root in the ring) is

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Bit-exact Python reference of heqk's DGA / lookalike / tunnelling scorer (os/kernel/kernel/src/dga.rs).
 
 Integer arithmetic only, mirroring the Rust line by line, so scores computed here on a benchmark are the

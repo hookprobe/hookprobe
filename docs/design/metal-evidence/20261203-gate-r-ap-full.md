@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Gate-R on the AP image, the full matrix (PS-13), CM5 metal, 2026-12-03
 
 **Result: `GATE-R[ap]: PASS`. 31/31 heqk-owned rows proven in ONE run, 0 fail; 2 rows off-device (L5/L6, the NAC

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 97: score HTTP rules v3, v4 and v5 on one CSE-CIC-IDS2018 day's pcap.zip, streamed (never extracted).
 
 Fixed before any look (doc 97 section 3):

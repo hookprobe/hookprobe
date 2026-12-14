@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """hookprobe-ioc-v1 feed (ADR 0027 D1; the snapshots lived in legacy/linux-tier/security/threat-intel/, removed in #1396) -> indicator.
 
 The in-repo snapshot mixes real Feodo entries with HookProbe canary indicators (RFC 5737/2606 values,

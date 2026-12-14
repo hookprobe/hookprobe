@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Doc 53 R10: the `dev=` token equals the Python reference (tools/neuro-research/dev_token.py) bit for bit, on the
 //! reference u8 features of every window in tests/fixture.txt. tests/dev_fixture.txt is written by
 //! `dev_token.py vectors tests/fixture.txt tests/dev_fixture.txt`.

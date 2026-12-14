@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Evidence-closed greedy decoding for the explainer, with two exact speed-ups.
 //!
 //! **Constraint.** Every candidate token is checked against the answer automaton of `neuro_contract` (the

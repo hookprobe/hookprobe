@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Model spend of the factory, from what each run recorded (ADR 0084 D9). Trusted code; no model in here.
 
     spend.py month [--repo R] [--month YYYY-MM]     runs and dollars of one calendar month (UTC), heal and

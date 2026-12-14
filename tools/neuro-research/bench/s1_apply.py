@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Apply the FROZEN S1 model (models/s1/s1_model.json, float form) to DNA v1 vectors. Nothing is fitted.
 Windows with fewer than 3 events are skipped (bench.load's rule). Prints alerts per device-day; with two files, also
 paired decision differences by window id (one alert per window id; duplicate ids are counted once).

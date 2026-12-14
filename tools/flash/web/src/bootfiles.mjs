@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // The set of files the rpiboot file server hands to the BCM2712 second stage.
 //
 // Raspberry Pi ships the 2712 boot-stage firmware as `bootfiles.bin`, a POSIX ustar archive with one

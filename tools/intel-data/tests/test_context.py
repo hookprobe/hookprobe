@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """context.py + windows remote_context + lookup tables. Fixtures are SYNTHETIC (RFC 5737/3849 ranges)."""
 import collections
 import gzip

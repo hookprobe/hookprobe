@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A decoder-only transformer, integer only: RMSNorm, grouped-query attention with RoPE over an int8 KV
 //! cache, a SwiGLU feed-forward, 4-bit weights, greedy decoding. Plus a byte-level BPE tokenizer ([`bpe`]).
 //!

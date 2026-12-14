@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Neuro research, Gate 2: the inner loop of LLM decode (one weight row . one activation vector)
 // in four weight representations, written with Arm NEON intrinsics the way a no_std Rust runtime
 // would write them with core::arch::aarch64 (same LLVM intrinsics, same instructions).

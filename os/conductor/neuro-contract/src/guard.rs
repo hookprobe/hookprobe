@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Guards A and E, mirroring Neuro's `tools/neuro-research/guard.py` (docs 24 and 25), and the Level-0 template
 //! summary guard E falls back to (`run_eval.py` `template_backend`). Neuro's answers to the Conductor
 //! (2026-11-24): guards A, E and G are deterministic and run on the device.

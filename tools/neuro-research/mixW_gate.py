@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 71 gate on the sealed blind v12, one look: ftWg-AE (candidate: ftFg + a delta with host fan-out twins) against
 the incumbent ftFg-AE, both Q4_K_M (the CM5 explainer's form), guard A then E.
   1. hfc (40 calm host fan-outs behind the generic L1 alert, no owner note): called malicious <= 4 AND < ftFg's,

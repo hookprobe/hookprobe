@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 94: pick the CICIoT2023 captures the kernel-detector test replays, from the zip's CENTRAL DIRECTORY only
 (entry names, sizes, compression method). No member is opened or decompressed here.
 

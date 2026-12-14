@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Sample-at-registration for captures too big to normalise whole (IoT-23 has 0.5-11 GB conn logs).
 
 zeek_per_label() streams a Zeek conn.log once and keeps, per (label, detailed-label) pair, a

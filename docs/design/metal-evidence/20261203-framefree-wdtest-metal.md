@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Frame-pool free (PS-27) and the recovery journal across a watchdog reset (PS-36), CM5 metal, 2026-12-03
 
 **Result: 13/13** (`20261203-framefree-wdtest-rows.txt`, the run log unedited). Bench AP image `ffwd3` = branch

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 61 §10 (D1-fix): the DNS name rules redesigned after D1's no-go (§9), from the §10 diagnosis.
 
 Changes against d1_run.py (everything else is reused unchanged: extraction rules, scorer, thresholds, protocol):

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The control-message encoding of HSP: deterministic CBOR (RFC 8949) in a strict profile.
 //!
 //! **The profile.** A message is one CBOR data item. Allowed: unsigned and negative integers, byte strings,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0061 M3/D3 (gap PS-27), BENCH feature `framefree` (never shipped; `tools/ci/shipping_guard.py` forbids it):
 //! ONE frame allocator with free for both MMU backends — the CM5 runtime pool (`mmu_cm5`, 0x3000_0000..0x3800_0000,
 //! 32,768 frames) and the QEMU pool (`mmu`, the image end .. RAM_END) — over `hal::framemap`'s bitmap.

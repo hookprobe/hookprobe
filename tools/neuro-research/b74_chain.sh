@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 74: a LoRA delta on the exactly rebuilt ftFg (doc 46's method) with training cases that the device's own card
 # builder made from synthetic events (gen_events74.py: count/ratio decorrelated twins on six kinds, detection-free
 # pairs and quiet windows), anchored by ftFg's own scorer-accepted answers (replay, as doc 72):

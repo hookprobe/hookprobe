@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Reclaim on a volume with snapshots: proposal for decision (2026-12-13)
 
 Status: **decided by the operator on 2026-12-13: option 0** (one scheduled walk a day; no format change). A1 and

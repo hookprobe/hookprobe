@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 36: thin-evidence ACKNOWLEDGEMENT, frozen before blind v7 exists.
 
 A thin-evidence case (`ins-`) is acknowledged when the answer's verdict is `insufficient_evidence`, OR its summary

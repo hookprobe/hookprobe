@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 85 seal checks for the login-band set lb1 (lbw 80, lbn 20, gcl 40; triage only). Prints ONLY counts,
 pass/fail and the SHA-256, never case content.
 Usage: python3 -I lb1_seal.py <lb1 cases> <repo tools/neuro-research dir> <cache dir> <other case files...>"""

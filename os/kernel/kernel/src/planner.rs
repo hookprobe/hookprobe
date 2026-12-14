@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bench `planner` (CM5, never shipped, with `apmodel`): the incident view's "Explained on this device" card
 //! (the Conductor's note of 2026-12-08 05:17Z). The HTTP side asks for an incident's explanation; the access point
 //! loop (`apjoin`) runs it as one Conductor job on the device's own model, job after job in the heap's job arena,

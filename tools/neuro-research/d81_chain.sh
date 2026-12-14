@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 81 (EXTERNAL_REVIEW G2): generative tool calls (inv_eval.py) against closed-set classification (inv_closed.py),
 # for ftM (the deployed investigator) and the Qwen3 0.6B / 1.7B bases, all Q4_K_M, guard A, on the sealed inv-blind v9.
 # Usage: bash d81_chain.sh <repo tools/neuro-research dir>

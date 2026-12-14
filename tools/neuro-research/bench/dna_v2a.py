@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 61 (DNA v2, step D0): DNA v1 (doc 27, dna_features.py, unchanged) plus 7 flow-level DNS features.
 
 A DNS flow is an OUTBOUND flow (src_ip == host) to destination port 53, 853 or 5353. Only fields that both the

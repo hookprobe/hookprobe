@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Qwen3 decoder (the architecture of Neuro's explainer ftFg = Qwen3-1.7B fine-tune), integer only.
 //!
 //! Weights are borrowed in their GGUF form: matrices as `Q8_0` blocks ([`neuro_kernels::q8`]) or, for a

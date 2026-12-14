@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 62 (M1b): one IoT-23 dev capture (pcap) + its Zeek conn.log.labeled -> one HQDB1 detbench corpus with
 PER-FRAME labels taken from the flow each frame belongs to.
 

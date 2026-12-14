@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """IPFIX / YAF biflow CSV -> DNA v1 host-hour vectors (doc 35 M4: a home-benign holdout that ships as flow records,
 not PCAP). Same aggregation as the frozen UNSW path (bench/unsw_to_dna.py, bench/dna_features.py), on flow records.
 

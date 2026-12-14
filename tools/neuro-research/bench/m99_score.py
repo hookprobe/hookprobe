@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 99 section 5: score doc 94's rerun from the detbench summary lines only (per-hit flow lines are ignored, so no
 lab address reaches the output).
 

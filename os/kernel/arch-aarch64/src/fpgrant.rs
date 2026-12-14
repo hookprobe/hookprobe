@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0072 (accepted 2026-11-30, Conductor KR-1): FP/SIMD for ONE granted EL0 server on core 0. BENCH feature
 //! `fpgrant` (tools/ci/shipping_guard.py forbids it until the G46 review).
 //!

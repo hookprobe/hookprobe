@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # UNSW time-order re-check (docs/research/neuro/data/unsw-time-order-recheck.md), 2026-12-10.
 """Write a time-sorted classic pcap (usec) of one UNSW capture: split into in-order stretches, k-way merge.
 Checks: frame count and an order-independent digest of (usec ts, frame) are equal before and after."""

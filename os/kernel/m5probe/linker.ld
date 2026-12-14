@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only
+/* SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
    m5probe: linked at 0, position-independent (PIE + self-applied RELATIVE relocs, src/entry.s).
    Everything, including .bss and the stack, fits in the 1 MiB `image_size` the Image header
    declares, so U-Boot's booti reserves the whole footprint. */

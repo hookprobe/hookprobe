@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The kernel <-> EL0 `el0-harness` IO-page ABI, v0 (ADR 0071; the Conductor's harness as an EL0 excursion server).
 //! The values are `conductor_core::abi`'s (the Conductor's PROPOSED ABI, C0); this module is where the kernel reads
 //! them, as for `neuroabi` (the hal convention: one definition both sides check against). It holds only what crosses

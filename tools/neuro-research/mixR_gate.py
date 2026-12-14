@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 49 gate: ftRg (ftM's adapter trained further on generator v5, which restores the multi-step targets) against the
 incumbent ftMg on the sealed inv-blind v4, one look. base17g is reported. Grounding is read on the RAW answers.
   1. step_ok on next+multi (80) >= 0.60 AND > ftMg's

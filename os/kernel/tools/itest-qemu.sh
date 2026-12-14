@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # QEMU integration-test profile (`qemu-itest`, operator decision 2026-11-22): entropy + per-VM sealed-volume checks.
 #   tools/itest-qemu.sh [max seconds per boot]
 # Same device set as the S1 harness (PR #1489), no -semihosting. Needs HEQK_UI_DIST like tools/mc-e2e.sh.

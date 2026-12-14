@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The device tokenizer (`neuro_lm::tok`) against references, on the build host:
 //! - its hand-written pre-tokenizer against the model's own regex (fancy-regex), on random Unicode;
 //! - the whole encoder against HF `tokenizers` on the real Qwen3 `tokenizer.json`

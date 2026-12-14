@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P0: this device's own worker core as a provider (`conductor_core::class::Tier::P0`).
 //!
 //! A standalone device has remote execution off (the default). Before P0 the harness refused every job

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0085 — Factory trace contract: one trace per run, a versioned event envelope, artifact digests and real run limits
 
 **Status:** 🟡 **Proposed 2026-12-13.** The operator set the direction the same day ("take this direction",

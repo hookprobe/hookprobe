@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Cost recording and the monthly dollar cap (ADR 0084 D9, build step F2b): tools/factory/cost.py, spend.py, the
 cost path through run.py and factory.yml, and the reviewer's lesson skeleton.
 
@@ -505,7 +505,7 @@ class Spend(unittest.TestCase):
         for name in ("spend.py", "cost.py"):
             with open(os.path.join(FACTORY, name)) as f:
                 head = f.read(200)
-            self.assertIn("SPDX-License-Identifier: AGPL-3.0-only", head, name)
+            self.assertIn("SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0", head, name)
         p = subprocess.run([sys.executable, "-I", os.path.join(FACTORY, "spend.py"), "--help"], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         with open(os.path.join(FACTORY, "spend.py")) as f:

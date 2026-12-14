@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The HQFL v1 server (ADR 0070 D3, D4): one request frame in, one response frame out.
 //!
 //! Security contract, enforced here and by the medium's own gate:

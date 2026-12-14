@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Reference fixture for neuro-l1: real (pseudonymised) dev windows -> per-connection records + the Python reference's
 DNA v1 vector (tools/neuro-research/bench/dna_features.py, exactly as the benchmark computes it) -> the frozen S1
 model's u8 quantisation, i32 accumulator and decision (tools/neuro-research/models/s1/s1_model.json).

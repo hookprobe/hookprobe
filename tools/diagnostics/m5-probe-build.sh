@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # m5-probe-build — build the NanoPi M5 bring-up probe (os/kernel/m5probe) as a flat arm64 Image for booti.
 #   tools/diagnostics/m5-probe-build.sh [--out DIR]       (default ~/heqk-m5-bench/probe)
 # Then stage it: cp DIR/m5probe.img ~/heqk-m5-bench/tftp/heqk-m5/heqk-m5.img  (or m5-metal-loop.sh --image).

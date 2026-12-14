@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0067 D11 / build-plan item L0.1 — the Wi-Fi chip's vendor files are NOT part of the kernel.
 //!
 //! The CYW43455 firmware, its regulatory (CLM) blob and the board NVRAM text are third-party files

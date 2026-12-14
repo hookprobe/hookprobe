@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 77 (EXTERNAL_REVIEW G4): build two no-model arms from a stored, scored model run, so gate76.py can score them
 unchanged as its "candidate":
   L0  the rules-and-templates answer (run_eval.template_backend), whole answer, no model at all;

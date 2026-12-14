@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 42: investigation cases (gen_investigate.py v2) -> MLX chat SFT rows with tools, in EXACTLY the prompt format
 inv_eval.py uses at evaluation (run_eval.SYSTEM, the same CONTEXT/QUESTION framing, guard A on the context, the same
 tool list including lookup_exposure). No teacher: the target is the case's gold, deterministically.

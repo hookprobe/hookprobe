@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The storage engine (`hpsf`, sans-IO) under the kernel's event loop: step 2 of the storage service work.
 //!
 //! The engine never calls a disk. It runs on `hpsf::sansio::CacheDev`: a read the cache cannot answer is noted as

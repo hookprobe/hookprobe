@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Spent UNSW-IoTraffic pcaps -> synthetic YAF-style biflow CSV, one file per device: the test bed for ipfix_to_dna.py.
 
 The connection loop is unsw_to_dna_conn.py's one() (itself generated from the frozen unsw_to_dna.py) with two

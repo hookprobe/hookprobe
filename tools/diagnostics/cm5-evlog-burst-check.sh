@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Pre-soak item 2 on metal: the evidence log under a detection burst (> 20 in 5 s). Bench image EVB = main + the
 # bench-only `evlog-burst-N` injector (wifi-inject). PASS = every synthetic detection is either sealed to the eMMC
 # log or counted in `dropped` (written + dropped deltas account for all of them), a 40-burst loses nothing, the AP

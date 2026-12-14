@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Audit A7 / release workstream 3 — Wi-Fi field self-heal (task #60).
 //!
 //! One pure state machine, fed once per AP-loop iteration with progress counters; the radio side is a [`Port`]

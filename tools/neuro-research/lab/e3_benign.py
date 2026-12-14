@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Audit E3: benign peaks of candidate ICMP Redirect and neighbour-spoof meters, dev data only (doc 104).
 
 Same LAN view as doc 103 (e1_benign.py):

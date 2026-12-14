@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 96: HTTP rules v4 = v3 with doc 95's precision requests R-W1..R-W4. Written from our own regex source and dev
 data only; nothing here was derived from CIC-IDS2017 traffic (doc 95 opened no request text).
 

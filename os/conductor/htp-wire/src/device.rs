@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The device signature, suite 2 (ADR 0083 amendment 1): ECDSA P-256 over the handshake hash `h`, the key held
 //! in hardware. Pinned to `p256` 0.14, the version the kernel already uses (`tlsprov`, `sae`).
 //!

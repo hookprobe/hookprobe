@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 105: rule 119 (DNS tunnelling / DGA, `behavioral::dns_qname_anomaly`) on benign home IoT queries, dev half.
 
 A line-for-line copy of the kernel's name test at main 59222c85:

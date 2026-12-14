@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `neuro_kernels::kqf`: the cheaper product for packed `Q4_K` and `Q6_K` matrices (a scale mantissa per 256
 //! inputs, a power-of-two step per 32, one rounding per 256 columns).
 //! - The input quantiser: values, sums, scale, zero blocks, refusals.

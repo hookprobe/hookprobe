@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 36 gate on blind v7, computed exactly as pre-registered: ftGg-AE (candidate) vs base17g-AE (comparator).
 Conditions 1-4 = doc 25 §C; 5 = thin acknowledgement; 6 = thin called malicious; 7 = benign on malicious;
 8 = insufficient on malicious. Also reports ftFg-AE (the current candidate) when given.

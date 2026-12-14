@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HookProbe Conductor, C0: the device-side logic for directing remote compute.
 //!
 //! heqk keeps the authority (identity, keys, policy, evidence, capability issuance, verification, ledger);

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! C1: the signer's sealed state (delegation counter, revocation epoch) on a block device, with ADR 0069's
 //! record scheme.
 //! - drift gate: the record layout and rules equal the kernel's `g19ctr.rs` (read as text);

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Drift gate for `neuro_contract::results`: the device's tool results against Neuro's reference
 //! (`tools/neuro-research/results88.py`: results87 plus the operator's rulings as typed outcomes; gated by
 //! doc 91 together with the stop rule scoped by sign).

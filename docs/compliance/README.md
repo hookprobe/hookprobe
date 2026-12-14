@@ -48,7 +48,7 @@ recorded as an operator sign-off under `docs/release/signoffs/` (see below).
 
 Open legal question: art. 69(3) is understood to extend the art. 14 reporting duty to products placed on the
 market before 11 December 2027. If any heqk device or heqk software release is already "made available on
-the market" in the EU (including as a commercially licensed AGPL download, see `LICENSING.md`), reporting may
+the market" in the EU (including as a commercially licensed download, see `LICENSING.md`), reporting may
 already be a live obligation. Legal to confirm.
 
 Open legal question: the relationship between the RED delegated act (EU) 2022/30 and the CRA after
@@ -83,7 +83,7 @@ operator sign-off file:
 | Accredited test laboratory | RED 3(1)(a)/(b), 3(2) reports; EN 18031 assessment report; FCC Part 15 test reports |
 | EU notified body | RED EU-type examination where required; CRA module B/H where required |
 | FCC TCB | Grant or permissive-change decision |
-| Legal counsel | CRA class, firmware redistribution (CMP-02), AGPL/commercial distribution, art. 69(3) question, DoC wording |
+| Legal counsel | CRA class, firmware redistribution (CMP-02), source-available (HRL) / commercial distribution (ADR 0086), art. 69(3) question, DoC wording |
 | Manufacturing / quality lead | Factory provisioning (OTP, keys, labels), production control (RED module A / CRA module A or C), serial traceability |
 | Module vendor (external) | CM5 module radio approvals, NVRAM/firmware integration conditions (input, not a sign-off) |
 

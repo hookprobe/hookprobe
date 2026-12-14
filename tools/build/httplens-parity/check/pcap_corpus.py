@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Whole-file equality: http_rules_v5.py against httplens-parity on a synthetic pcap corpus (no real traffic).
 
 Each case is written as a pcap (classic µs, classic ns, big-endian) or pcapng (µs or ns resolution, two sections),

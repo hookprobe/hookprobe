@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The data store: immutable raw acquisitions, normalised records, an audit log, and a SQLite index.
 
 Layout under data_root() (outside the repository):

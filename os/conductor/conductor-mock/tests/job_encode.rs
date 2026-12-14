@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The issuer's side of the job layout (`conductor_core::job::{ContextJob, JobSpec::encode}`) against the
 //! harness's decoder (`JobSpec::decode_into`) and against the mock's own, separately written builder
 //! (`JobBuilder::encode`). The kernel's job issuer writes its job with `ContextJob::encode`, so the layout has

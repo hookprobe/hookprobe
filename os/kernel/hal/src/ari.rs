@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0073 — Adaptive Radio Intelligence (ARI): the pure decision core.
 //!
 //! Radio-free and deterministic: every result is a function of (constraints, observations, history, profile, now).

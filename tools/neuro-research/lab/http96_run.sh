@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 96: HTTP rules v4 (and v3 for comparison) on CIC-IDS2017 Tuesday, Wednesday and Friday (held out, one look).
 # Runs once, after doc 96 is merged, intel-data writes SHA256SUMS.doc96, and the operator says go.
 #   1. stop if a rule file differs from doc 96's hashes, a day file fails SHA256SUMS.doc96, or under 60 GiB is free;

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Metal evidence: `[P-model-real]`, the real model on an A76 worker core (CM5, 2026-12-02)
 
 **Result: PASS.** The Conductor's CM5 candidate (ftFg `Q4_K_M`, context 4096, 551 × 2 MiB segments, HNX 84b8186f…)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Behavioural DNA v1 feature vector: one fixed-length vector per host-hour window, from flow events + remote
 context. Streaming, numpy-only. The SAME vector is the benchmark input and the candidate on-device DNA record.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A language model out of the signed container: the last step of the one load path.
 //!
 //! `neuro_hnx::Loader` verifies the signature, the manifest and every segment of an HNX file. For a payload of

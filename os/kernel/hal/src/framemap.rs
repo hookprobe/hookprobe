@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0061 M3/D3 (gap PS-27): the runtime frame pool's free map — pure, `no_std`, host-tested. Behind the hal
 //! feature `framemap` (the kernel's bench feature `framefree`); the host tests always build it.
 //!

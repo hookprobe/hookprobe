@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Factory run harness (ADR 0084 D2-D4): one issue-driven run of one task type. Trusted code; no model in here.
 
     run.py types check                      every tools/factory/types/*.json is a valid task type (gate g0)

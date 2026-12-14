@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Factory lessons (ADR 0084 D6): validate the lesson files and select the ones a run starts from.
 
     lessons.py check                         every file under docs/factory/lessons/ is well-formed

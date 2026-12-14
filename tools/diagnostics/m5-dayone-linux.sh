@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # m5-dayone-linux — runs ON the NanoPi M5 under FriendlyElec's stock Debian (as root), once, on day one.
 # Collects the reference facts of runbook §5 (checks 1-5 and 8) into one tarball and prints a
 # PASS/WARN summary to stdout (which the m5-console.sh capture also records when run on the serial console).

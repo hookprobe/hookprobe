@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 95: split CIC-IDS2017 Thursday-WorkingHours into the three web-attack slices and the rest, so the frozen
 http_rules_v3.py scores each one unchanged.
 

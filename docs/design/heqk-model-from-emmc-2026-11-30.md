@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Design note: a real model from the CM5's eMMC (P4)
 
 **Status:** approved by the kernel architect (2026-11-30) with conditions C1–C4, folded in below. Phase 1 may start.

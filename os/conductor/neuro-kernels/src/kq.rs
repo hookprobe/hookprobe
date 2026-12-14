@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The K-quant weights of llama.cpp's `Q4_K_M` files (`Q4_K` and `Q6_K`), integer only: the scalar reference.
 //!
 //! Neuro's doc 59 found that both models pass their gates at `Q4_K_M` (about 60% of the `Q8_0` bytes). Such a

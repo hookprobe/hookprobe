@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 60 (M1a): one Kitsune capture -> one HQDB1 detbench corpus with PER-FRAME labels.
 
 tools/detbench/pcap2hqdb.py labels whole files; Kitsune labels each frame (labels CSV, one row per frame in frame

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """T0 v3: training windows that teach INTERPRETATION, not paraphrase (docs/research/neuro/data/t1-17b-results.md).
 
 **Diagnosis on the dev set.** The fine-tuned students restate card numbers ("25 mail servers, 41% failures")

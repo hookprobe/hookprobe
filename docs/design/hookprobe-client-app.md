@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The HookProbe app: VPN and NAS in one client (design baseline v0.1.0, 2026-12-12)
 
 Status: **design for review.** Decided by the operator on 2026-12-12: **HTP v2, all native HookProbe, through the

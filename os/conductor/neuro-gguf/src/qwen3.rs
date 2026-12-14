@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bind a Qwen3 GGUF (as llama.cpp writes it) to `neuro_lm::qwen3`.
 //!
 //! Every matrix must be `Q8_0`, `Q4_K` or `Q6_K` (the types of the `Q8_0` and `Q4_K_M` files Neuro validated),

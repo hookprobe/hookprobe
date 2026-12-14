@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! GGUF reader: a synthetic file with every value type, malformed files refused for the right reason,
 //! mutation fuzzing (no panic), the integer 1/sqrt against IEEE, and the Qwen3 binder's refusals.
 use neuro_gguf::qwen3::{hparams, inv_sqrt_bits, layer, model, BindError};

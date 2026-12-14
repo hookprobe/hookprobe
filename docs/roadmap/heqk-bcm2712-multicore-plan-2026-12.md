@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # heqk on the BCM2712: using all four Cortex-A76 cores (plan, 2026-12-04)
 
 **Operator, 2026-12-04:** "take on and improve all points 1 to 4, so that we get the best efficiency from this

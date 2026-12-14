@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0075 — HookProbe Storage: storage as a first-class heqk subsystem
 
 **Status:** **Accepted (operator, 2026-12-08)** as part of the HookProbe Storage architecture baseline v0.1.0. Not implemented. The operator's draft numbered this record ADR-0071; that number was taken, so it is 0075 here. **This number held another text for a few hours:** a proposed record for an SMB-first NAS (`0075-heqk-file-serving-nas.md`, merged in #2177, never accepted). The operator overruled it the same day and directed that the storage records be 0075 to 0082; that first text is in the repository's history and its research stays in `docs/research/`. No accepted decision is overwritten. Kernel interfaces named here are requirements submitted to the kernel's owners for review (`docs/storage/kernel-interface-requirements.md`); this record does not decide them.

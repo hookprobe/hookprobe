@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! el0-harness: the Conductor harness (conductor-core) as an EL0 excursion server for heqk.
 //!
 //! One command per excursion from the shared IO region (`conductor_core::abi`); the harness state lives in

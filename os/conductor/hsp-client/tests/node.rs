@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The client against the node's own command core on the storage engine: an object up and down in 16-block
 //! parts, answers lost on the way, damage on the way, a refused commit.
 use hpsf::sim::Ram;

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 29 HQPROP1: the deterministic Neuro policy compiler (userspace reference) and its proposal codec.
 
 compile(evidence, rules, inventory, now) -> proposal dict | None   (pure; no ML, no free text)

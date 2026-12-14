@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 94 section 9: a SYNTHETIC zip shaped like the archive (all 34 classes, 3 benign files, a README, a directory
 entry, one pcapng member), for the mechanics check only. Never the real archive.
 Usage: m94_synth.py OUT.zip <bench dir>"""

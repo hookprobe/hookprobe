@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! What a plain read answers when the device does not (spec section 6, the read-failure rule; HomePods' note on
 //! #1815, 2026-12-11): a block the medium says it cannot read is damage ([`FsError::Corrupt`]); a block that did
 //! not answer is [`IoError::Unavailable`], so the owner is not told "corrupt" for a bus error that passes.

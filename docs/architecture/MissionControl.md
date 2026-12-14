@@ -298,7 +298,7 @@ Business
 ├─ Billing     ├─ Contracts   ├─ SLA
 ├─ Marketplace ├─ Customers
 ```
-**Notes:** **Marketplace** is the signed module catalog (detections, integrations, services; premium modules in cloud-linked mode). **AI Cost** tracks model spend per tenant/workspace. All software is AGPL-3.0-only with a commercial licence alongside (`LICENSING.md`); standalone shows licensing only.
+**Notes:** **Marketplace** is the signed module catalog (detections, integrations, services; premium modules in cloud-linked mode). **AI Cost** tracks model spend per tenant/workspace. Software is source-available under the HookProbe Home and Research License, with a commercial licence for every other use (`LICENSING.md`, ADR 0086); standalone shows licensing only.
 
 ## 11. Knowledge
 **Purpose:** much more than docs — the **growth engine**.

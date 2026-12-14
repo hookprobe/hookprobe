@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0072 — FP/SIMD for one granted EL0 server (Conductor KR-1 = Neuro R2)
 
 **Status:** **accepted (operator, 2026-11-30).** It changes the EL0 excursion entry and exit, which is

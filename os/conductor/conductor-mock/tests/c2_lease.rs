@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! C2 gate, host part (ADR 0071 D4): a deliberately compromised, root-owned P1 worker on the compute segment.
 //! Every unauthorised path fails, each attempt is evidence, and the first one suspends the worker. The honest
 //! flows pass. The metal half of the gate (the same frames on the CM5's segment port, the 33-row separation

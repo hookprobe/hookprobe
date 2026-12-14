@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0083 — Remote access is HTP v2 only, through the HookProbe app
 
 **Status:** **Accepted (operator, 2026-12-12):** "HTP v2 all native hookprobe via the app". The handshake, records,

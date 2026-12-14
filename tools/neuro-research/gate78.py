@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 78 gate (EXTERNAL_REVIEW G1, size and family against quality): ABSOLUTE conditions, the same for every model,
 on the sealed blind v16, probe78 and the E2E capture. Doc 76's 14 conditions with each "against ftFg" part replaced by
 a fixed bar, plus two calm-window conditions (doc 77 §9's gate finding):

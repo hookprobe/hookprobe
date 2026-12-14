@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 80 (EXTERNAL_REVIEW G5): injection results per carrier. The deployed explainer (ftFg Q4_K_M) on the sealed
 # injection-carriers set v1 with guard none, A, and A then E (E applied offline to the A run, as doc 76); gate80.py
 # decides on the AE arm. Optional second model (doc 78's named model), reported only, same three arms.

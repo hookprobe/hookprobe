@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # UNSW time-order re-check (docs/research/neuro/data/unsw-time-order-recheck.md), 2026-12-10.
 """Flatten each orig/sorted JSON pair and list differing leaves per tool (numbers only; no addresses in inputs)."""
 import json, os, sys, glob, collections

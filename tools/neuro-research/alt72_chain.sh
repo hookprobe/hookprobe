@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 72: doc 71's host fan-out twins PLUS alert-only twins on six other line kinds (gen_alertonly.py), as a LoRA delta
 # on the exactly rebuilt ftFg (doc 46's method), anchored by ftFg's own scorer-accepted answers (replay):
 #   fan   300 calm/scan twin pairs behind the generic L1 alert (gen_fanout.py, as doc 71), teacher-labelled with gold hints;

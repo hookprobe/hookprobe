@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 77 (EXTERNAL_REVIEW G4): template answer against the generated one. No model is run and nothing is trained:
 # the arms are built from doc 76's stored ftFg answers (and ftC's, reported only) and scored by gate76.py unchanged.
 # Waits for doc 76's chain to finish, then runs once. Usage: bash d77_run.sh <repo tools/neuro-research dir>

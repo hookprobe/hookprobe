@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The secondary volume (spec section 10): replication, read-back, and a loss of power at every event of a pass.
 use hpsf::replica::{repair, replicate, restore, ReplicaReport, COMMIT_EVERY, REPAIR_MAX};
 use hpsf::sim::{Event, Fate, Ram, Recorder};

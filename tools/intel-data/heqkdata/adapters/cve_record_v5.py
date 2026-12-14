@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """CVE JSON 5 records, one per line (CIRCL Vulnerability-Lookup's cvelistv5.ndjson dump) -> vulnerability.
 
 Reads only the CVE record itself: cveMetadata, the CNA container, and the CISA-ADP (Vulnrichment, CC0)

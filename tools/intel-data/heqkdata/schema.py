@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """A small, strict JSON Schema (2020-12 subset) validator — stdlib only.
 
 Supported keywords: type, enum, const, properties, required, additionalProperties (bool or schema),

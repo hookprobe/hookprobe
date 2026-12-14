@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 87 seal checks for the typed investigation set inv-blind v11 (multi 60, clears 60). Prints ONLY counts,
 pass/fail and the SHA-256. Renders the AUTH form and runs inv_seal's checks on it (mix overridden), plus the typed
 checks: every RESULT fact set valid under results87 (= results86 validation), aliases defined, 1-2 results per case, every tool used in at

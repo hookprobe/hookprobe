@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! heqk's own 4-level page tables (replacing the firmware's after ExitBootServices).
 //!
 //! Kernel: identity map of 0..4 GiB in 2 MiB pages, SUPERVISOR only (no U bit at the PDPT level, so no user

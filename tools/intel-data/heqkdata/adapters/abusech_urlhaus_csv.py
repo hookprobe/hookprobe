@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """abuse.ch URLhaus CSV export -> indicator (ioc_type url).
 
 Format: '#'-comment preamble, then one quoted row per line

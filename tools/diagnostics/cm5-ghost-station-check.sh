@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Pre-soak finding 3 on metal: does a station that vanishes WITHOUT a deauth (the Pi's Wi-Fi driver unloaded) ever leave
 # the AP's station set? Watch the serial for its Leave and the heartbeat's stations= for 10 min. Needs PI_SUDO_FILE.
 set -u

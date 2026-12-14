@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! What an owner is shown when a job has finished (ADR 0071 C4): one JSON object in the shape Mission Control's
 //! planner contract already reads (`os/mission-control/src/store/plannerApi.ts`, `PlannerResponse`):
 //! `answer`, `explanation { why, confidence, model }`, `change`, `warnings`. `change` is always `null`: an

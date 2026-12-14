@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Scrub: every block the ring's roots name is checked; a damaged copy of what is stored twice is repaired from the
 //! good one; what is stored once and damaged is reported lost. Directly, and through the event loop's small cache.
 use hpsf::object::hash;

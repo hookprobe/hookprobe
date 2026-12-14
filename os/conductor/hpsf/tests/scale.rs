@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! What the allocation state costs as a volume grows (spec section 12, "the allocation state at scale").
 //!
 //! Mount and reclaim rebuild the map of blocks in use by walking every tree the ring's roots name. This measures

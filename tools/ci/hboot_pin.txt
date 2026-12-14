@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # HBoot byte-identity pin. OTA refuses an image whose boot loader differs from the installed one ("boot-loader updates
 # are USB-only"), so a silent HBoot change strands every installed device on USB reflash. This is the sha256 and size
 # of HBoot's flat binary (`cargo build -p hboot --release`, as make-cm5-heqk-image.sh builds it, objcopy -O binary).

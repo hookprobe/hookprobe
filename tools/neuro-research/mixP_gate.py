@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 46 gate on the sealed blind v10, one look: ftPg-AE (candidate: a LoRA delta trained ON ftFg) against the
 incumbent ftFg-AE. base17g-AE and the control ftP0g-AE (the same delta recipe on the replay data only) are reported,
 never gated.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 64 §4: write the frames of a pcap/pcapng whose UTC epoch day is >= FROM_DAY to a classic pcap (Ethernet), so
 the frozen http_rules.py can score the UNSW SECOND half (spent, evaluation only) unchanged.
 Usage: pcap_day_filter.py <in pcap/pcapng> <from day> <out.pcap>   -> prints frames kept

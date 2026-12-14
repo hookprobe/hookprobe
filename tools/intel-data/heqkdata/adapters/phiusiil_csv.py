@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """PhiUSIIL Phishing URL Dataset (UCI #967, CC BY 4.0) -> dns records.
 
 UCI: "Label 1 corresponds to a legitimate URL, label 0 to a phishing URL" (235,795 rows: 134,850

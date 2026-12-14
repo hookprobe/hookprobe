@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 91: drift vectors for the Conductor's mirror of the sign-scoped stop rule. Uses stop91.py unchanged.
 Synthetic contexts only (no evaluation set). One JSON object per line:
   context, results [{tool, alias, finding}], cards [{id, kind, aliases}], rest, explained [card ids], stop, outcome

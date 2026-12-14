@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `neuro_kernels::kq`: the `Q4_K` and `Q6_K` reference kernels.
 //! - The reading of the two layouts is checked against llama.cpp's own decoder (`data/kq_vectors.rs`, generated
 //!   by `tools/neuro-research/kq_vectors_export.py` from gguf-py).

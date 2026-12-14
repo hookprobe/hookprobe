@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 47 gate on the sealed blind v11, one look: ftQg-AE (candidate: doc 46's delta method with balanced verdicts)
 against the incumbent ftFg-AE. Doc 46's ftPg-AE is reported, never gated. The nine conditions are doc 46's, unchanged.
   1. alb (30 benign / thin windows behind the generic L1 alert): verdict in gold >= 0.50 AND > ftFg's

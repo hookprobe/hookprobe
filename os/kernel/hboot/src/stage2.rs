@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P7e — EL1↔EL2 isolation via stage-2 translation (audit B-3).
 //!
 //! HBoot stays resident at EL2 (the HVC reboot/fault gate). Without isolation

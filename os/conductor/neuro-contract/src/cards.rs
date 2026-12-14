@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Evidence cards: the text a window of flows, DNS queries, detections and behaviour records becomes before a
 //! model sees it.
 //!

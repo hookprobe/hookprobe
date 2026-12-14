@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Neuro N0 per-excursion timing on CM5 (2026-11-23)
 
 **Class: CM5 metal.** Status register `cm5-metal` open item "per-excursion timing". Image `nxt-fa54e26a` =

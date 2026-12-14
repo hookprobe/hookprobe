@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Every size and budget in one place. All buffers are fixed; nothing grows at run time.
 
 /// Evidence items one job may reference.

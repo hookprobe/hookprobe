@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 93: `lookup_exposure` with one added clause, the count of CISA-automatable weaknesses (doc 92, SSVC).
 
 exposure.py stays the device's sentence; this module wraps it, unchanged, and reads entry-paths-v2.json (doc 92). The

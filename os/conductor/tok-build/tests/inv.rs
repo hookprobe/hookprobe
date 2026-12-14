@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The investigation prompt through the device's tokenizer, against llama-server's token ids for Neuro's test
 //! vectors (`tools/neuro-research/inv_contract.json`: `/tokenize` on the rendered prompt, special tokens parsed,
 //! no BOS). Needs the model file the vectors were made with: set `QWEN3_INV_GGUF` to the investigation adapter's

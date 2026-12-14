@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! M2 Gate-R separation-matrix attribution on metal — the ONE implementation shared by the prod sensor's
 //! `sepdiag` and the Wi-Fi AP's `apsepdiag` (PS-13, operator 2026-12-01: the 33-row matrix runs on the AP image,
 //! never by switching the bench to the prod image). Both are bench-only (tools/ci/shipping_guard.py) and this

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! el0-engine: the integer specialist engine as an EL0 excursion server.
 //!
 //! CMD_ADMIT: IN = a model package. It is copied into this server's own memory and admitted (every bound,

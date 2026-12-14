@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0067 E5 — frame zeroing with `DC ZVA` (zero a whole cache-line-sized block per instruction; the block size
 //! comes from `DCZID_EL0`), the word loop as the fallback. Every 4 KiB frame the allocators hand out (page tables,
 //! EL0 server code and data, JIT frames) is zeroed here: 64 instructions per frame on a 64-byte block instead of 512

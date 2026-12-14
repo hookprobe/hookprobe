@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Tensor kernels for neuro-engine.
 //!
 //! # Q4 GEMV, 4-row interleaved layout

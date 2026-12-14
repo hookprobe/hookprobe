@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 64 §9: HTTP rules v3 = v2 with ONE scoped refinement, after the §8 held-out FAIL (v2 missed both LLM web-probing
 agents). The agents evade structurally (low-and-slow, one path repeated, mostly 200s), which no header-pattern rule
 catches without firing on normal browsing. v3 does NOT claim to close that gap; it folds in the one principled change

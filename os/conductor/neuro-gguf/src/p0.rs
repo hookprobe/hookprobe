@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P0: the language model on the device, as a job that is advanced one forward pass at a time.
 //!
 //! ADR 0060 (amendment, W3 stage S2) puts the engine on a compute-role worker core: an executive that never

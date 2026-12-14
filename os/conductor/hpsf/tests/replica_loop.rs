@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Replication under the event loop (spec section 10): a pass, and a repair, in bounded steps, one volume each.
 use hpsf::object::STAGE_STEP;
 use hpsf::replica::{replicate, Pass, ReplicaReport, Side};

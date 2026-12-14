@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The allocation ledger: what each transaction stopped naming, so a reclaim frees it without walking the trees
 //! (`docs/storage/allocation-at-scale.md`, option 1).
 //!

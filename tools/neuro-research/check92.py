@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 92 §4 acceptance for the entry-path table (Neuro's part: A1, A2, A3, A4, A7). A5 and A6 are intel-data's (cve.jsonl).
 
   A1  the existing kev_rows: class, entry, entry_source, impact, ransomware, date_added byte-identical to the old table

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """P2 (preliminary, IoT-23): learned diagonal state-space cell vs the integer statistical DNA.
 
 Implements docs/research/neuro/15_P2_PREREGISTRATION.md exactly. Requires NumPy (an isolated venv).

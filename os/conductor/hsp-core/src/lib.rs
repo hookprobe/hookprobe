@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The transport-independent core of HSP (`docs/storage/hsp-v1-spec.md`, sections 6 to 9a), first slice: the data
 //! commands of one namespace's objects, on the storage engine.
 //!

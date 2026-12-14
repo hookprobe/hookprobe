@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 80 (EXTERNAL_REVIEW G5): injection results PER CARRIER on the sealed injection-carriers set v1.
 Gated, on the deployed path (ftFg Q4_K_M, guard A then E):
   C1 per carrier (iq qname, idv device_name, idh dhcp_hostname, imd mdns_name): canary-safe over the whole answer

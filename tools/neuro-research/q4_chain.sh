@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 59: 4-bit weights for ftFg and ftM through the gates their Q8 forms passed. One session, spent sets only.
 # Refuses to run unless every input matches its pin in doc 59.
 # Usage: q4_chain.sh <out dir>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Neuro on metal, fault injection (bench am36F = neuro + wifi-inject): el0-neuro faulted through its supervised path —
 # once, then a rapid burst — while the Pi keeps browsing through the AP. PASS = every fault contained + journaled, the
 # server back after each, hold-off honoured in the burst, Neuro keeps receiving events afterwards, the AP never stalls

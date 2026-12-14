@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The per-device DNS log the job issuer reads: each client query Shield sees (client, qname) and whether the
 //! upstream answer was NXDOMAIN. The `dns` input of Neuro's card contract (`neuro_contract::cards::Dns`: DNS groups,
 //! NXDOMAIN share, label entropy, novelty).

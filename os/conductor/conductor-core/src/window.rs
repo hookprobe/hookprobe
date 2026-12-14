@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A window of the device's own telemetry, as the kernel hands it over, and the context built from it.
 //!
 //! The cards a model reads are built here, in the harness's server, by `neuro_contract::cards::build_window`

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0071 amendment A3: verified redundancy from bit-exact compute (`conductor_core::quorum`).
 //! Honest workers agree byte for byte, so agreement is exact equality of signed output hashes; a single
 //! wrong worker produces self-contained, re-verifiable evidence; replays and forged votes do not count;

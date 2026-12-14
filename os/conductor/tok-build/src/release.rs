@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Release signing of a model, on the build host.
 //!
 //! A device in the field opens a model under `neuro_hnx::policy::ModelPolicy` with `Channel::Release`: the

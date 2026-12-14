@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Correctness + single-thread GEMV timing for dot_kernels.c. Times measured on the machine this runs on
 // (a development host is NOT a Cortex-A76: label results accordingly). Weight matrices are sized well
 // above the last-level cache so the measurement is a streaming (decode-like) GEMV.

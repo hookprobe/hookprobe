@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The job the kernel hands the harness: intent, evidence cards with their data classes, granted tools,
 //! the deterministic L0 verdict (if the core has one), the model, the budgets and the offload/cache wishes.
 //!

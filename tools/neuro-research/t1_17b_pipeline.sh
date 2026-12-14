@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # T1-1.7B (docs/research/neuro/21): Qwen3-1.7B LoRA on the FROZEN T0 v2 SFT set, then ONE blind-v2 session.
 #   smoke : 50 iterations, no evaluation (memory and speed). ITERS / MAXSEQ / BATCH / ACCUM / RANK override
 #           (only along doc 21's out-of-memory ladder).

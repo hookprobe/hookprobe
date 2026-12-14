@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Generates the integer tables (exp, SiLU, RoPE, score scale) on the build host, so the bare-metal binary
 //! contains no floating-point code for them.
 use neuro_build as build;

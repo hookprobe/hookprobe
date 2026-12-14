@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Guards A and E and the template summary against Neuro's Python reference.
 //!
 //! - Vectors: `tests/data/guard_vectors.rs` holds Neuro's outputs (`guard.redact_all`, `guard.echoes`,

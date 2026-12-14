@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Waiting for a USB device to come back after it re-enumerates (WebUSB).
 //
 // rpiboot makes the CM5 disconnect and reappear twice: boot ROM -> second stage (file server) -> the heqk

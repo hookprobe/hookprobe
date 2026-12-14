@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Storage: Finder, Files and Explorer through native client integrations (design baseline v0.1.0)
 
 Status: design for review. No client exists; the first slice of the shared core does (section 2a, 2026-12-13). Decided by ADR 0078 D3 (operator, 2026-12-08): these are client-side

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 91: the sign-scoped stop rule. Deterministic, no model; the device can compute it from the cards it built.
 Signs: every evidence card (a context line `F<n> ...`) is one sign. A `REST k ...` line with k > 0 means k more signs
 that the model never sees, so they count as unexplained.

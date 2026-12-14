@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 57 (M8) tests: rules_ver 2, the device-API adapter, approval guards. Run from tools/:
 python3 -m unittest neuro_policy.test_m8"""
 import json, os, random, unittest

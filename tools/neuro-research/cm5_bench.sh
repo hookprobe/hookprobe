@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Neuro Engine Gate-5 measurement plan for a CM5 BENCH UNIT (NEURO_EXPERIMENT_DESIGN.md, E-HW*, E-LLM*).
 #
 # PREPARED, NOT RUN. Nothing in the research package was measured on a CM5.

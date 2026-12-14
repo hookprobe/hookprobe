@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `hp::exp_neg` against its defining arithmetic (signed, 128-bit rounding), which the unsigned form replaced:
 //! the same bits for every input.
 use neuro_kernels::hp::{exp_neg, rsr, EXP_FRAC, LOG2E_Q40, POW2_TABLE};

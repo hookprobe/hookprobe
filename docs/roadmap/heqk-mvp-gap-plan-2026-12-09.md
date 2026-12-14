@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # heqk: what is left for the MVP, and the phased plan (2026-12-09)
 
 Baseline: origin/main `861ea5718`. That includes audit batches A–D (#2214, #2216, #2215), G61/G62 (#2217), the

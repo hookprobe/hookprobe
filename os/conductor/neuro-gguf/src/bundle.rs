@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A language-model bundle: everything the device needs to run the model, in one signed payload.
 //!
 //! A GGUF file alone is not enough on a device with no float and no build tools: the tokenizer needs its

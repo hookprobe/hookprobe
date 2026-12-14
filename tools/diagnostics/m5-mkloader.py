@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """m5-mkloader — pack an RK3576 USB-maskrom loader that boots MAINLINE code from RAM, with open tools only.
 
 The RK3576 BootROM's USB download (what FriendlyElec's Windows RKDevTool does) is, verified against their own

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Leak-free splits and the contamination check.
 
 group_hash   every example with the same group_key goes to the same split, chosen by

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The rule, enforced: nothing here depends on Linux, Python or any ML framework.
 //! 1. Every tracked source under os/conductor is Rust (plus manifests, linker scripts, docs).
 //! 2. The device-side crates are `no_std` and never name std, alloc, libc or a POSIX API.

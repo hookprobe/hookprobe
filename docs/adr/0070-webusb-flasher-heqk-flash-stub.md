@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0070 — Browser flasher: WebUSB rpiboot and a heqk flash stub that verifies, then writes the eMMC
 
 **Status:** proposed. Operator decision 2026-11-24: option (a), a heqk-native flash stub (no Linux).

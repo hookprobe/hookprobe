@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0074 D1: the `HQW1` signed workload package (pure; parse, validate, the signed digest, the header encoder
 //! the signer uses). Kernel admission (D3) and the store type (D2) build on it in later PRs.
 //!
