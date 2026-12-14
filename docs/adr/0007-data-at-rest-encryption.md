@@ -18,6 +18,11 @@ H3, done + reboot-proof). Supersedes the earlier draft; folds in the operator's 
 > weights, customer data), not proprietary software. All HookProbe software is AGPL-3.0-only (or commercial),
 > with no proprietary components; hardware designs are CERN-OHL-S-2.0 (`LICENSING.md`).
 
+> **Superseded licence (2026-12-14).** [ADR 0086](0086-source-available-licensing.md) replaced the AGPL with the
+> **HookProbe Home and Research License 1.0**, in force from 14 December 2026: source-available, free for home use and
+> non-commercial university research, commercial licence for everything else. Earlier versions stay AGPL-3.0-only.
+> Hardware designs stay CERN-OHL-S-2.0. The AGPL wording above records the decision at the time.
+
 ## The decision that resolves open-vs-closed
 
 **The OS stays OPEN (GitHub, AGPL-3.0 + Commercial dual licence — see the 2026-11-07 amendment); the proprietary crown jewels are ENCRYPTED.** Open source is a
