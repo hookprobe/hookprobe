@@ -27,9 +27,9 @@ use ed25519_compact::KeyPair;
 pub const HS_PORT: u16 = 7654;
 /// Max on-wire datagram = eth(14)+ip(20)+udp(8)+[chunk-hdr(4)+chunk(≤1024)], plus HTP v2's header in the bench build.
 const DGRAM_CAP: usize = 14 + 20 + 8 + 4 + 1024 + HTP_EXTRA;
-#[cfg(feature = "htpwire")]
+#[cfg(feature = "htpframe")]
 const HTP_EXTRA: usize = crate::securechannel::htp_hs::EXTRA;
-#[cfg(not(feature = "htpwire"))]
+#[cfg(not(feature = "htpframe"))]
 const HTP_EXTRA: usize = 0;
 /// Retransmit interval + attempt cap (bounded — the air-gap invariant as code). The interval doubles per attempt
 /// (0.5 / 1 / 2 / 4 s, 7.5 s budget): a fixed 500 ms re-sent msg1 before a slow path's msg2 could arrive, and a PoP
@@ -98,12 +98,12 @@ pub struct ControlPlane {
     pub last_ctr: u64,
     /// HTP v2 (ADR 0083), BENCH: the handshake's datagrams go under the outer header (`securechannel::htp_hs`).
     /// Off unless `set_htp(true)`: the built channel's framing is the default in every build.
-    #[cfg(feature = "htpwire")]
+    #[cfg(feature = "htpframe")]
     htp: bool,
     /// our index of the handshake in flight or the session (never 0), and the responder's once msg2 came
-    #[cfg(feature = "htpwire")]
+    #[cfg(feature = "htpframe")]
     htp_own: u32,
-    #[cfg(feature = "htpwire")]
+    #[cfg(feature = "htpframe")]
     htp_peer: Option<u32>,
 }
 
@@ -136,11 +136,11 @@ impl ControlPlane {
             rekeys: 0,
             msg1_ctr: None,
             last_ctr: 0,
-            #[cfg(feature = "htpwire")]
+            #[cfg(feature = "htpframe")]
             htp: false,
-            #[cfg(feature = "htpwire")]
+            #[cfg(feature = "htpframe")]
             htp_own: 0,
-            #[cfg(feature = "htpwire")]
+            #[cfg(feature = "htpframe")]
             htp_peer: None,
         }
     }
@@ -160,12 +160,12 @@ impl ControlPlane {
 
     /// G19: hand the established transport session to the tunnel (the control plane keeps no copy).
     /// BENCH (ADR 0083): from the next handshake on, its datagrams go under HTP v2's outer header.
-    #[cfg(feature = "htpwire")]
+    #[cfg(feature = "htpframe")]
     pub fn set_htp(&mut self, on: bool) {
         self.htp = on;
     }
     /// (our index, the responder's) of the established session, when it was made under HTP v2's header.
-    #[cfg(feature = "htpwire")]
+    #[cfg(feature = "htpframe")]
     pub fn htp_indices(&self) -> Option<(u32, u32)> {
         (self.htp && self.state == CpState::Established).then_some(()).and(self.htp_peer).map(|p| (self.htp_own, p))
     }
@@ -249,19 +249,19 @@ impl ControlPlane {
         // broadcast on the local segment (MSSP enrollment), or unicast via a next hop (G19 super-PoP: set_unicast)
         let (dst_mac, dst_ip) = (self.peer_mac, self.peer_ip);
         self.egress_n = 0;
-        #[cfg(feature = "htpwire")]
+        #[cfg(feature = "htpframe")]
         {
             // a fresh index for every handshake, from the msg1 itself (its ephemerals are fresh); never 0
             let h = boot_abi::sha256::digest(msg1.as_slice());
             self.htp_own = u32::from_le_bytes([h[0], h[1], h[2], h[3]]) | 1;
             self.htp_peer = None;
         }
-        #[cfg(feature = "htpwire")]
+        #[cfg(feature = "htpframe")]
         let (htp, own) = (self.htp, self.htp_own);
-        #[cfg(not(feature = "htpwire"))]
+        #[cfg(not(feature = "htpframe"))]
         let htp = false;
         let chunks = |emit: &mut dyn FnMut(&[u8]) -> bool| {
-            #[cfg(feature = "htpwire")]
+            #[cfg(feature = "htpframe")]
             if htp {
                 return crate::securechannel::htp_hs::chunk(crate::securechannel::htp_hs::INIT, own, None, msg1.as_slice(), emit);
             }
@@ -367,7 +367,7 @@ impl ControlPlane {
             None => return,
         };
         self.seen += 1;
-        #[cfg(feature = "htpwire")]
+        #[cfg(feature = "htpframe")]
         let payload = if self.htp {
             // only a response for OUR index; every fragment must name the same responder index
             match crate::securechannel::htp_hs::parse(payload) {
