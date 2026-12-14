@@ -62,6 +62,17 @@ fn split(name: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
     Some((&name[start..end], sub, tld))
 }
 
+/// Audit E7 (2026-12-14): the registered domain of `name` ("example.co.uk" for "a.b.example.co.uk."), as `split`
+/// sees it; a name with no dot is its own.
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub fn registrable(name: &[u8]) -> &[u8] {
+    let n = name.strip_suffix(b".").unwrap_or(name);
+    match split(n) {
+        Some((label, _, _)) => &n[label.as_ptr() as usize - n.as_ptr() as usize..],
+        None => n,
+    }
+}
+
 fn leet(c: u8) -> u8 {
     match c {
         b'0' => b'o',
