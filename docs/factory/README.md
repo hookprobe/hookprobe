@@ -326,6 +326,14 @@ in the `record` job's summary on every run (a run routed to a rerun or a person 
 one with the commands above and `-n heal-trace`. `tools/ci/heal/trace_drill.py` runs the workflow's own scripts
 with stand-ins and checks the published trace, its lineage and where its digest is stated.
 
+To see a run, `tools/factory/view.py` turns a trace into one self-contained HTML page (no network request: inline
+CSS and JS, a CSP of `default-src 'none'`): swimlanes per job, events coloured and labelled by status, the
+patch's lineage, a detail panel, and a replay (space and arrow keys). An invalid, reconstructed or incomplete trace
+says so in a banner. `view.py render trace.jsonl [-o run.html]` renders one; `view.py index DIR --render-all`
+lists every trace under DIR and renders each beside it; `view.py watch <run id> [--kind heal] -o run.html`
+follows a running workflow read-only (`gh run view`, `gh run download`), adding each job's events as its trace
+artifact appears.
+
 ### Trying it locally
 
     tools/factory/run.py types check

@@ -78,7 +78,7 @@ links to each run's page. This is the cross-run view until a store exists.
 
 | Step | What | Done when |
 |---|---|---|
-| V0 | `view.py render`, `index`, `watch`; tests (escaping, no external resource, honesty banners, a fake `gh` for watch) | the three committed traces render; an operator opens one and reads a run from it |
+| V0 🟡 built 2026-12-14 (render and index checked in a headless browser on the three committed traces; `watch` tested against a fake `gh` only) | `view.py render`, `index`, `watch`; tests (escaping, no external resource, honesty banners, a fake `gh` for watch) | the three committed traces render; an operator opens one and reads a run from it |
 | V1 | The record jobs add `view.html` to the published trace artifact (protected-file PR) | a live run's artifact holds its page, and its head digest matches the record |
 | V2 | Reconsider a hosted view or store only on a question V0–V1 cannot answer | — |
 

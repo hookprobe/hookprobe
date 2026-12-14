@@ -34,6 +34,9 @@ real: the pull request's diff, the `factory-patch` artifact as GitHub reports it
 and the type file and prompt template at the run's commit. The cost is `free_unmetered` (a free model through
 the gateway), not a measured 0 (D5).
 
+To view one as a page that shows and replays the run: `python3 -I tools/factory/view.py render <file> -o /tmp/run.html`
+(rendered pages are not committed here).
+
 ## Checking a trace
 
     python3 -I tools/factory/trace.py validate docs/factory/traces/0001-issue-2361.jsonl
