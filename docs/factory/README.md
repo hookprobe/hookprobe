@@ -279,6 +279,39 @@ What this is not: a hard limit. It is written by the workflows it limits, it has
 concurrency as the run count, and a heal run whose failure has no tracking issue leaves no comment to sum. The
 hard limit is the one set on the model key (see `spend-estimate-2026-12.md`).
 
+### Reading a run's trace
+
+Every job of `factory.yml` writes its events to a trace file ([ADR 0085](../adr/0085-factory-trace-contract.md),
+step T1, built, not yet seen live), and the `record` job merges them into one trace and publishes it as the
+workflow artifact **`factory-trace`** (kept 90 days): `trace.jsonl`, one event per line, and `files/<sha256>`,
+every artifact an event names by digest (the rendered prompt, the lessons block, the issue snapshot, the patch,
+its notes, the review text, the pull request body). The record comment states the trace's head digest twice:
+
+    - trace: sha256:<head> (complete)
+    <!-- factory-trace sha256:<head> -->
+
+or `(incomplete: <why>)` when a job that ran left no trace, a job could not write an event, or a job opened its
+span and never closed it. An incomplete trace is still published: what is missing is said, not hidden (D8). To
+check one:
+
+    gh run download <run id> -n factory-trace -D /tmp/trace-<run id>
+    python3 -I tools/factory/trace.py validate /tmp/trace-<run id>/trace.jsonl
+    python3 -I tools/factory/trace.py head /tmp/trace-<run id>/trace.jsonl     # must equal the comment's digest
+    sha256sum /tmp/trace-<run id>/files/*                                       # each file's name is its digest
+
+`trace.py head` printing the digest in the comment shows that the file is the one the run published, unchanged.
+The events per job: `claim` writes `run.claimed` (the issue snapshot), `budget.checked` (the cap arithmetic) and
+`run.blocked` when it stops the run; `agent` writes `context.assembled`, `model.request` (provider, endpoint host,
+model, credential scope, the digests sent; never the credential), the author's `tool.invoked`/`tool.completed`,
+`model.result` (usage, turns, limit stops, the cost with its status) and `patch.created`; `regate` writes
+`guard.checked` (a verdict per rule), `scope.checked` and `gate.ran`; `review` writes the reviewer's
+`model.request`/`model.result` and `review.ended`; `propose` writes the second guard and scope check and
+`pr.opened`; `record` writes `run.ended` and, when needed, `trace.incomplete`. Each job's events sit in its own span,
+opened by `job.started` and closed by `job.ended`. Every check, the review and the pull request name the patch
+by the digest `patch.created` gave it. Writing a trace never fails a step: every trace step has
+`continue-on-error`, `trace.py` exits 0 on a write problem and notes the problem for `record`, and it refuses to
+write any text that holds the value of a model credential in its environment.
+
 ### Trying it locally
 
     tools/factory/run.py types check
@@ -332,6 +365,7 @@ nothing leaves the machine.
 | `gateway-token-leak` | `flawed` | the model stand-in writes the token into its notes: nothing is kept, and the token is in no artifact, log, comment or call |
 | `turn-limit` | `blocked` | the author edits the file, then its result line says `error_max_turns` and it exits 0: "turn limit (25)", no patch leaves the agent job, the reported cost is still recorded |
 | `tool-call-limit` | `blocked` | the author edits the file, then calls tools without end and writes no result line: the harness counts past 60, sends SIGTERM, the stand-in ends; "tool-call limit (60)", no patch, cost `unreported` |
+| `trace-upload-lost` | `success` | the artifact service loses the `review` job's trace: the run still ends `success`, and the published trace and the comment say `incomplete: no trace from the review job` |
 | `not-a-type` | no run | the label `bug`: every job skipped, no call |
 | `unknown-factory-label` | no run | `factory:no-such-type`: only `claim` runs, no comment |
 
@@ -342,6 +376,16 @@ a worktree outside the checkout, in a job that holds no token and only `contents
 `agent` and `review` had a model credential in its environment, and neither credential is in a file a job
 wrote or in a `gh` call; a push works only from a job that declares `contents: write` and kept its credentials.
 The author was started with `--output-format stream-json`, `--verbose` and `--max-turns` of its type.
+The trace (ADR 0085 T1): each job that ran uploaded a trace whose own events validate and that noted no
+problem; the published `factory-trace` validates against the jobs that ran (complete, or incomplete only for the
+reason the scenario gives), has one trace id, and one `job.started`/`job.ended` pair per job whose status is the
+job's result; the patch digest in `patch.created` is the sha256 of the patch the `propose` job applied, and every
+guard, scope, gate, review and `pr.opened` event names it; each `model.request` names its provider, host, model
+and credential scope, and no model credential is in any file of any artifact; the cost status is
+`free_unmetered` through the gateway, `estimated` for the author's own figure, `unreported` without one; every
+output an event names is stored under its digest; no trace step failed; and the comment's head digest and trace
+line match `trace.py head` of the published file. A run blocked at `claim` has a complete trace from `claim` and
+`record` only.
 When the review ran: it was started with `--tools ""`, `--max-turns 1`, no permission flag and its budget, in an empty
 directory; its prompt has exactly one fence around the issue and one around the patch; its job's checkout is
 the untouched default branch; and neither it nor the `agent` and `regate` jobs called `gh`.
@@ -352,7 +396,9 @@ expression, action, step key, `gh` call or `jq` filter it does not know is a fai
 **self-test** then runs scenarios against deliberately broken copies of the workflow (a missing token, a
 missing permission, a dropped overlap check, a skipped gate, an issue title passed to `eval`, a `propose`
 that does not wait for the verdict, a review job with a token or a write permission, a review job that
-applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, …) and
+applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, a job that
+does not upload its trace, a `record` that does not merge or download the traces, a trace step that fails its job,
+a job span opened under the wrong name, …) and
 each must
 make the drill fail for the stated reason. Gate g0 runs six of the scenarios and one broken workflow on every
 change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
@@ -366,7 +412,9 @@ change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them a
   repository setting, and `AUTOFIX_TOKEN` is not exercised at all.
 - **The bot identity.** Runs are counted only from comments written by `github-actions[bot]`. The drill
   assumes the comment it captures would be posted under that login.
-- **The artifacts service.** Upload and download are a directory copy here.
+- **The artifacts service.** Upload and download are a directory copy here; a `pattern:` download puts each
+  artifact in a directory of its own name, as `actions/download-artifact` documents. That the real service does
+  so, and keeps `factory-trace` for 90 days, is seen only on GitHub.
 - **The model.** The stand-in is a shell command: it follows no prompt, is not fooled by anything, reports no
   cost, and takes none of the command-line flags. It sends nothing to a gateway either: the gateway scenarios
   show which environment the harness builds and what it does with each outcome, not that a gateway accepts

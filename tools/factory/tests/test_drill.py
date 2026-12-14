@@ -37,7 +37,7 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "review-crash": "blocked", "gateway-success": "success", "gateway-incomplete-config": "blocked",
             "gateway-no-token": "blocked", "gateway-bad-url": "blocked", "gateway-not-free-model": "blocked",
             "gateway-token-leak": "flawed", "turn-limit": "blocked", "tool-call-limit": "blocked",
-            "not-a-type": "(none)",
+            "trace-upload-lost": "success", "not-a-type": "(none)",
             "unknown-factory-label": "(none)"}
 
 

@@ -40,6 +40,13 @@
 # control, the hard limit is the one on the model key).
 # Every action is pinned to a commit SHA, the same pins as autoheal.yml (G0 W2b).
 #
+# Trace (ADR 0085 T1): every job writes its events to $RUNNER_TEMP/trace/<job>.jsonl with tools/factory/trace.py
+# (job-start, then the job's own events, then job-end) and uploads that directory as factory-trace-<job>, even when
+# the job failed. Every trace step has `continue-on-error: true` and trace.py exits 0 on a write problem: emission
+# never fails a step (D8). `record` merges the traces, checks them against the jobs that ran, uploads the result as
+# `factory-trace` and states its head digest in the comment. Trace steps hold no secret and no permission beyond
+# their job's.
+#
 # NOT YET RUN ON GITHUB. What has been run is tools/factory/drill.sh: this file's own `run:` scripts, job by
 # job, in scratch clones with stand-ins for gh, npm and the model (docs/factory/README.md, "The drill").
 # =============================================================================
@@ -78,6 +85,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
         with: { persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job claim
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,7 +97,20 @@ jobs:
           FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}   # ... plus this: the review's cap
           FACTORY_MODEL_BASE_URL: ${{ vars.FACTORY_MODEL_BASE_URL }}         # optional gateway: the two variables are
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}                           # checked here; the token is never in this job
-        run: python3 -I tools/factory/run.py claim --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH"
+        run: |
+          python3 -I tools/factory/run.py claim --repo "$GITHUB_REPOSITORY" --event "$GITHUB_EVENT_PATH" \
+            --trace "$RUNNER_TEMP/trace/claim.jsonl"
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job claim --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-trace-claim, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- 1/3 agent (model key only)
   agent:
@@ -119,9 +142,12 @@ jobs:
         run: |
           if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway: the run ends blocked and is not counted"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.key.outputs.ok == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
+      # The checkout runs with or without a credential: the trace tool comes from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — the default-branch tip
         with: { fetch-depth: 0, persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job agent
       - if: steps.key.outputs.ok == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
         with: { node-version: "24" }
@@ -137,12 +163,24 @@ jobs:
         run: |
           set +e
           python3 -I tools/factory/run.py agent --type "$TYPE" --event "$GITHUB_EVENT_PATH" --agent claude \
-            --emit out/factory/patch --log-dir "$RUNNER_TEMP/factory-log"
+            --emit out/factory/patch --log-dir "$RUNNER_TEMP/factory-log" --trace "$RUNNER_TEMP/trace/agent.jsonl"
           exit 0
-      # Only the patch and its notes leave this job. The prompt and the model's raw output stay on the runner.
+      # The patch and its notes go to the next jobs. The trace artifact holds the rendered prompt, the lessons
+      # block, the issue snapshot, the patch and the notes (ADR 0085 D3); the model's raw output stays here.
       - if: always() && steps.key.outputs.ok == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: factory-patch, path: out/factory/patch, if-no-files-found: ignore }
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job agent --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-trace-agent, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- 2/3 regate (NO secrets)
   regate:
@@ -165,6 +203,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job regate
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: factory-patch
@@ -212,18 +253,48 @@ jobs:
       - id: guard
         name: Autofix guard (protected paths, weakened checks, suppressions)
         run: |
+          set -o pipefail
           python3 -I "$RUNNER_TEMP/trusted/autofix_guard.py" --protected "$RUNNER_TEMP/trusted/protected-paths.txt" \
-            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --branch factory/regate
+            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --branch factory/regate | tee "$RUNNER_TEMP/guard.out"
       - id: scope
         name: Path scope and size limits of the task type
         run: |
+          set -o pipefail
           python3 -I "$RUNNER_TEMP/trusted/run.py" scope --type-file "$RUNNER_TEMP/trusted/$TYPE.json" \
-            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD
+            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD | tee "$RUNNER_TEMP/scope.out"
       - id: gates
         name: The type's gates must pass with the change (no secrets present)
         run: |
           read -ra G <<< "$GATES"
           tools/ci/gates.sh "${G[@]}"
+      # Each check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
+      # copy job-start took before the patch was applied.
+      - name: "Trace: what the guard, the scope check and the gates said (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          GUARD_OUTCOME: ${{ steps.guard.outcome }}
+          SCOPE_OUTCOME: ${{ steps.scope.outcome }}
+          GATES_OUTCOME: ${{ steps.gates.outcome }}
+        run: |
+          TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/factory.patch"
+          python3 -I "$TT" emit --job regate --name guard.checked --outcome "$GUARD_OUTCOME" --actor guard:autofix_guard \
+            --input "$P" --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out"
+          python3 -I "$TT" emit --job regate --name scope.checked --outcome "$SCOPE_OUTCOME" --actor guard:scope \
+            --input "$P" --scope-out "$RUNNER_TEMP/scope.out" --at-file "$RUNNER_TEMP/scope.out"
+          python3 -I "$TT" emit --job regate --name gate.ran --outcome "$GATES_OUTCOME" --actor "gate:$GATES" \
+            --input "$P" --attr gate="$GATES" --attr substrate=host --attr runner=github-hosted
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job regate --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-trace-regate, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- independent review (model credentials only; reads, never runs)
   # ADR 0084 D2: a different role from the author, with no shared context. It can refuse; it cannot approve.
@@ -258,9 +329,12 @@ jobs:
         run: |
           if [ -z "$K$U$M" ]; then echo "no ANTHROPIC_API_KEY and no model gateway in the review job: nothing is proposed"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.key.outputs.ok == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 — default branch: trusted code only, never the patched tree
+      # The checkout runs with or without a credential: the trace tool comes from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 — default branch: trusted code only, never the patched tree
         with: { persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job review
       - if: steps.key.outputs.ok == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
@@ -281,8 +355,20 @@ jobs:
         run: |
           set +e
           python3 -I tools/factory/run.py review --type "$TYPE" --event "$GITHUB_EVENT_PATH" \
-            --patch "$RUNNER_TEMP/patch/factory.patch" --reviewer claude --log-dir "$RUNNER_TEMP/review-log"
+            --patch "$RUNNER_TEMP/patch/factory.patch" --reviewer claude --log-dir "$RUNNER_TEMP/review-log" \
+            --trace "$RUNNER_TEMP/trace/review.jsonl"
           exit 0
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job review --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-trace-review, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- 3/3 propose (write; runs NO agent code)
   propose:
@@ -307,6 +393,9 @@ jobs:
         with:
           name: factory-patch
           path: ${{ runner.temp }}/patch
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job propose
       - id: pr
         name: Apply, re-guard, re-scope, check for a path overlap, push factory/*, open a DRAFT PR
         env:
@@ -330,7 +419,7 @@ jobs:
           git "${ID[@]}" am --no-verify "$RUNNER_TEMP/patch/factory.patch"
           python3 -I "$T/autofix_guard.py" --protected "$T/protected-paths.txt" \
             --base "$BASE" --head HEAD --branch "$BR" | tee "$RUNNER_TEMP/guard.out"
-          python3 -I "$T/run.py" scope --type-file "$T/$TYPE.json" --base "$BASE" --head HEAD
+          python3 -I "$T/run.py" scope --type-file "$T/$TYPE.json" --base "$BASE" --head HEAD | tee "$RUNNER_TEMP/scope.out"
           # ADR 0084 D3: two open proposals may not touch the same file. Exit 3 = an overlap, or a list that
           # could not be read: run.py wrote the `overlap` output, nothing is pushed, the record job says why.
           OV=0; python3 -I "$T/run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD || OV=$?
@@ -341,11 +430,40 @@ jobs:
           git "${ID[@]}" commit -q --no-verify -m "factory($TYPE): issue #$ISSUE" \
             -m "Proposed by tools/factory (ADR 0084). Notes are in the pull request."
           git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
+          git rev-parse HEAD > "$RUNNER_TEMP/pushed-head"; echo "$BR" > "$RUNNER_TEMP/pushed-branch"
           python3 -I "$T/run.py" pr-body --type-file "$T/$TYPE.json" --meta "$RUNNER_TEMP/patch/meta.json" \
             --guard-out "$RUNNER_TEMP/guard.out" --issue "$ISSUE" --base "$BASE" --out "$RUNNER_TEMP/body.md"
           URL=$(gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BR" \
             --title "factory($TYPE): issue #$ISSUE" --body-file "$RUNNER_TEMP/body.md" | tail -n 1)
           echo "pr=$URL" >> "$GITHUB_OUTPUT"
+      # The second, trusted-copy guard and scope check, and the pull request, each naming the patch it came from.
+      - name: "Trace: the second guard and scope check, and the pull request (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          PR: ${{ steps.pr.outputs.pr }}
+        run: |
+          TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/factory.patch"
+          python3 -I "$TT" emit --job propose --name guard.checked --actor guard:autofix_guard --input "$P" \
+            --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out" --attr copy=trusted
+          python3 -I "$TT" emit --job propose --name scope.checked --actor guard:scope --input "$P" \
+            --scope-out "$RUNNER_TEMP/scope.out" --at-file "$RUNNER_TEMP/scope.out" --attr copy=trusted
+          if [ -n "$PR" ]; then
+            python3 -I "$TT" emit --job propose --name pr.opened --status ok --actor bot:github-actions --input "$P" \
+              --output "pr_body=$RUNNER_TEMP/body.md" --attr url="$PR" --attr-file branch="$RUNNER_TEMP/pushed-branch" \
+              --attr-file head_sha="$RUNNER_TEMP/pushed-head" --attr draft=true
+          fi
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job propose --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-trace-propose, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   # ---------------------------------------------------------------- record (always: one comment, one state)
   record:
@@ -360,6 +478,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
         with: { persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job record
+      # Every job's trace that exists: a job that was skipped has none, and one that broke early may have none.
+      - name: "Trace: download every job's trace"
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          pattern: factory-trace-*
+          path: ${{ runner.temp }}/traces
       - env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number }}
@@ -394,4 +522,13 @@ jobs:
           R_PR: ${{ needs.propose.outputs.pr }}
           R_OVERLAP: ${{ needs.propose.outputs.overlap }}   # checked again by run.py (overlap_reason) before it is posted
           R_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 -I tools/factory/run.py record --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
+        # run.py merges the traces, checks them against the jobs that ran (R_*_RESULT), and states the head
+        # digest of the merged trace in the comment, with whether it is complete (ADR 0085 D7, D8).
+        run: |
+          python3 -I tools/factory/run.py record --repo "$GITHUB_REPOSITORY" --issue "$ISSUE" \
+            --trace "$RUNNER_TEMP/trace/record.jsonl" --trace-in "$RUNNER_TEMP/traces" --trace-out "$RUNNER_TEMP/factory-trace"
+      - name: "Trace: publish the run's trace (90 days, the most a public repository keeps an artifact)"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-trace, path: "${{ runner.temp }}/factory-trace", if-no-files-found: ignore, retention-days: 90 }

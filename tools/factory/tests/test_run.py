@@ -826,7 +826,8 @@ class Overlap(unittest.TestCase):
         self.assertIn('if [ "$OV" -eq 3 ]; then', script)            # an overlap ends the step without a push
         self.assertIn('if [ "$OV" -ne 0 ]; then', script)            # any other failure fails the job
         self.assertEqual(j["outputs"]["overlap"], "${{ steps.pr.outputs.overlap }}")
-        self.assertEqual(doc["jobs"]["record"]["steps"][-1]["env"]["R_OVERLAP"], "${{ needs.propose.outputs.overlap }}")
+        self.assertEqual(step_running(doc["jobs"]["record"], "run.py record")["env"]["R_OVERLAP"],
+                         "${{ needs.propose.outputs.overlap }}")
         self.assertEqual(j["permissions"], {"contents": "write", "pull-requests": "write"})   # nothing was added
         self.assertEqual(run.OVERLAP_EXIT, 3)
 
@@ -1484,15 +1485,24 @@ class Review(unittest.TestCase):
         for never in ("gh ", "git ", " am ", "apply", "push", "merge", "label", "curl", "wget", "gates.sh", "bash ",
                       "sh -c", "eval", "source ", "chmod"):
             self.assertNotIn(never, script, never)
-        self.assertEqual(re.findall(r"python3 -I (\S+)", script), ["tools/factory/run.py"])
+        # run.py, and the trace tool (ADR 0085 T1: job start from the checkout, job end from its copy)
+        self.assertEqual(re.findall(r"python3 -I (\S+)", script),
+                         ["tools/factory/trace.py", "tools/factory/run.py", '"$RUNNER_TEMP/trace-tool/trace.py"'])
+        self.assertEqual(re.findall(r"python3 -I (\S+)", "\n".join(work_runs(j))), ["tools/factory/run.py"])
         self.assertIn('--patch "$RUNNER_TEMP/patch/factory.patch"', script)     # the artifact, outside the checkout
         self.assertIn("--reviewer claude", script)
         uses = [st for st in j["steps"] if "uses" in st]
-        self.assertEqual([u["uses"].split("@")[0] for u in uses], ["actions/checkout", "actions/download-artifact", "actions/setup-node"])
+        self.assertEqual([u["uses"].split("@")[0] for u in uses], ["actions/checkout", "actions/download-artifact",
+                                                                   "actions/setup-node", "actions/upload-artifact"])
         self.assertEqual(uses[0]["with"], {"persist-credentials": False})       # the default branch; no ref, no token
         self.assertEqual(uses[1]["with"], {"name": "factory-patch", "path": "${{ runner.temp }}/patch"})
-        # every step after the key check waits for it; the model step is the only one that is given the key
+        self.assertEqual(uses[3]["with"]["name"], "factory-trace-review")      # its trace only (ADR 0085 T1)
+        # every step after the key check waits for it, but the checkout and the trace steps (a run with no
+        # credential still leaves a trace); the model step is the only one that is given the key
         for st in j["steps"][1:]:
+            if is_trace_step(st) or st is uses[0]:
+                self.assertNotIn("secrets.", blob(st))
+                continue
             self.assertEqual(st["if"], "steps.key.outputs.ok == 'true'")
         self.assertEqual([st.get("id") for st in j["steps"] if "ANTHROPIC_API_KEY" in json.dumps(st.get("env", {}))], ["key", "run"])
         self.assertEqual([st.get("id") for st in j["steps"] if "FACTORY_GATEWAY_TOKEN" in json.dumps(st.get("env", {}))], ["run"])
@@ -1505,7 +1515,7 @@ class Review(unittest.TestCase):
         self.assertEqual(jobs["propose"]["if"], "needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'")
         self.assertNotIn("always()", jobs["propose"]["if"])                      # a failed review job also stops it
         self.assertEqual(jobs["review"]["outputs"]["verdict"], "${{ steps.run.outputs.verdict }}")
-        env = jobs["propose"]["steps"][-1]["env"]
+        env = step_running(jobs["propose"], "gh pr create")["env"]
         self.assertEqual(env["REVIEW_NOTES"], "${{ needs.review.outputs.notes }}")
         self.assertNotIn("REVIEW_NOTES", "\n".join(runs(jobs["propose"])))       # read by run.py from the environment
         self.assertIn('os.environ.get("REVIEW_NOTES")', inspect.getsource(run.main))
@@ -1545,6 +1555,23 @@ def blob(job):
 
 def runs(job):
     return [str(st.get("run", "")) for st in job.get("steps") or [] if "run" in st]
+
+
+def is_trace_step(st) -> bool:
+    """A step that only writes or moves the run's trace (ADR 0085 T1)."""
+    return str(st.get("name", "")).startswith("Trace:")
+
+
+def work_runs(job):
+    """The `run:` scripts of a job without its trace steps."""
+    return [str(st["run"]) for st in job.get("steps") or [] if "run" in st and not is_trace_step(st)]
+
+
+def step_running(job, words: str):
+    """The one step whose script holds `words`."""
+    found = [st for st in job["steps"] if words in str(st.get("run", ""))]
+    assert len(found) == 1, (words, len(found))
+    return found[0]
 
 
 class Workflow(unittest.TestCase):
@@ -1608,7 +1635,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("FACTORY_GATEWAY_TOKEN", blob(j))  # it checks the two gateway variables, never the token
         self.assertIs(j["steps"][0]["with"]["persist-credentials"], False)
         self.assertNotIn("ref", j["steps"][0]["with"])      # the default branch, nothing else
-        self.assertIn("run.py claim", runs(j)[0])
+        self.assertIn("run.py claim", work_runs(j)[0])
+        self.assertEqual(len(work_runs(j)), 1)
         self.assertIn("vars.FACTORY_MAX_RUNS_PER_MONTH", blob(j))
 
     def test_agent_holds_the_model_key_and_nothing_that_can_write(self):
@@ -1627,23 +1655,33 @@ class Workflow(unittest.TestCase):
         self.assertIn("run.py agent", script)
         for word in ("git push", "gh pr", "gh issue", "gh api"):
             self.assertNotIn(word, script)
-        # only the patch directory is uploaded; the model's raw output is not
+        # the patch directory goes to the next jobs, and the trace directory (ADR 0085 D3: the rendered prompt,
+        # lessons, issue snapshot, patch and notes, by digest); the model's raw output (--log-dir) is not uploaded
         up = [st for st in j["steps"] if "upload-artifact" in str(st.get("uses", ""))]
-        self.assertEqual([u["with"]["path"] for u in up], ["out/factory/patch"])
+        self.assertEqual([(u["with"]["name"], u["with"]["path"]) for u in up],
+                         [("factory-patch", "out/factory/patch"), ("factory-trace-agent", "${{ runner.temp }}/trace")])
         self.assertIn("--emit out/factory/patch", script)
         self.assertNotIn("--log-dir out/", script)
+        self.assertIn('--log-dir "$RUNNER_TEMP/factory-log" --trace "$RUNNER_TEMP/trace/agent.jsonl"', script)
 
     def test_a_missing_key_skips_the_agent_and_is_not_counted(self):
         j = self.jobs["agent"]
         self.assertEqual(j["steps"][0]["id"], "key")
+        # Everything that installs or starts the model, or hands on a patch, waits for the key. The checkout and
+        # the trace steps do not: a run with no credential still leaves a complete trace (ADR 0085 T1).
         for st in j["steps"][1:]:
+            if is_trace_step(st) or str(st.get("uses", "")).startswith("actions/checkout@"):
+                self.assertNotIn("secrets.", blob(st))
+                continue
             self.assertIn("steps.key.outputs.ok == 'true'", st["if"])
+        self.assertEqual([st.get("id") for st in j["steps"] if "if" not in st and not is_trace_step(st)
+                          and not str(st.get("uses", "")).startswith("actions/checkout@")], ["key"])
         self.assertIn("steps.key.outputs.ok", j["outputs"]["key_ok"])
         self.assertIn("steps.run.outputs.invoked", j["outputs"]["invoked"])
         st, why = run.final_state(facts(key_ok="false", invoked="", agent_state="", proposed=""))
         self.assertEqual(st, "blocked")
         self.assertIn("ANTHROPIC_API_KEY", why)
-        rec = self.jobs["record"]["steps"][-1]["env"]
+        rec = step_running(self.jobs["record"], "run.py record")["env"]
         self.assertEqual(rec["R_INVOKED"], "${{ needs.agent.outputs.invoked }}")
 
     def test_regate_references_no_secret_and_no_token(self):
@@ -1673,7 +1711,12 @@ class Workflow(unittest.TestCase):
         # order: apply, guard, scope, then the gates
         ids = [st.get("id") for st in self.jobs["regate"]["steps"] if st.get("id") in ("apply", "guard", "scope", "gates")]
         self.assertEqual(ids, ["apply", "guard", "scope", "gates"])
-        self.assertIn("tools/ci/gates.sh", scripts[-1])
+        self.assertIn("tools/ci/gates.sh", work_runs(self.jobs["regate"])[-1])
+        # a check that fails still fails its step: its output is kept with `tee` under pipefail
+        for sid in ("guard", "scope"):
+            st = next(x for x in self.jobs["regate"]["steps"] if x.get("id") == sid)
+            self.assertTrue(st["run"].startswith("set -o pipefail\n"), sid)
+            self.assertIn(f'| tee "$RUNNER_TEMP/{sid}.out"', st["run"])
 
     def test_propose_never_runs_the_agent_or_agent_written_code(self):
         j = self.jobs["propose"]
@@ -1686,9 +1729,18 @@ class Workflow(unittest.TestCase):
             self.assertNotIn(word, blob(j), word)
         self.assertEqual(j["if"], "needs.regate.result == 'success' && needs.review.outputs.verdict == 'no-objection'")
         self.assertEqual(j["needs"], ["claim", "agent", "regate", "review"])
-        # every python it runs is a trusted copy outside the checkout
-        self.assertEqual(re.findall(r"python3 -I (\S+)", script),
+        # every python it runs is a trusted copy outside the checkout; the trace steps run trace.py from the
+        # default-branch checkout before the patch is applied (job-start), and from the copy job-start took after
+        pr = step_running(j, "gh pr create")["run"]
+        self.assertEqual(re.findall(r"python3 -I (\S+)", pr),
                          ['"$T/autofix_guard.py"', '"$T/run.py"', '"$T/run.py"', '"$T/run.py"'])
+        others = [x for st in j["steps"] if is_trace_step(st) and "run" in st
+                  for x in re.findall(r"python3 -I (\S+)", st["run"])]
+        self.assertEqual(set(others), {"tools/factory/trace.py", '"$TT"', '"$RUNNER_TEMP/trace-tool/trace.py"'})
+        starts = [i for i, st in enumerate(j["steps"]) if "job-start" in str(st.get("run", ""))]
+        self.assertEqual(len(starts), 1)
+        self.assertLess(starts[0], j["steps"].index(step_running(j, "gh pr create")))
+        self.assertEqual(len(work_runs(j)), 1)
         copy_at, am_at = script.index("cp tools/ci/heal/autofix_guard.py"), script.index(" am ")
         self.assertLess(copy_at, am_at)
         self.assertLess(am_at, script.index('"$T/autofix_guard.py"'))
@@ -1725,7 +1777,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("always()", j["if"])
         self.assertEqual(j["needs"], ["claim", "agent", "regate", "review", "propose"])
         self.assertNotIn("secrets.", blob(j))
-        env = j["steps"][-1]["env"]
+        env = step_running(j, "run.py record")["env"]
         given = {k[2:].lower() for k in env if k.startswith("R_")}
         src = inspect.getsource(run.final_state)
         wanted = set(re.findall(r"""g\(["'](\w+)["']\)""", src)) | set(re.findall(r'\("(regate_\w+)",', src))
@@ -1734,8 +1786,9 @@ class Workflow(unittest.TestCase):
                                           "gateway", "review_gateway"})
         for word in ("FACTORY_GATEWAY", "FACTORY_MODEL", "ANTHROPIC"):   # it is told a flag, and holds no setting
             self.assertNotIn(word, blob(j), word)
-        self.assertIn("run.py record", runs(j)[-1])
-        self.assertEqual(len(runs(j)), 1)                    # one comment
+        self.assertIn("run.py record", work_runs(j)[-1])
+        self.assertEqual(len(work_runs(j)), 1)               # one comment
+        self.assertEqual(sum("gh issue" in r or "run.py record" in r for r in runs(j)), 1)
 
     def test_every_output_and_step_a_job_reads_exists(self):
         for job, out in re.findall(r"needs\.(\w+)\.outputs\.(\w+)", self.text):
