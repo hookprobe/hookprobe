@@ -314,3 +314,105 @@ pub fn open_manifest<'a>(namespace_key: &Key, place: &Place, stored: &'a mut [u8
     let content = Content { chunks: u16::from_be_bytes([chunks[0], chunks[1]]), root: root.try_into().map_err(|_| Error::Open)? };
     Ok((key, content, manifest))
 }
+
+/// Where a file's plaintext chunks come from, for [`Sealing`].
+pub trait Plain {
+    /// The length of chunk `index` in bytes, at most [`CHUNK_MAX`].
+    fn len(&self, index: u16) -> usize;
+    /// Read chunk `index` whole into `out` (`out.len()` is its length).
+    fn read(&mut self, index: u16, out: &mut [u8]);
+}
+
+/// A [`crate::Source`] that seals a file's chunks as an upload asks for them, one chunk in memory at a time, and
+/// builds the [`Tree`] over the plaintext on the way.
+///
+/// - `buf` holds one sealed chunk: [`sealed_len`] of the largest chunk (4 MiB for a chunk of [`CHUNK_MAX`]).
+///   The plaintext is read into the same buffer and sealed in place.
+/// - Give it to [`crate::Upload`] as the source. When the upload is at its commit, [`Sealing::content`] gives the
+///   chunk count and root for [`seal_manifest`].
+/// - **If anything went wrong here, [`Sealing::content`] is an error and there is no manifest to commit with.**
+///   The bytes it gave the upload meanwhile are zeros, never plaintext.
+pub struct Sealing<'a, P: Plain> {
+    plain: P,
+    key: &'a Key,
+    place: Place,
+    chunks: u16,
+    buf: &'a mut [u8],
+    /// The chunk in `buf`, and its sealed length.
+    have: Option<(u16, usize)>,
+    tree: Tree,
+    /// Chunks in the tree: the next one it takes.
+    leaves: u16,
+    failed: bool,
+}
+
+impl<'a, P: Plain> Sealing<'a, P> {
+    /// Seal the `chunks` chunks of `plain` for the object at `place` under `object_key`.
+    pub fn new(plain: P, object_key: &'a Key, place: Place, chunks: u16, buf: &'a mut [u8]) -> Self {
+        Self { plain, key: object_key, place, chunks, buf, have: None, tree: Tree::new(), leaves: 0, failed: false }
+    }
+
+    /// Chunk `index` sealed in `buf`. The tree takes each chunk once, in order: an upload reads them so.
+    fn load(&mut self, index: u16) -> Result<usize, Error> {
+        if let Some((i, n)) = self.have {
+            if i == index {
+                return Ok(n);
+            }
+        }
+        self.have = None;
+        let len = self.plain.len(index);
+        if len > CHUNK_MAX || index >= self.chunks {
+            return Err(Error::Size);
+        }
+        let n = sealed_len(len);
+        let buf = self.buf.get_mut(..n).ok_or(Error::Size)?;
+        let (body, tag) = buf.split_at_mut(n - TAG);
+        let (head, rest) = body.split_at_mut(4);
+        head.copy_from_slice(&(len as u32).to_le_bytes());
+        let (data, pad) = rest.split_at_mut(len);
+        self.plain.read(index, data);
+        pad.fill(0);
+        if index == self.leaves {
+            self.tree.chunk(data)?;
+            self.leaves += 1;
+        } else if index > self.leaves {
+            // A chunk ahead of the tree: the root would miss the ones between.
+            return Err(Error::Size);
+        }
+        let t = cipher(self.key, &self.place, Use::Chunk(index))?.encrypt_in_place_detached(&nonce(), &[], body).map_err(|_| Error::Size)?;
+        tag.copy_from_slice(&t);
+        self.have = Some((index, n));
+        Ok(n)
+    }
+
+    /// What the manifest says of the object, once every chunk has been read: the chunk count and the root.
+    /// An error if a chunk is still unread or anything failed; then there is nothing to commit.
+    pub fn content(&self) -> Result<Content, Error> {
+        if self.failed || self.leaves != self.chunks {
+            return Err(Error::Size);
+        }
+        Ok(Content { chunks: self.chunks, root: self.tree.root() })
+    }
+}
+
+impl<P: Plain> crate::Source for Sealing<'_, P> {
+    fn blocks(&self, index: u16) -> u32 {
+        // A length that has no place gives 0 blocks, which the upload refuses.
+        let len = self.plain.len(index);
+        if len > CHUNK_MAX {
+            return 0;
+        }
+        (sealed_len(len) / BLOCK) as u32
+    }
+
+    fn read(&mut self, index: u16, at: u32, out: &mut [u8]) {
+        let from = at as usize * BLOCK;
+        match self.load(index).ok().and_then(|n| self.buf.get(from..(from + out.len()).min(n))) {
+            Some(part) if part.len() == out.len() => out.copy_from_slice(part),
+            _ => {
+                self.failed = true;
+                out.fill(0);
+            }
+        }
+    }
+}

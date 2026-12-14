@@ -309,6 +309,19 @@ impl<'h> Upload<'h> {
         Some(u)
     }
 
+    /// Whether the next request is the commit: every chunk is at the node. The last moment for
+    /// [`Upload::set_manifest`].
+    pub fn at_commit(&self) -> bool {
+        self.state == Up::Commit
+    }
+
+    /// Give the manifest to commit with, in place of the one the upload was made with. For a manifest that is
+    /// only known once every chunk has been read (one that holds a hash over them): make the upload with an
+    /// empty manifest and set the real one when [`Upload::at_commit`] says so.
+    pub fn set_manifest(&mut self, manifest: &'h [u8]) {
+        self.manifest = manifest;
+    }
+
     /// The transfer and its token, once the node has begun it: what [`Upload::resume`] needs. Keep them where a
     /// restart finds them. The token lets its holder write into this one transfer and nothing else.
     pub fn transfer(&self) -> Option<(u64, &[u8])> {
