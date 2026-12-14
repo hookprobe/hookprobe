@@ -231,4 +231,6 @@ component or publish protected IP.** All licensing and release-boundary changes 
 - [x] The §8 follow-ups (model licence gate, UI copy) shipped: #2421 (`29ad15754`, 2026-12-14).
 - [ ] The public licensing statement describes every component accurately.
 
+**Decision (operator, 2026-12-14): Neuro weights.** Newly packed Neuro weights carry `LicenseRef-HookProbe-HRL-1.0` from the first CM5 image built after the doc 100 window; from then on no new bundle uses `AGPL-3.0-only`. Weights published before stay AGPL-3.0-only, and devices keep accepting that ID for them. HookProbe's own synthetic intel data moved to the HRL in #2450; the build host accepts the HRL ID since #2449 (issue #2447).
+
 **Principle: source visibility is a transparency decision, not a commercial-use grant.**
