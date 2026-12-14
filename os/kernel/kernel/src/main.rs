@@ -9109,6 +9109,8 @@ pub extern "C" fn kmain() -> ! {
         #[cfg(feature = "htpwire")]
         let _ = securechannel::htp_selftest(); // HTP v2 session layer beside the record layer (bench): [P-htp-rec]
         let _ = g19::rekey_selftest(); // W4: rekey + continuity on the G19 tunnel
+        #[cfg(feature = "htpwire")]
+        let _ = g19::htp_selftest(); // HTP v2 (bench): the tunnel as stream 0x13
     }
 
     // --- M4.4 (P19-edge): the ADR-0004 secure-edge OPERATIONAL ENVELOPE on heqk's

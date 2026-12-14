@@ -98,6 +98,9 @@ pub struct Tunnel {
     last_tx_ms: i64,
     since_ms: i64,
     pub stats: Stats,
+    /// HTP v2 framing (bench `htpframe`, ADR 0083): (our index, the PoP's). `None` = the HQT1 framing.
+    #[cfg(feature = "htpframe")]
+    htp: Option<(u32, u32)>,
 }
 
 impl Tunnel {
@@ -111,7 +114,32 @@ impl Tunnel {
         let rx = sess.recv.into_record_rx();
         let tx = RecordTx::new(sess.send.clone(), now_ms, pol);
         sess.wipe();
-        Tunnel { tx, rx, sid, assign: None, last_rx_ms: now_ms, last_tx_ms: now_ms, since_ms: now_ms, stats: Stats::default() }
+        Tunnel {
+            tx,
+            rx,
+            sid,
+            assign: None,
+            last_rx_ms: now_ms,
+            last_tx_ms: now_ms,
+            since_ms: now_ms,
+            stats: Stats::default(),
+            #[cfg(feature = "htpframe")]
+            htp: None,
+        }
+    }
+
+    /// BENCH (`htpframe`, ADR 0083): the tunnel as stream 0x13 of an HTP v2 session whose handshake gave the indices
+    /// `own` (ours) and `peer` (the PoP's). A record is the 8-byte header (type 4, the receiver's index) as AD, the
+    /// explicit sequence, then `0x13 ‖ type ‖ body` sealed. The sequence's high 32 bits are the key epoch, exactly as
+    /// htp-wire's (`[P-htp-rec]`), and an HTP peer follows epochs by the spec (section 7), so the sender may rekey
+    /// from the first record: no CAPS exchange.
+    #[cfg(feature = "htpframe")]
+    #[cfg_attr(not(feature = "htpwire"), allow(dead_code))]
+    pub fn with_htp(sess: Session, now_ms: i64, pol: RekeyPolicy, own: u32, peer: u32) -> Tunnel {
+        let mut t = Self::with_policy(sess, now_ms, pol);
+        t.htp = Some((own, peer));
+        t.tx.arm();
+        t
     }
 
     /// (tx epoch, rx epoch, the peer follows rekeys) — epochs and the next sequence are logged, never keys.
@@ -128,6 +156,10 @@ impl Tunnel {
 
     /// Seal `type ‖ body` into a data datagram payload (`"HQT1" ‖ sid ‖ seq ‖ ct ‖ tag`).
     pub fn seal(&mut self, ty: u8, body: &[u8], out: &mut [u8], now_ms: i64) -> Option<usize> {
+        #[cfg(feature = "htpframe")]
+        if let Some((_, peer)) = self.htp {
+            return self.seal_htp(peer, ty, body, out, now_ms);
+        }
         let mut pt = [0u8; 1600];
         if 1 + body.len() > pt.len() || out.len() < OVERHEAD + 1 + body.len() {
             return None;
@@ -145,35 +177,90 @@ impl Tunnel {
         Some(12 + n)
     }
 
+    /// HTP framing of `seal`: header ‖ seq ‖ sealed(`0x13 ‖ type ‖ body`).
+    #[cfg(feature = "htpframe")]
+    fn seal_htp(&mut self, peer: u32, ty: u8, body: &[u8], out: &mut [u8], now_ms: i64) -> Option<usize> {
+        use crate::securechannel::htp_rec;
+        let mut pt = [0u8; 1600];
+        if 2 + body.len() > pt.len() || out.len() < htp_rec::OVERHEAD + 1 + body.len() {
+            return None;
+        }
+        pt[0] = htp_rec::G19;
+        pt[1] = ty;
+        pt[2..2 + body.len()].copy_from_slice(body);
+        let mut h = [0u8; htp_rec::HEADER];
+        h[0] = htp_rec::TRANSPORT;
+        h[4..].copy_from_slice(&peer.to_le_bytes());
+        let (head, rest) = out.split_at_mut(htp_rec::HEADER);
+        let n = self.tx.seal(&h, &pt[..2 + body.len()], rest, now_ms)?;
+        head.copy_from_slice(&h);
+        self.last_tx_ms = now_ms;
+        if ty == T_DATA {
+            self.stats.tx_data += 1;
+        }
+        Some(htp_rec::HEADER + n)
+    }
+
     /// Open a data datagram payload: authenticated + inside the replay window -> (type, body length in `out`).
-    /// A forgery, a replay or another session's record -> None (counted), and nothing changes.
+    /// A forgery, a replay or another session's record -> None (counted), and nothing changes. Under the HTP
+    /// framing, a record for another index, in the HQT1 framing, or (verified) on another stream is refused too.
     pub fn open(&mut self, dg: &[u8], out: &mut [u8], now_ms: i64) -> Option<(u8, usize)> {
-        if dg.len() < OVERHEAD + 1 || &dg[..4] != MAGIC || dg[4..12] != self.sid {
+        let mut pt = [0u8; 1600];
+        #[cfg(feature = "htpframe")]
+        let got = match self.htp {
+            Some((own, _)) => self.open_htp(own, dg, &mut pt, now_ms),
+            None => self.open_hqt1(dg, &mut pt, now_ms),
+        };
+        #[cfg(not(feature = "htpframe"))]
+        let got = self.open_hqt1(dg, &mut pt, now_ms);
+        // the type at pt[o], the body after it up to n
+        let Some((o, n)) = got.filter(|&(o, n)| n > o && n - o - 1 <= out.len()) else {
             self.stats.rx_bad += 1;
+            return None;
+        };
+        self.last_rx_ms = now_ms;
+        let (ty, body) = (pt[o], &pt[o + 1..n]);
+        out[..body.len()].copy_from_slice(body);
+        match ty {
+            T_ASSIGN => self.assign = parse_assign(body).or(self.assign),
+            T_DATA => self.stats.rx_data += 1,
+            T_CAPS if body.len() == 1 && body[0] & CAPS_REKEY != 0 => self.tx.arm(),
+            _ => {}
+        }
+        Some((ty, body.len()))
+    }
+
+    /// Through the replay window; a stale epoch is counted here, every refusal by the caller.
+    fn rx_open(&mut self, ad: &[u8], rec: &[u8], pt: &mut [u8], now_ms: i64) -> Option<usize> {
+        match self.rx.open(ad, rec, pt, now_ms) {
+            Ok(n) => Some(n),
+            Err(e) => {
+                if e == crate::securechannel::NoiseErr::Stale {
+                    self.stats.rx_stale += 1;
+                }
+                None
+            }
+        }
+    }
+
+    fn open_hqt1(&mut self, dg: &[u8], pt: &mut [u8], now_ms: i64) -> Option<(usize, usize)> {
+        if dg.len() < OVERHEAD + 1 || &dg[..4] != MAGIC || dg[4..12] != self.sid {
             return None;
         }
         let ad = self.ad();
-        let mut pt = [0u8; 1600];
-        let n = match self.rx.open(&ad, &dg[12..], &mut pt, now_ms) {
-            Ok(n) if n >= 1 && n - 1 <= out.len() => n,
-            r => {
-                self.stats.rx_bad += 1;
-                if r == Err(crate::securechannel::NoiseErr::Stale) {
-                    self.stats.rx_stale += 1;
-                }
-                return None;
-            }
-        };
-        self.last_rx_ms = now_ms;
-        let ty = pt[0];
-        out[..n - 1].copy_from_slice(&pt[1..n]);
-        match ty {
-            T_ASSIGN => self.assign = parse_assign(&pt[1..n]).or(self.assign),
-            T_DATA => self.stats.rx_data += 1,
-            T_CAPS if n == 2 && pt[1] & CAPS_REKEY != 0 => self.tx.arm(),
-            _ => {}
+        self.rx_open(&ad, &dg[12..], pt, now_ms).map(|n| (0, n))
+    }
+
+    #[cfg(feature = "htpframe")]
+    fn open_htp(&mut self, own: u32, dg: &[u8], pt: &mut [u8], now_ms: i64) -> Option<(usize, usize)> {
+        use crate::securechannel::htp_rec;
+        let (h, rec) = dg.split_first_chunk::<{ htp_rec::HEADER }>()?;
+        if h[0] != htp_rec::TRANSPORT || h[1..4] != [0; 3] || h[4..] != own.to_le_bytes() {
+            return None;
         }
-        Some((ty, n - 1))
+        let n = self.rx_open(h, rec, pt, now_ms)?;
+        // a verified record on another stream is not the tunnel's
+        (n >= 2 && pt[0] == htp_rec::G19).then_some((1, n))
     }
 
     /// Timers: KEEPALIVE after 15 s without sending; re-handshake after 45 s without hearing anything, or at 24 h.
@@ -659,16 +746,9 @@ pub fn selftest() -> bool {
 /// re-handshake (new session) starts again at epoch 0 with a fresh sid — no key or nonce state survives it.
 #[cfg(feature = "securechannel-selftest")]
 pub fn rekey_selftest() -> bool {
-    use crate::securechannel::{initiator_read_msg2, initiator_write_msg1, responder_read_msg1, responder_write_msg2, REKEY_GRACE_MS};
+    use crate::securechannel::REKEY_GRACE_MS;
     let tv = crate::securechannel::test_vectors();
-    let fp = boot_abi::sha256::digest(&tv.dev.pk[..]);
-    let mk = |irand: &crate::securechannel::InitiatorRandomness| -> Option<(Session, Session)> {
-        let (m1, ipend) = initiator_write_msg1(&tv.dev, &tv.resp.public(), irand, &fp)?;
-        let rpend = responder_read_msg1(&tv.resp, &tv.dev.pk, m1.as_slice()).ok()?;
-        let (m2, rsess) = responder_write_msg2(rpend, &tv.rrand, &0x5445_4E41u64.to_le_bytes())?;
-        let (dsess, _) = initiator_read_msg2(ipend, m2.as_slice()).ok()?;
-        Some((dsess, rsess))
-    };
+    let mk = |irand: &crate::securechannel::InitiatorRandomness| test_sessions(&tv, irand);
     let Some((dsess, rsess)) = mk(&tv.irand) else { return false };
     let pol = RekeyPolicy { max_records: 3, max_bytes: 1 << 30, max_ms: 600_000 };
     let mut dev = Tunnel::with_policy(dsess, 0, pol);
@@ -762,4 +842,92 @@ pub fn send_inner(pkt: &[u8], now_ms: i64, tx: &mut dyn FnMut(&[u8]) -> bool) ->
     let mut f = [0u8; 1700];
     let n = crate::netsvc::build_hs_datagram(r.wan_mac, r.wan_ip, r.gw_mac, cfg.pop, DATA_PORT, &pl[..m], &mut f);
     n > 0 && tx(&f[..n])
+}
+
+/// The device's and the PoP's sessions from one handshake of the shared test vectors (TEST keys).
+#[cfg(feature = "securechannel-selftest")]
+fn test_sessions(tv: &crate::securechannel::TestVectors, irand: &crate::securechannel::InitiatorRandomness) -> Option<(Session, Session)> {
+    use crate::securechannel::{initiator_read_msg2, initiator_write_msg1, responder_read_msg1, responder_write_msg2};
+    let fp = boot_abi::sha256::digest(&tv.dev.pk[..]);
+    let (m1, ipend) = initiator_write_msg1(&tv.dev, &tv.resp.public(), irand, &fp)?;
+    let rpend = responder_read_msg1(&tv.resp, &tv.dev.pk, m1.as_slice()).ok()?;
+    let (m2, rsess) = responder_write_msg2(rpend, &tv.rrand, &0x5445_4E41u64.to_le_bytes())?;
+    let (dsess, _) = initiator_read_msg2(ipend, m2.as_slice()).ok()?;
+    Some((dsess, rsess))
+}
+
+/// `[P-g19-htp]` — BENCH (`htpwire`, ADR 0083): the G19 tunnel as stream 0x13 of an HTP v2 session, against the
+/// Conductor's own session layer (`htp-wire`) as the PoP, keys of the kernel handshake (TEST keys). Both directions
+/// rekey from the first epoch with no CAPS, and each side follows the other's epochs: the kernel's in-session rekey is
+/// the epoch in the header. Refused: another index, a replay, a flipped byte, a verified record on another stream,
+/// the HQT1 framing.
+#[cfg(feature = "htpwire")]
+pub fn htp_selftest() -> bool {
+    use crate::securechannel::htp_rec;
+    use htp_wire::{stream, Inner, Policy, Sender, Session as HtpSession, BODY};
+    const DEV: u32 = 0x0d19_7086; // the device's index
+    const POP: u32 = 0x5e55_100a; // the PoP's index
+    let tv = crate::securechannel::test_vectors();
+    let Some((dsess, rsess)) = test_sessions(&tv, &tv.irand) else { return false };
+    let small = RekeyPolicy { max_records: 3, max_bytes: 1 << 30, max_ms: 600_000 };
+    let mut pop = HtpSession::new(POP, DEV, rsess.send.key_for_test(), rsess.recv.key_for_test(), (), 0);
+    pop.tx = Sender::new(rsess.send.key_for_test(), 0, Policy { max_records: 3, max_bytes: 1 << 30, max_ms: 600_000 });
+    let mut dev = Tunnel::with_htp(dsess, 0, small, DEV, POP);
+    let numbers = htp_rec::G19 == stream::G19;
+    // the PoP opens a device record: the tunnel's (type, body)
+    let pop_open = |pop: &mut HtpSession<()>, d: &[u8], t: i64, ty: u8, body: &[u8]| -> bool {
+        let mut x = [0u8; 1700];
+        x[..d.len()].copy_from_slice(d);
+        match pop.rx.open(t, &mut x[..d.len()]) {
+            Ok(n) => matches!(Inner::parse(&x[BODY..BODY + n]), Ok(Inner::Stream(stream::G19, b)) if b.first() == Some(&ty) && &b[1..] == body),
+            Err(_) => false,
+        }
+    };
+    // the PoP seals (type, body) on `st`
+    let pop_seal = |pop: &mut HtpSession<()>, st: u8, ty: u8, body: &[u8], t: i64, d: &mut [u8; 1700]| -> usize {
+        let mut b = [0u8; 1600];
+        b[0] = ty;
+        b[1..1 + body.len()].copy_from_slice(body);
+        let len = Inner::Stream(st, &b[..1 + body.len()]).write(&mut d[BODY..]).unwrap_or(0);
+        pop.seal(t, d, len).unwrap_or(0)
+    };
+    let (mut dg, mut out) = ([0u8; 1700], [0u8; 1600]);
+
+    // (1) ADDR_REQ: header type 4 with the PoP's index; the crate opens it on stream 0x13
+    let n = dev.seal(T_ADDR_REQ, &[], &mut dg, 1).unwrap_or(0);
+    let addr_req = n == htp_rec::OVERHEAD + 1 && dg[0] == htp_rec::TRANSPORT && dg[4..8] == POP.to_le_bytes() && pop_open(&mut pop, &dg[..n], 1, T_ADDR_REQ, &[]);
+    let replay_up = { let mut x = dg; pop.rx.open(1, &mut x[..n]).is_err() };
+    // (2) ASSIGN from the crate: the tunnel takes the inner address
+    let asg = [198, 18, 0, 7, 32, 198, 18, 0, 1, 0xdc, 0x05]; // 198.18.0.7/32, dns 198.18.0.1, mtu 1500
+    let m = pop_seal(&mut pop, stream::G19, T_ASSIGN, &asg, 2, &mut dg);
+    let assign = dev.open(&dg[..m], &mut out, 2) == Some((T_ASSIGN, 11)) && dev.assign.is_some_and(|a| a.inner == [198, 18, 0, 7] && a.mtu == 1500);
+    let keep = (dg, m);
+    // (3) 10 DATA each way at 3 records per epoch, no CAPS: both senders rekey, both receivers follow
+    let pkt = [0x45u8, 0, 0, 20, 0, 0, 0, 0, 64, 17, 0, 0, 198, 18, 0, 7, 8, 8, 8, 8];
+    let mut flow = true;
+    for t in 10..20i64 {
+        let n = dev.seal(T_DATA, &pkt, &mut dg, t).unwrap_or(0);
+        flow &= pop_open(&mut pop, &dg[..n], t, T_DATA, &pkt);
+        let m = pop_seal(&mut pop, stream::G19, T_DATA, &pkt, t, &mut dg);
+        flow &= dev.open(&dg[..m], &mut out, t) == Some((T_DATA, 20)) && out[..20] == pkt;
+    }
+    let (te, re, armed, _) = dev.epochs();
+    let epochs = te >= 3 && pop.rx.epoch() == te && pop.tx.epoch() >= 3 && re == pop.tx.epoch() && armed;
+    // (4) refused, counted, and the tunnel still works after: a replay of the ASSIGN (an older epoch, past its grace)
+    let bad0 = dev.stats.rx_bad;
+    let replay = dev.open(&keep.0[..keep.1], &mut out, 20_000).is_none();
+    let m = { let t = 20_001; let mut d = [0u8; 1700]; let k = pop_seal(&mut pop, stream::G19, T_DATA, &pkt, t, &mut d); dg = d; k };
+    let other_index = { let mut x = dg; x[4] ^= 1; dev.open(&x[..m], &mut out, 20_001).is_none() };
+    let flipped = { let mut x = dg; x[m - 1] ^= 0x80; dev.open(&x[..m], &mut out, 20_001).is_none() };
+    let hqt1 = { let mut x = [0u8; 1700]; x[..4].copy_from_slice(MAGIC); x[4..12].copy_from_slice(&dev.sid); x[12..12 + m - 8].copy_from_slice(&dg[8..m]); dev.open(&x[..m + 4], &mut out, 20_001).is_none() };
+    let still = dev.open(&dg[..m], &mut out, 20_001) == Some((T_DATA, 20));
+    let m = pop_seal(&mut pop, stream::EXPORT, T_DATA, &pkt, 20_002, &mut dg);
+    let other_stream = dev.open(&dg[..m], &mut out, 20_002).is_none();
+    let counted = dev.stats.rx_bad == bad0 + 5;
+    let pass = numbers && addr_req && replay_up && assign && flow && epochs && replay && other_index && flipped && hqt1 && still && other_stream && counted;
+    arch_aarch64::_print(format_args!(
+        " [P-g19-htp] {} — the G19 tunnel as stream 0x13 of an HTP v2 session (BENCH, off by default; TEST keys), against htp-wire as the PoP: stream number equals the crate's={} | ADDR_REQ: type 4, the PoP's index, opened by the crate on 0x13={}, its replay refused={} | the crate's ASSIGN taken={} | 10 DATA each way at 3 per epoch, no CAPS={}: epochs tx {} rx {}, the crate follows and leads={} | refused and counted: an old-epoch replay={}, another index={}, a flipped byte={}, the HQT1 framing={}, a verified record on another stream={}; the tunnel still opens the next record={} | counted={}\n",
+        if pass { "PASS" } else { "FAIL" }, numbers, addr_req, replay_up, assign, flow, te, re, epochs, replay, other_index, flipped, hqt1, other_stream, still, counted
+    ));
+    pass
 }

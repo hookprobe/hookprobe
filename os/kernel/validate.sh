@@ -341,6 +341,9 @@ case ",$FEATX," in
   *,htpwire,*) PHASES+=("Phtpreach|[P-htp-reach] PASS|impl|Validation|BENCH ONLY (feature htpwire, QEMU only; operator 2026-12-13: bench only first): ADR 0083 step 3. The reach-policy REQ and the operator-signed policy as HTP v2 transport records on stream 0x15 (Conductor #2415): the header is the AEAD AD, the sequence explicit, the answer opened through a replay window. It opens once and its replay is refused; the export stream, another index, a flipped byte and the built framing are refused without parsing; the operator signature still decides. The live metal path (segmetal) takes it only under the HTP header; nothing is switched on.")
 esac
 case ",$FEATX," in
+  *,htpwire,*) PHASES+=("Pg19htp|[P-g19-htp] PASS|impl|Validation|BENCH ONLY (feature htpwire, QEMU only; operator 2026-12-13: bench only first): ADR 0083, the G19 tunnel as stream 0x13 of an HTP v2 session, against the Conductor's htp-wire as the PoP. The header is the AEAD AD; the sequence's high 32 bits are the key epoch, the same as htp-wire's, so both directions rekey from the first epoch with no CAPS exchange and each side follows the other. Refused and counted: an old-epoch replay, another index, a flipped byte, the HQT1 framing, a verified record on another stream. The live tunnel keeps the HQT1 framing; nothing is switched on.")
+esac
+case ",$FEATX," in
   *,wifi-diag,*) PHASES+=("Pwifidiag|[P-wifi-diag] PASS|impl|Validation|BENCH ONLY (feature wifi-diag, forbidden in the shipping flavour): the ARI capability audit parser on the web console takes only allow-listed iovar GETs and GET ioctls (an unknown iovar, a SET ioctl as a read, an over-long scan dwell refused); every change's envelope arg (csa, country, bounce, monitor, scan, ari, ari-to, ari-fail, ari-window) equals policy-sign.py wifi_diag_arg") ;;
 esac
 case ",$FEATX," in
