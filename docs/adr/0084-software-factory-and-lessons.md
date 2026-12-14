@@ -202,7 +202,11 @@ Not measured: number of agents, lines of code, PR counts on their own.
    **Traceability (operator direction 2026-12-13, [ADR 0085](0085-factory-trace-contract.md)):** before harder
    task types (P2) or a live view, every run gets one trace: identity, event envelope, artifact digests, provider
    transfers, cost status and real turn limits. ADR 0085 T0–T3 run alongside the outstanding P0 item.
-2. **P1.** Promote evidence-backed lessons by reviewed PR and see one retrieved in a live run. Checked
+2. **P1.** Promote evidence-backed lessons by reviewed PR and see one retrieved in a live run. **First half done
+   2026-12-14:** lesson 0005 (from run #2426 → #2428) was promoted by the operator in #2435, and the next
+   `docs-fix` run (issue #2436 → run 49350690929 → PR #2437) was given it: its trace records
+   `lessons_injected: ["0005"]` and the fix kept to the one line the issue named, as the lesson says. Still
+   owed below: the exit test, the review step in `autoheal.yml`, the overlap check ahead of the model. Checked
    2026-12-13: the four candidates are about the factory's own machinery, which runs may not edit; promoted, they
    would reach no `docs-fix` run and only a g0 heal run (0002, already enforced). The first retrievable lesson
    should come from a run's own "Lesson to file" block; show the ADR's exit
