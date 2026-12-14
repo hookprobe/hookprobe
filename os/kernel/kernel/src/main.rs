@@ -88,6 +88,7 @@ mod devid;
 mod oui;
 mod lanrelay;
 mod lanport;
+mod dhcpwatch;
 mod inspstats;
 mod mdnsresp;
 mod lanaccess;
@@ -5787,7 +5788,9 @@ fn cm5_p10_probe() {
                                     if apcore::lan_l2_ids(frame, &dh) {
                                         break 'data;
                                     }
+                                    let sp0 = dh.chaddr_spoof;
                                     let act = cyw43::ap_handle_data(frame, &ap.bssid, &our_ip, &pool_base, &client_dns, &mut dh);
+                                    dhcpwatch::observe(frame, act, dh.chaddr_spoof != sp0); // audit E1: events only
                                     // G10: an IPv6 Neighbour Solicitation from one station also goes to the others (as the
                                     // firmware's isolation would swallow it); the frame still continues to heqk's IPv6 LAN below.
                                     if act == 0 && lanrelay::is_ns_mcast(frame) && packet::verdict(frame).1 != packet::DROP {
@@ -6099,7 +6102,10 @@ fn cm5_p10_probe() {
                                                     eth1_ids_drop += 1;
                                                     (0u8, 0usize)
                                                 } else {
-                                                    cyw43::ap_handle_data_into(&ebuf[..n], &lan_mac, &our_ip, &pool_base, &client_dns, &mut dh, &mut erep)
+                                                    let sp0 = dh.chaddr_spoof;
+                                                    let r = cyw43::ap_handle_data_into(&ebuf[..n], &lan_mac, &our_ip, &pool_base, &client_dns, &mut dh, &mut erep);
+                                                    dhcpwatch::observe(&ebuf[..n], r.0, dh.chaddr_spoof != sp0); // audit E1: events only
+                                                    r
                                                 };
                                                 // audit F5: a wired client's Neighbour Solicitation also goes to the stations (as G10 does
                                                 // between stations), with or without a delegated prefix: link-local works across the ports
@@ -9056,6 +9062,7 @@ pub extern "C" fn kmain() -> ! {
         let _ = g19::selftest();
         let _ = g19ctr::selftest(); #[cfg(feature = "kr3")] let _ = g19ctr::cond_selftest(); // kr3: KR-3 CondCtr + CondEpoch
         let _ = rules::rm13_selftest();
+        let _ = dhcpwatch::selftest(); // audit E1 (Neuro doc 103): DHCP starvation / rogue server events
         let _ = rules::rm4_selftest();
         let _ = arilog::selftest();
         let _ = securechannel::rekey_selftest(); // W4: in-session Noise rekey on the record layer

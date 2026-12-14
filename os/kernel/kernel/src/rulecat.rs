@@ -63,6 +63,12 @@ pub fn lookup(id: u16) -> Option<RuleInfo> {
         135 => r("Packet flood toward one LAN host (outside its conversations)", "packet_flood", "T1498.001", SEV_MEDIUM),
         134 => r("TCP flood with no flags set (flood rate)", "tcp_flood", "T1498.001", SEV_MEDIUM),
         136 => r("Overlapping IPv4 fragments dropped (evasion attempt)", "evasion", "", SEV_LOW),
+        137 => r("DHCP starvation (many new clients asking for an address)", "dhcp_starvation", "T1499", SEV_MEDIUM),
+        138 => r("DHCP starvation (many clients never completing their lease)", "dhcp_starvation", "T1499", SEV_MEDIUM),
+        139 => r("DHCP address pool exhausted", "dhcp_starvation", "T1499", SEV_MEDIUM),
+        140 => r("DHCP message flood from one device", "dhcp_flood", "", SEV_LOW),
+        141 => r("Rogue DHCP or DHCPv6 server on the LAN", "rogue_dhcp", "T1557.003", SEV_HIGH),
+        142 => r("DHCP request for another device's address refused (chaddr spoof)", "dhcp_spoof", "", SEV_LOW),
         129 => r("Inspection reduced under load (behaviour detectors paused; no traffic dropped)", "inspection_shed", "", SEV_LOW),
         201 => r("TCP NULL scan", "port_scan", "T1046", SEV_MEDIUM),
         202 => r("TCP FIN scan", "port_scan", "T1046", SEV_MEDIUM),
@@ -88,5 +94,5 @@ pub fn lookup_or_generic(id: u16) -> RuleInfo {
 /// `events::Event::src`) or, for rule 129 (inspection shed), a count of frames (audit D8, 2026-12-09: it was
 /// rendered and attributed as an address).
 pub fn src_is_mac_hash(id: u16) -> bool {
-    matches!(id, 121..=123 | 129)
+    matches!(id, 121..=123 | 129 | 137..=142)
 }
