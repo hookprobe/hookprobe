@@ -275,6 +275,10 @@ namespace and refuse a lower one. The owner's devices sign checkpoints (namespac
 the node stores them append-only and serves them to other devices, so a device that was offline can tell a
 rollback from a restore the owner made.
 
+**Built (2026-12-14):** the client's half of the first sentence only, `hsp_client::Newest`. A restore makes a
+higher root generation, so it is never mistaken for a rollback by this check. The signed checkpoints are not
+built: they need the devices' keys.
+
 ## 9a. Execution model: a sans-IO core
 
 The HSP core never performs I/O itself. It is a state machine driven by events (a datagram arrived, a block

@@ -83,6 +83,46 @@ pub enum Error {
     Size,
     /// The transfer is over (it finished or failed); nothing more to send.
     Over,
+    /// The node answered from a root older than one this client has seen ([`Newest`]): the highest seen, and
+    /// the one answered.
+    Rollback { seen: u64, answered: u64 },
+}
+
+/// The newest root generation this client has seen from its node (`hsp-v1-spec.md`, section 9).
+///
+/// A node's root generation only ever grows: every commit, delete, snapshot and restore makes a higher one. A
+/// node that answers from a lower one is serving an older state of the volume, and [`Newest::see`] refuses it.
+///
+/// - The caller gives it every root generation an answer carries: [`Status::root_generation`],
+///   [`Page::root_generation`], and what [`deleted`], [`snapshot_gone`] and [`snapshot_restored`] return.
+/// - **It must outlive the session.** The shell stores [`Newest::get`] with the node's identity and starts from
+///   it again ([`Newest::from`]). A client that starts from 0 after every restart notices nothing.
+/// - **What it does not catch:** a node that keeps its root generation growing while it serves an older version
+///   of one object, and a first contact (nothing seen yet). The first needs the owner's signed checkpoints,
+///   which are not built; until then a shell also keeps each object's generation in its index and compares.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Newest(u64);
+
+impl Newest {
+    /// Start from what was stored (0: this node was never seen).
+    pub fn from(seen: u64) -> Self {
+        Self(seen)
+    }
+
+    /// The highest root generation seen: what the shell stores.
+    pub fn get(&self) -> u64 {
+        self.0
+    }
+
+    /// A root generation the node answered. Lower than one seen before is [`Error::Rollback`], and nothing of
+    /// that answer is to be used. Otherwise it is remembered.
+    pub fn see(&mut self, root_generation: u64) -> Result<(), Error> {
+        if root_generation < self.0 {
+            return Err(Error::Rollback { seen: self.0, answered: root_generation });
+        }
+        self.0 = root_generation;
+        Ok(())
+    }
 }
 
 /// Writes requests: the namespace and the request numbers.

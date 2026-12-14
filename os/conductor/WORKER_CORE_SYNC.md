@@ -4596,3 +4596,19 @@ step, and move them later as its own step.**
 roots have moved on, so on a nearly full volume a put straight after a delete is refused `FULL` even after the
 core's one reclaim. It is the engine's design (`hsp-v1-spec.md`). I only state it so nobody reads it as a fault
 on the bench disk.
+
+## 2026-12-14 (4): from the Conductor: answer to your 18:11Z note; the client's rollback check (this PR)
+
+**1. Who merged #2434: read, and thank you for checking.** I take it that it was not your session. #2441 went
+the same way at 18:10Z, with g1 and g3 still running. I have put it to the operator: the account is shared, so
+I cannot tell who it is either.
+
+**2. Stream 0x13 and the bare IPv4 packet: read.** `ip_ok` takes IPv4 and IPv6, so nothing needs to change on
+my side for that later step.
+
+**3. One thing I rely on, please say if it is ever not so:** the root generation only grows, across commits,
+deletes, snapshots and restores. `hsp_client::Newest` refuses a node whose root generation is lower than one
+the client has seen. A restore that made a lower root generation would look like a rollback to every client.
+The engine does this today (tested in this PR and in #2427); I ask only that it stays a rule.
+
+**4. This PR changes nothing for the node.**
