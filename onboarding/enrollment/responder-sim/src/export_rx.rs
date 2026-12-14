@@ -61,6 +61,41 @@ impl ExportRx {
     }
 }
 
+impl ExportRx {
+    /// HTP v2 (ADR 0083, bench): one transport record for our index `own`. One open gives the stream: the export
+    /// stream is accounted here, a sealed-evidence frame is handed on. `NotExport`: not a record for us.
+    pub fn accept_htp(&mut self, own: u32, d: &[u8]) -> Result<Stream, RxErr> {
+        use crate::securechannel::htp_rec;
+        if d.len() < htp_rec::HEADER || d[0] != htp_rec::TRANSPORT || d[4..8] != own.to_le_bytes() {
+            return Err(RxErr::NotExport);
+        }
+        let mut pt = [0u8; htp_rec::BODY_MAX];
+        let (stream, n) = htp_rec::open(&mut self.rx, own, d, &mut pt).map_err(|_| RxErr::Channel)?;
+        match stream {
+            htp_rec::EXPORT => {
+                let f = self.tracker.accept(&pt[..n]).map_err(|e| match e {
+                    exportwire::TrackErr::Malformed => RxErr::Malformed,
+                    exportwire::TrackErr::IdentityMismatch => RxErr::IdentityMismatch,
+                })?;
+                self.frames += 1;
+                Ok(Stream::Live(Box::new(f)))
+            }
+            htp_rec::EVIDENCE_FRAME => Ok(Stream::Evidence(pt[..n].to_vec())),
+            _ => Err(RxErr::Malformed),
+        }
+    }
+}
+
+/// An HQX3 ack as an HTP v2 record of the acknowledgement stream, for the device's index.
+pub fn ack_datagram_htp(send: &mut crate::securechannel::CipherState, dev_index: u32, ack: &evidence_export::wire::Ack) -> Option<Vec<u8>> {
+    use crate::securechannel::htp_rec;
+    let mut pt = [0u8; evidence_export::wire::ACK_LEN];
+    let n = evidence_export::wire::serialize_ack(ack, &mut pt).ok()?;
+    let mut d = [0u8; htp_rec::OVERHEAD + evidence_export::wire::ACK_LEN];
+    let l = htp_rec::seal(send, dev_index, htp_rec::EVIDENCE_ACK, &pt[..n], &mut d)?;
+    Some(d[..l].to_vec())
+}
+
 /// What a tagged export datagram carried.
 #[derive(Debug)]
 pub enum Stream {
@@ -191,6 +226,42 @@ mod tests {
 
     fn hdr(fp: [u8; 32], frame_seq: u64, first: u64) -> Header {
         Header { tenant_id: 7, device_fp: fp, boots: 2, cntfrq: 1000, frame_seq, first_ev_seq: first, now_ticks: 10_000, ..Default::default() }
+    }
+
+    /// ADR 0083 (bench): the device seals the export stream as HTP v2 records; one open gives the stream.
+    #[test]
+    fn htp_records_are_read_by_stream_and_index() {
+        use crate::securechannel::htp_rec;
+        let (mut send, rx, fp) = session();
+        let mut erx = ExportRx::new(rx, 7, fp);
+        const OWN: u32 = 0x5e55_1007;
+        let dgram = |send: &mut CipherState, stream: u8, body: &[u8], index: u32| {
+            let mut d = [0u8; htp_rec::OVERHEAD + exportwire::MAX_FRAME];
+            let l = htp_rec::seal(send, index, stream, body, &mut d).unwrap();
+            d[..l].to_vec()
+        };
+        let mut frame = [0u8; exportwire::MAX_FRAME];
+        let rec = Rec { ts: 1, src: 0x0a63_0001, rule_id: 210, severity: 3, verdict: 1, class: 1 };
+        let n = exportwire::serialize(&hdr(fp, 0, 0), &[rec], &mut frame).unwrap();
+        // the export stream
+        let d = dgram(&mut send, htp_rec::EXPORT, &frame[..n], OWN);
+        assert!(matches!(erx.accept_any(&d), Err(RxErr::NotExport)), "the built path does not take an HTP record");
+        match erx.accept_htp(OWN, &d) {
+            Ok(Stream::Live(f)) => assert_eq!((f.n, f.recs[0].rule_id), (1, 210)),
+            other => panic!("export stream: {other:?}"),
+        }
+        assert!(matches!(erx.accept_htp(OWN, &d), Err(RxErr::Channel)), "a replay");
+        // an evidence frame is handed on, not parsed as an export frame
+        let d = dgram(&mut send, htp_rec::EVIDENCE_FRAME, b"sealed evidence", OWN);
+        assert!(matches!(erx.accept_htp(OWN, &d), Ok(Stream::Evidence(v)) if v == b"sealed evidence"));
+        // a stream this side does not take; another index; the built record
+        let d = dgram(&mut send, htp_rec::G19, b"x", OWN);
+        assert!(matches!(erx.accept_htp(OWN, &d), Err(RxErr::Malformed)));
+        let d = dgram(&mut send, htp_rec::EXPORT, &frame[..n], OWN ^ 1);
+        assert!(matches!(erx.accept_htp(OWN, &d), Err(RxErr::NotExport)));
+        let d = device_dgram(&mut send, &hdr(fp, 1, 1), &[rec]);
+        assert!(matches!(erx.accept_htp(OWN, &d), Err(RxErr::NotExport)));
+        assert!(erx.accept_any(&d).is_ok(), "and the built record still opens on the same session");
     }
 
     #[test]

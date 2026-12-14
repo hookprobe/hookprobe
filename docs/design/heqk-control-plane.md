@@ -454,3 +454,25 @@ exporter, off by default in every build, and nothing outside the gate turns it o
 
 **Not built yet:** the sealed-evidence frames and their acknowledgements (0x11, 0x12), the G19 tunnel (0x13), the
 matching side in `onboarding/enrollment/responder-sim`, and anything that turns a switch on.
+
+## HTP v2 under the control channel, bench step 2b, part 2: the enrollment simulator (2026-12-14)
+
+`onboarding/enrollment/responder-sim --live --htp` speaks the new framing; without the flag it is unchanged.
+
+- The framing code (`securechannel::htp_hs`, `htp_rec`) is under its own feature, `htpframe`, so the simulator
+  compiles it from the shared `securechannel.rs` without linking the Conductor's crate. The kernel's `htpwire`
+  pulls `htpframe`; both are in the shipping guard's forbidden list.
+- Handshake: only a type-1 datagram is a fragment of a msg1, and its index names the device; msg2 goes back as
+  type 2 under the device's index with the simulator's own (fresh per session, never 0).
+- Records: one open gives the stream. The export stream is accounted as before; a sealed-evidence frame is handed
+  to the evidence receiver, and its acknowledgement goes back as a record of stream 0x12 for the device's index.
+- Tests: `cargo test` (a session's HTP records by stream and index: export, evidence, an unknown stream, another
+  index, a replay, and the built record still opening on the same session) and `--selftest` (both handshake
+  messages through the headed framing).
+
+**Not served in this mode: the reach policy.** Its request and answer are sealed today with an empty associated
+data and the implicit in-order counter, and HTP v2's list has no stream for them. Asked of the Conductor on #1815
+(2026-12-14); until a number is agreed the simulator's HTP mode does the handshake, export and evidence only.
+
+**Not shown: a device against the simulator in this format.** That needs the CM5 with a bench image that turns
+the switches on; the CM5 is not restarted while the doc 100 window is open.
