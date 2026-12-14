@@ -653,7 +653,8 @@ class WorkflowTrace(unittest.TestCase):
             self.assertIn(must, readme, must)
         with open(os.path.join(ROOT, "docs", "adr", "0085-factory-trace-contract.md")) as f:
             adr = f.read()
-        self.assertRegex(adr, r"\| T1 🟡 built, not yet seen live \|")
+        # The T1 row states its status: built and awaiting a live run, or seen live with the run that showed it.
+        self.assertRegex(adr, r"\| T1 (🟡 built, not yet seen live|✅ seen live: run \d+ [^|]*) \|")
         with open(os.path.join(ROOT, "docs", "factory", "traces", "README.md")) as f:
             self.assertIn("live trace", f.read())
 
