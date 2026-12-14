@@ -26,6 +26,11 @@ Run limits (ADR 0085 D6): the agent is started with `--max-turns HEAL_MAX_TURNS`
 --verbose`; tools/factory/agentstream.py counts its tool calls and stops it past HEAL_MAX_TOOL_CALLS. A run at
 either limit ends `stopped_at_limit` and nothing it produced is kept or proposed. A run that was stopped wrote no
 result line, so its cost is not reported (null), never 0.
+
+Trace (ADR 0085 T3): with `--trace FILE` (autoheal.yml's agent job: $RUNNER_TEMP/trace/agent.jsonl) the loop writes
+the job's events with tools/ci/heal/heal_trace.py: context.assembled, model.request, the agent's tool calls,
+model.result, patch.created (with `touches_kernel`), the guard and gate run here, and run.blocked when no model
+was started or the run stopped at a limit. A trace that cannot be written never changes what the loop does.
 """
 import argparse
 import datetime
@@ -42,6 +47,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))   # tools/ci/heal �
 sys.path.insert(0, HERE)
 import classify  # noqa: E402  (sibling module)
 import autofix_guard  # noqa: E402
+import heal_trace  # noqa: E402  (ADR 0085 T3: the agent job's events)
 
 
 
@@ -170,7 +176,9 @@ def lessons_for(decision):
             sys.path.pop(0)
 
 
-def render_prompt(decision, log_text):
+def render_prompt(decision, log_text, parts=None):
+    """The agent's prompt. `parts`, when given, receives what went into it (the trace, ADR 0085 D3): the template,
+    the lessons block, the failure evidence and the log tail."""
     with open(os.path.join(HERE, "prompt.md")) as f:
         t = f.read()
     prot = ", ".join(autofix_guard.load_protected())
@@ -181,6 +189,8 @@ def render_prompt(decision, log_text):
            "LOG_TAIL": tail, "PROTECTED": prot, "MAX_LINES": str(autofix_guard.MAX_LINES),
            "MAX_FILES": str(autofix_guard.MAX_FILES),
            "LESSONS": lessons_for(decision) or "(none recorded for this gate or signature)"}
+    if parts is not None:
+        parts.update(template=t, lessons=rep["LESSONS"], evidence=rep["EVIDENCE"], log_tail=tail)
     for k, v in rep.items():
         t = t.replace("{{" + k + "}}", v)
     return t
@@ -254,13 +264,16 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
             raise subprocess.TimeoutExpired(cmd[:1], timeout)   # what subprocess.run(timeout=) raised before
         limit, why = STREAM.limit_reason(o, HEAL_MAX_TURNS, HEAL_MAX_TOOL_CALLS)
         if COST is not None:
-            log, cost_usd, usage, _ = COST.stream_log(o)
+            log, cost_usd, usage, subtype = COST.stream_log(o)
         else:
             log, cost_usd, usage = (o["text_tail"] or "")[-4000:] + (o["stderr_tail"] or "")[-2000:], None, None
+            subtype = None
         if limit == "tool_calls":
             cost_usd, usage = None, None   # stopped mid-turn: the result line was never written
         return o["exit_code"], log, dict({"cost_usd": cost_usd, "usage": usage, "limit": limit, "limit_reason": why,
-                                          "tool_calls": o["tool_calls"], "turns": o["turns"]}, **extra)
+                                          "tool_calls": o["tool_calls"], "turns": o["turns"], "subtype": subtype,
+                                          "model_reported": (o.get("init") or {}).get("model"),
+                                          "trace_ok": o.get("trace_ok")}, **extra)
     p = subprocess.run(cmd, cwd=wt, env=env, capture_output=True, text=True, timeout=timeout)
     if COST is None:
         return p.returncode, (p.stdout or "")[-4000:] + (p.stderr or "")[-2000:], \
@@ -275,13 +288,16 @@ def autofix(decision, log_text, args, state, outdir):
     if st["attempts"] >= args.max_attempts:
         return {"status": "budget_exhausted", "detail": f"{st['attempts']} attempt(s) already — escalate to a human"}
     n = st["attempts"] + 1
-    prompt = render_prompt(decision, log_text)
+    jt = getattr(args, "jt", None)
+    parts = {}
+    prompt = render_prompt(decision, log_text, parts=parts)
     pf = os.path.join(outdir, f"{sig}.prompt.md")
     df = os.path.join(outdir, f"{sig}.decision.json")
     with open(pf, "w") as f:
         f.write(prompt)
     with open(df, "w") as f:
         json.dump(decision, f, indent=2)
+    sent, made_from = heal_trace.context(jt, decision, parts, pf)
     if args.agent == "none":
         return {"status": "dry_run", "detail": f"prompt rendered: {pf}"}   # a dry run spends no attempt
     # The optional model gateway, checked before an attempt is spent: a configuration that is incomplete or
@@ -311,12 +327,35 @@ def autofix(decision, log_text, args, state, outdir):
     emit_invoked(True)          # now, not at exit: a job timeout mid-agent must still count
     if gw["on"]:
         emit_gateway()          # now as well: a free model is not charged, whatever happens next
-    tr = None
-    if getattr(args, "trace", None) and STREAM is not None:
+    tr = mspan = req = route = None
+    if jt is not None and args.agent == "claude" and FACTORY_RUN is not None:
+        # D4: where the prompt goes, as what, before it goes. The tool calls are children of this model call.
+        try:
+            route = heal_trace.model_route(gw)
+            mspan, req = FACTORY_RUN._model_request(jt, "agent", route, sent, {
+                "max_turns": HEAL_MAX_TURNS, "max_tool_calls": HEAL_MAX_TOOL_CALLS,
+                "budget_usd": None if gw["on"] else float(os.environ.get("HEAL_MAX_BUDGET_USD", "5"))})
+            if mspan:
+                tr = jt.stream_config(mspan)
+        except Exception as e:  # noqa: BLE001  (D8)
+            jt.problem(f"model.request was not recorded ({type(e).__name__})")
+    elif getattr(args, "trace", None) and STREAM is not None and jt is None:
         tr = STREAM.trace_config(args.trace, "heal", decision["gate"], f"signature:{sig}")
-    rc, agent_out, spend = invoke_agent(args.agent, wt, pf, df, args.agent_timeout, **({"trace": tr} if tr else {}))
+    try:
+        rc, agent_out, spend = invoke_agent(args.agent, wt, pf, df, args.agent_timeout, **({"trace": tr} if tr else {}))
+    except subprocess.TimeoutExpired:
+        model_result(jt, mspan, req, route, "failed", {"exit_code": None, "limit": None,
+                                                       "limit_reason": f"the agent did not finish in {args.agent_timeout} s"},
+                     {"cost_usd": None, "usage": None}, gw)
+        raise
     if gw["on"]:
         spend = dict(spend, cost_usd=0.0)   # recorded as 0 whatever the client estimated (gateway.py says why)
+    if route is not None:
+        ok = rc == 0 and spend.get("subtype") in (None, "", "success") and not spend.get("limit")
+        model_result(jt, mspan, req, route, "blocked" if spend.get("limit") else "ok" if ok else "failed", {
+            "num_turns": spend.get("turns"), "tool_calls": spend.get("tool_calls"),
+            "result_subtype": spend.get("subtype") or None, "exit_code": rc, "limit": spend.get("limit"),
+            "limit_reason": spend.get("limit_reason") or None, "trace_ok": spend.get("trace_ok")}, spend, gw)
     with open(os.path.join(outdir, f"{sig}-a{n}.agent.log"), "w") as f:
         f.write(agent_out)
     args.agent_costs = getattr(args, "agent_costs", []) + [spend["cost_usd"]]
@@ -333,6 +372,7 @@ def autofix(decision, log_text, args, state, outdir):
         for fn in ("AUTOFIX-BLOCKED.md", "AUTOFIX-NOTES.md"):
             read_agent_file(os.path.join(wt, fn))
         res.update(status="stopped_at_limit", detail=spend["limit_reason"])
+        heal_trace.blocked(jt, "limit", spend["limit_reason"], limit=spend["limit"], kept="nothing")
         return res
     if rc != 0:
         # An agent that errored (auth, credit, crash, budget cap) must never read as "no_change".
@@ -356,6 +396,12 @@ def autofix(decision, log_text, args, state, outdir):
     msg = f"autofix({decision['category']}): heal {decision['gate']} [{sig}]\n\n{notes}\n\nGenerated-by: tools/ci/heal (ADR 0063)"
     sh(GIT + ["-c", f"user.name={AUTOFIX_NAME}", "-c", f"user.email={AUTOFIX_EMAIL}",
               "commit", "-q", "--no-verify", "-m", msg], cwd=wt, check=True)
+    # The patch, once: the trace names these bytes, and --emit-patch hands on the same bytes.
+    patch = sh(GIT + ["format-patch", "-1", "--stdout", "HEAD"], cwd=wt, check=True).stdout
+    paths = [ln for ln in sh(GIT + ["diff", "--name-only", base, "HEAD"], cwd=wt).stdout.splitlines() if ln]
+    res["touches_kernel"] = heal_trace.touches_kernel(paths)
+    patch_d = heal_trace.patch_created(jt, patch.encode("utf-8"), notes, made_from, (req or {}).get("event_id"),
+                                       base, paths)
     # The guard and its policy come from the TRUSTED tree running this loop (HERE), never from the
     # worktree the agent just edited — otherwise an agent could rewrite the guard to pass itself.
     g = sh([sys.executable, "-I", os.path.join(HERE, "autofix_guard.py"), "--base", base,
@@ -366,9 +412,11 @@ def autofix(decision, log_text, args, state, outdir):
     flags = [l.strip()[5:] for l in g.stdout.splitlines() if l.startswith("  FLAG ")]
     res["guard_flags"] = flags
     if g.returncode != 0:
+        heal_trace.checks(jt, patch_d, g.stdout)
         res.update(status="rejected_by_guard", detail=g.stdout.strip()[-1500:])
         return res
     grc, _, gout = run_gates(decision["gate"], wt, os.path.join(wt, "out", "ci"))
+    heal_trace.checks(jt, patch_d, g.stdout, decision["gate"], grc)
     res["regate_tail"] = "\n".join(gout.splitlines()[-15:])
     if trusted_snapshot() != before:  # the re-gate builds/runs the agent's code (build.rs, tests)
         res.update(status="tamper_detected", detail="trusted machinery changed during the gate re-run — aborted")
@@ -381,9 +429,8 @@ def autofix(decision, log_text, args, state, outdir):
         # CI job split: this job holds no write token; the propose job applies this patch to a clean
         # checkout, re-runs the trusted guard there, and only then pushes (autoheal.yml).
         os.makedirs(args.emit_patch, exist_ok=True)
-        patch = sh(GIT + ["format-patch", "-1", "--stdout", "HEAD"], cwd=wt, check=True).stdout
-        with open(os.path.join(args.emit_patch, "autofix.patch"), "w") as f:
-            f.write(patch)
+        with open(os.path.join(args.emit_patch, "autofix.patch"), "wb") as f:
+            f.write(patch.encode("utf-8"))
         with open(os.path.join(args.emit_patch, "meta.json"), "w") as f:
             json.dump({"branch": branch, "base": base, "signature": sig, "gate": decision["gate"],
                        "category": decision["category"], "notes": notes, "guard_flags": flags,
@@ -405,6 +452,17 @@ def autofix(decision, log_text, args, state, outdir):
                     "--label", "autofix"], cwd=wt)
             res["pr"] = (p.stdout or p.stderr).strip()
     return res
+
+
+def model_result(jt, span, req, route, status, attrs, spend, gw):
+    """model.result (D5): usage and the cost with its status, in the model call's span. Never raises."""
+    if jt is None or span is None or route is None or FACTORY_RUN is None:
+        return
+    try:
+        a = dict({"usage": spend.get("usage"), "cost": FACTORY_RUN.cost_record(spend.get("cost_usd"), gw["on"])}, **attrs)
+        FACTORY_RUN._model_result(jt, span, req, "agent", route, status, a, spend.get("model_reported"))
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"model.result was not recorded ({type(e).__name__})")
 
 
 def lesson_stub(wt, base, gate, sig):
@@ -439,6 +497,19 @@ def emit_gateway():
             f.write("gateway=true\n")
 
 
+# Outcomes in which no model was started: the agent job's trace says so with run.blocked.
+NO_MODEL = ("transient_cleared", "rerun_still_red_escalate", "escalated_to_human", "budget_exhausted",
+            "gateway_misconfigured", "dry_run")
+
+
+def emit_status(statuses):
+    """Tell autoheal.yml how the loop ended (the record job's run.ended names it). A plain word list."""
+    gho = os.environ.get("GITHUB_OUTPUT")
+    if gho:
+        with open(gho, "a") as f:
+            f.write("status=" + ",".join(s for s in statuses if s.replace("_", "").isalnum()) + "\n")
+
+
 def emit_invoked(invoked):
     """Tell autoheal.yml whether an agent actually ran. Only then does its `record` job count an
     attempt: a missing model key or a gate that was already green must not spend the budget."""
@@ -461,11 +532,13 @@ def main() -> int:
     ap.add_argument("--emit-patch", help="write the proposed fix as a patch + meta.json here (CI job split)")
     ap.add_argument("--wt-root", default=os.path.join(tempfile.gettempdir(), f"hookprobe-heal-{os.getuid()}"),
                     help="where autofix worktrees are created (outside the repository)")
-    ap.add_argument("--trace", help="append the agent's tool.invoked / tool.completed events (ADR 0085) to this "
-                                    "file; a trace that cannot be written never fails the run")
+    ap.add_argument("--trace", help="this job's trace file (ADR 0085 T3): the context, the model call and its tool "
+                                    "calls, the patch and the checks run here; a trace that cannot be written never "
+                                    "fails the run")
     ap.add_argument("--out", default=os.path.join(os.environ.get("CI_OUT", os.path.join(ROOT, "out", "ci")), "heal"))
     a = ap.parse_args()
     a.agent_invoked = False
+    a.jt = heal_trace.job_trace(a.trace, "agent")
     os.makedirs(a.out, exist_ok=True)
     state_p = os.path.join(a.out, "state.json")
     state = json.load(open(state_p)) if os.path.exists(state_p) else {}
@@ -478,6 +551,8 @@ def main() -> int:
         if rc == 0:
             print("[heal] all gates green — nothing to heal")
             emit_invoked(False)
+            emit_status(["already_green"])
+            heal_trace.blocked(a.jt, "already_green", f"gate(s) {a.gates} passed when re-run here: nothing to heal")
             return 0
     decisions = classify.classify_results(results)
     doc = json.load(open(results))
@@ -486,6 +561,8 @@ def main() -> int:
     for d in decisions:
         log_text = open(logs.get(d["gate"], ""), errors="replace").read() if os.path.exists(logs.get(d["gate"], "")) else ""
         print(f"[heal] {d['gate']}: {d['category']} -> {d['action']} ({d['signature']})")
+        if a.jt is not None and a.jt.signature is None:
+            a.jt.set_signature(d["signature"])   # outside autoheal.yml ($SIG unset): the local classification
         if d["action"] == "rerun":
             rc, _, _ = run_gates(d["gate"], ROOT, os.path.join(a.out, "rerun"))
             r = {"status": "transient_cleared" if rc == 0 else "rerun_still_red_escalate"}
@@ -498,12 +575,15 @@ def main() -> int:
                 r = {"status": "harness_error", "detail": f"{type(e).__name__}: {str(e)[-1200:]}"}
         else:
             r = {"status": "escalated_to_human", "detail": "classified as a decision, not a defect"}
+        if r["status"] in NO_MODEL:
+            heal_trace.blocked(a.jt, r["status"], r.get("detail", ""), gate=d["gate"], local_signature=d["signature"])
         r.update(decision=d, ts=now())
         state.setdefault(d["signature"], {"attempts": 0, "history": []})["history"].append(
             {"ts": r["ts"], "status": r["status"]})
         report.append(r)
         print(f"[heal]   => {r['status']}")
     emit_invoked(a.agent_invoked)
+    emit_status([r["status"] for r in report])
     with open(state_p, "w") as f:
         json.dump(state, f, indent=2)
     with open(os.path.join(a.out, "report.json"), "w") as f:

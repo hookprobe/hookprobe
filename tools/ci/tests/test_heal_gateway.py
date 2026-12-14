@@ -308,9 +308,7 @@ class Workflow(unittest.TestCase):
 
     def record(self, **env):
         script = self.jobs["record"]["steps"][-1]["run"]
-        script = script.replace("${{ github.run_id }}", "77").replace("${{ needs.triage.outputs.issue }}", "10") \
-                       .replace("${{ github.repository }}", "o/r")
-        self.assertNotIn("${{", script)
+        self.assertNotIn("${{", script)                              # every value arrives through env:
         with tempfile.TemporaryDirectory() as t:
             os.makedirs(os.path.join(t, "bin"))
             gh = os.path.join(t, "bin", "gh")
@@ -318,6 +316,7 @@ class Workflow(unittest.TestCase):
                 f.write('#!/bin/bash\nwhile [ $# -gt 0 ]; do if [ "$1" = "--body-file" ]; then cp "$2" "$POSTED"; fi; shift; done\n')
             os.chmod(gh, 0o755)
             e = {"PATH": os.path.join(t, "bin") + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": t,
+                 "GITHUB_RUN_ID": "77", "GITHUB_REPOSITORY": "o/r", "ISSUE": "10",
                  "POSTED": os.path.join(t, "posted.md"), "R_AGENT": "success", "R_PROPOSED": "true",
                  "R_REGATE": "success", "R_PROPOSE": "success", "R_COST": "", "R_GATEWAY": ""}
             e.update(env)

@@ -53,10 +53,19 @@ class Workflow(unittest.TestCase):
         outs = self.jobs["agent"]["outputs"]
         self.assertIn("steps.key.outputs.ok", outs["key_ok"])
         self.assertIn("steps.heal.outputs.invoked", outs["invoked"])
-        cond = self.jobs["record"]["if"]
+        # The record job runs whenever triage ran (it publishes the trace, ADR 0085 T3); the attempt comment, its
+        # last step, is posted only when a model ran.
+        self.assertEqual(self.jobs["record"]["if"], "always() && needs.triage.result != 'skipped'")
+        comment = self.jobs["record"]["steps"][-1]
+        self.assertIn("gh issue comment", comment["run"])
+        cond = comment["if"]
+        self.assertIn("always()", cond)
+        self.assertIn("needs.triage.outputs.issue != ''", cond)
         self.assertIn("needs.agent.outputs.key_ok == 'true'", cond)
         self.assertIn("needs.agent.outputs.invoked == 'true'", cond)
         self.assertNotIn("needs.agent.result != 'skipped'", cond)
+        self.assertNotIn("||", cond)
+        self.assertEqual(sum("gh issue comment" in str(st.get("run", "")) for st in self.jobs["record"]["steps"]), 1)
 
     def test_agent_and_regate_install_syft_for_g4(self):
         for j in ("agent", "regate"):

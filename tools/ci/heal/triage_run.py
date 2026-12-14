@@ -11,13 +11,16 @@ Called by .github/workflows/autoheal.yml on `workflow_run: completed` (failure).
      link instead of a new issue) and counts prior autofix attempts from that issue,
   5. emits the decision for the next jobs as GITHUB_OUTPUT: action / gate / signature /
      attempts / issue / is_default_branch / spend_ok (the monthly dollar cap, ADR 0084 D9) /
-     model_ok (the optional model gateway's two repository variables are unset, or both valid).
+     model_ok (the optional model gateway's two repository variables are unset, or both valid),
+  6. with --trace FILE, writes the triage job's events (ADR 0085 T3, tools/ci/heal/heal_trace.py): the failure
+     it claimed, the budget arithmetic, and why no agent starts when none does. A trace problem never changes
+     the decision.
 
 SECURITY: workflow_run executes with repository secrets, so this script — and everything the
 autoheal workflow runs — comes from the DEFAULT branch. Logs of the failing run are treated as
 untrusted DATA (regex-classified, quoted into issues), never executed.
 
-    triage_run.py --repo owner/name --run-id N [--dry-run] [--logs-dir DIR]
+    triage_run.py --repo owner/name --run-id N [--dry-run] [--logs-dir DIR] [--trace FILE]
 """
 import argparse
 import json
@@ -144,14 +147,16 @@ def should_file_issues(run, default_branch):
     return run.get("head_branch") == default_branch and run.get("event") in ("push", "schedule", "workflow_dispatch")
 
 
-def spend_allows(repo: str, gh_fn=None, env=None) -> tuple:
+def spend_allows(repo: str, gh_fn=None, env=None, facts=None) -> tuple:
     """(ok, reason). The monthly dollar cap on model spend, heal and factory runs together (ADR 0084 D9):
     tools/factory/run.py sums what each run's record comment says it cost, and a run that reported no cost is
     counted at its per-run cap. The limit is vars.FACTORY_MAX_USD_PER_MONTH (default 300).
 
     FAIL CLOSED, as the attempt count is: when that count cannot be read triage fails and no agent starts.
     Here an unreadable sum is `False` with the reason, so the issue is still filed and only the agent is
-    skipped. A soft control; the hard limit is the one on the model key."""
+    skipped. A soft control; the hard limit is the one on the model key.
+
+    `facts`, when given, receives the arithmetic the answer came from (the trace's budget.checked, ADR 0085)."""
     env = os.environ if env is None else env
     fdir = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
     try:
@@ -161,7 +166,13 @@ def spend_allows(repo: str, gh_fn=None, env=None) -> tuple:
         since = factory_run.month_start()
         spend = factory_run.month_spend(factory_run.fetch_comments(repo, since, gh_fn or gh), since, None,
                                         factory_run.run_caps(env))
-        why = factory_run.usd_cap_reason(spend, factory_run.max_usd(env.get("FACTORY_MAX_USD_PER_MONTH", "")))
+        limit = factory_run.max_usd(env.get("FACTORY_MAX_USD_PER_MONTH", ""))
+        why = factory_run.usd_cap_reason(spend, limit)
+        if facts is not None:
+            facts.update(since=since, usd_reported=round(spend["usd"], 4), usd_capped=round(spend["usd_capped"], 4),
+                         usd_cap=limit, per_run_caps=spend["caps"],
+                         unreported_runs={k: spend[k]["unreported"] for k in ("heal", "factory")},
+                         runs_this_month={k: spend[k]["runs"] for k in ("heal", "factory")})
         return (not why), why
     except Exception as e:  # noqa: BLE001
         return False, f"the monthly model spend could not be established ({type(e).__name__}: {str(e)[:200]})"
@@ -200,6 +211,7 @@ def main() -> int:
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--logs-dir", default="out/ci/triage")
     ap.add_argument("--dry-run", action="store_true", help="classify only; no issues")
+    ap.add_argument("--trace", help="this job's trace file (ADR 0085 T3); a trace problem never fails triage")
     a = ap.parse_args()
     os.makedirs(a.logs_dir, exist_ok=True)
 
@@ -222,6 +234,9 @@ def main() -> int:
         decisions.append(d)
     if not decisions:
         print("no failed jobs found (cancelled run?) — nothing to triage")
+        out = {"action": "", "signature": "none"}
+        write_outputs(out)
+        trace(a, run, None, out, decisions, {"dry_run": a.dry_run})
         return 0
     with open(os.path.join(a.logs_dir, "decisions.json"), "w") as f:
         json.dump(decisions, f, indent=2)
@@ -269,13 +284,15 @@ def main() -> int:
     # The agent job starts only on spend_ok == 'true'. Checked only when an agent could start at all.
     # So does the gateway check, first: it needs no API call. The agent job starts only on model_ok == 'true'.
     spend_ok = model_ok = "not-checked"
+    facts = {"dry_run": a.dry_run}
     if action == "autofix" and is_default and attempts < 2 and not a.dry_run:
         ok, why = gateway_allows()
         model_ok = "true" if ok else "false"
         if ok:
-            ok, why = spend_allows(a.repo)
+            ok, why = spend_allows(a.repo, facts=facts.setdefault("budget", {}))
             spend_ok = "true" if ok else "false"
         if not ok:
+            facts["refusal"] = why
             print(f"{top['signature']}: no agent — {why}")
             if issue:   # say so where a person will look; this comment carries no attempt marker
                 try:
@@ -291,12 +308,30 @@ def main() -> int:
     for d in decisions:
         print(f"[{d['gate']}] {d.get('job')}: {d['category']} -> {d['action']} ({d['signature']})")
     print("decision:", json.dumps(out))
+    write_outputs(out)
+    trace(a, run, top, out, decisions, facts)
+    return 0
+
+
+def write_outputs(out: dict) -> None:
     gho = os.environ.get("GITHUB_OUTPUT")
     if gho:
         with open(gho, "a") as f:
             for k, v in out.items():
                 f.write(f"{k}={v}\n")
-    return 0
+
+
+def trace(a, run: dict, top, out: dict, decisions: list, facts: dict) -> None:
+    """The triage job's events (ADR 0085 T3). Never raises: the decision is already written."""
+    if not getattr(a, "trace", None):
+        return
+    try:
+        import heal_trace
+        run = dict(run, id=run.get("id") or a.run_id)
+        excerpt = "\n".join(sanitize(e) for e in (top or {}).get("evidence", [])[:12])
+        heal_trace.triage(heal_trace.job_trace(a.trace, "triage"), run, top, out, decisions, facts, excerpt)
+    except Exception as e:  # noqa: BLE001
+        print(f"trace: triage events not recorded ({type(e).__name__})")
 
 
 if __name__ == "__main__":

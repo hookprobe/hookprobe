@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""The heal loop's trace (ADR 0085 step T3): the events .github/workflows/autoheal.yml's jobs write, in the same
+envelope as a factory run (tools/factory/trace.py, `hookprobe.factory.event/1`), and the record job's merge.
+
+    heal_trace.py record --trace-in DIR --trace-out DIR --out FILE
+        the record job: run.ended, then trace.finish merges every job's trace that arrived in DIR, checks it
+        against the jobs that ran (R_<JOB>_RESULT), writes it to --trace-out (published as `heal-trace`), and
+        writes the trace line and the `<!-- heal-trace sha256:… -->` marker to FILE and to the job summary.
+        Always exits 0: a trace problem never fails the step (D8).
+
+One trace per heal run: the trace id comes from GITHUB_REPOSITORY and the autoheal run's own GITHUB_RUN_ID (D1),
+`run.kind` is `heal`, `run.type` `gate-heal`, and `correlation_id` is `signature:<failure signature>`. Each job
+writes `$RUNNER_TEMP/trace/<job>.jsonl` (trace.py job-start / emit / job-end --kind heal, triage_run.py --trace,
+heal.py --trace) and uploads it as `heal-trace-<job>`.
+
+The events per job:
+    triage   job.started (the failed run's id and head commit), run.claimed (the failure: gate, category, action,
+             signature; the failure excerpt stored by digest), budget.checked (attempts and the monthly dollar
+             arithmetic) when an autofix was considered, run.blocked when no agent is to start (rerun, human,
+             exhausted, not eligible, spend, gateway)
+    rerun    rerun.requested (the re-run of the failed jobs of the triaged run)
+    agent    context.assembled (prompt template, lessons injected by gate and signature, failure evidence),
+             model.request, tool.invoked / tool.completed, model.result (cost with its status), patch.created
+             (touches_kernel: a patch under os/kernel/, ADR 0084 D5), guard.checked and gate.ran of the agent
+             job's own check; run.blocked when no model was started or the run stopped at a limit
+    regate   guard.checked, gate.ran (substrate per gate: trace.GATE_SUBSTRATE)
+    propose  guard.checked (the trusted copy), pr.opened
+    record   run.ended, trace.incomplete when something is missing, job.ended
+
+Nothing here holds a model credential; trace.py refuses any text that holds one.
+"""
+import argparse
+import importlib.util
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FACTORY = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
+JOBS = ("triage", "rerun", "agent", "regate", "propose")   # the jobs before record, in autoheal.yml order
+MAX_ATTEMPTS = 2                                          # autoheal.yml: fromJSON(needs.triage.outputs.attempts) < 2
+KERNEL_PREFIX = "os/kernel/"                              # ADR 0084 D5: gate-heal may draft kernel patches
+RECORD_FILE = "heal-trace.md"
+
+
+def tracemod():
+    """tools/factory/trace.py, under the name agentstream gives it (`trace` is also a standard-library module)."""
+    mod = sys.modules.get("factory_trace")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("factory_trace", os.path.join(FACTORY, "trace.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["factory_trace"] = mod
+    return mod
+
+
+def _factory_run():
+    """tools/factory/run.py: `public` (text for GitHub) and the model-call helpers, shared with the factory."""
+    mod = sys.modules.get("run")
+    if mod is not None and hasattr(mod, "public"):
+        return mod
+    sys.path.insert(0, FACTORY)
+    try:
+        import run
+        return run
+    finally:
+        if sys.path and sys.path[0] == FACTORY:
+            sys.path.pop(0)
+
+
+def job_trace(path: str, job: str, signature: str = None):
+    """The heal JobTrace of `--trace FILE`, or None: no trace asked, or none can be kept (D8)."""
+    if not path:
+        return None
+    try:
+        return tracemod().JobTrace(path, job, "heal", signature=signature)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _one_line(text, cap: int = 300) -> str:
+    return " ".join(str(text or "").split())[:cap]
+
+
+# ---------------------------------------------------------------- triage (tools/ci/heal/triage_run.py)
+def route(out: dict, top: dict, facts: dict) -> tuple:
+    """(route, reason) when no agent is to start after this triage, else (None, ""). Pure."""
+    action = out.get("action", "")
+    if top is None:
+        return "nothing", "no failed job in the run (cancelled?): nothing to triage"
+    if action == "rerun":
+        if str(out.get("run_attempt", "1")) == "1":
+            return "rerun", "transient failure: the rerun job re-runs the failed jobs once"
+        return "human", "transient failure that survived its re-run: a person takes it"
+    if action == "human":
+        if top.get("action") == "autofix":
+            return "human", f"gate {top.get('gate')} is not one the heal loop can re-run: a person takes it"
+        return "human", f"classified {top.get('category')}: a decision for a person, not a defect"
+    if action != "autofix":
+        return "human", f"no follow-up for action {action!r}"
+    if facts.get("dry_run"):
+        return "dry_run", "dry run: classified only"
+    if out.get("is_default_branch") != "true":
+        return "not_eligible", ("autofix only for a push or schedule failure of a commit on the default branch; "
+                                "a person owns this one")
+    attempts = int(out.get("attempts") or 0)
+    if attempts >= MAX_ATTEMPTS:
+        return "exhausted", f"the attempt budget is spent ({attempts} of {MAX_ATTEMPTS}): a person takes it"
+    if out.get("model_ok") != "true":
+        return "gateway", facts.get("refusal") or "the model gateway variables were refused"
+    if out.get("spend_ok") != "true":
+        return "spend", facts.get("refusal") or "the monthly dollar cap does not allow an agent"
+    return None, ""
+
+
+def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt: str = "") -> None:
+    """The triage job's events. Never raises (D8). `run` is the failed workflow run as the API gave it, `top`
+    the decision that drives the follow-up (None: no failed job), `out` the job outputs, `facts` what the
+    budget was decided from ({"budget": {...}, "refusal": "...", "dry_run": bool})."""
+    if jt is None:
+        return
+    try:
+        first = {"failed_run_id": str(run.get("id") or ""), "failed_head_sha": str(run.get("head_sha") or "")[:40],
+                 "failed_workflow": _one_line(run.get("name"), 60)}
+        jt.set_signature(out.get("signature") or "none", attrs=first)
+        attrs = dict(first, failed_event=_one_line(run.get("event"), 40),
+                     failed_head_branch=_one_line(run.get("head_branch"), 100),
+                     failed_run_attempt=str(run.get("run_attempt") or ""), failed_jobs=len(decisions))
+        outputs = []
+        if top is not None:
+            attrs.update(gate=top.get("gate"), category=top.get("category"), classified_action=top.get("action"),
+                         action=out.get("action"), fixable=out.get("action") == "autofix",
+                         signature=out.get("signature"), failed_job=_one_line(top.get("job"), 120),
+                         attempts=int(out.get("attempts") or 0), issue=out.get("issue", ""),
+                         is_default_branch=out.get("is_default_branch") == "true", ids=list(top.get("ids") or [])[:10])
+            ev = jt.store(excerpt, "failure_evidence")
+            outputs = [ev] if ev else []
+        claimed = jt.emit("run.claimed", "ok", outputs=outputs, attrs=attrs)
+        cause = (claimed or {}).get("event_id")
+        why, reason = route(out, top, facts)
+        if top is not None and out.get("action") == "autofix" and out.get("is_default_branch") == "true" \
+                and not facts.get("dry_run"):
+            b = {"attempts": int(out.get("attempts") or 0), "max_attempts": MAX_ATTEMPTS,
+                 "default_branch_commit": out.get("is_default_branch") == "true",
+                 "model_ok": out.get("model_ok"), "spend_ok": out.get("spend_ok")}
+            b.update(facts.get("budget") or {})
+            held = why in ("exhausted", "spend", "gateway")
+            b["reason"] = reason if held else ""
+            jt.emit("budget.checked", "blocked" if held else "ok", causation_id=cause, attrs=b)
+        if why:
+            jt.emit("run.blocked", "blocked", causation_id=cause,
+                    attrs={"route": why, "reason": _one_line(reason), "stopped_at": "triage"})
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"the triage events were not all recorded ({type(e).__name__})")
+
+
+# ---------------------------------------------------------------- agent (tools/ci/heal/heal.py)
+def model_route(gw: dict, env=None) -> dict:
+    """What model.request says about where the prompt goes (D4), as run.model_route says it for the factory,
+    with the heal loop's own rule for the API key (heal.invoke_agent: in CI, or HEAL_USE_API_KEY=1 locally)."""
+    env = os.environ if env is None else env
+    r = _factory_run().model_route(gw)
+    if not gw.get("on"):
+        r.pop("credential_scope", None)
+        r.pop("credential_basis", None)
+        if env.get("ANTHROPIC_API_KEY") and (env.get("CI") or env.get("HEAL_USE_API_KEY") == "1"):
+            r["credential_scope"] = "api_key"
+        else:
+            r["credential_basis"] = "no API key was handed on: the CLI's own local session"
+    return r
+
+
+def context(jt, decision: dict, parts: dict, prompt_file: str) -> tuple:
+    """context.assembled. Returns (sent, made_from): the digests given to the model (D4) and what a patch is made
+    from. Lessons are injected by gate and failure signature (lessons.match_failure), so their ids are listed."""
+    if jt is None:
+        return [], []
+    try:
+        with open(prompt_file, "rb") as f:
+            prompt_d = jt.store(f.read(), "prompt")
+        tmpl_d = jt.store(parts.get("template", ""), "prompt_template")
+        lessons_d = jt.store(parts.get("lessons", ""), "lessons")
+        ev_d = jt.store(parts.get("evidence", ""), "failure_evidence")
+        tail_d = jt.store(parts.get("log_tail", ""), "failure_log_tail")
+        ids = re.findall(r"^### Lesson (\d{4}):", parts.get("lessons", ""), re.M)
+        jt.emit("context.assembled", "ok", inputs=[x for x in (tmpl_d, lessons_d, ev_d, tail_d) if x],
+                outputs=[x for x in (prompt_d,) if x],
+                attrs={"lessons_injected": ids, "lessons_basis": "matched by gate and failure signature",
+                       "gate": decision.get("gate"), "category": decision.get("category"),
+                       "local_signature": decision.get("signature"), "prompt_bytes": os.path.getsize(prompt_file)})
+        return [x for x in (prompt_d, lessons_d, ev_d, tail_d) if x], [x for x in (prompt_d, ev_d) if x]
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"context.assembled was not recorded ({type(e).__name__})")
+        return [], []
+
+
+def touches_kernel(paths) -> bool:
+    return any(str(p).startswith(KERNEL_PREFIX) for p in paths)
+
+
+def patch_created(jt, patch: bytes, notes: str, made_from: list, cause, base: str, paths: list):
+    """patch.created naming the exact bytes of the patch; returns its {digest, role} or None. A patch under
+    os/kernel/ says so (ADR 0084 D5: gate-heal may draft kernel patches, and a trace shows each one)."""
+    if jt is None:
+        return None
+    try:
+        patch_d = jt.store(patch, "patch")
+        notes_d = jt.store(notes or "", "notes")
+        kernel = [p for p in paths if str(p).startswith(KERNEL_PREFIX)]
+        jt.emit("patch.created", "ok", inputs=[x for x in made_from if x], outputs=[x for x in (patch_d, notes_d) if x],
+                causation_id=cause, attrs={"base": base, "files": len(paths), "touches_kernel": bool(kernel),
+                                           "kernel_files": len(kernel)})
+        return patch_d
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"patch.created was not recorded ({type(e).__name__})")
+        return None
+
+
+def checks(jt, patch_d, guard_out: str, gate: str = None, gate_rc=None, where: str = "agent job") -> None:
+    """guard.checked (each rule's verdict) and, when the gate ran, gate.ran, each naming the patch it judged."""
+    if jt is None:
+        return
+    try:
+        tr = tracemod()
+        judged = [patch_d] if patch_d else []
+        v = tr.guard_verdicts(guard_out)
+        jt.emit("guard.checked", tr.VERDICT_STATUS.get(v["verdict"], "unknown"),
+                actor={"kind": "guard", "id": "autofix_guard"}, inputs=judged, attrs=dict(v, where=where))
+        if gate is not None:
+            sub, basis = tr.gate_substrate(gate)
+            a = {"gate": gate, "where": where, "exit_code": gate_rc,
+                 "runner": os.environ.get("RUNNER_ENVIRONMENT") or "local"}
+            if sub is None:
+                jt.problem(basis)
+            else:
+                a.update(substrate=sub, substrate_basis=basis)
+            jt.emit("gate.ran", "ok" if gate_rc == 0 else "failed", actor={"kind": "gate", "id": gate},
+                    inputs=judged, attrs=a)
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"the agent job's checks were not all recorded ({type(e).__name__})")
+
+
+def blocked(jt, why: str, reason: str, **attrs) -> None:
+    """run.blocked from the agent job: no model was started, or the run stopped at a limit."""
+    if jt is None:
+        return
+    try:
+        jt.emit("run.blocked", "blocked", attrs=dict({"route": why, "reason": _one_line(reason),
+                                                       "stopped_at": "agent"}, **attrs))
+    except Exception as e:  # noqa: BLE001
+        jt.problem(f"run.blocked was not recorded ({type(e).__name__})")
+
+
+# ---------------------------------------------------------------- record
+def heal_state(f: dict) -> tuple:
+    """(state, op.status of run.ended, reason) from the record job's R_* values. Pure."""
+    action, res = f.get("action", ""), {j: f.get(f"{j}_result", "") for j in JOBS}
+    if res["triage"] != "success":
+        return "failed", "failed", f"triage did not complete ({res['triage'] or 'no result'})"
+    if not action:
+        return "nothing", "blocked", "no failed job to triage"
+    if action == "rerun":
+        if res["rerun"] == "success":
+            return "rerun", "ok", "transient failure: the failed jobs were re-run"
+        if res["rerun"] == "skipped":
+            return "escalated", "blocked", "transient failure that survived its re-run: a person takes it"
+        return "failed", "failed", f"the re-run could not be requested ({res['rerun']})"
+    if action != "autofix":
+        return "escalated", "blocked", "a person takes it (the tracking issue)"
+    if res["agent"] == "skipped":
+        return "escalated", "blocked", ("no agent: the attempt budget, the commit, the monthly dollar cap or the "
+                                        "gateway variables (the triage events say which)")
+    if f.get("key_ok") != "true":
+        return "escalated", "blocked", "no model credential: the heal loop stays triage and rerun"
+    status = _one_line(f.get("heal_status"), 120) or "not reported"
+    if f.get("invoked") != "true":
+        return "not_attempted", "blocked", f"no model was started (heal: {status})"
+    if res["propose"] == "success":
+        return "proposed", "ok", "draft pull request opened; a person reviews and merges"
+    return "not_proposed", "failed", (f"agent={res['agent']} proposed={f.get('proposed') or 'false'} "
+                                      f"regate={res['regate']} propose={res['propose']} (heal: {status})")
+
+
+def record(trace_in: str, trace_out: str, out_file: str, env=None) -> dict:
+    """The record job: run.ended, the merge and the check (trace.finish), then FILE holds the trace line and the
+    marker for the attempt comment, and the job summary states them as well: a run that posts no comment (no
+    model was started) still states its head digest on the run's own page. Never raises."""
+    env = os.environ if env is None else env
+    res = {"head": None, "complete": False, "reasons": ["the trace could not be finished"]}
+    try:
+        tr = tracemod()
+        jt = tr.JobTrace(os.path.join(tr.default_dir(env), "record.jsonl"), "record", "heal", env=env)
+        f = {k[2:].lower(): v for k, v in env.items() if k.startswith("R_")}
+        results = {j: f.get(f"{j}_result", "") for j in JOBS}
+        state, status, reason = heal_state(f)
+        pr = f.get("pr", "")
+        attrs = {"state": state, "reason": _one_line(reason), "route": f.get("action", ""),
+                 "attempt_recorded": bool(f.get("issue")) and f.get("key_ok") == "true" and f.get("invoked") == "true",
+                 "pr": pr if _factory_run().PR_RX.fullmatch(pr) else "",
+                 "heal_status": _one_line(f.get("heal_status"), 120), "job_results": results}
+        res = tr.finish(trace_in or "", trace_out, jt, results, status, attrs)
+    except Exception as e:  # noqa: BLE001
+        res = {"head": None, "complete": False, "reasons": [f"the trace could not be finished ({type(e).__name__})"]}
+    text = record_text(res)
+    for path, body in ((out_file, text), (env.get("GITHUB_STEP_SUMMARY"), "### Heal trace (ADR 0085)\n\n" + text)):
+        if not path:
+            continue
+        try:
+            with open(path, "a" if path != out_file else "w", encoding="utf-8") as fh:
+                fh.write(body)
+        except OSError:
+            pass
+    return res
+
+
+def record_text(res: dict) -> str:
+    """The trace line (defused: a reason may quote a job's problems file) and the hidden marker."""
+    tr = tracemod()
+    line = "- " + _factory_run().public(tr.trace_line(res), 900)
+    marker = tr.trace_marker(res, "heal")
+    return line + "\n" + (f"\n{marker}\n" if marker else "")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    rp = sub.add_parser("record")
+    rp.add_argument("--trace-in", default="", help="the downloaded heal-trace-<job> artifacts")
+    rp.add_argument("--trace-out", required=True, help="the merged trace and its files (published as heal-trace)")
+    rp.add_argument("--out", required=True, help="the trace line and the marker, for the attempt comment")
+    a = ap.parse_args(argv)
+    res = record(a.trace_in, a.trace_out, a.out)
+    print("heal trace: " + tracemod().trace_line(res))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as e:  # noqa: BLE001  (D8: never a failed step)
+        print(f"heal trace: not recorded ({type(e).__name__})")
+        sys.exit(0)

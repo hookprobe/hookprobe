@@ -101,8 +101,10 @@ class Invoke(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "5")       # the per-attempt cap is unchanged
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "acceptEdits")
         self.assertEqual((rc, log), (0, "replaced the method callwarn"))     # the readable tail still works
+        # subtype, the model the CLI named and whether the tool calls were traced: for model.result (ADR 0085 T3)
         self.assertEqual(spend, {"cost_usd": 1.2345, "usage": {"input_tokens": 10, "output_tokens": 20},
-                                 "limit": None, "limit_reason": "", "tool_calls": 1, "turns": None})
+                                 "limit": None, "limit_reason": "", "tool_calls": 1, "turns": None,
+                                 "subtype": "success", "model_reported": "test-model", "trace_ok": None})
 
     def test_output_that_is_not_the_expected_json_changes_nothing_but_the_cost(self):
         for stdout, rc in (("I fixed it", 0), ("Credit balance is too low", 1), ("{broken", 0), ("", 2),
@@ -453,9 +455,7 @@ class Workflow(unittest.TestCase):
     def record(self, cost_raw, **env):
         """Run the record job's script with a stand-in `gh`, and return the comment it would post."""
         script = self.jobs["record"]["steps"][-1]["run"]
-        script = script.replace("${{ github.run_id }}", "77").replace("${{ needs.triage.outputs.issue }}", "10") \
-                       .replace("${{ github.repository }}", "o/r")
-        self.assertNotIn("${{", script)
+        self.assertNotIn("${{", script)                              # every value arrives through env:
         with tempfile.TemporaryDirectory() as t:
             os.makedirs(os.path.join(t, "bin"))
             gh = os.path.join(t, "bin", "gh")
@@ -463,6 +463,7 @@ class Workflow(unittest.TestCase):
                 f.write('#!/bin/bash\nwhile [ $# -gt 0 ]; do if [ "$1" = "--body-file" ]; then cp "$2" "$POSTED"; fi; shift; done\n')
             os.chmod(gh, 0o755)
             e = {"PATH": os.path.join(t, "bin") + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": t,
+                 "GITHUB_RUN_ID": "77", "GITHUB_REPOSITORY": "o/r", "ISSUE": "10",
                  "POSTED": os.path.join(t, "posted.md"), "R_AGENT": "success", "R_PROPOSED": "true",
                  "R_REGATE": "success", "R_PROPOSE": "success", "R_COST": cost_raw}
             e.update(env)

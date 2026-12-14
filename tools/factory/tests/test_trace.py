@@ -344,8 +344,9 @@ class SchemaFile(unittest.TestCase):
 
     def test_the_adr_lists_are_the_ones_implemented(self):
         # ADR 0085 D2, verbatim: the closed list of v1 event names and the op.status values. T1 added
-        # job.started and job.ended (an envelope change: the ADR, the schema and these constants together).
-        adr_names = ("run.claimed run.blocked run.ended job.started job.ended context.assembled model.request "
+        # job.started and job.ended, T3 rerun.requested (an envelope change: the ADR, the schema and these
+        # constants together).
+        adr_names = ("run.claimed run.blocked run.ended rerun.requested job.started job.ended context.assembled model.request "
                      "model.result tool.invoked tool.completed patch.created scope.checked guard.checked gate.ran "
                      "review.ended pr.opened human.merged human.closed budget.checked lesson.proposed "
                      "trace.incomplete").split()

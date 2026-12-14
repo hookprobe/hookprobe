@@ -312,6 +312,19 @@ by the digest `patch.created` gave it. Writing a trace never fails a step: every
 `continue-on-error`, `trace.py` exits 0 on a write problem and notes the problem for `record`, and it refuses to
 write any text that holds the value of a model credential in its environment.
 
+The heal loop (`autoheal.yml`, ADR 0085 step T3, built, not yet seen live) writes the same envelope with
+`run.kind: heal`, `run.type: gate-heal` and `correlation_id: signature:<failure signature>`, and publishes it as
+**`heal-trace`** (90 days). `triage` writes `run.claimed` (gate, category, the failure excerpt by digest; its
+`job.started` names the failed run and its head commit), `budget.checked` and, when no agent follows,
+`run.blocked` with the route (`rerun`, `human`, `exhausted`, …); `rerun` writes `rerun.requested`; `agent` writes
+what the factory's agent job writes, with `touches_kernel` on `patch.created` for a patch under `os/kernel/`;
+`regate` writes `guard.checked` and `gate.ran` (substrate `host` or `qemu` from the gate, `trace.GATE_SUBSTRATE`);
+`propose` writes the trusted-copy `guard.checked` and `pr.opened`; `record` writes `run.ended`. The head digest
+appears as `<!-- heal-trace sha256:<head> -->` in the attempt comment on the tracking issue when a model ran, and
+in the `record` job's summary on every run (a run routed to a rerun or a person posts no attempt comment). Check
+one with the commands above and `-n heal-trace`. `tools/ci/heal/trace_drill.py` runs the workflow's own scripts
+with stand-ins and checks the published trace, its lineage and where its digest is stated.
+
 ### Trying it locally
 
     tools/factory/run.py types check

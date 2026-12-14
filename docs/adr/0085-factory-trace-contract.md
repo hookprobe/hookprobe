@@ -77,6 +77,7 @@ One JSON object per line. Required fields:
 Optional: `evidence` (references: run URLs, gate result files), `attrs` (small, typed per event name).
 
 Event names in v1 are a closed list, checked by the validator: `run.claimed`, `run.blocked`, `run.ended`,
+`rerun.requested` (a heal run asked GitHub to re-run the failed jobs of the run it triaged),
 `job.started` (opens a job's span, directly under the attempt span), `job.ended` (closes it: `ok`, `failed`,
 `skipped` or `unknown`, with the job's outcome), `context.assembled` (prompt template digest, lessons injected by id, issue snapshot digest), `model.request`
 (D4), `model.result` (usage, D5), `tool.invoked`, `tool.completed` (D6), `patch.created`, `scope.checked`,
@@ -84,7 +85,9 @@ Event names in v1 are a closed list, checked by the validator: `run.claimed`, `r
 `human.merged`, `human.closed`, `budget.checked`, `lesson.proposed`, `trace.incomplete`. A new name is an
 envelope change: it is added here and in the schema, in one reviewed PR. T1 added `job.started` and `job.ended`
 (2026-12-14), so a job's span has its own events: a job that opened its span and never closed it makes the trace
-incomplete, and a `job.ended` with no `job.started` is a continuity problem. A trace from before T1 (the T0
+incomplete, and a `job.ended` with no `job.started` is a continuity problem. T3 added `rerun.requested` (2026-12-14): the heal
+loop's `rerun` job acts on another workflow run, and no other name says that (it judges no patch, so it is not
+`gate.ran`; it starts nothing the trace can follow, so it is not `tool.invoked`). A trace from before T1 (the T0
 reconstruction) represents the claim, propose and record jobs by `run.claimed`, `pr.opened` and `run.ended`, with
 the job's times and conclusion in `attrs.job`.
 
@@ -179,7 +182,7 @@ it (ADR 0084 lesson 0003).
 | T0 ✅ | `tools/factory/trace.py` (envelope, ids, hash chain, schema-1 projection, validator) and `tools/factory/schema/factory-event-1.json`; `trace.py reconstruct --issue N` rebuilds a trace from GitHub's records | the #2361 → #2363 trace is reconstructed, validates, and marks every hop it cannot see as `not_recorded`; committed under `docs/factory/traces/` (it predates `job.started`/`job.ended`, see D2) |
 | T1 ✅ seen live: run 49223246885 (issue #2404 → PR #2405, 2026-12-14), trace complete, 38 events, head in the comment matched (`docs/factory/traces/0002-issue-2404.jsonl`) | `factory.yml`: every job emits (`trace.py job-start`/`emit`/`job-end`, and `run.py --trace`); `record` merges, validates, uploads `factory-trace`, states the head digest | the drill asserts continuity, ordering and duplicate handling; one live run produces a complete trace |
 | T2 ✅ seen live: run 49223246885 (issue #2404 → PR #2405, 2026-12-14), author limits 25 turns / 60 tool calls, used 6 / 5; not yet seen stopping a run | D6: `--max-turns` and the stream-read tool-call limit in `run.py` and `heal.py`; correct the "no turn limit" note in `gateway.py` and `docs/factory/README.md` | drill scenarios: an agent at the turn limit and one past the tool-call limit both end `blocked` with nothing kept |
-| T3 | `autoheal.yml` emits the same envelope | the first live heal run (ADR 0084 F0) produces a trace |
+| T3 🟡 built, not yet seen live | `autoheal.yml` emits the same envelope (`--kind heal`: type `gate-heal`, correlated by `signature:<sig>`); every job keeps a span and uploads `heal-trace-<job>`; `record` runs whenever triage ran, merges, validates and publishes `heal-trace`, and states the head digest (`<!-- heal-trace sha256:… -->`) in the attempt comment when a model ran and in its job summary always; adds `rerun.requested` (D2) | `tools/ci/heal/trace_drill.py` (the workflow's own scripts, stand-ins for gh, the model and the gates): an honest fix ends proposed with a complete trace whose every check and pull request name the pushed patch's digest; a run routed to a person has triage and record only, complete; a lost job upload is incomplete. The first live heal run (ADR 0084 F0) produces a trace |
 | T4 | Lesson provenance: `context.assembled` lists injected lessons; lessons cite trace ids as evidence | a run's trace shows which lessons it was given |
 | T5 | The ADR 0084 D9 metrics computed from traces, monthly, as text | first monthly report |
 

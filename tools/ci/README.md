@@ -86,6 +86,14 @@ an agent that can run `cargo`/`python3` can do anything its job can:
 Set `secrets.AUTOFIX_TOKEN` (GitHub App / fine-grained PAT) so the draft PR's own `ci.yml` runs
 (PRs opened with `GITHUB_TOKEN` do not trigger workflows). Use a dedicated, spend-limited model key.
 
+Every heal run leaves a trace ([ADR 0085](../../docs/adr/0085-factory-trace-contract.md) step T3, built, not
+yet seen live): each autoheal job writes its events with `tools/factory/trace.py --kind heal` (triage_run.py and
+heal.py through `--trace`) and uploads `heal-trace-<job>`; `record`, which now runs whenever triage ran, merges and
+checks them with `heal/heal_trace.py record`, publishes `heal-trace` (90 days) and states the head digest in the
+attempt comment (`<!-- heal-trace sha256:… -->`) and in its job summary. No job gained a secret or a permission for
+it, and no trace step can fail a job. `python3 -I tools/ci/heal/trace_drill.py` (about a minute; no model, no
+network) runs the workflow's own scripts with stand-ins and checks the published trace.
+
 ### Issue-driven factory runs (ADR 0084)
 `factory.yml` generalises the same three-job split to work that starts from an issue labelled `factory:<type>`
 (first type: `docs-fix`). The harness is `tools/factory/run.py`; the task types are data in
