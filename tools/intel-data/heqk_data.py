@@ -23,7 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from heqkdata import SCHEMA_IDS, dga_ref, licensing, normalize, registry, schema  # noqa: E402
+from heqkdata import SCHEMA_IDS, dga_ref, licensing, licreg, normalize, registry, schema  # noqa: E402
 from heqkdata import export as exportmod  # noqa: E402
 from heqkdata.store import Store  # noqa: E402
 
@@ -219,6 +219,19 @@ def cmd_catalog(a):
     return 0
 
 
+def cmd_licence_register(a):
+    """Refresh the licence register in place: prose kept, every table row rebuilt from the registry."""
+    reg = registry.Registry()
+    sealed = licreg.sealed_scopes(os.path.join(reg.root, "sealed.json"))
+    with open(a.file, encoding="utf-8") as f:
+        text = f.read()
+    new = licreg.refresh(text, reg, sealed, a.commit, a.date)
+    with open(a.file, "w", encoding="utf-8") as f:
+        f.write(new)
+    print(f"{a.file}: {len(reg.sources)} sources, origin/main {a.commit}, {a.date}")
+    return 0
+
+
 def cmd_dga_eval(a):
     """Threshold sweep of the shipped dga.rs scorer over all labelled DNS records in the store."""
     from heqkdata import quality
@@ -312,6 +325,11 @@ def main(argv=None):
     s = sub.add_parser("catalog")
     s.add_argument("--out")
     s.set_defaults(fn=cmd_catalog)
+    s = sub.add_parser("licence-register")
+    s.add_argument("file")
+    s.add_argument("--commit", required=True, help="the origin/main commit the registry was read at")
+    s.add_argument("--date", required=True)
+    s.set_defaults(fn=cmd_licence_register)
     s = sub.add_parser("dga-eval")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_dga_eval)

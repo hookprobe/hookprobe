@@ -1,6 +1,6 @@
 # HEQK intel-data source and licence register
 
-Generated read-only from `tools/intel-data/registry/` at origin/main dd83ea9c, on 2026-11-22. 205 sources. No downloads, no builds.
+Generated read-only from `tools/intel-data/registry/` at origin/main f3fbef2b, on 2026-12-14. 210 sources. No downloads, no builds.
 
 How to read it:
 - **training / evaluation / live_intel** are the output of `licensing.decide()` for the purposes `commercial_training`, `evaluation` and `live_intel`, from the registry alone. *yes* means the gate allows it, *no* means it denies it.
@@ -30,13 +30,14 @@ How to read it:
 | `vx-underground-papers` | vx-underground papers and APT report archive | None found (site returned 403; archived papers are third-party works) | no | no | no | unclear | UNKNOWN | 2026-11-21 | https://vx-underground.org/ |
 | `secqa` | SecQA | CC-BY-NC-SA-4.0 | no | no | no | yes | RESEARCH | 2026-11-21 | https://creativecommons.org/licenses/by-nc-sa/4.0/ |
 | `trendmicro-primus` | Trend Micro Primus datasets (FineWeb, Seed, Instruct, Reasoning) | ODC-By-1.0 | no | no | no | unclear | UNKNOWN | 2026-11-21 | https://huggingface.co/datasets/trendmicro-ailab/Primus-FineWeb |
-| `hf-cybermetric` | CyberMetric | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
+| `hf-cybermetric` | CyberMetric | Apache-2.0 | no | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `cesnet-datazoo` | CESNET DataZoo traffic datasets (CESNET-TLS-Year22, CESNET-QUIC22, CESNET-TLS22) | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
-| `kitsune-network-attack` | Kitsune Network Attack Dataset | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
+| `kitsune-network-attack (sealed: *)` | Kitsune Network Attack Dataset | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
 | `ember-2017-2018` | EMBER 2017/2018 PE feature dataset | MIT | yes | yes | yes | yes | OPEN | 2026-11-18 | https://opensource.org/license/mit |
 | `ember2024` | EMBER2024 multi-format malware feature dataset | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `iot-23 (sealed: split:test@neuro-sha256-mod3)` | IoT-23 (Aposemat) | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
 | `ctu-13 (sealed: split:test@neuro-sha256-mod3)` | CTU-13 botnet dataset | Creative Commons CC-BY (page links CC BY 2.0) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/2.0/ |
+| `unsw-iotraffic` | UNSW-IoTraffic (UNSW IoT traffic data with packets, flows, and protocols) | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
 
 Some sources the licence gate allows were still left out by choice, not because of their licence:
 - CESNET DataZoo: dropped by Neuro on 2026-11-21. It is QUIC-only benign traffic, and its addresses may not be anonymised, so it would need a privacy review.
@@ -48,8 +49,9 @@ Some sources the licence gate allows were still left out by choice, not because 
 
 | dataset | status |
 |---|---|
-| UNSW-IoTraffic | **Verified 2026-11-22 (intel-data #1462): CC0-1.0**, row `unsw-iotraffic`: training yes, evaluation yes, live_intel yes, redistribution yes, OPEN; licence page https://creativecommons.org/publicdomain/zero/1.0/ (Dryad doi:10.5061/dryad.w0vt4b94b). Caveats: PCAPs carry payloads from lab devices (Neuro uses anonymised windows only); lab testbed. Citation requested by the README: IEEE Data Descriptions paper (Aug 2025). |
 | Deakin IoT Traffic v2 (Figshare 28013234 v2) | **Sealed holdout** (`registry/sealed.json`, scope `*`), deliberately unopened, no registry entry. Neuro doc 18 states CC BY 4.0. intel-data has NOT verified that licence. |
+
+UNSW-IoTraffic is now in the registry (row `unsw-iotraffic`, section 1: CC0-1.0, OPEN, training/evaluation/live_intel/redistribution all yes). Neuro usage caveat: the PCAPs carry lab-device payloads, so Neuro trains and evaluates on anonymised windows only; the README asks that use cite the IEEE Data Descriptions paper (Aug 2025).
 
 ## 2. CIC tier (eval-only caveat unless stated)
 
@@ -62,14 +64,14 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `cic-bell-dns-2021` | CIC-Bell-DNS-2021 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CIC-Bell-DNS2021 dataset in any form...' with citation | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/dns-2021.html |
 | `cic-bell-dns-exf-2021` | CIC-Bell-DNS-EXF-2021 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CIC-Bell-DNS-EXF-2021 dataset in any form...' with citation | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/dns-exf-2021.html |
 | `cic-ddos2019` | CIC-DDoS2019 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish and mirror the CICDDoS2019 dataset in any form. However, any use or redistribution of the data must include a citati… | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/ddos-2019.html |
-| `cic-ids2017` | CIC-IDS2017 (Intrusion Detection Evaluation Dataset) | UNB CIC dataset terms (custom, no named licence) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
-| `ciciot2023` | CICIoT2023 | UNB CIC dataset terms (custom, no named licence) (no licence note on the dataset page; FAQ applies) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
+| `cic-ids2017 (sealed: *)` | CIC-IDS2017 (Intrusion Detection Evaluation Dataset) | UNB CIC dataset terms (custom, no named licence) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
+| `ciciot2023 (sealed: *)` | CICIoT2023 | UNB CIC dataset terms (custom, no named licence) (no licence note on the dataset page; FAQ applies) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 | `cira-cic-dohbrw-2020` | CIRA-CIC-DoHBrw-2020 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CIRA-CIC-DoHBrw-2020 dataset in any form...' with citation of DoHMeter and the paper | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/dohbrw-2020.html |
-| `cse-cic-ids2018` | CSE-CIC-IDS2018 (IPS/IDS dataset on AWS) | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CSE-CIC-IDS2018 dataset in any form. However, any use or redistribution of the data must include a c… | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/ids-2018.html |
+| `cse-cic-ids2018 (sealed: Thursday-22-02-2018 pcap.zip (web-attack day))` | CSE-CIC-IDS2018 (IPS/IDS dataset on AWS) | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CSE-CIC-IDS2018 dataset in any form. However, any use or redistribution of the data must include a c… | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/ids-2018.html |
 | `distrinet-cic-ids-2017-2018-improved` | Improved CIC-IDS2017 and CSE-CIC-IDS2018 (WTMC2021 / CNS2022 relabels) | None stated (derived from UNB CIC data; CIC terms apply) | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 | `iscx-url2016` | ISCX-URL2016 | UNB CIC dataset terms (custom, no named licence) (no licence note on the page; FAQ applies) | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 
-## 3. Every source in the registry (205)
+## 3. Every source in the registry (210)
 
 | source id | dataset / feed name | licence (SPDX or name) | training | evaluation | live_intel (ship on device) | redistribution | registry status | verified date | URL of the licence page |
 |---|---|---|---|---|---|---|---|---|---|
@@ -87,7 +89,7 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `bccc-cic-ids2017` | BCCC-CIC-IDS2017 | None stated on the BCCC page | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
 | `bccc-cira-cic-dohbrw-2020` | BCCC-CIRA-CIC-DoHBrw-2020 (balanced) | None stated on the BCCC page | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
 | `bccc-cse-cic-ids2018` | BCCC-CSE-CIC-IDS2018 (Large-Scale Intrusion Detection Dataset) | None stated on the BCCC page | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
-| `blocklist-de` | blocklist.de attacker lists | No licence stated ('as they are, and to be used at your own risk') | no | no | no | unclear | UNKNOWN | 2026-11-18 | https://www.blocklist.de/en/export.html |
+| `blocklist-de` | blocklist.de attacker lists | No licence stated ('as they are, and to be used at your own risk') | no | no | no | unclear | UNKNOWN | 2026-12-10 | https://www.blocklist.de/en/export.html |
 | `bot-iot` | Bot-IoT | UNSW custom terms: 'Free use of the Bot-IoT dataset for academic research purposes is hereby granted in perpetuity. Use for commercial purposes should be agreed by the authors.' | no | no | no | unclear | RESEARCH / requires_agreement | 2026-11-18 | https://research.unsw.edu.au/projects/bot-iot-dataset |
 | `caida-anonymized-passive-traces` | CAIDA Anonymized Internet Traces (passive_dataset) | CAIDA Acceptable Use Agreement (Master AUA for restricted datasets; Public AUA for public ones) | no | no | no | no | RESTRICTED / requires_agreement | 2026-11-18 | https://www.caida.org/about/legal/aua/ |
 | `certfr-avis-alertes-ioc` | CERT-FR advisories, alerts, CTI reports and IoC feeds | etalab-2.0 | yes | yes | yes | yes | OPEN | 2026-11-21 | https://cert.cyber.gouv.fr/mentions-legales/ |
@@ -101,8 +103,8 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `cic-bell-dns-2021` | CIC-Bell-DNS-2021 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CIC-Bell-DNS2021 dataset in any form...' with citation | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/dns-2021.html |
 | `cic-bell-dns-exf-2021` | CIC-Bell-DNS-EXF-2021 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CIC-Bell-DNS-EXF-2021 dataset in any form...' with citation | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/dns-exf-2021.html |
 | `cic-ddos2019` | CIC-DDoS2019 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish and mirror the CICDDoS2019 dataset in any form. However, any use or redistribution of the data must include a citati… | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/ddos-2019.html |
-| `cic-ids2017` | CIC-IDS2017 (Intrusion Detection Evaluation Dataset) | UNB CIC dataset terms (custom, no named licence) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
-| `ciciot2023` | CICIoT2023 | UNB CIC dataset terms (custom, no named licence) (no licence note on the dataset page; FAQ applies) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
+| `cic-ids2017 (sealed: *)` | CIC-IDS2017 (Intrusion Detection Evaluation Dataset) | UNB CIC dataset terms (custom, no named licence) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
+| `ciciot2023 (sealed: *)` | CICIoT2023 | UNB CIC dataset terms (custom, no named licence) (no licence note on the dataset page; FAQ applies) | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 | `cins-army` | CINS Army list (ci-badguys) | No formal licence ('parse and use in any way you see fit') | no | no | no | unclear | UNKNOWN | 2026-11-18 | https://cinsscore.com/ |
 | `cira-cic-dohbrw-2020` | CIRA-CIC-DoHBrw-2020 | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CIRA-CIC-DoHBrw-2020 dataset in any form...' with citation of DoHMeter and the paper | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/dohbrw-2020.html |
 | `cisa-csaf-advisories` | CISA CSAF advisories (ICS / IT) | none stated | no | no | no | unclear | UNKNOWN | 2026-11-21 | — |
@@ -111,8 +113,9 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `cisco-umbrella-top1m` | Cisco Umbrella Popularity List (top 1M) | None stated (page footer '© Cisco Umbrella, 2016'). Tranco describes it as 'available free of charge'. | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
 | `cloudflare-radar` | Cloudflare Radar API | CC-BY-NC-4.0 | no | no | no | no | RESEARCH | 2026-11-18 | https://creativecommons.org/licenses/by-nc/4.0/ |
 | `crowdstrike-falcon-intel` | CrowdStrike Falcon Intelligence | CrowdStrike commercial terms | no | no | no | no | COMMERCIAL / requires_agreement | 2026-11-18 | https://www.crowdstrike.com/ |
-| `cse-cic-ids2018` | CSE-CIC-IDS2018 (IPS/IDS dataset on AWS) | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CSE-CIC-IDS2018 dataset in any form. However, any use or redistribution of the data must include a c… | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/ids-2018.html |
-| `csic-2010-http` | HTTP DATASET CSIC 2010 | terms not identified | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
+| `cse-cic-ids2018 (sealed: Thursday-22-02-2018 pcap.zip (web-attack day))` | CSE-CIC-IDS2018 (IPS/IDS dataset on AWS) | UNB CIC dataset terms (custom, no named licence): 'You may redistribute, republish, and mirror the CSE-CIC-IDS2018 dataset in any form. However, any use or redistribution of the data must include a c… | no | yes | no | yes | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/ids-2018.html |
+| `csic-2010-http` | HTTP DATASET CSIC 2010 | terms not identified | no | no | no | unclear | UNKNOWN | 2026-12-09 | — |
+| `ctid-mappings-explorer` | CTID Mappings Explorer (incl. KEV CVE-to-ATT&CK mappings) | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `ctu-13 (sealed: split:test@neuro-sha256-mod3)` | CTU-13 botnet dataset | Creative Commons CC-BY (page links CC BY 2.0) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/2.0/ |
 | `cve-list-v5` | CVE List (CVE JSON 5.x records) | CVE Program Terms of Use (cve-tou) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.cve.org/Legal/TermsOfUse |
 | `darpa-optc` | DARPA OpTC (Operationally Transparent Cyber) | Public domain (DARPA release, Distribution A) | yes | yes | yes | yes | OPEN | 2026-11-18 | https://github.com/FiveDirections/OpTC-data |
@@ -130,7 +133,7 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `ember-2017-2018` | EMBER 2017/2018 PE feature dataset | MIT | yes | yes | yes | yes | OPEN | 2026-11-18 | https://opensource.org/license/mit |
 | `ember2024` | EMBER2024 multi-format malware feature dataset | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `eset-malware-ioc` | ESET malware-ioc | BSD-2-Clause | yes | yes | yes | yes | OPEN | 2026-11-21 | https://opensource.org/licenses/BSD-2-Clause |
-| `et-compromised-ips` | Emerging Threats compromised-ips / block rules | Unclear (question raised on ET community forum; answer not read) | no | no | no | unclear | UNKNOWN | 2026-11-18 | https://community.emergingthreats.net/t/licensing-is-the-compromised-ips-list-also-open/676 |
+| `et-compromised-ips` | Emerging Threats compromised-ips / block rules | GPL-2.0 per an ET Team forum answer (no licence text with the file; third-party source) | no | no | no | unclear | UNKNOWN | 2026-12-10 | https://community.emergingthreats.net/t/licensing-is-the-compromised-ips-list-also-open/676 |
 | `et-open` | Proofpoint Emerging Threats Open ruleset | Mixed: BSD (most ET-authored SIDs) and GPLv2 (some SID ranges) | no | yes | yes | yes | OPEN | 2026-11-18 | https://rules.emergingthreats.net/ |
 | `et-pro` | Proofpoint ET Pro ruleset | Proofpoint commercial licence | no | no | no | no | COMMERCIAL / requires_agreement | 2026-11-18 | https://www.proofpoint.com/us/products/et-pro-ruleset |
 | `eu-cert-eu-advisories` | CERT-EU Security Advisories | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
@@ -154,13 +157,14 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `gtfobins` | GTFOBins | GPL-3.0-only | no | yes | yes | yes | OPEN | 2026-11-18 | https://www.gnu.org/licenses/gpl-3.0.html |
 | `hf-all-cve-records` | All-CVE-Records-Training-Dataset (CVE chat-style 1999-2025) | Apache-2.0 (card). Upstream: CVE content under the CVE Terms of Use | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `hf-cti-bench` | CTIBench | CC BY-NC-SA 4.0 | no | no | no | yes | RESEARCH | 2026-11-18 | https://creativecommons.org/licenses/by-nc-sa/4.0/ |
-| `hf-cybermetric` | CyberMetric | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
+| `hf-cybermetric` | CyberMetric | Apache-2.0 | no | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `hf-ealvaradob-phishing` | ealvaradob/phishing-dataset (combined URLs, emails, SMS, HTML) | Apache-2.0 (card). Upstream Kaggle and Mendeley sources have their own licences | no | no | no | unclear | UNKNOWN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `hf-fenrir-v2-1` | Cybersecurity-Dataset-Fenrir v2.1 | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `hf-nist-cybersecurity-training` | NIST Cybersecurity Training Dataset v1.1 | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
 | `hf-trendyol-cybersecurity-instruct` | Trendyol Cybersecurity Defense Instruction-Tuning Dataset v2.0 | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `hf-witfoo-precinct6` | WitFoo Precinct6 Cybersecurity Dataset v2.1.0 | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
-| `hookprobe-synthetic-soc` | HookProbe synthetic SOC triage templates | HRL-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
+| `hookprobe-attack-lab (sealed: doc 106 Set A captures A1-A5 only (not the doc 64 web lab))` | HookProbe attack-lab captures | HRL-1.0 | no | yes | no | no | OPEN | 2026-11-18 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
+| `hookprobe-synthetic-soc` | HookProbe synthetic SOC triage templates | LicenseRef-HookProbe-HRL-1.0 | yes | yes | yes | yes | COMMERCIAL | 2026-12-14 | https://github.com/hookprobe/hookprobe/blob/main/LICENSE |
 | `infection-monkey` | Infection Monkey | GPL-3.0-only | no | yes | yes | yes | OPEN | 2026-11-18 | https://www.gnu.org/licenses/gpl-3.0.html |
 | `inquest-yara-rules` | InQuest YARA rules | MIT | no | yes | yes | yes | OPEN | 2026-11-21 | https://github.com/InQuest/yara-rules |
 | `int-apwg-ecx` | APWG eCrime eXchange (eCX) | APWG Data Sharing Agreement | no | no | no | no | RESTRICTED / requires_agreement | 2026-11-18 | — |
@@ -176,7 +180,7 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `iptoasn` | IPtoASN database | PDDL-1.0 | yes | yes | yes | yes | OPEN | 2026-11-21 | https://opendatacommons.org/licenses/pddl/1-0/ |
 | `iscx-url2016` | ISCX-URL2016 | UNB CIC dataset terms (custom, no named licence) (no licence note on the page; FAQ applies) | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-18 | https://www.unb.ca/cic/datasets/index.html |
 | `jp-jvn-ipedia-myjvn` | JVN iPedia / MyJVN API | MyJVN service-related tools terms of use (Japanese, 2023-03-29) | no | no | no | unclear | UNKNOWN | 2026-11-21 | https://jvndb.jvn.jp/apis/myjvn//document/termsofuse.pdf |
-| `kitsune-network-attack` | Kitsune Network Attack Dataset | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
+| `kitsune-network-attack (sealed: *)` | Kitsune Network Attack Dataset | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
 | `lanl-comprehensive-multisource-2015` | LANL Comprehensive, Multi-Source Cyber-Security Events (2015) | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
 | `lanl-unified-host-network-2017` | LANL Unified Host and Network Dataset (2017) | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
 | `lolbas` | LOLBAS | GPL-3.0-only | no | yes | yes | yes | OPEN | 2026-11-18 | https://www.gnu.org/licenses/gpl-3.0.html |
@@ -227,7 +231,7 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `phishing-army` | Phishing Army blocklist | Phishing Army usage and licensing | no | no | no | unclear | UNKNOWN | 2026-11-21 | https://phishing.army/license/ |
 | `phishing-database-mitchellkrogza` | Phishing.Database | MIT | no | no | no | yes | UNKNOWN | 2026-11-21 | https://opensource.org/licenses/MIT |
 | `phishstats` | PhishStats | PhishStats Terms of Service | no | no | no | no | RESTRICTED / requires_agreement | 2026-11-18 | https://phishstats.info/terms |
-| `phishtank` | PhishTank | Cisco end-user licence agreement linked as Terms of Use | no | no | no | unclear | UNKNOWN | 2026-11-18 | https://www.phishtank.com/developer_info.php |
+| `phishtank` | PhishTank | PhishTank FAQ: free; API use OK for commercial and non-commercial use (no data licence) | no | no | no | unclear | UNKNOWN | 2026-12-10 | https://www.phishtank.com/developer_info.php |
 | `phiusiil-phishing-url` | PhiUSIIL Phishing URL Dataset | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
 | `pl-certpl-warning-list` | CERT Polska Warning List (Lista Ostrzezen) | CERT Polska Warning List data usage policy | no | no | no | unclear | RESTRICTED | 2026-11-21 | https://cert.pl/en/warning-list/ |
 | `poc-in-github` | PoC-in-GitHub (nomi-sec) | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
@@ -237,7 +241,7 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `recorded-future` | Recorded Future Intelligence Cloud | Recorded Future commercial terms | no | no | no | no | COMMERCIAL / requires_agreement | 2026-11-18 | https://www.recordedfuture.com/ |
 | `redhat-csaf-vex` | Red Hat Product Security CSAF advisories and VEX | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
 | `ro-bitdefender-malware-ioc` | Bitdefender Labs malware-ioc repository | None stated | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
-| `ro-bitdefender-matter-iot` | Bitdefender Matter IoT dataset (benign traffic) | CC-BY-4.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
+| `ro-bitdefender-matter-iot` | Bitdefender Matter IoT dataset (benign traffic) | CC-BY-4.0 | no | yes | no | unclear | OPEN / eval-only caveat | 2026-11-18 | https://creativecommons.org/licenses/by/4.0/ |
 | `ro-bitdefender-voyager` | Bitdefender Voyager Ventures and academic programmes | terms not identified | no | no | no | unclear | RESTRICTED | 2026-11-18 | — |
 | `ro-conferences` | DefCamp 2026 and Bucharest Cybersecurity Conference (BCC) | terms not identified | no | no | no | unclear | RESTRICTED | 2026-11-18 | — |
 | `ro-dnsc-rss` | DNSC alerts and news RSS feed | None stated | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
@@ -256,7 +260,7 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `spamhaus-dnsbl-dqs` | Spamhaus DNSBLs (ZEN/SBL/XBL/PBL/DBL, ZRD) public mirrors and Data Query Service | Spamhaus DNSBL Usage Terms / commercial Datafeed subscription | no | no | no | no | COMMERCIAL / requires_agreement | 2026-11-18 | https://www.spamhaus.org/organization/dnsblusage/ |
 | `spamhaus-drop` | Spamhaus DROP / DROPv6 / ASN-DROP | Spamhaus DROP Terms | no | no | no | unclear | RESTRICTED | 2026-11-18 | https://www.spamhaus.org/drop/terms/ |
 | `splunk-attack-data` | Splunk attack_data | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
-| `stratosphere-mcfp-captures` | Stratosphere / Malware Capture Facility Project captures (CTU-Malware-Capture-Botnet-*, Normal, Mixed) | No explicit licence (FAQ: no permission needed if cited) | no | no | no | unclear | UNKNOWN | 2026-11-18 | https://www.stratosphereips.org/datasets-faq |
+| `stratosphere-mcfp-captures (sealed: CTU-IoT-Malware-Capture-34-2, CTU-IoT-Malware-Capture-41-1, CTU-IoT-Malware-Capture-46-1, CTU-IoT-Malware-Capture-51-1)` | Stratosphere / Malware Capture Facility Project captures (CTU-Malware-Capture-Botnet-*, Normal, Mixed) | No explicit licence (FAQ: no permission needed if cited) | no | no | no | unclear | UNKNOWN | 2026-11-18 | https://www.stratosphereips.org/datasets-faq |
 | `stratus-red-team` | Stratus Red Team | Apache-2.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://www.apache.org/licenses/LICENSE-2.0 |
 | `team-cymru-ip-asn` | Team Cymru IP-to-ASN mapping and Bogon Reference | none stated | no | no | no | unclear | UNKNOWN | 2026-11-21 | — |
 | `ton-iot` | TON_IoT datasets | UNSW custom terms: 'Free use of the TON_IoT datasets for academic research purposes is hereby granted in perpetuity. Use for commercial purposes is allowable after asking the author, Dr Nour Moustafa… | no | no | no | unclear | RESEARCH / requires_agreement | 2026-11-18 | https://research.unsw.edu.au/projects/toniot-datasets |
@@ -273,6 +277,9 @@ Some sources the licence gate allows were still left out by choice, not because 
 | `uk-ncsc-github` | NCSC UK GitHub (ukncsc) | Mixed (Apache-2.0 where shown) | no | yes | yes | yes | OPEN | 2026-11-18 | — |
 | `umudga` | UMUDGA (University of Murcia DGA Dataset) | MIT | yes | yes | yes | yes | OPEN | 2026-11-18 | https://opensource.org/license/mit |
 | `unit42-timely-threat-intel` | Palo Alto Networks Unit 42 timely threat intel (IOC repo) | GPL-3.0-only | no | yes | yes | yes | OPEN | 2026-11-18 | https://www.gnu.org/licenses/gpl-3.0.html |
+| `unsw-data2025-iot-flows` | DATA2025v1/v2 IoT Custom Flow datasets and encoder models (UNSW, Dryad) | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
+| `unsw-iot-homes-ipfix (sealed: *)` | UNSW IPFIX ML Instances (12 home networks, KDDI Research) | MIT-0 | no | yes | no | unclear | RESEARCH / eval-only caveat | 2026-11-23 | https://iotanalytics.unsw.edu.au/homedataset.html |
+| `unsw-iotraffic` | UNSW-IoTraffic (UNSW IoT traffic data with packets, flows, and protocols) | CC0-1.0 | yes | yes | yes | yes | OPEN | 2026-11-18 | https://creativecommons.org/publicdomain/zero/1.0/ |
 | `unsw-nb15` | UNSW-NB15 | UNSW custom terms: 'Free use of the UNSW-NB15 dataset for academic research purposes is hereby granted in perpetuity. Use for commercial purposes should be agreed by the authors.' | no | no | no | unclear | RESEARCH / requires_agreement | 2026-11-18 | https://research.unsw.edu.au/projects/unsw-nb15-dataset |
 | `uq-netflow-nids` | UQ NetFlow NIDS datasets (NF-UNSW-NB15, NF-ToN-IoT, NF-BoT-IoT, NF-CSE-CIC-IDS2018, NF-UQ-NIDS; v1/v2/v3) | None found on the UQ page (UQ RDM pages need JavaScript and were not readable) | no | no | no | unclear | UNKNOWN | 2026-11-18 | — |
 | `volexity-threat-intel` | Volexity threat-intel IoCs | BSD-2-Clause | yes | yes | yes | yes | OPEN | 2026-11-21 | https://raw.githubusercontent.com/volexity/threat-intel/main/LICENSE.txt |
