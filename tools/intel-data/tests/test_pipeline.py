@@ -162,6 +162,8 @@ class PipelineTests(unittest.TestCase):
                         self.assertEqual(e["ground_truth"]["type"], "synthetic")
                         self.assertFalse(e["ground_truth"]["verified"])
                         self.assertTrue(e["target"]["reasoning"].startswith("SYNTHETIC: "))
+                        # ADR 0086: the licence is the registry entry's, not a constant in the builder
+                        self.assertEqual(e["provenance"]["license_ids"], ["hookprobe-hrl-1.0"])
 
     def test_store_refuses_repo_root(self):
         with self.assertRaises(RuntimeError):

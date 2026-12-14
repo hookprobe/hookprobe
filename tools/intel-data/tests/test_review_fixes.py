@@ -30,7 +30,7 @@ class SocFalsePositiveTextIsFilled(unittest.TestCase):
     """False-positive considerations shipped the literal '{n}' into SFT targets."""
 
     def test_no_template_braces_in_targets(self):
-        for ex in builders.build_soc_synthetic(n_per_scenario=2):
+        for ex in builders.build_soc_synthetic(n_per_scenario=2, license_id="hookprobe-hrl-1.0"):
             fps = ex["target"]["false_positive_considerations"] if "target" in ex else []
             for s in fps:
                 self.assertNotIn("{", s, s)

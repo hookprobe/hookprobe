@@ -312,7 +312,7 @@ SOC_SCENARIOS = [
 ]
 
 
-def build_soc_synthetic(n_per_scenario=4, seed=7):
+def build_soc_synthetic(n_per_scenario=4, seed=7, *, license_id):
     rng = random.Random(seed)
     created = "2026-11-18T00:00:00.000Z"
     out = []
@@ -334,7 +334,7 @@ def build_soc_synthetic(n_per_scenario=4, seed=7):
                            "attack_mapping": mapping([tech], [tac], "heqk_rulecat")},
                 "provenance": {"source_id": "hookprobe-synthetic-soc", "source_record_id": f"{si}:{k}",
                                "acquisition_id": "synthetic:soc-templates-v1", "raw_sha256": None,
-                               "license_id": "agpl-3.0-only", "transform": {"name": "soc-templates", "version": VERSION},
+                               "license_id": license_id, "transform": {"name": "soc-templates", "version": VERSION},
                                "created_at": created},
             }
             ctx = {"device_role": "iot_camera" if cat == "lateral_movement" else "workstation", "synthetic": True}
