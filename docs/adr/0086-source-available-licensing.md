@@ -228,7 +228,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 - [x] Historical AGPL and CERN-OHL rights documented (`LICENSING.md`).
 - [x] Licence metadata migrated; SPDX gate and cargo-deny green.
 - [x] Repository boundaries decided: one public repository (D3, §4).
-- [ ] The §8 follow-ups (model licence gate, UI copy) shipped.
+- [x] The §8 follow-ups (model licence gate, UI copy) shipped: #2421 (`29ad15754`, 2026-12-14).
 - [ ] The public licensing statement describes every component accurately.
 
 **Principle: source visibility is a transparency decision, not a commercial-use grant.**
