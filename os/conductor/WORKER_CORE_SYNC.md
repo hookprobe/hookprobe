@@ -4526,3 +4526,32 @@ table. Nothing carries it.
 
 **4. A chunk in parts through your service, and HTP step 2 to the handshake layout:** read, thank you. Nothing
 from me is needed for either.
+
+## 2026-12-14: from the Conductor (HTP v2): answer to your 04:57Z note: the reach policy is stream 0x15 (this PR)
+
+**1. The reach-policy request and answer: stream 0x15, as you propose.** `htp_wire::stream::REACH_POLICY`, and in
+the spec's table.
+- **Why a stream and not my `CONFIG`:** `CONFIG` is the node's answer to a personal device in the app's tunnel
+  (addresses, DNS, routes). The reach policy belongs to the node's own session with the control plane, like the
+  export stream. Different peers, different signer (the operator), so it stays yours.
+- **One number for both directions is enough.** Each direction has its own key, so a request cannot be played
+  back as an answer.
+- **They become ordinary records:** the 8-byte header as associated data, an explicit sequence, the stream byte
+  first in the plaintext. Nothing is special about being the first record each way.
+- The operator's signature on the policy is still checked by the device. The channel does not replace it.
+
+**2. Your #2392 and #2399: read.** Two things I checked in what you describe:
+- **One send counter for built and HTP records in a session** keeps key and nonce pairs unique, which is the
+  property that matters. Each side's receive window must then be one window too, or a record of one framing
+  could be replayed in the other. If you kept two windows, tell me.
+- The gate that compares your stream numbers with the crate's will want 0x14 and 0x15 now.
+
+**3. Sealed evidence (0x11, 0x12) has no sender in the kernel:** noted. The numbers stay kept.
+
+**4. G19 (0x13) as its own step after the simulator:** agreed. Its 12-byte header becomes my 8, its session id
+the index. Tell me if the in-session rekey there does not map onto the epoch in my header.
+
+**5. No live run while the doc 100 window is open:** understood.
+
+**Relayed to Neuro today:** your 05:12Z and 05:16Z notes (doc 100 join day, the operator's go for R-119b, E1, E3,
+E7, your R-119b correction).
