@@ -15,13 +15,16 @@ What a job of a live run uses (T1: .github/workflows/factory.yml). Each writes `
 span id in `<dir>/<job>.span`, any problem in `<dir>/<job>.problems`, and stored artifacts in `<dir>/files/`
 (named by their sha256). `<dir>` defaults to $RUNNER_TEMP/trace. The trace id comes from GITHUB_REPOSITORY and
 GITHUB_RUN_ID, the attempt from GITHUB_RUN_ATTEMPT, the task type from $TYPE (else the event's label) and the
-issue from $ISSUE (else the event file). These commands always exit 0: a trace problem never fails a step (D8).
+issue from $ISSUE (else the event file). With `--kind heal` (T3: .github/workflows/autoheal.yml) the type is
+`gate-heal` and the run is correlated by the failure signature, from $SIG or the signature file a step of the job
+wrote (JobTrace). These commands always exit 0: a trace problem never fails a step (D8).
 
     trace.py job-start --job J [--copy-to DIR]          job.started; the job's span; a copy of this file in DIR
                                                          (default $RUNNER_TEMP/trace-tool) for the later steps
     trace.py job-end --job J --outcome O                 job.ended (O: the job's status, success|failure|...)
     trace.py emit --job J --name N (--status S | --outcome O) [--actor KIND:ID] [--input ROLE=FILE]...
                   [--output ROLE=FILE]... [--attr K=V]... [--attr-file K=FILE]... [--guard-out F] [--scope-out F]
+                  [--substrate-of GATES]
                                                          one event in the job's span; outputs are stored (D3)
 
 The contract is tools/factory/schema/factory-event-1.json. This file implements the same checks with the standard
@@ -49,7 +52,7 @@ SCHEMA_FILE = os.path.join(HERE, "schema", "factory-event-1.json")
 
 SCHEMA_ID = "hookprobe.factory.event/1"
 EVENT_NAMES = (
-    "run.claimed", "run.blocked", "run.ended",
+    "run.claimed", "run.blocked", "run.ended", "rerun.requested",
     "job.started", "job.ended",
     "context.assembled", "model.request", "model.result",
     "tool.invoked", "tool.completed",
@@ -96,6 +99,33 @@ SPAN_ID_RX = re.compile(r"^spn_[0-9a-f]{16}$")
 PRODUCER_RX = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 UTC_RX = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$")
 CORRELATION_RX = {"factory": re.compile(r"^issue:[0-9]+$"), "heal": re.compile(r"^signature:\S+$")}
+# A heal run (T3, .github/workflows/autoheal.yml): its type, and the failure signature it is correlated by
+# (tools/ci/heal/classify.py: `<category>-<12 hex>`, or `unknown-<gate>`).
+HEAL_TYPE = "gate-heal"
+SIGNATURE_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+SIGNATURE_FILE = "heal-signature.txt"   # beside the job files: the signature, once a step of the job has learnt it
+# D9: where each gate of tools/ci/gates.sh produces its verdict. A gate whose verdict depends on a QEMU boot is
+# `qemu`, never `host`; g6 is metal and needs the device fields, so it is not here (no factory or heal run reaches
+# it). tools/ci/tests/test_heal_trace.py checks each line against the gate's body in gates.sh.
+GATE_SUBSTRATE = {
+    "g0": ("host", "gates.sh gate_g0 (hygiene, wiring, the CI and factory self-tests) runs on the runner; no QEMU"),
+    "g1": ("host", "gates.sh gate_g1 (clippy ratchet, host unit tests) runs on the runner; no QEMU"),
+    "g2": ("qemu", "gates.sh gate_g2 boots heqk in QEMU (os/kernel/validate.sh)"),
+    "g3": ("qemu", "gates.sh gate_g3 runs mc-e2e.sh against heqk booted in QEMU (after a host typecheck and UI suite)"),
+    "g4": ("host", "gates.sh gate_g4 (cargo-deny, npm audit, SBOM) runs on the runner; no QEMU"),
+    "g4r": ("host", "gates.sh gate_g4r builds the shipping kernel twice on the runner; nothing is booted"),
+}
+_SUBSTRATE_ORDER = ("host", "qemu")
+
+
+def gate_substrate(gates) -> tuple:
+    """(substrate, basis) of one gate or a space-separated set (the strongest wins: a set with a QEMU gate is qemu
+    evidence), or (None, why) when a gate is not in GATE_SUBSTRATE: then nothing is claimed for it (D9)."""
+    names = str(gates or "").split()
+    if not names or any(g not in GATE_SUBSTRATE for g in names):
+        return None, f"no substrate is known for gate(s) {_cut(gates, 60)!r}"
+    sub = max((GATE_SUBSTRATE[g][0] for g in names), key=_SUBSTRATE_ORDER.index)
+    return sub, "; ".join(GATE_SUBSTRATE[g][1] for g in names)
 
 SUMMARY_CAP = 200      # the schema-1 caps every other producer keeps to (tools/ci/cortex/ci_to_cortex.py)
 DETAIL_CAP = 500
@@ -653,14 +683,22 @@ class JobTrace:
     """One job's part of a run's trace: its producer file, its span (kept in `<job>.span`, so every step of the
     job, each a new process, names the same span), its problems file and its stored artifacts. Never raises from
     its public methods; a problem is written to the problems file, which the record job turns into
-    `trace.incomplete` (D8)."""
+    `trace.incomplete` (D8).
 
-    def __init__(self, path: str, job: str, kind: str = "factory", type_name: str = None, issue=None, env=None):
+    `kind` "heal" (T3, autoheal.yml): the type is `gate-heal` and the run is correlated by the failure signature
+    (`signature`, else $SIG, else the signature file a step of the same job wrote beside the trace). The triage job
+    learns the signature only from the failed run itself: until then its span is opened without an event, and
+    set_signature() records job.started then, at the time the span was opened. A span that is closed with the
+    signature still unknown names `signature:unknown`, and that is a problem (the trace is incomplete)."""
+
+    def __init__(self, path: str, job: str, kind: str = "factory", type_name: str = None, issue=None, env=None,
+                 signature: str = None):
         self.env = os.environ if env is None else env
         self.path, self.job = path, job
         base = path[:-len(".jsonl")] if path.endswith(".jsonl") else path
         self.span_path, self.problems_path = base + ".span", base + ".problems"
         self.files = os.path.join(os.path.dirname(os.path.abspath(path)), FILES_DIR)
+        self.signature_path = os.path.join(os.path.dirname(os.path.abspath(path)), SIGNATURE_FILE)
         env, ev = self.env, None
         self.trace_id = trace_id(env.get("GITHUB_REPOSITORY") or "local", env.get("GITHUB_RUN_ID") or "local")
         try:
@@ -669,25 +707,45 @@ class JobTrace:
             self.attempt = 1
         self.root = attempt_span_id(self.trace_id, self.attempt)
         late = []
-        ttype = type_name or env.get("TYPE") or ""
-        if not TYPE_ENV_RX.match(ttype):
-            ev = _event_file(env)
-            label = str((ev.get("label") or {}).get("name") or "")
-            ttype = label.split(":", 1)[1] if label.startswith("factory:") else ""
-            ttype = ttype if TYPE_ENV_RX.match(ttype) else "unknown"
-        if issue is None:
-            issue = env.get("ISSUE") or ""
-        if not re.fullmatch(r"[0-9]{1,9}", str(issue)):
-            ev = ev if ev is not None else _event_file(env)
-            issue = (ev.get("issue") or {}).get("number")
-        if type(issue) is not int and not re.fullmatch(r"[0-9]{1,9}", str(issue or "")):
-            issue = 0
-            late.append("the issue number is not known: correlation_id issue:0")
-        self.run = {"kind": kind, "type": ttype, "attempt": self.attempt, "correlation_id": f"issue:{int(issue)}"}
+        self.signature = None
+        if kind == "heal":
+            self.signature = self._known_signature(signature)
+            ttype = type_name if TYPE_ENV_RX.match(type_name or "") else HEAL_TYPE
+            self.run = {"kind": kind, "type": ttype, "attempt": self.attempt,
+                        "correlation_id": f"signature:{self.signature or 'unknown'}"}
+        else:
+            ttype = type_name or env.get("TYPE") or ""
+            if not TYPE_ENV_RX.match(ttype):
+                ev = _event_file(env)
+                label = str((ev.get("label") or {}).get("name") or "")
+                ttype = label.split(":", 1)[1] if label.startswith("factory:") else ""
+                ttype = ttype if TYPE_ENV_RX.match(ttype) else "unknown"
+            if issue is None:
+                issue = env.get("ISSUE") or ""
+            if not re.fullmatch(r"[0-9]{1,9}", str(issue)):
+                ev = ev if ev is not None else _event_file(env)
+                issue = (ev.get("issue") or {}).get("number")
+            if type(issue) is not int and not re.fullmatch(r"[0-9]{1,9}", str(issue or "")):
+                issue = 0
+                late.append("the issue number is not known: correlation_id issue:0")
+            self.run = {"kind": kind, "type": ttype, "attempt": self.attempt, "correlation_id": f"issue:{int(issue)}"}
         self.em = Emitter(path, job, self.trace_id, self.run, {"kind": "job", "id": job}, self.problems_path, env)
         for p in late:
             self.problem(p)
-        self.span, self.started_id = self._read_span()
+        self.span, self.started_id, self.pending = self._read_span()
+
+    def _known_signature(self, given):
+        """The failure signature of a heal run: given, else $SIG, else the job's signature file. None if unknown."""
+        cands = [given, self.env.get("SIG")]
+        try:
+            with open(self.signature_path, encoding="utf-8") as f:
+                cands.append(f.readline().strip())
+        except OSError:
+            pass
+        for c in cands:
+            if isinstance(c, str) and SIGNATURE_RX.match(c.strip()):
+                return c.strip()
+        return None
 
     # ---- the job's span
     def _read_span(self):
@@ -695,16 +753,39 @@ class JobTrace:
             with open(self.span_path, encoding="utf-8") as f:
                 doc = json.load(f)
             if SPAN_ID_RX.match(str(doc.get("span_id"))):
-                return doc["span_id"], doc.get("event_id")
+                pending = doc.get("pending") if isinstance(doc.get("pending"), dict) else None
+                return doc["span_id"], doc.get("event_id"), pending
         except (OSError, ValueError, AttributeError):
             pass
-        return None, None
+        return None, None, None
+
+    def _keep_span(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(self.span_path)), exist_ok=True)
+            doc = {"span_id": self.span, "event_id": self.started_id}
+            if self.pending:
+                doc["pending"] = self.pending
+            with open(self.span_path, "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        except Exception:  # noqa: BLE001
+            self.problem("could not keep the job's span id; later steps open a new one")
 
     def problem(self, text: str) -> None:
         self.em.problem(text)
 
+    def _started(self, attrs: dict, occurred_at=None):
+        if self.run["kind"] == "heal" and not self.signature:
+            self.problem("the failure signature is not known: job.started names correlation_id signature:unknown")
+        ev = self.em.emit(JOB_STARTED, "started", span_id=self.span, parent_span_id=self.root, attrs=attrs,
+                          occurred_at=occurred_at)
+        self.started_id = ev["event_id"] if ev else None
+        self.pending = None
+        self._keep_span()
+        return ev
+
     def start(self, late: bool = False, attrs=None):
-        """job.started (once per job). Returns the event or None."""
+        """job.started (once per job). Returns the event or None. A heal job whose signature is not known yet
+        keeps the span and the time, and set_signature() records the event."""
         if self.span:
             return None
         self.span = new_span_id()
@@ -712,20 +793,39 @@ class JobTrace:
         if late:
             a["late"] = True
         a.update(attrs or {})
-        ev = self.em.emit(JOB_STARTED, "started", span_id=self.span, parent_span_id=self.root, attrs=a)
-        self.started_id = ev["event_id"] if ev else None
+        if self.run["kind"] == "heal" and not self.signature and not late:
+            self.pending = {"at": utc_now(), "attrs": a}
+            self._keep_span()
+            return None
+        return self._started(a)
+
+    def set_signature(self, sig: str, attrs=None):
+        """A heal job learnt the failure signature: every later event (and every later step of the job, through
+        the signature file) names it, and a pending job.started is recorded now, with the time it was opened and
+        `attrs` added to it (the triage job: the failed run's id and head commit)."""
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(self.span_path)), exist_ok=True)
-            with open(self.span_path, "w", encoding="utf-8") as f:
-                json.dump({"span_id": self.span, "event_id": self.started_id}, f)
-        except Exception:  # noqa: BLE001
-            self.problem("could not keep the job's span id; later steps open a new one")
-        return ev
+            sig = str(sig or "").strip()
+            if not SIGNATURE_RX.match(sig):
+                self.problem(f"not a failure signature: {_cut(sig, 60)!r}")
+                return None
+            self.signature = sig
+            self.run["correlation_id"] = f"signature:{sig}"
+            self.em.run = dict(self.run)
+            with open(self.signature_path, "w", encoding="utf-8") as f:
+                f.write(sig + "\n")
+        except Exception as e:  # noqa: BLE001
+            self.problem(f"the failure signature could not be kept ({type(e).__name__})")
+        if self.span and self.pending and not self.started_id:
+            return self._started(dict(self.pending.get("attrs") or {}, **(attrs or {})),
+                                 occurred_at=self.pending.get("at"))
+        return None
 
     def _ensure(self, what: str):
         if not self.span:
             self.problem(f"job.started was not recorded before {what}; it is recorded late")
             self.start(late=True)
+        elif self.pending and not self.started_id:
+            self._started(dict(self.pending.get("attrs") or {}), occurred_at=self.pending.get("at"))
 
     def end(self, outcome: str, attrs=None):
         """job.ended, closing the job's span with the job's status (GitHub's job.status)."""
@@ -960,10 +1060,13 @@ def trace_line(res: dict) -> str:
     return f"trace: {res['head']} (incomplete: {'; '.join(res['reasons']) or 'see the trace'})"
 
 
-def trace_marker(res: dict) -> str:
-    """The hidden marker the head digest is stated in, for a reader that compares it with `trace.py head`."""
+def trace_marker(res: dict, kind: str = "factory") -> str:
+    """The hidden marker the head digest is stated in, for a reader that compares it with `trace.py head`:
+    `<!-- factory-trace sha256:… -->`, or `<!-- heal-trace sha256:… -->` for a heal run (T3)."""
     head = (res or {}).get("head") or ""
-    return f"<!-- factory-trace {head} -->" if DIGEST_RX.match(head) else ""
+    if kind not in RUN_KINDS or not DIGEST_RX.match(head):
+        return ""
+    return f"<!-- {kind}-trace {head} -->"
 
 
 # ---------------------------------------------------------------- reconstruct (T0): read-only, from GitHub
@@ -1312,7 +1415,7 @@ def _job_cmd(a) -> int:
     """job-start / job-end / emit. Exit 0 whatever happens (D8); what went wrong is in the problems file."""
     path = os.path.join(a.dir or default_dir(), f"{a.job}.jsonl")
     try:
-        jt = JobTrace(path, a.job)
+        jt = JobTrace(path, a.job, kind=a.kind)
     except Exception as e:  # noqa: BLE001
         print(f"trace: {a.job}: not recorded ({type(e).__name__})")
         return 0
@@ -1358,7 +1461,14 @@ def _job_cmd(a) -> int:
                 attrs["time_basis"] = "when the step's output file was last written"
             inputs = [x for x in (jt.file_digest(f, r) for r, f in _pairs(a.input, "--input")) if x]
             outputs = [x for x in (jt.store_file(f, r) for r, f in _pairs(a.output, "--output")) if x]
-            if a.name == "gate.ran":
+            if a.substrate_of is not None:
+                sub, basis = gate_substrate(a.substrate_of)
+                if sub is None:
+                    jt.problem(basis + ": the event claims no substrate for it (D9)")
+                    attrs["substrate_basis"] = basis
+                else:
+                    attrs.update(substrate=sub, substrate_basis=basis)
+            if a.name == "gate.ran" and a.substrate_of is None:
                 attrs.setdefault("substrate", "host")
             ev = jt.emit(a.name, status, actor=_actor(a.actor, a.job), inputs=inputs, outputs=outputs, attrs=attrs,
                          occurred_at=occurred)
@@ -1376,6 +1486,8 @@ def main(argv=None) -> int:
         jp = sub.add_parser(name)
         jp.add_argument("--job", required=True, type=_job_name)
         jp.add_argument("--dir", help="default: $RUNNER_TEMP/trace")
+        jp.add_argument("--kind", choices=RUN_KINDS, default="factory",
+                        help="heal: a run of autoheal.yml (type gate-heal, correlated by $SIG, the failure signature)")
         if name == "job-start":
             jp.add_argument("--copy-to", help="where the later steps find trace.py (default: $RUNNER_TEMP/trace-tool)")
         elif name == "job-end":
@@ -1392,6 +1504,8 @@ def main(argv=None) -> int:
             jp.add_argument("--guard-out", help="autofix_guard.py output: each rule's verdict")
             jp.add_argument("--scope-out", help="run.py scope output: each rule's verdict")
             jp.add_argument("--at-file", help="the event's time is when this file was last written")
+            jp.add_argument("--substrate-of", metavar="GATES",
+                            help="attrs.substrate (D9) of these gates.sh gates, from GATE_SUBSTRATE, with its basis")
     vp = sub.add_parser("validate")
     vp.add_argument("--expect-producers", default="", help="comma-separated producers that must appear")
     vp.add_argument("--one-job", action="store_true",
