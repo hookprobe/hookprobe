@@ -2,8 +2,8 @@
  * BusinessApp — Business (`/business/dashboard`): licenses, billing, marketplace (wireframe
  * "Business"; requirements doc §10). Standalone devices see licensing only (FR-05).
  *
- * Device: the licence it actually runs under (open core: HookProbe OS + the standalone SOC are
- * AGPL-3.0, no account) and the signed packs it has; billing and the marketplace belong to a control
+ * Device: the licence it actually runs under (HookProbe Home and Research License, ADR 0086: free for
+ * home use and university research, commercial for everyone else; no account) and the signed packs it has; billing and the marketplace belong to a control
  * plane and are greyed with that reason. Preview (no device): the wireframe's sample business view.
  */
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
@@ -43,9 +43,9 @@ const BusinessApp: Component = () => {
           <div class="bento">
             <div class="pcard span-6">
               <p class="l0-label">This device</p>
-              <p class="pcard-kpi" style={{ 'font-size': '22px' }}>HookProbe OS · Community</p>
-              <p class="l0-card-sub">The operating system and the full standalone SOC are free under the GNU AGPL-3.0. No account, no cloud, works air-gapped.</p>
-              <p class="pcard-note">Running it as a service for others, or the cloud / account layer, needs a commercial licence (dual licence: AGPL-3.0 + commercial).</p>
+              <p class="pcard-kpi" style={{ 'font-size': '22px' }}>HookProbe OS · Home and Research</p>
+              <p class="l0-card-sub">Free for home use and non-commercial university research under the HookProbe Home and Research License. No account, no cloud, works air-gapped.</p>
+              <p class="pcard-note">Businesses, governments and service providers, and the cloud / account layer, need a commercial licence.</p>
             </div>
             <div class="pcard span-6">
               <p class="l0-label">Signed content on this device</p>
