@@ -50,6 +50,11 @@ node. A client shell uses the platform's own interfaces because the system loads
 - **Object encryption, a draft** (module `seal`, `key-management.md` section 2a): chunks and the manifest sealed
   on the client. No cryptographic review has looked at it. The transfers themselves still send whatever bytes
   they are given.
+- **A file sealed as it goes up** (`seal::Sealing`): the upload's source seals each chunk when the upload asks for
+  it, so one chunk is in memory at a time (4 MiB at most), and builds the root on the way. The manifest is sealed
+  and set when the upload is at its commit (`Upload::at_commit`, `Upload::set_manifest`). It works with a
+  transfer taken up again: the chunks the node has are sealed again on the client, for their hashes and the
+  root, and not sent.
 - **Not in it:** key distribution, revocation and recovery, lists, deletes, snapshots, the local index, and any
   transport. The download's own hash check catches damage between the node's disk and the client; that the
   bytes are the owner's is shown by opening them with `seal` (each chunk, the chunk count and the root).
