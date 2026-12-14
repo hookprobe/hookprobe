@@ -34,9 +34,14 @@ struct Node {
 }
 
 fn node() -> Node {
-    let blocks = 8192;
-    let mut d = Ram::new(blocks);
+    let mut d = Ram::new(8192);
     Fs::format(&mut d).unwrap();
+    mounted(d)
+}
+
+/// A node on a disk as it is.
+fn mounted(d: Ram) -> Node {
+    let blocks = d.blocks.len();
     let bitmap = Box::leak(vec![0u64; hpsf::Space::words(blocks as u64)].into_boxed_slice());
     let block = Box::leak(Box::new([0u8; BLOCK]));
     let mut fs = Fs::mount(d, bitmap, block).unwrap();
@@ -807,4 +812,54 @@ fn a_download_is_taken_up_again_from_the_first_chunk_not_whole() {
     let (g, client) = up(&mut n, client, 9, 1, &mut Chunks(vec![chunk(2, 9)]), |_, _| false);
     assert_eq!(g, Ok(2));
     assert_eq!(run(&mut n, Download::resume(client, 9, WINDOW, 1, 2), usize::MAX), (vec![], 0, Err(Error::Changed)));
+}
+
+#[test]
+fn a_node_that_serves_an_older_state_is_refused() {
+    use hsp_client::{deleted, status, Listing, Newest};
+    let mut n = node();
+    let mut msg = vec![0u8; 256];
+    let root = |n: &mut Node, client: &mut Client| {
+        let mut msg = vec![0u8; 256];
+        let (len, request) = client.storage_status(&mut msg).unwrap();
+        status(&n.call(&msg[..len], &[]).0, request).unwrap().root_generation
+    };
+    let mut newest = Newest::default();
+    let (g, mut client) = up(&mut n, Client::new(1), 1, 0, &mut Chunks(vec![chunk(2, 1)]), |_, _| false);
+    assert_eq!(g, Ok(1));
+    let first = root(&mut n, &mut client);
+    newest.see(first).unwrap();
+    // The disk as it is now: what a node could put back later.
+    let old = n.fs.dev_mut().blocks.clone();
+    // The object is replaced and another deleted: every root the client sees is no lower than the last.
+    let (g, c) = up(&mut n, client, 1, 1, &mut Chunks(vec![chunk(2, 2)]), |_, _| false);
+    assert_eq!(g, Ok(2));
+    client = c;
+    let (len, request) = client.delete_object(&mut msg, 1, 2).unwrap();
+    let after_delete = deleted(&n.call(&msg[..len], &[]).0, request).unwrap();
+    newest.see(after_delete).unwrap();
+    let now = root(&mut n, &mut client);
+    newest.see(now).unwrap();
+    newest.see(now).unwrap();
+    assert!(first < after_delete && after_delete <= now);
+    // The shell stores it, and a later session starts from it.
+    let stored = newest.get();
+    assert_eq!(stored, now);
+    // The node comes back on the old disk: its answers are well formed and it has the object again.
+    let mut back = mounted(Ram { blocks: old });
+    let mut client = Client::new(1);
+    let answered = root(&mut back, &mut client);
+    assert_eq!(answered, first);
+    let mut newest = Newest::from(stored);
+    assert_eq!(newest.see(answered), Err(Error::Rollback { seen: now, answered: first }));
+    // A list page carries the root too, and is refused the same way. Refusing changes nothing of what was seen.
+    let mut l = Listing::new(client, 0);
+    let len = l.next(&mut msg).unwrap().unwrap();
+    let answer = back.call(&msg[..len], &[]).0;
+    let page = l.answer(&answer).unwrap();
+    assert_eq!(newest.see(page.root_generation), Err(Error::Rollback { seen: now, answered: first }));
+    assert_eq!(page.map(|e| (e.object, e.generation)).collect::<Vec<_>>(), vec![(1, 1)]);
+    assert_eq!(newest.get(), stored);
+    // A client that kept nothing notices nothing: the value has to outlive the session.
+    assert_eq!(Newest::default().see(answered), Ok(()));
 }
