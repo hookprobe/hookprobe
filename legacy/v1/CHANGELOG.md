@@ -346,7 +346,7 @@ HookProbe follows [Semantic Versioning](https://semver.org/):
 | Redis | 7.x | BSD |
 | Django | 5.0.x | BSD |
 | Nginx | 1.27.x | BSD |
-| Grafana | 11.x | AGPL |
+| Grafana | 11.x | HRL |
 | Prometheus | 2.50.x | Apache 2.0 |
 | Logto | 1.x | MPL 2.0 |
 
@@ -362,7 +362,7 @@ HookProbe follows [Semantic Versioning](https://semver.org/):
 | Redis | 7.x | BSD |
 | Django | 5.0.x | BSD |
 | Nginx | 1.25.x | BSD |
-| Grafana | 10.x | AGPL |
+| Grafana | 10.x | HRL |
 | Logto | 1.x | MPL 2.0 |
 
 ---

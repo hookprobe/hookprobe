@@ -60,4 +60,4 @@ Neuro: "Can you prove your sensor history through weight evolution?"
 ## Licensing
 
 The modules in this directory are licensed under **HRL-1.0** (relicensed to HRL-1.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`). A commercial license is available
-for SaaS/OEM use without HRL obligations.
+for SaaS/OEM use outside the HRL's free-use terms.

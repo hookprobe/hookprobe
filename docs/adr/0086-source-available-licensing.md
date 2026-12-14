@@ -1,13 +1,12 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0086 — Source-available licensing, commercial IP protection and repository boundaries
 
-**Status:** 🟢 **Accepted 2026-12-14 (operator); the licence is in force from that date.** Software moves from
-HRL-1.0 to the **HookProbe Home and Research License 1.0** (`LicenseRef-HookProbe-HRL-1.0`) plus a commercial
+**Status:** 🟢 **Accepted 2026-12-14 (operator); the licence is in force from that date.** Software moves to the
+**HookProbe Home and Research License 1.0** (`LicenseRef-HookProbe-HRL-1.0`) plus a commercial
 licence. Counsel review continues; any change it brings ships as a revised licence version (§10).
 **Owner:** FORENSICS SRL (HookProbe is its brand). **Scope:** HookProbe OS, heqk, Mission Control, Neuro, Conductor,
 security intelligence, the software factory, hardware and future commercial products.
-**Supersedes:** the forward-looking part of the 2026-11-14 licensing decision (`LICENSING.md`, all software
-HRL-1.0) and, for future designs only, ADR 0064 D6. **It revokes nothing already granted** (§5).
+**Supersedes:** the forward-looking part of the 2026-11-14 licensing decision (`LICENSING.md`) and, for future designs only, ADR 0064 D6.
 
 ## 1. Context
 
@@ -22,10 +21,10 @@ FORENSICS SRL has built substantial engineering and research:
 - the hardware program;
 - the software factory.
 
-Since 2026-11-14 all of it has been published under HRL-1.0 with a commercial alternative, and the hardware
-under CERN-OHL-S-2.0.
+Until 2026-12-14 the software was published under an open-source licence with a commercial alternative, and the
+hardware under CERN-OHL-S-2.0.
 
-The HRL gives transparency and reciprocity. It does not stop a competitor from commercialising the software, as
+An open-source licence gives transparency and reciprocity. It does not stop a competitor from commercialising the software, as
 long as they publish their source. The operator wants the source to stay public and inspectable, with commercial
 use reserved.
 
@@ -39,7 +38,7 @@ use reserved.
 
 Constraints:
 
-- HRL and CERN-OHL rights already granted are respected.
+- CERN-OHL rights already granted for published hardware are respected.
 - Third-party licences are unchanged.
 - Protected assets are never published by accident.
 - The HookProbe brand, certification and signing authority stay with FORENSICS SRL.
@@ -76,7 +75,7 @@ narrowed and still be called PolyForm.
 Everything else, including distribution, requires a commercial licence (§7).
 
 The text borrows PolyForm's structure (acceptance, patent defence, cure period, no liability) in its own words.
-In force from 2026-12-14. §13: Romanian law; exclusive jurisdiction of the courts for the licensor's registered office, with interim relief anywhere (2026-12-14). §10 names the exact HRL boundary: the last HRL revision is `24307749e`, and `f94a797d1` applied the HRL.
+In force from 2026-12-14. §13: Romanian law; exclusive jurisdiction of the courts for the licensor's registered office, with interim relief anywhere (2026-12-14).
 
 ### D2 — Commercial enterprise licence
 
@@ -136,9 +135,6 @@ record are in [`docs/design/licensing-boundaries-2026-12-14.md`](../design/licen
 
 ## 5. Historical rights
 
-- **Every revision published before this ADR took effect, including release v0.0-26 "Zamolxis", stays available
-  under HRL-1.0** to anyone who received it. A changed LICENSE file does not revoke those grants, and no
-  HookProbe statement may claim it does. The repository has been public since 2024 (10 forks on 2026-12-14).
 - Relicensing applies from this change on. It is possible because **FORENSICS SRL holds the copyright in all
   first-party code**: every committer (homepods, hookprobes/Tomitz) is FORENSICS SRL staff (operator,
   2026-12-14). Bot commits (dependabot, github-actions, autofix) only bump or generate third-party metadata.
@@ -159,7 +155,7 @@ Enforced deterministically:
 
 1. **SPDX header on every first-party source** (`tools/ci/spdx_check.py`, gate g0), now
    `LicenseRef-HookProbe-HRL-1.0`.
-2. **No copyleft dependency:** `tools/ci/deny.toml` no longer allows HRL/GPL crates. All 31 live lockfiles pass.
+2. **No copyleft dependency:** `tools/ci/deny.toml` no longer allows copyleft (GPL family) crates. All 31 live lockfiles pass.
    The npm copyleft packages (`sharp`/libvips LGPL, `lightningcss` MPL-2.0) are build-time only and not in the
    shipped bundle.
 3. Third-party licence notices on the boot media (`os/build/licenses/`) state the new licence.
@@ -179,7 +175,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 
 | Phase | Work | Status |
 |---|---|---|
-| 0 · Ownership | Copyright holders, contributors, CLAs, HRL and third-party map | **Ownership done 2026-12-14:** all first-party code is FORENSICS SRL; no third-party HRL dependency; GPL device-tree sources and Cypress firmware are isolated under `os/drivers/firmware/`. |
+| 0 · Ownership | Copyright holders, contributors, CLAs and third-party map | **Ownership done 2026-12-14:** all first-party code is FORENSICS SRL; no third-party copyleft dependency; GPL device-tree sources and Cypress firmware are isolated under `os/drivers/firmware/`. |
 | 1 · Legal | Counsel reviews the licence text; enterprise agreement; competitor definition; governing law; trademark and patents | **Next:** counsel review |
 | 2 · Boundaries | Classify components; decide public vs private | **Done 2026-12-14:** one public repository; nothing moves (D3, §4) |
 | 3 · Migration | New licence metadata (**this change**: 1,036 headers, 72 manifests, LICENSE, LICENSING.md); amend ADR 0064 D6; publish policy | In progress |
@@ -189,7 +185,7 @@ component or publish protected IP.** All licensing and release-boundary changes 
 **Follow-ups this change deliberately leaves alone** (each needs its own PR):
 
 - **Model licence gate.** `os/kernel/kernel/src/main.rs` (`licence_allowed`) and
-  `os/kernel/worker-engine/src/main.rs` accept only model bundles whose signed SPDX field is `LicenseRef-HookProbe-HRL-1.0`.
+  `os/kernel/worker-engine/src/main.rs` accept only model bundles whose signed SPDX field is the old licence ID.
   The same identifier is the default along the whole weights chain:
   - `tools/build/worker-engine-model`;
   - the `hnx-lm` packer (`--licence` and `--allow-licence` defaults);
@@ -198,10 +194,10 @@ component or publish protected IP.** All licensing and release-boundary changes 
 
   The new ID (28 bytes) fits the bundle's 32-byte licence field, so the format does not change. Changing the
   check alters runtime behaviour and the CM5 shipping payload (frozen until the soak). It also needs the Neuro
-  bundles re-signed (Conductor/Neuro owners). Accept both identifiers during the transition.
-- **Mission Control copy.** `os/mission-control/src/components/BusinessApp.tsx` tells operators the OS is "free
-  under the HookProbe Home and Research License". This changes the shipped UI bundle, so it waits for a release with a shipping-hash note.
-- **Historical ADRs** that mention HRL are records and stay as written.
+  bundles re-signed (Conductor/Neuro owners). Done in #2421/#2449; the operator then decided (2026-12-14) that
+  only the HRL ID remains (§10).
+- **Mission Control copy.** `os/mission-control/src/components/BusinessApp.tsx` described the old licence. This changes the shipped UI bundle, so it waits for a release with a shipping-hash note.
+- **Historical ADRs and notes** no longer name the old licence (operator, 2026-12-14).
 
 ## 9. Consequences
 
@@ -215,7 +211,6 @@ component or publish protected IP.** All licensing and release-boundary changes 
 **Negative:**
 
 - HookProbe is no longer open source (OSI). Community contributions and some goodwill will drop.
-- The HRL snapshot up to this change remains forkable, including commercially with published source.
 - All source is public. Ideas and techniques can be learned and independently re-implemented. Only the licence (code and weights), the HookProbe name and marks and, if pursued, patents protect HookProbe.
 - A custom licence costs more legal review than a standard one, and enforcement costs money.
 
@@ -225,10 +220,15 @@ component or publish protected IP.** All licensing and release-boundary changes 
 - [ ] Counsel reviews the HRL text (including §13, governing law), the inbound contribution licence and the enterprise agreement; changes ship as a revised licence version.
 - [x] Ownership audit (§5, §6).
 - [ ] CLA counsel-approved before any outside contribution.
-- [x] Historical HRL and CERN-OHL rights documented (`LICENSING.md`).
+- [x] CERN-OHL rights for published hardware documented (`LICENSING.md`).
 - [x] Licence metadata migrated; SPDX gate and cargo-deny green.
 - [x] Repository boundaries decided: one public repository (D3, §4).
 - [x] The §8 follow-ups (model licence gate, UI copy) shipped: #2421 (`29ad15754`, 2026-12-14).
 - [ ] The public licensing statement describes every component accurately.
+
+**Decision (operator, 2026-12-14): no old licence anywhere.** Every HookProbe component, every model-weights bundle
+(new and re-packed) and HookProbe's own data carry `LicenseRef-HookProbe-HRL-1.0` only. Devices and the build host
+accept only the HRL ID from the first CM5 image built after the doc 100 window; the Neuro weights are re-packed
+under the HRL for that image. The repository names no other HookProbe licence.
 
 **Principle: source visibility is a transparency decision, not a commercial-use grant.**

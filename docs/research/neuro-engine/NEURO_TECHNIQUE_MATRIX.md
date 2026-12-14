@@ -38,7 +38,7 @@ CPU, VideoCore GPU, early exit without trained checkpoints.
 
 Scores are judgements from the evidence above, 0 (none) – 3 (large). "Avail." = protection of the
 packet path. Latency/quality: + better, − worse, 0 neutral. Licence column flags friction for a
-source-available + commercial product.
+commercial HRL + dual-licence product.
 
 | Rank | # | Approach | RAM ↓ | Storage ↓ | CPU / BW ↓ | Avail. | Latency | Quality | Dev. cost | Licence | Main limitation |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -83,4 +83,4 @@ an NPU (18) moves inference off the shared DRAM bus and rises sharply.
 | Storage-backed weights + interactive decode | seconds per token | **incompatible** |
 | Q4_0 online repack + event-driven residency on Linux | Repacked weights are anonymous RAM, not evictable cache → idle model can't be reclaimed by the kernel | **tension — measure (E-MEM2)**; prefer explicit unload |
 | Unstructured sparsity + GGUF | Dense storage, no sparse kernels | **no effect** |
-| Gemma teacher + distilled specialists | Students become Gemma "Model Derivatives" | **licence-incompatible** with a source-available product line |
+| Gemma teacher + distilled specialists | Students become Gemma "Model Derivatives" | **licence-incompatible** with an HRL product line |

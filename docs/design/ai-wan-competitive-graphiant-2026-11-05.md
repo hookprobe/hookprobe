@@ -54,7 +54,7 @@ a full local IDS/IPS that keeps enforcing with the AI switched off.
    LLM (local or remote) only proposes — immune to the "agentic enforcement" failure modes.
 4. **One signed evidence graph** — on-device, verifiable audit evidence (Gina's pitch, without the
    cloud); M6 evidence export built.
-5. **Open core (HRL), cheap hardware, signed supply chain**; PQ-hybrid control channel
+5. **Source-available core (HRL), cheap hardware, signed supply chain**; PQ-hybrid control channel
    (X25519 + ML-KEM-768 Noise) Established on CM5 metal against a simulator.
 
 **Behind (say so plainly)**
@@ -73,7 +73,7 @@ a full local IDS/IPS that keeps enforcing with the AI switched off.
    roll back; the LLM only proposes. Proof: timed failover on metal with the planner disabled.
 3. **Offline, signed WAN assurance in the evidence graph** — uplink health, path changes, policy
    checks as signed nodes exportable as compliance evidence a third party can verify.
-4. **Sovereign, portable SASE edge with a self-hostable PoP** — HTP-v2 PQ-hybrid tunnel + an HRL
+4. **Sovereign, portable SASE edge with a self-hostable PoP** — HTP-v2 PQ-hybrid tunnel + a source-available (HRL)
    super-PoP an MSSP/government can run; reuse the kill-switch logic.
 5. **Positioning:** the secure on-ramp *into* Graphiant or any NaaS — the site edge, not a rival
    backbone.

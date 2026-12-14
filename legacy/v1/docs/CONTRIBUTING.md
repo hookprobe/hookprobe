@@ -577,7 +577,7 @@ Maintainers may:
 HookProbe uses a **dual licensing model**:
 
 - **HRL-1.0**: all HookProbe software, including the former proprietary modules (relicensed to HRL-1.0 by the copyright holder on 2026-11-14; see the repository root `LICENSING.md`)
-- **Commercial**: the same code under a commercial license, for SaaS/OEM use without HRL obligations
+- **Commercial**: the same code under a commercial license, for SaaS/OEM use outside the HRL's free-use terms
 
 By contributing to HookProbe, you agree that your contributions are licensed under HRL-1.0 and that you sign
 the Contributor License Agreement (CLA), so HookProbe can also offer them under the commercial license.

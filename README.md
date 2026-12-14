@@ -288,8 +288,7 @@ Repository stars over time:
 
 HookProbe software is **source-available** under the **HookProbe Home and Research License 1.0**: free for
 home users protecting their own household and for non-commercial university research; every other use
-(businesses, governments, MSSPs, OEMs, SaaS) needs a commercial licence. Earlier versions published under
-HRL-1.0 stay available under it. The hardware designs in [`hardware/`](hardware/) are
+(businesses, governments, MSSPs, OEMs, SaaS) needs a commercial licence. The hardware designs in [`hardware/`](hardware/) are
 **CERN-OHL-S-2.0**, also available under a commercial licence. Copyright FORENSICS SRL.
 Third-party components keep their own licences. See [LICENSING.md](LICENSING.md) and [LICENSE](LICENSE).
 The original HookProbe V1 implementation is preserved in [`legacy/v1/`](legacy/v1/).
