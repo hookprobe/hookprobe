@@ -19,11 +19,13 @@ publish = false  # first-party: never published to crates.io (ADR 0063 G4)
 # securechannel.rs is wholly gated on `securechannel` (its module-level #![cfg]) and gates its
 # test-only key accessor (key_for_test) + deterministic constructors on `securechannel-selftest`;
 # the in-process --selftest cross-check needs both. Enabled by default (this crate exists to run it).
-default = ["securechannel", "securechannel-selftest"]
+default = ["securechannel", "securechannel-selftest", "htpframe"]
 securechannel = []
 securechannel-selftest = []
 # declared (off) so the shared securechannel.rs `cfg(feature = "htpwire")` (HTP v2 bench code, kernel only) is a known cfg here
 htpwire = []
+# HTP v2 framing (securechannel::htp_hs, htp_rec) for `--live --htp` (ADR 0083, bench): on here, the simulator is never shipped
+htpframe = []
 # declared (off) so the shared securechannel.rs `cfg(feature = "securechannel-host-responder")` is a known cfg here
 # (unexpected_cfgs); responder-sim uses the selftest constructors, superpop uses the host-responder ones
 securechannel-host-responder = ["securechannel"]
