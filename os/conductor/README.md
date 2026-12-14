@@ -1130,7 +1130,7 @@ and the tests each wrote their own answers to the loader's questions, all with t
 | What is signed | `hookprobe/model-release/v1` ‖ digest | `test/hnx` ‖ digest |
 | A model id the device has no floor for | refused | accepted from SVN 0 |
 | Rollback floor | per model id, from the sealed store | the table's, if the id is in it |
-| Licence of the weights | HRL-1.0, Apache-2.0, MIT unless the owner's list says otherwise | the same |
+| Licence of the weights | LicenseRef-HookProbe-HRL-1.0 (ADR 0086), HRL-1.0 (bundles signed before it), Apache-2.0, MIT unless the owner's list says otherwise | the same |
 
 The policy holds no key and does no cryptography: it decides which scheme is acceptable, cuts the signature into
 its legs, builds the message and hands both to the device's verifier. The model-signing keys are not the boot or

@@ -55,7 +55,8 @@ impl Platform for Node {
         s == scheme::ED25519 && sig.try_into().is_ok_and(|sig: &[u8; 64]| verify(&public_key(&SIGN_SEED), TAG, digest, sig))
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        spdx == b"LicenseRef-HookProbe-HRL-1.0"
+        // As the kernel's gate since ADR 0086 (#2421): HookProbe's licence, and the one before it.
+        matches!(spdx, b"LicenseRef-HookProbe-HRL-1.0" | b"LicenseRef-HookProbe-HRL-1.0")
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         1
