@@ -848,6 +848,61 @@ impl CipherState {
     }
 }
 
+/// HTP v2 (ADR 0083), bench only: a transport record of the session, from the built record layer.
+/// ```text
+/// header (type 4 ‖ 0 0 0 ‖ the RECEIVER's index u32 LE) ‖ LE64 seq ‖ ct ‖ tag
+/// ```
+/// The header is the associated data; the first sealed byte names the stream, the rest is the stream's own bytes
+/// as they are today. `[P-htp-rec]` shows this is byte for byte what `htp-wire` writes.
+#[cfg(feature = "htpwire")]
+pub mod htp_rec {
+    use super::{AntiReplayRx, CipherState, NoiseErr, AEAD_TAG_LEN, RECORD_SEQ_LEN};
+    pub const HEADER: usize = 8;
+    pub const TRANSPORT: u8 = 4;
+    /// What a record adds to the stream's bytes: header, sequence, stream byte, tag.
+    pub const OVERHEAD: usize = HEADER + RECORD_SEQ_LEN + 1 + AEAD_TAG_LEN;
+    /// The most stream bytes in one record.
+    pub const BODY_MAX: usize = 1400;
+    /// The streams (`htp_wire::stream`; `[P-htp-export]` checks the numbers against the crate).
+    pub const EXPORT: u8 = 0x10;
+    pub const EVIDENCE_FRAME: u8 = 0x11;
+    pub const EVIDENCE_ACK: u8 = 0x12;
+    pub const G19: u8 = 0x13;
+    pub const STORAGE: u8 = 0x14;
+
+    /// Seal `body` of `stream` for the peer whose index is `index`. The datagram's length.
+    pub fn seal(send: &mut CipherState, index: u32, stream: u8, body: &[u8], out: &mut [u8]) -> Option<usize> {
+        if body.len() > BODY_MAX {
+            return None;
+        }
+        let mut h = [0u8; HEADER];
+        h[0] = TRANSPORT;
+        h[4..8].copy_from_slice(&index.to_le_bytes());
+        let mut pt = [0u8; 1 + BODY_MAX];
+        pt[0] = stream;
+        pt[1..1 + body.len()].copy_from_slice(body);
+        let (head, rest) = out.split_at_mut_checked(HEADER)?;
+        let n = send.seal_record(&h, &pt[..1 + body.len()], rest)?;
+        head.copy_from_slice(&h);
+        Some(HEADER + n)
+    }
+
+    /// Open a transport record addressed to our index `own`: the stream and the length of its bytes in `out`.
+    /// Not a transport record, or not for `own`: `Truncated`, and the window is untouched.
+    pub fn open(rx: &mut AntiReplayRx, own: u32, d: &[u8], out: &mut [u8]) -> Result<(u8, usize), NoiseErr> {
+        let Some((h, rec)) = d.split_first_chunk::<HEADER>() else { return Err(NoiseErr::Truncated) };
+        if h[0] != TRANSPORT || h[1..4] != [0; 3] || h[4..8] != own.to_le_bytes() {
+            return Err(NoiseErr::Truncated);
+        }
+        let mut pt = [0u8; 1 + BODY_MAX];
+        let n = rx.open_record(h, rec, &mut pt)?;
+        // an empty plaintext names no stream
+        let (Some(stream), Some(body)) = (pt[..n].first(), pt.get(1..n)) else { return Err(NoiseErr::Truncated) };
+        out.get_mut(..body.len()).ok_or(NoiseErr::Truncated)?.copy_from_slice(body);
+        Ok((*stream, body.len()))
+    }
+}
+
 /// Length of the explicit sequence prefix on a datagram record (`seal_record`).
 pub const RECORD_SEQ_LEN: usize = 8;
 
@@ -1890,7 +1945,7 @@ pub(crate) fn test_vectors() -> TestVectors {
 
 /// Drive a full initiator<->responder handshake. Returns both sessions on success.
 #[cfg(feature = "securechannel-selftest")]
-fn run_handshake(tv: &TestVectors) -> Option<(Session, Session)> {
+pub(crate) fn run_handshake(tv: &TestVectors) -> Option<(Session, Session)> {
     let (msg1, ipend) =
         initiator_write_msg1(&tv.dev, &tv.resp.public(), &tv.irand, b"hello-from-device")?;
     let rpend = responder_read_msg1(&tv.resp, &tv.dev.pk, msg1.as_slice()).ok()?;

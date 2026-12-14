@@ -9085,6 +9085,8 @@ pub extern "C" fn kmain() -> ! {
     #[cfg(feature = "securechannel-selftest")]
     {
         export::m6_export_selftest();
+        #[cfg(feature = "htpwire")]
+        let _ = export::htp_export_selftest(); // the export stream as HTP v2 records (bench): [P-htp-export]
         rules::alert_dedup(true);
         let _ = rules::dedup_selftest();
         let _ = rules::wan_budget_selftest(); // [P-wan-budget] review 2026-12-09
