@@ -469,6 +469,12 @@ pub fn with_v6_attr<R>(attr: u32, ja4_done: bool, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Audit E7b: the device an IPv6 frame under judgement belongs to (0 outside `with_v6_attr`).
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub fn v6_attr() -> u32 {
+    V6_ATTR.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// D2: true inside `with_v6_attr(_, true, _)`.
 pub fn v6_ja4_done() -> bool {
     V6_JA4_DONE.load(core::sync::atomic::Ordering::Relaxed)
