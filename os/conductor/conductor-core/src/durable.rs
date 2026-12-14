@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Durable monotonic values for C1: the delegation counter and the revocation epoch.
 //!
 //! **One mechanism, ADR 0069's.** The heqk kernel already keeps a monotonic counter that is proven on CM5 metal

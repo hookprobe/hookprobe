@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The worker's acceptance gate: what a worker MUST check before it runs anything. Shared code, so the
 //! reference worker (C2) and the device's tests agree on one definition. Order matters: the device
 //! signature is verified before any field of the body is trusted.

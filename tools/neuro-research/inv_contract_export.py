@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Export the INVESTIGATION request contract (docs 39/43/44) as data, generated from the code that sends it, so a
 mirror (e.g. the Conductor's neuro_contract) can drift-gate against it instead of copying by hand.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! PS-38, part 3: the arch crate's WAN- and LAN-facing IPv6 router (`ip6lan`: SLAAC / ND / RS on the LAN, the
 //! stateful inbound filter on the WAN) and the ICMP / TCP reject builder (`reject`), compiled here from their own
 //! source files (they need only `hal`). `ip6lan` is driven STATEFULLY: mutated LAN and WAN frames interleave on one

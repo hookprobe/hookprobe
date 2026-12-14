@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 65: what would the doc 64 HTTP pack (http_rules_v3.py) need from heqk's rule plane?
 
 HomePods (#1851): signed rule-pack content needs no kernel change *if* every rule fits the existing rule plane (the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """T0 v2: TRAINING windows from REAL traffic. IoT-23 dev-split hours are rendered as evidence cards by the
 same compressor the device uses (semantic_compression.rendered_cards, behaviour-only, 512-token budget).
 

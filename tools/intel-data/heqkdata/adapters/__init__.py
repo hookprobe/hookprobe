@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Source adapters: raw acquisition -> heqk.security-event/1 records.
 
 An adapter is a generator `parse(path, ctx) -> Iterator[Record | Reject]`. It reads only with the

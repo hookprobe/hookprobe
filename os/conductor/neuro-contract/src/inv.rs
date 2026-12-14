@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The investigation turn: the request Neuro's investigation adapter (ftM, docs 39, 43 and 44) is given, and the
 //! device's reading of its answer.
 //!

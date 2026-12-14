@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The job vocabulary core 0 may send a worker (S1). Small and closed on purpose: the compute
 //! engine (S2) is added as a new op, never as a function pointer from the kernel (a worker must not
 //! execute kernel code).

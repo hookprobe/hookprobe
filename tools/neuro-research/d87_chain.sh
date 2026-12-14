@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 87: device-written RESULT sentences (results87, flows fixed) against the author's own, on the sealed typed set inv-blind v11.
 # Waits for the seal, the annotator's agreement, the labeller's outcomes on the AUTH sentences and a go flag; re-checks
 # the seal; renders AUTH and DEV; runs ftM Q4_K_M once on each (llama-server --jinja, inv_eval, guard A, doc 81's

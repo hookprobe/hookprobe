@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bounds-checked little-endian reader and writer. Every read returns `None` past the end; nothing panics.
 
 pub struct Reader<'a> {

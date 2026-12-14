@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Export the EVIDENCE-CARD contract as test vectors: the exact input and output of Neuro's card builder
 (semantic_compression.rep_cards -> fill(..., 512) -> REST line) on the E2E attack fixture, so a device-side builder
 mirror (the Conductor's neuro-contract) can drift-gate against it, as it does for the request contract and guards.

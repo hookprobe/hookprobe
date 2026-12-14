@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """N0 cold start on real devices: share of a device's ACTIVE hours flagged deviant (score >= 1.0), by hours since the
 device was first seen, with the bit-exact reference engine (dna_fixed.DNAFixed = neuro-core), fed as d1_analysis.
 Answers heqk's 6 h CM5 observation (every early hour deviant) and sizes a warm-up policy for surfacing evidence

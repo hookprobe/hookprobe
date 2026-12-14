@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The notice that travels with a packed model.
 //!
 //! A model file on a device is not part of the image, so the image's third-party notices

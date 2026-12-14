@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 63 §3 P3: the local web-attack lab (operator-approved 2026-12-01). Everything runs in a Colima VM on this Mac,
 # on ONE Docker network created with --internal: no route to the internet, so targets and attackers only reach each
 # other. Images are built/pulled BEFORE they are attached to it. Traffic is captured by a tcpdump sidecar that shares

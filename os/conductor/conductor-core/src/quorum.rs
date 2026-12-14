@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Verified redundancy for fleet compute (ADR 0071 amendment 2026-11-26, A3).
 //!
 //! The native engine is integer-only and bit-exact (ADR 0071 D8): two honest workers given the same model

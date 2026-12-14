@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 58 (L1-0): gradient-boosted trees that are integer by construction, for an EL0 port (no FP/SIMD in EL0).
 
 Model (all hyperparameters fixed in doc 58 before any real data was scored):

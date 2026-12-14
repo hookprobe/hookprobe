@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Typed, read-only tools (design review v2 §06). A model's tool call is a PROPOSAL: it is parsed into a
 //! typed value, then authorized independently on every call. Capabilities stop the use of tools a job was
 //! never granted; argument scoping stops the abuse of tools it was granted (prompt injection asking to

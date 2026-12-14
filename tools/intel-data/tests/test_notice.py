@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """notice.py: the attribution NOTICE for shipping a lookup build. Inputs are the SYNTHETIC vulnlookup fixtures."""
 import json
 import os

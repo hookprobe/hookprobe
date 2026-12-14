@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 90: ftN + results88 (the operator's rulings as typed outcomes) against ftM + results87, under the stop rule.
 # No training. Waits for the sealed inv-blind v16 (typed) and v17, both agreements and a go flag; re-checks the seals;
 # renders v16 with both tables; runs ftM and ftN once each on dev87, dev88 and v17; gate90.py decides. One look.

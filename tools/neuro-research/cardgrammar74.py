@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 74: the device's evidence-card grammar as a checker, written from `semantic_compression.rep_cards` (Neuro's
 builder) and its bit-exact mirror `os/conductor/neuro-contract/src/cards.rs`.
 

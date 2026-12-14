@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P4 / design note C1: the model volume (p3, MBR type 0xDB) and its HQMVOL1 manifest, parsed (pure).
 //!
 //! The kernel never writes the MBR (`tools/flash/add-model-volume.py` adds p3 once, attended). Here it only decides

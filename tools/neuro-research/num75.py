@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 75: the NUM pre-summary, a deterministic function of the rendered context (doc 73 proposal 5).
 
 Models do not read the numbers on the cards (doc 73 F4, doc 74 §11), so the pipeline restates the decisive ones as

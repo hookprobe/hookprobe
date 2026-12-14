@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 89 gate: ftO (doc 88's ftN data + cases that teach stopping by the operator's rulings, gen_inv89) against ftM, both
 Q4_K_M, same protocol, same conditions as doc 88. One look. doc 88's ftN is run too and reported, never gated.
 

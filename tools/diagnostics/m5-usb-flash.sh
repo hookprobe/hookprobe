@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # m5-usb-flash — write an image to the NanoPi M5's microSD, UFS or NVMe over USB, with no card reader and nothing
 # pre-installed on the board: the RK3576 equivalent of the CM5's rpiboot + mass-storage gadget.
 #

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 45 gate on the sealed blind v9, one look: ftNg-AE (candidate) against the incumbent ftFg-AE. base17g-AE and the
 control ftN0g-AE (same rebuild without the L1-alert data) are reported, never gated.
   1. alm (30 attack windows behind the generic L1 alert): verdict in gold >= 0.70 AND > ftFg's

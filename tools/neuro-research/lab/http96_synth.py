@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 96 section 9: SYNTHETIC day pcaps (pcapng, like CIC's) for the mechanics check only. Never the real data.
 
 Each day file has a benign office client, which v3 flags and v4 must not, and an attacker at 172.16.0.1, which v4

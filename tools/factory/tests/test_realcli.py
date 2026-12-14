@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """OPT-IN (FACTORY_REAL_CLI=1): the REAL local `claude` binary against a stand-in Messages API on 127.0.0.1, to see
 what `-p --output-format stream-json --verbose --max-turns N` really emits, and that tools/factory/agentstream.py
 reads it (ADR 0085 D6, build step T2). Skipped by default: it needs the CLI installed, and gate g0 must not.

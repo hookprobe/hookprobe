@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # fwfiles-fat-cases.sh <factory disk image> — ADR 0067 L0.1, the refusal cases against a REAL image layout, in QEMU.
 #
 # Boots the read-only QEMU check kernel (the same one the image factory boots) against copies of the image whose

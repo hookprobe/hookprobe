@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Where a forward pass spends its time, stage by stage (the bench feature `prof`; in no shipping build).
 //!
 //! [`crate::qwen3::Model::forward`] calls [`Lap::to`] at each stage boundary; the time since the last call

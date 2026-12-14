@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Zeek conn.log (TSV), including Stratosphere's labelled variant (IoT-23, CTU-13 Zeek) -> flow.
 
 IoT-23 quirk (same handling as tools/neuro-research/replay_iot23.py): the last TSV column holds

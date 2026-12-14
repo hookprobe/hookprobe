@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 94: one CICIoT2023 capture, streamed straight out of the sealed PCAP.zip (no extracted pcap on disk) ->
 one HQDB1 detbench corpus (os/kernel/kernel/src/detbench.rs format) with PER-FRAME labels.
 

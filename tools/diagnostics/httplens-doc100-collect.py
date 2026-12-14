@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 100 collector (bench HTTP lens): store each closed UTC day's full line UNREAD, and its commitment.
 
 Usage: httplens-doc100-collect.py <mc url> <owner key file> <store dir>

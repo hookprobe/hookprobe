@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! PROPOSED kernel <-> el0-harness IO-page ABI, v0 (C0). It lives here, not in `os/kernel/hal`, because
 //! C0 must not change the kernel; moving it into `hal` (as `hal::neuroabi` was) is a HomePods decision.
 //!

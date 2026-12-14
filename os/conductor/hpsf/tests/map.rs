@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The allocation map against the full walk (ADR 0079 amendment 1, `docs/storage/persistent-allocation-map.md`).
 //!
 //! The oracle: a recovery mount of the same device walks every tree in the ring, and that is the truth. A mount

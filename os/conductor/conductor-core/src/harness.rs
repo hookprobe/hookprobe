@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The harness: a fixed-size, sans-IO state machine for one job (design review v2 §04).
 //!
 //! The host feeds [`Event`]s and performs the [`Action`]s it gets back. The harness never signs (it asks

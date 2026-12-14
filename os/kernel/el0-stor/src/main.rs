@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The storage service exerciser (kernel bench feature `storsvc`, never shipped). It is NOT the storage service:
 //! it is a small EL0 program that drives every part of the storage call ABI (`hal::storabi`) on command, so the
 //! kernel's side (the event loop, the datagram path, the block path, the checks, the reset) can be proven before

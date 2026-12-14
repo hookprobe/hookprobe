@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # cm5-osi-rows — MVP gap plan 2026-12-09 phase 2: inspection validated on metal, one OSI layer per row, from the bench
 # Pi on the AP's Wi-Fi. Every row sends one attack shape and then asks Mission Control for a NEW detection of the
 # expected rule attributed to the Pi's own address (the device, never 0.0.0.0). Targets are documentation addresses

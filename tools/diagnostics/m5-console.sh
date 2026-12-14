@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # m5-console — capture the NanoPi M5 debug console (UART0_M0, 3-pin header J1: GND/TX/RX, 3.3 V,
 # 1 500 000 8N1) into a log, forever, so every metal round and every boot is on disk.
 #

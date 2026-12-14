@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! C1/C2 logic built ahead of the kernel work: the hash-chained ledger with sealed anchor and power-loss
 //! recovery, owner pairing (commit-then-reveal + six-digit comparison + owner-signed record), and the
 //! signed revocation-epoch announcement (the kill switch reaching workers with no new job).

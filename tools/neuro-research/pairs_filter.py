@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 38: keep a contrastive pair only if BOTH teacher answers pass, so the student sees thin and sufficient twins
 together or not at all.
 

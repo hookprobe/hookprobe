@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """GitLab advisories-community (MIT), packed one advisory per line by heqkdata.pack (gitlab-yaml-tree)
 -> vulnerability, one record per CVE id (doc 92).
 

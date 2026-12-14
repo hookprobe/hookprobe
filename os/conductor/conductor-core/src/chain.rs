@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The delegation ledger as a hash chain (C1 logic, built and tested here so the kernel can lift it as is).
 //!
 //! Each entry: `seq u64 ‖ prev_mac[32] ‖ record[RECORD_LEN] ‖ mac[32]`, where

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 62 (M1b): aggregate report from the detbench consoles. Reads only the [DETBENCH] summary lines (label frame
 and drop counts, alerts per rule and label, drops per rule / verdict class and label); per-hit flow lines are
 ignored, so no lab address reaches the report. Labels: benign, unmatched (non-IP or no labelled flow), background

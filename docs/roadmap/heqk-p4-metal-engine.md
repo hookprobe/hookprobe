@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # P4 metal, first row: the Conductor's engine on the A76 worker cores (runbook)
 
 **Plan:** `docs/roadmap/heqk-worker-cores-and-model-plan.md` (P4). **Canon:** ADR 0060 (S2b/S2c), ADR 0071.

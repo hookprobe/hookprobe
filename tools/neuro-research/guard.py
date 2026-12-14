@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 24 injection guard (model-independent), the Python reference.
 
 A: default-deny (doc 25). EVERY quoted value is replaced by "<untrusted text withheld: N chars, K words,

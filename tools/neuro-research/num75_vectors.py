@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 75: writes num75-vectors.jsonl (context -> NUM block and context with the block), for the Rust mirror.
 Sources: builder-made windows (gen_events74.py, seed 7500, never a blind or spent set) plus hand-written edge cases:
 cards that must give no line, rank and the 4-line cap, band and class edges, and untrusted text posing as fields.

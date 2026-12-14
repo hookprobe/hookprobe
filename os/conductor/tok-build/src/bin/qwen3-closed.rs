@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Evidence-closed decoding on a real Qwen3 GGUF (build host; a converter and engine check, NOT an
 //! evaluation: Neuro owns models, sets and quality). The prompt is built only from `neuro_contract`: Neuro's
 //! system prompt, the closed-mode schema for this context, the user framing. The answer is generated twice,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! v5's windows and incidents (`http_rules_v5.py` `analyse_frames` + the tail of `main`) in fixed memory, for the
 //! device: the kernel feeds it one record per request (from the EL0 lens: signature bits, path hashes, credential
 //! hashes; never request bytes) and one class per response.

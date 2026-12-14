@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 56: typed tool outcomes (doc 53 R13) for a sealed investigation set, labelled from each RESULT line ALONE.
 
 The labeller sees one RESULT line at a time (tool, alias, sentence), under a random key, shuffled. It never sees the

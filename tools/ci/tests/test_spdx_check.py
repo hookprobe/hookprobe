@@ -16,9 +16,9 @@ def write(root, rel, text):
 
 class Spdx(unittest.TestCase):
     def test_identifier_is_read_from_the_first_three_lines_only(self):
-        self.assertEqual(sc.identifier("// SPDX-License-Identifier: AGPL-3.0-only\nfn main() {}\n"), "AGPL-3.0-only")
+        self.assertEqual(sc.identifier("// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0\nfn main() {}\n"), "LicenseRef-HookProbe-HRL-1.0")
         self.assertEqual(sc.identifier("//! doc\n//\n// SPDX-License-Identifier: MIT\n"), "MIT")
-        self.assertIsNone(sc.identifier("a\nb\nc\n// SPDX-License-Identifier: AGPL-3.0-only\n"))
+        self.assertIsNone(sc.identifier("a\nb\nc\n// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0\n"))
 
     def test_classify_separates_missing_from_foreign(self):
         with tempfile.TemporaryDirectory() as d:

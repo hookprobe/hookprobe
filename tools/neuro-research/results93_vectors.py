@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 93: the mirror's vector file for the automatable clause (results93 / exposure93). Only lookup_exposure changes,
 so these are exposure vectors: every class (and unknown) x product strings that give no match, a fictional match-free
 name, and real products that do match KEV rows. Each row carries the line, the outcome and the class's automatable

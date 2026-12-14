@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 95 section 5: the gate table from http_rules_v3.py's aggregate lines (no addresses in, none out).
   W1  sqli slice: >= 1 incident          W2  xss slice: >= 1 incident
   W3  Monday (all benign): <= 3 incidents

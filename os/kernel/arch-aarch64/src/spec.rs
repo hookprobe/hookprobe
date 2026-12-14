@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Spectre-v1 value barriers (PS-30). A bounds check is a branch, and a mispredicted branch runs the refused path
 //! speculatively. These helpers turn the check into a DATA dependency, CMP + CSEL, followed by CSDB. Later
 //! instructions then cannot speculate on a value the comparison would have refused. (The pattern is the Arm

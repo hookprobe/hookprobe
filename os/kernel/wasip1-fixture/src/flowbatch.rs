@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0067 D6 / build-plan item X2a, step 2 — a `wasm32-wasip1` detection module that takes a
 //! VECTOR of flow-event records per run instead of one input. It reads up to 256 bytes from
 //! STDIN (16 records of 16 bytes, the `hal::flowevt::FlowEvt` wire format), and writes exactly

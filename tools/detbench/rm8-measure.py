@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # rm8-measure.py <pcap or pcap.gz>...: Neuro doc 94 R-M8 candidate meter measured on BENIGN captures.
 # Per LAN host and per second: frames received (any protocol, IPv4) and frames sent. Reports the distribution and how
 # often each candidate (in-rate T, asymmetry R = in / (out + 1), sustained S seconds) would trip.

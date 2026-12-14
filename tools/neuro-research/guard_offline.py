@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Apply doc 24's E (echo filter) to a stored run and re-score it. E is post-processing, so it can be applied
 offline. Usage: python3 -I guard_offline.py <cases.jsonl> <run.json> <out.json>"""
 import json, os, sys

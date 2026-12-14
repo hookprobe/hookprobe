@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 102 (audit E5): benign peaks of candidate UDP-scan, UDP-sweep and ping-sweep meters, on dev data only.
 
 The kernel has no UDP or ICMP scan detector and no ping sweep (docs/roadmap/heqk-kernel-audit-2026-12-09.md, E5).

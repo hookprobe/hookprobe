@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 69: what in the evidence card goes with a `malicious` verdict on real-home false alerts?
 
   features <doc68 out dir> <AE json>          step 1: card features per group (M malicious, S suspicious,

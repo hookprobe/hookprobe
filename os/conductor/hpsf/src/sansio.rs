@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The engine without I/O of its own: a block cache and a queue of requests, served by an event loop.
 //!
 //! On the device the storage engine never calls a disk (`docs/storage/kernel-interface-requirements.md`,

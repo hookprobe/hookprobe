@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! One trust policy for a model on a device.
 //!
 //! [`Loader::open`](crate::Loader::open) asks a [`Platform`] five questions. Until now every caller wrote its

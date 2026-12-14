@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! USB descriptors of the flash stub (USB 2.0 spec chapter 9; Microsoft OS 2.0 Descriptors specification).
 //!
 //! One configuration, one vendor-class interface (0xff / 0x48 'H' / 0x01 = HQFL v1, ADR 0070 D4) with one bulk OUT

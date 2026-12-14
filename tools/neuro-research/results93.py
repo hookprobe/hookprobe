@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 93: the device's RESULT tables = results88 with exposure's sentence from exposure93 (one added clause).
 Every other tool, every fact rule and every typed outcome is results88's, byte for byte. Exposure's outcome is
 unchanged: `supports` with a known class and a product match, else `none`; never `clears` (R4).

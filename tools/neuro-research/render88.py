@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 90: render the typed set inv-blind v16 with both device tables. Prints counts only.
   dev87: results87 (the tables the device runs now); the three card facts R1 adds are dropped first
   dev88: results88 (results87 + the operator's rulings R1-R3 as typed outcomes)

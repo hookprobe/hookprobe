@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! el0-neuro: the HookProbe temporal security engine (stage 1, N0) as an EL0 excursion server.
 //!
 //! Each excursion runs one command from the shared IO region (`abi.rs`) and exits. The per-device

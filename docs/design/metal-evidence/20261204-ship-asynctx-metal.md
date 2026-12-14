@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Shipping flavour + `gem-async-tx` on CM5 metal, 2026-12-04
 
 **Result: 4/4** (`20261204-ship-asynctx-rows.txt`, the run log unedited). The exact shipping feature set,

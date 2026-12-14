@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `hp::swiglu` (the form the engine runs) against `hp::swiglu_reference` (the defining arithmetic): the same
 //! bits for every input, on both sides of the bound where the fast form hands over to the reference.
 use neuro_kernels::hp::{swiglu, swiglu_reference};

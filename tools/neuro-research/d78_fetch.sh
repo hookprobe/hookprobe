@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 78: fetch the six pinned GGUF files (revision-pinned URLs, SHA-256 verified; refuses on mismatch).
 # Run only with the operator's approval of the download. Usage: bash d78_fetch.sh
 set -uo pipefail

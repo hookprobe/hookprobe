@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """pack.py and the gitlab_advisory adapter (doc 92). Inputs are synthetic trees written by the test."""
 import json
 import os

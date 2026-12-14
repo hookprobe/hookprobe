@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Placement as admission (M5). One deterministic function decides which provider tier a job goes to, or
 //! refuses with a reason the operator sees. The data class gates the choice before anything else; then
 //! availability and the energy policy. The order of preference is the owner's own hardware first.

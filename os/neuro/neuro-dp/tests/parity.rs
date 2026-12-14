@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! doc 20 §5.1 on the host: the adapter's events on `fixture.pcap` equal the reference converter's
 //! (`unsw_to_d1.py --peer-key v2-24 --name-table 4096`, in `fixture.expect.txt`), per device-hour: connections, bytes,
 //! the multiset of peer fingerprints and of (DNS fingerprint, NX). Regenerate the fixture with `tests/gen_fixture.py`.

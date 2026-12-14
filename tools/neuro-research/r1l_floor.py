@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 85: rule R1-L, doc 82's escalation floor with band L ONLY (the Conductor's narrowing, operator go 2026-12-07).
 Identical to r1_floor.py except that the bands F, O, V and D are removed. Fires only when (a) the window has at least
 one `det=`, (b) the model's verdict is benign or insufficient_evidence, and (c) a card with no named detection (none,

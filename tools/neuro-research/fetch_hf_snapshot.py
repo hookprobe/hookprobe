@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Fetch a HF model snapshot at a PINNED revision; verify every file (LFS: sha256 == lfs.oid; others: git blob sha1 == oid).
 Writes provenance.json. Usage: python3 -I fetch_hf_snapshot.py <repo> <revision> <dest>"""
 import hashlib, json, os, sys, urllib.request, time

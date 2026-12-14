@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! SLO admission (Select-N style, heqk as the upper-level scheduler): a data-free, signed, nonce-bound quote
 //! before any data leaves; a worker that cannot meet the targets is skipped for the next tier.
 

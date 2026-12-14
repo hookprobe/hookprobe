@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Byte-level BPE tokenizer, no allocation.
 //!
 //! Tokens 0..256 are the bytes. Merge `i` (rank i) turns the adjacent pair `merges[i]` into token 256 + i.

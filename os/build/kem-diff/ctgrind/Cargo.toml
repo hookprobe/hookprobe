@@ -3,7 +3,7 @@
 [package]
 name = "kem-ctgrind"
 version = "0.0.26"
-license = "AGPL-3.0-only"
+license = "LicenseRef-HookProbe-HRL-1.0"
 edition = "2021"
 publish = false
 

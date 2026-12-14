@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `neuro_kernels::pair`: two closures, each run exactly once, with a helper, without one, and with one that
 //! comes and goes; and a packed matrix cut by rows gives the whole matrix's values.
 use neuro_kernels::pair::Mate;

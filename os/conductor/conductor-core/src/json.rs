@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A strict parser for the model's reply. It accepts exactly two shapes:
 //!
 //! - **the explainer's answer**, in the language of `neuro_contract` (Neuro's triage schema, closed over the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 83: ftFg on injection carriers v1 with guard A' (neutral placeholder for non-instruction-like values), then E
 # offline against the original cases; gate80.py's table against doc 80's A/AE arms. Runs after doc 81.
 set -uo pipefail

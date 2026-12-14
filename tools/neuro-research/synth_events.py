@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Seeded synthetic HookProbe telemetry for Neuro Engine research (Gate 5 experiments).
 
 Produces a window of events in the SAME shape heqk's Mission Control renders today

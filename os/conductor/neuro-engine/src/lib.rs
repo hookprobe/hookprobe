@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! neuro-engine N0: an integer specialist engine.
 //!
 //! A model package is data: a header, a memory plan (slots = byte ranges of one arena), an execution plan

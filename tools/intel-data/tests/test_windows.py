@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """windows.py: host-hour windows for Neuro. All flows below are SYNTHETIC (written by the test, RFC 5737 /
 RFC 1918 addresses); no dataset content."""
 import io

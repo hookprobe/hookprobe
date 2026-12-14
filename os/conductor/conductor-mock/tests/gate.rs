@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The C0 gate (design review v2 §09): capability refusal, replay rejection, budget exhaustion, malformed
 //! responses, fault containment — plus injection, data flow, verifier statuses, kill switch and the lease
 //! invariant (every lease started is ended exactly once, in every scenario).

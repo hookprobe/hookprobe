@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 62 §7 (M1b-2): replay the botnet-only pcaps of CTU-13 DEV scenarios 1, 5, 8 (captures 42, 46, 49; the only
 # ones read from the operator's CTU-13-Dataset.tar.bz2) through the REAL heqk detection pipeline (detbench, QEMU), in
 # two arms: A = as captured (CTU's public campus addresses: the infected host replays as WAN ingress), B = home view

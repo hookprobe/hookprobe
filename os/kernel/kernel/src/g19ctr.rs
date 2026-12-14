@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0069: the G19 msg1 counter. Each new handshake (a fresh msg1) carries `fp ‖ ctr` (ctr = LE u64,
 //! strictly increasing per device) inside the encrypted, authenticated msg1 payload. The super-PoP refuses a msg1
 //! whose counter is not above the highest it accepted for the device, so a recorded msg1 cannot tear down the

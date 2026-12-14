@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 #![no_std]
 //! HEQK boot ABI — the typed contract between HBoot (heqk-boot, EL2) and the
 //! HEQK microkernel (heqk-core, EL1). The kernel never parses raw DTBs: HBoot

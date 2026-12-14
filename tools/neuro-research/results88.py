@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 90: the device's RESULT tables = results87 plus the operator's rulings of 2026-12-07 as typed outcomes.
 
 Changes from results87 (everything else, and every sentence not named here, is results87's, byte for byte):

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # eMMC bus ladder on CM5 metal — 8-bit HS52 verified (bench `emmchs`), 2026-12-03
 
 **Result: 4/4** (`20261203-emmchs-ladder-rows.txt`, the run log unedited). Bench AP image `emhs5-capsfix`

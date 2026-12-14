@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The object layer of HPSF (second slice): staged chunks, immutable object generations, snapshots with locks.
 //!
 //! **Tables.** The key space of the tree is cut into four tables by its top two bits ([`TABLE_SHIFT`]):

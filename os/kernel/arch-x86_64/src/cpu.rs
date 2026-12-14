@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! GDT + TSS, IDT + exception/IRQ handlers, SYSCALL MSRs, and the ring-3 (EL0-equivalent) enter/resume path.
 //!
 //! GDT layout (also what STAR encodes):

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A small regular-expression engine for the HTTP lens (Neuro doc 97, v5), written for the patterns of
 //! `tools/neuro-research/lab/http_rules*.py` so they can be carried over **unchanged**.
 //!

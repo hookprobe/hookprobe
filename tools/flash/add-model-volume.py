@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Add the model volume (p3, MBR type 0xDB) to a CM5 eMMC, touching nothing else; stage / activate a model in it.
 
 Design note docs/design/heqk-model-from-emmc-2026-11-30.md, condition C1. Run by the OPERATOR only (Red), with the

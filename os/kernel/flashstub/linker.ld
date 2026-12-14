@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-only
+/* SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
    heqk flash stub (ADR 0070) — an HBoot payload, laid out exactly like the kernel's linker-hboot.ld:
    linked at KERNEL_LOAD_PA (0x1000000); HBoot relocates the raw payload here and enters _start at offset 0. */
 ENTRY(_start)

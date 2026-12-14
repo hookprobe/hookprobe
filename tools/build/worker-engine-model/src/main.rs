@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0060 S2b build-host tool: the signed tiny model, the prompt and the host's answer for `[P-smp-engine]`.
 //! Usage: `worker-engine-model <out_dir>`. Writes `model.prefix`, `model.bundle`, `model.pk`, `prompt.bin`,
 //! `golden.bin` and `sizes.txt`. Mirrors `os/conductor/conductor-mock/tests/p0_worker.rs` (`admitted`,

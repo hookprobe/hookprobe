@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 64 §6: HTTP rules v2, after the held-out test (§5) showed a closed-loop LLM agent passes v1 unseen.
 
 v1 (http_rules.py, frozen) is reused, with two signature fixes from the §5 home false alerts and two new rules:

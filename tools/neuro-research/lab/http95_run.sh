@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 95: doc 64's frozen HTTP rules v3 on CIC-IDS2017 (held out, one look). Runs once, after doc 95 is merged, the
 # two pcaps are acquired and hashed by intel-data, and the operator says go.
 #   1. stop if the rule files differ from doc 95's hashes, or the pcaps from intel-data's SHA256SUMS;

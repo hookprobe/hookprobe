@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """D1: the integer temporal engine on months of real device traffic (UNSW-IoTraffic).
 
 Implements docs/research/neuro/17_D1_PREREGISTRATION.md, including its analysis addendum.

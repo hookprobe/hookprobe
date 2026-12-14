@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Several cores on one job: slots through which the core that runs a job hands pieces of work to helper
 //! cores, and takes a piece back if no helper has picked it up.
 //!

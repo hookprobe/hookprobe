@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0074 — Signed workloads loaded from the artifact store at boot (Conductor KR-2, steps a + b)
 
 **Status:** **accepted (operator, 2026-11-30).** Decision 1: kind-1 (EL0) workloads are signed by the **vendor root

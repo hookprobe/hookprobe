@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Source-confound check (doc 28 protocol): can a classifier tell BENIGN windows of one pipeline/source from
 another? Leave-one-capture-out LightGBM AUC; near 0.5 = indistinguishable, near 1.0 = a source shortcut exists and
 supervised recall on mixed sources is not trustworthy. Usage: confound.py <source-A files,...> <source-B files,...>"""

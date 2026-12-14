@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Incremental SHA-256 (FIPS 180-4) and CRC-32 (IEEE 802.3, reflected 0xEDB88320) for the browser flasher.
 //
 // WebCrypto's digest() takes the whole input at once, and a factory disk image is 512 MiB, so the flasher

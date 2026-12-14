@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Design note: an observe-only EL0 HTTP lens (Neuro H1–H5)
 
 **Status:** proposed (kernel architect, 2026-12-01). It needs a G46-style review before any shipping flavour takes it.

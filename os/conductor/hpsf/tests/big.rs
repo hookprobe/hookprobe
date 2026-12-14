@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Objects of more than 62 chunks: records with extent lists (spec section 5a).
 use hpsf::object::{hash, merkle_root, Merkle, INLINE_CHUNKS, LIST_EXTENTS, MAX_CHUNKS};
 use hpsf::replica::{replicate, restore};

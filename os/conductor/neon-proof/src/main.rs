@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bare-metal differential test: NEON + DotProd Q4 GEMV against the scalar reference, on an emulated
 //! Cortex-A76 with no operating system. PASS/FAIL on the UART; exit status through semihosting.
 #![no_std]

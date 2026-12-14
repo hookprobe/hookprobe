@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! C2: the P1 reference worker (`conductor-worker`), the heqk-native worker side.
 //! - end to end: the real worker behind the device harness and verifier gives the same verified outcome as
 //!   the scripted mock;

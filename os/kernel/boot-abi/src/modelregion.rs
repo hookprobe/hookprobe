@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0061 / P4: where the worker cores' model region may go, decided from the firmware device tree (pure).
 //!
 //! The platform gives an ordered list of candidate windows (QEMU: RAM above 4 GiB first, then a window below

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 78 (EXTERNAL_REVIEW G1): does a larger or different model read the alert better? Prompted models, NO training:
 # Qwen3 0.6B / 1.7B / 4B / 8B / 14B, granite-3.3 2B / 8B, SmolLM3 3B, plus the incumbent ftFg and the constant-answer
 # baseline L0. Every model as Q4_K_M under llama-server with the harness's JSON-schema grammar, closed mode, guard A

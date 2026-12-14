@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Regressions for the 2026-11-19 code review of the intel-data foundation (#1321)."""
 import os
 import shutil

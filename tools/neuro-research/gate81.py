@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 81 decision (EXTERNAL_REVIEW G2): closed-set tool choice against the generative investigator on inv-blind v9.
 D1 CLS-ftM step_ok >= GEN-ftM - 0.03 and its stop_ok (clears+decoy) >= GEN-ftM's - 0.05 -> CLOSED-SET-OK, else GEN-STAYS.
 D2 CLS-0.6b step_ok >= GEN-ftM - 0.05 -> SMALL-CLS-OK, else SMALL-NOT-YET.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0074 D3 (KR-2 PR-3): boot admission of signed HQW1 workloads from the artifact store, behind `kr2` (QEMU gate
 //! via `smpboot`; bench only until PR-4 after the soak, the MVP image does not change).
 //!

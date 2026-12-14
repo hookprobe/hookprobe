@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Step 3 gate: build a signed HNX1 container, stream it in, admit it, run it; and refuse everything doc 06
 //! says must be refused, at the step it names.
 use neuro_engine::{kernel, pack, Model};

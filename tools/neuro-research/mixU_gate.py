@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 55 gate: ROUTING BY TURN against ftM alone, on the sealed inv-blind v7, one look. No new model.
   router(case) = ftT's answer if the case's context has a RESULT line, else ftM's answer.
 (The harness knows whether it wrote a RESULT line, so the route is deterministic and needs no model.)

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Raw acquisition -> validated normalised records (+ rejects with reasons).
 
 Output is written to a temp file and renamed, so a crash never leaves a half-written records.jsonl.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! 8-bit weights (`Q8_0`), integer only, in two layouts that compute the same numbers bit for bit.
 //!
 //! **GGUF layout.** A block is 34 bytes: a binary16 scale `d` (little-endian bits) followed by 32 signed

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Experiment E-BM1: "Neural DNA" -- compact, fixed-size behavioural memory per device.
 
 Question: can a device's normal behaviour be held in a few hundred bytes of state (instead of days of

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # G46 security review: scope (release 1)
 
 The G46 review is the security review that SEC-05 requires (`signoff:g46-security-review`). The operator never waives it

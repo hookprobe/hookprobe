@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Port I/O, MSRs, CPUID, the COM1 console and the QEMU exit port.
 
 use core::arch::asm;

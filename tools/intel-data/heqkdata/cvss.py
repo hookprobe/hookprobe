@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """CVSS v3.0 / v3.1 base score from a vector string (FIRST CVSS v3.1 specification, section 7.1 and
 Appendix A rounding). Used where a source gives the vector but not the score (OSV advisories). Returns
 None for anything that is not a complete, valid v3 base vector; v2 and v4 vectors are not scored here."""

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! RK3576 day-one hardware checks for m5probe (bench only). Each is a separate console key, never part of
 //! the automatic report: touching a block whose clock or power domain is off can stall the bus, so every
 //! check announces the block BEFORE the first access (a hang is then attributable from the console log),

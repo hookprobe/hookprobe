@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Fetch the Phase-0 candidate models with provenance and integrity checks (operator-approved 2026-11-17).
 
 For every file: the expected SHA-256 is read from the Hugging Face LFS record (`/api/models/<repo>/tree`),

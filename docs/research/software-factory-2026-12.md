@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Software factories: what is verified (2026-12-13)
 
 Research for [ADR 0084](../adr/0084-software-factory-and-lessons.md). Method: five search angles, 22 sources

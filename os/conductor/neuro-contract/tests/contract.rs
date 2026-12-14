@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The contract: id rule against a regex reference, schema text, the answer automaton.
 use neuro_contract::*;
 

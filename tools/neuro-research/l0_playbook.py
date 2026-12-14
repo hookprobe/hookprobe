@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 52 Rule P, the reference: after a tool result, the next investigation step comes from the playbook, not the
 model. The model keeps the first check and every explanation. Deterministic; reads data/playbooks.json only.
 

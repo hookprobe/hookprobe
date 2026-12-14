@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 61 §4 (D0): build the DNA v2a vectors, then run d0_run.py once.
 # Dev: the IoT-23 / CTU-13 window builds of doc 28 / doc 58. Homes (spent, evaluation only): the 12 homes IPFIX
 # through the M4 path (homes_ml_to_yaf.py, then the frozen ipfix_to_dna.py with the v2a aggregator, same flags

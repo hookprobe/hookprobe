@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The optional model gateway (tools/factory/gateway.py) and its use by run.py and factory.yml: the three
 settings, the host allow-list and the free-only rule, the model process environment, the credential scrub, a
 cost recorded as 0, and which jobs may hold the token.

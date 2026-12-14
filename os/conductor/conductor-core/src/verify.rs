@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Verification without overclaiming (design review v2 §07).
 //!
 //! Levels: STRUCTURAL (the strict parser), EVIDENTIAL (every citation exists in what this provider was

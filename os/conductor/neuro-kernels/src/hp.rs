@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! High-precision fixed point for real pretrained models (Qwen3 and alike), integer only.
 //!
 //! Every hidden value is an `i64` with 16 fraction bits ("Q16"): range ±2^47, resolution 2^-16. Real

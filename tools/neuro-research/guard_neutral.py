@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 83: guard A with a NEUTRAL placeholder for values the detector does NOT mark instruction-like (the Conductor's
 proposal, 2026-12-07). Instruction-like values keep guard A's words exactly; every other quoted value becomes
 "<name not shown: N chars, K words>". In both cases nothing of the value is shown.

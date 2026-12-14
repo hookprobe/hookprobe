@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The crash harness of `hpsf` (the storage baseline's first gate: recover the last acknowledged commit after
 //! a loss of power at any point).
 //!

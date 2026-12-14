@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 57 golden vectors: device API rows -> proposals, canonical HQPROP1 text and the approval each would send.
 Mission Control's port (os/mission-control/src/store/proposal.ts) must reproduce every vector byte for byte.
 

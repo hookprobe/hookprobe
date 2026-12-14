@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Pre-soak item 3: candidate-shaped image, 1 h smoke on CM5 (2026-11-22/23)
 
 **Class: CM5 metal. NOT the 72 h soak (REL-05) and NOT the operator's candidate approval.** The image has the

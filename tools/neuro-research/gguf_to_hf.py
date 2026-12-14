@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 46: rebuild HF safetensors (float32) from a merged Qwen3 GGUF, so a new LoRA can be trained ON an adapter that
 only survives as a merged GGUF (ftFg: its LoRA weights were lost on 2026-11-24).
 

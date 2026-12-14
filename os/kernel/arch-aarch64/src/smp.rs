@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0060 amendment (2026-11-26) stage S0a: secondary-core start on tiers WITHOUT HBoot
 //! (QEMU `virt` with no EL2, OCI A1 EL1 guest). Core 0 starts each secondary with PSCI
 //! `CPU_ON` over HVC; the secondary enters [`secondary_entry`] at EL1 with its MMU off,

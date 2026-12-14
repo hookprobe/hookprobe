@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Eval fence: nothing from Neuro's evaluation sets may enter a build (Neuro session, 2026-11-21).
 
 Loads every tools/neuro-research/eval/blind*/blind_cases.jsonl in the repository (blind, blind2, blind3 ...;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A disk in memory that can lose power (host only): the crash harness's device.
 //!
 //! [`Recorder`] behaves as a disk and writes down every write and flush. From that record,

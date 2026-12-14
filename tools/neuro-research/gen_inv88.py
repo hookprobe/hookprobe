@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 88: training cases for ftN, one investigation model trained from the base student on everything at once.
 
 Two parts, fixed before any v12/v13 case exists:

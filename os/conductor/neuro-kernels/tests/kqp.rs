@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `neuro_kernels::kqp`: the packed layout of `Q4_K` and `Q6_K` matrices.
 //! - Packing is lossless: every row unpacks to its exact GGUF bytes, binary16 −0 and subnormal scales included.
 //! - Every value, scalar and NEON, is `kq::row_scalar`'s on the GGUF row, bit for bit: whole matrices, batches,

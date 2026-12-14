@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 87: the device's RESULT tables of doc 86 (results86) with ONE change, fixed before inv-blind v11 exists.
 
 query_flows precedence. In results86 the shape facts (local scan, 10+ new hosts, outbound >= 3x usual, new periodic

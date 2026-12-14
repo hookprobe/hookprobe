@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The heal agent's run limits (ADR 0085 D6, build step T2): `--max-turns HEAL_MAX_TURNS` on the command line,
 tool calls counted from `--output-format stream-json` by tools/factory/agentstream.py, and an attempt at either
 limit ending `stopped_at_limit` with nothing committed, guarded, re-gated or proposed.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """MITRE ATT&CK Enterprise STIX 2.1 bundle (github.com/mitre-attack/attack-stix-data) -> attack_technique.
 
 Keeps deprecated and revoked techniques (flagged), because older dataset labels still cite them; the

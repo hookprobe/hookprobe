@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Drift gate for `neuro_contract::stop`: the stop rule scoped by sign against Neuro's reference
 //! (`tools/neuro-research/stop91.py`, gated by doc 91).
 //!

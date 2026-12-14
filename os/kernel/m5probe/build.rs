@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // m5probe is linked at 0 as a PIE and applies its own R_AARCH64_RELATIVE relocations at entry
 // (src/entry.s), so U-Boot's booti may place it at any 2 MiB-aligned address (kernel_addr_r
 // differs between the M5 and QEMU). --apply-dynamic-relocs also writes the link-time values into

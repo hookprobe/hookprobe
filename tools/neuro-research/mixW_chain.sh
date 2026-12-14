@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 71: host fan-out twins as a LoRA delta on the exactly rebuilt ftFg (doc 46's method), anchored by ftFg's own
 # scorer-accepted answers (replay). New data, no service labels (the device renders none):
 #   fan   300 calm/scan twin pairs behind the generic L1 alert (gen_fanout.py), teacher-labelled with gold hints;

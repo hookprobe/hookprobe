@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The tiny K-quant model (`tok_build::tiny_qwen3_gguf_kq_seeded`, packed with `tok_build::packed_bundle`):
 //! signed, loaded and admitted as the kernel's gate tool does it, it answers through the engine entry under the
 //! exact matrix product and under the cheaper one. The plain tiny model has no cheaper product; this one is

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The bench EL0 HTTP lens server (kernel feature `httplens`, never shipped). Each bounded excursion analyses ONE
 //! request payload from the shared IO region (`hal::httplensabi`) with Neuro's web rules v5 (`hal::httplens`) and
 //! exits back to the kernel with `SYS_EXIT_USER`. Every byte it reads came from a client or a server on the network:

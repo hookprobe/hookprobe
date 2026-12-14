@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 61 §8 (D1): each UNSW-IoTraffic device's dev / spent day cut, from the FROZEN converter's own split.
 
 unsw_to_dna.py keeps a device's active days before `cut = days[len(days) // 2]` as dev and the rest as the M3 half

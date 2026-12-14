@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // GENERATED: Neuro's guard.redact_all, guard.echoes and run_eval.template_backend on 718 cases; see GUARD_VECTORS.md. Do not edit.
 // Columns (tab-separated): context (hex), answer text (hex), language, guard A output as
 // <byte length>:<FNV-1a 64 of the bytes>, echoes (0/1), template summary (hex).

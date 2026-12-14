@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Anti-rollback: a security-version floor with a pluggable persistence
 //! backend (the `SecureCounter` abstraction).
 //!

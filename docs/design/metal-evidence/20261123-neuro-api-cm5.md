@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Neuro N0 evidence API on CM5, shipping feature set + neuro (2026-11-23)
 
 **Class: CM5 metal.** Image `napi-dd95d743` = main `dd95d743` built with exactly the proposed MVP shipping set

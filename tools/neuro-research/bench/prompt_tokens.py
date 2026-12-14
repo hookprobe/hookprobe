@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 67: token counts of the explainer prompt and its cacheable prefix, with the model's own tokenizer.
 
 Input: directories written by `promptparts <context> <dir>` (prompt.txt, sys_window.txt, sys_empty.txt).

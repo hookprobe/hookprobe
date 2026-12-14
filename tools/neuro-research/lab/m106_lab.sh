@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 106 attack lab: new captures of real DNS-tunnel tools (iodine, dns2tcp, dnscat2) to test whether the proposed
 # DNS detectors (doc 105 R-119a, E7-vol, E7-rr, E7-tcp) still catch real tunnels. Everything runs in the doc 64
 # Colima VM on the Mac, on ONE Docker network created with --internal (no internet). The capture sidecar shares the

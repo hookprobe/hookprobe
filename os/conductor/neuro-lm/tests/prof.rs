@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The stage timing table (`neuro_lm::prof`, bench feature `prof`): its layout, and that without the feature
 //! it holds nothing and measures nothing.
 use neuro_lm::prof::{Lap, Prof, Stage, BYTES, NAMES, STAGES};

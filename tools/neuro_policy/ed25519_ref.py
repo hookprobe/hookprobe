@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """RFC 8032 Ed25519, pure-Python reference (Section 6 algorithm). FOR GOLDEN VECTORS AND TESTS ONLY: slow and not
 constant-time. Production signing uses the vetted Rust implementation already in heqk / the companion tier."""
 import hashlib

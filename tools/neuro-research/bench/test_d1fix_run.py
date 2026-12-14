@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 61 §10 (D1-fix): synthetic test for d1fix_run.py (made-up names). Run: <venv python> -I test_d1fix_run.py"""
 import os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))

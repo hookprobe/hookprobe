@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A language model through the device's one load path, on the build host.
 //!
 //! `pack`: wrap a GGUF file as a signed HNX container with the manifest admission reads. By default the payload is

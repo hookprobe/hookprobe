@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 68: how often would an explained alert go on to an investigation? One run, pre-registered.
 # Primary: the 12 homes (spent, evaluation only): every S1 alert window -> evidence card -> ftFg Q4_K_M at 320
 # (the CM5 explainer) -> next_step / verdict. Secondary (reported): the same rules on blind v6's gold-malicious

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Data classes, provider tiers and the owner policy that decides which class may reach which tier
 //! (design review v2 §06). Raw captures and secrets never leave the device, whatever the policy says.
 

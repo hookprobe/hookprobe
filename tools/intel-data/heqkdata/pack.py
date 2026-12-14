@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Pack a git-tree or zip advisory database into one NDJSON file, so the existing line-based adapters can
 read it and the raw store holds one hashable acquisition (doc 92).
 

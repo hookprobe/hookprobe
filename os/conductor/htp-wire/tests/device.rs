@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Suite 2 device signatures (ADR 0083 amendment 1): the wire form, low S only, and a vector for the kernel's
 //! gate. The vector was also checked by an independent P-256 ECDSA verifier written from SEC 1 / FIPS 186 in
 //! plain Python (which derives the same public key from the private scalar).

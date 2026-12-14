@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 85: rule R1-L (login band only) on a fresh sealed set lb1. Waits for the seal and the second annotator's
 # agreement, re-checks both, runs ftFg Q4_K_M once (llama-server, closed mode, guard A then E, doc 76's protocol),
 # applies R1-L offline and lets gate85.py decide. One look.

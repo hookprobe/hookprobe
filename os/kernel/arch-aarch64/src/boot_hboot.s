@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // HEQK microkernel entry when launched by HBoot (heqk-boot).
 //
 // Contract on entry (guaranteed by hboot_launch_el1):

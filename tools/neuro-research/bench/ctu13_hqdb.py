@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 62 §7 (M1b-2): one CTU-13 DEV scenario's botnet-only pcap + its Argus .binetflow -> one HQDB1 detbench corpus
 with PER-FRAME labels taken from the labelled flow each frame belongs to (same matching as iot23_hqdb.py: protocol +
 endpoint pair in either direction, time in [start - 1 s, start + dur + 1 s], the latest qualifying flow wins).

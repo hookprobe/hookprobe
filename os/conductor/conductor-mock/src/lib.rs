@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Host-only C0 bench: a mock kernel that hosts the harness (signer, sessions, leases, tool executor,
 //! ledger sink) and a scripted mock worker that can behave or misbehave. Used by the gate tests, the fuzz
 //! tests and the measurement tool. Never part of a device image.

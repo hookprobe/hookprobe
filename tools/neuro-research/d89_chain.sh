@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 89: ftO = doc 88's ftN data plus cases that teach stopping by the operator's rulings (gen_inv89), ftM's recipe,
 # from the base student -> Q4_K_M -> waits for the sealed inv-blind v14 (typed, rulings) and v15 (v9's brief + rulings),
 # both agreements and a go flag -> ftM, ftO and doc 88's ftN (reported) once on each -> gate89.py. One look.

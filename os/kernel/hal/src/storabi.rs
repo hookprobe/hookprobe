@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The storage service's window and call ABI, version 1 (kernel `storsvc.rs` <-> an EL0 storage service).
 //! Bench feature `storsvc` only, never shipped. It answers `docs/storage/kernel-interface-requirements.md`:
 //! K6 (block access for an isolated service, one volume per capability), K7 (datagrams on a port the service

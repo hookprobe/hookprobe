@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0079 — HookProbe Storage: HPSF, copy-on-write transactional storage
 
 **Status:** **Accepted (operator, 2026-12-08)** as part of the HookProbe Storage architecture baseline v0.1.0. Not implemented. The operator's draft numbered this record ADR-0075; that number was taken, so it is 0079 here. A first slice exists as a library (`os/conductor/hpsf`, PR #2181).

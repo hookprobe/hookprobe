@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0060 S2 — the worker engine image: hard-float, NEON, run only on a worker core that enabled FP/SIMD for
 //! itself, mapped executable only in that core's private tables. No writable statics (the link map asserts it):
 //! everything mutable lives in the memory the worker passes in ([`EngineEnv`]): the arena (model copy, session,

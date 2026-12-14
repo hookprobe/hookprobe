@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Synthetic-only tests for gbt_fixed.py (doc 58). No real data. Run: python3 -m unittest test_gbt_fixed (from bench/)."""
 import unittest
 import numpy as np

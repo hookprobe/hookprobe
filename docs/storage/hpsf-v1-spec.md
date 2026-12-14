@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HPSF v1: HookProbe Persistent Storage Format (specification baseline v0.1.0)
 
 Status: specification for review. Five slices exist (`os/conductor/hpsf`): the commit machinery (sections 3, 4,

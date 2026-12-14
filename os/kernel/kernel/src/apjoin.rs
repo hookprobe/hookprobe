@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bench `apjoin` (CM5, never shipped, never commits its slot): KR-11 on the device, first step. ONE Conductor job
 //! is joined from the access point loop, a step per pass (`p0node::Join`), so core 0 keeps serving while the job
 //! runs. The parts are the product's: the job issuer's job, el0-harness admitted from the artifact store (ADR 0074

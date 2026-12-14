@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """yamlsubset: the strict YAML subset reader for PyPA / GitLab advisories (doc 92). Inputs are synthetic."""
 import unittest
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 99 section 3: pick the rerun's corpora from doc 94's listing (data/m94/listing.tsv, names and sizes only), never
 by reading the archive. Per target class: the unspent member (not in doc 94's selection) with the highest file number,
 the one farthest from the head doc 94 read. Then check each pick against the zip's central directory (name, size,

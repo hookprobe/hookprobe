@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 93 gate: does the added exposure clause (CISA-automatable count, exposure93) keep the investigator as good?
 A paired A/B. Same model (ftN), same tables (results88), same stop rule (stop91, scoped), same cases. The ONLY difference
 is the clause in lookup_exposure's sentence, and stops are identical by construction (outcomes do not change).

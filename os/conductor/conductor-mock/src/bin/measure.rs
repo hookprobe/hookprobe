@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! C0 timing on the BUILD HOST (x86-64). Not a CM5 number: the CM5 measurement is a C1 metal task.
 //! Reports per-job harness CPU time (everything the device does, excluding the signer and the worker),
 //! and the cost of the two primitives it runs per call.

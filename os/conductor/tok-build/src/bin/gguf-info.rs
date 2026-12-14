@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Print a GGUF file's metadata and tensor table, read through `neuro_gguf` (build host).
 use neuro_gguf::{Gguf, Value};
 

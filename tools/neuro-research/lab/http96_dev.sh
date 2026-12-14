@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 96 section 2: v3 and v4 on DEV data only. That is the doc 64 lab captures (16 groups) and the UNSW home dev
 # half (27 devices, each before its cut day). Never CIC-IDS2017.
 # Usage: http96_dev.sh <out dir> [lab pcap dir] [unsw pcap dir] [unsw cut.tsv]

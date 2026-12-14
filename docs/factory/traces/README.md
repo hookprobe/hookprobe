@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Factory traces
 
 A **trace** is the record of one factory or heal run: one JSON event per line, in the envelope

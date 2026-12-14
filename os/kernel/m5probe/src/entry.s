@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // m5probe entry: ARM64 Linux Image header (U-Boot `booti`), boot-core check, self-relocation
 // (PIE, R_AARCH64_RELATIVE only), stack, .bss, exception vectors for whichever EL we were entered
 // at, then Rust. x0 = FDT physical address on entry (booti contract); x1-x3 = 0.

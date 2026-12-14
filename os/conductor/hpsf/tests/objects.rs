@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The object layer of HPSF: staged chunks, object generations, snapshots with locks, and its crash harness.
 use hpsf::object::{hash, merkle_root, MAX_CHUNKS};
 use hpsf::sim::{Event, Fate, Ram, Recorder};

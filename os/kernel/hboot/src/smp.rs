@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0060 S0b — HBoot starts the secondary cores (`hvc #4`), so every core runs under the SAME stage-2 as core 0.
 //!
 //! Starting a core straight from the EL1 kernel (PSCI CPU_ON to EL3) would bring it up at EL2 OUTSIDE HBoot: no

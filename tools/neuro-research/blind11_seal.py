@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 47 seal checks for blind v11 (blind v9's rules and mix; blind v9 and v10 added to the collision sets). Prints ONLY counts,
 pass/fail and the SHA-256 (never case content).
 Usage: python3 -I blind11_seal.py <blind11 cases> <repo tools/neuro-research dir> <cache dir> <other case files...>"""

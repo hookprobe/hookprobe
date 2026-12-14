@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Entropy on x86_64: RDSEED (the conditioned ENTROPY source, not the RDRAND DRBG), health-checked and
 //! FAIL-CLOSED. No timer, counter, fixed-seed or RDRAND fallback — the same rule as heqk's HwTrng on every
 //! target. The policy itself is ADR 0068's to ratify; this is the mechanism the port will hand to it.

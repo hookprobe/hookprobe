@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The host's halves of the el0-harness IO-page ABI (`conductor_core::abi::{encode_env, encode_event,
 //! decode_output}`) against the harness side (`decode_env`, `decode_event`, `encode_output`): every event and the
 //! env round-trip byte for byte, and a real `Harness` driven only through the encoded bytes produces actions the

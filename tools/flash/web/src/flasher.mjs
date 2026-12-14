@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // The browser flasher end to end (ADR 0070): rpiboot loads the heqk flash stub, the stub re-enumerates with
 // its HQFL vendor interface, the stub verifies the signed boot image, then the disk image is written and
 // read back. The page supplies the user gestures (requestDevice) and the bytes; this module has no DOM.

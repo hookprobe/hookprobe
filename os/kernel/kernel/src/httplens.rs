@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bench HTTP lens (feature `httplens`, never shipped; Neuro's web rules v5, observe-only): the kernel side.
 //!
 //! - `tap` (the IDS entry points, the de-NATed IPv4 inbound frame): v5's frame parser (`hal::httplens::agg::

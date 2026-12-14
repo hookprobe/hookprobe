@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! neuro-engine N0 gate: (1) the frozen S1 specialist, shipped as a DATA package, gives bit-identical
 //! scores and alerts to `neuro_l1`'s compiled-in code; (2) random multi-layer models match an independently
 //! written reference; (3) every malformed package is refused for the right reason; (4) fuzzed packages never

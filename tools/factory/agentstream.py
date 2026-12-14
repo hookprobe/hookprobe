@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Run the agent CLI and read its stream: turn and tool-call limits for one run (ADR 0085 D6, step T2).
 
 Shared by tools/factory/run.py (the author's call) and tools/ci/heal/heal.py (the heal agent). Standard library

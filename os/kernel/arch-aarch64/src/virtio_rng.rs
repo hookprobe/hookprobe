@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! virtio-rng (virtio entropy device, type 4) over virtio-mmio — the entropy leaf of the **QEMU integration-test
 //! profile only** (kernel feature `qemu-itest`, operator decision 2026-11-22). QEMU backs it with the host's
 //! `/dev/urandom` (`-object rng-random,filename=/dev/urandom -device virtio-rng-device`).

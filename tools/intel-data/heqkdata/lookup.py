@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Read-only lookup tables for Neuro's L0 CONTEXT line (agreed with the Neuro session, 2026-11-21).
 
 Not training text: a 1.7B explainer should look CVE and ATT&CK facts up, not memorise them. Two tables,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 63 §3 P3: web-exploit and scanner rules, measured offline on pcaps (lab captures, real home pcaps).
 
 Plaintext HTTP only (port-agnostic: a TCP payload that starts with an HTTP method is a request, one that starts with

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 48 / doc 53 R10: the S1 alert's top-3 feature deviations (`dev=` token), defined in INTEGER arithmetic on the
 u8 features the S1 integer twin already has (os/neuro/neuro-l1), so Python and Rust agree bit for bit.
 

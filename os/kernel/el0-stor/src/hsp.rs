@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The HSP command core (`os/conductor/hsp-core`, sans-IO) behind the service's datagrams: a bench step, so a
 //! gate can show the whole path (client, kernel, service, core, engine, disk) before there is a session layer.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The explainer's answer contract: the ONE definition on the device side.
 //!
 //! Upstream truth is Neuro's `tools/neuro-research/eval/run_eval.py` (`VERDICTS`, `SEVERITIES`, `NEXT`,

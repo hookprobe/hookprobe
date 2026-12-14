@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Wrap a signed HNX model file (prefix || payload) into the HQMODEL1 container the CM5 p3 reader expects.
 
 Layout (tools/build/worker-engine-model): 64-byte header "HQMODEL1", then five LE u64s

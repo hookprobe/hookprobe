@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HookProbe Neuro, stage 1 (N0): the integer-only, streaming Neural DNA.
 //!
 //! This is a bit-exact port of `tools/neuro-research/dna_fixed.py`. That file is the specification;

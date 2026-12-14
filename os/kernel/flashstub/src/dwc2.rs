@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Synopsys DesignWare USB 2.0 OTG ("DWC2") core in DEVICE mode — the BCM2712's own OTG controller (`usb@480000`,
 //! base 0x10_0048_0000, ADR 0070 D6). Slave (FIFO / PIO) mode, polled: no DMA, no interrupt (GAHBCFG.GINTMSK stays 0
 //! and the CPU runs with IRQs masked; the per-source mask registers are programmed only so the status registers

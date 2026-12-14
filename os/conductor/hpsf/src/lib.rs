@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HPSF (HookProbe Persistent Storage Format), first slice: a crash-safe keyed block store.
 //!
 //! **What it is.** A map from a 42-bit key to one 4 KiB block, kept on a block device so that after a loss of

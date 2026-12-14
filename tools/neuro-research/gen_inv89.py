@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 89: training cases for ftO = doc 88's ftN data (gen_inv88, unchanged except the two consistency fixes below)
 plus cases that teach stopping WITHOUT a device-typed `clears`, by the operator's rulings of 2026-12-07.
 

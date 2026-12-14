@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Build-host table generators for `neuro_kernels::lm`: floating point is allowed here and only here.
 use neuro_kernels::lm::*;
 

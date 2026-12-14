@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 26 seal checks for blind v6. Prints ONLY counts, pass/fail and the SHA-256 (never case content).
 Usage: python3 -I blind6_seal.py <blind6 cases> <repo tools/neuro-research dir> <work dir>"""
 import collections, hashlib, json, os, sys

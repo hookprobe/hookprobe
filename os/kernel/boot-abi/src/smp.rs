@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0060 S0b: the pure checks HBoot applies to a kernel's request to start a secondary core (`hvc #4`).
 //!
 //! HBoot starts every secondary through its own EL2 trampoline, so the core gets HBoot's EL2 vectors, its own EL2

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 76: doc 74's recipe with the off-grammar replays REPLACED by builder-made cases. A LoRA delta on the exactly
 # rebuilt ftFg (doc 46's method); every training context is made by the device's card builder from synthetic events:
 #   ev    gen_events74.py: 300 calm/attack twin pairs (numbers decide, behind the L1 alert or none) + 150 quiet windows;

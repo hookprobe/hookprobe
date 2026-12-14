@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! heqk worker-core executive (ADR 0060 amendment, stage S1).
 //!
 //! Cores 1..n run this crate and nothing else. They never execute kernel code: the crate has no

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Fleet compute aggregation on heqk: what 1,000 nodes with 4 GB each can and cannot do
 
 **Date:** 2026-11-26. **Status:** research note (Green). It feeds the ADR 0071 amendment of the same date and

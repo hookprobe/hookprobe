@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The `!instr-like` flag on attacker-controlled strings in exports (Neuro doc 24 addendum, #1450).
 
 The rule is Neuro's reference detector, imported from tools/neuro-research/semantic_compression.py so there is

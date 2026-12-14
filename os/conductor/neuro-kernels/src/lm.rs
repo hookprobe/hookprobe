@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Language-model kernels, integer only (Neuro doc 13 §6 "N2"). Scalar; the GEMV is the only kernel with a
 //! NEON path (it is where the bytes are). No float, no allocation, no panics: every function checks its
 //! lengths and returns `false` (changing nothing it has not checked) when they do not fit.

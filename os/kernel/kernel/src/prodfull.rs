@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `prod-full` — M3 persistence / M4 control-plane posture / M6 export, wired into
 //! the PH1 production sensor loop on metal.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The root block and the ring it lives in.
 //!
 //! The first [`RING`] blocks of the device are root slots. A commit writes generation `g` into slot

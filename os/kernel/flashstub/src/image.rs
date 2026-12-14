@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The slot-image checks (ADR 0070 D3.1, D3.2, D3.5): the stub's call into the SHARED boot verifier, the HBoot-prefix
 //! rule, and the both-slot check on the written medium.
 //!

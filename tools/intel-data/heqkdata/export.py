@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Build a versioned dataset: licence-gate the normalised records, build examples, split, check, export.
 
 Outputs under <data_root>/builds/<dataset_version>/:

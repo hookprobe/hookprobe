@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! PS-31 (bench feature `ctdudect`, never shipped): a dudect-style timing test of the SAE P-256 code on the CM5's
 //! Cortex-A76, the empirical half of the constant-time review (the source review and the host ctgrind run found no
 //! secret-dependent branch or address; what is left is the compiler and the microarchitecture).

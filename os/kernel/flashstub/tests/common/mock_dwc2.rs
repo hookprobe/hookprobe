@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A register-level model of a DWC2 core in device mode, plus the USB host on the other side of it. The driver
 //! under test (`flashstub::dwc2`) talks to `MockRegs` exactly as it talks to the MMIO window; the tests play the
 //! host with `Host` (SETUP / IN / OUT tokens, NAK, STALL, short packets).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The engine job as one call over raw regions (ADR 0060 stage S2b).
 //!
 //! A worker core's engine image has no writable data of its own (S1b unmaps `.data`/`.bss`, S2a's link map

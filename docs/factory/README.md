@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # The HookProbe software factory
 
 Design: [ADR 0084](../adr/0084-software-factory-and-lessons.md) (accepted 2026-12-13). Research:

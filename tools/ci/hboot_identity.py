@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """CI gate: HBoot's flat binary must equal the pin in tools/ci/hboot_pin.txt.
 
 Builds HBoot exactly as os/build/make-cm5-heqk-image.sh does (`cargo build -p hboot --release` in os/kernel, with

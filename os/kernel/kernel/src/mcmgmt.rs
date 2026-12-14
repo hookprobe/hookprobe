@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Mission Control on the management sub-interface (parity G12-M, ADR 0054 D4).
 //!
 //! The Mission Control node (smoltcp, `mcserve::McNode`) owns static buffers, so there is exactly one.

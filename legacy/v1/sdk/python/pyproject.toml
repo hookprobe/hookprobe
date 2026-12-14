@@ -7,7 +7,7 @@ name = "hookprobe"
 version = "0.1.0"
 description = "HookProbe SDK — AI-Native Edge Security Platform"
 readme = "README.md"
-license = {text = "AGPL-3.0"}
+license = {text = "LicenseRef-HookProbe-HRL-1.0"}
 requires-python = ">=3.9"
 authors = [{name = "HookProbe Team", email = "qsecbit@hookprobe.com"}]
 keywords = ["security", "ids", "npu", "edge-ai", "cybersecurity"]

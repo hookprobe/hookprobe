@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Packet parser for the IDS/IPS datapath — Ethernet → IPv4 → TCP/UDP.
 //!
 //! This is the layer that turns a raw, attacker-controlled frame into a

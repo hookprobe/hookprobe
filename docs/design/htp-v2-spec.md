@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HTP v2: the HookProbe Transport Protocol (specification baseline v0.1.0, 2026-12-12)
 
 Status: **specification for review, not frozen.** Decided by ADR 0083 (operator, 2026-12-12): HTP v2 is the one

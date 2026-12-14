@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 76: builder-made replacements for doc 74's off-grammar replays (rep 1400, repa 600, repi 300).
 
 Doc 74 §11: in ftB's mix the 2,300 replay cases (gen_t0_v3, hand-written card text, 0% on the device's grammar) all

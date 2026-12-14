@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HookProbe Neuro, stage 1 (N0), hosted by heqk: the `el0-neuro` EL0 excursion server and its EL1 host
 //! (the repo-root design doc heqk-neuro-integration.md). Feature `neuro`, OFF in every shipping image.
 //!

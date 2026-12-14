@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 101 (audit E6): benign peaks of the kernel's IPv4 flood meters, measured on IPv4 AND IPv6, on dev data only.
 
 The kernel's flood rules 114, 130, 131, 132, 133, 135 and 301 return early on IPv6 (docs/roadmap/

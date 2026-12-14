@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P2 — the object-capability system (arch-neutral; needs no HAL).
 //!
 //! Models seL4's design (see `CAPABILITY_MODEL.md`): memory begins as **Untyped**

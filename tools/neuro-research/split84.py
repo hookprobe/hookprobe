@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 84 (exploratory): the SPLIT investigator. Generation decides WHETHER to call (GEN's answer is no call -> no
 call); the closed set decides WHICH call (otherwise CLS's pick). Built from two stored runs, scored by
 inv_eval.score unchanged. Prints counts only.

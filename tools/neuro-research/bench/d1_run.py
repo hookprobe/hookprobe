@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 61 §8 (D1): DNS NAME features on dev data, fixed rules with thresholds from BENIGN hours only.
 
 Subcommands (event files hold query names and stay local; hosts are an index, never an address):

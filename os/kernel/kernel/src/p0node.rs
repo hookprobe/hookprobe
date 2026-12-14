@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0071 P0 on the device, P5 step 2 (`docs/roadmap/heqk-worker-cores-and-model-plan.md`): the device's local node
 //! is the Conductor's unchanged `conductor_worker::Worker` on core 0 (capability gate, durable replay record, signed
 //! results), and its compute is a [`RingExecutor`] that runs each call on a worker core: `cap::op::INFER` as

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The LZ4 block format, for parts of the signed kernel image that are stored compressed and unpacked at boot (the
 //! embedded EL0 server images: the image budget under HBoot's 5 MiB limit). Own code, written from the public block
 //! format description; no allocation, no `unsafe`.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 39 §3.1: the entry-path graph. Which ATT&CK techniques attackers actually use to get into each device class a
 home/SMB gateway sees, weighted by CISA KEV, and whether the gateway can observe them. Deterministic; no model.
 

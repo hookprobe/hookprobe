@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The objects Mission Control's explanation panel is built and tested against
 //! (`os/mission-control/tests/unit/fixtures/device-answer/*.json`).
 //!

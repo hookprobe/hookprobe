@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! BENCH ONLY (feature `wifi-diag`, never shipped; tools/ci/shipping_guard.py forbids it): the ARI capability audit
 //! (ADR 0073 Phase 1, checks A–J) on the web console.
 //!

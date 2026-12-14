@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 106 scorer: the proposed DNS detectors (doc 105 R-119a, E7-vol, E7-rr, E7-tcp) and the CURRENT rule 119 on one capture.
 
 Frozen with doc 106, before any attack capture exists. Per source (the client: Ethernet source MAC, or, with --by-ip, the

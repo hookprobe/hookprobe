@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # =============================================================================
 # tools/factory/drill.sh — local drill of .github/workflows/factory.yml (ADR 0084, lesson 0003).
 #

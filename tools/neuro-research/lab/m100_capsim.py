@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 100 §3.2 check: drop the request frames the kernel's 64/s token bucket would skip (httplens.rs tap_at_mac,
 capture clock ms = ts*1000), write the rest to one pcap per group. Usage: cap_sim.py <out.pcap> <pcap>..."""
 import sys, os, struct, json

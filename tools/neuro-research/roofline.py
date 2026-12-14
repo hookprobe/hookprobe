@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Experiment E-RF1: THEORETICAL resource model for CM5 (and N100) -- decode/prefill bounds, KV-vs-
 recurrent state memory, bandwidth-budgeted decoding, storage-tier cost, cold activation.
 

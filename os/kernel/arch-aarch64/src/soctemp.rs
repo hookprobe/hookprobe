@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! M2.4: the BCM2712 on-die temperature sensor, read from EL1.
 //!
 //! The firmware mailbox is not a route for the kernel here: the tag needs an HBoot allow-list entry, and a changed

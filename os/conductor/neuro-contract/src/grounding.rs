@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Grounding: guard G and the grounding checks, mirroring Neuro's `tools/neuro-research/guard_ground.py` and
 //! `tools/neuro-research/eval/grounding.py` (Neuro's answers to the Conductor, 2026-11-24).
 //!

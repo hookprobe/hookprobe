@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 37 amendment B §9.3: the attacking devices in each CICIoT2023 Mirai capture. Counts only; nothing is scored.
 
 Rule (fixed in doc 37 before any count existed): an attacker is one of the ten Raspberry Pi MACs listed in the

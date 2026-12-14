@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Stage 1 (E-N0): the INTEGER-ONLY, STREAMING reference of the Neural DNA (behavioural_memory.DNA).
 
 This file is the specification the no_std Rust engine (`os/neuro/neuro-core`) must match BIT FOR BIT:

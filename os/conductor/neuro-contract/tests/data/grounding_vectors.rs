@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // GENERATED: Neuro's guard_ground.apply and grounding checks on 1,518 cases; see GROUNDING_VECTORS.md. Do not edit.
 // Columns (tab-separated): text hex, context hex, text after G hex, removed, unknown ids (raw), stale ids (raw),
 // unreturned CVEs (raw), services without port (raw), unknown ids after G.

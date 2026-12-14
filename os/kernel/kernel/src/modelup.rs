@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! P4 phase 2 (design note heqk-model-from-emmc-2026-11-30 (b)/(c), BENCH ONLY: feature `modelup`; the logic and its
 //! QEMU gate `[P-model-up]` also build under `modelup-core` via `smpboot`): the `model` upload.
 //!

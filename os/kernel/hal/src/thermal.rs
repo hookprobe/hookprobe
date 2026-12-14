@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! M2.4 (ADR 0067 X5): SoC temperature and the worker-core budget.
 //!
 //! The BCM2712 has one on-die temperature sensor in its AVS monitor block (device tree

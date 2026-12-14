@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Storage step 5 (bench feature `storsvc`, QEMU only): the storage service's UDP port, live.
 #
 # Boots the Mission Control QEMU flavour with `storsvc`. A host UDP client reaches the kernel through QEMU's

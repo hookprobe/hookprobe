@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 71: host fan-out twins behind the device's generic L1 alert.
 
 Why (doc 69 §9): ftFg's training data had 319 calm host fan-outs, every one explained by an owner note, and 790 host

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 96: split one CIC-IDS2017 day into `benign` and `attack` slices, so the HTTP rules score each one.
 
 Attack frames (doc 96 section 3, fixed before any look): every IPv4 frame whose source or destination is one of CIC's

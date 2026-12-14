@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The P1 compute segment's data-plane policy (ADR 0071 D4; `KERNEL_REQUESTS.md` KR-3 item 5).
 //!
 //! The owner's LAN worker sits on a dedicated segment where heqk is the only gateway. This module is the

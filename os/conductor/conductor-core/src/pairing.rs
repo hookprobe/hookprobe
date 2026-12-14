@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Owner pairing of a worker (C2 logic, built and tested now). Defends the one step where a LAN attacker
 //! could substitute their own worker key: the first exchange of public keys.
 //!

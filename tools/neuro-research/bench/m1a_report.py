@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 60 (M1a): aggregate report from the detbench consoles. Reads only the [DETBENCH] summary lines (counts per
 label and rule); the per-hit flow lines are ignored, so no lab address reaches the report.
 Usage: m1a_report.py <out dir>

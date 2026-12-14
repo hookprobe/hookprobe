@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/hookprobe/hookprobe/tools/factory/schema/factory-event-1.json",
   "title": "hookprobe.factory.event/1",
-  "description": "One factory trace event, one JSON object per line (ADR 0085 D2). SPDX-License-Identifier: AGPL-3.0-only. This file is the documented contract; tools/factory/trace.py implements the same checks with the standard library only, and tools/factory/tests/test_trace.py keeps the two in step. Rules that span lines (continuity, ordering, duplicates, the hash chain, lineage between events) are not expressible here and live in trace.py validate.",
+  "description": "One factory trace event, one JSON object per line (ADR 0085 D2). SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0. This file is the documented contract; tools/factory/trace.py implements the same checks with the standard library only, and tools/factory/tests/test_trace.py keeps the two in step. Rules that span lines (continuity, ordering, duplicates, the hash chain, lineage between events) are not expressible here and live in trace.py validate.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "event_id", "producer", "seq", "trace", "run", "actor", "time", "op", "inputs", "outputs", "causation_id", "prev"],

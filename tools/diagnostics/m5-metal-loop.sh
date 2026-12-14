@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # m5-metal-loop — one unattended metal round on the NanoPi M5 bench, netboot flavour:
 #   stage image in the TFTP root -> relay power-cycle -> U-Boot (SPI-NOR) DHCP/TFTP/booti
 #   -> wait for serial markers -> PASS/FAIL report. Nothing is flashed: the SPI-NOR loader only

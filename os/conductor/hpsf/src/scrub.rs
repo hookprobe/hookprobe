@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Scrub (`docs/storage/hpsf-v1-spec.md`, section 6): read every block the ring's roots name and check it against
 //! the sum or hash its parent holds for it. What is stored twice (tree nodes, object and snapshot records) is
 //! repaired from its good copy; what is stored once (a raw data block, a chunk) is reported lost.

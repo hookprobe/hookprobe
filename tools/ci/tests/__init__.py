@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """A unit test never starts the real agent CLI. The author and heal calls now start `claude` through a stream
 reader (tools/factory/agentstream.py) rather than subprocess.run, so a test that only patches subprocess.run
 would otherwise reach a real `claude` on PATH, and with it the developer's own login. A `claude` that refuses

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Regressions for the four open findings of the 2026-11-19 review (#1330): CIC flow keys, superseded
 acquisitions and collection membership in build(), the line cap in safeio, and Zeek label columns."""
 import io

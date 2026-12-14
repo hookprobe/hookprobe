@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """A labelled domain list (one name per line, optionally 'name,anything') -> dns records.
 
 For DGA corpora distributed as one file per family (UMUDGA, MIT; 360netlab DGA output, MIT). The

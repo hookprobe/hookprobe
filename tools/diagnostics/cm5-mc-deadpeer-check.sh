@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Pre-soak finding 1 on metal: 8 HTTPS clients to Mission Control (AP side, 10.99.0.1, from the bench Pi over Wi-Fi)
 # whose peer then goes silent (a Pi-only nft rule drops exactly those 8 connections, by source port — no FIN, no RST).
 # Before #1468 the slots stay pinned and a 9th client is refused; with #1468 they are reaped ~60 s after the peer went

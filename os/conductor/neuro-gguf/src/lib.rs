@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! GGUF v3 reader: zero-copy, no allocation, no float, no panics.
 //!
 //! Reads the file format llama.cpp writes (header, metadata key/values, tensor table, aligned data) over a

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The boot core's stack: painted at boot, then watched.
 //!
 //! Found 2026-12-10: a release QEMU build put `kmain` (127 KiB) and `http::mc_selftest` (430 KiB) on the 512 KiB boot

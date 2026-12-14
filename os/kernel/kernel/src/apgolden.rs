@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bench `apgolden` (CM5, never shipped, never commits its slot; with `apmodel`): after the joined job, the access
 //! point image answers the explainer's golden window on the node's worker core, and core 0 compares the answer
 //! byte for byte with the build host's (the Conductor's note of 2026-12-08 04:54Z, point 2: the job of the gates

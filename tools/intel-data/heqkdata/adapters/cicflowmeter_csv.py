@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """CICFlowMeter CSV (CIC-IDS2017, CSE-CIC-IDS2018, CIC-DDoS2019, CICIoT-style exports) -> flow.
 
 Column names differ between releases (leading spaces, 'Src IP' vs 'Source IP', 'Tot Fwd Pkts' vs

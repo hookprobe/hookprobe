@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HSP v1: HookProbe Storage Protocol (specification baseline v0.1.0)
 
 Status: specification for review, **not frozen** until the threat model (`threat-model.md`) has been reviewed.

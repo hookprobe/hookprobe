@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 93: render the typed set inv-blind v19 with both exposure sentences. Prints counts only.
   dev88: results88 (exposure as the device writes it now)
   dev93: results93 (results88 with exposure93's one added clause)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 44 gate: ftMg (investigation adapter v2) against the incumbent ftLg and base17g on the sealed inv-blind v3, one
 look. Grounding is read on the RAW answers (before guard G).
   1. step_ok on `alert` (the L1-alert card shape, 25) >= 0.60 AND > ftLg's

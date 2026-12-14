@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 94: the real heqk detectors (detbench, QEMU) on CICIoT2023 captures, streamed from the sealed PCAP.zip.
 # One look: runs once, after doc 94 is merged and the operator says go. Steps:
 #   1. stop if the Mac has under 60 GiB free, if os/kernel differs from the pinned commit, or if the zip's size differs

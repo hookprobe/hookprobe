@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 99: doc 94's rerun. The heqk detectors with R-M7 (rule 112), R-M8 (rule 135) and R-M9 (rule 134), on 17
 # still-sealed CICIoT2023 captures, streamed from the sealed PCAP.zip. One look: runs once, after doc 99 is merged,
 # intel-data records the unseal, and the operator says go. Steps:

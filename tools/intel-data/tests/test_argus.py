@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """argus_binetflow (CTU-13 labelled bidirectional NetFlow). The fixture is synthetic, in the CTU-13
 column layout, with RFC 5737 addresses only."""
 import os

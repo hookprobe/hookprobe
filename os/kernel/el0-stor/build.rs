@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let script = "link.ld"; // QEMU only in step 1 (no CM5 window yet)

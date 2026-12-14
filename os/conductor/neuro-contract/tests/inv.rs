@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The investigation request against Neuro's `tools/neuro-research/inv_contract.json` (generated there from the
 //! code that sends the request). This test reads that file, so any change on the Neuro side fails here instead
 //! of diverging silently: the system prompts, the user framing, the tools and their order, the request settings,

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0078 — HookProbe Storage: HSP is the only application protocol; file managers through native client integrations
 
 **Status:** **Accepted (operator, 2026-12-08)** as part of the HookProbe Storage architecture baseline v0.1.0. Not implemented. The operator's draft numbered this record ADR-0074; that number was taken, so it is 0078 here. The operator's approval of 2026-12-08 added D3.

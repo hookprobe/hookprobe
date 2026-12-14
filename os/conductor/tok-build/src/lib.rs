@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Build-host side of the tokenizer: model tokenizer definition → `neuro_lm::tok` blob.
 //!
 //! Input today is HF `tokenizer.json` (byte-level BPE, as Qwen2/Qwen3 ship it). The converter will feed the

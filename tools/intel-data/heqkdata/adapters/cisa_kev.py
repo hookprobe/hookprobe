@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """CISA Known Exploited Vulnerabilities catalogue (JSON feed) -> vulnerability.
 
 KEV carries no CVSS and no ATT&CK mapping; those stay null/empty here and are joined later from NVD

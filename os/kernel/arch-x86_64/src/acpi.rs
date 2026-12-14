@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Bounded ACPI walk for x86_64: RSDP → XSDT → MADT (LAPIC / x2APIC / IOAPIC / interrupt overrides) and MCFG (PCIe
 //! ECAM). Firmware tables are untrusted input: every table is signature-, length- and checksum-checked before a
 //! field is read, reads are unaligned-safe, and every list is capped. (The RSDP/XSDT part mirrors efiboot's.)

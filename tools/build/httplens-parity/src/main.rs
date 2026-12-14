@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! httplens-parity: `hal::httplens` over pcaps, printing `http_rules_v5.py`'s JSON line (Neuro doc 97 parity).
 //!
 //! Usage:

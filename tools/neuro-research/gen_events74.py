@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 74: training cases built from synthetic EVENTS by the device's own card builder, not written as card text.
 
 Why (doc 73): every earlier generator wrote card strings by hand, and they drifted from the pipeline's grammar

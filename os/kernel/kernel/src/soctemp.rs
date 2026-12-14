@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! M2.4: the SoC temperature budget, kept on core 0.
 //!
 //! One reading per second at most, from whoever asks: the AP status block, and the engine job start (which runs

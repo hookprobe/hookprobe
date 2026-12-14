@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """The licence gate. One function decides whether a source's data may be used for a purpose, from the
 licence registry alone. 'unclear' and 'requires_agreement' count as NO until an agreement is recorded
 by changing the registry entry (a reviewed commit), with one exception: EVALUATION_UNCLEAR.

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # A persistent allocation map: proposal for decision (2026-12-11)
 
 Status: **approved by the operator on 2026-12-12, both questions** (ADR 0079 amendment 1), and **built** (format

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 40: a deterministic thin-evidence rule (L0) that decides `insufficient_evidence`; the explainer only words it.
 
 Three data-mix attempts (docs 33, 36, 38) taught the student WHEN to hedge and each moved the same trade-off: more

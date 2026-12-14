@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // GENERATED from docs/research/neuro/data/attack-ids.json (ATT&CK 20.1, source sha256 539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5).
 // Do not edit: tests/grounding.rs re-derives this table from the JSON and fails on any difference;
 // run it with ATTACK_IDS_REGEN=1 to rewrite this file.

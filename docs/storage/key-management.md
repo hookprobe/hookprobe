@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Storage: key management (specification baseline v0.1.0)
 
 Status: specification for review. Section 2 has a draft implementation (section 2a, 2026-12-13); nothing else

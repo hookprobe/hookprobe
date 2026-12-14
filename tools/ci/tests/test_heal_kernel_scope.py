@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Gate-heal and the kernel (ADR 0084 D5, operator decision 2026-12-13): kernel source may be patched as a draft PR;
 the trust root, signing, keys and release identity may not."""
 import os

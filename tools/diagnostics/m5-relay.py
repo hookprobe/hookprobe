@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """m5-relay — power-cycle the NanoPi M5 (RK3576) bench board and put it into Rockchip maskrom.
 
 Same rig as the CM5 (tools/diagnostics/cm5-relay-nano firmware on an Arduino Nano + 2-channel relay

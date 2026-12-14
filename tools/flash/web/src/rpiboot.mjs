@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // rpiboot for BCM2712 (CM5) over a WebUSB-shaped device — our own implementation, written from the protocol
 // as documented below (ADR 0070). Transport-agnostic: `device` is anything with the WebUSB USBDevice methods
 // used here (open, selectConfiguration, claimInterface, controlTransferIn/Out, transferOut, clearHalt, close),

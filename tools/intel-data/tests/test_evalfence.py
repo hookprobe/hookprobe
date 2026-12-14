@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """evalfence: Neuro eval contexts and canaries never enter a build. The eval file here is SYNTHETIC."""
 import json
 import os

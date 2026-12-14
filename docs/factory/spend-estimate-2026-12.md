@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # Factory model spend: what is needed (estimate, 2026-12-13)
 
 For [ADR 0084](../adr/0084-software-factory-and-lessons.md). Volumes are measured from this repository over

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 90 gate: the system NEW = ftN (doc 88) + results88 (results87 + the operator's rulings R1-R3 as typed outcomes)
 under the stop rule, against BASE = ftM + results87 under the stop rule (what the device runs now). Both Q4_K_M, same
 protocol. One look.

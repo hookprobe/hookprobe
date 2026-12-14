@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0061 M9: the memory-pressure signal. heqk is its own allocator, so like the CPU signal
 //! (`ratelimit::cpu_pressure_pct`, the PSI equivalent) it EXPOSES its own: the occupancy of the kernel heap (a bump
 //! allocator, never freed) and of the frame pool (QEMU: bump + free list; CM5: bump-only runtime pool). The

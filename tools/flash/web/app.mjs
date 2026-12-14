@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Glue for index.html: file inputs -> FileSet / disk reader, buttons -> user gestures for WebUSB.
 import { FileSet } from './src/bootfiles.mjs';
 import { ROM_FILTERS, runRpiboot } from './src/rpiboot.mjs';

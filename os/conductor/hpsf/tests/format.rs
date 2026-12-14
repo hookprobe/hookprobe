@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Format version 2 (ADR 0079 amendment 1, ADR 0081 suite 1): sums are domain-separated, so a data block never
 //! passes for metadata with the same sum; the root carries the suite and the allocation map; a version 1 root is
 //! not a root.

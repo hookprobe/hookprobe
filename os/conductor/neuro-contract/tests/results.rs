@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! `neuro_contract::results`: the text of a `lookup_exposure` result equals Neuro's reference
 //! (`tools/neuro-research/exposure.py`), byte for byte.
 //!

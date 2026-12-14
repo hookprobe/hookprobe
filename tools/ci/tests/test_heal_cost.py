@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Cost recording in the heal loop and the monthly dollar cap in autoheal.yml (ADR 0084 D9, build step F2b).
 The parser, the cost line and the monthly sum are tested in tools/factory/tests/test_cost.py; this file tests
 that heal.py, triage_run.py, ci_to_cortex.py and autoheal.yml use them, and that heal.py works without them.

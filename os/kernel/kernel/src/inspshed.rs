@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0067 D8 — inspection shedding with evidence, step 1.
 //!
 //! Under CPU pressure heqk sheds INSPECTION, never traffic. This first step sheds only the

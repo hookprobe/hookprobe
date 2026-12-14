@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The investigation turn in the harness: Neuro's request (`neuro_contract::inv`) with its five tools as typed
 //! Conductor tools.
 //! - The prompt is Neuro's, with nothing of Conductor's added.

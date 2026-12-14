@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The stop rule of an investigation, scoped by sign (the device side of Neuro's `stop91.py`).
 //!
 //! Every evidence card of the job's context (a line `F<n> ...`) is one sign. A result typed `clears` explains

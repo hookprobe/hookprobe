@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """m5-qemu-rehearsal — rehearse the NanoPi M5 netboot chain on the host, before (and between) metal runs.
 
 Same pinned U-Boot source as the M5 (tools/build/m5-firmware-build.sh), built for qemu_arm64 with the SAME

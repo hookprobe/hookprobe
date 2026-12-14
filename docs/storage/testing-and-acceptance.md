@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HookProbe Storage: testing and acceptance (baseline v0.1.0, with the evidence that exists)
 
 Status: the criteria are the baseline's. The "evidence today" column is filled only with measured results; an

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Golden vectors for neuro_core::peerkey (docs/research/neuro/20) from the Python reference in unsw_to_d1.py.
 
 Line formats (hex without 0x; '-' = none):

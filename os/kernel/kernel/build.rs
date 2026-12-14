@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // hal's LZ4 block codec, for the embedded images this script packs (its tests run with hal's own).
 #[path = "../hal/src/lz4.rs"]
 mod lz4;

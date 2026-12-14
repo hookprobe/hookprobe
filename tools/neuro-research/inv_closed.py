@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 81 (EXTERNAL_REVIEW G2): investigation tool choice as a CLASSIFICATION over a closed set. For each case the
 candidate actions are enumerated from the window's own aliases:
   none                                   (no check is needed: the stop class)

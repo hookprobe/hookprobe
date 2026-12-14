@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Local drill of .github/workflows/factory.yml (ADR 0084, lesson 0003). No model, no network, no GitHub.
 
     drill.py [--list] [--keep] [--verbose] [--jobs N] [--self-test] [SCENARIO ...]

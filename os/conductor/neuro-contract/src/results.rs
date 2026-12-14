@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A tool's result as the device writes it, from typed facts (the device side of an investigation's `RunTool`).
 //!
 //! The harness writes `RESULT <tool> <alias>: <text>` into the next call's context and types what the result

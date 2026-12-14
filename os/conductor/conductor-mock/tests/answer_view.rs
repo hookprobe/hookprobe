@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! What the owner is shown when a job ends (`conductor_core::view`, ADR 0071 C4). The host has only what the
 //! harness gave it through the IO page: the `Finished` fields and, after a verified job, the shown-answer
 //! payload. From those and the model's digest it renders the object Mission Control's planner contract reads.

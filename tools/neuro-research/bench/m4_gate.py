@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 37: the M4 L1-IoT gate. Applies the FROZEN S1 model (s1_apply.load_model, hash-checked) once to the two sealed
 sets and prints the verdict. Nothing is fitted, tuned or re-thresholded.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 70: the engine's cheaper product (coarse) through doc 59's gates, against the engine's exact product, on the
 # Conductor's gate-serve (loopback, one model + one product per process). One session, spent sets only.
 # Refuses to run unless every input matches its pin in doc 70.

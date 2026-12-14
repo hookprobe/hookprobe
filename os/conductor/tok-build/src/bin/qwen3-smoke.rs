@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Converter smoke test on the build host (NOT a model track; Neuro owns models and evaluation):
 //! a real Qwen3 GGUF is opened with `neuro_gguf`, bound to the integer decoder, tokenised with the device
 //! tokenizer built from the same file, and run greedily. Every step is compared with an independent f64

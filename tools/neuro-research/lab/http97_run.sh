@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 97: HTTP rules v5 (with v3, v4 for comparison) on CSE-CIC-IDS2018 Thursday 2018-02-22 (held out, one look).
 # Runs once, after doc 97 is merged, the operator approves the download, intel-data acquires and seals the day's
 # pcap.zip with SHA256SUMS.doc97 beside it, and the operator says go.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 57 §4, API leg: the M8 journey against a booted heqk (m8_e2e.sh starts QEMU). The same compiler as Mission
 Control (the doc 29 reference; the TS port equals it on the golden vectors) runs on the device's live rows; the
 approval goes through the device's own ADR 0053 action path, signed in as the browser is.

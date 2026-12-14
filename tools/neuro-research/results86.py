@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 86: the DEVICE's RESULT sentences, written from typed facts by fixed tables, with the typed outcome
 (supports | clears | none, doc 53 R13 / doc 56) beside each. The reference the Conductor mirrors in neuro-contract.
 

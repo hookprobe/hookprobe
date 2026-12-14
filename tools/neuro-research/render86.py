@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 86: render the typed set inv-blind v10 two ways. Prints counts only.
   AUTH: each RESULT line carries the author's own sentence (`text`), as in every earlier investigation set.
   DEV:  each RESULT line is written by results86.result from the typed facts, as the device would write it.

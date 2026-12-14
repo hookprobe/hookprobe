@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 68: how often would an explained alert go on to an investigation, in real homes?
 
   build <out dir> <yaf csv dir>   12 homes (spent, evaluation only), one ipfix_to_dna run per home on the YAF CSVs made

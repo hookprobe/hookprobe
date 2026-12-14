@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """T0 -> SFT data (docs/research/neuro/16). Keeps ONLY teacher answers the eval scorer fully accepts, and writes
 them in the exact prompt format the eval uses (closed mode), as MLX chat JSONL (train / valid split).
 

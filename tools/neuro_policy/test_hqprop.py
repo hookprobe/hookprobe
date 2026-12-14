@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 29 §8 property tests for the policy compiler. Run from tools/: python3 -I -m unittest neuro_policy.test_hqprop"""
 import os, random, unittest
 from neuro_policy import hqprop as hq, ed25519_ref as ed

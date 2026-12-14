@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # P3 metal batch 1: worker cores on the CM5 (runbook)
 
 **Plan:** `docs/roadmap/heqk-worker-cores-and-model-plan.md` (P3). **Canon:** ADR 0060 (S0b, worker cores first),

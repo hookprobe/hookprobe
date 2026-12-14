@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HQFL v1 — the wire format between the browser flasher and the stub (ADR 0070 D4). The host side is
 //! `tools/flash/web/src/stubproto.mjs`; every constant here mirrors it.
 //!

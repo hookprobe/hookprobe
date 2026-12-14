@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # m5-spi-flash — write the first-stage loader (u-boot-rockchip-spi.bin from tools/build/m5-firmware-build.sh)
 # to the NanoPi M5's 16 MiB SPI-NOR through the Rockchip boot ROM (maskrom), then read it back.
 # This is the RECOVERY path; normal loader updates go through U-Boot itself (runbook §6).

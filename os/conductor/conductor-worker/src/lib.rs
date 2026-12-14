@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The P1 reference worker (ADR 0071 C2): what a heqk node on the owner's LAN runs to serve the device.
 //!
 //! It accepts a call only after [`conductor_core::worker::WorkerGate`] has checked the whole capability, the

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0072 step 4: the EL0 FP/SIMD grant on CM5 metal, 2026-12-03
 
 **Result: all ADR 0072 metal gates PASS in one boot** (`20261203-fpgrant-metal-rows.txt`, the run log unedited).

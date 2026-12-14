@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! EL0 images stored in the kernel image as LZ4 blocks (build.rs `pack_elf`, hal's own codec, round-trip checked at
 //! build time) and unpacked into a kernel buffer of their exact length when asked for. Unpacked at EVERY call (a
 //! load, a reset, a restore: all rare; a caller unpacks once per operation), so a reset always restores from what

@@ -1,53 +1,62 @@
-# HookProbe OS — Licensing
+# HookProbe — Licensing
 
-> **Transparent licensing for transparent technology.**
-> Run it to protect yourself or your organisation: free. Build on it: share your changes, or buy a commercial
-> licence. Audit everything: always.
+> **Source visible, not free for commercial use.** Read and audit everything. Home users and university research
+> run it free. Everyone else needs a commercial licence.
 
 **Applies to:** this whole repository. This file is the licensing policy of record; every other licensing
-statement in the repository points here.
+statement in the repository points here. Decision: [ADR 0086](docs/adr/0086-source-available-licensing.md).
+
+> **Status: DRAFT pending legal review.** The operator chose this model on 2026-12-14. The licence text in
+> [`LICENSE`](LICENSE) has not yet been approved by counsel, and its wording may change before the first
+> release under it.
+
+**Copyright holder:** FORENSICS SRL, owner of the HookProbe brand. All first-party code in this repository was
+written by FORENSICS SRL staff.
 
 | What | Licence |
 |---|---|
-| **All HookProbe software**: the heqk kernel, Mission Control, detection modules (NAPSE, dnsXai, QSECBIT, AEGIS guard, DGA, Sigma, …), build and signing tools, tests, docs, and the frozen `legacy/` trees | **GNU AGPL-3.0-only**, or a **commercial licence** |
-| **HookProbe hardware designs** (`hardware/`) | **CERN-OHL-S-2.0**, or a **commercial hardware licence** |
+| **All HookProbe software**: the heqk kernel, Mission Control, detection modules, Neuro, Conductor, intelligence tooling, build and signing tools, tests, docs and the frozen `legacy/` trees | **HookProbe Home and Research License 1.0** (`LicenseRef-HookProbe-HRL-1.0`), or a **commercial licence** |
+| **HookProbe hardware designs published so far** (`hardware/`, incl. RK3588 rev A) | **CERN-OHL-S-2.0**, or a **commercial hardware licence** (unchanged; see below) |
 | **Third-party components** (below) | Their own licences, unchanged |
 | **The "HookProbe" name, logos and any "HookProbe Certified" mark** | Not licensed by any of the above |
 
-There are **no proprietary parts** in this repository. Components that older documents called proprietary
-(QSECBIT, dnsXai, Neural Resonance, DSM, AIOCHI, SLA AI, NAPSE, the Fortress AI modules) were relicensed to
-AGPL-3.0-only by the copyright holder on 2026-11-14, as were the Wasm modules that used to declare Apache-2.0.
-
 ---
 
-## Software: AGPL-3.0-only or commercial
+## Software: who may use it
 
-The full AGPL-3.0 text is in [`LICENSE`](LICENSE). Every HookProbe crate and package declares
-`AGPL-3.0-only` in its metadata.
-
-| You want to… | Licence | Cost |
+| You are… | Licence | Cost |
 |---|---|---|
-| Protect your own home network | AGPL-3.0 | Free |
-| Protect your own business (internal use) | AGPL-3.0 | Free |
-| Research, teaching, evaluation | AGPL-3.0 | Free |
-| Modify it and distribute it, or run it as a service for others, **publishing your source** under AGPL-3.0 | AGPL-3.0 | Free |
-| Offer it as a managed service, SaaS, OEM or white-label product **without publishing your changes** | Commercial | Contact |
+| Anyone reading or auditing the source, or reporting a vulnerability | HRL §5.1 (inspection) | Free |
+| An individual protecting your own household network | HRL §4.1 (home use) | Free |
+| A university or public research institute doing non-commercial research or teaching | HRL §4.2 (academic research) | Free |
+| A business, including protecting your own office (internal use) | Commercial | Contact |
+| A government body, charity, hospital or other organisation | Commercial | Contact |
+| An MSSP, SaaS, OEM, white-label or hosting provider, or anyone distributing it | Commercial | Contact |
+| Building or offering a competing product | Not licensed (HRL §6) | — |
 
-The AGPL's network clause (section 13) counts offering modified software over a network as distribution: users
-of the service are entitled to its source. A commercial licence removes that obligation.
+Under the free licence you may not distribute the software or make modified versions of it. Universities may
+modify it for research inside the institution and publish their results (HRL §5.2).
+
+## Earlier versions stay AGPL
+
+Every version FORENSICS SRL published under the **GNU AGPL-3.0-only**, i.e. every revision of this repository
+before ADR 0086 took effect (including release v0.0-26 "Zamolxis"), **remains available under the AGPL-3.0** to
+anyone who received it. This change does not and cannot revoke those rights. It applies to versions published from
+this change onward.
 
 ## Hardware: CERN-OHL-S-2.0 or commercial
 
-HookProbe's board designs follow the same dual model (ADR 0064 D6): **CERN-OHL-S-2.0** (anyone may build and sell;
-modified designs must be published under the same licence) **or a commercial hardware licence** (closed
-derivatives, white-label). Designs are published in [`hardware/`](hardware/) as work in progress, each with its real
-status. The CERN licence notice, Source Location and full text are in [`hardware/README.md`](hardware/README.md).
+The board designs already published in [`hardware/`](hardware/) keep **CERN-OHL-S-2.0** (ADR 0064 D6): anyone may
+build and sell them, and modified designs must be published under the same licence. They are also available under
+a **commercial hardware licence**. The CERN notice, Source Location and full text are in
+[`hardware/README.md`](hardware/README.md). The licence for future, independently developed designs is decided per
+design (ADR 0086 D4).
 
 ## Contributions
 
-Contributions are accepted under AGPL-3.0-only (software) or CERN-OHL-S-2.0 (hardware), **and** under the
-HookProbe Contributor Licence Agreement, so that HookProbe can also offer them under the commercial licences.
-Request the CLA from the contact below before your first pull request is merged.
+The licensor relicenses future versions, so every contribution must be licensable by FORENSICS SRL. FORENSICS SRL
+staff contribute as employees. Outside contributions are not accepted until the Contributor Licence Agreement has
+been reviewed by counsel and signed.
 
 ---
 
@@ -57,7 +66,7 @@ These are not HookProbe's to relicense. They keep their own terms:
 
 | Component | Where | Licence |
 |---|---|---|
-| Rust crates and npm packages pulled as dependencies | `Cargo.lock`, `package-lock.json` files | Their own; `tools/ci/deny.toml` allows only permissive and AGPL-compatible licences, checked by gate g4 |
+| Rust crates and npm packages pulled as dependencies | `Cargo.lock`, `package-lock.json` files | Their own; `tools/ci/deny.toml` allows only permissive licences (no copyleft), checked by gate g4 |
 | CYW43455 Wi-Fi firmware (CLM blob, NVRAM, staged `.bin`) | `os/drivers/firmware/brcm-firmware-rpt/` | Cypress binary-redistribution licence; NVRAM files GPL-2 ([details](os/drivers/firmware/brcm-firmware-rpt/LICENSE.md)) |
 | Raspberry Pi `usbboot` (vendored tool) | `os/kernel/tools/usbboot/` | Apache-2.0 ([LICENSE](os/kernel/tools/usbboot/LICENSE)) |
 | Realtek USB Wi-Fi drivers (Linux tier, frozen) | `legacy/linux-tier/base/drivers/rtl*` | GPL-2.0 |

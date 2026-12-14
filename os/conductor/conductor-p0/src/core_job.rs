@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The engine as a job on a compute-role worker core (ADR 0060 stage S2).
 //!
 //! The kernel's worker executive (`os/kernel/worker`, HomePods) gives a worker core a closed job vocabulary:

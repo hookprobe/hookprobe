@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Grounding checks the alias-based hallucination score misses (E2E attack path, 2026-11-24): an explainer that
 invents a technique id, or names a service the cards do not show, is wrong even when every alias it cites exists.
 

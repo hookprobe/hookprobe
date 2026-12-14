@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! ADR 0067 D6 / build-plan item X2a, step 1 — the flow-event ABI between the kernel and a signed
 //! detection module. A module is not called per packet: the kernel queues one fixed-size record per
 //! flow event (a flow closed, or a periodic summary of a long flow) and hands a module a VECTOR of

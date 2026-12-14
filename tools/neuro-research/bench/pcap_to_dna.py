@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Any Ethernet PCAP -> DNA v1 device-hour vectors, one device per LAN MAC (doc 37: the M4 L1-IoT malware side).
 
 The UNSW path (bench/unsw_to_dna_conn.py) knows its device from the file name: one pcap per device. A lab capture

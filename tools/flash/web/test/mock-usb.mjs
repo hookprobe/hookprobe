@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 // Offline stand-ins for navigator.usb, a BCM2712 in USB boot mode (boot ROM, then the second-stage file
 // server) and the heqk flash stub (HQFL). They implement the WebUSB calls the flasher uses and fail the
 // test on any out-of-protocol transfer, so a passing run proves the order and sizes the host sent.

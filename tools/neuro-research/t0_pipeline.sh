@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # T0 v2 -> T1 v2, unattended (docs/research/neuro/16):
 #   1. teacher labels the v2 cases (llama.cpp, closed decoding, teacher-only no-quote hint)
 #   2. strict filter incl. no-echo, over v1 + v2 answers

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 74 rule R0 (reported, not gated): a window with no detection anywhere in its context is answered
 `insufficient_evidence` / `observe` without the model. The explainer is not a detector (doc 73 F1: the E2E pipeline
 explains detection-free windows, and a model answered 16 of 20 of them malicious).

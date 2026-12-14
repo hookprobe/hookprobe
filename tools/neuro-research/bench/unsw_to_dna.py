@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """UNSW-IoTraffic (CC0-1.0, verified in the intel-data registry 2026-11-22) -> DNA v1 vectors, benign home IoT.
 
 One pcap per device (file name carries the MAC). Single streaming pass per device:

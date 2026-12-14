@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Local SIEM export (parity gap G15 — beats both legacy tiers, which had no syslog/CEF export).
 //!
 //! Each new detection is sent once, as one UDP datagram, to the collector named in the operator-signed

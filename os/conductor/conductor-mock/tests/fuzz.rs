@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Fault containment (C0 gate): every decoder survives random and mutated input without panicking (the
 //! profile is panic=abort, so a panic fails the run), and an end-to-end integrity property: if any byte of
 //! any worker frame is altered in flight, the job never ends as Verified, and every lease is closed.

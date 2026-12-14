@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Per-request equality: http_rules_v5's own objects against hal::httplens (httplens-parity --req-vectors).
 
 Writes N request payloads (pattern fragments, encodings, boundary cases, random bytes), runs the Rust side on them,

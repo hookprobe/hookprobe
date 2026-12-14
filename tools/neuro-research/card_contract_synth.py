@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Evidence-card contract vectors on SYNTHETIC windows, for the device card builder that now runs in the
 Conductor's harness (doc 53 R12, operator decision 2026-11-28). They cover what the E2E fixture vectors
 (card_contract_export.py) do not: DNS events, named detections (verbatim cards included) and "behaviour" records

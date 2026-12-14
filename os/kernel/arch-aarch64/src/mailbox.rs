@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! VideoCore property mailbox (kernel side) — set the SDIO/WiFi clock + power so
 //! the CYW43455 radio comes alive for P10. Ported from the proven HBoot mailbox
 //! (same base/channel/pointer rule). Every poll is BOUNDED; a bad response returns

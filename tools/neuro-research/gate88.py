@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 88 gate: ftN (one model from the base student: ftM's no-RESULT cases + result-following cases in the device's
 own results87 wording) against ftM, both Q4_K_M, same protocol. One look.
 

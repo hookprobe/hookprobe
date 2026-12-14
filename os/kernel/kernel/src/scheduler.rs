@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Priority preemptive scheduler — arch-neutral. A thread's context is an opaque
 //! `sp: usize`; the arch builds/saves/restores the real frame. Accessed only from
 //! IRQ context (single core, non-reentrant), so no locking is needed.

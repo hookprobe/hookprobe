@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 39 §3.3: investigation TRAINING cases from the playbooks (data/playbooks.json). Synthetic windows only (gen_t0
 helpers: RFC 1918 / RFC 5737 addresses, .example names); no CVE id is ever written into a gold answer.
 

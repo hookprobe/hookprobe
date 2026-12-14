@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Data-quality report for a build: everything a reviewer needs to decide whether an export is fit to
 train on. Numbers are computed, never estimated. Label ACCURACY cannot be computed from the data itself;
 the report states the label-quality grade each source was given and the share of human-verified examples.

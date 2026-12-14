@@ -7,7 +7,7 @@ name = "el0-neuro"
 version = "0.0.26"
 edition = "2021"
 publish = false
-license = "AGPL-3.0-only"
+license = "LicenseRef-HookProbe-HRL-1.0"
 
 [workspace]
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The worker's compute, bound to the native engine.
 //!
 //! `conductor_worker::Worker` checks the capability, makes its replay state durable and signs the result; what

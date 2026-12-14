@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Neuro's guard G and grounding severities on the device path (Neuro's answers to the Conductor, 2026-11-24):
 //! G runs on the decoded summary before the verifier, against the cards and earlier tool results the provider
 //! was shown; an edit is a ledger record; what G cannot fix gets Neuro's suggested status.

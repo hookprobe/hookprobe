@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! A call that takes minutes, on the device's clock. The first real model on a CM5 worker core needs 493 s for
 //! one explanation (`[P-model-real]`, 2026-12-02), so the per-call compute ceiling and the capability lifetime
 //! are 15 minutes (the operator's decisions of 2026-12-03). These tests run the harness against a worker that

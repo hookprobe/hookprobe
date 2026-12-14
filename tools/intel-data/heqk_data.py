@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """heqk_data — HEQK Security Intelligence data foundation CLI.
 
   python3 -I heqk_data.py check                         registry + schema self-consistency

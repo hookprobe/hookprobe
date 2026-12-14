@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The HTTP lens's per-message analysis: Neuro's web rules **v5** (doc 97), transcribed from
 //! `tools/neuro-research/lab/http_rules_v5.py` and the files it inherits (`http_rules_v4.py`, `http_rules_v2.py`,
 //! `http_rules.py`). Observe-only, bench only (operator go 2026-12-09, Neuro's GO of the same day).

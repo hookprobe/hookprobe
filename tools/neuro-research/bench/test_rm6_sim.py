@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Unit test for rm6_sim.py: the meter must behave like ratelimit::udp_flood_step on synthetic UDP frames.
 Addresses are RFC 1918 / RFC 5737 documentation addresses only."""
 import os, struct, sys

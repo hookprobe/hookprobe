@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Host-hour windows for Neuro (tools/neuro-research): every flow of a capture, grouped per host per UTC hour,
 pseudonymised, with the host's previous-24 h baseline, as JSONL that semantic_compression.rep_cards() reads.
 

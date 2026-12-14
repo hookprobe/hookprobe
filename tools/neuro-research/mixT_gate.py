@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 54 gate: ftTg (doc 51's recipe with the generator's move-on targets fixed, gen v7) against the incumbent ftMg on
 the sealed inv-blind v6, one look. base17g is reported. Conditions are doc 51's, unchanged.
   1. step_ok on `multi` (35) > ftMg's AND on next+multi (80) > ftMg's

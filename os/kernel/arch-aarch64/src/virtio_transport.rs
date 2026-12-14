@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Virtio transport seam: the register-level operations the virtio drivers need, behind
 //! one type with two backends.
 //!

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """MITRE CWE and CAPEC, one entry per line (CIRCL Vulnerability-Lookup's cwec.ndjson / capec.ndjson dumps,
 which are MITRE's XML catalogues converted to JSON) -> weakness.
 

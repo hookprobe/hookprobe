@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Audit E1: benign peaks of candidate DHCP meters (pool exhaustion, rogue DHCP / DHCPv6 server), dev data only.
 
 The UNSW lab is one LAN, but each capture holds only frames to or from its own device. So this script:

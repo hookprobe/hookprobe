@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! PS-38: the index-panic sweep over every hal parser that reads bytes a peer controls (a station, the WAN, the
 //! Wi-Fi firmware, an upload). The kernel builds `panic = "abort"`: one out-of-range index in one of these is a
 //! remote reboot. Each parser gets random frames of every length 0..=1600 and, more usefully, mutated copies of a

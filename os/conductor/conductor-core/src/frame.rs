@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Request-level frames. The device sends one REQUEST per call; the worker streams CHUNKs and ends with one
 //! FINAL (signed by the worker's pinned key) or one ERROR. Tensors never cross this protocol: a worker may
 //! offload inside its own boundary however it likes, but only prompts and tokens move between machines.

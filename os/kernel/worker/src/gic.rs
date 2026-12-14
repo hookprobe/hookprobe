@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! GICv2 doorbell (QEMU `virt` and the BCM2712 GIC-400 share the layout; the bases come from the
 //! boot context, never from a build flag in this crate).
 //!

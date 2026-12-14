@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 39 §3.4: `lookup_exposure`, a read-only, deterministic tool. It is the ONLY way CVE facts reach an answer: the
 model never memorises CVE ids (doc 39 §1), it cites what this tool returned.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! HTP v2 control messages (`docs/design/htp-v2-spec.md`, section 6): the payload of an [`crate::Inner::Control`]
 //! record, in deterministic CBOR through `hsp-wire`'s strict profile (the same encoding as HSP).
 //!

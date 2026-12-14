@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Audit E7: benign peaks of candidate DNS volume meters (tunnelling by volume, DNS over TCP), dev data only (doc 105).
 
 Rule 119 judges each name alone (length, label length, a random-looking label). Tunnels can stay under those limits

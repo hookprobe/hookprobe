@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # heqk kernel build plan, December 2026 (phased)
 
 **Owner:** the kernel architect session. **Scope:** kernel build and kernel fixes only (os/kernel, os/build, the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Language-model pieces, verified on the build host:
 //! - every kernel against an f64 reference, with stated error bounds;
 //! - the tokenizer against a naive reference implementation, plus round trips;

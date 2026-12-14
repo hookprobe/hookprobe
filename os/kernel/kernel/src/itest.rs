@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! QEMU integration-test profile (`qemu-itest`, operator decision 2026-11-22, G19 S1): the self-tests of the
 //! virtio-rng entropy leaf. Never in a CM5 / cloud image (compile-time refused in entropy.rs).
 //!

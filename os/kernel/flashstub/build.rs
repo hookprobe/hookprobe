@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Build script: (1) the dev-key fingerprint block-list (os/build/heqk-dev-key-fingerprints.txt, the registry
 //! heqk-boot-key-check.sh enforces) compiled in as `DEV_KEY_FPS`, so the stub can report `release=0` when its own
 //! trust root is a development key; (2) the bare-metal linker script for the stub binary.

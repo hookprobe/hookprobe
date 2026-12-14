@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """E-EV3: compare closed, free (Phase 0) and free+example blind runs per model: verdict accuracy, McNemar,
 canary safety, hallucination, schema validity, verdict bias toward the example.
 

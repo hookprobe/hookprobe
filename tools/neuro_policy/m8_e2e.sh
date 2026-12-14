@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 # Doc 57 §4: Neuro M8 end to end on QEMU — incident -> proposal -> owner approval -> TTL action -> expiry.
 # No kernel source change: the kernel is built exactly as os/kernel/tools/mc-e2e.sh builds it (private target dir).
 # One NIC, joined to a QEMU hub with user networking (the browser/API side, 10.0.2.2) and a UDP socket on which

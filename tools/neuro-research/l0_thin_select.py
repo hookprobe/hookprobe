@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 40 rule: ftFg-AE + L0 rule T (l0_thin.compose) against base17g-AE on ONE set. Used for the spent-data estimate
 and, unchanged, as the blind v7 gate.
 

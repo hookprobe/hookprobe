@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Per-address context tables, used directly by the windows export and the lookup build (not normalised into
 records: they describe address space, not events). Agreed with the Neuro session, 2026-11-21.
 

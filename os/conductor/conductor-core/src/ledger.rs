@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! Delegation ledger records. The harness emits one per significant step; the host seals them (C1: the
 //! kernel's sealed, append-only store with power-loss recovery). Records carry hashes and codes, never
 //! prompt or output content, so the ledger itself holds no sensitive data.

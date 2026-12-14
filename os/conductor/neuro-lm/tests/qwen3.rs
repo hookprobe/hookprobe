@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The 8-bit path and Qwen3, verified on the build host against independent f64 implementations:
 //! - binary16 / binary32 decoding exhaustively (every binary16 value);
 //! - Q8_0 activation quantisation and GEMV against f64 with the same quantised operands;

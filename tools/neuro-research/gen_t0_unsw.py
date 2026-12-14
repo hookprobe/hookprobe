@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """T0 v3: TRAINING windows from REAL benign device traffic (UNSW-IoTraffic, CC0), rendered as evidence cards by
 the device's own compressor (semantic_compression.rendered_cards, 512-token budget).
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Gate 6 decision matrix: weighted value scoring of the candidate architectures + sensitivity analysis.
 
 The scores are JUDGEMENTS (1-5) justified criterion by criterion in NEURO_ARCHITECTURE_COMPARISON.md;

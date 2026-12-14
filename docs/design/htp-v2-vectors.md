@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # HTP v2 transport record test vectors (2026-12-13)
 
 For checking an implementation of HTP v2's record layer (`htp-v2-spec.md` sections 4 to 6) byte for byte. Asked

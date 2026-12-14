@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The DWC2 device driver against the register-level model: identity check, core reset, enumeration (chapter-9
 //! requests, descriptors, BOS + MS OS 2.0), bulk transfers, and the whole HQFL exchange over USB — the real
 //! driver, the real server, the real verifier.

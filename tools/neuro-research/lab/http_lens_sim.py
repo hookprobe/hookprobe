@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """Doc 66: H1-H5 (http_rules_v3.py) under the constraints of the proposed EL0 HTTP lens
 (docs/design/heqk-http-lens-el0.md, #1858), to size its parameters before the G46-style review.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! MVP gap plan phase 6 (2026-12-09): the inspection counters Mission Control shows. The access point loop
 //! keeps them in its own structures (`FwdCounters`, the DHCP server, NAT, the uplink, the IPv6 router) and
 //! printed them only on the serial beat. Once per beat it now copies them here, and `/api/health` reports them as

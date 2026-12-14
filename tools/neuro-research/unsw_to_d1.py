@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """D1 converter (docs/research/neuro/17): packet captures -> the temporal engine's own inputs, per device-hour.
 
 Output JSONL, one line per active device-hour, and NOTHING identifying:

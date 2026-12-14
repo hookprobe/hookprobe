@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 //! The HSP control-message encoding (`hsp_wire`): RFC 8949's own examples, everything the profile refuses, the
 //! writer, and arbitrary input.
 use hsp_wire::{validate, Error, Item, Limits, Reader, Writer};
