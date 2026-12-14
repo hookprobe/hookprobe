@@ -25,6 +25,9 @@ The events per job:
              (touches_kernel: a patch under os/kernel/, ADR 0084 D5), guard.checked and gate.ran of the agent
              job's own check; run.blocked when no model was started or the run stopped at a limit
     regate   guard.checked, gate.ran (substrate per gate: trace.GATE_SUBSTRATE)
+    review   model.request, model.result and review.ended of the independent review (tools/factory/run.py
+             heal-review, ADR 0084 P1): review.ended names the patch digest it judged, the verdict, `gate` and
+             `touches_kernel`
     propose  guard.checked (the trusted copy), pr.opened
     record   run.ended, trace.incomplete when something is missing, job.ended
 
@@ -38,7 +41,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FACTORY = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
-JOBS = ("triage", "rerun", "agent", "regate", "propose")   # the jobs before record, in autoheal.yml order
+JOBS = ("triage", "rerun", "agent", "regate", "review", "propose")   # the jobs before record, in autoheal.yml order
 MAX_ATTEMPTS = 2                                          # autoheal.yml: fromJSON(needs.triage.outputs.attempts) < 2
 KERNEL_PREFIX = "os/kernel/"                              # ADR 0084 D5: gate-heal may draft kernel patches
 RECORD_FILE = "heal-trace.md"
@@ -278,6 +281,14 @@ def heal_state(f: dict) -> tuple:
         return "not_attempted", "blocked", f"no model was started (heal: {status})"
     if res["propose"] == "success":
         return "proposed", "ok", "draft pull request opened; a person reviews and merges"
+    if res["regate"] == "success" and (f.get("review_verdict") == "refuse" or f.get("review_state") == "flawed"):
+        # ADR 0084 D2: the independent review refused the change, or gave no usable answer (the factory's `flawed`).
+        return "review_rejected", "failed", (_one_line(f.get("review_reason"), 300)
+                                             or "the independent review refused the change; nothing was proposed")
+    if res["regate"] == "success" and f.get("review_verdict") != "no-objection":
+        return "not_proposed", "failed", (f"the independent review gave no verdict (review={res['review'] or 'none'} "
+                                          f"state={_one_line(f.get('review_state'), 20) or 'none'}): nothing was proposed "
+                                          f"(heal: {status})")
     return "not_proposed", "failed", (f"agent={res['agent']} proposed={f.get('proposed') or 'false'} "
                                       f"regate={res['regate']} propose={res['propose']} (heal: {status})")
 
@@ -298,7 +309,8 @@ def record(trace_in: str, trace_out: str, out_file: str, env=None) -> dict:
         attrs = {"state": state, "reason": _one_line(reason), "route": f.get("action", ""),
                  "attempt_recorded": bool(f.get("issue")) and f.get("key_ok") == "true" and f.get("invoked") == "true",
                  "pr": pr if _factory_run().PR_RX.fullmatch(pr) else "",
-                 "heal_status": _one_line(f.get("heal_status"), 120), "job_results": results}
+                 "heal_status": _one_line(f.get("heal_status"), 120), "job_results": results,
+                 "review_verdict": f.get("review_verdict") if f.get("review_verdict") in ("refuse", "no-objection") else None}
         res = tr.finish(trace_in or "", trace_out, jt, results, status, attrs)
     except Exception as e:  # noqa: BLE001
         res = {"head": None, "complete": False, "reasons": [f"the trace could not be finished ({type(e).__name__})"]}

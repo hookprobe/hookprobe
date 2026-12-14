@@ -18,16 +18,17 @@ import heal_trace  # noqa: E402
 
 TR = heal_trace.tracemod()
 WF = os.path.join(ROOT, ".github", "workflows", "autoheal.yml")
-JOBS = ("triage", "rerun", "agent", "regate", "propose")
+JOBS = ("triage", "rerun", "agent", "regate", "review", "propose")
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
 # What each job held before T3 (ADR 0085 T3: no job gains a secret or a permission).
 PERMISSIONS = {"triage": {"actions": "read", "issues": "write"}, "rerun": {"actions": "write"},
-               "agent": {"contents": "read"}, "regate": {"contents": "read"},
+               "agent": {"contents": "read"}, "regate": {"contents": "read"}, "review": {"contents": "read"},
                "propose": {"contents": "write", "pull-requests": "write", "issues": "write"},
                "record": {"issues": "write"}}
-SECRETS = {"agent": {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"}, "propose": {"AUTOFIX_TOKEN"}}
+SECRETS = {"agent": {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"}, "review": {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"},
+           "propose": {"AUTOFIX_TOKEN"}}
 
 
 def load():
@@ -115,7 +116,7 @@ class WorkflowShape(unittest.TestCase):
 
     def test_the_record_job_merges_checks_and_publishes(self):
         rec = self.jobs["record"]
-        self.assertEqual(rec["needs"], ["triage", "rerun", "agent", "regate", "propose"])
+        self.assertEqual(rec["needs"], ["triage", "rerun", "agent", "regate", "review", "propose"])
         self.assertEqual(rec["if"], "always() && needs.triage.result != 'skipped'")
         steps = rec["steps"]
         down = [s for s in steps if s.get("uses") == DOWNLOAD]
@@ -255,7 +256,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_scenarios(self):
         import trace_drill
-        for name in ("honest", "human", "trace-upload-lost"):
+        for name in ("honest", "human", "trace-upload-lost", "review-rejects"):
             with self.subTest(name):
                 r = trace_drill.run_scenario(name)
                 self.assertEqual(r["problems"], [], "\n".join(r["log"]))

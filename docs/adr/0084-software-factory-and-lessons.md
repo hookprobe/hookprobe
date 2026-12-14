@@ -188,7 +188,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
 | F1 | Lesson format, `tools/factory/lessons.py` (`check`, `match`), seed lessons; `lessons.py check` and its tests run in g0; the lesson store is a protected path | done (2026-12-13) |
 | F2a | Heal prompt receives the active lessons recorded against the failing gate or signature | done (2026-12-13); not yet seen in a live run |
 | F2b | Each heal and factory proposal carries a `candidate` lesson stub in its draft PR body for the reviewer to file; the cost each run reports is recorded, with a monthly dollar cap (D9); `lesson` lifecycle events on every push that changes a lesson file | done (#2342 and #2356, 2026-12-13); not yet seen in a live run |
-| F3 | `factory.yml`: `claim → agent → regate → review → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue. The independent review of D2 is a second model call with no tools that can refuse and cannot approve | done (#2341, #2357, 2026-12-13); **never executed on GitHub**. Exercised only by `tools/factory/drill.sh` (20 scenarios, the workflow's own job scripts with stand-ins for `gh` and the model). The review step is not in `autoheal.yml` |
+| F3 | `factory.yml`: `claim → agent → regate → review → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue. The independent review of D2 is a second model call with no tools that can refuse and cannot approve | done (#2341, #2357, 2026-12-13); **never executed on GitHub**. Exercised only by `tools/factory/drill.sh` (20 scenarios, the workflow's own job scripts with stand-ins for `gh` and the model). The review step was added to `autoheal.yml` 2026-12-14 (P1), not yet seen live |
 | F3a | First live run of `docs-fix` | **done 2026-12-13.** Issue #2361 → run 49135686598: claim, agent, regate, review, propose and record all passed on GitHub; draft PR #2363 (a correct fix to four dead links, in scope, reviewer no objection), merged by the operator. Model: a free OpenRouter model through the gateway (#2360), cost $0. Found: a PR opened with the workflow token gets its CI held as "action required" until `AUTOFIX_TOKEN` is set (lesson 0004) |
 | F4 | Path-claim check; `OWNERSHIP.md` §5 retired | first half done (#2356, 2026-12-13): a proposal that shares a file with another open `factory/*` or `autofix/*` pull request is not pushed. It runs after the model is paid for, is racy for simultaneous runs and does not see people's branches. §5 not retired. The `code-developer.md` sentence (D5) is done (#2337) |
 | F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | not started |
@@ -206,12 +206,16 @@ Not measured: number of agents, lines of code, PR counts on their own.
    2026-12-14:** lesson 0005 (from run #2426 → #2428) was promoted by the operator in #2435, and the next
    `docs-fix` run (issue #2436 → run 49350690929 → PR #2437) was given it: its trace records
    `lessons_injected: ["0005"]` and the fix kept to the one line the issue named, as the lesson says. Still
-   owed below: the exit test, the review step in `autoheal.yml`, the overlap check ahead of the model. Checked
+   owed below: the exit test, the overlap check ahead of the model, and one live heal run that reaches the new
+   review step (built 2026-12-14, not yet seen live; see below). Checked
    2026-12-13: the four candidates are about the factory's own machinery, which runs may not edit; promoted, they
    would reach no `docs-fix` run and only a g0 heal run (0002, already enforced). The first retrievable lesson
    should come from a run's own "Lesson to file" block; show the ADR's exit
-   test (a repeated signature fixed faster and cheaper); add the review step to `autoheal.yml`; move the overlap
-   check ahead of the model call.
+   test (a repeated signature fixed faster and cheaper); add the review step to `autoheal.yml` (**built
+   2026-12-14, not yet seen live**: a `review` job between `regate` and `propose` with the factory review job's
+   privileges, running the same reviewer code through `run.py heal-review` on the failure, the patch and its
+   `touches_kernel` flag; `propose` needs `no-objection`; a refusal ends the heal run `review_rejected`; exercised
+   by `tools/ci/heal/trace_drill.py` with a stand-in reviewer only); move the overlap check ahead of the model call.
 3. **P2.** A per-type evaluation fixture that the run cannot edit (acceptance criteria outside the writable scope,
    D7) before any type beyond `docs-fix`; then `mc-ui-fix` (F5), `cleanup` (F6) and the D9 report. Scheduling
    across tasks, product-incident intake and hardware-test requests stay out of scope (D10, D4) until then.

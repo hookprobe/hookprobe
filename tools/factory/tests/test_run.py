@@ -1108,7 +1108,10 @@ class Review(unittest.TestCase):
         self.assertEqual(run.run_caps({})["factory"], 4.0)
         self.assertEqual(run.run_caps({"FACTORY_MAX_BUDGET_USD": "2", "FACTORY_REVIEW_BUDGET_USD": "0.5"})["factory"], 2.5)
         self.assertEqual(run.run_caps({"FACTORY_REVIEW_BUDGET_USD": "500"})["factory"], 4.0)
-        self.assertEqual(run.run_caps({})["heal"], run.HEAL_BUDGET_USD)          # no review in the heal loop
+        # a heal attempt: the agent's cap plus the same review cap (autoheal.yml's review job, ADR 0084 P1)
+        self.assertEqual(run.run_caps({})["heal"], run.HEAL_BUDGET_USD + 1.0)
+        self.assertEqual(run.run_caps({"FACTORY_REVIEW_BUDGET_USD": "0.5"})["heal"], run.HEAL_BUDGET_USD + 0.5)
+        self.assertEqual(run.run_caps({"FACTORY_REVIEW_BUDGET_USD": "500"})["heal"], run.HEAL_BUDGET_USD + 1.0)
 
     # ---- the prompt
     def test_the_prompt_fences_the_issue_and_the_patch_as_data(self):
@@ -1253,7 +1256,8 @@ class Review(unittest.TestCase):
         r = self.review(says(answer()))
         self.assertEqual(r["state"], "success")
         self.assertFalse(os.path.exists(marker))
-        src = inspect.getsource(run.run_review) + inspect.getsource(run.build_review) + inspect.getsource(run.invoke_reviewer)
+        src = "".join(inspect.getsource(f) for f in (run.run_review, run.review_patch, run.build_review, run.invoke_reviewer,
+                                                     run.run_heal_review, run.build_heal_review, run.heal_failure))
         for word in ('"am"', '"apply"', "git(", "gh(", "worktree", "checkout", "os.system", "shell=True", "exec("):
             self.assertNotIn(word, src, word)
 
@@ -1528,16 +1532,23 @@ class Review(unittest.TestCase):
         self.assertEqual(text.count("gh pr "), 1)                                # `gh pr create --draft`, and nothing else
         self.assertIn("gh pr create --draft", text)
 
-    def test_autoheal_has_no_review_step_and_the_readme_says_so(self):
+    def test_autoheal_review_is_the_factory_reviewer_and_the_readme_says_so(self):
+        # ADR 0084 P1: autoheal.yml's review job runs the same reviewer code (run.py heal-review -> review_patch)
         text, doc = workflow("autoheal.yml")
-        self.assertNotIn("run.py review", text)
-        self.assertNotIn("review", doc["jobs"])
-        self.assertIn("FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}", text)   # only to count factory runs
+        self.assertIn("review", doc["jobs"])
+        self.assertEqual(text.count("tools/factory/run.py heal-review "), 1)
+        self.assertNotIn("run.py review ", text)
+        self.assertIn("FACTORY_REVIEW_BUDGET_USD: ${{ vars.FACTORY_REVIEW_BUDGET_USD }}", text)   # triage counts it in the cap
+        src = inspect.getsource(run.run_heal_review)
+        self.assertIn("review_patch(", src)
+        self.assertNotIn("parse_verdict", src)          # the verdict is parsed in one place for both loops
+        self.assertIn("review_patch(", inspect.getsource(run.run_review))
         with open(os.path.join(ROOT, "docs", "factory", "README.md")) as f:
             readme = " ".join(f.read().split())
         for must in ("### Independent review", "FACTORY_REVIEW_BUDGET_USD", "cannot approve", "`--tools \"\"`",
-                     "no-objection", "A review step in `autoheal.yml`", "cannot switch it off",
-                     "review-refuse", "review-garbage-output", "review-no-objection", "review-injection"):
+                     "no-objection", "A review step in `autoheal.yml`: built, not yet seen live", "cannot switch it off",
+                     "review-refuse", "review-garbage-output", "review-no-objection", "review-injection",
+                     "review_rejected", "heal-review"):
             self.assertIn(must, readme, must)
         self.assertNotIn("**Independent review (D2).** A second agent role", readme)        # no longer listed as not built
 
@@ -1849,7 +1860,7 @@ class Defuse(unittest.TestCase):
     def test_autoheal_proposal_body_uses_it_for_notes_and_flags(self):
         with open(os.path.join(ROOT, ".github", "workflows", "autoheal.yml"), encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(text.count('factory_run.py" defuse'), 2)
+        self.assertEqual(text.count('factory_run.py" defuse'), 3)   # the agent's notes, the FLAG lines, the reviewer's notes
         self.assertNotIn("sed 's/@/(at)/g' > \"$RUNNER_TEMP/notes.md\"", text)
 
 

@@ -547,7 +547,7 @@ class Claim(unittest.TestCase):
 
 # ---------------------------------------------------------------- the workflows, as text
 class Workflows(unittest.TestCase):
-    HOLD = {"factory.yml": ("agent", "review"), "autoheal.yml": ("agent",)}
+    HOLD = {"factory.yml": ("agent", "review"), "autoheal.yml": ("agent", "review")}
 
     def test_the_token_is_in_the_model_step_of_the_model_jobs_and_nowhere_else(self):
         for name, holders in self.HOLD.items():
