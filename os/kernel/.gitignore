@@ -1,4 +1,5 @@
 /target
+/target-*/  # other build dirs, e.g. target-hboot-pin from tools/ci/hboot_identity.py
 **/*.rs.bk
 /cm5-boot/linux-boot-backup/
 cm5-boot/hboot8-demo.img
