@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
+"""tools/factory/metrics.py: the ADR 0084 D9 metrics from traces (ADR 0085 T5). No network: gh and git are fakes."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(FACTORY))
+sys.path[:0] = [FACTORY]
+import metrics  # noqa: E402
+
+TRACES = os.path.join(ROOT, "docs", "factory", "traces")
+T1 = os.path.join(TRACES, "0001-issue-2361.jsonl")
+T2 = os.path.join(TRACES, "0002-issue-2404.jsonl")
+REPO = "hookprobe/hookprobe"
+MC = "a" * 40
+
+
+def run(**kw):
+    """A run summary as metrics.summarise returns it."""
+    s = {"trace_id": "trc_" + kw.pop("tid", "0" * 32), "kind": "factory", "type": "docs-fix", "attempt": 1,
+         "correlation": "issue:1", "started": "2026-12-14T10:00:00Z", "state": "success", "reconstructed": False,
+         "complete": True, "gates": [("g0", "ok")], "costs": [], "pr": None, "lessons": []}
+    s.update(kw)
+    return s
+
+
+def runs(*items):
+    return {s["trace_id"]: s for s in items}
+
+
+class FakeGh:
+    def __init__(self, prs=None, run_list=None, downloads=None):
+        self.prs, self.run_list, self.downloads, self.calls = prs or {}, run_list or {}, downloads or {}, []
+
+    def __call__(self, args):
+        self.calls.append(args)
+        if args[:3] == ["gh", "pr", "view"]:
+            return json.dumps(self.prs[int(args[3])]).encode()
+        if args[:3] == ["gh", "run", "list"]:
+            return json.dumps(self.run_list.get(args[args.index("--workflow") + 1], [])).encode()
+        if args[:3] == ["gh", "run", "download"]:
+            src = self.downloads.get(int(args[3]))
+            if not src:
+                raise subprocess.CalledProcessError(1, args)
+            dest = args[args.index("-D") + 1]
+            os.makedirs(dest, exist_ok=True)
+            shutil.copy(src, os.path.join(dest, "trace.jsonl"))
+            return b""
+        raise AssertionError(f"unexpected gh call {args}")
+
+
+def merged_pr(files=("docs/x.md",)):
+    return {"state": "MERGED", "mergedAt": "2026-12-14T11:00:00Z", "mergeCommit": {"oid": MC},
+            "files": [{"path": f} for f in files]}
+
+
+class Summaries(unittest.TestCase):
+    def test_the_live_trace(self):
+        found, bad = metrics.load([T2])
+        self.assertEqual(bad, [])
+        (s,) = found.values()
+        self.assertEqual((s["kind"], s["type"], s["state"], s["pr"]), ("factory", "docs-fix", "success", 2405))
+        self.assertEqual(s["gates"], [("g0", "ok")])
+        self.assertEqual([c["status"] for c in s["costs"]], ["free_unmetered", "free_unmetered"])
+        self.assertTrue(s["complete"])
+        self.assertFalse(s["reconstructed"])
+
+    def test_a_reconstruction_counts_only_what_was_captured(self):
+        (s,) = metrics.load([T1])[0].values()
+        self.assertTrue(s["reconstructed"])
+        self.assertEqual(s["pr"], 2363, "the reconstruction names its PR by number")
+        self.assertEqual(s["costs"], [], "a not_recorded model.result is not counted")
+        self.assertEqual(s["gates"], [])
+
+    def test_an_invalid_trace_is_reported_and_left_out(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(T2, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        with open(os.path.join(d, "broken.jsonl"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines[:3] + lines[4:]) + "\n")   # a line dropped: the hash chain breaks
+        found, bad = metrics.load([d])
+        self.assertEqual(found, {})
+        self.assertEqual(len(bad), 1)
+        self.assertIn("Invalid traces, left out: 1", metrics.report("2026-12", found, bad, [], REPO))
+
+    def test_pr_number_forms(self):
+        self.assertEqual(metrics.pr_number("https://github.com/o/r/pull/12"), 12)
+        self.assertEqual(metrics.pr_number(12), 12)
+        for v in (None, "", True, "https://github.com/o/r/issues/12"):
+            self.assertIsNone(metrics.pr_number(v))
+
+
+class Report(unittest.TestCase):
+    def test_offline_asks_github_nothing_and_says_so(self):
+        found, bad = metrics.load([TRACES])
+        text = metrics.report("2026-12", found, bad, [], REPO)
+        self.assertIn("factory docs-fix: success 2", text)
+        self.assertIn("merged: not checked (--offline)", text)
+        self.assertIn("**not measured**", text)
+        self.assertIn("Reconstructed traces: 1", text)
+        self.assertIn("1 of 1 (100%); fewer than 5 runs", text)
+
+    def test_only_the_month_is_counted(self):
+        text = metrics.report("2026-11", metrics.load([TRACES])[0], [], [], REPO)
+        self.assertIn("Runs with a trace: 0", text)
+        self.assertIn("- no traced run", text)
+
+    def test_first_pass_needs_attempt_one_and_every_gate_green(self):
+        rs = runs(run(tid="1" * 32), run(tid="2" * 32, attempt=2), run(tid="3" * 32, gates=[("g0", "failed")]),
+                  run(tid="4" * 32, gates=[]))
+        self.assertIn("1 of 3 (33%)", metrics.report("2026-12", rs, [], [], REPO))
+
+    def test_spend_is_not_measured_while_any_run_is_unmetered(self):
+        free = {"status": "free_unmetered", "billed": None, "provider_reported": None, "client_estimated": None}
+        est = {"status": "estimated", "billed": None, "provider_reported": None, "client_estimated": 0.5}
+        gh = FakeGh(prs={7: merged_pr(), 8: merged_pr()})
+        git = lambda args: b""   # noqa: E731
+        mixed = runs(run(tid="1" * 32, pr=7, costs=[est]), run(tid="2" * 32, pr=8, costs=[free]))
+        self.assertIn("**not measured**", metrics.report("2026-12", mixed, [], [], REPO, gh=gh, git=git))
+        paid = runs(run(tid="1" * 32, pr=7, costs=[est, est]), run(tid="2" * 32, pr=8, costs=[est]))
+        text = metrics.report("2026-12", paid, [], [], REPO, gh=gh, git=git)
+        self.assertIn("spend per merged change: $0.7500 (total $1.5000, from CLI estimates)", text)
+        self.assertIn("proposals: 2; merged: 2", text)
+
+    def test_repeat_signatures_from_earlier_runs_and_lessons(self):
+        heal = dict(kind="heal", type="gate-heal", gates=[], state="proposed")
+        rs = runs(run(tid="1" * 32, correlation="signature:s1", started="2026-12-01T00:00:00Z", **heal),
+                  run(tid="2" * 32, correlation="signature:s1", started="2026-12-10T00:00:00Z", **heal),
+                  run(tid="3" * 32, correlation="signature:s2", started="2026-12-12T00:00:00Z", **heal),
+                  run(tid="4" * 32, correlation="signature:unknown", **heal))
+        lessons = [("0009-x.md", {"signature": "s2", "date": "2026-12-11"}, "b")]
+        text = metrics.report("2026-12", rs, [], [], REPO, lessons_list=lessons)
+        self.assertIn("seen in an earlier traced run: 1 of 3 (33%)", text)
+        self.assertIn("after a lesson naming the signature existed: 1 of 3 (33%)", text)
+
+    def test_reverts_and_follow_ups(self):
+        def git(args):
+            if "--until" in " ".join(args):
+                return f"{MC}\tthe merge\n{'b' * 40}\tfix the fix\n{'c' * 40}\tRevert it\n".encode()
+            return (f"{'c' * 40}\tRevert it\tThis reverts commit {MC}.\x1e"
+                    f"{'b' * 40}\tfix the fix\t\x1e{MC}\tthe merge\t\x1e").encode()
+        text = metrics.report("2026-12", runs(run(pr=7)), [], [], REPO, gh=FakeGh(prs={7: merged_pr()}), git=git)
+        self.assertIn("#7: reverts 1, later commits on its files 1 (candidates a person judges)", text)
+        self.assertIn("  - revert ccccccccc Revert it", text)
+        self.assertIn("  - later bbbbbbbbb fix the fix", text)
+
+    def test_an_unmerged_proposal_is_not_a_merged_change(self):
+        gh = FakeGh(prs={7: {"state": "CLOSED", "mergedAt": None, "mergeCommit": None, "files": []}})
+        text = metrics.report("2026-12", runs(run(pr=7)), [], [], REPO, gh=gh, git=lambda a: b"")
+        self.assertIn("proposals: 1; merged: 0", text)
+        self.assertIn("no merged factory change", text)
+
+
+class Fetch(unittest.TestCase):
+    def test_downloads_only_completed_unloaded_runs_and_counts_runs_without_a_trace(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        tr = metrics.tracemod()
+        gh = FakeGh(run_list={
+            "factory.yml": [{"databaseId": 49223246885, "conclusion": "success", "status": "completed"},
+                            {"databaseId": 5, "conclusion": None, "status": "in_progress"}],
+            "autoheal.yml": [{"databaseId": 6, "conclusion": "skipped", "status": "completed"},
+                             {"databaseId": 7, "conclusion": "success", "status": "completed"},
+                             {"databaseId": 8, "conclusion": "success", "status": "completed"}]},
+            downloads={8: T2})
+        seen = metrics.fetch("2026-12", d, REPO, {tr.trace_id(REPO, 49223246885)}, gh=gh)
+        self.assertEqual(seen, [("factory.yml", 49223246885, "loaded"), ("autoheal.yml", 7, "no trace"),
+                                ("autoheal.yml", 8, "downloaded")])
+        listed = [c for c in gh.calls if c[:3] == ["gh", "run", "list"]]
+        self.assertTrue(all(c[c.index("--created") + 1] == "2026-12-01..2026-12-31" for c in listed))
+        text = metrics.report("2026-12", {}, [], seen, REPO)
+        self.assertIn("Runs with no trace: 1 (before tracing, or the artifact expired): autoheal 7.", text)
+
+    def test_month_range(self):
+        self.assertEqual(metrics.month_range("2026-12"), ("2026-12-01", "2026-12-31"))
+        self.assertEqual(metrics.month_range("2027-02"), ("2027-02-01", "2027-02-28"))
+
+
+class Cli(unittest.TestCase):
+    def test_bad_arguments(self):
+        self.assertEqual(metrics.main(["report", "--month", "2026-13", "--offline"]), 2)
+        self.assertEqual(metrics.main(["report", "--month", "2026-12", "--offline", "--fetch", "/nonexistent"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

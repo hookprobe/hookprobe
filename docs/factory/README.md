@@ -477,6 +477,30 @@ still has to be closed before `mc-ui-fix` is enabled.
   `heal.py` has no such check for the API key, and none was added for the gateway token.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.
 
+## Monthly metrics (ADR 0084 D9, ADR 0085 T5)
+
+The D9 metrics come from the runs' traces, not from issue comments:
+
+    python3 -I tools/factory/metrics.py report --month 2026-12 --fetch /tmp/traces-2026-12   # read-only gh + git
+    python3 -I tools/factory/metrics.py report --month 2026-12 --offline                     # committed traces only
+
+`--fetch` lists the month's `factory.yml` and `autoheal.yml` runs (skipped and unfinished runs are left out) and
+downloads each one's published trace. A run whose trace is missing (before tracing, or the artifact expired after
+90 days) is listed as "no trace", never guessed. Invalid traces are listed and left out. Steps a reconstruction
+marks `not_recorded` are not counted.
+
+| D9 metric | How it is computed |
+|---|---|
+| Run outcomes by type | `run.ended`'s state per kind and type, as each loop records it (the factory's four states; the heal loop's own: `proposed`, `not_proposed`, `escalated`, `rerun`, `nothing`, …) |
+| First-pass gate rate | of the runs that reached a gate: attempt 1 and every `gate.ran` ok |
+| Repeat-signature rate | heal runs whose failure signature was seen in an earlier traced run; and those after a lesson naming the signature existed |
+| Model spend per merged change | `model.result` costs; **not measured** while any run is `free_unmetered` or `unreported` (ADR 0085 D5) |
+| Reverts and follow-up fixes | per merged factory PR: commits on `main` that revert its merge commit, and commits touching its files within 14 days (candidates a person judges) |
+
+A rate over fewer than 5 runs is printed with its counts and marked as not a rate to act on. Run it after a month
+ends; the report is text, kept wherever the operator wants it. No workflow runs it yet: a scheduled job would add a
+write path, which is a separate reviewed change.
+
 ## Lessons (`lessons/`)
 
 One file per lesson, named `NNNN-short-slug.md`. A lesson is something a past run or review showed, with the
