@@ -903,6 +903,7 @@ pub fn on_client_frame(f: &[u8], me: &[u8; 6], out: &mut [u8], now: u64) -> Act 
             };
             let v = decide_for_dev(&q.name[..q.nl], client, &smac);
             record(now, client, q.qtype, &q.name[..q.nl], v);
+            crate::dnswatch::query(client, &q.name[..q.nl], q.qtype); // audit E7: volume, events only
             // Parity G7: threat-intel domain (IOC pack) — detection only, the name is still answered.
             if crate::ioc::domain_listed(&q.name[..q.nl]) {
                 st().ioc += 1;
@@ -933,6 +934,9 @@ pub fn on_client_frame(f: &[u8], me: &[u8; 6], out: &mut [u8], now: u64) -> Act 
             Act::Reject
         }
         (6, 53) => {
+            if f[u + 13] & 0x12 == 0x02 {
+                crate::dnswatch::tcp_syn(client); // audit E7: TCP/53 connections, events only
+            }
             // DNS over TCP: the first data segment carries len(2) + query
             let doff = ((f[u + 12] >> 4) as usize) * 4;
             let p = u + doff;
@@ -942,6 +946,7 @@ pub fn on_client_frame(f: &[u8], me: &[u8; 6], out: &mut [u8], now: u64) -> Act 
             let dl = u16::from_be_bytes([f[p], f[p + 1]]) as usize;
             let dns = &f[p + 2..(p + 2 + dl).min(14 + tot)];
             let Some(q) = crate::lansvc::dns_query(dns) else { return Act::Pass };
+            crate::dnswatch::query(client, &q.name[..q.nl], q.qtype); // audit E7: the same tests over TCP
             let v = decide_for_dev(&q.name[..q.nl], client, &smac);
             if v.answered() {
                 record(now, client, q.qtype, &q.name[..q.nl], Verdict::Tcp53Refused);
