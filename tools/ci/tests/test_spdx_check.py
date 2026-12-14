@@ -36,6 +36,21 @@ class Spdx(unittest.TestCase):
             got = [os.path.relpath(p, d) for p in sc.source_files(d)]
             self.assertEqual(got, ["arch/boot.s", "kernel/src/main.rs"])
 
+    def test_retired_catches_old_headers_and_manifest_fields_anywhere(self):
+        with tempfile.TemporaryDirectory() as d:
+            ok = write(d, "tools/x/a.py", "# SPDX-License-Identifier: " + sc.WANT + "\n")
+            old = write(d, "tools/x/b.py", "#!/usr/bin/env python3\n# SPDX-License-Identifier: AGPL-3.0-only\n")
+            cargo = write(d, "c/Cargo.toml", '[package]\nname = "c"\nlicense = "AGPL-3.0-only"\n')
+            npm = write(d, "n/package.json", '{\n  "name": "n",\n  "license": "AGPL-3.0-only"\n}\n')
+            py = write(d, "p/pyproject.toml", '[project]\nlicense = {text = "AGPL-3.0"}\n')
+            third = write(d, "v/third.c", "/* SPDX-License-Identifier: GPL-2.0-only */\n")
+            prose = write(d, "docs/a.md", "x\ny\nz\nEarlier versions stay AGPL-3.0-only.\n")
+            got = sorted((os.path.relpath(p, d), w) for p, w in sc.retired([ok, old, cargo, npm, py, third, prose]))
+            self.assertEqual(got, [("c/Cargo.toml", "licence field AGPL-3.0-only"),
+                                   ("n/package.json", "licence field AGPL-3.0-only"),
+                                   ("p/pyproject.toml", "licence field AGPL-3.0"),
+                                   ("tools/x/b.py", "SPDX header AGPL-3.0-only")])
+
 
 if __name__ == "__main__":
     unittest.main()
