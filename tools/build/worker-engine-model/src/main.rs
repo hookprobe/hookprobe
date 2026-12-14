@@ -47,8 +47,8 @@ impl Platform for Node {
         s == scheme::ED25519 && sig.try_into().is_ok_and(|sig: &[u8; 64]| verify(&public_key(&SIGN_SEED), TAG, digest, sig))
     }
     fn licence_allowed(&self, spdx: &[u8]) -> bool {
-        // ADR 0086: HookProbe weights are LicenseRef-HookProbe-HRL-1.0; bundles signed before it say AGPL-3.0-only.
-        matches!(spdx, b"LicenseRef-HookProbe-HRL-1.0" | b"AGPL-3.0-only")
+        // ADR 0086: HookProbe weights are LicenseRef-HookProbe-HRL-1.0.
+        spdx == b"LicenseRef-HookProbe-HRL-1.0"
     }
     fn min_svn(&self, _: &[u8; 16]) -> u32 {
         1
@@ -85,7 +85,7 @@ fn signed_model_of(seed: u64, id: [u8; 16], role: u32, kq: bool) -> (Vec<u8>, Ve
         .collect();
     let bundle: Vec<u8> = if kq { tok_build::packed_bundle(&file, &tok, &rope, CTX).unwrap() } else { tok_build::bundle([&file, &tok, &rope, &[]]).unwrap() };
     let mut licence = [0u8; 32];
-    licence[..13].copy_from_slice(b"AGPL-3.0-only");
+    licence[..28].copy_from_slice(b"LicenseRef-HookProbe-HRL-1.0");
     let mut h = Header {
         target: model_target(),
         scheme: scheme::ED25519,
