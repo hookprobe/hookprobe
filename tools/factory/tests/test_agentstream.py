@@ -34,6 +34,19 @@ def replay(text, max_tool_calls=60, rc=0, trace=None, stderr=""):
     return o, seen
 
 
+def gone(pid: int, within: float = 3.0) -> bool:
+    """True once `pid` is no longer alive. run_stream has already sent SIGKILL to the whole group when it
+    returns, and SIGKILL cannot be caught; but the kernel finishes tearing a process down asynchronously, so
+    the check allows a bounded moment for that instead of sampling the instant the call returns (it failed
+    about one run in 30 that way)."""
+    end = time.monotonic() + within
+    while alive(pid):
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -150,7 +163,7 @@ class Processes(unittest.TestCase):
         self.assertIn(o["exit_code"], (-signal.SIGTERM, 128 + signal.SIGTERM))
         self.assertLess(took, 10)
         for pid in pids:
-            self.assertFalse(alive(pid), pid)                        # the grandchild too: the whole group
+            self.assertTrue(gone(pid), pid)                          # the grandchild too: the whole group
 
     def test_a_process_that_ignores_sigterm_is_killed_after_the_grace_period(self):
         o, took, pids = self.start("ignore-term", max_tool_calls=20, grace=0.5)
@@ -158,20 +171,20 @@ class Processes(unittest.TestCase):
         self.assertEqual(o["exit_code"], -signal.SIGKILL)
         self.assertLess(took, 8)
         for pid in pids:
-            self.assertFalse(alive(pid), pid)
+            self.assertTrue(gone(pid), pid)
 
     def test_the_timeout_stops_a_silent_process(self):
         o, took, pids = self.start("sleep", timeout=1, grace=0.5)
         self.assertEqual((o["stopped_for"], o["result"]), ("timeout", None))
         self.assertLess(took, 6)
         for pid in pids:
-            self.assertFalse(alive(pid), pid)
+            self.assertTrue(gone(pid), pid)
 
     def test_a_finished_run_leaves_nothing_behind(self):
         o, _, pids = self.start("done")
         self.assertEqual((o["stopped_for"], o["exit_code"]), (None, 0))
         for pid in pids:
-            self.assertFalse(alive(pid), pid)
+            self.assertTrue(gone(pid), pid)
 
 
 class Trace(unittest.TestCase):
@@ -312,7 +325,7 @@ class AuthorAtItsLimit(unittest.TestCase):
         self.assertGreater(res["tool_calls"], 60)
         self.assertIsNone(res["cost_usd"])
         self.assertNotIn("cost", outs)                                # the record job writes `unreported`
-        self.assertFalse(alive(pid))
+        self.assertTrue(gone(pid), pid)
         self.assertLess(time.monotonic() - t0, 30)
 
 
