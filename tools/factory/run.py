@@ -122,7 +122,8 @@ REASON_CAP = 700
 # The gates a hosted runner can re-run (the same set as tools/ci/heal/triage_run.py AUTOFIX_GATES; not g6).
 KNOWN_GATES = ("g0", "g1", "g2", "g3", "g4", "g4r")
 # What factory.yml installs before the gates: `base` is the runner image as it is (enough for g0);
-# `heqk` adds the Rust toolchains, cargo-deny, syft, node and QEMU, as autoheal.yml's regate job does.
+# `heqk` adds the Rust toolchains, cargo-deny, syft, node and QEMU, as autoheal.yml's regate job does, and
+# Playwright Chromium when the type's gates include g3 (ci.yml's g3 browser leg).
 TOOLCHAINS = ("base", "heqk")
 # The autofix guard runs on every factory change as well, so a type's limits can only be tighter than its.
 GUARD_MAX_LINES = 400
@@ -190,7 +191,14 @@ MAX_TOOL_CALLS_CAP = 400
 REVIEW_MAX_TURNS = 1
 # Between SIGTERM and SIGKILL when the author is stopped at its tool-call limit or its timeout.
 STOP_GRACE = 10.0
-TYPE_OPTIONAL = ("agent_deny_tools", "review")
+TYPE_OPTIONAL = ("agent_deny_tools", "review", "pr_notes")
+# `pr_notes`: plain sentences the harness puts at the top of every draft PR body of the type (mc-ui-fix: the
+# shipping-payload rule). Trusted (the type file is reviewed and is a protected path), and still kept to plain text.
+PR_NOTES_MAX = 5
+PR_NOTE_CAP = 300
+PR_NOTE_RX = re.compile(r"^[ -~]+$")
+# The gates the `base` toolchain (the runner image as it is) can run. Every other gate needs `heqk`.
+BASE_TOOLCHAIN_GATES = ("g0",)
 NAME_RX = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 GLOB_RX = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._*-]+)*$")
 TOOLS_RX = re.compile(r"^[A-Za-z0-9_,:*()./ -]+$")
@@ -278,6 +286,12 @@ def type_problems(stem: str, doc, root: str = None, protected: list = None) -> l
             out.append(f"`{k}` must be a positive integer, at most {cap} (ADR 0085 D6)")
     if doc["toolchain"] not in TOOLCHAINS:
         out.append(f"`toolchain` must be one of {', '.join(TOOLCHAINS)}")
+    elif doc["toolchain"] == "base" and isinstance(gates, list) \
+            and any(g not in BASE_TOOLCHAIN_GATES for g in gates if isinstance(g, str)):
+        out.append("`toolchain` base runs only g0: a type with any other gate needs `heqk` (Rust, node, QEMU, "
+                   "the browser)")
+    if "pr_notes" in doc:
+        out += pr_notes_problems(doc["pr_notes"])
     prompt = doc["prompt"]
     if not isinstance(prompt, str) or not re.match(r"^tools/factory/prompts/[a-z0-9-]+\.md$", prompt):
         out.append("`prompt` must be tools/factory/prompts/<name>.md")
@@ -311,6 +325,21 @@ def type_problems(stem: str, doc, root: str = None, protected: list = None) -> l
     if not ev_bad and protected is not None and not _glob_problems("allow", doc["allow"]) \
             and not _glob_problems("deny", doc["deny"]) and isinstance(gates, list):
         out += acceptance_problems(doc, protected)
+    return out
+
+
+def pr_notes_problems(notes) -> list:
+    """Pure. Why a type's `pr_notes` cannot be put in a pull request body (empty list = it can): 1 to PR_NOTES_MAX
+    sentences of printable ASCII, each at most PR_NOTE_CAP characters, with nothing GitHub would act on (a mention,
+    an issue reference, HTML, a code fence)."""
+    if not isinstance(notes, list) or not 0 < len(notes) <= PR_NOTES_MAX or not all(isinstance(n, str) for n in notes):
+        return [f"`pr_notes` must be a list of 1 to {PR_NOTES_MAX} strings"]
+    out = []
+    for n in notes:
+        if not n.strip() or len(n) > PR_NOTE_CAP or not PR_NOTE_RX.match(n):
+            out.append(f"`pr_notes` entry must be one line of printable ASCII, at most {PR_NOTE_CAP} characters")
+        elif any(w in n for w in ("@", "<", ">", "`", "#")) or n.lstrip().startswith(("-", "*", "|")):
+            out.append("`pr_notes` entry must be plain text: no @, #, <, >, backtick, or a leading list/table marker")
     return out
 
 
@@ -1932,8 +1961,11 @@ def pr_body(t: dict, meta, guard_out: str, issue: int, run_url: str = "", paths=
     notes = defuse_notes(notes if isinstance(notes, str) else "(no notes)")
     flags = [no_closing(public(ln[len("  FLAG "):], 200))
              for ln in (guard_out or "").splitlines() if ln.startswith("  FLAG ")][:40]
-    out = [f"**Factory proposal, type `{t['name']}` (ADR 0084). DRAFT: a person reviews and merges.**", "",
-           "### Notes from the agent", "", notes, "",
+    out = [f"**Factory proposal, type `{t['name']}` (ADR 0084). DRAFT: a person reviews and merges.**", ""]
+    # The type's own notes (trusted: the type file, checked by `types check`), before anything a model wrote.
+    for line in t.get("pr_notes") or []:
+        out += [line, ""]
+    out += ["### Notes from the agent", "", notes, "",
            "### Run evidence", "",
            f"- scope: allowed `{', '.join(t['allow'])}`, denied `{', '.join(t['deny']) or '-'}`; "
            f"limits {t['limits']['max_lines']} lines / {t['limits']['max_files']} files: PASS (twice, from trusted copies)",
