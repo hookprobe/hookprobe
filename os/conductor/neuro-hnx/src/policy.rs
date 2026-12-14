@@ -12,7 +12,7 @@
 //! | What the signature covers | [`RELEASE_TAG`] ‖ digest | [`TEST_TAG`] ‖ digest |
 //! | Model id not in the device's table | refused | accepted from SVN 0 |
 //! | Rollback floor | the table's, per model id | the table's, if the id is in it |
-//! | Licence of the weights | the caller's list ([`OPEN_WEIGHT_LICENCES`] by default) | the same |
+//! | Licence of the weights | the caller's list ([`OPEN_WEIGHT_LICENCES`] by default, with [`HRL`] since ADR 0086) | the same |
 //! | Target, features, engine ABI | the device's facts | the same |
 //!
 //! The policy does no cryptography and holds no key: it decides which scheme is acceptable, cuts the signature
@@ -39,8 +39,15 @@ const _: () = assert!(ED25519_SIG + SLHDSA128S_SIG <= crate::MAX_SIG);
 const _: () = assert!(RELEASE_TAG.len() <= TAG_MAX && TEST_TAG.len() <= TAG_MAX);
 const TAG_MAX: usize = 32;
 
-/// Licences of weights a device runs unless its owner's policy says otherwise.
-pub const OPEN_WEIGHT_LICENCES: &[&[u8]] = &[b"LicenseRef-HookProbe-HRL-1.0", b"Apache-2.0", b"MIT"];
+/// The licence HookProbe's own weights carry since 2026-12-14 (ADR 0086): the HookProbe Home and Research
+/// License 1.0. 28 bytes, so it fits the header's 32-byte field.
+pub const HRL: &[u8] = b"LicenseRef-HookProbe-HRL-1.0";
+
+/// Licences of weights a device runs unless its owner's policy says otherwise: HookProbe's own ([`HRL`], and
+/// `LicenseRef-HookProbe-HRL-1.0` for bundles signed before ADR 0086), and the open licences of base models. The name is from
+/// before ADR 0086; the HRL is source-available, not open.
+pub const OPEN_WEIGHT_LICENCES: &[&[u8]] = &[HRL, b"LicenseRef-HookProbe-HRL-1.0", b"Apache-2.0", b"MIT"];
+const _: () = assert!(HRL.len() <= 32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
