@@ -10,7 +10,7 @@
 #
 # Writes <dest-dir>/LICENSES/:
 #   README.TXT              what is here, which file on the card each record covers, where the source is
-#   HOOKPROBE-LICENSE.txt   HookProbe's own licence (HRL-1.0), the repository's LICENSE
+#   HOOKPROBE-LICENSE.txt   HookProbe's own licence (HookProbe Home and Research License 1.0), the repository's LICENSE
 #   THIRD_PARTY_NOTICES.md  every third-party crate and browser package in the slot image (generated)
 #   GPL-2.0.txt MIT.txt BSD-2-Clause.txt   licence texts the device-tree and NVRAM records refer to
 #   WIFI-FIRMWARE.md        CYW43455.BIN/.CLM (Cypress licence, text included) and CYW43455.NVR (GPL-2)
@@ -73,8 +73,8 @@ notices and, where its licence asks for it, its source are in this folder.
 
 File on the boot partition  Licence and where to find it
 --------------------------  ----------------------------------------------------------------
-heqk8-a.img, heqk8-b.img    HookProbe OS: HRL-1.0 (HOOKPROBE-LICENSE.txt), also available
-                            under a commercial licence from HookProbe. It contains third-party
+heqk8-a.img, heqk8-b.img    HookProbe OS: HookProbe Home and Research License 1.0
+                            (HOOKPROBE-LICENSE.txt), or a commercial licence from HookProbe. It contains third-party
                             Rust crates and browser code, each listed with its licence text in
                             THIRD_PARTY_NOTICES.md (all MIT, Apache-2.0, BSD, ISC or similar).
 CYW43455.BIN, CYW43455.CLM  Cypress Wi-Fi firmware, object code: Cypress licence, full text in

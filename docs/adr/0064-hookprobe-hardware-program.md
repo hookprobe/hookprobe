@@ -101,6 +101,11 @@ branch on the board name.
 - **Power:** until the boot chain negotiates USB-C PD, the **DC jack is the supported power input**.
 
 ### D6 · Publication model: dual licence, published as work in progress **[decided: operator 2026-11-14]**
+> **Amended by [ADR 0086](0086-source-available-licensing.md) (2026-12-14):** the published designs (rev A) keep
+> CERN-OHL-S-2.0 + commercial exactly as decided below. HookProbe *software* is no longer HRL-1.0; it is under the
+> HookProbe Home and Research License + commercial. Future, independently developed designs may use a proprietary
+> licence, decided per design. The original decision is kept as written.
+
 **Decision:** the hardware is dual-licensed, mirroring the software's HRL-1.0 + commercial model:
 - **CERN-OHL-S-2.0** for everyone. Anyone may study, build and sell the design. Anyone who distributes a modified
   board must publish their changed design sources under the same licence.
