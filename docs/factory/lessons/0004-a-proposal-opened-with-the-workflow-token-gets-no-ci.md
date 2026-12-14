@@ -10,6 +10,7 @@ paths:
 evidence:
   - PR #2363
   - issue #2361
+  - PR #2405 (resolved: opened with AUTOFIX_TOKEN, CI started by itself)
 ---
 **What happened.** The first live `docs-fix` run (issue #2361) opened draft PR #2363 with `github.token`, because
 `AUTOFIX_TOKEN` was not set. GitHub created that PR's `ci`, `secrets-scan` and CodeQL runs in the state "action
@@ -22,3 +23,7 @@ gates are the only automated evidence; a reviewer re-runs the PR's workflows bef
 
 **How to apply.** Set `AUTOFIX_TOKEN` (a fine-grained token: contents and pull requests read/write on this repository
 only). Before then, re-run a proposal's held workflows from the Actions tab before merging it.
+
+**Resolved 2026-12-14.** The operator set `AUTOFIX_TOKEN`; the next proposal, PR #2405, was opened as the token's
+account and its `ci`, CodeQL and secrets-scan runs started without a person. The rule still holds if the token
+expires or is removed.
