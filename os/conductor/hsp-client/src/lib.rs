@@ -1050,6 +1050,7 @@ enum Down {
 ///   a difference is [`Error::Hash`]. The chunk's bytes are then not to be used.
 /// - Every answer must be of the generation the record named: another is [`Error::Changed`].
 /// - `UNAVAILABLE` and `BUSY` send the same request again; any other refusal is the download's error.
+/// - A download that stopped is taken up again from its first chunk not yet whole ([`Download::resume`]).
 ///
 /// **What this check is worth:** it catches damage between the node's disk and this client. It does not show the
 /// bytes are the ones the owner stored, because the hash comes from the same node. That is the end-to-end
@@ -1063,12 +1064,27 @@ pub struct Download {
     generation: u64,
     chunks: u16,
     hasher: Sha256,
+    /// Taken up again: the first chunk to ask for, and the generation the object must still have.
+    start: u16,
+    expect: Option<u64>,
 }
 
 impl Download {
     /// A download of `object`, in parts of at most `window` blocks.
     pub fn new(client: Client, object: u32, window: u32) -> Self {
-        Self { client, object: u64::from(object), window: window.max(1), state: Down::Info, request: None, generation: 0, chunks: 0, hasher: Sha256::new() }
+        Self { client, object: u64::from(object), window: window.max(1), state: Down::Info, request: None, generation: 0, chunks: 0, hasher: Sha256::new(), start: 0, expect: None }
+    }
+
+    /// A download taken up again: the record, then the chunks from `chunk` on. The caller has chunks
+    /// `0..chunk` of `generation` whole (each ended with `last`), from the download that stopped.
+    ///
+    /// - If the object is no longer of that generation, the answer to the record is [`Error::Changed`]: what the
+    ///   caller has is of another version, and the download starts anew.
+    /// - With `chunk` equal to the object's number of chunks, only the record is read.
+    /// - With object encryption, the chunks the caller has go into [`seal::Opening::held`], so the object is
+    ///   still checked as a whole at the end.
+    pub fn resume(client: Client, object: u32, window: u32, generation: u64, chunk: u16) -> Self {
+        Self { start: chunk, expect: Some(generation), ..Self::new(client, object, window) }
     }
 
     /// The client, with its request numbers moved on.
@@ -1127,7 +1143,16 @@ impl Download {
                 let chunks = u16::try_from(chunks).map_err(|_| Error::Answer)?;
                 (self.generation, self.chunks) = (generation, chunks);
                 self.request = None;
-                self.state = if chunks == 0 { Down::Over } else { Down::Chunk(0, 0) };
+                if self.expect.is_some_and(|g| g != generation) {
+                    self.state = Down::Over;
+                    return Err(Error::Changed);
+                }
+                // More chunks held than the object has: not the object the caller thinks it is.
+                if self.start > chunks {
+                    self.state = Down::Over;
+                    return Err(Error::Answer);
+                }
+                self.state = if self.start == chunks { Down::Over } else { Down::Chunk(self.start, 0) };
                 self.hasher = Sha256::new();
                 Ok(Got::Info { generation, chunks, manifest })
             }

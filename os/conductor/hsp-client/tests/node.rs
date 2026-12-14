@@ -759,3 +759,52 @@ fn the_node_checks_an_object_on_its_disk_and_names_each_damaged_chunk() {
     assert_eq!(g, Err(Error::Refused(hsp_client::code::FULL, None)));
     let _ = (client, good);
 }
+
+#[test]
+fn a_download_is_taken_up_again_from_the_first_chunk_not_whole() {
+    let mut n = node();
+    let chunks: Vec<Vec<u8>> = vec![chunk(40, 1), chunk(3, 2), chunk(50, 3), chunk(1, 4)];
+    let (g, client) = up(&mut n, Client::new(1), 9, 0, &mut Chunks(chunks.clone()), |_, _| false);
+    assert_eq!(g, Ok(1));
+    // Run a download; `stop` says after how many answers the client goes away. Returns the whole chunks, the
+    // generation, and how it ended.
+    let run = |n: &mut Node, mut d: Download, stop: usize| {
+        let (mut msg, mut whole, mut part, mut generation, mut k) = (vec![0u8; 256], vec![], vec![], 0, 0);
+        loop {
+            if k == stop {
+                return (whole, generation, Ok(false));
+            }
+            let Some(s) = d.next(&mut msg).unwrap() else { return (whole, generation, Ok(true)) };
+            let (answer, data) = n.call(&msg[..s.msg], &[]);
+            k += 1;
+            match d.answer(&answer, &data) {
+                Ok(Got::Info { generation: g, .. }) => generation = g,
+                Ok(Got::Part { index, last, .. }) => {
+                    part.extend(&data);
+                    if last {
+                        whole.push((index, std::mem::take(&mut part)));
+                    }
+                }
+                Err(e) => return (whole, generation, Err(e)),
+            }
+        }
+    };
+    // The record, chunk 0 in 3 parts, chunk 1, and one part of chunk 2: then the client goes away.
+    let (mut have, generation, end) = run(&mut n, Download::new(client, 9, WINDOW), 6);
+    assert_eq!((have.len(), generation, end), (2, 1, Ok(false)));
+    // Taken up from chunk 2: only chunks 2 and 3 come, and with what was held the object is whole.
+    let calls = n.calls;
+    let (rest, generation, end) = run(&mut n, Download::resume(client, 9, WINDOW, 1, 2), usize::MAX);
+    assert_eq!((generation, end), (1, Ok(true)));
+    // The record, 4 parts of chunk 2, chunk 3.
+    assert_eq!(n.calls - calls, 6);
+    have.extend(rest);
+    assert_eq!(have, chunks.iter().cloned().enumerate().map(|(i, c)| (i as u16, c)).collect::<Vec<_>>());
+    // Everything held: only the record is read. More held than there is: refused.
+    assert_eq!(run(&mut n, Download::resume(client, 9, WINDOW, 1, 4), usize::MAX), (vec![], 1, Ok(true)));
+    assert_eq!(run(&mut n, Download::resume(client, 9, WINDOW, 1, 5), usize::MAX).2, Err(Error::Answer));
+    // The object was written meanwhile: what is held is of another version.
+    let (g, client) = up(&mut n, client, 9, 1, &mut Chunks(vec![chunk(2, 9)]), |_, _| false);
+    assert_eq!(g, Ok(2));
+    assert_eq!(run(&mut n, Download::resume(client, 9, WINDOW, 1, 2), usize::MAX), (vec![], 0, Err(Error::Changed)));
+}

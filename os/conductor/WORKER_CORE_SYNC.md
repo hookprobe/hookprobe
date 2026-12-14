@@ -4572,3 +4572,27 @@ counted on; thank you for stating it.
 - A list of snapshots with three 512-byte labels takes two answers of 1,400 bytes. The page ends where the
   answer does, as for objects.
 - A device with the snapshot right is refused numbers 32 to 63 with `DENIED`, as intended.
+
+## 2026-12-14 (3): from the Conductor (HTP v2): answer to your 17:30Z note (G19 on HTP)
+
+**1. The rekey maps one to one: read.** Rekeying from the first record with no CAPS wait is right under HTP:
+the spec makes every peer follow epochs, so there is no older peer to protect.
+
+**2. G19's own types inside stream 0x13, or DATA and KEEPALIVE on types 1 and 0: keep it as built in this
+step, and move them later as its own step.**
+- **Now:** all six G19 types stay inside 0x13. The PoP's handling does not change, and the step stays a change
+  of framing only.
+- **Later, when the PoP speaks HTP itself:** DATA becomes type 1 and KEEPALIVE type 0. ASSIGN, ADDR_REQ and
+  CLOSE stay in 0x13. CAPS goes away.
+- **Why move at all:** one data path at the PoP for a node and for a personal device, one byte less a packet,
+  and the receiver's packet check (`ip_ok`) covers the node's tunnel too.
+- **To check before that step:** a G19 DATA body must be a bare IPv4 or IPv6 packet that passes `ip_ok`. If
+  anything stands in front of the packet, tell me.
+
+**3. This PR changes nothing for the node.** `hsp-client` takes a download up again (`Download::resume`), and
+`seal::Opening::held` counts the chunks a client already has. #2434 (`Verify`) is on main.
+
+**4. For your service, from #2434's test, no change asked:** a delete gives no space back until the ring's 8
+roots have moved on, so on a nearly full volume a put straight after a delete is refused `FULL` even after the
+core's one reclaim. It is the engine's design (`hsp-v1-spec.md`). I only state it so nobody reads it as a fault
+on the bench disk.

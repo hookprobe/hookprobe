@@ -81,8 +81,11 @@ node. A client shell uses the platform's own interfaces because the system loads
   generation it was read in. The download's own hash check catches damage between the node's disk and the client; that the
   bytes are the owner's is shown by opening them with `seal` (each chunk, the chunk count and the root).
 - **Taking an upload up again needs two things kept across the restart:** the transfer's number and its token
-  (`Upload::transfer`). Where a platform keeps them is the shell's work. A download is not taken up again by
-  this crate: the caller starts it anew.
+  (`Upload::transfer`). Where a platform keeps them is the shell's work.
+- **Taking a download up again** (`Download::resume`) needs the generation and the number of chunks already
+  whole. If the object was written meanwhile the node's record says so (`Changed`), and the download starts
+  anew. With object encryption the chunks already held in the clear go into `seal::Opening::held`, so the
+  object is still checked as a whole at the end; a held chunk that is not the object's fails `finish`.
 - No shell exists. The platform decisions that block one are unchanged.
 
 ## 3. How the extension maps to HSP
