@@ -9,8 +9,8 @@ export default async function (t) {
   ok(await vis(page.getByText('you see aggregates only above this level')), 'customers: isolation statement');
 
   await go('/business/dashboard');
-  ok(await vis(page.getByText('HookProbe OS · Community')), 'business: licensing panel');
-  ok(await vis(page.getByText(/HookProbe Home and Research License/)), 'business: licence named');
+  ok(await vis(page.getByText('HookProbe OS · Home and Research')), 'business: licensing panel');
+  ok(await vis(page.getByText(/Home and Research License/)), 'business: licence named');
   await page.click('.tab:has-text("Marketplace")'); await page.waitForTimeout(150);
   ok(await page.locator('.gate--off', { hasText: 'Install' }).count() === 3, 'business: modules greyed with the reason');
 
