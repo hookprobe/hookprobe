@@ -524,6 +524,15 @@ pub fn lan_ra_dropped(frame: &[u8]) {
     }
 }
 
+/// Audit E1 (Neuro doc 103, operator go 2026-12-14, event-only): an event about a LAN station from `dhcpwatch`.
+/// `src` = the low 32 bits of the station's `mac_hash` (rules 137 to 142, as the RA rules); `dport` = 67 or 547.
+/// It decides nothing.
+#[cfg_attr(not(feature = "apmode"), allow(dead_code))]
+pub fn lan_station_event(rule_id: u16, sev: u32, v: Verdict, src: u32, dport: u16) {
+    crate::events::set_ctx(0, dport);
+    crate::packet::with_ingress(crate::packet::ING_LAN, || fire(rule_id, sev, v, src));
+}
+
 /// Audit E4 (operator 2026-12-11, event-only): the NAT refused `frame` as an overlapping fragment
 /// (`nat::frag_overlaps` moved). Attributed to the IPv4 source, with the frame's own destination (a later fragment
 /// has no port). `from_wan` names the side it came in on: `fire` budgets WAN-side events per rule only inside that
