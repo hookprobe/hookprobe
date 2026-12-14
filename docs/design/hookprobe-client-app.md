@@ -104,9 +104,9 @@ Decided (operator, 2026-12-12: "HTP v2 all native hookprobe via the app"):
 Still open:
 3. **Distribution.** App Store and Play Store accounts, Windows code signing, and Linux packages (one of
    Flatpak or a plain package). Each needs a release step and a signing key the operator holds.
-4. **Licence of the shells in the stores.** Everything is HRL-1.0. Apple's App Store terms have been in
-   conflict with copyleft licences before; the commercial licence (`LICENSING.md`) may be needed for the store
-   builds.
+4. **Licence of the shells in the stores.** Settled by ADR 0086 (2026-12-14): the code is under the HookProbe Home
+   and Research License, not a copyleft licence. FORENSICS SRL, as licensor, publishes the store builds on its own
+   terms, so the copyleft conflict with App Store terms no longer arises (`LICENSING.md`).
 5. **Order.** A proposal: the core first, tested against the box; then macOS and iOS (one shell family, both
    extensions); then Windows and Android; Linux last.
 

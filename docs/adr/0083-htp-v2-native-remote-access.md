@@ -80,7 +80,7 @@ own cryptography.
 
 1. ~~The device signature suite~~: decided 2026-12-13 (amendment 1).
 2. Store accounts and signing keys (App Store, Play Store, Windows code signing, Linux packages): operator steps.
-3. Whether the App Store builds need the commercial licence (`LICENSING.md`), since the code is HRL-1.0.
+3. ~~Whether the App Store builds need the commercial licence, since the code is HRL-1.0~~: closed by [ADR 0086](0086-source-available-licensing.md) (2026-12-14). The code is under the HookProbe Home and Research License; FORENSICS SRL, as licensor, publishes the store builds on its own terms, so no copyleft conflict with store terms arises.
 
 ## Amendment 1 (operator, 2026-12-13): device keys are ECDSA P-256, held in hardware
 
