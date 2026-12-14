@@ -6,9 +6,8 @@
 **Applies to:** this whole repository. This file is the licensing policy of record; every other licensing
 statement in the repository points here. Decision: [ADR 0086](docs/adr/0086-source-available-licensing.md).
 
-> **Status: DRAFT pending legal review.** The operator chose this model on 2026-12-14. The licence text in
-> [`LICENSE`](LICENSE) has not yet been approved by counsel, and its wording may change before the first
-> release under it.
+> **Status: in force from 14 December 2026.** The licence text in [`LICENSE`](LICENSE) applies to every revision
+> published from that date. Revised versions of the licence, if any, apply only to versions published under them.
 
 **Copyright holder:** FORENSICS SRL, owner of the HookProbe brand. All first-party code in this repository was
 written by FORENSICS SRL staff.
