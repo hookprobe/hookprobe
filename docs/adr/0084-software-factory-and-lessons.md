@@ -222,7 +222,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
    privileges, running the same reviewer code through `run.py heal-review` on the failure, the patch and its
    `touches_kernel` flag; `propose` needs `no-objection`; a refusal ends the heal run `review_rejected`; exercised
    by `tools/ci/heal/trace_drill.py` with a stand-in reviewer only); move the overlap check ahead of the model call
-   (**built 2026-12-14, not yet seen live**: the factory's `claim` job takes the issue's declared path set (the
+   (**built 2026-12-14; the no-overlap path seen live in run 49384359167 (`declared_paths` recorded, `early_overlap: none`), the blocking path drilled only**: the factory's `claim` job takes the issue's declared path set (the
    repository paths it names that exist and lie in the type's scope) and checks it against the open `factory/*`
    and `autofix/*` pull requests before any model starts: an overlap, or an unreadable list, ends the run
    `blocked` at the claim, not counted; an issue that names no path proceeds and says so on `run.claimed`. The
@@ -234,7 +234,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
 3. **P2.** A per-type evaluation fixture that the run cannot edit (acceptance criteria outside the writable scope,
    D7) before any type beyond `docs-fix`; then `mc-ui-fix` (F5), `cleanup` (F6) and the D9 report. Scheduling
    across tasks, product-incident intake and hardware-test requests stay out of scope (D10, D4) until then.
-   **Step 1 built 2026-12-14, not yet seen in a live run:** the `eval` field of a type and the D7 rule in
+   **Step 1 built 2026-12-14, seen live the same day** (issue #2462 → run 49384359167 → PR #2464: the trusted fixture ran in `regate` and passed the change; trace `docs/factory/traces/0006-issue-2462.jsonl`): the `eval` field of a type and the D7 rule in
    `types check` (above); `tools/factory/eval/docs_fix.py` (over the lines a patch adds: relative links resolve,
    backticked repository paths exist (lesson 0005, now `enforced_by` it), only `.md` files in scope); `regate`
    runs it from the trusted copy after the gates, a failed check ends the run `flawed` ("evaluation fixture:
