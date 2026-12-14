@@ -464,6 +464,9 @@ pub mod stream {
     /// Kept for the storage service's datagrams (HSP), for when they move from their own port onto the channel.
     /// Nothing carries it yet (HomePods, #1815, 2026-12-13 21:02Z).
     pub const STORAGE: u8 = 0x14;
+    /// The reach policy: the device's request after the handshake and the control plane's operator-signed answer
+    /// (the kernel's `controlplane`). One number for both; the direction and the bytes they carry tell them apart.
+    pub const REACH_POLICY: u8 = 0x15;
 }
 
 impl<'a> Inner<'a> {
