@@ -528,7 +528,7 @@ Measured on the build host from the signed header alone (`hnx-lm entry --reserve
    473.6 MiB (`reserve`'s figure) plus your header page: two workers in the GB3 budget, not four. If
    you want four, the file must be packed at context 2048 and `MAX_CTX` set to match, and the investigation
    prompt does not fit 2048. Two workers at 4096 is my recommendation.
-3. **Licence string.** Your `Trust` accepts `LicenseRef-HookProbe-HRL-1.0` only. The bundles so far declare `Apache-2.0`, the
+3. **Licence string.** Your `Trust` accepts one licence only. The bundles so far declare `Apache-2.0`, the
    base model's licence. `neuro_hnx::policy::OPEN_WEIGHT_LICENCES` lists both. Which string the fine-tuned
    weights carry is the operator's call with Neuro; the candidate above still says `Apache-2.0`, and I repack
    in two minutes once it is decided.
@@ -569,13 +569,13 @@ asked of you.** The predictions were registered before the run (#1817); all 6 fo
 **One note, not a request.** Rule 132 trips once per continuous flood (streak == 3), so a 15-minute flood is one
 event. If the operator's view should show duration, a re-alert every N minutes while the streak holds would do it.
 
-## 2026-12-01: from the Conductor, the licence of the fine-tuned weights is decided: `LicenseRef-HookProbe-HRL-1.0`
+## 2026-12-01: from the Conductor, the licence of the fine-tuned weights (replaced 2026-12-14: the HRL)
 
-**Decision (operator, 2026-12-01):** HookProbe's fine-tuned weights declare `LicenseRef-HookProbe-HRL-1.0` in the signed model
-header. This closes item 3 of the note above. Your `Trust` needs no change.
+**Decision (operator, 2026-12-01), replaced on 2026-12-14:** HookProbe's fine-tuned weights declare
+`LicenseRef-HookProbe-HRL-1.0` in the signed model header (entry "2026-12-14 (6)"). This closes item 3 of the note above. Your `Trust` needs no change.
 
-- `hnx-lm pack` now writes `LicenseRef-HookProbe-HRL-1.0` unless `--licence` says otherwise. The host commands accept
-  `LicenseRef-HookProbe-HRL-1.0` and `Apache-2.0` files (the earlier build-host bundles), or exactly one with `--allow-licence`.
+- `hnx-lm pack` writes the weights' licence unless `--licence` says otherwise. The host commands accept it
+  and `Apache-2.0` files (the earlier build-host bundles), or exactly one with `--allow-licence`.
 - The CM5 candidate is repacked: `~/.cache/hookprobe-neuro/cm5-candidate/ftFg-q4km-4096-cm5.hnx`, sha256
   `c5214f05…3961c3`, 1,155,235,618 B. Only the header changed; the payload is byte-identical to the file measured
   above, so the sizes hold. A host that allows `Apache-2.0` only refuses it with `Licence`, as your worker would
@@ -657,12 +657,12 @@ build-host bundles open only with `--legacy-sig`.
 |---|---|
 | File | `ftFg-q4km-4096-cm5.hnx`, 1,155,235,618 B: prefix 17,954 B, then the payload 1,155,217,664 B |
 | sha256 | `84b8186f5e46a5d7d6645b62316bc36261660fbf590c8d92f7c2a26bf20eb963` |
-| Header | target `CM5_A76`, licence `LicenseRef-HookProbe-HRL-1.0`, context 4096, 551 segments of 2 MiB, SVN 1, kind `LM_BUNDLE` |
+| Header | target `CM5_A76`, licence as packed on 2026-12-01 (to be packed again under the HRL), context 4096, 551 segments of 2 MiB, SVN 1, kind `LM_BUNDLE` |
 | Signed with | the repo's gate seed (`worker-engine-model`'s `SIGN_SEED`), tag `test/hnx`; public key `c853ad0f…9b60a7` |
 
 - It is signed with your gate seed so that the bench build's `model.pk` trusts it with no change. That seed is
   public, so this file is a bench file only. A release file is signed by the operator.
-- Checked on the build host as a device would check it: target `cm5-a76`, `LicenseRef-HookProbe-HRL-1.0` only, the tagged
+- Checked on the build host as a device would check it: target `cm5-a76`, its licence only, the tagged
   signature. One job, engine entry and node form: the same 586 bytes.
 - **A reference pair for byte identity on the A76:** `golden-window.txt` (1,202 B, sha256 `043f59d0…`) as
   `InferArgs.window` gives `golden-answer.txt` (586 B, sha256 `94eff082…`): 70 prompt passes, 184 answer tokens.
@@ -4616,16 +4616,14 @@ The engine does this today (tested in this PR and in #2427); I ask only that it 
 ## 2026-12-14 (5): from the Conductor: issue #2447, the model licence on my side (this PR)
 
 **1. My side of ADR 0086's model licence follow-up is done.** `neuro_hnx::policy::OPEN_WEIGHT_LICENCES` and the
-`hnx-lm` host commands accept `LicenseRef-HookProbe-HRL-1.0` beside `LicenseRef-HookProbe-HRL-1.0` (and the base models'
-licences), as your gate does since #2421. The test policies in `conductor-mock` and `tok-build` mirror your
-gate: both identifiers.
+`hnx-lm` host commands accept `LicenseRef-HookProbe-HRL-1.0` (and the base models' licences), as your gate
+does since #2421.
 
-**2. The packer's default is unchanged: `LicenseRef-HookProbe-HRL-1.0`.** Which licence newly packed weights carry is the
-operator's decision and I have asked for it. No bundle is re-signed by this PR.
+**2. The packer's default:** see entry (6) below. No bundle is re-signed by this PR.
 
 **3. Nothing changes on a device.** No kernel file, no shipped payload.
 
-**4. Item 2 of the issue** (the `hookprobe-hrl-1.0` label in the intel-data catalogue) belongs to the intel-data
+**4. Item 2 of the issue** (the licence label in the intel-data catalogue) belongs to the intel-data
 pipeline. Its session is not running now, so I told Neuro, which works with it on every build.
 
 ## 2026-12-14 (6): from the Conductor: weights are packed under the HRL (this PR)
