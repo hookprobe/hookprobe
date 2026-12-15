@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0
 """tools/factory/metrics.py: the ADR 0084 D9 metrics from traces (ADR 0085 T5). No network: gh and git are fakes."""
+import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,16 +35,55 @@ def runs(*items):
     return {s["trace_id"]: s for s in items}
 
 
+RUNS_URL = re.compile(r"^repos/([^/]+/[^/]+)/actions/workflows/([^/]+)/runs\?created=(\S+?)\.\.(\S+?)"
+                      r"&status=([a-z_]+)&per_page=(\d+)$")
+
+
+GITHUB_CAP = 1000   # what GitHub returns at most for a filtered listing, whatever metrics.py assumes
+
+
+def stamp(t):
+    return datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ")
+
+
 class FakeGh:
-    def __init__(self, prs=None, run_list=None, downloads=None):
+    """gh as metrics.py calls it. run_list: {workflow: [{databaseId, conclusion, status[, createdAt]}]}. The
+    workflow-runs endpoint behaves as GitHub's: filtered by created window and status (a status or a conclusion),
+    total_count is the true count, and at most LIST_CAP results are ever returned. `drop` loses runs from pages."""
+
+    def __init__(self, prs=None, run_list=None, downloads=None, drop=()):
         self.prs, self.run_list, self.downloads, self.calls = prs or {}, run_list or {}, downloads or {}, []
+        self.drop = set(drop)
+
+    def matching(self, wf, a, b, status):
+        out = []
+        for r in self.run_list.get(wf, []):
+            created = stamp(r.get("createdAt", "2026-12-14T10:00:00Z"))
+            if a <= created <= b and status in (r.get("status"), r.get("conclusion")):
+                out.append(r)
+        return out
 
     def __call__(self, args):
         self.calls.append(args)
         if args[:3] == ["gh", "pr", "view"]:
             return json.dumps(self.prs[int(args[3])]).encode()
-        if args[:3] == ["gh", "run", "list"]:
-            return json.dumps(self.run_list.get(args[args.index("--workflow") + 1], [])).encode()
+        if args[:2] == ["gh", "api"]:
+            paginate = "--paginate" in args
+            url = [a for a in args[2:] if not a.startswith("-")][0]
+            m = RUNS_URL.match(url)
+            assert m and m.group(1) == REPO, url
+            jq = args[args.index("-q") + 1]
+            rs = self.matching(m.group(2), stamp(m.group(3)), stamp(m.group(4)), m.group(5))
+            if not paginate:
+                assert jq == ".total_count", jq
+                return f"{len(rs)}\n".encode()
+            assert jq == metrics.RUNS_JQ, jq
+            per = int(m.group(6))
+            shown = [r for r in rs[:GITHUB_CAP] if r["databaseId"] not in self.drop]
+            pages = [shown[i:i + per] for i in range(0, len(shown), per)] or [[]]
+            return "".join(json.dumps({"total": len(rs), "runs": [
+                {"id": r["databaseId"], "status": r["status"], "conclusion": r["conclusion"]} for r in pg]}) + "\n"
+                for pg in pages).encode()
         if args[:3] == ["gh", "run", "download"]:
             src = self.downloads.get(int(args[3]))
             if not src:
@@ -99,9 +140,11 @@ class Summaries(unittest.TestCase):
 class Report(unittest.TestCase):
     def test_offline_asks_github_nothing_and_says_so(self):
         found, bad = metrics.load([TRACES])
+        self.assertEqual(bad, [], "every committed trace is valid")
         text = metrics.report("2026-12", found, bad, [], REPO)
         # Counted here from the files, independently of metrics.py, so a new committed trace does not break it.
         ok = {}   # successful live factory runs, by task type
+        reconstructed, gated, first_pass = 0, 0, 0   # December 2026 runs
         for name in os.listdir(TRACES):
             if name.endswith(".jsonl"):
                 with open(os.path.join(TRACES, name), encoding="utf-8") as f:
@@ -111,13 +154,23 @@ class Report(unittest.TestCase):
                             and (e.get("attrs") or {}).get("state") == "success" and e["op"]["status"] != "not_recorded"):
                         ok[e["run"]["type"]] = ok.get(e["run"]["type"], 0) + 1
                         break
+                if not min(e["time"]["occurred_at"] for e in evs).startswith("2026-12"):
+                    continue
+                reconstructed += any(e["op"]["status"] == "not_recorded" for e in evs)
+                gates = [e["op"]["status"] for e in evs if e["op"]["name"] == "gate.ran" and e["op"]["status"] != "not_recorded"]
+                if gates:
+                    gated += 1
+                    first_pass += max(e["run"]["attempt"] for e in evs) == 1 and all(g == "ok" for g in gates)
         self.assertGreaterEqual(ok.get("docs-fix", 0), 1)
         for t, n in ok.items():
             self.assertIn(f"factory {t}: success {n}", text)
         self.assertIn("merged: not checked (--offline)", text)
         self.assertIn("**not measured**", text)
-        self.assertIn("Reconstructed traces: 1", text)
-        self.assertRegex(text, r"\b(\d+) of \1 \(100%\)")   # every live run so far passed first time
+        self.assertGreaterEqual(reconstructed, 1, "the T0 reconstruction (0001) is committed")
+        self.assertIn(f"Reconstructed traces: {reconstructed};", text)
+        self.assertGreaterEqual(gated, 1)
+        self.assertIn(f"- {first_pass} of {gated} (", text)
+        self.assertIn(f"- {metrics.rate(first_pass, gated)}: attempt 1 and every gate green.", text)
 
     def test_only_the_month_is_counted(self):
         text = metrics.report("2026-11", metrics.load([TRACES])[0], [], [], REPO)
@@ -170,10 +223,29 @@ class Report(unittest.TestCase):
         self.assertIn("no merged factory change", text)
 
 
+def heal_month(n_skipped, n_success, start="2026-12-01T00:00:00Z", step=600, first_id=1000):
+    """A month of autoheal runs: n_skipped skipped and n_success successful, every `step` seconds, interleaved."""
+    t0, out, every = stamp(start), [], (n_skipped + n_success) // n_success
+    for i in range(n_skipped + n_success):
+        c = "success" if i % every == 0 and i // every < n_success else "skipped"
+        out.append({"databaseId": first_id + i, "conclusion": c, "status": "completed",
+                    "createdAt": (t0 + datetime.timedelta(seconds=step * i)).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    return out
+
+
 class Fetch(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def listed(self, gh):
+        return [c for c in gh.calls if c[:2] == ["gh", "api"] and "--paginate" in c]
+
+    @staticmethod
+    def url(call):
+        return [a for a in call[2:] if a.startswith("repos/")][0]
+
     def test_downloads_only_completed_unloaded_runs_and_counts_runs_without_a_trace(self):
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d)
         tr = metrics.tracemod()
         gh = FakeGh(run_list={
             "factory.yml": [{"databaseId": 49223246885, "conclusion": "success", "status": "completed"},
@@ -182,13 +254,78 @@ class Fetch(unittest.TestCase):
                              {"databaseId": 7, "conclusion": "success", "status": "completed"},
                              {"databaseId": 8, "conclusion": "success", "status": "completed"}]},
             downloads={8: T2})
-        seen = metrics.fetch("2026-12", d, REPO, {tr.trace_id(REPO, 49223246885)}, gh=gh)
+        seen, problems = metrics.fetch("2026-12", self.d, REPO, {tr.trace_id(REPO, 49223246885)}, gh=gh)
+        self.assertEqual(problems, [])
         self.assertEqual(seen, [("factory.yml", 49223246885, "loaded"), ("autoheal.yml", 7, "no trace"),
                                 ("autoheal.yml", 8, "downloaded")])
-        listed = [c for c in gh.calls if c[:3] == ["gh", "run", "list"]]
-        self.assertTrue(all(c[c.index("--created") + 1] == "2026-12-01..2026-12-31" for c in listed))
+        for c in self.listed(gh):
+            self.assertIn("created=2026-12-01T00:00:00Z..2026-12-31T23:59:59Z&", self.url(c))
+        self.assertFalse(any(c[:3] == ["gh", "run", "list"] for c in gh.calls), "no capped `gh run list`")
         text = metrics.report("2026-12", {}, [], seen, REPO)
         self.assertIn("Runs with no trace: 1 (before tracing, or the artifact expired): autoheal 7.", text)
+        self.assertNotIn("incomplete listing", text)
+
+    def test_skipped_runs_are_never_listed(self):
+        gh = FakeGh(run_list={"autoheal.yml": heal_month(50, 3)})
+        seen, problems = metrics.fetch("2026-12", self.d, REPO, set(), gh=gh, download=False)
+        self.assertEqual(problems, [])
+        self.assertEqual(len(seen), 3)
+        statuses = {self.url(c).split("&status=")[1].split("&")[0] for c in gh.calls if c[:2] == ["gh", "api"]}
+        self.assertNotIn("skipped", statuses)
+        self.assertNotIn("completed", statuses)
+        self.assertEqual(statuses, set(metrics.CONCLUSIONS))
+
+    def test_every_conclusion_but_skipped_is_listed_and_unioned(self):
+        rl = [{"databaseId": i, "conclusion": c, "status": "completed"}
+              for i, c in enumerate(metrics.CONCLUSIONS + ("skipped",), start=1)]
+        rl.append({"databaseId": 99, "conclusion": None, "status": "queued"})
+        gh = FakeGh(run_list={"autoheal.yml": rl})
+        seen, problems = metrics.fetch("2026-12", self.d, REPO, set(), gh=gh, download=False)
+        self.assertEqual(problems, [])
+        self.assertEqual(seen, [("autoheal.yml", i, "listed") for i in range(1, len(metrics.CONCLUSIONS) + 1)])
+
+    def test_more_than_the_cap_in_a_month_splits_the_window_and_misses_nothing(self):
+        # 1,500 successful heal runs (and 3,000 skipped) in one month: one query would return only 1,000 of them.
+        month = heal_month(3000, 1500, step=500)
+        gh = FakeGh(run_list={"autoheal.yml": month}, downloads={})
+        seen, problems = metrics.fetch("2026-12", self.d, REPO, set(), gh=gh, download=False)
+        self.assertEqual(problems, [])
+        want = sorted(r["databaseId"] for r in month if r["conclusion"] == "success")
+        self.assertEqual(len(want), 1500)
+        self.assertEqual([rid for _, rid, _ in seen], want)
+        success = [self.url(c) for c in self.listed(gh) if "&status=success&" in self.url(c)]
+        self.assertGreater(len(success), 1, "the month window was split")
+        for u in success:
+            a, b = map(stamp, u.split("created=")[1].split("&")[0].split(".."))
+            self.assertLess(len(gh.matching("autoheal.yml", a, b, "success")), metrics.LIST_CAP, u)
+
+    def test_a_listing_short_of_total_count_is_reported_incomplete(self):
+        gh = FakeGh(run_list={"autoheal.yml": heal_month(10, 5)}, drop={1000})
+        seen, problems = metrics.fetch("2026-12", self.d, REPO, set(), gh=gh, download=False)
+        self.assertEqual(len(seen), 4)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("autoheal.yml success 2026-12-01T00:00:00Z..2026-12-31T23:59:59Z: listed 4 of total_count 5",
+                      problems[0])
+        text = metrics.report("2026-12", {}, [], seen, REPO, incomplete=problems)
+        self.assertIn("incomplete listing: autoheal.yml success", text)
+        self.assertIn("undercounted", text)
+
+    def test_a_window_that_cannot_be_split_under_the_cap_is_reported(self):
+        same = [{"databaseId": i, "conclusion": "success", "status": "completed", "createdAt": "2026-12-05T01:02:03Z"}
+                for i in range(metrics.LIST_CAP)]
+        gh = FakeGh(run_list={"autoheal.yml": same})
+        seen, problems = metrics.fetch("2026-12", self.d, REPO, set(), gh=gh, download=False)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("reaches the listing cap", problems[0])
+
+    def test_a_failed_listing_is_reported_not_an_empty_month(self):
+        def gh(args):
+            raise subprocess.CalledProcessError(1, args)
+        seen, problems = metrics.fetch("2026-12", self.d, REPO, set(), gh=gh)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(problems), 2 * len(metrics.CONCLUSIONS))
+        self.assertTrue(all("total_count not read" in p for p in problems))
 
     def test_month_range(self):
         self.assertEqual(metrics.month_range("2026-12"), ("2026-12-01", "2026-12-31"))
