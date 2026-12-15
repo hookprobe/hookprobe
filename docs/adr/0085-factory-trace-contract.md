@@ -262,6 +262,56 @@ original stays byte-identical to its digest).
 **Done when:** a run older than 90 days still renders with its files from the archive (ADR 0087 view); a
 checkpoint verifies; and replacing one archived file makes `verify --checkpoint` fail.
 
+## Amendment A2: one trace identity across engineering (🟡 Proposed 2026-12-15)
+
+Phase 3 of `docs/factory/gaps-and-build-plan-2026-12.md` (gap A1, with B3). Today only `factory.yml` and
+`autoheal.yml` emit this envelope; ordinary CI, nightly, QEMU, metal, release and the operator's own sessions do
+not, so one change cannot be followed from the session that wrote it to the release that shipped it. Acceptance is
+the operator's (decision D12 of the plan). Nothing below is built.
+
+**A2.1 The join key.** Every trace gains a `subject` on `run.claimed`: the commit ids it is about (`commits`,
+full sha) and, when there is one, the pull request number (`pr`). `correlation_id` keeps its meaning per run kind
+(issue, signature) and gains `change:<pr>` for a pull request run and `commit:<sha>` for a push run. A change is
+then the set of traces whose `subject` shares a commit or a pull request; no new identifier is minted for it, and
+a squash merge is joined by the `(#N)` suffix of its subject (as `metrics.py after_merge` does). `trace_id` keeps
+its derivation (`github:<repo>:<run id>`); a session uses `session:<random id>` (A2.4).
+
+**A2.2 CI, nightly and QEMU (`ci.yml`, `nightly.yml`, `build-heqk.yml`, `arm-gates.yml`).** A new
+`trace.py ci-emit` turns `out/ci/gate-results.json` into envelope events: `run.claimed` (kind `ci`, the workflow,
+the subject), one `gate.ran` per gate with the substrate from `GATE_SUBSTRATE` (g2 and g3 are `qemu`), and
+`run.ended`. It replaces `tools/ci/cortex/ci_to_cortex.py` (schema 1, whose consumer was removed; gap B3). Each run
+publishes it as a `ci-trace` artifact. The archive (A1.1) keeps the traces of pushes to `main`, of release and
+metal runs, and of the last CI run of each merged pull request; the CI traces of unmerged pull requests expire
+after 90 days (volume: CI runs on every push to every pull request).
+
+**A2.3 Metal and release (`metal.yml`, `release.yml`).** `metal.yml` emits `gate.ran` with `substrate: metal` and
+the four device fields the schema already requires (`device`, `board_revision`, `firmware`, `image_digest`),
+read from what the bench reports; a field the bench does not report makes the event `not_recorded` for it, never a
+guess. `release.yml` emits `artifact.built` (each image and its sha256) and, from the operator's signing step,
+`artifact.signed` (who signed, the public key ids, the signature digests): signing stays the operator's act (Red),
+and the event records it, it does not perform it. Both are new names in the closed event list.
+
+**A2.4 Sessions (decision D12).** Recommended: the session hook (`.claude/hooks/cortex_emit.py`, moved to the
+envelope) records, per interactive or background Claude Code session on the operator's machines,
+`session.started` / `session.ended` (a random session id, the start and end time, the repository) and
+`session.changed` (the commit ids it created and the files they touch, the pull requests it opened). **Never the
+conversation, prompts, tool output or file contents** (the repository is public: constraint 3 in section 3 of `docs/factory/gaps-and-build-plan-2026-12.md`).
+The session trace stays on the machine (`.claude/cortex/`, git-ignored); what crosses into the public record is
+only a line in the pull request body, `Session trace: session:<id> sha256:<head>`, so the archive can join the
+pull request to a session without publishing the session. A collaborator's sessions on other machines are
+included only if that collaborator turns the hook on. The hook is a protected path: an operator pull request.
+Options for D12: (a) as above (recommended); (b) no sessions, CI onward only; (c) publish the session events
+themselves in the archive (identity, times and files only).
+
+**A2.5 The query.** `trace.py lineage --commit <sha> | --pr <n>` reads the archive and the hand-committed traces
+and prints the chain for a change: session (if referenced) → factory or heal run (if any) → pull request → CI
+gates (host, QEMU) → merge (`human.merged`) → nightly and metal runs on that commit → release artifacts and
+signature. Each link is marked observed, reconstructed or missing (ADR 0085 D8); nothing is inferred to fill a gap.
+
+**Done when:** one real change is followed by `trace.py lineage` from its pull request through CI, QEMU, the
+merge and a metal run on that commit, with every link observed; and a session-written change shows its session
+reference without any session content in the repository.
+
 ## Consequences
 
 - **+** Every run becomes explainable from its own records: inputs, outputs, checks, provider transfers, cost
