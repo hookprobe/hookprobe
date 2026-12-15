@@ -1,4 +1,4 @@
-# Models on the device: what is done, what is partial, what is missing (audit of 2026-12-07)
+# Models and storage on the device: what is done, what is partial, what is missing (audit of 2026-12-07, storage added 2026-12-15)
 
 Read at `main` @ `f1934492`. Three sources, checked against each other: the Conductor's own tree and tests
 (269 tests pass on the build host, none ignored), the kernel's plans, gate rows and metal-evidence notes
@@ -102,3 +102,63 @@ Left on the Conductor's side, none of it startable today:
 - Stale and not the Conductor's to edit: `docs/design/heqk-neuro-status.yaml` and `heqk-neuro-integration.md`
   (2026-11-22), ADR 0071's note that the guard G mirror is not built, and the `[P-harness]` row's "signer not
   built".
+
+## 7. Since the audit: storage on the device, and the engine (added 2026-12-15)
+
+Read at `main` @ `f5cb3ab4e`. Sections 1 to 6 are the audit of 2026-12-07 and were not re-read for this
+section. On the build host (aarch64, release) 474 tests of this workspace pass, none fail and 11 are ignored.
+
+The operator's direction for storage (2026-12-08): one 2 TB disk, end-to-end encrypted, reached only through
+HSP, on the HPSF format. Nothing below has run on a real disk or a device.
+
+### 7.1 Storage: done as tested libraries
+
+| Piece | Evidence |
+|---|---|
+| HPSF, the on-disk format (v2): copy-on-write trees, chunks, the allocation map on disk, snapshots, scrub, a USB secondary with replication, repair and restore | `hpsf`; `docs/storage/hpsf-v1-spec.md`; ADR 0079 with amendment 1 |
+| Crash consistency of the commit machinery, simulated: 584 sequences, 18,185 cuts, 669,589 disks, every one a whole commit | `hpsf` tests; `docs/storage/security-validation.md`, row "Power interruption" |
+| Every HPSF operation in bounded steps for an event loop (a cache of 32 blocks at any volume size) | `hpsf` sans-IO form (#2202 to #2277) |
+| HSP, the node's command core: objects up and down in parts, resume, abort, lists, delete, status, verify, snapshots, rights and tokens | `hsp-core`; `docs/storage/hsp-v1-spec.md` |
+| The node's own snapshots on a schedule (daily, 30 kept, locked 30 days) and reclaim as one walk a day | `hsp-core` (#2346, #2347); operator 2026-12-13 |
+| What each device changes, counted per hour; a device that changes many different objects is named | `hsp-core` `Activity`, `mass_change` (#2479, #2486) |
+| The command core on a small stack: `Core` is 16,080 bytes against a bound of 16,384 | `the_core_runs_on_a_small_stack` (aarch64, release) |
+| The client's side of HSP: transfers, resume, lists, snapshots, verify | `hsp-client` |
+| The client refuses a node that goes back: the whole volume (`Newest`), one object (`Download::at_least`), a whole listing (`Audit`) | `hsp-client/tests/node.rs` (#2445, #2489, #2493) |
+| HTP v2 wire forms: session layer, control messages, pairing, stream numbers, byte-level vectors | `htp-wire`; ADR 0083 |
+
+### 7.2 Storage: partial
+
+| Piece | What exists | What is missing | Whose next step |
+|---|---|---|---|
+| End-to-end encryption of objects | `hsp_client::seal`, suite 1 of ADR 0081: a file sealed as it goes up and opened as it comes down, names in sealed manifests. A simulated disk and everything handed to the node searched after 24 files in 32 versions: nothing of the owner's found | a cryptographic review; key distribution, roster, revocation, recovery, signed checkpoints | operator (keys, review) |
+| Rollback seen by the client | the three checks of 7.1 | an object only another device has seen, and a first contact: both need signed checkpoints. No client keeps the index between sessions | operator (keys), then the Conductor |
+| Ransomware | a test run: 120 objects rewritten, half deleted, three days; the locked snapshot cannot be deleted and brings all 120 back | a measured bound for the alert (100 is a first value); a real disk | the Conductor, with bench data |
+| The storage service in the kernel | `storsvc` runs `hsp-core`; 8 `[P-stor-*]` gates in QEMU; rule 149 fires once per device and hour on different objects, event only, bench (#2498) | a real disk; the switch to `Core::idle` and `start`; rows for chunks of 1,024 blocks in parts | HomePods |
+| The snapshot schedule | fixed defaults, set by the service | an owner command to change it: a new stored field, which ADR 0079 gives to the operator | operator |
+
+### 7.3 Storage: missing
+
+- A transport: HTP v2's session layer is wire forms and vectors only; nothing carries HSP between two machines.
+- A client application (ADR 0083): blocked on the operator's decisions for the app.
+- Enrolment, device revocation, isolation between namespaces under real capabilities.
+- Physical power-loss qualification, which is a release gate of its own.
+- A measured stack on x86-64 (the stack test runs on aarch64 only).
+- A coverage-guided fuzzer, cryptographic vectors for `seal`, reproducible builds, an independent review.
+
+### 7.4 The engine
+
+- A reference job on the CM5 under the `kqf` kernels, three cores: about 71 s for the explainer and 58 s for
+  an investigation, about 125 ms per answer token (before #2475).
+- #2475 (2026-12-15) puts an answer token's attention on every serving core, exact. Expected on the CM5:
+  attention about 20 ms per answer token (from 27.4), an answer token about 118 ms. **Not measured on the
+  device yet.** HomePods runs the `[P-model-prof]` row on three cores; the two model headers it needs are on
+  fortress001 since 2026-12-15 18:52Z (KR-12).
+- Model files are packed and accepted under the HRL label only (#2449, #2455, #2461).
+
+### 7.5 Decisions that wait for the operator, added since section 5
+
+8. Key distribution for storage: roster, revocation, recovery, signed checkpoints.
+9. A cryptographic review of `seal`.
+10. An owner command to change the snapshot schedule (a new stored field).
+11. The decisions the client application waits for (ADR 0083).
+

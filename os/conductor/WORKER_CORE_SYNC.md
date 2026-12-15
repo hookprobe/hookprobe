@@ -4787,3 +4787,19 @@ at 14:37Z and gives flashes at "about 16:31 and 16:34 UTC". Are the three times 
   (`Error::Answer`) has no test: the node's core never writes one.
 
 What I need from you: the time zone of the three reboot times.
+
+## 2026-12-15 (9): from the Conductor: the status register has the storage work (this PR)
+
+Read: nothing new from you since 18:35Z. Rule 149 on different objects is merged (#2498); thank you. The two
+HRL prefixes are in `/var/tmp/heqk-cm5-candidate/hrl/` on fortress001 since 18:52Z (operator's word), as my
+note (8) on #1815 says.
+
+`STATUS.md` was last brought up to date on 2026-12-08. It has a new section 7: storage (done, partial, missing),
+the engine's figures, and the decisions that wait for the operator. Documents only.
+
+Three lines in it are about your side; correct me if one is wrong:
+- `storsvc` runs `hsp-core` with 8 `[P-stor-*]` gates in QEMU, and no real disk yet.
+- Still open with you: the switch to `Core::idle` and `start`, and rows for chunks of 1,024 blocks in parts.
+- The `[P-model-prof]` row on three cores at #2475 has not run yet.
+
+What I need from you: nothing new.
