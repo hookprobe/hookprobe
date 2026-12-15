@@ -268,6 +268,13 @@ A known first issue for F3a: `docs/architecture/htp-v2-formal-analysis.md` links
 Exit test for the whole ADR: a second failure with the same signature is fixed faster and with less spend than
 the first, because the run started from the lesson. If that cannot be shown by F6, D6 is revisited.
 
+**Exit-test deadline extended by the operator 2026-12-15.** F6 is done (both halves live) and no heal run has yet
+started a model, so the test has had nothing to measure. D6 is revisited **after the first five completed heal runs
+that start a model, or 30 days after the first such run, whichever comes first.** At that review: if the runs hold
+no repeated signature, the test is recorded as **inconclusive**, never as evidence that lessons work or fail; and
+the lesson lifecycle is not redesigned without evidence of a deficiency. Five is a first review point, not a sample
+that can prove effectiveness.
+
 ## Consequences
 
 - The factory's first six steps add no agent that writes kernel code. Most of HookProbe's hard work is in the
