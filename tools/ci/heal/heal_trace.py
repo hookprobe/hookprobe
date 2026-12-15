@@ -136,6 +136,9 @@ def triage(jt, run: dict, top, out: dict, decisions: list, facts: dict, excerpt:
         attrs = dict(first, failed_event=_one_line(run.get("event"), 40),
                      failed_head_branch=_one_line(run.get("head_branch"), 100),
                      failed_run_attempt=str(run.get("run_attempt") or ""), failed_jobs=len(decisions))
+        if re.fullmatch(r"[0-9a-f]{40}", first["failed_head_sha"]):
+            # ADR 0085 A2.1: the join key, the commit whose run failed (a heal run is not a pull request run)
+            attrs["subject"] = {"commits": [first["failed_head_sha"]], "pr": None}
         outputs = []
         if top is not None:
             attrs.update(gate=top.get("gate"), category=top.get("category"), classified_action=top.get("action"),

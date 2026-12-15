@@ -945,6 +945,25 @@ the pull request's CI (g0, secrets scan, CodeQL) passes on real traces and files
 merger as the tests assume. A run still in progress when the week is collected is missed (dispatch again with its
 dates). Tests: `tools/factory/tests/test_archive.py`.
 
+## One trace identity (ADR 0085 A2)
+
+**Tools built 2026-12-15; not wired into any workflow yet** (`ci.yml`, `nightly.yml`, `build-heqk.yml`,
+`arm-gates.yml`, `metal.yml` and `release.yml` are protected paths and come in a later, reviewed step). Until then
+no `ci`, `metal` or `release` trace exists on GitHub, and `lineage` shows those links as missing.
+
+| Command | What it does |
+|---|---|
+| `trace.py ci-emit --results out/ci/gate-results.json --out DIR [--workflow W --run-id N --repo R --sha S --pr N]` | A2.2: a run of kind `ci` in `DIR/trace.jsonl`: `run.claimed` with `attrs.subject` (`{commits, pr}`, A2.1), one `gate.ran` per gate with the substrate from `GATE_SUBSTRATE` (a gate in no map, such as g6, claims none and says so in `attrs.substrate_unclaimed`, D9), and `run.ended`. Defaults come from GitHub's variables (`GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_WORKFLOW`, `GITHUB_SHA`, `GITHUB_REF`, the event file: a pull request run is about its head commit). Correlated `change:<pr>`, else `commit:<sha>`. Writes only a trace that validates; always exits 0 |
+| `trace.py metal-emit --bench FILE --out DIR [same options]` | A2.3: a run of kind `metal` whose `gate.ran` has `substrate: metal` and the bench's `device`, `board_revision`, `firmware`, `image_digest` (and `result`, optional `gate`, default g6). A field the bench does not report is `not_recorded` for that field and listed in `attrs.not_recorded`, never guessed. Always exits 0 |
+| `trace.py lineage (--commit SHA \| --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--ref R] [--no-git] [--json]` | A2.5, read-only: the chain of one change from the archive and the hand-committed traces: session reference (the `Session trace: session:<id> sha256:<head>` line of `--pr-body`, else "not referenced") → factory or heal run → pull request → CI gates (host, QEMU) → `human.merged` → ci and metal runs on the merge commit → release artifacts and signature. Each link is `observed`, `reconstructed` or `missing`; nothing is inferred. Joined by the commits and pull request of `attrs.subject`, `pr.opened`, `human.merged`, and a squash merge by the `(#N)` suffix of its subject on `--ref` (default `origin/main`; a revert is not the merge) |
+
+New in the envelope: run kinds `ci`, `metal`, `release`; `correlation_id` forms `change:<pr>` and `commit:<sha>`;
+`attrs.subject` on `run.claimed` (optional for factory and heal runs; heal's triage now sets it to the failed
+commit); `artifact.built` (`name`, `sha256`, `size`) and `artifact.signed` (actor `person:<login>`, `name`,
+`sha256`, `key_ids`, `signatures` as sha256 digests: it records the operator's signing, it does not perform it).
+The factory's own `run.claimed` sets no subject yet (it knows no pull request at the claim; its `pr.opened` already
+names the pull request). Tests: `tools/factory/tests/test_trace_identity.py`.
+
 ## Lessons (`lessons/`)
 
 One file per lesson, named `NNNN-short-slug.md`. A lesson is something a past run or review showed, with the
