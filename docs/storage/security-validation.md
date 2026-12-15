@@ -5,8 +5,8 @@
 
 | Test | Method | Required result | Guarantee | Evidence today |
 |---|---|---|---|---|
-| Server disk inspection | Store a known corpus; image the disk; search for any plaintext, name or key | Nothing found | G1 | None |
-| Network capture | Capture every packet of uploads, downloads and enrolment | No plaintext contents or names | G1 | None |
+| Server disk inspection | Store a known corpus; image the disk; search for any plaintext, name or key | Nothing found | G1 | **Partial, a simulated disk** (`hsp-client/tests/disk.rs`): 24 files in 32 versions (1.8 MB of text, tables and bytes like a photo's) go up sealed, a snapshot is taken, 8 are replaced and 4 deleted. The whole 16 MiB image is then searched for any 12 bytes in a row of any file's contents or name, of the namespace key and of the 32 object keys: nothing found. The search is checked: the same corpus stored unsealed is found, every kept file and name, and most deleted ones (the node wipes nothing it frees). Not a real drive; keys from a fixed seed; the sealing is a draft without a cryptographic review |
+| Network capture | Capture every packet of uploads, downloads and enrolment | No plaintext contents or names | G1 | **Not a capture**: the same test searches every message and data block the client handed to the node (what a transport would carry) and finds nothing of the corpus or the keys. There is no session layer under it and no enrolment to capture |
 | Server compromise simulation | A modified protocol server tries to read, alter, roll back, and insert a roster key | Reads fail; alterations and rollbacks detected; no device wraps a key to the inserted entry | G1, G5 | None |
 | Enrolment without device confirmation | Approve a device in Mission Control only | Session allowed, no namespace key obtained | G2 | None |
 | Device revocation | Revoke device A | A cannot connect or obtain the new epoch; B keeps working | G2 | None |
@@ -49,8 +49,10 @@ no personal data should be put on it.** Physical power-cut qualification is a se
 - Everything in the section above. Nothing in HookProbe Storage has had an independent review.
 
 ### Designed but not implemented
-- **End-to-end encryption and the key hierarchy.** No client exists, so nothing is encrypted yet: the node code
-  stores the bytes it is given.
+- **End-to-end encryption and the key hierarchy.** A draft of the object encryption exists as a client library
+  (`hsp-client`, feature `seal`: suite 1 of ADR 0081, tested through the node, no cryptographic review). The key
+  hierarchy above the namespace key does not: no device gets a key from another, and no client application
+  exists. The node code stores the bytes it is given.
 - The device roster and two-approval enrolment; revocation and key epochs; owner-signed checkpoints; the owner's
   signed recovery request for a locked snapshot.
 - The session layer under HSP (HTP v2, ADR 0083, is being built by another session), authentication,
