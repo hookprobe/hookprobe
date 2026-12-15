@@ -262,6 +262,9 @@ def blocked(jt, why: str, reason: str, **attrs) -> None:
 
 
 # ---------------------------------------------------------------- record
+LEAK_STATUS = "credential_leaked"   # heal.py's status when the agent's output held a model credential
+
+
 def heal_state(f: dict) -> tuple:
     """(state, op.status of run.ended, reason) from the record job's R_* values. Pure."""
     action, res = f.get("action", ""), {j: f.get(f"{j}_result", "") for j in JOBS}
@@ -291,6 +294,11 @@ def heal_state(f: dict) -> tuple:
     status = _one_line(f.get("heal_status"), 120) or "not reported"
     if f.get("invoked") != "true":
         return "not_attempted", "blocked", f"no model was started (heal: {status})"
+    if LEAK_STATUS in status.split(","):
+        # S2: the agent's output, change or re-gate held a model credential (heal.py credential_leaked). Nothing
+        # was kept; it is a decision for a person (rotate the credential), as a leaked secret in triage is.
+        return "escalated", "blocked", ("the agent's output held a model credential: nothing was kept or proposed; "
+                                        "a person rotates the credential")
     if res["propose"] == "success":
         return "proposed", "ok", "draft pull request opened; a person reviews and merges"
     if res["regate"] == "success" and (f.get("review_verdict") == "refuse" or f.get("review_state") == "flawed"):

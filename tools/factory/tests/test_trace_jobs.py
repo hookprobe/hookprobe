@@ -170,7 +170,8 @@ class Credentials(Scratch):
         self.assertFalse(TR.holds_secret("nothing", {}))
 
     def test_the_list_is_run_py_s_and_the_gateway_s(self):
-        self.assertEqual(set(TR.CREDENTIAL_ENV), set(run.CREDENTIAL_ENV) | {"ANTHROPIC_AUTH_TOKEN"})
+        self.assertEqual(TR.CREDENTIAL_ENV, run._safety().CREDENTIAL_ENV)   # one list: tools/ci/heal/agent_safety.py
+        self.assertEqual(TR.SECRET_MIN, run._safety().SECRET_MIN)
         self.assertIn(gateway.TOKEN_ENV, TR.CREDENTIAL_ENV)
         self.assertIn("ANTHROPIC_AUTH_TOKEN", gateway.model_env({"on": True, "base_url": "u", "model": "m", "token": "t"}))
 
