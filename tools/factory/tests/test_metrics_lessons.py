@@ -66,6 +66,13 @@ class Section(unittest.TestCase):
         p = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], capture_output=True, cwd=FACTORY)
         if p.returncode:
             self.skipTest("no origin/main")
+        # A shallow clone (actions/checkout's default fetch-depth 1) has origin/main but not December's history:
+        # the month's base commit cannot be found and the events come back empty (main went red on g0, #2497).
+        # Skip unless the commit before the month is actually there.
+        base = subprocess.run(["git", "rev-list", "-1", "--before=2026-12-01T00:00:00Z", "origin/main"],
+                              capture_output=True, text=True, cwd=FACTORY)
+        if base.returncode or not base.stdout.strip():
+            self.skipTest("origin/main is shallow: no commit before 2026-12-01")
         got = metrics.month_lessons("2026-12", metrics.run_cmd, "origin/main")
         self.assertIn("0005", {d["id"] for d in got})
 
