@@ -86,6 +86,24 @@ pub enum Error {
     /// The node answered from a root older than one this client has seen ([`Newest`]): the highest seen, and
     /// the one answered.
     Rollback { seen: u64, answered: u64 },
+    /// The node answered an older generation of one object than this client knows of ([`Download::at_least`],
+    /// [`not_older`]): the one known, and the one answered. Nothing of that answer is to be used.
+    Stale { known: u64, answered: u64 },
+}
+
+/// One object's generation as the node answered it, against the one the caller's index holds for that object:
+/// older is [`Error::Stale`]. For a list's entries; a download checks it by itself ([`Download::at_least`]).
+///
+/// - A generation only grows while an object lives: every replacement is `base + 1`.
+/// - **An object deleted and stored again begins at 1.** The shell that deletes an object takes it out of its
+///   index, so it holds no floor for it. A device that did not see the deletion gets `Stale` for the new
+///   object: with the owner's signed checkpoints (not built) it could tell the two apart; until then it treats
+///   `Stale` as "ask the owner", never as bytes to show.
+pub fn not_older(known: u64, answered: u64) -> Result<(), Error> {
+    if answered < known {
+        return Err(Error::Stale { known, answered });
+    }
+    Ok(())
 }
 
 /// The newest root generation this client has seen from its node (`hsp-v1-spec.md`, section 9).
@@ -99,7 +117,9 @@ pub enum Error {
 ///   it again ([`Newest::from`]). A client that starts from 0 after every restart notices nothing.
 /// - **What it does not catch:** a node that keeps its root generation growing while it serves an older version
 ///   of one object, and a first contact (nothing seen yet). The first needs the owner's signed checkpoints,
-///   which are not built; until then a shell also keeps each object's generation in its index and compares.
+///   which are not built; until then a shell also keeps each object's generation in its index and gives it to
+///   [`Download::at_least`] and [`not_older`], which refuse an older one. That covers the objects this device
+///   has seen, not ones only another device has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Newest(u64);
 
@@ -1107,12 +1127,14 @@ pub struct Download {
     /// Taken up again: the first chunk to ask for, and the generation the object must still have.
     start: u16,
     expect: Option<u64>,
+    /// The generation the caller's index holds: an older one is refused.
+    floor: u64,
 }
 
 impl Download {
     /// A download of `object`, in parts of at most `window` blocks.
     pub fn new(client: Client, object: u32, window: u32) -> Self {
-        Self { client, object: u64::from(object), window: window.max(1), state: Down::Info, request: None, generation: 0, chunks: 0, hasher: Sha256::new(), start: 0, expect: None }
+        Self { client, object: u64::from(object), window: window.max(1), state: Down::Info, request: None, generation: 0, chunks: 0, hasher: Sha256::new(), start: 0, expect: None, floor: 0 }
     }
 
     /// A download taken up again: the record, then the chunks from `chunk` on. The caller has chunks
@@ -1125,6 +1147,15 @@ impl Download {
     ///   still checked as a whole at the end.
     pub fn resume(client: Client, object: u32, window: u32, generation: u64, chunk: u16) -> Self {
         Self { start: chunk, expect: Some(generation), ..Self::new(client, object, window) }
+    }
+
+    /// Refuse an object older than `generation`, the one the caller's index holds for it: the record is then
+    /// answered [`Error::Stale`] and no chunk is asked for. A node that serves an older version of one object
+    /// while its root generation grows is caught here and not by [`Newest`].
+    #[must_use]
+    pub fn at_least(mut self, generation: u64) -> Self {
+        self.floor = generation;
+        self
     }
 
     /// The client, with its request numbers moved on.
@@ -1183,6 +1214,10 @@ impl Download {
                 let chunks = u16::try_from(chunks).map_err(|_| Error::Answer)?;
                 (self.generation, self.chunks) = (generation, chunks);
                 self.request = None;
+                if let Err(stale) = not_older(self.floor, generation) {
+                    self.state = Down::Over;
+                    return Err(stale);
+                }
                 if self.expect.is_some_and(|g| g != generation) {
                     self.state = Down::Over;
                     return Err(Error::Changed);

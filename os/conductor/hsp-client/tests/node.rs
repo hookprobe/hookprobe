@@ -863,3 +863,76 @@ fn a_node_that_serves_an_older_state_is_refused() {
     // A client that kept nothing notices nothing: the value has to outlive the session.
     assert_eq!(Newest::default().see(answered), Ok(()));
 }
+
+/// The case [`hsp_client::Newest`] does not catch: the node's root generation keeps growing, and it serves an
+/// older version of one object. The generation the client's index holds for that object catches it.
+#[test]
+fn a_node_that_serves_an_older_version_of_one_object_is_refused() {
+    use hsp_client::{not_older, status, Listing, Newest};
+    let root = |n: &mut Node, client: &mut Client| {
+        let mut msg = vec![0u8; 256];
+        let (len, request) = client.storage_status(&mut msg).unwrap();
+        status(&n.call(&msg[..len], &[]).0, request).unwrap().root_generation
+    };
+    let mut n = node();
+    // Object 1 in its first version, and the disk as it is then.
+    let (g, client) = up(&mut n, Client::new(1), 1, 0, &mut Chunks(vec![chunk(2, 1)]), |_, _| false);
+    assert_eq!(g, Ok(1));
+    let old = n.fs.dev_mut().blocks.clone();
+    // The owner replaces it twice. The client's index holds generation 3; it has seen this root.
+    let (g, client) = up(&mut n, client, 1, 1, &mut Chunks(vec![chunk(2, 2)]), |_, _| false);
+    assert_eq!(g, Ok(2));
+    let (g, mut client) = up(&mut n, client, 1, 2, &mut Chunks(vec![chunk(2, 3)]), |_, _| false);
+    assert_eq!(g, Ok(3));
+    let mut newest = Newest::default();
+    newest.see(root(&mut n, &mut client)).unwrap();
+    let known = 3;
+
+    // The node goes back to the old disk and makes its root generation grow past what the client saw, with
+    // commits that leave object 1 alone. Its answers are well formed.
+    let mut lying = mounted(Ram { blocks: old });
+    let mut c = Client::new(1);
+    let mut o = 100;
+    while root(&mut lying, &mut c) <= newest.get() {
+        let (g, next) = up(&mut lying, c, o, 0, &mut Chunks(vec![chunk(1, 7)]), |_, _| false);
+        assert_eq!(g, Ok(1));
+        (c, o) = (next, o + 1);
+    }
+    assert_eq!(newest.see(root(&mut lying, &mut c)), Ok(()), "the root alone shows nothing");
+
+    // Without the index: the old version comes down as if it were the object. This is the gap.
+    let (generation, _, chunks) = down(&mut lying, c, 1, |_| false).unwrap();
+    assert!((generation, &chunks[0]) == (1, &chunk(2, 1)));
+    // With it: refused at the record, before any chunk is asked for.
+    let before = lying.calls;
+    let mut d = Download::new(c, 1, WINDOW).at_least(known);
+    let mut msg = vec![0u8; 4096];
+    let s = d.next(&mut msg).unwrap().unwrap();
+    let (answer, data) = lying.call(&msg[..s.msg], &[]);
+    assert_eq!(d.answer(&answer, &data).err(), Some(Error::Stale { known: 3, answered: 1 }));
+    assert_eq!(d.next(&mut msg).unwrap().map(|s| s.msg), None, "nothing more is asked");
+    assert_eq!(lying.calls - before, 1);
+    // A list's entries are checked the same way.
+    let mut l = Listing::new(c, 0);
+    let len = l.next(&mut msg).unwrap().unwrap();
+    let answer = lying.call(&msg[..len], &[]).0;
+    let listed: Vec<(u32, u64)> = l.answer(&answer).unwrap().map(|e| (e.object, e.generation)).collect();
+    assert_eq!(listed[0], (1, 1));
+    assert_eq!(not_older(known, listed[0].1), Err(Error::Stale { known: 3, answered: 1 }));
+
+    // The honest node: the same floor passes, and so does a newer version than the index holds.
+    let (generation, _, chunks) = {
+        let mut d = Download::new(client, 1, WINDOW).at_least(known);
+        let (mut generation, mut chunks) = (0, vec![]);
+        while let Some(s) = d.next(&mut msg).unwrap() {
+            let (answer, data) = n.call(&msg[..s.msg], &[]);
+            match d.answer(&answer, &data).unwrap() {
+                Got::Info { generation: g, .. } => generation = g,
+                Got::Part { .. } => chunks.extend(data),
+            }
+        }
+        (generation, (), chunks)
+    };
+    assert!((generation, &chunks) == (3, &chunk(2, 3)));
+    assert_eq!((not_older(3, 3), not_older(3, 4), not_older(0, 1)), (Ok(()), Ok(()), Ok(())));
+}

@@ -88,9 +88,16 @@ node. A client shell uses the platform's own interfaces because the system loads
     the client saw, and the client refuses the answer. Tested by putting an older copy of the disk back.
   - The shell must store the value with the node's identity and start from it again. A client that starts from
     0 notices nothing.
-  - Not caught: a node that keeps its root generation growing and serves an older version of one object; and a
-    device's first contact. Both need the owner's signed checkpoints, which wait for key distribution. Until
-    then a shell keeps each object's generation in its index and compares.
+  - Caught for objects this device has seen (2026-12-15): a node that keeps its root generation growing and
+    serves an older version of one object. The shell gives the generation its index holds to
+    `Download::at_least`, and checks a list's entries with `not_older`; an older one is `Error::Stale`, at the
+    object's record, before any chunk is asked for. Tested with a node put back on an old disk whose root
+    generation was then made to grow.
+  - `Stale` also comes when another device deleted an object and stored it again (a new object begins at
+    generation 1). The shell cannot tell the two apart without the owner's signed checkpoints; it asks the
+    owner and shows nothing of the answer.
+  - Not caught: an older version of an object only another device has seen, and a device's first contact.
+    Both need the owner's signed checkpoints, which wait for key distribution.
 - **Not in it:** key distribution, revocation and recovery, the local index, and any transport. A
   listing is not one consistent view: the namespace can change between pages, and each page says the root
   generation it was read in. The download's own hash check catches damage between the node's disk and the client; that the
