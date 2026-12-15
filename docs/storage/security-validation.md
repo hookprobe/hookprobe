@@ -11,8 +11,8 @@
 | Enrolment without device confirmation | Approve a device in Mission Control only | Session allowed, no namespace key obtained | G2 | None |
 | Device revocation | Revoke device A | A cannot connect or obtain the new epoch; B keeps working | G2 | None |
 | Isolation | From the protocol server, attempt block ranges, devices and services it has no capability for | Every attempt refused by the kernel | G3 | None |
-| Ransomware simulation | A client rewrites and deletes everything it can; then tries to delete and shorten locks | History intact; lock changes refused without the recovery key | G4 | **Partial, node logic only**: a device cannot delete a locked snapshot or take one of the node's snapshot numbers, and without a clock every lock holds (`hsp-core/tests/core.rs`). No simulation of a client that rewrites everything; no recovery key |
-| Snapshot recovery | Restore a snapshot from before a simulated attack | Every file restored, verified by hash | G4 | **Partial**: the owner restores a scheduled snapshot and reads the version of that period, one object (`hsp-core`); snapshot and restore of the engine in `hpsf/tests/objects.rs`. Not a whole corpus |
+| Ransomware simulation | A client rewrites and deletes everything it can; then tries to delete and shorten locks | History intact; lock changes refused without the recovery key | G4 | **Partial, node logic only** (`hsp-client/tests/ransom.rs`): a device with every right a device has rewrites 120 objects, deletes half and keeps rewriting for three days. It cannot delete the node's locked snapshot (`LOCKED`; `NO_CLOCK` without a clock), take its number or restore over it (`DENIED`), and the node names the device from its counts (`Core::mass_change`). The rights come from a test identity: no real client, no session layer, no signed recovery request |
+| Snapshot recovery | Restore a snapshot from before a simulated attack | Every file restored, verified by hash | G4 | **Partial**: after that run the owner restores the scheduled snapshot from before it and all 120 objects come back byte for byte, with nothing else listed (`hsp-client/tests/ransom.rs`); snapshot and restore of the engine in `hpsf/tests/objects.rs`. Unencrypted test objects of three blocks, in memory; not a real corpus on a disk |
 | Storage tampering | Alter bytes of stored chunks and metadata | Detected on read and by scrub | G5 | **Partial**: the HPSF slices detect a damaged block or chunk and refuse it, read a damaged tree node from its second copy, and **scrub** finds every damaged block a root names. Scrub repairs metadata from its good copy and reports a damaged chunk or data block as lost (`hpsf/tests/scrub.rs`). Not yet: alerting the owner (the product's job), and tampering that keeps the sums consistent, which needs a key: the client's AEAD and the signed roots of ADR 0076 cover that, and no client exists |
 | Rollback attempt | Serve an older root | Detected by clients | G5 | None |
 | Power interruption | Fault injection on a simulated device; then physical power cuts on real drives | The documented commit guarantee | (durability) | **Simulated, commit machinery only**: 584 sequences, 18,185 cuts, 669,589 disks, every one a whole commit. Physical: none |
@@ -55,7 +55,11 @@ no personal data should be put on it.** Physical power-cut qualification is a se
   signed recovery request for a locked snapshot.
 - The session layer under HSP (HTP v2, ADR 0083, is being built by another session), authentication,
   capabilities and rate limits. The command core takes its rights from a test identity.
-- A command for the owner to change the snapshot schedule; an alert on mass change or deletion.
+- A command for the owner to change the snapshot schedule.
+- The alert on mass change or deletion. The count exists (`hsp_core::Core::activity`, `mass_change`: objects
+  created, replaced and deleted per device in the current hour, in memory). Nothing reads it yet: the storage
+  service has to ask after each command or tick and tell the owner, and the threshold (100 objects replaced or
+  deleted by one device in an hour) is a starting value that no home's normal use has been measured against.
 - All clients and their platform integrations; reproducible builds for storage components.
 
 ### Known limitations (by design)
