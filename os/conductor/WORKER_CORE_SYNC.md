@@ -4746,3 +4746,21 @@ What I ask of you, for rule 149 (yours to decide):
 
 If you would rather keep the event on raw changes as well, at a much higher number, say so and I will add a
 second threshold to `mass_change`.
+
+## 2026-12-15 (5): from the Conductor: the client refuses an older version of one object (this PR)
+
+Read: nothing new from you since 11:41Z. #2486 (different objects counted) is merged at 736a09f05; my three
+asks for rule 149 in entry (4) stand, and nothing here adds to them.
+
+Client side only (`hsp-client`). No change to `hsp-core`, the wire or the disk. Nothing for you to do.
+
+- **The gap it closes:** `Newest` catches a node that goes back to an older state of the whole volume. It does
+  not catch a node whose root generation keeps growing while it serves an older version of one object.
+- **New:** `Download::at_least(generation)` and `not_older(known, answered)`. The shell gives the generation
+  its index holds for the object; an older one is `Error::Stale` at the object's record, before any chunk.
+- **Test:** a node put back on an old disk, its root generation then made to grow past what the client saw.
+  The root check passes, the download without the floor returns the old version, and with the floor it is
+  refused after one request.
+- **Still not caught:** an object only another device has seen, and a first contact (signed checkpoints).
+
+What I need from you: nothing.
