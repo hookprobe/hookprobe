@@ -1,0 +1,217 @@
+<!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
+# Software factory: remaining gaps and a phased build plan (2026-12-15)
+
+Status: **proposal for the operator.** Nothing here is decided; each phase lists the decisions it needs.
+Basis: `main` at `c0792a04c` (2026-12-15), an investigation of every factory ADR, doc, workflow and tool, read-only
+`gh` queries, and an external review of the factory, each of whose claims was checked against the repository
+(section 1). Canon: ADR 0084 (the factory), ADR 0085 (trace contract), ADR 0087 (run view), ADR 0063 (gate spine
+and heal loop).
+
+**Where the factory stands.** Three task types (`docs-fix`, `mc-ui-fix`, `cleanup`) have each run live, every run
+is traced (traces 0001–0008 in `docs/factory/traces/`), every type has an evaluation fixture run from a trusted copy, a
+weekly finder files cleanup issues, and a monthly workflow files the D9 report (November filed as #2481). What is
+recorded is **how an instrumented task executed**. What is not recorded: the rest of engineering (sessions, CI,
+metal, releases), **why decisions were made**, and evidence that outlives GitHub's 90 days.
+
+---
+
+## 1. The external review, checked
+
+| # | Review claim | Verdict | Evidence |
+|---|---|---|---|
+| 1 | Interactive sessions are outside the trace contract | true | ADR 0085 D10; `.claude/hooks/cortex_emit.py` writes schema-1 events; `tools/ci/cortex/ci_to_cortex.py` is a separate schema-1 producer (ci.yml, nightly.yml) |
+| 2 | CI, nightly, metal and dispatched hardware runs are not part of any trace | true | only `factory.yml` and `autoheal.yml` emit; the schema's metal fields (`device`, `board_revision`, `firmware`, `image_digest`) are required for `substrate: metal`, and nothing emits it |
+| 3 | No decision events; ADRs and discussions are not linked into traces | true | the closed event list (`trace.py`) has none; `human.merged`/`human.closed` are emitted only by `trace.py reconstruct`, so no live trace records the person's merge |
+| 4 | Retention is 90 days; long-term traces are committed by hand | true | ADR 0085 D7, `retention-days: 90` |
+| 5 | Trace heads are hash chains, not signatures | true | ADR 0085 D7 "Not signed" |
+| 6 | A digest does not keep the bytes retrievable | true | `files/<sha256>` exist only in the 90-day artifact; committed traces carry `trace.jsonl` only |
+| 7 | The viewer is one run plus an index | true | `view.py`: `render`, `index`, `watch`; ADR 0087 D5 |
+| 8 | Status drift in the records | true, and wider than the review found | section 2, group R |
+
+The review's conclusion stands: **execution traceability is substantially built; a unified engineering history and
+decision replay are not.** Two constraints it does not mention are added in section 3 (confidential material, and
+what a public repository may hold).
+
+---
+
+## 2. Gap register
+
+Ids are stable; the plan in section 4 refers to them. "Buildable" means no event or decision is needed.
+
+### S — security (buildable)
+
+| Id | Gap | Evidence | Fix |
+|---|---|---|---|
+| S1 | **The evaluation fixture can be defeated at run time for a g3 type.** In `factory.yml` `regate`, the gates step (g3: builds and runs the agent-written UI code) runs **before** the eval step and the trace emit, as the same runner user. Code run by the gate can overwrite `$RUNNER_TEMP/trusted/` (fixture, `run.py`) and the trace tool, pass the fixture, and forge `gate.ran` events; it can also rewrite protected files on disk (the guard checks the diff). `autoheal.yml` `regate` has the same exposure for its trace emit. Review and a person's merge still stand. | regate steps 15 (gates) → 16 (eval) → 17 (trace) | Judge before executing: guard, scope, fixture and their trace events first; then the gates, in a **separate job** that receives the patch and emits only its own `gate.ran`. A drill mutation proves a gate cannot change the fixture's verdict. |
+| S2 | **The heal agent's output is never checked for a leaked credential.** It runs `Bash(python3:*)`/`Bash(cargo:*)` in a process holding the model credential; the factory's `leaked()` has no heal counterpart. | `tools/ci/heal/heal.py` (no leak check); `run.py leaked()` | Apply `leaked()` to the heal patch and notes before upload; drill a planted key. |
+| S3 | Unverified: whether the author's `Read` tool can read outside the worktree (e.g. `/proc/self/environ`). | — | Test in a drill with a stand-in key; if it can, deny it by settings, not by prompt. |
+| S4 | `AUTOFIX_TOKEN` scope cannot be checked from the repository (a PAT ignores job `permissions:`). | — | Operator confirms: fine-grained, this repo only, Contents + Pull requests RW, an expiry. |
+
+### B — bugs (buildable)
+
+| Id | Gap | Evidence | Fix |
+|---|---|---|---|
+| B1 | **`metrics.py` undercounts heal runs.** It lists the newest 500 runs, then drops skipped ones. December already has 2,500 autoheal runs (132 successful), so the 2027-01-01 report would miss most of the month. | `metrics.py fetch` (`--limit 500`) | List per conclusion (or per day window) and paginate; test with a stand-in of more than 1,000 runs. **Must land before 2027-01-01.** |
+| B2 | Two tests break when a flawed, second-attempt or reconstructed trace is committed. | `test_metrics.py` asserts "Reconstructed traces: 1" and "N of N (100%)" | Compute both expectations from the files. |
+| B3 | Stale consumer references: `ci_to_cortex.py` and `.claude/hooks/cortex-emit.sh` point at the removed `hookprobe-evidence` binary. | ADR 0085 context | Point them at the trace contract (phase 3) or say plainly that nothing consumes them. The `.claude/` half is a protected path: operator PR. |
+
+### R — stale records (buildable; one docs PR plus one protected-file PR)
+
+The evidence shows these happened; the text says they have not:
+
+- `docs/factory/README.md`: "has not yet run on GitHub"; independent review "not yet seen"; the gateway "not known whether a free model can drive tool calls" (it drove 4–9 per run); "no run has started a model"; T1 "not yet seen live"; T3 partly; lesson lifecycle events "not yet seen" (seen in CI run 49350490150); the monthly report "has not been filed" (#2481); the path-overlap section (the no-overlap path is live; only the blocking paths are drilled-only).
+- `docs/factory/traces/README.md`: "T1 is built and drilled, not yet seen in a live run"; and two lines contradict each other on whether `files/` is committed (it is not).
+- `.github/workflows/factory.yml` header: "NOT YET RUN ON GITHUB" (protected file: reviewed PR).
+- ADR 0084: F3 "never executed on GitHub"; F2b factory side; P2 wording on the first D9 report (November's is filed; December's is the first with traced runs); D4 says `metal.yml` is dispatch-only, but it has a nightly schedule.
+- ADR 0085: T5 counts; status still Proposed (decision D1). ADR 0087: "three traces exist" (eight); status Proposed (D1).
+- Lesson 0002: "still open: the UI specs are editable" (closed 2026-12-14).
+- `docs/factory/spend-estimate-2026-12.md` and `tools/factory/cost.py`: "no run has produced usage" (every live trace has; only a priced cost is unproven); recommendation 4 is overtaken.
+- `CLAUDE.md` and three `.claude/agents/*.md` still describe `legacy/linux-tier/` (removed 2026-11-20). Protected: operator PR.
+
+### O — open and buildable
+
+| Id | Gap | Fix |
+|---|---|---|
+| O1 | Brace paths (`a/{b,c}.rs`) are not judged by the fixture or the finder | Expand braces before judging; tests both ways |
+| O2 | One open proposal per issue is not checked | At the claim, refuse a second run while a `factory/<type>-<issue>-*` PR is open |
+| O3 | The late overlap check in `propose` leaves no trace event | Emit `guard.checked` (actor `guard:overlap`) with its result |
+| O4 | The early-overlap **blocking** path and heal's `already_proposed` route are drilled only | The first can be shown cheaply now (a second issue naming a file an open factory PR touches: it stops at the claim, no model); the second waits on E1 |
+| O5 | The person's merge is not in live traces (`human.merged` only from reconstruction) | A small `pull_request: closed` workflow on `factory/*` and `autofix/*` branches appends `human.merged`/`human.closed` (who, when, merge id) to the run's trace store (needs phase 2's store) |
+| O6 | The declared path set is not enforced as the patch's scope | Buildable, but it changes behaviour (a correct fix in a second file would block): decision D7 |
+
+### E — waits on an event (nothing to build; watch)
+
+| Id | Item | Trigger |
+|---|---|---|
+| E1 | Heal loop's model → regate → review → propose path; F2a (lessons in the heal prompt); `already_proposed`; T3 complete | a real job failure on `main`; the recent triage runs saw only cancelled runs |
+| E2 | A run stopped by its turn or tool-call limit | a run that needs more than 25 turns / 60 tool calls (highest so far 10 / 9) |
+| E3 | A live evaluation-fixture failure | a model patch that fails a check |
+| E4 | The scheduled cleanup finder | Monday 2026-12-21 06:17 UTC |
+| E5 | The first D9 report with traced runs | 2027-01-01 07:23 UTC, **after B1** |
+
+### D — operator decisions
+
+| Id | Decision | Options (recommendation first) |
+|---|---|---|
+| D1 | ADR 0085 and ADR 0087 status | accept both (built and live); or keep Proposed with a reason |
+| D2 | **ADR 0084's exit test is due.** It says D6 (lessons) is revisited if the repeated-signature test cannot be shown by F6. F6 is done; no heal model run exists, so it cannot be shown. | extend the deadline to "after the first N real heal runs" (recommended: no failure has occurred to measure); or revisit D6 now |
+| D3 | Long-term trace and artifact store (ADR 0085 Open 1) | see phase 2 |
+| D4 | Signed trace checkpoints and who holds the key (ADR 0085 Open 2) | see phase 2 |
+| D5 | Reviewer read access to the repository | keep diff-only (recommended until S3 is answered); or read-only file access |
+| D6 | A token so the cleanup finder labels its own issues | keep a person in the loop (recommended for now); or a fine-grained token |
+| D7 | Enforce the declared path set as scope (O6) | warn in the PR body only (recommended); or block |
+| D8 | `OWNERSHIP.md` §5 (stale hand-kept claims; no code reads it) | retire it in favour of the claim-time overlap check (recommended); or encode people's claims as data |
+| D9 | Lesson lifecycle events: written, read by nothing | feed them to `metrics.py` (recommended); keep as record; or drop |
+| D10 | Dollar spend is unmeasured on the free model | accept "not measured" while free (recommended); or a priced key / gateway-reported cost |
+| D11 | Candidate lessons 0001–0004 | promote or reject each, in a reviewed PR |
+| D12 | Scope of decision provenance and session tracing (phases 3–4) | as section 3's constraints; or narrower |
+
+### A — architecture gaps (the review's main point)
+
+| Id | Gap |
+|---|---|
+| A1 | No common trace identity across sessions, ordinary CI, nightly, QEMU, metal, release and signing (review gap A/B) |
+| A2 | No decision provenance: proposal, alternatives, evidence, objections, revisions, the person's acceptance, supersession (review P0) |
+| A3 | No durable evidence: traces and `files/` expire after 90 days; long-term copies are hand-committed and lack `files/` |
+| A4 | No signed checkpoints: a hash chain detects edits, not a wholesale replacement of both trace and digest |
+| A5 | No cross-trace lineage: decision → implementation → test → release is not queryable |
+| A6 | No cross-run explorer: the view is one run at a time |
+
+---
+
+## 3. Constraints on the architecture work (phases 2–5)
+
+1. **Extend ADR 0085, never fork it.** One envelope (`hookprobe.factory.event/1`), new event names and correlation
+   fields only. JSONL plus SQLite plus content-addressed files; no new platform (no NATS, no ClickHouse).
+2. **A recommendation is never a decision.** A `decision.accepted` event names the person who accepted it and is
+   written only from that person's own act (an ADR status change merged by them, a review approval). An agent's
+   output is `alternative.proposed` or `objection.raised` with an agent actor.
+3. **The repository is public.** Business, legal and commercial deliberation (trade marks, licensing negotiation,
+   customers) never enters a public trace. Provenance may cite such evidence by digest and a neutral label held
+   elsewhere; it never quotes it. The same rule governs session tracing: a session's content is not published;
+   at most its identity, timing and the artifacts it changed.
+4. **Observed, reconstructed, inferred and missing stay distinct** (ADR 0085 D8 `not_recorded`). A reconstructed
+   decision history says which events were reconstructed and from what.
+5. **The view stays out of Mission Control** (ADR 0087): engineering tooling, self-contained pages.
+
+---
+
+## 4. Phased build plan
+
+Each phase ends with a live proof, not a drill alone. Phases 0–1 are small and can run back to back; phases 2–5
+each start with an ADR or an amendment, reviewed by the operator before code.
+
+### Phase 0 — correctness and safety (now; before 2027-01-01)
+- **S1** judge before executing: split `regate` so the patch is judged (guard, scope, fixture, their events) before
+  any gate runs it; gates in their own job. Same order in `autoheal.yml`. New drill mutation.
+- **S2** heal leak check; **S3** the `Read`-outside-worktree test.
+- **B1** heal-run listing in `metrics.py` (must precede E5). **B2** count-independent tests.
+- **R** the stale-records sweep (one docs PR; the `factory.yml` header and `CLAUDE.md`/agents as operator PRs).
+- Exit: S1's mutation caught; a planted-key drill caught; `metrics.py` counts every December heal run against the
+  API's `total_count`; no status line in the factory docs contradicts a recorded run.
+- Decisions to take alongside: **D1, D2.**
+
+### Phase 1 — finish the factory's own loop (days)
+- **O1** brace paths, **O2** one proposal per issue, **O3** overlap event; **O4** prove the early-overlap block live
+  (no model is started).
+- Decisions **D5–D11** recorded (in ADR 0084 or the factory README), and acted on where they change code.
+- Exit: every factory guard has either a live proof or a named event it waits on (group E).
+
+### Phase 2 — durable, signed evidence (ADR 0085 amendment; A3, A4, O5)
+- A store outside the 90-day artifact: the recommended shape is the `record` job opening a small PR (or pushing
+  to a dedicated `factory-traces` branch) with `trace.jsonl` **and** `files/`, size-capped, so history lives in
+  git; large artifacts by digest in release assets. Decision **D3**.
+- Signed checkpoints: a periodic signature over the set of trace heads, with the hybrid scheme the project
+  already uses (`os/build/heqk-sign`, Ed25519 + SLH-DSA), key held outside the repository by the operator.
+  Decision **D4**. A verifier in `trace.py verify --checkpoint`.
+- **O5** the person's merge appended to the run's stored trace.
+- Exit: a run older than 90 days still renders with its files; a replaced trace fails checkpoint verification.
+
+### Phase 3 — one trace identity across engineering (A1; decision D12)
+- A correlation contract: `correlation_id` by change (PR or commit), so factory runs, ordinary `ci.yml`, `nightly.yml`,
+  QEMU (`validate.sh`, `mc-e2e.sh`), `metal.yml` and `release.yml` all emit envelope events joinable by change.
+  `ci_to_cortex.py` moves to the envelope (B3).
+- Metal: `metal.yml` emits `gate.ran` with `substrate: metal` and the required `device`, `board_revision`,
+  `firmware`, `image_digest`.
+- Sessions: the hook emits **identity and artifacts only** (session id, start/end, files changed, PR opened), never
+  content (section 3.3); protected path, operator PR.
+- Exit: one real change followed from session to PR to CI to QEMU to metal to release in one query.
+
+### Phase 4 — decision provenance (new ADR 0088; A2)
+- ADR 0088 "Decision provenance and historical replay": events `decision.opened`, `alternative.proposed`,
+  `evidence.admitted`, `experiment.completed`, `objection.raised`, `decision.revised`, `decision.accepted`,
+  `decision.rejected`, `decision.superseded`; a `decision_id` per ADR; each event names its actor, parent event,
+  evidence digests and ADR revision (git blob id). Rule 3.2 enforced by the validator.
+- Producers: ADR file history (each commit to an ADR is a revision), PR reviews and comments on ADR PRs (public
+  only), linked traces and gate runs as evidence.
+- **Proof of concept before building further:** reconstruct one real decision end to end. The recommended
+  candidate is ADR 0084 itself (proposal, the external reviews, revisions, acceptance on 2026-12-13, and the
+  implementation PRs and live traces that validated it), marking each event observed or reconstructed.
+- Exit: the reconstructed decision validates, and every `decision.accepted` names a person and links their act.
+
+### Phase 5 — lineage and the Engineering Timeline (A5, A6; ADR 0087 amendment)
+- A lineage index: SQLite rebuilt from the JSONL store (decision → trace → patch → PR → gate → release).
+- The explorer: a self-contained page set (per ADR 0087) with two replay modes, **execution** (exists today) and
+  **decision**, linked both ways; observed, reconstructed and missing drawn differently.
+- Exit: from an ADR, navigate to its revisions, evidence, objections, acceptance, implementing runs, tests and any
+  superseding decision; from a failing gate, back to the decision it tested.
+
+### Watch list (group E)
+Nothing to build. Record each in the trace store and ADR rows when it happens; E5 depends on B1.
+
+---
+
+## 5. Recommended order and size
+
+| Phase | Size | Gate to start |
+|---|---|---|
+| 0 | ~1–2 days | none (S1, B1 first) |
+| 1 | ~1–2 days | D5–D11 answered |
+| 2 | ~1 week | D3, D4 answered; ADR 0085 amendment accepted |
+| 3 | ~1–2 weeks | D12; phase 2 store exists |
+| 4 | ~1 week + PoC | ADR 0088 accepted; PoC reviewed before any producer is built |
+| 5 | ~1–2 weeks | phases 2–4 |
+
+The order puts safety and the January report first, then the factory's own loose ends, then durability (without
+it nothing later is worth recording), then breadth (A1) and depth (A2), and the explorer last, so it draws
+records that exist rather than inventing them.
