@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0087 — Factory run view: a self-contained page per trace, outside Mission Control
 
-**Status:** 🟡 **Proposed 2026-12-14.** Acceptance is the operator's. It decides the question
+**Status:** ✅ **Accepted by the operator 2026-12-15** (proposed 2026-12-14; V0 and V1 live, a page published with
+each run since trace 0004). **Scope of acceptance:** execution replay of one run. Decision replay (proposal,
+alternatives, evidence, objections, revisions, a person's acceptance) and a cross-run history are outside it
+(gaps A2, A5, A6 in `docs/factory/gaps-and-build-plan-2026-12.md`). It decides the question
 [ADR 0085](0085-factory-trace-contract.md) D10 left open ("where the live view lives") and follows the operator's
 order of 2026-12-13: traceability first, the view only once real traces exist. Three exist now
 (`docs/factory/traces/0001`–`0003`). It extends ADR 0085 and [ADR 0084](0084-software-factory-and-lessons.md); it

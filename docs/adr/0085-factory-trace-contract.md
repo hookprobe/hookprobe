@@ -1,8 +1,12 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0085 — Factory trace contract: one trace per run, a versioned event envelope, artifact digests and real run limits
 
-**Status:** 🟡 **Proposed 2026-12-13.** The operator set the direction the same day ("take this direction",
-after two external reviews of the factory). Acceptance is the operator's. It extends
+**Status:** ✅ **Accepted by the operator 2026-12-15, as the v1 factory execution-trace contract** (proposed
+2026-12-13; the operator set the direction that day, "take this direction", after two external reviews of the
+factory). Accepted on live evidence: traces 0002–0008 in `docs/factory/traces/` (T1, T2, T4 live; T3's trigger and
+record path live, its model path not yet). **What acceptance does not claim:** that engineering outside factory and
+heal runs is traced (sessions, ordinary CI, QEMU, metal and releases are not; gap A1), or that evidence outlives
+90 days or is signed. Open 1 and 2 below stay open (gaps A3, A4 in `docs/factory/gaps-and-build-plan-2026-12.md`). It extends
 [ADR 0084](0084-software-factory-and-lessons.md) (software factory), [ADR 0063](0063-autonomous-cicd-gate-spine-and-heal-loop.md)
 (gate spine and heal loop) and [ADR 0013](0013-cortex-evolution-apis.md) (lifecycle bus). It replaces none of them.
 
@@ -206,7 +210,7 @@ it (ADR 0084 lesson 0003).
 1. **Long-term trace store** beyond 90 days: an append-only branch written by the `record` job (adds a write
    path to one job), release assets, or committed by hand only (v1).
 2. **Signed checkpoints:** needs a signing key held outside the repository; none exists yet.
-3. **Where the live view lives** (D10).
+3. **Where the live view lives** (D10). Answered by [ADR 0087](0087-factory-run-view.md), accepted 2026-12-15.
 
 ## Consequences
 
