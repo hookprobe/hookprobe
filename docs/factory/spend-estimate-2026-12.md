@@ -2,9 +2,11 @@
 # Factory model spend: what is needed (estimate, 2026-12-13)
 
 For [ADR 0084](../adr/0084-software-factory-and-lessons.md). Volumes are measured from this repository over
-2026-11-13 to 2026-12-13. **Cost per run is not measured**: the heal agent has never invoked a model (the last
+2026-11-13 to 2026-12-13. **Cost per run is not measured**: the heal agent had never invoked a model (the last
 200 autoheal runs all skipped the agent job), so every figure below is a ceiling from the per-run caps, not an
-expected spend.
+expected spend. *Update 2026-12-15:* factory runs since 2026-12-13 use a free model through the gateway, which
+reports usage but no price (`free_unmetered`), so cost is still not measured; recommendation 4 below was not
+done before `mc-ui-fix` and the review step were enabled (both run on the free model).
 
 ## Measured volumes (30 days, `main`)
 
@@ -55,5 +57,5 @@ clippy and QEMU signatures go to a person instead: about 10 of the 20. Gate-heal
    `tools/factory/spend.py month` sums a month; and both workflows refuse to start a model once the recorded
    month reaches `FACTORY_MAX_USD_PER_MONTH` (default 300). That cap is a second soft control, not a
    replacement for recommendation 1. The recorded figure is the agent's client-side estimate, not the bill,
-   and no run has yet produced one. See `README.md`, "What a run cost".
+   and no priced run has produced one yet (free-model runs report usage only). See `README.md`, "What a run cost".
 4. Re-estimate after 30 days of live runs and before enabling `mc-ui-fix` or the review step.

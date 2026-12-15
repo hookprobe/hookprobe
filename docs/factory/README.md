@@ -9,8 +9,8 @@ read and write.
 
 `docs-fix` is the first issue-driven task type (ADR 0084 D3, build step F3): documentation drift and dead
 references under `docs/`. It is implemented by `.github/workflows/factory.yml` and `tools/factory/run.py`.
-**It has not yet run on GitHub.** Until one live run is observed end to end, treat this section as the design
-of the run, not a record of it (lesson 0003).
+**First live run 2026-12-13** (issue #2361 → run 49135686598 → PR #2363); every run since is traced
+(`docs/factory/traces/`). What is still seen only in the drill is marked so where it is described (lesson 0003).
 
 ### How to start one
 
@@ -84,7 +84,8 @@ gate round and one review call. There is no retry.
 
 ### Independent review
 
-**Built, not yet seen in a live run** (ADR 0084 D2). After the gates pass, the `review` job makes a second
+**Live since 2026-12-13** (ADR 0084 D2; `review.ended` is in every live trace, 0002–0008; a refusal has not
+happened live). After the gates pass, the `review` job makes a second
 model call in a different role. It can stop a proposal. It cannot approve one: whatever it answers, a person
 reviews the draft pull request and a person merges it.
 
@@ -152,7 +153,9 @@ it `not_proposed`.
 
 ### Path overlap
 
-**Built, not yet seen in a live run** (ADR 0084 D3, the first half of step F4). Two open proposals may not touch
+**Live in part** (ADR 0084 D3, the first half of step F4): the early check's no-overlap path in every run since
+2026-12-14 (`run.claimed` `early_overlap: none`, traces 0006–0008) and the late check in every `propose` that
+opened a pull request; **both blocking paths are drilled only.** Two open proposals may not touch
 the same file. It is checked twice: early, at the claim, on the paths the issue names, before any model is
 started; and late, in `propose`, on the real patch, which may touch paths the issue did not name.
 
@@ -235,10 +238,8 @@ The repository setting "Allow GitHub Actions to create and approve pull requests
 
 ### Running on a gateway (OpenRouter free model)
 
-**Built, not yet seen in a live run, and nothing here was tried against the gateway.** The settings, the
-checks and the model process environment are exercised by tests and by the drill with a stand-in model. No
-model was started and no request was sent to the gateway to write this. **It is not known whether any free
-model can drive the agent's tool calls at all.** The purpose is to prove the factory end to end (trigger,
+**Live since 2026-12-13.** Every live factory run so far used the free model through the gateway, and it drove
+the agent's tool calls (4 to 9 per run, traces 0002–0008). The purpose is to prove the factory end to end (trigger,
 claim, privilege split, gates, review, record) without an Anthropic API key, not to get good patches.
 
 Three settings, all optional. With none set, every run is started exactly as before.
@@ -310,8 +311,9 @@ To switch back to the API key, unset the two variables (the stored secret alone 
 
 ### What a run cost
 
-**Built, not yet seen in a live run.** No heal or factory run has started a model, so the cost path below has
-only been exercised by tests that feed it the documented output shape.
+**Live for usage, not for dollars.** Every live factory run's `model.result` carries the reported usage and the
+cost status `free_unmetered` (the free model reports no price); a priced cost has never been parsed live. No heal
+run has started a model yet.
 
 The author and the heal agent are started with `--output-format stream-json --verbose` (the reviewer with
 `--output-format json`), and the harness reads `total_cost_usd` and `usage` from the result object, the last line
@@ -360,7 +362,7 @@ hard limit is the one set on the model key (see `spend-estimate-2026-12.md`).
 ### Reading a run's trace
 
 Every job of `factory.yml` writes its events to a trace file ([ADR 0085](../adr/0085-factory-trace-contract.md),
-step T1, built, not yet seen live), and the `record` job merges them into one trace and publishes it as the
+step T1, live since 2026-12-14, run 49223246885), and the `record` job merges them into one trace and publishes it as the
 workflow artifact **`factory-trace`** (kept 90 days): `trace.jsonl`, one event per line, and `files/<sha256>`,
 every artifact an event names by digest (the rendered prompt, the lessons block, the issue snapshot, the patch,
 its notes, the review text, the pull request body). The record comment states the trace's head digest twice:
@@ -393,7 +395,8 @@ by the digest `patch.created` gave it. Writing a trace never fails a step: every
 `continue-on-error`, `trace.py` exits 0 on a write problem and notes the problem for `record`, and it refuses to
 write any text that holds the value of a model credential in its environment.
 
-The heal loop (`autoheal.yml`, ADR 0085 step T3, built, not yet seen live) writes the same envelope with
+The heal loop (`autoheal.yml`, ADR 0085 step T3; its trigger and record path live since 2026-12-14, trace 0003;
+its model path not yet, because no real failure on `main` has reached it) writes the same envelope with
 `run.kind: heal`, `run.type: gate-heal` and `correlation_id: signature:<failure signature>`, and publishes it as
 **`heal-trace`** (90 days). `triage` writes `run.claimed` (gate, category, the failure excerpt by digest; its
 `job.started` names the failed run and its head commit), `budget.checked` and, when no agent follows,
@@ -608,7 +611,7 @@ copy step changed too.
   backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) has its own fixture, built
   2026-12-14 and seen live 2026-12-15 (see "Running an mc-ui-fix").
 - **The monthly measurement (D9), live.** `factory-metrics.yml` files it (see "Monthly metrics"); the first
-  report, for December 2026, is due 2027-01-01 and has not been filed. `lesson` lifecycle events are written (see
+  report with traced runs, for December 2026, is due 2027-01-01 (November's, with none, is #2481). `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
 - **The cleanup run's schedule.** The finder and a `factory:cleanup` run were seen live on 2026-12-15 (see "The
   cleanup run"); a scheduled Monday run has not fired yet. A schedule that labels its own issues (a token for the
@@ -852,7 +855,7 @@ allowed globs. `docs/factory/` and `tools/factory/` are protected paths: neither
 can write or change a lesson.
 
 Each change to a lesson file is also written to the lifecycle log (ADR 0084 D6, ADR 0013), so the evidence
-graph can index it. **Built, not yet seen in a live run.**
+graph can index it. **Live:** CI push run 49350490150 (the merge of #2435) wrote "lesson 0005 added: active".
 
     tools/factory/lessons.py events --base <rev> --head <rev>            # one schema-1 JSON line per lesson file
     tools/factory/lessons.py events --base <rev> --head <rev> --out F    # appended to F

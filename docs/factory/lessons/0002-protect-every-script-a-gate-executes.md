@@ -19,5 +19,5 @@ by editing the runner or the `test:unit` script.
 **Rule.** A new script called from `gates.sh` is added to `protected-paths.txt` in the same change. So is
 anything that script executes in turn.
 
-**How to apply.** g0 W7 now fails when a referenced script is unprotected. Still open: the Mission Control UI
-specs and unit tests themselves are editable by a run (ADR 0084 D7).
+**How to apply.** g0 W7 now fails when a referenced script is unprotected. The Mission Control UI specs and
+unit tests are protected too since 2026-12-14 (ADR 0084 D7, closed).
