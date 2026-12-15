@@ -207,15 +207,16 @@ it (ADR 0084 lesson 0003).
 
 ## Open (operator decisions)
 
-1. **Long-term trace store** beyond 90 days: an append-only branch written by the `record` job (adds a write
+1. **Long-term trace store** beyond 90 days (answered by Amendment A1.1 below, accepted 2026-12-15): an append-only branch written by the `record` job (adds a write
    path to one job), release assets, or committed by hand only (v1).
-2. **Signed checkpoints:** needs a signing key held outside the repository; none exists yet.
+2. **Signed checkpoints:** needs a signing key held outside the repository; none exists yet (answered by
+   Amendment A1.2 below, accepted 2026-12-15).
 3. **Where the live view lives** (D10). Answered by [ADR 0087](0087-factory-run-view.md), accepted 2026-12-15.
 
-## Amendment A1: durable, signed evidence (🟡 Proposed 2026-12-15; answers Open 1 and 2)
+## Amendment A1: durable, signed evidence (✅ Accepted by the operator 2026-12-15, #2500; answers Open 1 and 2)
 
-Phase 2 of `docs/factory/gaps-and-build-plan-2026-12.md` (gaps A3, A4, O5). Nothing below is built; acceptance
-is the operator's (decisions D3 and D4 of the plan).
+Phase 2 of `docs/factory/gaps-and-build-plan-2026-12.md` (gaps A3, A4, O5). Accepted as written (decisions D3
+and D4 of the plan); nothing below is built yet.
 
 **A1.1 The store (Open 1, decision D3).** Recommended: a weekly workflow, `factory-archive.yml`, that lists the
 week's completed factory and heal runs (read-only `actions: read`), downloads each `factory-trace`/`heal-trace`
