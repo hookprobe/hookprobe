@@ -588,7 +588,7 @@ No code changes for a new type beyond its fixture.
 - **Eval fixture per type (D3, D7): built 2026-12-14 for `docs-fix`, seen live in run 49384359167 (a pass; a live
   failure has not happened yet, the `eval-fails` drill covers it).** See "The evaluation fixture" above. Known gap: a
   backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) has its own fixture, built
-  2026-12-14 and not yet seen live (see "Running an mc-ui-fix").
+  2026-12-14 and seen live 2026-12-15 (see "Running an mc-ui-fix").
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
 - **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).
@@ -608,8 +608,7 @@ No code changes for a new type beyond its fixture.
 ## Running an mc-ui-fix
 
 `mc-ui-fix` is the third task type (ADR 0084 D3, F5, built 2026-12-14): Mission Control honest-state and wireframe
-defects in the UI source. **It has not run on GitHub yet**; everything below is the design of the run, exercised
-only by the drill (lesson 0003). It runs exactly as a docs-fix does (same jobs, states, review, caps and trace);
+defects in the UI source. **First live run:** issue #2470 → run 49464910896 → draft PR #2471, 2026-12-15: every job passed; `regate` ran g0 and g3 in full (UI build, typecheck, unit tests, the Playwright UI suite, heqk booted in QEMU serving Mission Control for mc-e2e) in 14 minutes of its 120; `gate.ran` for `g0 g3` says `qemu`; the fixture passed all four checks; the draft PR carries the shipping-payload line; trace `docs/factory/traces/0007-issue-2470.jsonl`. A failing fixture or a refused spec edit has been seen only in the drill (lesson 0003). It runs exactly as a docs-fix does (same jobs, states, review, caps and trace);
 what differs:
 
 | | |
