@@ -298,6 +298,14 @@ pub extern "C" fn _start() -> ! {
     engine::on_time(now);
     engine::pump(&mut out, now / 1000);
 
+    if let Some(a) = hsp::mass_note(now / 1000, rd32(H_MASS_LEAST)) {
+        wr32(H_NOTES, NOTE_MASS);
+        wr64(H_MASS_DEVICE, a.device);
+        wr32(H_MASS_REPLACED, a.replaced);
+        wr32(H_MASS_DELETED, a.deleted);
+        wr32(H_MASS_CREATED, a.created);
+        wr32(H_MASS_OBJECTS, a.objects);
+    }
     wr32(H_WANT, want);
     wr32(H_N_TX, out.ntx as u32);
     wr32(H_N_REQ, out.nreq as u32);
