@@ -264,6 +264,10 @@ jobs:
             "tools/factory/types/$TYPE.json" "$RUNNER_TEMP/trusted/"
           FIXTURE="$(python3 -I "$RUNNER_TEMP/trusted/run.py" eval-fixture --type-file "$RUNNER_TEMP/trusted/$TYPE.json")"
           cp "$FIXTURE" "$RUNNER_TEMP/trusted/eval/fixture.py"
+          # What a fixture imports from beside it, from the same checkout (cleanup.py: docs_fix.py, and find.py
+          # one directory up, next to run.py).
+          cp tools/factory/eval/docs_fix.py "$RUNNER_TEMP/trusted/eval/"
+          cp tools/factory/find.py "$RUNNER_TEMP/trusted/"
           git rev-parse HEAD > "$RUNNER_TEMP/trusted/base"
       - id: apply
         name: Apply the patch

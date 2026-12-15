@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "cleanup",
+  "label": "factory:cleanup",
+  "description": "One dead reference in docs/ that the weekly cleanup run found (tools/factory/find.py; ADR 0084 D3 type 4, D8).",
+  "allow": ["docs/**"],
+  "deny": ["docs/adr/**", "docs/factory/**", "docs/research/**"],
+  "gates": ["g0"],
+  "limits": {"max_lines": 60, "max_files": 3},
+  "prompt": "tools/factory/prompts/cleanup.md",
+  "agent_tools": "Read,Edit,Write,Grep,Glob",
+  "toolchain": "base",
+  "max_turns": 25,
+  "max_tool_calls": 60,
+  "eval": {
+    "fixture": "tools/factory/eval/cleanup.py",
+    "checks": ["links", "paths", "scope", "fewer"],
+    "held_out": ["tools/factory/eval/**", "tools/factory/run.py", "tools/factory/find.py"]
+  }
+}
