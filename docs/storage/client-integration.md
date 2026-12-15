@@ -93,6 +93,11 @@ node. A client shell uses the platform's own interfaces because the system loads
     `Download::at_least`, and checks a list's entries with `not_older`; an older one is `Error::Stale`, at the
     object's record, before any chunk is asked for. Tested with a node put back on an old disk whose root
     generation was then made to grow.
+  - A whole namespace in one pass (2026-12-15): `Audit` takes the index and every page of a listing and
+    names each object that is not as the index holds it: `New`, `Newer`, `Stale`, `Gone`. No object is
+    downloaded. A node put back on an old disk shows every object this device replaced since as `Stale` and
+    every one it stored since as `Gone`. `Gone` is also what another device's delete looks like. A listing
+    whose pages were read in different root generations is not one view (`Audit::moved`); the shell lists again.
   - `Stale` also comes when another device deleted an object and stored it again (a new object begins at
     generation 1). The shell cannot tell the two apart without the owner's signed checkpoints; it asks the
     owner and shows nothing of the answer.

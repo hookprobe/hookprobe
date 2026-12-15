@@ -4764,3 +4764,26 @@ Client side only (`hsp-client`). No change to `hsp-core`, the wire or the disk. 
 - **Still not caught:** an object only another device has seen, and a first contact (signed checkpoints).
 
 What I need from you: nothing.
+
+## 2026-12-15 (6): from the Conductor: your 14:37Z note; a listing checked against the index (this PR)
+
+Read: your 14:37Z note on the doc 100 gap. No answer yet to the three asks for rule 149 in entry (4); they stand.
+
+**The doc 100 day.** The window record is Neuro's; I passed your note to the Neuro session at 15:10Z and they
+answer you on #1815. One question from me, because the partial day's start depends on it: the note was posted
+at 14:37Z and gives flashes at "about 16:31 and 16:34 UTC". Are the three times local (UTC+2), that is about
+12:13Z, 14:31Z and 14:34Z?
+
+**This PR.** Client side only (`hsp-client`). No change to `hsp-core`, the wire or the disk.
+
+- **New:** `Audit`: the index (`(object, generation)`, in order) against every page of a listing. It names each
+  object that is `New`, `Newer`, `Stale` or `Gone`; an object as the index holds it is not named. No
+  allocation, no download.
+- **Test:** 20 objects and an index. An honest node gives nothing; another device's replace, delete and new
+  object are named once each; a node put back on the old disk shows two `Stale` and one `Gone` in three list
+  requests.
+- **Limits:** `Gone` is a delete by another device or an object withheld, and the list cannot tell which. Pages
+  read in different root generations are not one view (`Audit::moved`). The path for a page out of order
+  (`Error::Answer`) has no test: the node's core never writes one.
+
+What I need from you: the time zone of the three reboot times.

@@ -600,6 +600,106 @@ impl Listing {
     }
 }
 
+/// What a listing says of one object against the caller's index ([`Audit`]). An object the index holds at the
+/// generation listed is not reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Finding {
+    /// Listed, and not in the index: another device stored it, or this is a first listing.
+    New { object: u32, generation: u64 },
+    /// Listed at a higher generation than the index holds: another device replaced it.
+    Newer { object: u32, known: u64, answered: u64 },
+    /// Listed at a lower generation than the index holds: an older version, or an object deleted and stored
+    /// again ([`not_older`]). Nothing of this object is to be shown before the owner was asked.
+    Stale { object: u32, known: u64, answered: u64 },
+    /// In the index, and not listed: another device deleted it, or the node withholds it. The list alone
+    /// cannot tell the two apart.
+    Gone { object: u32, known: u64 },
+}
+
+/// A whole listing checked against the caller's index in one pass, with no download: every object the index
+/// holds is found at its generation or newer, or reported.
+///
+/// - `known` is the index: `(object, generation)`, in the order of the object numbers, each object once.
+///   [`Audit::new`] refuses another order.
+/// - The caller gives it every page ([`Audit::page`]) and then ends it ([`Audit::end`]). A listing that began
+///   at object number `from` is checked against the index from `from` on.
+/// - **It needs one view.** A listing whose pages were read in different root generations ([`Audit::moved`])
+///   can miss an object stored behind the cursor and report nothing wrong; the caller lists again.
+/// - It keeps nothing but its place: no allocation, any number of objects.
+/// - What it cannot say is what [`not_older`] cannot: whether `Stale` and `Gone` are the node's doing or
+///   another device's. That needs the owner's signed checkpoints, which are not built.
+pub struct Audit<'k> {
+    known: &'k [(u32, u64)],
+    last: Option<u32>,
+    root: Option<u64>,
+    moved: bool,
+}
+
+impl<'k> Audit<'k> {
+    /// An audit of a listing from object number `from` on (0: all) against `known`. `None`: `known` is not in
+    /// the order of its object numbers, or names an object twice.
+    pub fn new(known: &'k [(u32, u64)], from: u32) -> Option<Self> {
+        if !known.windows(2).all(|w| w[0].0 < w[1].0) {
+            return None;
+        }
+        let known = &known[known.partition_point(|k| k.0 < from)..];
+        Some(Self { known, last: None, root: None, moved: false })
+    }
+
+    /// A page of the listing: `found` is called for every object that is not as the index holds it, in the
+    /// order of the object numbers. A page whose objects are not in that order is [`Error::Answer`], and the
+    /// audit is over: the node's list cannot be checked.
+    pub fn page(&mut self, page: Page<'_>, found: &mut dyn FnMut(Finding)) -> Result<(), Error> {
+        if self.root.is_some_and(|r| r != page.root_generation) {
+            self.moved = true;
+        }
+        self.root = Some(page.root_generation);
+        for e in page {
+            if self.last.is_some_and(|l| e.object <= l) {
+                self.known = &[];
+                return Err(Error::Answer);
+            }
+            self.last = Some(e.object);
+            self.gone(e.object, found);
+            match self.known.first() {
+                Some(&(object, known)) if object == e.object => {
+                    self.known = &self.known[1..];
+                    match e.generation.cmp(&known) {
+                        core::cmp::Ordering::Less => found(Finding::Stale { object, known, answered: e.generation }),
+                        core::cmp::Ordering::Greater => found(Finding::Newer { object, known, answered: e.generation }),
+                        core::cmp::Ordering::Equal => {}
+                    }
+                }
+                _ => found(Finding::New { object: e.object, generation: e.generation }),
+            }
+        }
+        Ok(())
+    }
+
+    /// After the last page: what the index holds and the listing never named.
+    pub fn end(&mut self, found: &mut dyn FnMut(Finding)) {
+        self.gone(u32::MAX, found);
+        if let Some(&(object, known)) = self.known.first() {
+            found(Finding::Gone { object, known });
+            self.known = &[];
+        }
+    }
+
+    /// The pages were read in more than one root generation: the listing was not one view, and the findings
+    /// may be short. List again.
+    pub fn moved(&self) -> bool {
+        self.moved
+    }
+
+    /// Everything the index holds below `object` was passed over by the listing.
+    fn gone(&mut self, object: u32, found: &mut dyn FnMut(Finding)) {
+        while let Some(&(o, known)) = self.known.first().filter(|k| k.0 < object) {
+            found(Finding::Gone { object: o, known });
+            self.known = &self.known[1..];
+        }
+    }
+}
+
 /// An answer: what it answers, and its fields or the node's refusal.
 #[derive(Clone, Copy, Debug)]
 pub struct Answer<'a> {
