@@ -16,7 +16,7 @@
 #            Then one commit on factory/archive-<date> and ONE ready-for-review pull request, never auto-merged:
 #            its own CI and a person's merge are the gate. It holds AUTOFIX_TOKEN (falling back to the workflow
 #            token, as factory.yml's propose does): a pull request opened with the workflow token gets no CI
-#            (docs/factory/lessons/0004). The commit identity is factory.yml's (hookprobe-autofix, a noreply
+#            (docs/factory/lessons/0004). The commit identity is factory.yml's (homepods, the operator's noreply
 #            address that tools/ci/commit_identity.py accepts).
 #
 # Nothing new (every run already archived, or no run with a trace): no pull request, and the log says so.
@@ -122,7 +122,7 @@ jobs:
           if [ -n "$(find docs/factory/traces/archive -type l)" ]; then echo "refused: a link in the archive"; exit 1; fi
           BR="factory/archive-$DATE"
           if git ls-remote --exit-code --heads origin "$BR" >/dev/null; then echo "$BR exists already: not pushing"; exit 1; fi
-          ID=(-c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com)
+          ID=(-c core.hooksPath=/dev/null -c user.name=homepods -c user.email=3350272+homepods@users.noreply.github.com)
           git checkout -q -b "$BR"
           git add -- docs/factory/traces/archive
           if git diff --cached --name-only | grep -qv '^docs/factory/traces/archive/'; then echo "refused: staged outside the archive"; exit 1; fi

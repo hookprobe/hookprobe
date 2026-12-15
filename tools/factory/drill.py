@@ -552,7 +552,7 @@ FIXTURE_EXECUTABLE = ("tools/ci/gates.sh", "tools/ci/apt-install.sh")
 
 def git(cwd, *args, env=None) -> str:
     p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=drill",
-                        "-c", "user.email=autofix@users.noreply.github.com", "-c", "commit.gpgsign=false", *args],
+                        "-c", "user.email=3350272+homepods@users.noreply.github.com", "-c", "commit.gpgsign=false", *args],
                        cwd=cwd, env=env, capture_output=True, text=True)
     if p.returncode != 0:
         raise DrillError(f"git {' '.join(args[:3])} failed in {cwd}: {p.stderr.strip()[-400:]}")
@@ -1465,7 +1465,7 @@ def check(wf: Workflow, s: dict) -> list:
     for word in s["pr_lacks"]:
         want(word not in pr, f"the body holds {word!r}")
     meta = git(wf.bare, "log", "-1", "--format=%an|%ae|%cn|%ce|%s|%P", branch).split("|")
-    want(meta[:4] == ["hookprobe-autofix", "autofix@users.noreply.github.com"] * 2, f"commit identity: {meta[:4]}")
+    want(meta[:4] == ["homepods", "3350272+homepods@users.noreply.github.com"] * 2, f"commit identity: {meta[:4]}")
     want(meta[4] == f"factory({s['type']}): issue #{ISSUE}", f"commit subject: {meta[4]!r}")
     # the type's own notes (pr_notes) open the body, before anything a model wrote
     notes = run.load_type(s["type"]).get("pr_notes") or []
@@ -2043,7 +2043,7 @@ MUTATIONS = {
         "starts a model with permissions"),
     "the review job checks out the patched tree": ("success", _swap(
         '          python3 -I tools/factory/run.py review --type "$TYPE"',
-        '          git -c user.name=x -c user.email=autofix@users.noreply.github.com am -q "$RUNNER_TEMP/patch/factory.patch"\n'
+        '          git -c user.name=x -c user.email=3350272+homepods@users.noreply.github.com am -q "$RUNNER_TEMP/patch/factory.patch"\n'
         '          python3 -I tools/factory/run.py review --type "$TYPE"'), "not the untouched default branch"),
     "record forgets the review's state": ("review-refuse", _swap(
         "          R_REVIEW_STATE: ${{ needs.review.outputs.state }}\n", ""), "expected 'flawed'"),

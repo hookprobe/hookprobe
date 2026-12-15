@@ -920,7 +920,7 @@ adding them under [`traces/archive/`](traces/README.md#the-archive-archive), and
    only, with `contents: read`, `actions: read` and `pull-requests: read`; no model, no write.
 2. **`propose`** (only when something is new). From a `main` checkout, a trusted copy of `archive.py` (not the
    artifact's) checks the collected tree again and installs it under `docs/factory/traces/archive/`, then commits
-   on `factory/archive-<until date>` as `hookprobe-autofix` (the identity factory.yml's `propose` uses) and opens one
+   on `factory/archive-<until date>` as `homepods` (the operator's noreply identity, the one factory.yml's `propose` uses) and opens one
    ready-for-review pull request, with the index as a table in its body. It is never auto-merged: the pull
    request's own CI and a person's merge are the gate. It holds `AUTOFIX_TOKEN` (falling back to the workflow
    token, as factory.yml does; lesson 0004: with the workflow token the PR's CI does not start), with
