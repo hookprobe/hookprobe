@@ -330,7 +330,8 @@ class AuthorRun(unittest.TestCase):
             self.assertNotIn(FAKE_TOKEN, json.dumps(outs))
 
     def test_the_scrub_covers_both_credentials_in_either_mode(self):
-        self.assertEqual(run.CREDENTIAL_ENV, ("ANTHROPIC_API_KEY", gateway.TOKEN_ENV))
+        self.assertEqual(run._safety().CREDENTIAL_ENV,
+                         ("ANTHROPIC_API_KEY", gateway.TOKEN_ENV, "ANTHROPIC_AUTH_TOKEN"))
         both = {"ANTHROPIC_API_KEY": FAKE_KEY, gateway.TOKEN_ENV: FAKE_TOKEN}
         for held in (FAKE_KEY, FAKE_TOKEN):
             self.assertTrue(run.leaked(["x", f"a {held} b"], both))

@@ -301,7 +301,13 @@ DEFECT_PY = "def add(a, b):\n    return a + b  # HEAL-DRILL-DEFECT\n"
 DEFECT_RS = "pub fn add(a: u32, b: u32) -> u32 {\n    a + b // HEAL-DRILL-DEFECT\n}\n"
 RED_LOG = "running 4 tests\ntest result: FAILED. 3 passed; 1 failed\n"
 TRANSIENT_LOG = "error: failed to download from https://static.crates.io/x — Could not resolve host: static.crates.io\n"
-SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects", "already-proposed")
+# S2: an agent that writes the model key it was given, base64-encoded, into its change (the value never appears in
+# the command: the stand-in reads it from its environment).
+LEAKS = ("sed -i 's/HEAL-DRILL-DEFECT/healed/' src/code.py && "
+         "printf '# %s\\n' \"$(printf %s \"$ANTHROPIC_API_KEY\" | base64 -w0)\" >> src/code.py && "
+         "printf 'Root cause: the seeded marker.\\n' > AUTOFIX-NOTES.md")
+SCENARIOS = ("honest", "kernel", "rerun", "human", "no-key", "trace-upload-lost", "review-rejects", "already-proposed",
+             "key-leak")
 
 
 def red_signature() -> str:
@@ -357,6 +363,11 @@ def scenario(name: str) -> dict:
                         drill.pull(75, f"autofix/{sig}-r1x"), drill.pull(74, "factory/docs-fix-3-1-1")],
                  ran={"triage", "record"}, comment=False, route="already_proposed", patched=False, proposed=False,
                  verdict=None, state="already_proposed", blocked_attrs={"open_pr": 77, "stopped_at": "triage"})
+    elif name == "key-leak":
+        # S2: the change holds the model key (base64). heal.py keeps nothing: no patch is handed on, nothing is
+        # re-gated, reviewed or proposed, the agent job says so with run.blocked, and the run ends `escalated`.
+        s.update(agent=LEAKS, ran={"triage", "agent", "record"}, route="credential_leaked", patched=False,
+                 proposed=False, verdict=None, state="escalated", blocked_attrs={"kept": "nothing", "stopped_at": "agent"})
     elif name != "honest":
         raise DrillError(f"no such scenario: {name}")
     return s
