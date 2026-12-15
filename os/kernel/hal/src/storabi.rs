@@ -99,6 +99,24 @@ pub const WALL_KNOWN: u32 = 1;
 pub const WALL_SYNCED: u32 = 2;
 const _: () = assert!(H_WANT + 4 <= H_WALL_MS && H_WALL_FLAGS + 4 <= H_SEED);
 
+/// Out: what the service tells the kernel about (`NOTE_*`). The kernel zeroes the page before every call, so a
+/// service that writes nothing tells nothing.
+pub const H_NOTES: usize = 0x54;
+/// One device replaced or deleted at least `hsp_core::MASS_CHANGE` DIFFERENT objects in the current window
+/// (`hsp_core::Activity::objects`: one object saved 300 times is 1; operator 2026-12-15: an event only, it stops
+/// nothing). Told once per device and window. The device, then what it changed in the window, then the estimate of
+/// different objects.
+pub const NOTE_MASS: u32 = 1;
+pub const H_MASS_DEVICE: usize = 0x58;
+pub const H_MASS_REPLACED: usize = 0x60;
+pub const H_MASS_DELETED: usize = 0x64;
+pub const H_MASS_CREATED: usize = 0x68;
+pub const H_MASS_OBJECTS: usize = 0x6C;
+/// In: how many different objects make a mass change (0 = the core's own `hsp_core::MASS_CHANGE`, 100, a starting
+/// value). The kernel holds it so it can be tuned without a new service; the gate uses a small one.
+pub const H_MASS_LEAST: usize = 0x70;
+const _: () = assert!(H_WALL_FLAGS + 4 <= H_NOTES && H_NOTES + 4 <= H_MASS_DEVICE && H_MASS_LEAST + 4 <= H_SEED);
+
 /// In, valid only when [`EV_SEED`] is set: `SEED_LEN` bytes of fresh entropy from the kernel's source, for the
 /// service's own DRBG (K9). The kernel wipes them from the page when the call returns.
 pub const H_SEED: usize = 0x80;

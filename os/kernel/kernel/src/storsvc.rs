@@ -79,6 +79,10 @@ pub struct Stats {
     pub seed_given: u32,
     pub seed_refused: u32,
     pub seed_failed: u32,
+    /// Mass changes the service told (`NOTE_MASS`, rule 149), and the last one: device, different objects,
+    /// replaced, deleted. The 16-byte event record has no room for the counts: they are here.
+    pub mass_notes: u32,
+    pub mass_last: (u64, u32, u32, u32),
 }
 
 struct Server {
@@ -112,6 +116,8 @@ struct Host {
     peers: PeerTable,
     ident: u16,
     budget_us: u64,
+    /// Different objects that make a mass change (`H_MASS_LEAST`; 0 = the core's default).
+    mass_least: u32,
     /// The service asked for entropy and may have it (K9): the next call carries a seed.
     want_seed: bool,
     /// When the last seed was handed over (seconds); `None`: never.
@@ -137,13 +143,14 @@ static mut HOST: Host = Host {
     peers: PeerTable::new(),
     ident: 1,
     budget_us: BUDGET_US,
+    mass_least: 0,
     want_seed: false,
     wall: None,
     last_seed_s: None,
     seeds: 0,
     seed_fail_next: false,
     last_fold: 0,
-    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, req_max: 0, read_max: 0, seed_given: 0, seed_refused: 0, seed_failed: 0 },
+    st: Stats { calls: 0, restarts: 0, rx: 0, rx_dropped: 0, tx: 0, tx_refused_peer: 0, tx_refused_other: 0, blk_ok: 0, blk_refused: 0, blk_failed: 0, blk_retries: 0, req_max: 0, read_max: 0, seed_given: 0, seed_refused: 0, seed_failed: 0, mass_notes: 0, mass_last: (0, 0, 0, 0) },
 };
 fn host() -> &'static mut Host {
     // SAFETY: core 0 only (the AP loop and the boot self-tests); no reference is held across a call.
@@ -415,6 +422,7 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
     s.w64(H_DEADLINE_MS, NO_DEADLINE);
     s.w64(H_VOL_BLOCKS, vol_blocks);
     s.w64(H_VOL_ID, vol_id);
+    s.w32(H_MASS_LEAST, host().mass_least);
     if let Some((delta, flags)) = host().wall {
         s.w64(H_WALL_MS, now_ms.wrapping_add(delta));
         s.w32(H_WALL_FLAGS, flags | WALL_KNOWN);
@@ -454,6 +462,15 @@ pub fn poll<V: Volume>(now_ms: u64, mut vol: Option<&mut V>, ident: &dyn Fn(u8) 
         return true;
     }
     host().deadline = deadline;
+    // operator 2026-12-15: a device that replaced or deleted many DIFFERENT objects in this window is an event (rule 149,
+    // observe only); the service tells each device once per window
+    if s.r32(H_NOTES) & NOTE_MASS != 0 {
+        let (dev, obj, rep, del) = (s.r64(H_MASS_DEVICE), s.r32(H_MASS_OBJECTS), s.r32(H_MASS_REPLACED), s.r32(H_MASS_DELETED));
+        let h = host();
+        h.st.mass_notes = h.st.mass_notes.wrapping_add(1);
+        h.st.mass_last = (dev, obj, rep, del);
+        crate::events::push_hit(crate::rules::RULE_STOR_MASS, crate::rules::SEV_HIGH as u8, crate::packet::PASS as u8, crate::verdict::CLASS_OBSERVE, dev as u32);
+    }
     host().st.req_max = host().st.req_max.max(nreq as u32);
     if want & WANT_SEED != 0 {
         // at most one reseed per interval: a service is not a way to drain the hardware source
@@ -2064,13 +2081,156 @@ pub fn hsp_selftest() -> bool {
         w.uint(OBJECT);
     });
     let deleted = del.0 == 0 && uint(&(del.2, del.3), 7, 0).is_none() && uint(&(gone.2, gone.3), 7, 0) == Some(6);
+    // ---- operator 2026-12-15: a mass change reaches the kernel as ONE event (rule 149, observe only) ----
+    // It counts DIFFERENT objects (`Activity::objects`, Conductor #2486). A new hour, so the core's count starts at
+    // nothing. The bound is the kernel's (`H_MASS_LEAST`), 10 here so the gate stays short (the default, 100, is
+    // the core's; its estimate is tested there). One object saved 16 times (a notes app, a sync client): no event.
+    // Then 16 different objects made and each deleted (what ransomware does to a share): one event once the estimate
+    // reaches 10, and no second one in the window.
+    const MASS_OBJ: u64 = 9;
+    const LEAST: u32 = 10;
+    clock.set((clock.get() / 3_600_000 + 1) * 3_600_000 + 1_000);
+    let notes0 = stats().mass_notes;
+    host().mass_least = LEAST;
+    // the object may already stand from an earlier part of this gate: its generation is the first base
+    let cur = call(&mut vol, 0x30, NS, 0, &mut |w| {
+        w.map(1);
+        w.uint(0);
+        w.uint(MASS_OBJ);
+    });
+    let base0 = if cur.0 == 0 { uint(&(cur.2, cur.3), 5, 0).unwrap_or(0) } else { 0 };
+    let mut put = |vol: &mut RamVol, obj: u64, base: u64| -> Result<u64, (u8, u32)> {
+        let b = call(vol, 0x20, NS, 0, &mut |w| {
+            w.map(3);
+            for (k, v) in [(0, obj), (1, 1), (2, base)] {
+                w.uint(k);
+                w.uint(v);
+            }
+        });
+        let br = (b.2, b.3);
+        let t = uint(&br, 5, 0).ok_or((1, uint(&br, 7, 0).map_or(0xffff, |c| c as u32) << 16 | uint(&br, 7, 1).map_or(0xffff, |g| g as u32 & 0xffff)))?;
+        let mut tok = [0u8; 64];
+        let tl = match field(&br.0[..br.1], 5, 1) {
+            Some(Item::Bytes(x)) if x.len() <= 64 => {
+                tok[..x.len()].copy_from_slice(x);
+                x.len()
+            }
+            _ => return Err((2, b.0)),
+        };
+        if b.0 != 0 {
+            return Err((3, b.0));
+        }
+        if !upload(vol, (base & 0x7f) as u8, BLOCK) {
+            return Err((4, 0));
+        }
+        let p = call(vol, 0x21, NS, BLOCK as u32, &mut |w| {
+            w.map(3);
+            w.uint(0);
+            w.uint(t);
+            w.uint(1);
+            w.bytes(&tok[..tl]);
+            w.uint(2);
+            w.uint(0);
+        });
+        let h = bytes32(&(p.2, p.3), 1);
+        if p.0 != 0 || h == [0; 32] {
+            return Err((5, p.0));
+        }
+        let c = call(vol, 0x22, NS, 0, &mut |w| {
+            w.map(6);
+            w.uint(0);
+            w.uint(t);
+            w.uint(1);
+            w.bytes(&tok[..tl]);
+            w.uint(2);
+            w.array(1);
+            w.bytes(&h);
+            w.uint(3);
+            w.bytes(b"mass");
+            w.uint(4);
+            w.uint(obj);
+            w.uint(5);
+            w.uint(base);
+        });
+        match (c.0, uint(&(c.2, c.3), 5, 1), uint(&(c.2, c.3), 7, 0)) {
+            (0, Some(g), _) => Ok(g),
+            (st, _, e) => Err((6, if st != 0 { st } else { e.unwrap_or(0xffff) as u32 })),
+        }
+    };
+    let first = put(&mut vol, MASS_OBJ, base0);
+    let mut why = first.err().unwrap_or((0, 0));
+    let mut gen = first.unwrap_or(0);
+    let (mut mass_ok, mut puts) = (gen != 0, u32::from(gen != 0));
+    for _ in 1..=15u32 {
+        match put(&mut vol, MASS_OBJ, gen) {
+            Ok(g) => {
+                gen = g;
+                puts += 1;
+            }
+            Err(e) => {
+                why = e;
+                mass_ok = false;
+                break;
+            }
+        }
+    }
+    // one object, saved all hour: no event
+    let quiet = mass_ok && stats().mass_notes == notes0;
+    const MANY: usize = 16;
+    const FIRST_ID: u64 = 1000;
+    let mut gens = [0u64; MANY];
+    for (i, g) in gens.iter_mut().enumerate() {
+        if !mass_ok {
+            break;
+        }
+        match put(&mut vol, FIRST_ID + i as u64, 0) {
+            Ok(n) => {
+                *g = n;
+                puts += 1;
+            }
+            Err(e) => {
+                why = e;
+                mass_ok = false;
+            }
+        }
+    }
+    let mut at = 0u32;
+    for (i, g) in gens.iter().enumerate() {
+        if !mass_ok {
+            break;
+        }
+        let d = call(&mut vol, 0x31, NS, 0, &mut |w| {
+            w.map(2);
+            w.uint(0);
+            w.uint(FIRST_ID + i as u64);
+            w.uint(1);
+            w.uint(*g);
+        });
+        if d.0 != 0 || uint(&(d.2, d.3), 7, 0).is_some() {
+            why = (7, uint(&(d.2, d.3), 7, 0).map_or(d.0, |c| c as u32));
+            mass_ok = false;
+        }
+        if at == 0 && stats().mass_notes != notes0 {
+            at = i as u32 + 1;
+        }
+    }
+    host().mass_least = 0;
+    let told = stats().mass_notes.wrapping_sub(notes0);
+    let last = stats().mass_last;
+    let ev = crate::events::peek_last();
+    // the one object saved all hour is one of the different objects, so the bound is met at the 9th delete when the
+    // estimate is exact
+    // (device, different objects, replaced, deleted) when it was told: the deletes so far, every save of the one object
+    let mass = mass_ok && quiet && (LEAST - 1..=MANY as u32).contains(&at) && told == 1
+        && last.0 == 1 && last.1 >= LEAST && last.2 >= 15 && last.3 == at
+        && ev.is_some_and(|e| e.rule_id == crate::rules::RULE_STOR_MASS && e.src == 1);
     // the stack: measured, and held to three quarters of what the service has (64 KiB overflowed once, #2369)
     let stack = stack_high_water();
     let stack_ok = stack > 0 && stack <= STACK_SIZE * 3 / 4;
-    let pass = stack_ok && parts_up && out_of_order && parts_down && began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && hourly && wall && sched && no_seed && deleted;
+    let pass = stack_ok && parts_up && out_of_order && parts_down && began && staged && committed && duplicate && read_back && unanswered && idle && conflict && denied && bad && refused && hourly && wall && sched && no_seed && deleted && mass;
     arch_aarch64::_print(format_args!(
-        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | the node's own snapshots: none while the clock is not synced, one for the day once it is (locked 30 days), none twice, the next day's on the next day, a device's delete is denied={} ({} {} {} {}) | a 40-block chunk goes up in parts of 16, 16 and 8 blocks and is committed={} | a part out of order is refused (code 20)={} | it comes down in the same parts, every byte equal={} | the service's stack, deepest since load: {} of {} bytes, at most three quarters={} | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={}\n",
-        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, sched, s0.0, s1.0, s2.0, s3.0, parts_up, out_of_order, parts_down, stack, STACK_SIZE, stack_ok, no_seed, deleted
+        " [P-stor-hsp] {} — the HSP command core (hsp-core) behind the service's datagrams, TEST identity (no session, no authentication), token secret from the kernel seed: BEGIN_PUT answers a transfer={} | two chunks (16 blocks, 1 block) sent in parts and staged, their hashes answered={} | COMMIT_OBJECT answered after the device confirmed it (generation {})={} | the same commit again: the same generation={} | after a service restart the object, its manifest and both chunks read back byte for byte={} (the 16-block chunk read took {} service calls, at most {} block reads in one) | one read of a batch of {} is not answered: the command says unavailable and sends no data, asked again the chunk is served={} | the list names the object, a new transfer answers what is missing, and left idle for 62 s it is gone (bad transfer)={} | a put on a stale generation is a conflict={} | another namespace is denied={} | not a message is refused={} | the device takes no writes during a delete: it is not answered as done, the store closes, reopened the object stands={} | with no datagram for an hour the service is called on its own deadline and ticks the core={} | wall time reaches the service as unknown, then known, then synced and running={} | the node's own snapshots: none while the clock is not synced, one for the day once it is (locked 30 days), none twice, the next day's on the next day, a device's delete is denied={} ({} {} {} {}) | a 40-block chunk goes up in parts of 16, 16 and 8 blocks and is committed={} | a part out of order is refused (code 20)={} | it comes down in the same parts, every byte equal={} | the service's stack, deepest since load: {} of {} bytes, at most three quarters={} | started without a seed the service has no token secret and refuses control messages, seeded and reopened it serves={} | deleted, then not found={} | a mass change is DIFFERENT objects (Conductor #2486): the kernel's bound 10 (default 100, the core's): one object saved 16 times in a new hour tells nothing ({}), then 16 different objects made and deleted are told once ({}) at the {}th delete (9 to 16: the saved object is one of the 10), as rule 149 for (device, objects, replaced, deleted) {:?} ({} puts committed of 32, first refusal step/status {:?})={}\n",
+        if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, sched, s0.0, s1.0, s2.0, s3.0, parts_up, out_of_order, parts_down, stack, STACK_SIZE, stack_ok, no_seed, deleted, quiet, told, at, last, puts, why, mass
     ));
     pass
 }

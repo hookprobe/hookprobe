@@ -20,7 +20,7 @@
 use hal::storabi::BLOCK;
 use hpsf::sansio::CacheDev;
 use hpsf::Fs;
-use hsp_core::{Authority, Core, Reply, Rights, Schedule, Wait};
+use hsp_core::{Activity, Authority, Core, Reply, Rights, Schedule, Wait, ACTIVITY_WINDOW, MASS_CHANGE};
 
 /// The largest control message and the largest answer: what one datagram carries after this module's header.
 pub const MSG_MAX: usize = 1400;
@@ -50,6 +50,8 @@ static mut TICKED: bool = false;
 /// was set from the network time source. `None`: the core takes no snapshot, expires none, releases no lock.
 static mut WALL: Option<u64> = None;
 static mut OUT: [u8; MSG_MAX] = [0; MSG_MAX];
+/// Devices already told as a mass change, and the window they were told in (operator 2026-12-15).
+static mut MASS_TOLD: [(u64, u64); 8] = [(0, u64::MAX); 8];
 
 /// TEST ONLY: the one device every datagram is taken to come from.
 struct TestDevice;
@@ -189,5 +191,32 @@ pub fn data(off: usize, len: usize) -> Option<&'static [u8]> {
     unsafe {
         let all = &(&*core::ptr::addr_of!(DATA_OUT))[..*core::ptr::addr_of!(DATA_OUT_LEN)];
         all.get(off..off.checked_add(len)?)
+    }
+}
+
+/// A device that replaced or deleted at least [`MASS_CHANGE`] DIFFERENT objects in this window (`Activity::objects`,
+/// Conductor #2486: a notes app saving one object all hour is not ransomware) and was not told yet: told once per
+/// device and window (operator 2026-12-15: an event, it stops nothing). Of several, the one with most objects.
+pub fn mass_note(now_s: u64, least: u32) -> Option<Activity> {
+    let least = if least == 0 { MASS_CHANGE } else { least };
+    // SAFETY: as for `open`.
+    unsafe {
+        if !*core::ptr::addr_of!(READY) {
+            return None;
+        }
+        let core = &*core::ptr::addr_of!(CORE);
+        let window = now_s / ACTIVITY_WINDOW;
+        let told = &mut *core::ptr::addr_of_mut!(MASS_TOLD);
+        let a = core
+            .activity(now_s)
+            .filter(|a| a.objects >= least && !told.iter().any(|&(d, w)| d == a.device && w == window))
+            .max_by_key(|a| a.objects)?;
+        // a slot of a past window; with all eight told in this one, the oldest goes
+        let slot = told.iter().position(|&(_, w)| w != window).unwrap_or_else(|| {
+            told.copy_within(1.., 0);
+            told.len() - 1
+        });
+        told[slot] = (a.device, window);
+        Some(a)
     }
 }

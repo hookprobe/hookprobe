@@ -75,6 +75,7 @@ pub fn lookup(id: u16) -> Option<RuleInfo> {
         146 => r("DNS tunnelling volume (many new names under one domain)", "dns_tunnel", "T1071.004", SEV_MEDIUM),
         147 => r("DNS tunnelling record types (many TXT / NULL / ANY queries)", "dns_tunnel", "T1071.004", SEV_MEDIUM),
         148 => r("DNS over TCP volume (many TCP/53 connections)", "dns_tunnel", "T1071.004", SEV_LOW),
+        149 => r("Storage: one device replaced or deleted many files in an hour (ransomware sign)", "storage_mass_change", "T1486", SEV_HIGH),
         129 => r("Inspection reduced under load (behaviour detectors paused; no traffic dropped)", "inspection_shed", "", SEV_LOW),
         201 => r("TCP NULL scan", "port_scan", "T1046", SEV_MEDIUM),
         202 => r("TCP FIN scan", "port_scan", "T1046", SEV_MEDIUM),
@@ -98,7 +99,7 @@ pub fn lookup_or_generic(id: u16) -> RuleInfo {
 
 /// heqk rule ids whose event `src` is NOT an IPv4 address: a src-MAC hash (IPv6 RA rules, see
 /// `events::Event::src`) or, for rule 129 (inspection shed), a count of frames (audit D8, 2026-12-09: it was
-/// rendered and attributed as an address).
+/// rendered and attributed as an address). Rule 149's src is a storage device id.
 pub fn src_is_mac_hash(id: u16) -> bool {
-    matches!(id, 121..=123 | 129 | 137..=145)
+    matches!(id, 121..=123 | 129 | 137..=145 | 149)
 }

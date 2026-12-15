@@ -88,7 +88,8 @@ pub fn should_export(status: &EnrollStatus) -> bool {
 // (the receiver can still correlate one station's events), unlinkable without the device secret. The
 // on-device (sealed) record keeps the raw value. No key set -> 0 is exported, never the raw octets.
 // audit E1 / E3 (2026-12-14): the DHCP rules 137 to 142 and the neighbour rules 143 to 145 name a station the same way
-const MAC_KEYED_RULES: [u16; 12] = [121, 122, 123, 137, 138, 139, 140, 141, 142, 143, 144, 145];
+// rule 149 (storage mass change, 2026-12-15) names a storage device by its id: pseudonymised the same way
+const MAC_KEYED_RULES: [u16; 13] = [121, 122, 123, 137, 138, 139, 140, 141, 142, 143, 144, 145, 149];
 static mut MAC_PSEUDO_KEY: Option<[u8; 32]> = None;
 
 /// Derive the pseudonym key from the device sealing root (ProdFull::init).
