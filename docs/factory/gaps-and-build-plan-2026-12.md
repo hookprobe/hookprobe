@@ -76,7 +76,7 @@ The evidence shows these happened; the text says they have not:
 | O2 | One open proposal per issue is not checked | At the claim, refuse a second run while a `factory/<type>-<issue>-*` PR is open |
 | O3 | The late overlap check in `propose` leaves no trace event | Emit `guard.checked` (actor `guard:overlap`) with its result |
 | O4 | The early-overlap **blocking** path and heal's `already_proposed` route are drilled only | The first can be shown cheaply now (a second issue naming a file an open factory PR touches: it stops at the claim, no model); the second waits on E1 |
-| O5 | The person's merge is not in live traces (`human.merged` only from reconstruction) | A small `pull_request: closed` workflow on `factory/*` and `autofix/*` branches appends `human.merged`/`human.closed` (who, when, merge id) to the run's trace store (needs phase 2's store) |
+| O5 | 🟡 **Built 2026-12-15, not yet live** (`archive.py decisions` in `factory-archive.yml`: `human.merged`/`human.closed` in an `append.jsonl` beside the archived trace, read from the pull request, ADR 0085 A1.3). Was: the person's merge is not in live traces (`human.merged` only from reconstruction) | First proposed as a `pull_request: closed` workflow; built instead as part of the weekly archive (ADR 0085 A1.3): no new trigger, and the decision lands beside the stored trace |
 | O6 | The declared path set is not enforced as the patch's scope | Buildable, but it changes behaviour (a correct fix in a second file would block): decision D7 |
 
 ### E — waits on an event (nothing to build; watch)
@@ -112,7 +112,7 @@ The evidence shows these happened; the text says they have not:
 |---|---|
 | A1 | No common trace identity across sessions, ordinary CI, nightly, QEMU, metal, release and signing (review gap A/B) |
 | A2 | No decision provenance: proposal, alternatives, evidence, objections, revisions, the person's acceptance, supersession (review P0) |
-| A3 | No durable evidence: traces and `files/` expire after 90 days; long-term copies are hand-committed and lack `files/` |
+| A3 | 🟡 **Built 2026-12-15, not yet live**: the weekly archive pull request (`.github/workflows/factory-archive.yml`, `tools/factory/archive.py`, ADR 0085 A1.1) keeps `trace.jsonl` and `files/` under `docs/factory/traces/archive/`. Was: no durable evidence: traces and `files/` expire after 90 days; long-term copies are hand-committed and lack `files/` |
 | A4 | No signed checkpoints: a hash chain detects edits, not a wholesale replacement of both trace and digest. **Built 2026-12-15** (ADR 0085 A1.2): `heqk-sign checkpoint-keygen/-sign/-verify` (own key, context `HOOKPROBE-FACTORY-CHECKPOINT-v1`) and `tools/factory/checkpoint.py build/verify/chain`; see [traces/checkpoints/README.md](traces/checkpoints/README.md). Still to come: the operator's offline key (public keys committed to `traces/checkpoints/keys/`) and the first signed checkpoint |
 | A5 | No cross-trace lineage: decision → implementation → test → release is not queryable |
 | A6 | No cross-run explorer: the view is one run at a time |
@@ -160,12 +160,15 @@ each start with an ADR or an amendment, reviewed by the operator before code.
 ### Phase 2 — durable, signed evidence (ADR 0085 amendment; A3, A4, O5)
 - A store outside the 90-day artifact: the recommended shape is the `record` job opening a small PR (or pushing
   to a dedicated `factory-traces` branch) with `trace.jsonl` **and** `files/`, size-capped, so history lives in
-  git; large artifacts by digest in release assets. Decision **D3**.
+  git; large artifacts by digest in release assets. Decision **D3**. **Built 2026-12-15, not yet live** (A3, ADR 0085
+  A1.1, as accepted: a weekly pull request, not a `record` push): `.github/workflows/factory-archive.yml` and
+  `tools/factory/archive.py`, in the layout `checkpoint.py` signs.
 - Signed checkpoints: a periodic signature over the set of trace heads, with the hybrid scheme the project
   already uses (`os/build/heqk-sign`, Ed25519 + SLH-DSA), key held outside the repository by the operator.
   Decision **D4**. A verifier in `trace.py verify --checkpoint`. **Built 2026-12-15** as `tools/factory/checkpoint.py`
   and `heqk-sign checkpoint-*` (A4); the operator's offline key and first signature are still to come.
-- **O5** the person's merge appended to the run's stored trace.
+- **O5** the person's merge appended to the run's stored trace. **Built 2026-12-15, not yet live**
+  (`archive.py decisions`, an `append.jsonl` beside the archived trace, ADR 0085 A1.3).
 - Exit: a run older than 90 days still renders with its files; a replaced trace fails checkpoint verification.
 
 ### Phase 3 — one trace identity across engineering (A1; decision D12)
