@@ -278,6 +278,47 @@ def after_merge(pr: dict, git=run_cmd, ref: str = "origin/main") -> tuple:
 
 
 # ---------------------------------------------------------------- the report
+def month_lessons(month: str, git, ref: str, events_fn=None) -> list:
+    """The net lesson lifecycle changes of the month on `ref` (ADR 0084 D9 as decided 2026-12-15): the `lesson`
+    events of tools/factory/lessons.py for the last commit before the month .. the last commit in it, each as its
+    decoded detail. [] when `ref` has no commit in the month. Raises when git cannot answer (the caller says so)."""
+    a, b = month_range(month)
+    end = (datetime.date.fromisoformat(b) + datetime.timedelta(days=1)).isoformat()
+    head = git(["git", "rev-list", "-1", f"--before={end}T00:00:00Z", ref]).decode().strip()
+    base = git(["git", "rev-list", "-1", f"--before={a}T00:00:00Z", ref]).decode().strip()
+    if not head or not base or head == base:
+        return []
+    events_fn = events_fn or (lambda x, y: lessons_mod().lesson_events(x, y, session="metrics"))
+    return [json.loads(e["detail"]) for e in events_fn(base, head)]
+
+
+def lessons_section(month: str, in_month: list, git, ref: str, events_fn=None) -> list:
+    out = ["## 6. Lessons"]
+    given = {}
+    for s in in_month:
+        for lid in s["lessons"] or []:
+            given.setdefault(str(lid), 0)
+            given[str(lid)] += 1
+    with_lessons = sum(1 for s in in_month if s["lessons"])
+    out.append(f"- runs given at least one lesson: {with_lessons} of {len(in_month)}"
+               + (" (" + ", ".join(f"{k} in {v}" for k, v in sorted(given.items())) + ")" if given else ""))
+    if git is None:
+        out.append("- lifecycle changes: not checked (--offline)")
+        return out
+    try:
+        changes = month_lessons(month, git, ref, events_fn)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as e:
+        out.append(f"- lifecycle changes: not checked ({type(e).__name__})")
+        return out
+    if not changes:
+        out.append("- lifecycle changes: none")
+    for d in changes:
+        moved = d.get("previous") and d["previous"] != d["status"]
+        out.append(f"- lesson {d['id']} {d['change']}: "
+                   + (f"{d['previous']} -> {d['status']}" if moved else d["status"]))
+    return out
+
+
 def rate(n: int, d: int) -> str:
     if d == 0:
         return "no run reached it"
@@ -407,6 +448,8 @@ def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None,
         out.append(f"- #{n}: reverts {len(reverts)}, later commits on its files {len(follow)}"
                    + (" (candidates a person judges)" if follow else ""))
         out += [f"  - revert {r}" for r in reverts] + [f"  - later {c}" for c in follow]
+    out.append("")
+    out += lessons_section(month, in_month, git, git_ref)
     out.append("")
     out.append("Not measured (D9): the number of agents, lines of code, PR counts on their own.")
     return "\n".join(out) + "\n"
