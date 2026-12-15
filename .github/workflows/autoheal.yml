@@ -306,7 +306,7 @@ jobs:
           # What the regate job may apply: these bytes on this commit, and nothing else.
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "patch=sha256:$(sha256sum "$RUNNER_TEMP/patch/autofix.patch" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-          git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
+          git -c core.hooksPath=/dev/null -c user.name=homepods -c user.email=3350272+homepods@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
           git checkout -q -b "autofix/regate"
           python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
             --base "$BASE" --head HEAD --branch autofix/regate --require-branch | tee "$RUNNER_TEMP/guard.out"
@@ -392,7 +392,7 @@ jobs:
           if [ -z "$JUDGED_BASE" ] || [ "$(git rev-parse HEAD)" != "$JUDGED_BASE" ]; then
             echo "this checkout is not the commit the judge job judged the patch on (${JUDGED_BASE:-none})"; exit 1
           fi
-          git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
+          git -c core.hooksPath=/dev/null -c user.name=homepods -c user.email=3350272+homepods@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
           git checkout -q -b "autofix/regate"
       - id: gate
         name: The originally red gate must now pass (agent code runs here — no secrets present)
@@ -548,7 +548,7 @@ jobs:
           BASE=$(git rev-parse HEAD)
           BR="autofix/${SIG}-r${GITHUB_RUN_ID}"
           git checkout -q -b "$BR"
-          git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com \
+          git -c core.hooksPath=/dev/null -c user.name=homepods -c user.email=3350272+homepods@users.noreply.github.com \
             am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
           python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
             --base "$BASE" --head HEAD --branch "$BR" --require-branch | tee "$RUNNER_TEMP/guard.out"

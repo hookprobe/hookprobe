@@ -27,7 +27,7 @@ import run  # noqa: E402  (tools/factory/run.py)
 
 FAKE_KEY = "-".join(("sk", "test", "0123456789abcdef"))
 KERNEL_PATCH = """From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: hookprobe-autofix <autofix@users.noreply.github.com>
+From: homepods <3350272+homepods@users.noreply.github.com>
 Subject: [PATCH] autofix(test_failure): heal g1 [test_failure-abc]
 
 ---

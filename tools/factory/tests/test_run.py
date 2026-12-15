@@ -985,7 +985,7 @@ class Agent(unittest.TestCase):
         self.assertEqual(self.emitted(), ["factory.patch", "meta.json"])
         with open(os.path.join(self.emit, "factory.patch")) as f:
             p = f.read()
-        self.assertIn("From: hookprobe-autofix <autofix@users.noreply.github.com>", p)
+        self.assertIn("From: homepods <3350272+homepods@users.noreply.github.com>", p)
         self.assertIn("+see tools/ci/README.md", p)
         self.assertNotIn("FACTORY-NOTES.md", p)                      # the notes file never enters the change
         self.assertNotRegex(p, r"(?i)co-authored-by|generated with")
@@ -1885,7 +1885,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(script.count("core.hooksPath=/dev/null"), 2)
         self.assertIn('git "${ID[@]}" am', script)
         self.assertIn('git "${ID[@]}" commit', script)
-        self.assertIn("user.email=autofix@users.noreply.github.com", script)
+        self.assertIn("user.email=3350272+homepods@users.noreply.github.com", script)
 
     def test_propose_opens_a_draft_on_a_factory_branch_and_rewrites_the_commit(self):
         script = "\n".join(runs(self.jobs["propose"]))
