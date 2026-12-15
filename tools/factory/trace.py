@@ -1339,8 +1339,11 @@ def reconstruct(issue: int, repo: str, out_path: str, run_id: int = None, gh_fn=
             a["reported_by"].append("pr_body")
             a["reported"]["pr_body"] = _line(pr_body, pr_prefix)
         if op == "gate.ran":
-            a.update(gates=tdoc.get("gates") or [], substrate="host",
-                     substrate_basis="factory.yml regate runs on a GitHub-hosted ubuntu-24.04 runner")
+            # D9: the type's gates as one set (regate runs them in one gates.sh call); a set no substrate is known
+            # for falls back to what the runner itself is, a GitHub-hosted host
+            sub, basis = gate_substrate(" ".join(tdoc.get("gates") or []))
+            a.update(gates=tdoc.get("gates") or [], substrate=sub or "host",
+                     substrate_basis=basis if sub else "factory.yml regate runs on a GitHub-hosted ubuntu-24.04 runner")
         inner("regate", op, actor, a, inputs=zip_in)
     # review
     rv = {"reported_by": ["record_comment"], "reported": {"record_comment": _line(body, "model cost:")}}

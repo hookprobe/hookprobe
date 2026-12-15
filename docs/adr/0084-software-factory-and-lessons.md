@@ -73,6 +73,11 @@ that must pass and an eval fixture. A type is added by PR. The first types, in o
 1. `gate-heal` — exists (ADR 0063 D5).
 2. `docs-fix` — documentation drift and dead references; path scope `docs/**` except `docs/adr/`.
 3. `mc-ui-fix` — Mission Control honest-state and wireframe defects; scope `os/mission-control/src/**`; gate g3.
+   **Built 2026-12-14, not yet seen live** (F5): `tools/factory/types/mc-ui-fix.json` (gates g0 g3, toolchain
+   `heqk` with Playwright Chromium, `src/env.d.ts` denied; `tsconfig.json` and `astro.config.mjs` stay out of
+   reach by scope, not protected: operator decision 2026-12-14), fixture `tools/factory/eval/mc_ui_fix.py`
+   (`scope`, `deps`, `network`, `dom`), and a `pr_notes` line in every draft saying the CM5 shipping payload
+   changes, so a person decides before the soak.
 4. `cleanup` — D8.
 
 A claim is the issue assignment plus a declared path set. Two open claims may not overlap in paths. This
@@ -197,7 +202,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
 | F3 | `factory.yml`: `claim → agent → regate → review → propose → record`, driven by a `factory:docs-fix` issue. Four run states recorded on the issue. The independent review of D2 is a second model call with no tools that can refuse and cannot approve | done (#2341, #2357, 2026-12-13); **never executed on GitHub**. Exercised only by `tools/factory/drill.sh` (20 scenarios, the workflow's own job scripts with stand-ins for `gh` and the model). The review step was added to `autoheal.yml` 2026-12-14 (P1), not yet seen live |
 | F3a | First live run of `docs-fix` | **done 2026-12-13.** Issue #2361 → run 49135686598: claim, agent, regate, review, propose and record all passed on GitHub; draft PR #2363 (a correct fix to four dead links, in scope, reviewer no objection), merged by the operator. Model: a free OpenRouter model through the gateway (#2360), cost $0. Found: a PR opened with the workflow token gets its CI held as "action required" until `AUTOFIX_TOKEN` is set (lesson 0004) |
 | F4 | Path-claim check; `OWNERSHIP.md` §5 retired | first half done (#2356, 2026-12-13): a proposal that shares a file with another open `factory/*` or `autofix/*` pull request is not pushed. It runs after the model is paid for, is racy for simultaneous runs and does not see people's branches. §5 not retired. The `code-developer.md` sentence (D5) is done (#2337) |
-| F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | first half done 2026-12-14: the specs and unit tests are protected paths and `types check` refuses a type that could edit its own acceptance material (D7); a type scoped to `os/mission-control/src/**` with g3 passes, one scoped to `os/mission-control/**` is refused. `mc-ui-fix` is not created (a separate decision) |
+| F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | first half done 2026-12-14: the specs and unit tests are protected paths and `types check` refuses a type that could edit its own acceptance material (D7); a type scoped to `os/mission-control/src/**` with g3 passes, one scoped to `os/mission-control/**` is refused. **Second half built 2026-12-14, not yet seen live:** the `mc-ui-fix` type (scope `os/mission-control/src/**`, operator decision the same day; gates g0 g3), its prompt and evaluation fixture (`tools/factory/eval/mc_ui_fix.py`: `scope`, `deps`, `network`, `dom`, over added lines; no false positive on the 40 latest human UI commits), `regate` installing Playwright Chromium for a type with g3 and given 120 minutes, the gates' `gate.ran` substrate from `trace.GATE_SUBSTRATE` (qemu for g3) instead of a hardcoded `host`, and the shipping-payload line in its draft PRs (`pr_notes`). Exercised only by `tools/factory/drill.sh` (`mc-ui-success`, `mc-ui-spec-edit`, `mc-ui-new-dep`, `mc-ui-external-url`; three self-test mutations). The label `factory:mc-ui-fix` must be created before the first live run |
 | F6 | `cleanup` run on a schedule; first monthly measurement (D9) | not started; `tools/factory/spend.py month` gives the spend half of the measurement |
 
 **Order from here (2026-12-13, after an outside audit of `main` the same day).** Prove before building:
@@ -241,6 +246,8 @@ Not measured: number of agents, lines of code, PR counts on their own.
    <check>") and the trace records `gate.ran` `eval:docs-fix` naming the patch digest. It passes the four live
    docs-fix proposals (#2363, #2405, #2428, #2437) and fails three of them reversed. Exercised by
    `tools/factory/drill.sh` (`eval-fails`, three self-test mutations) with stand-ins only.
+   **Step 2 (`mc-ui-fix`, F5) built 2026-12-14, not yet seen live** (F5 row above). Still owed in P2: its first
+   live run, then `cleanup` (F6) and the D9 report.
 
 A known first issue for F3a: `docs/architecture/htp-v2-formal-analysis.md` links to four ProVerif files under
 `legacy/linux-tier/security/formal/` that are not in the repository.

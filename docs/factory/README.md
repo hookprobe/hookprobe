@@ -476,6 +476,10 @@ nothing leaves the machine.
 | `trace-upload-lost` | `success` | the artifact service loses the `review` job's trace: the run still ends `success`, and the published trace and the comment say `incomplete: no trace from the review job` |
 | `not-a-type` | no run | the label `bug`: every job skipped, no call |
 | `unknown-factory-label` | no run | `factory:no-such-type`: only `claim` runs, no comment |
+| `mc-ui-success` | `success` | an `mc-ui-fix` run (see "Running an mc-ui-fix"): the `heqk` toolchain steps run (the actions are recorded, nothing installed), `npm ci` and `npx playwright install --with-deps chromium` run in `os/kernel/tools/mc-e2e` before the patch is applied, the stand-in gates `g0 g3` pass, the UI fixture passes every check, the trace's `gate.ran` for `g0 g3` says `substrate: qemu`, and the draft opens with the shipping-payload line before the agent's notes. The docs-fix scenarios assert that no Playwright step ran |
+| `mc-ui-spec-edit` | `flawed` | the agent also edits `os/mission-control/tests/ui/specs/status.mjs`: "rejected by the autofix guard: A1 touches protected path …", no patch handed on, no review |
+| `mc-ui-new-dep` | `flawed` | the agent imports `left-pad`, which `os/mission-control/package.json` does not declare: the fixture fails `deps`, "evaluation fixture: deps", nothing reviewed or pushed |
+| `mc-ui-external-url` | `flawed` | the agent adds `fetch('https://telemetry.example.com/v1')`: the fixture fails `network`, "evaluation fixture: network" |
 
 Every scenario also checks: exactly one comment, on the right issue, from the `record` job; the first line is
 the run marker only when a model was started; no `gh` call other than the ones above; the model stand-in
@@ -499,7 +503,8 @@ directory; its prompt has exactly one fence around the issue and one around the 
 the untouched default branch; and neither it nor the `agent` and `regate` jobs called `gh`.
 
 The drill is strict where the workflow could drift: every `${{ }}` expression and every `if:` in the file must
-parse with its evaluator (`==`, `!=`, `&&`, `||`, `!`, `always()`, `startsWith()`, `format()`), and an
+parse with its evaluator (`==`, `!=`, `&&`, `||`, `!`, `always()`, `startsWith()`, `format()`, `contains()` on a
+string), and an
 expression, action, step key, `gh` call or `jq` filter it does not know is a failure, not a skip. The
 **self-test** then runs scenarios against deliberately broken copies of the workflow (a missing token, a
 missing permission, a dropped overlap check, a skipped gate, an issue title passed to `eval`, a `propose`
@@ -507,11 +512,12 @@ that does not wait for the verdict, a review job with a token or a write permiss
 applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, a job that
 does not upload its trace, a `record` that does not merge or download the traces, a trace step that fails its job,
 a job span opened under the wrong name, a `regate` that skips the evaluation fixture, ignores its failure, or runs
-it from the patched checkout instead of the trusted copy, …), and against broken copies of the trusted code the workflow runs
+it from the patched checkout instead of the trusted copy, a `regate` without the Playwright step for a type with g3
+or with it for a type without, a gate trace whose substrate is hardcoded back to `host`, …), and against broken copies of the trusted code the workflow runs
 (`SOURCE_MUTATIONS`: a claim that ignores the overlap it found, or that does not fail closed on an unreadable
 list), and
 each must
-make the drill fail for the stated reason. Gate g0 runs six of the scenarios and one broken workflow on every
+make the drill fail for the stated reason. Gate g0 runs seven of the scenarios and one broken workflow on every
 change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
 
 **What it cannot show.** These are still only known from reading, until the first live run (build step F3a):
@@ -534,7 +540,9 @@ change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them a
   harness does with each kind of answer, not what a model answers. That `--tools ""` leaves the model with no
   tool is taken from `claude --help`; the drill only checks that the flag is passed.
 - **The gates.** The fixture's `tools/ci/gates.sh` is a stand-in that fails on a marker word. The real gates
-  run in CI.
+  run in CI. For `mc-ui-fix` that means the drill never builds the UI, boots heqk or starts a browser: the toolchain
+  actions, `apt-install.sh`, `npm` and `npx` are stand-ins, and that the real g3 passes inside the 120-minute
+  `regate` job on a hosted runner is seen only live.
 - **`gh` itself.** Paging, rate limits and error texts are canned. Where `jq` is installed, a test checks
   that the stand-in's answers to the three `-q` filters equal real `jq`'s.
 
@@ -545,7 +553,10 @@ A type is `tools/factory/types/<name>.json` plus a prompt in `tools/factory/prom
 not lie inside a protected path, the limits do not exceed the autofix guard's, the gates are ones a hosted
 runner can re-run, the prompt has the required slots, and `max_turns` (at most 100) and `max_tool_calls` (at most
 400) are set: the author's run limits (ADR 0085 D6). `"toolchain": "heqk"` makes the regate job install
-the Rust, QEMU and node toolchain that gates beyond `g0` need.
+the Rust, QEMU and node toolchain that gates beyond `g0` need, and Playwright Chromium when the gates include `g3`;
+`types check` refuses a `base` type with any gate other than `g0`. An optional `pr_notes` list (at most five plain
+one-line sentences: printable ASCII, no `@`, `#`, `<`, `>` or backtick) is put at the top of every draft PR body
+of the type, by trusted code, before the agent's notes.
 
 Every type also names its evaluation fixture (ADR 0084 D3, D7), required:
 
@@ -576,7 +587,8 @@ No code changes for a new type beyond its fixture.
   patch outside it is judged by the type's scope alone.
 - **Eval fixture per type (D3, D7): built 2026-12-14 for `docs-fix`, seen live in run 49384359167 (a pass; a live
   failure has not happened yet, the `eval-fails` drill covers it).** See "The evaluation fixture" above. Known gap: a
-  backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) is not created: enabling it is a separate decision.
+  backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) has its own fixture, built
+  2026-12-14 and not yet seen live (see "Running an mc-ui-fix").
 - **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
   Lessons) and nothing reads them yet.
 - **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).
@@ -592,6 +604,73 @@ No code changes for a new type beyond its fixture.
 - **A credential check on heal output.** `factory.yml` refuses output that holds a model credential;
   `heal.py` has no such check for the API key, and none was added for the gateway token.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.
+
+## Running an mc-ui-fix
+
+`mc-ui-fix` is the third task type (ADR 0084 D3, F5, built 2026-12-14): Mission Control honest-state and wireframe
+defects in the UI source. **It has not run on GitHub yet**; everything below is the design of the run, exercised
+only by the drill (lesson 0003). It runs exactly as a docs-fix does (same jobs, states, review, caps and trace);
+what differs:
+
+| | |
+|---|---|
+| Label | `factory:mc-ui-fix`. **It must exist before a live run**: `gh label create factory:mc-ui-fix` (not created by this change) |
+| Allowed | `os/mission-control/src/**` |
+| Denied | `os/mission-control/src/env.d.ts` (Astro's type references: it sets what the typecheck sees), and every protected path |
+| Out of reach by scope | `package.json` (also protected), `tsconfig.json` and `astro.config.mjs` (not protected: operator decision 2026-12-14, the scope keeps them out), the UI specs and unit tests (protected, ADR 0084 D7), `os/kernel/` |
+| Size | at most 200 changed lines in at most 6 files |
+| Gates | `g0 g3`. g3 is the UI's own proof (build, `astro check`, the unit tests, the Playwright UI suite, then heqk built and booted in QEMU serving the UI to a real browser). g0 is kept for what g3 does not look at: the repository-wide SPDX check (a header pasted in with copied code), the wiring and the factory self-tests; it costs minutes against g3's hour |
+| Toolchain | `heqk`, plus Playwright Chromium with its system libraries (`npm ci` + `npx playwright install --with-deps chromium` in `os/kernel/tools/mc-e2e`, ci.yml's g3 command), installed before the patch is applied. `regate` has 120 minutes (ci.yml gives g3 alone 60) |
+| Trace | the gates' `gate.ran` (`g0 g3`, one event: one `gates.sh` call, one outcome) has `substrate: qemu` from `trace.GATE_SUBSTRATE` (the strongest gate of the set); the fixture's `gate.ran eval:mc-ui-fix` is `host` |
+| Evaluation | `tools/factory/eval/mc_ui_fix.py` (below) |
+| Agent tools | read, search and edit files. No shell, no network: the agent cannot build or run the UI |
+| Run limits | at most 30 turns and 80 tool calls |
+| Draft PR | opens with the type's `pr_notes` line: "This changes the Mission Control UI embedded in the heqk image, so the CM5 shipping payload changes; until the soak a person decides whether it merges (shipping-payload rule)." |
+
+The prompt (`tools/factory/prompts/mc-ui-fix.md`) adds the UI rules to the docs-fix ones: the smallest change
+inside `src`; never a spec or test (the run is refused); never invent data, say "not recorded" or "unavailable"
+when the device did not report; capabilities, not hardware; no request to any host but the device; Astro and
+SolidJS only, no new dependency; no HTML-from-text sinks. Lessons whose paths match are injected as for docs-fix.
+
+**Its evaluation fixture** judges only the lines the patch adds, in UI source files under `src`; files and settings
+are read from git, never the disk:
+
+| Check | Fails when |
+|---|---|
+| `scope` | a changed file is outside the type's scope, or is not `.ts`, `.tsx`, `.astro` or `.css` (src holds nothing else; a `.js` file would escape the typecheck) |
+| `deps` | an added import (`import … from`, `export … from`, `} from`, `import 'x'` at the start of a statement; `import()`, `require()` anywhere; CSS `@import`) is not relative inside `src`, not a tsconfig `paths` alias (`~/`), not a package in `os/mission-control/package.json` (any subpath), not an `astro:` module, and not already imported somewhere in `src` at the base. A CSS `@import` must be relative |
+| `network` | an added line holds a `ws://`/`wss://` URL, or an `http(s)://` URL to a host, other than as the value of an `href` of a link the operator follows (never on a line with `<link`, `<base`, `<script`, `<iframe`, `<use`, `<image`) or of a `placeholder`; or `navigator.sendBeacon`, or a `<script>`/`<iframe>` `src` on another host. Comments are judged too: `src` has no URL in a comment, and stripping comments by pattern would let `'//'; fetch(…)` hide a call |
+| `dom` | an added `innerHTML =`/`+=` (DOM or the Solid prop), `outerHTML =`, `insertAdjacentHTML(`, `document.write(`, `eval(`, `new Function(`, or `set:html`. Reading `innerHTML` and prose about it are not judged |
+
+By hand:
+
+    python3 -I tools/factory/eval/mc_ui_fix.py --base <sha>^ --head <sha> --root . [--type-file tools/factory/types/mc-ui-fix.json] [--json]
+
+**Calibration (2026-12-14).** Run on the 40 most recent commits on `main` that touch `os/mission-control/src`
+(base = first parent): `deps`, `network` and `dom` pass on all 40 (3,758 added lines of UI source judged;
+the largest, de0ebbcd9, 874 lines and 24 imports). `scope` fails 34 of them, correctly: people change the specs,
+the unit tests, the kernel and the docs in the same commit, which a factory run may not. The six that touch only
+`src` (27389038f, bc0554709, 57df6b41d, f47738d67, 3ad3be408, b58e301f8) pass every check. A sample:
+
+| Commit | scope | deps | network | dom | Why scope fails |
+|---|---|---|---|---|---|
+| 29ad15754 | fail | pass (0) | pass | pass | a spec and the kernel changed too |
+| afdf04d16 | fail | pass (0) | pass | pass | a spec |
+| 5aa9ecbb8 | fail | pass (4) | pass | pass | specs, unit tests, fixtures, os/conductor |
+| 464e520b8 | fail | pass (0) | pass | pass | a unit test and `tools/ci/gates.sh` |
+| a402db3c8 | fail | pass (9) | pass | pass | kernel, ADR, specs, unit tests |
+| 3b907e961 | fail | pass (12) | pass | pass | specs, a unit test, a research doc, `tools/neuro_policy/` |
+| de0ebbcd9 | fail | pass (24) | pass | pass | `package.json`, a unit test, an ADR note |
+| 27389038f | pass | pass (3) | pass | pass | |
+| 57df6b41d | pass | pass (9) | pass | pass | |
+| f47738d67 | pass | pass (9) | pass | pass | |
+
+The whole of today's `src` (131 files, 15,729 lines, 494 imports) judged as one added change also passes every check:
+the `Report a problem` link to the issue tracker (an `href`) and the `http://localhost:11434 (Ollama)` placeholder
+are the two URLs in it.
+
+**Before the first live run:** the label above; a first issue that names the component file (the claim's early
+overlap check reads the paths an issue names); and someone to watch a 120-minute `regate`.
 
 ## Monthly metrics (ADR 0084 D9, ADR 0085 T5)
 
