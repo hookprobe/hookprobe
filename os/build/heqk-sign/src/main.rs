@@ -586,6 +586,160 @@ fn verify(keydir: &str, payload: &str, svn: u64, floor: u64, ed_sig: &str, pq_si
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// ADR 0085 Amendment A1.2: signed factory checkpoints. A separate key pair, separate file names and a separate
+// signing context from every boot/workload/model signature above, so a checkpoint signature can never stand in for
+// a boot signature (whose 32-byte message an attacker could otherwise choose by shaping a trace), nor the reverse.
+//
+//   heqk-sign checkpoint-keygen <keydir>                          (offline, by the operator)
+//   heqk-sign checkpoint-sign   <keydir> <file> <ed.sig> <pq.sig>  (offline, by the operator)
+//   heqk-sign checkpoint-verify <pubdir> <file> <ed.sig> <pq.sig>  (public keys only; exit 0 valid, 1 invalid, 2 error)
+//
+// Mechanics are `sign`'s (hedged SLH-DSA-SHA2-128s with a FIPS 205 context, Ed25519 with noise), over the file's
+// sha256, with the context `HOOKPROBE-FACTORY-CHECKPOINT-v1`. Ed25519 (pure, as ed25519-compact implements it) takes
+// no context argument, so the context is prefixed to its message: CHECKPOINT_CTX || sha256(file), 63 bytes, a length
+// no boot, workload or model message (all 32 bytes) can have.
+
+const CHECKPOINT_CTX: &[u8] = b"HOOKPROBE-FACTORY-CHECKPOINT-v1";
+const CHECKPOINT_ED_SK: &str = "checkpoint_ed.sk";
+const CHECKPOINT_ED_PK: &str = "checkpoint_ed.pk";
+const CHECKPOINT_SLH_SK: &str = "checkpoint_slh.sk";
+const CHECKPOINT_SLH_PK: &str = "checkpoint_slh.pk";
+/// File names `keygen` and `akgen` write. A directory holding any of them is a boot or attestation keydir, and the
+/// checkpoint commands refuse it.
+const BOOT_KEY_FILES: &[&str] = &[
+    "ed25519.sk", "ed25519.pk", "slhdsa.sk", "slhdsa.pk", "trusted_keys.rs",
+    "ak_ed.sk", "ak_ed.pk", "ak_slh.sk", "ak_slh.pk", "attest_keys.rs",
+];
+
+fn file_sha256(path: &str) -> Result<[u8; 32], String> {
+    let data = fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    Ok(Sha256::digest(&data).into())
+}
+
+fn checkpoint_ed_message(digest: &[u8; 32]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(CHECKPOINT_CTX.len() + 32);
+    m.extend_from_slice(CHECKPOINT_CTX);
+    m.extend_from_slice(digest);
+    m
+}
+
+fn refuse_boot_keydir(dir: &str) -> Result<(), String> {
+    let found: Vec<&str> = BOOT_KEY_FILES.iter().copied()
+        .filter(|f| std::path::Path::new(dir).join(f).exists()).collect();
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{dir} holds boot or attestation key files ({}); checkpoint keys live in their own directory",
+            found.join(", ")))
+    }
+}
+
+fn write_secret(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+    f.write_all(bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn checkpoint_keygen_dir(keydir: &str) -> Result<(), String> {
+    refuse_boot_keydir(keydir)?;
+    let d = std::path::Path::new(keydir);
+    for f in [CHECKPOINT_ED_SK, CHECKPOINT_ED_PK, CHECKPOINT_SLH_SK, CHECKPOINT_SLH_PK] {
+        if d.join(f).exists() {
+            return Err(format!("{keydir} already holds {f}; refusing to overwrite a checkpoint key"));
+        }
+    }
+    fs::create_dir_all(d).map_err(|e| format!("cannot create {keydir}: {e}"))?;
+    let ed = KeyPair::generate();
+    let (pq_pk, pq_sk) = slh_dsa_sha2_128s::try_keygen().map_err(|e| format!("SLH-DSA keygen: {e}"))?;
+    write_secret(&d.join(CHECKPOINT_ED_SK), ed.sk.as_ref())?;
+    write_secret(&d.join(CHECKPOINT_SLH_SK), &pq_sk.into_bytes())?;
+    fs::write(d.join(CHECKPOINT_ED_PK), ed.pk.as_ref()).map_err(|e| format!("write {CHECKPOINT_ED_PK}: {e}"))?;
+    fs::write(d.join(CHECKPOINT_SLH_PK), pq_pk.into_bytes()).map_err(|e| format!("write {CHECKPOINT_SLH_PK}: {e}"))?;
+    Ok(())
+}
+
+fn read_fixed<const N: usize>(path: &std::path::Path, what: &str) -> Result<[u8; N], String> {
+    let b = fs::read(path).map_err(|e| format!("cannot read {what} {}: {e}", path.display()))?;
+    let n = b.len();
+    b.try_into().map_err(|_| format!("{what} {} is {n} bytes, expected {N}", path.display()))
+}
+
+/// Both checkpoint signatures over `digest` with the secret keys in `keydir`, self-verified against its public keys.
+fn checkpoint_sign_digest(keydir: &str, digest: &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    refuse_boot_keydir(keydir)?;
+    let d = std::path::Path::new(keydir);
+    let ed_sk_bytes: [u8; 64] = read_fixed(&d.join(CHECKPOINT_ED_SK), "checkpoint Ed25519 secret key")?;
+    let ed_sk = SecretKey::from_slice(&ed_sk_bytes).map_err(|e| format!("checkpoint Ed25519 secret key: {e}"))?;
+    let ed_sig: Signature = ed_sk.sign(checkpoint_ed_message(digest), Some(Noise::default()));
+    let pq_sk_bytes: [u8; slh_dsa_sha2_128s::SK_LEN] = read_fixed(&d.join(CHECKPOINT_SLH_SK), "checkpoint SLH-DSA secret key")?;
+    let pq_sk = slh_dsa_sha2_128s::PrivateKey::try_from_bytes(&pq_sk_bytes).map_err(|e| format!("checkpoint SLH-DSA secret key: {e}"))?;
+    let pq_sig = pq_sk.try_sign(digest, CHECKPOINT_CTX, true).map_err(|e| format!("SLH-DSA sign: {e}"))?;
+    checkpoint_verify_digest(keydir, digest, ed_sig.as_ref(), &pq_sig)
+        .map_err(|e| format!("the signatures failed their own verification: {e}"))?;
+    Ok((ed_sig.as_ref().to_vec(), pq_sig.to_vec()))
+}
+
+/// Ok only if BOTH signatures verify over `digest` under the checkpoint context, against `pubdir`'s public keys.
+fn checkpoint_verify_digest(pubdir: &str, digest: &[u8; 32], ed_sig: &[u8], pq_sig: &[u8]) -> Result<(), String> {
+    let d = std::path::Path::new(pubdir);
+    let ed_pk_bytes: [u8; 32] = read_fixed(&d.join(CHECKPOINT_ED_PK), "checkpoint Ed25519 public key")?;
+    let ed_pk = PublicKey::from_slice(&ed_pk_bytes).map_err(|e| format!("checkpoint Ed25519 public key: {e}"))?;
+    let pq_pk_bytes: [u8; slh_dsa_sha2_128s::PK_LEN] = read_fixed(&d.join(CHECKPOINT_SLH_PK), "checkpoint SLH-DSA public key")?;
+    let pq_pk = slh_dsa_sha2_128s::PublicKey::try_from_bytes(&pq_pk_bytes).map_err(|e| format!("checkpoint SLH-DSA public key: {e}"))?;
+    let ed_ok = Signature::from_slice(ed_sig).is_ok_and(|s| ed_pk.verify(checkpoint_ed_message(digest), &s).is_ok());
+    let pq_ok = <[u8; slh_dsa_sha2_128s::SIG_LEN]>::try_from(pq_sig)
+        .is_ok_and(|s| pq_pk.verify(digest, &s, CHECKPOINT_CTX));
+    match (ed_ok, pq_ok) {
+        (true, true) => Ok(()),
+        (false, true) => Err("Ed25519 signature does not verify".into()),
+        (true, false) => Err("SLH-DSA signature does not verify".into()),
+        (false, false) => Err("neither the Ed25519 nor the SLH-DSA signature verifies".into()),
+    }
+}
+
+fn checkpoint_fail(cmd: &str, why: String, code: i32) -> ! {
+    eprintln!("{cmd}: {why}");
+    std::process::exit(code)
+}
+
+fn checkpoint_keygen(keydir: &str) {
+    checkpoint_keygen_dir(keydir).unwrap_or_else(|e| checkpoint_fail("checkpoint-keygen", e, 2));
+    println!("checkpoint-keygen: wrote {CHECKPOINT_ED_SK}, {CHECKPOINT_SLH_SK} (secret, mode 0600) and");
+    println!("                   {CHECKPOINT_ED_PK}, {CHECKPOINT_SLH_PK} (public) to {keydir}");
+    println!("                   commit only the .pk files; the .sk files never enter the repository or CI");
+}
+
+fn checkpoint_sign(keydir: &str, file: &str, ed_out: &str, pq_out: &str) {
+    let digest = file_sha256(file).unwrap_or_else(|e| checkpoint_fail("checkpoint-sign", e, 2));
+    let (ed, pq) = checkpoint_sign_digest(keydir, &digest).unwrap_or_else(|e| checkpoint_fail("checkpoint-sign", e, 1));
+    fs::write(ed_out, &ed).unwrap_or_else(|e| checkpoint_fail("checkpoint-sign", format!("write {ed_out}: {e}"), 2));
+    fs::write(pq_out, &pq).unwrap_or_else(|e| checkpoint_fail("checkpoint-sign", format!("write {pq_out}: {e}"), 2));
+    println!("checkpoint-sign: {file} sha256={}", hex(&digest));
+    println!("                 context {}", String::from_utf8_lossy(CHECKPOINT_CTX));
+    println!("                 ed25519 sig {} B -> {ed_out}", ed.len());
+    println!("                 SLH-DSA sig {} B -> {pq_out}", pq.len());
+    println!("                 both self-verified OK");
+}
+
+fn checkpoint_verify(pubdir: &str, file: &str, ed_sig: &str, pq_sig: &str) {
+    let digest = file_sha256(file).unwrap_or_else(|e| checkpoint_fail("checkpoint-verify", e, 2));
+    let ed = fs::read(ed_sig).unwrap_or_else(|e| checkpoint_fail("checkpoint-verify", format!("cannot read {ed_sig}: {e}"), 2));
+    let pq = fs::read(pq_sig).unwrap_or_else(|e| checkpoint_fail("checkpoint-verify", format!("cannot read {pq_sig}: {e}"), 2));
+    match checkpoint_verify_digest(pubdir, &digest, &ed, &pq) {
+        Ok(()) => println!("checkpoint-verify: OK {file} sha256={} (Ed25519 + SLH-DSA-SHA2-128s, context {})",
+            hex(&digest), String::from_utf8_lossy(CHECKPOINT_CTX)),
+        Err(e) => checkpoint_fail("checkpoint-verify", format!("FAIL {file}: {e}"), 1),
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or("");
@@ -610,9 +764,193 @@ fn main() {
         Some("model") if a.len() >= 5 => model(&a[2], &a[3], &a[4], &a[5..]),
         // model-verify <keydir> <in.hqm>
         Some("model-verify") if a.len() >= 4 => model_verify(&a[2], &a[3]),
+        // ADR 0085 A1.2: signed factory checkpoints (own key, own context)
+        Some("checkpoint-keygen") if a.len() == 3 => checkpoint_keygen(&a[2]),
+        Some("checkpoint-sign") if a.len() == 6 => checkpoint_sign(&a[2], &a[3], &a[4], &a[5]),
+        Some("checkpoint-verify") if a.len() == 6 => checkpoint_verify(&a[2], &a[3], &a[4], &a[5]),
+        Some(c) if c.starts_with("checkpoint-") => {
+            eprintln!("usage:\n  heqk-sign checkpoint-keygen <keydir>\n  heqk-sign checkpoint-sign   <keydir> <file> <ed.sig> <pq.sig>\n  heqk-sign checkpoint-verify <pubdir> <file> <ed.sig> <pq.sig>");
+            std::process::exit(2);
+        }
         _ => {
             eprintln!("usage:\n  heqk-sign keygen <keydir>\n  heqk-sign sign   <keydir> <payload> <svn> <ed.sig> <pq.sig>\n  heqk-sign verify <keydir> <payload> <svn> <floor> <ed.sig> <pq.sig>\n  heqk-sign attest-verify <enroll_dir> <bundle-file>\n  heqk-sign attest-selftest\n  heqk-sign workload <keydir> <elf> <out.hqw> --kind 1|2 --name N --version V --svn S --target cm5-a76|qemu-virt --abi A --window-lo LO --window-hi HI --mem-max M [--budget-us B]\n  heqk-sign workload-verify <keydir> <in.hqw>\n  heqk-sign model <keydir> <model.container> <out.hqm> --gen N\n  heqk-sign model-verify <keydir> <in.hqm>");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static N: AtomicUsize = AtomicUsize::new(0);
+
+    /// A fresh throwaway directory under the system temp dir (never the repository).
+    fn tmpdir(tag: &str) -> String {
+        let p = std::env::temp_dir().join(format!("heqk-sign-cp-{}-{}-{tag}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        fs::remove_dir_all(&p).ok();
+        p.to_str().unwrap().to_string()
+    }
+
+    fn keys(tag: &str) -> String {
+        let d = tmpdir(tag);
+        checkpoint_keygen_dir(&d).unwrap();
+        d
+    }
+
+    /// A signature made exactly as `sign` makes one (Ed25519 over the raw message, SLH-DSA under HEQK-BOOT-v1),
+    /// with the checkpoint secret keys in `keydir`.
+    fn boot_style_sign(keydir: &str, msg: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
+        let sk = SecretKey::from_slice(&fs::read(format!("{keydir}/{CHECKPOINT_ED_SK}")).unwrap()).unwrap();
+        let ed: Signature = sk.sign(msg, Some(Noise::default()));
+        let b: [u8; slh_dsa_sha2_128s::SK_LEN] = fs::read(format!("{keydir}/{CHECKPOINT_SLH_SK}")).unwrap().try_into().unwrap();
+        let pq = slh_dsa_sha2_128s::PrivateKey::try_from_bytes(&b).unwrap().try_sign(msg, CTX, true).unwrap();
+        (ed.as_ref().to_vec(), pq.to_vec())
+    }
+
+    /// `verify`'s checks (Ed25519 over the raw message, SLH-DSA under HEQK-BOOT-v1) against `keydir`'s checkpoint
+    /// public keys: would this signature pass as a boot signature over `msg`?
+    fn boot_style_ok(keydir: &str, msg: &[u8; 32], ed: &[u8], pq: &[u8]) -> (bool, bool) {
+        let ed_pk = PublicKey::from_slice(&fs::read(format!("{keydir}/{CHECKPOINT_ED_PK}")).unwrap()).unwrap();
+        let b: [u8; slh_dsa_sha2_128s::PK_LEN] = fs::read(format!("{keydir}/{CHECKPOINT_SLH_PK}")).unwrap().try_into().unwrap();
+        let pq_pk = slh_dsa_sha2_128s::PublicKey::try_from_bytes(&b).unwrap();
+        let ed_ok = ed_pk.verify(msg, &Signature::from_slice(ed).unwrap()).is_ok();
+        let pq_ok = pq_pk.verify(msg, &<[u8; slh_dsa_sha2_128s::SIG_LEN]>::try_from(pq).unwrap(), CTX);
+        (ed_ok, pq_ok)
+    }
+
+    fn digest_of(bytes: &[u8]) -> [u8; 32] {
+        Sha256::digest(bytes).into()
+    }
+
+    #[test]
+    fn context_and_names_are_distinct_from_boot() {
+        assert_ne!(CHECKPOINT_CTX, CTX);
+        assert_ne!(CHECKPOINT_CTX, AK_CTX);
+        assert_ne!(CHECKPOINT_CTX, EPH_CERT_CTX);
+        for f in [CHECKPOINT_ED_SK, CHECKPOINT_ED_PK, CHECKPOINT_SLH_SK, CHECKPOINT_SLH_PK] {
+            assert!(!BOOT_KEY_FILES.contains(&f), "{f}");
+        }
+        // The Ed25519 message has a length no 32-byte boot/workload/model message can have.
+        assert_eq!(checkpoint_ed_message(&[0u8; 32]).len(), CHECKPOINT_CTX.len() + 32);
+        assert_ne!(checkpoint_ed_message(&[0u8; 32]).len(), 32);
+    }
+
+    #[test]
+    fn round_trip() {
+        let k = keys("rt");
+        let d = digest_of(b"{\"month\":\"2026-12\"}");
+        let (ed, pq) = checkpoint_sign_digest(&k, &d).unwrap();
+        assert_eq!(ed.len(), 64);
+        assert_eq!(pq.len(), slh_dsa_sha2_128s::SIG_LEN);
+        checkpoint_verify_digest(&k, &d, &ed, &pq).unwrap();
+        // Verification needs only the public keys.
+        let pubdir = tmpdir("pub");
+        fs::create_dir_all(&pubdir).unwrap();
+        for f in [CHECKPOINT_ED_PK, CHECKPOINT_SLH_PK] {
+            fs::copy(format!("{k}/{f}"), format!("{pubdir}/{f}")).unwrap();
+        }
+        checkpoint_verify_digest(&pubdir, &d, &ed, &pq).unwrap();
+        fs::remove_dir_all(&k).ok();
+        fs::remove_dir_all(&pubdir).ok();
+    }
+
+    #[test]
+    fn one_changed_byte_fails() {
+        let k = keys("byte");
+        let mut file = b"{\"month\":\"2026-12\",\"traces\":[]}".to_vec();
+        let (ed, pq) = checkpoint_sign_digest(&k, &digest_of(&file)).unwrap();
+        file[3] ^= 0x01;
+        assert!(checkpoint_verify_digest(&k, &digest_of(&file), &ed, &pq).is_err());
+        // And a changed signature byte, either half, fails too.
+        let d = digest_of(b"x");
+        let (mut ed2, mut pq2) = checkpoint_sign_digest(&k, &d).unwrap();
+        ed2[0] ^= 1;
+        assert!(checkpoint_verify_digest(&k, &d, &ed2, &pq2).is_err());
+        ed2[0] ^= 1;
+        pq2[100] ^= 1;
+        assert!(checkpoint_verify_digest(&k, &d, &ed2, &pq2).is_err());
+        fs::remove_dir_all(&k).ok();
+    }
+
+    #[test]
+    fn boot_context_signature_fails_checkpoint_verify() {
+        let k = keys("boot2cp");
+        let d = digest_of(b"a checkpoint");
+        // `sign`'s mechanics over the same digest, and over the svn-bound message `sign` actually signs.
+        for msg in [d, signed_message(&d, 1)] {
+            let (ed, pq) = boot_style_sign(&k, &msg);
+            assert_eq!(boot_style_ok(&k, &msg, &ed, &pq), (true, true), "the boot-style signature is itself valid");
+            let e = checkpoint_verify_digest(&k, &d, &ed, &pq).unwrap_err();
+            assert!(e.contains("neither"), "{e}");
+        }
+        // Mixing halves: a genuine checkpoint Ed25519 with a boot-context SLH-DSA still fails (both are required).
+        let (ed_cp, _) = checkpoint_sign_digest(&k, &d).unwrap();
+        let (_, pq_boot) = boot_style_sign(&k, &d);
+        assert!(checkpoint_verify_digest(&k, &d, &ed_cp, &pq_boot).unwrap_err().contains("SLH-DSA"));
+        fs::remove_dir_all(&k).ok();
+    }
+
+    #[test]
+    fn checkpoint_signature_fails_boot_verify() {
+        let k = keys("cp2boot");
+        let d = digest_of(b"32 bytes an attacker might shape");
+        let (ed, pq) = checkpoint_sign_digest(&k, &d).unwrap();
+        assert_eq!(boot_style_ok(&k, &d, &ed, &pq), (false, false));
+        assert_eq!(boot_style_ok(&k, &signed_message(&d, 1), &ed, &pq), (false, false));
+        fs::remove_dir_all(&k).ok();
+    }
+
+    #[test]
+    fn wrong_key_fails() {
+        let k1 = keys("k1");
+        let k2 = keys("k2");
+        let d = digest_of(b"checkpoint");
+        let (ed, pq) = checkpoint_sign_digest(&k1, &d).unwrap();
+        assert!(checkpoint_verify_digest(&k2, &d, &ed, &pq).unwrap_err().contains("neither"));
+        fs::remove_dir_all(&k1).ok();
+        fs::remove_dir_all(&k2).ok();
+    }
+
+    #[test]
+    fn boot_keydir_is_refused() {
+        let boot = tmpdir("bootdir");
+        fs::create_dir_all(&boot).unwrap();
+        fs::write(format!("{boot}/ed25519.sk"), [0u8; 64]).unwrap();
+        assert!(checkpoint_keygen_dir(&boot).unwrap_err().contains("boot"));
+        assert!(checkpoint_sign_digest(&boot, &[0u8; 32]).unwrap_err().contains("boot"));
+        // A checkpoint keydir that also gains a boot key file is refused for signing.
+        let k = keys("mixed");
+        fs::write(format!("{k}/slhdsa.sk"), [0u8; 64]).unwrap();
+        assert!(checkpoint_sign_digest(&k, &[0u8; 32]).unwrap_err().contains("slhdsa.sk"));
+        fs::remove_dir_all(&boot).ok();
+        fs::remove_dir_all(&k).ok();
+    }
+
+    #[test]
+    fn keygen_never_overwrites() {
+        let k = keys("ow");
+        let before = fs::read(format!("{k}/{CHECKPOINT_ED_SK}")).unwrap();
+        assert!(checkpoint_keygen_dir(&k).unwrap_err().contains("overwrite"));
+        assert_eq!(fs::read(format!("{k}/{CHECKPOINT_ED_SK}")).unwrap(), before);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(format!("{k}/{CHECKPOINT_SLH_SK}")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "secret key readable by others: {mode:o}");
+        }
+        fs::remove_dir_all(&k).ok();
+    }
+
+    #[test]
+    fn missing_or_short_signature_fails() {
+        let k = keys("short");
+        let d = digest_of(b"c");
+        let (ed, pq) = checkpoint_sign_digest(&k, &d).unwrap();
+        assert!(checkpoint_verify_digest(&k, &d, &ed[..63], &pq).is_err());
+        assert!(checkpoint_verify_digest(&k, &d, &ed, &pq[..pq.len() - 1]).is_err());
+        assert!(checkpoint_verify_digest(&k, &d, &[], &[]).is_err());
+        fs::remove_dir_all(&k).ok();
     }
 }
