@@ -72,7 +72,7 @@ The evidence shows these happened; the text says they have not:
 
 | Id | Gap | Fix |
 |---|---|---|
-| O1 | Brace paths (`a/{b,c}.rs`) are not judged by the fixture or the finder | Expand braces before judging; tests both ways |
+| O1 | ✅ **Fixed 2026-12-15.** Was: brace paths (`a/{b,c}.rs`) are not judged by the fixture or the finder | Expanded before judging in the fixture and the claim; the finder skips them on purpose (it files issues unattended) |
 | O2 | One open proposal per issue is not checked | At the claim, refuse a second run while a `factory/<type>-<issue>-*` PR is open |
 | O3 | The late overlap check in `propose` leaves no trace event | Emit `guard.checked` (actor `guard:overlap`) with its result |
 | O4 | The early-overlap **blocking** path and heal's `already_proposed` route are drilled only | The first can be shown cheaply now (a second issue naming a file an open factory PR touches: it stops at the claim, no model); the second waits on E1 |
