@@ -10,7 +10,7 @@
 # may read runs and their artifacts (the traces), pull requests and the code, and write issues. The checkout keeps
 # no credential and has full history (the revert check reads git log). No `${{ }}` expression is written inside a
 # `run:` block; values reach scripts through `env:`. Every action is pinned to a commit SHA, the pins factory.yml
-# uses.
+# uses. First run on GitHub (dispatched): 49526464402, 2026-12-15, filed #2481 for 2026-11.
 # =============================================================================
 name: factory-metrics
 
