@@ -28,9 +28,10 @@ FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
 # an answer bent out of shape by text in the patch), one run through the model gateway, and one the harness
 # stops at its tool-call limit (ADR 0085 D6). The overlap, the hostile-issue, the turn-limit and the other
 # gateway scenarios are in the full set. And the honest mc-ui-fix run: the heqk toolchain path of regate, the
-# Playwright install for g3, the qemu substrate of its gates and the shipping-payload line of its draft.
+# Playwright install for g3, the qemu substrate of its gates and the shipping-payload line of its draft. And the
+# cleanup run (ADR 0084 D8): the honest run of a finder's issue, and one week of the finder filing one issue.
 SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success", "tool-call-limit",
-         "mc-ui-success")
+         "mc-ui-success", "cleanup-success", "cleanup-files-one")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "eval-fails": "flawed",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
@@ -43,7 +44,10 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "gateway-token-leak": "flawed", "turn-limit": "blocked", "tool-call-limit": "blocked",
             "trace-upload-lost": "success", "not-a-type": "(none)",
             "unknown-factory-label": "(none)", "mc-ui-success": "success", "mc-ui-spec-edit": "flawed",
-            "mc-ui-new-dep": "flawed", "mc-ui-external-url": "flawed"}
+            "mc-ui-new-dep": "flawed", "mc-ui-external-url": "flawed",
+            "cleanup-success": "success", "cleanup-swaps": "flawed", "cleanup-unfixed": "flawed",
+            # the cleanup finder's own workflow: the state is its one job's result
+            "cleanup-files-one": "success", "cleanup-already-filed": "success", "cleanup-gh-fails": "failure"}
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
@@ -61,7 +65,8 @@ class Scenarios(unittest.TestCase):
                      "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
                      "gateway-incomplete-config", "gateway-bad-url", "gateway-not-free-model", "gateway-token-leak",
                      "turn-limit", "tool-call-limit", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep",
-                     "mc-ui-external-url"):
+                     "mc-ui-external-url", "cleanup-success", "cleanup-swaps", "cleanup-unfixed", "cleanup-files-one",
+                     "cleanup-already-filed", "cleanup-gh-fails"):
             self.assertIn(must, drill.SCENARIOS)
         self.assertLessEqual(set(SMOKE), set(drill.SCENARIOS))
 
@@ -199,11 +204,18 @@ class StandIns(unittest.TestCase):
         {"id": 4, "body": "<!-- autofix-attempt -->", "created_at": "2026-12-06T10:00:00Z", "user": {"login": "b", "type": "User"}}]
     RAW_PULLS = [{"number": 41, "head": {"ref": "factory/a", "repo": {"full_name": "o/r"}}, "title": "t"},
                  {"number": 42, "head": {"ref": "x", "repo": None}}]
+    RAW_ISSUES = [{"number": 1, "state": "closed", "body": "<!-- factory-finding " + "a" * 64 + " -->\n" + "x" * 300,
+                   "user": {"login": run.BOT_LOGIN}},
+                  {"number": 2, "state": "open", "body": None, "user": {"login": "p"}},
+                  {"number": 3, "state": "open", "body": "text <!-- factory-finding " + "b" * 64 + " -->", "user": {"login": "p"}},
+                  {"number": 4, "state": "open", "body": "<!-- factory-finding " + "c" * 64 + " -->", "user": None}]
     RAW_FILES = [{"filename": "docs/a.md", "status": "modified"},
                  {"filename": "docs/new.md", "previous_filename": "docs/old.md", "status": "renamed"}]
 
     def test_the_stand_in_answers_exactly_the_filters_run_py_asks(self):
-        self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ})
+        self.assertEqual(set(drill.JQ), {run.COMMENTS_JQ, run.PULLS_JQ, run.PULL_FILES_JQ, drill.find.ISSUES_JQ})
+        self.assertEqual([(i["number"], i["login"]) for i in drill.issues_filter(self.RAW_ISSUES)],
+                         [(1, run.BOT_LOGIN), (4, "")])
         self.assertEqual([c["login"] for c in drill.comments_filter(self.RAW_COMMENTS)], [run.BOT_LOGIN, "b"])
         self.assertEqual(drill.pulls_filter(self.RAW_PULLS), [{"number": 41, "ref": "factory/a", "repo": "o/r"},
                                                              {"number": 42, "ref": "x", "repo": ""}])
@@ -213,7 +225,7 @@ class StandIns(unittest.TestCase):
     def test_real_jq_gives_what_the_stand_in_gives(self):
         # `gh api -q` runs a jq program. The drill answers with Python; this checks the two agree.
         for prog, raw in ((run.COMMENTS_JQ, self.RAW_COMMENTS), (run.PULLS_JQ, self.RAW_PULLS),
-                          (run.PULL_FILES_JQ, self.RAW_FILES)):
+                          (run.PULL_FILES_JQ, self.RAW_FILES), (drill.find.ISSUES_JQ, self.RAW_ISSUES)):
             p = subprocess.run(["jq", "-c", prog], input=json.dumps(raw), capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(run.json_stream(p.stdout), drill.JQ[prog](raw), prog)

@@ -1,0 +1,59 @@
+# =============================================================================
+# factory-cleanup.yml — the recurring cleanup run's finder (ADR 0084 D8, build step F6).
+#
+# Once a week (and on demand), on the default branch: tools/factory/find.py lists the dead references in the
+# tracked documentation (deterministic rules, no model, docs/factory/README.md "The cleanup run"), then files AT
+# MOST ONE new issue: the first finding that no earlier issue carries. Every issue the workflow token wrote that
+# begins with the marker `<!-- factory-finding <id> -->` counts, OPEN OR CLOSED, so a finding a person declined
+# (closed without a fix) is never filed again. A finding's id does not depend on its line number.
+#
+# The issue gets NO label. A person reads it and, if it should be fixed, adds `factory:cleanup`; that label event
+# starts factory.yml like any other task type. The workflow token could not start it anyway: an event made with
+# GITHUB_TOKEN starts no workflow run (factory.yml triggers on `issues: labeled` only), and factory.yml's claim
+# refuses a labeller that is not a person with write access (run.py sender_may_run).
+#
+# One job. It holds GITHUB_TOKEN only (no other secret, no model credential), may read the code and write
+# issues, and nothing else. The checkout keeps no credential. No `${{ }}` expression is written inside a `run:`
+# block; values reach scripts through `env:`. Every action is pinned to a commit SHA, the pins factory.yml uses.
+#
+# Exercised by tools/factory/drill.sh (cleanup-files-one, cleanup-already-filed, cleanup-gh-fails): this file's
+# own `run:` scripts with a stand-in for gh. NOT YET RUN ON GITHUB.
+# =============================================================================
+name: factory-cleanup
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Never two finders at once: two runs could each file the same finding.
+concurrency:
+  group: factory-cleanup
+  cancel-in-progress: false
+
+jobs:
+  find:
+    # The default branch only: a dispatch from another branch would judge (and file from) that branch's tree.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write   # list issues (open and closed) and file at most one; no label, no comment, no edit
+    steps:
+      # Full history: find.py tells build output (ignored, never tracked) from a removed path (tracked once).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Find dead references in docs/ (deterministic, no model)
+        run: |
+          set -euo pipefail
+          python3 -I tools/factory/find.py dead-refs --root . --json > "$RUNNER_TEMP/findings.json"
+          python3 -I tools/factory/find.py dead-refs --root . --limit 30
+      - name: File at most one new issue (no label; a person starts the run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I tools/factory/find.py file-issue --repo "$GITHUB_REPOSITORY" --findings "$RUNNER_TEMP/findings.json"

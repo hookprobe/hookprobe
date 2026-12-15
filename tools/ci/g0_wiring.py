@@ -86,6 +86,7 @@ REQUIRED_WIRING = {
     "heal loop (workflow_run on failure)": r"workflow_run",
     "autofix guard": r"autofix_guard\.py",
     "factory run (ADR 0084: claim, scope, record)": r"(?s)factory/run\.py claim.*run\.py\"? scope.*factory/run\.py record",
+    "factory cleanup finder (ADR 0084 D8: dead-refs, file-issue)": r"(?s)factory/find\.py dead-refs.*factory/find\.py file-issue",
 }
 PROTECTED_MUST_COVER = [".github/workflows/", "tools/ci/", ".gitleaks.toml", "os/kernel/validate.sh"]
 PIN_OK = re.compile(r"@(v\d+(\.\d+)*|[0-9a-f]{40})$")
