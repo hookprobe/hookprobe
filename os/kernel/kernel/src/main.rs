@@ -1706,26 +1706,6 @@ fn cm5_prod_service() -> ! {
     kprint!(" [PROD] HEQK sensor UP — isolated EL0 GEM driver -> verified rule plane -> ENFORCE (forward PASS / drop threat); self-healing; never halts\n");
     #[cfg(feature = "sepdiag")] // M2 Gate-R [SEPDIAG-*] self-tests, shared with the AP bench flavour (apsepdiag, PS-13)
     let _ = sepdiag_boot_selftests();
-    // DRV-1 sink experiment (mipdump): the RP1 MSI-X table is unreadable (config-space
-    // access returns 0xffffffff), so make the GEM actually EMIT RX-complete MSIs (IER
-    // RCOMP + RP1 MSIX_CFG(6)) and unmask BOTH candidate sinks (mip0 + brcmstb RC). IRQs
-    // stay masked — the poll drain is unchanged — but the sink STATUS registers latch
-    // pending bits regardless of GIC routing, so reading them each heartbeat reveals
-    // which doorbell the RP1 ETH source targets and the vector, on real flowing frames.
-    #[cfg(feature = "mipdump")]
-    {
-        arch_aarch64::gem::rx_irq_enable();
-        let _ = arch_aarch64::gem::rx_msix_setup();
-        // ROOT-CAUSE FIX: enumerate the RC bridge (config access), then program the RP1
-        // MSI-X table entry (mip0 doorbell) + BME, then unmask mip0. This is the full
-        // chain that should make the RP1 ETH source emit MSIs the mip0 sink latches.
-        let _ = arch_aarch64::gem::pcie_bridge_enumerate();
-        let _ = arch_aarch64::gem::pcie_map_bar0_window();
-        let _ = arch_aarch64::gem::pcie_inbound_mip_doorbell();
-        let _ = arch_aarch64::gem::rx_msix_program();
-        arch_aarch64::gem::msi_sink_unmask();
-        arch_aarch64::gem::rx_msix_iack();
-    }
     // M4 Noise-over-bridge control-plane TRANSPORT first-light: a once-per-boot BROADCAST UDP
     // presence beacon, emitted from the sensor heartbeat below through the ONE gem::tx_frame path
     // (Linux-`macb`-aligned: single RX-ring owner, no second walker — the deleted GemPhy/bring-up
@@ -2272,26 +2252,6 @@ fn cm5_prod_service() -> ! {
             #[cfg(any(feature = "sepdiag", feature = "prod-full"))]
             {
                 last_drain = now;
-            }
-            // DRV-1 sink experiment readout — a nonzero value identifies the RP1 ETH MSI
-            // sink + vector (the fact the unreadable MSI-X table could not give us).
-            #[cfg(feature = "mipdump")]
-            {
-                let (ml, mh, rc) = arch_aarch64::gem::msi_sink_status();
-                let (il, ih) = arch_aarch64::gem::rp1_intstat();
-                // EDGE-TEST readout: did the RP1 emit an MSI since last beat? IRQs are masked
-                // in prod, so a real emission shows as a GIC-pending bit on INTID 166 (no CPU
-                // inject here — that would false-positive). This is the RP1's OWN emission.
-                let emitted = arch_aarch64::gem::gic_spi_pending(166);
-                let (pbir, pdw, pbit) = arch_aarch64::gem::rx_msix_pba();
-                kprint!("   [DRV1-hb] INTSTATL={:#010x} (bit6=ETH) | mip_sL={:#010x} rc_s={:#010x} | RP1_emitted(GIC166)={} | PBA[bir/off={:#x} dw={:#010x} vec6pending={}] <== \n", il, ml, rc, emitted, pbir, pdw, pbit);
-                arch_aarch64::gem::gic_spi_clear_pending(166); // fresh per-beat
-                // EDGE maneuver: the source is stuck level-HIGH (INTSTATL=0x40) because prod
-                // never clears the GEM ISR (RX is via the DMA ring). Clear it now to DEASSERT
-                // source 6, IACK to re-arm; the next frame re-asserts (rising edge) so the RP1
-                // emits a FRESH MSI to the now-correct table -> shows as RP1_emitted next beat.
-                let _ = arch_aarch64::gem::rx_irq_ack();
-                arch_aarch64::gem::rx_msix_iack();
             }
             #[cfg(feature = "rxprof")]
             {
@@ -7907,26 +7867,6 @@ fn cm5_gem_rx_irq_probe() {
     gic.init(); // idempotent: distributor + CPU interface live
     gic.enable_spi(GEM_RX_INTID); // route SPI 166 -> CPU0, edge, below PMR
     arch_aarch64::gem::rx_irq_enable(); // GEM IER RCOMP
-    // DRV-1 (mipdump feature): enable the RP1 MIP MSIX_CFG for the ETH source (Linux
-    // rp1.c-exact, a config write with no DMA address). Tests whether firmware already
-    // programmed the PCIe MSI-X table: if so, the IRQ now fires below; if not, silent.
-    #[cfg(feature = "mipdump")]
-    let _ = arch_aarch64::gem::rx_msix_setup();
-    // DRV-1 ROOT-CAUSE FIX: enumerate the RC bridge bus numbers so config access to the
-    // RP1 endpoint works (was 0xffffffff = un-enumerated bus), then program the RP1 PCI
-    // MSI-X table entry for the ETH source (mip0 doorbell 0xff_ffff_f000, data=6 → SPI
-    // 134). Together these are what actually make the IRQ fire; read-backs dumped.
-    #[cfg(feature = "mipdump")]
-    {
-        let _ = arch_aarch64::gem::pcie_bridge_enumerate();
-        let _ = arch_aarch64::gem::pcie_map_bar0_window();
-        let _ = arch_aarch64::gem::pcie_inbound_mip_doorbell();
-        let _ = arch_aarch64::gem::rx_msix_program();
-        arch_aarch64::gem::msi_sink_unmask();
-        // Re-arm source 6 (clear the auto-mask from the early stray assertion) so a fresh
-        // MSI fires to the now-correct table during the wait below.
-        arch_aarch64::gem::rx_msix_iack();
-    }
     let before = GEM_RX_IRQS.load(Ordering::Relaxed);
     // Unmask IRQs (DAIF.I=0); only SPI 166 can fire now. Bounded wait for a frame.
     unsafe { core::arch::asm!("msr daifclr, #2", options(nomem, nostack)) };
@@ -7936,65 +7876,6 @@ fn cm5_gem_rx_irq_probe() {
         core::hint::spin_loop();
     }
     let fired = GEM_RX_IRQS.load(Ordering::Relaxed).wrapping_sub(before);
-    // ISOLATION (mipdump): with IRQs STILL unmasked + GIC 166 routed + handler live, inject
-    // the mip0 doorbell from the CPU side. If INTID-166 now fires, mip0->GIC->handler works
-    // and the ONLY gap is the RP1 emitting/routing the MSI; if it stays silent, the mip0->GIC
-    // path itself is the problem (not the RP1). Also snapshot GIC-pending for INTID 166.
-    #[cfg(feature = "mipdump")]
-    {
-        let inj_before = GEM_RX_IRQS.load(Ordering::Relaxed);
-        let pend_rp1 = arch_aarch64::gem::gic_spi_pending(166);
-        let (sb, sv, sx) = arch_aarch64::gem::mip_selftest();
-        let mut s2 = 0u64;
-        while GEM_RX_IRQS.load(Ordering::Relaxed) == inj_before && s2 < 50_000_000 { s2 += 1; core::hint::spin_loop(); }
-        let inj_fired = GEM_RX_IRQS.load(Ordering::Relaxed).wrapping_sub(inj_before);
-        let pend_inj = arch_aarch64::gem::gic_spi_pending(166);
-        kprint!(" [P8-inj] CPU-inject mip0 RAISE: INTID-166 fired={} (RP1-path GIC-pending was {}); selftest STATUSL b={:#x} r6={:#x} rbit={:#x}; post-inject GIC-pending={}\n",
-            inj_fired, pend_rp1, sb, sv, sx, pend_inj);
-        // RP1-EMIT test: force the RP1 to emit an MSI via MSIX_CFG(6).TEST, independent of
-        // the GEM. If INTID-166 fires here, the RP1 emit path + table + BME are all good.
-        let tf_before = GEM_RX_IRQS.load(Ordering::Relaxed);
-        arch_aarch64::gem::rx_msix_test_fire();
-        let mut s3 = 0u64;
-        while GEM_RX_IRQS.load(Ordering::Relaxed) == tf_before && s3 < 50_000_000 { s3 += 1; core::hint::spin_loop(); }
-        let tf_fired = GEM_RX_IRQS.load(Ordering::Relaxed).wrapping_sub(tf_before);
-        let pend_tf = arch_aarch64::gem::gic_spi_pending(166);
-        arch_aarch64::gem::rx_msix_test_clear();
-        kprint!(" [P8-emit] RP1 MSIX_CFG(6).TEST force-emit: INTID-166 fired={} GIC-pending={} (fired => RP1 emit works, gap is the level-source trigger)\n",
-            tf_fired, pend_tf);
-        // EDGE test: the source has been continuously high since boot (INTSTATL=0x40), so the
-        // one MSI it emitted went to the stale table and it never re-triggered. Clear the GEM
-        // interrupt to DEASSERT source 6, IACK to re-arm, then let a fresh frame re-assert
-        // (rising edge) — which should finally emit an MSI to the now-correct table.
-        let (il0, _) = arch_aarch64::gem::rp1_intstat();
-        let _ = arch_aarch64::gem::rx_irq_ack(); // read GEM ISR (clears) + W1C RSR -> deassert
-        arch_aarch64::gem::rx_msix_iack();
-        let (il1, _) = arch_aarch64::gem::rp1_intstat();
-        let ed_before = GEM_RX_IRQS.load(Ordering::Relaxed);
-        let mut s4 = 0u64;
-        while GEM_RX_IRQS.load(Ordering::Relaxed) == ed_before && s4 < 300_000_000 { s4 += 1; core::hint::spin_loop(); }
-        let ed_fired = GEM_RX_IRQS.load(Ordering::Relaxed).wrapping_sub(ed_before);
-        kprint!(" [P8-edge] deassert->reassert: INTSTATL bit6 {:#x}->{:#x} (want 0x40->0x00 then re-arm); INTID-166 fired={} (fired => level-edge was the gap; DRV-1 CLOSED)\n",
-            il0 & 0x40, il1 & 0x40, ed_fired);
-        // DEFINITIVE emit test: aim the RP1 MSI at a RAM word via RC_BAR1 (the inbound window
-        // the GEM DMA already proves works), fire, read it back. Ends the PBA ambiguity.
-        {
-            static mut LAND: u32 = 0;
-            let pa = core::ptr::addr_of!(LAND) as usize;
-            let bus = 0x10_0000_0000usize + pa; // RC_BAR1: bus 0x10_.. -> CPU 0x0
-            unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(LAND), 0) };
-            core::sync::atomic::fence(Ordering::SeqCst);
-            arch_aarch64::gem::rx_msix_retarget((bus & 0xffff_ffff) as u32, (bus >> 32) as u32, 0x0000_00a5);
-            arch_aarch64::gem::rx_msix_test_fire();
-            arch_aarch64::gem::rx_msix_iack();
-            let mut s5 = 0u64;
-            while unsafe { core::ptr::read_volatile(core::ptr::addr_of!(LAND)) } == 0 && s5 < 50_000_000 { s5 += 1; core::hint::spin_loop(); }
-            let landed = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(LAND)) };
-            arch_aarch64::gem::rx_msix_test_clear();
-            kprint!(" [P8-ram] RP1 MSI RAM-landing (bus {:#x}->CPU {:#x}): read back {:#x} (0xa5 => RP1 EMITS, gap is mip0 routing; 0 => RP1 does NOT emit)\n",
-                bus, pa, landed);
-        }
-    }
     // Re-mask IRQs so the trailing reboot path stays deterministic.
     unsafe { core::arch::asm!("msr daifset, #2", options(nomem, nostack)) };
     let detail = if fired > 0 {
