@@ -5,12 +5,15 @@
     metrics.py report --month 2026-12 [--fetch DIR] [--offline] [--repo OWNER/NAME] [TRACE_OR_DIR ...]
 
 Traces come from the paths given (a .jsonl file, or a directory searched for *.jsonl), plus the committed ones under
-docs/factory/traces/. With --fetch DIR, the month's factory.yml and autoheal.yml runs are listed and each run's
-published trace (`factory-trace` / `heal-trace`) is downloaded into DIR. A run with no trace (from before
-tracing, or its artifact expired) is counted as such; nothing is inferred for it.
+docs/factory/traces/. With --fetch DIR, the month's completed factory.yml and autoheal.yml runs are listed and each
+run's published trace (`factory-trace` / `heal-trace`) is downloaded into DIR. The listing is exhaustive: one query
+per conclusion other than skipped, its date window halved while it reaches GitHub's 1,000-result cap, and what is
+listed compared with GitHub's total_count; a difference is reported as "incomplete listing", never undercounted
+silently. A run with no trace (from before tracing, or its artifact expired) is counted as such; nothing is
+inferred for it.
 
-Read-only: `gh run list`, `gh run download`, `gh pr view` and `git log`. No model, no write to GitHub. --offline
-skips every gh call, and the metrics that need GitHub say "not checked".
+Read-only: `gh api` GETs (the workflow-runs listing), `gh run download`, `gh pr view` and `git log`. No model, no
+write to GitHub. --offline skips every gh call, and the metrics that need GitHub say "not checked".
 
 What D9 asks for, and what is reported:
   run outcomes by type             run.ended's state, per kind and type, as each loop records it
@@ -144,20 +147,84 @@ def month_range(month: str) -> tuple:
     return start.isoformat(), end.isoformat()
 
 
-def fetch(month: str, out_dir: str, repo: str, known: set, gh=run_cmd) -> list:
-    """Download each of the month's runs' traces that is not already loaded. [(workflow, run id, outcome)]."""
+# Every conclusion a completed run can have except "skipped" (a heal run that found nothing to do): each is listed
+# on its own, so the thousands of skipped runs never crowd out the ones that did something.
+CONCLUSIONS = ("success", "failure", "cancelled", "timed_out", "action_required", "neutral", "stale", "startup_failure")
+LIST_CAP = 1000   # GitHub returns at most this many results for a filtered run listing
+RUNS_JQ = '{total: .total_count, runs: [.workflow_runs[] | {id, status, conclusion}]}'
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _pages(text: str) -> list:
+    """The JSON documents `gh api --paginate -q` prints, one per page."""
+    dec, i, text, out = json.JSONDecoder(), 0, text.strip(), []
+    while i < len(text):
+        doc, i = dec.raw_decode(text, i)
+        out.append(doc)
+        while i < len(text) and text[i].isspace():
+            i += 1
+    return out
+
+
+def list_runs(repo: str, wf: str, conclusion: str, start, end, gh, problems: list) -> list:
+    """Every run of `wf` created in [start, end] (UTC, whole seconds) with this conclusion: [run id].
+
+    A window whose total_count reaches the listing cap is halved until each half is under it. What is listed is
+    compared with total_count; any difference, or a window that cannot be split further, is added to `problems`
+    (the report says so), never silently undercounted."""
+    window = f"{start.strftime(STAMP)}..{end.strftime(STAMP)}"
+    q = f"repos/{repo}/actions/workflows/{wf}/runs?created={window}&status={conclusion}&per_page="
+    where = f"{wf} {conclusion} {window}"
+    try:
+        total = int(json.loads(gh(["gh", "api", q + "1", "-q", ".total_count"]) or b"null"))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError, TypeError) as e:
+        problems.append(f"{where}: total_count not read ({type(e).__name__})")
+        return []
+    if total == 0:
+        return []
+    if total >= LIST_CAP:
+        if end <= start:
+            problems.append(f"{where}: total_count {total} reaches the listing cap of {LIST_CAP} in one second")
+            return []
+        mid = (start + (end - start) // 2).replace(microsecond=0)
+        return (list_runs(repo, wf, conclusion, start, mid, gh, problems)
+                + list_runs(repo, wf, conclusion, mid + datetime.timedelta(seconds=1), end, gh, problems))
+    try:
+        pages = _pages(gh(["gh", "api", "--paginate", q + "100", "-q", RUNS_JQ]).decode("utf-8", "replace"))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+        problems.append(f"{where}: listing failed ({type(e).__name__}); total_count {total}")
+        return []
+    ids, got = [], set()
+    for page in pages:
+        for r in page.get("runs") or []:
+            if r.get("conclusion") == conclusion and r.get("status") == "completed" and r.get("id") not in got:
+                got.add(r["id"])
+                ids.append(r["id"])
+    if len(ids) != total:
+        problems.append(f"{where}: listed {len(ids)} of total_count {total}")
+    return ids
+
+
+def fetch(month: str, out_dir: str, repo: str, known: set, gh=run_cmd, download: bool = True) -> tuple:
+    """Download each of the month's runs' traces that is not already loaded.
+
+    Returns ([(workflow, run id, outcome)], [incomplete listing problem]). Completed runs are listed exhaustively,
+    per conclusion other than skipped (see list_runs). download=False lists only (outcome "listed")."""
     tr = tracemod()
     a, b = month_range(month)
-    seen = []
+    start = datetime.datetime.fromisoformat(a + "T00:00:00")
+    end = datetime.datetime.fromisoformat(b + "T23:59:59")
+    seen, problems = [], []
     for wf, artifact in WORKFLOWS.items():
-        raw = gh(["gh", "run", "list", "--repo", repo, "--workflow", wf, "--created", f"{a}..{b}",
-                  "--limit", "500", "--json", "databaseId,conclusion,status"])
-        for r in json.loads(raw or b"[]"):
-            if r.get("conclusion") == "skipped" or r.get("status") != "completed":
-                continue   # a heal run that found nothing to do, or one still running
-            rid = r["databaseId"]
+        ids = set()
+        for c in CONCLUSIONS:
+            ids.update(list_runs(repo, wf, c, start, end, gh, problems))
+        for rid in sorted(ids):
             if tr.trace_id(repo, rid) in known:
                 seen.append((wf, rid, "loaded"))
+                continue
+            if not download:
+                seen.append((wf, rid, "listed"))
                 continue
             dest = os.path.join(out_dir, f"{wf.split('.')[0]}-{rid}")
             try:
@@ -165,7 +232,7 @@ def fetch(month: str, out_dir: str, repo: str, known: set, gh=run_cmd) -> list:
                 seen.append((wf, rid, "downloaded"))
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
                 seen.append((wf, rid, "no trace"))
-    return seen
+    return seen, problems
 
 
 def pr_facts(number: int, repo: str, gh=run_cmd):
@@ -232,9 +299,11 @@ def spend(costs: list) -> tuple:
 
 
 def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None, git=None,
-           lessons_list=None, git_ref: str = "origin/main") -> str:
+           lessons_list=None, git_ref: str = "origin/main", incomplete=()) -> str:
     in_month = sorted((s for s in runs.values() if s["started"].startswith(month)), key=lambda s: s["started"])
     out = [f"# Factory metrics, {month} (ADR 0084 D9, from traces: ADR 0085 T5)", ""]
+    for p in incomplete:
+        out.append(f"incomplete listing: {p}. The month's runs below are undercounted.")
     no_trace = [f for f in fetched if f[2] == "no trace"]
     out.append(f"Runs with a trace: {len(in_month)} "
                f"({sum(s['kind'] == 'factory' for s in in_month)} factory, {sum(s['kind'] == 'heal' for s in in_month)} heal)."
@@ -465,12 +534,16 @@ def main(argv=None) -> int:
     fetched = []
     if a.fetch:
         os.makedirs(a.fetch, exist_ok=True)
-        fetched = fetch(a.month, a.fetch, a.repo, set(runs))
+        fetched, incomplete = fetch(a.month, a.fetch, a.repo, set(runs))
+        for p in incomplete:
+            print(f"metrics: incomplete listing: {p}", file=sys.stderr)
         paths.append(a.fetch)
+    else:
+        incomplete = []
     runs, bad = load(paths)
     sys.stdout.write(report(a.month, runs, bad, fetched, a.repo, gh=None if a.offline else run_cmd,
                             git=None if a.offline else run_cmd, lessons_list=lessons_mod().load(),
-                            git_ref=a.git_ref))
+                            git_ref=a.git_ref, incomplete=incomplete))
     return 0
 
 
