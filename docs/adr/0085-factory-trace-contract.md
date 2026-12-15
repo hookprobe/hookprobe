@@ -212,6 +212,55 @@ it (ADR 0084 lesson 0003).
 2. **Signed checkpoints:** needs a signing key held outside the repository; none exists yet.
 3. **Where the live view lives** (D10). Answered by [ADR 0087](0087-factory-run-view.md), accepted 2026-12-15.
 
+## Amendment A1: durable, signed evidence (🟡 Proposed 2026-12-15; answers Open 1 and 2)
+
+Phase 2 of `docs/factory/gaps-and-build-plan-2026-12.md` (gaps A3, A4, O5). Nothing below is built; acceptance
+is the operator's (decisions D3 and D4 of the plan).
+
+**A1.1 The store (Open 1, decision D3).** Recommended: a weekly workflow, `factory-archive.yml`, that lists the
+week's completed factory and heal runs (read-only `actions: read`), downloads each `factory-trace`/`heal-trace`
+artifact, validates it (`trace.py validate`, `verify`) and opens **one pull request** adding, per run,
+`docs/factory/traces/archive/<YYYY-MM>/<trace id>/trace.jsonl` and its `files/` (every byte an event names by
+digest), plus an index line. A person merges it, as any trace commit today.
+- **Why a pull request, not a push by `record`:** `record` reads text an agent wrote; giving it `contents:
+  write` would add a write path to the one job that handles the most untrusted input. The archive job writes
+  only through a reviewed pull request, the same path as `propose`, and git history is the durable store.
+- **Caps:** 2 MiB of `files/` per run, 50 MiB per pull request. A file over the cap is not archived; its event
+  keeps the digest and the archive's index marks it `not_archived` (never silently dropped).
+- **What it must refuse:** an invalid or incomplete trace is archived with its problem named, never repaired;
+  a file whose bytes do not match its digest is not archived and is named.
+- Rejected: release assets (mutable by anyone with release rights, outside review); an append-only branch pushed
+  by a workflow (a new direct write path, and branch rules cannot express append-only).
+
+**A1.2 Signed checkpoints (Open 2, decision D4).** Recommended: a monthly checkpoint file,
+`docs/factory/traces/checkpoints/<YYYY-MM>.json`, written by a new `trace.py checkpoint` (every archived trace
+id, its head digest and the sha256 of each archived file, in sorted order, and the digest of the previous
+checkpoint, so checkpoints form a chain). The operator signs it **offline** with the project's hybrid scheme
+(Ed25519 + SLH-DSA-SHA2-128s) and commits the two signatures beside it in a reviewed pull request.
+- **A separate key and a separate signing context, never the boot key.** `os/build/heqk-sign` signs a payload's
+  sha256 under the fixed context `HEQK-BOOT-v1`; a checkpoint signed with the boot key under that context would
+  be a valid boot signature over 32 bytes an attacker can choose by shaping a trace. The checkpoint gets its own
+  keypair (held by the operator, outside the repository and outside CI) and its own context,
+  `HOOKPROBE-FACTORY-CHECKPOINT-v1`, as new `heqk-sign checkpoint-sign` / `checkpoint-verify` commands. Only the
+  public keys are committed.
+- **Verification:** `trace.py verify --checkpoint <file>` recomputes the checkpoint from the archive and calls
+  `heqk-sign checkpoint-verify` (Python's standard library has neither Ed25519 nor SLH-DSA). A replaced trace,
+  file, or checkpoint fails; a missing signature is reported as unsigned, not as valid.
+- **What it proves and what it does not:** that the archive is what the operator saw and signed that month. It
+  does not prove a trace was true when emitted (ADR 0085 D7's chain and the producers' own honesty still carry
+  that), and nothing between the run and the monthly signature is signed.
+- Rejected: a signing key in a GitHub secret (CI could then sign anything, including a forged archive); git tag
+  signatures (no post-quantum option, and not the project's trust scheme).
+
+**A1.3 The person's merge (gap O5).** The archive job appends `human.merged` / `human.closed` (who, when, the
+merge commit) for a run whose pull request was decided, read from the pull request with a read-only call, actor
+`person:<login>` and `"source": "github-pull-request"`. It is written once, when archived; a run archived before
+its pull request is decided gets the event in a later week's archive (an `append` file beside the trace, so the
+original stays byte-identical to its digest).
+
+**Done when:** a run older than 90 days still renders with its files from the archive (ADR 0087 view); a
+checkpoint verifies; and replacing one archived file makes `verify --checkpoint` fail.
+
 ## Consequences
 
 - **+** Every run becomes explainable from its own records: inputs, outputs, checks, provider transfers, cost
