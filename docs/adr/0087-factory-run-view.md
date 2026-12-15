@@ -3,8 +3,8 @@
 
 **Status:** 🟡 **Proposed 2026-12-14.** Acceptance is the operator's. It decides the question
 [ADR 0085](0085-factory-trace-contract.md) D10 left open ("where the live view lives") and follows the operator's
-order of 2026-12-13: traceability first, the view only once real traces exist. Three exist now
-(`docs/factory/traces/0001`–`0003`). It extends ADR 0085 and [ADR 0084](0084-software-factory-and-lessons.md); it
+order of 2026-12-13: traceability first, the view only once real traces exist. Three existed when this was
+written; eight are committed now (traces 0001–0008 in `docs/factory/traces/`). It extends ADR 0085 and [ADR 0084](0084-software-factory-and-lessons.md); it
 replaces neither.
 
 ## Context
