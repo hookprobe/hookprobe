@@ -632,7 +632,8 @@ copy step changed too.
   2026-12-14 and seen live 2026-12-15 (see "Running an mc-ui-fix").
 - **The monthly measurement (D9), live.** `factory-metrics.yml` files it (see "Monthly metrics"); the first
   report with traced runs, for December 2026, is due 2027-01-01 (November's, with none, is #2481). `lesson` lifecycle events are written (see
-  Lessons); feeding them to the monthly report was decided 2026-12-15 (ADR 0084 D9) and is not built yet.
+  Lessons); the monthly report lists each month's lifecycle changes and the lessons given to runs (section 6, ADR 0084
+  D9, decided and built 2026-12-15).
 - **The cleanup run's schedule.** The finder and a `factory:cleanup` run were seen live on 2026-12-15 (see "The
   cleanup run"); a scheduled Monday run has not fired yet. A schedule that labels its own issues (a token for the
   finder) is not built: a person applies the label.
