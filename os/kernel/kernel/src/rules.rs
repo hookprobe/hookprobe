@@ -1141,6 +1141,10 @@ pub const RULE_RESOURCE_SHED: u16 = 115; // L2 saturation / L3 pressure top-talk
 /// ADR 0067 D8: observe-only detectors were paused under pressure for an interval (an evidence
 /// event, never a wire action). Its `src` field carries the number of observations skipped.
 pub const RULE_INSPECTION_SHED: u16 = 129;
+/// Storage (operator 2026-12-15, event only): one device replaced or deleted many objects on the node in one hour,
+/// what ransomware does to a share (`hsp_core::Core::mass_change`). `src` is the storage device's id, not an address.
+#[cfg(feature = "storsvc")]
+pub const RULE_STOR_MASS: u16 = 149;
 
 /// M2.3 — map a resource-shed TRIGGER (rate / saturation / pressure — all identity-blind)
 /// to a tri-state verdict via `decide()`, so the mgmt `Allowlisted` floor is HONORED: a
