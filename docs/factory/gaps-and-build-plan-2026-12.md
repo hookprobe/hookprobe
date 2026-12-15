@@ -113,7 +113,7 @@ The evidence shows these happened; the text says they have not:
 | A1 | No common trace identity across sessions, ordinary CI, nightly, QEMU, metal, release and signing (review gap A/B) |
 | A2 | No decision provenance: proposal, alternatives, evidence, objections, revisions, the person's acceptance, supersession (review P0) |
 | A3 | No durable evidence: traces and `files/` expire after 90 days; long-term copies are hand-committed and lack `files/` |
-| A4 | No signed checkpoints: a hash chain detects edits, not a wholesale replacement of both trace and digest |
+| A4 | No signed checkpoints: a hash chain detects edits, not a wholesale replacement of both trace and digest. **Built 2026-12-15** (ADR 0085 A1.2): `heqk-sign checkpoint-keygen/-sign/-verify` (own key, context `HOOKPROBE-FACTORY-CHECKPOINT-v1`) and `tools/factory/checkpoint.py build/verify/chain`; see [traces/checkpoints/README.md](traces/checkpoints/README.md). Still to come: the operator's offline key (public keys committed to `traces/checkpoints/keys/`) and the first signed checkpoint |
 | A5 | No cross-trace lineage: decision → implementation → test → release is not queryable |
 | A6 | No cross-run explorer: the view is one run at a time |
 
@@ -163,7 +163,8 @@ each start with an ADR or an amendment, reviewed by the operator before code.
   git; large artifacts by digest in release assets. Decision **D3**.
 - Signed checkpoints: a periodic signature over the set of trace heads, with the hybrid scheme the project
   already uses (`os/build/heqk-sign`, Ed25519 + SLH-DSA), key held outside the repository by the operator.
-  Decision **D4**. A verifier in `trace.py verify --checkpoint`.
+  Decision **D4**. A verifier in `trace.py verify --checkpoint`. **Built 2026-12-15** as `tools/factory/checkpoint.py`
+  and `heqk-sign checkpoint-*` (A4); the operator's offline key and first signature are still to come.
 - **O5** the person's merge appended to the run's stored trace.
 - Exit: a run older than 90 days still renders with its files; a replaced trace fails checkpoint verification.
 

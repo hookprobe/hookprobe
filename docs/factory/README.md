@@ -867,6 +867,19 @@ an unreadable issue list files nothing. The job holds `GITHUB_TOKEN` only, with 
 (the runs and their trace artifacts), `pull-requests: read` (merged state) and `issues: write`; no model, no
 commit. Tests: `tools/factory/tests/test_metrics_issue.py`.
 
+## Signed checkpoints (ADR 0085 A1.2)
+
+**Built 2026-12-15; not yet signed by the operator.** A monthly checkpoint names every archived trace of the month
+(its id, head digest, and the sha256 of its `trace.jsonl`, `files/` and `append.jsonl`) and the sha256 of the
+previous checkpoint, so a wholesale replacement of a trace and its digest (gap A4) fails. The operator signs it
+offline with `heqk-sign checkpoint-sign`: Ed25519 + SLH-DSA-SHA2-128s under the context
+`HOOKPROBE-FACTORY-CHECKPOINT-v1`, with a key pair of its own (`checkpoint_ed.*`, `checkpoint_slh.*`), never the boot
+key or `HEQK-BOOT-v1`. `tools/factory/checkpoint.py` builds (`build`), checks (`verify`: rebuild, byte compare, then
+`heqk-sign checkpoint-verify`) and chains (`chain`) them; a checkpoint without signatures is reported `UNSIGNED`
+(exit 3), never valid. The checkpoint key has not been generated and no checkpoint is committed yet; the offline
+procedure is in [traces/checkpoints/README.md](traces/checkpoints/README.md). The archive it reads
+(`docs/factory/traces/archive/`, ADR 0085 A1.1) is a separate step.
+
 ## Lessons (`lessons/`)
 
 One file per lesson, named `NNNN-short-slug.md`. A lesson is something a past run or review showed, with the

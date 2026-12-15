@@ -116,6 +116,9 @@ gate_g1() {
   step "host tests: superpop (G19)"    bash -c "cd onboarding/enrollment/superpop && CARGO_TARGET_DIR=$(tdir superpop) cargo +stable test --release"
   step "host tests: evidence-export"   bash -c "cd onboarding/enrollment/evidence-export && CARGO_TARGET_DIR=$(tdir evidence-export) cargo +stable test --release"
   step "host tests: heqk-sign"         bash -c "cd os/build/heqk-sign && CARGO_TARGET_DIR=$(tdir heqk-sign) cargo +stable test --release"
+  # ADR 0085 A1.2: tools/factory/checkpoint.py against the real signer (throwaway keys in a temp dir). g0 never builds
+  # Rust, so these tests are opt-in by HEQK_SIGN and run here.
+  step "factory checkpoints against a real heqk-sign" bash -c "cd os/build/heqk-sign && CARGO_TARGET_DIR=$(tdir heqk-sign) cargo +stable build --release --locked -q && B=\$(cd $(tdir heqk-sign) && pwd)/release/heqk-sign && cd \"$ROOT\" && HEQK_SIGN=\$B python3 -I -m unittest discover -s tools/factory/tests -t tools/factory -p test_checkpoint.py"
   # ADR 0070: the heqk flash stub — DWC2 device driver against a register-level model, HQFL server with the real
   # boot verifier (mirrors tools/flash/web/test/stub.test.mjs), full exchange over the mock USB core.
   step "host tests: heqk flash stub (DWC2 + HQFL)" bash -c "cd os/kernel/flashstub && CARGO_TARGET_DIR=$(tdir flashstub) cargo +stable test --release --target $HOST_TRIPLE"
