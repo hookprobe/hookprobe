@@ -171,20 +171,33 @@ def fetch(month: str, out_dir: str, repo: str, known: set, gh=run_cmd) -> list:
 def pr_facts(number: int, repo: str, gh=run_cmd):
     raw = gh(["gh", "pr", "view", str(number), "--repo", repo, "--json", "state,mergedAt,mergeCommit,files"])
     d = json.loads(raw)
-    return {"state": d.get("state"), "merged_at": d.get("mergedAt"),
+    return {"number": number, "state": d.get("state"), "merged_at": d.get("mergedAt"),
             "merge_commit": (d.get("mergeCommit") or {}).get("oid"), "files": [f["path"] for f in d.get("files") or []]}
 
 
 def after_merge(pr: dict, git=run_cmd, ref: str = "origin/main") -> tuple:
-    """(reverts, follow-up candidates) on `ref` after the merge: commit lines 'sha subject'."""
+    """(reverts, follow-up candidates) on `ref` after the merge: commit lines 'sha subject'.
+
+    The PR's own merge is known by its commit id AND by its subject ending in "(#N)": after a history rewrite
+    (main, 2026-12-14) GitHub still reports the pre-rewrite merge id, which is on no branch. For the same reason a
+    revert is known by "This reverts commit <id>" or by a subject 'Revert "…(#N)"'."""
     merged = datetime.datetime.fromisoformat(pr["merged_at"].replace("Z", "+00:00"))
     until = merged + datetime.timedelta(days=FOLLOW_UP_DAYS)
     mc = pr["merge_commit"]
+    n = pr.get("number")
+    own = f"(#{n})" if isinstance(n, int) and not isinstance(n, bool) else None
+
+    def is_own(subject: str) -> bool:
+        return bool(own) and subject.rstrip().endswith(own) and not subject.startswith("Revert ")
+
+    def is_revert(subject: str, body: str) -> bool:
+        return bool((mc and f"This reverts commit {mc}" in body)
+                    or (own and subject.startswith('Revert "') and own in subject))
     log = git(["git", "-C", ROOT, "log", ref, f"--since={pr['merged_at']}", "--format=%H%x09%s%x09%b%x1e"])
     reverts = []
     for rec in log.decode("utf-8", "replace").split("\x1e"):
         parts = rec.strip().split("\t", 2)
-        if len(parts) >= 2 and parts[0] != mc and mc and f"This reverts commit {mc}" in (parts[2] if len(parts) > 2 else ""):
+        if len(parts) >= 2 and parts[0] != mc and not is_own(parts[1]) and is_revert(parts[1], parts[2] if len(parts) > 2 else ""):
             reverts.append(f"{parts[0][:9]} {parts[1]}")
     follow = []
     if pr["files"]:
@@ -192,7 +205,7 @@ def after_merge(pr: dict, git=run_cmd, ref: str = "origin/main") -> tuple:
                    "--format=%H%x09%s", "--", *pr["files"]])
         for ln in raw.decode("utf-8", "replace").splitlines():
             sha, _, subj = ln.partition("\t")
-            if sha and sha != mc and not any(r.startswith(sha[:9]) for r in reverts):
+            if sha and sha != mc and not is_own(subj) and not any(r.startswith(sha[:9]) for r in reverts):
                 follow.append(f"{sha[:9]} {subj}")
     return reverts, follow
 
@@ -330,6 +343,87 @@ def report(month: str, runs: dict, bad: list, fetched: list, repo: str, gh=None,
     return "\n".join(out) + "\n"
 
 
+# ---------------------------------------------------------------- the monthly issue (factory-metrics.yml)
+# One issue per month, written by the workflow token. A month counts as filed only when an issue, open or closed,
+# written by github-actions[bot], BEGINS with its marker: a marker anyone else writes suppresses nothing.
+REPORT_MARK = "<!-- factory-metrics {} -->"
+REPORT_MARK_RX = re.compile(r"<!-- factory-metrics (\d{4}-(?:0[1-9]|1[0-2])) -->")
+REPORT_JQ = ('.[] | select((.body // "") | startswith("<!-- factory-metrics ")) | '
+             '{login: (.user.login // ""), head: ((.body // "")[0:60])}')
+BOT_LOGIN = "github-actions[bot]"
+REPO_RX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+REPORT_CAP = 60000   # GitHub caps an issue body at 65536 characters
+
+
+def last_month(today=None) -> str:
+    """The calendar month before `today` (UTC), as YYYY-MM."""
+    d = today or datetime.datetime.now(datetime.timezone.utc).date()
+    first = d.replace(day=1)
+    return (first - datetime.timedelta(days=1)).strftime("%Y-%m")
+
+
+def gh_text(*args) -> str:
+    p = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if p.returncode != 0:
+        err = "".join(ch if " " <= ch <= "~" else " " for ch in p.stderr.strip())[:300]
+        raise RuntimeError(f"gh {' '.join(args[:2])} failed (exit {p.returncode}): {err}")
+    return p.stdout
+
+
+def filed_months(repo: str, gh_fn=None) -> set:
+    """The months already reported, from every issue (open or closed) the workflow token wrote. Raises when the
+    list cannot be read, so nothing is filed on a guess."""
+    out = set()
+    text = (gh_fn or gh_text)("api", "--paginate", f"repos/{repo}/issues?state=all&per_page=100", "-q", REPORT_JQ)
+    dec, i, text = json.JSONDecoder(), 0, text.strip()
+    while i < len(text):
+        doc, j = dec.raw_decode(text, i)
+        if not isinstance(doc, dict) or not isinstance(doc.get("head"), str) or not isinstance(doc.get("login"), str):
+            raise ValueError("the issue list is not in the expected shape")
+        m = REPORT_MARK_RX.match(doc["head"])
+        if m and doc["login"] == BOT_LOGIN:
+            out.add(m.group(1))
+        i = j
+        while i < len(text) and text[i].isspace():
+            i += 1
+    return out
+
+
+def report_body(month: str, report_text: str, run_url: str = "") -> str:
+    text = report_text if len(report_text) <= REPORT_CAP else report_text[:REPORT_CAP] + "\n\n(cut at the issue size limit)\n"
+    tail = (f"\n---\nComputed by `tools/factory/metrics.py report --month {month} --fetch` (ADR 0084 D9, from the "
+            f"run traces: ADR 0085 T5) in `factory-metrics.yml`" + (f", run {run_url}" if run_url else "") +
+            ". Read-only: no model, no change to the repository. Close this issue once it has been read.\n")
+    return REPORT_MARK.format(month) + "\n" + text + tail
+
+
+def file_report(repo: str, month: str, report_text: str, run_url: str = "", gh_fn=None, say=print) -> str:
+    """File the month's report as one issue, unless one was filed before. Returns its URL, or "" when the month
+    was already reported. Raises on any failure, before anything is filed when the list cannot be read."""
+    if not REPO_RX.match(repo or ""):
+        raise ValueError("the repository name could not be read")
+    if not MONTH.match(month or ""):
+        raise ValueError("--month must be YYYY-MM")
+    if not report_text.strip():
+        raise ValueError("the report is empty")
+    if run_url and not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/\d+", run_url):
+        raise ValueError("the run URL is not a GitHub Actions run URL")
+    if month in filed_months(repo, gh_fn):
+        say(f"the report for {month} was filed before; nothing filed")
+        return ""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tf:
+        tf.write(report_body(month, report_text, run_url))
+        body_file = tf.name
+    try:
+        url = (gh_fn or gh_text)("issue", "create", "--repo", repo, "--title", f"Factory metrics, {month} (ADR 0084 D9)",
+                                 "--body-file", body_file).strip()
+    finally:
+        os.unlink(body_file)
+    say(f"filed {url[:200]} for {month}")
+    return url
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -340,7 +434,26 @@ def main(argv=None) -> int:
     rp.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "hookprobe/hookprobe"))
     rp.add_argument("--git-ref", default="origin/main")
     rp.add_argument("traces", nargs="*")
+    sub.add_parser("last-month", help="print the calendar month before today (UTC), YYYY-MM")
+    fr = sub.add_parser("file-report", help="file a month's report as one issue, unless filed before")
+    fr.add_argument("--month", required=True)
+    fr.add_argument("--report", required=True, help="the text `metrics.py report` wrote")
+    fr.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    fr.add_argument("--run-url", default="")
     a = ap.parse_args(argv)
+    if a.cmd == "last-month":
+        print(last_month())
+        return 0
+    if a.cmd == "file-report":
+        try:
+            with open(a.report, encoding="utf-8") as f:
+                text = f.read()
+            file_report(a.repo, a.month, text, a.run_url)
+            return 0
+        except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as e:
+            msg = "".join(ch if " " <= ch <= "~" else " " for ch in str(e))[:400]
+            print(f"ERROR: metrics.py file-report: {msg}; nothing was filed", file=sys.stderr)
+            return 1
     if not MONTH.match(a.month):
         print("metrics: --month must be YYYY-MM", file=sys.stderr)
         return 2

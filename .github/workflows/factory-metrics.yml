@@ -1,0 +1,68 @@
+# =============================================================================
+# factory-metrics.yml — the factory's monthly measurement (ADR 0084 D9, the second half of build step F6).
+#
+# On the 1st of each month (and on demand), on the default branch: tools/factory/metrics.py computes the five D9
+# metrics for the month just ended from the runs' published traces (ADR 0085 T5) and from GitHub, then files the
+# report as ONE issue for a person to read. A month is reported once: any issue the workflow token wrote, open or
+# closed, that begins with `<!-- factory-metrics YYYY-MM -->` counts, so a re-run files nothing.
+#
+# Read-only apart from that one issue: no model, no commit, no label, no comment. It holds GITHUB_TOKEN only and
+# may read runs and their artifacts (the traces), pull requests and the code, and write issues. The checkout keeps
+# no credential and has full history (the revert check reads git log). No `${{ }}` expression is written inside a
+# `run:` block; values reach scripts through `env:`. Every action is pinned to a commit SHA, the pins factory.yml
+# uses.
+# =============================================================================
+name: factory-metrics
+
+on:
+  schedule:
+    - cron: "23 7 1 * *"   # the 1st of each month, 07:23 UTC
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "YYYY-MM to report (default: the month just ended)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-metrics
+  cancel-in-progress: false
+
+jobs:
+  report:
+    # The default branch only: the metrics code that runs is the reviewed one.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read         # list the month's factory/heal runs and download their trace artifacts
+      pull-requests: read   # merged state of the proposals
+      issues: write         # list issues (open and closed) and file at most one; no label, no comment, no edit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Compute the month's report (read-only, no model)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MONTH_INPUT: ${{ inputs.month }}
+        run: |
+          set -euo pipefail
+          month="${MONTH_INPUT:-}"
+          if [ -z "$month" ]; then month="$(python3 -I tools/factory/metrics.py last-month)"; fi
+          case "$month" in [0-9][0-9][0-9][0-9]-[0-1][0-9]) ;; *) echo "month must be YYYY-MM"; exit 1 ;; esac
+          echo "$month" > "$RUNNER_TEMP/month"
+          python3 -I tools/factory/metrics.py report --month "$month" --fetch "$RUNNER_TEMP/traces" \
+            --repo "$GITHUB_REPOSITORY" --git-ref origin/main > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md"
+      - name: File the report as one issue (once per month)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 -I tools/factory/metrics.py file-report --month "$(cat "$RUNNER_TEMP/month")" \
+            --report "$RUNNER_TEMP/report.md" --repo "$GITHUB_REPOSITORY" --run-url "$RUN_URL"

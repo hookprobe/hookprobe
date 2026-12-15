@@ -607,13 +607,12 @@ copy step changed too.
   failure has not happened yet, the `eval-fails` drill covers it).** See "The evaluation fixture" above. Known gap: a
   backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) has its own fixture, built
   2026-12-14 and seen live 2026-12-15 (see "Running an mc-ui-fix").
-- **The monthly measurement (D9)** beyond the spend total. `tools/factory/metrics.py` computes the D9 metrics from
-  the traces (see "Monthly metrics"); the first monthly report, for December 2026, is due after 2026-12-31 and
-  has not been written. It is the open half of ADR 0084 F6. `lesson` lifecycle events are written (see Lessons)
-  and nothing reads them yet.
-- **The cleanup run, live (F6).** Built 2026-12-15 (see "The cleanup run"); the finder has not run on GitHub, no
-  `factory:cleanup` run has happened, and the label does not exist yet. A schedule that labels its own issues
-  (a token for the finder) is not built: a person applies the label.
+- **The monthly measurement (D9), live.** `factory-metrics.yml` files it (see "Monthly metrics"); the first
+  report, for December 2026, is due 2027-01-01 and has not been filed. `lesson` lifecycle events are written (see
+  Lessons) and nothing reads them yet.
+- **The cleanup run's schedule.** The finder and a `factory:cleanup` run were seen live on 2026-12-15 (see "The
+  cleanup run"); a scheduled Monday run has not fired yet. A schedule that labels its own issues (a token for the
+  finder) is not built: a person applies the label.
 - **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).
 - **Run limits (ADR 0085 D6), built, not yet seen in a live run.** The CLI has a turn limit, `--max-turns`,
   documented in the CLI reference but missing from `claude --help` (checked in 2.1.319 and 2.1.346 on
@@ -822,9 +821,19 @@ marks `not_recorded` are not counted.
 | Model spend per merged change | `model.result` costs; **not measured** while any run is `free_unmetered` or `unreported` (ADR 0085 D5) |
 | Reverts and follow-up fixes | per merged factory PR: commits on `main` that revert its merge commit, and commits touching its files within 14 days (candidates a person judges) |
 
-A rate over fewer than 5 runs is printed with its counts and marked as not a rate to act on. Run it after a month
-ends; the report is text, kept wherever the operator wants it. No workflow runs it yet: a scheduled job would add a
-write path, which is a separate reviewed change.
+A rate over fewer than 5 runs is printed with its counts and marked as not a rate to act on. A PR's own merge and
+its reverts are also known by subject (`(#N)`, `Revert "…(#N)"`): GitHub still names the merge ids from before main's
+history rewrite (2026-12-14), which match no commit on `main`.
+
+**The monthly issue** (`.github/workflows/factory-metrics.yml`, built 2026-12-15, not yet seen live). On the 1st of
+each month at 07:23 UTC, and on demand (`gh workflow run factory-metrics.yml [-f month=YYYY-MM]`), on `main` only,
+it runs `metrics.py report --fetch` for the month just ended (`metrics.py last-month`) and files the text as one
+issue, "Factory metrics, YYYY-MM (ADR 0084 D9)", with no label, for a person to read and close. A month is filed
+once: `metrics.py file-report` counts only issues, open or closed, that the workflow token (`github-actions[bot]`)
+wrote and that begin with `<!-- factory-metrics YYYY-MM -->`; a marker anyone else writes suppresses nothing, and
+an unreadable issue list files nothing. The job holds `GITHUB_TOKEN` only, with `contents: read`, `actions: read`
+(the runs and their trace artifacts), `pull-requests: read` (merged state) and `issues: write`; no model, no
+commit. Tests: `tools/factory/tests/test_metrics_issue.py`.
 
 ## Lessons (`lessons/`)
 
