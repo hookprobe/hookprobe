@@ -48,6 +48,7 @@ sys.path.insert(0, HERE)
 import classify  # noqa: E402  (sibling module)
 import autofix_guard  # noqa: E402
 import heal_trace  # noqa: E402  (ADR 0085 T3: the agent job's events)
+import agent_safety  # noqa: E402  (the credential leak check and the file-tool confinement, shared with tools/factory)
 
 
 
@@ -246,6 +247,9 @@ def invoke_agent(agent, wt, prompt_file, decision_file, timeout, trace=None):
                "--allowedTools", "Read,Edit,Write,Grep,Glob,Bash(cargo:*),Bash(python3:*),"
                "Bash(tools/ci/gates.sh:*),Bash(./validate.sh),Bash(git diff:*),Bash(git status),Bash(rg:*),Bash(grep:*)",
                "--max-turns", str(HEAL_MAX_TURNS)]
+        # The file tools kept in the worktree by settings, not by the prompt (agent_safety says what is and is not
+        # covered: Bash(python3:*) still reads what it likes, so every text it hands on is checked by leaked()).
+        cmd += agent_safety.settings_arg(wt, ROOT)
         if STREAM is not None:
             # The stream: tool calls are counted from it, and its last line carries the reported cost.
             cmd += STREAM.FLAGS
@@ -356,7 +360,8 @@ def autofix(decision, log_text, args, state, outdir):
             "num_turns": spend.get("turns"), "tool_calls": spend.get("tool_calls"),
             "result_subtype": spend.get("subtype") or None, "exit_code": rc, "limit": spend.get("limit"),
             "limit_reason": spend.get("limit_reason") or None, "trace_ok": spend.get("trace_ok")}, spend, gw)
-    with open(os.path.join(outdir, f"{sig}-a{n}.agent.log"), "w") as f:
+    log_path = os.path.join(outdir, f"{sig}-a{n}.agent.log")
+    with open(log_path, "w") as f:
         f.write(agent_out)
     args.agent_costs = getattr(args, "agent_costs", []) + [spend["cost_usd"]]
     emit_cost(args.agent_costs)   # now, like `invoked`: whatever happens next, the money is already spent
@@ -366,11 +371,17 @@ def autofix(decision, log_text, args, state, outdir):
     for k in ("tool_calls", "turns"):
         if k in spend:
             res[k] = spend[k]
+    # The note files are read (and removed from the tree) whatever happens next, and checked with the agent's
+    # output for a model credential before anything of them is kept (S2).
+    blocked = read_agent_file(os.path.join(wt, "AUTOFIX-BLOCKED.md"), 2000)
+    notes = read_agent_file(os.path.join(wt, "AUTOFIX-NOTES.md")) or "(agent left no notes)"
+    if agent_safety.leaked([agent_out, blocked, notes]):
+        with open(log_path, "w") as f:
+            f.write(LEAK_LOG)
+        return credential_leaked(res, jt, "output")
     if spend.get("limit"):
         # ADR 0085 D6: the agent reached its turn or tool-call limit. It did not finish; nothing it produced is
-        # committed, guarded, re-gated or proposed, whatever its exit code. The note files are removed with it.
-        for fn in ("AUTOFIX-BLOCKED.md", "AUTOFIX-NOTES.md"):
-            read_agent_file(os.path.join(wt, fn))
+        # committed, guarded, re-gated or proposed, whatever its exit code. The note files were removed above.
         res.update(status="stopped_at_limit", detail=spend["limit_reason"])
         heal_trace.blocked(jt, "limit", spend["limit_reason"], limit=spend["limit"], kept="nothing")
         return res
@@ -384,8 +395,6 @@ def autofix(decision, log_text, args, state, outdir):
         res.update(status="tamper_detected",
                    detail="the agent modified the trusted gate machinery / git hooks / git config — aborted, nothing proposed")
         return res
-    blocked = read_agent_file(os.path.join(wt, "AUTOFIX-BLOCKED.md"), 2000)
-    notes = read_agent_file(os.path.join(wt, "AUTOFIX-NOTES.md")) or "(agent left no notes)"
     if blocked is not None:
         res.update(status="blocked_needs_human", detail=blocked)
         return res
@@ -398,6 +407,8 @@ def autofix(decision, log_text, args, state, outdir):
               "commit", "-q", "--no-verify", "-m", msg], cwd=wt, check=True)
     # The patch, once: the trace names these bytes, and --emit-patch hands on the same bytes.
     patch = sh(GIT + ["format-patch", "-1", "--stdout", "HEAD"], cwd=wt, check=True).stdout
+    if agent_safety.leaked([patch]):
+        return credential_leaked(res, jt, "change")
     paths = [ln for ln in sh(GIT + ["diff", "--name-only", base, "HEAD"], cwd=wt).stdout.splitlines() if ln]
     res["touches_kernel"] = heal_trace.touches_kernel(paths)
     patch_d = heal_trace.patch_created(jt, patch.encode("utf-8"), notes, made_from, (req or {}).get("event_id"),
@@ -418,6 +429,8 @@ def autofix(decision, log_text, args, state, outdir):
     grc, _, gout = run_gates(decision["gate"], wt, os.path.join(wt, "out", "ci"))
     heal_trace.checks(jt, patch_d, g.stdout, decision["gate"], grc)
     res["regate_tail"] = "\n".join(gout.splitlines()[-15:])
+    if agent_safety.leaked([gout, g.stdout]):   # the re-gate ran the agent's code, which can read this process
+        return credential_leaked(res, jt, "gate output")
     if trusted_snapshot() != before:  # the re-gate builds/runs the agent's code (build.rs, tests)
         res.update(status="tamper_detected", detail="trusted machinery changed during the gate re-run — aborted")
         return res
@@ -451,6 +464,22 @@ def autofix(decision, log_text, args, state, outdir):
                     "--title", f"autofix({decision['category']}): heal {decision['gate']}", "--body", body,
                     "--label", "autofix"], cwd=wt)
             res["pr"] = (p.stdout or p.stderr).strip()
+    return res
+
+
+# S2: the agent's output, its change or the re-gate of its change held a model credential (agent_safety.leaked).
+# Nothing is kept or proposed, and the reason names no part of the value. The record job reads the status and
+# ends the run `escalated` (heal_trace.heal_state): a person rotates the credential.
+LEAK_STATUS = heal_trace.LEAK_STATUS   # "credential_leaked"
+LEAK_LOG = "(withheld: the agent's output held a model credential)\n"
+
+
+def credential_leaked(res, jt, where):
+    for k in ("guard", "guard_flags", "regate_tail", "touches_kernel"):
+        res.pop(k, None)
+    res.update(status=LEAK_STATUS, detail=f"the agent's {where} held a model credential; nothing was kept or "
+                                          "proposed. Rotate the credential.")
+    heal_trace.blocked(jt, LEAK_STATUS, res["detail"], kept="nothing")
     return res
 
 

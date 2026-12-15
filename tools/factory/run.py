@@ -1183,17 +1183,21 @@ def factory_snapshot() -> str:
     return h.hexdigest()
 
 
-# The model credentials a job may hold: the API key, and the gateway token (tools/factory/gateway.py TOKEN_ENV;
-# kept in step by a test). Output that holds either is never kept.
-CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN")
+def _safety():
+    """tools/ci/heal/agent_safety.py: the credential leak check and the file-tool confinement, one copy for the
+    factory and the heal loop (its CREDENTIAL_ENV names the credentials). Imported on first use, from the
+    trusted tree, like _heal()."""
+    if HEAL_DIR not in sys.path:
+        sys.path.insert(0, HEAL_DIR)
+    import agent_safety
+    return agent_safety
 
 
 def leaked(texts: list, env=None) -> bool:
-    """Does any text that is about to be published hold a model credential (the API key or the gateway
-    token)? A second line only: an encoded key passes, and the secrets-scan workflow still reads the draft PR."""
-    env = os.environ if env is None else env
-    keys = [k for k in ((env.get(name) or "").strip() for name in CREDENTIAL_ENV) if len(k) >= 8]
-    return any(k in (t or "") for k in keys for t in texts)
+    """Does any text that is about to be published hold a model credential (the API key, the gateway token or
+    the model process's gateway variable), plainly or in base64, hex or percent-encoding? A second line only: a
+    key split or encrypted passes, and the secrets-scan workflow still reads the draft PR."""
+    return _safety().leaked(texts, env)
 
 
 def _agentstream():
@@ -1319,6 +1323,8 @@ def invoke_agent(heal, agent: str, wt: str, prompt_file: str, t: dict, timeout: 
            "--allowedTools", t["agent_tools"]]
     if t.get("agent_deny_tools"):
         cmd += ["--disallowedTools", t["agent_deny_tools"]]
+    # The file tools kept in the worktree by settings, not by the prompt (agent_safety: what is and is not covered).
+    cmd += _safety().settings_arg(wt, ROOT)
     # The turn limit and the stream the tool calls are counted from; the result line still carries the cost.
     cmd += stream.turn_flags(t["max_turns"]) + stream.FLAGS
     o = stream.run_stream(cmd, wt, env, timeout, t["max_tool_calls"], trace=trace, grace=STOP_GRACE)
@@ -1375,6 +1381,7 @@ def run_agent(t: dict, issue: dict, agent: str, emit: str, root: str = ROOT, wt_
     patch.created naming the exact bytes of factory.patch. The rendered prompt is published in the trace
     artifact; the model's raw output still is not."""
     heal, cost = _heal(), _cost()   # both loaded from the trusted tree BEFORE any agent runs
+    _safety()                       # and the leak check, which judges what the agent leaves
     log_dir = log_dir or os.path.join(emit, os.pardir, "log")
     os.makedirs(emit, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
@@ -1651,7 +1658,9 @@ def invoke_reviewer(heal, reviewer: str, prompt_file: str, cwd: str, timeout: in
         with open(prompt_file, encoding="utf-8") as f:
             prompt = f.read()
         cmd = (["claude", "-p", prompt] + REVIEW_FLAGS + ["--max-budget-usd", review_budget_usd(),
-                                                           "--max-turns", str(REVIEW_MAX_TURNS)] + cost.OUTPUT_FLAGS)
+                                                           "--max-turns", str(REVIEW_MAX_TURNS)] + cost.OUTPUT_FLAGS
+               # It has no tool; the confinement is there should a CLI ever give it one (agent_safety).
+               + _safety().settings_arg(cwd, ROOT))
     elif reviewer.startswith("cmd:"):
         cmd = ["bash", "-c", reviewer[4:]]
     else:

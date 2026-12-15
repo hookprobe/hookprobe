@@ -1310,11 +1310,16 @@ class Review(unittest.TestCase):
         cmd = seen["cmd"]
         self.assertEqual(cmd[:2], ["claude", "-p"])
         self.assertIn("UNTRUSTED PATCH", cmd[2])                                 # one argument, never a shell string
-        self.assertEqual(cmd[3:], ["--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-                                   "--max-budget-usd", "0.75", "--max-turns", "1", "--output-format", "json"])
+        self.assertEqual(cmd[3:-2], ["--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+                                     "--max-budget-usd", "0.75", "--max-turns", "1", "--output-format", "json"])
+        # The one settings object it is given denies and confines; it allows nothing, and has no hook (S3).
+        self.assertEqual(cmd[-2], "--settings")
+        self.assertEqual(json.loads(cmd[-1]), run._safety().settings(seen["cwd"], run.ROOT))
+        self.assertEqual(set(json.loads(cmd[-1])), {"permissions"})
+        self.assertEqual(set(json.loads(cmd[-1])["permissions"]), {"blockReadsOutsideWorkingDirectories", "deny"})
         self.assertEqual(run.REVIEW_FLAGS[:2], ["--tools", ""])
         for never in ("--allowedTools", "--allowed-tools", "--permission-mode", "--dangerously-skip-permissions",
-                      "--add-dir", "--mcp-config", "--continue", "--resume", "--agents", "--plugin-dir", "--settings"):
+                      "--add-dir", "--mcp-config", "--continue", "--resume", "--agents", "--plugin-dir"):
             self.assertNotIn(never, cmd, never)
         self.assertEqual(seen["listing"], [])
         self.assertEqual(seen["timeout"], run.REVIEW_TIMEOUT)
