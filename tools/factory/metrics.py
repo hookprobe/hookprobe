@@ -77,11 +77,19 @@ def run_cmd(args) -> bytes:
 
 
 # ---------------------------------------------------------------- reading traces
+def _not_a_trace(path: str) -> bool:
+    """The trace archive's other files (tools/factory/archive.py): a run's append.jsonl (the person's decision, one
+    event, read with its trace.jsonl, never as a run of its own) and a week's index, archive/<YYYY-MM>/index-*.jsonl."""
+    parts = os.path.normpath(path).split(os.sep)
+    return parts[-1] == "append.jsonl" or bool(len(parts) >= 3 and parts[-3] == "archive"
+                                           and re.match(r"^index-[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl$", parts[-1]))
+
+
 def trace_files(paths) -> list:
     out = []
     for p in paths:
         if os.path.isdir(p):
-            out += sorted(glob.glob(os.path.join(p, "**", "*.jsonl"), recursive=True))
+            out += sorted(f for f in glob.glob(os.path.join(p, "**", "*.jsonl"), recursive=True) if not _not_a_trace(f))
         elif os.path.exists(p):
             out.append(p)
     return out

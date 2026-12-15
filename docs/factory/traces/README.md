@@ -17,6 +17,7 @@ in [../README.md](../README.md)). T1 is live since 2026-12-14 (0002). From 2026-
 here by a person, in a reviewed pull request: `trace.jsonl` only. The artifact's `files/` (the bytes its digests
 name) are not committed and expire with the artifact after 90 days (ADR 0085 Open 1; gap A3 in
 [../gaps-and-build-plan-2026-12.md](../gaps-and-build-plan-2026-12.md)).
+The weekly archive (`archive/`, below; built 2026-12-15, not yet seen live) keeps the rest, with their `files/`.
 
 ## The traces here
 
@@ -30,6 +31,40 @@ name) are not committed and expire with the artifact after 90 days (ADR 0085 Ope
 | [`0006-issue-2462.jsonl`](0006-issue-2462.jsonl) | issue #2462 → run 49384359167 → PR #2464 | The first run **judged by an evaluation fixture** (2026-12-14, ADR 0084 P2 step 1): `gate.ran` `eval:docs-fix`, links, paths and scope pass, naming the patch digest and the fixture digest (`sha256:ae30d1f4…14566f`, the `docs_fix.py` on main, so the trusted copy ran). Also the first claim with a declared path set (`early_overlap: none`). 39 events, complete, head `sha256:a76bb553…51936c` |
 | [`0007-issue-2470.jsonl`](0007-issue-2470.jsonl) | issue #2470 → run 49464910896 → PR #2471 | The first **`mc-ui-fix`** run (2026-12-15, ADR 0084 F5): `gate.ran` `g0 g3` with substrate `qemu` (heqk booted in QEMU for mc-e2e; regate 14 minutes), `eval:mc-ui-fix` scope, deps, network and dom pass, the draft PR carries the shipping-payload line. 37 events, complete, head `sha256:a96be039…a94d8f` |
 | [`0008-issue-2476.jsonl`](0008-issue-2476.jsonl) | issue #2476 (filed by the cleanup finder, run 49504023506) → run 49504169078 → PR #2477 | The first **`cleanup`** run (2026-12-15, ADR 0084 F6): the finder's unlabelled issue, labelled by a person; `eval:cleanup` links, paths, scope and `fewer` pass. 47 events, complete, head `sha256:2c0cf1ce…08fda9` |
+
+## The archive (`archive/`)
+
+Written only by the weekly pull request of `.github/workflows/factory-archive.yml` (ADR 0085 Amendment A1.1, A1.3;
+how it works, its caps and what it refuses: "The trace archive" in [../README.md](../README.md)). Built
+2026-12-15; no archive pull request has been opened yet, so the directory does not exist until the first is merged.
+
+    archive/<YYYY-MM>/<trace id>/trace.jsonl       the run's published trace, byte for byte (never repaired; an
+                                                   invalid one is kept as it is and named in the index)
+    archive/<YYYY-MM>/<trace id>/files/<sha256>    each stored artifact an event names, its bytes checked against
+                                                   the name; at most 2 MiB per run and 50 MiB per pull request
+    archive/<YYYY-MM>/<trace id>/append.jsonl      one event, `human.merged` or `human.closed` (producer `archive`,
+                                                   `attrs.source: github-pull-request`): the person's decision on the
+                                                   run's pull request, written once, possibly in a later week
+    archive/<YYYY-MM>/index-<YYYY-MM-DD>.jsonl     the week's index, in the month of its last day: one line per
+                                                   run collected (`trace_id`, `run`, `workflow`, `status`,
+                                                   `problems`, `not_archived`, the head digest) and per decision
+
+`<YYYY-MM>` is the month the run was created; `<trace id>` is derived from the repository and the run id
+(`trace.py trace_id`), never taken from the trace. Every file is added once and never changed: a decision goes in
+`append.jsonl` so that `trace.jsonl` stays byte-identical to the head digest the run stated. To check one with its
+decision:
+
+    python3 -I tools/factory/trace.py validate archive/2026-12/<trace id>/trace.jsonl
+    cat archive/2026-12/<trace id>/trace.jsonl archive/2026-12/<trace id>/append.jsonl > /tmp/t.jsonl
+    python3 -I tools/factory/trace.py validate /tmp/t.jsonl
+
+This is the layout `tools/factory/checkpoint.py` builds a month's checkpoint over (ADR 0085 A1.2,
+[checkpoints/README.md](checkpoints/README.md)): the index is one of the month's files, so it is signed with the
+traces. A month that has a checkpoint is never changed by the archive: a run of that month collected late is listed
+`not_archived`, and a decision that arrives after the checkpoint is named in the index (`decision_not_written`), not
+appended. Sign a month once its pull requests are decided.
+
+The traces committed by hand above stay where they are; the archive skips their runs.
 
 ## Commit IDs from before the 2026-12-14 history rewrite
 

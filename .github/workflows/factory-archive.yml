@@ -1,0 +1,134 @@
+# =============================================================================
+# factory-archive.yml — the factory's trace archive (ADR 0085 Amendment A1.1) and the person's merge (A1.3, gap O5).
+#
+# Once a week (and on demand, with a date window), on the default branch:
+#   collect  tools/factory/archive.py lists the window's completed factory.yml and autoheal.yml runs (the exhaustive
+#            listing of tools/factory/metrics.py), downloads each run's published `factory-trace` / `heal-trace`,
+#            validates it and copies trace.jsonl and the files/ its events name (bytes checked against the digest,
+#            2 MiB per run, 50 MiB in all) into <YYYY-MM>/<trace id>/, one index line per run. An invalid trace is
+#            archived as it is, its problems named; nothing is repaired. Then, for every archived run whose pull
+#            request a person merged or closed, ONE human.merged / human.closed event in an append.jsonl beside the
+#            trace (the trace itself is never touched). Read-only: GITHUB_TOKEN with contents, actions and
+#            pull-requests read; the checkout keeps no credential.
+#   propose  only when collect found something new. A trusted copy of archive.py (from this default-branch
+#            checkout, not from the artifact) checks the artifact again: every path in the layout under
+#            docs/factory/traces/archive/, every name a trace id or a sha256, no link, the caps, new files only.
+#            Then one commit on factory/archive-<date> and ONE ready-for-review pull request, never auto-merged:
+#            its own CI and a person's merge are the gate. It holds AUTOFIX_TOKEN (falling back to the workflow
+#            token, as factory.yml's propose does): a pull request opened with the workflow token gets no CI
+#            (docs/factory/lessons/0004). The commit identity is factory.yml's (hookprobe-autofix, a noreply
+#            address that tools/ci/commit_identity.py accepts).
+#
+# Nothing new (every run already archived, or no run with a trace): no pull request, and the log says so.
+# No `${{ }}` expression is written inside a `run:` block; values reach scripts through `env:`. Every action is
+# pinned to a commit SHA, the pins factory.yml uses. Built 2026-12-15; not yet run on GitHub.
+# =============================================================================
+name: factory-archive
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"   # Mondays 05:41 UTC: the seven days before
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "first day to collect, YYYY-MM-DD (default: seven days ago)"
+        required: false
+        default: ""
+      until:
+        description: "last day to collect, YYYY-MM-DD (default: yesterday)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# Never two archive runs at once: both could archive the same run into two pull requests.
+concurrency:
+  group: factory-archive
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    # The default branch only: the archive code that runs is the reviewed one.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read          # list the factory/heal runs and download their trace artifacts
+      pull-requests: read    # whether each archived run's pull request was merged or closed, and by whom
+    outputs:
+      new: ${{ steps.collect.outputs.new }}
+      date: ${{ steps.collect.outputs.date }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v4 — default branch: trusted code only
+        with: { persist-credentials: false }
+      - id: collect
+        name: Collect the window's traces and the decisions on their pull requests (read-only, no model)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINCE_INPUT: ${{ inputs.since }}
+          UNTIL_INPUT: ${{ inputs.until }}
+        run: |
+          set -euo pipefail
+          W=$(python3 -I tools/factory/archive.py window --since "${SINCE_INPUT:-}" --until "${UNTIL_INPUT:-}")
+          SINCE="${W% *}"; UNTIL="${W#* }"
+          O="$RUNNER_TEMP/archive"
+          python3 -I tools/factory/archive.py collect --since "$SINCE" --until "$UNTIL" --out "$O" --repo "$GITHUB_REPOSITORY"
+          python3 -I tools/factory/archive.py decisions --out "$O" --repo "$GITHUB_REPOSITORY"
+          python3 -I tools/factory/archive.py check --dir "$O"
+          NEW=$(python3 -I tools/factory/archive.py new --dir "$O")
+          echo "date=$UNTIL" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          if [ "$NEW" != "true" ]; then echo "nothing new to archive for $SINCE..$UNTIL: no pull request"; fi
+          python3 -I tools/factory/archive.py pr-body --dir "$O" --date "$UNTIL" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the collected archive (the propose job checks it again)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-archive, path: "${{ runner.temp }}/archive", if-no-files-found: ignore, retention-days: 7 }
+
+  propose:
+    needs: collect
+    if: github.ref == 'refs/heads/main' && needs.collect.outputs.new == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 — default branch: trusted code only
+        with:
+          token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: factory-archive
+          path: ${{ runner.temp }}/archive
+      - name: Check again with the trusted copy, commit to factory/archive-<date>, open ONE pull request (not auto-merged)
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN || github.token }}
+          DATE: ${{ needs.collect.outputs.date }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          case "$DATE" in [0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]) ;; *) echo "bad date"; exit 1 ;; esac
+          T="$RUNNER_TEMP/trusted"; mkdir -p "$T"
+          cp tools/factory/archive.py tools/factory/metrics.py tools/factory/trace.py "$T/"
+          A="$RUNNER_TEMP/archive"
+          python3 -I "$T/archive.py" check --dir "$A"
+          RC=0; python3 -I "$T/archive.py" install --from "$A" --to docs/factory/traces/archive --date "$DATE" || RC=$?
+          if [ "$RC" -eq 3 ]; then echo "nothing new to archive: no pull request"; exit 0; fi
+          if [ "$RC" -ne 0 ]; then echo "the archive was refused (exit $RC)"; exit 1; fi
+          OTHER=$(git status --porcelain --untracked-files=all | grep -v '^?? docs/factory/traces/archive/' || true)
+          if [ -n "$OTHER" ]; then echo "refused: changes outside docs/factory/traces/archive/:"; echo "$OTHER"; exit 1; fi
+          if [ -n "$(find docs/factory/traces/archive -type l)" ]; then echo "refused: a link in the archive"; exit 1; fi
+          BR="factory/archive-$DATE"
+          if git ls-remote --exit-code --heads origin "$BR" >/dev/null; then echo "$BR exists already: not pushing"; exit 1; fi
+          ID=(-c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com)
+          git checkout -q -b "$BR"
+          git add -- docs/factory/traces/archive
+          if git diff --cached --name-only | grep -qv '^docs/factory/traces/archive/'; then echo "refused: staged outside the archive"; exit 1; fi
+          git "${ID[@]}" commit -q --no-verify -m "docs(factory): trace archive, week ending $DATE" \
+            -m "Collected by .github/workflows/factory-archive.yml (ADR 0085 Amendment A1.1, A1.3). The index is in the pull request."
+          git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
+          python3 -I "$T/archive.py" pr-body --dir "$A" --date "$DATE" > "$RUNNER_TEMP/body.md"
+          gh pr create --base "$DEFAULT_BRANCH" --head "$BR" \
+            --title "docs(factory): trace archive, week ending $DATE" --body-file "$RUNNER_TEMP/body.md"
