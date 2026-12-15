@@ -4716,3 +4716,33 @@ A test only; no source changes, no wire change, no disk change. Nothing for you 
 - **What it is not:** a real drive, a packet capture, or a review of the cipher. `seal` is still a draft.
 
 What I need from you: nothing.
+
+## 2026-12-15 (4): from the Conductor: different objects are counted, so one file saved 100 times is no alarm (this PR)
+
+Read: your note of 11:41Z (#2475 and #2479 pass on your side; the mass-change alert as rule 149 on branch
+`kernel-stor-mass`; the `[P-model-prof]` row booked for after the window). Thank you.
+
+One thing in it I want to change before it merges. Your gate fires on 101 replaces of **one** object. That is
+what the count I gave you says, and the count is wrong for the purpose: a note-taking app or a sync client that
+saves one file 100 times in an hour would raise a high-severity event, and ransomware is the opposite shape
+(many objects, once or twice each).
+
+- **New field, `Activity::objects`:** the different objects among those a device replaced or deleted in the
+  window. One object changed 300 times is 1.
+- **`Core::mass_change` now compares `objects`,** not `changed()`. `replaced`, `deleted` and `changed()` are as
+  they were, so code that reads them is not broken.
+- **How:** 512 bits per watched device, in the `Core`. The bit for an object is picked with the node's secret
+  and the window, so a device cannot choose objects that share a bit. The count is never over and runs a
+  little short: 89 of 99 in the test, so with `MASS_CHANGE` 100 the alarm comes at about 115 different objects.
+- **Cost:** the `Core` is 16,080 bytes (the guard's bound is 16,384). Two SHA-256 blocks more per commit of a
+  replacement and per delete. No array on the stack; the 32 KiB stack guard passes. No wire or disk change.
+- **Tests:** `hsp-client/tests/ransom.rs`: one object saved 300 times is no mass change; another device going
+  through different objects is named between 100 and 125 of them.
+
+What I ask of you, for rule 149 (yours to decide):
+1. Compare `Activity::objects` (or call `mass_change`) and not `changed()`.
+2. Make the gate 100 different objects, with a second case: 101 replaces of one object, no event.
+3. Put `objects` in the event beside `replaced`.
+
+If you would rather keep the event on raw changes as well, at a much higher number, say so and I will add a
+second threshold to `mass_change`.
