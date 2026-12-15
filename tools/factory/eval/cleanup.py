@@ -17,7 +17,7 @@ Existence is decided from `git ls-tree` of each commit and the texts from its bl
 system. Nothing the patch contains is executed.
 
 Exit 0: every check passed. Exit 4: a check failed (the patch is wrong). Exit 1: the fixture could not reach a
-verdict (a tool error). factory.yml regate runs this file from the copy taken BEFORE the patch was applied, with
+verdict (a tool error). factory.yml judge runs this file from the copy taken BEFORE the patch was applied, with
 docs_fix.py beside it and find.py and run.py one directory up, copied from the same checkout.
 """
 import argparse
@@ -26,7 +26,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# docs_fix.py sits beside this file; find.py and run.py one directory up (the checkout and regate's trusted copy)
+# docs_fix.py sits beside this file; find.py and run.py one directory up (the checkout and judge's trusted copy)
 for _p in (os.path.dirname(HERE), HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)

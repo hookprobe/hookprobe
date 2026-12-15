@@ -25,7 +25,8 @@ The events per job:
              model.request, tool.invoked / tool.completed, model.result (cost with its status), patch.created
              (touches_kernel: a patch under os/kernel/, ADR 0084 D5), guard.checked and gate.ran of the agent
              job's own check; run.blocked when no model was started or the run stopped at a limit
-    regate   guard.checked, gate.ran (substrate per gate: trace.GATE_SUBSTRATE)
+    judge    guard.checked (the trusted copy, before anything from the patch runs: gap S1)
+    regate   gate.ran (substrate per gate: trace.GATE_SUBSTRATE), only after the judge passed
     review   model.request, model.result and review.ended of the independent review (tools/factory/run.py
              heal-review, ADR 0084 P1): review.ended names the patch digest it judged, the verdict, `gate` and
              `touches_kernel`
@@ -42,7 +43,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FACTORY = os.path.abspath(os.path.join(HERE, "..", "..", "factory"))
-JOBS = ("triage", "rerun", "agent", "regate", "review", "propose")   # the jobs before record, in autoheal.yml order
+JOBS = ("triage", "rerun", "agent", "judge", "regate", "review", "propose")   # the jobs before record, in autoheal.yml order
 MAX_ATTEMPTS = 2                                          # autoheal.yml: fromJSON(needs.triage.outputs.attempts) < 2
 KERNEL_PREFIX = "os/kernel/"                              # ADR 0084 D5: gate-heal may draft kernel patches
 RECORD_FILE = "heal-trace.md"
@@ -309,8 +310,11 @@ def heal_state(f: dict) -> tuple:
         return "not_proposed", "failed", (f"the independent review gave no verdict (review={res['review'] or 'none'} "
                                           f"state={_one_line(f.get('review_state'), 20) or 'none'}): nothing was proposed "
                                           f"(heal: {status})")
+    # `regate=` is the whole re-check, as before the S1 split: the judge job's result when it did not pass (a guard
+    # refusal reads `failure`), else the regate job's (the gate). The same rule as autoheal.yml's comment.
+    regate = res["judge"] if res["judge"] not in ("success", "") else res["regate"]
     return "not_proposed", "failed", (f"agent={res['agent']} proposed={f.get('proposed') or 'false'} "
-                                      f"regate={res['regate']} propose={res['propose']} (heal: {status})")
+                                      f"regate={regate} propose={res['propose']} (heal: {status})")
 
 
 def record(trace_in: str, trace_out: str, out_file: str, env=None) -> dict:

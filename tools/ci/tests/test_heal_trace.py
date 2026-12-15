@@ -18,14 +18,15 @@ import heal_trace  # noqa: E402
 
 TR = heal_trace.tracemod()
 WF = os.path.join(ROOT, ".github", "workflows", "autoheal.yml")
-JOBS = ("triage", "rerun", "agent", "regate", "review", "propose")
+JOBS = ("triage", "rerun", "agent", "judge", "regate", "review", "propose")
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
 # What each job held before T3 (ADR 0085 T3: no job gains a secret or a permission for the trace). One later change:
 # triage reads pull requests to see whether a heal for the signature is already proposed (ADR 0084 P1).
 PERMISSIONS = {"triage": {"actions": "read", "issues": "write", "pull-requests": "read"}, "rerun": {"actions": "write"},
-               "agent": {"contents": "read"}, "regate": {"contents": "read"}, "review": {"contents": "read"},
+               "agent": {"contents": "read"}, "judge": {"contents": "read"}, "regate": {"contents": "read"},
+               "review": {"contents": "read"},
                "propose": {"contents": "write", "pull-requests": "write", "issues": "write"},
                "record": {"issues": "write"}}
 SECRETS = {"agent": {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"}, "review": {"ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"},
@@ -102,12 +103,16 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('--trace "$RUNNER_TEMP/trace/triage.jsonl"', runs["triage"])
         self.assertIn('--trace "$RUNNER_TEMP/trace/agent.jsonl"', runs["agent"])
         self.assertIn("--name rerun.requested", runs["rerun"])
-        for name in ("guard.checked", "gate.ran"):
-            self.assertIn(f"--name {name}", runs["regate"])
+        # gap S1: the judge job records the guard before anything from the patch runs; the regate job its gate alone
+        self.assertIn("--name guard.checked", runs["judge"])
+        self.assertNotIn("--name gate.ran", runs["judge"])
+        self.assertNotIn("gates.sh", runs["judge"])
+        self.assertIn("--name gate.ran", runs["regate"])
+        self.assertNotIn("--name guard.checked", runs["regate"])
         self.assertIn('--substrate-of "$GATE"', runs["regate"])
         for name in ("guard.checked", "pr.opened"):
             self.assertIn(f"--name {name}", runs["propose"])
-        for jid in ("regate", "propose"):   # each check names the patch it judged
+        for jid in ("judge", "regate", "propose"):   # each check names the patch it judged
             self.assertEqual(runs[jid].count('P="patch=$RUNNER_TEMP/patch/autofix.patch"'), 1, jid)
         # The propose job copies the trace tool before the patch is applied.
         steps = self.jobs["propose"]["steps"]
@@ -117,7 +122,7 @@ class WorkflowShape(unittest.TestCase):
 
     def test_the_record_job_merges_checks_and_publishes(self):
         rec = self.jobs["record"]
-        self.assertEqual(rec["needs"], ["triage", "rerun", "agent", "regate", "review", "propose"])
+        self.assertEqual(rec["needs"], ["triage", "rerun", "agent", "judge", "regate", "review", "propose"])
         self.assertEqual(rec["if"], "always() && needs.triage.result != 'skipped'")
         steps = rec["steps"]
         down = [s for s in steps if s.get("uses") == DOWNLOAD]
@@ -261,6 +266,16 @@ class EndToEnd(unittest.TestCase):
             with self.subTest(name):
                 r = trace_drill.run_scenario(name)
                 self.assertEqual(r["problems"], [], "\n".join(r["log"]))
+
+    def test_gap_s1_is_drilled(self):
+        """Gap S1: a gate that tampers with the guard copy is a scenario, and the self-test breaks the workflow so
+        that the gate runs before the guard in the judge job, and so that regate skips the digest check."""
+        import trace_drill
+        self.assertIn("gate-tampers", trace_drill.SCENARIOS)
+        muts = trace_drill.MUTATIONS
+        self.assertEqual(muts["the gate runs before the guard (same job)"][0], "gate-tampers")
+        for name in ("the gate runs in the judge job", "regate applies a patch it did not check"):
+            self.assertIn(name, muts)
 
 
 if __name__ == "__main__":

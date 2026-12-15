@@ -11,9 +11,13 @@
 #     agent    runs the model on a brief built from the EVENT PAYLOAD (the issue as it was when the
 #              label was applied). Holds ONLY the model credentials (the API key and, optionally, the
 #              gateway token): no write token, no persisted git credentials. Output: a patch.
-#     regate   applies the patch to a clean default-branch checkout; trusted guard + scope check
-#              (copied out BEFORE the patch is applied); the type's gates; then the type's evaluation
-#              fixture (ADR 0084 D7), from that same trusted copy. Holds NO secrets.
+#     judge    applies the patch to a clean default-branch checkout; trusted guard + scope check and the
+#              type's evaluation fixture (ADR 0084 D7), all copied out BEFORE the patch is applied, and
+#              their trace events. Runs NOTHING from the patch (gap S1: judge before executing). Holds NO
+#              secrets. Hands on the sha256 of the patch it judged and the commit it judged it on.
+#     regate   only after the judge passed: applies the SAME patch (digest and base commit checked) and runs
+#              the type's gates, which build and run agent-written code; emits only its own gate.ran. Holds
+#              NO secrets.
 #     review   the independent review (D2): a second model call with NO tools. It reads the patch artifact
 #              as text, with the type's rules and the issue; it does not check out or run the patched
 #              tree. Holds ONLY the model credentials. It can refuse (the run ends flawed); it cannot approve.
@@ -52,8 +56,10 @@
 # `factory-trace` and states its head digest in the comment. Trace steps hold no secret and no permission beyond
 # their job's.
 #
-# NOT YET RUN ON GITHUB. What has been run is tools/factory/drill.sh: this file's own `run:` scripts, job by
-# job, in scratch clones with stand-ins for gh, npm and the model (docs/factory/README.md, "The drill").
+# Live on GitHub since 2026-12-13 (issue #2361 -> PR #2363 was the first; seven issue runs by 2026-12-15, their
+# traces in docs/factory/traces/). The judge/regate split (gap S1) has NOT yet run on GitHub: it is shown by
+# tools/factory/drill.sh, which runs this file's own `run:` scripts, job by job, in scratch clones with stand-ins
+# for gh, npm and the model (docs/factory/README.md, "The drill").
 # =============================================================================
 name: factory
 
@@ -118,7 +124,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: factory-trace-claim, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
-  # ---------------------------------------------------------------- 1/3 agent (model key only)
+  # ---------------------------------------------------------------- 1/4 agent (model key only)
   agent:
     needs: claim
     if: needs.claim.outputs.proceed == 'true'
@@ -188,10 +194,130 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: factory-trace-agent, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
-  # ---------------------------------------------------------------- 2/3 regate (NO secrets)
-  regate:
+  # ---------------------------------------------------------------- 2/4 judge (NO secrets; runs nothing from the patch)
+  # Gap S1 (docs/factory/gaps-and-build-plan-2026-12.md): the patch is judged BEFORE any of it is executed, in a
+  # job of its own. Everything this job runs comes from the default-branch checkout, copied out before the patch
+  # is applied: `git am` (no hooks), the guard, the scope check and the evaluation fixture read the patched tree
+  # as data. Nothing here builds, imports or starts code the patch wrote. Its verdicts and its trace events are
+  # final before the regate job, which runs the patch, starts on another runner.
+  judge:
     needs: [claim, agent]
     if: needs.agent.outputs.proposed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      apply: ${{ steps.apply.outcome }}
+      guard: ${{ steps.guard.outcome }}
+      scope: ${{ steps.scope.outcome }}
+      eval: ${{ steps.eval.outcome }}
+      eval_failed: ${{ steps.eval.outputs.failed }}
+      patch: ${{ steps.trusted.outputs.patch }}   # sha256:<hex> of the patch file judged; regate applies only these bytes
+      base: ${{ steps.trusted.outputs.base }}     # the commit it was judged on; regate applies it to this commit only
+    env:
+      TYPE: ${{ needs.claim.outputs.type }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job judge
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: factory-patch
+          path: ${{ runner.temp }}/patch
+      # The type's evaluation fixture (ADR 0084 D7) is copied out here too, as eval/fixture.py beside the copy of
+      # run.py it imports: what judges the patch is the default branch's, never the patch's.
+      - id: trusted
+        name: Trusted guard, protected list, scope check, type file and evaluation fixture (copied out BEFORE the patch is applied)
+        run: |
+          set -euo pipefail
+          case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/trusted/eval"
+          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt tools/factory/run.py \
+            "tools/factory/types/$TYPE.json" "$RUNNER_TEMP/trusted/"
+          FIXTURE="$(python3 -I "$RUNNER_TEMP/trusted/run.py" eval-fixture --type-file "$RUNNER_TEMP/trusted/$TYPE.json")"
+          cp "$FIXTURE" "$RUNNER_TEMP/trusted/eval/fixture.py"
+          # What a fixture imports from beside it, from the same checkout (cleanup.py: docs_fix.py, and find.py
+          # one directory up, next to run.py).
+          cp tools/factory/eval/docs_fix.py "$RUNNER_TEMP/trusted/eval/"
+          cp tools/factory/find.py "$RUNNER_TEMP/trusted/"
+          git rev-parse HEAD > "$RUNNER_TEMP/trusted/base"
+          # What the regate job may apply: these bytes on this commit, and nothing else.
+          echo "base=$(cat "$RUNNER_TEMP/trusted/base")" >> "$GITHUB_OUTPUT"
+          echo "patch=sha256:$(sha256sum "$RUNNER_TEMP/patch/factory.patch" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - id: apply
+        name: Apply the patch
+        run: |
+          set -euo pipefail
+          git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com \
+            am --no-verify "$RUNNER_TEMP/patch/factory.patch"
+          git checkout -q -b factory/regate
+      - id: guard
+        name: Autofix guard (protected paths, weakened checks, suppressions)
+        run: |
+          set -o pipefail
+          python3 -I "$RUNNER_TEMP/trusted/autofix_guard.py" --protected "$RUNNER_TEMP/trusted/protected-paths.txt" \
+            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --branch factory/regate | tee "$RUNNER_TEMP/guard.out"
+      - id: scope
+        name: Path scope and size limits of the task type
+        run: |
+          set -o pipefail
+          python3 -I "$RUNNER_TEMP/trusted/run.py" scope --type-file "$RUNNER_TEMP/trusted/$TYPE.json" \
+            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD | tee "$RUNNER_TEMP/scope.out"
+      # ADR 0084 D7: the type's evaluation fixture judges base..HEAD from the trusted copy. Exit 4 = a check failed
+      # (the run ends flawed, naming the check); any other non-zero exit = it reached no verdict.
+      - id: eval
+        name: The type's evaluation fixture (trusted copy) must pass on the change
+        run: |
+          rc=0
+          python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --root . \
+            --type-file "$RUNNER_TEMP/trusted/$TYPE.json" --json > "$RUNNER_TEMP/eval.json" || rc=$?
+          cat "$RUNNER_TEMP/eval.json"
+          python3 -I "$RUNNER_TEMP/trusted/run.py" eval-result --in "$RUNNER_TEMP/eval.json" --rc "$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      # Each check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
+      # copy job-start took before the patch was applied. The evaluation fixture is a script on the runner: host.
+      - name: "Trace: what the guard, the scope check and the evaluation fixture said (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          GUARD_OUTCOME: ${{ steps.guard.outcome }}
+          SCOPE_OUTCOME: ${{ steps.scope.outcome }}
+          EVAL_OUTCOME: ${{ steps.eval.outcome }}
+        run: |
+          TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/factory.patch"
+          python3 -I "$TT" emit --job judge --name guard.checked --outcome "$GUARD_OUTCOME" --actor guard:autofix_guard \
+            --input "$P" --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out"
+          python3 -I "$TT" emit --job judge --name scope.checked --outcome "$SCOPE_OUTCOME" --actor guard:scope \
+            --input "$P" --scope-out "$RUNNER_TEMP/scope.out" --at-file "$RUNNER_TEMP/scope.out"
+          python3 -I "$TT" emit --job judge --name gate.ran --outcome "$EVAL_OUTCOME" --actor "gate:eval:$TYPE" \
+            --input "$P" --input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py" --attr gate="eval:$TYPE" \
+            --attr substrate=host --attr runner=github-hosted --eval-out "$RUNNER_TEMP/eval.json"
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job judge --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: factory-trace-judge, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
+
+  # ---------------------------------------------------------------- 3/4 regate (NO secrets; runs the patch)
+  # Only after the judge job passed. The gates build and run agent-written code (g3: the UI build, its tests, the
+  # UI in a browser), so this job holds nothing the patch could use: no secret, no write permission, no
+  # credentials in its checkout, and none of the judge job's files (another runner).
+  # RESIDUAL RISK (gap S1, recorded): the gate result itself is still produced by code the patch can influence,
+  # as before the split. Code the gates run can lie about this job's own outcome and its own gate.ran event; it
+  # can no longer change the guard's, the scope check's or the evaluation fixture's verdict, nor their events,
+  # which the judge job uploaded before this job started. The independent review and a person's merge remain.
+  regate:
+    needs: [claim, agent, judge]
+    if: needs.judge.result == 'success'
     runs-on: ubuntu-24.04
     # g3 alone has 60 minutes in ci.yml (the UI build, typecheck, unit tests, the UI suite, heqk built and booted
     # in QEMU for mc-e2e); a `heqk` type adds its toolchain installs and g0 here. 120 leaves room for both; a
@@ -201,16 +327,13 @@ jobs:
       contents: read
     outputs:
       apply: ${{ steps.apply.outcome }}
-      guard: ${{ steps.guard.outcome }}
-      scope: ${{ steps.scope.outcome }}
       gates: ${{ steps.gates.outcome }}
-      eval: ${{ steps.eval.outcome }}
-      eval_failed: ${{ steps.eval.outputs.failed }}
     env:
       CI_STRICT: "1"
       HEQK_QEMU_TIMEOUT: "900"
-      TYPE: ${{ needs.claim.outputs.type }}
       GATES: ${{ needs.claim.outputs.gates }}
+      JUDGED_PATCH: ${{ needs.judge.outputs.patch }}
+      JUDGED_BASE: ${{ needs.judge.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -253,81 +376,40 @@ jobs:
       - if: needs.claim.outputs.toolchain == 'heqk' && contains(format(' {0} ', needs.claim.outputs.gates), ' g3 ')
         name: Playwright Chromium (g3 browser leg)
         run: cd os/kernel/tools/mc-e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
-      # The type's evaluation fixture (ADR 0084 D7) is copied out here too, as eval/fixture.py beside the copy of
-      # run.py it imports: what judges the patch is the default branch's, never the patch's.
-      - name: Trusted guard, protected list, scope check, type file and evaluation fixture (copied out BEFORE the patch is applied)
-        run: |
-          set -euo pipefail
-          case "$TYPE" in ''|*[!a-z0-9-]*) echo "bad type name"; exit 1 ;; esac
-          mkdir -p "$RUNNER_TEMP/trusted/eval"
-          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt tools/factory/run.py \
-            "tools/factory/types/$TYPE.json" "$RUNNER_TEMP/trusted/"
-          FIXTURE="$(python3 -I "$RUNNER_TEMP/trusted/run.py" eval-fixture --type-file "$RUNNER_TEMP/trusted/$TYPE.json")"
-          cp "$FIXTURE" "$RUNNER_TEMP/trusted/eval/fixture.py"
-          # What a fixture imports from beside it, from the same checkout (cleanup.py: docs_fix.py, and find.py
-          # one directory up, next to run.py).
-          cp tools/factory/eval/docs_fix.py "$RUNNER_TEMP/trusted/eval/"
-          cp tools/factory/find.py "$RUNNER_TEMP/trusted/"
-          git rev-parse HEAD > "$RUNNER_TEMP/trusted/base"
+      # The bytes the judge job judged, on the commit it judged them on: anything else is refused before it is
+      # applied (the patch artifact is immutable; this makes the hand-over explicit and checked).
       - id: apply
-        name: Apply the patch
+        name: Apply the patch the judge job judged (same digest, same base commit)
         run: |
           set -euo pipefail
+          GOT="sha256:$(sha256sum "$RUNNER_TEMP/patch/factory.patch" | cut -d ' ' -f 1)"
+          if [ -z "$JUDGED_PATCH" ] || [ "$GOT" != "$JUDGED_PATCH" ]; then
+            echo "the patch is not the one the judge job judged ($GOT; judged: ${JUDGED_PATCH:-none})"; exit 1
+          fi
+          if [ -z "$JUDGED_BASE" ] || [ "$(git rev-parse HEAD)" != "$JUDGED_BASE" ]; then
+            echo "this checkout is not the commit the judge job judged the patch on (${JUDGED_BASE:-none})"; exit 1
+          fi
           git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com \
             am --no-verify "$RUNNER_TEMP/patch/factory.patch"
           git checkout -q -b factory/regate
-      - id: guard
-        name: Autofix guard (protected paths, weakened checks, suppressions)
-        run: |
-          set -o pipefail
-          python3 -I "$RUNNER_TEMP/trusted/autofix_guard.py" --protected "$RUNNER_TEMP/trusted/protected-paths.txt" \
-            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --branch factory/regate | tee "$RUNNER_TEMP/guard.out"
-      - id: scope
-        name: Path scope and size limits of the task type
-        run: |
-          set -o pipefail
-          python3 -I "$RUNNER_TEMP/trusted/run.py" scope --type-file "$RUNNER_TEMP/trusted/$TYPE.json" \
-            --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD | tee "$RUNNER_TEMP/scope.out"
       - id: gates
         name: The type's gates must pass with the change (no secrets present)
         run: |
           read -ra G <<< "$GATES"
           tools/ci/gates.sh "${G[@]}"
-      # ADR 0084 D7: the type's evaluation fixture judges base..HEAD from the trusted copy. Exit 4 = a check failed
-      # (the run ends flawed, naming the check); any other non-zero exit = it reached no verdict.
-      - id: eval
-        name: The type's evaluation fixture (trusted copy) must pass on the change
-        run: |
-          rc=0
-          python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD --root . \
-            --type-file "$RUNNER_TEMP/trusted/$TYPE.json" --json > "$RUNNER_TEMP/eval.json" || rc=$?
-          cat "$RUNNER_TEMP/eval.json"
-          python3 -I "$RUNNER_TEMP/trusted/run.py" eval-result --in "$RUNNER_TEMP/eval.json" --rc "$rc" >> "$GITHUB_OUTPUT"
-          exit "$rc"
-      # Each check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
-      # copy job-start took before the patch was applied. The gates step runs every gate of the type in one
-      # gates.sh call and has one outcome, so it is one gate.ran naming the set; its substrate (ADR 0085 D9) is
-      # trace.GATE_SUBSTRATE's for the set, the strongest of its gates (g0 g3: qemu). The evaluation fixture is
-      # a script on the runner: host.
-      - name: "Trace: what the guard, the scope check and the gates said (ADR 0085)"
+      # The gates step runs every gate of the type in one gates.sh call and has one outcome, so it is one gate.ran
+      # naming the set and the patch (its digest); its substrate (ADR 0085 D9) is trace.GATE_SUBSTRATE's for the
+      # set, the strongest of its gates (g0 g3: qemu). The trace tool is the copy job-start took before the patch
+      # was applied (code the gates ran could still have changed it: the residual risk above).
+      - name: "Trace: what the gates said (ADR 0085)"
         if: always()
         continue-on-error: true
         env:
-          GUARD_OUTCOME: ${{ steps.guard.outcome }}
-          SCOPE_OUTCOME: ${{ steps.scope.outcome }}
           GATES_OUTCOME: ${{ steps.gates.outcome }}
-          EVAL_OUTCOME: ${{ steps.eval.outcome }}
         run: |
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/factory.patch"
-          python3 -I "$TT" emit --job regate --name guard.checked --outcome "$GUARD_OUTCOME" --actor guard:autofix_guard \
-            --input "$P" --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out"
-          python3 -I "$TT" emit --job regate --name scope.checked --outcome "$SCOPE_OUTCOME" --actor guard:scope \
-            --input "$P" --scope-out "$RUNNER_TEMP/scope.out" --at-file "$RUNNER_TEMP/scope.out"
           python3 -I "$TT" emit --job regate --name gate.ran --outcome "$GATES_OUTCOME" --actor "gate:$GATES" \
             --input "$P" --attr gate="$GATES" --substrate-of "$GATES" --attr runner=github-hosted
-          python3 -I "$TT" emit --job regate --name gate.ran --outcome "$EVAL_OUTCOME" --actor "gate:eval:$TYPE" \
-            --input "$P" --input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py" --attr gate="eval:$TYPE" \
-            --attr substrate=host --attr runner=github-hosted --eval-out "$RUNNER_TEMP/eval.json"
       - name: "Trace: job end (ADR 0085)"
         if: always()
         continue-on-error: true
@@ -414,7 +496,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: factory-trace-review, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
-  # ---------------------------------------------------------------- 3/3 propose (write; runs NO agent code)
+  # ---------------------------------------------------------------- 4/4 propose (write; runs NO agent code)
   propose:
     needs: [claim, agent, regate, review]
     # Only when the gates passed AND the review said `no-objection`. A refusal, an unusable answer, a review
@@ -511,7 +593,7 @@ jobs:
 
   # ---------------------------------------------------------------- record (always: one comment, one state)
   record:
-    needs: [claim, agent, regate, review, propose]
+    needs: [claim, agent, judge, regate, review, propose]
     # Whenever the label named a task type, or the claim itself broke. Never a silent stop (D2).
     if: always() && (needs.claim.outputs.type != '' || needs.claim.result == 'failure')
     runs-on: ubuntu-24.04
@@ -549,13 +631,15 @@ jobs:
           R_AGENT_STATE: ${{ needs.agent.outputs.state }}
           R_AGENT_REASON: ${{ needs.agent.outputs.reason }}
           R_PROPOSED: ${{ needs.agent.outputs.proposed }}
+          R_JUDGE_RESULT: ${{ needs.judge.result }}
+          R_JUDGE_APPLY: ${{ needs.judge.outputs.apply }}
+          R_JUDGE_GUARD: ${{ needs.judge.outputs.guard }}
+          R_JUDGE_SCOPE: ${{ needs.judge.outputs.scope }}
+          R_JUDGE_EVAL: ${{ needs.judge.outputs.eval }}
+          R_JUDGE_EVAL_FAILED: ${{ needs.judge.outputs.eval_failed }}   # checked again by run.py before it is posted
           R_REGATE_RESULT: ${{ needs.regate.result }}
           R_REGATE_APPLY: ${{ needs.regate.outputs.apply }}
-          R_REGATE_GUARD: ${{ needs.regate.outputs.guard }}
-          R_REGATE_SCOPE: ${{ needs.regate.outputs.scope }}
           R_REGATE_GATES: ${{ needs.regate.outputs.gates }}
-          R_REGATE_EVAL: ${{ needs.regate.outputs.eval }}
-          R_REGATE_EVAL_FAILED: ${{ needs.regate.outputs.eval_failed }}   # checked again by run.py before it is posted
           R_REVIEW_RESULT: ${{ needs.review.result }}
           R_REVIEW_KEY_OK: ${{ needs.review.outputs.key_ok }}
           R_REVIEW_INVOKED: ${{ needs.review.outputs.invoked }}   # the review's cost is added only then

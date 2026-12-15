@@ -4,8 +4,8 @@
 
     run.py types check                      every tools/factory/types/*.json is a valid task type (gate g0),
                                             including D7: its acceptance material is out of the run's reach
-    run.py eval-fixture --type-file F       the evaluation fixture the type names (regate copies it out first)
-    run.py eval-result --in F --rc N        `failed=<checks>` for regate's output, from the fixture's verdict
+    run.py eval-fixture --type-file F       the evaluation fixture the type names (judge copies it out first)
+    run.py eval-result --in F --rc N        `failed=<checks>` for the judge job's output, from the fixture's verdict
     run.py claim  --repo R --event FILE     label -> type, sender permission, the monthly run cap and the monthly
                                             dollar cap, then the early path-overlap check: the paths the issue
                                             names, inside the type's scope, against open proposals (D3), all
@@ -155,7 +155,7 @@ GUARD_MAX_LINES = 400
 GUARD_MAX_FILES = 15
 
 # The type's evaluation fixture (ADR 0084 D3, D7, P2): a trusted script that judges the patch, run by factory.yml
-# regate from the copy of tools taken BEFORE the patch is applied. `eval` = {fixture, checks, held_out}.
+# judge from the copy of tools taken BEFORE the patch is applied. `eval` = {fixture, checks, held_out}.
 EVAL_KEYS = ("checks", "fixture", "held_out")
 EVAL_FIXTURE_RX = re.compile(r"^tools/factory/eval/[a-z][a-z0-9_]*\.py$")
 EVAL_CHECK_RX = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -468,7 +468,7 @@ def acceptance_problems(t: dict, protected: list) -> list:
 
 
 def eval_failed(raw: str, rc: int) -> str:
-    """Pure. What factory.yml regate puts in its `eval_failed` output from the fixture's --json text and exit code:
+    """Pure. What factory.yml judge puts in its `eval_failed` output from the fixture's --json text and exit code:
     "" (passed), the comma-joined names of the failed checks (exit EVAL_FAIL_EXIT), or "error" (anything else:
     the fixture did not reach a verdict)."""
     if rc == 0:
@@ -2047,20 +2047,30 @@ def final_state(f: dict) -> tuple:
         return a, g("agent_reason") or f"the agent step ended {a} and gave no reason"
     if a != "success" or g("proposed") != "true":
         return "blocked", f"the agent job ended without a result (result: {g('agent_result') or 'none'}; timeout or runner failure)"
-    if g("regate_result") != "success":
-        for step, why in (("regate_apply", "the patch did not apply to a clean checkout of the default branch"),
-                          ("regate_guard", "the trusted autofix guard rejected the change"),
-                          ("regate_scope", "the change is outside the type's path scope or size limits"),
-                          ("regate_gates", f"gate(s) {g('gates') or '?'} did not pass with the change")):
+    # Gap S1: the judge job (guard, scope, the evaluation fixture: nothing from the patch is run) comes first;
+    # the regate job (the gates, which run the patch) only after it passed.
+    if g("judge_result") != "success":
+        for step, why in (("judge_apply", "the patch did not apply to a clean checkout of the default branch"),
+                          ("judge_guard", "the trusted autofix guard rejected the change"),
+                          ("judge_scope", "the change is outside the type's path scope or size limits")):
             if g(step) == "failure":
                 return "flawed", why
-        if g("regate_eval") == "failure":
+        if g("judge_eval") == "failure":
             # The type's evaluation fixture (D7), run from the trusted copy. Its failed checks are names the
             # fixture states, checked again here before they are posted.
-            failed = g("regate_eval_failed")
+            failed = g("judge_eval_failed")
             if failed == "error" or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}(?:,[a-z][a-z0-9-]{0,31}){0,4}", failed):
                 return "blocked", "evaluation fixture: it did not reach a verdict (a tool error, not a judgement of the change)"
             return "flawed", f"evaluation fixture: {failed.replace(',', ', ')}"
+        return "blocked", f"the judge job did not complete (result: {g('judge_result') or 'none'})"
+    if g("regate_result") != "success":
+        if g("regate_apply") == "failure":
+            # The judge job applied these bytes already: a refusal here is a hand-over that did not match (another
+            # digest or base commit), not something the agent got wrong.
+            return "blocked", ("the regate job did not get the patch the judge job judged, on the commit it judged it "
+                               "on; nothing was run")
+        if g("regate_gates") == "failure":
+            return "flawed", f"gate(s) {g('gates') or '?'} did not pass with the change"
         return "blocked", f"the regate job did not complete (result: {g('regate_result') or 'none'})"
     # The independent review (D2) stands between the gates and the proposal. Only `no-objection`, written by
     # the harness in a review job that itself succeeded, lets the run go on.
@@ -2151,7 +2161,7 @@ def record_comment(state: str, reason: str, type_name: str, pr: str = "", run_ur
 
 # ---------------------------------------------------------------- the trace of the claim and record jobs (ADR 0085 T1)
 STATE_STATUS = {"success": "ok", "flawed": "failed", "blocked": "blocked", "manual": "unknown"}
-TRACE_JOBS = ("claim", "agent", "regate", "review", "propose")   # the jobs before record, in factory.yml order
+TRACE_JOBS = ("claim", "agent", "judge", "regate", "review", "propose")   # the jobs before record, in factory.yml order
 
 
 def trace_claim(jt, event: dict, res: dict, facts: dict) -> None:
@@ -2215,9 +2225,9 @@ def main(argv=None) -> int:
     tp = sub.add_parser("types")
     tp.add_argument("action", choices=["check", "list"])
     ef = sub.add_parser("eval-fixture", help="print the evaluation fixture a (trusted) type file names (factory.yml "
-                                             "regate copies it out before the patch is applied)")
+                                             "judge copies it out before the patch is applied)")
     ef.add_argument("--type-file", required=True)
-    er = sub.add_parser("eval-result", help="the regate step's `failed=` output line from the fixture's --json "
+    er = sub.add_parser("eval-result", help="the judge job's eval step's `failed=` output line from the fixture's --json "
                                             "text and its exit code")
     er.add_argument("--in", dest="infile", required=True)
     er.add_argument("--rc", type=int, required=True)

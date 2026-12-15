@@ -69,7 +69,7 @@ class ReviewJob(unittest.TestCase):
         r = self.jobs["review"]
         self.assertEqual(r["needs"], ["triage", "agent", "regate"])
         self.assertEqual(r["if"], "needs.regate.result == 'success' && needs.agent.outputs.proposed == 'true'")
-        self.assertEqual(list(self.jobs), ["triage", "rerun", "agent", "regate", "review", "propose", "record"])
+        self.assertEqual(list(self.jobs), ["triage", "rerun", "agent", "judge", "regate", "review", "propose", "record"])
 
     def test_privileges_equal_the_factory_review_job(self):
         r, f = self.jobs["review"], self.factory["review"]
@@ -168,10 +168,18 @@ class ReviewJob(unittest.TestCase):
 
 class HealState(unittest.TestCase):
     BASE = dict({f"{j}_result": "skipped" for j in heal_trace.JOBS}, triage_result="success", action="autofix",
-                agent_result="success", key_ok="true", invoked="true", proposed="true", regate_result="success")
+                agent_result="success", key_ok="true", invoked="true", proposed="true", judge_result="success",
+                regate_result="success")
 
     def test_review_is_a_heal_job(self):
-        self.assertEqual(heal_trace.JOBS, ("triage", "rerun", "agent", "regate", "review", "propose"))
+        self.assertEqual(heal_trace.JOBS, ("triage", "rerun", "agent", "judge", "regate", "review", "propose"))
+
+    def test_regate_in_the_reason_is_the_whole_recheck(self):
+        # gap S1: a guard refusal (the judge job failed, the regate job skipped) still reads `regate=failure`
+        f = dict(self.BASE, judge_result="failure", regate_result="skipped")
+        self.assertIn("regate=failure", heal_trace.heal_state(f)[2])
+        f = dict(self.BASE, regate_result="failure")
+        self.assertIn("regate=failure", heal_trace.heal_state(f)[2])
 
     def test_a_refusal_is_review_rejected(self):
         f = dict(self.BASE, review_result="success", review_state="flawed", review_verdict="refuse",

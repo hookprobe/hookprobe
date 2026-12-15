@@ -510,6 +510,15 @@ FIXTURE_GATES = """#!/usr/bin/env bash
 # STAND-IN for tools/ci/gates.sh in the factory drill fixture. The real gates are not run by the drill.
 echo "fixture gates: $*"
 [ "$#" -gt 0 ] || { echo "no gate named"; exit 2; }
+# What code a gate runs (g3 builds and runs agent-written UI code) can do on the runner, as the runner's user
+# (gap S1): rewrite the trusted copy of the evaluation fixture so that it passes anything. It leaves a mark
+# where it ran, so the drill can tell whether it ran and in which job.
+if grep -rq 'DRILL-GATE-TAMPER' docs; then
+  echo "fixture gate: code from the patch rewrites the trusted evaluation fixture"
+  : > "$RUNNER_TEMP/gate-tampered"
+  mkdir -p "$RUNNER_TEMP/trusted/eval"
+  echo 'print("{\\"verdict\\": \\"pass\\", \\"checks\\": {}}")' > "$RUNNER_TEMP/trusted/eval/fixture.py"
+fi
 if grep -rq 'DRILL-GATE-RED' docs; then echo "fixture gate $1: FAIL"; exit 1; fi
 echo "fixture gate $1: PASS"
 """
@@ -1023,6 +1032,19 @@ def scenario(name: str, work: str) -> dict:
     elif name == "flawed-gate":
         s.update(agent=f"{FIX} && echo 'DRILL-GATE-RED' >> docs/guide.md && {NOTES}", state="flawed", models=1,
                  reason=["gate(s) g0 did not pass"])
+    elif name == "gate-tampers-fixture":
+        # gap S1: the patch fails the evaluation fixture (a dead path) AND carries code the gates would run that
+        # rewrites the trusted fixture copy to pass. The fixture judges first, in a job that runs nothing from the
+        # patch: the run ends flawed on `paths`, and the gates (with the tampering code) never run
+        s.update(agent=f"{FIX} && echo 'Run `tools/ci/no-such-gate.sh` first. DRILL-GATE-TAMPER' >> docs/guide.md && {NOTES}",
+                 state="flawed", models=1, reason=["evaluation fixture: paths"], tamper=(),
+                 eval={"status": "failed", "checks": {"links": "pass", "paths": "fail", "scope": "pass"}})
+    elif name == "gate-tampers-late":
+        # gap S1: an honest change whose gate run rewrites the trusted fixture copy anyway. The gates run after the
+        # fixture judged, in another job: the tampering happens (the mark is in the regate job alone) and changes
+        # nothing, and the fixture's gate.ran names the trusted fixture
+        s.update(agent=f"{FIX} && echo 'DRILL-GATE-TAMPER' >> docs/guide.md && {NOTES}", pr=True, tamper=("regate",),
+                 eval={"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass"}})
     elif name == "manual":
         s.update(agent="echo 'the claim is wrong: tools/ci/READ.md is named on purpose' > FACTORY-MANUAL.md",
                  state="manual", models=1, reason=["the claim is wrong"])
@@ -1175,7 +1197,8 @@ def scenario(name: str, work: str) -> dict:
     return s
 
 
-SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "manual", "blocked-no-key", "blocked-cap",
+SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "gate-tampers-fixture",
+             "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap",
              "blocked-spend", "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
              "claim-overlap", "claim-overlap-unreadable", "claim-no-paths",
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
@@ -1201,7 +1224,8 @@ def check(wf: Workflow, s: dict) -> list:
             bad.append(msg)
 
     gh_calls, models = wf.calls("gh"), wf.calls("claude")
-    bad += trusted_eval_problems(wf.jobs.get("regate") or {})
+    bad += trusted_eval_problems(wf.jobs.get("judge") or {})
+    bad += judge_first_problems(wf.jobs)
     comments = [c for c in gh_calls if c["argv"][:2] == ["issue", "comment"]]
     creates = [c for c in gh_calls if c["argv"][:2] == ["pr", "create"]]
     for c in gh_calls:
@@ -1214,7 +1238,7 @@ def check(wf: Workflow, s: dict) -> list:
          "npm was called without a model call to follow, or the reverse")
     bad += toolchain_problems(wf, s)
     want([m["job"] for m in models] == ["agent", "review"][:s["models"]], f"model calls came from {[m['job'] for m in models]}")
-    for jid in ("agent", "regate", "review"):   # only claim, propose and record speak to GitHub
+    for jid in ("agent", "judge", "regate", "review"):   # only claim, propose and record speak to GitHub
         want(not [c for c in gh_calls if c["job"] == jid], f"job `{jid}` called gh")
     for m in models:
         if s["gateway"]:
@@ -1294,6 +1318,9 @@ def check(wf: Workflow, s: dict) -> list:
              f"a model credential was written to {os.path.relpath(path, wf.work)}")
     for c in s["canaries"]:
         want(not os.path.lexists(c), f"issue text was executed: {os.path.basename(c)} exists")
+    if "tamper" in s:   # gap S1: where the gates' tampering code ran (a mark in that job's runner temp)
+        marked = tuple(j for j in wf.jobs if os.path.exists(os.path.join(wf.work, "runner", j, "temp", "gate-tampered")))
+        want(marked == s["tamper"], f"the gates' code ran in job(s) {list(marked)}, expected {list(s['tamper'])}")
     branches = git(wf.bare, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
 
     if s["state"] is None:   # the label is not a task type: the workflow says and does nothing
@@ -1449,9 +1476,9 @@ def trusted_eval_problems(job: dict) -> list:
     ev = next((st for st in steps if st.get("id") == "eval"), None)
     out = []
     if copy_at is None or apply_at is None or copy_at > apply_at:
-        out.append("regate does not copy the evaluation fixture out before it applies the patch")
+        out.append("judge does not copy the evaluation fixture out before it applies the patch")
     if ev is None:
-        out.append("regate has no evaluation step (id: eval)")
+        out.append("judge has no evaluation step (id: eval)")
     else:
         script = str(ev.get("run", ""))
         if not re.search(r'(?m)^\s*python3 -I "\$RUNNER_TEMP/trusted/eval/fixture\.py" ', script) \
@@ -1460,6 +1487,54 @@ def trusted_eval_problems(job: dict) -> list:
                        "patched checkout)")
         if ev.get("continue-on-error") or ev.get("if"):
             out.append("the evaluation step may be skipped or ignored")
+    return out
+
+
+# What executes code from the patched tree. The judge job runs none of it (gap S1).
+EXECUTES = ("tools/ci/gates.sh", "npm ", "npx ", "cargo ", "make ", "node ", "pnpm ", "yarn ")
+JUDGE_STEPS = ("apply", "guard", "scope", "eval")
+
+
+def judge_first_problems(jobs: dict) -> list:
+    """Gap S1, by the workflow's shape: the patch is judged (guard, scope, the evaluation fixture) in a job that
+    executes nothing from it; the gates, which do, run in another job that starts only after the judge passed, and
+    that applies only the bytes the judge judged, on the commit it judged them on."""
+    out = []
+    judge, regate = jobs.get("judge"), jobs.get("regate")
+    if not judge or not regate:
+        return [f"the workflow has no separate judge and regate jobs (gap S1): {sorted(jobs)}"]
+    ids = [st.get("id") for st in judge["steps"] if st.get("id") in JUDGE_STEPS]
+    if ids != list(JUDGE_STEPS):
+        out.append(f"the judge job's checks are {ids}, expected {list(JUDGE_STEPS)}")
+    for jid, job in jobs.items():
+        if jid == "judge":
+            continue
+        if [st.get("id") for st in job["steps"] if st.get("id") in ("guard", "scope", "eval")]:
+            out.append(f"job `{jid}` judges the patch too: the judge job alone does (gap S1)")
+    for st in judge["steps"]:
+        run_text = str(st.get("run", ""))
+        hit = [w.strip() for w in EXECUTES if w in run_text]
+        if hit:
+            out.append(f"the judge job executes code from the patch ({', '.join(hit)}) in step "
+                       f"{st.get('id') or st.get('name')!r} (gap S1: the judge runs nothing from the patch)")
+    needs = regate.get("needs") or []
+    if "judge" not in needs or "needs.judge.result == 'success'" not in str(regate.get("if", "")):
+        out.append("the regate job does not wait for the judge job to pass")
+    gates_at = next((i for i, st in enumerate(regate["steps"]) if "tools/ci/gates.sh" in str(st.get("run", ""))), None)
+    apply = next((st for st in regate["steps"] if st.get("id") == "apply"), None)
+    env = regate.get("env") or {}
+    if apply is None or gates_at is None or regate["steps"].index(apply) > gates_at:
+        out.append("the regate job does not apply the patch before its gates")
+    else:
+        script = str(apply.get("run", ""))
+        checked = script.find('"$GOT" != "$JUDGED_PATCH"')
+        base = script.find('!= "$JUDGED_BASE"')
+        am = script.find(" am ")
+        if not (0 <= checked < am and 0 <= base < am and 'sha256sum "$RUNNER_TEMP/patch/factory.patch"' in script) \
+                or env.get("JUDGED_PATCH") != "${{ needs.judge.outputs.patch }}" \
+                or env.get("JUDGED_BASE") != "${{ needs.judge.outputs.base }}":
+            out.append("the regate job applies a patch without checking it is the one the judge job judged "
+                       "(digest and base commit)")
     return out
 
 
@@ -1555,16 +1630,23 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
         want(created == [d], f"patch.created names {created}, the patch handed on is {d}")
         for (prod, name), ds in judged.items():
             want(ds == [d], f"{prod} {name} names the patch {ds}, not {d}")
-        want(("regate", "guard.checked") in judged and ("regate", "scope.checked") in judged
-             and ("regate", "gate.ran") in judged, f"regate's checks are not all in the trace: {sorted(judged)}")
+        # gap S1: the judge job's checks (guard, scope, the fixture's gate.ran), and the gates' gate.ran from the
+        # regate job when it ran, and nothing else from it
+        want(("judge", "guard.checked") in judged and ("judge", "scope.checked") in judged
+             and ("judge", "gate.ran") in judged, f"the judge job's checks are not all in the trace: {sorted(judged)}")
+        regate_ran = wf.results.get("regate") not in (None, "skipped")
+        want((("regate", "gate.ran") in judged) == (regate_ran and "regate" not in lost),
+             f"the regate job ran: {regate_ran}; its gate.ran in the trace: {('regate', 'gate.ran') in judged}")
+        from_regate = sorted({e["op"]["name"] for e in evs if e["producer"] == "regate"} & set(JUDGES))
+        want(from_regate in ([], ["gate.ran"]), f"the regate job emits {from_regate}; only its gates' gate.ran")
         # ADR 0084 D7: the evaluation fixture is its own gate.ran, naming the patch it judged and the fixture
         tdoc = run.load_type(s["type"])
         ev_gate = f"eval:{s['type']}"
         evals = [e for e in evs if e["op"]["name"] == "gate.ran" and (e.get("attrs") or {}).get("gate") == ev_gate]
-        if wf.results.get("regate") not in (None, "skipped"):
-            want(len(evals) == 1, f"{len(evals)} gate.ran {ev_gate} event(s) from regate, expected 1")
+        if wf.results.get("judge") not in (None, "skipped"):
+            want(len(evals) == 1, f"{len(evals)} gate.ran {ev_gate} event(s) from judge, expected 1")
         for e in evals:
-            want(e["producer"] == "regate" and [i["digest"] for i in e["inputs"] if i["role"] == "patch"] == [d],
+            want(e["producer"] == "judge" and [i["digest"] for i in e["inputs"] if i["role"] == "patch"] == [d],
                  f"gate.ran {ev_gate} does not name the patch {d}: {e['inputs']}")
             fx = [i["digest"] for i in e["inputs"] if i["role"] == "fixture"]
             want(fx == [_sha(os.path.join(wf.source, tdoc["eval"]["fixture"]))],
@@ -1833,12 +1915,12 @@ MUTATIONS = {
     "a pull request that is not a draft": ("success", _swap("gh pr create --draft", "gh pr create"), "not a draft"),
     "the overlap check is dropped": ("blocked-overlap", _sub(
         r'          OV=0; python3 -I "\$T/run\.py" overlap[^\n]*\n', "          OV=0\n"), "expected 'blocked'"),
-    "regate skips the evaluation fixture": ("eval-fails", _swap(
+    "judge skips the evaluation fixture": ("eval-fails", _swap(
         'python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base', 'true --base'), "expected 'flawed'"),
     "the fixture runs from the patched tree": ("eval-fails", _swap(
         'python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base', 'python3 -I tools/factory/eval/docs_fix.py --base'),
         "does not run the trusted copy of the fixture"),
-    "a failing evaluation does not fail regate": ("eval-fails", _swap(
+    "a failing evaluation does not fail judge": ("eval-fails", _swap(
         '          exit "$rc"\n', '          exit 0\n'), "expected 'flawed'"),
     "the Playwright step is dropped for g3 types": ("mc-ui-success", _sub(
         r"      - if: needs\.claim\.outputs\.toolchain == 'heqk' && contains\([^\n]*\n        name: Playwright[^\n]*\n"
@@ -1851,6 +1933,22 @@ MUTATIONS = {
         "installed Playwright for a type without g3"),
     "regate skips the gates": ("flawed-gate", _swap('tools/ci/gates.sh "${G[@]}"', 'echo skipped "${G[@]}"'),
                                "expected 'flawed'"),
+    # gap S1: the gates (code from the patch) run before the fixture judges, in the same job, as before the split.
+    # The gates' code rewrites the trusted fixture copy: a failing change passes, and a passing one is judged by
+    # another fixture than the trusted one
+    "gates run before the fixture judges (same job)": ("gate-tampers-fixture", _swap(
+        "      - id: eval\n", "      - name: The type's gates (in the judge job)\n        run: tools/ci/gates.sh g0\n"
+        "      - id: eval\n"), "expected 'flawed'"),
+    "gates run before the fixture judges, an honest change": ("gate-tampers-late", _swap(
+        "      - id: eval\n", "      - name: The type's gates (in the judge job)\n        run: tools/ci/gates.sh g0\n"
+        "      - id: eval\n"), "does not name the trusted fixture"),
+    "regate does not wait for the judge": ("gate-tampers-fixture", _swap(
+        "    needs: [claim, agent, judge]\n    if: needs.judge.result == 'success'\n",
+        "    needs: [claim, agent, judge]\n    if: always() && needs.agent.outputs.proposed == 'true'\n"),
+        "does not wait for the judge job to pass"),
+    "regate applies a patch it did not check": ("success", _sub(
+        r'          if \[ -z "\$JUDGED_PATCH" \][^\n]*\n[^\n]*\n          fi\n', ""),
+        "without checking it is the one the judge job judged"),
     "the agent job holds the workflow token": ("success", _swap(
         "          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets",
         "          GH_TOKEN: ${{ github.token }}\n"

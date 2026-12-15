@@ -32,8 +32,8 @@ import time
 
 FACTORY = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(FACTORY))
-LANES = {"factory": ("claim", "agent", "regate", "review", "propose", "record"),
-         "heal": ("triage", "rerun", "agent", "regate", "propose", "record")}
+LANES = {"factory": ("claim", "agent", "judge", "regate", "review", "propose", "record"),
+         "heal": ("triage", "rerun", "agent", "judge", "regate", "propose", "record")}
 ARTIFACT = {"factory": "factory-trace", "heal": "heal-trace"}
 CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
 RUNNING = ("queued", "in_progress", "waiting", "pending", "requested")

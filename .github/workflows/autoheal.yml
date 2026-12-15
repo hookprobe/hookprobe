@@ -6,8 +6,12 @@
 #                 ├─ autofix  → THREE jobs, split by privilege (security-auditor C1, 2026-11-08):
 #                 │     agent    runs the model; executes code; holds ONLY the model key —
 #                 │              no write token, no persisted git credentials. Output: a patch.
-#                 │     regate   applies the patch to a clean default-branch checkout, runs the
-#                 │              TRUSTED guard + the red gate. Executes agent code; holds NO secrets.
+#                 │     judge    applies the patch to a clean default-branch checkout and runs the TRUSTED
+#                 │              guard (copied out BEFORE applying), and records it. Runs NOTHING from the
+#                 │              patch (gap S1: judge before executing); holds NO secrets. Hands on the
+#                 │              sha256 of the patch it judged and the commit it judged it on.
+#                 │     regate   only after the judge passed: applies the SAME patch (digest and base commit
+#                 │              checked) and runs the red gate. Executes agent code; holds NO secrets.
 #                 │     review   the independent review (ADR 0084 D2, P1), as factory.yml's: a second model
 #                 │              call with NO tools reads the patch as text with the failure it is for (gate,
 #                 │              signature, log excerpt) and whether it touches os/kernel/ (D5). Holds ONLY the
@@ -160,7 +164,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: heal-trace-rerun, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
-  # ---------------------------------------------------------------- 1/3 agent (model key only)
+  # ---------------------------------------------------------------- 1/4 agent (model key only)
   agent:
     needs: triage
     if: >-
@@ -266,10 +270,77 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: heal-trace-agent, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
-  # ---------------------------------------------------------------- 2/3 regate (NO secrets)
-  regate:
+  # ---------------------------------------------------------------- 2/4 judge (NO secrets; runs nothing from the patch)
+  # Gap S1 (docs/factory/gaps-and-build-plan-2026-12.md): the trusted guard judges the patch, and its event is
+  # recorded and uploaded, in a job that executes nothing from the patch (`git am` with no hooks; the guard reads
+  # the diff as data). The gate, which builds and runs the patch (build.rs, tests), runs afterwards in regate,
+  # on another runner, and cannot reach this job's files or its trace.
+  judge:
     needs: [triage, agent]
     if: needs.agent.outputs.proposed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      patch: ${{ steps.guard.outputs.patch }}   # sha256:<hex> of the patch file judged; regate applies only these bytes
+      base: ${{ steps.guard.outputs.base }}     # the commit it was judged on; regate applies it to this commit only
+    env:
+      SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: "Trace: job start (ADR 0085): the job's span, and a copy of trace.py for the later steps"
+        continue-on-error: true
+        run: python3 -I tools/factory/trace.py job-start --job judge --kind heal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: autofix-patch
+          path: ${{ runner.temp }}/patch
+      - id: guard
+        name: Trusted guard (copied out BEFORE the patch is applied)
+        run: |
+          set -o pipefail
+          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
+          BASE=$(git rev-parse HEAD)
+          # What the regate job may apply: these bytes on this commit, and nothing else.
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          echo "patch=sha256:$(sha256sum "$RUNNER_TEMP/patch/autofix.patch" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
+          git checkout -q -b "autofix/regate"
+          python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
+            --base "$BASE" --head HEAD --branch autofix/regate --require-branch | tee "$RUNNER_TEMP/guard.out"
+      # The check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
+      # copy job-start took before the patch was applied.
+      - name: "Trace: what the guard said (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          GUARD_OUTCOME: ${{ steps.guard.outcome }}
+        run: |
+          TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"
+          python3 -I "$TT" emit --job judge --kind heal --name guard.checked --outcome "$GUARD_OUTCOME" \
+            --actor guard:autofix_guard --input "$P" --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out"
+      - name: "Trace: job end (ADR 0085)"
+        if: always()
+        continue-on-error: true
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I "$RUNNER_TEMP/trace-tool/trace.py" job-end --job judge --kind heal --outcome "$JOB_STATUS"
+      - name: "Trace: upload this job's events and artifacts"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: heal-trace-judge, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
+
+  # ---------------------------------------------------------------- 3/4 regate (NO secrets; runs the patch)
+  # Only after the judge job passed. RESIDUAL RISK (gap S1, recorded): the gate result is still produced by code
+  # the patch can influence (the gate builds and runs it), as before the split: that code can lie about this
+  # job's own outcome and its own gate.ran event. It can no longer change the guard's verdict or its event, which
+  # the judge job uploaded before this job started. The independent review and a person's merge remain.
+  regate:
+    needs: [triage, agent, judge]
+    if: needs.judge.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -279,6 +350,8 @@ jobs:
       HEQK_QEMU_TIMEOUT: "900"
       GATE: ${{ needs.triage.outputs.gate }}
       SIG: ${{ needs.triage.outputs.signature }}     # the trace's correlation (ADR 0085 D1)
+      JUDGED_PATCH: ${{ needs.judge.outputs.patch }}
+      JUDGED_BASE: ${{ needs.judge.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
@@ -306,31 +379,34 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0
         with: { node-version: "24" }
       - run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler
-      - id: guard
-        name: Trusted guard (copied out BEFORE the patch is applied)
+      # The bytes the judge job judged, on the commit it judged them on: anything else is refused before it is
+      # applied (the patch artifact is immutable; this makes the hand-over explicit and checked).
+      - id: apply
+        name: Apply the patch the judge job judged (same digest, same base commit)
         run: |
-          set -o pipefail
-          cp tools/ci/heal/autofix_guard.py tools/ci/heal/protected-paths.txt "$RUNNER_TEMP/"
-          BASE=$(git rev-parse HEAD)
+          set -euo pipefail
+          GOT="sha256:$(sha256sum "$RUNNER_TEMP/patch/autofix.patch" | cut -d ' ' -f 1)"
+          if [ -z "$JUDGED_PATCH" ] || [ "$GOT" != "$JUDGED_PATCH" ]; then
+            echo "the patch is not the one the judge job judged ($GOT; judged: ${JUDGED_PATCH:-none})"; exit 1
+          fi
+          if [ -z "$JUDGED_BASE" ] || [ "$(git rev-parse HEAD)" != "$JUDGED_BASE" ]; then
+            echo "this checkout is not the commit the judge job judged the patch on (${JUDGED_BASE:-none})"; exit 1
+          fi
           git -c core.hooksPath=/dev/null -c user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com am --no-verify "$RUNNER_TEMP/patch/autofix.patch"
           git checkout -q -b "autofix/regate"
-          python3 -I "$RUNNER_TEMP/autofix_guard.py" --protected "$RUNNER_TEMP/protected-paths.txt" \
-            --base "$BASE" --head HEAD --branch autofix/regate --require-branch | tee "$RUNNER_TEMP/guard.out"
       - id: gate
         name: The originally red gate must now pass (agent code runs here — no secrets present)
         run: tools/ci/gates.sh "$GATE"
-      # Each check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
-      # copy job-start took before the patch was applied. The gate's substrate (D9) is trace.GATE_SUBSTRATE's.
-      - name: "Trace: what the guard and the gate said (ADR 0085)"
+      # The check names the patch it judged (its digest). The trace tool is the copy job-start took before the patch
+      # was applied (code the gate ran could still have changed it: the residual risk above). The gate's substrate
+      # (D9) is trace.GATE_SUBSTRATE's.
+      - name: "Trace: what the gate said (ADR 0085)"
         if: always()
         continue-on-error: true
         env:
-          GUARD_OUTCOME: ${{ steps.guard.outcome }}
           GATE_OUTCOME: ${{ steps.gate.outcome }}
         run: |
           TT="$RUNNER_TEMP/trace-tool/trace.py"; P="patch=$RUNNER_TEMP/patch/autofix.patch"
-          python3 -I "$TT" emit --job regate --kind heal --name guard.checked --outcome "$GUARD_OUTCOME" \
-            --actor guard:autofix_guard --input "$P" --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out"
           python3 -I "$TT" emit --job regate --kind heal --name gate.ran --outcome "$GATE_OUTCOME" --actor "gate:$GATE" \
             --input "$P" --attr gate="$GATE" --substrate-of "$GATE" --attr runner=github-hosted
       - name: "Trace: job end (ADR 0085)"
@@ -430,7 +506,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with: { name: heal-trace-review, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
-  # ---------------------------------------------------------------- 3/3 propose (write; runs NO agent code)
+  # ---------------------------------------------------------------- 4/4 propose (write; runs NO agent code)
   propose:
     needs: [triage, agent, regate, review]
     # Only when the gate re-ran green AND the review said `no-objection`. A refusal, an unusable answer, a review
@@ -541,7 +617,7 @@ jobs:
         with: { name: heal-trace-propose, path: "${{ runner.temp }}/trace", if-no-files-found: ignore }
 
   record:
-    needs: [triage, rerun, agent, regate, review, propose]
+    needs: [triage, rerun, agent, judge, regate, review, propose]
     # Whenever triage ran: the trace is merged and published for every heal run. The attempt comment is posted
     # only when a model actually ran (its step's `if:`). No model credential (every agent step skipped), a
     # refused gateway configuration or a gate heal.py found already green must not spend the 2-attempt budget.
@@ -574,6 +650,7 @@ jobs:
           R_TRIAGE_RESULT: ${{ needs.triage.result }}
           R_RERUN_RESULT: ${{ needs.rerun.result }}
           R_AGENT_RESULT: ${{ needs.agent.result }}
+          R_JUDGE_RESULT: ${{ needs.judge.result }}
           R_REGATE_RESULT: ${{ needs.regate.result }}
           R_REVIEW_RESULT: ${{ needs.review.result }}
           R_PROPOSE_RESULT: ${{ needs.propose.result }}
@@ -613,7 +690,9 @@ jobs:
           ISSUE: ${{ needs.triage.outputs.issue }}
           R_AGENT: ${{ needs.agent.result }}
           R_PROPOSED: ${{ needs.agent.outputs.proposed }}
-          R_REGATE: ${{ needs.regate.result }}
+          # `regate=` in the comment is the whole re-check, as before the S1 split: the judge job's result when it
+          # did not pass (a guard refusal reads `failure`), else the regate job's (the gate)
+          R_REGATE: ${{ needs.judge.result != 'success' && needs.judge.result || needs.regate.result }}
           R_PROPOSE: ${{ needs.propose.result }}
           R_COST: ${{ needs.agent.outputs.cost }}
           R_GATEWAY: ${{ needs.agent.outputs.gateway }}   # 'true' = a free model through the gateway: not charged

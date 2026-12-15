@@ -1113,7 +1113,7 @@ def trace_marker(res: dict, kind: str = "factory") -> str:
 # ---------------------------------------------------------------- reconstruct (T0): read-only, from GitHub
 RUN_MARK = "<!-- factory-run -->"
 BOT_LOGIN = "github-actions[bot]"
-JOBS = ("claim", "agent", "regate", "review", "propose", "record")
+JOBS = ("claim", "agent", "judge", "regate", "review", "propose", "record")   # factory.yml order
 TYPE_RX = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 REPO_RX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # What gh is asked. Projections keep only what the trace uses: no e-mail address or display name is fetched.
@@ -1131,7 +1131,8 @@ CLOSED_Q = '.[] | select(.event == "closed") | {created_at, actor: .actor.login}
 CONCLUSION = {"success": "ok", "failure": "failed", "timed_out": "failed", "skipped": "skipped",
               "cancelled": "unknown", "neutral": "unknown", "action_required": "unknown", None: "started"}
 STATE_STATUS = {"success": "ok", "flawed": "failed", "blocked": "blocked", "manual": "unknown"}
-# The regate / propose steps whose outcome GitHub shows (by step name prefix in factory.yml).
+# The judge / regate / propose steps whose outcome GitHub shows (by step name prefix in factory.yml). Runs before
+# the S1 split (2026-12-15) had the guard and the scope check in regate; later runs have them in judge.
 STEP_GUARD = "Autofix guard"
 STEP_SCOPE = "Path scope"
 STEP_GATES = "The type's gates"
@@ -1323,15 +1324,17 @@ def reconstruct(issue: int, repo: str, out_path: str, run_id: int = None, gh_fn=
            **({"artifact": {k: patch_zip.get(k) for k in ("name", "size_in_bytes", "created_at", "expires_at")}}
               if patch_zip else {})},
           outputs=outs)
-    # regate
-    for op, prefix, actor, pr_prefix in (
-            ("scope.checked", STEP_SCOPE, {"kind": "guard", "id": "scope"}, "scope:"),
-            ("guard.checked", STEP_GUARD, {"kind": "guard", "id": "autofix_guard"}, "autofix guard"),
-            ("gate.ran", STEP_GATES, {"kind": "gate", "id": " ".join(tdoc.get("gates") or []) or "unknown"}, "gate(s)")):
+    # judge (guard, scope; in regate before the S1 split) and regate (the gates)
+    checker = "judge" if jobs.get("judge") else "regate"
+    for job, op, prefix, actor, pr_prefix in (
+            (checker, "scope.checked", STEP_SCOPE, {"kind": "guard", "id": "scope"}, "scope:"),
+            (checker, "guard.checked", STEP_GUARD, {"kind": "guard", "id": "autofix_guard"}, "autofix guard"),
+            ("regate", "gate.ran", STEP_GATES, {"kind": "gate", "id": " ".join(tdoc.get("gates") or []) or "unknown"},
+             "gate(s)")):
         a = {"reported_by": [], "reported": {}}
-        if op == "scope.checked":
-            a.update(job_attrs("regate"))
-        st = step_attr("regate", prefix)
+        if op == "scope.checked" or (op == "gate.ran" and job != checker):
+            a.update(job_attrs(job))
+        st = step_attr(job, prefix)
         if st:
             a["reported_by"].append("job_step")
             a["reported"]["job_step"] = f"{st['name']}: {st['conclusion']}"
@@ -1344,7 +1347,7 @@ def reconstruct(issue: int, repo: str, out_path: str, run_id: int = None, gh_fn=
             sub, basis = gate_substrate(" ".join(tdoc.get("gates") or []))
             a.update(gates=tdoc.get("gates") or [], substrate=sub or "host",
                      substrate_basis=basis if sub else "factory.yml regate runs on a GitHub-hosted ubuntu-24.04 runner")
-        inner("regate", op, actor, a, inputs=zip_in)
+        inner(job, op, actor, a, inputs=zip_in)
     # review
     rv = {"reported_by": ["record_comment"], "reported": {"record_comment": _line(body, "model cost:")}}
     inner("review", "model.request", {"kind": "reviewer", "id": "claude"}, {**job_attrs("review"), **rv})

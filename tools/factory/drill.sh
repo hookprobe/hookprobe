@@ -4,7 +4,7 @@
 # tools/factory/drill.sh — local drill of .github/workflows/factory.yml (ADR 0084, lesson 0003).
 #
 # Runs the workflow's own `run:` scripts, job by job, for one `issues: labeled` event:
-#   claim → agent → regate → propose → record
+#   claim → agent → judge → regate → review → propose → record
 # in scratch clones under a temporary directory, against a local bare repository. `gh`, `npm` and the
 # model are stand-ins on PATH. No model is started, nothing leaves the machine, and the operator's
 # checkout, branches and remotes are not touched (the fixture is built by copying files, not by cloning).
