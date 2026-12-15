@@ -382,12 +382,16 @@ pub fn attend_with(simd: crate::Simd, q: &[i64], k: &[i16], ks: &[u8], v: &[i16]
     let Some(w) = w.get_mut(..t) else { return false };
     // Scores in Q16: Σ qq·kq · 2^(qs + ks_j) is the dot product in Q32.
     let mut max = i64::MIN;
-    for ((s, kj), &kshift) in w.iter_mut().zip(k.chunks_exact(d)).zip(ks) {
-        let dot = match narrow_q {
+    // Two passes, the dot products and then the scores: the vector loop over the keys runs without the
+    // scalar 128-bit steps of a score between its rows.
+    for (s, kj) in w.iter_mut().zip(k.chunks_exact(d)) {
+        *s = match narrow_q {
             Some((n, _)) => dot_narrow(simd, n, kj),
             None => dot_wide(simd, qq, kj),
         };
-        *s = score(dot, qs, kshift, sc);
+    }
+    for (s, &kshift) in w.iter_mut().zip(ks) {
+        *s = score(*s, qs, kshift, sc);
         max = max.max(*s);
     }
     // Unnormalised probabilities (Q30), each folded with its V shift relative to the largest shift.
@@ -487,11 +491,14 @@ pub fn attend_pair_with(simd: crate::Simd, q: [&[i64]; 2], k: &[i16], ks: &[u8],
         let sc = single_parts(scale);
         let (Some(wa), Some(wb)) = (wa.get_mut(..t), wb.get_mut(..t)) else { return false };
         let (mut maxa, mut maxb) = (i64::MIN, i64::MIN);
-        for (((sa, sb), kj), &kshift) in wa.iter_mut().zip(wb.iter_mut()).zip(k.chunks_exact(d)).zip(ks) {
+        // Two passes, as in `attend_with`.
+        for ((sa, sb), kj) in wa.iter_mut().zip(wb.iter_mut()).zip(k.chunks_exact(d)) {
             // SAFETY: `simd` is the caller's promise of NEON with FP/SIMD enabled; the three are `d` long.
-            let (da, db) = unsafe { neon::dot2(qqa, qqb, kj) };
-            *sa = score(da, qsa, kshift, sc);
-            *sb = score(db, qsb, kshift, sc);
+            (*sa, *sb) = unsafe { neon::dot2(qqa, qqb, kj) };
+        }
+        for ((sa, sb), &kshift) in wa.iter_mut().zip(wb.iter_mut()).zip(ks) {
+            *sa = score(*sa, qsa, kshift, sc);
+            *sb = score(*sb, qsb, kshift, sc);
             maxa = maxa.max(*sa);
             maxb = maxb.max(*sb);
         }

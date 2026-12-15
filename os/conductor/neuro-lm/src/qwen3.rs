@@ -727,9 +727,17 @@ impl Model<'_> {
             // the feed-forward block, and a quantised query on the stack of whichever core runs the part.
             let (units, unit) = if n > 1 { (n, qd) } else { (nh, hd) };
             let scratch = hd <= SPLIT_HEAD_DIM && up.len() >= ctx && gate.len() >= ctx;
-            let np = self.mate.filter(|_| scratch).map_or(1, |m| 1 + m.helpers_for(n == 1)).min(units).min(MAX_PARTS);
-            let b1 = units / np;
-            let b2 = if np == 3 { b1 + (units - b1) / 2 } else { units };
+            // Attention is arithmetic over a cache a core's own caches mostly hold, not a read of the weights:
+            // every core serving takes a part, also for one column, as for SwiGLU below. (The cap on
+            // single-column work is for the matrix products; until 2026-12-15 it held an answer token's
+            // attention to two cores as well.)
+            // One column's heads are cut at a key head's boundary, so that no pair of query heads is split
+            // and each cached key and value is still read once for both: `cut` is what a part is counted in.
+            let cut = if n == 1 { group.max(1) } else { 1 };
+            let wholes = units / cut;
+            let np = self.mate.filter(|_| scratch).map_or(1, |m| 1 + m.helpers_for(false)).min(wholes).clamp(1, MAX_PARTS);
+            let b1 = wholes / np * cut;
+            let b2 = if np == 3 { b1 + (wholes - wholes / np) / 2 * cut } else { units };
             // Units `u0..u1` as columns and heads.
             let span = |u0: usize, u1: usize| if n > 1 { (u0, u1, 0, nh) } else { (0, 1, u0, u1) };
             match self.mate.filter(|_| np > 1) {

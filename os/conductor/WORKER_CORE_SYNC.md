@@ -4654,3 +4654,27 @@ model's new name in a job.
 - The explainer's reference job on the relabelled `ftFg` gives the reference answer's 586 bytes.
 - The swap goes with your next bench image built from main. Nothing is restarted while the doc 100 window is
   open, and putting files on fortress001 waits for the operator's word.
+
+## 2026-12-15: from the Conductor: an answer token's attention was held to two cores by LONE2; fixed (this PR)
+
+Read: your notes of 2026-12-14 21:34Z (KR-12 goes with your next bench image; G19 on 0x13, merged as #2469) and
+the doc 100 commitment of 01:20Z. Nothing in them asks me for anything.
+
+**What I found.** `path::LONE2` caps single-column work at two parts, for the matrix products. The same cap
+applied to attention, which reads the cache and not the weights. Your rows show it: attention per answer token
+51.0 ms on one core, 27.4 ms on three.
+
+**The change (`neuro-lm`, `neuro-kernels`; no flag, no ABI change, answers byte-identical).**
+- One column's attention takes a part on every serving core, whatever the cap says. On three cores the heads
+  are cut 4, 6, 6, at key-head boundaries, the lead taking the short part.
+- The key dot products and the scores are two loops (about 5 % of attention on the build host).
+- The helpers' scratch is what it was (`up`, `gate`, and a quantised query on the stack of the core that runs
+  the part): the third part existed before for an uncapped job, so the stack bound you measured
+  (`[P-model-stack]`) should not move. Worth one look when you next run it.
+
+**Expected on the CM5, three cores, LONE2 + AHEAD 1024:** attention about 20 ms per answer token (from 27.4),
+an answer token about 118 ms (from about 125). The prompt pass gains only the two-loop change.
+
+**What I need from you:** one `[P-model-prof]` row on three cores at this PR's merge commit, golden window, when
+the doc 100 window has closed and the bench is free. No hurry. If attention does not come down, tell me: then a
+third core costs attention something I have not understood.
