@@ -262,12 +262,12 @@ original stays byte-identical to its digest).
 **Done when:** a run older than 90 days still renders with its files from the archive (ADR 0087 view); a
 checkpoint verifies; and replacing one archived file makes `verify --checkpoint` fail.
 
-## Amendment A2: one trace identity across engineering (🟡 Proposed 2026-12-15)
+## Amendment A2: one trace identity across engineering (✅ Accepted by the operator 2026-12-15, #2508)
 
 Phase 3 of `docs/factory/gaps-and-build-plan-2026-12.md` (gap A1, with B3). Today only `factory.yml` and
 `autoheal.yml` emit this envelope; ordinary CI, nightly, QEMU, metal, release and the operator's own sessions do
-not, so one change cannot be followed from the session that wrote it to the release that shipped it. Acceptance is
-the operator's (decision D12 of the plan). Nothing below is built.
+not, so one change cannot be followed from the session that wrote it to the release that shipped it. Accepted as
+written, with D12 option (a) (decision D12 of the plan). Nothing below is built yet.
 
 **A2.1 The join key.** Every trace gains a `subject` on `run.claimed`: the commit ids it is about (`commits`,
 full sha) and, when there is one, the pull request number (`pr`). `correlation_id` keeps its meaning per run kind

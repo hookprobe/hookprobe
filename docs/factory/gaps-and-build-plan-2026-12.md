@@ -104,7 +104,7 @@ The evidence shows these happened; the text says they have not:
 | D9 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084); built: section 6 of the monthly report (#2496). Lesson lifecycle events: written, read by nothing | feed them to `metrics.py` (recommended); keep as record; or drop |
 | D10 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Dollar spend is unmeasured on the free model | accept "not measured" while free (recommended); or a priced key / gateway-reported cost |
 | D11 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Candidate lessons 0001–0004 | promote or reject each, in a reviewed PR |
-| D12 | 🟡 **Design proposed 2026-12-15** (ADR 0085 Amendment A2). Scope of decision provenance and session tracing (phases 3–4) | as section 3's constraints; or narrower |
+| D12 | ✅ **Decided 2026-12-15: option (a)** (ADR 0085 Amendment A2, #2508). Scope of decision provenance and session tracing (phases 3–4) | as section 3's constraints; or narrower |
 
 ### A — architecture gaps (the review's main point)
 
