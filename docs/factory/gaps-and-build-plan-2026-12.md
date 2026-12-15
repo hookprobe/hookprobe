@@ -101,7 +101,7 @@ The evidence shows these happened; the text says they have not:
 | D6 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). A token so the cleanup finder labels its own issues | keep a person in the loop (recommended for now); or a fine-grained token |
 | D7 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Enforce the declared path set as scope (O6) | warn in the PR body only (recommended); or block |
 | D8 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). `OWNERSHIP.md` §5 (stale hand-kept claims; no code reads it) | retire it in favour of the claim-time overlap check (recommended); or encode people's claims as data |
-| D9 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Lesson lifecycle events: written, read by nothing | feed them to `metrics.py` (recommended); keep as record; or drop |
+| D9 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084); built: section 6 of the monthly report (#2496). Lesson lifecycle events: written, read by nothing | feed them to `metrics.py` (recommended); keep as record; or drop |
 | D10 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Dollar spend is unmeasured on the free model | accept "not measured" while free (recommended); or a priced key / gateway-reported cost |
 | D11 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Candidate lessons 0001–0004 | promote or reject each, in a reviewed PR |
 | D12 | Scope of decision provenance and session tracing (phases 3–4) | as section 3's constraints; or narrower |
