@@ -639,7 +639,7 @@ class Workflows(unittest.TestCase):
                 '"Claude Code with OpenRouter is only guaranteed to work with the Anthropic first-party provider"',
                 '"Anthropic ... doesn\'t support routing Claude Code to non-Claude models through any gateway."',
                 "may train on prompts", "<!-- factory-cost 0.0000 -->", gateway.COST_TEXT,
-                "These runs do not measure spend", "It is not known whether any free model can drive the agent's tool calls",
+                "These runs do not measure spend", "Every live factory run so far used the free model through the gateway, and it drove the agent's tool calls",
                 "lists no option that limits the number of turns"):
             self.assertIn(must, readme, must)
         self.assertNotRegex(raw, r"gh secret set FACTORY_GATEWAY_TOKEN[^\n]*(--body|-b |<)")   # never on a command line

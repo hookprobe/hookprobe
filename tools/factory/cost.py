@@ -21,8 +21,8 @@ last line is the same result object. The documented shape of that object:
     ...). After a crash the `error_during_execution` result "may carry it zeroed". A run stopped by SIGTERM
     writes no result at all.
 
-NOT VERIFIED AGAINST A LIVE RUN (2026-12-13): no heal or factory run has started a model yet, and none was
-started to write this. So the parser trusts nothing. If stdout is not that JSON, or the cost is absent or not
+Usage parsing is live since 2026-12-14 (every factory run on the free model; it reports no price, so the cost
+status is free_unmetered). A priced `total_cost_usd` is NOT VERIFIED AGAINST A LIVE RUN. So the parser trusts nothing. If stdout is not that JSON, or the cost is absent or not
 a finite non-negative number, the cost is None, "not reported", and the raw text is the log, as before.
 
 None is never 0. A run that reported no cost is written `unreported` and is counted at its per-run cap by the
