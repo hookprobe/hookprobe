@@ -193,7 +193,10 @@ jobs:
     needs: [claim, agent]
     if: needs.agent.outputs.proposed == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # g3 alone has 60 minutes in ci.yml (the UI build, typecheck, unit tests, the UI suite, heqk built and booted
+    # in QEMU for mc-e2e); a `heqk` type adds its toolchain installs and g0 here. 120 leaves room for both; a
+    # `base` type (docs-fix, g0 only) ends long before. The model is not running here: no budget is spent.
+    timeout-minutes: 120
     permissions:
       contents: read
     outputs:
@@ -243,6 +246,13 @@ jobs:
         with: { node-version: "24" }
       - if: needs.claim.outputs.toolchain == 'heqk'
         run: tools/ci/apt-install.sh qemu-system-arm mtools dosfstools fdisk device-tree-compiler
+      # g3's browser leg (ci.yml job g3, the same command): Playwright and Chromium with its system libraries, at
+      # the versions os/kernel/tools/mc-e2e/package-lock.json pins. Only for a type whose gates include g3 (the
+      # browser is that gate's tool alone), and before the patch is applied, so it installs from the default
+      # branch's lockfile (outside every type's scope anyway). Under CI_STRICT g3 fails if the browser is missing.
+      - if: needs.claim.outputs.toolchain == 'heqk' && contains(format(' {0} ', needs.claim.outputs.gates), ' g3 ')
+        name: Playwright Chromium (g3 browser leg)
+        run: cd os/kernel/tools/mc-e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
       # The type's evaluation fixture (ADR 0084 D7) is copied out here too, as eval/fixture.py beside the copy of
       # run.py it imports: what judges the patch is the default branch's, never the patch's.
       - name: Trusted guard, protected list, scope check, type file and evaluation fixture (copied out BEFORE the patch is applied)
@@ -291,7 +301,10 @@ jobs:
           python3 -I "$RUNNER_TEMP/trusted/run.py" eval-result --in "$RUNNER_TEMP/eval.json" --rc "$rc" >> "$GITHUB_OUTPUT"
           exit "$rc"
       # Each check names the patch it judged (its digest; the agent job stored the bytes). The trace tool is the
-      # copy job-start took before the patch was applied.
+      # copy job-start took before the patch was applied. The gates step runs every gate of the type in one
+      # gates.sh call and has one outcome, so it is one gate.ran naming the set; its substrate (ADR 0085 D9) is
+      # trace.GATE_SUBSTRATE's for the set, the strongest of its gates (g0 g3: qemu). The evaluation fixture is
+      # a script on the runner: host.
       - name: "Trace: what the guard, the scope check and the gates said (ADR 0085)"
         if: always()
         continue-on-error: true
@@ -307,7 +320,7 @@ jobs:
           python3 -I "$TT" emit --job regate --name scope.checked --outcome "$SCOPE_OUTCOME" --actor guard:scope \
             --input "$P" --scope-out "$RUNNER_TEMP/scope.out" --at-file "$RUNNER_TEMP/scope.out"
           python3 -I "$TT" emit --job regate --name gate.ran --outcome "$GATES_OUTCOME" --actor "gate:$GATES" \
-            --input "$P" --attr gate="$GATES" --attr substrate=host --attr runner=github-hosted
+            --input "$P" --attr gate="$GATES" --substrate-of "$GATES" --attr runner=github-hosted
           python3 -I "$TT" emit --job regate --name gate.ran --outcome "$EVAL_OUTCOME" --actor "gate:eval:$TYPE" \
             --input "$P" --input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py" --attr gate="eval:$TYPE" \
             --attr substrate=host --attr runner=github-hosted --eval-out "$RUNNER_TEMP/eval.json"

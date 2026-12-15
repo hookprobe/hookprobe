@@ -617,7 +617,10 @@ class WorkflowTrace(unittest.TestCase):
         self.assertIn('--input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py"', regate)
         self.assertIn('--eval-out "$RUNNER_TEMP/eval.json"', regate)
         self.assertIn('P="patch=$RUNNER_TEMP/patch/factory.patch"', regate)
-        self.assertIn("--attr substrate=host", regate)
+        # D9: the gates' substrate is GATE_SUBSTRATE's for the type's set (g3: qemu); the fixture is a host script
+        self.assertIn('--attr gate="$GATES" --substrate-of "$GATES"', regate)
+        self.assertEqual(regate.count("--attr substrate=host"), 1)
+        self.assertIn('--attr gate="eval:$TYPE" \\\n  --attr substrate=host', regate)
         propose = "\n".join(st["run"] for st in self.trace_steps(self.jobs["propose"]) if "run" in st)
         for name in ("guard.checked", "scope.checked", "pr.opened"):
             self.assertIn(f"--name {name}", propose)

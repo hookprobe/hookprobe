@@ -27,8 +27,10 @@ FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
 # One run that proposes, one that stops before a model, and two that the independent review stops (a refusal;
 # an answer bent out of shape by text in the patch), one run through the model gateway, and one the harness
 # stops at its tool-call limit (ADR 0085 D6). The overlap, the hostile-issue, the turn-limit and the other
-# gateway scenarios are in the full set.
-SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success", "tool-call-limit")
+# gateway scenarios are in the full set. And the honest mc-ui-fix run: the heqk toolchain path of regate, the
+# Playwright install for g3, the qemu substrate of its gates and the shipping-payload line of its draft.
+SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success", "tool-call-limit",
+         "mc-ui-success")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
             "eval-fails": "flawed",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
@@ -40,7 +42,8 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "gateway-no-token": "blocked", "gateway-bad-url": "blocked", "gateway-not-free-model": "blocked",
             "gateway-token-leak": "flawed", "turn-limit": "blocked", "tool-call-limit": "blocked",
             "trace-upload-lost": "success", "not-a-type": "(none)",
-            "unknown-factory-label": "(none)"}
+            "unknown-factory-label": "(none)", "mc-ui-success": "success", "mc-ui-spec-edit": "flawed",
+            "mc-ui-new-dep": "flawed", "mc-ui-external-url": "flawed"}
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
@@ -57,7 +60,8 @@ class Scenarios(unittest.TestCase):
                      "hostile-issue", "review-refuse",
                      "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
                      "gateway-incomplete-config", "gateway-bad-url", "gateway-not-free-model", "gateway-token-leak",
-                     "turn-limit", "tool-call-limit"):
+                     "turn-limit", "tool-call-limit", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep",
+                     "mc-ui-external-url"):
             self.assertIn(must, drill.SCENARIOS)
         self.assertLessEqual(set(SMOKE), set(drill.SCENARIOS))
 
@@ -99,6 +103,20 @@ class Scenarios(unittest.TestCase):
             with self.assertRaises(drill.DrillError):
                 drill.mutated_workflows(d, other)
 
+    def test_playwright_installed_after_the_patch_is_noticed(self):
+        wf = drill.Workflow.__new__(drill.Workflow)
+        jobs = drill.load_workflow()["jobs"]
+        steps = list(jobs["regate"]["steps"])
+        pw = next(st for st in steps if "playwright install" in str(st.get("run", "")))
+        self.assertTrue(pw["if"].startswith("needs.claim.outputs.toolchain == 'heqk' && contains("))
+        wf.jobs, wf.results = dict(jobs), {}
+        self.assertEqual(drill.toolchain_problems(wf, {"playwright": False}), [])
+        steps.remove(pw)
+        steps.insert(next(i for i, st in enumerate(steps) if " am " in str(st.get("run", ""))) + 1, pw)
+        wf.jobs = dict(jobs, regate=dict(jobs["regate"], steps=steps))
+        self.assertEqual(drill.toolchain_problems(wf, {"playwright": False}),
+                         ["regate installs Playwright after it applies the patch"])
+
     @unittest.skipUnless(FULL, "set FACTORY_DRILL_FULL=1, or run tools/factory/drill.sh")
     def test_every_broken_workflow_makes_the_drill_fail_for_the_stated_reason(self):
         for name, caught, said in drill.self_test():
@@ -128,15 +146,22 @@ class Expressions(unittest.TestCase):
                  "|| format('factory-skip-{0}', github.run_id)", "factory-7"),
                 ("github.event.nope == ''", True),                   # null and '' are equal, as on GitHub
                 ("'Success' == needs.a.result", True),               # string comparison ignores case
-                ("'it''s'", "it's"), ("true && 1", 1.0), ("null || false", False)):
+                ("'it''s'", "it's"), ("true && 1", 1.0), ("null || false", False),
+                # contains() on a string, as regate's Playwright step uses it: a substring, case ignored
+                ("contains(format(' {0} ', 'g0 g3'), ' g3 ')", True), ("contains(format(' {0} ', 'g0'), ' g3 ')", False),
+                ("contains(format(' {0} ', 'g0 g33'), ' g3 ')", False), ("contains('FACTORY:x', 'factory:')", True)):
             self.assertEqual(self.ev(src), want, src)
+
+    def test_contains_on_an_array_is_an_error(self):
+        with self.assertRaises(drill.DrillError):
+            drill.evaluate(drill.parse_expr("contains(needs.a.outputs.x, 'y')"), lambda path: ["y"])
 
     def test_precedence(self):
         self.assertIs(self.ev("needs.a.result == 'x' || needs.a.result == 'success' && needs.a.outputs.x == 'true'"), True)
         self.assertIs(self.ev("(needs.a.result == 'x' || needs.a.result == 'success') && needs.a.outputs.x == 'no'"), False)
 
     def test_anything_else_is_an_error_not_a_guess(self):
-        for src in ("fromJSON(needs.a.outputs.x) < 2", "needs.a.outputs.x < 2", "contains(github.event.label.name, 'x')",
+        for src in ("fromJSON(needs.a.outputs.x) < 2", "needs.a.outputs.x < 2", "contains(fromJSON('[1]'), 1)",
                     "success()", "failure()", "cancelled()", "hashFiles('x')", "github.event.labels[0]", "env.X == '1'",
                     "matrix.os", "needs.a.result == 'success' &&", "needs.a.result = 'x'", "github.event.*.name",
                     "'unterminated", "1 + 1", ""):

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "mc-ui-fix",
+  "label": "factory:mc-ui-fix",
+  "description": "Mission Control honest-state and wireframe defects in the UI source, os/mission-control/src/ (ADR 0084 D3, type 3).",
+  "allow": ["os/mission-control/src/**"],
+  "deny": ["os/mission-control/src/env.d.ts"],
+  "gates": ["g0", "g3"],
+  "limits": {"max_lines": 200, "max_files": 6},
+  "prompt": "tools/factory/prompts/mc-ui-fix.md",
+  "agent_tools": "Read,Edit,Write,Grep,Glob",
+  "toolchain": "heqk",
+  "max_turns": 30,
+  "max_tool_calls": 80,
+  "eval": {
+    "fixture": "tools/factory/eval/mc_ui_fix.py",
+    "checks": ["scope", "deps", "network", "dom"],
+    "held_out": ["tools/factory/eval/**", "tools/factory/run.py"]
+  },
+  "pr_notes": [
+    "This changes the Mission Control UI embedded in the heqk image, so the CM5 shipping payload changes; until the soak a person decides whether it merges (shipping-payload rule)."
+  ]
+}
