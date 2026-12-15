@@ -101,20 +101,23 @@ class Report(unittest.TestCase):
         found, bad = metrics.load([TRACES])
         text = metrics.report("2026-12", found, bad, [], REPO)
         # Counted here from the files, independently of metrics.py, so a new committed trace does not break it.
-        ok = 0
+        ok = {}   # successful live factory runs, by task type
         for name in os.listdir(TRACES):
             if name.endswith(".jsonl"):
                 with open(os.path.join(TRACES, name), encoding="utf-8") as f:
                     evs = [json.loads(x) for x in f if x.strip()]
-                ok += any(e["run"]["kind"] == "factory" and e["op"]["name"] == "run.ended"
-                          and (e.get("attrs") or {}).get("state") == "success" and e["op"]["status"] != "not_recorded"
-                          for e in evs)
-        self.assertGreaterEqual(ok, 1)
-        self.assertIn(f"factory docs-fix: success {ok}", text)
+                for e in evs:
+                    if (e["run"]["kind"] == "factory" and e["op"]["name"] == "run.ended"
+                            and (e.get("attrs") or {}).get("state") == "success" and e["op"]["status"] != "not_recorded"):
+                        ok[e["run"]["type"]] = ok.get(e["run"]["type"], 0) + 1
+                        break
+        self.assertGreaterEqual(ok.get("docs-fix", 0), 1)
+        for t, n in ok.items():
+            self.assertIn(f"factory {t}: success {n}", text)
         self.assertIn("merged: not checked (--offline)", text)
         self.assertIn("**not measured**", text)
         self.assertIn("Reconstructed traces: 1", text)
-        self.assertRegex(text, r"\b(\d) of \1 \(100%\); fewer than 5 runs")   # every live run so far passed first time
+        self.assertRegex(text, r"\b(\d+) of \1 \(100%\)")   # every live run so far passed first time
 
     def test_only_the_month_is_counted(self):
         text = metrics.report("2026-11", metrics.load([TRACES])[0], [], [], REPO)
