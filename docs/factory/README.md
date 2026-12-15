@@ -205,8 +205,8 @@ What it does not cover:
 - **Branches written by people.** Only `factory/*` and `autofix/*` branches of this repository are claims. A
   person's open pull request on the same file is not seen, and neither is a fork's, whatever its branch is
   called (anyone can name a fork's branch `factory/x`; that must not be able to block a run).
-  `docs/autonomous-agent/OWNERSHIP.md` §5 still governs work between people and sessions; retiring it is the
-  operator's decision.
+  The hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5 was retired 2026-12-15 (ADR 0084 D8): people
+  and sessions coordinate through pull requests.
 - **Work that has no pull request yet.** A branch that was pushed without one, and a run still in progress.
   Two runs that reach `propose` at the same moment can both pass.
 - **Cost.** The early check sees only the paths the issue names. A patch that touches other files is caught
@@ -610,8 +610,9 @@ copy step changed too.
 - **A reviewer that can read the repository.** It sees the diff, the issue and the type's rules. Giving it
   read-only file access is a decision about what a job that reads untrusted text may hold; it is not made.
 - **The rest of step F4.** The overlap check above covers `factory/*` and `autofix/*` pull requests, at the
-  claim (the paths the issue names) and in `propose` (the patch). Claims by people and sessions are still the
-  hand-kept table in `docs/autonomous-agent/OWNERSHIP.md` §5, and one open proposal per issue is not checked.
+  claim (the paths the issue names) and in `propose` (the patch). The hand-kept table in
+  `docs/autonomous-agent/OWNERSHIP.md` §5 was retired 2026-12-15 (ADR 0084 D8); one open proposal per issue is
+  not checked yet (gap O2).
 - **The declared path set as a scope.** It is recorded on `run.claimed` and used for the early check only; a
   patch outside it is judged by the type's scope alone.
 - **Eval fixture per type (D3, D7): built 2026-12-14 for `docs-fix`, seen live in run 49384359167 (a pass; a live
@@ -622,7 +623,7 @@ copy step changed too.
   2026-12-14 and seen live 2026-12-15 (see "Running an mc-ui-fix").
 - **The monthly measurement (D9), live.** `factory-metrics.yml` files it (see "Monthly metrics"); the first
   report with traced runs, for December 2026, is due 2027-01-01 (November's, with none, is #2481). `lesson` lifecycle events are written (see
-  Lessons) and nothing reads them yet.
+  Lessons); feeding them to the monthly report was decided 2026-12-15 (ADR 0084 D9) and is not built yet.
 - **The cleanup run's schedule.** The finder and a `factory:cleanup` run were seen live on 2026-12-15 (see "The
   cleanup run"); a scheduled Monday run has not fired yet. A schedule that labels its own issues (a token for the
   finder) is not built: a person applies the label.

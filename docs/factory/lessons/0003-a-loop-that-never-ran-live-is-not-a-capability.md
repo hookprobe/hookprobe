@@ -1,7 +1,7 @@
 ---
 id: 0003
 title: An automation that has only been validated locally is a design; run it live once before relying on it
-status: candidate
+status: active
 date: 2026-12-13
 paths:
   - .github/workflows/**

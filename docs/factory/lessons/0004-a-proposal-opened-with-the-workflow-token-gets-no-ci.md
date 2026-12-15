@@ -1,7 +1,7 @@
 ---
 id: 0004
 title: A pull request opened with the workflow's own token gets its CI held for approval; set AUTOFIX_TOKEN before relying on a proposal's checks
-status: candidate
+status: active
 date: 2026-12-13
 paths:
   - .github/workflows/factory.yml
