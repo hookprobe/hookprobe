@@ -108,6 +108,31 @@ DECLARED_PATH_CAP = 200                # check in propose still sees the real pa
 # tail of a URL's `//host/...`); an optional leading `/` is kept so that an absolute path can be refused.
 GLOB_CHARS = ("*", "?", "[", "]", "{", "}")
 PATH_TOKEN_RX = re.compile(r"(?<![A-Za-z0-9._/-])/?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]*)*")
+# A path token holding brace lists, `a/{b,c}.rs`: plain path characters, `{`, `}` and `,` only.
+BRACE_TOKEN_RX = re.compile(r"[A-Za-z0-9._/-]*\{[A-Za-z0-9._/,{}-]*\}[A-Za-z0-9._/-]*")
+BRACE_PART_RX = re.compile(r"\{([A-Za-z0-9._/-]*(?:,[A-Za-z0-9._/-]*)+)\}")
+BRACE_MAX = 16       # paths one token may expand to; a token naming more is left as written (judged as a glob)
+
+
+def expand_braces(text: str) -> str:
+    """Pure. Each path token written with brace lists, `pre{a,b}post` or `a/{b,c}/{d,e}.md`, becomes its paths
+    separated by spaces, so each is judged on its own. Left exactly as written: a nested or unbalanced brace, a
+    one-item list `{a}`, any other character inside, and a token that would name more than BRACE_MAX paths."""
+    def token(m):
+        tok = m.group(0)
+        parts = BRACE_PART_RX.split(tok)          # literal, items, literal, items, ..., literal
+        if any(ch in "{}," for lit in parts[0::2] for ch in lit):
+            return tok                          # nested, unbalanced or a stray comma: not a plain brace list
+        paths = [""]
+        for i, part in enumerate(parts):
+            alts = part.split(",") if i % 2 else [part]
+            paths = [p + a for p in paths for a in alts]
+            if len(paths) > BRACE_MAX:
+                return tok
+        return " ".join(paths)
+    return BRACE_TOKEN_RX.sub(token, text)
+
+
 # A file name that may be shown in a comment: plain repository path characters, nothing else.
 PLAIN_PATH_RX = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 
@@ -1033,8 +1058,9 @@ def path_candidates(title, body) -> list:
     BODY_CAP) that look like a path. Backticks, quotes, brackets and code fences are separators, so a path
     counts whether it is backticked, bare, in a link or in a fenced block. A trailing `/` marks a directory.
     Refused: an absolute path, a `.`, `..` or empty segment, anything longer than DECLARED_PATH_CAP, a URL
-    (its `//host/...` part never matches), and anything with a glob or a character outside [A-Za-z0-9._/-]."""
-    text = str(title or "")[:TITLE_CAP] + "\n" + str(body or "")[:BODY_CAP]
+    (its `//host/...` part never matches), and anything with a glob or a character outside [A-Za-z0-9._/-]. A brace
+    list of plain names, `a/{b,c}.rs`, is expanded first (expand_braces): it names each of its paths."""
+    text = expand_braces(str(title or "")[:TITLE_CAP] + "\n" + str(body or "")[:BODY_CAP])
     out = []
     for m in PATH_TOKEN_RX.finditer(text):
         tok = m.group(0)
