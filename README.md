@@ -259,6 +259,7 @@ So once the kernel is validated on CM5 (gate H0 above), the next tool on the roa
 
 **Where it stands (December 2026).** The lab exists as a 3D model. It has not been built, and the factory's jobs
 run on GitHub's hosted runners today. The model is not in this repository yet.
+Live status: [Build Plan, Track L](docs/roadmap/BuildPlan.md).
 
 ## Try HookProbe
 
