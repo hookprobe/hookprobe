@@ -319,7 +319,10 @@ REMAINING (a bounded but SUBSTANTIAL new subsystem, its own focused effort — N
     operator's "use Linux as reference" method; definitive but needs a Linux boot.)
 
 The dual-sink experiment code (gem::msi_sink_unmask/msi_sink_status + the [DRV1-hb] readout)
-stays in-tree behind `mipdump` for whichever option runs next. Evidence:
+stays in-tree behind `mipdump` for whichever option runs next. **2026-12-15: retired.** The `mipdump` feature and
+all of its code (the MIP dump, the dual-sink experiment and the RP1 MSI-X enable that mirrored GPL-2.0 Linux
+`drivers/mfd/rp1.c`) are removed; the product path polls. A later MSI-X attempt starts from the RP1 datasheet,
+not from this code (`docs/security/driver-provenance.md`). The findings below stay as the record. Evidence:
 ~/heqk-metal-logs/20260908-drv1-dualsink-both-zero-table-unprogrammed.log
 
 **SESSION 2026-09-08 — DRV-1 driven from "blocked mystery" to a fully-built MSI chain with

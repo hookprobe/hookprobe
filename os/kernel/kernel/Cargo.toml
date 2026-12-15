@@ -504,10 +504,6 @@ rollback-test = ["prod"]
 # restructuring it. Additive to prod; not shipped.
 #   FEATURES=prod,rxprof os/build/make-cm5-heqk-image.sh
 rxprof = ["prod"]
-# mipdump — READ-ONLY dump of the RP1 MIP (MSI-X) register region, to discover the DRV-1
-# interrupt-config layout on metal WITHOUT any write (no scribble risk). Additive to prod;
-# never shipped. See gem::mip_dump + the [DRV1-mipdump] probe.
-mipdump = ["prod", "arch-aarch64/mipdump"]
 # txsram — route GEM TX through RP1 internal SRAM (PCIe-read-path discriminator). Additive.
 # ⚠️ SUPERSEDED by txsweep (2026-09-09): the SRAM address used was the AXI-peripheral region,
 # not the shared SRAM. Do not flash a txsram image.
