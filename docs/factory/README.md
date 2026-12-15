@@ -615,8 +615,10 @@ copy step changed too.
 - **The declared path set as a scope.** It is recorded on `run.claimed` and used for the early check only; a
   patch outside it is judged by the type's scope alone.
 - **Eval fixture per type (D3, D7): built 2026-12-14 for `docs-fix`, seen live in run 49384359167 (a pass; a live
-  failure has not happened yet, the `eval-fails` drill covers it).** See "The evaluation fixture" above. Known gap: a
-  backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) has its own fixture, built
+  failure has not happened yet, the `eval-fails` drill covers it).** See "The evaluation fixture" above. A path written
+  with braces (`a/{b,c}.rs`) is judged as each of its paths since 2026-12-15 (gap O1; `expand_braces` in
+  `tools/factory/run.py`, used by the fixture and the claim). The weekly finder still skips brace paths, on
+  purpose: it files issues unattended. `mc-ui-fix` (F5) has its own fixture, built
   2026-12-14 and seen live 2026-12-15 (see "Running an mc-ui-fix").
 - **The monthly measurement (D9), live.** `factory-metrics.yml` files it (see "Monthly metrics"); the first
   report with traced runs, for December 2026, is due 2027-01-01 (November's, with none, is #2481). `lesson` lifecycle events are written (see
