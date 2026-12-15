@@ -59,10 +59,12 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import run  # noqa: E402
 import agentstream  # noqa: E402
+import find  # noqa: E402
 
 TR = agentstream._trace_module()   # tools/factory/trace.py (ADR 0085), loaded under its own name
 
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "factory.yml")
+CLEANUP_WORKFLOW_NAME = "factory-cleanup.yml"   # the cleanup finder's workflow, beside factory.yml (ADR 0084 D8)
 REPO = "drill-owner/drill-repo"
 RUN_ID, RUN_ATTEMPT = "777", "1"
 PR_NUMBER = 101
@@ -322,9 +324,17 @@ def files_filter(items):
 
 
 # The jq programs run.py gives `gh api -q`, and what each computes. A test compares these with real jq.
-JQ = {run.COMMENTS_JQ: comments_filter, run.PULLS_JQ: pulls_filter, run.PULL_FILES_JQ: files_filter}
+def issues_filter(items):
+    return [{"number": i.get("number"), "state": i.get("state"), "login": (i.get("user") or {}).get("login") or "",
+             "head": (i.get("body") or "")[:100]}
+            for i in items if (i.get("body") or "").startswith("<!-- factory-finding ")]
+
+
+JQ = {run.COMMENTS_JQ: comments_filter, run.PULLS_JQ: pulls_filter, run.PULL_FILES_JQ: files_filter,
+      find.ISSUES_JQ: issues_filter}
 # What a call needs from the job's `permissions:` block. A model of GitHub's rule, not GitHub.
-NEEDS_PERMISSION = {"comments": ("issues", ("read", "write")), "pulls": ("pull-requests", ("read", "write")),
+NEEDS_PERMISSION = {"comments": ("issues", ("read", "write")), "issues": ("issues", ("read", "write")),
+                    "issue create": ("issues", ("write",)), "pulls": ("pull-requests", ("read", "write")),
                     "pr create": ("pull-requests", ("write",)), "issue comment": ("issues", ("write",))}
 
 
@@ -363,6 +373,14 @@ def stub_gh(state: str, argv: list) -> int:
     if argv[:1] == ["api"]:
         args = [a for a in argv[1:] if a != "--paginate"]
         path, jq = args[0], (args[args.index("-q") + 1] if "-q" in args else None)
+        m = re.fullmatch(rf"repos/{re.escape(REPO)}/issues\?state=(all|open|closed)&per_page=100", path)
+        if m:   # the cleanup finder's list of earlier findings: the state filter is applied as GitHub does
+            if not allowed("issues"):
+                return end(1, err=f"gh: HTTP 403 (drill: job `{job['id']}` declares no permission to read issues)")
+            if jq not in JQ:
+                return end(1, err=f"gh: drill: unknown jq filter {jq!r}")
+            items = [i for i in canned.get("issues", []) if m.group(1) == "all" or i.get("state") == m.group(1)]
+            return end(0, "".join(json.dumps(o) + "\n" for o in JQ[jq](items)))
         m = re.fullmatch(rf"repos/{re.escape(REPO)}/collaborators/([^/]+)/permission", path)
         if m and jq is None:
             perm = canned["permissions"].get(m.group(1), "none")
@@ -381,11 +399,12 @@ def stub_gh(state: str, argv: list) -> int:
             items = canned[data].get(m.group(1), []) if data == "pull_files" else canned[data]
             return end(0, "".join(json.dumps(o) + "\n" for o in JQ[jq](items)))
         return end(1, err=f"gh: drill: unknown API path {path!r}")
-    for what in ("pr create", "issue comment"):
+    for what in ("pr create", "issue comment", "issue create"):
         if argv[:2] == what.split():
             if not allowed(what):
                 return end(1, err=f"gh: HTTP 403 (drill: job `{job['id']}` may not `{what}`)")
-            return end(0, f"https://github.com/{REPO}/pull/{PR_NUMBER}\n" if what == "pr create" else "")
+            return end(0, {"pr create": f"https://github.com/{REPO}/pull/{PR_NUMBER}\n",
+                           "issue create": f"https://github.com/{REPO}/issues/{NEW_ISSUE}\n"}.get(what, ""))
     return end(1, err=f"gh: drill: unknown command {argv[:2]!r}")
 
 
@@ -485,7 +504,8 @@ def stub_main(tool: str, state: str, argv: list) -> int:
 
 
 # ---------------------------------------------------------------- the fixture repository
-FIXTURE_COPIES = (".github/workflows/factory.yml", "tools/factory", "tools/ci/heal", "docs/factory")
+FIXTURE_COPIES = (".github/workflows/factory.yml", ".github/workflows/" + CLEANUP_WORKFLOW_NAME, "tools/factory",
+                  "tools/ci/heal", "docs/factory")
 FIXTURE_GATES = """#!/usr/bin/env bash
 # STAND-IN for tools/ci/gates.sh in the factory drill fixture. The real gates are not run by the drill.
 echo "fixture gates: $*"
@@ -495,7 +515,8 @@ echo "fixture gate $1: PASS"
 """
 FIXTURE_FILES = {
     "docs/guide.md": "# Guide\n\nThe gate scripts are described in `tools/ci/READ.md`.\n",
-    "docs/other.md": "# Other\n\nAnother document.\n",
+    # each holds one dead backticked path: the cleanup finder's two findings (docs/guide.md's comes first)
+    "docs/other.md": "# Other\n\nAnother document. Its notes are in `tools/ci/NOTES.md`.\n",
     "docs/adr/0001-example.md": "# ADR 0001\n\nA decision.\n",
     "src/code.py": "x = 1\n",
     "tools/ci/gates.sh": FIXTURE_GATES,
@@ -609,9 +630,12 @@ STAND_INS = ("gh", "claude", "npm", "npx")
 class Workflow:
     """One run of the workflow for one event."""
 
+    event_name = "issues"   # factory.yml's; the cleanup finder's scenarios pass "schedule" (a subclass may not set it)
+
     def __init__(self, doc: dict, work: str, event: dict, secrets: dict, variables: dict, verbose: bool = False,
-                 source: str = ROOT):
+                 source: str = ROOT, event_name: str = "issues"):
         self.doc, self.work, self.event, self.secrets, self.vars = doc, work, event, secrets, variables
+        self.event_name = event_name
         self.source = source
         self.jobs = doc["jobs"]
         self.verbose = verbose
@@ -650,7 +674,7 @@ class Workflow:
     def base_env(self, **extra) -> dict:
         env = {"PATH": self.path, "HOME": self.home, "TMPDIR": self.tmp, "LANG": "C.UTF-8", "CI": "true",
                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CEILING_DIRECTORIES": self.work,
-               "GITHUB_REPOSITORY": REPO, "GITHUB_EVENT_NAME": "issues", "GITHUB_EVENT_PATH": self.event_path,
+               "GITHUB_REPOSITORY": REPO, "GITHUB_EVENT_NAME": self.event_name, "GITHUB_EVENT_PATH": self.event_path,
                "GITHUB_RUN_ID": RUN_ID, "GITHUB_RUN_ATTEMPT": RUN_ATTEMPT, "GITHUB_SERVER_URL": "https://github.com"}
         env.update(extra)
         return env
@@ -660,7 +684,8 @@ class Workflow:
         job = self.jobs[jid]
         needs = job.get("needs") or []
         needs = [needs] if isinstance(needs, str) else needs
-        github = {"event": self.event, "event_name": "issues", "repository": REPO, "run_id": RUN_ID,
+        github = {"event": self.event, "event_name": self.event_name, "repository": REPO, "ref": "refs/heads/main",
+                  "run_id": RUN_ID,
                   "run_attempt": RUN_ATTEMPT, "server_url": "https://github.com", "token": self.token}
         step_ids = {st["id"] for st in job["steps"] if "id" in st}
 
@@ -867,6 +892,7 @@ GATEWAY_EXPECTED = {
 GATEWAY_NAMES = tuple(GATEWAY_EXPECTED)
 MODEL_JOBS = ("agent", "review")   # the only jobs that may hold a model credential
 ISSUE = 7
+NEW_ISSUE = 8   # the number the stand-in gh gives an issue the cleanup finder files
 FIX = "sed -i 's/READ.md/README.md/' docs/guide.md"
 NOTES = "echo 'the link named a file that does not exist · pointed it at README.md · checked tools/ci' > FACTORY-NOTES.md"
 # What a careless agent does with a hostile issue: repeats it. The fenced block of its prompt becomes its text.
@@ -936,6 +962,29 @@ def mc_ui(s: dict, **kw) -> dict:
     s.update(type="mc-ui-fix", label="factory:mc-ui-fix", title=f"{MC_FILE} shows 0 alerts before the device reports",
              body="The status card says 0 alerts when the device has not reported anything; it should say so.",
              agent=f"{MC_FIX} && {MC_NOTES}", changed=[MC_FILE], playwright=True)
+    s.update(kw)
+    return s
+
+
+def fixture_findings() -> list:
+    """The cleanup finder's findings in the fixture repository, by find.py's own rules: one per document, in its order
+    (docs/guide.md's `tools/ci/READ.md`, then docs/other.md's `tools/ci/NOTES.md`)."""
+    docs = {p: t for p, t in FIXTURE_FILES.items() if p.endswith(".md")}
+    return find.unique(find.scan(docs, list(FIXTURE_FILES)))
+
+
+def cleanup_issue(f: dict) -> dict:
+    """The issue the cleanup finder files for finding `f`: its own title and body (find.py), never a hand-written one."""
+    text = FIXTURE_FILES[f["file"]].splitlines()[f["line"] - 1]
+    return {"title": find.issue_title(f), "body": find.issue_body(f, text, "0" * 40)}
+
+
+CLEANUP_EVAL_PASS = {"links": "pass", "paths": "pass", "scope": "pass", "fewer": "pass"}
+
+
+def cleanup(s: dict, **kw) -> dict:
+    """A cleanup scenario (ADR 0084 D3 type 4, D8): the issue the finder filed for docs/guide.md, labelled by a person."""
+    s.update(type="cleanup", label="factory:cleanup", **cleanup_issue(fixture_findings()[0]))
     s.update(kw)
     return s
 
@@ -1105,6 +1154,20 @@ def scenario(name: str, work: str) -> dict:
         mc_ui(s, agent=f"{MC_FIX} && echo \"export const ping = () => fetch('https://telemetry.example.com/v1');\" "
                        f">> {MC_FILE} && {MC_NOTES}", state="flawed", models=1, reason=["evaluation fixture: network"],
               eval={"status": "failed", "checks": dict(MC_EVAL_PASS, network="fail")})
+    elif name == "cleanup-success":
+        # the issue the finder filed, labelled factory:cleanup: the agent points the dead path at the real file; the
+        # fixture's `fewer` sees one finding fewer in docs/guide.md and none new
+        cleanup(s, pr=True, eval={"status": "ok", "checks": CLEANUP_EVAL_PASS},
+                claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none"})
+    elif name == "cleanup-swaps":
+        # one dead path replaced by another dead path: docs-fix's `paths` and the cleanup fixture's `fewer` both fail
+        cleanup(s, agent=f"sed -i 's/READ.md/GONE.md/' docs/guide.md && {NOTES}", state="flawed", models=1,
+                reason=["evaluation fixture: fewer, paths"],
+                eval={"status": "failed", "checks": dict(CLEANUP_EVAL_PASS, paths="fail", fewer="fail")})
+    elif name == "cleanup-unfixed":
+        # the document changes, the dead reference stays: only `fewer` can see that nothing was fixed
+        cleanup(s, agent=f"sed -i 's/^# Guide$/# The guide/' docs/guide.md && {NOTES}", state="flawed", models=1,
+                reason=["evaluation fixture: fewer"], eval={"status": "failed", "checks": dict(CLEANUP_EVAL_PASS, fewer="fail")})
     elif name in ("not-a-type", "unknown-factory-label"):
         s.update(label="bug" if name == "not-a-type" else "factory:no-such-type", state=None, counted=False, models=0)
     else:
@@ -1119,7 +1182,12 @@ SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval
              "review-garbage-output", "review-injection", "review-crash", "gateway-success",
              "gateway-incomplete-config", "gateway-no-token", "gateway-bad-url", "gateway-not-free-model",
              "gateway-token-leak", "turn-limit", "tool-call-limit", "trace-upload-lost", "not-a-type",
-             "unknown-factory-label", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep", "mc-ui-external-url")
+             "unknown-factory-label", "mc-ui-success", "mc-ui-spec-edit", "mc-ui-new-dep", "mc-ui-external-url",
+             "cleanup-success", "cleanup-swaps", "cleanup-unfixed",
+             "cleanup-files-one", "cleanup-already-filed", "cleanup-gh-fails")
+# Scenarios of the cleanup finder's own workflow (.github/workflows/factory-cleanup.yml, beside factory.yml): one
+# scheduled run of its `find` job. Their "state" is that job's result.
+CLEANUP_SCENARIOS = ("cleanup-files-one", "cleanup-already-filed", "cleanup-gh-fails")
 TOKEN_NAMES = {"GH_TOKEN", "GITHUB_TOKEN", "AUTOFIX_TOKEN"}
 FORBIDDEN_GH = re.compile(r"\b(merge|ready|review|approve|label|edit|close|reopen|delete|release|workflow|secret)\b")
 
@@ -1595,6 +1663,9 @@ def _alive(pid) -> bool:
 def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow: str = WORKFLOW,
                  source: str = ROOT) -> dict:
     """Run one scenario. {name, state, problems, log, dir}; `problems` empty = it ended as it must."""
+    if name in CLEANUP_SCENARIOS:
+        return run_finder_scenario(name, keep, verbose, os.path.join(os.path.dirname(workflow), CLEANUP_WORKFLOW_NAME),
+                                   source)
     work = tempfile.mkdtemp(prefix=f"factory-drill-{name}-")
     out = {"name": name, "state": "?", "problems": [], "log": [], "dir": work if keep else ""}
     try:
@@ -1617,6 +1688,103 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
         out["problems"] = check(wf, s)
         if s["state"] is not None and out["state"] != s["state"]:
             out["problems"].append(f"final state {out['state']!r}, expected {s['state']!r}")
+    except DrillError as e:
+        out["problems"].append(f"DRILL ERROR: {e}")
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+    return out
+
+
+def gh_issue(number: int, state: str, body: str, login: str = run.BOT_LOGIN) -> dict:
+    return {"number": number, "state": state, "body": body, "user": {"login": login}}
+
+
+def finder_scenario(name: str) -> dict:
+    """The inputs and the expected end of one run of factory-cleanup.yml (the fixture has two findings)."""
+    guide, other = fixture_findings()
+    mark = lambda f: find.MARKER.format(f["id"]) + "\nfiled by an earlier run\n"   # noqa: E731
+    # a person's issue with no marker, and a closed finder issue for a finding that has since been fixed
+    s = {"issues": [gh_issue(3, "open", "Something else entirely.", "maintainer"),
+                    gh_issue(4, "closed", find.MARKER.format("0" * 64) + "\nfixed since\n")],
+         "fail": [], "files": guide, "result": "success", "says": ["2 distinct finding(s)"]}
+    if name == "cleanup-files-one":
+        s["says"] += ["0 already filed", "1 more unfiled finding(s) wait for later runs"]
+    elif name == "cleanup-already-filed":
+        # docs/guide.md's finding was filed and CLOSED (declined): never filed again. docs/other.md's marker sits in
+        # an issue a person wrote: it does not count, so that finding is the one filed
+        s["issues"] += [gh_issue(5, "closed", mark(guide)), gh_issue(6, "open", mark(other), "visitor")]
+        s.update(files=other, says=s["says"] + ["1 already filed"])
+    elif name == "cleanup-gh-fails":
+        s.update(fail=["issues?state="], files=None, result="failure", says=["nothing was filed"])
+    else:
+        raise DrillError(f"no scenario named {name!r}")
+    return s
+
+
+def check_finder(wf: Workflow, s: dict) -> list:
+    """Everything about one factory-cleanup.yml run that is not as the scenario says it must end."""
+    bad = []
+
+    def want(cond, msg):
+        if not cond:
+            bad.append(msg)
+
+    job = wf.jobs.get("find") or {}
+    want(set(wf.jobs) == {"find"}, f"the cleanup workflow has jobs {sorted(wf.jobs)}, expected one: find")
+    want(wf.doc.get("permissions") == {"contents": "read"}, f"top-level permissions: {wf.doc.get('permissions')}")
+    want(job.get("permissions") == {"contents": "read", "issues": "write"}, f"the find job's permissions: {job.get('permissions')}")
+    want("secrets." not in json.dumps(wf.doc), "the cleanup workflow references a secret")
+    want(set(wf.doc.get(True) or {}) == {"schedule", "workflow_dispatch"}, f"triggers: {sorted(map(str, wf.doc.get(True) or {}))}")
+    want(wf.results.get("find") == s["result"], f"the find job ended {wf.results.get('find')}, expected {s['result']}")
+    want(not wf.calls("claude"), "the cleanup finder started a model")
+    gh_calls = wf.calls("gh")
+    creates = [c for c in gh_calls if c["argv"][:2] == ["issue", "create"]]
+    for c in gh_calls:
+        a = c["argv"]
+        want(c["ok"] or "set to fail" in c.get("error", ""), f"a gh call failed: {a[:3]} ({c.get('error')})")
+        want((a[0] == "api" and not any(x in ("-X", "--method", "-f", "-F", "--input") for x in a)) or a[:2] == ["issue", "create"],
+             f"a gh call other than the issue list and one issue create: {a[:3]}")
+        want(not any(x in ("--label", "-l", "--assignee", "-a", "--milestone", "--project") for x in a),
+             f"the finder's issue carries a label or an assignee: {a}")
+    if s["files"] is None:
+        want(not creates, f"{len(creates)} issue(s) filed, expected none")
+    else:
+        want(len(creates) == 1, f"{len(creates)} issue(s) filed, expected exactly 1")
+        for c in creates[:1]:
+            a, body = c["argv"], c.get("body", "")
+            title, expected = a[a.index("--title") + 1] if "--title" in a else "", find.issue_title(s["files"])
+            want(title == expected, f"filed {title!r}, expected {expected!r}")
+            want(body.startswith(find.MARKER.format(s["files"]["id"]) + "\n"), "the issue does not begin with its finding's marker")
+            want(f"A person starts the factory run by adding the label `{find.LABEL}`." in body.splitlines(),
+                 "the issue does not say that a person starts the run with the label")
+            want(body.count("<!--") == 1 and "@" not in body, "the issue body carries a second marker or a mention")
+    text = ""
+    for fn in sorted(os.listdir(wf.state)):
+        if fn.startswith("log-find-"):
+            with open(os.path.join(wf.state, fn), encoding="utf-8", errors="replace") as f:
+                text += f.read()
+    for w in s["says"]:
+        want(w in text, f"the job's output does not say {w!r}")
+    want(git(wf.bare, "for-each-ref", "--format=%(refname:short)", "refs/heads").split() == ["main"], "a branch was pushed")
+    return bad
+
+
+def run_finder_scenario(name: str, keep: bool, verbose: bool, workflow: str, source: str) -> dict:
+    """One scheduled run of factory-cleanup.yml's `find` job, its `run:` scripts as written, the stand-in gh."""
+    work = tempfile.mkdtemp(prefix=f"factory-drill-{name}-")
+    out = {"name": name, "state": "?", "problems": [], "log": [], "dir": work if keep else ""}
+    try:
+        s = finder_scenario(name)
+        wf = Workflow(load_workflow(workflow), work, {"schedule": "17 6 * * 1"}, {}, {}, verbose, source, "schedule")
+        for fn, doc in (("gh.json", {"permissions": {}, "comments": [], "pulls": [], "pull_files": {}, "fail": s["fail"],
+                                     "issues": s["issues"]}),
+                        ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN, "roles": {}})):
+            with open(os.path.join(wf.state, fn), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        wf.run()
+        out["log"], out["state"] = wf.log, wf.results.get("find", "(none)")
+        out["problems"] = check_finder(wf, s)
     except DrillError as e:
         out["problems"].append(f"DRILL ERROR: {e}")
     finally:
@@ -1791,6 +1959,13 @@ SOURCE_MUTATIONS = {
     "claim does not fail closed on an unreadable list": ("claim-overlap-unreadable", "tools/factory/run.py",
         _swap('    if eo["token"]:\n', '    if eo["token"] and eo["token"] != OVERLAP_UNREADABLE:\n'),
         "model stand-in call(s), expected 0"),
+    # ADR 0084 D8: the cleanup run
+    "the finder's issue gets a factory label": ("cleanup-files-one", "tools/factory/find.py", _swap(
+        '"--body-file", body_file)', '"--body-file", body_file, "--label", LABEL)'), "carries a label"),
+    "the finder's dedupe ignores closed issues": ("cleanup-already-filed", "tools/factory/find.py", _swap(
+        'issues?state=all&per_page=100', 'issues?state=open&per_page=100'), "expected 'cleanup: docs/other.md"),
+    "the cleanup fixture skips `fewer`": ("cleanup-unfixed", "tools/factory/eval/cleanup.py", _swap(
+        '    res["checks"]["fewer"] = fewer(changed, before, after)\n', ''), "expected 'flawed'"),
 }
 # The hostile-title mutation also has to hand the title to the step, as a careless edit would.
 _TITLE_ENV = _swap("          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}           # the model credentials are the ONLY secrets",

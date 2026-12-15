@@ -78,7 +78,10 @@ that must pass and an eval fixture. A type is added by PR. The first types, in o
    reach by scope, not protected: operator decision 2026-12-14), fixture `tools/factory/eval/mc_ui_fix.py`
    (`scope`, `deps`, `network`, `dom`), and a `pr_notes` line in every draft saying the CM5 shipping payload
    changes, so a person decides before the soak.
-4. `cleanup` — D8.
+4. `cleanup` — D8. **Built 2026-12-15, not yet seen live** (F6): `tools/factory/types/cleanup.json` (scope `docs/**`
+   except `docs/adr/`, `docs/factory/`, `docs/research/`; gate g0; at most 60 lines in 3 files), fixture
+   `tools/factory/eval/cleanup.py` (docs-fix's `links`, `paths`, `scope`, plus `fewer`), and the weekly finder
+   `.github/workflows/factory-cleanup.yml` that files the issues a person then labels.
 
 A claim is the issue assignment plus a declared path set. Two open claims may not overlap in paths. This
 replaces the hand-kept table in `OWNERSHIP.md` §5 once type 2 runs.
@@ -157,6 +160,15 @@ A scheduled `cleanup` run (the `retirement-agent` role) looks for drift against 
 and opens small PRs: dead references, stale status lines, duplicated helpers, superseded text. One concern per
 PR. It is bounded by the same two-round cap and path scope as any other type.
 
+**As built (2026-12-15, F6): a person applies the label.** The schedule's part is deterministic and holds only
+the workflow token: `tools/factory/find.py` finds dead references in `docs/` (no model) and files at most one
+issue a week, never refiling a finding whose issue was closed. The issue carries no label; a person who agrees adds
+`factory:cleanup`, and that starts the run. A label applied with `GITHUB_TOKEN` would not start `factory.yml` (GitHub
+starts no workflow for an event the workflow token caused) and the claim would refuse `github-actions[bot]` as the
+labeller in any case. The operator can later choose to let the schedule label its own issues through a separate
+token; that is not built. Only dead references are found so far; stale status lines, duplicated helpers and
+superseded text are not.
+
 ### D9 · What is measured
 From the lifecycle events and GitHub, reported monthly, no dashboard until there is something to show:
 
@@ -203,7 +215,7 @@ Not measured: number of agents, lines of code, PR counts on their own.
 | F3a | First live run of `docs-fix` | **done 2026-12-13.** Issue #2361 → run 49135686598: claim, agent, regate, review, propose and record all passed on GitHub; draft PR #2363 (a correct fix to four dead links, in scope, reviewer no objection), merged by the operator. Model: a free OpenRouter model through the gateway (#2360), cost $0. Found: a PR opened with the workflow token gets its CI held as "action required" until `AUTOFIX_TOKEN` is set (lesson 0004) |
 | F4 | Path-claim check; `OWNERSHIP.md` §5 retired | first half done (#2356, 2026-12-13): a proposal that shares a file with another open `factory/*` or `autofix/*` pull request is not pushed. It runs after the model is paid for, is racy for simultaneous runs and does not see people's branches. §5 not retired. The `code-developer.md` sentence (D5) is done (#2337) |
 | F5 | Protect or hold out the Mission Control UI specs (D7); enable `factory:mc-ui-fix` | first half done 2026-12-14: the specs and unit tests are protected paths and `types check` refuses a type that could edit its own acceptance material (D7); a type scoped to `os/mission-control/src/**` with g3 passes, one scoped to `os/mission-control/**` is refused. **Second half built 2026-12-14, seen live** (issue #2470 → run 49464910896 → draft PR #2471, 2026-12-15: every job passed; `regate` ran g0 and g3 in full (UI build, typecheck, unit tests, the Playwright UI suite, heqk booted in QEMU serving Mission Control for mc-e2e) in 14 minutes of its 120; `gate.ran` for `g0 g3` says `qemu`; the fixture passed all four checks; the draft PR carries the shipping-payload line; trace `docs/factory/traces/0007-issue-2470.jsonl`): the `mc-ui-fix` type (scope `os/mission-control/src/**`, operator decision the same day; gates g0 g3), its prompt and evaluation fixture (`tools/factory/eval/mc_ui_fix.py`: `scope`, `deps`, `network`, `dom`, over added lines; no false positive on the 40 latest human UI commits), `regate` installing Playwright Chromium for a type with g3 and given 120 minutes, the gates' `gate.ran` substrate from `trace.GATE_SUBSTRATE` (qemu for g3) instead of a hardcoded `host`, and the shipping-payload line in its draft PRs (`pr_notes`). Exercised only by `tools/factory/drill.sh` (`mc-ui-success`, `mc-ui-spec-edit`, `mc-ui-new-dep`, `mc-ui-external-url`; three self-test mutations). The label `factory:mc-ui-fix` was created 2026-12-15 |
-| F6 | `cleanup` run on a schedule; first monthly measurement (D9) | not started; `tools/factory/spend.py month` gives the spend half of the measurement |
+| F6 | `cleanup` run on a schedule; first monthly measurement (D9) | first half **built 2026-12-15, not yet seen live**: the weekly finder `.github/workflows/factory-cleanup.yml` (Mondays 06:17 UTC and on demand; one job, `contents: read`, `issues: write`, `GITHUB_TOKEN` only) runs `tools/factory/find.py` (dead relative links and backticked repository paths in `docs/`, deterministic, ids independent of line numbers; 27 findings, 23 distinct, on main at 512a950b3) and files at most one new issue per run, never one whose finding was filed before, open or closed; a person adds `factory:cleanup` (D8 note), which starts the `cleanup` type: scope `docs/**` minus `docs/adr/`, `docs/factory/`, `docs/research/`, g0, 60 lines in 3 files, prompt `tools/factory/prompts/cleanup.md`, fixture `tools/factory/eval/cleanup.py` (docs-fix's three checks and `fewer`: fewer findings in the changed documents and no new one). `regate` now also copies `docs_fix.py` and `find.py` into its trusted copy. Exercised only by `tools/factory/drill.sh` (`cleanup-success`, `cleanup-swaps`, `cleanup-unfixed`, and the finder's `cleanup-files-one`, `cleanup-already-filed`, `cleanup-gh-fails`; three self-test mutations). The label `factory:cleanup` does not exist yet. **Second half open:** the first monthly D9 report; `tools/factory/metrics.py` computes it from the traces (`spend.py month` the spend total), and December's is due after 2026-12-31 |
 
 **Order from here (2026-12-13, after an outside audit of `main` the same day).** Prove before building:
 
@@ -246,8 +258,8 @@ Not measured: number of agents, lines of code, PR counts on their own.
    <check>") and the trace records `gate.ran` `eval:docs-fix` naming the patch digest. It passes the four live
    docs-fix proposals (#2363, #2405, #2428, #2437) and fails three of them reversed. Exercised by
    `tools/factory/drill.sh` (`eval-fails`, three self-test mutations) with stand-ins only.
-   **Step 2 (`mc-ui-fix`, F5) built 2026-12-14, seen live 2026-12-15** (F5 row above). Still owed in P2: `cleanup`
-   (F6) and the D9 report.
+   **Step 2 (`mc-ui-fix`, F5) built 2026-12-14, seen live 2026-12-15** (F5 row above). **Step 3 (`cleanup`, F6)
+   built 2026-12-15, not yet seen live** (F6 row above). Still owed in P2: a live cleanup run and the D9 report.
 
 A known first issue for F3a: `docs/architecture/htp-v2-formal-analysis.md` links to four ProVerif files under
 `legacy/linux-tier/security/formal/` that are not in the repository.

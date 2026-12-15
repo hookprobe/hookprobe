@@ -480,6 +480,12 @@ nothing leaves the machine.
 | `mc-ui-spec-edit` | `flawed` | the agent also edits `os/mission-control/tests/ui/specs/status.mjs`: "rejected by the autofix guard: A1 touches protected path …", no patch handed on, no review |
 | `mc-ui-new-dep` | `flawed` | the agent imports `left-pad`, which `os/mission-control/package.json` does not declare: the fixture fails `deps`, "evaluation fixture: deps", nothing reviewed or pushed |
 | `mc-ui-external-url` | `flawed` | the agent adds `fetch('https://telemetry.example.com/v1')`: the fixture fails `network`, "evaluation fixture: network" |
+| `cleanup-success` | `success` | a `cleanup` run (see "The cleanup run") on the issue the finder files for the fixture's `docs/guide.md` (its title and body come from `find.py` itself): `run.claimed` declares `docs/guide.md`, the agent points the dead path at the real file, the fixture passes `links`, `paths`, `scope` and `fewer`, one draft pull request |
+| `cleanup-swaps` | `flawed` | the agent replaces the dead path with another dead one: "evaluation fixture: fewer, paths", nothing reviewed or pushed |
+| `cleanup-unfixed` | `flawed` | the agent changes the document's heading and leaves the dead path: only `fewer` fails, "evaluation fixture: fewer" |
+| `cleanup-files-one` | job `success` | **`factory-cleanup.yml`**, one scheduled run of its `find` job with a stand-in `gh`: two findings, a person's issue without a marker and a closed finder issue for a fixed finding; exactly one `gh issue create`, for the first finding, with the title `find.py` makes, the body beginning with its marker and saying that a person adds `factory:cleanup`; no label, no assignee, no other write, no model, no branch |
+| `cleanup-already-filed` | job `success` | the first finding's issue is **closed** (declined): not filed again; the second finding's marker is in an issue a **person** wrote: it does not count, so the second finding is the one filed |
+| `cleanup-gh-fails` | job `failure` | the issue list cannot be read: nothing is filed and the job says "nothing was filed" |
 
 Every scenario also checks: exactly one comment, on the right issue, from the `record` job; the first line is
 the run marker only when a model was started; no `gh` call other than the ones above; the model stand-in
@@ -515,10 +521,15 @@ a job span opened under the wrong name, a `regate` that skips the evaluation fix
 it from the patched checkout instead of the trusted copy, a `regate` without the Playwright step for a type with g3
 or with it for a type without, a gate trace whose substrate is hardcoded back to `host`, …), and against broken copies of the trusted code the workflow runs
 (`SOURCE_MUTATIONS`: a claim that ignores the overlap it found, or that does not fail closed on an unreadable
-list), and
+list; a finder whose issue gets a `--label`, a finder whose dedupe lists only open issues, a cleanup fixture without
+`fewer`), and
 each must
-make the drill fail for the stated reason. Gate g0 runs seven of the scenarios and one broken workflow on every
-change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there.
+make the drill fail for the stated reason. Gate g0 runs nine of the scenarios and one broken workflow on every
+change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them all from there. The three
+`cleanup-files-one`, `cleanup-already-filed` and `cleanup-gh-fails` run `.github/workflows/factory-cleanup.yml`
+instead (the same runner: its `run:` scripts as written, with `github.ref` `refs/heads/main` and a schedule event);
+the stand-in `gh` answers `repos/<repo>/issues?state=…` applying the state filter, and models `issues: write` for
+`gh issue create`.
 
 **What it cannot show.** These are still only known from reading, until the first live run (build step F3a):
 
@@ -543,6 +554,10 @@ change (`tools/factory/tests/test_drill.py`); `FACTORY_DRILL_FULL=1` runs them a
   run in CI. For `mc-ui-fix` that means the drill never builds the UI, boots heqk or starts a browser: the toolchain
   actions, `apt-install.sh`, `npm` and `npx` are stand-ins, and that the real g3 passes inside the 120-minute
   `regate` job on a hosted runner is seen only live.
+- **The cleanup finder on GitHub.** That the schedule fires, that `repos/<repo>/issues?state=all` pages through
+  every issue (pull requests included, which the filter drops), that an issue filed with the workflow token has
+  `user.login` `github-actions[bot]` (the dedupe counts only those), and that `issues: write` is enough for
+  `gh issue create` are seen only live.
 - **`gh` itself.** Paging, rate limits and error texts are canned. Where `jq` is installed, a test checks
   that the stand-in's answers to the three `-q` filters equal real `jq`'s.
 
@@ -571,7 +586,10 @@ the run could edit (D7)** is in reach: the fixture, a `held_out` glob, or anythi
 and build settings, and `os/kernel/tools/`) that lies inside the type's `allow` globs, is not removed by its `deny`
 globs, and is not a protected path. A Mission Control type scoped to `os/mission-control/src/**` with gate `g3`
 passes; one scoped to `os/mission-control/**` is refused (`tsconfig.json` and `astro.config.mjs` are in reach).
-No code changes for a new type beyond its fixture.
+No code changes for a new type beyond its fixture. A fixture runs in `regate` from a trusted copy that holds only
+what that job copies before the patch is applied: `run.py` and `find.py` one directory up, and `docs_fix.py` beside
+the fixture (added 2026-12-15 for `cleanup`, which imports both). A fixture that imports anything else needs that
+copy step changed too.
 
 ### Not built yet
 
@@ -589,8 +607,13 @@ No code changes for a new type beyond its fixture.
   failure has not happened yet, the `eval-fails` drill covers it).** See "The evaluation fixture" above. Known gap: a
   backticked path written with braces (`a/{b,c}.rs`) is not judged. `mc-ui-fix` (F5) has its own fixture, built
   2026-12-14 and seen live 2026-12-15 (see "Running an mc-ui-fix").
-- **The monthly measurement (D9)** beyond the spend total. `lesson` lifecycle events are written (see
-  Lessons) and nothing reads them yet.
+- **The monthly measurement (D9)** beyond the spend total. `tools/factory/metrics.py` computes the D9 metrics from
+  the traces (see "Monthly metrics"); the first monthly report, for December 2026, is due after 2026-12-31 and
+  has not been written. It is the open half of ADR 0084 F6. `lesson` lifecycle events are written (see Lessons)
+  and nothing reads them yet.
+- **The cleanup run, live (F6).** Built 2026-12-15 (see "The cleanup run"); the finder has not run on GitHub, no
+  `factory:cleanup` run has happened, and the label does not exist yet. A schedule that labels its own issues
+  (a token for the finder) is not built: a person applies the label.
 - **A live run.** Done 2026-12-13: issue #2361 → run 49135686598 → PR #2363 (ADR 0084 F3a).
 - **Run limits (ADR 0085 D6), built, not yet seen in a live run.** The CLI has a turn limit, `--max-turns`,
   documented in the CLI reference but missing from `claude --help` (checked in 2.1.319 and 2.1.346 on
@@ -670,6 +693,114 @@ are the two URLs in it.
 
 **Before the first live run:** the label above; a first issue that names the component file (the claim's early
 overlap check reads the paths an issue names); and someone to watch a 120-minute `regate`.
+
+## The cleanup run
+
+`cleanup` is the fourth task type (ADR 0084 D3, D8, F6; built 2026-12-15, **not yet seen live**). It has two
+halves, and a person stands between them:
+
+1. **The finder** (`.github/workflows/factory-cleanup.yml`, Mondays 06:17 UTC and on demand from `main`). It runs
+   `tools/factory/find.py dead-refs` (deterministic rules, no model, below) and then files **at most one new issue**
+   for the first finding no earlier issue carries. It never labels anything.
+2. **The run.** A person reads the issue and, if it should be fixed, adds the label `factory:cleanup`. From there
+   it is an ordinary `factory.yml` run (claim, agent, regate, review, propose, record), with this type's scope,
+   prompt and fixture.
+
+Why a person applies the label: the finder holds only the workflow token, and an issue labelled with
+`GITHUB_TOKEN` would not start `factory.yml` anyway. GitHub starts no workflow run for an event the workflow token
+caused, and `factory.yml` triggers on `issues: labeled` and nothing else; even if it did start, the claim refuses
+a labeller that is not a user account with write access (`run.py sender_may_run`: `github-actions[bot]` is not a
+login it accepts). Letting the schedule label its own issues would need a separate token held by the finder; the
+operator can choose that later. It is not built.
+
+| | |
+|---|---|
+| Finder workflow | one job, `permissions: contents: read, issues: write`, `GITHUB_TOKEN` only (no other secret, no model credential), checkout of `main` with full history and no persisted credential, SHA-pinned actions, one run at a time (`concurrency: factory-cleanup`) |
+| Label | `factory:cleanup`. **It must exist before a live run**: `gh label create factory:cleanup` (not created by this change) |
+| Allowed | `docs/**` |
+| Denied | `docs/adr/**`, `docs/factory/**`, `docs/research/**`, and every protected path |
+| Size | at most 60 changed lines in at most 3 files: one concern per pull request |
+| Gates | `g0` (toolchain `base`) |
+| Evaluation | `tools/factory/eval/cleanup.py`: docs-fix's `links`, `paths` and `scope` (imported from `docs_fix.py` and run, not copied) and `fewer` (below). `held_out`: `tools/factory/eval/**`, `run.py`, `find.py`, all under the protected `tools/factory/` |
+| Agent tools | read, search and edit files; 25 turns, 60 tool calls |
+| Prompt | `tools/factory/prompts/cleanup.md`: confirm the finding in the tree; then exactly one of: point the reference at the one real path that is plainly what was meant (searching the tree; paths from the repository root, lesson 0005), or keep the name and say on the same line that it was removed (no link markup), or `manual`. Never a guessed path; this finding only |
+
+**The finder's rules** (`find.py dead-refs --root DIR [--json] [--limit N]`). It reads the tracked `docs/**/*.md` of
+HEAD, except `docs/adr/`, `docs/factory/`, `docs/research/`, `docs/PATHS.md` (the merge's old → new path table)
+and any document whose path carries a date (`…-2026-11-05.md`, `metal-evidence/20261108-….md`: a plan, review,
+status report or evidence, true as of its date). Outside fenced code blocks and table rows that begin with a date,
+on a line that does not say the name is gone or not there yet (docs-fix's words: removed, deleted, historical, no
+longer, not in this repository, git show; and renamed, moved, formerly, superseded, retired, planned, proposed,
+gitignored, untracked, not tracked, branch, not yet, will be, to be written/added/created, writes, written by/to,
+"(new", "(now", "(done", and "now" right before a code span; the line before counts when it continues the
+paragraph), it reports:
+
+- `link`: a relative markdown link whose target is not in the tree (URLs and `#anchors` are not judged);
+- `path`: a backticked repository path (the claim's token rules; `path:line` judged by its path part; lesson 0005's
+  "`P` inside `D`" judged as `D/P`) whose first directory is a top-level directory of the tree, and that is not a
+  file or directory of the tree.
+
+Not judged: a token next to `<`, `>`, `$`, `{`, `}`, `*`, `?`, `[`, `]`, `%`, `=`, `@` or a quote (placeholders,
+variables, brace and glob patterns, parameters, string arguments); a span with an ellipsis (`os/build/...`); a path
+with a build or dependency segment (`target`, `out`, `dist`, `node_modules`, …); the start of a tracked name
+(`docs/adr/0075` for `docs/adr/0075-….md`); a span right after another project's name (QEMU, U-Boot, upstream,
+vendor, their, prebuilt, …); and build output: a path the checkout's `.gitignore` files ignore **and** the history of
+HEAD never tracked. A removed directory that is ignored now (`legacy/linux-tier/`) was tracked once, so it is
+still reported. Existence is read from `git ls-tree -r HEAD` and the text from the HEAD blobs, never the disk.
+
+Each finding is `{file, line, kind, token, id}`; `id` is the sha256 of `kind\0file\0token`, not of the line number,
+so an edit elsewhere in the document does not change it. Findings are sorted by document, line, kind and token.
+
+**Dedupe, one issue per run.** `find.py file-issue` lists every issue of the repository, open **and closed**
+(`gh api --paginate repos/<repo>/issues?state=all`), and takes the ids of those written by `github-actions[bot]`
+whose body **begins** with `<!-- factory-finding <id> -->`. A marker elsewhere in a body (the quoted line could hold
+one) or in an issue a person wrote does not count, so nobody can suppress a finding by pasting its marker. A finding
+filed once is never filed again: a finding a person closed without a fix stays declined. The first unfiled finding
+is filed as `cleanup: <file> line <n> names <token>, which is not in the repository` (file and token reduced to path
+characters, at most 70 each, the title at most 200). The body begins with the marker, then the evidence (document,
+line, kind, the token, why, the commit), the line itself as an indented code line (printable ASCII, at most 160
+characters: nothing in it renders, mentions or links), what is expected, and "A person starts the factory run by
+adding the label `factory:cleanup`." Zero findings, or none unfiled: nothing is filed. A `gh` failure (the list or
+the create) files nothing, says why and fails the job. With one issue a week, a backlog of N findings takes N weeks;
+dispatching the workflow by hand files the next one.
+
+**The claim** treats a cleanup issue like any other: types are data (`run.py` names no type), so the label starts the
+run through `type_for_label`. The issue's declared path set is the document the finder named (the title and the
+evidence name it; the dead token is not tracked and `tools/factory/find.py` is out of scope, so neither is
+declared). A tracked `docs/` path the quoted line happens to name is declared too, which only makes the early
+overlap check more cautious.
+
+**The fixture's `fewer` check.** Over the documents the patch changes, `find.py`'s findings at HEAD must be strictly
+fewer than at BASE, and no finding id at HEAD may be absent at BASE. A patch that swaps one dead path for another
+fails (and docs-fix's `paths` fails with it), a patch that changes the document but leaves the reference fails, and
+a patch that fixes one reference while adding another fails on the new id. The docs-fix checks judge every line the
+patch touches as a whole: a line with a second dead link that the patch rewrites fails `links` (the prompt says to
+fix what is on the line or leave the line alone). By hand:
+
+    python3 -I tools/factory/find.py dead-refs --root .            [--json] [--limit N]
+    python3 -I tools/factory/eval/cleanup.py --base <sha>^ --head <sha> --root . [--type-file tools/factory/types/cleanup.json] [--json]
+
+`factory.yml`'s `regate` copies `docs_fix.py` (beside the fixture) and `find.py` (beside `run.py`) out of the
+default-branch checkout together with the fixture, before the patch is applied: the cleanup fixture imports both.
+
+**Precision on this repository (2026-12-15, main at 512a950b3).** 27 findings, 23 distinct ids, in 18 documents,
+all `path` (no dead relative link). An evenly spaced sample of 15 of the 23 was read line by line: every one names a
+path that is not in the tree and that the line presents as present: `legacy/linux-tier/…` (removed in #1416; the
+code "now lives under" it, "the contract is" there), `docs/architecture/Readme.md` (removed in #1386),
+`tools/stor-live-qemu.sh` and `data/n0-cold-start.md` (written relative to `os/kernel/` and
+`docs/research/neuro/`, lesson 0005). Known false-positive classes, not filtered:
+
+- a file of another project whose name the line does not put right before the code span (the upstream words only
+  catch a project name written immediately before the span, as in "U-Boot" followed by the path);
+- a file a plan or runbook names before it exists, when the line says none of the exempt words (dated documents and
+  dated rows are skipped; an undated plan table is not);
+- a finished plan or audit that quotes a removed path as the defect it describes (`docs/autonomous-agent/
+  LINUX_REMOVAL_PLAN.md` rows L4 and L5 were in the sample): true by the rule, but a person may decline them;
+- the exempt words cut both ways: a line that says "moved" or "planned" for another reason hides a real dead path,
+  and an agent could add such a word without the reference being gone; the reviewer and the person merging judge
+  that, not the fixture.
+
+Declining a finding is closing its issue: it is never filed again.
 
 ## Monthly metrics (ADR 0084 D9, ADR 0085 T5)
 
