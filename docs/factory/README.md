@@ -850,6 +850,7 @@ marks `not_recorded` are not counted.
 | Repeat-signature rate | heal runs whose failure signature was seen in an earlier traced run; and those after a lesson naming the signature existed |
 | Model spend per merged change | `model.result` costs; **not measured** while any run is `free_unmetered` or `unreported` (ADR 0085 D5) |
 | Reverts and follow-up fixes | per merged factory PR: commits on `main` that revert its merge commit, and commits touching its files within 14 days (candidates a person judges) |
+| Lessons (decided 2026-12-15, ADR 0084 D9) | runs given at least one lesson, per lesson id (from `context.assembled`); and the month's net lesson lifecycle changes on `main` (`tools/factory/lessons.py` events between the last commit before the month and the last in it, e.g. `candidate -> active`). Read-only `git`; `--offline` says "not checked" |
 
 A rate over fewer than 5 runs is printed with its counts and marked as not a rate to act on. A PR's own merge and
 its reverts are also known by subject (`(#N)`, `Revert "…(#N)"`): GitHub still names the merge ids from before main's
