@@ -131,7 +131,7 @@ enrolment, revocation, retention change.
 |---|---|
 | Previous versions survive | Encrypting a file creates a new generation; the old one stays in locked snapshots (E3) |
 | Mass deletion does not erase history | Deletion removes from the current root only |
-| Mass change is visible without plaintext | The node sees the rate of new generations and deletions per device and can alert the owner (designed, not implemented) |
+| Mass change is visible without plaintext | The node sees the rate of new generations and deletions per device and can alert the owner (the count is built, `hsp_core::Core::mass_change`; telling the owner is not) |
 | Recovery is possible from a clean device | Restore a snapshot from before the attack |
 
 | Does not hold | Stated as |
