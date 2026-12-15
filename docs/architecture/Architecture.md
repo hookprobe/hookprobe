@@ -2,8 +2,8 @@
 
 > 🛑 **Historical — Linux tier (ADR 0047).** This document describes the bootc/Debian/OVS/nftables/systemd
 > Linux tier, which ADR [0047](../adr/0047-heqk-everywhere-on-device-mission-control.md) (2026-10-09) replaced
-> with heqk on every platform. It is kept as a dated record; the code it names now lives under
-> `legacy/linux-tier/` (path map: [`docs/PATHS.md`](../PATHS.md)). Current status:
+> with heqk on every platform. It is kept as a dated record; the code it names lived under
+> `legacy/linux-tier/` (since removed from the repository; path map: [`docs/PATHS.md`](../PATHS.md)). Current status:
 > [`heqk-parity-gaps.md`](../design/heqk-parity-gaps.md).
 
 > This document operationalizes the HLD (the Linux-tier `Readme.md`, removed 2026-11-20; superseded by [ADR 0047](../adr/0047-heqk-everywhere-on-device-mission-control.md)). The HLD said *what* HookProbe OS is; this says *how the pieces connect* and *in what order we build them*. It specifies the bootstrap-to-runtime spine — **unified installer → device scanner → classification → capability mapper → resource allocator → signed Platform Manifest → local backend → supervisor/reconciler → Mission Control** — as a set of explicit connections (contract · mechanism · failure mode), then a phased plan whose **Phase 1 is the Readme core**.
