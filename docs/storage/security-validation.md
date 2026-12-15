@@ -59,9 +59,12 @@ no personal data should be put on it.** Physical power-cut qualification is a se
   capabilities and rate limits. The command core takes its rights from a test identity.
 - A command for the owner to change the snapshot schedule.
 - The alert on mass change or deletion. The count exists (`hsp_core::Core::activity`, `mass_change`: objects
-  created, replaced and deleted per device in the current hour, in memory). Nothing reads it yet: the storage
-  service has to ask after each command or tick and tell the owner, and the threshold (100 objects replaced or
-  deleted by one device in an hour) is a starting value that no home's normal use has been measured against.
+  created, replaced and deleted per device in the current hour, and how many different objects that was, in
+  memory). One object saved many times counts once (`hsp-client/tests/ransom.rs`). The storage service has to
+  ask after each command or tick and tell the owner (HomePods is building that as an event), and the threshold
+  (100 different objects replaced or deleted by one device in an hour) is a starting value that no home's
+  normal use has been measured against. The count of different objects is from a table of 512 bits per device
+  and runs a little short (89 of 99 in the test), never over.
 - All clients and their platform integrations; reproducible builds for storage components.
 
 ### Known limitations (by design)

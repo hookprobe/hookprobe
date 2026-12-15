@@ -280,10 +280,15 @@ pub struct Activity {
     /// Objects given a new generation: what ransomware does to a file.
     pub replaced: u32,
     pub deleted: u32,
+    /// Different objects among those replaced or deleted: one object saved a hundred times counts once here.
+    /// Never more than [`Activity::changed`]; it can be a few short of the true number (about 9 in 100, 35 in
+    /// 200), because the node keeps a table of [`SEEN_BITS`] bits for each device and not a list.
+    pub objects: u32,
 }
 
 impl Activity {
-    /// Objects whose current version this device took away in the window: replaced or deleted.
+    /// Times this device took an object's current version away in the window: replaced or deleted. The same
+    /// object changed twice counts twice; [`Activity::objects`] counts it once.
     pub fn changed(&self) -> u32 {
         self.replaced.saturating_add(self.deleted)
     }
@@ -295,9 +300,12 @@ pub const WATCHED: usize = 16;
 pub const OTHERS: u64 = u64::MAX;
 /// The length of a window of [`Core::activity`], in seconds of the `now` clock.
 pub const ACTIVITY_WINDOW: u64 = 3600;
-/// A default for [`Core::mass_change`]: this many objects replaced or deleted by one device in one window.
-/// A starting value, not a measured one: no home's normal use has been counted yet.
+/// A default for [`Core::mass_change`]: this many different objects replaced or deleted by one device in one
+/// window. A starting value, not a measured one: no home's normal use has been counted yet.
 pub const MASS_CHANGE: u32 = 100;
+/// The bits of the table that tells a device's different objects apart in one window.
+pub const SEEN_BITS: usize = 512;
+const SEEN_WORDS: usize = SEEN_BITS / 64;
 
 /// The HSP core of one node.
 pub struct Core<'c> {
@@ -323,6 +331,9 @@ pub struct Core<'c> {
     /// What each device changed since `window` (seconds of the `now` clock). In memory only: a restart
     /// begins a new window.
     activity: [Option<Activity>; WATCHED],
+    /// For each place of `activity`: the objects that device replaced or deleted in the window, one bit each
+    /// at a place the node's secret picks, so a device cannot choose objects that share a bit.
+    seen: [[u64; SEEN_WORDS]; WATCHED],
     window: u64,
 }
 
@@ -438,16 +449,16 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], window: 0 }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0 }
     }
 
-    /// A core that is not started: for a `static`, so that the core (about 15 KiB) is never built on a stack
+    /// A core that is not started: for a `static`, so that the core (about 16 KiB) is never built on a stack
     /// and moved. Until [`Core::start`] it has no secret: every command is answered [`code::UNAVAILABLE`] and
     /// [`Core::tick`] does nothing.
     ///
     /// `static mut CORE: Core<'static> = Core::idle();` then, once, `CORE.start(secret, hashes)`.
     pub const fn idle() -> Self {
-        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], window: 0 }
+        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], seen: [[0; SEEN_WORDS]; WATCHED], window: 0 }
     }
 
     /// Start a core in place, as [`Core::new`] would make it: `secret` and the room for hashes are set, and
@@ -465,6 +476,7 @@ impl<'c> Core<'c> {
         (self.next, self.work, self.schedule, self.scheduled, self.due, self.not_before, self.wall) = (1, None, None, None, None, 0, None);
         self.ready = true;
         self.activity.iter_mut().for_each(|a| *a = None);
+        self.seen.as_flattened_mut().fill(0);
         self.window = 0;
     }
 
@@ -555,19 +567,23 @@ impl<'c> Core<'c> {
         self.activity.iter().flatten().copied().filter(move |_| live)
     }
 
-    /// The device that replaced or deleted the most objects in this window, if that is `least` objects or
-    /// more ([`MASS_CHANGE`] is a default). For the service to tell the owner: it stops nothing. What was
-    /// replaced or deleted is still in the node's locked snapshots.
+    /// The device that replaced or deleted the most different objects in this window, if that is `least`
+    /// objects or more ([`MASS_CHANGE`] is a default). For the service to tell the owner: it stops nothing.
+    /// What was replaced or deleted is still in the node's locked snapshots.
+    ///
+    /// One object saved again and again is not a mass change: it counts once ([`Activity::objects`]).
     pub fn mass_change(&self, now: u64, least: u32) -> Option<Activity> {
-        self.activity(now).max_by_key(Activity::changed).filter(|a| a.changed() >= least.max(1))
+        self.activity(now).max_by_key(|a| a.objects).filter(|a| a.objects >= least.max(1))
     }
 
-    /// Count one change by `device` at `now`.
-    fn count(&mut self, device: u64, now: u64, f: impl Fn(&mut Activity)) {
+    /// Count one change by `device` at `now`. `object` is the object it replaced or deleted, as (namespace,
+    /// object); `None` for one it created.
+    fn count(&mut self, device: u64, now: u64, object: Option<(u8, u64)>, f: impl Fn(&mut Activity)) {
         let window = now / ACTIVITY_WINDOW;
         if window != self.window {
             // In place: nothing of the table's size on the stack (the service's stack is small).
             self.activity.iter_mut().for_each(|a| *a = None);
+            self.seen.as_flattened_mut().fill(0);
             self.window = window;
         }
         let known = self.activity.iter().position(|a| a.is_some_and(|a| a.device == device));
@@ -581,6 +597,18 @@ impl<'c> Core<'c> {
         if let Some(slot) = self.activity.get_mut(i) {
             let a = slot.get_or_insert(Activity { device, ..Activity::default() });
             f(a);
+            if let Some((namespace, object)) = object {
+                // The bit is picked with the node's secret and the window: not known to a device, and not
+                // the same from one hour to the next.
+                let m = mac(&self.secret, &[b"seen", &window.to_le_bytes(), &[namespace], &object.to_le_bytes()]);
+                let bit = usize::from(u16::from_le_bytes([m[0], m[1]])) % SEEN_BITS;
+                if let Some(word) = self.seen.get_mut(i).and_then(|s| s.get_mut(bit / 64)) {
+                    if *word >> (bit % 64) & 1 == 0 {
+                        *word |= 1 << (bit % 64);
+                        a.objects = a.objects.saturating_add(1);
+                    }
+                }
+            }
         }
     }
 
@@ -1092,7 +1120,7 @@ impl<'c> Core<'c> {
                     t.last = now;
                 }
                 // Counted once: a commit sent again is answered from `done` above.
-                self.count(device, now, |a| if base == 0 { a.created = a.created.saturating_add(1) } else { a.replaced = a.replaced.saturating_add(1) });
+                self.count(device, now, (base != 0).then_some((ns, u64::from(object))), |a| if base == 0 { a.created = a.created.saturating_add(1) } else { a.replaced = a.replaced.saturating_add(1) });
                 commit_answer(out, generation, root)
             }
             msg::DELETE_OBJECT => {
@@ -1122,7 +1150,7 @@ impl<'c> Core<'c> {
                 if matches!(work.stage, Stage::Deleted) {
                     step(fs, |fs| fs.commit())?;
                     // Counted once: a delete sent again finds nothing and does not come here.
-                    self.count(device, now, |a| a.deleted = a.deleted.saturating_add(1));
+                    self.count(device, now, Some((ns, object)), |a| a.deleted = a.deleted.saturating_add(1));
                 }
                 let root = fs.generation();
                 Ok(answer(out, head, root, &mut |w| {
