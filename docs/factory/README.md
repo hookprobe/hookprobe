@@ -825,7 +825,7 @@ A rate over fewer than 5 runs is printed with its counts and marked as not a rat
 its reverts are also known by subject (`(#N)`, `Revert "…(#N)"`): GitHub still names the merge ids from before main's
 history rewrite (2026-12-14), which match no commit on `main`.
 
-**The monthly issue** (`.github/workflows/factory-metrics.yml`, built 2026-12-15, not yet seen live). On the 1st of
+**The monthly issue** (`.github/workflows/factory-metrics.yml`, built 2026-12-15; seen live dispatched 2026-12-15 for 2026-11: run 49526464402 filed #2481 (0 traced runs: tracing began in December; 39 heal runs without a trace), and a second run, 49526684216, filed nothing ("filed before"); the scheduled run on the 1st has not fired yet). On the 1st of
 each month at 07:23 UTC, and on demand (`gh workflow run factory-metrics.yml [-f month=YYYY-MM]`), on `main` only,
 it runs `metrics.py report --fetch` for the month just ended (`metrics.py last-month`) and files the text as one
 issue, "Factory metrics, YYYY-MM (ADR 0084 D9)", with no label, for a person to read and close. A month is filed
