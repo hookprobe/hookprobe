@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
 # ADR 0088 — Decision provenance: how a decision was made, as events a person can replay
 
-**Status:** 🟡 **Proposed 2026-12-15.** Acceptance is the operator's. It extends
+**Status:** ✅ **Accepted by the operator 2026-12-15** (#2510). Open items 1 and 2 below are still open; the
+proof of concept (D4) does not depend on them. It extends
 [ADR 0085](0085-factory-trace-contract.md) (the trace contract, with amendments A1 and A2) and
 [ADR 0087](0087-factory-run-view.md) (the run view); it replaces neither. It is phase 4 of
 `docs/factory/gaps-and-build-plan-2026-12.md` (gap A2).

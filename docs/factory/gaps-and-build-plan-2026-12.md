@@ -111,7 +111,7 @@ The evidence shows these happened; the text says they have not:
 | Id | Gap |
 |---|---|
 | A1 | No common trace identity across sessions, ordinary CI, nightly, QEMU, metal, release and signing (review gap A/B) |
-| A2 | No decision provenance: proposal, alternatives, evidence, objections, revisions, the person's acceptance, supersession (review P0) |
+| A2 | 🟡 **ADR 0088 accepted 2026-12-15 (#2510); proof of concept (D4) next.** No decision provenance: proposal, alternatives, evidence, objections, revisions, the person's acceptance, supersession (review P0) |
 | A3 | 🟡 **Built 2026-12-15, not yet live**: the weekly archive pull request (`.github/workflows/factory-archive.yml`, `tools/factory/archive.py`, ADR 0085 A1.1) keeps `trace.jsonl` and `files/` under `docs/factory/traces/archive/`. Was: no durable evidence: traces and `files/` expire after 90 days; long-term copies are hand-committed and lack `files/` |
 | A4 | No signed checkpoints: a hash chain detects edits, not a wholesale replacement of both trace and digest. **Built 2026-12-15** (ADR 0085 A1.2): `heqk-sign checkpoint-keygen/-sign/-verify` (own key, context `HOOKPROBE-FACTORY-CHECKPOINT-v1`) and `tools/factory/checkpoint.py build/verify/chain`; see [traces/checkpoints/README.md](traces/checkpoints/README.md). Still to come: the operator's offline key (public keys committed to `traces/checkpoints/keys/`) and the first signed checkpoint |
 | A5 | No cross-trace lineage: decision → implementation → test → release is not queryable |
