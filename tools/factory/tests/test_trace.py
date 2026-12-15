@@ -369,16 +369,24 @@ class SchemaFile(unittest.TestCase):
                      "model.result tool.invoked tool.completed patch.created scope.checked guard.checked gate.ran "
                      "review.ended pr.opened human.merged human.closed budget.checked lesson.proposed "
                      "trace.incomplete").split()
-        # Amendment A2.3 added the release events, "new names in the closed event list".
+        # Amendment A2.3 added the release events, "new names in the closed event list"; ADR 0088 D1 added the nine
+        # decision events (its table), in the same closed list.
         a2_names = ["artifact.built", "artifact.signed"]
-        self.assertEqual(sorted(adr_names + a2_names), sorted(tr.EVENT_NAMES))
+        execution = [n for n in tr.EVENT_NAMES if n not in tr.DECISION_EVENTS]
+        self.assertEqual(sorted(adr_names + a2_names), sorted(execution))
         with open(os.path.join(ROOT, "docs", "adr", "0085-factory-trace-contract.md"), encoding="utf-8") as f:
             adr = " ".join(f.read().split())
         para = adr[adr.index("Event names in v1 are a closed list"):adr.index("A new name is an envelope change")]
         a23 = adr[adr.index("**A2.3 Metal and release"):adr.index("**A2.4 Sessions")]
         self.assertIn("new names in the closed event list", a23)
         self.assertEqual(sorted(re.findall(r"`([a-z]+\.[a-z]+)`", para) + [n for n in re.findall(
-            r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")]), sorted(tr.EVENT_NAMES))
+            r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")]), sorted(execution))
+        with open(os.path.join(ROOT, "docs", "adr", "0088-decision-provenance.md"), encoding="utf-8") as f:
+            adr88 = f.read()
+        table = adr88[adr88.index("| Event | Meaning |"):adr88.index("`decision_id` is")]
+        rows = re.findall(r"^\| `([a-z]+\.[a-z]+)`(?: / `([a-z]+\.[a-z]+)`)?", table, re.M)
+        self.assertEqual(sorted(n for row in rows for n in row if n), sorted(tr.DECISION_EVENTS))
+        self.assertEqual(len(tr.EVENT_NAMES), len(set(tr.EVENT_NAMES)))
         self.assertEqual(set("started ok failed blocked skipped unknown not_recorded".split()), set(tr.OP_STATUSES))
         self.assertEqual(set("job agent reviewer guard gate person bot".split()), set(tr.ACTOR_KINDS))
 

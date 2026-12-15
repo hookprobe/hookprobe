@@ -3,7 +3,10 @@
 """Factory trace contract (ADR 0085, step T0): the event envelope, ids, the hash chain, the validator, the merge,
 the schema-1 projection, and a read-only reconstruction of a past run from GitHub's records.
 
-    trace.py validate [--expect-producers a,b] FILE...   every rule of ADR 0085 D2/D5/D7/D8/D9 and the acceptance table
+    trace.py validate [--expect-producers a,b] [--deny F] FILE...
+                                                         every rule of ADR 0085 D2/D5/D7/D8/D9 and the acceptance
+                                                         table, and the ADR 0088 D2 decision rules (--deny: the
+                                                         operator's keyword file, checked against evidence.admitted)
     trace.py merge --out F FILE...                       one trace from per-producer files, ordered, duplicates dropped
     trace.py head FILE                                   the head digest of a (merged) trace
     trace.py schema1 FILE                                the schema-1 projection of every event, one per line
@@ -70,11 +73,15 @@ EVENT_NAMES = (
     "pr.opened", "human.merged", "human.closed",
     "budget.checked", "lesson.proposed", "trace.incomplete",
     "artifact.built", "artifact.signed",
+    # ADR 0088 D1: decision provenance (how a decision was made), all with attrs.decision_id and attrs.provenance
+    "decision.opened", "alternative.proposed", "evidence.admitted", "experiment.completed", "objection.raised",
+    "decision.revised", "decision.accepted", "decision.rejected", "decision.superseded",
 )
 OP_STATUSES = ("started", "ok", "failed", "blocked", "skipped", "unknown", "not_recorded")
 ACTOR_KINDS = ("job", "agent", "reviewer", "guard", "gate", "person", "bot")
-RUN_KINDS = ("factory", "heal", "ci", "metal", "release")
+RUN_KINDS = ("factory", "heal", "ci", "metal", "release", "decision")
 JOB_KINDS = ("factory", "heal")   # the kinds a factory.yml / autoheal.yml job (JobTrace) is
+JOB_RUN_KINDS = JOB_KINDS         # the same: the kinds a workflow job emits (job-start / emit / job-end)
 CREDENTIAL_SCOPES = ("api_key", "gateway")
 COST_STATUSES = ("measured", "estimated", "free_unmetered", "unreported")
 COST_FIELDS = ("provider_reported", "client_estimated", "billed", "status")
@@ -112,10 +119,12 @@ PRODUCER_RX = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 UTC_RX = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$")
 # A2.1: a pull request run is `change:<pr>`, a push run `commit:<full sha>` (ci, metal and release runs).
 CHANGE_RX = re.compile(r"^(change:[1-9][0-9]{0,8}|commit:[0-9a-f]{40})$")
+DECISION_ID_RX = re.compile(r"^(adr:[0-9]{4}(/[A-Za-z0-9][A-Za-z0-9.-]{0,15})?|decision:[0-9]+)$")
 CORRELATION_RX = {"factory": re.compile(r"^issue:[0-9]+$"), "heal": re.compile(r"^signature:\S+$"),
-                  "ci": CHANGE_RX, "metal": CHANGE_RX, "release": CHANGE_RX}
+                  "ci": CHANGE_RX, "metal": CHANGE_RX, "release": CHANGE_RX, "decision": DECISION_ID_RX}
 CORRELATION_FORM = {"factory": "issue:<n>", "heal": "signature:<s>", "ci": "change:<pr> or commit:<sha>",
-                    "metal": "change:<pr> or commit:<sha>", "release": "change:<pr> or commit:<sha>"}
+                    "metal": "change:<pr> or commit:<sha>", "release": "change:<pr> or commit:<sha>",
+                    "decision": "adr:<NNNN>, adr:<NNNN>/<amendment> or decision:<issue>"}
 # A2.1 the join key: attrs.subject of run.claimed, {commits: [full sha, at most SUBJECT_MAX], pr: int >= 1 | null}.
 # Optional on a factory or heal run, required on the kinds A2 added (their run.claimed says what they are about).
 SUBJECT_FIELDS = ("commits", "pr")
@@ -150,6 +159,22 @@ _SUBSTRATE_ORDER = ("host", "qemu")
 
 
 LESSON_ID_RX = re.compile(r"^\d{4}$")   # docs/factory/lessons/NNNN-*.md (ADR 0084 D6)
+
+# ADR 0088 D1/D2: decision provenance. A recommendation is never a decision: only a person's own act (the merge of
+# the pull request that changed the status line, or an APPROVED review) accepts, rejects or supersedes.
+DECISION_EVENTS = ("decision.opened", "alternative.proposed", "evidence.admitted", "experiment.completed",
+                   "objection.raised", "decision.revised", "decision.accepted", "decision.rejected",
+                   "decision.superseded")
+GOVERNANCE_EVENTS = ("decision.accepted", "decision.rejected", "decision.superseded")
+PROVENANCES = ("observed", "reconstructed", "inferred")
+INFERABLE = ("alternative.proposed", "objection.raised")   # read from prose; always shown as such
+BY_ACT_KINDS = ("merge", "review")
+BY_ACT_REQUIRED = ("kind", "pr", "by")
+BY_ACT_OPTIONAL = ("commit", "github_merge_commit", "review", "state", "merged_at")
+# A person's login: no `[bot]` suffix, no leading or trailing hyphen (GitHub's rules, at most 39 characters).
+PERSON_LOGIN_RX = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+# Where a reconstructed event came from: a commit, a pull request, a review, or a trace.
+SOURCE_RX = re.compile(r"^(commit:[0-9a-f]{40}|pr:[0-9]+|review:[A-Za-z0-9_=-]{1,100}|trace:trc_[0-9a-f]{32})$")
 
 
 def gate_substrate(gates) -> tuple:
@@ -440,8 +465,103 @@ def _artifact_signed(where: str, attrs: dict, actor: dict) -> list:
     return out
 
 
-def event_problems(ev, where: str = "event") -> list:
-    """Every reason one event (already parsed) is not a valid v1 envelope. Rules within one event only."""
+def load_deny(path: str) -> list:
+    """ADR 0088 D2: the operator's deny-list of confidential topics, keywords only, one per line (`#` comments).
+    Where it lives is an open operator item: it is passed in, never committed with the tools."""
+    with open(path, encoding="utf-8") as f:
+        words = [ln.split("#", 1)[0].strip() for ln in f]
+    return [w for w in words if w]
+
+
+def denied(text, deny) -> list:
+    """The deny-list keywords `text` matches (case-insensitive, whole words)."""
+    t = str(text or "")
+    return [w for w in deny or () if re.search(r"(?<![A-Za-z0-9])" + re.escape(w) + r"(?![A-Za-z0-9])", t, re.I)]
+
+
+def _strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _strings(v)
+
+
+def _by_act(where: str, act, actor_id) -> list:
+    """D2: a governance event names the person's own act, and the act is that person's."""
+    if not isinstance(act, dict):
+        return [f"{where}: without attrs.by_act, the person's own act (a merge or an APPROVED review) (ADR 0088 D2)"]
+    out = _keys(f"{where}.attrs.by_act", act, BY_ACT_REQUIRED, BY_ACT_OPTIONAL)
+    kind = act.get("kind")
+    if "merged_at" in act and not (isinstance(act["merged_at"], str) and UTC_RX.match(act["merged_at"])):
+        out.append(f"{where}.attrs.by_act.merged_at: must be RFC 3339 UTC (…Z)")
+    if kind not in BY_ACT_KINDS:
+        out.append(f"{where}.attrs.by_act.kind: must be one of {', '.join(BY_ACT_KINDS)}")
+    if not _is_int(act.get("pr")) or act["pr"] < 1:
+        out.append(f"{where}.attrs.by_act.pr: must be the pull request number")
+    if kind == "merge" and not (isinstance(act.get("commit"), str) and SHA_RX.match(act["commit"])):
+        out.append(f"{where}.attrs.by_act.commit: a merge act names its commit (40 hex)")
+    if "github_merge_commit" in act and not (isinstance(act["github_merge_commit"], str)
+                                             and SHA_RX.match(act["github_merge_commit"])):
+        out.append(f"{where}.attrs.by_act.github_merge_commit: must be 40 hex")
+    if kind == "review" and not (isinstance(act.get("review"), str) and act["review"]):
+        out.append(f"{where}.attrs.by_act.review: a review act names the review id")
+    if kind == "review" and act.get("state") != "APPROVED":
+        out.append(f"{where}.attrs.by_act.state: a review act must be an APPROVED review")
+    if act.get("by") != actor_id:
+        out.append(f"{where}: attrs.by_act.by ({act.get('by')!r}) is not the actor ({actor_id!r}): "
+                   "the act does not resolve to that person (ADR 0088 D2)")
+    return out
+
+
+def decision_problems(ev, where: str, deny=None) -> list:
+    """ADR 0088 D1/D2, for an event already valid as an envelope."""
+    name, r, a = ev["op"]["name"], ev["run"], ev["actor"]
+    attrs = ev.get("attrs") or {}
+    out = []
+    prov = attrs.get("provenance")
+    if "provenance" in attrs and prov not in PROVENANCES:
+        out.append(f"{where}.attrs.provenance: must be one of {', '.join(PROVENANCES)}")
+    if prov == "reconstructed" and not (isinstance(attrs.get("source"), str) and SOURCE_RX.match(attrs["source"])):
+        out.append(f"{where}: provenance reconstructed without attrs.source (commit:<sha>, pr:<n>, review:<id> "
+                   "or trace:<id>) (ADR 0088 D2)")
+    if prov == "observed" and ev["producer"] == "reconstruct":
+        out.append(f"{where}: a reconstruction marks an event observed (ADR 0088 D4)")
+    if "revision" in attrs and not (isinstance(attrs["revision"], str) and SHA_RX.match(attrs["revision"])):
+        out.append(f"{where}.attrs.revision: must be the ADR file's git blob id (40 hex)")
+    if name not in DECISION_EVENTS:
+        return out
+    if r["kind"] != "decision":
+        out.append(f"{where}: {name} outside a decision run (run.kind decision)")
+    did = attrs.get("decision_id")
+    if not (isinstance(did, str) and DECISION_ID_RX.match(did)):
+        out.append(f"{where}: {name} without attrs.decision_id ({CORRELATION_FORM['decision']}) (ADR 0088 D1)")
+    elif r["kind"] == "decision" and did != r["correlation_id"] and not did.startswith(r["correlation_id"] + "/"):
+        out.append(f"{where}: attrs.decision_id {did} is not this run's decision {r['correlation_id']}")
+    if prov is None:
+        out.append(f"{where}: {name} without attrs.provenance (observed, reconstructed or inferred) (ADR 0088 D2)")
+    elif prov == "inferred" and name not in INFERABLE:
+        out.append(f"{where}: provenance inferred is allowed only for {' and '.join(INFERABLE)} (ADR 0088 D2)")
+    if name in GOVERNANCE_EVENTS:
+        if a["kind"] != "person" or not (isinstance(a["id"], str) and PERSON_LOGIN_RX.match(a["id"])):
+            out.append(f"{where}: {name} needs a person's login as its actor; no agent, bot, job or workflow can "
+                       "accept, reject or supersede (ADR 0088 D2)")
+        else:
+            out += _by_act(where, attrs.get("by_act"), a["id"])
+    if name == "evidence.admitted" and deny:
+        hits = sorted({w for t in list(_strings(attrs)) + list(ev.get("evidence") or ()) for w in denied(t, deny)})
+        if hits:
+            out.append(f"{where}: evidence.admitted matches the deny-list ({len(hits)} keyword(s)); such evidence "
+                       "enters only by digest and a neutral label (ADR 0088 D2)")
+    return out
+
+
+def event_problems(ev, where: str = "event", deny=None) -> list:
+    """Every reason one event (already parsed) is not a valid v1 envelope. Rules within one event only. `deny`:
+    the ADR 0088 deny-list keywords (load_deny), checked against evidence.admitted."""
     out = _keys(where, ev, REQUIRED, OPTIONAL)
     if not isinstance(ev, dict) or any(k not in ev for k in REQUIRED):
         return out
@@ -528,6 +648,7 @@ def event_problems(ev, where: str = "event") -> list:
     # fields are not required of a step nobody captured, but anything that IS stated must still be honest)
     name, status = op["name"], op["status"]
     captured = status != NOT_RECORDED
+    out += decision_problems(ev, where, deny)
     if "cost" in attrs:
         out += _cost(f"{where}.attrs", attrs["cost"])
     if "substrate" in attrs:
@@ -620,7 +741,7 @@ def _merge_key(ev: dict):
     return (_when(ev["time"]["occurred_at"]), ev["producer"], ev["seq"])
 
 
-def validate(lines, expected_producers=None, across=True) -> list:
+def validate(lines, expected_producers=None, across=True, deny=None) -> list:
     """Every problem with a trace file (one producer's, or a merged one). Empty list = valid. Problems that say a
     trace is incomplete start with `incomplete:` (D8: a missing producer is flagged, never silently accepted).
     `across` False skips the one rule that needs other producers' events (a judged patch was produced by some
@@ -630,7 +751,7 @@ def validate(lines, expected_producers=None, across=True) -> list:
     for i, raw, ev in parsed:
         if ev is None:
             continue
-        p = event_problems(ev, f"line {i}")
+        p = event_problems(ev, f"line {i}", deny)
         if p:
             out += p
             continue
@@ -2272,6 +2393,8 @@ def main(argv=None) -> int:
     vp.add_argument("--expect-producers", default="", help="comma-separated producers that must appear")
     vp.add_argument("--one-job", action="store_true",
                     help="one job's file before the merge: a judged patch may come from another job's patch.created")
+    vp.add_argument("--deny", metavar="FILE",
+                    help="ADR 0088 D2: keywords of confidential topics, one per line; evidence.admitted must not match")
     vp.add_argument("files", nargs="+")
     mp = sub.add_parser("merge")
     mp.add_argument("--out", required=True)
@@ -2342,10 +2465,11 @@ def main(argv=None) -> int:
         return _job_cmd(a)
     if a.cmd == "validate":
         expect = [p for p in a.expect_producers.split(",") if p]
+        deny = load_deny(a.deny) if a.deny else None
         bad = 0
         for path in a.files:
             try:
-                probs = validate(read_lines(path), expect, across=not a.one_job)
+                probs = validate(read_lines(path), expect, across=not a.one_job, deny=deny)
             except OSError as e:
                 probs = [f"cannot read: {e}"]
             for p in probs:

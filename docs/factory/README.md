@@ -964,6 +964,36 @@ commit); `artifact.built` (`name`, `sha256`, `size`) and `artifact.signed` (acto
 The factory's own `run.claimed` sets no subject yet (it knows no pull request at the claim; its `pr.opened` already
 names the pull request). Tests: `tools/factory/tests/test_trace_identity.py`.
 
+## Decision provenance (ADR 0088)
+
+**Proof of concept built 2026-12-15, awaiting the operator's review (ADR 0088 D4).** A factory trace records how
+a run executed; a decision trace records how the project decided: the ADR's revisions, the evidence it cites,
+objections, the person's acceptance and what later extends or supersedes it. Nine event names in the same
+envelope (`decision.opened`, `alternative.proposed`, `evidence.admitted`, `experiment.completed`,
+`objection.raised`, `decision.revised`, `decision.accepted`, `decision.rejected`, `decision.superseded`), run kind
+`decision`, correlated by `adr:<NNNN>`, `adr:<NNNN>/<amendment>` or `decision:<issue>`.
+
+    python3 -I tools/factory/decisions.py reconstruct --adr 0084 --out /tmp/d   # git + gh pr view, read-only
+    python3 -I tools/factory/decisions.py show --trace /tmp/d/trace.jsonl        # a timeline, provenance per line
+    python3 -I tools/factory/trace.py validate [--deny FILE] /tmp/d/trace.jsonl
+
+What `trace.py validate` enforces (ADR 0088 D2):
+
+- `decision.accepted`, `decision.rejected` and `decision.superseded` need a `person:<login>` actor and an
+  `attrs.by_act` naming that person's own act (`merge`: the commit and pull request; `review`: an APPROVED
+  review id). An agent, bot or job actor, or an act by someone else, is invalid.
+- Every decision event has `attrs.provenance`: `observed`, `reconstructed` (with `attrs.source`: `commit:`,
+  `pr:`, `review:` or `trace:`) or `inferred` (only for `alternative.proposed` and `objection.raised`). A
+  reconstruction never marks an event observed.
+- `--deny FILE`: keywords of confidential topics, one per line. An `evidence.admitted` whose text matches is
+  refused; such evidence enters only by digest and a neutral label. Where the operator keeps this file is still
+  open (ADR 0088, open item 1); none is committed.
+
+`reconstruct` never guesses who decided: offline (`--offline`), or when `gh` cannot say who merged the pull
+request that changed the status line, it writes no acceptance and the trace ends with `trace.incomplete`. The
+first reconstruction, ADR 0084, is in [`decisions/adr-0084/`](decisions/adr-0084/README.md). Tests:
+`tools/factory/tests/test_decisions.py`.
+
 ## Lessons (`lessons/`)
 
 One file per lesson, named `NNNN-short-slug.md`. A lesson is something a past run or review showed, with the
