@@ -95,8 +95,8 @@ The evidence shows these happened; the text says they have not:
 |---|---|---|
 | D1 | ✅ **Decided 2026-12-15** (#2487). ADR 0085 and ADR 0087 status | accept both (built and live); or keep Proposed with a reason |
 | D2 | ✅ **Decided 2026-12-15** (#2487). **ADR 0084's exit test is due.** It says D6 (lessons) is revisited if the repeated-signature test cannot be shown by F6. F6 is done; no heal model run exists, so it cannot be shown. | extend the deadline to "after the first N real heal runs" (recommended: no failure has occurred to measure); or revisit D6 now |
-| D3 | 🟡 **Design proposed 2026-12-15** (ADR 0085 Amendment A1). Long-term trace and artifact store (ADR 0085 Open 1) | see phase 2 |
-| D4 | 🟡 **Design proposed 2026-12-15** (ADR 0085 Amendment A1). Signed trace checkpoints and who holds the key (ADR 0085 Open 2) | see phase 2 |
+| D3 | ✅ **Decided 2026-12-15** (ADR 0085 Amendment A1, #2500). Long-term trace and artifact store (ADR 0085 Open 1) | see phase 2 |
+| D4 | ✅ **Decided 2026-12-15** (ADR 0085 Amendment A1, #2500). Signed trace checkpoints and who holds the key (ADR 0085 Open 2) | see phase 2 |
 | D5 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Reviewer read access to the repository | keep diff-only (recommended until S3 is answered); or read-only file access |
 | D6 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). A token so the cleanup finder labels its own issues | keep a person in the loop (recommended for now); or a fine-grained token |
 | D7 | ✅ **Decided 2026-12-15 as recommended** (ADR 0084). Enforce the declared path set as scope (O6) | warn in the PR body only (recommended); or block |
