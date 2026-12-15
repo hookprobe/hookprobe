@@ -62,22 +62,12 @@ session is changing, see §5), `onboarding/**` (same caveat), `tools/{flash,diag
 `appliance/**`, `docs/**` except `docs/adr/`, `os/{drivers,networking,security,provisioning}/`
 index READMEs, `assets/**`.
 
-## 5. Task ownership registry
+## 5. Task ownership registry (retired 2026-12-15)
 
-Check here before starting anything. One owner per file set.
-
-| Work | Owner | Branch | Paths | State |
-|---|---|---|---|---|
-| heqk kernel | homepods | various | `os/kernel/**` | active |
-| Sealed evidence export (HQX3) + ADR 0066 | session "Hookprobe isolated branch setup" | `feat/sealed-evidence-export` | `onboarding/enrollment/evidence-export/`, `docs/adr/0066-sealed-evidence-export.md` | committed locally, not merged |
-| Mission Control explainability (Dig deeper drawer, Case card, QSecBit band, Shield audit) | session "Hookprobe isolated branch setup" | `feat/mc-explainability` (main checkout, 6 commits, local) | `os/mission-control/src/store/{explain,qsecbitLive}.ts`, `src/components/{DigDeeper,IncidentExplain,QsecbitBand,Drawer,IncidentApp,MissionControlApp,ShieldApp}.tsx`, `src/styles/pro.css` (end block), `src/store/{mock,live}.ts`, `src/components/{AppRail,App,TopBar}.tsx`, `src/styles/{global,layer0}.css` (appended lines), `package.json`, `tests/unit/`, `docs/adr/notes/2026-11-17-mc-explainability-payload.md` | committed locally, not merged |
-| Engineering audit + backlog | this agent | `agent/engineering-audit` | `docs/autonomous-agent/**` | merged (#1269) |
-| AB-09/10 Investigate honest states | this agent | `agent/mc-investigate-honest` | `src/components/InvestigateApp.tsx`, `tests/ui/specs/investigate-honest.mjs` | pushed, PR #1299 (draft) |
-| AB-12 notBuilt gate | this agent | `agent/mc-intel-honest` | `src/components/{Gate,GetOnlineApp,ProtectApp}.tsx`, `tests/ui/specs/gate-not-built.mjs` | merged (#1298) |
-| AB-11 Remove all owner rules | this agent | `agent/mc-revoke-all` | `src/components/{ProtectApp,RevokeAllPlan}.tsx`, `src/store/ownerRules.ts`, `tests/ui/specs/revoke-all.mjs` | merged (#1281) |
-| AB-06 package.json description | this agent | `agent/mc-pkg-description` | `os/mission-control/package.json` | merged (#1280) |
-| AB-17 docs corrections | this agent | `agent/docs-ab17` | `docs/design/{heqk-parity-gaps,mission-control-ui-requirements}.md`, `os/provisioning/README.md`, `tools/{flash,provisioning}/README.md`, `appliance/waveshare-dual-eth/README.md` | merged (#1279) |
-| AB-05 Copilot AI-models link | this agent | `agent/mc-honest-states` | `src/components/{CommandPalette,AdministrationApp}.tsx`, `tests/ui/specs/pro-workspace-admin.mjs` | merged (#1268) |
+Retired by the operator (ADR 0084, decision D8 of 2026-12-15). Its hand-kept table was last current in
+November 2026; it is in git history. Factory runs are governed by the overlap checks (an open `factory/*` or
+`autofix/*` pull request touching the same file blocks a run, at the claim and before a push; see
+`docs/factory/README.md`, "Path overlap"). People and sessions coordinate through pull requests.
 
 ## 6. Working-copy rules
 
