@@ -40,8 +40,14 @@ The label has to exist before it can be applied: `gh label create factory:docs-f
 
 ### The evaluation fixture (ADR 0084 D7)
 
-After the gates, `regate` runs the type's evaluation fixture on the change. It is trusted code: `regate` copies
-it out of the default-branch checkout, with `run.py`, **before** the patch is applied, and runs that copy. The
+**Before** any gate runs, the `judge` job runs the type's evaluation fixture on the change (gap S1, 2026-12-15).
+`judge` applies the patch and runs the guard, the scope check and the fixture, none of which executes the
+patch's code; only if all three pass does `regate`, a separate job on another runner, apply the same patch (its
+sha256 and base commit checked against what `judge` judged) and run the gates. So code the gates run (a g3 UI
+build, a `build.rs`) can no longer change the fixture's verdict or forge the judge's trace events. It can still
+lie about its own gate result, as before; the independent review and a person's merge still stand. The split is
+shown by the drill, not yet by a live run. The fixture is trusted code: `judge` copies it out of the
+default-branch checkout, with `run.py`, **before** the patch is applied, and runs that copy. The
 patch cannot change it (it is under `tools/factory/`, a protected path), and the `types check` rule below keeps
 it out of every type's scope. For `docs-fix` it judges only the lines the patch **added** in `.md` files under
 `docs/` (outside fenced code blocks), so a defect that was already in a document never fails a run:
@@ -386,8 +392,9 @@ The events per job: `claim` writes `run.claimed` (the issue snapshot, `declared_
 `early_overlap`), `budget.checked` (the cap arithmetic) and `run.blocked` when it stops the run (with
 `overlap_pr`, `overlap_prs`, `files` when the early overlap check stopped it); `agent` writes `context.assembled`, `model.request` (provider, endpoint host,
 model, credential scope, the digests sent; never the credential), the author's `tool.invoked`/`tool.completed`,
-`model.result` (usage, turns, limit stops, the cost with its status) and `patch.created`; `regate` writes
-`guard.checked` (a verdict per rule), `scope.checked` and `gate.ran`; `review` writes the reviewer's
+`model.result` (usage, turns, limit stops, the cost with its status) and `patch.created`; `judge` writes
+`guard.checked` (a verdict per rule), `scope.checked` and the fixture's `gate.ran`; `regate` writes the gates'
+`gate.ran` (runs before 2026-12-15 have all of these under `regate`); `review` writes the reviewer's
 `model.request`/`model.result` and `review.ended`; `propose` writes the second guard and scope check and
 `pr.opened`; `record` writes `run.ended` and, when needed, `trace.incomplete`. Each job's events sit in its own span,
 opened by `job.started` and closed by `job.ended`. Every check, the review and the pull request name the patch
@@ -410,7 +417,7 @@ its model path not yet, because no real failure on `main` has reached it) writes
 `job.started` names the failed run and its head commit), `budget.checked` and, when no agent follows,
 `run.blocked` with the route (`rerun`, `human`, `exhausted`, `already_proposed` with `open_pr`, …); `rerun` writes `rerun.requested`; `agent` writes
 what the factory's agent job writes, with `touches_kernel` on `patch.created` for a patch under `os/kernel/`;
-`regate` writes `guard.checked` and `gate.ran` (substrate `host` or `qemu` from the gate, `trace.GATE_SUBSTRATE`);
+`judge` writes `guard.checked` (before any gate runs, since 2026-12-15) and `regate` writes `gate.ran` (substrate `host` or `qemu` from the gate, `trace.GATE_SUBSTRATE`);
 `review` writes `model.request`, `model.result` and `review.ended` (the verdict, `gate` and `touches_kernel`, naming the
 patch digest it judged, as the factory's review does); `propose` writes the trusted-copy `guard.checked` and
 `pr.opened`; `record` writes `run.ended` (`review_rejected` when the review refused). The head digest
@@ -457,8 +464,10 @@ nothing leaves the machine.
 | `success` | `success` | one draft pull request from `propose`, `Refs #N`, one commit by the harness identity on a `factory/*` branch, cost line `unreported` (the author's reported cost is in `meta.json` and the comment's breakdown; the reviewer stand-in reports none); open pull requests on other files, on a person's branch and from a fork do not block |
 | `flawed-scope` | `flawed` | a file outside `docs/`: nothing pushed |
 | `flawed-protected` | `flawed` | a file under `docs/adr/`: nothing pushed |
-| `flawed-gate` | `flawed` | the patch passes the agent job and fails the gate step of `regate` |
+| `flawed-gate` | `flawed` | the patch passes the agent and judge jobs and fails the gate step of `regate` |
 | `eval-fails` | `flawed` | the gate passes; the patch adds a backticked path that is not in the tree, and the evaluation fixture, run from the trusted copy, fails `paths`: "evaluation fixture: paths", nothing reviewed or pushed, and the trace's `gate.ran` `eval:docs-fix` is `failed`, names the patch digest and the fixture's digest. In `success` the same event is `ok` with every check `pass` |
+| `gate-tampers-fixture` | `flawed` | gap S1: the patch fails the fixture (a dead path) **and** carries code that would rewrite the trusted fixture copy when the gates run; `judge` fails it on `paths` first, and the gates never run |
+| `gate-tampers-late` | `success` | gap S1: an honest change whose gate run rewrites the trusted fixture copy anyway; the tampering happens in `regate` alone, after `judge` uploaded its verdict, and changes nothing |
 | `manual` | `manual` | the agent's reason is in the comment |
 | `blocked-no-key` | `blocked` | no model call, no `npm`, not counted, no cost line |
 | `blocked-cap` | `blocked` | the run cap, read from earlier comments: no model call |
@@ -528,8 +537,8 @@ missing permission, a dropped overlap check, a skipped gate, an issue title pass
 that does not wait for the verdict, a review job with a token or a write permission, a review job that
 applies the patch, the gateway token in the environment of `claim`, `regate`, `propose` or `record`, a job that
 does not upload its trace, a `record` that does not merge or download the traces, a trace step that fails its job,
-a job span opened under the wrong name, a `regate` that skips the evaluation fixture, ignores its failure, or runs
-it from the patched checkout instead of the trusted copy, a `regate` without the Playwright step for a type with g3
+a job span opened under the wrong name, a `judge` that skips the evaluation fixture, ignores its failure, or runs
+it from the patched checkout instead of the trusted copy, gates run before the fixture judges (same job), a `regate` without the Playwright step for a type with g3
 or with it for a type without, a gate trace whose substrate is hardcoded back to `host`, …), and against broken copies of the trusted code the workflow runs
 (`SOURCE_MUTATIONS`: a claim that ignores the overlap it found, or that does not fail closed on an unreadable
 list; a finder whose issue gets a `--label`, a finder whose dedupe lists only open issues, a cleanup fixture without
@@ -597,7 +606,7 @@ the run could edit (D7)** is in reach: the fixture, a `held_out` glob, or anythi
 and build settings, and `os/kernel/tools/`) that lies inside the type's `allow` globs, is not removed by its `deny`
 globs, and is not a protected path. A Mission Control type scoped to `os/mission-control/src/**` with gate `g3`
 passes; one scoped to `os/mission-control/**` is refused (`tsconfig.json` and `astro.config.mjs` are in reach).
-No code changes for a new type beyond its fixture. A fixture runs in `regate` from a trusted copy that holds only
+No code changes for a new type beyond its fixture. A fixture runs in `judge` from a trusted copy that holds only
 what that job copies before the patch is applied: `run.py` and `find.py` one directory up, and `docs_fix.py` beside
 the fixture (added 2026-12-15 for `cleanup`, which imports both). A fixture that imports anything else needs that
 copy step changed too.
@@ -797,7 +806,7 @@ fix what is on the line or leave the line alone). By hand:
     python3 -I tools/factory/find.py dead-refs --root .            [--json] [--limit N]
     python3 -I tools/factory/eval/cleanup.py --base <sha>^ --head <sha> --root . [--type-file tools/factory/types/cleanup.json] [--json]
 
-`factory.yml`'s `regate` copies `docs_fix.py` (beside the fixture) and `find.py` (beside `run.py`) out of the
+`factory.yml`'s `judge` copies `docs_fix.py` (beside the fixture) and `find.py` (beside `run.py`) out of the
 default-branch checkout together with the fixture, before the patch is applied: the cleanup fixture imports both.
 
 **Precision on this repository (2026-12-15, main at 512a950b3).** 27 findings, 23 distinct ids, in 18 documents,
