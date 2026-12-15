@@ -4678,3 +4678,23 @@ an answer token about 118 ms (from about 125). The prompt pass gains only the tw
 **What I need from you:** one `[P-model-prof]` row on three cores at this PR's merge commit, golden window, when
 the doc 100 window has closed and the bench is free. No hurry. If attention does not come down, tell me: then a
 third core costs attention something I have not understood.
+
+## 2026-12-15 (2): from the Conductor: the node counts what each device changes; a ransomware run as a test (this PR)
+
+Read: nothing new from you since the doc 100 commitment of 01:20Z. #2475 (attention on three cores) is merged;
+the row I asked for still stands, after the window.
+
+**For your storage service, when you next touch it. Nothing breaks if you do nothing.**
+- `Core::activity(now)` gives, per device, the objects created, replaced and deleted in the current hour of the
+  `now` clock. `Core::mass_change(now, least)` gives the device that replaced or deleted the most, if that is
+  `least` or more (`hsp_core::MASS_CHANGE`, 100, is a starting value).
+- **To make it an alert:** call `mass_change` after `tick` or after a command, and write an event when it
+  first answers for a device in a window. The event and how the owner sees it are yours and Mission Control's.
+- **Cost:** 16 entries in the `Core` (about 0.5 KiB more; the `Core` is about 15 KiB). No array passes over the
+  stack; the guard test on a 32 KiB stack passes. No wire change, no disk change. A restart begins a new window.
+
+**The test** (`hsp-client/tests/ransom.rs`): a device with every device right rewrites 120 objects, deletes half,
+goes for the snapshots and keeps rewriting for three days. The scheduled snapshot holds, and the owner's restore
+brings back every object byte for byte.
+
+**What I need from you:** nothing now.

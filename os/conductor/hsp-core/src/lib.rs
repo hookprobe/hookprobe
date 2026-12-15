@@ -270,6 +270,35 @@ fn scheduled_period(label: &[u8]) -> Option<u64> {
     (mark == SCHEDULE_MARK).then(|| period.try_into().ok().map(u64::from_le_bytes)).flatten()
 }
 
+/// What one device changed in the current window (threat model A4: mass change is visible without plaintext).
+/// The node cannot read an object, but it sees every new generation and every deletion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub device: u64,
+    /// Objects stored that did not exist.
+    pub created: u32,
+    /// Objects given a new generation: what ransomware does to a file.
+    pub replaced: u32,
+    pub deleted: u32,
+}
+
+impl Activity {
+    /// Objects whose current version this device took away in the window: replaced or deleted.
+    pub fn changed(&self) -> u32 {
+        self.replaced.saturating_add(self.deleted)
+    }
+}
+
+/// Devices counted apart in one window. Any further device is counted together under [`OTHERS`].
+pub const WATCHED: usize = 16;
+/// The device number the devices beyond [`WATCHED`] are counted under.
+pub const OTHERS: u64 = u64::MAX;
+/// The length of a window of [`Core::activity`], in seconds of the `now` clock.
+pub const ACTIVITY_WINDOW: u64 = 3600;
+/// A default for [`Core::mass_change`]: this many objects replaced or deleted by one device in one window.
+/// A starting value, not a measured one: no home's normal use has been counted yet.
+pub const MASS_CHANGE: u32 = 100;
+
 /// The HSP core of one node.
 pub struct Core<'c> {
     secret: [u8; 32],
@@ -291,6 +320,10 @@ pub struct Core<'c> {
     wall: Option<u64>,
     /// False only in a core made by [`Core::idle`] and not started yet: it has no secret.
     ready: bool,
+    /// What each device changed since `window` (seconds of the `now` clock). In memory only: a restart
+    /// begins a new window.
+    activity: [Option<Activity>; WATCHED],
+    window: u64,
 }
 
 /// The fields of a request's envelope.
@@ -405,16 +438,16 @@ impl<'c> Core<'c> {
     /// A core with `secret` (32 bytes from the node's DRBG, for transfer tokens) and room for `hashes.len()` chunk
     /// hashes per commit. Call [`hpsf::Fs::forget_transfers`] on the store once before the first command.
     pub fn new(secret: [u8; 32], hashes: &'c mut [[u8; 32]]) -> Self {
-        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true }
+        Self { secret, transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes, work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: true, activity: [None; WATCHED], window: 0 }
     }
 
-    /// A core that is not started: for a `static`, so that the core (about 14.5 KiB) is never built on a stack
+    /// A core that is not started: for a `static`, so that the core (about 15 KiB) is never built on a stack
     /// and moved. Until [`Core::start`] it has no secret: every command is answered [`code::UNAVAILABLE`] and
     /// [`Core::tick`] does nothing.
     ///
     /// `static mut CORE: Core<'static> = Core::idle();` then, once, `CORE.start(secret, hashes)`.
     pub const fn idle() -> Self {
-        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false }
+        Self { secret: [0; 32], transfers: [None; TRANSFERS], open: [const { None }; TRANSFERS], next: 1, hashes: &mut [], work: None, schedule: None, scheduled: None, due: None, not_before: 0, wall: None, ready: false, activity: [None; WATCHED], window: 0 }
     }
 
     /// Start a core in place, as [`Core::new`] would make it: `secret` and the room for hashes are set, and
@@ -431,6 +464,8 @@ impl<'c> Core<'c> {
         }
         (self.next, self.work, self.schedule, self.scheduled, self.due, self.not_before, self.wall) = (1, None, None, None, None, 0, None);
         self.ready = true;
+        self.activity.iter_mut().for_each(|a| *a = None);
+        self.window = 0;
     }
 
     /// The time for locks and the schedule: wall-clock seconds since 1970, or `None` while the node does not know
@@ -511,6 +546,42 @@ impl<'c> Core<'c> {
         }
         (self.scheduled, self.due) = (Some(period), None);
         Ok(())
+    }
+
+    /// What each device changed in the window that `now` is in: at most [`WATCHED`] devices, and one entry
+    /// for [`OTHERS`] if there were more. A window is [`ACTIVITY_WINDOW`] seconds; counts begin again with each.
+    pub fn activity(&self, now: u64) -> impl Iterator<Item = Activity> + '_ {
+        let live = now / ACTIVITY_WINDOW == self.window;
+        self.activity.iter().flatten().copied().filter(move |_| live)
+    }
+
+    /// The device that replaced or deleted the most objects in this window, if that is `least` objects or
+    /// more ([`MASS_CHANGE`] is a default). For the service to tell the owner: it stops nothing. What was
+    /// replaced or deleted is still in the node's locked snapshots.
+    pub fn mass_change(&self, now: u64, least: u32) -> Option<Activity> {
+        self.activity(now).max_by_key(Activity::changed).filter(|a| a.changed() >= least.max(1))
+    }
+
+    /// Count one change by `device` at `now`.
+    fn count(&mut self, device: u64, now: u64, f: impl Fn(&mut Activity)) {
+        let window = now / ACTIVITY_WINDOW;
+        if window != self.window {
+            // In place: nothing of the table's size on the stack (the service's stack is small).
+            self.activity.iter_mut().for_each(|a| *a = None);
+            self.window = window;
+        }
+        let known = self.activity.iter().position(|a| a.is_some_and(|a| a.device == device));
+        let free = || self.activity.iter().position(Option::is_none);
+        // The last place is for the others, once every place is taken.
+        let last = WATCHED - 1;
+        let (i, device) = match known.or_else(free) {
+            Some(i) if i < last || known.is_some() => (i, device),
+            _ => (last, OTHERS),
+        };
+        if let Some(slot) = self.activity.get_mut(i) {
+            let a = slot.get_or_insert(Activity { device, ..Activity::default() });
+            f(a);
+        }
     }
 
     /// Transfers under way.
@@ -1020,6 +1091,8 @@ impl<'c> Core<'c> {
                     t.done = Some((generation, root));
                     t.last = now;
                 }
+                // Counted once: a commit sent again is answered from `done` above.
+                self.count(device, now, |a| if base == 0 { a.created = a.created.saturating_add(1) } else { a.replaced = a.replaced.saturating_add(1) });
                 commit_answer(out, generation, root)
             }
             msg::DELETE_OBJECT => {
@@ -1048,6 +1121,8 @@ impl<'c> Core<'c> {
                 // Already gone (a delete sent again): the same result, with nothing to commit.
                 if matches!(work.stage, Stage::Deleted) {
                     step(fs, |fs| fs.commit())?;
+                    // Counted once: a delete sent again finds nothing and does not come here.
+                    self.count(device, now, |a| a.deleted = a.deleted.saturating_add(1));
                 }
                 let root = fs.generation();
                 Ok(answer(out, head, root, &mut |w| {
