@@ -696,7 +696,7 @@ overlap check reads the paths an issue names); and someone to watch a 120-minute
 
 ## The cleanup run
 
-`cleanup` is the fourth task type (ADR 0084 D3, D8, F6; built 2026-12-15, **not yet seen live**). It has two
+`cleanup` is the fourth task type (ADR 0084 D3, D8, F6; built 2026-12-15, **seen live the same day**: finder dispatched 2026-12-15 (run 49504023506: 23 distinct findings, none filed before; filed issue #2476 with no label, author `github-actions[bot]`); a person added `factory:cleanup` → run 49504169078 → draft PR #2477, every job passed, the fixture's four checks (`fewer` included) passed; trace `docs/factory/traces/0008-issue-2476.jsonl`). A scheduled (Monday) run has not fired yet. It has two
 halves, and a person stands between them:
 
 1. **The finder** (`.github/workflows/factory-cleanup.yml`, Mondays 06:17 UTC and on demand from `main`). It runs

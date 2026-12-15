@@ -17,7 +17,7 @@
 # block; values reach scripts through `env:`. Every action is pinned to a commit SHA, the pins factory.yml uses.
 #
 # Exercised by tools/factory/drill.sh (cleanup-files-one, cleanup-already-filed, cleanup-gh-fails): this file's
-# own `run:` scripts with a stand-in for gh. NOT YET RUN ON GITHUB.
+# own `run:` scripts with a stand-in for gh. First run on GitHub (dispatched): 49504023506, 2026-12-15, filed #2476.
 # =============================================================================
 name: factory-cleanup
 
