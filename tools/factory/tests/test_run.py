@@ -491,8 +491,9 @@ def facts(**kv):
     """A run in which everything passed; a test overrides what went differently."""
     f = {"type": "docs-fix", "gates": "g0", "claim_result": "success", "claim_state": "", "claim_reason": "",
          "proceed": "true", "key_ok": "true", "invoked": "true", "agent_result": "success", "agent_state": "success",
-         "agent_reason": "patch produced", "proposed": "true", "regate_result": "success", "regate_apply": "success",
-         "regate_guard": "success", "regate_scope": "success", "regate_gates": "success",
+         "agent_reason": "patch produced", "proposed": "true", "judge_result": "success", "judge_apply": "success",
+         "judge_guard": "success", "judge_scope": "success", "judge_eval": "success", "judge_eval_failed": "",
+         "regate_result": "success", "regate_apply": "success", "regate_gates": "success",
          "review_result": "success", "review_key_ok": "true", "review_state": "success",
          "review_reason": "no objection", "review_verdict": "no-objection",
          "propose_result": "success", "pr": "https://github.com/o/r/pull/9", "overlap": ""}
@@ -505,11 +506,11 @@ class States(unittest.TestCase):
         self.assertEqual(run.final_state(facts())[0], "success")
         for k in facts():
             # not inputs to "did it pass": labels, reasons, and the per-step outcomes that only explain a
-            # regate job whose own result already says it failed
+            # judge or regate job whose own result already says it failed
             # (`overlap` is the other way round: empty is the passing value; class Overlap tests it)
             if k in ("type", "gates", "claim_state", "claim_reason", "agent_reason", "invoked", "agent_result", "overlap",
                      "review_reason") \
-                    or k.startswith("regate_") and k != "regate_result":
+                    or k.startswith(("judge_", "regate_")) and k not in ("judge_result", "regate_result"):
                 continue
             for wrong in ("", "failure", "skipped", "cancelled", "false"):
                 st, why = run.final_state(facts(**{k: wrong}))
@@ -520,9 +521,10 @@ class States(unittest.TestCase):
         for kv, word in (
                 (dict(agent_state="flawed", agent_reason="rejected by the autofix guard: A1", proposed="false"), "guard"),
                 (dict(agent_state="flawed", agent_reason="the agent changed nothing", proposed="false"), "nothing"),
-                (dict(regate_result="failure", regate_apply="failure"), "did not apply"),
-                (dict(regate_result="failure", regate_guard="failure", regate_scope="skipped", regate_gates="skipped"), "guard"),
-                (dict(regate_result="failure", regate_scope="failure", regate_gates="skipped"), "scope"),
+                (dict(judge_result="failure", judge_apply="failure", regate_result="skipped"), "did not apply"),
+                (dict(judge_result="failure", judge_guard="failure", judge_scope="skipped", judge_eval="skipped",
+                      regate_result="skipped"), "guard"),
+                (dict(judge_result="failure", judge_scope="failure", judge_eval="skipped", regate_result="skipped"), "scope"),
                 (dict(regate_result="failure", regate_gates="failure"), "g0")):
             st, why = run.final_state(facts(propose_result="skipped", pr="", **kv))
             self.assertEqual(st, "flawed", kv)
@@ -539,6 +541,9 @@ class States(unittest.TestCase):
                 (dict(agent_state="blocked", agent_reason="cannot tell which document", proposed="false"), "which document"),
                 (dict(agent_state="", agent_result="cancelled", proposed=""), "without a result"),
                 (dict(regate_result="cancelled", regate_gates="cancelled"), "regate job"),
+                (dict(judge_result="cancelled", judge_eval="cancelled", regate_result="skipped"), "judge job"),
+                # the regate job refused a hand-over that did not match what the judge judged (gap S1)
+                (dict(regate_result="failure", regate_apply="failure", regate_gates="skipped"), "judge job judged"),
                 (dict(propose_result="failure", pr=""), "not opened")):
             st, why = run.final_state(facts(**kv))
             self.assertEqual(st, "blocked", kv)
@@ -1414,8 +1419,8 @@ class Review(unittest.TestCase):
         st, _ = run.final_state(facts(agent_state="manual", agent_reason="needs a person", proposed="false",
                                       regate_result="skipped", review_result="skipped", review_state="", review_verdict="", **none))
         self.assertEqual(st, "manual")
-        st, _ = run.final_state(facts(regate_result="failure", regate_scope="failure", regate_gates="skipped"))
-        self.assertEqual(st, "flawed")     # a no-objection does not outweigh a failed gate
+        st, _ = run.final_state(facts(judge_result="failure", judge_scope="failure", regate_result="skipped"))
+        self.assertEqual(st, "flawed")     # a no-objection does not outweigh a failed check
 
     def test_the_review_cost_is_added_only_when_both_are_numbers(self):
         def c(**kv):
@@ -1608,7 +1613,7 @@ class Workflow(unittest.TestCase):
     def test_trigger_permissions_and_jobs(self):
         self.assertEqual(self.doc[True], {"issues": {"types": ["labeled"]}})   # YAML reads a bare `on:` as True
         self.assertEqual(self.doc["permissions"], {"contents": "read"})
-        self.assertEqual(list(self.jobs), ["claim", "agent", "regate", "review", "propose", "record"])
+        self.assertEqual(list(self.jobs), ["claim", "agent", "judge", "regate", "review", "propose", "record"])
         self.assertIn("startsWith(github.event.label.name, 'factory:')", self.jobs["claim"]["if"])
 
     def test_one_run_per_issue_and_no_run_is_cancelled(self):
@@ -1704,18 +1709,46 @@ class Workflow(unittest.TestCase):
         rec = step_running(self.jobs["record"], "run.py record")["env"]
         self.assertEqual(rec["R_INVOKED"], "${{ needs.agent.outputs.invoked }}")
 
-    def test_regate_references_no_secret_and_no_token(self):
-        j = self.jobs["regate"]
-        self.assertEqual(j["permissions"], {"contents": "read"})
-        for word in ("secrets.", "github.token", "GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC", "AUTOFIX_TOKEN",
-                     "FACTORY_GATEWAY", "FACTORY_MODEL"):
-            self.assertNotIn(word, blob(j), word)
-        self.assertIs(j["steps"][0]["with"]["persist-credentials"], False)
-        self.assertEqual(j["env"]["CI_STRICT"], "1")
-        self.assertEqual(j["if"], "needs.agent.outputs.proposed == 'true'")
+    def test_judge_and_regate_reference_no_secret_and_no_token(self):
+        for jid in ("judge", "regate"):
+            j = self.jobs[jid]
+            self.assertEqual(j["permissions"], {"contents": "read"}, jid)
+            for word in ("secrets.", "github.token", "GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC", "AUTOFIX_TOKEN",
+                         "FACTORY_GATEWAY", "FACTORY_MODEL"):
+                self.assertNotIn(word, blob(j), (jid, word))
+            self.assertIs(j["steps"][0]["with"]["persist-credentials"], False, jid)
+        self.assertEqual(self.jobs["regate"]["env"]["CI_STRICT"], "1")
+        self.assertEqual(self.jobs["judge"]["if"], "needs.agent.outputs.proposed == 'true'")
+        # gap S1: the gates run only after the judge passed, on the bytes and the commit it judged
+        self.assertEqual(self.jobs["regate"]["needs"], ["claim", "agent", "judge"])
+        self.assertEqual(self.jobs["regate"]["if"], "needs.judge.result == 'success'")
+        env = self.jobs["regate"]["env"]
+        self.assertEqual((env["JUDGED_PATCH"], env["JUDGED_BASE"]),
+                         ("${{ needs.judge.outputs.patch }}", "${{ needs.judge.outputs.base }}"))
+        out = self.jobs["judge"]["outputs"]
+        self.assertEqual((out["patch"], out["base"]), ("${{ steps.trusted.outputs.patch }}", "${{ steps.trusted.outputs.base }}"))
+        trusted = next(st for st in self.jobs["judge"]["steps"] if st.get("id") == "trusted")["run"]
+        self.assertIn('echo "patch=sha256:$(sha256sum "$RUNNER_TEMP/patch/factory.patch" | cut -d \' \' -f 1)"', trusted)
+        apply = next(st for st in self.jobs["regate"]["steps"] if st.get("id") == "apply")["run"]
+        self.assertLess(apply.index('[ "$GOT" != "$JUDGED_PATCH" ]'), apply.index(" am "))
+        self.assertLess(apply.index('!= "$JUDGED_BASE" ]'), apply.index(" am "))
+        self.assertTrue(apply.startswith("set -euo pipefail\n"))
 
-    def test_regate_copies_the_trusted_checks_out_before_it_applies_the_patch(self):
-        scripts = runs(self.jobs["regate"])
+    def test_the_judge_job_executes_nothing_from_the_patch(self):
+        # gap S1: no gate, build, package manager or interpreter of the patched tree; python only from the
+        # trusted copies and the trace tool
+        script = "\n".join(runs(self.jobs["judge"]))
+        for word in ("gates.sh", "npm", "npx", "cargo", "make ", "node ", "bash ", "sh -c", "eval ", "source "):
+            self.assertNotIn(word, script, word)
+        self.assertEqual(set(re.findall(r"python3 -I (\S+)", script)),
+                         {"tools/factory/trace.py", '"$RUNNER_TEMP/trusted/run.py"', '"$RUNNER_TEMP/trusted/autofix_guard.py"',
+                          '"$RUNNER_TEMP/trusted/eval/fixture.py"', '"$TT"', '"$RUNNER_TEMP/trace-tool/trace.py"'})
+        # and the regate job judges nothing: its checks are the gates alone
+        self.assertEqual([st.get("id") for st in self.jobs["regate"]["steps"] if st.get("id") in
+                          ("apply", "guard", "scope", "gates", "eval")], ["apply", "gates"])
+
+    def test_judge_copies_the_trusted_checks_out_before_it_applies_the_patch(self):
+        scripts = runs(self.jobs["judge"])
         copy_at = next(i for i, s in enumerate(scripts) if "cp tools/ci/heal/autofix_guard.py" in s)
         apply_at = next(i for i, s in enumerate(scripts) if " am " in s)
         self.assertLess(copy_at, apply_at)
@@ -1728,21 +1761,21 @@ class Workflow(unittest.TestCase):
         self.assertNotRegex(after, r"python3[^\n]* tools/")
         self.assertNotIn("tools/factory/types", after)
         self.assertIn("core.hooksPath=/dev/null", scripts[apply_at])
-        # order: apply, guard, scope, the gates, then the evaluation fixture (ADR 0084 D7)
-        ids = [st.get("id") for st in self.jobs["regate"]["steps"]
+        # order: apply, guard, scope, then the evaluation fixture (ADR 0084 D7); the gates are the regate job's
+        ids = [st.get("id") for st in self.jobs["judge"]["steps"]
                if st.get("id") in ("apply", "guard", "scope", "gates", "eval")]
-        self.assertEqual(ids, ["apply", "guard", "scope", "gates", "eval"])
-        self.assertIn("tools/ci/gates.sh", work_runs(self.jobs["regate"])[-2])
+        self.assertEqual(ids, ["apply", "guard", "scope", "eval"])
+        self.assertIn("tools/ci/gates.sh", work_runs(self.jobs["regate"])[-1])
         # the fixture is the one the TRUSTED type file names, copied out before the patch, and run from there
         self.assertIn('eval-fixture --type-file "$RUNNER_TEMP/trusted/$TYPE.json"', scripts[copy_at])
         self.assertIn('cp "$FIXTURE" "$RUNNER_TEMP/trusted/eval/fixture.py"', scripts[copy_at])
-        ev = work_runs(self.jobs["regate"])[-1]
+        ev = work_runs(self.jobs["judge"])[-1]
         self.assertIn('python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base "$(cat "$RUNNER_TEMP/trusted/base")" --head HEAD', ev)
         self.assertIn('"$RUNNER_TEMP/trusted/run.py" eval-result', ev)
         self.assertTrue(ev.rstrip().endswith('exit "$rc"'))
         # a check that fails still fails its step: its output is kept with `tee` under pipefail
         for sid in ("guard", "scope"):
-            st = next(x for x in self.jobs["regate"]["steps"] if x.get("id") == sid)
+            st = next(x for x in self.jobs["judge"]["steps"] if x.get("id") == sid)
             self.assertTrue(st["run"].startswith("set -o pipefail\n"), sid)
             self.assertIn(f'| tee "$RUNNER_TEMP/{sid}.out"', st["run"])
 
@@ -1803,12 +1836,12 @@ class Workflow(unittest.TestCase):
     def test_record_always_runs_and_reads_what_final_state_needs(self):
         j = self.jobs["record"]
         self.assertIn("always()", j["if"])
-        self.assertEqual(j["needs"], ["claim", "agent", "regate", "review", "propose"])
+        self.assertEqual(j["needs"], ["claim", "agent", "judge", "regate", "review", "propose"])
         self.assertNotIn("secrets.", blob(j))
         env = step_running(j, "run.py record")["env"]
         given = {k[2:].lower() for k in env if k.startswith("R_")}
         src = inspect.getsource(run.final_state)
-        wanted = set(re.findall(r"""g\(["'](\w+)["']\)""", src)) | set(re.findall(r'\("(regate_\w+)",', src))
+        wanted = set(re.findall(r"""g\(["'](\w+)["']\)""", src)) | set(re.findall(r'\("((?:judge|regate)_\w+)",', src))
         self.assertEqual(wanted - given, set())
         self.assertEqual(given - wanted, {"type", "invoked", "run_url", "cost", "review_invoked", "review_cost",
                                           "gateway", "review_gateway"})

@@ -33,7 +33,7 @@ FULL = os.environ.get("FACTORY_DRILL_FULL") == "1"
 SMOKE = ("success", "blocked-no-key", "review-refuse", "review-injection", "gateway-success", "tool-call-limit",
          "mc-ui-success", "cleanup-success", "cleanup-files-one")
 EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": "flawed", "flawed-gate": "flawed",
-            "eval-fails": "flawed",
+            "eval-fails": "flawed", "gate-tampers-fixture": "flawed", "gate-tampers-late": "success",
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
             "claim-overlap": "blocked", "claim-overlap-unreadable": "blocked", "claim-no-paths": "success",
@@ -59,7 +59,8 @@ class Scenarios(unittest.TestCase):
 
     def test_every_scenario_has_an_expected_end_and_the_named_ones_exist(self):
         self.assertEqual(set(EXPECTED), set(drill.SCENARIOS))
-        for must in ("success", "flawed-scope", "flawed-protected", "eval-fails", "manual", "blocked-no-key", "blocked-cap",
+        for must in ("success", "flawed-scope", "flawed-protected", "eval-fails", "gate-tampers-fixture",
+                     "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap",
                      "blocked-spend", "blocked-unauthorised", "blocked-overlap", "claim-overlap", "claim-no-paths",
                      "hostile-issue", "review-refuse",
                      "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
@@ -93,7 +94,9 @@ class Scenarios(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             muts = drill.mutated_workflows(d)
             self.assertEqual(set(muts), set(drill.MUTATIONS))
-            self.assertGreaterEqual(len(muts), 34)
+            self.assertGreaterEqual(len(muts), 38)
+            # gap S1: the gates moved back before the fixture, in the judge job, is a broken workflow
+            self.assertEqual(muts["gates run before the fixture judges (same job)"][0], "gate-tampers-fixture")
             # a model credential in a job that must not hold one: each of the four is a broken workflow
             for jid in ("claim", "regate", "propose", "record"):
                 self.assertEqual(muts[f"the {jid} job holds the gateway token"][0], "gateway-success")
@@ -121,6 +124,22 @@ class Scenarios(unittest.TestCase):
         wf.jobs = dict(jobs, regate=dict(jobs["regate"], steps=steps))
         self.assertEqual(drill.toolchain_problems(wf, {"playwright": False}),
                          ["regate installs Playwright after it applies the patch"])
+
+    def test_the_judge_first_shape_holds_and_its_breakages_are_noticed(self):
+        # gap S1, by shape: no gate in the judge job, regate waits for it and checks the hand-over
+        jobs = drill.load_workflow()["jobs"]
+        self.assertEqual(drill.judge_first_problems(jobs), [])
+        judge = dict(jobs["judge"], steps=list(jobs["judge"]["steps"]))
+        at = next(i for i, st in enumerate(judge["steps"]) if st.get("id") == "eval")
+        judge["steps"].insert(at, {"name": "gates", "run": "tools/ci/gates.sh g0"})
+        self.assertTrue(any("the judge job executes code from the patch" in p
+                            for p in drill.judge_first_problems(dict(jobs, judge=judge))))
+        regate = dict(jobs["regate"], **{"if": "needs.agent.outputs.proposed == 'true'"})
+        self.assertIn("the regate job does not wait for the judge job to pass",
+                      drill.judge_first_problems(dict(jobs, regate=regate)))
+        regate = dict(jobs["regate"], env=dict(jobs["regate"]["env"], JUDGED_PATCH=""))
+        self.assertTrue(any("without checking" in p for p in drill.judge_first_problems(dict(jobs, regate=regate))))
+        self.assertTrue(drill.judge_first_problems({k: v for k, v in jobs.items() if k != "judge"}))
 
     @unittest.skipUnless(FULL, "set FACTORY_DRILL_FULL=1, or run tools/factory/drill.sh")
     def test_every_broken_workflow_makes_the_drill_fail_for_the_stated_reason(self):

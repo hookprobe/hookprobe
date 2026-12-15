@@ -365,18 +365,24 @@ class Handoff(unittest.TestCase):
         self.assertEqual(run.eval_failed(hostile, 4), "error")
 
     def test_final_state(self):
-        st, why = run.final_state(facts(regate_result="failure", regate_eval="failure", regate_eval_failed="paths"))
+        # the judge job (gap S1): the fixture judges before any gate runs; a failing fixture stops the run there
+        skip = dict(regate_result="skipped", regate_apply="", regate_gates="")
+        st, why = run.final_state(facts(judge_result="failure", judge_eval="failure", judge_eval_failed="paths", **skip))
         self.assertEqual((st, why), ("flawed", "evaluation fixture: paths"))
-        st, why = run.final_state(facts(regate_result="failure", regate_eval="failure", regate_eval_failed="links,paths"))
+        st, why = run.final_state(facts(judge_result="failure", judge_eval="failure", judge_eval_failed="links,paths", **skip))
         self.assertEqual((st, why), ("flawed", "evaluation fixture: links, paths"))
         for bad in ("error", "", "PATHS", "paths; @everyone", "a,b,c,d,e,f"):
-            st, why = run.final_state(facts(regate_result="failure", regate_eval="failure", regate_eval_failed=bad))
+            st, why = run.final_state(facts(judge_result="failure", judge_eval="failure", judge_eval_failed=bad, **skip))
             self.assertEqual(st, "blocked", bad)
             self.assertIn("evaluation fixture", why)
-        # a failing gate is named first; the fixture did not run
-        st, why = run.final_state(facts(regate_result="failure", regate_gates="failure", regate_eval="skipped"))
+        # the fixture passed; a failing gate (regate job) is named
+        st, why = run.final_state(facts(regate_result="failure", regate_gates="failure"))
         self.assertEqual((st, why), ("flawed", "gate(s) g0 did not pass with the change"))
-        self.assertEqual(run.final_state(facts(regate_eval="success"))[0], "success")
+        # what the regate job says cannot overrule the fixture's verdict: the judge's failure decides
+        st, why = run.final_state(facts(judge_result="failure", judge_eval="failure", judge_eval_failed="paths",
+                                        regate_result="success", regate_gates="success"))
+        self.assertEqual((st, why), ("flawed", "evaluation fixture: paths"))
+        self.assertEqual(run.final_state(facts(judge_eval="success"))[0], "success")
 
     def test_trace_eval_verdicts(self):
         doc = {"verdict": "fail", "checks": {"links": {"verdict": "pass"}, "paths": {"verdict": "fail"},

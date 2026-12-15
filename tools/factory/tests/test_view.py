@@ -86,6 +86,11 @@ class RenderCommitted(Tmp):
         self.assertEqual(len(d["patches"]), 1)   # the patch, not its notes
         self.assertEqual(d["t"][0], 0.0)
 
+    def test_the_judge_job_has_its_own_lane_before_regate(self):
+        # gap S1: the judge job is a producer of its own, drawn between the agent and the regate job
+        self.assertEqual(view.LANES["factory"], ("claim", "agent", "judge", "regate", "review", "propose", "record"))
+        self.assertEqual(view.LANES["heal"][2:5], ("agent", "judge", "regate"))
+
     def test_heal_lanes_and_state(self):
         d = data_of(self.render(T3))
         self.assertEqual((d["kind"], d["state"], d["lanes"]), ("heal", "nothing", ["triage", "record"]))
