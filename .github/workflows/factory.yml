@@ -4,10 +4,12 @@
 #   a person with write access labels an issue `factory:<type>`
 #     claim    trusted code only: label → type (tools/factory/types/<type>.json), the labeller's
 #              permission, the two model gateway variables (if set), the monthly run cap and the
-#              monthly dollar cap; then the EARLY path-overlap check (D3): the repository paths the issue
-#              names, inside the type's scope, against the open factory/* and autofix/* pull requests.
-#              An overlap, or a list it cannot read, stops the run here: no model is started, nothing is
-#              counted. Reads the tracker and the pull requests; holds no model credential, writes nothing.
+#              monthly dollar cap; one open proposal per issue (gap O2: an open factory/<type>-<issue>-*
+#              pull request of this repository stops the run); then the EARLY path-overlap check (D3): the
+#              repository paths the issue names, inside the type's scope, against the open factory/* and
+#              autofix/* pull requests. Either, or a list it cannot read, stops the run here: no model is
+#              started, nothing is counted. Reads the tracker and the pull requests; holds no model
+#              credential, writes nothing.
 #     agent    runs the model on a brief built from the EVENT PAYLOAD (the issue as it was when the
 #              label was applied). Holds ONLY the model credentials (the API key and, optionally, the
 #              gateway token): no write token, no persisted git credentials. Output: a patch.
@@ -24,8 +26,8 @@
 #     propose  only after `no-objection`. Never executes agent-written code: applies the patch, re-runs guard + scope from
 #              trusted copies, refuses a change that shares a file with another OPEN factory/* or
 #              autofix/* pull request (D3: the late check, on the real patch, which may touch paths the issue
-#              did not name), rewrites the commit, pushes factory/*, opens a DRAFT PR
-#              (`Refs #N`).
+#              did not name; its guard.checked, actor guard:overlap, gap O3), rewrites the commit, pushes
+#              factory/*, opens a DRAFT PR (`Refs #N`; it names the files the issue did not, D7, advisory).
 #     record   always: ONE issue comment with the final state — success / flawed / blocked / manual —
 #              the reason, the PR link, and what the two model calls reported they cost.
 #
@@ -548,7 +550,8 @@ jobs:
           python3 -I "$T/run.py" scope --type-file "$T/$TYPE.json" --base "$BASE" --head HEAD | tee "$RUNNER_TEMP/scope.out"
           # ADR 0084 D3: two open proposals may not touch the same file. Exit 3 = an overlap, or a list that
           # could not be read: run.py wrote the `overlap` output, nothing is pushed, the record job says why.
-          OV=0; python3 -I "$T/run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD || OV=$?
+          # Its verdict lines go to overlap.out for the trace's guard.checked (actor guard:overlap, gap O3).
+          OV=0; python3 -I "$T/run.py" overlap --repo "$GITHUB_REPOSITORY" --base "$BASE" --head HEAD | tee "$RUNNER_TEMP/overlap.out" || OV=$?
           if [ "$OV" -eq 3 ]; then echo "path overlap with an open proposal: not pushing"; exit 0; fi
           if [ "$OV" -ne 0 ]; then echo "the overlap check failed (exit $OV)"; exit 1; fi
           # One commit, written here: its author, committer and message do not come from the artifact.
@@ -558,12 +561,14 @@ jobs:
           git -c core.hooksPath=/dev/null push --no-verify -q origin "$BR"
           git rev-parse HEAD > "$RUNNER_TEMP/pushed-head"; echo "$BR" > "$RUNNER_TEMP/pushed-branch"
           python3 -I "$T/run.py" pr-body --type-file "$T/$TYPE.json" --meta "$RUNNER_TEMP/patch/meta.json" \
-            --guard-out "$RUNNER_TEMP/guard.out" --issue "$ISSUE" --base "$BASE" --out "$RUNNER_TEMP/body.md"
+            --guard-out "$RUNNER_TEMP/guard.out" --issue "$ISSUE" --base "$BASE" --event "$GITHUB_EVENT_PATH" \
+            --out "$RUNNER_TEMP/body.md"
           URL=$(gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BR" \
             --title "factory($TYPE): issue #$ISSUE" --body-file "$RUNNER_TEMP/body.md" | tail -n 1)
           echo "pr=$URL" >> "$GITHUB_OUTPUT"
-      # The second, trusted-copy guard and scope check, and the pull request, each naming the patch it came from.
-      - name: "Trace: the second guard and scope check, and the pull request (ADR 0085)"
+      # The second, trusted-copy guard and scope check, the late overlap check (gap O3: when it ran), and the pull
+      # request, each naming the patch it came from.
+      - name: "Trace: the second guard and scope check, the overlap check, and the pull request (ADR 0085)"
         if: always()
         continue-on-error: true
         env:
@@ -574,6 +579,10 @@ jobs:
             --guard-out "$RUNNER_TEMP/guard.out" --at-file "$RUNNER_TEMP/guard.out" --attr copy=trusted
           python3 -I "$TT" emit --job propose --name scope.checked --actor guard:scope --input "$P" \
             --scope-out "$RUNNER_TEMP/scope.out" --at-file "$RUNNER_TEMP/scope.out" --attr copy=trusted
+          if [ -f "$RUNNER_TEMP/overlap.out" ]; then
+            python3 -I "$TT" emit --job propose --name guard.checked --actor guard:overlap --input "$P" \
+              --overlap-out "$RUNNER_TEMP/overlap.out" --at-file "$RUNNER_TEMP/overlap.out" --attr copy=trusted
+          fi
           if [ -n "$PR" ]; then
             python3 -I "$TT" emit --job propose --name pr.opened --status ok --actor bot:github-actions --input "$P" \
               --output "pr_body=$RUNNER_TEMP/body.md" --attr url="$PR" --attr-file branch="$RUNNER_TEMP/pushed-branch" \

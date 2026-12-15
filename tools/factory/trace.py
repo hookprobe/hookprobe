@@ -24,7 +24,7 @@ wrote (JobTrace). These commands always exit 0: a trace problem never fails a st
     trace.py job-end --job J --outcome O                 job.ended (O: the job's status, success|failure|...)
     trace.py emit --job J --name N (--status S | --outcome O) [--actor KIND:ID] [--input ROLE=FILE]...
                   [--output ROLE=FILE]... [--attr K=V]... [--attr-file K=FILE]... [--guard-out F] [--scope-out F]
-                  [--eval-out F]
+                  [--eval-out F] [--overlap-out F]
                   [--substrate-of GATES]
                                                          one event in the job's span; outputs are stored (D3)
 
@@ -977,7 +977,35 @@ def eval_verdicts(text: str) -> dict:
     return {"verdict": verdict, "checks": checks}
 
 
-VERDICT_STATUS = {"pass": "ok", "rejected": "failed", "error": "failed", "not_run": "skipped", "unknown": "unknown"}
+def overlap_verdicts(text: str) -> dict:
+    """attrs of the late overlap check's guard.checked (actor guard:overlap, gap O3), from `run.py overlap` output:
+    `result` pass or block; when it blocks, the pull request numbers and the shared files (plain paths only), or
+    `unreadable` when the open pull requests could not be read (fail closed: a block)."""
+    lines = (text or "").splitlines()
+    blocks = [ln.strip()[len("BLOCK "):] for ln in lines if ln.startswith("  BLOCK ")]
+    if any(ln.startswith("  PASS") for ln in lines) and not blocks:
+        verdict = "pass"
+    elif blocks or any(ln.strip() == "REJECTED" for ln in lines):
+        verdict = "block"
+    else:
+        verdict = "not_run" if not lines else "unknown"
+    out = {"verdict": verdict, "result": verdict}
+    if verdict == "block":
+        prs, files = [], []
+        for b in blocks[:10]:
+            words = b.split()
+            if words[:1] == ["unreadable"]:
+                out["unreadable"] = True
+                continue
+            if words and re.fullmatch(r"#[1-9][0-9]{0,8}", words[0]):
+                prs.append(int(words[0][1:]))
+                files += [w for w in words[1:6] if len(w) <= 200 and re.fullmatch(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*", w)]
+        out.update(prs=prs, files=list(dict.fromkeys(files))[:25])
+    return out
+
+
+VERDICT_STATUS = {"pass": "ok", "rejected": "failed", "error": "failed", "not_run": "skipped", "unknown": "unknown",
+                  "block": "blocked"}
 
 
 # ---------------------------------------------------------------- record: merge, check, publish (T1, D7, D8)
@@ -1487,7 +1515,8 @@ def _job_cmd(a) -> int:
                     attrs[k] = ""
             status = a.status
             verdict = None
-            for flag, fn in ((a.guard_out, guard_verdicts), (a.scope_out, scope_verdicts), (a.eval_out, eval_verdicts)):
+            for flag, fn in ((a.guard_out, guard_verdicts), (a.scope_out, scope_verdicts), (a.eval_out, eval_verdicts),
+                             (a.overlap_out, overlap_verdicts)):
                 if flag:
                     try:
                         with open(flag, encoding="utf-8", errors="replace") as fh:
@@ -1551,6 +1580,8 @@ def main(argv=None) -> int:
             jp.add_argument("--guard-out", help="autofix_guard.py output: each rule's verdict")
             jp.add_argument("--scope-out", help="run.py scope output: each rule's verdict")
             jp.add_argument("--eval-out", help="an evaluation fixture's --json output: each check's verdict")
+            jp.add_argument("--overlap-out", help="run.py overlap output: pass or block, the pull requests and files "
+                                                  "(the late overlap check, gap O3)")
             jp.add_argument("--at-file", help="the event's time is when this file was last written")
             jp.add_argument("--substrate-of", metavar="GATES",
                             help="attrs.substrate (D9) of these gates.sh gates, from GATE_SUBSTRATE, with its basis")

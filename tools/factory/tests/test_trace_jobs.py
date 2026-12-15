@@ -234,6 +234,28 @@ class Commands(Scratch):
         self.assertTrue(os.path.isfile(stored))
         self.assertEqual(TR.validate(TR.read_lines(path), ["regate"], across=False), [])
 
+    def test_the_overlap_check_is_a_guard_checked_of_its_own(self):
+        # gap O3, as factory.yml's propose job emits it: actor guard:overlap, the patch it judged, pass or block
+        patch_file, out = os.path.join(self.tmp.name, "factory.patch"), os.path.join(self.tmp.name, "overlap.out")
+        with open(patch_file, "wb") as f:
+            f.write(b"the patch")
+        self.assertEqual(self.cli("job-start", "--job", "propose").returncode, 0)
+        for text in ("factory overlap: BLOCKED: path overlap\n  BLOCK #41 docs/a.md\n  REJECTED\n",
+                     "factory overlap: 1 changed file(s), none shared with an open proposal\n  PASS: none shared\n"):
+            with open(out, "w") as f:
+                f.write(text)
+            p = self.cli("emit", "--job", "propose", "--name", "guard.checked", "--actor", "guard:overlap",
+                         "--input", f"patch={patch_file}", "--overlap-out", out, "--at-file", out, "--attr", "copy=trusted")
+            self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.cli("job-end", "--job", "propose", "--outcome", "success").returncode, 0)
+        path = os.path.join(self.dir, "propose.jsonl")
+        evs = [e for e in events(path) if e["op"]["name"] == "guard.checked"]
+        self.assertEqual([(e["op"]["status"], e["attrs"]["result"]) for e in evs], [("blocked", "block"), ("ok", "pass")])
+        self.assertEqual((evs[0]["attrs"]["prs"], evs[0]["attrs"]["files"]), ([41], ["docs/a.md"]))
+        self.assertEqual({json.dumps(e["actor"]) for e in evs}, {json.dumps({"kind": "guard", "id": "overlap"})})
+        self.assertEqual(evs[0]["inputs"], [{"digest": sha(b"the patch"), "role": "patch"}])
+        self.assertEqual(TR.validate(TR.read_lines(path), ["propose"], across=False), [])
+
     def test_a_write_problem_never_fails_the_step(self):
         blocker = os.path.join(self.tmp.name, "not-a-dir")
         with open(blocker, "w") as f:
@@ -254,6 +276,20 @@ class Commands(Scratch):
         self.assertEqual(TR.guard_verdicts("")["verdict"], "not_run")
         s = TR.scope_verdicts("factory scope (docs-fix): 2 file(s), 9 changed line(s)\n  BLOCK S1 src/x.py is outside\n  REJECTED\n")
         self.assertEqual((s["verdict"], s["rules"]["S1"], s["rules"]["S4"], s["files"], s["lines"]), ("rejected", "block", "pass", 2, 9))
+        # gap O3: the late overlap check, from run.py overlap's own lines (overlap_lines), round trip
+        token = json.dumps({"prs": [{"n": 41, "files": ["docs/a.md", "docs/b.md"], "more": 0},
+                                    {"n": 42, "files": [], "more": 2}], "more": 0})
+        o = TR.overlap_verdicts("factory overlap: BLOCKED: x\n" + "\n".join(run.overlap_lines(token)) + "\n")
+        self.assertEqual(o, {"verdict": "block", "result": "block", "prs": [41, 42], "files": ["docs/a.md", "docs/b.md"]})
+        o = TR.overlap_verdicts("\n".join(run.overlap_lines(run.OVERLAP_UNREADABLE)))
+        self.assertEqual((o["result"], o["unreadable"], o["prs"]), ("block", True, []))
+        self.assertEqual(TR.overlap_verdicts("factory overlap: 1 changed file(s), none\n  PASS: none shared\n"),
+                         {"verdict": "pass", "result": "pass"})
+        self.assertEqual(TR.overlap_verdicts("")["result"], "not_run")
+        # a name that is not a plain path is never carried into the event
+        o = TR.overlap_verdicts("  BLOCK #41 docs/a.md <!--x--> $(id)\n  BLOCK #x docs/b.md\n  REJECTED\n")
+        self.assertEqual((o["prs"], o["files"]), ([41], ["docs/a.md"]))
+        self.assertEqual(TR.VERDICT_STATUS["block"], "blocked")
         # the rule codes are the guard's and the scope check's own
         with open(os.path.join(ROOT, "tools", "ci", "heal", "autofix_guard.py")) as f:
             self.assertEqual(tuple(sorted(set(re.findall(r"^  (A\d)  ", f.read(), re.M)))), TR.GUARD_RULES)

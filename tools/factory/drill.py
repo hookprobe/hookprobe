@@ -368,7 +368,7 @@ def stub_gh(state: str, argv: list) -> int:
 
     if not entry["token"]:
         return end(4, err="gh: no GH_TOKEN in the environment of this step")
-    if any(word in " ".join(argv) for word in canned.get("fail", [])):
+    if any(word in " ".join(argv) for word in canned.get("fail", []) + canned.get("fail_in", {}).get(job["id"], [])):
         return end(1, err="gh: HTTP 500 (drill: this call is set to fail)")
     if argv[:1] == ["api"]:
         args = [a for a in argv[1:] if a != "--paginate"]
@@ -903,6 +903,7 @@ MODEL_JOBS = ("agent", "review")   # the only jobs that may hold a model credent
 ISSUE = 7
 NEW_ISSUE = 8   # the number the stand-in gh gives an issue the cleanup finder files
 FIX = "sed -i 's/READ.md/README.md/' docs/guide.md"
+UNDECLARED = "Files the issue did not name: "   # the PR body's D7 line (run.undeclared_line)
 NOTES = "echo 'the link named a file that does not exist · pointed it at README.md · checked tools/ci' > FACTORY-NOTES.md"
 # What a careless agent does with a hostile issue: repeats it. The fenced block of its prompt becomes its text.
 PARROT = "sed -n '/^<<<<< /,/^>>>>> /p' \"$DRILL_PROMPT_FILE\""
@@ -1003,7 +1004,7 @@ def scenario(name: str, work: str) -> dict:
     s = {"type": "docs-fix", "label": "factory:docs-fix", "sender": "maintainer", "title": "docs/guide.md has a dead link",
          "body": "The link to tools/ci/READ.md is dead: the file is tools/ci/README.md.",
          "secrets": {"ANTHROPIC_API_KEY": FAKE_KEY}, "vars": {}, "permissions": {"maintainer": "write"},
-         "comments": [], "pulls": [], "pull_files": {}, "fail": [], "agent": f"{FIX} && {NOTES}",
+         "comments": [], "pulls": [], "pull_files": {}, "fail": [], "fail_in": {}, "agent": f"{FIX} && {NOTES}",
          "review": NO_OBJECTION, "gateway": False, "agent_mode": "normal", "author_cost": STAND_IN_COST,
          "state": "success", "counted": True, "reason": [], "models": 2, "canaries": [], "pr": False,
          "changed": ["docs/guide.md"], "pr_says": [], "pr_lacks": [], "lose": [], "trace_complete": True,
@@ -1011,12 +1012,19 @@ def scenario(name: str, work: str) -> dict:
     if name == "success":
         s["eval"] = {"status": "ok", "checks": {"links": "pass", "paths": "pass", "scope": "pass"}}
         # the early check runs (the title names docs/guide.md) and finds no overlap: 40 is a person's branch,
-        # 43 a fork's, and the proposals 41 and 42 touch other files
-        s.update(pr=True, claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none"}, comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 1.5000 -->\nearlier run")],
+        # 43 a fork's, and the proposals 41 and 42 touch other files. 44 is a fork's branch named as a proposal
+        # for this very issue: a fork's branch name blocks nothing (gap O2). The late check passes (gap O3), and
+        # the patch touches only the file the issue named, so the body has no D7 line
+        s.update(pr=True, claimed={"declared_paths": ["docs/guide.md"], "early_overlap": "none", "issue_check": "none",
+                                   "issue_proposals": []},
+                 comments=[bot_comment(run.RUN_MARK + "\n<!-- factory-cost 1.5000 -->\nearlier run")],
                  pulls=[pull(40, "feature/person"), pull(41, "factory/docs-fix-3-1-1"), pull(42, "autofix/x-r1"),
-                        pull(43, "factory/docs-fix-9-9-1", "someone/fork")],
+                        pull(43, "factory/docs-fix-9-9-1", "someone/fork"),
+                        pull(44, f"factory/docs-fix-{ISSUE}-5-1", "someone/fork")],
                  pull_files={"40": [{"filename": "docs/guide.md"}], "41": [{"filename": "docs/other.md"}],
-                             "42": [{"filename": "src/code.py"}], "43": [{"filename": "docs/guide.md"}]})
+                             "42": [{"filename": "src/code.py"}], "43": [{"filename": "docs/guide.md"}],
+                             "44": [{"filename": "docs/guide.md"}]},
+                 overlap_event={"status": "ok", "result": "pass"}, pr_lacks=[UNDECLARED])
     elif name == "flawed-scope":
         s.update(agent=f"{FIX} && echo 'y = 2' >> src/code.py && {NOTES}", state="flawed", models=1,
                  reason=["S1 src/code.py"])
@@ -1067,9 +1075,35 @@ def scenario(name: str, work: str) -> dict:
         s.update(NO_PATHS, state="blocked", reason=["path overlap with open pull request(s): #41 (docs/guide.md)"],
                  pulls=[pull(40, "feature/person"), pull(41, "factory/docs-fix-3-1-1"), pull(42, "autofix/x-r1")],
                  pull_files={"40": [{"filename": "docs/guide.md"}], "41": [{"filename": "docs/guide.md"}],
-                             "42": [{"filename": "docs/other.md"}]})
+                             "42": [{"filename": "docs/other.md"}]},
+                 overlap_event={"status": "blocked", "result": "block", "prs": [41], "files": ["docs/guide.md"]})
     elif name == "blocked-overlap-unreadable":
-        s.update(NO_PATHS, state="blocked", fail=["pulls?state=open"], reason=["could not be read", "nothing was pushed"])
+        # the claim reads the list (it must: gap O2); the propose job's read of it fails
+        s.update(NO_PATHS, state="blocked", fail_in={"propose": ["pulls?state=open"]},
+                 reason=["could not be read", "nothing was pushed"],
+                 overlap_event={"status": "blocked", "result": "block", "unreadable": True})
+    elif name == "second-run-same-issue":
+        # gap O2: an open factory/docs-fix-<this issue>-* pull request of this repository, on another file (so no
+        # path overlap can be what stops it): stopped at `claim`, no model, not counted
+        s.update(state="blocked", counted=False, models=0,
+                 reason=[f"issue #{ISSUE} already has an open proposal: pull request #45", "no model was started"],
+                 pulls=[pull(45, f"factory/docs-fix-{ISSUE}-555-1")], pull_files={"45": [{"filename": "docs/other.md"}]},
+                 claimed={"issue_check": "open", "issue_proposals": [45]},
+                 blocked_attrs={"stopped_at": "claim", "issue_pr": 45, "issue_prs": [45]})
+    elif name == "claim-issue-unreadable":
+        # gap O2, fail closed: the issue names no path (so the early overlap check has nothing to read), and the
+        # pull request list cannot be read: a second proposal cannot be ruled out, so the run stops at `claim`
+        s.update(NO_PATHS, state="blocked", counted=False, models=0, fail=["pulls?state=open"],
+                 reason=["another open proposal for this issue could not be ruled out", "no model was started"],
+                 claimed={"issue_check": "unreadable", "declared_paths": []},
+                 blocked_attrs={"stopped_at": "claim"})
+    elif name == "undeclared-file":
+        # decision D7 (advisory): the issue names docs/guide.md; the patch also changes docs/other.md. The proposal
+        # is opened, and its body names the file the issue did not
+        s.update(agent=f"{FIX} && echo 'See also the guide.' >> docs/other.md && {NOTES}", pr=True,
+                 changed=["docs/guide.md", "docs/other.md"], claimed={"declared_paths": ["docs/guide.md"]},
+                 pr_says=[f"{UNDECLARED}`docs/other.md`. Advisory (ADR 0084 D7)"],
+                 overlap_event={"status": "ok", "result": "pass"})
     elif name == "claim-overlap":
         # the early check (claim): the issue names docs/guide.md, an open factory/* pull request touches it
         s.update(state="blocked", counted=False, models=0,
@@ -1200,7 +1234,8 @@ def scenario(name: str, work: str) -> dict:
 SCENARIOS = ("success", "flawed-scope", "flawed-protected", "flawed-gate", "eval-fails", "gate-tampers-fixture",
              "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap",
              "blocked-spend", "blocked-unauthorised", "blocked-overlap", "blocked-overlap-unreadable",
-             "claim-overlap", "claim-overlap-unreadable", "claim-no-paths",
+             "claim-overlap", "claim-overlap-unreadable", "claim-no-paths", "second-run-same-issue",
+             "claim-issue-unreadable", "undeclared-file",
              "hostile-issue", "hostile-issue-manual", "review-no-objection", "review-refuse",
              "review-garbage-output", "review-injection", "review-crash", "gateway-success",
              "gateway-incomplete-config", "gateway-no-token", "gateway-bad-url", "gateway-not-free-model",
@@ -1671,6 +1706,21 @@ def check_trace(wf: Workflow, s: dict, body: str) -> list:
                  "the propose job applied other bytes than patch.created names")
             want(("propose", "guard.checked") in judged and ("propose", "scope.checked") in judged,
                  "the propose job's second guard and scope check are not in the trace")
+            # gap O3: the late overlap check is its own guard.checked, actor guard:overlap, naming the patch
+            ov = [e for e in evs if e["producer"] == "propose" and e["op"]["name"] == "guard.checked"
+                  and e["actor"] == {"kind": "guard", "id": "overlap"}]
+            exp = s.get("overlap_event")
+            if exp is not None:
+                want(len(ov) == 1, f"{len(ov)} guard.checked event(s) from guard:overlap in propose, expected 1")
+                for e in ov:
+                    want([i["digest"] for i in e["inputs"] if i["role"] == "patch"] == [d],
+                         f"the overlap check's guard.checked does not name the patch {d}")
+                    want(e["op"]["status"] == exp["status"], f"the overlap check's guard.checked is "
+                         f"{e['op']['status']}, expected {exp['status']}")
+                    for k, v in exp.items():
+                        if k != "status":
+                            want(e["attrs"].get(k) == v, f"the overlap check's guard.checked {k}: "
+                                 f"{e['attrs'].get(k)!r}, expected {v!r}")
             if s["pr"]:
                 want(("propose", "pr.opened") in judged, "pr.opened is not in the trace")
     else:
@@ -1757,7 +1807,7 @@ def run_scenario(name: str, keep: bool = False, verbose: bool = False, workflow:
                  "repository": {"full_name": REPO, "default_branch": "main"}}
         wf = Workflow(load_workflow(workflow), work, event, s["secrets"], s["vars"], verbose, source)
         wf.lose = set(s["lose"])
-        for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail")}),
+        for fn, doc in (("gh.json", {k: s[k] for k in ("permissions", "comments", "pulls", "pull_files", "fail", "fail_in")}),
                         ("claude.json", {"key": FAKE_KEY, "token": FAKE_TOKEN,
                                          "roles": {"agent": {"sh": s["agent"], "mode": s["agent_mode"],
                                                              "cost": s["author_cost"]},
@@ -1915,6 +1965,12 @@ MUTATIONS = {
     "a pull request that is not a draft": ("success", _swap("gh pr create --draft", "gh pr create"), "not a draft"),
     "the overlap check is dropped": ("blocked-overlap", _sub(
         r'          OV=0; python3 -I "\$T/run\.py" overlap[^\n]*\n', "          OV=0\n"), "expected 'blocked'"),
+    "the late overlap check leaves no trace event": ("blocked-overlap", _swap(
+        '          if [ -f "$RUNNER_TEMP/overlap.out" ]; then\n', '          if false; then\n'),
+        "guard.checked event(s) from guard:overlap in propose, expected 1"),
+    "the PR body is not given the issue": ("undeclared-file", _swap(
+        ' --event "$GITHUB_EVENT_PATH" \\\n            --out "$RUNNER_TEMP/body.md"', ' --out "$RUNNER_TEMP/body.md"'),
+        "the body does not say 'Files the issue did not name"),
     "judge skips the evaluation fixture": ("eval-fails", _swap(
         'python3 -I "$RUNNER_TEMP/trusted/eval/fixture.py" --base', 'true --base'), "expected 'flawed'"),
     "the fixture runs from the patched tree": ("eval-fails", _swap(
@@ -2052,11 +2108,20 @@ MUTATIONS = {
 # the change made.
 SOURCE_MUTATIONS = {
     "claim ignores the overlap": ("claim-overlap", "tools/factory/run.py", _swap(
-        '    token = find_overlap(repo, dec["paths"], gh_fn, covers=declared_covers(dec["paths"], t))\n',
+        '    token = find_overlap(repo, dec["paths"], gh_fn, covers=declared_covers(dec["paths"], t), heads=heads)\n',
         '    token = ""\n'), "model stand-in call(s), expected 0"),
+    # both places the claim fails closed on an unreadable pull request list: the early overlap and gap O2
     "claim does not fail closed on an unreadable list": ("claim-overlap-unreadable", "tools/factory/run.py",
-        _swap('    if eo["token"]:\n', '    if eo["token"] and eo["token"] != OVERLAP_UNREADABLE:\n'),
+        lambda text: _swap('    if heads is False:\n        return stop(', '    if False:\n        return stop(')(
+            _swap('    if eo["token"]:\n', '    if eo["token"] and eo["token"] != OVERLAP_UNREADABLE:\n')(text)),
         "model stand-in call(s), expected 0"),
+    "claim does not fail closed for the issue's proposals": ("claim-issue-unreadable", "tools/factory/run.py",
+        _swap('    if heads is False:\n        return stop(', '    if False:\n        return stop('),
+        "model stand-in call(s), expected 0"),
+    # gap O2: the per-issue check removed: a second run for an issue with an open proposal starts a model
+    "claim allows a second proposal per issue": ("second-run-same-issue", "tools/factory/run.py", _swap(
+        '        mine = issue_proposals(heads, issue["number"], t["name"])\n',
+        '        mine = []\n'), "model stand-in call(s), expected 0"),
     # ADR 0084 D8: the cleanup run
     "the finder's issue gets a factory label": ("cleanup-files-one", "tools/factory/find.py", _swap(
         '"--body-file", body_file)', '"--body-file", body_file, "--label", LABEL)'), "carries a label"),

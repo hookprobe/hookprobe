@@ -164,7 +164,8 @@ class Claim(unittest.TestCase):
         self.assertEqual(res["proceed"], "true")
         self.assertEqual(facts["declared_paths"], [])
         self.assertEqual(facts["early_overlap"], "not checked (the issue names no path in scope)")
-        self.assertEqual(gh.asked_pulls(), [])
+        # the list is read once for gap O2 (one open proposal per issue); no proposal's files are read
+        self.assertEqual([c[2] for c in gh.asked_pulls()], ["repos/o/r/pulls?state=open&per_page=100"])
 
     def test_no_path_like_token_means_the_tree_is_not_even_listed(self):
         with patch.object(run, "tracked_files", side_effect=AssertionError("listed")):
@@ -176,7 +177,7 @@ class Claim(unittest.TestCase):
             res, facts, gh = self.claim(tracked=None)
         self.assertEqual(res["proceed"], "true")
         self.assertTrue(facts["early_overlap"].startswith("not checked (the checked-out tree could not be listed"))
-        self.assertEqual(gh.asked_pulls(), [])
+        self.assertEqual([c[2] for c in gh.asked_pulls()], ["repos/o/r/pulls?state=open&per_page=100"])
 
     def test_the_real_tree_is_listed_when_none_is_given(self):
         files = run.tracked_files(ROOT)
@@ -189,6 +190,11 @@ class Claim(unittest.TestCase):
         self.assertNotIn("early_overlap", facts)
         self.assertEqual(gh.asked_pulls(), [])
 
+    def test_the_list_is_read_once_for_both_checks(self):
+        _, facts, gh = self.claim()
+        self.assertEqual(len([c for c in gh.asked_pulls() if "state=open" in c[2]]), 1)
+        self.assertEqual((facts["issue_check"], facts["issue_proposals"]), ("none", []))
+
     def test_a_blocked_claim_is_never_counted(self):
         res, _, _ = self.claim(event("docs/other.md is stale"))
         f = {"claim_result": "success", "claim_state": res["state"], "claim_reason": res["reason"],
@@ -197,6 +203,58 @@ class Claim(unittest.TestCase):
         body = run.record_comment("blocked", res["reason"], "docs-fix", counted=False)
         self.assertEqual(body.splitlines()[0], run.NOTE_MARK)
         self.assertIn("counted toward the monthly cap: no", body)
+
+
+class OneProposalPerIssue(unittest.TestCase):
+    """Gap O2: a second run for an issue that already has an open factory/<type>-<issue>-* pull request stops at the
+    claim, before any model, the way an early overlap does."""
+
+    def claim(self, pulls, title="docs/guide.md has a dead link", **kv):
+        gh, facts = Gh(pulls, {45: ["docs/other.md"]}, kv.pop("fail", None)), {}
+        res = run.claim(event(title), "o/r", "", gh, NOW, facts=facts, tracked=TREE, env={})
+        return res, facts, gh
+
+    def test_an_open_proposal_for_the_issue_stops_the_run(self):
+        for ref in ("factory/docs-fix-7-555-1", "factory/docs-fix-7-anything", "factory/mc-ui-fix-7-555-2",
+                    "factory/fix-2-7-555-1"):
+            res, facts, gh = self.claim([pr(45, ref)])
+            self.assertEqual((res["proceed"], res["state"]), ("false", "blocked"), ref)
+            self.assertIn("issue #7 already has an open proposal: pull request #45", res["reason"])
+            self.assertIn("no model was started", res["reason"])
+            self.assertEqual((facts["stopped_at"], facts["issue_check"], facts["issue_proposals"], facts["issue_pr"]),
+                             ("claim", "open", [45], 45))
+            self.assertNotIn("early_overlap", facts)                         # it stops before the path check
+            self.assertFalse([c for c in gh.asked_pulls() if "/files" in c[2]])   # read only the list
+            self.assertLessEqual(len(run.public(res["reason"])), run.REASON_CAP)
+
+    def test_other_issues_people_and_forks_never_block(self):
+        pulls = [pr(41, "factory/docs-fix-70-1-1"), pr(42, "factory/docs-fix-17-1-1"), pr(43, "factory/docs-fix-7-1-1", "mallory/r"),
+                 pr(44, "feature/issue-7"), pr(46, "autofix/docs-fix-7-1-1"), pr(47, "factory/docs-fix-77"),
+                 pr(48, "factory/docs-fix-7")]
+        res, facts, _ = self.claim(pulls)
+        self.assertEqual(res["proceed"], "true", res["reason"])
+        self.assertEqual((facts["issue_check"], facts["issue_proposals"]), ("none", []))
+
+    def test_the_branch_rule(self):
+        heads = [(1, "factory/docs-fix-7-9-1"), (2, "factory/docs-fix-70-9-1"), (3, "factory/a-7-9-1"),
+                 (4, "factory/docs-fix-7-x"), (5, "factory/x-7-9"), (6, "autofix/docs-fix-7-9-1")]
+        self.assertEqual(run.issue_proposals(heads, 7, "docs-fix"), [1, 3, 4])
+        self.assertEqual(run.issue_proposals(heads, 70, "docs-fix"), [2])
+        self.assertEqual(run.issue_proposals([], 7, "docs-fix"), [])
+
+    def test_an_unreadable_list_fails_closed_even_when_the_issue_names_no_path(self):
+        res, facts, _ = self.claim([], title="no path here", fail="pulls?state=open")
+        self.assertEqual((res["proceed"], res["state"]), ("false", "blocked"))
+        self.assertIn("another open proposal for this issue could not be ruled out", res["reason"])
+        self.assertIn("no model was started", res["reason"])
+        self.assertEqual((facts["issue_check"], facts["stopped_at"]), ("unreadable", "claim"))
+
+    def test_earlier_refusals_never_read_the_list(self):
+        gh, facts = Gh([pr(45, "factory/docs-fix-7-1-1")]), {}
+        res = run.claim(event(login="dependabot[bot]"), "o/r", "", gh, NOW, facts=facts, tracked=TREE, env={})
+        self.assertEqual(res["state"], "blocked")
+        self.assertNotIn("issue_check", facts)
+        self.assertEqual(gh.asked_pulls(), [])
 
 
 class Trace(unittest.TestCase):
@@ -239,6 +297,20 @@ class Trace(unittest.TestCase):
         self.assertIn("#41", a["reason"])
         _, a = self.events(event(), fail="pulls?state=open")["run.blocked"]
         self.assertEqual((a["stopped_at"], a["overlap"], a["files"]), ("claim", "unreadable", []))
+
+    def test_a_second_proposal_is_named_on_run_claimed_and_run_blocked(self):
+        gh, facts = Gh([pr(45, "factory/docs-fix-7-555-1")], {}), {}
+        ev = event()
+        res = run.claim(ev, "o/r", "", gh, NOW, facts=facts, tracked=TREE, env={})
+        jt = self.JT()
+        run.trace_claim(jt, ev, res, facts)
+        evs = {name: (status, attrs) for name, status, attrs in jt.events}
+        self.assertEqual((evs["run.claimed"][1]["issue_check"], evs["run.claimed"][1]["issue_proposals"]), ("open", [45]))
+        self.assertEqual(evs["run.claimed"][1]["early_overlap"], "not reached (the claim stopped before it)")
+        status, a = evs["run.blocked"]
+        self.assertEqual((status, a["stopped_at"], a["issue_pr"], a["issue_prs"]), ("blocked", "claim", 45, [45]))
+        self.assertNotIn("overlap_pr", a)
+        self.assertEqual(self.events(event())["run.claimed"][1]["issue_check"], "none")
 
     def test_a_claim_stopped_earlier_says_the_check_was_not_reached(self):
         evs = self.events(event(login="x y"))
