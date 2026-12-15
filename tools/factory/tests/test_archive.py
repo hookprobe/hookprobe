@@ -597,7 +597,7 @@ class Workflow(unittest.TestCase):
         for never in ("--draft", "gh pr merge", "--auto", "--admin", "--force"):
             self.assertNotIn(never, s)
         self.assertIn('BR="factory/archive-$DATE"', s)
-        self.assertIn("user.name=hookprobe-autofix -c user.email=autofix@users.noreply.github.com", s)
+        self.assertIn("user.name=homepods -c user.email=3350272+homepods@users.noreply.github.com", s)
         self.assertIn("nothing new to archive", s)
 
     def test_the_run_blocks_pass_bash_syntax(self):

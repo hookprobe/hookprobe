@@ -101,11 +101,14 @@ def sh(cmd, cwd=ROOT, env=None, timeout=None, check=False):
     return p
 
 
-# The identity of every autofix commit. It must pass tools/ci/commit_identity.py (GitHub noreply
-# addresses only): the propose job applies the patch with `git am`, which keeps THIS author, and the
-# draft PR's required `identity` check then reads it. Same identity as autoheal.yml's propose job.
-AUTOFIX_NAME = "hookprobe-autofix"
-AUTOFIX_EMAIL = "autofix@users.noreply.github.com"
+# The identity of every autofix commit: the operator's own GitHub noreply address (2026-12-15). The proposals are
+# pushed with the operator's AUTOFIX_TOKEN, so a squash merge has one author and GitHub adds no Co-authored-by line.
+# NEVER a bare `<name>@users.noreply.github.com` that is not ours: GitHub credits it to whichever account has that
+# login (`autofix@…` belonged to an unrelated user, "Autofix", id 209348056, and appeared on every factory merge).
+# It must pass tools/ci/commit_identity.py; the propose job applies the patch with `git am`, which keeps THIS
+# author. Same identity as factory.yml's, autoheal.yml's and factory-archive.yml's propose jobs.
+AUTOFIX_NAME = "homepods"
+AUTOFIX_EMAIL = "3350272+homepods@users.noreply.github.com"
 
 # git with hooks disabled: an agent-planted hook in the shared .git/hooks must never run.
 GIT = ["git", "-c", "core.hooksPath=/dev/null"]

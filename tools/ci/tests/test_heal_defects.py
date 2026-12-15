@@ -90,6 +90,19 @@ class HealIdentityAndBudget(unittest.TestCase):
         old = ("0" * 40, "hookprobe-autofix", "autofix@hookprobe.invalid", "x", heal.AUTOFIX_EMAIL, "")
         self.assertEqual(len(commit_identity.problems([old])), 1)
 
+    def test_autofix_identity_names_exactly_one_account(self):
+        # A bare `<login>@users.noreply.github.com` is credited to whichever account has that login: the old
+        # `autofix@…` belonged to an unrelated user and appeared as a co-author on every factory merge. Only the
+        # `<id>+<login>` form names one account for certain; it is the operator's (2026-12-15).
+        self.assertRegex(heal.AUTOFIX_EMAIL, r"^[0-9]+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$")
+        self.assertEqual(heal.AUTOFIX_EMAIL, f"3350272+{heal.AUTOFIX_NAME}@users.noreply.github.com")
+        root = os.path.dirname(os.path.dirname(CI))
+        for wf in ("factory.yml", "autoheal.yml", "factory-archive.yml"):
+            with open(os.path.join(root, ".github", "workflows", wf)) as f:
+                text = f.read()
+            self.assertNotIn("autofix@users.noreply.github.com", text, wf)
+            self.assertEqual(set(re.findall(r"user\.email=(\S+?)[)\s]", text)), {heal.AUTOFIX_EMAIL}, wf)
+
     def test_heal_commits_with_that_identity(self):
         with open(os.path.join(CI, "heal", "heal.py")) as f:
             src = f.read()
