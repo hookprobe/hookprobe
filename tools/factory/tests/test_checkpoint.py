@@ -216,11 +216,9 @@ class TestChain(Base):
         self.assertEqual(run("chain", self.cps)[0], 1)
 
 
-def _cargo():
-    return shutil.which("cargo")
-
-
-@unittest.skipUnless(_cargo() or os.environ.get("HEQK_SIGN"), "cargo not available to build heqk-sign")
+# Opt-in: $HEQK_SIGN names a built heqk-sign. g1 builds it and sets it ("checkpoints against a real heqk-sign");
+# g0 never builds Rust (it runs in every factory run's gate job).
+@unittest.skipUnless(os.environ.get("HEQK_SIGN"), "set HEQK_SIGN to a built heqk-sign (g1 does)")
 class TestSignedWithRealHeqkSign(Base):
     """A real heqk-sign (built into a temporary target dir, or $HEQK_SIGN) and a throwaway key in a temp dir."""
 
@@ -230,20 +228,9 @@ class TestSignedWithRealHeqkSign(Base):
     @classmethod
     def setUpClass(cls):
         given = os.environ.get("HEQK_SIGN")
-        if given:
-            cls.tool = given
-            return
-        cls.target = tempfile.mkdtemp(prefix="cp-heqk-sign-target-")
-        env = dict(os.environ, CARGO_TARGET_DIR=cls.target)
-        cmd = ["cargo", "build", "--release", "--locked", "-q"]
-        if shutil.which("rustup") and subprocess.run(["rustup", "run", "stable", "rustc", "-V"], capture_output=True,
-                                                     check=False).returncode == 0:
-            cmd.insert(1, "+stable")
-        r = subprocess.run(cmd, cwd=CRATE, env=env, capture_output=True, text=True, check=False)
-        if r.returncode != 0:
-            shutil.rmtree(cls.target, True)
-            raise unittest.SkipTest(f"heqk-sign did not build: {r.stderr.strip()[-300:]}")
-        cls.tool = os.path.join(cls.target, "release", "heqk-sign")
+        if not (given and os.path.isfile(given) and os.access(given, os.X_OK)):
+            raise AssertionError(f"HEQK_SIGN={given!r} is not an executable heqk-sign")   # set but wrong: fail
+        cls.tool = given
 
     @classmethod
     def tearDownClass(cls):
