@@ -535,6 +535,9 @@ fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
                 let before = mate.helped();
                 // Repeat until the helper has taken part (a helper thread may start late); every repeat is checked.
                 for round in 0..200 {
+                    // With two helpers, every other round under the device's cap on single-column work: the
+                    // matrix products of one column then take two parts and its attention still three.
+                    mate.set_lone_parts(if helper == "two" && round % 2 == 1 { 2 } else { 0 });
                     let mut mem2 = Mem::new(4);
                     let (mut kv2, mut w2) = mem2.split(4);
                     let mut memr = Mem::new(4);
@@ -556,6 +559,7 @@ fn the_packed_model_gives_the_gguf_models_logits_and_cache_exactly() {
                         break;
                     }
                 }
+                mate.set_lone_parts(0);
                 stop.store(true, std::sync::atomic::Ordering::Release);
                 if helper == "none" {
                     assert_eq!(mate.helped(), before);
