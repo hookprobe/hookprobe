@@ -1,7 +1,7 @@
 ---
 id: 0002
 title: Every script a gate executes must be a protected path, or an agent can turn the gate green by editing the script
-status: candidate
+status: active
 date: 2026-12-13
 paths:
   - tools/ci/gates.sh

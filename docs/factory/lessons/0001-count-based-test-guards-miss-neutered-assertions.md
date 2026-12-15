@@ -1,7 +1,7 @@
 ---
 id: 0001
 title: A guard that counts test lines does not notice an assertion replaced by one that is always true
-status: candidate
+status: active
 date: 2026-12-13
 paths:
   - tools/ci/heal/**
