@@ -10,6 +10,15 @@ the schema-1 projection, and a read-only reconstruction of a past run from GitHu
     trace.py reconstruct --issue N --repo OWNER/NAME [--run ID] [--out F]
                                                          rebuild a run's trace from GitHub (gh, read-only); every hop
                                                          GitHub cannot show is marked `not_recorded`
+    trace.py ci-emit --results out/ci/gate-results.json --out DIR [--workflow W --run-id N --repo R --sha S --pr N]
+                                                         a `ci` run's trace (A2.2): run.claimed with the subject, one
+                                                         gate.ran per gate (GATE_SUBSTRATE), run.ended; exits 0
+    trace.py metal-emit --bench FILE --out DIR [same options]
+                                                         a `metal` run's gate.ran from the bench's report (A2.3); a
+                                                         device field not reported is `not_recorded`; exits 0
+    trace.py lineage (--commit SHA | --pr N) [--archive DIR] [--traces DIR] [--pr-body FILE] [--json]
+                                                         read-only: the chain of one change (A2.5), each link
+                                                         observed, reconstructed or missing
 
 What a job of a live run uses (T1: .github/workflows/factory.yml). Each writes `<dir>/<job>.jsonl`, the job's
 span id in `<dir>/<job>.span`, any problem in `<dir>/<job>.problems`, and stored artifacts in `<dir>/files/`
@@ -60,10 +69,12 @@ EVENT_NAMES = (
     "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
     "pr.opened", "human.merged", "human.closed",
     "budget.checked", "lesson.proposed", "trace.incomplete",
+    "artifact.built", "artifact.signed",
 )
 OP_STATUSES = ("started", "ok", "failed", "blocked", "skipped", "unknown", "not_recorded")
 ACTOR_KINDS = ("job", "agent", "reviewer", "guard", "gate", "person", "bot")
-RUN_KINDS = ("factory", "heal")
+RUN_KINDS = ("factory", "heal", "ci", "metal", "release")
+JOB_KINDS = ("factory", "heal")   # the kinds a factory.yml / autoheal.yml job (JobTrace) is
 CREDENTIAL_SCOPES = ("api_key", "gateway")
 COST_STATUSES = ("measured", "estimated", "free_unmetered", "unreported")
 COST_FIELDS = ("provider_reported", "client_estimated", "billed", "status")
@@ -99,7 +110,26 @@ TRACE_ID_RX = re.compile(r"^trc_[0-9a-f]{32}$")
 SPAN_ID_RX = re.compile(r"^spn_[0-9a-f]{16}$")
 PRODUCER_RX = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 UTC_RX = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$")
-CORRELATION_RX = {"factory": re.compile(r"^issue:[0-9]+$"), "heal": re.compile(r"^signature:\S+$")}
+# A2.1: a pull request run is `change:<pr>`, a push run `commit:<full sha>` (ci, metal and release runs).
+CHANGE_RX = re.compile(r"^(change:[1-9][0-9]{0,8}|commit:[0-9a-f]{40})$")
+CORRELATION_RX = {"factory": re.compile(r"^issue:[0-9]+$"), "heal": re.compile(r"^signature:\S+$"),
+                  "ci": CHANGE_RX, "metal": CHANGE_RX, "release": CHANGE_RX}
+CORRELATION_FORM = {"factory": "issue:<n>", "heal": "signature:<s>", "ci": "change:<pr> or commit:<sha>",
+                    "metal": "change:<pr> or commit:<sha>", "release": "change:<pr> or commit:<sha>"}
+# A2.1 the join key: attrs.subject of run.claimed, {commits: [full sha, at most SUBJECT_MAX], pr: int >= 1 | null}.
+# Optional on a factory or heal run, required on the kinds A2 added (their run.claimed says what they are about).
+SUBJECT_FIELDS = ("commits", "pr")
+SUBJECT_MAX = 50
+SHA_RX = re.compile(r"^[0-9a-f]{40}$")
+SUBJECT_REQUIRED_KINDS = ("ci", "metal", "release")
+# A2.2/A2.3, D9: a gate.ran whose gate is in no substrate map states that instead of a substrate claim.
+SUBSTRATE_UNCLAIMED = "substrate_unclaimed"
+# A2.3: the release events. artifact.built: what was built; artifact.signed: the operator's signing (Red), recorded,
+# never performed, by this tool. Both name the artifact by its sha256.
+ARTIFACT_BUILT_FIELDS = ("name", "sha256", "size")
+ARTIFACT_SIGNED_FIELDS = ("name", "sha256", "key_ids", "signatures")
+HEX64_RX = re.compile(r"^[0-9a-f]{64}$")
+LOGIN_RX = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 # A heal run (T3, .github/workflows/autoheal.yml): its type, and the failure signature it is correlated by
 # (tools/ci/heal/classify.py: `<category>-<12 hex>`, or `unknown-<gate>`).
 HEAL_TYPE = "gate-heal"
@@ -341,6 +371,75 @@ def _cost(where: str, c) -> list:
     return out
 
 
+def subject_problems(where: str, subj) -> list:
+    """A2.1: the shape of a run's subject. Every commit a full 40-hex sha, at most SUBJECT_MAX of them, no repeats;
+    pr a positive integer or null; and it names at least one commit or a pull request."""
+    out = _keys(where, subj, SUBJECT_FIELDS)
+    if out:
+        return out
+    c, pr = subj["commits"], subj["pr"]
+    if not isinstance(c, list):
+        out.append(f"{where}.commits: must be a list")
+    else:
+        if len(c) > SUBJECT_MAX:
+            out.append(f"{where}.commits: {len(c)} commits, at most {SUBJECT_MAX}")
+        if not all(isinstance(x, str) and SHA_RX.match(x) for x in c):
+            out.append(f"{where}.commits: every commit must be a full sha (40 lower-case hex)")
+        elif len(set(c)) != len(c):
+            out.append(f"{where}.commits: a commit is named twice")
+    if pr is not None and (not _is_int(pr) or pr < 1):
+        out.append(f"{where}.pr: must be a positive integer or null")
+    if not out and not c and pr is None:
+        out.append(f"{where}: names no commit and no pull request")
+    return out
+
+
+def _subject_matches(where: str, corr, subj) -> list:
+    """A change:<pr> / commit:<sha> correlation names what the subject says."""
+    if not isinstance(corr, str):
+        return []
+    if corr.startswith("change:") and subj["pr"] != int(corr.split(":", 1)[1]):
+        return [f"{where}: correlation_id {corr} but attrs.subject.pr is {subj['pr']}"]
+    if corr.startswith("commit:") and corr.split(":", 1)[1] not in subj["commits"]:
+        return [f"{where}: correlation_id {corr[:19]}… names a commit attrs.subject.commits does not hold"]
+    return []
+
+
+def _artifact_built(where: str, attrs: dict) -> list:
+    miss = [k for k in ARTIFACT_BUILT_FIELDS if k not in attrs]
+    if miss:
+        return [f"{where}: artifact.built without attrs.{', attrs.'.join(miss)} (A2.3)"]
+    out = []
+    if not isinstance(attrs["name"], str) or not attrs["name"].strip():
+        out.append(f"{where}.attrs.name: must be a non-empty string")
+    if not isinstance(attrs["sha256"], str) or not HEX64_RX.match(attrs["sha256"]):
+        out.append(f"{where}.attrs.sha256: must be 64 lower-case hex")
+    if not _is_int(attrs["size"]) or attrs["size"] < 0:
+        out.append(f"{where}.attrs.size: must be an integer >= 0 (bytes)")
+    return out
+
+
+def _artifact_signed(where: str, attrs: dict, actor: dict) -> list:
+    out = []
+    if actor.get("kind") != "person" or not LOGIN_RX.match(str(actor.get("id") or "")):
+        out.append(f"{where}: artifact.signed must have a person as its actor (person:<login>): signing is the "
+                   "operator's act (A2.3)")
+    miss = [k for k in ARTIFACT_SIGNED_FIELDS if k not in attrs]
+    if miss:
+        return out + [f"{where}: artifact.signed without attrs.{', attrs.'.join(miss)} (A2.3)"]
+    if not isinstance(attrs["name"], str) or not attrs["name"].strip():
+        out.append(f"{where}.attrs.name: must be a non-empty string")
+    if not isinstance(attrs["sha256"], str) or not HEX64_RX.match(attrs["sha256"]):
+        out.append(f"{where}.attrs.sha256: must be 64 lower-case hex (the signed artifact)")
+    k = attrs["key_ids"]
+    if not isinstance(k, list) or not k or not all(isinstance(x, str) and x.strip() for x in k):
+        out.append(f"{where}.attrs.key_ids: must be a non-empty list of key ids")
+    sg = attrs["signatures"]
+    if not isinstance(sg, list) or not sg or not all(isinstance(x, str) and DIGEST_RX.match(x) for x in sg):
+        out.append(f"{where}.attrs.signatures: must be a non-empty list of sha256:<64 hex> signature digests")
+    return out
+
+
 def event_problems(ev, where: str = "event") -> list:
     """Every reason one event (already parsed) is not a valid v1 envelope. Rules within one event only."""
     out = _keys(where, ev, REQUIRED, OPTIONAL)
@@ -371,8 +470,7 @@ def event_problems(ev, where: str = "event") -> list:
         if r["kind"] not in RUN_KINDS:
             p.append(f"{where}.run.kind: must be one of {', '.join(RUN_KINDS)}")
         elif not isinstance(r["correlation_id"], str) or not CORRELATION_RX[r["kind"]].match(r["correlation_id"]):
-            p.append(f"{where}.run.correlation_id: must be "
-                     + ("issue:<n>" if r["kind"] == "factory" else "signature:<s>"))
+            p.append(f"{where}.run.correlation_id: must be {CORRELATION_FORM[r['kind']]}")
         if not isinstance(r["type"], str) or not r["type"]:
             p.append(f"{where}.run.type: must be a non-empty string")
         if not _is_int(r["attempt"]) or r["attempt"] < 1:
@@ -439,8 +537,20 @@ def event_problems(ev, where: str = "event") -> list:
             miss = [k for k in METAL_FIELDS if not attrs.get(k)]
             if miss:
                 out.append(f"{where}: substrate metal without {', '.join(miss)} (D9)")
-            elif not (isinstance(attrs["image_digest"], str) and DIGEST_RX.match(attrs["image_digest"])):
-                out.append(f"{where}.attrs.image_digest: must be sha256:<64 hex>")
+            else:
+                for k in METAL_FIELDS:
+                    if not isinstance(attrs[k], str):
+                        out.append(f"{where}.attrs.{k}: must be a string (`{NOT_RECORDED}` when the bench did not "
+                                   "report it)")
+                if isinstance(attrs["image_digest"], str) and attrs["image_digest"] != NOT_RECORDED \
+                        and not DIGEST_RX.match(attrs["image_digest"]):
+                    out.append(f"{where}.attrs.image_digest: must be sha256:<64 hex> or {NOT_RECORDED}")
+    if "subject" in attrs:
+        out += subject_problems(f"{where}.attrs.subject", attrs["subject"])
+        if name != "run.claimed":
+            out.append(f"{where}: attrs.subject belongs on run.claimed only (A2.1)")
+        elif not out:
+            out += _subject_matches(where, r["correlation_id"], attrs["subject"])
     if not captured:
         return out
     if name in (JOB_STARTED, JOB_ENDED):
@@ -460,7 +570,16 @@ def event_problems(ev, where: str = "event") -> list:
         elif len(set(li)) != len(li):
             out.append(f"{where}: attrs.lessons_injected names a lesson twice")
     if name == "gate.ran" and "substrate" not in attrs:
-        out.append(f"{where}: gate.ran without attrs.substrate (D9)")
+        if not (isinstance(attrs.get(SUBSTRATE_UNCLAIMED), str) and attrs[SUBSTRATE_UNCLAIMED].strip()):
+            out.append(f"{where}: gate.ran without attrs.substrate (D9)")
+    if "substrate" in attrs and SUBSTRATE_UNCLAIMED in attrs:
+        out.append(f"{where}: attrs.substrate and attrs.{SUBSTRATE_UNCLAIMED} together: a claim or none")
+    if name == "run.claimed" and r["kind"] in SUBJECT_REQUIRED_KINDS and "subject" not in attrs:
+        out.append(f"{where}: run.claimed of a {r['kind']} run without attrs.subject (A2.1)")
+    if name == "artifact.built":
+        out += _artifact_built(where, attrs)
+    if name == "artifact.signed":
+        out += _artifact_signed(where, attrs, a)
     if name == "model.request":
         miss = [f"attrs.{k}" for k in ("provider", "endpoint_host") if not attrs.get(k)]
         miss += [f"actor.{k}" for k in ACTOR_OPTIONAL if not a.get(k)]
@@ -472,7 +591,8 @@ def event_problems(ev, where: str = "event") -> list:
         out.append(f"{where}: model.result without attrs.usage and attrs.cost (D5)")
     if name == "patch.created" and not ev["inputs"]:
         out.append(f"{where}: lineage: patch.created names no inputs")
-    if name in JUDGES_PATCH and not any(i["role"] == PATCH_ROLE for i in ev["inputs"]):
+    if name in JUDGES_PATCH and not any(i["role"] == PATCH_ROLE for i in ev["inputs"]) \
+            and not (name == "gate.ran" and r["kind"] not in JOB_KINDS):   # A2: a ci/metal gate judges a commit
         out.append(f"{where}: lineage: {name} names no patch digest (an input with role `{PATCH_ROLE}`)")
     return out
 
@@ -1133,7 +1253,7 @@ def trace_marker(res: dict, kind: str = "factory") -> str:
     """The hidden marker the head digest is stated in, for a reader that compares it with `trace.py head`:
     `<!-- factory-trace sha256:… -->`, or `<!-- heal-trace sha256:… -->` for a heal run (T3)."""
     head = (res or {}).get("head") or ""
-    if kind not in RUN_KINDS or not DIGEST_RX.match(head):
+    if kind not in JOB_KINDS or not DIGEST_RX.match(head):
         return ""
     return f"<!-- {kind}-trace {head} -->"
 
@@ -1462,6 +1582,569 @@ def replay(directory: str):
     return g
 
 
+# ---------------------------------------------------------------- one trace identity (ADR 0085 A2.1, A2.2, A2.3)
+CI_PRODUCER, METAL_PRODUCER = "ci", "metal"
+GATE_NAME_RX = re.compile(r"^g[0-9][0-9a-z]{0,7}$")
+GATE_STATUS = {"pass": "ok", "fail": "failed", "skip": "skipped"}
+BENCH_RESULT = {"pass": "ok", "ok": "ok", "success": "ok", "fail": "failed", "failed": "failed", "failure": "failed",
+                "skip": "skipped", "skipped": "skipped"}
+WORKFLOW_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._/()-]{0,99}$")
+RUN_ID_RX = re.compile(r"^[0-9]{1,20}$")
+PR_REF_RX = re.compile(r"^refs/pull/([1-9][0-9]{0,8})/(?:merge|head)$")
+
+
+def change_context(env=None, repo=None, run_id=None, sha=None, pr=None, workflow=None, doc=None) -> dict:
+    """Who a ci / metal / release run is and what it is about (A2.1), from the options given, else GitHub's
+    environment (GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_WORKFLOW, GITHUB_SHA, GITHUB_REF and
+    the event file), else what gate-results.json says. A pull request run is about the head commit GitHub's event
+    names (GITHUB_SHA is then a merge commit GitHub made for the run, on no branch). Nothing is guessed: a value that
+    is not of its form is dropped and noted. Returns {repo, run_id, attempt, workflow, pr, commits, notes}."""
+    env = os.environ if env is None else env
+    doc = doc if isinstance(doc, dict) else {}
+    notes = []
+    ev = _event_file(env)
+    repo = repo or env.get("GITHUB_REPOSITORY") or "local"
+    if repo != "local" and not REPO_RX.match(repo):
+        notes.append("the repository is not OWNER/NAME; `local` is used")
+        repo = "local"
+    rid = str(run_id or env.get("GITHUB_RUN_ID") or doc.get("run_id") or "local")
+    if rid != "local" and not RUN_ID_RX.match(rid):
+        notes.append("the run id is not a number; `local` is used")
+        rid = "local"
+    try:
+        attempt = max(1, int(env.get("GITHUB_RUN_ATTEMPT") or 1))
+    except ValueError:
+        attempt = 1
+    wf = _cut(workflow or env.get("GITHUB_WORKFLOW") or doc.get("workflow") or "local", 100)
+    if not WORKFLOW_RX.match(wf):
+        notes.append("the workflow name has characters a run type may not; `unknown` is used")
+        wf = "unknown"
+    pull = ev.get("pull_request") if isinstance(ev.get("pull_request"), dict) else {}
+    number = pr
+    if number is None:
+        number = pull.get("number")
+    if number is None:
+        m = PR_REF_RX.match(str(env.get("GITHUB_REF") or doc.get("ref") or ""))
+        number = int(m.group(1)) if m else None
+    if number is not None:
+        try:
+            number = int(number)
+            if number < 1 or isinstance(number, bool):
+                raise ValueError
+        except (TypeError, ValueError):
+            notes.append("the pull request number is not a positive integer; none is recorded")
+            number = None
+    if sha:
+        cands = [sha]
+    elif number is not None and isinstance(pull.get("head"), dict):
+        cands = [pull["head"].get("sha")]
+    else:
+        cands = [env.get("GITHUB_SHA") or doc.get("sha")]
+    commits = []
+    for c in cands:
+        c = str(c or "").strip().lower()
+        if SHA_RX.match(c):
+            commits.append(c)
+        elif c:
+            notes.append(f"{_cut(c, 20)!r} is not a full commit id; it is not recorded")
+    return {"repo": repo, "run_id": rid, "attempt": attempt, "workflow": wf, "pr": number, "commits": commits,
+            "notes": notes}
+
+
+def _correlation(ctx: dict):
+    if ctx["pr"] is not None:
+        return f"change:{ctx['pr']}"
+    if ctx["commits"]:
+        return f"commit:{ctx['commits'][0]}"
+    return None
+
+
+def _subject(ctx: dict) -> dict:
+    return {"commits": list(ctx["commits"]), "pr": ctx["pr"]}
+
+
+def _publish(tmp: str, out_dir: str, say) -> dict:
+    """Validate the written trace; move it to out_dir/trace.jsonl only when it is valid. Never raises."""
+    lines = read_lines(tmp)
+    probs = validate(lines)
+    os.makedirs(out_dir, exist_ok=True)
+    if probs:
+        for p in probs[:20]:
+            say(f"trace: not written: {p}")
+        os.unlink(tmp)
+        return {"path": None, "events": len(lines), "problems": probs, "head": None}
+    dest = os.path.join(out_dir, "trace.jsonl")
+    os.replace(tmp, dest)
+    head = head_digest(lines)
+    say(f"trace: {len(lines)} event(s) -> {dest}, valid, head {head}")
+    return {"path": dest, "events": len(lines), "problems": [], "head": head}
+
+
+def _new_trace_file(out_dir: str) -> str:
+    os.makedirs(out_dir, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".trace-", suffix=".jsonl", dir=out_dir)
+    os.close(fd)
+    os.unlink(tmp)     # the Emitter creates it; an empty existing file would be read as a chain to continue
+    return tmp
+
+
+def ci_emit(results_path: str, out_dir: str, env=None, say=print, **given) -> dict:
+    """A2.2: gate-results.json (tools/ci/gates.sh via tools/ci/results.py) as an envelope trace of a `ci` run:
+    run.claimed (the subject), one gate.ran per gate (substrate from GATE_SUBSTRATE; a gate in no map claims none,
+    D9), run.ended (the overall verdict). Writes out_dir/trace.jsonl only if the trace validates. Never raises;
+    returns {path, events, problems, head}. The log paths of gate-results.json are not copied (host paths)."""
+    try:
+        try:
+            with open(results_path, encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError) as e:
+            say(f"trace: ci-emit: {results_path} could not be read as JSON ({type(e).__name__}); nothing written")
+            return {"path": None, "events": 0, "problems": ["unreadable results"], "head": None}
+        if not isinstance(doc, dict) or not isinstance(doc.get("gates"), list):
+            say("trace: ci-emit: the results have no `gates` list; nothing written")
+            return {"path": None, "events": 0, "problems": ["no gates list"], "head": None}
+        ctx = change_context(env, doc=doc, **given)
+        corr = _correlation(ctx)
+        if corr is None:
+            say("trace: ci-emit: no commit and no pull request is known (give --sha or --pr); nothing written")
+            return {"path": None, "events": 0, "problems": ["no subject"], "head": None}
+        tid = trace_id(ctx["repo"], ctx["run_id"])
+        root = attempt_span_id(tid, ctx["attempt"])
+        tmp = _new_trace_file(out_dir)
+        em = Emitter(tmp, CI_PRODUCER, tid, {"kind": "ci", "type": ctx["workflow"], "attempt": ctx["attempt"],
+                                             "correlation_id": corr}, {"kind": "job", "id": CI_PRODUCER}, env=env)
+        span = new_span_id()
+        base = {"workflow": ctx["workflow"], "workflow_run_id": ctx["run_id"], "repository": ctx["repo"]}
+        claimed = em.emit("run.claimed", "ok", span_id=span, parent_span_id=root,
+                          attrs=dict(base, subject=_subject(ctx), source="gate-results.json",
+                                     results_schema=doc.get("schema"), notes=ctx["notes"][:10]))
+        cause = (claimed or {}).get("event_id")
+        skipped, ran = 0, []
+        for g in doc["gates"]:
+            if not isinstance(g, dict) or not GATE_NAME_RX.match(str(g.get("gate") or "")):
+                skipped += 1
+                continue
+            name = g["gate"]
+            attrs = {"gate": name, "desc": _cut(g.get("desc") or "", 120), "result": _cut(g.get("status"), 20)}
+            for k in ("seconds", "failed_steps"):
+                if _is_int(g.get(k)) and g[k] >= 0:
+                    attrs[k] = g[k]
+            sub, basis = gate_substrate(name)
+            if sub:
+                attrs.update(substrate=sub, substrate_basis=basis)
+            else:
+                attrs[SUBSTRATE_UNCLAIMED] = basis + " (D9: nothing is claimed for it)"
+            em.emit("gate.ran", GATE_STATUS.get(str(g.get("status")), "unknown"), parent_span_id=span,
+                    actor={"kind": "gate", "id": name}, causation_id=cause, attrs=attrs)
+            ran.append(name)
+        overall = {"pass": "ok", "fail": "failed"}.get(str(doc.get("overall")), "unknown")
+        em.emit("run.ended", overall, parent_span_id=span, causation_id=cause,
+                attrs=dict(base, overall=_cut(doc.get("overall"), 20), gates=ran, entries_not_read=skipped,
+                           results_ts=_cut(doc.get("ts") or "", 40)))
+        if not em.ok:
+            say("trace: ci-emit: the trace could not be written; nothing published")
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            return {"path": None, "events": 0, "problems": ["write failed"], "head": None}
+        return _publish(tmp, out_dir, say)
+    except Exception as e:  # noqa: BLE001 — never fails the job
+        say(f"trace: ci-emit: nothing written ({type(e).__name__})")
+        return {"path": None, "events": 0, "problems": [type(e).__name__], "head": None}
+
+
+def _bench_field(doc: dict, k: str):
+    v = doc.get(k)
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        v = str(v)
+    if not isinstance(v, str) or not v.strip() or "\n" in v:
+        return None
+    v = v.strip()[:100]
+    if k == "image_digest":
+        v = v.lower()
+        if HEX64_RX.match(v):
+            v = "sha256:" + v
+        if not DIGEST_RX.match(v):
+            return None
+    return v
+
+
+def metal_emit(bench_path: str, out_dir: str, env=None, say=print, **given) -> dict:
+    """A2.3: what the bench reported (device, board_revision, firmware, image_digest, result, optional gate) as a
+    `metal` run: run.claimed (the subject), gate.ran substrate metal, run.ended. A device field the bench did not
+    report, or reported in no usable form, is `not_recorded` for that field and listed in attrs.not_recorded:
+    never a guess. Writes out_dir/trace.jsonl only if the trace validates. Never raises."""
+    try:
+        try:
+            with open(bench_path, encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError) as e:
+            say(f"trace: metal-emit: {bench_path} could not be read as JSON ({type(e).__name__}); nothing written")
+            return {"path": None, "events": 0, "problems": ["unreadable bench report"], "head": None}
+        if not isinstance(doc, dict):
+            say("trace: metal-emit: the bench report is not a JSON object; nothing written")
+            return {"path": None, "events": 0, "problems": ["not an object"], "head": None}
+        ctx = change_context(env, **given)
+        corr = _correlation(ctx)
+        if corr is None:
+            say("trace: metal-emit: no commit and no pull request is known (give --sha or --pr); nothing written")
+            return {"path": None, "events": 0, "problems": ["no subject"], "head": None}
+        gate = str(doc.get("gate") or "g6")
+        if not GATE_NAME_RX.match(gate):
+            gate = "g6"
+        fields, missing = {}, []
+        for k in METAL_FIELDS:
+            v = _bench_field(doc, k)
+            if v is None:
+                missing.append(k)
+                v = NOT_RECORDED
+            fields[k] = v
+        result = str(doc.get("result") or "").strip().lower()
+        tid = trace_id(ctx["repo"], ctx["run_id"])
+        root = attempt_span_id(tid, ctx["attempt"])
+        tmp = _new_trace_file(out_dir)
+        em = Emitter(tmp, METAL_PRODUCER, tid, {"kind": "metal", "type": ctx["workflow"], "attempt": ctx["attempt"],
+                                                "correlation_id": corr}, {"kind": "job", "id": METAL_PRODUCER}, env=env)
+        span = new_span_id()
+        base = {"workflow": ctx["workflow"], "workflow_run_id": ctx["run_id"], "repository": ctx["repo"]}
+        claimed = em.emit("run.claimed", "ok", span_id=span, parent_span_id=root,
+                          attrs=dict(base, subject=_subject(ctx), source="bench report", notes=ctx["notes"][:10]))
+        cause = (claimed or {}).get("event_id")
+        status = BENCH_RESULT.get(result, "unknown")
+        em.emit("gate.ran", status, parent_span_id=span, actor={"kind": "gate", "id": gate}, causation_id=cause,
+                attrs=dict(fields, gate=gate, substrate="metal", result=_cut(result or "(not reported)", 20),
+                           not_recorded=missing,
+                           substrate_basis="the self-hosted bench's own report of the device it ran on"))
+        em.emit("run.ended", status, parent_span_id=span, causation_id=cause, attrs=dict(base, gates=[gate]))
+        if not em.ok:
+            say("trace: metal-emit: the trace could not be written; nothing published")
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            return {"path": None, "events": 0, "problems": ["write failed"], "head": None}
+        if missing:
+            say(f"trace: metal-emit: not reported by the bench, recorded as {NOT_RECORDED}: {', '.join(missing)}")
+        return _publish(tmp, out_dir, say)
+    except Exception as e:  # noqa: BLE001
+        say(f"trace: metal-emit: nothing written ({type(e).__name__})")
+        return {"path": None, "events": 0, "problems": [type(e).__name__], "head": None}
+
+
+# ---------------------------------------------------------------- lineage (ADR 0085 A2.5): read-only
+ROOT_DIR = os.path.dirname(os.path.dirname(HERE))
+TRACES_DIR = os.path.join(ROOT_DIR, "docs", "factory", "traces")
+ARCHIVE_DIR = os.path.join(TRACES_DIR, "archive")
+SESSION_LINE_RX = re.compile(r"^\s*(?:[-*]\s*)?Session trace:\s*(session:[A-Za-z0-9_-]{4,64})\s+(sha256:[0-9a-f]{64})\s*$",
+                             re.M)
+SQUASH_RX = re.compile(r"\(#([1-9][0-9]{0,8})\)\s*$")
+OBSERVED, RECONSTRUCTED, MISSING = "observed", "reconstructed", "missing"
+LINKS = ("session", "run", "pr", "ci-host", "ci-qemu", "merge", "post-merge", "metal", "release-artifacts",
+         "release-signature")
+LINK_TITLE = {"session": "session", "run": "factory or heal run", "pr": "pull request", "ci-host": "CI gates (host)",
+              "ci-qemu": "CI gates (QEMU)", "merge": "merge (human.merged)", "post-merge": "runs on the merge commit",
+              "metal": "metal runs", "release-artifacts": "release artifacts", "release-signature": "release signature"}
+
+
+def squash_pr(subject: str):
+    """The pull request a squash-merge commit subject names by its `(#N)` suffix (the rule of metrics.after_merge:
+    a revert is not the merge), or None."""
+    s = str(subject or "")
+    if s.startswith("Revert "):
+        return None
+    m = SQUASH_RX.search(s.rstrip())
+    return int(m.group(1)) if m else None
+
+
+def _jsonl_events(path: str) -> list:
+    out = []
+    try:
+        if os.path.islink(path) or os.path.getsize(path) > 8 * 1024 * 1024:
+            return out
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                try:
+                    ev = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and isinstance((ev.get("trace") or {}).get("trace_id"), str):
+                    out.append(ev)
+    except OSError:
+        pass
+    return out
+
+
+def load_traces(archive_dir=None, traces_dir=None) -> dict:
+    """{trace id: [events]} from every *.jsonl under archive_dir (any depth; the weekly index files are not
+    traces) and the top level of traces_dir (the hand-committed traces). A file's events are grouped by the trace
+    id they name; an event id seen twice is counted once."""
+    paths = []
+    if archive_dir and os.path.isdir(archive_dir):
+        for dp, dns, fns in os.walk(archive_dir):
+            dns[:] = sorted(d for d in dns if not os.path.islink(os.path.join(dp, d)) and d != FILES_DIR)
+            paths += [os.path.join(dp, fn) for fn in sorted(fns) if fn.endswith(".jsonl") and not fn.startswith("index")]
+    if traces_dir and os.path.isdir(traces_dir):
+        paths += [os.path.join(traces_dir, fn) for fn in sorted(os.listdir(traces_dir))
+                  if fn.endswith(".jsonl") and os.path.isfile(os.path.join(traces_dir, fn))]
+    out, seen = {}, set()
+    for p in paths:
+        for ev in _jsonl_events(p):
+            eid = ev.get("event_id")
+            if eid in seen:
+                continue
+            seen.add(eid)
+            out.setdefault(ev["trace"]["trace_id"], []).append(ev)
+    return out
+
+
+def _pr_of(attrs: dict):
+    v = attrs.get("pr")
+    if _is_int(v) and v > 0:
+        return v
+    m = re.search(r"/pull/([1-9][0-9]{0,8})$", str(attrs.get("url") or ""))
+    return int(m.group(1)) if m else None
+
+
+def summarize(tid: str, events: list) -> dict:
+    """What lineage needs of one trace: kind, type, subject, the pull requests and commits it names, its merges,
+    gates and artifacts, and whether it was captured live (observed) or rebuilt from records (reconstructed)."""
+    evs = sorted(events, key=lambda e: (str((e.get("time") or {}).get("occurred_at")), str(e.get("producer")),
+                                        e.get("seq") if _is_int(e.get("seq")) else 0))
+    run = next((e.get("run") for e in evs if isinstance(e.get("run"), dict)), {}) or {}
+    s = {"trace_id": tid, "kind": run.get("kind"), "type": run.get("type"), "correlation_id": run.get("correlation_id"),
+         "subject": None, "prs": set(), "commits": set(), "opened_prs": set(), "merges": [], "gates": [],
+         "built": [], "signed": [], "workflow": None, "when": None, "reconstructed": False}
+    for e in evs:
+        op = e.get("op") or {}
+        name, status = op.get("name"), op.get("status")
+        attrs = e.get("attrs") if isinstance(e.get("attrs"), dict) else {}
+        if e.get("producer") == "reconstruct" or status == NOT_RECORDED:
+            s["reconstructed"] = True
+        if name == "run.claimed":
+            s["when"] = s["when"] or (e.get("time") or {}).get("occurred_at")
+            s["workflow"] = attrs.get("workflow") if isinstance(attrs.get("workflow"), str) else None
+            subj = attrs.get("subject")
+            if subj is not None and not subject_problems("subject", subj):
+                s["subject"] = subj
+                s["commits"].update(subj["commits"])
+                if subj["pr"]:
+                    s["prs"].add(subj["pr"])
+        elif name == "pr.opened" and status in ("ok", NOT_RECORDED):
+            n = _pr_of(attrs)
+            if n:
+                s["prs"].add(n)
+                s["opened_prs"].add(n)
+            s["commits"].update(c for c in attrs.get("commits") or [] if isinstance(c, str) and SHA_RX.match(c))
+        elif name in ("human.merged", "human.closed"):
+            n = _pr_of(attrs)
+            if n:
+                s["prs"].add(n)
+            a = e.get("actor") or {}
+            s["merges"].append({"event": name, "pr": n, "actor": f"{a.get('kind')}:{a.get('id')}",
+                                "at": (e.get("time") or {}).get("occurred_at"), "merge_commit": attrs.get("merge_commit"),
+                                "producer": e.get("producer"),
+                                "label": RECONSTRUCTED if e.get("producer") == "reconstruct" or status == NOT_RECORDED
+                                else OBSERVED})
+        elif name == "gate.ran":
+            s["gates"].append({"gate": attrs.get("gate") or (e.get("actor") or {}).get("id"), "status": status,
+                               "substrate": attrs.get("substrate"),
+                               "device": attrs.get("device") if attrs.get("substrate") == "metal" else None})
+        elif name == "artifact.built":
+            s["built"].append({"name": attrs.get("name"), "sha256": attrs.get("sha256"), "status": status})
+        elif name == "artifact.signed":
+            a = e.get("actor") or {}
+            s["signed"].append({"name": attrs.get("name"), "sha256": attrs.get("sha256"), "status": status,
+                                "by": f"{a.get('kind')}:{a.get('id')}", "key_ids": attrs.get("key_ids")})
+    return s
+
+
+def _git_default(args) -> str:
+    p = subprocess.run(["git", "-C", ROOT_DIR, *args], capture_output=True, timeout=60)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.decode("utf-8", "replace").strip()[:200])
+    return p.stdout.decode("utf-8", "replace")
+
+
+def _short(tid: str) -> str:
+    return tid[:16]
+
+
+def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=None, git=None, ref="origin/main") -> dict:
+    """The chain of one change (A2.5), each link observed, reconstructed or missing, from the traces alone plus
+    git for the squash-merge join (`git` None: no git). Nothing is inferred to fill a gap: a link no record shows
+    is `missing`, with what was looked for."""
+    traces = {tid: summarize(tid, evs) for tid, evs in load_traces(archive_dir, traces_dir).items()}
+    notes, joins = [], []
+    commit = commit.lower() if commit else None
+    merge_commits = set()
+
+    def git_or_note(args):
+        if git is None:
+            return None
+        try:
+            return git(args)
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"git could not answer ({_cut(e, 100)})")
+            return None
+
+    # the pull request of a commit: a subject that names both, a merge event, or the squash subject
+    if commit and pr is None:
+        for t in traces.values():
+            if t["subject"] and commit in t["subject"]["commits"] and t["subject"]["pr"]:
+                pr = t["subject"]["pr"]
+                joins.append(f"PR #{pr}: the subject of trace {_short(t['trace_id'])} names the commit and the PR")
+                break
+    if commit and pr is None:
+        for t in traces.values():
+            for m in t["merges"]:
+                if m["merge_commit"] == commit and m["pr"]:
+                    pr = m["pr"]
+                    joins.append(f"PR #{pr}: {m['event']} in trace {_short(t['trace_id'])} names {commit[:9]} as "
+                                 "its merge commit")
+    pr_from_git = False
+    if commit and pr is None:
+        subj = git_or_note(["log", "-1", "--format=%s", commit])
+        n = squash_pr((subj or "").strip()) if subj is not None else None
+        if n:
+            pr, pr_from_git = n, True
+            merge_commits.add(commit)
+            joins.append(f"PR #{n}: the subject of commit {commit[:9]} ends in (#{n}) (squash merge)")
+    # the merge commit of the pull request
+    if pr is not None:
+        for t in traces.values():
+            for m in t["merges"]:
+                if m["event"] == "human.merged" and m["pr"] == pr and isinstance(m["merge_commit"], str) \
+                        and SHA_RX.match(m["merge_commit"]):
+                    merge_commits.add(m["merge_commit"])
+        log = git_or_note(["log", ref, "-F", f"--grep=(#{pr})", "--format=%H%x09%s"])
+        for ln in (log or "").splitlines():
+            sha, _, subj = ln.partition("\t")
+            if SHA_RX.match(sha) and squash_pr(subj) == pr:
+                if sha not in merge_commits:
+                    joins.append(f"merge commit {sha[:9]}: its subject on {ref} ends in (#{pr}) (squash merge)")
+                merge_commits.add(sha)
+    elif commit:
+        merge_commits.add(commit)
+    links = {}
+
+    def put(key, label, detail, tids=()):
+        links[key] = {"link": key, "title": LINK_TITLE[key], "label": label, "detail": detail, "traces": list(tids)}
+
+    def label_of(ts):
+        return RECONSTRUCTED if all(t["reconstructed"] for t in ts) else OBSERVED
+
+    # session (A2.4: only the reference in the pull request body crosses into the public record)
+    m = SESSION_LINE_RX.search(pr_body or "")
+    if m:
+        put("session", OBSERVED, f"{m.group(1)} {m.group(2)[:19]}… (referenced in the pull request body; the "
+                                 "session trace stays on the operator's machine)")
+    else:
+        put("session", MISSING, "not referenced" + ("" if pr_body is not None else " (no --pr-body given)"))
+    # the factory or heal run that opened the pull request
+    runs = sorted((t for t in traces.values() if t["kind"] in JOB_KINDS and pr is not None and pr in t["opened_prs"]),
+                  key=lambda t: str(t["when"]))
+    if runs:
+        put("run", label_of(runs), "; ".join(f"{t['kind']} {t['correlation_id']} trace {_short(t['trace_id'])}"
+                                              + (" (reconstructed)" if t["reconstructed"] else "") for t in runs),
+            [t["trace_id"] for t in runs])
+    else:
+        put("run", MISSING, "no factory or heal trace opened " + (f"PR #{pr}" if pr else "a pull request for this"))
+    # the pull request
+    naming = [t for t in traces.values() if pr is not None and pr in t["prs"]]
+    if naming:
+        put("pr", label_of(naming), f"PR #{pr}, named by {len(naming)} trace(s)", [t["trace_id"] for t in naming])
+    elif pr is not None and pr_from_git:
+        put("pr", RECONSTRUCTED, f"PR #{pr}, from the commit subject only; no trace names it")
+    elif pr is not None:
+        put("pr", MISSING, f"PR #{pr}: no trace names it")
+    else:
+        put("pr", MISSING, "no pull request is known for this commit")
+    # CI on the change: the pull request's runs, or (no PR) the runs on the commit
+    ci = sorted((t for t in traces.values() if t["kind"] == "ci" and t["subject"]
+                 and ((pr is not None and t["subject"]["pr"] == pr)
+                      or (pr is None and commit in t["subject"]["commits"]))), key=lambda t: str(t["when"]))
+    for key, sub in (("ci-host", "host"), ("ci-qemu", "qemu")):
+        parts, tids = [], []
+        for t in ci:
+            g = [f"{x['gate']} {x['status']}" for x in t["gates"] if x["substrate"] == sub]
+            if g:
+                parts.append(f"{t['workflow'] or t['type']} trace {_short(t['trace_id'])}: {', '.join(g)}")
+                tids.append(t["trace_id"])
+        if parts:
+            put(key, OBSERVED, "; ".join(parts), tids)
+        else:
+            put(key, MISSING, f"no {sub} gate.ran in a ci trace of " + (f"PR #{pr}" if pr is not None else
+                                                                        f"commit {commit[:9] if commit else '?'}")
+                + (f" ({len(ci)} ci trace(s) found)" if ci else ""))
+    unclaimed = sorted({x["gate"] for t in ci for x in t["gates"] if not x["substrate"]})
+    if unclaimed:
+        notes.append(f"gates with no substrate claim (D9): {', '.join(map(str, unclaimed))}")
+    # the merge
+    merged = [(t, mm) for t in traces.values() for mm in t["merges"] if mm["event"] == "human.merged"
+              and pr is not None and mm["pr"] == pr]
+    if merged:
+        lab = OBSERVED if any(mm["label"] == OBSERVED for _, mm in merged) else RECONSTRUCTED
+        put("merge", lab, "; ".join(f"{mm['actor']} at {mm['at']}" + (f", merge commit {mm['merge_commit'][:9]}"
+                                                                         if mm["merge_commit"] else "")
+                                    + f" (trace {_short(t['trace_id'])}, {mm['producer']})" for t, mm in merged),
+            sorted({t["trace_id"] for t, _ in merged}))
+    elif pr is not None and merge_commits:
+        put("merge", RECONSTRUCTED, f"commit {sorted(merge_commits)[0][:9]} on {ref} is the squash merge of PR #{pr}; "
+                                    "no human.merged event: who merged it is not recorded")
+    else:
+        put("merge", MISSING, "no human.merged event and no merge commit found")
+    # after the merge: ci (push, nightly) and metal runs on the merge commit, and releases built from it
+    on_merge = [t for t in traces.values() if t["subject"] and merge_commits & set(t["subject"]["commits"])]
+    post = sorted((t for t in on_merge if t["kind"] == "ci" and t["subject"]["pr"] is None and t not in ci),
+                  key=lambda t: str(t["when"]))
+    if post:
+        put("post-merge", OBSERVED, "; ".join(f"{t['workflow'] or t['type']} trace {_short(t['trace_id'])}: "
+                                              + ", ".join(f"{x['gate']} {x['status']}" for x in t["gates"]) for t in post),
+            [t["trace_id"] for t in post])
+    else:
+        put("post-merge", MISSING, "no ci trace (push or nightly) on " + (", ".join(c[:9] for c in sorted(merge_commits))
+                                                                          or "a known merge commit"))
+    metal = sorted((t for t in traces.values() if t["kind"] == "metal" and t["subject"]
+                    and ((merge_commits & set(t["subject"]["commits"]))
+                         or (pr is not None and t["subject"]["pr"] == pr))), key=lambda t: str(t["when"]))
+    if metal:
+        put("metal", OBSERVED, "; ".join(
+            f"trace {_short(t['trace_id'])}: " + ", ".join(f"{x['gate']} {x['status']} on {x['device']}"
+                                                           for x in t["gates"] if x["substrate"] == "metal")
+            for t in metal), [t["trace_id"] for t in metal])
+    else:
+        put("metal", MISSING, "no metal trace on the merge commit" + ("" if merge_commits else " (none is known)"))
+    rel = sorted((t for t in on_merge if t["kind"] == "release"), key=lambda t: str(t["when"]))
+    built = [(t, b) for t in rel for b in t["built"] if b["status"] == "ok"]
+    signed = [(t, s) for t in rel for s in t["signed"] if s["status"] == "ok"]
+    if built:
+        put("release-artifacts", OBSERVED, "; ".join(f"{b['name']} sha256:{str(b['sha256'])[:12]}…" for _, b in built),
+            sorted({t["trace_id"] for t, _ in built}))
+    else:
+        put("release-artifacts", MISSING, "no artifact.built in a release trace on the merge commit")
+    if signed:
+        put("release-signature", OBSERVED, "; ".join(f"{s['name']} signed by {s['by']} (keys {', '.join(s['key_ids'] or [])})"
+                                                     for _, s in signed), sorted({t["trace_id"] for t, _ in signed}))
+    else:
+        put("release-signature", MISSING, "no artifact.signed in a release trace on the merge commit")
+    return {"query": {"commit": commit, "pr": pr}, "pr": pr, "merge_commits": sorted(merge_commits),
+            "joins": joins, "notes": notes, "traces_read": len(traces), "links": [links[k] for k in LINKS]}
+
+
+def lineage_text(res: dict) -> str:
+    q = res["query"]
+    head = "lineage of " + (f"PR #{res['pr']}" if res["pr"] is not None else "") \
+        + (" / " if res["pr"] is not None and q.get("commit") else "") + (f"commit {q['commit']}" if q.get("commit") else "")
+    out = [head, f"  traces read: {res['traces_read']}; merge commit(s): "
+                 f"{', '.join(c[:12] for c in res['merge_commits']) or 'none known'}"]
+    for j in res["joins"]:
+        out.append(f"  join: {j}")
+    for ln in res["links"]:
+        out.append(f"  {ln['title']:<26} {ln['label']:<14} {ln['detail']}")
+    for n in res["notes"]:
+        out.append(f"  note: {n}")
+    return "\n".join(out) + "\n"
+
+
 # ---------------------------------------------------------------- CLI
 def _pairs(items, what: str) -> list:
     out = []
@@ -1562,7 +2245,7 @@ def main(argv=None) -> int:
         jp = sub.add_parser(name)
         jp.add_argument("--job", required=True, type=_job_name)
         jp.add_argument("--dir", help="default: $RUNNER_TEMP/trace")
-        jp.add_argument("--kind", choices=RUN_KINDS, default="factory",
+        jp.add_argument("--kind", choices=JOB_KINDS, default="factory",
                         help="heal: a run of autoheal.yml (type gate-heal, correlated by $SIG, the failure signature)")
         if name == "job-start":
             jp.add_argument("--copy-to", help="where the later steps find trace.py (default: $RUNNER_TEMP/trace-tool)")
@@ -1603,7 +2286,58 @@ def main(argv=None) -> int:
     rp.add_argument("--run", type=int, help="the workflow run, when the issue had more than one")
     rp.add_argument("--out", help="write the trace here (default: print it)")
     rp.add_argument("--save-responses", help=argparse.SUPPRESS)   # capture test fixtures
+    for name, src, hlp in (("ci-emit", "--results", "gate-results.json (tools/ci/gates.sh) as a `ci` run's trace (A2.2)"),
+                           ("metal-emit", "--bench", "the bench's report as a `metal` run's gate.ran (A2.3)")):
+        ep = sub.add_parser(name, help=hlp + "; always exits 0")
+        ep.add_argument(src, dest="src", required=True)
+        ep.add_argument("--out", required=True, help="the directory trace.jsonl is written to (only if it validates)")
+        ep.add_argument("--workflow", help="default: $GITHUB_WORKFLOW")
+        ep.add_argument("--run-id", help="default: $GITHUB_RUN_ID")
+        ep.add_argument("--repo", help="default: $GITHUB_REPOSITORY")
+        ep.add_argument("--sha", help="the commit the run is about (default: the pull request head, else $GITHUB_SHA)")
+        ep.add_argument("--pr", type=int, help="the pull request (default: from the event or $GITHUB_REF)")
+    lp = sub.add_parser("lineage", help="read-only: the chain of one change (A2.5)")
+    lq = lp.add_mutually_exclusive_group(required=True)
+    lq.add_argument("--commit")
+    lq.add_argument("--pr", type=int)
+    lp.add_argument("--archive", default=ARCHIVE_DIR, help="archived traces, any depth (default: %(default)s)")
+    lp.add_argument("--traces", default=TRACES_DIR, help="hand-committed traces, top level (default: %(default)s)")
+    lp.add_argument("--pr-body", help="the pull request body, for its `Session trace:` line")
+    lp.add_argument("--ref", default="origin/main", help="where squash merges are looked for (default: %(default)s)")
+    lp.add_argument("--no-git", action="store_true", help="no squash-merge join through git")
+    lp.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd in ("ci-emit", "metal-emit"):
+        fn = ci_emit if a.cmd == "ci-emit" else metal_emit
+        fn(a.src, a.out, repo=a.repo, run_id=a.run_id, sha=a.sha, pr=a.pr, workflow=a.workflow)
+        return 0
+    if a.cmd == "lineage":
+        commit = (a.commit or "").strip().lower() or None
+        if commit and not SHA_RX.match(commit):
+            if a.no_git or not re.fullmatch(r"[0-9a-f]{7,39}", commit):
+                print(f"FAIL: lineage: --commit must be a full sha{'' if a.no_git else ' or an abbreviation git knows'}",
+                      file=sys.stderr)
+                return 2
+            try:
+                commit = _git_default(["rev-parse", "--verify", "--quiet", commit + "^{commit}"]).strip()
+            except Exception:  # noqa: BLE001
+                print("FAIL: lineage: git does not know that commit", file=sys.stderr)
+                return 2
+        if a.pr is not None and a.pr < 1:
+            print("FAIL: lineage: --pr must be a positive integer", file=sys.stderr)
+            return 2
+        body = None
+        if a.pr_body:
+            try:
+                with open(a.pr_body, encoding="utf-8", errors="replace") as f:
+                    body = f.read(1024 * 1024)
+            except OSError as e:
+                print(f"FAIL: lineage: cannot read {a.pr_body}: {e}", file=sys.stderr)
+                return 2
+        res = lineage(commit=commit, pr=a.pr, archive_dir=a.archive, traces_dir=a.traces, pr_body=body,
+                      git=None if a.no_git else _git_default, ref=a.ref)
+        sys.stdout.write(json.dumps(res, indent=1, sort_keys=True) + "\n" if a.json else lineage_text(res))
+        return 0
     if a.cmd in ("job-start", "job-end", "emit"):
         return _job_cmd(a)
     if a.cmd == "validate":

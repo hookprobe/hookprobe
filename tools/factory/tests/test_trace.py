@@ -337,6 +337,24 @@ class SchemaFile(unittest.TestCase):
         self.assertEqual(tuple(p["attrs"]["properties"]["substrate"]["enum"]), tr.SUBSTRATES)
         self.assertEqual(tuple(p["attrs"]["then"]["required"]), tr.METAL_FIELDS)
         self.assertEqual(d["digest"]["pattern"], tr.DIGEST_RX.pattern)
+        # A2.1 / A2.3
+        self.assertEqual(tuple(d["subject"]["required"]), tr.SUBJECT_FIELDS)
+        self.assertEqual(d["subject"]["properties"]["commits"]["maxItems"], tr.SUBJECT_MAX)
+        self.assertEqual(d["subject"]["properties"]["commits"]["items"]["pattern"], tr.SHA_RX.pattern)
+        self.assertEqual(d["hex64"]["pattern"], tr.HEX64_RX.pattern)
+        corr = re.compile(p["run"]["properties"]["correlation_id"]["pattern"])
+        for ok in ("issue:3", "signature:x-1", "change:12", "commit:" + "a" * 40):
+            self.assertTrue(corr.match(ok), ok)
+        for bad in ("change:0", "commit:abc", "pr:3"):
+            self.assertFalse(corr.match(bad), bad)
+        self.assertIn(tr.SUBSTRATE_UNCLAIMED, p["attrs"]["properties"])
+        by_event = {c["if"]["properties"]["op"]["properties"]["name"]["const"]: c for c in self.s["allOf"]}
+        self.assertEqual(tuple(by_event["artifact.built"]["then"]["properties"]["attrs"]["required"]),
+                         tr.ARTIFACT_BUILT_FIELDS)
+        self.assertEqual(tuple(by_event["artifact.signed"]["then"]["properties"]["attrs"]["required"]),
+                         tr.ARTIFACT_SIGNED_FIELDS)
+        self.assertEqual(by_event["run.claimed"]["if"]["properties"]["run"]["properties"]["kind"]["enum"],
+                         list(tr.SUBJECT_REQUIRED_KINDS))
         self.assertEqual(d["span_id"]["pattern"], tr.SPAN_ID_RX.pattern)
         self.assertEqual(d["utc"]["pattern"], tr.UTC_RX.pattern)
         self.assertEqual(p["event_id"]["pattern"], tr.EVENT_ID_RX.pattern)
@@ -351,11 +369,16 @@ class SchemaFile(unittest.TestCase):
                      "model.result tool.invoked tool.completed patch.created scope.checked guard.checked gate.ran "
                      "review.ended pr.opened human.merged human.closed budget.checked lesson.proposed "
                      "trace.incomplete").split()
-        self.assertEqual(sorted(adr_names), sorted(tr.EVENT_NAMES))
+        # Amendment A2.3 added the release events, "new names in the closed event list".
+        a2_names = ["artifact.built", "artifact.signed"]
+        self.assertEqual(sorted(adr_names + a2_names), sorted(tr.EVENT_NAMES))
         with open(os.path.join(ROOT, "docs", "adr", "0085-factory-trace-contract.md"), encoding="utf-8") as f:
             adr = " ".join(f.read().split())
         para = adr[adr.index("Event names in v1 are a closed list"):adr.index("A new name is an envelope change")]
-        self.assertEqual(sorted(re.findall(r"`([a-z]+\.[a-z]+)`", para)), sorted(tr.EVENT_NAMES))
+        a23 = adr[adr.index("**A2.3 Metal and release"):adr.index("**A2.4 Sessions")]
+        self.assertIn("new names in the closed event list", a23)
+        self.assertEqual(sorted(re.findall(r"`([a-z]+\.[a-z]+)`", para) + [n for n in re.findall(
+            r"`([a-z]+\.[a-z]+)`", a23) if n.startswith("artifact.")]), sorted(tr.EVENT_NAMES))
         self.assertEqual(set("started ok failed blocked skipped unknown not_recorded".split()), set(tr.OP_STATUSES))
         self.assertEqual(set("job agent reviewer guard gate person bot".split()), set(tr.ACTOR_KINDS))
 
