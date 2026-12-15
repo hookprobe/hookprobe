@@ -50,16 +50,17 @@
       "additionalProperties": false,
       "required": ["kind", "type", "attempt", "correlation_id"],
       "properties": {
-        "kind": {"enum": ["factory", "heal", "ci", "metal", "release"]},
+        "kind": {"enum": ["factory", "heal", "ci", "metal", "release", "decision"]},
         "type": {"type": "string", "minLength": 1},
         "attempt": {"type": "integer", "minimum": 1},
-        "correlation_id": {"type": "string", "pattern": "^(issue:[0-9]+|signature:\\S+|change:[1-9][0-9]{0,8}|commit:[0-9a-f]{40})$"}
+        "correlation_id": {"type": "string", "pattern": "^(issue:[0-9]+|signature:\\S+|change:[1-9][0-9]{0,8}|commit:[0-9a-f]{40}|adr:[0-9]{4}(/[A-Za-z0-9][A-Za-z0-9.-]{0,15})?|decision:[0-9]+)$"}
       },
       "allOf": [
         {"if": {"properties": {"kind": {"const": "factory"}}}, "then": {"properties": {"correlation_id": {"pattern": "^issue:[0-9]+$"}}}},
         {"if": {"properties": {"kind": {"const": "heal"}}}, "then": {"properties": {"correlation_id": {"pattern": "^signature:\\S+$"}}}},
         {"if": {"properties": {"kind": {"enum": ["ci", "metal", "release"]}}},
-         "then": {"properties": {"correlation_id": {"pattern": "^(change:[1-9][0-9]{0,8}|commit:[0-9a-f]{40})$"}}}}
+         "then": {"properties": {"correlation_id": {"pattern": "^(change:[1-9][0-9]{0,8}|commit:[0-9a-f]{40})$"}}}},
+        {"if": {"properties": {"kind": {"const": "decision"}}}, "then": {"properties": {"correlation_id": {"$ref": "#/$defs/decision_id"}}}}
       ]
     },
     "actor": {
@@ -94,7 +95,9 @@
           "patch.created", "scope.checked", "guard.checked", "gate.ran", "review.ended",
           "pr.opened", "human.merged", "human.closed",
           "budget.checked", "lesson.proposed", "trace.incomplete",
-          "artifact.built", "artifact.signed"
+          "artifact.built", "artifact.signed",
+          "decision.opened", "alternative.proposed", "evidence.admitted", "experiment.completed", "objection.raised",
+          "decision.revised", "decision.accepted", "decision.rejected", "decision.superseded"
         ]},
         "status": {"enum": ["started", "ok", "failed", "blocked", "skipped", "unknown", "not_recorded"]}
       }
@@ -111,9 +114,16 @@
         "substrate": {"enum": ["host", "qemu", "metal"]},
         "substrate_unclaimed": {"description": "D9 with A2.2: why a gate.ran claims no substrate (its gate is in no map). Never with substrate.",
                                 "type": "string", "minLength": 1},
-        "subject": {"$ref": "#/$defs/subject"}
+        "subject": {"$ref": "#/$defs/subject"},
+        "decision_id": {"$ref": "#/$defs/decision_id"},
+        "provenance": {"enum": ["observed", "reconstructed", "inferred"]},
+        "source": {"description": "What the event was made from. ci-emit/metal-emit: the input file. A reconstructed decision event (ADR 0088 D2): a reference, commit:, pr:, review: or trace:", "type": "string", "minLength": 1},
+        "revision": {"description": "ADR 0088 D1: the git blob id of the ADR file at that commit", "type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "by_act": {"$ref": "#/$defs/by_act"}
       },
       "not": {"required": ["substrate", "substrate_unclaimed"]},
+      "dependentSchemas": {"provenance": {"if": {"properties": {"provenance": {"const": "reconstructed"}}},
+                                          "then": {"required": ["source"], "properties": {"source": {"pattern": "^(commit:[0-9a-f]{40}|pr:[0-9]+|review:[A-Za-z0-9_=-]{1,100}|trace:trc_[0-9a-f]{32})$"}}}}},
       "if": {"properties": {"substrate": {"const": "metal"}}, "required": ["substrate"]},
       "then": {"required": ["device", "board_revision", "firmware", "image_digest"],
                "description": "A2.3: a field the bench did not report is `not_recorded`, never a guess.",
@@ -125,6 +135,27 @@
   },
   "$defs": {
     "span_id": {"type": "string", "pattern": "^spn_[0-9a-f]{16}$"},
+    "decision_id": {"type": "string", "pattern": "^(adr:[0-9]{4}(/[A-Za-z0-9][A-Za-z0-9.-]{0,15})?|decision:[0-9]+)$"},
+    "by_act": {
+      "description": "ADR 0088 D2: the person's own act behind decision.accepted, decision.rejected or decision.superseded. `by` must equal actor.id; the actor must be a person. The rules on which events need it (and the inferred and reconstructed rules) live in trace.py.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "pr", "by"],
+      "properties": {
+        "kind": {"enum": ["merge", "review"]},
+        "pr": {"type": "integer", "minimum": 1},
+        "by": {"type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "github_merge_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "review": {"type": "string", "minLength": 1},
+        "state": {"const": "APPROVED"},
+        "merged_at": {"$ref": "#/$defs/utc"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "merge"}}}, "then": {"required": ["commit"]}},
+        {"if": {"properties": {"kind": {"const": "review"}}}, "then": {"required": ["review", "state"]}}
+      ]
+    },
     "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "subject": {
