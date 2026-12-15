@@ -13,7 +13,7 @@ The contract is [`tools/factory/schema/factory-event-1.json`](../../../tools/fac
 Traces normally live as the 90-day workflow artifact `factory-trace` (D7). Since step T1 every job of
 `factory.yml` emits its own events while it runs, and the `record` job merges them into that artifact and states
 its head digest in the record comment: a **live trace**, as against a reconstruction (see "Reading a run's trace"
-in [../README.md](../README.md)). T1 is live since 2026-12-14 (0002). Traces worth keeping longer are committed
+in [../README.md](../README.md)). T1 is live since 2026-12-14 (0002). From 2026-12-15 a `judge` job writes the guard, scope and fixture events that earlier traces have under `regate` (gap S1). Traces worth keeping longer are committed
 here by a person, in a reviewed pull request: `trace.jsonl` only. The artifact's `files/` (the bytes its digests
 name) are not committed and expire with the artifact after 90 days (ADR 0085 Open 1; gap A3 in
 [../gaps-and-build-plan-2026-12.md](../gaps-and-build-plan-2026-12.md)).

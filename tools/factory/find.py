@@ -61,7 +61,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# run.py sits beside this file and docs_fix.py in eval/, in the checkout and in factory.yml regate's trusted copy
+# run.py sits beside this file and docs_fix.py in eval/, in the checkout and in factory.yml judge's trusted copy
 for _p in (os.path.join(HERE, "eval"), HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)

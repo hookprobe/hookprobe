@@ -24,7 +24,7 @@ Existence is decided from `git ls-tree` of HEAD, never from the file system, so 
 repository cannot answer for a path. Nothing the patch contains is executed.
 
 Exit 0: every check passed. Exit 4: a check failed (the patch is wrong). Exit 1: the fixture could not reach a
-verdict (a tool error). factory.yml regate runs this file from the copy taken BEFORE the patch was applied.
+verdict (a tool error). factory.yml judge runs this file from the copy taken BEFORE the patch was applied.
 """
 import argparse
 import json

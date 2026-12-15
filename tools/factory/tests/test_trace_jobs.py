@@ -597,7 +597,7 @@ class WorkflowTrace(unittest.TestCase):
             self.assertIn(f'--trace "$RUNNER_TEMP/trace/{jid}.jsonl"', st["run"], jid)
 
     def test_after_the_patch_is_applied_only_the_trace_tool_copy_runs(self):
-        for jid in ("regate", "propose"):
+        for jid in ("judge", "regate", "propose"):
             steps = self.jobs[jid]["steps"]
             start = next(i for i, st in enumerate(steps) if "job-start" in str(st.get("run", "")))
             applied = next(i for i, st in enumerate(steps) if " am " in str(st.get("run", "")))
@@ -608,20 +608,28 @@ class WorkflowTrace(unittest.TestCase):
                     self.assertTrue(re.findall(r"python3 -I (\S+)", st["run"]))
 
     def test_the_checks_name_the_patch(self):
+        # gap S1: the judge job records the guard, the scope check and the evaluation fixture (ADR 0084 D7); the
+        # regate job records its gates alone. Each check names the patch.
+        judge = "\n".join(st["run"] for st in self.trace_steps(self.jobs["judge"]) if "run" in st)
         regate = "\n".join(st["run"] for st in self.trace_steps(self.jobs["regate"]) if "run" in st)
         for name in ("guard.checked", "scope.checked", "gate.ran"):
-            self.assertIn(f"--name {name}", regate)
-        # guard, scope, the gates and the evaluation fixture (ADR 0084 D7): four checks, each naming the patch
-        self.assertEqual(regate.count('--input "$P"'), 4)
-        self.assertIn('--actor "gate:eval:$TYPE"', regate)
-        self.assertIn('--attr gate="eval:$TYPE"', regate)
-        self.assertIn('--input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py"', regate)
-        self.assertIn('--eval-out "$RUNNER_TEMP/eval.json"', regate)
+            self.assertIn(f"--name {name}", judge)
+        self.assertEqual(judge.count('--input "$P"'), 3)
+        self.assertEqual(judge.count("--job judge"), 5)          # job-start, three checks, job-end
+        self.assertIn('--actor "gate:eval:$TYPE"', judge)
+        self.assertIn('--attr gate="eval:$TYPE"', judge)
+        self.assertIn('--input "fixture=$RUNNER_TEMP/trusted/eval/fixture.py"', judge)
+        self.assertIn('--eval-out "$RUNNER_TEMP/eval.json"', judge)
+        self.assertIn('P="patch=$RUNNER_TEMP/patch/factory.patch"', judge)
+        self.assertIn('--attr gate="eval:$TYPE" \\\n  --attr substrate=host', judge)
+        self.assertNotIn("$GATES", judge)
+        self.assertEqual(regate.count("--name "), 1)
+        self.assertIn("--name gate.ran", regate)
+        self.assertEqual(regate.count('--input "$P"'), 1)
         self.assertIn('P="patch=$RUNNER_TEMP/patch/factory.patch"', regate)
         # D9: the gates' substrate is GATE_SUBSTRATE's for the type's set (g3: qemu); the fixture is a host script
         self.assertIn('--attr gate="$GATES" --substrate-of "$GATES"', regate)
-        self.assertEqual(regate.count("--attr substrate=host"), 1)
-        self.assertIn('--attr gate="eval:$TYPE" \\\n  --attr substrate=host', regate)
+        self.assertNotIn("substrate=host", regate)
         propose = "\n".join(st["run"] for st in self.trace_steps(self.jobs["propose"]) if "run" in st)
         for name in ("guard.checked", "scope.checked", "pr.opened"):
             self.assertIn(f"--name {name}", propose)
@@ -647,12 +655,12 @@ class WorkflowTrace(unittest.TestCase):
         perms = {jid: job["permissions"] for jid, job in self.jobs.items()}
         # the one change since T1: the claim reads pull requests for the early overlap check (ADR 0084 P1)
         self.assertEqual(perms, {"claim": {"contents": "read", "issues": "read", "pull-requests": "read"},
-                                 "agent": {"contents": "read"},
+                                 "agent": {"contents": "read"}, "judge": {"contents": "read"},
                                  "regate": {"contents": "read"}, "review": {"contents": "read"},
                                  "propose": {"contents": "write", "pull-requests": "write"},
                                  "record": {"contents": "read", "issues": "write"}})
         secrets = {jid: sorted(set(re.findall(r"secrets\.(\w+)", json.dumps(job)))) for jid, job in self.jobs.items()}
-        self.assertEqual(secrets, {"claim": [], "agent": ["ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"], "regate": [],
+        self.assertEqual(secrets, {"claim": [], "agent": ["ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"], "judge": [], "regate": [],
                                    "review": ["ANTHROPIC_API_KEY", "FACTORY_GATEWAY_TOKEN"], "propose": ["AUTOFIX_TOKEN"],
                                    "record": []})
 

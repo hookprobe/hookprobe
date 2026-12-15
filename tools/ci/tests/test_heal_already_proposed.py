@@ -18,7 +18,7 @@ import heal_trace  # noqa: E402
 import triage_run  # noqa: E402
 
 SIG = "test_failure-0123456789ab"
-JOBS = ("triage", "rerun", "agent", "regate", "review", "propose")
+JOBS = ("triage", "rerun", "agent", "judge", "regate", "review", "propose")
 
 
 def pr(number, ref, repo="o/r"):
