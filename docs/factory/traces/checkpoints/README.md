@@ -42,7 +42,9 @@ cd os/build/heqk-sign && cargo +stable build --release --locked
 Commit only the two public keys, `checkpoint_ed.pk` and `checkpoint_slh.pk`, to `keys/` here, in a reviewed pull
 request. The `.sk` files stay on the offline storage.
 
-Each month, after that month's archive pull requests are merged:
+Each month, after that month's archive pull requests are merged (and, ideally, its runs' pull requests decided: the
+archive never changes a checkpointed month, so a decision that comes later is named in the archive's index, not
+appended; [../README.md](../README.md#the-archive-archive)):
 
 ```sh
 # on a checkout of main, online: build the checkpoint and check the chain

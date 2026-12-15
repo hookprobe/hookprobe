@@ -131,6 +131,9 @@ caps: [`docs/factory/README.md`](../../docs/factory/README.md). Not yet run live
 `factory-cleanup.yml` (ADR 0084 D8, not yet run live) is the weekly finder of the `cleanup` type: it runs
 `tools/factory/find.py` (no model) and files at most one issue, with no label; a person adds `factory:cleanup`. It
 holds `GITHUB_TOKEN` with `contents: read` and `issues: write` only; g0 W6 checks that it stays wired.
+`factory-archive.yml` (ADR 0085 A1.1/A1.3, built 2026-12-15, not yet run live) collects the week's factory and heal
+traces read-only (`tools/factory/archive.py`) and opens one pull request under `docs/factory/traces/archive/`,
+never auto-merged; only its `propose` job holds `AUTOFIX_TOKEN`. g0 W6 checks that it stays wired.
 
 ### Fire drill — prove the heal loop end to end
 ```bash

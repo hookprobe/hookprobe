@@ -878,7 +878,49 @@ key or `HEQK-BOOT-v1`. `tools/factory/checkpoint.py` builds (`build`), checks (`
 `heqk-sign checkpoint-verify`) and chains (`chain`) them; a checkpoint without signatures is reported `UNSIGNED`
 (exit 3), never valid. The checkpoint key has not been generated and no checkpoint is committed yet; the offline
 procedure is in [traces/checkpoints/README.md](traces/checkpoints/README.md). The archive it reads
-(`docs/factory/traces/archive/`, ADR 0085 A1.1) is a separate step.
+is `docs/factory/traces/archive/` (ADR 0085 A1.1, below).
+
+## The trace archive (ADR 0085 A1.1, A1.3)
+
+**Built 2026-12-15, not yet seen live** (no run of the workflow on GitHub yet). A run's published trace is a workflow artifact that GitHub deletes after 90 days. The archive keeps it in
+git: once a week, `.github/workflows/factory-archive.yml` collects the week's traces and opens **one pull request**
+adding them under [`traces/archive/`](traces/README.md#the-archive-archive), and a person merges it.
+
+1. **`collect`** (Mondays 05:41 UTC for the seven days before, or dispatched with `since`/`until`; `main` only).
+   `tools/factory/archive.py collect` lists the window's completed `factory.yml` and `autoheal.yml` runs with the
+   exhaustive listing `metrics.py` uses (skipped runs left out), downloads each run's `factory-trace` /
+   `heal-trace`, validates the trace (`trace.py`'s validator) and copies `trace.jsonl` **byte for byte** and the
+   `files/` its events name. Then `archive.py decisions` reads, read-only, the pull request of every archived run
+   that opened one (`pr.opened`), and when it has been merged or closed writes **one** event beside the trace, in
+   `append.jsonl`: `human.merged` (who merged it, when, the merge commit) or `human.closed` (who closed it, from the
+   pull request's events), producer `archive`, `attrs.source: github-pull-request`. The job holds `GITHUB_TOKEN`
+   only, with `contents: read`, `actions: read` and `pull-requests: read`; no model, no write.
+2. **`propose`** (only when something is new). From a `main` checkout, a trusted copy of `archive.py` (not the
+   artifact's) checks the collected tree again and installs it under `docs/factory/traces/archive/`, then commits
+   on `factory/archive-<until date>` as `hookprobe-autofix` (the identity factory.yml's `propose` uses) and opens one
+   ready-for-review pull request, with the index as a table in its body. It is never auto-merged: the pull
+   request's own CI and a person's merge are the gate. It holds `AUTOFIX_TOKEN` (falling back to the workflow
+   token, as factory.yml does; lesson 0004: with the workflow token the PR's CI does not start), with
+   `contents: write` and `pull-requests: write`. When nothing is new (every run already archived, or no run with a
+   trace) no pull request is opened and the log says so.
+
+| Rule | What it does |
+|---|---|
+| Caps | at most **2 MiB of `files/` per run** and **50 MiB in all** per pull request; a `trace.jsonl` over 8 MiB is not archived. A file over a cap is not copied and is listed in the index as `not_archived` with the reason; its event keeps the digest |
+| Digests | a file is copied only when its bytes hash to its name and an event of the trace names that digest; any other file is `not_archived`, named |
+| Never repaired | an invalid or incomplete trace is archived as it is (`status: archived_invalid`) with its problems in the index |
+| Once | runs already under `traces/archive/` and the traces committed by hand under `traces/` are skipped (by trace id); a decision is written once per trace, and a run archived before its pull request was decided gets it in a later week |
+| Never a bot as a person | an actor GitHub flags as a bot (or a `[bot]` login) is recorded as `bot:<login>` with a note, never `person:` |
+| Paths | every name written is a trace id derived from the repository and the run id (never one the trace states) or a checked sha256; a link, a path outside the layout or a file that already exists is refused, by `collect` and again by the trusted copy in `propose`; `propose` also refuses any change outside `docs/factory/traces/archive/` |
+| g0 | a file whose first lines carry another SPDX identifier is not archived (the repository-wide SPDX check would fail the pull request) |
+| Checkpoints | the layout is the one `checkpoint.py build` signs (A1.2): a trace directory holds `trace.jsonl`, `files/` and `append.jsonl` only, and the week's index is installed as `<YYYY-MM>/index-<until date>.jsonl`, a month file the checkpoint covers. A month that has a checkpoint is never changed: a late run of it is `not_archived`, a late decision is named in the index (`decision_not_written`), and `install` refuses to write into it. An `append.jsonl` is installed only beside a `trace.jsonl` |
+
+`metrics.py` reads archived traces with the committed ones (`append.jsonl` and the `index-*.jsonl` files are not
+runs). What is
+not known until a live run: that the artifact upload and download between the jobs keep the tree as written, that
+the pull request's CI (g0, secrets scan, CodeQL) passes on real traces and files, and that `gh pr view` reports the
+merger as the tests assume. A run still in progress when the week is collected is missed (dispatch again with its
+dates). Tests: `tools/factory/tests/test_archive.py`.
 
 ## Lessons (`lessons/`)
 
