@@ -23,6 +23,7 @@
   <a href="#system-architecture">Architecture</a> ·
   <a href="#try-hookprobe">Try HookProbe</a> ·
   <a href="#hardware-roadmap-the-hookprobe-board">Hardware roadmap</a> ·
+  <a href="#after-the-kernel-a-software-factory-in-a-box">Factory in a box</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
@@ -216,6 +217,49 @@ Sponsor through [GitHub Sponsors](https://github.com/sponsors/hookprobe) or
 [Open Collective](https://opencollective.com/hookprobe). To work on the board, fund it or partner with us,
 start a thread in [GitHub Discussions](https://github.com/hookprobe/hookprobe/discussions) or email
 **qsecbit@hookprobe.com**.
+
+## After the kernel: a software factory in a box
+
+HookProbe OS has to run on more than one board, with more than one Ethernet chip, radio and disk. Writing a
+driver is the smaller part of that work. The larger part is testing it on the real part, again, on every change.
+So once the kernel is validated on CM5 (gate H0 above), the next tool on the roadmap is a portable lab: the
+[software factory](docs/factory/README.md) and the boards it serves, in one case.
+
+<p align="center">
+  <img src="assets/software-factory-in-a-box.gif" alt="Animation: one factory run from an issue to a merge (issue, claim, agent, regate, review, propose, person), then the same steps placed on the devices in an open equipment case: router and 5G, Mac mini, screen, three boards and two battery packs" width="640"/>
+</p>
+
+**What is in the case.**
+
+| Part | What it is for |
+|---|---|
+| Router (N100, 4 × 2.5 GbE, 5G, Wi-Fi) | The lab's own network and uplink: issues come in, draft pull requests go out |
+| Mac mini M4 | Runs the factory steps: claim, agent, gates, review |
+| Raspberry Pi CM5, NanoPi M5, Raspberry Pi 4 | The boards under test, each on its own patch-panel port |
+| 24-port patch panel, relays, USB serial adapters | Wiring a board in is a lead and a port, not a rebuild |
+| 21.5-inch screen in the lid | The run view, and where a person reviews a change |
+| Two battery packs, inverter, mains changeover | The lab runs on mains or with none |
+
+**How it extends coverage.**
+- **Device coverage.** Every board in the case is a test target. A new board needs a slot, a lead and a
+  hardware profile (gate H1), and from then on each change can be tested on it.
+- **Driver coverage.** A driver counts as covered when its test passes on the real part in the case. QEMU
+  evidence and hardware evidence stay recorded separately ([ADR 0084](docs/adr/0084-software-factory-and-lessons.md), D6).
+- **The factory's rules do not change.** A factory run proposes a change and may request a hardware test. It
+  never flashes or power-cycles a board, and a person merges every change (ADR 0084, D1 and D4).
+
+**The path.**
+
+| Step | What has to be true | Status |
+|---|---|---|
+| **L0** | The case, battery tray and equipment rig modelled in 3D, with clearances checked | **done** |
+| **L1** | The case built and powered: both battery packs, mains changeover, every board on the patch panel | planned |
+| **L2** | The hardware test gate running on the boards in the case | planned |
+| **L3** | A new board or driver added through the factory and proven in the case | planned |
+
+**Where it stands (December 2026).** The lab exists as a 3D model. It has not been built, and the factory's jobs
+run on GitHub's hosted runners today. The model is not in this repository yet.
+Live status: [Build Plan, Track L](docs/roadmap/BuildPlan.md).
 
 ## Try HookProbe
 
