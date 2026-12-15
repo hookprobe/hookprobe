@@ -37,6 +37,7 @@ EXPECTED = {"success": "success", "flawed-scope": "flawed", "flawed-protected": 
             "manual": "manual", "blocked-no-key": "blocked", "blocked-cap": "blocked", "blocked-spend": "blocked",
             "blocked-unauthorised": "blocked", "blocked-overlap": "blocked", "blocked-overlap-unreadable": "blocked",
             "claim-overlap": "blocked", "claim-overlap-unreadable": "blocked", "claim-no-paths": "success",
+            "second-run-same-issue": "blocked", "claim-issue-unreadable": "blocked", "undeclared-file": "success",
             "hostile-issue": "success", "hostile-issue-manual": "manual", "review-no-objection": "success",
             "review-refuse": "flawed", "review-garbage-output": "flawed", "review-injection": "flawed",
             "review-crash": "blocked", "gateway-success": "success", "gateway-incomplete-config": "blocked",
@@ -62,6 +63,7 @@ class Scenarios(unittest.TestCase):
         for must in ("success", "flawed-scope", "flawed-protected", "eval-fails", "gate-tampers-fixture",
                      "gate-tampers-late", "manual", "blocked-no-key", "blocked-cap",
                      "blocked-spend", "blocked-unauthorised", "blocked-overlap", "claim-overlap", "claim-no-paths",
+                     "second-run-same-issue", "claim-issue-unreadable", "undeclared-file",
                      "hostile-issue", "review-refuse",
                      "review-garbage-output", "review-no-objection", "review-injection", "gateway-success",
                      "gateway-incomplete-config", "gateway-bad-url", "gateway-not-free-model", "gateway-token-leak",
@@ -97,6 +99,9 @@ class Scenarios(unittest.TestCase):
             self.assertGreaterEqual(len(muts), 38)
             # gap S1: the gates moved back before the fixture, in the judge job, is a broken workflow
             self.assertEqual(muts["gates run before the fixture judges (same job)"][0], "gate-tampers-fixture")
+            # gap O3: a late overlap check that leaves no event; D7: a PR body that is not given the issue
+            self.assertEqual(muts["the late overlap check leaves no trace event"][0], "blocked-overlap")
+            self.assertEqual(muts["the PR body is not given the issue"][0], "undeclared-file")
             # a model credential in a job that must not hold one: each of the four is a broken workflow
             for jid in ("claim", "regate", "propose", "record"):
                 self.assertEqual(muts[f"the {jid} job holds the gateway token"][0], "gateway-success")
@@ -110,6 +115,17 @@ class Scenarios(unittest.TestCase):
                 f.write(WORKFLOW_TEXT.replace("gh pr create --draft", "gh pr create  --draft"))
             with self.assertRaises(drill.DrillError):
                 drill.mutated_workflows(d, other)
+
+    def test_every_source_mutation_still_changes_the_trusted_code(self):
+        # gap O2: the per-issue check removed from the claim is one of them, drilled on second-run-same-issue
+        self.assertEqual(drill.SOURCE_MUTATIONS["claim allows a second proposal per issue"][0], "second-run-same-issue")
+        self.assertEqual(drill.SOURCE_MUTATIONS["claim does not fail closed for the issue's proposals"][0],
+                         "claim-issue-unreadable")
+        with tempfile.TemporaryDirectory() as d:
+            got = drill.mutated_sources(d)
+        self.assertEqual(set(got), set(drill.SOURCE_MUTATIONS))
+        for name, (scen, _, _) in got.items():
+            self.assertIn(scen, drill.SCENARIOS, name)
 
     def test_playwright_installed_after_the_patch_is_noticed(self):
         wf = drill.Workflow.__new__(drill.Workflow)

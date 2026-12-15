@@ -73,11 +73,11 @@ The evidence shows these happened; the text says they have not:
 | Id | Gap | Fix |
 |---|---|---|
 | O1 | ✅ **Fixed 2026-12-15.** Was: brace paths (`a/{b,c}.rs`) are not judged by the fixture or the finder | Expanded before judging in the fixture and the claim; the finder skips them on purpose (it files issues unattended) |
-| O2 | One open proposal per issue is not checked | At the claim, refuse a second run while a `factory/<type>-<issue>-*` PR is open |
-| O3 | The late overlap check in `propose` leaves no trace event | Emit `guard.checked` (actor `guard:overlap`) with its result |
+| O2 | 🟡 **Built 2026-12-15, drilled, not yet seen live** (`second-run-same-issue`, `claim-issue-unreadable`). Was: one open proposal per issue is not checked | At the claim, refuse a second run while a `factory/<type>-<issue>-*` PR of this repository is open (a fork's branch never counts); no model, not counted, `run.blocked` names `issue_pr` |
+| O3 | 🟡 **Built 2026-12-15, drilled, not yet seen live.** Was: the late overlap check in `propose` leaves no trace event | `guard.checked` (actor `guard:overlap`), `result` pass or block, with `prs` and `files` (or `unreadable`) when it blocks |
 | O4 | The early-overlap **blocking** path and heal's `already_proposed` route are drilled only | The first can be shown cheaply now (a second issue naming a file an open factory PR touches: it stops at the claim, no model); the second waits on E1 |
 | O5 | 🟡 **Built 2026-12-15, not yet live** (`archive.py decisions` in `factory-archive.yml`: `human.merged`/`human.closed` in an `append.jsonl` beside the archived trace, read from the pull request, ADR 0085 A1.3). Was: the person's merge is not in live traces (`human.merged` only from reconstruction) | First proposed as a `pull_request: closed` workflow; built instead as part of the weekly archive (ADR 0085 A1.3): no new trigger, and the decision lands beside the stored trace |
-| O6 | The declared path set is not enforced as the patch's scope | Buildable, but it changes behaviour (a correct fix in a second file would block): decision D7 |
+| O6 | 🟡 **Built 2026-12-15 as decided (D7: advisory), drilled, not yet seen live** (`undeclared-file`). Was: the declared path set is not enforced as the patch's scope | The draft PR body names the files the issue did not ("Files the issue did not name: …"); nothing is blocked |
 
 ### E — waits on an event (nothing to build; watch)
 
@@ -152,7 +152,8 @@ each start with an ADR or an amendment, reviewed by the operator before code.
 - Decisions to take alongside: **D1, D2.**
 
 ### Phase 1 — finish the factory's own loop (days)
-- **O1** brace paths, **O2** one proposal per issue, **O3** overlap event; **O4** prove the early-overlap block live
+- **O1** brace paths, **O2** one proposal per issue, **O3** overlap event (all three built 2026-12-15; O6 per D7 too);
+  **O4** prove the early-overlap block live
   (no model is started).
 - Decisions **D5–D11** recorded (in ADR 0084 or the factory README), and acted on where they change code.
 - Exit: every factory guard has either a live proof or a named event it waits on (group E).

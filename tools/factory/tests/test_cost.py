@@ -390,6 +390,8 @@ class FakeGh:
             return json.dumps({"permission": self.permission, "role_name": self.permission})
         if self.fail:
             raise RuntimeError("gh api: HTTP 502")
+        if "/pulls?state=open" in " ".join(args):   # gap O2: the claim reads the open pull requests; none here
+            return ""
         return "\n".join(json.dumps(c) for c in self.comments)
 
 
