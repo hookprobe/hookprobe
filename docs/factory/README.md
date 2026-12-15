@@ -395,6 +395,14 @@ by the digest `patch.created` gave it. Writing a trace never fails a step: every
 `continue-on-error`, `trace.py` exits 0 on a write problem and notes the problem for `record`, and it refuses to
 write any text that holds the value of a model credential in its environment.
 
+**The credential check (gap S2, 2026-12-15).** One check, `leaked()` in `tools/ci/heal/agent_safety.py`, serves the factory
+and the heal loop. It finds the exact value of `ANTHROPIC_API_KEY`, `FACTORY_GATEWAY_TOKEN` or
+`ANTHROPIC_AUTH_TOKEN`, and its base64 (standard and URL-safe, at any offset), hex and percent or form encodings.
+Heal checks the agent's log and note files, the patch (before `patch.created` and the guard) and the re-gate and
+guard output (the re-gate runs the agent's code). On a leak heal keeps nothing: status `credential_leaked`, a
+fixed reason with no part of the value, `run.blocked` with route `credential_leaked`, and the run ends
+`escalated`. The heal trace drill's `key-leak` scenario covers it; it has not happened live.
+
 The heal loop (`autoheal.yml`, ADR 0085 step T3; its trigger and record path live since 2026-12-14, trace 0003;
 its model path not yet, because no real failure on `main` has reached it) writes the same envelope with
 `run.kind: heal`, `run.type: gate-heal` and `correlation_id: signature:<failure signature>`, and publishes it as
@@ -626,8 +634,15 @@ copy step changed too.
   limit ends `blocked` (heal: `stopped_at_limit`) with nothing kept. The exit code of a run at its turn limit
   is not documented (a local real-CLI check saw exit 1), so the harness decides on the result's subtype,
   `error_max_turns`.
-- **A credential check on heal output.** `factory.yml` refuses output that holds a model credential;
-  `heal.py` has no such check for the API key, and none was added for the gateway token.
+- **Agent file tools confined by settings, not yet seen enforced (gap S3, 2026-12-15).** Every model launch
+  (the heal agent, the factory author, the reviewer) carries `--settings` with
+  `permissions.blockReadsOutsideWorkingDirectories` and `Read`/`Edit` deny rules for `/proc`, `/sys`, `/dev`, `/etc`,
+  `/root`, `/run`, `/var`, `/home`, `$HOME`, `$RUNNER_TEMP`, the CLI's config directories and the trusted checkout
+  (`tools/ci/heal/agent_safety.py`). A root that holds the worktree is never denied, so on a GitHub runner, whose
+  checkout is under `/home/runner`, `/home` and `$HOME` stay readable. Tests prove the settings are passed, not that
+  the CLI enforces them in `-p` mode (it ignores invalid settings there without a message); one live run that tries
+  `Read /proc/self/environ` with a stand-in key would settle it. Read rules do not confine `Bash`: the heal agent's
+  `python3` and `cargo` can still read the environment, so for heal the output check below is the barrier.
 - **A hard monthly cap under concurrency** (see above). The run cap and the dollar cap are both soft.
 
 ## Running an mc-ui-fix
