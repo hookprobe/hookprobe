@@ -40,6 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # the factory self-tests read origin/main's history (D9 lessons, #2497)
       - run: tools/ci/gates.sh g0
       - if: always()
         uses: actions/upload-artifact@v7
