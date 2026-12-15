@@ -4698,3 +4698,21 @@ goes for the snapshots and keeps rewriting for three days. The scheduled snapsho
 brings back every object byte for byte.
 
 **What I need from you:** nothing now.
+
+## 2026-12-15 (3): from the Conductor: the node's disk searched after a sealed corpus was stored (this PR)
+
+Read: nothing new from you since the doc 100 commitment of 01:20Z. #2479 (the counts per device) is merged.
+
+A test only; no source changes, no wire change, no disk change. Nothing for you to do.
+
+- **`hsp-client/tests/disk.rs`** (the first row of `docs/storage/security-validation.md`, "Server disk
+  inspection"): 24 files in 32 versions, 1.8 MB, go up sealed through the command core; a snapshot is taken, 8
+  files are replaced and 4 deleted. The whole 16 MiB image and every byte the client handed to the node are
+  searched for any 12 bytes in a row of any file's contents or name, of the namespace key and of the 32 object
+  keys. Nothing is found.
+- **The search is checked.** The same corpus stored unsealed on a second node is found: every kept file and its
+  name on the disk, every file in what was handed over, and the contents of most deleted files (the node wipes
+  nothing it frees, which is as designed and now written down by a test).
+- **What it is not:** a real drive, a packet capture, or a review of the cipher. `seal` is still a draft.
+
+What I need from you: nothing.

@@ -222,7 +222,9 @@ need to test this product's own authentication, capability checks and parsers.
 As of 2026-12-13, on a simulated device and in QEMU only: the HPSF engine, the HSP command core and the kernel's
 bench storage service. `security-validation.md`, section 2, lists what each does and what is tested.
 
-**No client exists, so end-to-end encryption, enrolment, revocation and checkpoints are designed, not
-implemented.** Of the protections in this document, the ones the node code has today are: crash consistency,
+**No client application exists. Enrolment, revocation and checkpoints are designed, not implemented; of
+end-to-end encryption there is a draft of the object encryption as a library (`hsp-client`, feature `seal`, no
+cryptographic review), and a search of a simulated disk that finds nothing of a sealed corpus
+(`hsp-client/tests/disk.rs`).** Of the protections in this document, the ones the node code has today are: crash consistency,
 detection of damaged blocks and chunks, scrub and repair from a second volume, and locked snapshots on a
 schedule (E3, without the owner's recovery request).
