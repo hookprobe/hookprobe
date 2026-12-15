@@ -184,6 +184,27 @@ The same reference job on the build host (one Mac core): 49.0 s; two cores 25.7 
     job on three cores is level (71,956 to 71,782 ms). Why is not known: the split between cores is by rows and the
     same for both kernels. `path::BATCH1` (bench) sends single-column passes to the batch kernels so one image can
     time both on the same job.
+  - **An answer token's attention on every serving core (2026-12-15, exact; not measured on a device).** The
+    device caps work on a single column at two parts (`path::LONE2`), because a third core reading the
+    weights costs more than it gives. The cap also held an answer token's attention to two cores, and
+    attention does not read the weights: on the CM5 it took 51.0 ms on one core and 27.4 ms on three, which
+    is two cores' worth. It now takes a part on every core serving, as SwiGLU already did. One column's
+    heads are cut at a key head's boundary (4, 6 and 6 heads of 16 on three cores, the lead taking the short
+    part), so no pair of query heads is split and each cached key and value is still read once for both.
+    Also in `hp::attend_with` and `attend_pair_with`: the dot products over the keys and the scores made
+    from them are two loops and no longer one, so the vector loop runs without a score's scalar steps
+    between its rows. Both are the same integer sums; the reference answer is the same 586 bytes on one
+    core and on three with the cap set. Build host: the second change alone takes attention from 11.5 to
+    10.9 ms per answer token and from 91 to 87 ms per prompt pass on one core; on three cores with the cap
+    an answer token goes from 27 to 28 ms to 25 to 26 ms (three alternated runs each, a busy machine). If the
+    largest part decides, the CM5 should show about 20 ms of attention per answer token against 27.4,
+    some 7 ms of about 125; the device has to show it.
+    Looked at and left: the weighted sum over the values is the largest piece of attention (about 45 %),
+    and its weights are small (on the reference job 57 % are below 2^15 and under 1 % are zero), but a
+    narrower multiply for those saves an estimated 2 % of an answer token for a third kernel form. And a
+    prompt pass that reads the keys once for all its columns would not help: per cached position the CM5
+    pays no more at 1,200 positions (0.19 µs) than at 560 (0.23 µs), so the reads are not what attention
+    waits for.
   - **The CM5's stage table (HomePods, 2026-12-08, `[P-model-prof]`, #2168; the reference job from an empty
     cache, both answers the golden bytes; an engine from before the two changes above).** Per answer token:
 
