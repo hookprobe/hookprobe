@@ -377,6 +377,8 @@ class FakeGh:
             return json.dumps({"permission": self.permission, "role_name": self.role or self.permission})
         if "issues/comments" in args[2]:
             return "\n".join(json.dumps(c) for c in self.comments)
+        if "/pulls?state=open" in args[2]:   # gap O2: the claim reads the open pull requests; none here
+            return ""
         raise AssertionError(args)
 
 
@@ -632,6 +634,56 @@ class States(unittest.TestCase):
             self.assertIn("(no notes)", run.pr_body(DOCS_FIX, meta, "", 7))
         self.assertLess(len(run.pr_body(DOCS_FIX, {"notes": "n" * 100000}, "", 7)), 6000)
 
+    def test_pr_body_names_the_files_the_issue_did_not_d7(self):
+        # decision D7: advisory. The line lists the changed files outside the issue's declared set; nothing blocks
+        b = run.pr_body(DOCS_FIX, {}, "", 7, paths=["docs/a.md", "docs/b.md"], declared=["docs/a.md"])
+        line = [ln for ln in b.splitlines() if ln.startswith("Files the issue did not name: ")]
+        self.assertEqual(len(line), 1)
+        self.assertTrue(line[0].startswith("Files the issue did not name: `docs/b.md`. Advisory (ADR 0084 D7)"), line)
+        self.assertNotIn("`docs/a.md`", line[0])
+        # none outside it, or the set unknown: no line
+        for paths, declared in ((["docs/a.md"], ["docs/a.md"]), (["docs/sub/x.md"], ["docs/sub/"]),
+                                (["docs/a.md", "docs/b.md"], None), ([], [])):
+            self.assertNotIn("Files the issue did not name", run.pr_body(DOCS_FIX, {}, "", 7, paths=paths,
+                                                                          declared=declared), (paths, declared))
+        # an issue that named nothing: every changed file is listed
+        self.assertIn("`docs/a.md`", run.undeclared_line(["docs/a.md"], [], DOCS_FIX))
+        # the cap and the plain-path rule of every file list the harness writes: odd names are counted, never shown
+        many = [f"docs/f{i}.md" for i in range(8)] + ["docs/a b.md", "docs/<!--x-->.md", "docs/@all.md"]
+        ln = run.undeclared_line(many, ["docs/a.md"], DOCS_FIX)
+        self.assertEqual(ln.count("`") // 2, run.UNDECLARED_SHOW)
+        self.assertIn(" and 6 more.", ln)
+        for bad in ("a b", "<!--", "@"):
+            self.assertNotIn(bad, ln)
+        self.assertIn("3 file(s).", run.undeclared_line(["docs/a b.md", "x\ny", "docs/`x`.md"], ["docs/a.md"], DOCS_FIX))
+
+    def test_pr_body_command_reads_the_issue_against_the_base_commit(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as t:
+            base = make_repo(d)
+            edit(d, "docs/a.md", "fixed\n")
+            edit(d, "docs/new.md", "new\n")
+            git(d, "commit", "-qm", "fix")
+            ev, meta, out = (os.path.join(t, n) for n in ("event.json", "meta.json", "body.md"))
+            with open(ev, "w") as f:
+                json.dump({"issue": {"number": 7, "title": "docs/a.md has a dead link", "body": ""}}, f)
+            with open(meta, "w") as f:
+                json.dump({"notes": "n"}, f)
+            cwd = os.getcwd()
+            try:
+                os.chdir(d)
+                self.assertEqual(run.main(["pr-body", "--type", "docs-fix", "--meta", meta, "--issue", "7",
+                                           "--base", base, "--event", ev, "--out", out]), 0)
+                with open(out) as f:
+                    body = f.read()
+                # docs/new.md is not in the base tree, so the issue could not have named it; docs/a.md it did
+                self.assertIn("Files the issue did not name: `docs/new.md`.", body)
+                self.assertEqual(run.main(["pr-body", "--type", "docs-fix", "--meta", meta, "--issue", "7",
+                                           "--base", base, "--event", os.path.join(t, "missing.json"), "--out", out]), 0)
+                with open(out) as f:
+                    self.assertNotIn("Files the issue did not name", f.read())   # advisory: no set, no line
+            finally:
+                os.chdir(cwd)
+
     def test_agent_text_in_a_pr_body_cannot_close_an_issue_or_open_a_code_fence(self):
         # Found by the drill's hostile-issue scenario: an agent that repeats issue text into its notes.
         for text, want in (("Closes #1", "Closes (ref) #1"), ("fixes: #22", "fixes (ref): #22"),
@@ -813,8 +865,12 @@ class Overlap(unittest.TestCase):
             self.assertEqual(rc, run.OVERLAP_EXIT, said)
             self.assertEqual(written, 'overlap={"prs":[{"n":41,"files":["docs/a.md"],"more":0}],"more":0}\n')
             self.assertIn("#41 (docs/a.md)", said)
+            self.assertIn("\n  BLOCK #41 docs/a.md\n  REJECTED\n", said)      # the lines the trace reads (gap O3)
             rc, written, said = go(ANSWER_41="docs/a.md", FAIL="1")
             self.assertEqual((rc, written), (run.OVERLAP_EXIT, "overlap=unreadable\n"), said)
+            self.assertIn("\n  BLOCK unreadable\n  REJECTED\n", said)
+            rc, _, said = go(ANSWER_41="docs/other.md")
+            self.assertIn("\n  PASS", said)
             # a base that does not exist: the change cannot be listed, so it cannot be cleared
             p = subprocess.run([sys.executable, "-I", os.path.join(t, "run.py"), "overlap", "--repo", "o/r",
                                 "--base", "0" * 40], cwd=d, capture_output=True, text=True,
@@ -839,6 +895,24 @@ class Overlap(unittest.TestCase):
                          "${{ needs.propose.outputs.overlap }}")
         self.assertEqual(j["permissions"], {"contents": "write", "pull-requests": "write"})   # nothing was added
         self.assertEqual(run.OVERLAP_EXIT, 3)
+        # gap O3: its verdict lines are kept for the trace, and the trace step emits them as guard.checked,
+        # actor guard:overlap, only when the check ran, in a step that cannot fail the job
+        self.assertIn('--head HEAD | tee "$RUNNER_TEMP/overlap.out" || OV=$?', script)
+        tr = next(st for st in j["steps"] if "--actor guard:overlap" in str(st.get("run", "")))
+        self.assertTrue(tr["name"].startswith("Trace: ") and tr["continue-on-error"] is True and tr["if"] == "always()")
+        self.assertIn('if [ -f "$RUNNER_TEMP/overlap.out" ]; then', tr["run"])
+        self.assertIn('--name guard.checked --actor guard:overlap --input "$P"', tr["run"])
+        self.assertIn('--overlap-out "$RUNNER_TEMP/overlap.out"', tr["run"])
+
+    def test_issue_proposals_matches_the_branch_propose_pushes(self):
+        # gap O2: the branch the claim looks for is the one the propose job writes
+        _, doc = workflow()
+        script = "\n".join(runs(doc["jobs"]["propose"]))
+        self.assertIn('BR="factory/${TYPE}-${ISSUE}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"', script)
+        for t in run.check_types()[0]:
+            self.assertEqual(run.issue_proposals([(9, f"factory/{t}-12-49384359167-1")], 12, t), [9], t)
+            self.assertEqual(run.issue_proposals([(9, f"factory/{t}-12-49384359167-1")], 1, t), [], t)
+            self.assertEqual(run.issue_proposals([(9, f"factory/{t}-12-49384359167-1")], 2, "x"), [], t)
 
     def test_autoheal_yml_refuses_an_autofix_that_meets_an_open_factory_proposal(self):
         _, doc = workflow("autoheal.yml")
