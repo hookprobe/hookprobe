@@ -936,3 +936,81 @@ fn a_node_that_serves_an_older_version_of_one_object_is_refused() {
     assert!((generation, &chunks) == (3, &chunk(2, 3)));
     assert_eq!((not_older(3, 3), not_older(3, 4), not_older(0, 1)), (Ok(()), Ok(()), Ok(())));
 }
+
+/// A whole listing against the index in one pass ([`hsp_client::Audit`]): what another device did, and what a
+/// node on an old disk shows of itself without one download.
+#[test]
+fn a_listing_is_checked_against_the_index_in_one_pass() {
+    use hsp_client::{Audit, Finding, Listing};
+    let audit = |n: &mut Node, client: Client, known: &[(u32, u64)], from: u32| {
+        let (mut l, mut a) = (Listing::new(client, from), Audit::new(known, from).unwrap());
+        let (mut msg, mut found, mut calls) = (vec![0u8; 256], vec![], 0);
+        while let Some(len) = l.next(&mut msg).unwrap() {
+            let answer = n.call(&msg[..len], &[]).0;
+            calls += 1;
+            a.page(l.answer(&answer).unwrap(), &mut |f| found.push(f)).unwrap();
+        }
+        a.end(&mut |f| found.push(f));
+        (found, a.moved(), calls)
+    };
+    let mut n = node();
+    let mut client = Client::new(1);
+    // 20 objects, numbered 1 to 20, and the disk as it is then.
+    for i in 1..=20u32 {
+        let (g, c) = up(&mut n, client, i, 0, &mut Chunks(vec![chunk(1, i as u8)]), |_, _| false);
+        assert_eq!(g, Ok(1));
+        client = c;
+    }
+    let old = n.fs.dev_mut().blocks.clone();
+    // This device replaces 5 twice and 12 once, and stores 30. Its index is what it then holds.
+    for (object, base) in [(5, 1), (5, 2), (12, 1), (30, 0)] {
+        let (g, c) = up(&mut n, client, object, base, &mut Chunks(vec![chunk(1, 99)]), |_, _| false);
+        assert_eq!(g, Ok(base + 1));
+        client = c;
+    }
+    let mut index: Vec<(u32, u64)> = (1..=20).map(|o| (o, 1)).chain([(30, 1)]).collect();
+    (index[4].1, index[11].1) = (3, 2);
+
+    // The honest node, nothing changed since: three pages, nothing to report, one view.
+    assert_eq!(audit(&mut n, client, &index, 0), (vec![], false, 3));
+
+    // Another device replaces 7, deletes 9 and stores 40. Each is named once, in order.
+    let mut other = Client::new(1);
+    let (g, c) = up(&mut n, other, 7, 1, &mut Chunks(vec![chunk(1, 98)]), |_, _| false);
+    assert_eq!(g, Ok(2));
+    other = c;
+    let mut msg = vec![0u8; 256];
+    let (len, request) = other.delete_object(&mut msg, 9, 1).unwrap();
+    hsp_client::deleted(&n.call(&msg[..len], &[]).0, request).unwrap();
+    let (g, _) = up(&mut n, other, 40, 0, &mut Chunks(vec![chunk(1, 97)]), |_, _| false);
+    assert_eq!(g, Ok(1));
+    let (found, moved, _) = audit(&mut n, client, &index, 0);
+    assert_eq!(found, [Finding::Newer { object: 7, known: 1, answered: 2 }, Finding::Gone { object: 9, known: 1 }, Finding::New { object: 40, generation: 1 }]);
+    assert!(!moved);
+    // From object 8 on, the index below 8 is not asked about.
+    assert_eq!(audit(&mut n, client, &index, 8).0, [Finding::Gone { object: 9, known: 1 }, Finding::New { object: 40, generation: 1 }]);
+
+    // The node put back on the old disk: both replaced objects are older than the index holds, and the one
+    // stored since is not there. No object was downloaded to find that.
+    let mut lying = mounted(Ram { blocks: old });
+    let (found, moved, calls) = audit(&mut lying, Client::new(1), &index, 0);
+    assert_eq!(found, [Finding::Stale { object: 5, known: 3, answered: 1 }, Finding::Stale { object: 12, known: 2, answered: 1 }, Finding::Gone { object: 30, known: 1 }]);
+    assert_eq!((moved, calls), (false, 3));
+
+    // An empty index: every object is new. An index out of order is refused.
+    assert_eq!(audit(&mut lying, Client::new(1), &[], 0).0.len(), 20);
+    assert!(Audit::new(&[(2, 1), (1, 1)], 0).is_none() && Audit::new(&[(1, 1), (1, 2)], 0).is_none());
+
+    // A namespace that changes between two pages: the audit says its view moved.
+    let mut l = Listing::new(client, 0);
+    let mut a = Audit::new(&index, 0).unwrap();
+    let len = l.next(&mut msg).unwrap().unwrap();
+    let first = n.call(&msg[..len], &[]).0;
+    a.page(l.answer(&first).unwrap(), &mut |_| ()).unwrap();
+    let (g, _) = up(&mut n, Client::new(1), 2, 1, &mut Chunks(vec![chunk(1, 96)]), |_, _| false);
+    assert_eq!(g, Ok(2));
+    let len = l.next(&mut msg).unwrap().unwrap();
+    let second = n.call(&msg[..len], &[]).0;
+    a.page(l.answer(&second).unwrap(), &mut |_| ()).unwrap();
+    assert!(a.moved(), "object 2 was replaced behind the cursor and the audit did not see it");
+}
