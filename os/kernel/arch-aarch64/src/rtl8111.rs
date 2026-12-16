@@ -731,7 +731,7 @@ pub fn rx_next(out: &mut [u8]) -> Option<usize> {
     let i = unsafe { RX_HEAD } % NRX;
     let rx_desc_pa = unsafe { core::ptr::addr_of!(RX.desc) } as usize;
     let d = nc_desc(rx_desc_pa + i * 16);
-    if unsafe { read_volatile(d.add(0)) } & OWN != 0 {
+    if unsafe { read_volatile(d.add(0)) } & OWN != 0 { #[cfg(feature = "eth1-rx-ack")] rx_ack(); // drained: clear a latched overrun
         return None;
     }
     let r = poll_rx(i, out);
@@ -800,3 +800,57 @@ mod clean;
 use clean::{serdes_pll_at, set_outbound_win};
 #[cfg(feature = "cleanroom-drivers")]
 pub use clean::{mac_addr, set_mac};
+
+// C6 wired-port stall (metal 2026-12-15): after a 15 s ~180 Mb/s upload from a wired client the port stopped
+// receiving for good while the rest of the AP ran on. The driver is polled (IMR = 0) and never read the interrupt
+// status register, so a latched receive overrun was never cleared. Register facts only, from FreeBSD `if_rlreg.h`
+// (BSD licence): ISR at 0x3E, write-1-to-clear; bit 0x0010 = receive descriptors unavailable (C+ mode), bit
+// 0x0040 = receive FIFO overflow; 0xFFFF = the device is gone from the bus.
+#[cfg(feature = "eth1-rx-ack")]
+const ISR: usize = 0x3E;
+#[cfg(feature = "eth1-rx-ack")]
+const ISR_RX_OVERRUN: u16 = 0x0010;
+#[cfg(feature = "eth1-rx-ack")]
+const ISR_FIFO_OFLOW: u16 = 0x0040;
+#[cfg(feature = "eth1-rx-ack")]
+static mut RX_OVR: u32 = 0;
+#[cfg(feature = "eth1-rx-ack")]
+static mut RX_FIFO: u32 = 0;
+#[cfg(feature = "eth1-rx-ack")]
+static mut ISR_LAST: u16 = 0;
+
+/// Clear the receive-overrun bits of ISR if set, and count them.
+#[cfg(feature = "eth1-rx-ack")]
+fn rx_ack() {
+    unsafe {
+        let s = m16(ISR);
+        ISR_LAST = s;
+        if s == 0xFFFF {
+            return;
+        }
+        let a = s & (ISR_RX_OVERRUN | ISR_FIFO_OFLOW);
+        if a != 0 {
+            wm16(ISR, a);
+            if a & ISR_RX_OVERRUN != 0 {
+                RX_OVR = RX_OVR.wrapping_add(1);
+            }
+            if a & ISR_FIFO_OFLOW != 0 {
+                RX_FIFO = RX_FIFO.wrapping_add(1);
+            }
+        }
+    }
+}
+
+/// Receive-side health for the console: (rx errors, overruns cleared, FIFO overflows cleared, last ISR read,
+/// ring head, slots software owns, ChipCmd, RMS read back). With the ring drained, `sw_owned` is 0; a head slot the NIC owns while
+/// other slots are software-owned means the consumer lost its place in the ring.
+#[cfg(feature = "eth1-rx-ack")]
+pub fn rx_diag() -> (u32, u32, u32, u16, usize, usize, u8, u16) {
+    if !started() {
+        return (0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    let rx_desc_pa = unsafe { core::ptr::addr_of!(RX.desc) } as usize;
+    let sw = (0..NRX).filter(|&i| unsafe { read_volatile(nc_desc(rx_desc_pa + i * 16).add(0)) } & OWN == 0).count();
+    // RMS read back: the NIC's receive DMA cap, which must equal the buffer size (no write past a buffer).
+    unsafe { (RX_ERRORS, RX_OVR, RX_FIFO, ISR_LAST, RX_HEAD, sw, m8(CR), m16(RMS)) }
+}

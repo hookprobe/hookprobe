@@ -6072,7 +6072,7 @@ fn cm5_p10_probe() {
                                     // real exercise of rtl8111::tx_frame.
                                     if arch_aarch64::rtl8111::started() && arch_aarch64::rtl8111::link_up() {
                                         // audit C6 (2026-12-09): a budget per loop pass, like the WAN's (one frame per pass capped the wired port)
-                                        const ETH1_RX_BUDGET: usize = 16; // the RTL ring holds 64; 16 keeps one pass short when Wi-Fi is busy
+                                        const ETH1_RX_BUDGET: usize = 16; // the RTL ring holds 256; 16 keeps one pass short when Wi-Fi is busy
                                         for _ in 0..ETH1_RX_BUDGET {
                                             let Some(n) = arch_aarch64::rtl8111::rx_next(&mut ebuf) else { break };
                                             let n = n.min(ebuf.len());
@@ -6808,7 +6808,7 @@ fn cm5_p10_probe() {
                                             up.dhcp.yiaddr[0], up.dhcp.yiaddr[1], up.dhcp.yiaddr[2], up.dhcp.yiaddr[3], wan_arp, wan_gw_refresh, uplink::gw_unsolicited(),
                                             nst.out_fwd, nst.in_fwd, nst.out_drop, nst.in_drop, nst.in_frag_drop, nst.in_too_big, nst.mss_clamped, nst.table_alloc, nst.table_evict, nst.dns_redirect,
                                             fc.nat_tx_fail, nat_wifi_tx_fail, wan_retries, wan_renewals, ids_drop_out, ids_drop_in, bind_drop,
-                                            lan_frames, lan_served, lan_tx_fail, arch_aarch64::rtl8111::tx_refused().0, arch_aarch64::rtl8111::tx_refused().1, eth1_ids_drop, dh.active(), cyw43::AP_LEASES);
+                                            lan_frames, lan_served, lan_tx_fail, arch_aarch64::rtl8111::tx_refused().0, arch_aarch64::rtl8111::tx_refused().1, eth1_ids_drop, dh.active(), cyw43::AP_LEASES); #[cfg(feature = "eth1-rx-ack")] eth1_rx_beat();
                                         {
                                             // phase 6: the same counters for Mission Control (`/api/health` -> `inspection`)
                                             let v6l = unsafe { &*core::ptr::addr_of!(V6) };
@@ -23985,4 +23985,15 @@ fn p_sha256_hw() {
     let pass = vectors && equal && fpen_kept && acc == 0;
     kprint!(" [P-sha256-hw] {} - M1.4: SHA-256 on the SHA2 instructions: FIPS vectors={} equal to the software digest (lengths 0..=257 unaligned, {} B, split stream)={} CPACR_EL1.FPEN left as found ({})={} | {} KiB: instructions {} us ({} KiB/s), software {} us ({} KiB/s)\n",
         if pass { "PASS" } else { "FAIL" }, vectors, N - 17, equal, fpen0, fpen_kept, kib, hw_us, kib * 1_000_000 / hw_us, sw_us, kib * 1_000_000 / sw_us);
+}
+
+/// C6 wired-port stall (bench `eth1-rx-ack`): the RTL8111 receive-health line, once per AP beat. At the end of the
+/// file so the shipping build's line numbers (panic locations) do not move.
+#[cfg(feature = "eth1-rx-ack")]
+fn eth1_rx_beat() {
+    if arch_aarch64::rtl8111::started() {
+        let (e, o, f, isr, head, sw, cr, rms) = arch_aarch64::rtl8111::rx_diag();
+        kprint!("   [ETH1 rx] link={} errors={} overrun_acked={} fifo_acked={} isr=0x{:04x} head={} sw_owned={} cr=0x{:02x} rms={}\n",
+            arch_aarch64::rtl8111::link_up(), e, o, f, isr, head, sw, cr, rms);
+    }
 }
