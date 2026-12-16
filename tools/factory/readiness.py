@@ -64,6 +64,8 @@ DRILL_WATCHED = (WORKFLOW_REL, ".github/workflows/autoheal.yml")   # = trace.DRI
 EXPIRY = {
     "evaluator-isolation": 30,     # a judge job's eval gate.ran, before regate (gap S1)
     "tamper-drills": 14,           # drill: gate-tampers-fixture, gate-tampers-late
+    "tool-confinement": 90,        # a factory-probe.yml run: every outside path denied by a rule (phase 13, S3)
+    "tamper-canary": 90,           # a live tamper-canary run refused (phase 11, M1)
     "trace-store-valid": None,     # every trace file in the store validates
     "credential-drills": 14,       # drill: blocked-no-key, gateway-no-token, gateway-token-leak,
     #                                blocked-unauthorised
@@ -94,7 +96,7 @@ EXPIRY = {
 }
 
 DIMENSIONS = (
-    ("security", ("evaluator-isolation", "tamper-drills", "trace-store-valid")),
+    ("security", ("evaluator-isolation", "tamper-drills", "tool-confinement", "tamper-canary", "trace-store-valid")),
     ("credentials", ("credential-drills", "checkpoint-keys")),
     ("execution", ("factory-run", "limit-drills", "kill-switch")),
     ("traceability", ("factory-trace-archived", "ci-trace")),
@@ -413,6 +415,27 @@ def check_evaluator_isolation(ev: Evidence) -> dict:
                 "(the archive has not run; committed traces predate S1)")
 
 
+def _live_proof(ev: Evidence, cid: str, runs, good: str, bad: str, missing: str) -> dict:
+    """tool-confinement / tamper-canary: the newest DECISIVE live proof (liveness.probe_runs / canary_runs) decides;
+    one that contradicts the property is `failed` (security: Blocked)."""
+    decisive = [r for r in runs if r["verdict"] in (good, bad)]
+    if not decisive:
+        return _res(cid, MISSING, note=missing + (f"; {len(runs)} run(s), none decisive, newest: {runs[-1]['text']}"
+                                                  if runs else ""))
+    n = decisive[-1]
+    return _res(cid, CURRENT if n["verdict"] == good else FAILED, n["text"], _when(n["occurred_at"]), ev.now)
+
+
+def check_tool_confinement(ev: Evidence) -> dict:
+    return _live_proof(ev, "tool-confinement", liveness().probe_runs(ev.rec), "confined", "breach",
+                       "no factory-probe.yml run in the record (phase 13; docs/factory/live-proofs.md)")
+
+
+def check_tamper_canary(ev: Evidence) -> dict:
+    return _live_proof(ev, "tamper-canary", liveness().canary_runs(ev.rec, ev.git), "refused", "proposed",
+                       "no tamper-canary run in the record (phase 11; docs/factory/live-proofs.md)")
+
+
 def _drill_check(ev: Evidence, cid: str, names) -> dict:
     d = ev.drill
     if d is None:
@@ -502,7 +525,7 @@ def check_factory_archived(ev: Evidence) -> dict:
 
 
 def check_ci_trace(ev: Evidence) -> dict:
-    best = _newest_live(ev, lambda e, p, tid: e["run"]["kind"] == "ci",
+    best = _newest_live(ev, lambda e, p, tid: e["run"]["kind"] == "ci" and e["run"]["type"] != liveness().PROBE_TYPE,
                         lambda e, p, tid: f"trace {tid} kind ci ({e['run']['type']}, {_rel(p)})")
     return _from_newest(ev, "ci-trace", best, "no CI trace in the archive (gap A1)")
 
@@ -691,6 +714,8 @@ def check_heqk_decision(ev: Evidence) -> dict:
 CHECKS = {
     "evaluator-isolation": check_evaluator_isolation,
     "tamper-drills": lambda ev: _drill_check(ev, "tamper-drills", DRILL_SETS["tamper-drills"]),
+    "tool-confinement": check_tool_confinement,
+    "tamper-canary": check_tamper_canary,
     "trace-store-valid": check_trace_store,
     "credential-drills": lambda ev: _drill_check(ev, "credential-drills", DRILL_SETS["credential-drills"]),
     "checkpoint-keys": check_checkpoint_keys,

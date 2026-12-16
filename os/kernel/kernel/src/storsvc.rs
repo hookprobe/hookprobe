@@ -24,6 +24,9 @@ crate::packed::packed_elf!(fn stor_elf = "el0_stor.elf");
 
 /// The service's UDP port (HSP's default, requirements section 3).
 pub const PORT: u16 = 7443;
+#[cfg(feature = "cm5")]
+const BASE: usize = BASE_CM5;
+#[cfg(not(feature = "cm5"))]
 const BASE: usize = BASE_QEMU;
 const IO_PAGES: usize = IO_SIZE / 0x1000;
 const STACK_PAGES: usize = STACK_SIZE / 0x1000;
@@ -162,8 +165,15 @@ pub fn stats() -> Stats {
 }
 
 fn alloc() -> usize {
-    use hal::Mmu as _;
-    arch_aarch64::Mmu.alloc_frame()
+    #[cfg(feature = "cm5")]
+    {
+        arch_aarch64::mmu_cm5::alloc_frame()
+    }
+    #[cfg(not(feature = "cm5"))]
+    {
+        use hal::Mmu as _;
+        arch_aarch64::Mmu.alloc_frame()
+    }
 }
 
 fn load() -> Result<Server, &'static str> {
@@ -1060,7 +1070,7 @@ impl Counted for DiskVol {
 /// Runs only when a labelled storage disk is attached (the two-boot stage of validate.sh); silent otherwise.
 pub fn disk_selftest() -> bool {
     match DiskVol::open() {
-        Ok(Some(mut v)) => disk_gate(&mut v, "P-stor-disk", "virtio-blk, flush negotiated").0,
+        Ok(Some(mut v)) => disk_gate(&mut v, "P-stor-disk", "virtio-blk, flush negotiated", true).0,
         Ok(None) => true,
         Err(why) => {
             arch_aarch64::_print(format_args!(" [P-stor-disk] FAIL — the storage disk is not a volume: {}\n", why));
@@ -1076,8 +1086,11 @@ pub fn disk_selftest() -> bool {
 /// - generation 3 (boot 3, only run where the host can make one block unreadable): the read of that block is an
 ///   error the medium itself gave, the other block is served.
 ///
+/// - generation 3 on a medium where no block can be made unreadable (`medium_row` false, the CM5's eMMC): the two
+///   boots are already proven; the row says so and passes without a third-boot verdict.
+///
 /// Returns (passed, the generation found at open).
-fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str) -> (bool, u64) {
+fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str, medium_row: bool) -> (bool, u64) {
     let now = 900_000u64;
     host().budget_us = BUDGET_US;
     let _ = engine_ask(vol, b"P", now); // the service starts from its signed image: no store open
@@ -1097,6 +1110,13 @@ fn disk_gate<V: Volume + Counted>(vol: &mut V, tag: &str, what: &str) -> (bool, 
             tag, if ok { "written" } else { "FAIL" }, vol.id(), vol.blocks(), what, c.2[0], writes, flushes
         ));
         return (ok, 0);
+    }
+    if a.0 == b'a' && a.1 == 0 && a.2[0] >= 3 && !medium_row {
+        arch_aarch64::_print(format_args!(
+            " [{}] already proven — the volume is at generation {} ({}): both boots ran before; a new label (add-storage-volume.py --relabel) runs them again\n",
+            tag, a.2[0], what
+        ));
+        return (true, a.2[0]);
     }
     if a.0 == b'a' && a.1 == 0 && a.2[0] == 3 {
         // the third boot: the host made the block of key 5 unreadable
@@ -1215,7 +1235,7 @@ pub fn nvme_selftest() -> bool {
         }
     };
     let cache = vol.dev.volatile_cache();
-    let (pass, generation) = disk_gate(&mut vol, "P-stor-nvme", "NVMe namespace 1, one command per block");
+    let (pass, generation) = disk_gate(&mut vol, "P-stor-nvme", "NVMe namespace 1, one command per block", true);
     if generation != 2 {
         return pass; // boot 1 ends as a power cut; boot 3 only reads
     }
@@ -2233,4 +2253,106 @@ pub fn hsp_selftest() -> bool {
         if pass { "PASS" } else { "FAIL" }, began, staged, generation, committed, duplicate, read_back, chunk_calls, read_max1, batch_reads, unanswered, idle, conflict, denied, bad, refused, hourly, wall, sched, s0.0, s1.0, s2.0, s3.0, parts_up, out_of_order, parts_down, stack, STACK_SIZE, stack_ok, no_seed, deleted, quiet, told, at, last, puts, why, mass
     ));
     pass
+}
+
+/// The CM5's storage volume (operator 2026-12-16): the eMMC partition of MBR type 0xDD and its HQSTORV1 label, both
+/// read and admitted by the eMMC driver itself (`Emmc::admit_store`); this service's own eMMC handle. A block is 8
+/// single-sector writes; reads use the driver's verified multi-block path.
+#[cfg(feature = "cm5")]
+struct EmmcVol {
+    dev: arch_aarch64::emmc::Emmc,
+    first: u64,
+    blocks: u64,
+    id: u64,
+    flushes: u32,
+    writes: u32,
+}
+#[cfg(feature = "cm5")]
+impl EmmcVol {
+    /// None when the medium has no storage volume (no 0xDD entry); an error when it has one this kernel may not use.
+    fn open() -> Result<Option<EmmcVol>, &'static str> {
+        let mut dev = arch_aarch64::emmc::Emmc::probe().map_err(|_| "the eMMC cannot be probed")?;
+        let mut mbr = [0u8; 512];
+        hal::BlockDev::read_block(&dev, 0, &mut mbr).map_err(|_| "the MBR cannot be read")?;
+        if hal::storabi::find_store(&mbr, dev.sec_count()) == Err(boot_abi::modelvol::Refusal::NoVolume) {
+            return Ok(None);
+        }
+        let (id, first, blocks) = dev.admit_store()?;
+        Ok(Some(EmmcVol { dev, first, blocks, id, flushes: 0, writes: 0 }))
+    }
+    fn err(e: hal::BlockErr) -> VolErr {
+        match e {
+            hal::BlockErr::Io => VolErr::Transient,
+            hal::BlockErr::NotReady => VolErr::Removed,
+            hal::BlockErr::OutOfRange | hal::BlockErr::WriteRefused => VolErr::Refused,
+        }
+    }
+}
+#[cfg(feature = "cm5")]
+impl Volume for EmmcVol {
+    fn blocks(&self) -> u64 {
+        self.blocks
+    }
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn read(&mut self, n: u64, out: &mut [u8; BLOCK]) -> Result<(), VolErr> {
+        if n >= self.blocks {
+            return Err(VolErr::Refused);
+        }
+        hal::BlockDev::read_blocks(&self.dev, self.first + n * 8, &mut out[..]).map_err(Self::err)
+    }
+    fn write(&mut self, n: u64, data: &[u8; BLOCK]) -> Result<(), VolErr> {
+        if n >= self.blocks {
+            return Err(VolErr::Refused);
+        }
+        let mut sec = [0u8; 512];
+        for (i, c) in data.chunks_exact(512).enumerate() {
+            sec.copy_from_slice(c);
+            hal::BlockDev::write_block(&mut self.dev, self.first + n * 8 + i as u64, &sec).map_err(Self::err)?;
+        }
+        self.writes += 1;
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), VolErr> {
+        if !self.dev.store_settled() {
+            return Err(VolErr::Transient);
+        }
+        self.flushes += 1;
+        Ok(())
+    }
+}
+#[cfg(feature = "cm5")]
+impl Counted for EmmcVol {
+    fn counts(&self) -> (u32, u32, u32) {
+        (self.writes, self.flushes, 0)
+    }
+}
+
+/// `[P-stor-emmc]` — the storage engine on the CM5's eMMC storage volume, across two boots (power cut between them).
+/// Silent when the medium has no storage volume.
+#[cfg(feature = "cm5")]
+pub fn emmc_selftest() -> bool {
+    match EmmcVol::open() {
+        Ok(Some(mut v)) => {
+            let r = disk_gate(&mut v, "P-stor-emmc", "eMMC storage volume, cache off, CMD13 settle", false).0;
+            v.dev.revoke_store();
+            r
+        }
+        Ok(None) => true,
+        Err(why) => {
+            arch_aarch64::_print(format_args!(" [P-stor-emmc] FAIL — the storage volume is not usable: {}\n", why));
+            false
+        }
+    }
+}
+
+/// The CM5 (bench `storsvc`): the RAM-volume gates of steps 1, 2, 6, 7, K9 and the HSP core, then `[P-stor-emmc]` on the
+/// eMMC storage volume, in the access point image after the lansvc self-test; el0-stor in the fourth private block of
+/// its own address space. The virtio disk and NVMe gates stay QEMU's (the CM5 has neither).
+#[cfg(feature = "cm5")]
+pub fn cm5_gates() {
+    let r = [selftest(), engine_selftest(), reclaim_selftest(), v6_selftest(), seed_selftest(), hsp_selftest(), emmc_selftest()];
+    arch_aarch64::_print(format_args!(" [P-stor-cm5] {} — the storage service on the CM5: {} of {} gates pass (svc, engine, reclaim, v6, seed, hsp on RAM volumes; emmc on the eMMC storage volume), el0-stor at {:#x}\n",
+        if r.iter().all(|&x| x) { "PASS" } else { "FAIL" }, r.iter().filter(|&&x| x).count(), r.len(), BASE));
 }

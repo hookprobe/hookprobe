@@ -56,7 +56,7 @@ const CMD18_READ_MULTIPLE: u16 = 18;
 /// Bench `emmchs` only: CMD6 SWITCH (through `BusSwitch` alone) and CMD13 SEND_STATUS (its completion check).
 #[cfg(feature = "emmchs")]
 const CMD6_SWITCH: u16 = 6;
-#[cfg(feature = "emmchs")]
+#[cfg(any(feature = "emmchs", feature = "storvol"))]
 const CMD13_SEND_STATUS: u16 = 13;
 /// EXT_CSD DEVICE_TYPE [196]: bit 1 = High Speed eMMC at 52 MHz (JESD84-B51 §7.4.44).
 #[cfg(feature = "emmchs")]
@@ -241,6 +241,10 @@ pub struct Emmc {
     /// that ever takes a bulk write; revoked when a BootConfig sector is admitted.
     #[cfg(feature = "p15-write")]
     slot: Option<(u64, u64)>, #[cfg(feature = "modelup")] model: hal::modelsig::ModelGate,
+    /// Bench storsvc on the CM5 (operator 2026-12-16): the storage volume's blocks, admitted by `admit_store` from this
+    /// medium's MBR (type 0xDD) and label. Writable while admitted; never the label sector, never outside the entry.
+    #[cfg(feature = "storvol")]
+    stor: Option<(u64, u64)>,
     /// ADR 0070 flash stub ONLY: the whole user area (LBA 0..sec_count) admitted for one flashing session by
     /// `admit_full_medium`. The field and the gate do not exist in any other build.
     #[cfg(feature = "flashstub")]
@@ -411,6 +415,8 @@ impl Emmc {
             bootcfg: [None, None],
             #[cfg(feature = "p15-write")]
             slot: None, #[cfg(feature = "modelup")] model: hal::modelsig::ModelGate::NONE,
+            #[cfg(feature = "storvol")]
+            stor: None,
             #[cfg(feature = "flashstub")]
             full: false,
         };
@@ -905,6 +911,10 @@ impl Emmc {
         }
         // Gate 1 (OTA): the admitted inactive A/B slot run — derived by the driver from the card,
         // never the slot config.txt names, never the FAT / directory / BPB / MBR.
+        #[cfg(feature = "storvol")]
+        if self.stor.is_some_and(|(lo, hi)| lba >= lo && lba < hi) {
+            return self.cmd24(lba, buf);
+        }
         #[cfg(feature = "modelup")] if self.model.allows(lba) { return self.cmd24(lba, buf); } if let Some((lo, hi)) = self.slot {
             if lba >= lo && lba < hi {
                 return self.cmd24(lba, buf);
@@ -999,6 +1009,49 @@ fn wait_ms(ms: u64) {
     }
 }
 
+
+/// Bench storsvc on the CM5 (operator 2026-12-16): the storage volume's write region, one per handle (the storage
+/// service probes its own). The partition and the label come from THIS medium, never from the caller: the MBR entry
+/// of type 0xDD (`hal::storabi::find_store`, host-tested: after every fixed entry, over no other late volume, inside
+/// the device) and its sector-0 label (`store_label`: the blocks inside the entry, never the label sector).
+#[cfg(all(feature = "storvol", feature = "p15-write"))]
+impl Emmc {
+    /// Admit the storage volume: `(id, first absolute sector, blocks of 4096 B)`. Refused when the device's volatile
+    /// write cache is on (a write could not be confirmed without a cache flush, which this driver never sends).
+    pub fn admit_store(&mut self) -> Result<(u64, u64, u64), &'static str> {
+        let mut mbr = [0u8; 512];
+        self.read_block_impl(0, &mut mbr).map_err(|_| "the MBR cannot be read")?;
+        let (lo, hi) = hal::storabi::find_store(&mbr, self.sec_count).map_err(|_| "no storage volume (MBR type 0xDD) this kernel may write")?;
+        let mut s = [0u8; 512];
+        self.read_block_impl(lo, &mut s).map_err(|_| "the storage volume's label cannot be read")?;
+        let (id, first, blocks) = hal::storabi::store_label(&s, lo, hi).ok_or("no HQSTORV1 label, or it names sectors outside the partition")?;
+        if self.cache_on {
+            return Err("the device's write cache is on: a write could not be confirmed");
+        }
+        self.stor = Some((first, first + blocks * 8));
+        Ok((id, first, blocks))
+    }
+
+    pub fn revoke_store(&mut self) {
+        self.stor = None;
+    }
+
+    /// Every earlier write is on the medium. The cache is off (admission refuses otherwise) and each CMD24 returns only
+    /// after Transfer Complete, which for a write follows the card's busy; CMD13 then finds the card in Transfer state
+    /// with no error bit (address, write protect, ECC, CC, general) from an earlier command. ~250 ms at most.
+    pub fn store_settled(&self) -> bool {
+        const ERR: u32 = 0xFDF8_0000; // R1 bits 31..19 without CARD_IS_LOCKED (25, a state)
+        for _ in 0..250 {
+            match self.host.cmd(CMD13_SEND_STATUS, RCA << 16, Resp::R1, false) {
+                Ok(st) if st & ERR != 0 => return false,
+                Ok(st) if (st >> 9) & 0xF == 4 => return true,
+                _ => {}
+            }
+            wait_ms(1);
+        }
+        false
+    }
+}
 
 /// P4 phase 2 (bench `modelup`): the model-upload write gate, one per handle (the upload probes its own). p3 and the
 /// active half come from THIS medium (its MBR and both HQMVOL1 manifest copies), never from the caller; the decision is
