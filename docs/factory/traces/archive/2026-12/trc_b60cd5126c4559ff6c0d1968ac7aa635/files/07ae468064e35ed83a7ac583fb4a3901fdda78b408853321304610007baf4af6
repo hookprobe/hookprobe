@@ -1,0 +1,12 @@
+BASE: f5cb3ab4e6a67d05f5562a805885c5192130db65
+HEAD: 610d3958e8eae5f9d036afb865488d58e063bc7e
+COMMIT IDENTITY: these commits expose a non-noreply email (use your GitHub noreply address,
+e.g. git config user.email <id>+<login>(at)users.noreply.github.com, then rewrite them):
+610d3958e8 author wip <wip(at)x>
+##[error]Process completed with exit code 1.
+git version 2.56.1
+Temporarily overriding HOME='/home/runner/work/_temp/7e1647a2-344c-416f-bb5d-d59c719e64aa' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+Removing SSH command configuration
+Removing HTTP extra header
+Removing includeIf entries pointing to credentials config files
