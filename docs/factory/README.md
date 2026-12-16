@@ -6,6 +6,9 @@ Design: [ADR 0084](../adr/0084-software-factory-and-lessons.md) (accepted 2026-1
 read and write. The operator-triggered live proofs of VAE v1 (the tool-permission probe, the tamper canary, the
 heal failure drill) and how to start, read and stop each: [live-proofs.md](live-proofs.md).
 
+
+**Milestone acceptance:** [vae-v1-acceptance.md](vae-v1-acceptance.md) is the operator's VAE v1 closure register (ten items, who acts, what closes each).
+
 ## Running a docs-fix
 
 `docs-fix` is the first issue-driven task type (ADR 0084 D3, build step F3): documentation drift and dead
