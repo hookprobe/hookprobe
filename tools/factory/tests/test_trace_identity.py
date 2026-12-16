@@ -153,6 +153,25 @@ class CiEmit(Dir):
         self.assertNotIn("/home/", json.dumps(evs))     # the log paths are not copied
         self.assertEqual(evs[-1]["causation_id"], evs[0]["event_id"])
 
+    def test_the_jobs_of_one_run_merge_into_one_valid_trace(self):
+        # Every job of a run shares its trace id (D1): each part must be its own producer, or the merge repeats seq.
+        parts = []
+        for name, gates in (("a", ["g0"]), ("b", ["g1"]), ("c", ["g0", "g1", "g4", "g4r"][2:])):
+            doc = {"gates": [dict(RESULTS["gates"][0], gate=g) for g in gates]}
+            res = tr.ci_emit(self.write(f"{name}.json", doc), os.path.join(self.dir, name), env=ENV, say=self.say,
+                             sha=HEAD, repo=REPO, run_id="900", workflow="ci")
+            parts.append(res["path"])
+        self.assertEqual([events(p)[0]["producer"] for p in parts], ["ci-g0", "ci-g1", "ci-g4-g4r"])
+        merged = os.path.join(self.dir, "merged.jsonl")
+        with quiet():
+            tr.main(["merge", "--out", merged] + parts)
+        self.assertEqual(tr.validate(tr.read_lines(merged)), [])
+
+    def test_a_producer_from_odd_gate_names_is_still_valid(self):
+        p = tr.ci_producer({"gates": [{"gate": "Not A Gate!"}]})
+        self.assertRegex(p, r"^ci-[0-9a-f]{12}$")
+        self.assertTrue(tr.PRODUCER_RX.match(tr.ci_producer({"gates": [{"gate": f"g{i}"} for i in range(20)]})))
+
     def test_a_push_run_reads_the_github_environment(self):
         ev_file = self.write("event.json", {"ref": "refs/heads/main"})
         env = {"GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "55", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": MERGE,

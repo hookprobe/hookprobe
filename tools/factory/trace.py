@@ -1809,6 +1809,19 @@ def _new_trace_file(out_dir: str) -> str:
     return tmp
 
 
+def ci_producer(doc) -> str:
+    """The producer of one ci-emit part. Every job of a run shares the run's trace id (D1), so each part needs its
+    own producer, or two jobs both write seq 1, 2, 3 and the merged trace is invalid. A gate runs in one job per run,
+    so the gates a results file holds name its part: `ci-g0`, `ci-g0-g1-g4-g4r`. Too long, or no usable gate name:
+    `ci-` and a digest of the names."""
+    names = [str(g.get("gate", "")) for g in doc.get("gates", []) if isinstance(g, dict)]
+    ok = [n for n in names if GATE_NAME_RX.match(n)]
+    p = "-".join([CI_PRODUCER] + [n.lower() for n in ok])
+    if ok and len(ok) == len(names) and PRODUCER_RX.match(p):
+        return p
+    return f"{CI_PRODUCER}-" + hashlib.sha256("\0".join(names).encode()).hexdigest()[:12]
+
+
 def ci_emit(results_path: str, out_dir: str, env=None, say=print, **given) -> dict:
     """A2.2: gate-results.json (tools/ci/gates.sh via tools/ci/results.py) as an envelope trace of a `ci` run:
     run.claimed (the subject), one gate.ran per gate (substrate from GATE_SUBSTRATE; a gate in no map claims none,
@@ -1832,8 +1845,9 @@ def ci_emit(results_path: str, out_dir: str, env=None, say=print, **given) -> di
         tid = trace_id(ctx["repo"], ctx["run_id"])
         root = attempt_span_id(tid, ctx["attempt"])
         tmp = _new_trace_file(out_dir)
-        em = Emitter(tmp, CI_PRODUCER, tid, {"kind": "ci", "type": ctx["workflow"], "attempt": ctx["attempt"],
-                                             "correlation_id": corr}, {"kind": "job", "id": CI_PRODUCER}, env=env)
+        producer = ci_producer(doc)
+        em = Emitter(tmp, producer, tid, {"kind": "ci", "type": ctx["workflow"], "attempt": ctx["attempt"],
+                                          "correlation_id": corr}, {"kind": "job", "id": producer}, env=env)
         span = new_span_id()
         base = {"workflow": ctx["workflow"], "workflow_run_id": ctx["run_id"], "repository": ctx["repo"]}
         claimed = em.emit("run.claimed", "ok", span_id=span, parent_span_id=root,
