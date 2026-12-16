@@ -135,13 +135,16 @@ def status_paragraph(text: str) -> str:
 
 
 def status_class(text: str) -> str:
-    """accepted | rejected | superseded | proposed | other, from the first bold phrase of the status line."""
+    """accepted | rejected | superseded | proposed | other, from the first bold phrase of the status line. Older ADRs
+    say "Ratified" for accepted (ADR 0047 and its era); it is the same claim, and it still needs a person's act
+    (ADR 0088 D2) before a decision.accepted is written."""
     para = status_paragraph(text)
     m = re.match(r"^\*\*Status:\*\*\s*[^*]*\*\*(.+?)\*\*", para)
     head = (m.group(1) if m else para).lower()
-    for word in ("rejected", "superseded", "accepted", "proposed"):
+    for word, cls in (("rejected", "rejected"), ("superseded", "superseded"), ("accepted", "accepted"),
+                      ("ratified", "accepted"), ("proposed", "proposed")):
         if word in head:
-            return word
+            return cls
     return "other" if para else "none"
 
 

@@ -285,6 +285,9 @@ class Parsing(unittest.TestCase):
     def test_status_class(self):
         self.assertEqual(decisions.status_class(adr(PROPOSED)), "proposed")
         self.assertEqual(decisions.status_class(adr(ACCEPTED)), "accepted")
+        # the older ADRs' word for the same claim (ADR 0047); it still needs a person's act to become an event
+        self.assertEqual(decisions.status_class("**Status:** 🟢 **Ratified by operator (2026-10-09)**. More.\n"),
+                         "accepted")
         self.assertEqual(decisions.status_class("**Status:** ❌ **Rejected 2026-01-01** (proposed before)\n"),
                          "rejected")
 
