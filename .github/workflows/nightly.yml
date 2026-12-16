@@ -175,3 +175,12 @@ jobs:
           [ -f out/ci/cortex-events.jsonl ] && cat out/ci/cortex-events.jsonl || echo "no gate results"
       - uses: actions/upload-artifact@v7
         with: { name: nightly-cortex-events, path: out/ci/cortex-events.jsonl, if-no-files-found: ignore }
+      # ADR 0085 A2.2: one envelope trace per nightly gate (subject: the commit, correlation commit:<sha>).
+      # A record only: never fails the job.
+      - continue-on-error: true
+        run: |
+          for r in in/*/gate-results.json; do
+            [ -f "$r" ] && python3 -I tools/factory/trace.py ci-emit --results "$r" --out "out/ci/trace/$(basename "$(dirname "$r")")"
+          done
+      - uses: actions/upload-artifact@v7
+        with: { name: nightly-traces, path: out/ci/trace, if-no-files-found: ignore }

@@ -461,5 +461,37 @@ class Lineage(Dir):
         self.assertEqual(got["ci-host"], "missing")
 
 
+
+class Wiring(unittest.TestCase):
+    """ADR 0085 A2.2/A2.3 as wired (2026-12-16): every emit step is a record that can never fail its job, and runs
+    before the upload that carries out/ci."""
+
+    def steps(self, wf, job):
+        import yaml
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, ".github", "workflows", wf), encoding="utf-8") as f:
+            return yaml.safe_load(f)["jobs"][job]["steps"]
+
+    def check(self, wf, job, command):
+        steps = self.steps(wf, job)
+        at = [i for i, st in enumerate(steps) if command in str(st.get("run", ""))]
+        self.assertEqual(len(at), 1, f"{wf} {job}")
+        st = steps[at[0]]
+        self.assertIs(st.get("continue-on-error"), True, f"{wf} {job}")
+        self.assertNotIn("${{", st["run"])
+        ups = [i for i, x in enumerate(steps) if "upload-artifact" in str(x.get("uses", ""))]
+        self.assertTrue(ups and max(ups) > at[0], f"{wf} {job}: no upload after the emit step")
+
+    def test_ci_gates(self):
+        for job in ("g0", "g1", "g3", "g4"):
+            self.check("ci.yml", job, "trace.py ci-emit")
+
+    def test_release_arm_nightly_metal(self):
+        self.check("release.yml", "gates", "trace.py ci-emit")
+        self.check("arm-gates.yml", "gates", "trace.py ci-emit")
+        self.check("nightly.yml", "cortex", "trace.py ci-emit")
+        self.check("metal.yml", "g6", "trace.py metal-emit")
+
+
 if __name__ == "__main__":
     unittest.main()

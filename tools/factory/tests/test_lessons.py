@@ -267,7 +267,7 @@ class Events(unittest.TestCase):
         self.assertEqual(st["env"], {"LESSON_BASE": "${{ github.event.before }}", "LESSON_HEAD": "${{ github.sha }}"})
         self.assertNotIn("${{", st["run"])
         self.assertEqual(str(steps[0]["with"]["fetch-depth"]), "0")                   # both revisions are in the clone
-        self.assertIn("upload-artifact", steps[at + 2]["uses"])                       # and the file is uploaded after
+        self.assertTrue(any("upload-artifact" in str(x.get("uses", "")) for x in steps[at + 2:]))  # uploaded after
 
     def test_events_are_records_and_nothing_reads_them_to_act(self):
         import inspect

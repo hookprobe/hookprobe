@@ -947,9 +947,13 @@ dates). Tests: `tools/factory/tests/test_archive.py`.
 
 ## One trace identity (ADR 0085 A2)
 
-**Tools built 2026-12-15; not wired into any workflow yet** (`ci.yml`, `nightly.yml`, `build-heqk.yml`,
-`arm-gates.yml`, `metal.yml` and `release.yml` are protected paths and come in a later, reviewed step). Until then
-no `ci`, `metal` or `release` trace exists on GitHub, and `lineage` shows those links as missing.
+**Tools built 2026-12-15; wired 2026-12-16** (a step that never fails its job, after the gates):
+`ci.yml` (g0, g1, g3, g4: `out/ci/trace/` in each job's `gates-*` artifact), `release.yml` (the gates job),
+`arm-gates.yml` (one trace per results file), `nightly.yml` (the `cortex` job, artifact `nightly-traces`) and
+`metal.yml` (`metal-emit`: the bench does not report device, board revision, firmware or image digest yet, so each is
+`not_recorded`). Not yet: `build-heqk.yml` (its QEMU job writes no `gate-results.json`), the release events
+(`artifact.built`/`artifact.signed` need a `release-emit` step), and collecting these traces into the archive, so
+`lineage` still reads only what is archived or committed.
 
 | Command | What it does |
 |---|---|
