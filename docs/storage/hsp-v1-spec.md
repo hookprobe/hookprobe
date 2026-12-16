@@ -74,17 +74,26 @@ A frame is the plaintext of one HTP v2 record after the type byte `0x03`:
   first `message length` bytes of the whole.
 - **One at a time.** A session runs one exchange at a time, numbered from 1 upward by the device. A part of a
   higher number ends the one before it; a part of a lower one is dropped.
-- **Loss.** The receiver acknowledges every part with the set it holds. The sender keeps at most 16 parts
-  unacknowledged. When nothing was acknowledged for 250 ms it sends the unacknowledged parts again, and doubles
-  the wait each time up to 4 s. After 8 waits in a row it gives up.
+- **Loss.** The receiver acknowledges every part with the set it holds. The sender keeps at most a window of
+  parts unacknowledged. When nothing was acknowledged for the wait it sends the unacknowledged parts again, and
+  doubles the wait each time up to 4 s. After 8 waits in a row it gives up.
+- **The path.** Each end keeps, for a session, what the path showed:
+  - the window starts at 16 parts, grows by 8 with every message that crossed without a wait running out, up to
+    all 64, and halves when one does (never below 2);
+  - the wait starts at 250 ms. Once a first acknowledgement was timed it is the smoothed time plus four times
+    its variation (RFC 6298), never under 100 ms. A time is taken once a message, and never from a message that
+    had a part sent again.
 - **Repeats.** A part already held is acknowledged and not written again. A request that is whole is
   acknowledged again and never run twice.
 - **Giving up.** A device that gives up on an exchange sends the command again in a new exchange, with the same
   HSP request number. HSP answers a repeated request as section 7 says.
 - **An answer is sent only when it is true.** The service gives an answer to this layer once the commit it names
   is on the disk (section 8).
-- **What this layer does not do.** Secrecy, authenticity and replay are the record's. It has no congestion
-  control beyond the burst of 16, and its wait is not measured from the path.
+- **What this layer does not do.** Secrecy, authenticity and replay are the record's. Its window is a simple
+  rule and not a studied congestion control: it has not run beside other traffic on a real link.
+- **What the window is worth (simulated, 5 ms each way, no loss):** 1 MiB up takes 708 ms with the window held
+  at 16 and 235 ms with it grown to 64. A 16-block part of a chunk then crosses in one round trip, and its
+  answer in another.
 
 Tested (`hsp-link/tests/link.rs`): objects up and down through `hsp-client`, HTP v2 records and `hsp-core` on
 a link that loses one datagram in five, repeats one in ten and reorders them; two devices on one port; a device

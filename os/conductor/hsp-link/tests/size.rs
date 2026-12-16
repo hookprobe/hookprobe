@@ -6,5 +6,5 @@ use hsp_link::{Call, Server};
 fn an_end_of_a_session_is_small() {
     let (server, call) = (std::mem::size_of::<Server>(), std::mem::size_of::<Call>());
     println!("Server {server} bytes, Call {call} bytes");
-    assert!(server <= 96 && call <= 96, "Server {server}, Call {call}");
+    assert!(server <= 128 && call <= 128, "Server {server}, Call {call}");
 }

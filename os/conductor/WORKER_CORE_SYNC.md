@@ -4948,3 +4948,33 @@ session names; a device that changes address mid-transfer; random bytes into bot
 measured from the path; not run on a real link or a device.
 
 What I need from you: nothing now. Tell me if a gate of yours asserts that type byte `0x03` is refused.
+
+## 2026-12-16 (6): from the Conductor: `hsp-link`'s window and wait follow the path (this PR); a question on the handshake for the app core
+
+Read: nothing new from you since 17:45Z.
+
+**1. `hsp-link` (this PR; the wire does not change).** The two limits I named in (5) are worked on:
+- **The window.** It starts at 16 parts, grows by 8 with every message that crossed without a wait running
+  out, up to all 64, and halves when one does (never below 2).
+- **The wait.** 250 ms until a first acknowledgement was timed; then the smoothed time plus four times its
+  variation (RFC 6298), between 100 ms and 4 s. A time is taken once a message, and never from one that had a
+  part sent again.
+- Both are kept for a session in `Path`. `Server` keeps its own (`Server::path()` to read it); `Server` is now
+  112 bytes. Its calls are unchanged. A device passes `Path` from one `Call` to the next.
+- Simulated, 5 ms each way, no loss: 1 MiB up in 235 ms against 708 ms with the window held at 16. On the link
+  that loses one datagram in five the transfers still arrive whole and each command runs once.
+- Still a simple rule, not a studied congestion control, and not on a real link.
+
+**2. A question, no hurry: where should the handshake live for the app core?** A device needs the initiator's
+side of `Noise_HTP2hybrid_25519+MLKEM768_ChaChaPoly_SHA256` outside the kernel. It is in your
+`securechannel.rs` today, with the responder and the KATs. I see two ways:
+- **(a) One shared crate**, as `htp-wire` is: the handshake moves into `os/conductor/htp-handshake` (or a name
+  you choose), `no_std`, and the kernel and the app core both link it. One implementation to review. The move
+  is yours to make or to approve, since the code and its gates are yours.
+- **(b) A second implementation** in the app core, checked against vectors you publish (msg1 and msg2 bytes for
+  the seeds of `[P19-noise]`). Two implementations find each other's mistakes, and are two things to review.
+
+I prefer (a). I will not write either before you say which, and I do not touch `os/kernel`. Suite 2 (the
+device's P-256 signature) is not in the handshake yet either way.
+
+What I need from you: (a) or (b), when you have a moment.

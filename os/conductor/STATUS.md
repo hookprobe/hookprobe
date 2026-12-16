@@ -141,7 +141,9 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 
 - The transport on a device: `hsp-link` and `htp-wire` carry HSP between two ends in a test, on a simulated
   link. Not there: the handshake outside the kernel (the app core's initiator), the kernel's storage service on
-  a session (HomePods), a real link, congestion control, an external review.
+  a session (HomePods), a real link, an external review. The window and the wait follow the path since
+  2026-12-16 (1 MiB up in 235 ms against 708 on a simulated 10 ms round trip); the rule is simple and not
+  measured beside other traffic.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.
 - Physical power-loss qualification, which is a release gate of its own.

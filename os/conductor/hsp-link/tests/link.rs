@@ -6,7 +6,7 @@ use hpsf::sim::Ram;
 use hpsf::{Fs, BLOCK};
 use hsp_client::{Client, Download, Got, Sent, Source, Upload};
 use hsp_core::{Authority, Core, Rights, Volume};
-use hsp_link::{kind, Call, Error, Frame, Server, ACK, BURST, FRAME_MAX, HEAD, PART, PARTS, RTO_MAX_MS, RTO_MS, STREAM_MAX, TRIES};
+use hsp_link::{kind, Call, Error, Frame, Path, Server, ACK, BURST, FRAME_MAX, GROW, HEAD, PART, PARTS, RTO_MAX_MS, RTO_MIN_MS, RTO_MS, STREAM_MAX, TRIES, WINDOW_MIN};
 use htp_wire::{Inner, Session, Table, BODY, OVERHEAD};
 
 const WINDOW: u32 = 16;
@@ -124,7 +124,7 @@ fn node(devices: u32) -> (Node, Vec<Device>) {
     for p in 0..devices {
         let (k_up, k_down) = ([p as u8 + 10; 32], [p as u8 + 100; 32]);
         table.insert(Session::new(1000 + p, 5000 + p, k_down, k_up, Addr(100 + p), 0)).unwrap();
-        phones.push(Device { session: Session::new(5000 + p, 1000 + p, k_up, k_down, NODE, 0), addr: Addr(100 + p), exchange: 0, exchanges: 0 });
+        phones.push(Device { session: Session::new(5000 + p, 1000 + p, k_up, k_down, NODE, 0), addr: Addr(100 + p), exchange: 0, exchanges: 0, path: Path::new() });
     }
     let n = devices as usize;
     let node = Node { fs, core: Core::new([7; 32], hashes), table, servers: vec![Server::new(); n], request: vec![vec![0; STREAM_MAX]; n], answer: vec![vec![0; MSG_MAX + BULK]; n], calls: 0, dropped: 0 };
@@ -137,6 +137,8 @@ struct Device {
     addr: Addr,
     exchange: u32,
     exchanges: usize,
+    /// What its calls so far learnt about the path.
+    path: Path,
 }
 
 fn sealed<A>(s: &mut Session<A>, now: i64, frame: &[u8]) -> Vec<u8> {
@@ -201,7 +203,7 @@ fn exchange(node: &mut Node, dev: &mut Device, link: &mut Link, now: &mut i64, m
     dev.exchange += 1;
     dev.exchanges += 1;
     let request = [msg, bulk].concat();
-    let mut call = Call::new(dev.exchange, msg.len(), request.len())?;
+    let mut call = Call::new(dev.exchange, msg.len(), request.len(), dev.path)?;
     let mut answer = vec![0u8; MSG_MAX + BULK];
     for _ in 0..1_000_000 {
         let mut f = [0u8; FRAME_MAX];
@@ -220,6 +222,7 @@ fn exchange(node: &mut Node, dev: &mut Device, link: &mut Link, now: &mut i64, m
             if t.reply_len > 0 {
                 link.send(true, *now, dev.addr, sealed(&mut dev.session, *now, &reply[..t.reply_len]));
             }
+            dev.path = call.path();
             if let Some((message, total)) = t.whole {
                 return Ok((answer[..message].to_vec(), answer[message..total].to_vec()));
             }
@@ -295,6 +298,43 @@ fn an_object_goes_up_and_comes_down_over_a_clean_link_with_no_frame_sent_twice()
     assert!(link.up.sent >= 2 * parts && link.up.sent < 2 * parts + 4 * devs[0].exchanges, "{} datagrams up", link.up.sent);
     // On a clean link no wait ran out: the whole transfer took link delays only.
     assert!(now < RTO_MS, "{now} ms");
+    // Both ends found the path: every part of a message at once, and the 10 ms a round trip takes here.
+    assert_eq!((devs[0].path.window(), node.servers[0].path().window()), (PARTS as u32, PARTS as u32));
+    assert_eq!((devs[0].path.round_trip_ms(), node.servers[0].path().round_trip_ms()), (Some(10), Some(10)));
+    assert_eq!(devs[0].path.wait_ms(), RTO_MIN_MS, "the wait is never under the floor");
+}
+
+/// What the window is worth: the same 1 MiB up, 5 ms each way, with the window held at the first burst
+/// and with it free to grow. Round trips are what a transfer costs on a path with delay.
+#[test]
+fn a_window_that_grows_halves_the_round_trips_of_a_transfer() {
+    let run = |grow: bool| {
+        let (mut node, mut devs) = node(1);
+        let mut link = Link::new(1, 0, 0, 0);
+        let mut now = 0;
+        let chunks: Vec<Vec<u8>> = (0..16).map(|i| chunk(16, i)).collect();
+        let mut src = Chunks(chunks.clone());
+        let mut hashes = vec![[0u8; 32]; chunks.len()];
+        let mut u = Upload::new(Client::new(1), 7, 0, WINDOW, b"manifest", &mut hashes);
+        let (mut msg, mut bulk) = (vec![0u8; 4096], vec![0u8; BULK]);
+        loop {
+            if !grow {
+                // Nothing known about the path: a new server takes the next exchange as its first.
+                (devs[0].path, node.servers[0]) = (Path::new(), Server::new());
+            }
+            let s = u.next(&mut src, &mut msg, &mut bulk).unwrap();
+            let (answer, _) = exchange(&mut node, &mut devs[0], &mut link, &mut now, &msg[..s.msg], &bulk[..s.bulk]).unwrap();
+            if let Sent::Done { .. } = u.answer(&answer).unwrap() {
+                break;
+            }
+        }
+        (now, devs[0].exchanges)
+    };
+    let (held, grown) = (run(false), run(true));
+    assert_eq!(held.1, grown.1, "the same commands");
+    println!("1 MiB up at 10 ms a round trip: {} ms with the window at {BURST}, {} ms with it growing by {GROW}", held.0, grown.0);
+    // A 16-block part of a chunk is 49 parts: four bursts of 16 and their acknowledgements, or one of 49.
+    assert!(grown.0 * 2 < held.0, "{} ms against {} ms", grown.0, held.0);
 }
 
 #[test]
@@ -313,6 +353,11 @@ fn objects_survive_a_link_that_loses_repeats_and_reorders() {
         // However often a request arrived, the core ran it once.
         assert_eq!(node.calls, devs[0].exchanges, "seed {seed}");
         assert!(link.up.lost > 10 && link.down.lost > 10, "seed {seed}: the link lost {} and {}", link.up.lost, link.down.lost);
+        // Both ends timed the path (5 to 45 ms each way here) and kept a window inside its bounds.
+        for p in [devs[0].path, node.servers[0].path()] {
+            assert!((WINDOW_MIN..=PARTS as u32).contains(&p.window()) && (RTO_MIN_MS..=RTO_MAX_MS).contains(&p.wait_ms()), "seed {seed}: {p:?}");
+            assert!(p.round_trip_ms().is_some_and(|t| (10..=400).contains(&t)), "seed {seed}: {p:?}");
+        }
     }
 }
 
@@ -333,7 +378,7 @@ fn two_devices_on_one_port_are_served_apart_and_the_session_says_who_each_is() {
     assert_eq!(seen, [(1, 1), (2, 1)]);
     // A record of device 2 under device 1's index does not open: nothing of it reaches a Server.
     let mut f = [0u8; FRAME_MAX];
-    let mut call = Call::new(99, 1, 1).unwrap();
+    let mut call = Call::new(99, 1, 1, Path::new()).unwrap();
     let n = call.poll(now, &[0], &mut f).unwrap().unwrap();
     let mut forged = sealed(&mut rest[0].session, now, &f[..n]);
     forged[4..8].copy_from_slice(&1000u32.to_le_bytes());
@@ -374,7 +419,7 @@ fn a_device_that_moves_mid_transfer_is_answered_at_its_new_address() {
 fn a_node_that_is_gone_ends_the_call_and_a_newer_exchange_ends_an_older_one() {
     // Nothing answers: the request's first burst is sent again after each wait, then the call gives up.
     let request = vec![9u8; 30 * PART];
-    let mut call = Call::new(1, 100, request.len()).unwrap();
+    let mut call = Call::new(1, 100, request.len(), Path::new()).unwrap();
     let (mut f, mut now, mut sent) = ([0u8; FRAME_MAX], 0i64, 0usize);
     let end = loop {
         match call.poll(now, &request, &mut f) {
@@ -384,24 +429,26 @@ fn a_node_that_is_gone_ends_the_call_and_a_newer_exchange_ends_an_older_one() {
         }
     };
     assert_eq!(end, Error::Timeout);
-    assert_eq!(sent, BURST as usize * (1 + TRIES as usize), "one burst, and one more for each wait");
+    // One burst of 16, then after each of the 8 waits half as many as before, never under 2: 8, 4, 2, 2, ...
+    assert_eq!((sent, TRIES, BURST), (16 + 8 + 4 + 2 * 6, 8, 16));
+    assert_eq!((call.path().window(), call.path().round_trip_ms()), (WINDOW_MIN, None));
     // 250 ms doubled each time up to 4 s: 0.25 + 0.5 + 1 + 2 + 4 x 5.
     assert_eq!(now, RTO_MS + 500 + 1000 + 2000 + 5 * RTO_MAX_MS);
 
     // The node holds a whole request of exchange 1 when exchange 2 begins: the old command's answer is refused.
     let (mut server, mut req, mut reply) = (Server::new(), vec![0u8; STREAM_MAX], [0u8; ACK]);
-    let mut one = Call::new(1, 3, 3).unwrap();
+    let mut one = Call::new(1, 3, 3, Path::new()).unwrap();
     let n = one.poll(0, b"abc", &mut f).unwrap().unwrap();
     let t = server.receive(0, &f[..n], &mut req, &mut reply).unwrap();
     assert_eq!((t.whole, &req[..3]), (Some((3, 3)), &b"abc"[..]));
     // The same part again is acknowledged and not given again.
     assert_eq!(server.receive(0, &f[..n], &mut req, &mut reply).unwrap().whole, None);
-    let mut two = Call::new(2, 2, 5).unwrap();
+    let mut two = Call::new(2, 2, 5, Path::new()).unwrap();
     let n2 = two.poll(0, b"hello", &mut f).unwrap().unwrap();
     assert_eq!(server.receive(0, &f[..n2], &mut req, &mut reply).unwrap().whole, Some((2, 5)));
     assert_eq!(server.exchange(), 2);
     // A part of the old exchange is dropped, and the answer goes to exchange 2 only.
-    let mut old = Call::new(1, 3, 3).unwrap();
+    let mut old = Call::new(1, 3, 3, Path::new()).unwrap();
     let n1 = old.poll(0, b"abc", &mut f).unwrap().unwrap();
     assert_eq!(server.receive(0, &f[..n1], &mut req, &mut reply), Err(Error::Old));
     server.answer(1, 1).unwrap();
@@ -452,13 +499,14 @@ fn frames_are_checked_and_no_input_panics() {
     liar[7] = 5;
     assert_eq!(server.receive(0, &liar, &mut req, &mut [0u8; ACK]), Err(Error::Malformed));
     // The largest stream fits, one byte more does not.
-    assert!(Call::new(1, 0, STREAM_MAX).is_ok() && Call::new(1, 0, STREAM_MAX + 1).is_err() && Call::new(1, 2, 1).is_err() && Call::new(0, 0, 1).is_err());
+    let p = Path::new();
+    assert!(Call::new(1, 0, STREAM_MAX, p).is_ok() && Call::new(1, 0, STREAM_MAX + 1, p).is_err() && Call::new(1, 2, 1, p).is_err() && Call::new(0, 0, 1, p).is_err());
     assert_eq!(PARTS * PART, STREAM_MAX);
 
     // Random and half-random bytes into both ends, in every state: errors, never a panic or a write outside.
     let mut rng = Rng(0x9e3779b97f4a7c15);
     let mut server = Server::new();
-    let mut call = Call::new(3, 10, 5000).unwrap();
+    let mut call = Call::new(3, 10, 5000, Path::new()).unwrap();
     let (mut req, mut ans, mut reply, mut out) = (vec![0u8; STREAM_MAX], vec![0u8; STREAM_MAX], [0u8; ACK], [0u8; FRAME_MAX]);
     for i in 0..200_000u32 {
         let len = (rng.next() % (FRAME_MAX as u64 + 8)) as usize;
