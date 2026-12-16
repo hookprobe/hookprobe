@@ -4,4 +4,8 @@
 # of HBoot's flat binary (`cargo build -p hboot --release`, as make-cm5-heqk-image.sh builds it, objcopy -O binary).
 # Change it ONLY for an intended, operator-approved HBoot update that ships with a USB (or field-update) path.
 # Pinned 2026-12-01 = the HBoot installed on the bench (accepted over OTA since 2026-11-30; restored by #1829).
-1b3a97e07fad1d005e5bc50c769b0265e5259349390a84673f76eb70407db934 320564
+# Re-pinned 2026-12-16 (operator merge) = HBoot with the cleanroom drivers as its default (rng_clean.rs, watchdog
+# disarm; CM5 metal incl. TRNG fault injection + a watchdog reset, docs/design/metal-evidence/20261215-cleanroom-drivers-metal.md).
+# Previous pin (original drivers, `--no-default-features`): 1b3a97e07fad1d005e5bc50c769b0265e5259349390a84673f76eb70407db934 320564.
+# Installed devices take this HBoot only over USB (rpiboot + both slot files), never by OTA.
+60a7b6c6f468606b25f0fadefbdff05668df268cfa18c6bc1093ec5d37df82c3 320027
