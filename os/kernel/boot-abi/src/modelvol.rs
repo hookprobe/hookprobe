@@ -11,6 +11,10 @@ pub const PTYPE_MODEL: u8 = 0xDB;
 /// KR-6 (two resident models): MBR partition type of the SECOND model volume (the investigation model), with the
 /// same layout as the first (HQMVOL1 manifest, two halves). Added by the same attended tool, after the first.
 pub const PTYPE_MODEL2: u8 = 0xDC;
+/// The CM5 storage volume (operator 2026-12-16: the bench's fourth MBR entry, in place of the second model volume):
+/// the storage service's own partition, an `HQSTORV1` label in its sector 0. Like a model volume it lies after every
+/// fixed entry and never over another late volume; it is found by its type, in any of the four entries.
+pub const PTYPE_STORE: u8 = 0xDD;
 /// The keystore window ends here (LBA 2016..2047, outside every partition).
 pub const KEYSTORE_END: u64 = 2048;
 /// Manifest sectors at the start of p3 (two copies of the manifest, the rest reserved).
@@ -44,11 +48,16 @@ pub fn find2(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
     find_type(mbr, sec_count, PTYPE_MODEL2)
 }
 
-/// The one volume of type `ptype` (a model volume type), if it may be read: it starts at or after the end of every
-/// entry that is not a model volume and of the keystore window, does not overlap the other model volume, and lies
-/// inside the device.
+/// The storage volume's absolute `[lo, hi)` LBA range, under the same rules (its HQSTORV1 label is read by the caller).
+pub fn find_store(mbr: &[u8; 512], sec_count: u64) -> Result<(u64, u64), Refusal> {
+    find_type(mbr, sec_count, PTYPE_STORE)
+}
+
+/// The one volume of type `ptype` (a late volume type: a model volume or the storage volume), if it may be read: it
+/// starts at or after the end of every fixed entry (not a late volume) and of the keystore window, does not overlap
+/// another late volume, and lies inside the device.
 fn find_type(mbr: &[u8; 512], sec_count: u64, ptype: u8) -> Result<(u64, u64), Refusal> {
-    let is_model = |t: u8| t == PTYPE_MODEL || t == PTYPE_MODEL2;
+    let is_model = |t: u8| t == PTYPE_MODEL || t == PTYPE_MODEL2 || t == PTYPE_STORE;
     if mbr[510] != 0x55 || mbr[511] != 0xAA {
         return Err(Refusal::NoSignature);
     }
@@ -77,7 +86,7 @@ fn find_type(mbr: &[u8; 512], sec_count: u64, ptype: u8) -> Result<(u64, u64), R
     if lo < others_end {
         return Err(Refusal::Overlap);
     }
-    // The other model volume (KR-6) may lie before or after this one, never over it.
+    // Another late volume (the other model volume, KR-6, or the storage volume) may lie before or after this one, never over it.
     if ents.iter().any(|e| is_model(e.0) && e.0 != ptype && e.2 != 0 && lo < e.1 + e.2 && e.1 < hi) {
         return Err(Refusal::Overlap);
     }
@@ -85,6 +94,24 @@ fn find_type(mbr: &[u8; 512], sec_count: u64, ptype: u8) -> Result<(u64, u64), R
         return Err(Refusal::OutOfCapacity);
     }
     Ok((lo, hi))
+}
+
+/// The label the storage volume carries in its sector 0 (`kernel/src/storsvc.rs` `DISK_LABEL`), written once by
+/// `tools/flash/add-storage-volume.py`; the kernel never writes it.
+pub const STORE_LABEL: &[u8; 8] = b"HQSTORV1";
+
+/// The storage volume's label read against its partition `[lo, hi)`: `(id, first absolute sector, blocks of 4096 B)`.
+/// The label's `first` counts from the partition's start and must be at least 1 (sector 0 is the label, never
+/// written); the blocks must end inside the partition. None = not a storage volume this kernel may write.
+pub fn store_label(s: &[u8; 512], lo: u64, hi: u64) -> Option<(u64, u64, u64)> {
+    if &s[..8] != STORE_LABEL {
+        return None;
+    }
+    let le = |o: usize| u64::from_le_bytes([s[o], s[o + 1], s[o + 2], s[o + 3], s[o + 4], s[o + 5], s[o + 6], s[o + 7]]);
+    let (id, first, blocks) = (le(8), le(24), le(32));
+    let start = lo.checked_add(first)?;
+    let end = blocks.checked_mul(8).and_then(|n| start.checked_add(n))?;
+    (first >= 1 && blocks != 0 && end <= hi).then_some((id, start, blocks))
 }
 
 /// The active half named by the manifest: `(first sector of the container, its length in bytes, generation)`,
@@ -162,6 +189,49 @@ mod tests {
         // The second volume may not start before a non-model entry ends, nor run past the device.
         assert_eq!(find2(&mbr(&[FACTORY[0], FACTORY[1], (0xDC, 8192, 8_388_672)]), BENCH), Err(Refusal::Overlap));
         assert_eq!(find2(&mbr(&[FACTORY[0], FACTORY[1], P3, (0xDC, 120_000_000, 8_388_672)]), BENCH), Err(Refusal::OutOfCapacity));
+    }
+
+    /// Operator 2026-12-16: the storage volume in the fourth entry, in place of the second model volume. p3 is still
+    /// found with it present (a late volume after p3 is not a fixed entry p3 must follow), the storage volume is
+    /// found by its type in any entry, and it never overlaps p3, starts inside p2, or runs past the device.
+    #[test]
+    fn the_storage_volume() {
+        const P4S: (u8, u32, u32) = (0xDD, 12_582_912, 8_388_672);
+        let m = mbr(&[FACTORY[0], FACTORY[1], P3, P4S]);
+        assert_eq!(find(&m, BENCH), Ok((2_097_152, 2_097_152 + 8_388_672)));
+        assert_eq!(find_store(&m, BENCH), Ok((12_582_912, 12_582_912 + 8_388_672)));
+        assert_eq!(find2(&m, BENCH), Err(Refusal::NoVolume));
+        assert_eq!(find_store(&mbr(&FACTORY), BENCH), Err(Refusal::NoVolume));
+        // any entry: the storage volume in the third entry, p3 in the fourth
+        assert_eq!(find_store(&mbr(&[FACTORY[0], FACTORY[1], P4S, P3]), BENCH), Ok((12_582_912, 12_582_912 + 8_388_672)));
+        let over = mbr(&[FACTORY[0], FACTORY[1], P3, (0xDD, 4_194_304, 8_388_672)]);
+        assert_eq!(find(&over, BENCH), Err(Refusal::Overlap));
+        assert_eq!(find_store(&over, BENCH), Err(Refusal::Overlap));
+        assert_eq!(find_store(&mbr(&[FACTORY[0], FACTORY[1], (0xDD, 8192, 8_388_672)]), BENCH), Err(Refusal::Overlap));
+        assert_eq!(find_store(&mbr(&[FACTORY[0], FACTORY[1], P3, (0xDD, 120_000_000, 8_388_672)]), BENCH), Err(Refusal::OutOfCapacity));
+        assert_eq!(find_store(&mbr(&[FACTORY[0], P4S, P4S]), BENCH), Err(Refusal::Ambiguous));
+    }
+
+    #[test]
+    fn the_storage_label() {
+        let lab = |id: u64, first: u64, blocks: u64| {
+            let mut s = [0u8; 512];
+            s[..8].copy_from_slice(STORE_LABEL);
+            s[8..16].copy_from_slice(&id.to_le_bytes());
+            s[24..32].copy_from_slice(&first.to_le_bytes());
+            s[32..40].copy_from_slice(&blocks.to_le_bytes());
+            s
+        };
+        let (lo, hi) = (12_582_912u64, 12_582_912 + 8_388_672);
+        assert_eq!(store_label(&lab(7, 8, (8_388_672 - 8) / 8), lo, hi), Some((7, lo + 8, (8_388_672 - 8) / 8)));
+        assert_eq!(store_label(&lab(7, 0, 16), lo, hi), None, "sector 0 is the label");
+        assert_eq!(store_label(&lab(7, 8, 0), lo, hi), None);
+        assert_eq!(store_label(&lab(7, 8, 8_388_672 / 8), lo, hi), None, "one block past the partition");
+        assert_eq!(store_label(&lab(7, u64::MAX, 1), lo, hi), None);
+        assert_eq!(store_label(&lab(7, 8, u64::MAX / 4), lo, hi), None);
+        let mut bad = lab(7, 8, 16);
+        bad[0] = b'X';
+        assert_eq!(store_label(&bad, lo, hi), None);
     }
 
     fn man(half: u32, gen: u64, len: u64) -> [u8; 512] {

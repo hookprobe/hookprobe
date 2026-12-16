@@ -78,11 +78,11 @@ mod lansvc;
 // Bench HTTP lens (Neuro web rules v5, observe-only): request heads analysed in el0-httplens.
 #[cfg(feature = "httplens")]
 mod httplens;
-// Storage K6 / K7 / K8 step 1 (bench, QEMU only): the EL0 storage service's event loop, datagrams and block requests.
-#[cfg(all(feature = "storsvc", not(feature = "cm5")))]
+// Storage K6 / K7 / K8 (bench): the EL0 storage service's event loop, datagrams and block requests. On the CM5 el0-stor
+// runs in the fourth private block of its own address space (arch `storwin`, 0x1_4060_0000); its gates run after the
+// lansvc self-test there (`storsvc::cm5_gates`). This block keeps its line count, so later lines do not move.
+#[cfg(feature = "storsvc")]
 mod storsvc;
-#[cfg(all(feature = "storsvc", feature = "cm5"))]
-compile_error!("storsvc is QEMU only in step 1: the CM5 has no window for el0-stor yet");
 mod fpdb;
 mod devid;
 mod oui;
@@ -4617,7 +4617,7 @@ fn cm5_p10_probe() {
                                 #[cfg(all(feature = "mctls", not(all(feature = "apmc", feature = "wpa3"))))]
                                 let _ = el0_keys_ok;
                                 let _ = crate::lansvc::excursion_cost(2000); // out-of-kernel Wi-Fi driver ADR, step 1 (once, ~tens of ms)
-                                let _ = crate::lansvc::selftest(); // ADR 0050 D4 step 2 on metal (incl. the 2A PMK-wipe check)
+                                let _ = crate::lansvc::selftest(); #[cfg(feature = "storsvc")] crate::storsvc::cm5_gates(); // ADR 0050 D4 step 2 on metal (incl. the 2A PMK-wipe check)
                                 #[cfg(feature = "httplens")]
                                 let _ = crate::httplens::selftest(); // bench HTTP lens: loads el0-httplens, clears its windows after
                                 // Image budget (2026-11-12): [P-lansvc-sae] and the hsh self-test run on QEMU / mc-e2e only

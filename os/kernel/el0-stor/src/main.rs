@@ -25,7 +25,10 @@ mod hsp;
 use core::ptr::{read_volatile, write_volatile};
 use hal::storabi::*;
 
+#[cfg(not(feature = "cm5"))]
 const BASE: usize = BASE_QEMU;
+#[cfg(feature = "cm5")]
+const BASE: usize = BASE_CM5;
 const IO: usize = BASE + IO_OFF;
 const SYS_EXIT_USER: u64 = 6;
 

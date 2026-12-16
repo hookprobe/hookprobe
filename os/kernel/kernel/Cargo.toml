@@ -319,7 +319,7 @@ httplens-replay = ["httplens"]
 # Storage K6 / K7 / K8, step 1 (operator go 2026-12-11; BENCH, QEMU only, never shipped): the EL0 storage service's
 # call ABI (hal::storabi) and the kernel's side of it (storsvc.rs: event loop, datagrams for UDP 7443, block requests
 # on one volume), proven with the exerciser service el0-stor. Gate [P-stor-svc] (HEQK_VALIDATE_FEATX=storsvc).
-storsvc = ["hal/storsvc", "arch-aarch64/storvol", "dep:hsp-wire"]
+storsvc = ["hal/storsvc", "arch-aarch64/storvol", "arch-aarch64/storwin", "dep:hsp-wire"]
 # HTP v2 under the kernel's control channel, step 1 (operator 2026-12-13: "bench only first"; BENCH, QEMU only, never
 # shipped): the Conductor's session layer (os/conductor/htp-wire: 8-byte outer header as associated data, sessions
 # found by receiver index, roaming) beside the kernel's own record layer, started from the keys of the kernel's

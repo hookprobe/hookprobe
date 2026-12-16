@@ -22,6 +22,9 @@ framefree = ["hal/framemap"]
 # Bench HTTP lens (kernel feature `httplens`, never shipped): a THIRD 2 MiB block in each per-server address space
 # (not the global window) for el0-httplens; without it the per-AS window stays the two blocks it always was.
 httplens = []
+# Bench storage service on the CM5 (kernel feature `storsvc`, never shipped): a FOURTH 2 MiB block in each per-server
+# address space (not the global window) for el0-stor (1 MiB image + stack + block buffers); without it nothing changes.
+storwin = []
 # ADR 0072 (KR-1), BENCH only (kernel feature `fpgrant`): FP/SIMD for one granted EL0 server (src/fpgrant.rs) and
 # SCTLR_EL1.A cleared explicitly at MMU enable. Without it nothing writes CPACR_EL1 on core 0.
 fpgrant = []
@@ -35,7 +38,7 @@ emmchs-withhold = ["emmchs"]
 # entropy leaf. The kernel refuses it together with cm5 / cloud at compile time.
 virtio-rng = []
 # Storage step 3 (bench, QEMU): the virtio-blk write cache flush and a sector write for the storage volume.
-storvol = []
+storvol = ["hal/storsvc"]  # + (CM5) the eMMC storage volume region (Emmc::admit_store), found by hal::storabi
 fwcon-fast = []
 # BENCH (kernel `eth1-rx-ack`, on with `lanbridge`): the wired port clears a latched receive overrun when its ring
 # is drained and reports its receive health each beat (C6 stall on metal 2026-12-15). Without it rtl8111 is unchanged.

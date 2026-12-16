@@ -19,7 +19,7 @@ model = []
 # shipping hal is unchanged; the kernel's bench `httplens` and tools/build/httplens-parity enable it.
 httplens = []
 # Storage K6/K7/K8 (operator go 2026-12-11, bench only): hal::storabi, the EL0 storage service's call ABI.
-storsvc = []
+storsvc = ["boot-abi/model"]  # + the storage volume's finder and label (boot_abi::modelvol), CM5
 modelsig = ["boot-abi/model"]  # P4 phase 2 (bench `modelup` only): hal::modelsig; off = the shipping hal is unchanged
 
 [dependencies]
