@@ -24,7 +24,7 @@
 #   g6  metal (self-hosted CM5 runner only): mc-e2e-metal.sh
 #
 # Output: $CI_OUT (default out/ci)/gate-results.json + logs/<gate>.log — the
-# input of the heal loop (tools/ci/heal/) and the Cortex feed (tools/ci/cortex/).
+# input of the heal loop (tools/ci/heal/) and the envelope traces (tools/factory/trace.py ci-emit).
 # Env:   CI_STRICT=1 (default under CI) turns "tool missing" into FAIL, not SKIP.
 # =============================================================================
 set -uo pipefail

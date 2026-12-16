@@ -2,7 +2,7 @@
 """Fold gates.sh's per-gate JSONL into one gate-results.json (ADR 0063).
 
 The single machine-readable record of a gate run: consumed by the heal loop
-(tools/ci/heal/classify.py), the Cortex feed (tools/ci/cortex/ci_to_cortex.py)
+(tools/ci/heal/classify.py), the envelope traces (tools/factory/trace.py ci-emit)
 and uploaded as a CI artifact. Stdlib only.
 """
 import argparse
