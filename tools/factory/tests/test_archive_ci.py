@@ -184,9 +184,25 @@ class Retention(Base):
         self.assertEqual([d["pr"] for d in res["index"] if d.get("entry") == "ci_missing"], [14])
         self.assertIn("PR #14", archive.pr_body(self.out, "2026-12-15"))
 
+    def release_part(self, rid, sha=MERGE):
+        """release.yml's candidate job: out/release-trace/trace.jsonl from release-emit (artifact release-trace)."""
+        self.n += 1
+        d = os.path.join(self.t, "art", str(self.n))
+        dist = os.path.join(self.t, f"dist-{self.n}")
+        os.makedirs(dist)
+        with open(os.path.join(dist, "heqk.elf"), "wb") as f:
+            f.write(b"elf")
+        with open(os.path.join(dist, "SHA256SUMS"), "w") as f:
+            f.write(tr.digest(b"elf")[7:] + "  heqk.elf\n")
+        res = tr.release_emit(os.path.join(dist, "SHA256SUMS"), dist, d, env={}, say=lambda *_: None, sha=sha,
+                              repo=REPO, run_id=str(rid), workflow="release", tag="v0.0.26")
+        self.assertEqual(res["problems"], [])
+        return d
+
     def test_nightly_release_metal_and_arm_gates_every_run(self):
         arts = {(901, "nightly-traces"): self.part(901, ["g2"], workflow="nightly"),
                 (902, "release-gates"): self.part(902, ["g0", "g1"], workflow="release"),
+                (902, "release-trace"): self.release_part(902),
                 (903, "arm-gates"): self.part(903, ["g1"], workflow="arm-gates")}
         mdir = os.path.join(self.t, "art", "metal")
         bench = os.path.join(self.t, "bench.json")
@@ -202,8 +218,40 @@ class Retention(Base):
                     artifacts=arts)
         res = self.collect(gh)
         got = {d["run"]: (d["kind"], d["status"]) for d in res["index"] if d.get("entry") == "run"}
-        self.assertEqual(got, {901: ("ci", "archived"), 902: ("ci", "archived"), 903: ("ci", "archived"),
+        self.assertEqual(got, {901: ("ci", "archived"), 902: ("release", "archived"), 903: ("ci", "archived"),
                                904: ("metal", "archived")})
+        # the release run: the gates' ci part and the candidate's release part, one valid trace
+        lines = tr.read_lines(self.archived(902))
+        self.assertEqual(tr.validate(lines), [])
+        self.assertEqual({json.loads(x)["producer"] for x in lines}, {"ci-g0-g1", "release"})
+        self.assertEqual(self.line(res, 902)["parts"], 2)
+
+    def test_build_heqk_the_qemu_gate_as_ci_yml(self):
+        """build-heqk.yml (path-filtered): pushes to main, and the last pull_request run of each merged pull
+        request; an unmerged one never; a merged pull request it never ran on is not `ci_missing` for it."""
+        heqk = [run(951), run(952, "pull_request", HEAD, "2026-12-13T08:00:00Z", "feat/x", [12]),
+                run(953, "pull_request", HEAD, "2026-12-14T09:00:00Z", "feat/x", [12]),
+                run(954, "pull_request", OPEN_HEAD, "2026-12-14T11:00:00Z", "feat/y", [13])]
+        arts = {(rid, "heqk-qemu-trace"): self.part(rid, ["g2v"], workflow="build-heqk", sha=sha, pr=pr)
+                for rid, sha, pr in ((951, MERGE, None), (952, HEAD, 12), (953, HEAD, 12), (954, OPEN_HEAD, 13))}
+        arts[(960, "gates-g0")] = self.part(960, ["g0"], sha=HEAD, pr=12)
+        gh = FakeGh({"build-heqk.yml": heqk,
+                     "ci.yml": [run(960, "pull_request", HEAD, "2026-12-14T09:00:00Z", "feat/x", [12])]},
+                    merged=[{"number": 12, "headRefOid": HEAD, "mergedAt": "2026-12-15T09:00:00Z"},
+                            {"number": 15, "headRefOid": "7" * 40, "mergedAt": "2026-12-15T10:00:00Z"}],
+                    artifacts=arts)
+        res = self.collect(gh)
+        runs = [(d["run"], d["workflow"], d["status"]) for d in res["index"] if d.get("entry") == "run"]
+        # the cap order: the merged pull request's ci.yml run, then its QEMU run, then the pushes
+        self.assertEqual(runs, [(960, "ci.yml", "archived"), (953, "build-heqk.yml", "archived"),
+                                (951, "build-heqk.yml", "archived")])
+        self.assertEqual([d["pr"] for d in res["index"] if d.get("entry") == "ci_missing"], [15])
+        ev = [json.loads(x) for x in tr.read_lines(self.archived(953))]
+        g = [e for e in ev if e["op"]["name"] == "gate.ran"][0]
+        self.assertNotIn("substrate", g["attrs"])          # g2v: no substrate is claimed (D9)
+        self.assertIn(tr.SUBSTRATE_UNCLAIMED, g["attrs"])
+        self.assertEqual(archive.CI_WORKFLOWS["build-heqk.yml"], ("heqk-qemu-trace",))
+        self.assertEqual(archive.CI_WORKFLOWS["release.yml"], ("release-gates", "release-trace"))
 
 
 class Refusals(Base):

@@ -111,6 +111,14 @@ jobs:
           3. Sign offline: \`os/build/make-cm5-heqk-image.sh\` with the operator HEQK_KEYDIR (never in CI).
           4. Attach heqk8.img + signature; publish to the canary ring first (ADR 0012).
           EOF
+      # ADR 0085 A2.3: each SHA256SUMS line whose file hashes to it, as a `release` run's artifact.built events
+      # (out/release-trace, NEVER under dist-release: that directory is attached to the release). A record only:
+      # it never fails the job. The operator's signing is recorded later, offline (trace.py release-signed).
+      - continue-on-error: true
+        run: python3 -I tools/factory/trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out out/release-trace
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: release-trace, path: out/release-trace, if-no-files-found: ignore }
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8   # v4.2.2
         with: { subject-path: "dist-release/heqk-*.elf" }
       - name: Draft release (unsigned candidate — never auto-published)

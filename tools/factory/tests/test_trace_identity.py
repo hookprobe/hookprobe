@@ -320,6 +320,185 @@ class MetalAndRelease(Dir):
             self.assertEqual([e.message for e in v.iter_errors(ev)], [])
 
 
+class Release(Dir):
+    """A2.3: `trace.py release-emit` (CI, the candidate job) and `trace.py release-signed` (the operator, offline)."""
+    TAG_ENV = {"GITHUB_REF": "refs/tags/v0.0.26", "GITHUB_REF_NAME": "v0.0.26"}
+
+    def dist(self, files=None, sums=None):
+        """A dist-release/ with files {name: bytes} and a SHA256SUMS (default: sha256sum of every file)."""
+        d = os.path.join(self.dir, "dist-release")
+        os.makedirs(d, exist_ok=True)
+        files = {"heqk-v0.0.26-prod-mc.elf": b"\x7fELF" + b"a" * 3000, "sbom-v0.0.26.cdx.json": b"{}"} \
+            if files is None else files
+        for n, data in files.items():
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(data)
+        if sums is None:
+            import hashlib
+            sums = "".join(f"{hashlib.sha256(data).hexdigest()}  {n}\n" for n, data in sorted(files.items()))
+        with open(os.path.join(d, "SHA256SUMS"), "w", encoding="utf-8") as f:
+            f.write(sums)
+        return d
+
+    def emit(self, d, env=None, **kw):
+        kw.setdefault("sha", MERGE)
+        return tr.release_emit(os.path.join(d, "SHA256SUMS"), d, os.path.join(self.dir, "out"),
+                               env=dict(self.TAG_ENV) if env is None else env, say=self.say, repo=REPO,
+                               run_id="5000", workflow="release", **kw)
+
+    def ended(self, res):
+        return [e for e in events(res["path"]) if e["op"]["name"] == "run.ended"][0]
+
+    def test_good(self):
+        d = self.dist()
+        res = self.emit(d)
+        self.assertEqual(res["problems"], [])
+        evs = events(res["path"])
+        self.assertEqual([e["op"]["name"] for e in evs], ["run.claimed", "artifact.built", "artifact.built",
+                                                          "run.ended"])
+        self.assertEqual({e["producer"] for e in evs}, {"release"})
+        self.assertEqual({e["actor"]["kind"] for e in evs}, {"job"})
+        self.assertEqual(evs[0]["run"], {"kind": "release", "type": "release", "attempt": 1,
+                                         "correlation_id": f"commit:{MERGE}"})
+        self.assertEqual(evs[0]["attrs"]["subject"], {"commits": [MERGE], "pr": None})
+        self.assertEqual(evs[0]["attrs"]["tag"], "v0.0.26")
+        self.assertEqual(evs[0]["trace"]["trace_id"], tr.trace_id(REPO, 5000))
+        built = {e["attrs"]["name"]: e["attrs"] for e in evs if e["op"]["name"] == "artifact.built"}
+        self.assertEqual(built["heqk-v0.0.26-prod-mc.elf"]["size"], 3004)
+        with open(os.path.join(d, "sbom-v0.0.26.cdx.json"), "rb") as f:
+            self.assertEqual("sha256:" + built["sbom-v0.0.26.cdx.json"]["sha256"], tr.digest(f.read()))
+        end = self.ended(res)
+        self.assertEqual((end["op"]["status"], end["attrs"]["mismatched"], end["attrs"]["missing"]), ("ok", [], []))
+        self.assertEqual(tr.validate(tr.read_lines(res["path"])), [])
+        # nothing was written into dist-release (it is attached to the release)
+        self.assertEqual(sorted(os.listdir(d)), ["SHA256SUMS", "heqk-v0.0.26-prod-mc.elf", "sbom-v0.0.26.cdx.json"])
+        # GITHUB_SHA is the subject; a branch ref gives no tag
+        res = tr.release_emit(os.path.join(d, "SHA256SUMS"), d, os.path.join(self.dir, "o2"),
+                              env={"GITHUB_SHA": OTHER, "GITHUB_REF": "refs/heads/main", "GITHUB_REF_NAME": "main",
+                                   "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "77"}, say=self.say)
+        ev = events(res["path"])[0]
+        self.assertEqual(ev["attrs"]["subject"]["commits"], [OTHER])
+        self.assertNotIn("tag", ev["attrs"])
+
+    def test_mismatch(self):
+        good = "a" * 64
+        d = self.dist({"a.elf": b"one", "b.elf": b"two"}, sums=f"{good}  a.elf\n" + tr.digest(b"two")[7:] + " *b.elf\n")
+        res = self.emit(d)
+        built = [e["attrs"]["name"] for e in events(res["path"]) if e["op"]["name"] == "artifact.built"]
+        self.assertEqual(built, ["b.elf"])          # the binary-mode (`*`) line is read too
+        end = self.ended(res)
+        self.assertEqual((end["op"]["status"], end["attrs"]["mismatched"]), ("failed", ["a.elf"]))
+        with open(res["path"], encoding="utf-8") as f:
+            self.assertNotIn(good, f.read())     # a hash that was not checked is never claimed
+
+    def test_missing(self):
+        d = self.dist({"a.elf": b"one"}, sums=tr.digest(b"one")[7:] + "  a.elf\n" + "b" * 64 + "  gone.elf\n")
+        res = self.emit(d)
+        end = self.ended(res)
+        self.assertEqual((end["op"]["status"], end["attrs"]["missing"], end["attrs"]["built"]),
+                         ("failed", ["gone.elf"], ["a.elf"]))
+        self.assertEqual(tr.validate(tr.read_lines(res["path"])), [])
+
+    def test_bad_names(self):
+        h = "c" * 64
+        long = "x" * (tr.RELEASE_NAME_CAP + 1)
+        os.makedirs(os.path.join(self.dir, "secret"), exist_ok=True)
+        d = self.dist({"ok.elf": b"ok"}, sums=tr.digest(b"ok")[7:] + "  ok.elf\n" + "".join(
+            f"{h}  {n}\n" for n in ("../secret/x", "sub/x.elf", "..", ".hidden", long, "a\\b")) + "not a line\n")
+        os.symlink(os.path.join(d, "ok.elf"), os.path.join(d, "link.elf"))
+        with open(os.path.join(d, "SHA256SUMS"), "a") as f:
+            f.write(tr.digest(b"ok")[7:] + "  link.elf\n")
+        res = self.emit(d)
+        built = [e["attrs"]["name"] for e in events(res["path"]) if e["op"]["name"] == "artifact.built"]
+        self.assertEqual(built, ["ok.elf"])
+        end = self.ended(res)
+        self.assertEqual(len(end["attrs"]["refused"]), 8)
+        self.assertEqual(end["op"]["status"], "failed")
+        for n in ("ok", "ok.elf", ".hidden"):
+            self.assertEqual(tr.release_name(n), n != ".hidden")
+        for n in ("../x", "a/b", "..", "", None, long, "a b"):
+            self.assertFalse(tr.release_name(n), n)
+
+    def test_never_raises_never_fails(self):
+        res = tr.release_emit(os.path.join(self.dir, "none"), self.dir, os.path.join(self.dir, "o"), env={},
+                              say=self.say, sha=MERGE)
+        self.assertIsNone(res["path"])
+        d = self.dist()
+        res = tr.release_emit(os.path.join(d, "SHA256SUMS"), d, os.path.join(self.dir, "o"), env={}, say=self.say)
+        self.assertEqual((res["path"], res["problems"]), (None, ["no subject"]))
+        with quiet():
+            rc = tr.main(["release-emit", "--sums", os.path.join(d, "SHA256SUMS"), "--dir", d,
+                          "--out", os.path.join(d, "trace")])
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(os.path.join(d, "trace")))     # never inside the attached directory
+
+    def signed(self, out=None, **kw):
+        a = dict(name="heqk-v0.0.26-prod-mc.elf", sha256=IMAGE, key_ids=["ed25519:ab12", "slh-dsa:cd34"],
+                 signatures=["sha256:" + "5" * 64, "sha256:" + "6" * 64], login="homepods", run_id="5000", repo=REPO,
+                 sha=MERGE, tag="v0.0.26")
+        a.update(kw)
+        return tr.release_signed(out or os.path.join(self.dir, "releases", "v0.0.26", "signed.jsonl"), **a)
+
+    def test_release_signed(self):
+        res = self.signed()
+        evs = events(res["path"])
+        self.assertEqual(len(evs), 1)
+        ev = evs[0]
+        self.assertEqual((ev["op"]["name"], ev["producer"], ev["seq"], ev["prev"]),
+                         ("artifact.signed", "operator", 1, None))
+        self.assertEqual(ev["actor"], {"kind": "person", "id": "homepods"})
+        self.assertEqual(ev["trace"]["trace_id"], tr.trace_id(REPO, 5000))
+        self.assertEqual(tr.validate(tr.read_lines(res["path"])), [])
+        # a second signed artifact continues the operator's chain
+        res2 = self.signed(name="sbom-v0.0.26.cdx.json")
+        self.assertEqual([e["seq"] for e in events(res2["path"])], [1, 2])
+        self.assertEqual(tr.validate(tr.read_lines(res2["path"])), [])
+
+    def test_merged_with_the_release_trace_it_validates(self):
+        d = self.dist({"heqk-v0.0.26-prod-mc.elf": b"elf"})
+        rel = self.emit(d)
+        built = [e for e in events(rel["path"]) if e["op"]["name"] == "artifact.built"][0]["attrs"]
+        res = self.signed(name=built["name"], sha256=built["sha256"])
+        merged = tr.merge([rel["path"], res["path"]])
+        self.assertEqual(len(merged), 4)
+        self.assertEqual(tr.validate(merged), [])
+        # and with the gates' ci part of the same run
+        ci = tr.ci_emit(self.write("r.json", RESULTS), os.path.join(self.dir, "ci"), env=ENV, say=self.say,
+                        repo=REPO, run_id="5000", sha=MERGE, workflow="release")
+        self.assertEqual(tr.validate(tr.merge([ci["path"], rel["path"], res["path"]])), [])
+
+    def test_refuses_bots_agents_and_bad_digests(self):
+        for login in ("github-actions[bot]", "dependabot[bot]", "github-actions", "Claude", "agent:claude",
+                      "-lead", "trail-", "a" * 40, "", "with space"):
+            with self.assertRaises(ValueError, msg=login):
+                self.signed(login=login)
+        for kw in ({"sha256": "sha256:" + IMAGE}, {"sha256": "abc"}, {"signatures": ["abc"]},
+                   {"signatures": ["sha256:" + "Z" * 64]}, {"signatures": []}, {"signatures": [IMAGE]},
+                   {"key_ids": []}, {"key_ids": ["has space"]}, {"name": "../x"}, {"sha": "abc"},
+                   {"run_id": "x"}, {"repo": "nope"}, {"tag": "v 1"}):
+            with self.assertRaises(ValueError, msg=str(kw)):
+                self.signed(**kw)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "releases")))   # nothing written when refused
+        # another producer's file is not continued
+        ci = tr.ci_emit(self.write("r.json", RESULTS), os.path.join(self.dir, "ci"), env=ENV, say=self.say,
+                        repo=REPO, run_id="5000", sha=MERGE)
+        with self.assertRaises(ValueError):
+            self.signed(out=ci["path"])
+        # the CLI: exit 2 and a reason
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = tr.main(["release-signed", "--name", "a.elf", "--sha256", IMAGE, "--key-id", "k",
+                          "--signature-digest", "nope", "--login", "homepods", "--run-id", "1", "--repo", REPO,
+                          "--sha", MERGE, "--out", os.path.join(self.dir, "x.jsonl")])
+        self.assertEqual(rc, 2)
+        self.assertIn("signature-digest", err.getvalue())
+        with quiet():
+            rc = tr.main(["release-signed", "--name", "a.elf", "--sha256", IMAGE, "--key-id", "k",
+                          "--signature-digest", "sha256:" + IMAGE, "--login", "homepods", "--run-id", "1",
+                          "--repo", REPO, "--sha", MERGE, "--out", os.path.join(self.dir, "x.jsonl")])
+        self.assertEqual(rc, 0)
+
+
 class Lineage(Dir):
     """A synthetic archive: a factory run that opened PR #12, its CI (host + QEMU), the person's merge (an archive
     append), a nightly and a metal run on the merge commit, and a release built and signed from it."""
@@ -464,6 +643,37 @@ class Lineage(Dir):
         self.assertIsNone(res3["pr"])
         self.assertTrue(any("git could not answer" in n for n in res3["notes"]))
 
+    def test_release_artifacts_and_signature_from_release_emit_and_signed_jsonl(self):
+        """The release run's archived trace (the gates' ci part + release-emit's part) and the operator's
+        docs/factory/traces/releases/<tag>/signed.jsonl, joined by trace id."""
+        self.factory_run()
+        rel = Release("test_good")
+        rel.dir, rel.said = self.dir, []
+        d = rel.dist({"heqk-v0.0.26-prod-mc.elf": b"elf"})
+        part = rel.emit(d)["path"]
+        ci = tr.ci_emit(self.write("rg.json", dict(RESULTS, gates=RESULTS["gates"][:1], overall="pass")),
+                        os.path.join(self.dir, "rg"), env=ENV, say=self.say, repo=REPO, run_id="5000", sha=MERGE,
+                        workflow="release")["path"]
+        tid = tr.trace_id(REPO, 5000)
+        merged = tr.merge([ci, part])
+        p = os.path.join(self.archive, "2026-12", tid, "trace.jsonl")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write("".join(ln + "\n" for ln in merged))
+        res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)
+        got = self.links(res)
+        self.assertEqual((got["release-artifacts"], got["release-signature"]), ("observed", "missing"))
+        sha = [e for e in events(part) if e["op"]["name"] == "artifact.built"][0]["attrs"]["sha256"]
+        rel.signed(out=os.path.join(self.hand, "releases", "v0.0.26", "signed.jsonl"),
+                   name="heqk-v0.0.26-prod-mc.elf", sha256=sha)
+        res = tr.lineage(pr=12, archive_dir=self.archive, traces_dir=self.hand, git=None)
+        got = self.links(res)
+        self.assertEqual((got["release-artifacts"], got["release-signature"]), ("observed", "observed"))
+        detail = {ln["link"]: ln["detail"] for ln in res["links"]}
+        self.assertIn("person:homepods", detail["release-signature"])
+        self.assertEqual(tr.validate(tr.merge([p, os.path.join(self.hand, "releases", "v0.0.26", "signed.jsonl")])),
+                         [])
+
     def test_squash_pr(self):
         self.assertEqual(tr.squash_pr("fix: x (#2505)"), 2505)
         self.assertEqual(tr.squash_pr("fix: x (#2505)  "), 2505)
@@ -510,6 +720,34 @@ class Wiring(unittest.TestCase):
         self.check("arm-gates.yml", "gates", "trace.py ci-emit")
         self.check("nightly.yml", "cortex", "trace.py ci-emit")
         self.check("metal.yml", "g6", "trace.py metal-emit")
+
+    def test_release_candidate_and_heqk_qemu(self):
+        self.check("release.yml", "candidate", "trace.py release-emit")
+        self.check("build-heqk.yml", "heqk-qemu-gate", "trace.py ci-emit")
+        steps = self.steps("release.yml", "candidate")
+        at = next(i for i, st in enumerate(steps) if "release-emit" in str(st.get("run", "")))
+        build = next(i for i, st in enumerate(steps) if "SHA256SUMS" in str(st.get("run", "")) and i != at)
+        attest = next(i for i, st in enumerate(steps) if "attest-build-provenance" in str(st.get("uses", "")))
+        self.assertTrue(build < at < attest)
+        self.assertNotIn("dist-release", steps[at]["run"].split("--out", 1)[1])
+        up = [st for st in steps if "upload-artifact" in str(st.get("uses", ""))]
+        self.assertEqual([st["with"]["name"] for st in up], ["release-trace"])
+        self.assertEqual(up[0]["if"], "always()")
+        pins = {st["uses"] for st in self.steps("release.yml", "gates") if "upload-artifact" in str(st.get("uses"))}
+        self.assertEqual({up[0]["uses"]}, pins)
+        q = self.steps("build-heqk.yml", "heqk-qemu-gate")
+        v = next(i for i, st in enumerate(q) if st.get("id") == "validate")
+        g = next(i for i, st in enumerate(q) if "results.py" in str(st.get("run", "")))
+        e = next(i for i, st in enumerate(q) if "ci-emit" in str(st.get("run", "")))
+        u = next(i for i, st in enumerate(q) if "upload-artifact" in str(st.get("uses", "")))
+        self.assertTrue(v < g < e < u)
+        self.assertEqual((q[g]["if"], q[u]["if"], q[u]["with"]["name"]), ("always()", "always()", "heqk-qemu-trace"))
+        self.assertEqual(q[g]["env"]["OUTCOME"], "${{ steps.validate.outcome }}")
+        self.assertEqual({q[u]["uses"]}, pins)
+        # g2v, not g2: gates.sh gate_g2 also runs the performance ratchet, which this job does not (D9)
+        self.assertIn('"gate":"g2v"', q[g]["run"])
+        self.assertNotIn("g2v", tr.GATE_SUBSTRATE)
+        self.assertIn("validate.sh", tr.GATE_SUBSTRATE["g2"][1])
 
 
 if __name__ == "__main__":
