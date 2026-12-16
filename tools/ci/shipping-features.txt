@@ -27,5 +27,9 @@
 # AP queue on a shut SDPCM credit window for 2 ms, one fire-and-forget control frame brings the current window (one-way
 # downstream UDP lost 40-60 % from 50 Mbit/s before; now 0.0 % at 30-100 Mbit/s, TCP unchanged). CM5 metal:
 # docs/design/metal-evidence/20261210-sdio-credit-probe-metal.md.
+# Operator 2026-12-16 (DRAFT for the operator's merge): `eth1-rx-ack` = the RTL8111H wired port acknowledges a latched
+# receive overrun (ISR 0x0010/0x0040) when its polled ring is drained; before, one overrun stopped the port for good (C6,
+# 2026-12-15). Adds the `[ETH1 rx]` beat line. CM5 metal, twice incl. a cold boot: C6 937 Mb/s, overruns/bursts/link
+# bounce recover, Wi-Fi 0 % loss (docs/design/metal-evidence/20261216-eth1-rx-ack-metal.md).
 # ONE flavour line only: readers join every non-comment line (two lines glued `emmchs` to `hboot`, #1959 + #1960).
-hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx,smp,conring,idle-deep,ctl-kick-fast,credit-probe
+hboot,apmc,wifi-bigtx,appersist,wpa3,neuro,ari,emmchs,gem-async-tx,smp,conring,idle-deep,ctl-kick-fast,credit-probe,eth1-rx-ack

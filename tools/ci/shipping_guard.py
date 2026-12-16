@@ -30,7 +30,6 @@ FORBIDDEN = {
     "securechannel-host-responder": "seeded responder static (host PoP / responder-sim only)",
     "wpa3probe": "WPA3 feasibility probe (bench)",
     "lanbridge": "wired <-> Wi-Fi LAN bridge and IPv6 on eth1 (audit F5): QEMU proof only, no metal row yet",
-    "eth1-rx-ack": "RTL8111 receive-overrun clear + [ETH1 rx] diagnostic (C6 stall 2026-12-15): bench until its own metal pass",
     "wifi-pmkid-noexpire": "PMKID never-expire bench mode (REL-08)",
     "p15-bench": "eMMC write self-tests that clobber production LBAs",
     "crashtest": "deliberate kernel panic (metal test J10)",
