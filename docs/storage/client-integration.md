@@ -152,7 +152,8 @@ is planned: it is the part of the storage product that does not run on heqk.
 
 ## 7. Open
 
-- Whether the core's QUIC or the platform's own QUIC stack is used on Apple systems.
+- ~~Whether the core's QUIC or the platform's own QUIC stack is used on Apple systems~~: closed 2026-12-16.
+  HSP is carried inside HTP v2 (ADR 0078 amendment 1), so no platform needs a QUIC stack.
 - Photo backup on phones (background execution limits differ per platform).
 - Linux desktop integration.
 - The exact mapping of the system trash to snapshots and retention.

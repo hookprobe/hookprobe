@@ -125,6 +125,7 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 | The client's side of HSP: transfers, resume, lists, snapshots, verify | `hsp-client` |
 | The client refuses a node that goes back: the whole volume (`Newest`), one object (`Download::at_least`), a whole listing (`Audit`) | `hsp-client/tests/node.rs` (#2445, #2489, #2493) |
 | HTP v2 wire forms: session layer, control messages, pairing, stream numbers, byte-level vectors | `htp-wire`; ADR 0083 |
+| HSP across an HTP v2 session: a command and its answer in parts, lost parts sent again. Objects up and down through client, records, link layer and command core on a link losing one datagram in five | `hsp-link` (2026-12-16); HSP specification 3a |
 
 ### 7.2 Storage: partial
 
@@ -138,7 +139,9 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 
 ### 7.3 Storage: missing
 
-- A transport: HTP v2's session layer is wire forms and vectors only; nothing carries HSP between two machines.
+- The transport on a device: `hsp-link` and `htp-wire` carry HSP between two ends in a test, on a simulated
+  link. Not there: the handshake outside the kernel (the app core's initiator), the kernel's storage service on
+  a session (HomePods), a real link, congestion control, an external review.
 - A client application (ADR 0083): blocked on the operator's decisions for the app.
 - Enrolment, device revocation, isolation between namespaces under real capabilities.
 - Physical power-loss qualification, which is a release gate of its own.
@@ -168,4 +171,4 @@ HSP, on the HPSF format. Nothing below has run on a real disk or a device.
 11. The decisions the client application waits for (ADR 0083).
 12. Decided 2026-12-16: a device may lock a snapshot it takes for at most 30 days from the node's clock
     (`hsp_core::DEVICE_LOCK_MAX`, #2527), the lock of a scheduled snapshot.
-
+13. Decided 2026-12-16: HSP is carried inside HTP v2, not over QUIC (ADR 0078 amendment 1).

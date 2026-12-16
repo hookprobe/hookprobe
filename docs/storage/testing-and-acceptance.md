@@ -98,7 +98,8 @@ panic, and every accepted one re-encoded byte for byte (one encoding per value).
 - the same script through the event loop (32-slot cache, queue of 64): the same 17 answers as the direct engine,
   with 1,236 waits served, and no answer released before its commit was durable.
 
-Not built: QUIC, the session layer, authentication and capabilities.
+Not built: the kernel's service on an HTP v2 session, and capabilities. (QUIC is withdrawn: ADR 0078
+amendment 1. The exchange layer under HSP is `hsp-link`, tested on a simulated lossy link.)
 
 ## 5. Performance (targets to be measured, not capabilities)
 
@@ -111,7 +112,7 @@ Not built: QUIC, the session layer, authentication and capabilities.
 | CPU per Gbit/s, memory under concurrent transfers | Measured and bounded | |
 | Storage next to on-device inference | Both measured alone and together | Inference alone: an answer token uses about 85 % of the CM5's read bandwidth on three cores (`os/conductor/README.md`). Together: not measured by anyone |
 
-The cost of each layer is measured apart: QUIC, the end-to-end layer on clients, Merkle verification, HPSF
+The cost of each layer is measured apart: the HTP v2 session and the exchange layer, the end-to-end layer on clients, Merkle verification, HPSF
 transactions, NVMe and USB I/O. A transfer rate reached by acknowledging early does not count.
 
 ## 6. Hardware qualification
@@ -123,6 +124,8 @@ A 72-hour soak on the CM5 appliance; a power-cut loop per drive model and firmwa
 
 1. No kernel interface gives an isolated service blocks or datagrams (requirements K6, K7, K8).
 2. No writable NVMe on real hardware, no USB host stack, no memory above 4 GiB on the CM5 (K1 to K4).
-3. No production-grade QUIC implementation has been chosen or evaluated for heqk.
+3. ~~No production-grade QUIC implementation has been chosen or evaluated for heqk~~: withdrawn 2026-12-16
+   (ADR 0078 amendment 1). In its place: `hsp-link`, the resend layer under HSP, has had no external review
+   and has not run on a real link.
 4. No client exists; the Finder, Files and Explorer integrations each need platform signing and distribution.
 5. No power-cut rig exists.

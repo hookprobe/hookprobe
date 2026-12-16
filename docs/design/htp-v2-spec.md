@@ -145,6 +145,7 @@ A transport record's plaintext starts with one byte that says what it carries.
 | 0x00 | Keepalive (empty): sent after 25 s without traffic, to hold NAT bindings |
 | 0x01 | An IPv4 or IPv6 packet |
 | 0x02 | Control: deterministic CBOR (RFC 8949 section 4.2), the same encoding as HSP |
+| 0x03 | Storage: one frame of an HSP exchange (`hsp-link`; HSP specification, section 3a). Not empty. This layer does not read it |
 | 0x10 to 0x1f | One of the node's own streams to its control plane (below) |
 
 **The node's streams (2026-12-13; answer to the kernel's question on #1815).** The kernel's channel to its
@@ -271,11 +272,17 @@ This replaces V1's two segments: IKEv2 to the gateway, then HTP to the box, with
 
 ## 11. Storage over HTP v2
 
-- **At home:** HSP runs directly on the LAN (QUIC, UDP 7443).
-- **Away:** HSP runs inside the tunnel, to the node's tunnel address. The node then needs no port open for HSP,
-  and exposes one UDP port in all.
+Decided by the operator on 2026-12-16 (ADR 0078 amendment 1): HSP is carried inside HTP v2 and not over QUIC.
+
+- **One path, at home and away.** An HSP command and its answer are records of type `0x03` in the device's
+  session. The node has one UDP port in all and no port for storage.
+- **Parts and loss.** A command with its bulk data is cut in parts and lost parts are sent again by `hsp-link`
+  (HSP specification, section 3a).
+- **The session says who the device is.** The handshake proves the device key that pairing enrolled. HSP's
+  capabilities then say what that device may do.
 - **The tunnel never replaces HSP's own security.** Files are end-to-end encrypted by the app before HSP sends
-  them (ADR 0076), and HSP still authenticates the device.
+  them (ADR 0076): the node carries ciphertext only.
+- **Priority.** Storage is the bulk class of section 6: it queues behind realtime and interactive packets.
 
 ## 12. Tests required before v2 is frozen
 

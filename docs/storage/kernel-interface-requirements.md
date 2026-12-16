@@ -77,6 +77,10 @@ trait DatagramEndpoint {
 }
 ```
 
+- **Changed 2026-12-16 (ADR 0078 amendment 1): HSP is carried inside HTP v2.** The service then owns no port:
+  its frames are the plaintext of type `0x03` records of the device's HTP v2 session, which the kernel's
+  channel opens and seals. The session gives the service the device. The two lines below are the text of
+  2026-12-08 and describe the bench path of today.
 - The service owns one UDP port (7443 by default) on every interface the owner allows (Ethernet, Wi-Fi).
 - Every frame still passes the packet path's verdict before the service sees it, as Mission Control's do.
 - The QUIC state machine runs in the service; the driver and IP stay in the kernel. This is what lets HSP be
@@ -89,7 +93,7 @@ The kernel's owners' answer (2026-12-08), which storage adopts:
 - The kernel calls the service on one of three events: **a datagram arrived, a block request completed, or the
   deadline the service asked for has passed.**
 - Each call does a bounded amount of work and returns its outputs: datagrams to send, block requests to submit,
-  and its **next deadline** (QUIC's loss-detection and idle timers become that deadline).
+  and its **next deadline** (the resend wait of `hsp-link` and the idle timers become that deadline).
 - **Bulk data does not pass through the call.** Block reads and writes are DMA to and from pages the service owns,
   pinned, with range and ownership checked per request; a 4 MiB chunk is a handful of requests whose completions
   arrive as events. Datagrams use a shared ring of packet buffers, so one call takes a batch.
