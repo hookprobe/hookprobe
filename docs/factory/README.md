@@ -903,7 +903,7 @@ key or `HEQK-BOOT-v1`. `tools/factory/checkpoint.py` builds (`build`), checks (`
 procedure is in [traces/checkpoints/README.md](traces/checkpoints/README.md). The archive it reads
 is `docs/factory/traces/archive/` (ADR 0085 A1.1, below).
 
-## The trace archive (ADR 0085 A1.1, A1.3)
+## The trace archive (ADR 0085 A1.1, A1.3, A2.2)
 
 **Built 2026-12-15, not yet seen live** (no run of the workflow on GitHub yet). A run's published trace is a workflow artifact that GitHub deletes after 90 days. The archive keeps it in
 git: once a week, `.github/workflows/factory-archive.yml` collects the week's traces and opens **one pull request**
@@ -918,6 +918,31 @@ adding them under [`traces/archive/`](traces/README.md#the-archive-archive), and
    `append.jsonl`: `human.merged` (who merged it, when, the merge commit) or `human.closed` (who closed it, from the
    pull request's events), producer `archive`, `attrs.source: github-pull-request`. The job holds `GITHUB_TOKEN`
    only, with `contents: read`, `actions: read` and `pull-requests: read`; no model, no write.
+   With `--ci` (the default; `--no-ci` leaves it out) `collect` also keeps the **CI traces** (A2.2, A2.3), by
+   A2.2's retention rule:
+   - `ci.yml`: every completed run of event `push` on `main` created in the window, and, for each pull request
+     **merged** in the window (`gh pr list --state merged --search merged:SINCE..UNTIL`, read-only), only the
+     **last** completed `pull_request` run on its head commit. The CI runs of a pull request that was not merged
+     are never archived (they expire with their artifacts after 90 days). A merged pull request with no such run is
+     named in the index (`ci_missing`).
+   - `nightly.yml`, `arm-gates.yml`, `release.yml`, `metal.yml`: every completed run created in the window.
+
+   For each, the run's trace artifacts (`gates-g0`, `gates-g1`, `gates-g3`, `gates-g4-sbom`; `nightly-traces`;
+   `arm-gates`; `release-gates`; `metal-g6`) are downloaded by name (only those the run's artifact listing shows
+   unexpired; a run that published none costs one call), every `trace.jsonl` in them (regular files
+   only, no link, at most 4 levels deep, 8 MiB in all) is a part of the run, and the parts, which share the run's
+   trace id and each have their own producer (`ci-g0`, `ci-g1`, …, `metal`), are merged as `trace.py merge` does
+   into one `<YYYY-MM>/<trace id>/trace.jsonl`, with **no `files/`** (a CI trace names no stored artifact). The
+   index line has `kind: ci` (or `metal`), the workflow, the run id, the event, the subject (`commits`, `pr`), the
+   artifacts that were missing, the number of parts and the validation result. A run whose parts do not merge into
+   a valid trace (two parts under one producer, a part of another run) or of which a part was refused is archived
+   as it is, `archived_invalid`, its problems named. At most **400 CI traces per collection**, spent in this
+   order: release, metal, nightly, the merged pull requests' last runs, `ci.yml` pushes to main, `arm-gates`; the
+   rest are listed `not_archived` (`cap`), and a dispatch with a narrower window collects them. Measured on
+   2026-12-16 over 2026-12-09..15 (before the traces were wired, so 0 archived): 288 pushes to main, 287
+   `arm-gates` runs, 287 merged pull requests' runs, 7 nightly, 6 metal (882 CI runs, 71 minutes of read-only
+   listing and downloads), so the cap binds on a busy week: the `arm-gates` runs and some pushes are the ones left
+   out. The `collect` job's timeout is 120 minutes for this.
 2. **`propose`** (only when something is new). From a `main` checkout, a trusted copy of `archive.py` (not the
    artifact's) checks the collected tree again and installs it under `docs/factory/traces/archive/`, then commits
    on `factory/archive-<until date>` as `homepods` (the operator's noreply identity, the one factory.yml's `propose` uses) and opens one
@@ -943,7 +968,8 @@ runs). What is
 not known until a live run: that the artifact upload and download between the jobs keep the tree as written, that
 the pull request's CI (g0, secrets scan, CodeQL) passes on real traces and files, and that `gh pr view` reports the
 merger as the tests assume. A run still in progress when the week is collected is missed (dispatch again with its
-dates). Tests: `tools/factory/tests/test_archive.py`.
+dates). Tests: `tools/factory/tests/test_archive.py`, `tools/factory/tests/test_archive_ci.py` (the CI traces,
+with `lineage` observing the CI gates and the run on the merge commit from an archived trace).
 
 ## One trace identity (ADR 0085 A2)
 
@@ -952,8 +978,8 @@ dates). Tests: `tools/factory/tests/test_archive.py`.
 `arm-gates.yml` (one trace per results file), `nightly.yml` (the `cortex` job, artifact `nightly-traces`) and
 `metal.yml` (`metal-emit`: the bench does not report device, board revision, firmware or image digest yet, so each is
 `not_recorded`). Not yet: `build-heqk.yml` (its QEMU job writes no `gate-results.json`), the release events
-(`artifact.built`/`artifact.signed` need a `release-emit` step), and collecting these traces into the archive, so
-`lineage` still reads only what is archived or committed.
+(`artifact.built`/`artifact.signed` need a `release-emit` step). The weekly archive collects these traces (see
+"The trace archive" above, built 2026-12-16), so `lineage` reads them once an archive pull request is merged.
 
 | Command | What it does |
 |---|---|
