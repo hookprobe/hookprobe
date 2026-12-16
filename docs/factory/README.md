@@ -255,6 +255,7 @@ What it does not cover:
 | `FACTORY_MAX_BUDGET_USD` | variable | 3 | Model spend cap for the author call of one run. Values above 20 or that are not a number fall back to 3 |
 | `FACTORY_REVIEW_BUDGET_USD` | variable | 1 | Model spend cap for the independent review of one run. A value that is not a number in (0, 5] falls back to 1 |
 | `FACTORY_AGENTS` | variable | unset (= `on`) | The kill switch (VAE v1 M6, [execution-policy.md](execution-policy.md)). `off` stops every new factory run at the claim (`blocked`, "kill switch: FACTORY_AGENTS=off", no model, not counted) and every heal agent at triage (the failure is still triaged, filed and re-run). Any value other than `on`/`off` also stops them. CI never reads it, and it does not cancel a run already past its claim |
+| `FACTORY_HEAL_CANARY` | variable | unset | The heal canary (VAE v1 phase 15, [live-proofs.md](live-proofs.md)). Exactly `on`: autoheal may heal a `workflow_dispatch` of `ci` on `canary/heal-<YYYYMMDD>` when triage has verified that branch is the default branch plus one commit adding `onboarding/enrollment/responder-sim/tests/heal_canary.rs` only; the draft pull request targets the canary branch. Unset or any other value: autoheal decides exactly as before. Set it for the drill, delete it afterwards. Read by autoheal.yml's triage only |
 | `FACTORY_MAX_USD_PER_MONTH` | variable | 300 | Recorded model cost per calendar month (UTC), **heal and factory runs together**. At the cap a factory run ends `blocked` (not counted) and autoheal starts no agent. A value that is not a number in (0, 5000] falls back to 300 |
 
 A run is counted by a hidden marker line in its comment, and only comments written by the Actions bot count,
@@ -938,8 +939,8 @@ commit. Tests: `tools/factory/tests/test_metrics_issue.py`.
 
 **Built 2026-12-16.** `tools/factory/liveness.py` reads the record and says, for each gap that is built but not yet
 seen live (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1–E5 of
-[gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 6, and M1 and M7 of its section 7),
-whether it has happened:
+[gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 6, M1 and M7 of its section 7, and K1,
+M6's kill switch set live), whether it has happened:
 
     python3 -I tools/factory/liveness.py check --offline            # files only: archive, committed traces, checkpoints
     python3 -I tools/factory/liveness.py check [--since 2026-12-15] # adds read-only gh (run history, PRs, issues)
@@ -966,7 +967,11 @@ trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `tu
 `gate.ran` of `gate:eval:<type>`; E4 a successful scheduled `factory-cleanup.yml` run; E5 the bot's
 `<!-- factory-metrics 2026-12 -->` issue (the first report with traced runs, filed on 2027-01-01); M7 (VAE v1,
 section 7) an archived `human.merged` whose `attrs.approved_matches_head` is `true` or `false` (`null`, no
-approval, is not evidence).
+approval, is not evidence); K1 (M6, [live-proofs.md](live-proofs.md)) a `run.blocked` by the kill switch from
+factory.yml's claim (`stopped_at` `kill_switch`) or factory-probe.yml's gate (`stopped_at` `gate`, reason "kill
+switch ..."), in a trace with no `model.request` / `model.result` / `tool.invoked` / `tool.completed`, no `agent` or
+`review` event at or after it and no probe path-class `gate.ran` (a block in a trace that has one is listed as not
+counted; otherwise `not yet`).
 The monthly report carries the offline result as section 7, "Gaps seen live". Tests:
 `tools/factory/tests/test_liveness.py`.
 
@@ -1011,7 +1016,7 @@ Blocked; both are tests).
 | credentials | `checkpoint-keys` | checked now | `traces/checkpoints/keys/checkpoint_ed.pk` and `checkpoint_slh.pk` committed (A4) |
 | execution | `factory-run` | 30 | a live factory `run.ended` |
 | execution | `limit-drills` | 14 | drill: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend`, `blocked-daily-cap`, `blocked-concurrency`, `blocked-exhausted` |
-| execution | `kill-switch` | 90 | a live `run.blocked` whose reason names the kill switch (phase 10) |
+| execution | `kill-switch` | 90 | liveness K1's live evidence: a `run.blocked` by the kill switch at factory.yml's claim or factory-probe.yml's gate, with no model event or model job in its trace (phase 10). The drill `blocked-kill-switch` never makes it current; it is named in the note when only the drill shows it |
 | traceability | `factory-trace-archived` | 14 | an archived factory or heal trace (A3) |
 | traceability | `ci-trace` | 14 | a trace of kind `ci` (A1), the probe's excepted |
 | evidence | `archive-fresh` | 8 | the newest `archive/<YYYY-MM>/index-<date>.jsonl` (by its date) |

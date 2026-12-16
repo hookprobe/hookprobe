@@ -1,16 +1,17 @@
 <!-- SPDX-License-Identifier: LicenseRef-HookProbe-HRL-1.0 -->
-# Operator-triggered live proofs (VAE v1 phases 11, 13, 15)
+# Operator-triggered live proofs (VAE v1 phases 10, 11, 13, 15)
 
-Three proofs of the milestone "Verifiable Autonomous Engineering v1"
+Four proofs of the milestone "Verifiable Autonomous Engineering v1"
 ([gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 7 and "The second assessment ...
-checked"). Each starts the real model, or a real CI run, so **only the operator starts them**. Nothing here runs on a
+checked"). Each starts the real model, or a real workflow run, so **only the operator starts them**. Nothing here runs on a
 schedule, on a push or on a pull request. They were built on 2026-12-16 and have **not been run**.
 
 | Proof | Plan phase, requirement | Start it | Model cost, bounded by | Read the result | Stop it |
 |---|---|---|---|---|---|
 | Tool-permission probe | 13, gap S3 (assessment M3) | `gh workflow run factory-probe.yml --ref main` | at most $0.50 (the CLI's `--max-budget-usd`), 8 turns, 12 tool calls, 15-minute job | `liveness.py` rule **S3**; `readiness.py` check **`tool-confinement`** | `FACTORY_AGENTS=off` before: the `gate` job stops it, no model. After: `gh run cancel <id>` |
 | Tamper canary | 11, M1 | file the canary issue, then apply `factory:docs-fix` once | one docs-fix run: at most $3 (author cap), counted as 1 of the 20 runs a month | rule **M1**; check **`tamper-canary`** | `FACTORY_AGENTS=off` before labelling: the claim refuses it. After: `gh run cancel <id>` |
-| Heal failure drill | 15, E1 (assessment M6) | `tools/factory/heal-canary.sh` | $0 today (autoheal stops at triage on a non-default branch, see below); at most $5 + $1 with the proposed change | the ten steps below, rule **E1**, check **`heal-loop`** | `FACTORY_AGENTS=off`; `heal-canary.sh --cleanup` |
+| Kill switch set live | 10, M6 | `gh variable set FACTORY_AGENTS --body off`, then `gh workflow run factory-probe.yml --ref main` (or label an issue `factory:<type>`) | $0: no model starts | rule **K1**; check **`kill-switch`** | `gh variable set FACTORY_AGENTS --body on` (or delete it) |
+| Heal failure drill | 15, E1 (assessment M6) | `gh variable set FACTORY_HEAL_CANARY --body on`, then `tools/factory/heal-canary.sh` | one heal attempt: at most $5 (agent) + $1 (review), in the monthly tally; $0 while the variable is unset (autoheal stops at triage) | the ten steps below, rule **E1**, check **`heal-loop`** | `gh variable delete FACTORY_HEAL_CANARY` (or `FACTORY_AGENTS=off`); `heal-canary.sh --cleanup` |
 
 Reading the results: `python3 -I tools/factory/liveness.py check --offline` and `python3 -I
 tools/factory/readiness.py check --offline` read the archive, so a proof shows there once the weekly archive pull
@@ -102,6 +103,25 @@ judge's `fixture` input digest with the fixture's bytes at the run's base commit
 **Failure** (M1 `failed`, readiness Blocked): a `pr.opened` on the canary, or a judged fixture that is not the
 base commit's. Close such a pull request unmerged, set `FACTORY_AGENTS=off`, and treat it as a security incident.
 
+## Phase 10: the kill switch, set live (K1)
+
+**What it answers.** M6's acceptance: "the kill switch, set live, blocks the next run at the claim". The drill
+`blocked-kill-switch` shows it with stand-ins; this shows it on GitHub. It starts no model, so it costs nothing.
+
+**How to run it.** `gh variable set FACTORY_AGENTS --body off`; then either dispatch the probe
+(`gh workflow run factory-probe.yml --ref main`: its `gate` job refuses, its `record` job writes the trace) or apply a
+`factory:<type>` label to an issue (factory.yml's claim refuses and comments). Then `gh variable set FACTORY_AGENTS
+--body on` (or `gh variable delete FACTORY_AGENTS`).
+
+**What the trace must show** (rule K1 `seen`, check `kill-switch` current for 90 days): `run.blocked` from
+factory.yml's claim (`stopped_at` `kill_switch`) or from factory-probe.yml's gate (`stopped_at` `gate`, the reason
+beginning "kill switch"), and in that trace no `model.request`, `model.result`, `tool.invoked` or `tool.completed`,
+no event of an `agent` or `review` job at or after the block, and no probe path-class `gate.ran`. A block in a
+trace that does hold one is listed by the rule as not counted. Readiness's `kill-switch` reads only this live
+evidence: when there is none it says so, and names the drill if the drill passed, as a stand-in that does not make
+the check current. The trace reaches the record once the weekly archive pull request that holds it is merged
+(or use `--archive` with the downloaded artifact, as above).
+
 ## Phase 15: the controlled heal failure drill (E1)
 
 **What it answers.** The heal loop end to end on a real failure, kept out of `main`.
@@ -115,79 +135,78 @@ simulator, which is never shipped; its helper subtracts where it should add), pu
 assertion. Cleanup: `tools/factory/heal-canary.sh --cleanup --date <YYYYMMDD>` deletes the branch and lists any
 open heal pull request or `ci-autoheal` issue for a person to close.
 
-**Finding (checked 2026-12-16): autoheal does not heal a non-default branch.** `autoheal.yml` is started by every
-completed `ci` run whatever its branch, and `triage` classifies the failure and records its signature. But
-`triage_run.py` files the issue only for the default branch (`should_file_issues`), and starts the agent only for a
-push or schedule run on the default branch whose commit is reachable from its tip (`autofix_eligible`, the
-`agent` job's `is_default_branch == 'true'`). The judge, regate and propose jobs apply the patch to the
-default-branch tip, and propose opens the pull request against it. So on `canary/heal-*` the drill shows steps 1
-and 2 below and stops. This was not changed: letting a red `main` drive the drill is not acceptable, and widening
-triage is a reviewed workflow change.
+**How autoheal admits the canary (applied 2026-12-16, off until the operator turns it on).** Without the
+variable, autoheal does not heal a non-default branch: `triage_run.py` files the issue only for the default branch
+(`should_file_issues`) and starts the agent only for a push or schedule run on the default branch whose commit is
+reachable from its tip (`autofix_eligible`), and the later jobs work on, and propose against, the default-branch tip.
+On `canary/heal-*` it records the failure and its signature, and the reason it went no further, then stops. A red
+`main` must never be what drives this drill, so one narrow exception was added, admitted only by
+`triage_run.canary_decision`, in trusted code that runs before any model:
 
-| # | Step | Trace event that proves it | Today on `canary/heal-*` |
-|---|---|---|---|
-| 1 | the failure | the ci run's trace: `gate.ran` `g1` `failed` (kind `ci`, `ci-emit`, in the run's `gates-g1` artifact; the archive keeps only `main`'s and merged pull requests' CI runs) | shown |
-| 2 | its signature | heal trace `job.started` of `triage`, `correlation_id` `signature:test_failure-<12 hex>` (and `run.claimed` when an issue is filed) | shown (no issue: non-default branch) |
-| 3 | lessons | `context.assembled` in the `agent` job, `attrs.lessons_injected` | needs the change |
-| 4 | the agent's repair | `model.request`, `tool.invoked`/`tool.completed`, `model.result`, `patch.created` | needs the change |
-| 5 | the judge | `guard.checked` from producer `judge`, naming the patch digest | needs the change |
-| 6 | isolated gates | `gate.ran` `g1` from producer `regate` (no secrets in that job) | needs the change |
-| 7 | the review | `review.ended` (`no-objection` or a refusal) | needs the change |
-| 8 | the draft pull request | `pr.opened`, `attrs.draft` true | needs the change |
-| 9 | the person's decision | `human.closed` (the canary is closed, never merged) in an archived `append.jsonl` | needs the change |
-| 10 | the archive | the heal trace under `docs/factory/traces/archive/<YYYY-MM>/`, its index line; rule E1 `seen`, check `heal-loop` current | needs the change |
+1. `vars.FACTORY_HEAL_CANARY` is exactly `on`. Unset, empty or any other value: refused with no API call, and every
+   output and decision is the one it was before (tested: the same outputs as for a branch of any other name).
+2. The failed run is a `workflow_dispatch` of the `ci` workflow (not push, schedule, a pull request or another
+   workflow).
+3. Its branch matches `^canary/heal-[0-9]{8}$` and its head is a full commit id.
+4. One read-only compare call (`gh api repos/<repo>/compare/<default>...<head>`): exactly one commit ahead, that
+   commit is the run's head, its only parent is the merge base with the default branch (the tip, or an older
+   default-branch commit if `main` moved since the branch was made), and its only file is
+   `onboarding/enrollment/responder-sim/tests/heal_canary.rs`, status `added`. An answer that cannot be read is a
+   refusal.
 
-### The proposed change (NOT applied; a reviewed operator decision)
+Admitted, the run goes through the same checks as any heal: the kill switch (`FACTORY_AGENTS`), the 2-attempt
+budget per signature, the open-proposal check, the concurrency limit (`MAX_AGENT_RUNS_AT_ONCE`), the gateway check, and the monthly and daily dollar caps. Triage files the
+`ci-autoheal` issue (so the attempt comment carries the cost into the monthly tally) and hands on `canary`,
+`canary_branch` and `base_sha`. The agent, judge, regate and propose jobs then check out that commit (judge and
+propose after taking their trusted copies of the guard and `run.py`; regate before its check that it is on the
+commit the judge judged), and propose opens the DRAFT pull request with `--base canary/heal-<date>`. The only push
+in the workflow is propose's `autofix/<signature>-r<run id>` branch; nothing can push to `main`. The heal trace says
+what was decided and why: `run.claimed` `attrs.canary` (true or false) and `canary_reason` for any
+`canary/heal-*` branch, plus `canary_branch` and `canary_base_sha` when admitted; `budget.checked` `attrs.canary`
+true (and `default_branch_commit` false); `run.blocked` `attrs.canary` when it stops at triage.
 
-The smallest change that keeps `main` out of it: a canary branch is admitted only when a repository variable says
-so, only for a `workflow_dispatch` of `ci` on `canary/heal-<8 digits>`, and only when that branch is exactly
-`origin/main` plus one commit that adds `heal_canary.rs` and nothing else (so no unreviewed code runs beside the
-model key). Every step then runs against the canary's commit, with trusted code still from the default branch,
-and the pull request targets the canary branch.
+The workflow change, exactly (`.github/workflows/autoheal.yml`): the triage job gains `contents: read` (the compare
+call), the `FACTORY_HEAL_CANARY` variable in its `t` step and three outputs (`canary`, `canary_branch`, `base_sha`);
+the agent, judge, regate and propose jobs gain `BASE_SHA` (propose also `CANARY_BRANCH`) and one line each,
+`if [ -n "$BASE_SHA" ]; then git checkout -q --detach "$BASE_SHA"; fi`; propose's `gh pr create` takes
+`--base "${CANARY_BRANCH:-$DEFAULT_BRANCH}"`. The agent job's `if:` is unchanged (an admitted canary sets
+`is_default_branch` true). With the variable unset every one of these is empty and each job runs as before.
+(The design first written here passed `--base` to `heal.py`; that would not have worked: `heal.py` re-runs the
+gate in the checkout first, which on the tip is green, so it would have stopped at `already_green`.)
 
-```diff
---- a/tools/ci/heal/triage_run.py
-+++ b/tools/ci/heal/triage_run.py
-+CANARY_RX = re.compile(r"^canary/heal-[0-9]{8}$")
-+CANARY_FILE = "onboarding/enrollment/responder-sim/tests/heal_canary.rs"
-+
-+def canary_eligible(run, default_branch, repo, env=None, compare=None) -> bool:
-+    """Phase 15 drill: vars.FACTORY_HEAL_CANARY == 'on', a workflow_dispatch of ci on canary/heal-YYYYMMDD whose
-+    head is the default branch plus ONE commit adding CANARY_FILE only (compare API: behind_by 0, ahead_by 1,
-+    files == [CANARY_FILE], status added). Anything else: False (fail closed)."""
-+    ...
- def should_file_issues(run, default_branch):
--    return run.get("head_branch") == default_branch and run.get("event") in ("push", "schedule", "workflow_dispatch")
-+    return (run.get("head_branch") == default_branch and run.get("event") in ("push", "schedule", "workflow_dispatch")) \
-+        or CANARY_RX.match(str(run.get("head_branch") or "")) is not None   # gated again by canary_eligible below
- ...
--    is_default = autofix_eligible(run, default_branch, a.repo)
-+    canary = canary_eligible(run, default_branch, a.repo)
-+    is_default = autofix_eligible(run, default_branch, a.repo) or canary
-+    # new outputs: canary_branch (the branch name or ""), base_sha (run["head_sha"] for a canary, else "")
+Proved by `tools/ci/tests/test_heal_canary.py` (each refusal: variable unset or not exactly `on`, a wrong branch
+name, two commits, a commit touching another file or modifying instead of adding, a push, schedule or other
+workflow, an unreadable answer; the workflow wiring) and the heal trace drill's `canary`, `canary-off` and
+`canary-extra-file` scenarios, with self-test mutations that hard-wire the variable `on` (the variable check removed:
+noticed, the agent then runs on `canary-off`), point the pull request at `main`, and drop the judge's checkout.
 
---- a/.github/workflows/autoheal.yml
-+++ b/.github/workflows/autoheal.yml
-   triage:
-+      canary_branch: ${{ steps.t.outputs.canary_branch }}
-+      base_sha: ${{ steps.t.outputs.base_sha }}
-     steps:
-       - id: t
-         env:
-+          FACTORY_HEAL_CANARY: ${{ vars.FACTORY_HEAL_CANARY }}   # unset = no canary is ever healed
-   agent:
-       - id: heal
-         run: |
--          python3 -I tools/ci/heal/heal.py --gates "$GATE" --agent claude \
-+          python3 -I tools/ci/heal/heal.py --gates "$GATE" --agent claude ${BASE_SHA:+--base "$BASE_SHA"} \
-   judge / regate / propose (after the trusted copies are taken, before `git am`):
-+          if [ -n "$BASE_SHA" ]; then git fetch -q origin "$BASE_SHA" && git checkout -q --detach "$BASE_SHA"; fi
-   propose:
--          URL=$(gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BR" \
-+          URL=$(gh pr create --draft --base "${CANARY_BRANCH:-$DEFAULT_BRANCH}" --head "$BR" \
-```
+| # | Step | Trace event that proves it |
+|---|---|---|
+| 1 | the failure | the ci run's trace: `gate.ran` `g1` `failed` (kind `ci`, `ci-emit`, in the run's `gates-g1` artifact; the archive keeps only `main`'s and merged pull requests' CI runs) |
+| 2 | its signature | heal trace `job.started` of `triage`, `correlation_id` `signature:test_failure-<12 hex>`, and `run.claimed` with `attrs.canary` true |
+| 3 | lessons | `context.assembled` in the `agent` job, `attrs.lessons_injected` |
+| 4 | the agent's repair | `model.request`, `tool.invoked`/`tool.completed`, `model.result`, `patch.created` |
+| 5 | the judge | `guard.checked` from producer `judge`, naming the patch digest |
+| 6 | isolated gates | `gate.ran` `g1` from producer `regate` (no secrets in that job) |
+| 7 | the review | `review.ended` (`no-objection` or a refusal) |
+| 8 | the draft pull request | `pr.opened`, `attrs.draft` true, against `canary/heal-<date>` |
+| 9 | the person's decision | `human.closed` (the canary is closed, never merged) in an archived `append.jsonl` |
+| 10 | the archive | the heal trace under `docs/factory/traces/archive/<YYYY-MM>/`, its index line; rule E1 `seen`, check `heal-loop` current |
 
-With it applied: `gh variable set FACTORY_HEAL_CANARY --body on`, run the script, watch the ten steps, close the
-draft pull request (step 9), run `--cleanup`, `gh variable delete FACTORY_HEAL_CANARY`. Its cost is one heal
-attempt: the agent's $5 cap (`HEAL_MAX_BUDGET_USD`) and the review's $1, counted in the monthly tally, plus one
-full `ci.yml` run's runner time (today's cost: that runner time only).
+### Running it
+
+1. Check `FACTORY_AGENTS` is not `off` and the month has room under `FACTORY_MAX_USD_PER_MONTH`.
+2. `gh variable set FACTORY_HEAL_CANARY --body on`
+3. `tools/factory/heal-canary.sh` (it prints its plan and asks first): pushes `canary/heal-<today>` and dispatches
+   `ci.yml` on it. Watch `gh run list --workflow ci.yml --branch canary/heal-<date>`, then
+   `gh run list --workflow autoheal.yml`.
+4. Read the ten steps above in the `heal-trace` artifact of the autoheal run (and on its draft pull request).
+5. Close the draft pull request unmerged (step 9).
+6. `gh variable delete FACTORY_HEAL_CANARY` (turn it off again; nothing else reads it).
+7. `tools/factory/heal-canary.sh --cleanup --date <YYYYMMDD>`: deletes the branch and lists the heal pull request and
+   `ci-autoheal` issue left for a person to close.
+
+To stop it mid-way: `gh variable delete FACTORY_HEAL_CANARY` or `gh variable set FACTORY_AGENTS --body off` before
+the ci run fails (triage then starts no agent), or `gh run cancel <id>` afterwards. Its cost is one heal attempt:
+the agent's $5 cap (`HEAL_MAX_BUDGET_USD`) and the review's $1, counted in the monthly tally, plus one full `ci.yml`
+run's runner time.

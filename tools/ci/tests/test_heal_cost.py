@@ -433,7 +433,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(env["FACTORY_MAX_USD_PER_MONTH"], "${{ vars.FACTORY_MAX_USD_PER_MONTH }}")
         # triage holds no model key and no more permission than before
         self.assertEqual(self.jobs["triage"]["permissions"],
-                         {"actions": "read", "issues": "write", "pull-requests": "read"})   # + ADR 0084 P1 (read only)
+                         {"actions": "read", "contents": "read", "issues": "write",   # + phase 15 canary (read only)
+                          "pull-requests": "read"})   # + ADR 0084 P1 (read only)
         self.assertNotIn("secrets.", json.dumps(self.jobs["triage"]))
 
     def test_the_cost_goes_from_the_agent_job_to_the_record_job(self):
