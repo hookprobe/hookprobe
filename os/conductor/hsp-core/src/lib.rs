@@ -83,6 +83,7 @@ pub mod code {
     pub const INCOMPLETE: u64 = 10;
     /// A staged chunk does not hash to the value the client gives for it.
     pub const MISMATCH: u64 = 11;
+    /// Too large. For a snapshot's lock ([`DEVICE_LOCK_MAX`]): the detail is the latest time the node takes now.
     pub const TOO_LARGE: u64 = 12;
     /// No free space (after reclaim).
     pub const FULL: u64 = 13;
@@ -243,6 +244,12 @@ impl Schedule {
     /// The operator's limits (2026-12-13): daily, 30 kept, each locked for 30 days.
     pub const DEFAULT: Schedule = Schedule { every: 86_400, keep: 30, lock: 30 * 86_400 };
 }
+
+/// The longest a device may lock a snapshot it takes, in seconds from the node's wall clock (30 days, the lock of
+/// a scheduled one). Without a bound, a device with the snapshot right could hold `SCHEDULED` snapshots for ever
+/// and the volume would fill for good; with it, what a device holds is free again this long after its right is
+/// taken away. The node's own snapshots are not under it ([`Schedule::lock`]).
+pub const DEVICE_LOCK_MAX: u64 = 30 * 86_400;
 
 /// The first snapshot number the schedule uses: numbers `SCHEDULED..MAX_SNAPSHOTS` are the node's, and a device
 /// cannot create one there. Period `p` uses number `SCHEDULED + p % SLOTS`.
@@ -1497,7 +1504,18 @@ impl<'c> Core<'c> {
                 let generation = match made {
                     Some((info, true)) if info.lock_until == lock => info.generation,
                     Some(_) => return Err(refuse(code::EXISTS)),
-                    None => step(fs, |fs| fs.create_snapshot(number, lock, label))?,
+                    None => {
+                        // A lock is a date, so the node must know the time to bound it. One that is there already
+                        // is answered above whatever the time is now.
+                        if lock > 0 {
+                            let Some(wall) = self.wall else { return Err(Stop::Refuse(Refuse(code::NO_CLOCK, Some(lock)))) };
+                            let latest = wall.saturating_add(DEVICE_LOCK_MAX);
+                            if lock > latest {
+                                return Err(Stop::Refuse(Refuse(code::TOO_LARGE, Some(latest))));
+                            }
+                        }
+                        step(fs, |fs| fs.create_snapshot(number, lock, label))?
+                    }
                 };
                 let root = fs.generation();
                 Ok(answer(out, head, root, &mut |w| {

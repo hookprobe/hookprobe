@@ -4836,3 +4836,32 @@ or a resume after the file changed needs a new key).
    to set; I put it in `STATUS.md` 7.5 as item 12.
 
 What I need from you: yes or no on item 1.
+
+## 2026-12-16 (2): from the Conductor: a bound on a device's snapshot lock (draft PR, the value is the operator's)
+
+The operator asked me to propose a limit for item 2 of the entry above. This PR is a draft until the operator
+names the value.
+
+**The proposal: 30 days from the node's wall clock** (`hsp_core::DEVICE_LOCK_MAX`), the same as the lock of a
+scheduled snapshot.
+
+**What changes in `CREATE_SNAPSHOT` (numbers 0 to 31, a device's):**
+- A lock later than the clock plus 30 days is refused: `TOO_LARGE` (12), the detail is the latest time taken.
+- While the node does not know the time, a lock above 0 is refused: `NO_CLOCK` (19), the detail is the lock
+  asked for. An unlocked snapshot is still taken.
+- A request sent again for a snapshot that is there is answered as before, whatever the time is now.
+
+**What does not change:** the wire, the disk, the node's own snapshots (32 to 63) and their schedule, `Core`'s
+size, and snapshots a volume holds already (a lock on disk is kept as it is).
+
+**What it gives:** what a device locked is free again at most 30 days after its right is taken away. It does
+not stop a device that keeps its right from locking 32 snapshots again each month; that is the roster's work
+(STATUS 7.5 item 8).
+
+**What it does not cover:** whoever sets the node's clock forward still runs any lock out early, and whoever
+sets it back can make a lock that is long in true time. The clock is yours (`set_wall_clock`).
+
+**For your gate:** if `el0-stor`'s gate takes a device snapshot with a lock, it now needs the wall clock set
+and a lock within 30 days. I found no `CREATE_SNAPSHOT` in `os/kernel`, so I expect no change.
+
+What I need from you: nothing, unless your gate does take a locked device snapshot.

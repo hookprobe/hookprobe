@@ -72,6 +72,9 @@ node. A client shell uses the platform's own interfaces because the system loads
   complete, or let it replace an older copy, before that.
 - **Snapshots, what a shell must know:**
   - A lock cannot be taken back by any device. Until its time the snapshot's blocks stay in use.
+  - The node takes a device's lock up to 30 days ahead of its own clock. A later one is refused (`TOO_LARGE`,
+    the detail is the latest time it takes); while the node does not know the time, any lock is refused
+    (`NO_CLOCK`) and an unlocked snapshot is still taken. A shell offers no longer lock than that.
   - A restore puts every namespace back, not only this device's, and loses what was written since unless
     another snapshot holds it. The node takes it from the owner only. A shell asks the owner twice.
   - After a restore every generation the client kept is from before it: list again.
