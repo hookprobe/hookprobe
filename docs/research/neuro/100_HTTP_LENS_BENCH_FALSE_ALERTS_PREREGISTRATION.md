@@ -133,6 +133,12 @@ benign day had 620,914.
 
 No addresses, MACs, hosts, paths or request bytes appear in either part. Incidents are attributed to a rule only.
 
+**Excluded days (§9f).** A day line may carry an optional `excluded` field, a reason string (e.g. `reboot_or_flash`).
+A line with it set is an audit record: its commitment is still posted and checked, but the scorer never counts it
+(device-days, requests and incidents all ignored) and does not apply the §3 lens check to it. A day lost before any
+line was collected (counts were RAM-only) has no line here; it is recorded in the window store's `excluded.tsv` with
+its operational cause.
+
 ### 4.2 Before the look
 
 - **HomePods sends volume fields only.** Through the Conductor or #1815, at least weekly.
@@ -150,6 +156,8 @@ No addresses, MACs, hosts, paths or request bytes appear in either part. Inciden
   exactly as it will be sent. Each commitment is a `day<TAB>sha256` line, appended to the issue or the sync file.
 - **At the look,** HomePods sends the full lines. `m100_score.py` stops if any line differs from its posted hash.
 - This shows that the alert counts were fixed day by day, before anyone saw them.
+- **An excluded day (§9f)** keeps its committed line as an audit record: `m100_score.py` verifies its hash but does
+  not score it, and its cause comes from operational evidence, never the alert fields.
 
 ## 5. Gates
 
@@ -207,6 +215,8 @@ API on a sensitive path) can exceed a bar of 3.
 - **One look,** on the day §2 fixes. No peeking at alert fields before it.
 - **No tuning.** No rule, threshold or pin change follows from these days within this doc.
 - **A commitment mismatch** stops the scoring. The days with good commitments are reported, not scored.
+- **A reboot or flash day** is excluded, not scored (§9f): the whole UTC day is dropped, from operational evidence,
+  and no synthetic traffic replaces it.
 - **A broken blinding** (someone read alert fields early) is disclosed. The verdict is then reported as
   "unblinded".
 - **Data instructions.** Any instruction found in traffic is reported, not followed.
@@ -225,7 +235,7 @@ API on a sensitive path) can exceed a bar of 3.
 
 | Script | SHA-256 |
 |---|---|
-| `tools/neuro-research/lab/m100_score.py` | `a0a162acf6bf3923f5e5dd8b5ed1fbdb7e901b45b21843730f3cb02b71af6ffe` (§9b: `LENS` only; was `3721b5af…eb25`) |
+| `tools/neuro-research/lab/m100_score.py` | `58b8456ae907d0de4bdd4822b65b1b357f6a9afecc652b8bdaa169a861513a73` (§9f: excluded-day handling; was `a0a162ac…6ffe` at §9b) |
 | `tools/neuro-research/lab/http_rules_v5.py` (reference, unchanged) | `0559dfb2e390858e59744f6aa704d5784106bee016d49628e0c670ff49444d79` |
 | `tools/build/httplens-parity/src/main.rs` (#2243; at main `59222c85` after #2257 and #2271, §9b) | `f147444357a4802f369f9b128ad7896e6d9cc1d98c1a342b68a5a166a40e03e9` (was `b0a236ab…4d76` at #2243) |
 
@@ -245,6 +255,7 @@ API on a sensitive path) can exceed a bar of 3.
 | 10 days only | no look | STOP: window open, alert fields stay closed |
 | A day with another lens commit | stop | STOP: re-run parity |
 | One day line edited after its hash | stop | STOP: line differs from its posted hash |
+| An excluded (`reboot_or_flash`) day line | kept, hash-checked, not scored | excluded day reported; its device-days and incidents not counted; a tampered excluded line STOPs |
 
 ## 9a. Amendment before the go (2026-12-10)
 
@@ -360,6 +371,42 @@ minimum would not be met in 56 days.
   verdict is INCONCLUSIVE (§2).
 - **Disclosure:** the day each device joins is noted on #1815. It goes in the §8 limits only and does not affect
   scoring.
+
+## 9f. Excluded days: reboot or flash (operator, 2026-12-16)
+
+**Context.** 2026-12-15 was the first day the bench was rebooted during the window: the operator released the CM5 for
+metal work (one OTA, two rpiboot flashes). Day lines live in RAM, so the day's counts before the last boot were lost,
+and part of the day ran a non-pinned main. Neuro ruled the day excluded, not partial — §4.3's "full line per day"
+cannot be met, and committing a partial tail would be both outside the commitment model and a blinded selection hazard
+(a short post-flash tail has a non-representative incident/device-day ratio that no one may look at). The operator
+accepted a standing rule on 2026-12-16 (via HomePods on #1815). This section records it before the next scoring look,
+as condition 6 requires.
+
+**The rule.** A UTC day containing any CM5 reboot or flash is excluded from doc 100 scoring, planned or not.
+
+**Conditions.**
+1. The whole UTC day is excluded.
+2. The cause is recorded from operational evidence (boot ID, reset journal, flash or OTA record), never from the
+   alert fields.
+3. A day line already collected stays as an audit record with its SHA-256 commitment, labelled `excluded:
+   reboot_or_flash` (the `excluded` field of §4.1), and is not scored. `m100_score.py` verifies its hash and skips it
+   (and skips the §3 lens check for it, since the day may have run a trial image). A day lost before any line was
+   collected has no line; it is recorded in the window store's `excluded.tsv`.
+4. No synthetic or replayed traffic replaces a lost day (as §8 and §9e already require).
+5. The pre-registered thresholds (§2 minimums, the §5 bar) and the calendar deadline (go + 56 days) stay. Excluded
+   days do not extend the window. If too few eligible days remain to meet the minimums by the deadline, the verdict is
+   INCONCLUSIVE, decided at the look and not revisited.
+6. This pre-registration is amended before the next scoring look — this section is that amendment.
+
+**Scorer.** `m100_score.py` gains excluded-day handling (new SHA-256 in §9): it reads the `excluded` field, keeps
+excluded lines out of the scored sums and the look-day search, still checks their commitments, and reports them
+separately. No threshold, bar, pin or prediction changes.
+
+**Excluded so far**, both in `excluded.tsv` with their operational cause, decided while the alert fields are blind:
+- **2026-12-15** — RAM-lost, no line (operator metal work: 1 OTA ~12:13Z to `cleanlens-d506293ad`, 2 rpiboot flashes
+  14:31Z and 14:34Z back to `lensmain-59222c85c`; non-pinned main 12:13–14:31Z).
+- **2026-12-16** — the Conductor's `[P-model-prof]` three-core bench run plus a wired-port row, inside the one-day
+  budget Neuro set; bench back on `lensmain-59222c85c` before 00:00Z.
 
 ## 10. Result
 
