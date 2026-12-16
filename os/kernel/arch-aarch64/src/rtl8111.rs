@@ -592,7 +592,10 @@ pub fn mac_start() {
         // around the 0x18 write. LED_DIAG.1 now holds the register READ-BACK to confirm it stuck.
         let led_por = m16(LED_CTRL);
         wm8(CFG9346, 0xC0); // unlock config/LED registers
-        let led_want = (led_por & 0xF000) | 0x0878; // LED1=any-link(green), LED0/LED2=Act(amber)
+        // 2026-12-16 (operator: the built-in port and the N100 show amber AND green on a gigabit link, this port only
+        // green): amber (LED0/LED2) = Link1000 + Act (0xC: steady on a 1000 Mb/s link, blinking with traffic), green
+        // (LED1) = any link. Metal-checked by eye the same day.
+        let led_want = (led_por & 0xF000) | 0x0C7C; // LED1=any-link(green), LED0/LED2=Link1000+Act(amber)
         wm16(LED_CTRL, led_want);
         wm8(CFG9346, 0x00); // re-lock
         LED_DIAG = (led_por, m16(LED_CTRL), m8(PHYSTATUS) as u16); // read back the actual value
