@@ -16,9 +16,10 @@ the schema-1 projection, and a read-only reconstruction of a past run from GitHu
     trace.py ci-emit --results out/ci/gate-results.json --out DIR [--workflow W --run-id N --repo R --sha S --pr N]
                                                          a `ci` run's trace (A2.2): run.claimed with the subject, one
                                                          gate.ran per gate (GATE_SUBSTRATE), run.ended; exits 0
-    trace.py metal-emit --bench FILE --out DIR [same options]
-                                                         a `metal` run's gate.ran from the bench's report (A2.3); a
-                                                         device field not reported is `not_recorded`; exits 0
+    trace.py metal-emit --bench FILE --out DIR [same options] [--results F --log F --artifact NAME --fixture F]
+                                                         a `metal` run's gate.ran from the bench's report and what
+                                                         the runner knows (A2.3, phase 9: METAL_FIELDS); a field
+                                                         nobody reported is `not_recorded`; exits 0
     trace.py release-emit --sums dist-release/SHA256SUMS --dir dist-release --out DIR [--workflow --run-id --repo
                   --sha --tag]                           a `release` run's trace (A2.3): run.claimed (the commit,
                                                          attrs.tag), one artifact.built per SHA256SUMS line whose file
@@ -103,7 +104,25 @@ CREDENTIAL_SCOPES = ("api_key", "gateway")
 COST_STATUSES = ("measured", "estimated", "free_unmetered", "unreported")
 COST_FIELDS = ("provider_reported", "client_estimated", "billed", "status")
 SUBSTRATES = ("host", "qemu", "metal")
-METAL_FIELDS = ("device", "board_revision", "firmware", "image_digest")
+# A2.3 with phase 9 (M5, docs/factory/metal-provenance.md): what a metal result must state about where it ran. Every
+# key is present on a metal gate.ran; a value nobody reported is `not_recorded`, never a guess. `metal_substrate` is
+# the bench's own name for it ("metal:cm5"); attrs.substrate stays the D9 class (`metal`). `hardware_id` is never a
+# serial number or MAC in clear: the bench's identifier, hashed with a repository salt and cut (hardware_id()).
+METAL_FIELDS = ("device", "board_revision", "firmware", "image_digest", "kernel_commit", "fixture", "operator",
+                "started_at", "ended_at", "raw_evidence", "metal_substrate", "hardware_id")
+METAL_TEXT_FIELDS = ("device", "board_revision", "firmware")
+METAL_TEXT_CAP = 100
+# What the runner of metal.yml knows without a kernel change (metal-emit --results/--log/--fixture); the rest only
+# the bench can say. `operator` is never the runner's: who dispatched or approved a job is not who ran the bench.
+METAL_RUNNER_FIELDS = ("kernel_commit", "started_at", "ended_at", "raw_evidence", "fixture")
+METAL_SUBSTRATE_RX = re.compile(r"^metal:(?!.*qemu)[a-z0-9][a-z0-9._-]{0,31}$")
+HARDWARE_ID_RX = re.compile(r"^hwid:[0-9a-f]{16}$")
+HARDWARE_ID_KEYS = ("serial", "board_serial", "device_serial", "mac", "mac_address")   # bench keys, hashed only
+MAC_RX = re.compile(r"(?i)(?<![0-9a-f])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![0-9a-f])")
+SERIAL_LIKE_RX = re.compile(r"(?i)^(0x)?([0-9a-f]{8}|[0-9a-f]{16})$")   # a Raspberry Pi serial's shape
+FIXTURE_FIELDS = ("name", "version")
+RAW_EVIDENCE_FIELDS = ("digest", "path", "artifact")
+QEMU_RX = re.compile(r"(?i)qemu")
 REQUIRED = ("schema", "event_id", "producer", "seq", "trace", "run", "actor", "time", "op", "inputs", "outputs",
             "causation_id", "prev")
 OPTIONAL = ("evidence", "attrs")
@@ -727,17 +746,8 @@ def event_problems(ev, where: str = "event", deny=None) -> list:
         if attrs["substrate"] not in SUBSTRATES:
             out.append(f"{where}.attrs.substrate: must be one of {', '.join(SUBSTRATES)}")
         elif attrs["substrate"] == "metal":
-            miss = [k for k in METAL_FIELDS if not attrs.get(k)]
-            if miss:
-                out.append(f"{where}: substrate metal without {', '.join(miss)} (D9)")
-            else:
-                for k in METAL_FIELDS:
-                    if not isinstance(attrs[k], str):
-                        out.append(f"{where}.attrs.{k}: must be a string (`{NOT_RECORDED}` when the bench did not "
-                                   "report it)")
-                if isinstance(attrs["image_digest"], str) and attrs["image_digest"] != NOT_RECORDED \
-                        and not DIGEST_RX.match(attrs["image_digest"]):
-                    out.append(f"{where}.attrs.image_digest: must be sha256:<64 hex> or {NOT_RECORDED}")
+            out += metal_field_problems(where, attrs)
+    out += qemu_not_metal(where, name, r, a, attrs)
     if "subject" in attrs:
         out += subject_problems(f"{where}.attrs.subject", attrs["subject"])
         if name != "run.claimed":
@@ -789,6 +799,148 @@ def event_problems(ev, where: str = "event", deny=None) -> list:
             and not (name == "gate.ran" and r["kind"] not in JOB_KINDS):   # A2: a ci/metal gate judges a commit
         out.append(f"{where}: lineage: {name} names no patch digest (an input with role `{PATCH_ROLE}`)")
     return out
+
+
+def metal_field_problems(where: str, attrs: dict) -> list:
+    """A2.3 with phase 9 (M5): every METAL_FIELDS key present; each value of its form or `not_recorded`; times in
+    order; no serial number or MAC in clear; attrs.not_recorded, when given, names exactly the unrecorded keys."""
+    out = []
+    miss = [k for k in METAL_FIELDS if k not in attrs or attrs[k] in (None, "")]
+    if miss:
+        return [f"{where}: substrate metal without {', '.join(miss)} (D9; `{NOT_RECORDED}` when nobody reported it)"]
+
+    def bad(k, form):
+        out.append(f"{where}.attrs.{k}: must be {form} or `{NOT_RECORDED}`")
+
+    for k in METAL_TEXT_FIELDS:
+        v = attrs[k]
+        if not isinstance(v, str) or len(v) > METAL_TEXT_CAP or "\n" in v:
+            bad(k, f"a one-line string of at most {METAL_TEXT_CAP} characters")
+        elif v != NOT_RECORDED and MAC_RX.search(v):
+            out.append(f"{where}.attrs.{k}: holds a MAC address in clear (record hardware_id instead)")
+    if isinstance(attrs["device"], str) and SERIAL_LIKE_RX.match(attrs["device"]):
+        out.append(f"{where}.attrs.device: looks like a serial number in clear (record hardware_id instead)")
+    nr = lambda k: attrs[k] == NOT_RECORDED   # noqa: E731
+    if not nr("image_digest") and not (isinstance(attrs["image_digest"], str)
+                                  and DIGEST_RX.match(attrs["image_digest"])):
+        bad("image_digest", "sha256:<64 hex>")
+    if not nr("kernel_commit") and not (isinstance(attrs["kernel_commit"], str)
+                                  and SHA_RX.match(attrs["kernel_commit"])):
+        bad("kernel_commit", "a full commit id (40 hex)")
+    if not nr("operator"):
+        op = attrs["operator"]
+        if not (isinstance(op, str) and op.startswith("person:") and PERSON_LOGIN_RX.match(op[len("person:"):])):
+            bad("operator", "person:<login> (a person, never inferred)")
+    if not nr("metal_substrate") and not (isinstance(attrs["metal_substrate"], str)
+                                          and METAL_SUBSTRATE_RX.match(attrs["metal_substrate"])):
+        bad("metal_substrate", "metal:<board> (never qemu)")
+    if not nr("hardware_id") and not (isinstance(attrs["hardware_id"], str)
+                                      and HARDWARE_ID_RX.match(attrs["hardware_id"])):
+        bad("hardware_id", "hwid:<16 hex> (a salted hash, never the identifier)")
+    if not nr("fixture"):
+        f = attrs["fixture"]
+        if not (isinstance(f, dict) and set(f) == set(FIXTURE_FIELDS)
+                and all(isinstance(f[x], str) and f[x].strip() and len(f[x]) <= 200 and "\n" not in f[x]
+                        for x in FIXTURE_FIELDS)):
+            bad("fixture", "{name, version}, two one-line strings")
+    if not nr("raw_evidence"):
+        e = attrs["raw_evidence"]
+        if not (isinstance(e, dict) and set(e) <= set(RAW_EVIDENCE_FIELDS) and isinstance(e.get("digest"), str)
+                and DIGEST_RX.match(e["digest"]) and ({"path", "artifact"} & set(e))
+                and all(isinstance(e[x], str) and e[x].strip() and len(e[x]) <= 200 and "\n" not in e[x]
+                        for x in ("path", "artifact") if x in e)):
+            bad("raw_evidence", "{digest: sha256:<64 hex>, path and/or artifact}")
+    times = {}
+    for k in ("started_at", "ended_at"):
+        v = attrs[k]
+        if nr(k):
+            continue
+        try:
+            if not (isinstance(v, str) and UTC_RX.match(v)):
+                raise ValueError
+            times[k] = _when(v)
+        except ValueError:
+            bad(k, "an ISO 8601 UTC time (…Z)")
+    if len(times) == 2 and times["ended_at"] < times["started_at"]:
+        out.append(f"{where}.attrs.ended_at: before started_at")
+    if "not_recorded" in attrs:
+        listed = attrs["not_recorded"]
+        want = sorted(k for k in METAL_FIELDS if attrs[k] == NOT_RECORDED)
+        if not isinstance(listed, list) or sorted(map(str, listed)) != want:
+            out.append(f"{where}.attrs.not_recorded: must list exactly the fields recorded as `{NOT_RECORDED}` "
+                       f"({', '.join(want) or 'none'})")
+    return out
+
+
+def qemu_not_metal(where: str, name, r: dict, a: dict, attrs: dict) -> list:
+    """Phase 9 (M5): a QEMU result is never shown as metal. A metal run holds no gate.ran on substrate qemu, and no
+    gate.ran whose actor names QEMU; a metal claim anywhere never names QEMU as its device or bench substrate."""
+    out = []
+    if name != "gate.ran":
+        return out
+    qemu_actor = bool(QEMU_RX.search(str(a.get("id") or "")))
+    if r.get("kind") == "metal":
+        if attrs.get("substrate") == "qemu":
+            out.append(f"{where}: a gate.ran on substrate qemu inside a metal run (a QEMU result is never metal)")
+        if qemu_actor:
+            out.append(f"{where}: a metal run's gate.ran by a QEMU actor ({_cut(a.get('id'), 40)!r}): QEMU is never "
+                       "metal")
+    if attrs.get("substrate") == "metal" and r.get("kind") != "metal" and qemu_actor:
+        out.append(f"{where}: substrate metal claimed by a QEMU actor ({_cut(a.get('id'), 40)!r})")
+    if attrs.get("substrate") == "metal" and any(QEMU_RX.search(str(attrs.get(k) or ""))
+                                                 for k in ("metal_substrate", "device", "board_revision")):
+        out.append(f"{where}: substrate metal whose device or bench substrate names QEMU: a QEMU result is never metal")
+    return out
+
+
+def hardware_id(value, repository: str) -> str:
+    """The only form a hardware identifier (a serial number, a MAC) is recorded in: `hwid:` and the first 16 hex of
+    sha256("hookprobe-hardware-id:" + repository + ":" + the normalised value). It tells two boards apart and lets
+    whoever already holds the identifier check it; it does not hide a low-entropy identifier from someone who can
+    enumerate candidates (the salt is public). See docs/factory/metal-provenance.md."""
+    v = str(value).strip().lower()
+    if MAC_RX.fullmatch(v):
+        v = v.replace("-", ":")
+    v = v[2:] if v.startswith("0x") else v
+    return "hwid:" + hashlib.sha256(f"hookprobe-hardware-id:{repository}:{v}".encode()).hexdigest()[:16]
+
+
+def metal_brief(attrs: dict) -> dict:
+    """The short form of a metal result's provenance, for lineage and view.py: substrate, board/revision, firmware,
+    image digest (short), kernel commit (short), fixture, operator, times, raw evidence; `gaps` lists the fields
+    recorded as not_recorded (or absent), drawn as gaps, never filled in."""
+    attrs = attrs if isinstance(attrs, dict) else {}
+
+    def val(k):
+        v = attrs.get(k)
+        return None if v in (None, "", NOT_RECORDED) else v
+
+    img, kc, fx, ev = val("image_digest"), val("kernel_commit"), val("fixture"), val("raw_evidence")
+    board = val("device")
+    rev = val("board_revision")
+    return {
+        "substrate": val("metal_substrate"),
+        "board": board, "board_revision": rev, "firmware": val("firmware"),
+        "image": (img[:7 + 12] if isinstance(img, str) else None), "image_digest": img,
+        "kernel": (kc[:9] if isinstance(kc, str) else None), "kernel_commit": kc,
+        "fixture": (f"{fx.get('name')}@{str(fx.get('version'))[:12]}" if isinstance(fx, dict) else None),
+        "operator": val("operator"), "started_at": val("started_at"), "ended_at": val("ended_at"),
+        "raw_evidence": (f"{ev.get('artifact') or ''}{':' if ev.get('artifact') and ev.get('path') else ''}"
+                         f"{ev.get('path') or ''} {str(ev.get('digest'))[:19]}" if isinstance(ev, dict) else None),
+        "hardware_id": val("hardware_id"),
+        "gaps": [k for k in METAL_FIELDS if val(k) is None],
+    }
+
+
+def metal_brief_text(b: dict) -> str:
+    """One line: `cm5-bench-1 (metal:cm5) rev 1.0, firmware F, image sha256:…, kernel abc123def; not recorded: …`."""
+    nr = "not recorded"
+    parts = [f"{b.get('board') or 'board ' + nr} ({b.get('substrate') or 'substrate ' + nr}) "
+             f"rev {b.get('board_revision') or nr}",
+             f"firmware {b.get('firmware') or nr}", f"image {b['image'] + '…' if b.get('image') else nr}",
+             f"kernel {b.get('kernel') or nr}"]
+    gaps = b.get("gaps") or []
+    return ", ".join(parts) + (f"; not recorded: {', '.join(gaps)}" if gaps else "; every field recorded")
 
 
 def parse_lines(lines) -> tuple:
@@ -1967,28 +2119,129 @@ def ci_emit(results_path: str, out_dir: str, env=None, say=print, **given) -> di
 
 
 def _bench_field(doc: dict, k: str):
+    """One field of the bench's report in its recorded form, or None (not reported, or in no usable form)."""
     v = doc.get(k)
-    if isinstance(v, bool) or v is None:
+    if k == "fixture":
+        if isinstance(v, dict):
+            f = {x: _bench_text(v.get(x), 200) for x in FIXTURE_FIELDS}
+            return f if all(f.values()) else None
         return None
-    if isinstance(v, (int, float)):
-        v = str(v)
-    if not isinstance(v, str) or not v.strip() or "\n" in v:
+    if k == "raw_evidence":
+        if not isinstance(v, dict):
+            return None
+        d = str(v.get("digest") or "").strip().lower()
+        d = "sha256:" + d if HEX64_RX.match(d) else d
+        e = {x: _bench_text(v.get(x), 200) for x in ("path", "artifact") if _bench_text(v.get(x), 200)}
+        return dict(e, digest=d) if DIGEST_RX.match(d) and e else None
+    v = _bench_text(v, METAL_TEXT_CAP)
+    if v is None:
         return None
-    v = v.strip()[:100]
     if k == "image_digest":
         v = v.lower()
         if HEX64_RX.match(v):
             v = "sha256:" + v
-        if not DIGEST_RX.match(v):
-            return None
+        return v if DIGEST_RX.match(v) else None
+    if k == "kernel_commit":
+        v = v.lower()
+        return v if SHA_RX.match(v) else None
+    if k in ("started_at", "ended_at"):
+        return _utc_z(v)
+    if k == "operator":
+        login = v[len("person:"):] if v.startswith("person:") else v
+        return f"person:{login}" if PERSON_LOGIN_RX.match(login) else None
+    if k == "metal_substrate":
+        v = v.lower()
+        return v if METAL_SUBSTRATE_RX.match(v) else None
+    if k in METAL_TEXT_FIELDS and (MAC_RX.search(v) or (k == "device" and SERIAL_LIKE_RX.match(v))):
+        return None   # an identifier in clear is never recorded; hardware_id() is its only form
     return v
 
 
-def metal_emit(bench_path: str, out_dir: str, env=None, say=print, **given) -> dict:
-    """A2.3: what the bench reported (device, board_revision, firmware, image_digest, result, optional gate) as a
-    `metal` run: run.claimed (the subject), gate.ran substrate metal, run.ended. A device field the bench did not
-    report, or reported in no usable form, is `not_recorded` for that field and listed in attrs.not_recorded:
-    never a guess. Writes out_dir/trace.jsonl only if the trace validates. Never raises."""
+def _bench_text(v, cap: int):
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        v = str(v)
+    if not isinstance(v, str) or not v.strip() or "\n" in v or "\r" in v:
+        return None
+    return v.strip()[:cap]
+
+
+def _utc_z(v):
+    """An ISO 8601 time with a zone as `YYYY-MM-DDTHH:MM:SSZ` (UTC), else None. A time without a zone is refused."""
+    try:
+        t = datetime.datetime.fromisoformat(str(v).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        return None
+    return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def git_blob_sha(path: str):
+    """The git blob id of a file's bytes (what `git rev-parse HEAD:<path>` names for an unmodified file), or None."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()   # noqa: S324 — git's object id, not security
+
+
+def metal_runner_facts(ctx: dict, results=None, log=None, artifact=None, fixture=None, gate="g6") -> tuple:
+    """Phase 9 (M5): what metal.yml's runner knows without a kernel change, as ({field: value}, notes).
+    kernel_commit: the commit the run checked out (its subject); started_at/ended_at: the gate's window from
+    gate-results.json (`ts`, written when the gate ended, less its `seconds`); raw_evidence: the sha256 of the gate's
+    log and where it is kept (the artifact, the path inside it); fixture: the test script's path and git blob id.
+    The device fields and the operator are never the runner's."""
+    facts, notes = {}, []
+    if ctx.get("pr") is None and ctx.get("commits"):
+        facts["kernel_commit"] = ctx["commits"][0]
+    if results:
+        try:
+            with open(results, encoding="utf-8") as f:
+                doc = json.load(f)
+            g = [x for x in doc.get("gates") or [] if isinstance(x, dict) and x.get("gate") == gate]
+            end = _utc_z(doc.get("ts"))
+            if g and end and _is_int(g[0].get("seconds")) and g[0]["seconds"] >= 0:
+                t1 = _when(end)
+                facts["ended_at"] = end
+                facts["started_at"] = (t1 - datetime.timedelta(seconds=g[0]["seconds"])).strftime("%Y-%m-%dT%H:%M:%SZ")
+            else:
+                notes.append(f"{gate}'s window is not in the results (ts and seconds)")
+        except (OSError, ValueError, AttributeError):
+            notes.append("the gate results could not be read")
+    if log:
+        try:
+            with open(log, "rb") as f:
+                d = digest(f.read())
+            where = {}
+            if artifact and WORKFLOW_RX.match(artifact):
+                where["artifact"] = artifact
+            base = os.path.dirname(os.path.abspath(results)) if results else None
+            rel = os.path.relpath(os.path.abspath(log), base) if base else None
+            where["path"] = rel if rel and not rel.startswith("..") else os.path.basename(log)
+            facts["raw_evidence"] = dict(where, digest=d)
+        except OSError:
+            notes.append("the gate log could not be read")
+    if fixture:
+        blob = git_blob_sha(fixture)
+        name = os.path.relpath(os.path.abspath(fixture), ROOT_DIR)
+        if blob and not name.startswith(".."):
+            facts["fixture"] = {"name": name, "version": blob}
+        else:
+            notes.append("the fixture could not be read inside the repository")
+    return facts, notes
+
+
+def metal_emit(bench_path: str, out_dir: str, env=None, say=print, results=None, log=None, artifact=None,
+               fixture=None, **given) -> dict:
+    """A2.3 with phase 9 (M5): what the bench reported (METAL_FIELDS, result, optional gate) and what the runner knows
+    (metal_runner_facts: kernel commit, the gate's window, the log's digest, the fixture) as a `metal` run:
+    run.claimed (the subject), gate.ran substrate metal, run.ended. A field neither reported, or reported in no
+    usable form, is `not_recorded` and listed in attrs.not_recorded: never a guess. attrs.recorded_by says who gave
+    each value (the bench's wins). A serial number or MAC is recorded only as hardware_id(). A bench that says it ran
+    on QEMU gets nothing written. Writes out_dir/trace.jsonl only if the trace validates. Never raises."""
     try:
         try:
             with open(bench_path, encoding="utf-8") as f:
@@ -1999,6 +2252,11 @@ def metal_emit(bench_path: str, out_dir: str, env=None, say=print, **given) -> d
         if not isinstance(doc, dict):
             say("trace: metal-emit: the bench report is not a JSON object; nothing written")
             return {"path": None, "events": 0, "problems": ["not an object"], "head": None}
+        claim = doc.get("substrate", doc.get("metal_substrate"))
+        if QEMU_RX.search(str(claim or "")) or QEMU_RX.search(str(doc.get("device") or "")):
+            say("trace: metal-emit: the bench says it ran on QEMU; a QEMU result is never recorded as metal; "
+                "nothing written")
+            return {"path": None, "events": 0, "problems": ["qemu is not metal"], "head": None}
         ctx = change_context(env, **given)
         corr = _correlation(ctx)
         if corr is None:
@@ -2007,13 +2265,36 @@ def metal_emit(bench_path: str, out_dir: str, env=None, say=print, **given) -> d
         gate = str(doc.get("gate") or "g6")
         if not GATE_NAME_RX.match(gate):
             gate = "g6"
-        fields, missing = {}, []
+        bench = dict(doc)
+        if "metal_substrate" not in bench and isinstance(doc.get("substrate"), str):
+            bench["metal_substrate"] = doc["substrate"]
+        runner, rnotes = metal_runner_facts(ctx, results, log, artifact, fixture, gate)
+        fields, missing, by = {}, [], {}
         for k in METAL_FIELDS:
-            v = _bench_field(doc, k)
+            if k == "hardware_id":
+                raw = next((doc[x] for x in HARDWARE_ID_KEYS if _bench_text(doc.get(x), 200)), None)
+                v = hardware_id(raw, ctx["repo"]) if raw is not None else None
+                if v is None and isinstance(doc.get("device"), str) and (
+                        MAC_RX.search(doc["device"]) or SERIAL_LIKE_RX.match(doc["device"].strip())):
+                    v = hardware_id(doc["device"], ctx["repo"])
+            else:
+                v = _bench_field(bench, k)
+            if v is not None:
+                by[k] = "bench"
+            elif k in METAL_RUNNER_FIELDS and runner.get(k) is not None:
+                v, by[k] = runner[k], "runner"
             if v is None:
                 missing.append(k)
                 v = NOT_RECORDED
             fields[k] = v
+        if fields["started_at"] != NOT_RECORDED and fields["ended_at"] != NOT_RECORDED \
+                and _when(fields["ended_at"]) < _when(fields["started_at"]):
+            rnotes.append("the reported end is before the start; neither time is recorded")
+            for k in ("started_at", "ended_at"):
+                fields[k] = NOT_RECORDED
+                by.pop(k, None)
+                missing.append(k)
+            missing = [k for k in METAL_FIELDS if k in missing]
         result = str(doc.get("result") or "").strip().lower()
         tid = trace_id(ctx["repo"], ctx["run_id"])
         root = attempt_span_id(tid, ctx["attempt"])
@@ -2023,12 +2304,13 @@ def metal_emit(bench_path: str, out_dir: str, env=None, say=print, **given) -> d
         span = new_span_id()
         base = {"workflow": ctx["workflow"], "workflow_run_id": ctx["run_id"], "repository": ctx["repo"]}
         claimed = em.emit("run.claimed", "ok", span_id=span, parent_span_id=root,
-                          attrs=dict(base, subject=_subject(ctx), source="bench report", notes=ctx["notes"][:10]))
+                          attrs=dict(base, subject=_subject(ctx), source="bench report",
+                                     notes=(ctx["notes"] + rnotes)[:10]))
         cause = (claimed or {}).get("event_id")
         status = BENCH_RESULT.get(result, "unknown")
         em.emit("gate.ran", status, parent_span_id=span, actor={"kind": "gate", "id": gate}, causation_id=cause,
                 attrs=dict(fields, gate=gate, substrate="metal", result=_cut(result or "(not reported)", 20),
-                           not_recorded=missing,
+                           not_recorded=missing, recorded_by=by,
                            substrate_basis="the self-hosted bench's own report of the device it ran on"))
         em.emit("run.ended", status, parent_span_id=span, causation_id=cause, attrs=dict(base, gates=[gate]))
         if not em.ok:
@@ -2037,7 +2319,8 @@ def metal_emit(bench_path: str, out_dir: str, env=None, say=print, **given) -> d
                 os.unlink(tmp)
             return {"path": None, "events": 0, "problems": ["write failed"], "head": None}
         if missing:
-            say(f"trace: metal-emit: not reported by the bench, recorded as {NOT_RECORDED}: {', '.join(missing)}")
+            say(f"trace: metal-emit: reported by neither the bench nor the runner, recorded as {NOT_RECORDED}: "
+                f"{', '.join(missing)}")
         return _publish(tmp, out_dir, say)
     except Exception as e:  # noqa: BLE001
         say(f"trace: metal-emit: nothing written ({type(e).__name__})")
@@ -2456,7 +2739,8 @@ def summarize(tid: str, events: list) -> dict:
         elif name == "gate.ran":
             s["gates"].append({"gate": attrs.get("gate") or (e.get("actor") or {}).get("id"), "status": status,
                                "substrate": attrs.get("substrate"),
-                               "device": attrs.get("device") if attrs.get("substrate") == "metal" else None})
+                               "device": attrs.get("device") if attrs.get("substrate") == "metal" else None,
+                               "metal": metal_brief(attrs) if attrs.get("substrate") == "metal" else None})
         elif name == "artifact.built":
             s["built"].append({"name": attrs.get("name"), "sha256": attrs.get("sha256"), "status": status})
         elif name == "artifact.signed":
@@ -2639,7 +2923,8 @@ def lineage(commit=None, pr=None, archive_dir=None, traces_dir=None, pr_body=Non
                          or (pr is not None and t["subject"]["pr"] == pr))), key=lambda t: str(t["when"]))
     if metal:
         put("metal", OBSERVED, "; ".join(
-            f"trace {_short(t['trace_id'])}: " + ", ".join(f"{x['gate']} {x['status']} on {x['device']}"
+            f"trace {_short(t['trace_id'])}: " + ", ".join(f"{x['gate']} {x['status']} on "
+                                                           + metal_brief_text(x["metal"] or metal_brief({}))
                                                            for x in t["gates"] if x["substrate"] == "metal")
             for t in metal), [t["trace_id"] for t in metal])
     else:
@@ -3019,6 +3304,11 @@ def main(argv=None) -> int:
         ep.add_argument("--repo", help="default: $GITHUB_REPOSITORY")
         ep.add_argument("--sha", help="the commit the run is about (default: the pull request head, else $GITHUB_SHA)")
         ep.add_argument("--pr", type=int, help="the pull request (default: from the event or $GITHUB_REF)")
+        if name == "metal-emit":   # phase 9 (M5): what the runner knows without a kernel change
+            ep.add_argument("--results", help="gate-results.json: the gate's window (ts less its seconds)")
+            ep.add_argument("--log", help="the gate's log: raw_evidence is its sha256 and its path in the artifact")
+            ep.add_argument("--artifact", help="the name of the artifact the log is uploaded in")
+            ep.add_argument("--fixture", help="the test script: fixture is its repository path and git blob id")
     rp2 = sub.add_parser("release-emit", help="the release candidate's SHA256SUMS, checked against the files, as a "
                                               "`release` run's artifact.built events (A2.3); always exits 0")
     rp2.add_argument("--sums", required=True, help="dist-release/SHA256SUMS")
@@ -3075,8 +3365,9 @@ def main(argv=None) -> int:
             return 2
         return 0
     if a.cmd in ("ci-emit", "metal-emit"):
+        extra = {k: getattr(a, k) for k in ("results", "log", "artifact", "fixture")} if a.cmd == "metal-emit" else {}
         fn = ci_emit if a.cmd == "ci-emit" else metal_emit
-        fn(a.src, a.out, repo=a.repo, run_id=a.run_id, sha=a.sha, pr=a.pr, workflow=a.workflow)
+        fn(a.src, a.out, repo=a.repo, run_id=a.run_id, sha=a.sha, pr=a.pr, workflow=a.workflow, **extra)
         return 0
     if a.cmd == "release-emit":
         if os.path.realpath(a.out) == os.path.realpath(a.dir) or \

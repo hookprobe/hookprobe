@@ -227,7 +227,10 @@ class MetalAndRelease(Dir):
         g = [e for e in evs if e["op"]["name"] == "gate.ran"][0]
         self.assertEqual((g["op"]["status"], g["actor"]["id"], g["attrs"]["substrate"]), ("ok", "g6", "metal"))
         self.assertEqual(g["attrs"]["image_digest"], "sha256:" + IMAGE)
-        self.assertEqual(g["attrs"]["not_recorded"], [])
+        # phase 9: the subject commit is the runner's kernel_commit; what nobody reported is listed, never invented
+        self.assertEqual((g["attrs"]["kernel_commit"], g["attrs"]["recorded_by"]["kernel_commit"]), (MERGE, "runner"))
+        self.assertEqual(g["attrs"]["not_recorded"], ["fixture", "operator", "started_at", "ended_at", "raw_evidence",
+                                                      "metal_substrate", "hardware_id"])
         self.assertEqual(evs[0]["run"]["kind"], "metal")
 
     def test_a_missing_field_is_not_recorded_never_invented(self):
@@ -238,7 +241,7 @@ class MetalAndRelease(Dir):
         g = [e for e in events(res["path"]) if e["op"]["name"] == "gate.ran"][0]
         self.assertEqual(g["op"]["status"], "failed")
         self.assertEqual((g["attrs"]["firmware"], g["attrs"]["image_digest"]), ("not_recorded", "not_recorded"))
-        self.assertEqual(g["attrs"]["not_recorded"], ["firmware", "image_digest"])
+        self.assertEqual(g["attrs"]["not_recorded"][:2], ["firmware", "image_digest"])
         self.assertEqual(g["attrs"]["device"], "cm5-bench-1")
         # a bare 64-hex digest is the same digest
         res = tr.metal_emit(self.write("b2.json", dict(self.BENCH, image_digest=IMAGE)), os.path.join(self.dir, "p"),
@@ -249,8 +252,7 @@ class MetalAndRelease(Dir):
     def test_the_validator_on_metal_fields(self):
         ev = claimed(kind="metal", subject={"commits": [MERGE], "pr": None}, corr=f"commit:{MERGE}")
         ev["op"]["name"], ev["actor"] = "gate.ran", {"kind": "gate", "id": "g6"}
-        ev["attrs"] = {"substrate": "metal", "device": "d", "board_revision": "not_recorded", "firmware": "f",
-                       "image_digest": "not_recorded"}
+        ev["attrs"] = dict({k: "not_recorded" for k in tr.METAL_FIELDS}, substrate="metal", device="d", firmware="f")
         self.assertEqual(one(ev), [])
         ev["attrs"]["image_digest"] = "sha256:xyz"
         self.assertTrue(any("image_digest" in p for p in one(ev)))
