@@ -89,7 +89,7 @@ HTTPS served by Mission Control.
 **What it costs.**
 - The resend layer is new code on the path of every stored byte. It needs the same external review as HTP v2
   before release, and has none today.
-- It has no congestion control beyond a fixed burst of 16 parts. That is enough for a home link and is not
-  measured on a poor one.
+- Its window is a simple rule (16 parts, growing to 64 on a path without loss, halving on loss), not a studied
+  congestion control. It is not measured on a real link.
 - QUIC's independent streams are not there: a session runs one HSP command at a time. The command core already
   runs one at a time for a volume.

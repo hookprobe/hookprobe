@@ -27,10 +27,16 @@
 //! - **Exchanges.** A session runs one at a time, numbered from 1 upward by the device. A part of a higher
 //!   number ends the one before it; a lower one is dropped. HSP's own request number is inside the message and
 //!   is not read here: a command the device gives up on is sent again as HSP defines, in a new exchange.
-//! - **Loss.** The receiver acknowledges every part with the set it holds. The sender keeps at most [`BURST`]
-//!   parts unacknowledged, and sends the unacknowledged ones again when nothing was acknowledged for the wait
-//!   ([`RTO_MS`], doubled each time up to [`RTO_MAX_MS`]); after [`TRIES`] waits in a row it gives up
+//! - **Loss.** The receiver acknowledges every part with the set it holds. The sender keeps at most a window of
+//!   parts unacknowledged, and sends the unacknowledged ones again when nothing was acknowledged for the wait,
+//!   which doubles each time up to [`RTO_MAX_MS`]; after [`TRIES`] waits in a row it gives up
 //!   ([`Error::Timeout`]).
+//! - **The path** ([`Path`]). Both the window and the wait follow what the session's path showed. The window
+//!   starts at [`BURST`] parts, grows by [`GROW`] with every message that crossed without a wait running out,
+//!   up to all [`PARTS`], and halves when one does (never below [`WINDOW_MIN`]). The wait starts at [`RTO_MS`];
+//!   once a first acknowledgement has been timed it is the smoothed time plus four times its variation (RFC
+//!   6298), never under [`RTO_MIN_MS`]. A time is taken once a message, from its first part to its first
+//!   acknowledgement, and never from a message that had a part sent again.
 //! - **Repeats.** A part already held is acknowledged and not written again. A request that is whole is
 //!   acknowledged again and not run again.
 //!
@@ -38,8 +44,9 @@
 //! what it may do are the session's (`hsp_core::Authority`); an answer is given to this crate only once the
 //! commit it names is on the disk (`Reply::durable_after`), which is the service's duty.
 //!
-//! Limits: no congestion control beyond the fixed burst, and the wait is not measured from the path. The device
-//! has no timer of its own while the node runs a command: how long it waits for an answer is the caller's.
+//! Limits: the window is a simple rule and not a studied congestion control: it has not been run beside other
+//! traffic on a real link. The device has no timer of its own while the node runs a command: how long it waits
+//! for an answer is the caller's.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -55,10 +62,16 @@ pub const HEAD: usize = 9;
 pub const ACK: usize = 13;
 /// The largest frame. With the record's type byte it is 1,370 bytes, inside the tunnel's 1,380.
 pub const FRAME_MAX: usize = HEAD + PART;
-/// Most parts sent and not yet acknowledged.
+/// Parts sent and not yet acknowledged, at most, on a path nothing is known about.
 pub const BURST: u32 = 16;
-/// The first wait before unacknowledged parts are sent again, in milliseconds.
+/// The smallest window, after losses.
+pub const WINDOW_MIN: u32 = 2;
+/// Parts the window grows by with each message that crossed without a wait running out.
+pub const GROW: u32 = 8;
+/// The wait before unacknowledged parts are sent again on a path nothing is known about, in milliseconds.
 pub const RTO_MS: i64 = 250;
+/// The shortest wait, however fast the path: the other end may be busy for a while before it acknowledges.
+pub const RTO_MIN_MS: i64 = 100;
 /// The longest wait.
 pub const RTO_MAX_MS: i64 = 4_000;
 /// Waits in a row without any acknowledgement before the sender gives up.
@@ -144,6 +157,66 @@ fn all(count: u8) -> u64 {
     }
 }
 
+/// What one end has learnt about the session's path: how many parts to keep unacknowledged, and how long an
+/// acknowledgement takes. It outlives an exchange; a [`Server`] keeps its own, a device passes it from one
+/// [`Call`] to the next ([`Call::path`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Path {
+    window: u32,
+    /// Smoothed time to a first acknowledgement and its variation, in milliseconds; 0: none timed yet.
+    srtt: i64,
+    var: i64,
+}
+
+impl Default for Path {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Path {
+    pub const fn new() -> Path {
+        Path { window: BURST, srtt: 0, var: 0 }
+    }
+
+    /// Parts kept unacknowledged at most.
+    pub fn window(&self) -> u32 {
+        self.window
+    }
+
+    /// The first wait of a message, in milliseconds.
+    pub fn wait_ms(&self) -> i64 {
+        if self.srtt == 0 {
+            RTO_MS
+        } else {
+            self.srtt.saturating_add(self.var.saturating_mul(4)).clamp(RTO_MIN_MS, RTO_MAX_MS)
+        }
+    }
+
+    /// The smoothed time to a first acknowledgement, once one was timed.
+    pub fn round_trip_ms(&self) -> Option<i64> {
+        (self.srtt > 0).then_some(self.srtt)
+    }
+
+    fn timed(&mut self, ms: i64) {
+        let ms = ms.clamp(1, RTO_MAX_MS);
+        if self.srtt == 0 {
+            (self.srtt, self.var) = (ms, ms / 2);
+        } else {
+            self.var = (3 * self.var + (self.srtt - ms).abs()) / 4;
+            self.srtt = (7 * self.srtt + ms) / 8;
+        }
+    }
+
+    fn crossed(&mut self) {
+        self.window = self.window.saturating_add(GROW).min(PARTS as u32);
+    }
+
+    fn lost(&mut self) {
+        self.window = (self.window / 2).max(WINDOW_MIN);
+    }
+}
+
 /// One side sending a message with its bulk data.
 #[derive(Clone, Copy, Debug)]
 struct Outgoing {
@@ -157,16 +230,22 @@ struct Outgoing {
     rto: i64,
     deadline: i64,
     tries: u8,
+    /// When the first part went out; `None` before that.
+    started: Option<i64>,
+    /// The first acknowledgement has come.
+    answered: bool,
+    /// A wait ran out for this message.
+    resent: bool,
 }
 
 impl Outgoing {
-    fn new(exchange: u32, message: usize, total: usize) -> Result<Outgoing, Error> {
+    fn new(exchange: u32, message: usize, total: usize, path: &Path) -> Result<Outgoing, Error> {
         if total == 0 || total > STREAM_MAX || message > total {
             return Err(Error::TooLarge);
         }
         let message = u16::try_from(message).map_err(|_| Error::TooLarge)?;
         let count = u8::try_from(total.div_ceil(PART)).map_err(|_| Error::TooLarge)?;
-        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, rto: RTO_MS, deadline: 0, tries: 0 })
+        Ok(Outgoing { exchange, total, message, count, acked: 0, sent: 0, rto: path.wait_ms(), deadline: 0, tries: 0, started: None, answered: false, resent: false })
     }
 
     fn done(&self) -> bool {
@@ -181,17 +260,25 @@ impl Outgoing {
         (self.in_flight() > 0).then_some(self.deadline)
     }
 
-    fn ack(&mut self, held: u64, now: i64) {
+    fn ack(&mut self, held: u64, now: i64, path: &mut Path) {
         let new = held & all(self.count) & !self.acked;
         if new != 0 {
+            if let (false, false, Some(t)) = (self.answered, self.resent, self.started) {
+                path.timed(now.saturating_sub(t));
+            }
+            self.answered = true;
             self.acked |= new;
             self.sent |= new;
-            (self.tries, self.rto, self.deadline) = (0, RTO_MS, now.saturating_add(RTO_MS));
+            (self.tries, self.rto) = (0, path.wait_ms());
+            self.deadline = now.saturating_add(self.rto);
+            if self.done() && !self.resent {
+                path.crossed();
+            }
         }
     }
 
     /// The next frame to send now, if any: the lowest part neither acknowledged nor sent in this wait.
-    fn next(&mut self, now: i64, answer: bool, stream: &[u8], out: &mut [u8]) -> Result<Option<usize>, Error> {
+    fn next(&mut self, now: i64, answer: bool, stream: &[u8], out: &mut [u8], path: &mut Path) -> Result<Option<usize>, Error> {
         if self.done() {
             return Ok(None);
         }
@@ -202,11 +289,14 @@ impl Outgoing {
             self.tries += 1;
             self.sent = self.acked;
             self.rto = self.rto.saturating_mul(2).min(RTO_MAX_MS);
+            self.resent = true;
+            path.lost();
         }
         let waiting = !self.sent & all(self.count);
-        if waiting == 0 || self.in_flight() >= BURST {
+        if waiting == 0 || self.in_flight() >= path.window {
             return Ok(None);
         }
+        self.started.get_or_insert(now);
         let index = waiting.trailing_zeros();
         let from = index as usize * PART;
         let bytes = stream.get(..self.total).and_then(|s| s.get(from..(from + PART).min(self.total))).ok_or(Error::TooLarge)?;
@@ -292,6 +382,7 @@ enum Served {
 pub struct Server {
     exchange: u32,
     state: Served,
+    path: Path,
 }
 
 impl Default for Server {
@@ -302,7 +393,12 @@ impl Default for Server {
 
 impl Server {
     pub const fn new() -> Server {
-        Server { exchange: 0, state: Served::Idle }
+        Server { exchange: 0, state: Served::Idle, path: Path::new() }
+    }
+
+    /// What this end has learnt about the path to the device.
+    pub fn path(&self) -> Path {
+        self.path
     }
 
     /// The exchange under way or last seen (0: none yet).
@@ -342,7 +438,7 @@ impl Server {
             }
             Frame::Ack { answer: true, exchange, held } => match &mut self.state {
                 Served::Answering(parts, out) if exchange == self.exchange => {
-                    out.ack(held, now);
+                    out.ack(held, now, &mut self.path);
                     if out.done() {
                         self.state = Served::Over(*parts);
                     }
@@ -361,7 +457,7 @@ impl Server {
     /// began.
     pub fn answer(&mut self, message: usize, total: usize) -> Result<(), Error> {
         let Served::Running(held) = self.state else { return Err(Error::Unexpected) };
-        self.state = Served::Answering(held, Outgoing::new(self.exchange, message, total)?);
+        self.state = Served::Answering(held, Outgoing::new(self.exchange, message, total, &self.path)?);
         Ok(())
     }
 
@@ -370,7 +466,7 @@ impl Server {
     /// [`Error::Timeout`] once, when the device stopped acknowledging: the exchange is then over.
     pub fn poll(&mut self, now: i64, answer: &[u8], out: &mut [u8]) -> Result<Option<usize>, Error> {
         let Served::Answering(held, o) = &mut self.state else { return Ok(None) };
-        let r = o.next(now, true, answer, out);
+        let r = o.next(now, true, answer, out, &mut self.path);
         if r.is_err() {
             self.state = Served::Over(*held);
         }
@@ -392,24 +488,31 @@ pub struct Call {
     out: Outgoing,
     inc: Incoming,
     given: bool,
+    path: Path,
 }
 
 impl Call {
     /// Begin exchange `exchange` (1 upward, higher than every one before it in this session): the request's
     /// message is the first `message` bytes of the caller's request buffer and its bulk data follows, `total`
-    /// bytes in all.
-    pub fn new(exchange: u32, message: usize, total: usize) -> Result<Call, Error> {
+    /// bytes in all. `path` is what the session's calls before this one learnt ([`Call::path`]); [`Path::new`]
+    /// for the first.
+    pub fn new(exchange: u32, message: usize, total: usize, path: Path) -> Result<Call, Error> {
         if exchange == 0 {
             return Err(Error::Unexpected);
         }
-        Ok(Call { out: Outgoing::new(exchange, message, total)?, inc: Incoming::default(), given: false })
+        Ok(Call { out: Outgoing::new(exchange, message, total, &path)?, inc: Incoming::default(), given: false, path })
+    }
+
+    /// What is known about the path now, for the session's next call.
+    pub fn path(&self) -> Path {
+        self.path
     }
 
     /// The next frame to send to the node now; `None` when there is none. Call until `None` at the start, after
     /// every [`Call::receive`] and when [`Call::deadline`] has come. [`Error::Timeout`] when the node stopped
     /// acknowledging the request.
     pub fn poll(&mut self, now: i64, request: &[u8], out: &mut [u8]) -> Result<Option<usize>, Error> {
-        self.out.next(now, false, request, out)
+        self.out.next(now, false, request, out, &mut self.path)
     }
 
     /// Take a frame from the node. `answer` is where the answer is put together.
@@ -417,12 +520,12 @@ impl Call {
         let mine = self.out.exchange;
         match Frame::parse(frame)? {
             Frame::Ack { answer: false, exchange, held } if exchange == mine => {
-                self.out.ack(held, now);
+                self.out.ack(held, now, &mut self.path);
                 Ok(Taken { reply_len: 0, whole: None })
             }
             Frame::Part { answer: true, exchange, index, count, message, bytes } if exchange == mine => {
                 // The node answers only a request it holds whole.
-                self.out.ack(u64::MAX, now);
+                self.out.ack(u64::MAX, now, &mut self.path);
                 self.inc.take(index, count, message, bytes, answer)?;
                 let reply_len = write_ack(true, mine, self.inc.held, reply)?;
                 let whole = if self.given { None } else { self.inc.whole().transpose()? };

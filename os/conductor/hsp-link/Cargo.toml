@@ -3,7 +3,7 @@
 # its bulk data, more than one record holds, so it is cut in parts; a part that is lost is sent again. Sans-IO:
 # it reads and writes the bytes of a record's plaintext and is told the time. No alloc, no unsafe. It does not
 # encrypt or authenticate: the HTP v2 session under it does. Shared by the node and the client core. A draft: it
-# has had no external review and has no congestion control beyond a fixed burst.
+# has had no external review, and its window is a simple rule, not a studied congestion control.
 [package]
 name = "hsp-link"
 version = "0.0.26"
