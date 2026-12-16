@@ -998,7 +998,7 @@ Blocked; both are tests).
 | credentials | `credential-drills` | 14 | drill: `blocked-no-key`, `gateway-no-token`, `gateway-token-leak`, `blocked-unauthorised` |
 | credentials | `checkpoint-keys` | checked now | `traces/checkpoints/keys/checkpoint_ed.pk` and `checkpoint_slh.pk` committed (A4) |
 | execution | `factory-run` | 30 | a live factory `run.ended` |
-| execution | `limit-drills` | 14 | drill: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend` |
+| execution | `limit-drills` | 14 | drill: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend`, `blocked-daily-cap`, `blocked-concurrency`, `blocked-exhausted` |
 | execution | `kill-switch` | 90 | a live `run.blocked` whose reason names the kill switch (phase 10) |
 | traceability | `factory-trace-archived` | 14 | an archived factory or heal trace (A3) |
 | traceability | `ci-trace` | 14 | a trace of kind `ci` (A1) |

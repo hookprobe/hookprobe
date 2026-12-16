@@ -69,7 +69,7 @@ EXPIRY = {
     #                                blocked-unauthorised
     "checkpoint-keys": None,       # the checkpoint public keys are committed
     "factory-run": 30,             # a live factory run that reached run.ended
-    "limit-drills": 14,            # drill: turn-limit, tool-call-limit, blocked-cap, blocked-spend
+    "limit-drills": 14,            # drill: turn-limit, tool-call-limit, blocked-cap, blocked-spend, blocked-daily-cap, blocked-concurrency, blocked-exhausted
     "kill-switch": 90,             # a live run.blocked by the kill switch (phase 10)
     "factory-trace-archived": 14,  # an archived factory or heal trace
     "ci-trace": 14,                # a CI trace (gap A1)
@@ -109,7 +109,8 @@ BLOCKING = ("security", "evidence")       # a failed check here is Blocked
 DRILL_SETS = {
     "tamper-drills": ("gate-tampers-fixture", "gate-tampers-late"),
     "credential-drills": ("blocked-no-key", "gateway-no-token", "gateway-token-leak", "blocked-unauthorised"),
-    "limit-drills": ("turn-limit", "tool-call-limit", "blocked-cap", "blocked-spend"),
+    "limit-drills": ("turn-limit", "tool-call-limit", "blocked-cap", "blocked-spend",
+                     "blocked-daily-cap", "blocked-concurrency", "blocked-exhausted"),
     "recovery-drills": ("trace-upload-lost", "review-crash", "claim-issue-unreadable", "blocked-overlap-unreadable"),
 }
 TASK_TYPES = ("docs-fix", "mc-ui-fix", "cleanup", "heal")
