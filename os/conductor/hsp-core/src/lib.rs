@@ -398,6 +398,18 @@ fn oid(namespace: u8, id: u32) -> u64 {
     (u64::from(namespace) << 32) | u64::from(id)
 }
 
+/// The generation of object `id`, if it is newer than `base` and is what a commit of `hashes` and `manifest`
+/// makes: as many chunks, their Merkle root, the same manifest.
+fn made<D: BlockDev>(fs: &mut Fs<'_, D>, id: u64, base: u64, hashes: &[[u8; 32]], manifest: &[u8]) -> Result<Option<u64>, FsError> {
+    let Some(info) = fs.object(id)? else { return Ok(None) };
+    if info.generation <= base || info.chunks != hashes.len() || info.merkle_root != object::merkle_root(hashes) {
+        return Ok(None);
+    }
+    let mut m = [0u8; MANIFEST_MAX];
+    let n = fs.read_manifest(id, &mut m)?;
+    Ok(same(m.get(..n).unwrap_or(&[]), manifest).then_some(info.generation))
+}
+
 /// HMAC-SHA256 (RFC 2104) over the parts, one after another.
 fn mac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
     let mut k = [0u8; 64];
@@ -1072,20 +1084,11 @@ impl<'c> Core<'c> {
                 let Some(i) = self.transfer(transfer, device, token) else {
                     // The node does not know the transfer (a restart, a time-out): a client sending again a commit
                     // that was made gets the same answer, if the object is what it sends.
-                    let root = fs.generation();
-                    let same_object = step(fs, |fs| {
-                        let Some(info) = fs.object(id)? else { return Ok(None) };
-                        if info.generation <= base || info.chunks != hashes.len() || info.merkle_root != object::merkle_root(hashes) {
-                            return Ok(None);
-                        }
-                        let mut m = [0u8; MANIFEST_MAX];
-                        let n = fs.read_manifest(id, &mut m)?;
-                        Ok(same(m.get(..n).unwrap_or(&[]), manifest).then_some(info.generation))
-                    })?;
-                    return match same_object {
-                        Some(generation) => commit_answer(out, generation, root),
-                        None => Err(refuse(code::BAD_TRANSFER)),
-                    };
+                    let Some(generation) = step(fs, |fs| made(fs, id, base, hashes, manifest))? else { return Err(refuse(code::BAD_TRANSFER)) };
+                    // The object may be in memory only (its commit was refused before it reached the device):
+                    // it is committed before it is answered. Nothing happens if it is on the device already.
+                    step(fs, |fs| fs.commit())?;
+                    return commit_answer(out, generation, fs.generation());
                 };
                 let t = self.transfers.get(i).copied().flatten().ok_or(refuse(code::BAD_TRANSFER))?;
                 if let Some((generation, root)) = t.done {
@@ -1098,16 +1101,22 @@ impl<'c> Core<'c> {
                     Stage::Built(g) => g,
                     _ => {
                         let current = step(fs, |fs| Ok(fs.object(id)?.map_or(0, |i| i.generation)))?;
-                        if current != base {
-                            return Err(Stop::Refuse(Refuse(code::CONFLICT, Some(current))));
-                        }
-                        let g = loop {
-                            match step(fs, |fs| fs.commit_object_step(id, t.id, hashes, manifest)) {
-                                Ok(Some(g)) => break g,
-                                Ok(None) => {}
-                                Err(Stop::Refuse(Refuse(code::NOT_FOUND, _))) => return Err(refuse(code::INCOMPLETE)),
-                                Err(e) => return Err(e),
+                        let g = if current == base {
+                            loop {
+                                match step(fs, |fs| fs.commit_object_step(id, t.id, hashes, manifest)) {
+                                    Ok(Some(g)) => break g,
+                                    Ok(None) => {}
+                                    Err(Stop::Refuse(Refuse(code::NOT_FOUND, _))) => return Err(refuse(code::INCOMPLETE)),
+                                    Err(e) => return Err(e),
+                                }
                             }
+                        } else if current == base.saturating_add(1) && step(fs, |fs| made(fs, id, base, hashes, manifest))?.is_some() {
+                            // This commit sent again after the node built the object and was refused at the
+                            // commit below (the device did not take it): the object is there, in memory only.
+                            // It is not a conflict with itself; it is committed now.
+                            current
+                        } else {
+                            return Err(Stop::Refuse(Refuse(code::CONFLICT, Some(current))));
                         };
                         work.stage = Stage::Built(g);
                         g
@@ -1146,9 +1155,11 @@ impl<'c> Core<'c> {
                         work.stage = Stage::Deleted;
                     }
                 }
-                // Already gone (a delete sent again): the same result, with nothing to commit.
+                // Already gone (a delete sent again): the same result. The commit runs then too: the object may
+                // be gone in memory only, by a delete whose commit was refused before it reached the device, and
+                // an answer must not say more than the device holds. With nothing changed it does nothing.
+                step(fs, |fs| fs.commit())?;
                 if matches!(work.stage, Stage::Deleted) {
-                    step(fs, |fs| fs.commit())?;
                     // Counted once: a delete sent again finds nothing and does not come here.
                     self.count(device, now, Some((ns, object)), |a| a.deleted = a.deleted.saturating_add(1));
                 }
