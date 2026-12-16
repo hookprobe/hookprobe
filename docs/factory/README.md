@@ -923,6 +923,34 @@ an unreadable issue list files nothing. The job holds `GITHUB_TOKEN` only, with 
 (the runs and their trace artifacts), `pull-requests: read` (merged state) and `issues: write`; no model, no
 commit. Tests: `tools/factory/tests/test_metrics_issue.py`.
 
+## Gaps seen live (phase 6)
+
+**Built 2026-12-16.** `tools/factory/liveness.py` reads the record and says, for each gap that is built but not yet
+seen live (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1–E5 of
+[gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 6), whether it has happened:
+
+    python3 -I tools/factory/liveness.py check --offline            # files only: archive, committed traces, checkpoints
+    python3 -I tools/factory/liveness.py check [--since 2026-12-15] # adds read-only gh (run history, PRs, issues)
+    python3 -I tools/factory/liveness.py check --json
+
+A rule prints `seen` only with its evidence (a trace id and event id, a run id and job, a PR or issue number, or a
+file), otherwise `not yet` with what would close it. Nothing is inferred: reconstructed and `not_recorded` events
+are never evidence, and a trace file that does not validate is left out and listed. `not checked` means the rule
+needs GitHub and `--offline` was given (E4, E5); `present, not verified here` means a checkpoint exists but
+`heqk-sign` or the public keys were not found (A4). S3 is **not observable from the record**: `tool.completed`
+keeps only the tool's name, an input digest and whether it failed (ADR 0085 D2), so a refusal of a path outside
+the worktree cannot be told from any other failed call; the rule prints the count of failed file-tool calls instead.
+What each rule reads: S1 `judge` events then a `regate` `job.started` in one trace (online: a factory or heal run
+whose `judge` job finished before `regate` started); O2 `run.blocked` with `issue_pr`; O3 `guard.checked`, actor
+`guard:overlap`, in `propose`; O5 `human.merged`/`human.closed` in an archived `append.jsonl`; O6 "Files the issue
+did not name:" in a stored `pr_body` (online: a `factory/*` PR body); A1 a trace of kind `ci`, `metal` or `release`;
+A3 an archive index file (online: a merged `factory/archive-*` PR); A4 `checkpoint.py verify` exit 0; E1 a heal
+trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `turns`/`tool_calls`; E3 a failed
+`gate.ran` of `gate:eval:<type>`; E4 a successful scheduled `factory-cleanup.yml` run; E5 the bot's
+`<!-- factory-metrics 2026-12 -->` issue (the first report with traced runs, filed on 2027-01-01).
+The monthly report carries the offline result as section 7, "Gaps seen live". Tests:
+`tools/factory/tests/test_liveness.py`.
+
 ## Signed checkpoints (ADR 0085 A1.2)
 
 **Built 2026-12-15; not yet signed by the operator.** A monthly checkpoint names every archived trace of the month

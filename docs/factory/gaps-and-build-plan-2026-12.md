@@ -238,7 +238,9 @@ left, re-checked against `main` on 2026-12-16:
 | Operator | S4 (token scope), ADR 0088 open items 1–2, O4's live proof (re-label an issue that has an open proposal), the checkpoint key and first signature (A4), the history rewrite of three co-author lines, the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
 
 ### Phase 6 — liveness: detect "seen live" from the record (S1 … A4, E1–E5)
-`tools/factory/liveness.py`: for each gap that is built but not seen live, a rule over the archived and committed
+**Built 2026-12-16** (`tools/factory/liveness.py check`, section 7 of the monthly report; see the
+[README](README.md#gaps-seen-live-phase-6)); on that day every row was `not yet`, E4/E5 included (online), and S3
+is reported as not observable from the record. Was: `tools/factory/liveness.py`: for each gap that is built but not seen live, a rule over the archived and committed
 traces and the read-only run history that names the evidence that would close it (for example S1: a `factory.yml`
 run whose `judge` job emitted its events; O3: a `guard.checked` event with actor `guard:overlap`; A3: a merged
 archive pull request; A4: a `checkpoints/<YYYY-MM>.json` that verifies). It prints, per gap, `seen` with the run or
