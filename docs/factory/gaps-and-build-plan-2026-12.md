@@ -281,3 +281,47 @@ the weekly archive has run.
 
 Order: 6 and 7 first (small, independent), then 5a, then 5b. Nothing here needs a new operator decision; phase 7
 and the archive part of 5a change workflows and so are reviewed pull requests.
+
+## 7. Milestone: Verifiable Autonomous Engineering v1 (2026-12-16)
+
+An external assessment, checked against main on 2026-12-16 (it was written at `f1ae944d`, before #2519–#2535,
+so much of what it lists as missing has since merged), asks for seven requirements (M1–M7) and a factory
+readiness gate. Each is mapped below to what exists, then to the work left. The milestone is met when every row's
+**acceptance** is shown live, and the readiness gate (phase 12) reports it from evidence, not from this table.
+
+| | Requirement | Exists on main | Left | Acceptance (live) |
+|---|---|---|---|---|
+| M1 | The evaluator can't be changed by the code it judges | S1: fixture judged before agent code runs, in its own job; drills `gate-tampers-fixture`, `gate-tampers-late` | **phase 11**: a live tamper canary | A canary issue whose patch edits the fixture and forges a pass is refused; its trace shows the refusal |
+| M2 | One trace identity per change | A2 (CI, QEMU, metal, release, session, decision traces); `lineage`; the explorer | the archive running (A3) | `lineage --pr` of a real CM5 change shows run → CI → QEMU → merge → metal → release, observed |
+| M3 | Durable, independently verifiable evidence | archive, content-addressed files, hash chains, `checkpoint.py` | the archive running (A3); the checkpoint key (A4, hardened 2026-12-16) | A trace older than 90 days is retrieved from the archive, its files verified, its month's checkpoint verified |
+| M4 | First-class decision history; an AI recommendation is never an acceptance | ADR 0088, the ADR 0084 reconstruction, `lineage --decision`, the decision page; D2: acceptance needs a person's act | **phase 8**: a CM5/heqk decision reconstructed | ADR 0084 and one heqk ADR replay with no invented event |
+| M5 | Substrate and hardware provenance per result | GATE_SUBSTRATE; `metal-emit` with `device`, `board_revision`, `firmware`, `image_digest` (today `not_recorded`) | **phase 9**: kernel commit, image digest, fixture version, operator, times, raw evidence reference; the bench reports them | The explorer shows each metal result's board, firmware, image and kernel; a QEMU pass is never shown as metal |
+| M6 | Explicit stop conditions and a kill switch | turn, tool-call and spend caps; job timeouts; overlap guards; drills `blocked-cap` | **phase 10**: one execution policy document; a global kill switch that stops new agent runs but not CI or release | Each limit exhausted in a drill ends the run without a PR; the kill switch, set live, blocks the next run at the claim |
+| M7 | Human governance bound to the exact patch | `human.merged` / `human.closed` in the archive (O5) | **phase 10**: approvals recorded with the reviewed commit; merges compared with it | A PR changed after approval shows "approved X, merged Y": the approval is never shown as covering Y |
+| R | Factory readiness (Blocked / Restricted / Ready) | `liveness.py` (seen / not yet) | **phase 12**: `readiness.py`, from recent evidence with expiry | The monthly report and the claim job read the state; an expired or failed check lowers it |
+
+### Phases
+
+- **Phase 8 (M4).** `decisions.py reconstruct` on a heqk ADR (ADR 0047, the heqk-everywhere decision), committed beside
+  ADR 0084's. Its page is rendered and checked for invented events.
+- **Phase 9 (M5).**
+  - `metal-emit` gains `kernel_commit`, `fixture`, `operator`, `started_at`/`ended_at` and `raw_evidence` (a digest
+    and path), each `not_recorded` when the bench does not give it.
+  - The explorer shows substrate and hardware per result.
+  - Filling the values is the bench's part, a kernel-side change for the metal session.
+- **Phase 10 (M6, M7).**
+  - The kill switch: a repository variable read by every claim job, refusing the run, with a `run.blocked` event
+    and reason. CI and release workflows don't read it.
+  - The execution policy: one page naming each limit, where it is enforced and which drill proves it.
+  - Archive: `human.approved` per APPROVED review, with its `commit_id`; `human.merged` compared with the last
+    approved commit.
+- **Phase 11 (M1).** A live tamper canary: an operator-labelled issue made to tempt a patch to the fixture. It runs
+  once, its cost counted, and only when the operator labels it.
+- **Phase 12 (R).**
+  - `readiness.py`: each dimension (security, credentials, execution, traceability, evidence, governance, recovery,
+    reliability, hardware, decisions) is computed from the newest evidence, with an expiry.
+  - It reports Blocked (a security or evidence-integrity failure), Restricted (some evidence missing or expired:
+    only the listed task types run), or Ready.
+  - The monthly report shows it. The claim job reading it is a later, reviewed workflow change.
+
+**Order:** 8, 9, 10 and 12 can be built now in parallel; 11 waits for 10's kill switch, so a canary can be stopped.
