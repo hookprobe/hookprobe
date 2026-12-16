@@ -17,7 +17,7 @@ this page does not replace them.
 | 4 | `FACTORY_DENYLIST` secret, if CI writes decision records | operator, GitHub settings | not set | the secret exists and the collect step passes it (one workflow line, in #2554's body) |
 | 5 | Kill switch: one controlled blocked run, then restore | operator | **run 2026-12-16** (factory-probe.yml run 49880717146: `gate` refused, `probe` skipped, trace `run.blocked` "kill switch: FACTORY_AGENTS=off", no model call; switch restored to `on`); closes when the weekly archive collects it | an archived `factory-probe.yml` trace with `run.blocked` (kill switch) and no model call |
 | 6 | S4 token permissions and expiry | operator, GitHub settings | not confirmed | the operator's confirmation recorded in the plan's S4 row |
-| 7 | Immutable-history decision | operator (ADR) | proposed: ADR 0085 A3.2 | A3 merged |
+| 7 | Immutable-history decision | operator (ADR) | **done**: ADR 0085 A3.2 accepted 2026-12-16 (#2564) | A3 merged |
 | 8 | Phase 13: tool-permission probe | operator | not run | liveness S3 **seen**; readiness `tool-confinement` current |
 | 9 | Phase 11: tamper canary | operator | not run | liveness M1 **seen**; readiness `tamper-canary` current |
 | 10 | Phase 15: review the canary-branch change, then the heal drill | operator + engineering | change not yet reviewed | the gated change merged, then a drill whose trace shows all ten steps |
@@ -87,7 +87,7 @@ A token's real permissions cannot be read from the repository. Check them in Git
 
 ## 7. History
 
-ADR 0085 Amendment A3.2 (proposed) makes the decision: traces, appends, indexes and checkpoints keep the commit ids
+ADR 0085 Amendment A3.2 (accepted 2026-12-16, #2564) makes the decision: traces, appends, indexes and checkpoints keep the commit ids
 they recorded. A rewrite never authorizes editing them. Each rewrite publishes a mapping instead, as
 [traces/README.md](traces/README.md) does for 2026-12-14. Whether to rewrite history again stays a separate
 operator decision.
