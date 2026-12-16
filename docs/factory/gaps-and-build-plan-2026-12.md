@@ -235,7 +235,7 @@ left, re-checked against `main` on 2026-12-16:
 | Waits on an event | E1–E5 | nothing to build | the event; phase 6 records when it happened |
 | Buildable now | B3 (the schema-1 Cortex feed `ci_to_cortex.py` still runs in `ci.yml` g1 and `nightly.yml`; ADR 0085 A2.2 says `ci-emit` replaces it) | open | **phase 7** |
 | Buildable now | A5 (decision → implementation → test → release is not one query), A6 (no cross-run explorer), ADR 0088 D5 (decision replay) | A5 built 2026-12-16 (phase 5a: `trace.py lineage --decision`, decision traces archived weekly), not yet seen live; A6 and D5 built 2026-12-16 (phase 5b: `view.py index DIR... --render`, `view.py decision`), checked on the committed traces in headless Chromium | **phase 5a, 5b** below |
-| Operator | S4 (token scope), ADR 0088 open items 1–2, O4's live proof (re-label an issue that has an open proposal), the checkpoint key and first signature (A4), the history rewrite of three co-author lines, the `cortex_emit.py` prompt capture (keep or drop) | — | the operator |
+| Operator | S4 (token scope), ADR 0088 open items 1–2, O4's live proof (re-label an issue that has an open proposal), the checkpoint key and first signature (A4), the history rewrite of three co-author lines (the `cortex_emit.py` prompt capture: retired 2026-12-16, intent/change/gate/ingest removed, redgate kept without command text) | — | the operator |
 
 ### Phase 6 — liveness: detect "seen live" from the record (S1 … A4, E1–E5)
 **Built 2026-12-16** (`tools/factory/liveness.py check`, section 7 of the monthly report; see the

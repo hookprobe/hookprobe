@@ -25,23 +25,15 @@ MARK = "ZQX-SECRET-MARKER-7731"
 RAW_SID = "4f1c2a90-0000-4000-8000-" + "a" * 12
 REPO = "hookprobe/hookprobe"
 
-# .claude/settings.json before A2.4: these entries must stay byte for byte as they are.
+# .claude/settings.json: the one Product Cortex entry kept (the red-action notice, ADR 0084), byte for byte. Its
+# intent, change, gate and ingest entries were retired 2026-12-16.
 CORTEX = '"$CLAUDE_PROJECT_DIR/.claude/hooks/cortex-emit.sh"'
+CORTEX_SH = os.path.join(ROOT, ".claude", "hooks", "cortex-emit.sh")
 OLD_HOOKS = {
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{CORTEX} intent"}]}],
-    "PostToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit",
-                     "hooks": [{"type": "command", "command": f"{CORTEX} change"}]},
-                    {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{CORTEX} gate"}]}],
     "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": f"{CORTEX} redgate"}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": f"{CORTEX} ingest"}]}],
 }
 OLD_LINES = [
-    '          { "type": "command", "command": "\\"$CLAUDE_PROJECT_DIR/.claude/hooks/cortex-emit.sh\\" intent" }',
-    '          { "type": "command", "command": "\\"$CLAUDE_PROJECT_DIR/.claude/hooks/cortex-emit.sh\\" change" }',
-    '          { "type": "command", "command": "\\"$CLAUDE_PROJECT_DIR/.claude/hooks/cortex-emit.sh\\" gate" }',
     '          { "type": "command", "command": "\\"$CLAUDE_PROJECT_DIR/.claude/hooks/cortex-emit.sh\\" redgate" }',
-    '          { "type": "command", "command": "\\"$CLAUDE_PROJECT_DIR/.claude/hooks/cortex-emit.sh\\" ingest" }',
-    '        "matcher": "Write|Edit|MultiEdit|NotebookEdit",',
 ]
 
 
@@ -329,15 +321,47 @@ class Settings(unittest.TestCase):
         for event, entries in OLD_HOOKS.items():
             for e in entries:
                 self.assertIn(e, hooks[event], event)
-        self.assertEqual(hooks["UserPromptSubmit"], OLD_HOOKS["UserPromptSubmit"])
         self.assertEqual(hooks["PreToolUse"], OLD_HOOKS["PreToolUse"])
-        self.assertEqual(hooks["Stop"], OLD_HOOKS["Stop"])
-        self.assertEqual(hooks["PostToolUse"][:2], OLD_HOOKS["PostToolUse"])
+        cortex = [h["command"] for es in hooks.values() for e in es for h in e["hooks"] if "cortex-emit" in h["command"]]
+        self.assertEqual(cortex, [f"{CORTEX} redgate"])   # intent, change, gate and ingest retired 2026-12-16
         self.assertEqual(hooks["SessionStart"], [{"hooks": [{"type": "command", "command": session_cmd("start")}]}])
-        self.assertEqual(hooks["PostToolUse"][2:], [{"matcher": "Bash", "hooks": [{"type": "command",
+        self.assertEqual(hooks["PostToolUse"], [{"matcher": "Bash", "hooks": [{"type": "command",
                                                                                    "command": session_cmd("bash")}]}])
         self.assertEqual(hooks["SessionEnd"], [{"hooks": [{"type": "command", "command": session_cmd("end")}]}])
-        self.assertEqual(set(hooks), set(OLD_HOOKS) | {"SessionStart", "SessionEnd"})
+        self.assertEqual(set(hooks), set(OLD_HOOKS) | {"SessionStart", "PostToolUse", "SessionEnd"})
+
+
+class CortexHook(unittest.TestCase):
+    """The kept red-action notice records the pattern, never the command; the retired modes write nothing."""
+
+    def run_hook(self, mode, payload):
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=d)
+            p = subprocess.run(["bash", CORTEX_SH, mode], input=json.dumps(payload), capture_output=True, text=True,
+                               env=env, timeout=30)
+            self.assertEqual(p.returncode, 0)
+            log = os.path.join(d, ".claude", "cortex", "events.jsonl")
+            return open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+
+    def test_retired_modes_write_nothing(self):
+        marker = "MARKER-prompt-7f3a"
+        for mode, payload in (("intent", {"prompt": marker, "session_id": "s"}),
+                              ("change", {"tool_name": "Write", "tool_input": {"file_path": f"/x/{marker}"}}),
+                              ("gate", {"tool_name": "Bash", "tool_input": {"command": f"cargo test {marker}"}}),
+                              ("ingest", {})):
+            self.assertEqual(self.run_hook(mode, payload), "", mode)
+
+    def test_redgate_records_the_pattern_not_the_command(self):
+        secret = "ghp_MARKERtoken1234"
+        out = self.run_hook("redgate", {"tool_name": "Bash", "session_id": "abc",
+                                        "tool_input": {"command": f"TOKEN={secret} dd if=x.img of=/dev/sdb bs=4M"}})
+        ev = json.loads(out.strip())
+        self.assertEqual((ev["kind"], ev["summary"], ev["detail"]), ("red_action", "RED: block-device-write", ""))
+        self.assertNotIn(secret, out)
+        self.assertNotIn("/dev/sdb", out)
+
+    def test_redgate_ignores_ordinary_commands(self):
+        self.assertEqual(self.run_hook("redgate", {"tool_name": "Bash", "tool_input": {"command": "git status"}}), "")
 
 
 if __name__ == "__main__":
