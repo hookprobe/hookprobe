@@ -323,5 +323,16 @@ readiness gate. Each is mapped below to what exists, then to the work left. The 
   - It reports Blocked (a security or evidence-integrity failure), Restricted (some evidence missing or expired:
     only the listed task types run), or Ready.
   - The monthly report shows it. The claim job reading it is a later, reviewed workflow change.
+  - **Built 2026-12-16** (`tools/factory/readiness.py check`, section 8 of the monthly report; 24 checks in ten
+    dimensions, the expiry table and the exit codes 0 / 10 / 20 in the [README](README.md#factory-readiness-phase-12));
+    not read by any workflow yet. On that day it reported **Restricted** (exit 10), offline and online, nothing
+    expired or failed. With a fresh drill log (48 scenarios passed, self-test 56 of 56) and read-only gh, 9 of 24
+    checks were current (the trace store, the newest factory run, the four drill sets, the drill suite, the
+    November metrics issue #2481, ADR 0084's decision trace) and 15 missing: evaluator isolation (no judge-job
+    trace archived yet), the checkpoint keys and a verified checkpoint, the kill switch and approval binding (phase
+    10), the archive (freshness, integrity, archived factory and CI traces, the person's merge), the heal loop, a
+    scheduled cleanup run, metal trace and provenance (phase 9), and ADR 0047's decision trace (phase 8). Task
+    types that may run under Restricted: docs-fix, mc-ui-fix, cleanup (each fixture's last live result,
+    2026-12-14/15, within 30 days); heal may not (it has no evaluation fixture).
 
 **Order:** 8, 9, 10 and 12 can be built now in parallel; 11 waits for 10's kill switch, so a canary can be stopped.
