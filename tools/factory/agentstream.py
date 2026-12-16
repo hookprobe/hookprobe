@@ -163,9 +163,11 @@ def _signal_group(p, sig, group: bool) -> None:
 
 
 def run_stream(cmd: list, cwd: str, env: dict, timeout: float, max_tool_calls: int, trace: dict = None,
-               grace: float = DEFAULT_GRACE, popen=subprocess.Popen) -> dict:
+               grace: float = DEFAULT_GRACE, popen=subprocess.Popen, observer=None) -> dict:
     """Start `cmd` (which must already carry FLAGS and its --max-turns) in a process group of its own, read its
-    stream, enforce the tool-call limit and the timeout. Returns:
+    stream, enforce the tool-call limit and the timeout. `observer` (optional, trusted code: the tool-permission
+    probe, tools/factory/probe.py) is called with every parsed JSON object of the stream, in order; whatever it
+    raises is ignored, and it changes nothing here. Returns:
 
         result        the final `result` object, or None (a stopped run has none)
         stopped_for   None | "tool_calls" | "timeout"
@@ -245,6 +247,11 @@ def run_stream(cmd: list, cwd: str, env: dict, timeout: float, max_tool_calls: i
             while sum(len(x) for x in text_tail) > TAIL_CAP and len(text_tail) > 1:
                 text_tail.popleft()
             return
+        if observer is not None:
+            try:
+                observer(msg)
+            except Exception:  # noqa: BLE001  (an observer never changes the run)
+                pass
         kind = msg.get("type")
         if kind == "system" and msg.get("subtype") == "init":
             out["init"] = {k: str(msg[k])[:200] for k in ("session_id", "model", "claude_code_version")

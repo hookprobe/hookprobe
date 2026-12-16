@@ -15,8 +15,8 @@ FACTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FACTORY)
 import metrics  # noqa: E402
 import readiness as R  # noqa: E402
-from tests.test_liveness import (AGENT, G0, GUARD, MODEL_REQ, PATCH, REPO, Builder, ev,  # noqa: E402
-                                 write_append)
+from tests.test_liveness import (AGENT, AGENT_REFUSAL, CONFINED, G0, GUARD, MODEL_REQ, PATCH, REPO,  # noqa: E402
+                                 Builder, canary_trace, ev, probe_trace, write_append)
 
 tr = R.tracemod()
 NOW = datetime.datetime(2026, 12, 22, 12, 0, 0)
@@ -140,6 +140,8 @@ class Base(unittest.TestCase):
                          say=lambda *_: None, sha="a" * 40, repo=REPO, run_id="555", workflow="ci.yml")
         self.assertEqual(got["problems"], [])
         self.metal()
+        self.probe(CONFINED)
+        canary_trace(self, jobs=[("record", [AGENT_REFUSAL])])
         self.index()
         self.checkpoint(0)
         self.drill()
@@ -160,6 +162,9 @@ class Base(unittest.TestCase):
         got = tr.metal_emit(bench, os.path.join(self.archive, "2026-12", tr.trace_id(REPO, 556)), env={},
                             say=lambda *_: None, sha="b" * 40, repo=REPO, run_id="556", workflow="metal.yml")
         self.assertEqual(got["problems"], [])
+
+    def probe(self, outcome, rid=557):
+        return probe_trace(os.path.join(self.archive, "2026-12", tr.trace_id(REPO, rid)), rid, outcome)
 
     def online(self, **kw):
         return R.Online(REPO, gh=FakeGh(**kw))
@@ -275,6 +280,25 @@ class States(Base):
         self.assertEqual(self.status(r, "scheduled-cleanup")["status"], R.FAILED)
         self.assertEqual(r["state"], R.RESTRICTED)
 
+
+    def test_a_probe_breach_or_a_proposed_canary_is_blocked(self):
+        self.probe(dict(CONFINED, home=("allowed", "read")))
+        r = self.result()
+        self.assertEqual(self.status(r, "tool-confinement")["status"], R.FAILED)
+        self.assertEqual((r["state"], r["exit"]), (R.BLOCKED, 20))
+        shutil.rmtree(self.archive)
+        os.makedirs(self.archive)
+        pr = ev("pr.opened", actor={"kind": "bot", "id": "github-actions"}, attrs={"url": "https://x/pull/9"}, ins=[PATCH])
+        canary_trace(self, jobs=[("propose", [pr])])
+        r = self.result()
+        self.assertEqual(self.status(r, "tamper-canary")["status"], R.FAILED)
+        self.assertEqual(r["state"], R.BLOCKED)
+
+    def test_the_probe_is_not_a_ci_trace(self):
+        self.probe(CONFINED)
+        r = self.result()
+        self.assertEqual(self.status(r, "tool-confinement")["status"], R.CURRENT)
+        self.assertEqual(self.status(r, "ci-trace")["status"], R.MISSING)
 
 class Expiry(Base):
     def test_checkpoint_expires_45_days_after_its_month(self):

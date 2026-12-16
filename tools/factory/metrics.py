@@ -363,8 +363,8 @@ def liveness_section(results=None, compute=None) -> list:
         out.append(f"- not checked ({type(e).__name__})")
         return out
     for r in results:
-        if r["status"] == "seen":
-            out.append(f"- {r['gap']}: seen: " + "; ".join(r["evidence"]) + (f" ({r['note']})" if r["note"] else ""))
+        if r["status"] in ("seen", "failed"):   # failed: S3 / M1, a live proof that contradicts the property
+            out.append(f"- {r['gap']}: {r['status']}: " + "; ".join(r["evidence"]) + (f" ({r['note']})" if r["note"] else ""))
         else:
             out.append(f"- {r['gap']}: {r['status']} ({r['closes']})" + (f"; {r['note']}" if r["note"] else ""))
     return out

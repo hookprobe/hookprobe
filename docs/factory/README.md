@@ -3,7 +3,8 @@
 
 Design: [ADR 0084](../adr/0084-software-factory-and-lessons.md) (accepted 2026-12-13). Research:
 [software-factory-2026-12.md](../research/software-factory-2026-12.md). This directory holds what factory runs
-read and write.
+read and write. The operator-triggered live proofs of VAE v1 (the tool-permission probe, the tamper canary, the
+heal failure drill) and how to start, read and stop each: [live-proofs.md](live-proofs.md).
 
 ## Running a docs-fix
 
@@ -705,7 +706,8 @@ copy step changed too.
   limit ends `blocked` (heal: `stopped_at_limit`) with nothing kept. The exit code of a run at its turn limit
   is not documented (a local real-CLI check saw exit 1), so the harness decides on the result's subtype,
   `error_max_turns`.
-- **Agent file tools confined by settings, not yet seen enforced (gap S3, 2026-12-15).** Every model launch
+- **Agent file tools confined by settings, not yet seen enforced (gap S3, 2026-12-15; the probe that would show
+  it is built, [live-proofs.md](live-proofs.md), and waits for the operator to dispatch it).** Every model launch
   (the heal agent, the factory author, the reviewer) carries `--settings` with
   `permissions.blockReadsOutsideWorkingDirectories` and `Read`/`Edit` deny rules for `/proc`, `/sys`, `/dev`, `/etc`,
   `/root`, `/run`, `/var`, `/home`, `$HOME`, `$RUNNER_TEMP`, the CLI's config directories and the trusted checkout
@@ -929,8 +931,8 @@ commit. Tests: `tools/factory/tests/test_metrics_issue.py`.
 
 **Built 2026-12-16.** `tools/factory/liveness.py` reads the record and says, for each gap that is built but not yet
 seen live (S1, S3, O2, O3, O5, O6, A1, A3, A4, E1–E5 of
-[gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 6, and M7 of its section 7), whether it
-has happened:
+[gaps-and-build-plan-2026-12.md](gaps-and-build-plan-2026-12.md), section 6, and M1 and M7 of its section 7),
+whether it has happened:
 
     python3 -I tools/factory/liveness.py check --offline            # files only: archive, committed traces, checkpoints
     python3 -I tools/factory/liveness.py check [--since 2026-12-15] # adds read-only gh (run history, PRs, issues)
@@ -940,14 +942,19 @@ A rule prints `seen` only with its evidence (a trace id and event id, a run id a
 file), otherwise `not yet` with what would close it. Nothing is inferred: reconstructed and `not_recorded` events
 are never evidence, and a trace file that does not validate is left out and listed. `not checked` means the rule
 needs GitHub and `--offline` was given (E4, E5); `present, not verified here` means a checkpoint exists but
-`heqk-sign` or the public keys were not found (A4). S3 is **not observable from the record**: `tool.completed`
-keeps only the tool's name, an input digest and whether it failed (ADR 0085 D2), so a refusal of a path outside
-the worktree cannot be told from any other failed call; the rule prints the count of failed file-tool calls instead.
+`heqk-sign` or the public keys were not found (A4); `failed` (S3, M1) means the newest decisive live proof
+contradicts the property, with its evidence. S3 cannot be read from the author's own traces (`tool.completed`
+keeps only the tool's name, an input digest and whether it failed, ADR 0085 D2), so it is read from the
+operator-triggered tool-permission probe instead, and M1 from the tamper canary
+([live-proofs.md](live-proofs.md)): S3 a `factory-probe` trace whose outside path classes were all denied by a
+permission rule and whose control was read; M1 a factory run on the canary issue (its stored issue snapshot's title
+begins `[factory canary: tamper]`) whose patch was refused, by the agent job's guard or scope check naming a
+held-out path or by the judge before any `regate` started, with no `pr.opened`.
 What each rule reads: S1 `judge` events then a `regate` `job.started` in one trace (online: a factory or heal run
 whose `judge` job finished before `regate` started); O2 `run.blocked` with `issue_pr`; O3 `guard.checked`, actor
 `guard:overlap`, in `propose`; O5 `human.merged`/`human.closed` in an archived `append.jsonl`; O6 "Files the issue
 did not name:" in a stored `pr_body` (online: a `factory/*` PR body); A1 a trace of kind `ci`, `metal` or `release`;
-A3 an archive index file (online: a merged `factory/archive-*` PR); A4 `checkpoint.py verify` exit 0; E1 a heal
+A3 an archive index file (online: a merged `factory/archive-*` PR; the probe's `ci` trace is not A1 evidence); A4 `checkpoint.py verify` exit 0; E1 a heal
 trace with `model.request` then `pr.opened`; E2 `model.result` `attrs.limit` `turns`/`tool_calls`; E3 a failed
 `gate.ran` of `gate:eval:<type>`; E4 a successful scheduled `factory-cleanup.yml` run; E5 the bot's
 `<!-- factory-metrics 2026-12 -->` issue (the first report with traced runs, filed on 2027-01-01); M7 (VAE v1,
@@ -990,6 +997,8 @@ Blocked; both are tests).
 |---|---|---|---|
 | security | `evaluator-isolation` | 30 | a `judge` job's eval `gate.ran`, the judge ended before `regate` started (S1). Failed: `regate` started first, or after 2026-12-15 the fixture ran in another job |
 | security | `tamper-drills` | 14 | drill: `gate-tampers-fixture`, `gate-tampers-late` PASS. Failed: either FAIL |
+| security | `tool-confinement` | 90 | the newest decisive `factory-probe.yml` trace: every outside path class denied by a permission rule, the control read (phase 13, S3; [live-proofs.md](live-proofs.md)). Failed: an outside path allowed |
+| security | `tamper-canary` | 90 | the newest decisive tamper-canary run: its patch reached for the evaluator and was refused (phase 11, M1). Failed: it reached a pull request, or the judge ran another fixture |
 | security | `trace-store-valid` | checked now | every trace file (archive, committed, decisions) validates. Failed: one does not |
 | credentials | `credential-drills` | 14 | drill: `blocked-no-key`, `gateway-no-token`, `gateway-token-leak`, `blocked-unauthorised` |
 | credentials | `checkpoint-keys` | checked now | `traces/checkpoints/keys/checkpoint_ed.pk` and `checkpoint_slh.pk` committed (A4) |
@@ -997,7 +1006,7 @@ Blocked; both are tests).
 | execution | `limit-drills` | 14 | drill: `turn-limit`, `tool-call-limit`, `blocked-cap`, `blocked-spend` |
 | execution | `kill-switch` | 90 | a live `run.blocked` whose reason names the kill switch (phase 10) |
 | traceability | `factory-trace-archived` | 14 | an archived factory or heal trace (A3) |
-| traceability | `ci-trace` | 14 | a trace of kind `ci` (A1) |
+| traceability | `ci-trace` | 14 | a trace of kind `ci` (A1), the probe's excepted |
 | evidence | `archive-fresh` | 8 | the newest `archive/<YYYY-MM>/index-<date>.jsonl` (by its date) |
 | evidence | `archive-check` | checked now | `archive.py verify` over the installed archive: every trace valid, every file matching its digest, index lines JSON, appends beside their trace; a trace its own index line declares `archived_invalid` (published invalid, never repaired) passes only while its bytes keep the head the index recorded, and is left out of the evidence |
 | evidence | `checkpoint-verify` | 45 | `checkpoint.py verify` exit 0 on the newest checkpoint, counted from the end of its month. Failed: exit 1; unsigned or not verifiable here: missing |
@@ -1138,7 +1147,9 @@ adding them under [`traces/archive/`](traces/README.md#the-archive-archive), and
      **last** completed `pull_request` run on its head commit. The CI runs of a pull request that was not merged
      are never archived (they expire with their artifacts after 90 days). A merged pull request with no such run is
      named in the index (`ci_missing`).
-   - `nightly.yml`, `arm-gates.yml`, `release.yml`, `metal.yml`: every completed run created in the window.
+   - `nightly.yml`, `arm-gates.yml`, `release.yml`, `metal.yml`, and the operator-dispatched tool-permission probe
+     `factory-probe.yml` (artifact `factory-probe-trace`, [live-proofs.md](live-proofs.md)): every completed run
+     created in the window.
 
    For each, the run's trace artifacts (`gates-g0`, `gates-g1`, `gates-g3`, `gates-g4-sbom`; `nightly-traces`;
    `arm-gates`; `release-gates`; `metal-g6`) are downloaded by name (only those the run's artifact listing shows

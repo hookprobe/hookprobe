@@ -519,6 +519,8 @@ CI_WORKFLOWS = {
     "nightly.yml": ("nightly-traces",),
     "arm-gates.yml": ("arm-gates",),
     "build-heqk.yml": ("heqk-qemu-trace",),
+    # the operator-dispatched tool-permission probe (phase 13, tools/factory/probe.py): run kind ci, type factory-probe
+    "factory-probe.yml": ("factory-probe-trace",),
 }
 # The index line's kind. A release.yml run's trace has a ci part (its gates, ci-emit) and a release part (the
 # candidate's artifact.built, release-emit); it is indexed as the release run it is.
@@ -613,7 +615,8 @@ def ci_candidates(repo: str, start, end, gh, listing: list, index: list) -> list
     build-heqk.yml run is not (that workflow is path-filtered).
     In the order the cap (CI_PER_WEEK) spends: release, metal, nightly, the merged pull requests' runs (the CI gates
     of a change: ci.yml, then build-heqk.yml's QEMU gate, per pull request), ci.yml pushes to main, build-heqk.yml
-    pushes to main, then arm-gates (one run per push to main, as ci.yml)."""
+    pushes to main, then arm-gates (one run per push to main, as ci.yml), then every completed factory-probe.yml run
+    (operator-dispatched, phase 13)."""
     def every(wf, query=""):
         return [(wf, r, {"commits": [r["head_sha"]] if SHA_RX.match(str(r.get("head_sha"))) else [], "pr": None})
                 for r in list_ci_runs(repo, wf, query, start, end, gh, listing)
@@ -635,7 +638,7 @@ def ci_candidates(repo: str, start, end, gh, listing: list, index: list) -> list
     pushes = []
     for wf in CI_PR_WORKFLOWS:
         pushes += every(wf, f"&event=push&branch={CI_MAIN}")
-    return res + pushes + every("arm-gates.yml")
+    return res + pushes + every("arm-gates.yml") + every("factory-probe.yml")
 
 
 def trace_parts(root: str) -> tuple:
